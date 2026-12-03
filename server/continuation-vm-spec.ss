@@ -31,6 +31,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/lineage-pool
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/smp-spec-verify
@@ -325,7 +326,17 @@
   => :vector
   (using (s st :- server-state)
     (let* ((n (vector-length descs-vec))
-           (batch-cap (fxmax 1 (fxmax s.max-batch s.prefill-chunk)))
+           (raw-cap (fxmax 1 (fxmax s.max-batch s.prefill-chunk)))
+           ;; On large decoupled-SSM models (e.g. 27B 42.75 MiB/slot Q8_0), bound
+           ;; speculative sub-wave rows so `spec_ssm_ring` stays within RAM budget
+           ;; (`KONTINUUM_SSM_RING_MAX_MB`, default 512 MiB -> BM=8 sweet spot).
+           (ssm-sb (if (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                     (c-kont-model-ssm-pool-slot-bytes s.model)
+                     0))
+           (batch-cap
+            (if (fx>= ssm-sb 1048576)
+              (fxmin raw-cap (active-ssm-ring-max-rows ssm-sb))
+              raw-cap))
            (tot-slots (fx* n out-stride))
            (out-toks (make-s32vector (fxmax 1 tot-slots) -1))
            (out-cnts (make-u32vector (fxmax 1 n) 0))

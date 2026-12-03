@@ -1,0 +1,284 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Live Zero-POO AOT Runtime Profile Controller (`server/runtime-profile.ss`):
+;;;   Bridges `profiles/inference-profiles/runtime-core.ss` with `kontinuum-serve`
+;;;   startup, online hot-swap self-tuning, `/health`, and `/metrics`.
+;;;
+;;;   Derives structural Model/Hardware/Kernel/Serving profiles directly from
+;;;   loaded C11 geometry (ZERO `arch_name` string switches!), parses operator
+;;;   `KONTINUUM_*` env overrides ONCE before enforcing the Band-5 monotonic
+;;;   governance floor, validates fail-closed, and exposes zero-alloc getters
+;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
+
+(import :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/server/serve-types)
+
+(export install-server-runtime-profile!
+        hotswap-server-runtime-profile!
+        reset-server-runtime-profile!
+        active-runtime-profile
+        active-ssm-ring-max-mb
+        active-ssm-ring-max-rows
+        active-spine-ssm-reserved-slots
+        active-kernel-dispatch-rule
+        server-runtime-profile-hotswap-count
+        runtime-profile-health-payload
+        runtime-profile-metrics-payload)
+
+(def *active-runtime-profile* #f)
+(def *active-model-desc* #f)
+(def *active-hw-desc* #f)
+(def *active-kernel-rules* '())
+(def *active-serving-desc* #f)
+(def *active-floor-0ulp?* #f)
+(def *active-ssm-pool-slots* -1)
+(def *runtime-profile-hotswaps* (make-fx-counter 0))
+
+(def (active-runtime-profile)
+  *active-runtime-profile*)
+
+(def (server-runtime-profile-hotswap-count) => :fixnum
+  (fx-counter-ref *runtime-profile-hotswaps*))
+
+(def (reset-server-runtime-profile!) => :void
+  (c-kont-kernel-dispatch-reset)
+  (set! *active-runtime-profile* #f)
+  (set! *active-model-desc* #f)
+  (set! *active-hw-desc* #f)
+  (set! *active-kernel-rules* '())
+  (set! *active-serving-desc* #f)
+  (set! *active-floor-0ulp?* #f)
+  (set! *active-ssm-pool-slots* -1)
+  (fx-counter-set! *runtime-profile-hotswaps* 0)
+  (void))
+
+(def (dtype-code->symbol (code : :fixnum)) => :symbol
+  (let ((s (c-kont-dtype-name code)))
+    (cond
+      ((string=? s "PTQ1_0") 'ptq1_0)
+      ((string=? s "Q2T")    'q2t)
+      ((string=? s "Q4_0")   'q4_0)
+      ((string=? s "Q8_0")   'q8_0)
+      ((string=? s "FP8_E4M3") 'fp8_e4m3)
+      ((string=? s "MXFP4")  'mxfp4)
+      ((string=? s "BF16")   'bf16)
+      ((string=? s "F16")    'f16)
+      (else                  'f32))))
+
+(def (weight-mem-code->symbol (m : :fixnum)) => :symbol
+  (cond
+    ((fx= m 1) 'mmap-raw)
+    ((fx= m 2) 'anonymous-q2t)
+    ((fx= m 3) 'mmap-q2t)
+    (else      'auto)))
+
+(def (ssm-state-code->symbol (m : :fixnum)) => :symbol
+  (cond
+    ((fx= m 1) 'f16)
+    ((fx= m 2) 'q8_0)
+    (else      'f32)))
+
+(def (backend-name->hw-desc (bname : :string) (ssm-cap : :fixnum) (ssm-sb : :fixnum))
+  => hardware-profile-desc
+  (let* ((ssm-pool-mib (if (and (fx> ssm-cap 0) (fx> ssm-sb 0))
+                         (max 64 (quotient (* ssm-cap ssm-sb) (* 1024 1024)))
+                         4096))
+         (disk-mib     (fxmax 0 (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024)))
+         (ring-mib     (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512))))
+    (cond
+      ((string=? bname "metal")
+       (make-hardware-profile-desc
+         'apple-metal-live 'apple-metal 'apple8-m2pro 32768 32768 ssm-pool-mib ring-mib disk-mib 8))
+      ((string=? bname "cuda")
+       (make-hardware-profile-desc
+         'cuda-live 'cuda 'cuda-sm89 49152 24576 ssm-pool-mib ring-mib disk-mib 8))
+      (else
+       (make-hardware-profile-desc
+         'portable-cpu-live 'portable-cpu 'cpu-simd 32768 32768 ssm-pool-mib ring-mib disk-mib 8)))))
+
+;;; Derive structural Model Profile strictly from loaded native geometry (zero arch_name switch).
+(def (model->structural-profile-desc model) => model-profile-desc
+  (let* ((sk        (c-kont-model-state-kind model))
+         (dec?      (fx= (c-kont-model-ssm-decoupled model) 1))
+         (ssm-sb    (if dec? (c-kont-model-ssm-pool-slot-bytes model) 0))
+         (kv-bb     (c-kont-model-kv-block-bytes model))
+         (nlayers   (fxmax 1 (c-kont-model-n-layers model)))
+         (wdt       (dtype-code->symbol (c-kont-model-weight-dtype model)))
+         (ne        (c-kont-model-n-routed-experts model))
+         (fam       (cond
+                      ((fx= sk 2) 'hybrid-ssm)
+                      ((fx= sk 1) 'mla-moe)
+                      ((fx> ne 0) 'gqa-moe)
+                      (else       'gqa-dense)))
+         (pub-pol   (if dec? 'exact-boundary 'block-aligned))
+         (cart-mode (if dec? 'kslab-plus-kssm 'kslab-only))
+         (roles     (cond
+                      ((fx= sk 2)
+                       '(embed lm-head norm-att ssm-qkv ssm-z ssm-conv1d ssm-a-log ssm-dt-bias ssm-out
+                         attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down))
+                      ((fx= sk 1)
+                       '(embed lm-head norm-att mla-kv-a mla-kv-b mla-q-a mla-q-b attn-o moe-router moe-experts))
+                      (else
+                       '(embed lm-head norm-att attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down)))))
+    (make-model-profile-desc
+      fam fam sk dec? ssm-sb kv-bb nlayers wdt pub-pol cart-mode 4 512 roles)))
+
+(def (install-c11-kernel-dispatch-table! (cp : compiled-runtime-profile)) => :boolean
+  (using (c cp :- compiled-runtime-profile)
+    (let* ((rules c.dispatch-rules)
+           (n     (length rules)))
+      (if (fx<= n 0)
+        #f
+        (let* ((words (pack-kernel-dispatch-rules-u32 rules))
+               (dig   (kernel-dispatch-table-digest-fnv64
+                        rules c.max-sram-bytes c.require-audit-0ulp?))
+               (rc    (c-kont-kernel-dispatch-install-u32
+                        words n c.max-sram-bytes
+                        (if c.require-audit-0ulp? 1 0)
+                        c.generation dig)))
+          (and (fx= rc 1)
+               (= (c-kont-kernel-dispatch-active-digest) dig)))))))
+
+;;; Compile and atomically install the unified Runtime Profile for `st` at startup.
+;;; Reads `KONTINUUM_*` operator env overrides ONCE before enforcing Band-5 governance floor.
+(def (install-server-runtime-profile! (st : server-state)) => compiled-runtime-profile
+  (using (s st :- server-state)
+    (let* ((mp        (model->structural-profile-desc s.model))
+           (bname     (c-kont-engine-backend-name s.engine))
+           (ssm-cap   (c-kont-arena-ssm-capacity s.arena))
+           (ssm-sb    (model-profile-desc-ssm-slot-bytes mp))
+           (hp        (backend-name->hw-desc bname ssm-cap ssm-sb))
+           (rules     (lookup-reference-kernel-rules (hardware-profile-desc-silicon-target hp)))
+           (audit?    (or (fx= s.deterministic-gemm 1)
+                          (fx> (env-int "KONTINUUM_REQUIRE_0ULP" 0) 0)))
+           (ring-mib  (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512)))
+           (res-slots (fxmax 1 (env-int "KONTINUUM_SPINE_SSM_RESERVED" 4)))
+           (spec-w    (fxmax 0 (fxmin 16 (env-int "KONTINUUM_SPEC_WINDOW" 4))))
+           (kv-dt     (dtype-code->symbol (c-kont-model-kv-dtype s.model)))
+           (wmode     (weight-mem-code->symbol (c-kont-model-weight-mem-mode s.model)))
+           (ssm-dt    (ssm-state-code->symbol (c-kont-model-ssm-state-mode s.model)))
+           (disk-dir  (getenv "KONTINUUM_KV_DISK_DIR" #f))
+           (tier3?    (and (string? disk-dir) (fx> (string-length disk-dir) 0)))
+           (sp        (make-serving-profile-desc
+                        (if audit? 'serving-audit-0ulp 'serving-fast-commodity)
+                        wmode kv-dt ssm-dt spec-w (fxmax 64 s.prefill-chunk)
+                        tier3? ring-mib res-slots #t audit? #f))
+           (cp        (compose-runtime-profile
+                        mp hp rules sp #t audit? #f ssm-cap 1))
+           (chk       (validate-compiled-runtime-profile cp)))
+      (unless (eq? chk 'ok)
+        (error "Fail-closed rejection installing server runtime profile" chk))
+      (unless (install-c11-kernel-dispatch-table! cp)
+        (error "Fail-closed C11 rejection installing kernel dispatch policy table"))
+      (set! *active-model-desc* mp)
+      (set! *active-hw-desc* hp)
+      (set! *active-kernel-rules* rules)
+      (set! *active-serving-desc* sp)
+      (set! *active-floor-0ulp?* audit?)
+      (set! *active-ssm-pool-slots* ssm-cap)
+      (set! *active-runtime-profile* cp)
+      cp)))
+
+;;; Safe atomic self-tuning hot-swap: validates `patch-alist` against `hot-swappable?`
+;;; schema slots, preserves Band-5 monotonic floor, increments generation, and swaps.
+;;; Returns `(values #t compiled-profile)` on success or `(values #f error-reason)` fail-closed.
+(def (hotswap-server-runtime-profile! (patch-alist : :list))
+  (let ((cur *active-runtime-profile*))
+    (if (not (compiled-runtime-profile? cur))
+      (values #f '(invalid profile-not-installed "install-server-runtime-profile! not yet called"))
+      (let ((pchk (validate-profile-patch-alist patch-alist #t)))
+        (if (not (eq? pchk 'ok))
+          (values #f pchk)
+          (let* ((next-sp  (apply-serving-patch-alist *active-serving-desc* patch-alist))
+                 (next-gen (fx+ (compiled-runtime-profile-generation cur) 1))
+                 (next-cp  (compose-runtime-profile
+                             *active-model-desc*
+                             *active-hw-desc*
+                             *active-kernel-rules*
+                             next-sp
+                             #t
+                             *active-floor-0ulp?*
+                             #f
+                             *active-ssm-pool-slots*
+                             next-gen))
+                 (vchk     (validate-compiled-runtime-profile next-cp)))
+            (if (or (not (eq? vchk 'ok))
+                    (not (install-c11-kernel-dispatch-table! next-cp)))
+              (values #f (if (eq? vchk 'ok)
+                           '(invalid c11-dispatch-install-failed "C11 dispatch validator rejected table")
+                           vchk))
+              (begin
+                (set! *active-serving-desc* next-sp)
+                (set! *active-runtime-profile* next-cp)
+                (fx-counter-add! *runtime-profile-hotswaps* 1)
+                (values #t next-cp)))))))))
+
+;;; Zero-alloc hot-path getters for `continuation-vm-spec.ss` & `serve-types.ss`.
+(def (active-ssm-ring-max-mb) => :fixnum
+  (let ((cp *active-runtime-profile*))
+    (if (compiled-runtime-profile? cp)
+      (using (c cp :- compiled-runtime-profile)
+        c.ssm-ring-max-mib)
+      (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512)))))
+
+(def (active-ssm-ring-max-rows (ssm-slot-bytes : :fixnum)) => :fixnum
+  (if (fx<= ssm-slot-bytes 0)
+    0
+    (fxmax 8 (derive-ssm-ring-max-rows (active-ssm-ring-max-mb) ssm-slot-bytes))))
+
+(def (active-spine-ssm-reserved-slots) => :fixnum
+  (let ((cp *active-runtime-profile*))
+    (if (compiled-runtime-profile? cp)
+      (using (c cp :- compiled-runtime-profile)
+        c.reserved-active-ssm-slots)
+      4)))
+
+(def (active-kernel-dispatch-rule (op : :symbol) (dtype : :symbol)
+                                  (regime : :symbol) (b : :fixnum) (n : :fixnum))
+  => kernel-dispatch-rule
+  (let ((cp *active-runtime-profile*))
+    (if (compiled-runtime-profile? cp)
+      (using (c cp :- compiled-runtime-profile)
+        (select-kernel-dispatch-rule
+          c.dispatch-rules op dtype regime b n c.max-sram-bytes c.require-audit-0ulp?))
+      +genesis-0ulp-kernel-rule+)))
+
+(def (tunable-slot-names) => :list
+  (let lp ((rest +runtime-profile-slot-schema+) (acc '() :- :list))
+    => :list
+    (cond
+      ((null? rest) (reverse acc))
+      ((profile-slot-meta-hot-swappable? (car rest))
+       (lp (cdr rest) (cons (symbol->string (profile-slot-meta-name (car rest))) acc)))
+      (else (lp (cdr rest) acc)))))
+
+(def (runtime-profile-health-payload)
+  (let ((cp *active-runtime-profile*))
+    (if (not (compiled-runtime-profile? cp))
+      (hash ("installed" #f)
+            ("generation" 0)
+            ("hotswaps" (server-runtime-profile-hotswap-count)))
+      (using (c cp :- compiled-runtime-profile)
+        (hash ("installed" #t)
+              ("model_profile" (symbol->string c.model-id))
+              ("hardware_profile" (symbol->string c.hardware-id))
+              ("silicon_target" (symbol->string c.silicon-target))
+              ("generation" c.generation)
+              ("hotswaps" (server-runtime-profile-hotswap-count))
+              ("bundle_digest" (number->string c.bundle-digest 16))
+              ("require_poo_contract" c.require-poo-contract?)
+              ("require_audit_0ulp" c.require-audit-0ulp?)
+              ("ssm_ring_max_mib" c.ssm-ring-max-mib)
+              ("ssm_ring_max_rows" c.ssm-ring-max-rows)
+              ("spine_ssm_slot_cap" c.spine-ssm-slot-cap)
+              ("kernel_rules_count" (length c.dispatch-rules))
+              ("c11_dispatch_rules" (c-kont-kernel-dispatch-active-rule-count))
+              ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
+              ("hot_swappable_slots" (tunable-slot-names)))))))
+
+(def (runtime-profile-metrics-payload)
+  (runtime-profile-health-payload))

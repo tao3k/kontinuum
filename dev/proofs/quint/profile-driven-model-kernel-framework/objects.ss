@@ -24,7 +24,12 @@
     identity: 'profile-driven-model-kernel-framework
     scope-paths: '("dev/architecture/runtime/profile-driven-model-kernel-framework.org"
                    "project.sysml"
+                   "profiles/inference-profiles/runtime-core.ss"
+                   "profiles/inference-profiles/poo-profiles.ss"
                    "profiles/inference-profiles/objects.ss"
+                   "profiles/inference-profiles/types.ss"
+                   "profiles/inference-profiles/interface.ss"
+                   "server/runtime-profile.ss"
                    "models/spec/objects.ss"
                    "models/hybrid-ssm/objects.ss"
                    "kernel/tile-pipeline/tile-algebra.ss"
@@ -32,9 +37,12 @@
                    "kernel/tile-pipeline/objects.ss"
                    "compiler/graph-ir/plan-bytecode.ss"
                    "csrc/include/kont_plan_bytecode.h"
-                   "csrc/core/plan_bytecode.c")
+                   "csrc/core/plan_bytecode.c"
+                   "csrc/include/kont_profile_dispatch.h"
+                   "csrc/core/profile_dispatch.c")
     quint-spec: "dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework.qnt"
     quint-adversarial: "dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework_adversarial.qnt"
     quint-invariant: "invAll"
     lean-suites: '("dev/proofs/lean/ProfileDrivenModelKernelFramework.lean")
-    cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c")))
+    cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c"
+                      "dev/proofs/cbmc/profile-bundle-dispatch-c11/harness.c")))

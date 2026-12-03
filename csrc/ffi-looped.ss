@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-looped#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "<stdint.h>")
+  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "<stdint.h>")
   (ptr-types kont_seq_t kont_model_t kont_batch_ctx_t kont_engine_t)
   (decls
     "static int32_t kont_engine_row_confidence_f32_shim(const kont_engine_t *eng, uint32_t row, ___SCMOBJ out_f32) {
@@ -38,6 +38,10 @@
     "static int32_t kont_engine_install_plan_bytecode_u32_shim(kont_engine_t *eng, int32_t regime, int32_t req0, ___SCMOBJ words_u32, uint32_t op_count, uint32_t n_layers, uint32_t gen, uint32_t saved_ops, uint64_t expected_digest) {
       const uint32_t *w = ___CAST(const uint32_t *, ___BODY_AS(words_u32, ___tU32VECTOR));
       return kont_engine_install_plan_bytecode(eng, regime, req0, w, op_count, n_layers, gen, saved_ops, expected_digest);
+    }"
+    "static int32_t kont_kernel_dispatch_install_u32_shim(___SCMOBJ words_u32, uint32_t rule_count, uint32_t max_sram, uint32_t req0, uint32_t gen, uint64_t expected_digest) {
+      const uint32_t *w = ___CAST(const uint32_t *, ___BODY_AS(words_u32, ___tU32VECTOR));
+      return kont_kernel_dispatch_install_u32(w, rule_count, max_sram, (uint8_t)(req0 ? 1u : 0u), gen, expected_digest);
     }")
   (fns
     ;; Wave B1: Zero-Copy mmap Metal Weights, Decoupled SSM Pool & Idle GPU Reclaim
@@ -74,4 +78,12 @@
     (c-kont-provider-loaded-plugin-count     () unsigned-int32 "kont_provider_loaded_plugin_count")
     (c-kont-provider-loaded-plugin-name      (unsigned-int32) nonnull-char-string "___return((char *)kont_provider_loaded_plugin_name(___arg1));")
     (c-kont-linear-cuda-cublaslt-register-dynamic (nonnull-char-string) int32 "kont_linear_cuda_cublaslt_register_dynamic")
-    (c-kont-provider-plugin-self-test        (nonnull-char-string) int32 "kont_provider_plugin_self_test")))
+    (c-kont-provider-plugin-self-test        (nonnull-char-string) int32 "kont_provider_plugin_self_test")
+    ;; Profile-Driven Model-Blind Kernel Dispatch Policy Table & SSM Ring Budget Guard
+    (c-kont-kernel-dispatch-install-u32      (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_kernel_dispatch_install_u32_shim")
+    (c-kont-kernel-dispatch-active-select    (unsigned-int16 unsigned-int16 unsigned-int8 unsigned-int32 unsigned-int32 unsigned-int8 unsigned-int32) unsigned-int32 "kont_kernel_dispatch_active_select")
+    (c-kont-kernel-dispatch-active-digest    () unsigned-int64 "kont_kernel_dispatch_active_digest")
+    (c-kont-kernel-dispatch-active-generation () unsigned-int32 "kont_kernel_dispatch_active_generation")
+    (c-kont-kernel-dispatch-active-rule-count () unsigned-int32 "kont_kernel_dispatch_active_rule_count")
+    (c-kont-kernel-dispatch-reset            () void "kont_kernel_dispatch_reset")
+    (c-kont-ssm-ring-max-rows-checked        (unsigned-int32 unsigned-int32) unsigned-int32 "kont_ssm_ring_max_rows_checked")))

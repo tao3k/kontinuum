@@ -10,6 +10,8 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
+#include "kont_profile_dispatch.h"
+#include "shaders_q2t_bm8.h"
 #include "kont_dag_desc.h"
 #include "shaders_q2t.h"
 
@@ -596,7 +598,8 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
     }
     if (!q2t) return 0;
 
-    /* Wave B4-D Coalesced BM=4 TG-LUT for B in [2..8]: literal B=1 == B=2..8 parity! */
+    /* Coalesced BM=4 NR=2 TG-LUT for B in [2..8]: amortizes Ah across 2 rows with
+     * zero Apple8 register spill AND preserves literal B=1 == B=2..8 memcmp == 0. */
     if (B >= 2u && B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         rt->pso_q2t_gemm_bm4_tglut_4sg_nr2 &&
         (b_pad_f16 >= (int)B || q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
@@ -680,13 +683,25 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
     const uint32_t nb = H >> 7u;
     host_q2t_params_t p = { B, F, H, nb, (uint64_t)F * (uint64_t)nb * 16ULL };
 
+    /* Coalesced BM=4 / BM=8 Fused SwiGLU TG-LUT driven by Scheme Kernel Dispatch Table:
+     * 1x weight read AND literal B=1 == B=2..8 memcmp == 0. */
     if (B >= 2u && B <= 8u && qg && qu &&
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
-        rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1 &&
         q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, B, H)) {
-        q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1,
-                            mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p, (F + 3u) / 4u, (B + 3u) / 4u, 128u);
-        return 1;
+        const uint32_t def_slot = (B >= 5u) ? (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_BM8
+                                            : (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_BM4;
+        const uint32_t sel_slot = kont_kernel_dispatch_active_select(
+            (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_Q2T,
+            (uint8_t)KONT_KREGIME_FAST, B, F, 0u, def_slot);
+        const kont_q2t_bm8_psos_t *bm8 = (sel_slot == (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_BM8)
+            ? kont_metal_q2t_bm8_psos(rt->device) : NULL;
+        id<MTLComputePipelineState> spso = (bm8 && bm8->pso_swiglu_bm8_fast) ? bm8->pso_swiglu_bm8_fast : rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1;
+        if (spso) {
+            const uint32_t sbm = (bm8 && bm8->pso_swiglu_bm8_fast) ? 8u : 4u;
+            q2t_dispatch_swiglu(enc, spso, mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p,
+                                (F + 3u) / 4u, (B + sbm - 1u) / sbm, 128u);
+            return 1;
+        }
     }
     /* ADR-0056: 64x32 Direct-A_f16 BK=64 AMX Fused SwiGLU wins Pareto for B in [25..256]
      * (11.0 KB TG SRAM, zero intermediate buf_gate/buf_up DRAM). Above B=256, 2x 64x64 GEMM
@@ -725,9 +740,23 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
         q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_b1, bufA, qg, qg_off, qu, qu_off, bufC, &p, (F + 7u) / 8u, 1u, 64u);
         return 1;
     }
-    if (B > 1u && rt->pso_q2t_fused_swiglu_0ulp_b4) {
-        q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_0ulp_b4, bufA, qg, qg_off, qu, qu_off, bufC, &p, (F + 1u) / 2u, (B + 3u) / 4u, 64u);
-        return 1;
+    if (B > 1u) {
+        const uint32_t def_aslot = (B >= 5u) ? (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_0ULP_B8
+                                             : (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_0ULP_B4;
+        const uint32_t sel_aslot = kont_kernel_dispatch_active_select(
+            (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_Q2T,
+            (uint8_t)KONT_KREGIME_AUDIT, B, F, 1u, def_aslot);
+        const kont_q2t_bm8_psos_t *bm8s = (sel_aslot == (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_0ULP_B8)
+            ? kont_metal_q2t_bm8_psos(rt->device) : NULL;
+        id<MTLComputePipelineState> apso = (bm8s && bm8s->pso_swiglu_0ulp_b8) ? bm8s->pso_swiglu_0ulp_b8 : rt->pso_q2t_fused_swiglu_0ulp_b4;
+        if (apso) {
+            const uint32_t arn = (bm8s && bm8s->pso_swiglu_0ulp_b8) ? 4u : 2u;
+            const uint32_t abm = (bm8s && bm8s->pso_swiglu_0ulp_b8) ? 8u : 4u;
+            const uint32_t atg = (bm8s && bm8s->pso_swiglu_0ulp_b8) ? 128u : 64u;
+            q2t_dispatch_swiglu(enc, apso, bufA, qg, qg_off, qu, qu_off, bufC, &p,
+                                (F + arn - 1u) / arn, (B + abm - 1u) / abm, atg);
+            return 1;
+        }
     }
     return 0;
 }

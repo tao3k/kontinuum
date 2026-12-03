@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/continuation-vm
@@ -164,6 +165,7 @@
             ("online_cut_solver" #t)
             ("ascent_plas_admission" #t)
             ("online_exec_plan" (online-solver-health-plan))
+            ("runtime_profile" (runtime-profile-health-payload))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
@@ -269,6 +271,7 @@
             ("external_writes_committed" (fact-store-write-count s.facts))
             ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
+            ("runtime_profile" (runtime-profile-metrics-payload))
             ("agent_shield" (agent-shield-metrics))
             ("continuation_vm" (continuation-vm-metrics))
             ("kv_scope" (kv-scope-metrics))

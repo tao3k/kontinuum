@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/causal-dispatch
         :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/continuation-vm
@@ -559,6 +560,7 @@
                   (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
            (_ (start-kv-prefetch-worker!))
+           (_ (install-server-runtime-profile! st))
            (_ (install-server-dag! st))
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))

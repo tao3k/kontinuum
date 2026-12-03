@@ -15,7 +15,8 @@
 
 (import (only-in :clan/poo/object .def .@)
         "./msl-staging.ss"
-        "./tile-algebra.ss")
+        "./tile-algebra.ss"
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core)
 
 (export DequantProto.
         Q4_0DequantProto.
@@ -23,20 +24,28 @@
         F16DequantProto.
         BF16DequantProto.
         MXFP4DequantProto.
+        Q2tDequantProto.
+        Ptq1DequantProto.
         AccumProto.
         Amx8x64AccumProto.
         Amx8x32AccumProto.
         Amx16x64AccumProto.
+        TgLutBm4AccumProto.
+        TgLutBm8AccumProto.
         EpilogueProto.
         IdentityEpilogueProto.
         SiLUEpilogueProto.
         ResidualAddEpilogueProto.
         ScaleBiasEpilogueProto.
+        FusedSwiGLUEpilogueProto.
         SiliconTargetProto.
         AppleM2ProTargetProto.
         AppleM3M4TargetProto.
+        CudaSm89TargetProto.
+        CudaSm90TargetProto.
         poo-validate-msl-tile
-        poo-compose-msl-tile)
+        poo-compose-msl-tile
+        poo-select-target-dispatch-rule)
 
 ;;; =========================================================================
 ;;; Open 4-Axis POO Prototype Hierarchies (C4 Linearization)
@@ -52,6 +61,8 @@
 (.def (F16DequantProto.   @ DequantProto.) dtype-id: 'f16)
 (.def (BF16DequantProto.  @ DequantProto.) dtype-id: 'bf16)
 (.def (MXFP4DequantProto. @ DequantProto.) dtype-id: 'mxfp4)
+(.def (Q2tDequantProto.   @ DequantProto.) dtype-id: 'q2t)
+(.def (Ptq1DequantProto.  @ DequantProto.) dtype-id: 'ptq1_0)
 
 (.def AccumProto.
   axis: 'accum
@@ -61,6 +72,8 @@
 (.def (Amx8x64AccumProto.  @ AccumProto.) accum-id: 'amx-8x64)
 (.def (Amx8x32AccumProto.  @ AccumProto.) accum-id: 'amx-8x32)
 (.def (Amx16x64AccumProto. @ AccumProto.) accum-id: 'amx-16x64)
+(.def (TgLutBm4AccumProto. @ AccumProto.) accum-id: 'tglut-bm4)
+(.def (TgLutBm8AccumProto. @ AccumProto.) accum-id: 'tglut-bm8)
 
 (.def EpilogueProto.
   axis: 'epilogue
@@ -71,14 +84,31 @@
 (.def (SiLUEpilogueProto.        @ EpilogueProto.) epilogue-id: 'silu)
 (.def (ResidualAddEpilogueProto. @ EpilogueProto.) epilogue-id: 'residual-add)
 (.def (ScaleBiasEpilogueProto.   @ EpilogueProto.) epilogue-id: 'scale-bias)
+(.def (FusedSwiGLUEpilogueProto. @ EpilogueProto.) epilogue-id: 'fused-swiglu)
 
 (.def SiliconTargetProto.
   axis: 'target
   target-id: 'apple8-m2pro
-  max-tg-sram-bytes: +apple-max-tg-sram-bytes+)
+  max-tg-sram-bytes: +apple-max-tg-sram-bytes+
+  dispatch-rules: +apple8-m2pro-q2t-rules+)
 
-(.def (AppleM2ProTargetProto. @ SiliconTargetProto.) target-id: 'apple8-m2pro)
-(.def (AppleM3M4TargetProto.  @ SiliconTargetProto.) target-id: 'apple9-m3m4)
+(.def (AppleM2ProTargetProto. @ SiliconTargetProto.)
+  target-id: 'apple8-m2pro
+  dispatch-rules: +apple8-m2pro-q2t-rules+)
+
+(.def (AppleM3M4TargetProto. @ SiliconTargetProto.)
+  target-id: 'apple9-m3m4
+  dispatch-rules: +apple8-m2pro-q2t-rules+)
+
+(.def (CudaSm89TargetProto. @ SiliconTargetProto.)
+  target-id: 'cuda-sm89
+  max-tg-sram-bytes: 49152
+  dispatch-rules: +cuda-sm89-q2t-rules+)
+
+(.def (CudaSm90TargetProto. @ SiliconTargetProto.)
+  target-id: 'cuda-sm90
+  max-tg-sram-bytes: 49152
+  dispatch-rules: +cuda-sm89-q2t-rules+)
 
 ;;; =========================================================================
 ;;; POO -> Homoiconic S-Expr MSL Tile Composition Entrypoints
@@ -120,3 +150,15 @@
       (.@ epi-proto epilogue-id)
       (.@ tgt-proto target-id)
       dim req0)))
+
+;;; Query the POO target prototype's declarative `dispatch-rules:` under SRAM & Audit0ULP custody.
+(def (poo-select-target-dispatch-rule tgt-proto
+                                      (op : :symbol) (dtype : :symbol)
+                                      (regime : :symbol) (b : :fixnum) (n : :fixnum)
+                                      require-0ulp?: (req0 : :boolean := #t))
+  => kernel-dispatch-rule
+  (select-kernel-dispatch-rule
+    (.@ tgt-proto dispatch-rules)
+    op dtype regime b n
+    (.@ tgt-proto max-tg-sram-bytes)
+    req0))

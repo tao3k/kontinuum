@@ -9,7 +9,10 @@
 
 (.def InferenceProfiles
   identity: 'inference-profiles
-  tags: '(kontinuum kontinuum.layer.profile kontinuum.profile.registry)
+  tags: '(kontinuum
+          kontinuum.layer.profile
+          kontinuum.profile.registry
+          kontinuum.profile.self-tuning)
   profile-catalog: impl.KontinuumProfileRegistry
   core:
   (.o admissions: (.o)
@@ -21,5 +24,19 @@
           exec: impl.KontinuumExecProfiles
           tiering: impl.KontinuumTieringProfiles
           assurance: impl.KontinuumAssuranceProfiles
-          registry: impl.KontinuumProfileRegistry))
+          registry: impl.KontinuumProfileRegistry
+          models: impl.KontinuumModelProfiles
+          hardware: impl.KontinuumHardwareProfiles
+          kernels: impl.KontinuumKernelDispatchProfiles
+          serving: impl.KontinuumServingProfiles
+          bundle-base: impl.ProfileBundle.
+          profile-schema: impl.poo-profile-schema
+          derive-profile: impl.poo-derive-profile
+          diff-profiles: impl.poo-diff-profiles
+          compose-bundle: impl.poo-compose-profile-bundle
+          lower-bundle: impl.poo-lower-profile-bundle
+          validate-bundle: impl.poo-validate-profile-bundle
+          explain-bundle: impl.poo-explain-profile
+          select-kernel-rule: impl.poo-select-kernel-rule
+          apply-tuning-patch: impl.poo-apply-tuning-patch))
   features: (.o))
