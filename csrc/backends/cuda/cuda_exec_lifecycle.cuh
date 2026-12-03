@@ -153,6 +153,8 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_ssm_spec_ring);
     free(cc->h_ssm_chain_offsets); free(cc->h_ssm_chain_rows);
     cudaFree(cc->d_page_table); cudaFree(cc->d_positions); cudaFree(cc->d_tokens);
+    cudaFree(cc->d_loop_anchor); cudaFree(cc->d_loop_m_prev); cudaFree(cc->d_loop_s_ref);
+    cudaFree(cc->d_loop_cat2h); cudaFree(cc->d_loop_scales);
     free(cc);
 }
 

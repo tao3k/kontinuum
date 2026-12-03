@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/self-spec
+        :tao3k/kontinuum/server/self-spec-coalesced
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
@@ -662,8 +663,8 @@
                     ((self-spec-active-for-req? st (car xs)) (chk (cdr xs)))
                     (else #f)))))
             (if all-self-spec?
-              ;; Stage XVI-3: Solo OR Multi-Request True-SMP `:std/actor` Looped Self-Spec /
-              ;; Dynamic Depth (parallel actor Lineage fan-out + cooperative SRFI-226 yields).
+              ;; Stage XVI-3 / XVII-1: Solo OR Coalesced Multi-Actor `Looped T=3` Self-Spec /
+              ;; Dynamic Depth (parallel actor Lineage fan-out + coalesced `B=sum(1+w)` verify).
               (let ((act2
                      (if (fx= (length elig) 1)
                        (let* ((first-r (car elig))
@@ -673,7 +674,7 @@
                            (begin
                              (finish-fn st first-r st-sym)
                              (remove-req-eq first-r act1))))
-                       (run-multi-actor-spec-batch! st elig act1 eos finish-fn))))
+                       (run-coalesced-multi-actor-spec-batch! st elig act1 eos finish-fn))))
                 (when (pair? direct-norm)
                   (stage-decode-fn direct-norm))
                 act2)

@@ -24,7 +24,9 @@
 
 #include "kont_internal.h"
 
+#ifndef __cplusplus
 #include <stdatomic.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 

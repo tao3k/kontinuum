@@ -57,7 +57,8 @@
         req-lineage-key
         maybe-publish-stream-chunk!
         publish-req-trajectory!
-        publish-recent-verified-slice!)
+        publish-recent-verified-slice!
+        publish-prompt-gen-seam!)
 
 (def (opt-hash-table? x)
   => :boolean
@@ -204,6 +205,14 @@
       (salt-lineage-key-with-producer
         r.spine-hash
         (kv-scope-composite-scope-key r.gov)))
+     ((> r.phash 0)
+      ;; Stage XVII-1: On `tpb=64` models (`PTQ1_0` 27B), prompts `< 64` tokens have
+      ;; `spine-hash == 0` yet carry a non-zero prompt hash `r.phash`. Salting `r.phash`
+      ;; with `kv-scope-composite-scope-key` preserves strict 4-tuple tenant/producer
+      ;; isolation while unlocking cross-request 0-ms Lineage sharing on short prompts.
+      (salt-lineage-key-with-producer
+        r.phash
+        (kv-scope-composite-scope-key r.gov)))
      (else 0))))
 
 ;; Phase K1 (Lean Thm 52 & Quint Spec #15): cursor-tracked verified-only streaming
@@ -276,6 +285,32 @@
                   (s32vector-set! buf i (car xs))
                   (fill (cdr xs) (fx+ i 1))))
               (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1))))))
+    (void)))
+
+;; Stage XVII-1 (ADR-0068): Publish the prompt-tail -> verified-generation seam
+;; (`[pvec[plen-tail..plen), gen[0..max-gen)]`) so warm follow-up requests hit
+;; 0-ms Priority-1 Lineage drafting immediately at Wave 1 Token #1.
+(def (publish-prompt-gen-seam! (req : gen-req) (max-gen : :fixnum := 8))
+  => :void
+  (using (r req :- gen-req)
+    (let ((lkey (req-lineage-key req)))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> r.plen 0) (fx> max-gen 0))
+        (let* ((gen-fwd (reverse r.gen-ids))
+               (n-gen   (fxmin max-gen (length gen-fwd)))
+               (n-ptail (fxmin 4 r.plen))
+               (p-start (fx- r.plen n-ptail))
+               (n-tot   (fx+ n-ptail n-gen)))
+          (when (fx>= n-tot 2)
+            (let ((buf (make-s32vector n-tot 0)))
+              (let fp ((i 0))
+                (when (fx< i n-ptail)
+                  (s32vector-set! buf i (:- (vector-ref r.pvec (fx+ p-start i)) :fixnum))
+                  (fp (fx+ i 1))))
+              (let fg ((xs gen-fwd :- :list) (i 0 :- :fixnum))
+                (when (and (pair? xs) (fx< i n-gen))
+                  (s32vector-set! buf (fx+ n-ptail i) (:- (car xs) :fixnum))
+                  (fg (cdr xs) (fx+ i 1))))
+              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n-tot 1))))))
     (void)))
 
 (def (get-or-init-spec-ctrl! (rid : :string) (init-w : :fixnum))

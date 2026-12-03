@@ -96,7 +96,8 @@ typedef void (*cudaHostFn_t)(void *userData);
 
 typedef enum {
     cudaMemcpyHostToDevice = 1,
-    cudaMemcpyDeviceToHost = 2
+    cudaMemcpyDeviceToHost = 2,
+    cudaMemcpyDeviceToDevice = 3
 } cudaMemcpyKind;
 
 struct dim3 {
@@ -296,6 +297,10 @@ static inline cudaError_t cudaMalloc(void **ptr, size_t bytes) {
 }
 static inline cudaError_t cudaFree(void *ptr) { std::free(ptr); return cudaSuccess; }
 static inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKind) {
+    std::memcpy(dst, src, n);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaMemcpyAsync(void *dst, const void *src, size_t n, cudaMemcpyKind, cudaStream_t) {
     std::memcpy(dst, src, n);
     return cudaSuccess;
 }

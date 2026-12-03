@@ -38,8 +38,16 @@
         create-spec-actor-ctx
         configure-self-spec!
         self-spec-mode
+        self-spec-window
+        self-spec-target-passes
         self-spec-active-for-req?
         make-default-spec-effect-handlers
+        commit-self-spec-tokens!
+        record-coalesced-self-spec-wave!
+        record-coalesced-t1-draft-step!
+        record-multi-actor-fanout!
+        record-lineage-zero-ms-hit!
+        record-self-spec-req-stats!
         run-self-spec-step-with-ctx!
         run-self-spec-step!
         start-spec-actor!
@@ -79,6 +87,9 @@
 (def %ss-lineage-zero-ms-drafts  (make-atomic-fxbox 0))
 (def %ss-multi-actor-batches     (make-atomic-fxbox 0))
 (def %ss-multi-actor-proposals   (make-atomic-fxbox 0))
+(def %ss-coalesced-waves         (make-atomic-fxbox 0))
+(def %ss-coalesced-rows          (make-atomic-fxbox 0))
+(def %ss-coalesced-t1-steps      (make-atomic-fxbox 0))
 (def %ss-next-actor-id           (make-fx-counter 1))
 
 ;; Supervised True-SMP `:std/actor` worker pool for concurrent multi-request fan-out.
@@ -136,6 +147,45 @@
   (atomic-fxbox-set! %ss-lineage-zero-ms-drafts 0 (memory-order release))
   (atomic-fxbox-set! %ss-multi-actor-batches 0 (memory-order release))
   (atomic-fxbox-set! %ss-multi-actor-proposals 0 (memory-order release))
+  (atomic-fxbox-set! %ss-coalesced-waves 0 (memory-order release))
+  (atomic-fxbox-set! %ss-coalesced-rows 0 (memory-order release))
+  (atomic-fxbox-set! %ss-coalesced-t1-steps 0 (memory-order release))
+  (void))
+
+(def (self-spec-window) => :fixnum %self-spec-window)
+(def (self-spec-target-passes) => :fixnum %self-spec-target-passes)
+
+(def (record-coalesced-self-spec-wave! (rows : :fixnum)) => :void
+  (atomic-fxbox-fetch-add! %ss-coalesced-waves 1 (memory-order relaxed))
+  (atomic-fxbox-fetch-add! %ss-coalesced-rows rows (memory-order relaxed))
+  (void))
+
+(def (record-coalesced-t1-draft-step!) => :void
+  (atomic-fxbox-fetch-add! %ss-coalesced-t1-steps 1 (memory-order relaxed))
+  (void))
+
+(def (record-multi-actor-fanout! (proposals : :fixnum)) => :void
+  (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
+  (when (fx> proposals 0)
+    (atomic-fxbox-fetch-add! %ss-multi-actor-proposals proposals (memory-order relaxed)))
+  (void))
+
+(def (record-lineage-zero-ms-hit! (drafts : :fixnum)) => :void
+  (when (fx> drafts 0)
+    (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-waves 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-drafts drafts (memory-order relaxed)))
+  (void))
+
+(def (record-self-spec-req-stats! (st : server-state) (dr : :fixnum) (hits : :fixnum) (acc : :fixnum)) => :void
+  (using (s st :- server-state)
+    (atomic-fxbox-fetch-add! %ss-waves 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %ss-actor-waves 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %ss-drafted dr (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %ss-accepted hits (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %ss-emitted acc (memory-order relaxed))
+    (atomic-fxbox-fetch-add! s.spec-passes-t 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! s.spec-drafted-t dr (memory-order relaxed))
+    (atomic-fxbox-fetch-add! s.spec-accepted-t hits (memory-order relaxed)))
   (void))
 
 (def (configure-self-spec! (mode : :string) (margin : :flonum) (prob : :flonum)
@@ -381,10 +431,12 @@
               (atomic-fxbox-fetch-add! s.spec-drafted-t dr (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-accepted-t hits (memory-order relaxed))
               (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
+                (when (fx<= r.decode-step (fxmax 8 acc))
+                  (publish-prompt-gen-seam! r (fxmax 8 acc)))
+                (when (fx>= acc 2)
+                  (publish-recent-verified-slice! r (fx+ acc 2)))
                 (when (eq? res 'continue)
-                  (maybe-publish-stream-chunk! r)
-                  (when (fx>= acc 2)
-                    (publish-recent-verified-slice! r (fx+ acc 1))))
+                  (maybe-publish-stream-chunk! r))
                 res)))))))))
 
 (def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
@@ -660,6 +712,9 @@
         ("lineage_zero_ms_drafts" (atomic-fxbox-ref %ss-lineage-zero-ms-drafts (memory-order acquire)))
         ("multi_actor_batches" (atomic-fxbox-ref %ss-multi-actor-batches (memory-order acquire)))
         ("multi_actor_proposals" (atomic-fxbox-ref %ss-multi-actor-proposals (memory-order acquire)))
+        ("coalesced_multi_actor_waves" (atomic-fxbox-ref %ss-coalesced-waves (memory-order acquire)))
+        ("coalesced_multi_actor_rows" (atomic-fxbox-ref %ss-coalesced-rows (memory-order acquire)))
+        ("coalesced_t1_draft_steps" (atomic-fxbox-ref %ss-coalesced-t1-steps (memory-order acquire)))
         ("actor_pool_size" %ss-pool-size)
         ("drafted_tokens" (atomic-fxbox-ref %ss-drafted (memory-order acquire)))
         ("accepted_tokens" (atomic-fxbox-ref %ss-accepted (memory-order acquire)))

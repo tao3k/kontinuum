@@ -1,0 +1,360 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Stage XVII-1 (ADR-0068): Coalesced Multi-Actor `Looped T=3` Batched
+;;; Speculative Verification (`B = sum(1 + dlen_i)` on vectorized `8x32` AMX)
+;;; + Coalesced `B = M` `T=1` Cold Drafting + Budget-Aware Chunk Sizing
+;;; (`server/self-spec-coalesced.ss`).
+;;;
+;;; Eliminates the Stage XVI-3 per-request `R x 5.58 GB` weight-read bottleneck:
+;;;   1. Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals across
+;;;      the supervised worker pool (`actor-call-async` + `Completion`).
+;;;   2. Phase 1.5: For any cold requests (`plen == 0`), coalesced O(1) COW
+;;;      `T=1` batched drafting (`B = M` via `perform-wave-exec!`), fail-closed
+;;;      restoring `target_passes` and releasing all forks in `finally`.
+;;;   3. Phase 2: ONE single coalesced `T=3` GPU verification pass via
+;;;      `smp-exec-coalesced-spec-wave!` (`B = sum(1 + dlen_i)` through all 96
+;;;      effective layers ONCE -> SRFI-226 Layer-Slice Continuation +
+;;;      `KONT_SLICE_KEEP_GPU_X` + `8x32` AMX + exact Hybrid-SSM `spec_ssm_ring`
+;;;      rewind + persistent-pool Pass-3 verification + O(1) COW commit).
+;;;   4. Phase 3: Commit verified tokens, publish prompt-to-gen seam + verified
+;;;      slice into Lineage pool (including on final `'stop`/`'length` waves).
+;;;
+;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+
+(import :std/actor
+        :std/sync/completion
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/self-spec
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/layer-slice-continuation
+        :tao3k/kontinuum/server/smp-spec-verify)
+
+(export compute-coalesced-chunk-limit
+        run-coalesced-multi-actor-spec-batch!)
+
+(def (%remove-req-eq (target : gen-req) (xs : :list))
+  => :list
+  (let lp ((cur xs) (acc '()))
+    (cond
+      ((null? cur) (reverse acc))
+      ((eq? (car cur) target) (lp (cdr cur) acc))
+      (else (lp (cdr cur) (cons (car cur) acc))))))
+
+;;; Analytic budget-aware & Decoupled-SSM-slot-aware coalesced chunk cap
+;;; (Lean 4 `CoalescedMultiActorLoopedSafety.lean` Theorem 5):
+;;;   - Guarantees `chunk_reqs <= max(1, ssm_free_slots)` so simultaneous COW
+;;;     scratch forks never exhaust the decoupled SSM slot pool.
+;;;   - Caps `total_rows <= eff_row_cap` so `spec_ssm_ring` never breaches
+;;;     strict 4.5 GB / 5.0 GB unified memory caps.
+(def (compute-coalesced-chunk-limit (n-reqs : :fixnum)
+                                    (max-w : :fixnum)
+                                    (is-ssm? : :boolean)
+                                    (ssm-decoupled? : :boolean)
+                                    (ssm-free-slots : :fixnum)
+                                    (budget-mb : :fixnum)
+                                    (max-batch : :fixnum))
+  (let* ((row-budget
+          (cond
+           ((not is-ssm?) max-batch)
+           ((and (fx> budget-mb 0) (fx<= budget-mb 4700)) 12)
+           ((and (fx> budget-mb 0) (fx<= budget-mb 5400)) 16)
+           (else 24)))
+         (eff-row-cap  (fxmax 2 (fxmin max-batch row-budget)))
+         (per-req-rows (fx+ 1 (fxmax 0 max-w)))
+         (by-rows      (fxmax 1 (fxquotient eff-row-cap per-req-rows)))
+         (by-ssm       (if (and is-ssm? ssm-decoupled?)
+                         (fxmax 1 ssm-free-slots)
+                         n-reqs))
+         (max-reqs     (fxmax 1 (fxmin n-reqs (fxmin by-rows by-ssm)))))
+    (values max-reqs eff-row-cap)))
+
+;;; Coalesced `T=1` batched drafting for `M >= 1` cold requests (`dlen == 0`):
+;;; forks all `M` sequences (`O(1)` COW), switches `loop_passes = 1` inside a
+;;; fail-closed `try / finally` restoring `target_passes` and releasing every
+;;; fork, and executes up to `W` batched `B = M` `T=1` steps via `perform-wave-exec!`.
+(def (%coalesced-t1-batch-draft! (st : server-state)
+                                 (reqs : :vector)
+                                 (cold-idxs : :vector)
+                                 (cur-poss : :s32vector)
+                                 (max-ws : :s32vector)
+                                 (draft-vecs : :vector)
+                                 (draft-lens : :s32vector)
+                                 (eos : :fixnum))
+  => :void
+  (using (s st :- server-state)
+    (let* ((m             (vector-length cold-idxs))
+           (target-passes (c-kont-model-loop-passes s.model)))
+      (when (and (fx> m 0) (fx> target-passes 1))
+        (let ((forks      (make-vector m #f))
+              (prev-toks  (make-s32vector m 0))
+              (alive      (make-vector m #t))
+              (slot->cold (make-s32vector m 0))
+              (global-w   0)
+              (switched?  #f))
+          (try
+            (let ((fork-ok? #t))
+              (let fi ((j 0))
+                (when (and fork-ok? (fx< j m))
+                  (let* ((idx (:- (vector-ref cold-idxs j) :fixnum))
+                         (r   (:- (vector-ref reqs idx) gen-req))
+                         (w   (s32vector-ref max-ws idx)))
+                    (when (fx> w global-w) (set! global-w w))
+                    (using (rq r :- gen-req)
+                      (s32vector-set! prev-toks j rq.last-tok)
+                      (let ((f (c-kont-seq-fork rq.seq)))
+                        (if f
+                          (vector-set! forks j f)
+                          (set! fork-ok? #f)))))
+                  (fi (fx+ j 1))))
+              (when (and fork-ok? (fx> global-w 0)
+                         (not (fx= (c-kont-model-set-loop-passes s.model 1) 0)))
+                (set! switched? #t)
+                (let step-lp ((step 0))
+                  (when (fx< step global-w)
+                    (c-kont-batch-reset s.bctx)
+                    (let ((n-pushed 0)
+                          (push-ok? #t))
+                      (let pj ((j 0))
+                        (when (and push-ok? (fx< j m))
+                          (let ((idx (:- (vector-ref cold-idxs j) :fixnum)))
+                            (when (and (vector-ref alive j)
+                                       (fx< step (s32vector-ref max-ws idx)))
+                              (let* ((r   (:- (vector-ref reqs idx) gen-req))
+                                     (pos (fx+ (s32vector-ref cur-poss idx) step))
+                                     (tok (s32vector-ref prev-toks j))
+                                     (bs  (using (rq r :- gen-req) rq.bitset)))
+                                (if (fx>= (c-kont-batch-push s.bctx (vector-ref forks j) pos tok bs) 0)
+                                  (begin
+                                    (s32vector-set! slot->cold n-pushed j)
+                                    (set! n-pushed (fx+ n-pushed 1)))
+                                  (set! push-ok? #f)))))
+                          (pj (fx+ j 1))))
+                      (when (and push-ok? (fx> n-pushed 0))
+                        (let ((ran (perform-wave-exec!
+                                     s.model s.engine s.bctx s.deterministic-gemm 1
+                                     'decode (lambda (tkt bc) (await-engine-ticket-coop! s tkt bc)))))
+                          (when (fx= ran n-pushed)
+                            (record-coalesced-t1-draft-step!)
+                            (let rd ((sl 0))
+                              (when (fx< sl n-pushed)
+                                (let* ((j   (s32vector-ref slot->cold sl))
+                                       (idx (:- (vector-ref cold-idxs j) :fixnum))
+                                       (dt  (c-kont-batch-result-token s.bctx sl)))
+                                  (if (or (fx< dt 0) (fx= dt eos))
+                                    (vector-set! alive j #f)
+                                    (let ((dv (:- (vector-ref draft-vecs idx) :s32vector)))
+                                      (s32vector-set! dv step dt)
+                                      (s32vector-set! draft-lens idx (fx+ step 1))
+                                      (s32vector-set! prev-toks j dt))))
+                                (rd (fx+ sl 1))))
+                            (step-lp (fx+ step 1))))))))))
+            (finally
+              (when switched?
+                (c-kont-model-set-loop-passes s.model target-passes))
+              (let cl ((j 0))
+                (when (fx< j m)
+                  (let ((f (vector-ref forks j)))
+                    (when f
+                      (c-kont-seq-release-all f)
+                      (vector-set! forks j #f)))
+                  (cl (fx+ j 1))))))))))
+  (void))
+
+;;; Commit `acc` verified tokens for request `r` from flat `out-toks[base .. base+acc)`.
+(def (%commit-coalesced-req-tokens! (st : server-state) (req : gen-req)
+                                    (out-toks : :s32vector) (base : :fixnum)
+                                    (acc : :fixnum) (eos : :fixnum))
+  => :symbol
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let lp ((i 0 :- :fixnum))
+      => :symbol
+      (if (fx>= i acc)
+        'continue
+        (let ((nt (s32vector-ref out-toks (fx+ base i))))
+          (if (fx= nt eos)
+            'stop
+            (begin
+              (set! r.gen-ids (cons nt r.gen-ids))
+              (set! r.last-tok nt)
+              (set! r.decode-step (fx+ r.decode-step 1))
+              (when r.stream?
+                (smp-post-emit-token! s r nt))
+              (if (fx>= r.decode-step r.max-tokens)
+                'length
+                (lp (fx+ i 1))))))))))
+
+;;; Execute one coalesced chunk of `K >= 2` concurrent `Looped T=3` requests.
+;;; Returns `(values updated-active ok?)`.
+(def (%run-coalesced-chunk! (st : server-state)
+                            (chunk : :list)
+                            (active : :list)
+                            (eos : :fixnum)
+                            (finish-fn : :procedure))
+  (using (s st :- server-state)
+    (let* ((k          (length chunk))
+           (reqs       (list->vector chunk))
+           (peers      (ensure-spec-actor-pool! (fxmin 4 (fxmax 1 k))))
+           (psz        (vector-length peers))
+           (win-cfg    (fxmax 1 (fxmin 7 (self-spec-window))))
+           (comps      (make-vector k #f))
+           (cur-poss   (make-s32vector k 0))
+           (max-ws     (make-s32vector k 0))
+           (draft-vecs (make-vector k #f))
+           (draft-lens (make-s32vector k 0))
+           (n-props    0))
+      ;; Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals.
+      (let fan ((i 0))
+        (when (fx< i k)
+          (let* ((r (:- (vector-ref reqs i) gen-req))
+                 (cur-pos (using (rq r :- gen-req) (fx+ rq.plen rq.decode-step -1)))
+                 (rem-cap (using (rq r :- gen-req)
+                            (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
+                                   (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
+                 (mw (fxmin win-cfg rem-cap)))
+            (s32vector-set! cur-poss i cur-pos)
+            (s32vector-set! max-ws i mw)
+            (vector-set! draft-vecs i (make-s32vector (fxmax 1 mw) 0))
+            (when (fx> mw 0)
+              (set! n-props (fx+ n-props 1))
+              (vector-set! comps i
+                (spec-actor-call-lineage-propose-async!
+                  (:- (vector-ref peers (fxmodulo i psz)) Peer) r mw))))
+          (fan (fx+ i 1))))
+      (record-multi-actor-fanout! n-props)
+      ;; Collect Lineage completions and identify cold requests (`dlen == 0`).
+      (let ((cold-list '()))
+        (let col ((i 0))
+          (when (fx< i k)
+            (let* ((comp (vector-ref comps i))
+                   (pr   (if (Completion? comp)
+                           (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
+                           #f))
+                   (mw   (s32vector-ref max-ws i))
+                   (plen (if (and (pair? pr) (fixnum? (car pr))) (fxmin mw (:- (car pr) :fixnum)) 0))
+                   (pbuf (if (pair? pr) (cdr pr) #f)))
+              (if (and (fx> plen 0) (s32vector? pbuf))
+                (let ((dv (:- (vector-ref draft-vecs i) :s32vector)))
+                  (let cp ((j 0))
+                    (when (fx< j plen)
+                      (s32vector-set! dv j (s32vector-ref pbuf j))
+                      (cp (fx+ j 1))))
+                  (s32vector-set! draft-lens i plen)
+                  (record-lineage-zero-ms-hit! plen))
+                (when (fx> mw 0)
+                  (set! cold-list (cons i cold-list)))))
+            (col (fx+ i 1))))
+        ;; Phase 1.5: Coalesced `B = M` `T=1` batch draft for any cold requests.
+        (when (pair? cold-list)
+          (%coalesced-t1-batch-draft!
+            st reqs (list->vector (reverse cold-list))
+            cur-poss max-ws draft-vecs draft-lens eos)))
+      ;; Phase 2: ONE single coalesced `T=3` GPU verification pass (`B = sum(1 + dlen_i)`).
+      (let* ((reqs-vec       (make-vector k #f))
+             (total-rows     0)
+             (out-stride     9)
+             (out-toks       (make-s32vector (fx* k out-stride) 0))
+             (out-cnts       (make-u32vector k 0))
+             (out-eff-w      (make-u32vector k 0))
+             (out-hashes     (make-u64vector (fx* k out-stride) 0))
+             (out-chosen-lps (make-f64vector (fx* k out-stride) 0.0))
+             (out-top-cnts   (make-s32vector (fx* k out-stride) 0))
+             (out-top-ids    (make-s32vector (fx* k out-stride) 0))
+             (out-top-lps    (make-f64vector (fx* k out-stride) 0.0)))
+        (let bp ((i 0))
+          (when (fx< i k)
+            (let* ((r    (:- (vector-ref reqs i) gen-req))
+                   (cpos (s32vector-ref cur-poss i))
+                   (mw   (s32vector-ref max-ws i))
+                   (dv   (:- (vector-ref draft-vecs i) :s32vector))
+                   (dl   (s32vector-ref draft-lens i)))
+              (set! total-rows (fx+ total-rows (fx+ 1 dl)))
+              ;; `smp-exec-coalesced-spec-wave!` item layout: `#(req cur-pos draft-len draft-s32 draft-off)`
+              (vector-set! reqs-vec i (vector r cpos dl dv 0)))
+            (bp (fx+ i 1))))
+        (let* ((t0  (now-s))
+               (ran (smp-exec-coalesced-spec-wave!
+                      st reqs-vec eos s.deterministic-gemm #f out-stride
+                      out-toks out-cnts out-eff-w out-hashes
+                      out-chosen-lps out-top-cnts out-top-ids out-top-lps 4))
+               (ms  (* (- (now-s) t0) 1000.0)))
+          (if (fx< ran 0)
+            (values active #f)
+            (begin
+              (record-coalesced-self-spec-wave! total-rows)
+              ;; Phase 3: Commit verified tokens & publish prompt-gen seam + slice.
+              (let cm ((i 0 :- :fixnum) (act active :- :list))
+                (if (fx>= i k)
+                  (values act #t)
+                  (let* ((r    (:- (vector-ref reqs i) gen-req))
+                         (acc  (u32vector-ref out-cnts i))
+                         (dr   (u32vector-ref out-eff-w i))
+                         (hits (fxmax 0 (fx- acc 1))))
+                    (using (rq r :- gen-req)
+                      (set! rq.spec-verify-ms (+ rq.spec-verify-ms ms))
+                      (if (fx< acc 1)
+                        (begin
+                          (finish-fn st r 'oom)
+                          (cm (fx+ i 1) (%remove-req-eq r act)))
+                        (begin
+                          (record-self-spec-req-stats! st dr hits acc)
+                          (let ((res (%commit-coalesced-req-tokens!
+                                       st r out-toks (fx* i out-stride) acc eos)))
+                            (when (fx<= rq.decode-step (fxmax 8 acc))
+                              (publish-prompt-gen-seam! r (fxmax 8 acc)))
+                            (when (fx>= acc 2)
+                              (publish-recent-verified-slice! r (fx+ acc 2)))
+                            (if (eq? res 'continue)
+                              (begin
+                                (maybe-publish-stream-chunk! r)
+                                (cm (fx+ i 1) act))
+                              (begin
+                                (finish-fn st r res)
+                                (cm (fx+ i 1) (%remove-req-eq r act))))))))))))))))))
+
+;;; Public Stage XVII-1 entry point: coalesces `R >= 2` concurrent `Looped T=3`
+;;; requests into budget-aware `B = sum(1 + dlen_i)` waves; cleanly delegates
+;;; non-looped (`dynamic`) or single-request waves to `run-multi-actor-spec-batch!`.
+(def (run-coalesced-multi-actor-spec-batch! (st : server-state)
+                                            (elig : :list)
+                                            (active : :list)
+                                            (eos : :fixnum)
+                                            (finish-fn : :procedure))
+  => :list
+  (let ((n (length elig)))
+    (if (or (fx< n 2) (not (string=? (self-spec-mode) "looped")))
+      (run-multi-actor-spec-batch! st elig active eos finish-fn)
+      (using (s st :- server-state)
+        (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
+               (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+               (ssm-cap        (if ssm-decoupled? (c-kont-arena-ssm-capacity s.arena) 0))
+               (ssm-live       (if ssm-decoupled? (c-kont-arena-ssm-live-slots s.arena) 0))
+               (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
+               (budget-mb      (memory-governor-budget-mb))
+               (max-w          (fxmax 1 (fxmin 7 (self-spec-window)))))
+          (let-values (((chunk-lim _row-cap)
+                        (compute-coalesced-chunk-limit
+                          n max-w is-ssm? ssm-decoupled? ssm-free budget-mb
+                          (fxmax s.max-batch s.prefill-chunk))))
+            (let lp ((rem elig :- :list) (act active :- :list))
+              => :list
+              (if (null? rem)
+                act
+                (let take-c ((xs rem :- :list) (cnt chunk-lim :- :fixnum) (acc '() :- :list))
+                  => :list
+                  (if (or (null? xs) (fx<= cnt 0))
+                    (let ((chunk (reverse acc)))
+                      (if (fx< (length chunk) 2)
+                        (lp xs (run-multi-actor-spec-batch! st chunk act eos finish-fn))
+                        (let-values (((act2 ok?) (%run-coalesced-chunk! st chunk act eos finish-fn)))
+                          (let ((act2-list (:- act2 :list)))
+                            (if ok?
+                              (lp xs act2-list)
+                              ;; Fail-closed fallback on transient OOM / slot exhaustion.
+                              (lp xs (run-multi-actor-spec-batch! st chunk act2-list eos finish-fn)))))))
+                    (take-c (cdr xs) (fx- cnt 1) (cons (car xs) acc))))))))))))

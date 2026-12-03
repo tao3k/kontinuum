@@ -20,7 +20,8 @@
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
-        :tao3k/kontinuum/server/self-spec)
+        :tao3k/kontinuum/server/self-spec
+        :tao3k/kontinuum/server/self-spec-coalesced)
 
 (export stage14-spec-slice-amortization-test)
 
@@ -290,6 +291,25 @@
         (lambda ()
           (shutdown-spec-actor-pool!)
           (check (hash-get (self-spec-metrics) "actor_pool_size") => 0))))
+    (test-case "Stage XVII-1: Coalesced Multi-Actor Chunk Cap & Telemetry Contracts"
+      (reset-self-spec-metrics!)
+      ;; Strict 4.5 GB (4608 MiB), W=4 -> row cap 12 -> 2 reqs (10 rows) coalesce in 1 pass!
+      (let-values (((k1 r1) (compute-coalesced-chunk-limit 4 4 #t #t 5 4608 256)))
+        (check k1 => 2)
+        (check r1 => 12))
+      ;; Strict 5.0 GB (5120 MiB), W=4 -> row cap 16 -> 3 reqs (15 rows) coalesce in 1 pass!
+      (let-values (((k2 r2) (compute-coalesced-chunk-limit 4 4 #t #t 5 5120 256)))
+        (check k2 => 3)
+        (check r2 => 16))
+      ;; Decoupled SSM free-slot bottleneck (only 1 free slot) clamps chunk to 1 safely!
+      (let-values (((k3 _r3) (compute-coalesced-chunk-limit 4 4 #t #t 1 5120 256)))
+        (check k3 => 1))
+      (record-coalesced-self-spec-wave! 10)
+      (record-coalesced-t1-draft-step!)
+      (let ((sm (self-spec-metrics)))
+        (check (hash-get sm "coalesced_multi_actor_waves") => 1)
+        (check (hash-get sm "coalesced_multi_actor_rows") => 10)
+        (check (hash-get sm "coalesced_t1_draft_steps") => 1)))
     (test-case "CPU SIMD GQA, Hybrid-SSM & MLA-MoE sliced spec == unsliced spec (0-ULP)"
       (%verify-spec-slice-parity! "cpu" 'gqa)
       (%verify-spec-slice-parity! "cpu" 'hybrid-ssm)

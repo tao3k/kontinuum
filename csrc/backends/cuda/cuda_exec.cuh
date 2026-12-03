@@ -16,6 +16,7 @@
 
 #include "kont_linear_backend.h"
 #include "kont_model_spec.h"
+#include "../../core/looped_depth.h"
 
 #include <pthread.h>
 
@@ -141,6 +142,13 @@ typedef struct {
     int32_t            *d_page_table;
     uint32_t           *d_positions;
     int32_t            *d_tokens;
+    /* Lazily allocated Looped Recurrent Depth scratch (0 B when loop_adapter == NULL) */
+    float              *d_loop_anchor;
+    float              *d_loop_m_prev;
+    float              *d_loop_s_ref;
+    float              *d_loop_cat2h;
+    float              *d_loop_scales;
+    size_t              d_loop_cap_bh;
 } kont_cuda_ctx_t;
 
 #include "cuda_exec_lifecycle.cuh"
@@ -162,6 +170,9 @@ typedef struct {
     uint32_t attn_ran_layer;
     int attn_ran_any;
     int unrolled_plan;
+    int32_t cache_slot_override;
+    const float *next_rms_override;
+    int has_next_rms_override;
 } cuda_vm_ctx_t;
 
 static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *plan_op,
@@ -171,11 +182,12 @@ static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *pla
     cudaStream_t stream = vc->stream;
     const kont_model_t *m = vc->m;
     const kont_layer_weights_t *lw = &m->layers[l];
+    const uint32_t slot_l = (vc->cache_slot_override >= 0) ? (uint32_t)vc->cache_slot_override : l;
     const uint32_t B = vc->B, H = vc->H, KV = vc->KV, F = vc->F;
     const int is_ssm_layer = (vc->is_ssm && m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
-    const float *next_rms = (!is_last_layer)
-        ? m->layers[l + 1u].rms_att
-        : (vc->compute_logits ? m->rms_final : NULL);
+    const float *next_rms = vc->has_next_rms_override
+        ? vc->next_rms_override
+        : ((!is_last_layer) ? m->layers[l + 1u].rms_att : (vc->compute_logits ? m->rms_final : NULL));
 
     if (plan_op && vc->unrolled_plan && vc->is_ssm) {
         if (plan_op->opcode == (uint16_t)KONT_PLAN_OP_SSM_DELTANET && !is_ssm_layer) return KONT_PLAN_VM_ERR;
@@ -213,7 +225,7 @@ static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *pla
             kont_cu_ssm_params_t sp = {
                 vc->n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
                 m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
-                (uint32_t)m->layer_slab_offsets[l], (uint32_t)vc->ssm_ring_on,
+                (uint32_t)m->layer_slab_offsets[slot_l], (uint32_t)vc->ssm_ring_on,
                 (uint64_t)vc->ssm_ring_row_stride_f32, m->rms_eps, ssm_state_mode
             };
             cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
@@ -226,10 +238,10 @@ static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *pla
                                      cc->d_ssm_chain_offsets, cc->d_ssm_chain_rows, sp);
             vc->ssm_layer_slot++;
         } else if (vc->is_mla) {
-            cu_exec_mla_attention_layer(cc, stream, m, lw, l, B, H, vc->slot_b, vc->kv_dt,
+            cu_exec_mla_attention_layer(cc, stream, m, lw, slot_l, B, H, vc->slot_b, vc->kv_dt,
                                         vc->max_pos, vc->use_lineage_mla, vc->lin_tg_rows, vc->lin_n_groups, vc->deterministic_gemm);
         } else {
-            cu_exec_gqa_attention_layer(cc, stream, m, lw, l, B, H, KV, vc->slot_b, vc->kv_dt,
+            cu_exec_gqa_attention_layer(cc, stream, m, lw, slot_l, B, H, KV, vc->slot_b, vc->kv_dt,
                                         vc->is_ssm, vc->use_lineage_gqa, vc->use_splitk_gqa, vc->lin_tg_rows, vc->lin_n_groups, vc->deterministic_gemm);
         }
     } else if (op == KONT_GRAPH_OP_O_PROJ) {
@@ -304,6 +316,85 @@ static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *pla
         }
     }
     return KONT_PLAN_VM_CONT;
+}
+
+static int32_t cuda_ensure_loop_scratch(kont_cuda_ctx_t *cc, uint32_t B, uint32_t H) {
+    const size_t bh = (size_t)B * (size_t)H;
+    if (cc->d_loop_anchor && cc->d_loop_m_prev && cc->d_loop_s_ref &&
+        cc->d_loop_cat2h && cc->d_loop_scales && cc->d_loop_cap_bh >= bh) return 1;
+    cudaFree(cc->d_loop_anchor); cudaFree(cc->d_loop_m_prev); cudaFree(cc->d_loop_s_ref);
+    cudaFree(cc->d_loop_cat2h);  cudaFree(cc->d_loop_scales);
+    cc->d_loop_anchor = cc->d_loop_m_prev = cc->d_loop_s_ref = cc->d_loop_cat2h = cc->d_loop_scales = NULL;
+    cc->d_loop_cap_bh = 0u;
+    if (cudaMalloc((void **)&cc->d_loop_anchor, bh * sizeof(float)) != cudaSuccess ||
+        cudaMalloc((void **)&cc->d_loop_m_prev, bh * sizeof(float)) != cudaSuccess ||
+        cudaMalloc((void **)&cc->d_loop_s_ref,  bh * sizeof(float)) != cudaSuccess ||
+        cudaMalloc((void **)&cc->d_loop_cat2h,  2u * bh * sizeof(float)) != cudaSuccess ||
+        cudaMalloc((void **)&cc->d_loop_scales, (size_t)B * 2u * sizeof(float)) != cudaSuccess) {
+        return 0;
+    }
+    cc->d_loop_cap_bh = bh;
+    return 1;
+}
+
+static int32_t cuda_loop_vm_exec_op(void *vptr, const kont_plan_loop_step_t *step,
+                                    const kont_plan_op_t *op, int32_t gop) {
+    cuda_vm_ctx_t *vc = (cuda_vm_ctx_t *)vptr;
+    kont_cuda_ctx_t *cc = vc->cc;
+    const kont_model_t *m = vc->m;
+    const struct kont_looped_adapter *ad = m->loop_adapter;
+    const size_t bh_bytes = (size_t)vc->B * (size_t)vc->H * sizeof(float);
+    if (!step && op) {
+        switch (op->opcode) {
+            case KONT_PLAN_OP_LOOP_ANCHOR_SAVE:
+                if (op->param0 == 0u)
+                    cudaMemcpyAsync(cc->d_loop_anchor, cc->d_X, bh_bytes, cudaMemcpyDeviceToDevice, vc->stream);
+                else if (op->param0 == 1u)
+                    cudaMemcpyAsync(cc->d_loop_m_prev, cc->d_X, bh_bytes, cudaMemcpyDeviceToDevice, vc->stream);
+                else
+                    cudaMemcpyAsync(cc->d_loop_s_ref, cc->d_loop_m_prev, bh_bytes, cudaMemcpyDeviceToDevice, vc->stream);
+                return KONT_PLAN_VM_CONT;
+            case KONT_PLAN_OP_LOOP_WORKSPACE_ENTER: {
+                const uint32_t pi = (op->param0 < KONT_LOOP_MAX_PASSES) ? op->param0 : 0u;
+                cu_launch_looped_ws_0ulp(vc->stream, cc->d_loop_anchor, cc->d_loop_m_prev,
+                                         ad->ws.norm_s, ad->ws.norm_a, cc->d_loop_cat2h, cc->d_loop_scales,
+                                         NULL, ad->ws.gs_eff[pi], ad->ws.gm_eff[pi], cc->d_X, vc->B, vc->H, 0u);
+                return KONT_PLAN_VM_CONT;
+            }
+            case KONT_PLAN_OP_LOOP_CROSS_PASS_MIX: {
+                const uint32_t j  = (op->param0 < ad->n_core) ? op->param0 : 0u;
+                const uint32_t pi = (op->param1 < KONT_LOOP_MAX_PASSES) ? op->param1 : 0u;
+                cu_launch_looped_mixer_combine_0ulp(vc->stream, cc->d_X, NULL,
+                                                    ad->mixers[j].one_plus_dk[pi], ad->mixers[j].g_eff[pi],
+                                                    vc->B, vc->H, 0u);
+                return KONT_PLAN_VM_CONT;
+            }
+            case KONT_PLAN_OP_LOOP_CD_HIDDEN:
+                cu_launch_looped_cd_hidden_0ulp(vc->stream, cc->d_X, cc->d_loop_s_ref,
+                                                cc->d_X, vc->B, vc->H, ad->loop_cd_omega, ad->loop_cd_rms_match);
+                return KONT_PLAN_VM_CONT;
+            default:
+                return KONT_PLAN_VM_CONT;
+        }
+    }
+    if (!step) return KONT_PLAN_VM_CONT;
+    if (!step->fused_rms_prev && (!vc->attn_ran_any || vc->attn_ran_layer != step->cache_slot)) {
+        cu_launch_rmsnorm_0ulp(vc->stream, cc->d_X, m->layers[step->phys_layer].rms_att, cc->d_XB, vc->B, vc->H, m->rms_eps);
+    }
+    vc->cache_slot_override = (int32_t)step->cache_slot;
+    vc->has_next_rms_override = 1;
+    vc->next_rms_override = step->has_next_rms
+        ? m->layers[step->next_rms_layer].rms_att
+        : ((step->is_final_exec && vc->compute_logits) ? m->rms_final : NULL);
+    /* Key `attn_ran_layer` by logical `cache_slot` so core repeats re-run cleanly. */
+    if (vc->attn_ran_any && vc->attn_ran_layer == step->cache_slot && step->phys_layer != step->cache_slot) {
+        vc->attn_ran_layer = step->phys_layer;
+    }
+    int32_t rc = cuda_vm_exec_op(vc, step->phys_layer, op, gop, step->is_final_exec);
+    if (vc->attn_ran_any && vc->attn_ran_layer == step->phys_layer) {
+        vc->attn_ran_layer = step->cache_slot;
+    }
+    return rc;
 }
 
 static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slot,
@@ -494,14 +585,31 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         is_mla, is_ssm, use_lineage_mla, use_lineage_gqa, use_splitk_gqa,
         lin_tg_rows, lin_n_groups, n_ssm_chains, ssm_ring_on,
         ssm_layer_b, ssm_ring_row_stride_f32, deterministic_gemm, eff_logits,
-        0u, 0u, 0, (plan_bc && plan_bc->unrolled_layers) ? 1 : 0
+        0u, 0u, 0, (plan_bc && plan_bc->unrolled_layers) ? 1 : 0,
+        -1, NULL, 0
     };
     kont_plan_vm_stats_t vm_stats;
     int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
     for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) fb_ops[oi] = (int32_t)mspec->layer_ops[oi];
-    if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mspec->layer_op_count,
-                                 sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
-                                 cuda_vm_exec_op, &vm_ctx, &vm_stats)) {
+    if (m->loop_adapter) {
+        const struct kont_looped_adapter *ad = m->loop_adapter;
+        if (!cuda_ensure_loop_scratch(cc, B, H)) return 0;
+        const kont_plan_loop_desc_t ldesc = {
+            ad->core_start, ad->core_end, ad->active_passes, ad->max_passes, ad->coda_lora_layers,
+            (uint8_t)((ad->loop_cd_omega != 0.0f) ? 1u : 0u), (uint8_t)(ad->loop_cd_ref_first ? 1u : 0u),
+            (uint8_t)(bc ? bc->looped_stage_mode : 0u), (uint8_t)0u
+        };
+        if (!kont_plan_vm_exec_looped_range(plan_bc, fb_ops, mspec->layer_op_count, &ldesc,
+                                            sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
+                                            cuda_loop_vm_exec_op, &vm_ctx, &vm_stats)) {
+            return 0;
+        }
+        if (eff_logits && sp.exit_logits && !vm_ctx.next_rms_override) {
+            cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
+        }
+    } else if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mspec->layer_op_count,
+                                        sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
+                                        cuda_vm_exec_op, &vm_ctx, &vm_stats)) {
         return 0;
     }
     bc->spec_op_dispatches += vm_stats.ops_dispatched;

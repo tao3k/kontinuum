@@ -62,6 +62,7 @@
         maybe-publish-stream-chunk!
         publish-req-trajectory!
         publish-recent-verified-slice!
+        publish-prompt-gen-seam!
         run-speculative-decode-step!)
 
 (def (build-kont-response-meta (info : :list) (plen : :fixnum)
