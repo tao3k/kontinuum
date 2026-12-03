@@ -10,7 +10,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types)
 
@@ -148,7 +148,7 @@
                                         (n-tokens : :fixnum)
                                         (dom-key : :string)
                                         (min-parallel : :fixnum := 4)
-                                        (workers : :fixnum := 4))
+                                        (workers : :fixnum := -1))
   => :fixnum
   (let ((seq-blks (c-kont-seq-block-count seq)))
     (if (or (not ds) (fx<= n-tokens 0) (fx<= seq-blks 0))
@@ -157,24 +157,17 @@
              (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 seq-blks)))
         (if (fx<= n-full 0)
           0
-          (let ((rc-s32 (make-s32vector n-full 0)))
-            (if (and (fx>= n-full min-parallel) (fx> workers 1))
-              (begin
-                (fx-counter-add! *disk-smp-persist-waves* 1)
-                (smp-pool-for-each-range!
-                  (ensure-default-smp-pool! workers)
-                  n-full
-                  (lambda (_tid _sbuf lo hi)
-                    (let lp ((b lo))
-                      (when (fx< b hi)
-                        (s32vector-set! rc-s32 b
-                          (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
-                        (lp (fx+ b 1)))))))
-              (let lp ((b 0))
-                (when (fx< b n-full)
-                  (s32vector-set! rc-s32 b
-                    (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
-                  (lp (fx+ b 1)))))
+          (let* ((rc-s32 (make-s32vector n-full 0))
+                 (ran-p? (smp-exec-parallel-range!
+                           'disk-io n-full
+                           (lambda (_tid _sbuf lo hi)
+                             (let lp ((b lo))
+                               (when (fx< b hi)
+                                 (s32vector-set! rc-s32 b
+                                   (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
+                                 (lp (fx+ b 1)))))
+                           min-parallel workers)))
+            (when ran-p? (fx-counter-add! *disk-smp-persist-waves* 1))
             (let lp ((b 0) (written 0) (err? #f))
               (if (fx>= b n-full)
                 (if err? -1 written)
@@ -195,31 +188,24 @@
                                         (n-tokens : :fixnum)
                                         (dom-key : :string)
                                         (min-parallel : :fixnum := 4)
-                                        (workers : :fixnum := 4))
+                                        (workers : :fixnum := -1))
   (if (or (not ds) (fx<= n-tokens 0) (fx<= max-blocks 0))
     (values #f 0)
     (let* ((keys-u8 (make-u8vector (fx* max-blocks 32) 0))
            (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 max-blocks)))
       (if (fx<= n-full 0)
         (values #f 0)
-        (let ((bids-s32 (make-s32vector n-full -1)))
-          (if (and (fx>= n-full min-parallel) (fx> workers 1))
-            (begin
-              (fx-counter-add! *disk-smp-hydrate-waves* 1)
-              (smp-pool-for-each-range!
-                (ensure-default-smp-pool! workers)
-                n-full
-                (lambda (_tid _sbuf lo hi)
-                  (let lp ((b lo))
-                    (when (fx< b hi)
-                      (s32vector-set! bids-s32 b
-                        (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
-                      (lp (fx+ b 1)))))))
-            (let lp ((b 0))
-              (when (fx< b n-full)
-                (s32vector-set! bids-s32 b
-                  (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
-                (lp (fx+ b 1)))))
+        (let* ((bids-s32 (make-s32vector n-full -1))
+               (ran-p?   (smp-exec-parallel-range!
+                           'disk-io n-full
+                           (lambda (_tid _sbuf lo hi)
+                             (let lp ((b lo))
+                               (when (fx< b hi)
+                                 (s32vector-set! bids-s32 b
+                                   (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
+                                 (lp (fx+ b 1)))))
+                           min-parallel workers)))
+          (when ran-p? (fx-counter-add! *disk-smp-hydrate-waves* 1))
           (let ((seq (c-kont-seq-assemble-from-blocks arena max-blocks bids-s32 n-full)))
             (if seq
               (values seq (c-kont-seq-block-count seq))

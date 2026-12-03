@@ -21,6 +21,8 @@
         HardwareConfig.
         KernelDispatchConfig.
         ServingConfig.
+        ConcurrencyConfig.
+        MemoryEnvelopeConfig.
         ProfileBundle.
         slot-schema
         derive-config
@@ -75,11 +77,37 @@
   require-audit-0ulp?: #t
   require-formal-proof?: #f)
 
+(.def ConcurrencyConfig.
+  profile-id: 'default-smp-4
+  pool-workers: 4
+  pool-scratch-cap: 64
+  min-batch-tokenize: 4
+  min-batch-c4-compile: 4
+  min-batch-cold-dfa: 4
+  min-batch-warm-dfa: 64
+  min-batch-sample: 2
+  min-batch-spec-verify: 2
+  kv-slice-slabs: 192
+  io-prefetch-lanes: 1
+  cont-vm-quanta-per-tick: 1)
+
+(.def MemoryEnvelopeConfig.
+  profile-id: 'mem-unbounded
+  max-unified-mb: 0
+  soft-pct: 80
+  hard-pct: 92
+  crit-pct: 98
+  probe-interval-ms: 250
+  preempt-on-hard?: #t
+  rolling-cold-layers: 0)
+
 (.def ProfileBundle.
   model-profile: ModelConfig.
   hardware-profile: HardwareConfig.
   kernel-profile: KernelDispatchConfig.
   serving-profile: ServingConfig.
+  concurrency-profile: ConcurrencyConfig.
+  memory-envelope: MemoryEnvelopeConfig.
   governance-floor: (.o require-poo-contract?: #t
                         require-audit-0ulp?: #f
                         require-formal-proof?: #f)
@@ -131,6 +159,12 @@
      ((element? ServingProfileContract base-cfg)
       (unless (element? ServingProfileContract derived)
         (error "Derived ServingConfig violated contract" (diagnose ServingProfileContract derived))))
+     ((element? ConcurrencyProfileContract base-cfg)
+      (unless (element? ConcurrencyProfileContract derived)
+        (error "Derived ConcurrencyConfig violated contract" (diagnose ConcurrencyProfileContract derived))))
+     ((element? MemoryEnvelopeContract base-cfg)
+      (unless (element? MemoryEnvelopeContract derived)
+        (error "Derived MemoryEnvelopeConfig violated contract" (diagnose MemoryEnvelopeContract derived))))
      ((element? ProfileBundleContract base-cfg)
       (unless (element? ProfileBundleContract derived)
         (error "Derived ProfileBundle violated contract" (diagnose ProfileBundleContract derived)))))
@@ -144,6 +178,8 @@
          (hp (.@ bundle hardware-profile))
          (kp (.@ bundle kernel-profile))
          (sp (.@ bundle serving-profile))
+         (cp (.@ bundle concurrency-profile))
+         (me (.@ bundle memory-envelope))
          (fl (.@ bundle governance-floor))
          (m-desc (model-profile-desc
                    (.@ mp profile-id) (.@ mp family)
@@ -163,25 +199,63 @@
                    (.@ sp prefill-chunk-tokens) (.@ sp tier3-enabled?)
                    (.@ sp ssm-ring-max-mib) (.@ sp reserved-active-ssm-slots)
                    (.@ sp require-poo-contract?) (.@ sp require-audit-0ulp?)
-                   (.@ sp require-formal-proof?))))
+                   (.@ sp require-formal-proof?)))
+         (c-desc (make-concurrency-profile-desc
+                   (.@ cp profile-id) (.@ cp pool-workers) (.@ cp pool-scratch-cap)
+                   (.@ cp min-batch-tokenize) (.@ cp min-batch-c4-compile)
+                   (.@ cp min-batch-cold-dfa) (.@ cp min-batch-warm-dfa)
+                   (.@ cp min-batch-sample) (.@ cp min-batch-spec-verify)
+                   (.@ cp kv-slice-slabs) (.@ cp io-prefetch-lanes)
+                   (.@ cp cont-vm-quanta-per-tick)))
+         (e-desc (make-memory-envelope-desc
+                   (.@ me profile-id) (.@ me max-unified-mb)
+                   (.@ me soft-pct) (.@ me hard-pct) (.@ me crit-pct)
+                   (.@ me probe-interval-ms) (.@ me preempt-on-hard?)
+                   (.@ me rolling-cold-layers))))
     (compose-runtime-profile
       m-desc h-desc (.@ kp dispatch-rules) s-desc
       (.@ fl require-poo-contract?)
       (.@ fl require-audit-0ulp?)
       (.@ fl require-formal-proof?)
       (.@ bundle actual-ssm-pool-slots)
-      (.@ bundle generation))))
+      (.@ bundle generation)
+      c-desc
+      e-desc)))
 
-;; Safe online hot-swap patch on a bundle's serving config (enforces hot-swappable? + Band-5 floor).
+(def (filter-patch-by-axes (patch-alist : :list) (axes : :list)) => :list
+  (filter (lambda (entry)
+            (let ((m (profile-slot-schema-lookup (car entry))))
+              (and m (memq (profile-slot-meta-axis m) axes))))
+          patch-alist))
+
+;; Safe online hot-swap patch across serving, concurrency, and memory-envelope configs
+;; (enforces hot-swappable? + contract constraints + Band-5 monotonic floor).
 (def (patch-bundle bundle (patch-alist : :list))
   (unless (element? ProfileBundleContract bundle)
     (error "Invalid ProfileBundle config" (diagnose ProfileBundleContract bundle)))
   (let ((res (validate-profile-patch-alist patch-alist #t)))
     (unless (eq? res 'ok)
       (error "Hot-swap tuning patch rejected" res)))
-  (let* ((next-srv (derive-config (.@ bundle serving-profile) patch-alist))
-         (next-gen (fx+ (.@ bundle generation) 1))
-         (next-b   (.mix (.o serving-profile: next-srv generation: next-gen) bundle)))
-    ;; Validate lowered runtime profile fail-closed before returning next generation.
-    (lower-bundle next-b)
+  (let* ((srv-patch  (filter-patch-by-axes patch-alist '(serving assurance)))
+         (conc-patch (filter-patch-by-axes patch-alist '(concurrency)))
+         (mem-patch  (filter-patch-by-axes patch-alist '(memory-envelope)))
+         (next-srv   (if (null? srv-patch)
+                       (.@ bundle serving-profile)
+                       (derive-config (.@ bundle serving-profile) srv-patch)))
+         (next-conc  (if (null? conc-patch)
+                       (.@ bundle concurrency-profile)
+                       (derive-config (.@ bundle concurrency-profile) conc-patch)))
+         (next-mem   (if (null? mem-patch)
+                       (.@ bundle memory-envelope)
+                       (derive-config (.@ bundle memory-envelope) mem-patch)))
+         (next-gen   (fx+ (.@ bundle generation) 1))
+         (next-b     (.mix (.o serving-profile: next-srv
+                               concurrency-profile: next-conc
+                               memory-envelope: next-mem
+                               generation: next-gen)
+                           bundle))
+         (cp         (lower-bundle next-b))
+         (chk        (validate-compiled-runtime-profile cp)))
+    (unless (eq? chk 'ok)
+      (error "Lowered hot-swap bundle rejected fail-closed" chk))
     next-b))

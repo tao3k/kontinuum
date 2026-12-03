@@ -1,0 +1,312 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Zero-POO AOT Unified Concurrency & Memory-Envelope Profile Core
+;;; (`profiles/inference-profiles/concurrency-core.ss`, ADR-0059 Stage X-1):
+;;;
+;;;   Pure typed Gerbil records, slot schemas, domain/watermark validators,
+;;;   hot-swap patch appliers, and canonical FNV-64 digest mixers governing:
+;;;     1. `concurrency-profile-desc` — unified Scheme True-SMP pool sizing,
+;;;        per-workload parallel fanout cutoffs, HBM<->DRAM slice budget,
+;;;        async IO/F_RDADVISE lane count, and Continuation VM wave quanta.
+;;;     2. `memory-envelope-desc` — 4G--5G (`4096--5120 MiB`) unified RAM
+;;;        budget, monotonic `soft < hard < crit` watermarks, probe cadence,
+;;;        SRFI-226 hard-watermark fiber preemption toggle, and rolling cold-
+;;;        layer window size.
+;;;
+;;;   Strictly ZERO `:clan/poo/*` imports and ZERO `Any`/`:t` types so this
+;;;   module compiles directly into AOT True-SMP `kontinuum-serve` AND is
+;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
+;;;   `profiles/inference-profiles/{types,poo-profiles}.ss`.
+
+(export (struct-out concurrency-profile-desc)
+        (struct-out memory-envelope-desc)
+        +ref-concurrency-default+
+        +ref-concurrency-27b-m2pro+
+        +ref-mem-envelope-unbounded+
+        +ref-mem-envelope-27b-4g+
+        +ref-mem-envelope-27b-5g+
+        concurrency-slot-schema-specs
+        memory-envelope-slot-schema-specs
+        validate-concurrency-profile-desc
+        validate-memory-envelope-desc
+        apply-concurrency-patch-alist
+        apply-memory-envelope-patch-alist
+        concurrency-policy-cutoff
+        concurrency-policy-should-parallelize?
+        mix-concurrency-profile-fnv64
+        mix-memory-envelope-fnv64
+        concurrency-profile-desc->sexpr
+        memory-envelope-desc->sexpr)
+
+(def +cc-fnv64-prime+ 1099511628211)
+(def +cc-u64-mask+    #xffffffffffffffff)
+(def +cc-u32-mask+    #xffffffff)
+
+(def (cc-fnv64-mix-u32 (h : :integer) (v : :integer)) => :integer
+  (bitwise-and (* (bitwise-xor h (bitwise-and v +cc-u32-mask+)) +cc-fnv64-prime+)
+               +cc-u64-mask+))
+
+;;; =========================================================================
+;;; 1. Typed Zero-POO Concurrency & Memory-Envelope Descriptors
+;;; =========================================================================
+
+(defstruct concurrency-profile-desc
+  ((id                     : :symbol)
+   (pool-workers           : :fixnum)
+   (pool-scratch-cap       : :fixnum)
+   (min-batch-tokenize     : :fixnum)
+   (min-batch-c4-compile   : :fixnum)
+   (min-batch-cold-dfa     : :fixnum)
+   (min-batch-warm-dfa     : :fixnum)
+   (min-batch-sample       : :fixnum)
+   (min-batch-spec-verify  : :fixnum)
+   (kv-slice-slabs         : :fixnum)
+   (io-prefetch-lanes      : :fixnum)
+   (cont-vm-quanta-per-tick : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#concurrency-profile-desc)
+
+(defstruct memory-envelope-desc
+  ((id                  : :symbol)
+   (max-unified-mb      : :fixnum)
+   (soft-pct            : :fixnum)
+   (hard-pct            : :fixnum)
+   (crit-pct            : :fixnum)
+   (probe-interval-ms   : :fixnum)
+   (preempt-on-hard?    : :boolean)
+   (rolling-cold-layers : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#memory-envelope-desc)
+
+;;; Canonical defaults preserving silicon-calibrated M2 Pro cutoffs (ADR-0043..0059).
+(def +ref-concurrency-default+
+  (make-concurrency-profile-desc
+    'default-smp-4
+    4    ;; pool-workers (1..32)
+    64   ;; pool-scratch-cap (16..4096)
+    4    ;; min-batch-tokenize
+    4    ;; min-batch-c4-compile
+    4    ;; min-batch-cold-dfa
+    64   ;; min-batch-warm-dfa
+    2    ;; min-batch-sample
+    2    ;; min-batch-spec-verify
+    192  ;; kv-slice-slabs (0 disables slicing)
+    1    ;; io-prefetch-lanes (0..4)
+    1))  ;; cont-vm-quanta-per-tick (1..16)
+
+(def +ref-concurrency-27b-m2pro+
+  (make-concurrency-profile-desc
+    'm2pro-27b-smp-8
+    8 128 4 4 4 64 2 2 128 2 2))
+
+(def +ref-mem-envelope-unbounded+
+  (make-memory-envelope-desc
+    'mem-unbounded 0 80 92 98 250 #t 0))
+
+(def +ref-mem-envelope-27b-4g+
+  (make-memory-envelope-desc
+    'mem-27b-4g 4096 80 92 98 150 #t 12))
+
+(def +ref-mem-envelope-27b-5g+
+  (make-memory-envelope-desc
+    'mem-27b-5g 5120 82 92 98 200 #t 0))
+
+;;; =========================================================================
+;;; 2. Slot Schema Specs (Consumed by `runtime-core.ss` into `profile-slot-meta`)
+;;; =========================================================================
+
+;;; Each tuple: `(name axis value-type domain unit combiner hot-swappable? doc)`.
+(def (concurrency-slot-schema-specs) => :list
+  '((pool-workers concurrency range (1 32) "threads" exclusive #f
+     "Persistent zero-alloc Gambit-SMP worker pool lane count")
+    (pool-scratch-cap concurrency range (16 4096) "elems" exclusive #f
+     "Pre-allocated per-lane s32vector scratch capacity")
+    (min-batch-tokenize concurrency range (1 256) "reqs" exclusive #t
+     "Minimum request batch size for parallel BPE tokenization & prefix hashing")
+    (min-batch-c4-compile concurrency range (1 256) "reqs" exclusive #t
+     "Minimum request batch size for parallel C4 Graph-KV compilation")
+    (min-batch-cold-dfa concurrency range (1 256) "reqs" exclusive #t
+     "Minimum batch size for parallel cold Byte-DFA mask compilation")
+    (min-batch-warm-dfa concurrency range (1 512) "reqs" exclusive #t
+     "Minimum batch size for parallel warm cached Byte-DFA intersection")
+    (min-batch-sample concurrency range (1 256) "reqs" exclusive #t
+     "Minimum host-sampled rows for parallel 152k/248k vocab sampling")
+    (min-batch-spec-verify concurrency range (1 256) "reqs" exclusive #t
+     "Minimum requests for parallel 3-pass coalesced speculative verification")
+    (kv-slice-slabs concurrency range (0 2048) "slabs" exclusive #t
+     "Bounded HBM<->DRAM copy slice budget per wave (0 disables slicing)")
+    (io-prefetch-lanes concurrency range (0 4) "threads" exclusive #f
+     "Unified Lane B async IO & F_RDADVISE cold-layer prefetch worker lanes")
+    (cont-vm-quanta-per-tick concurrency range (1 16) "quanta" exclusive #t
+     "Continuation VM cooperative wave quantum budget per scheduler tick")))
+
+(def (memory-envelope-slot-schema-specs) => :list
+  '((max-unified-mb memory-envelope range (0 1048576) "MiB" exclusive #t
+     "Total unified RAM envelope ceiling (0 = unbounded; 4096/5120 for 27B 4G-5G)")
+    (soft-pct memory-envelope range (50 95) "pct" exclusive #t
+     "Tier-1 soft reclamation watermark percentage")
+    (hard-pct memory-envelope range (51 98) "pct" exclusive #t
+     "Tier-2 hard reclamation & delimited-continuation preemption watermark")
+    (crit-pct memory-envelope range (52 100) "pct" exclusive #t
+     "Tier-3 critical fail-closed HTTP 503 backpressure watermark")
+    (probe-interval-ms memory-envelope range (10 5000) "ms" exclusive #t
+     "Normal-regime unified memory probe throttle interval")
+    (preempt-on-hard? memory-envelope boolean (#f #t) "bool" exclusive #t
+     "Suspend low-priority SRFI-226 fibers cleanly when pressure reaches hard watermark")
+    (rolling-cold-layers memory-envelope range (0 128) "layers" exclusive #t
+     "Tail layer count streamed via overlapped F_RDADVISE + MADV_DONTNEED (0 = full hot)")))
+
+;;; =========================================================================
+;;; 3. Fail-Closed Validation, Patching, Dispatch Lookup & FNV-64 Mixing
+;;; =========================================================================
+
+(def (validate-concurrency-profile-desc (c : concurrency-profile-desc))
+  (using (p c :- concurrency-profile-desc)
+    (cond
+      ((or (fx< p.pool-workers 1) (fx> p.pool-workers 32))
+       (list 'invalid 'invalid-pool-workers "pool-workers must be in [1, 32]"))
+      ((or (fx< p.pool-scratch-cap 16) (fx> p.pool-scratch-cap 4096))
+       (list 'invalid 'invalid-pool-scratch-cap "pool-scratch-cap must be in [16, 4096]"))
+      ((or (fx< p.min-batch-tokenize 1) (fx> p.min-batch-tokenize 256)
+           (fx< p.min-batch-c4-compile 1) (fx> p.min-batch-c4-compile 256)
+           (fx< p.min-batch-cold-dfa 1) (fx> p.min-batch-cold-dfa 256)
+           (fx< p.min-batch-warm-dfa 1) (fx> p.min-batch-warm-dfa 512)
+           (fx< p.min-batch-sample 1) (fx> p.min-batch-sample 256)
+           (fx< p.min-batch-spec-verify 1) (fx> p.min-batch-spec-verify 256))
+       (list 'invalid 'invalid-batch-cutoff "min-batch-* cutoffs out of range"))
+      ((or (fx< p.kv-slice-slabs 0) (fx> p.kv-slice-slabs 2048))
+       (list 'invalid 'invalid-kv-slice-slabs "kv-slice-slabs must be in [0, 2048]"))
+      ((or (fx< p.io-prefetch-lanes 0) (fx> p.io-prefetch-lanes 4))
+       (list 'invalid 'invalid-io-prefetch-lanes "io-prefetch-lanes must be in [0, 4]"))
+      ((or (fx< p.cont-vm-quanta-per-tick 1) (fx> p.cont-vm-quanta-per-tick 16))
+       (list 'invalid 'invalid-cont-vm-quanta "cont-vm-quanta-per-tick must be in [1, 16]"))
+      (else 'ok))))
+
+(def (validate-memory-envelope-desc (m : memory-envelope-desc))
+  (using (e m :- memory-envelope-desc)
+    (cond
+      ((or (fx< e.max-unified-mb 0) (fx> e.max-unified-mb 1048576))
+       (list 'invalid 'invalid-max-unified-mb "max-unified-mb must be in [0, 1048576]"))
+      ((or (fx< e.soft-pct 50) (fx> e.soft-pct 95)
+           (fx< e.hard-pct 51) (fx> e.hard-pct 98)
+           (fx< e.crit-pct 52) (fx> e.crit-pct 100))
+       (list 'invalid 'invalid-watermark-range "memory watermarks out of valid bounds"))
+      ((not (and (fx< e.soft-pct e.hard-pct) (fx< e.hard-pct e.crit-pct)))
+       (list 'invalid 'non-monotonic-watermarks "watermarks must satisfy soft < hard < crit"))
+      ((or (fx< e.probe-interval-ms 10) (fx> e.probe-interval-ms 5000))
+       (list 'invalid 'invalid-probe-interval "probe-interval-ms must be in [10, 5000]"))
+      ((or (fx< e.rolling-cold-layers 0) (fx> e.rolling-cold-layers 128))
+       (list 'invalid 'invalid-rolling-cold-layers "rolling-cold-layers must be in [0, 128]"))
+      (else 'ok))))
+
+(def (apply-concurrency-patch-alist (base : concurrency-profile-desc) (patch : :list))
+  => concurrency-profile-desc
+  (using (p base :- concurrency-profile-desc)
+    (let ((get (lambda (k defv)
+                 (let ((c (assq k patch)))
+                   (if c (cdr c) defv)))))
+      (make-concurrency-profile-desc
+        p.id
+        (get 'pool-workers p.pool-workers)
+        (get 'pool-scratch-cap p.pool-scratch-cap)
+        (get 'min-batch-tokenize p.min-batch-tokenize)
+        (get 'min-batch-c4-compile p.min-batch-c4-compile)
+        (get 'min-batch-cold-dfa p.min-batch-cold-dfa)
+        (get 'min-batch-warm-dfa p.min-batch-warm-dfa)
+        (get 'min-batch-sample p.min-batch-sample)
+        (get 'min-batch-spec-verify p.min-batch-spec-verify)
+        (get 'kv-slice-slabs p.kv-slice-slabs)
+        (get 'io-prefetch-lanes p.io-prefetch-lanes)
+        (get 'cont-vm-quanta-per-tick p.cont-vm-quanta-per-tick)))))
+
+(def (apply-memory-envelope-patch-alist (base : memory-envelope-desc) (patch : :list))
+  => memory-envelope-desc
+  (using (e base :- memory-envelope-desc)
+    (let ((get (lambda (k defv)
+                 (let ((c (assq k patch)))
+                   (if c (cdr c) defv)))))
+      (make-memory-envelope-desc
+        e.id
+        (get 'max-unified-mb e.max-unified-mb)
+        (get 'soft-pct e.soft-pct)
+        (get 'hard-pct e.hard-pct)
+        (get 'crit-pct e.crit-pct)
+        (get 'probe-interval-ms e.probe-interval-ms)
+        (get 'preempt-on-hard? e.preempt-on-hard?)
+        (get 'rolling-cold-layers e.rolling-cold-layers)))))
+
+(def (concurrency-policy-cutoff (pol : concurrency-profile-desc) (kind : :symbol)) => :fixnum
+  (using (p pol :- concurrency-profile-desc)
+    (case kind
+      ((tokenize)    p.min-batch-tokenize)
+      ((c4-compile)  p.min-batch-c4-compile)
+      ((cold-dfa)    p.min-batch-cold-dfa)
+      ((warm-dfa)    p.min-batch-warm-dfa)
+      ((sample)      p.min-batch-sample)
+      ((spec-verify) p.min-batch-spec-verify)
+      ((disk-io quant verifier) 2)
+      (else          p.min-batch-sample))))
+
+(def (concurrency-policy-should-parallelize? (pol : concurrency-profile-desc)
+                                             (kind : :symbol)
+                                             (count : :fixnum))
+  => :boolean
+  (using (p pol :- concurrency-profile-desc)
+    (and (fx> p.pool-workers 1)
+         (fx>= count (concurrency-policy-cutoff p kind)))))
+
+(def (mix-concurrency-profile-fnv64 (h : :integer) (c : concurrency-profile-desc)) => :integer
+  (using (p c :- concurrency-profile-desc)
+    (let* ((h1 (cc-fnv64-mix-u32 h  p.pool-workers))
+           (h2 (cc-fnv64-mix-u32 h1 p.pool-scratch-cap))
+           (h3 (cc-fnv64-mix-u32 h2 p.min-batch-tokenize))
+           (h4 (cc-fnv64-mix-u32 h3 p.min-batch-c4-compile))
+           (h5 (cc-fnv64-mix-u32 h4 p.min-batch-cold-dfa))
+           (h6 (cc-fnv64-mix-u32 h5 p.min-batch-warm-dfa))
+           (h7 (cc-fnv64-mix-u32 h6 p.min-batch-sample))
+           (h8 (cc-fnv64-mix-u32 h7 p.min-batch-spec-verify))
+           (h9 (cc-fnv64-mix-u32 h8 p.kv-slice-slabs))
+           (h10 (cc-fnv64-mix-u32 h9 p.io-prefetch-lanes)))
+      (cc-fnv64-mix-u32 h10 p.cont-vm-quanta-per-tick))))
+
+(def (mix-memory-envelope-fnv64 (h : :integer) (m : memory-envelope-desc)) => :integer
+  (using (e m :- memory-envelope-desc)
+    (let* ((h1 (cc-fnv64-mix-u32 h  e.max-unified-mb))
+           (h2 (cc-fnv64-mix-u32 h1 e.soft-pct))
+           (h3 (cc-fnv64-mix-u32 h2 e.hard-pct))
+           (h4 (cc-fnv64-mix-u32 h3 e.crit-pct))
+           (h5 (cc-fnv64-mix-u32 h4 e.probe-interval-ms))
+           (h6 (cc-fnv64-mix-u32 h5 (if e.preempt-on-hard? 1 0))))
+      (cc-fnv64-mix-u32 h6 e.rolling-cold-layers))))
+
+(def (concurrency-profile-desc->sexpr (c : concurrency-profile-desc)) => :list
+  (using (p c :- concurrency-profile-desc)
+    `(concurrency-profile
+       (id ,p.id)
+       (pool-workers ,p.pool-workers)
+       (pool-scratch-cap ,p.pool-scratch-cap)
+       (min-batch-tokenize ,p.min-batch-tokenize)
+       (min-batch-c4-compile ,p.min-batch-c4-compile)
+       (min-batch-cold-dfa ,p.min-batch-cold-dfa)
+       (min-batch-warm-dfa ,p.min-batch-warm-dfa)
+       (min-batch-sample ,p.min-batch-sample)
+       (min-batch-spec-verify ,p.min-batch-spec-verify)
+       (kv-slice-slabs ,p.kv-slice-slabs)
+       (io-prefetch-lanes ,p.io-prefetch-lanes)
+       (cont-vm-quanta-per-tick ,p.cont-vm-quanta-per-tick))))
+
+(def (memory-envelope-desc->sexpr (m : memory-envelope-desc)) => :list
+  (using (e m :- memory-envelope-desc)
+    `(memory-envelope
+       (id ,e.id)
+       (max-unified-mb ,e.max-unified-mb)
+       (soft-pct ,e.soft-pct)
+       (hard-pct ,e.hard-pct)
+       (crit-pct ,e.crit-pct)
+       (probe-interval-ms ,e.probe-interval-ms)
+       (preempt-on-hard? ,e.preempt-on-hard?)
+       (rolling-cold-layers ,e.rolling-cold-layers))))

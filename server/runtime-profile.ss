@@ -15,12 +15,16 @@
 (import :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
-        :tao3k/kontinuum/server/serve-types)
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/server/memory-governor)
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!
         reset-server-runtime-profile!
         active-runtime-profile
+        active-concurrency-policy
+        active-memory-envelope
         active-ssm-ring-max-mb
         active-ssm-ring-max-rows
         active-spine-ssm-reserved-slots
@@ -34,12 +38,20 @@
 (def *active-hw-desc* #f)
 (def *active-kernel-rules* '())
 (def *active-serving-desc* #f)
+(def *active-concurrency-desc* +ref-concurrency-default+)
+(def *active-memory-envelope* +ref-mem-envelope-unbounded+)
 (def *active-floor-0ulp?* #f)
 (def *active-ssm-pool-slots* -1)
 (def *runtime-profile-hotswaps* (make-fx-counter 0))
 
 (def (active-runtime-profile)
   *active-runtime-profile*)
+
+(def (active-concurrency-policy) => concurrency-profile-desc
+  *active-concurrency-desc*)
+
+(def (active-memory-envelope) => memory-envelope-desc
+  *active-memory-envelope*)
 
 (def (server-runtime-profile-hotswap-count) => :fixnum
   (fx-counter-ref *runtime-profile-hotswaps*))
@@ -51,9 +63,12 @@
   (set! *active-hw-desc* #f)
   (set! *active-kernel-rules* '())
   (set! *active-serving-desc* #f)
+  (set! *active-concurrency-desc* +ref-concurrency-default+)
+  (set! *active-memory-envelope* +ref-mem-envelope-unbounded+)
   (set! *active-floor-0ulp?* #f)
   (set! *active-ssm-pool-slots* -1)
   (fx-counter-set! *runtime-profile-hotswaps* 0)
+  (smp-exec-reset!)
   (void))
 
 (def (dtype-code->symbol (code : :fixnum)) => :symbol
@@ -167,8 +182,22 @@
                         (if audit? 'serving-audit-0ulp 'serving-fast-commodity)
                         wmode kv-dt ssm-dt spec-w (fxmax 64 s.prefill-chunk)
                         tier3? ring-mib res-slots #t audit? #f))
+           (pool-w    (fxmax 1 (fxmin 32 (env-int "KONTINUUM_SMP_WORKERS" 4))))
+           (kv-slice  (fxmax 0 (fxmin 2048 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
+           (io-lanes  (fxmax 0 (fxmin 4 (env-int "KONTINUUM_IO_PREFETCH_LANES" 1))))
+           (conc-p    (make-concurrency-profile-desc
+                        'live-smp-policy pool-w 64 4 4 4 64 2 2 kv-slice io-lanes 1))
+           (max-mem   (fxmax 0 (env-int "KONTINUUM_MAX_MEM_MB" (memory-governor-budget-mb))))
+           (soft-p    (fxmax 50 (fxmin 95 (env-int "KONTINUUM_MEM_SOFT_PCT" 80))))
+           (hard-p    (fxmax (fx+ soft-p 1) (fxmin 98 (env-int "KONTINUUM_MEM_HARD_PCT" 92))))
+           (crit-p    (fxmax (fx+ hard-p 1) (fxmin 100 (env-int "KONTINUUM_MEM_CRIT_PCT" 98))))
+           (probe-ms  (fxmax 10 (fxmin 5000 (env-int "KONTINUUM_MEM_PROBE_MS" 250))))
+           (roll-cold (fxmax 0 (fxmin 128 (env-int "KONTINUUM_ROLLING_COLD_LAYERS" 0))))
+           (mem-p     (make-memory-envelope-desc
+                        (if (fx> max-mem 0) 'live-mem-bounded 'live-mem-unbounded)
+                        max-mem soft-p hard-p crit-p probe-ms #t roll-cold))
            (cp        (compose-runtime-profile
-                        mp hp rules sp #t audit? #f ssm-cap 1))
+                        mp hp rules sp #t audit? #f ssm-cap 1 conc-p mem-p))
            (chk       (validate-compiled-runtime-profile cp)))
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
@@ -178,13 +207,18 @@
       (set! *active-hw-desc* hp)
       (set! *active-kernel-rules* rules)
       (set! *active-serving-desc* sp)
+      (set! *active-concurrency-desc* conc-p)
+      (set! *active-memory-envelope* mem-p)
       (set! *active-floor-0ulp?* audit?)
       (set! *active-ssm-pool-slots* ssm-cap)
       (set! *active-runtime-profile* cp)
+      (smp-exec-install-policy! conc-p mem-p)
+      (apply-memory-envelope-policy! mem-p)
       cp)))
 
 ;;; Safe atomic self-tuning hot-swap: validates `patch-alist` against `hot-swappable?`
-;;; schema slots, preserves Band-5 monotonic floor, increments generation, and swaps.
+;;; schema slots across serving, concurrency, and memory-envelope axes, preserves
+;;; Band-5 monotonic floor, increments generation, and swaps atomically.
 ;;; Returns `(values #t compiled-profile)` on success or `(values #f error-reason)` fail-closed.
 (def (hotswap-server-runtime-profile! (patch-alist : :list))
   (let ((cur *active-runtime-profile*))
@@ -193,19 +227,23 @@
       (let ((pchk (validate-profile-patch-alist patch-alist #t)))
         (if (not (eq? pchk 'ok))
           (values #f pchk)
-          (let* ((next-sp  (apply-serving-patch-alist *active-serving-desc* patch-alist))
-                 (next-gen (fx+ (compiled-runtime-profile-generation cur) 1))
-                 (next-cp  (compose-runtime-profile
-                             *active-model-desc*
-                             *active-hw-desc*
-                             *active-kernel-rules*
-                             next-sp
-                             #t
-                             *active-floor-0ulp?*
-                             #f
-                             *active-ssm-pool-slots*
-                             next-gen))
-                 (vchk     (validate-compiled-runtime-profile next-cp)))
+          (let* ((next-sp   (apply-serving-patch-alist *active-serving-desc* patch-alist))
+                 (next-conc (apply-concurrency-patch-alist *active-concurrency-desc* patch-alist))
+                 (next-mem  (apply-memory-envelope-patch-alist *active-memory-envelope* patch-alist))
+                 (next-gen  (fx+ (compiled-runtime-profile-generation cur) 1))
+                 (next-cp   (compose-runtime-profile
+                              *active-model-desc*
+                              *active-hw-desc*
+                              *active-kernel-rules*
+                              next-sp
+                              #t
+                              *active-floor-0ulp?*
+                              #f
+                              *active-ssm-pool-slots*
+                              next-gen
+                              next-conc
+                              next-mem))
+                 (vchk      (validate-compiled-runtime-profile next-cp)))
             (if (or (not (eq? vchk 'ok))
                     (not (install-c11-kernel-dispatch-table! next-cp)))
               (values #f (if (eq? vchk 'ok)
@@ -213,7 +251,11 @@
                            vchk))
               (begin
                 (set! *active-serving-desc* next-sp)
+                (set! *active-concurrency-desc* next-conc)
+                (set! *active-memory-envelope* next-mem)
                 (set! *active-runtime-profile* next-cp)
+                (smp-exec-install-policy! next-conc next-mem)
+                (apply-memory-envelope-policy! next-mem)
                 (fx-counter-add! *runtime-profile-hotswaps* 1)
                 (values #t next-cp)))))))))
 
@@ -280,6 +322,17 @@
               ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))
+              ("concurrency_policy" (smp-exec-metrics))
+              ("memory_envelope"
+               (using (e c.memory-envelope :- memory-envelope-desc)
+                 (hash ("id" (symbol->string e.id))
+                       ("max_unified_mb" e.max-unified-mb)
+                       ("soft_pct" e.soft-pct)
+                       ("hard_pct" e.hard-pct)
+                       ("crit_pct" e.crit-pct)
+                       ("probe_interval_ms" e.probe-interval-ms)
+                       ("preempt_on_hard" e.preempt-on-hard?)
+                       ("rolling_cold_layers" e.rolling-cold-layers))))
               ("hot_swappable_slots" (tunable-slot-names)))))))
 
 (def (runtime-profile-metrics-payload)

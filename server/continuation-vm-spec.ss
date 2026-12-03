@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/lineage-pool
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
@@ -291,7 +292,9 @@
                       1.0 0.0 0.0 (vector-ref row-seeds i) (vector-ref row-steps i)
                       top-n %vms-empty-bids %vms-empty-bvals 0))
             (lp (fx+ i 1))))
-        (smp-parallel-sample-batch! s.engine jobs toks clps tcnts tids tlps 2 4)))
+        (smp-parallel-sample-batch!
+          s.engine jobs toks clps tcnts tids tlps
+          (smp-exec-cutoff 'sample) (smp-exec-pool-workers))))
      (need-dense?
       (f64vector-set! %vms-fp64-buf 0 temp)
       (f64vector-set! %vms-fp64-buf 1 top-p)

@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/rollback-engine
@@ -89,11 +90,15 @@
           (mutex-unlock! s.q-mutex)
           (drain-scheduler-exclusive! s)
           (mutex-lock! s.q-mutex))
-        ;; Cooperative wave-granular Continuation VM interleaving: execute at most
-        ;; ONE micro-quantum per scheduler tick even while SSE requests are active!
+        ;; Cooperative wave-granular Continuation VM interleaving governed by POO
+        ;; `ConcurrencyProfile.cont-vm-quanta-per-tick` (default 1, hot-swappable 1..16).
         (when (has-scheduler-wave-quantum? s)
           (mutex-unlock! s.q-mutex)
-          (drain-scheduler-wave-quantum-one! s)
+          (let ((qmax (smp-exec-cont-vm-quanta)))
+            (let qlp ((qi 0 :- :fixnum))
+              (when (and (fx< qi qmax) (has-scheduler-wave-quantum? s))
+                (drain-scheduler-wave-quantum-one! s)
+                (qlp (fx+ qi 1)))))
           (mutex-lock! s.q-mutex))
         (if (server-shutting-down?)
           (begin
@@ -252,7 +257,7 @@
                        (let* ((cand-vec (list->vector cands))
                               (n-cands (vector-length cand-vec))
                               (V (c-kont-model-vocab-size s.model))
-                              (use-smp-bs? (fx>= n-cands 4))
+                              (use-smp-bs? (fx>= n-cands (smp-exec-cutoff 'cold-dfa)))
                               (smp-bs-vec (and use-smp-bs? (make-vector n-cands #f)))
                               (smp-pop-vec (and use-smp-bs? (make-s32vector n-cands -1)))
                               (smp-eligible (and use-smp-bs? (make-vector n-cands #f))))
@@ -287,7 +292,8 @@
                              (when any-constrained?
                                (smp-parallel-stage-step-bitsets!
                                  jobs smp-bs-vec smp-pop-vec V s.tok
-                                 (if any-cold-dfa? 4 64) 4))))
+                                 (smp-exec-cutoff (if any-cold-dfa? 'cold-dfa 'warm-dfa))
+                                 (smp-exec-pool-workers)))))
                          (let ((wave '()))
                            (let slp ((i 0))
                              (when (fx< i n-cands)
@@ -464,7 +470,8 @@
                                         (fill (fx+ idx 1) (fx+ slot 1) (cdr ws)))
                                       (fill (fx+ idx 1) slot (cdr ws)))))))
                             (smp-parallel-sample-batch!
-                              s.engine s-jobs smp-toks smp-clps smp-tcnts smp-tids smp-tlps 2 4)))
+                              s.engine s-jobs smp-toks smp-clps smp-tcnts smp-tids smp-tlps
+                              (smp-exec-cutoff 'sample) (smp-exec-pool-workers))))
                       (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
                         (when (pair? ws)
                           (let ((wv (car ws)))

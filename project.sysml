@@ -36,11 +36,12 @@ package 'Kontinuum' {
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
-            doc /* Unified True-SMP Execution Plane (backend- and format-agnostic): SRFI-226 continuations, unified N:M thread nurseries (:std/sync/nursery, Vyukov :std/sync/channel, zero-hop :std/actor/nursery), Continuous Batching Coalescer (PLAS + Radix-TTL + COW speculative tree), and off-heap linear COW KV/MLA/SSM arenas. */
+            doc /* Unified True-SMP Execution Plane (backend- and format-agnostic): SRFI-226 delimited continuations (sole owner of control flow, suspend/resume, speculative rewind, rollback & preemption), unified N:M thread nurseries (:std/sync/nursery, Vyukov :std/sync/channel, zero-hop :std/actor/nursery), closed-loop 4--5 GB unified memory governor, Continuous Batching Coalescer (PLAS + Radix-TTL + COW speculative tree), and off-heap linear COW KV/MLA/SSM arenas. */
             part 'continuation' : 'YuanxuModule';
             part 'fiberScheduler' : 'YuanxuModule';
             part 'batchCoalescer' : 'YuanxuModule';
             part 'recurrentState' : 'YuanxuModule';
+            part 'memoryGovernor' : 'YuanxuModule';
             part 'inferenceEngine' : 'YuanxuModule';
         }
 
@@ -299,6 +300,18 @@ package 'Kontinuum' {
     requirement <'REQ-PROFILE-DRIVEN-MODULAR-FRAMEWORK'> 'profileDrivenModelKernelRuntimeFramework' : 'KontinuumInvariant' {
         doc /* Onboarding a new model family or retuning an existing model for a hardware/memory tier MUST occur exclusively by authoring or composing declarative Scheme Profiles extending Kontinuum's existing Gerbil-POO C4 object hierarchies (`ModelSpec.`, `DequantProto./AccumProto./EpilogueProto./SiliconTargetProto.`, `BaseTileTarget.`, and `KontinuumProfileRegistry`) lowered at compile/startup time into one FNV-64-signed, ticket-pinned `kont_profile_bundle_t` (weight-binding table, Plan Bytecode, flat kernel dispatch policy table, and bounded runtime policy) executed by a model-blind C11/Metal/CUDA substrate with ZERO `strcmp(arch, ...)` compute switches, ZERO weakening of the Band-5 monotonic governance floor, fail-closed `Audit0ULP` / SRAM / SSM-ring-budget bounds, and strict preservation of `REQ-GATEWAY-ENGINE-SEPARATION` (`Kontinuum.Architecture.ProfileDrivenModelKernelFramework`). */
     }
+    requirement <'REQ-27B-4G-5G-UNIFIED-ENVELOPE'> 'twentySevenBUnifiedMemoryEnvelope' : 'KontinuumInvariant' {
+        doc /* 27B deployment on Apple Silicon macOS Metal MUST sustain long-horizon serving strictly inside a 4.0--5.0 GB (4096--5120 MiB) total unified RAM envelope (`phys_footprint + POSIX mincore() resident mmap pages`) via zero-copy `mmap` Raw `PTQ1_0` (`1.75 bpw`), zero-copy page-aligned Looped overlays, budget-capped decoupled `Q8_0` SSM + `Q8_0` KV pools, closed-loop 3-tier `soft(80%)/hard(92%)/critical(98%)` reclamation (`madvise(MADV_DONTNEED)` with 0-ULP invariance + fail-closed HTTP `503`), and optional overlapped `F_RDADVISE` rolling cold-layer windows (ADR-0059). */
+    }
+    requirement <'REQ-27B-2X-SGLANG-VLLM-METAL'> 'twentySevenBTwoXCompetitiveRoofline' : 'KontinuumInvariant' {
+        doc /* 27B serving on macOS Metal MUST sustain >= 2.0x effective throughput over bandwidth-normalized SGLang/vLLM macOS baselines (`vllm-metal`, `mlx-serve`) by compounding zero-extra-RAM 0-ULP speculation (`tau >= 2.6` via O(1) decoupled-SSM rewind, C4 Lineage draft pool, and Looped Self-Spec) with `BM=4/8` fused `PTQ1_0`/`Q2T` verification, Chunkwise-16 WY AMX DeltaNet, 2-SG `d=256` Flash-GQA, and pure-AST Metal PSO specialization (ADR-0059). */
+    }
+    requirement <'REQ-DELIMITED-CONTINUATION-CONTROL-FLOW'> 'delimitedContinuationControlSovereignty' : 'KontinuumInvariant' {
+        doc /* All non-trivial inference control flow (`if/else` retry/branch, speculative verify/rewind, semantic contract rollback, memory-pressure preemption/suspend/resume, async `F_RDADVISE` cold-layer yield/resume, and multi-branch agent fork/join) MUST be owned exclusively by Scheme SRFI-226 Delimited Continuations (`shift`/`reset` prompts) governed by open Gerbil-POO C4 Profiles, keeping `csrc/` a thin, stateless, table-driven numeric substrate with ZERO hardcoded business control-flow heuristics (ADR-0059). */
+    }
+    requirement <'REQ-UNIFIED-SCHEME-SMP-CONCURRENCY'> 'unifiedSchemeSmpConcurrencyPlane' : 'KontinuumInvariant' {
+        doc /* All Scheme True-SMP concurrent workloads (persistent worker pool, BPE tokenization, C4 DAG compilation, 152k/248k Byte-DFA masking, parallel host sampling, coalesced speculative verification, HBM<->DRAM sliced migration, async `F_RDADVISE` cold-weight prefetch, and Continuation VM wave quanta) MUST be unified under one POO-governed `ConcurrencyProfile.` and Delimited-Continuation cooperative fiber/SMP executor with live hot-swappable policy tuning and zero scattered hardcoded thresholds (ADR-0059). */
+    }
 
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
@@ -307,7 +320,7 @@ package 'Kontinuum' {
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler — includes zero-POO `graph-ir/dag-lowerer.ss` shared between Yuanxu and AOT True-SMP `kontinuum-serve`) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, 64B `kont_dag_desc_t` Core Registry, MLA/DSA/MoE, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,dag-compiler,smp-pool,smp-prep,smp-spec-verify,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + live Scheme Compute DAG compiler + persistent zero-alloc Gambit-SMP worker pool (`smp-pool.ss`) + True-SMP concurrent host prep (`smp-prep.ss`) + Scheme-owned coalesced speculative co-execution (`smp-spec-verify.ss`) + opaque 4-tuple KV scope isolation + C4 Graph-KV + Three-Tier HBM<->DRAM<->Disk KV hierarchy + Byte-DFA/tools + online cut solver; ZERO gateway routing or governance policy per ADR-0015) */ }
+        part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,dag-compiler,runtime-profile,memory-governor,kernel-staging,smp-pool,smp-prep,smp-spec-verify,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,self-spec,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core,continuation-vm}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + POO Runtime Profile & 4--5 GB closed-loop memory governor + pure-AST Metal PSO staging + unified Delimited-Continuation & True-SMP concurrent host/spec/tiering substrate; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (six-layer foundation, Weaver-Kontinuum boundary, Scheme Compute DAG sovereignty & zero-legacy C-ABI, ADR-0002..0038 + ADR-0040..0043 True Gambit-SMP host prep, persistent zero-alloc worker pool & 5.47x tail elimination, pure-Scheme core oracles, portable SMP toolchain sync, live spec-batch parallel staging, shared-reader RWLock lineage pool, direct Scheme-vs-C11 MXFP4/core-ops oracle parity & CBMC 11 harnesses/35 mutants, runtime convergence specs, hybrid SSM SIMD/lineage/rollback, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{funflow,quint,lean,cbmc}/ (Mounts: Proofs.Funflow + Proofs.Quint — filtered out of production build.ss — plus Lean 4 + CBMC C11/PSO + Interface-Mounted PureCAS FunFlow DAG verification) */ }

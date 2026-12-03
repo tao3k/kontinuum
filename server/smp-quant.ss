@@ -14,7 +14,7 @@
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/csrc/ffi)
 
 (export smp-parallel-quant-mxfp4-rows!
@@ -34,7 +34,7 @@
                                      (dst-u8 : :u8vector)
                                      (rows : :fixnum)
                                      (cols : :fixnum)
-                                     (workers : :fixnum := 4)) => :fixnum
+                                     (workers : :fixnum := -1)) => :fixnum
   (if (or (fx<= rows 0)
           (fx<= cols 0)
           (not (fx= (fxand cols 31) 0)))
@@ -44,21 +44,22 @@
       (if (or (< (f32vector-length src-f32) need-f32)
               (< (u8vector-length dst-u8) need-u8))
         0
-        (if (and (fx>= rows 8)
-                 (>= need-f32 65536)
-                 (fx> workers 1))
-          (let ((ok-flag (make-fx-counter 1)))
-            (fx-counter-add! *smp-parallel-quant-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              rows
-              (lambda (_tid _sbuf lo hi)
-                (when (fx< lo hi)
-                  (let ((rc (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 lo hi cols)))
-                    (when (fx= rc 0)
-                      (fx-counter-set! ok-flag 0))))))
-            (fx-counter-ref ok-flag))
-          (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 0 rows cols))))))
+        (let* ((eff-w  (if (fx> workers 0) workers (smp-exec-pool-workers)))
+               (ok-flag (make-fx-counter 1))
+               (ran-p? (if (>= need-f32 65536)
+                         (smp-exec-parallel-range!
+                           'quant rows
+                           (lambda (_tid _sbuf lo hi)
+                             (when (fx< lo hi)
+                               (when (fx= (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 lo hi cols) 0)
+                                 (fx-counter-set! ok-flag 0))))
+                           8 eff-w)
+                         (begin
+                           (when (fx= (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 0 rows cols) 0)
+                             (fx-counter-set! ok-flag 0))
+                           #f))))
+          (when ran-p? (fx-counter-add! *smp-parallel-quant-waves* 1))
+          (fx-counter-ref ok-flag))))))
 
 ;; Persistent-pool Gambit-SMP multi-row universal dtype -> FP32 dequantizer.
 ;; Supports all row-contiguous Kontinuum dtypes (`F32`, `F16`, `BF16`,
@@ -69,7 +70,7 @@
                                      (dst-f32 : :f32vector)
                                      (rows : :fixnum)
                                      (cols : :fixnum)
-                                     (workers : :fixnum := 4)) => :fixnum
+                                     (workers : :fixnum := -1)) => :fixnum
   (if (or (fx<= rows 0)
           (fx<= cols 0)
           (fx< dtype-int 0)
@@ -83,18 +84,19 @@
               (< (u8vector-length src-u8) need-u8)
               (< (f32vector-length dst-f32) need-f32))
         0
-        (if (and (fx>= rows 8)
-                 (>= need-f32 65536)
-                 (fx> workers 1))
-          (let ((ok-flag (make-fx-counter 1)))
-            (fx-counter-add! *smp-parallel-quant-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              rows
-              (lambda (_tid _sbuf lo hi)
-                (when (fx< lo hi)
-                  (let ((rc (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 lo hi cols)))
-                    (when (fx= rc 0)
-                      (fx-counter-set! ok-flag 0))))))
-            (fx-counter-ref ok-flag))
-          (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 0 rows cols))))))
+        (let* ((eff-w  (if (fx> workers 0) workers (smp-exec-pool-workers)))
+               (ok-flag (make-fx-counter 1))
+               (ran-p? (if (>= need-f32 65536)
+                         (smp-exec-parallel-range!
+                           'quant rows
+                           (lambda (_tid _sbuf lo hi)
+                             (when (fx< lo hi)
+                               (when (fx= (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 lo hi cols) 0)
+                                 (fx-counter-set! ok-flag 0))))
+                           8 eff-w)
+                         (begin
+                           (when (fx= (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 0 rows cols) 0)
+                             (fx-counter-set! ok-flag 0))
+                           #f))))
+          (when ran-p? (fx-counter-add! *smp-parallel-quant-waves* 1))
+          (fx-counter-ref ok-flag))))))

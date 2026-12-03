@@ -96,4 +96,45 @@
                  (b-ren        (.mix (.o model-profile: m27b-renamed) bundle))
                  (cp-ren       (lower b-ren)))
             (check (compiled-runtime-profile-bundle-digest cp-ren)
-                   => (compiled-runtime-profile-bundle-digest cp))))))))
+                   => (compiled-runtime-profile-bundle-digest cp)))
+
+          ;; ADR-0059 Stage X-1: ConcurrencyConfig. + MemoryEnvelopeConfig. contracts & multi-axis patch-bundle
+          (let* ((conc-base (.get mod ConcurrencyConfig.))
+                 (mem-base  (.get mod MemoryEnvelopeConfig.))
+                 (conc-8    (derive conc-base '((pool-workers . 8) (kv-slice-slabs . 128) (io-prefetch-lanes . 2))))
+                 (mem-4g    (derive mem-base  '((max-unified-mb . 4096) (soft-pct . 80) (hard-pct . 92) (crit-pct . 98)
+                                                (rolling-cold-layers . 12))))
+                 (b-27b-4g  (.mix (.o concurrency-profile: conc-8
+                                      memory-envelope: mem-4g)
+                                  bundle))
+                 (cp-4g     (lower b-27b-4g)))
+            (check (concurrency-profile-desc-pool-workers
+                     (compiled-runtime-profile-concurrency-policy cp-4g)) => 8)
+            (check (concurrency-profile-desc-kv-slice-slabs
+                     (compiled-runtime-profile-concurrency-policy cp-4g)) => 128)
+            (check (memory-envelope-desc-max-unified-mb
+                     (compiled-runtime-profile-memory-envelope cp-4g)) => 4096)
+            (check (memory-envelope-desc-rolling-cold-layers
+                     (compiled-runtime-profile-memory-envelope cp-4g)) => 12)
+            ;; Multi-axis atomic hot-swap across serving + concurrency + memory-envelope
+            (let* ((b-hot  (patch! b-27b-4g
+                                   '((spec-window . 5)
+                                     (min-batch-cold-dfa . 8)
+                                     (cont-vm-quanta-per-tick . 3)
+                                     (max-unified-mb . 5120)
+                                     (rolling-cold-layers . 0))))
+                   (cp-hot (lower b-hot)))
+              (check (compiled-runtime-profile-spec-window cp-hot) => 5)
+              (check (concurrency-profile-desc-min-batch-cold-dfa
+                       (compiled-runtime-profile-concurrency-policy cp-hot)) => 8)
+              (check (concurrency-profile-desc-cont-vm-quanta-per-tick
+                       (compiled-runtime-profile-concurrency-policy cp-hot)) => 3)
+              (check (memory-envelope-desc-max-unified-mb
+                       (compiled-runtime-profile-memory-envelope cp-hot)) => 5120)
+              (check (memory-envelope-desc-rolling-cold-layers
+                       (compiled-runtime-profile-memory-envelope cp-hot)) => 0))
+            ;; Fail-closed contract checks: non-monotonic watermarks, out-of-range workers, non-hot-swappable slots
+            (check-exception (derive mem-base '((soft-pct . 95) (hard-pct . 92))) error?)
+            (check-exception (derive conc-base '((pool-workers . 0))) error?)
+            (check-exception (patch! b-27b-4g '((pool-workers . 16))) error?)
+            (check-exception (patch! b-27b-4g '((io-prefetch-lanes . 3))) error?)))))))

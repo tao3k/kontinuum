@@ -25,7 +25,7 @@
         :tao3k/kontinuum/csrc/ffi
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types)
@@ -369,22 +369,16 @@
           (lambda ()
             ;; ── Pass 1: Byte-DFA masking + draft prefix pruning ──
           (let ((pass1-failed (make-fx-counter 0))
-                (w1 (if any-dfa? (smp-adaptive-worker-count num-reqs 2 max-workers) 1)))
-            (if (fx= w1 1)
-              (let lp1 ((r 0))
-                (when (fx< r num-reqs)
-                  (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
-                                      max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
-                  (lp1 (fx+ r 1))))
-              (let ((pool (ensure-default-smp-pool! w1)))
-                (smp-pool-for-each-range!
-                 pool num-reqs
-                 (lambda (_tid _sbuf lo hi)
-                   (let lp1 ((r lo))
-                     (when (fx< r hi)
-                       (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
-                                           max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
-                       (lp1 (fx+ r 1))))))))
+                (w1 (if any-dfa? (smp-adaptive-worker-count num-reqs (smp-exec-cutoff 'spec-verify) max-workers) 1)))
+            (smp-exec-parallel-range!
+              'spec-verify num-reqs
+              (lambda (_tid _sbuf lo hi)
+                (let lp1 ((r lo))
+                  (when (fx< r hi)
+                    (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
+                                        max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
+                    (lp1 (fx+ r 1)))))
+              (smp-exec-cutoff 'spec-verify) w1)
             (let ((total-rows 0)
                   (any-dense-logits? (or collect-hash? (fx> n-host-smp 0)))
                   (pack-ok? (fx= (fx-counter-ref pass1-failed) 0)))
@@ -474,38 +468,28 @@
                       -1
                       (begin
                         ;; ── Pass 3: Parallel Persistent-Pool Verification & COW Commit ──
-                        (let* ((w3 (if (fx>= n-host-smp 2)
-                                     (smp-adaptive-worker-count num-reqs 2 max-workers)
+                        (let* ((sv-min (smp-exec-cutoff 'spec-verify))
+                               (w3 (if (fx>= n-host-smp sv-min)
+                                     (smp-adaptive-worker-count num-reqs sv-min max-workers)
                                      1))
-                               (lanes (%ensure-spec-lanes! w3)))
-                          (if (fx= w3 1)
-                            (let ((ls (vector-ref lanes 0)))
-                              (let lp3 ((r 0))
-                                (when (fx< r num-reqs)
-                                  (unless (vector-ref req-unsat r)
-                                    (%pass3-verify-desc!
-                                      eng bctx ls r (vector-ref descs-vec r)
-                                      (s32vector-ref eff-w r) (s32vector-ref row-off r)
-                                      (vector-ref row-masks-vec r) eos collect-hash?
-                                      out-stride out-toks out-cnts out-hashes
-                                      out-chosen-lps out-top-cnts out-top-ids out-top-lps))
-                                  (lp3 (fx+ r 1)))))
-                            (let ((pool (ensure-default-smp-pool! w3)))
-                              (smp-pool-for-each-range!
-                               pool num-reqs
-                               (lambda (tid _sbuf lo hi)
-                                 (let ((ls (vector-ref lanes tid)))
-                                   (let lp3 ((r lo))
-                                     (when (fx< r hi)
-                                       (unless (vector-ref req-unsat r)
-                                         (%pass3-verify-desc!
-                                           eng bctx ls r (vector-ref descs-vec r)
-                                           (s32vector-ref eff-w r) (s32vector-ref row-off r)
-                                           (vector-ref row-masks-vec r) eos collect-hash?
-                                           out-stride out-toks out-cnts out-hashes
-                                           out-chosen-lps out-top-cnts out-top-ids out-top-lps))
-                                       (lp3 (fx+ r 1)))))))))
-                          (when (fx> w3 1)
+                               (lanes (%ensure-spec-lanes! w3))
+                               (ran-p3?
+                                (smp-exec-parallel-range!
+                                  'spec-verify num-reqs
+                                  (lambda (tid _sbuf lo hi)
+                                    (let ((ls (vector-ref lanes tid)))
+                                      (let lp3 ((r lo))
+                                        (when (fx< r hi)
+                                          (unless (vector-ref req-unsat r)
+                                            (%pass3-verify-desc!
+                                              eng bctx ls r (vector-ref descs-vec r)
+                                              (s32vector-ref eff-w r) (s32vector-ref row-off r)
+                                              (vector-ref row-masks-vec r) eos collect-hash?
+                                              out-stride out-toks out-cnts out-hashes
+                                              out-chosen-lps out-top-cnts out-top-ids out-top-lps))
+                                          (lp3 (fx+ r 1))))))
+                                  sv-min w3)))
+                          (when ran-p3?
                             (fx-counter-add! *smp-spec-verify-waves* 1)))
                         ;; Commit each request's accepted COW prefix + optional SSM snapshot.
                         (let ((commit-ok? #t)
@@ -689,21 +673,16 @@
                              next-acc
                              (lp (fx+ i 1))))))))
                 (u32vector-set! out-cnts r-idx acc))))))
-    (if (fx= w 1)
-      (let ((ls (vector-ref lanes 0)))
-        (let lp ((r 0))
-          (when (fx< r n)
-            (verify-one! ls r)
-            (lp (fx+ r 1)))))
-      (let ((pool (ensure-default-smp-pool! w)))
-        (smp-pool-for-each-range!
-         pool n
-         (lambda (tid _sbuf lo hi)
-           (let ((ls (vector-ref lanes tid)))
-             (let lp ((r lo))
-               (when (fx< r hi)
-                 (verify-one! ls r)
-                 (lp (fx+ r 1)))))))))
-    (when (fx> w 1)
-      (fx-counter-add! *smp-spec-verify-waves* 1))
+    (let ((ran-p?
+           (smp-exec-parallel-range!
+             'spec-verify n
+             (lambda (tid _sbuf lo hi)
+               (let ((ls (vector-ref lanes tid)))
+                 (let lp ((r lo))
+                   (when (fx< r hi)
+                     (verify-one! ls r)
+                     (lp (fx+ r 1))))))
+             1 w)))
+      (when ran-p?
+        (fx-counter-add! *smp-spec-verify-waves* 1)))
     w))

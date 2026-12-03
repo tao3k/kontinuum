@@ -28,16 +28,21 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering)
 
 (export reset-memory-governor!
         configure-memory-governor!
+        apply-memory-envelope-policy!
         compute-budgeted-pool-caps
         evaluate-memory-pressure-level
         memory-governor-budget-mb
+        memory-governor-pressure-code
         memory-governor-pressure-level
+        memory-governor-preempt-on-hard?
+        memory-governor-rolling-cold-layers
         memory-governor-admit-allowed?
         memory-governor-set-test-probe!
         memory-governor-tick!
@@ -51,6 +56,8 @@
 (def %gov-hard-pct       (make-atomic-fxbox 92))
 (def %gov-crit-pct       (make-atomic-fxbox 98))
 (def %gov-probe-ms       (make-atomic-fxbox 250))
+(def %gov-preempt-hard   (make-atomic-fxbox 1))
+(def %gov-rolling-layers (make-atomic-fxbox 0))
 (def %gov-level          (make-atomic-fxbox 0))
 (def %gov-phys-mb        (make-atomic-fxbox 0))
 (def %gov-mmap-res-mb    (make-atomic-fxbox 0))
@@ -78,6 +85,8 @@
   (atomic-fxbox-set! %gov-hard-pct 92 (memory-order release))
   (atomic-fxbox-set! %gov-crit-pct 98 (memory-order release))
   (atomic-fxbox-set! %gov-probe-ms 250 (memory-order release))
+  (atomic-fxbox-set! %gov-preempt-hard 1 (memory-order release))
+  (atomic-fxbox-set! %gov-rolling-layers 0 (memory-order release))
   (atomic-fxbox-set! %gov-level 0 (memory-order release))
   (atomic-fxbox-set! %gov-phys-mb 0 (memory-order release))
   (atomic-fxbox-set! %gov-mmap-res-mb 0 (memory-order release))
@@ -115,6 +124,20 @@
     (set-box! %gov-last-probe-ms 0))
   (void))
 
+;;; Atomically apply a POO-compiled `memory-envelope-desc` (startup or live hot-swap).
+(def (apply-memory-envelope-policy! (env : memory-envelope-desc))
+  => :void
+  (using (e env :- memory-envelope-desc)
+    (atomic-fxbox-set! %gov-budget-mb (fxmax 0 e.max-unified-mb) (memory-order release))
+    (atomic-fxbox-set! %gov-soft-pct e.soft-pct (memory-order release))
+    (atomic-fxbox-set! %gov-hard-pct e.hard-pct (memory-order release))
+    (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
+    (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
+    (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
+    (atomic-fxbox-set! %gov-rolling-layers (fxmax 0 e.rolling-cold-layers) (memory-order release))
+    (set-box! %gov-last-probe-ms 0))
+  (void))
+
 (def (memory-governor-set-test-probe! fn)
   => :void
   (set-box! %gov-test-probe-fn fn)
@@ -124,9 +147,21 @@
   => :fixnum
   (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
 
+(def (memory-governor-pressure-code)
+  => :fixnum
+  (atomic-fxbox-ref %gov-level (memory-order acquire)))
+
 (def (memory-governor-pressure-level)
   => :string
   (pressure-code->string (atomic-fxbox-ref %gov-level (memory-order acquire))))
+
+(def (memory-governor-preempt-on-hard?)
+  => :boolean
+  (fx> (atomic-fxbox-ref %gov-preempt-hard (memory-order acquire)) 0))
+
+(def (memory-governor-rolling-cold-layers)
+  => :fixnum
+  (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
 
 (def (memory-governor-admit-allowed?)
   => :boolean
@@ -279,6 +314,8 @@
               ("true_unified_mb" unified-mb)
               ("looped_zero_copy_mb" zc-mb)
               ("pressure_level" (pressure-code->string lvl))
+              ("preempt_on_hard" (memory-governor-preempt-on-hard?))
+              ("rolling_cold_layers" (memory-governor-rolling-cold-layers))
               ("admit_allowed" (or (fx<= budget 0) (fx< lvl 3)))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))

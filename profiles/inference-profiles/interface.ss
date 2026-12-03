@@ -29,6 +29,8 @@
           HardwareConfig.: impl.HardwareConfig.
           KernelDispatchConfig.: impl.KernelDispatchConfig.
           ServingConfig.: impl.ServingConfig.
+          ConcurrencyConfig.: impl.ConcurrencyConfig.
+          MemoryEnvelopeConfig.: impl.MemoryEnvelopeConfig.
           ProfileBundle.: impl.ProfileBundle.
           slot-schema: impl.slot-schema
           derive-config: impl.derive-config

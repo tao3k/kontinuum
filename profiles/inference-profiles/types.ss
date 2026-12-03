@@ -23,6 +23,10 @@
         KernelDispatchProfileConfigType
         ServingProfileContract
         ServingProfileConfigType
+        ConcurrencyProfileContract
+        ConcurrencyProfileConfigType
+        MemoryEnvelopeContract
+        MemoryEnvelopeConfigType
         GovernanceFloorContract
         GovernanceFloorConfigType
         ProfileBundleContract
@@ -129,6 +133,61 @@
            require-audit-0ulp?: Bool
            require-formal-proof?: Bool)))
 
+(define-type (ConcurrencyBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (>= (.@ v pool-workers) 1)
+                    (<= (.@ v pool-workers) 32)
+                    (>= (.@ v pool-scratch-cap) 16)
+                    (<= (.@ v pool-scratch-cap) 4096)
+                    (>= (.@ v io-prefetch-lanes) 0)
+                    (<= (.@ v io-prefetch-lanes) 4)
+                    (>= (.@ v cont-vm-quanta-per-tick) 1)
+                    (<= (.@ v cont-vm-quanta-per-tick) 16))))
+
+(def ConcurrencyProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.concurrency-profile-config
+       constraints: (list ConcurrencyBoundsConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           pool-workers: Integer
+           pool-scratch-cap: Integer
+           min-batch-tokenize: Integer
+           min-batch-c4-compile: Integer
+           min-batch-cold-dfa: Integer
+           min-batch-warm-dfa: Integer
+           min-batch-sample: Integer
+           min-batch-spec-verify: Integer
+           kv-slice-slabs: Integer
+           io-prefetch-lanes: Integer
+           cont-vm-quanta-per-tick: Integer)))
+
+(define-type (MemoryWatermarkConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (>= (.@ v max-unified-mb) 0)
+                    (>= (.@ v soft-pct) 50)
+                    (< (.@ v soft-pct) (.@ v hard-pct))
+                    (< (.@ v hard-pct) (.@ v crit-pct))
+                    (<= (.@ v crit-pct) 100)
+                    (>= (.@ v probe-interval-ms) 10)
+                    (>= (.@ v rolling-cold-layers) 0))))
+
+(def MemoryEnvelopeContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.memory-envelope-config
+       constraints: (list MemoryWatermarkConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           max-unified-mb: Integer
+           soft-pct: Integer
+           hard-pct: Integer
+           crit-pct: Integer
+           probe-interval-ms: Integer
+           preempt-on-hard?: Bool
+           rolling-cold-layers: Integer)))
+
 (define-type (ModelRuntimeConfigType @ Type.)
   .element?: (lambda (x) (element? ModelRuntimeConfigContract x)))
 (define-type (HardwareProfileConfigType @ Type.)
@@ -137,6 +196,10 @@
   .element?: (lambda (x) (element? KernelDispatchProfileContract x)))
 (define-type (ServingProfileConfigType @ Type.)
   .element?: (lambda (x) (element? ServingProfileContract x)))
+(define-type (ConcurrencyProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? ConcurrencyProfileContract x)))
+(define-type (MemoryEnvelopeConfigType @ Type.)
+  .element?: (lambda (x) (element? MemoryEnvelopeContract x)))
 (define-type (GovernanceFloorConfigType @ Type.)
   .element?: (lambda (x) (element? GovernanceFloorContract x)))
 
@@ -148,6 +211,8 @@
            hardware-profile: HardwareProfileConfigType
            kernel-profile: KernelDispatchProfileConfigType
            serving-profile: ServingProfileConfigType
+           concurrency-profile: ConcurrencyProfileConfigType
+           memory-envelope: MemoryEnvelopeConfigType
            governance-floor: GovernanceFloorConfigType
            actual-ssm-pool-slots: Integer
            generation: Integer)))
@@ -167,6 +232,8 @@
                HardwareConfig.: [HardwareProfileConfigType]
                KernelDispatchConfig.: [KernelDispatchProfileConfigType]
                ServingConfig.: [ServingProfileConfigType]
+               ConcurrencyConfig.: [ConcurrencyProfileConfigType]
+               MemoryEnvelopeConfig.: [MemoryEnvelopeConfigType]
                ProfileBundle.: [ProfileBundleConfigType]
                slot-schema:
                  [(.cc Function. inputs: [Symbol] outputs: [SlotSpecList])]

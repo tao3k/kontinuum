@@ -42,6 +42,7 @@
         :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/program-ir/core
@@ -583,8 +584,8 @@
                 (when (and (string? disk-dir) (fx> (string-length disk-dir) 0))
                   (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
-           (_ (start-kv-prefetch-worker!))
            (_ (install-server-runtime-profile! st))
+           (_ (start-kv-prefetch-worker!))
            (_ (install-server-dag! st))
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
@@ -647,7 +648,7 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
-      (shutdown-default-smp-pool!)
+      (smp-exec-shutdown!)
       (sweep-expired-sessions! st #t)
       (c-kont-engine-reclaim-idle-gpu-mem engine)
       (c-kont-arena-trim-dram-pool arena)

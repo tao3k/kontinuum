@@ -1,0 +1,361 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0059: 27B 4--5 GB Unified Memory Envelope, >= 2x SGLang/vLLM macOS Metal Throughput & Delimited-Continuation + POO Control-Flow Sovereignty
+#+DATE: 2026-12-03
+#+STATUS: Stage X-1 Implemented & Verified on a1e3b15 (Stage IX d91aabf + P2 0a4099a + ADR-0060 a1e3b15; Co-Designed with Parallel P3+P4)
+
+* 1. Executive Summary & Architectural Mandate
+
+This ADR formalizes the first-principles physics, five compounding architectural
+levers, and strict Scheme/C separation required to satisfy two simultaneous
+production mandates on Apple Silicon macOS Metal for the 27B main battlefield
+(=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 64L = 48 Gated DeltaNet SSM + 16 GQA,
+=H=5120=, =F=17408=, =V=248320=, =d_k=d_v=128=, and =Looped-Qwen3.8-27B=
+=v3.1/ckpt_200.safetensors= 96L =T=3=):
+
+1. *Stability Mandate (=REQ-27B-4G-5G-UNIFIED-ENVELOPE=)*: Sustain long-horizon
+   27B serving strictly inside a *4.0--5.0 GB (=4096--5120 MiB=)* total unified
+   memory envelope (=phys_footprint + mincore() resident mmap pages=) with zero
+   sawtooth spikes, zero slab leaks (=live_cow_slabs=0 ssm_live_slots=0=), and
+   fail-closed backpressure before macOS Jetsam termination.
+2. *Performance Mandate (=REQ-27B-2X-SGLANG-VLLM-METAL=)*: Sustain *>= 2.0x*
+   higher effective throughput than SGLang / vLLM macOS equivalents
+   (=vllm-metal=, =mlx-serve=, and bandwidth-normalized PrismML =llama.cpp PQ2_0=)
+   across single-stream, concurrent (=K=8=), and looped (=T=3=) 27B workloads.
+3. *Control-Flow & Extensibility Mandate (=REQ-DELIMITED-CONTINUATION-CONTROL-FLOW= & =REQ-UNIFIED-SCHEME-SMP-CONCURRENCY=)*:
+   - *Gerbil-POO C4 Object System (=profiles/inference-profiles/=)* owns *all*
+     declarative model, hardware, memory-envelope, kernel-dispatch, speculative,
+     and concurrency policies, enabling dynamic model-driven self-modification
+     and infinite extension with *zero policy hardcoding in C/csrc/*.
+   - *Delimited Continuations (SRFI-226 =shift=/=reset= / prompts)* own *all*
+     non-trivial execution control flow (=if/else= branch/retry, speculative
+     rewind, memory-pressure suspend/resume, async NVMe cold-layer =F_RDADVISE=
+     yield/resume, semantic plan repair, multi-branch agent fork/join, and
+     unified Scheme True-SMP concurrency).
+   - *C11/Metal/CUDA Substrate (=csrc/=)* remains a thin, stateless, table-driven
+     numeric accelerator executing pure AST-synthesized or certified kernels and
+     O(1) refcounted slab primitives.
+
+* 2. First-Principles Physics Budget (Exact 27B Bytes & Bandwidth)
+
+** 2.1 Exact 27B Weight & Runtime Memory Breakdown
+
+| Component (=Ternary-Bonsai-2.5-27B=) | Raw =PTQ1_0= (=1.75 bpw=) | =.q2t= Sidecar (=2.125 bpw=) | Physical & Architectural Insight |
+|--------------------------------------+---------------------------+------------------------------+----------------------------------|
+| 64L FFN (=3 x 5120 x 17408 x 64=) | =3,743 MB= | =4,545 MB= | 65% of weights; =.q2t= pays *=+802 MB=* bloat solely to unpack 5-trits/byte to 2-bit |
+| 48L GDN SSM (=qkv+z+o= + =w_a/w_b=) | =991 + 94 MB= | =1,203 + 94 MB= | Storing =w_a/w_b= as FP16 instead of FP32 cuts =94 -> 47 MB= |
+| 16L GQA (=q_gate+k+v+o=) | =367 MB= | =445 MB= | — |
+| *64L Transformer Body Subtotal* | *=5,195 MB (4.95 GiB)=* | *=6,287 MB (6.14 GiB)=* | Raw =1.75 bpw= body already sits under *5.0 GiB*! |
+| =tok_embed= (=248320 x 5120=) | =278 MB= on disk (*=<10 MB= resident*) | =278 MB= on disk (*=<10 MB= resident*) | Demand-paged zero-copy =mmap=: a session touches =<1%= of 248k rows |
+| =lm_head= (=248320 x 5120=) | =278 MB= | =338 MB= | Byte-DFA / sparse shortlist avoids scanning cold vocab rows |
+| Runtime dynamic state (KV + SSM + scratch) | =189--358 MB= | =189--358 MB= | Stage IX 4G auto-cap bounds =Q8_0= SSM (=<=9= slots) + =Q8_0= KV to =~250--380 MB= |
+| Optional =Looped T=3= overlay (=ckpt_200=) | =251 MB= BF16 (=~500 MB= FP32) | — | Stage IX Zero-Copy eliminates =~300--450 MB= Metal dupes; native BF16/FP16 saves another =250 MB= |
+
+** 2.2 Bandwidth Roofline vs >= 2x SGLang/vLLM Target (Apple M2 Pro =200 GB/s=)
+
+- Pure serial =B=1= hardware bandwidth ceiling on =200 GB/s= for =5.58 GiB= weights:
+  =200 GB/s / 5.58 GB = 35.8 tok/s= (=27.9 ms/tok= absolute speed of light).
+- Documented competitor baselines (bandwidth-normalized to =200 GB/s= M2 Pro):
+  - =SGLang= macOS / =vllm-metal= / =mlx-serve=: *=~10--13.4 tok/s=* at *=12.1--61 GB=* RAM.
+  - PrismML =llama.cpp PQ2_0=: *=16.8 tok/s=* serial =B=1=.
+  - =mlx-serve= Looped =T=3= (96L): *=5.6 tok/s=* (no MTP, =200 GB/s=) / *=11.21 tok/s=* (M2 Max =400 GB/s=).
+- Therefore, beating SGLang/vLLM by *>= 2.0x* (=26--38+ tok/s= single-stream,
+  =35--50+ tok/s= concurrent =K=8=, =16--22+ tok/s= Looped =T=3=) *inside 4--5 GB*
+  cannot be achieved by naive =B=1= micro-tweaks or naive synchronous SSD paging;
+  it requires compounding five architectural levers unique to Kontinuum.
+
+* 3. The Five Compounding Architectural Levers
+
+** Lever 1: Zero-Extra-RAM 0-ULP Speculation (=tau=2.6--3.5=) + =BM=4/8= Fused Verification
+- SGLang and vLLM require a separate 1.5B--3B draft model (blowing past 4--5 GB)
+  and suffer Hybrid-SSM rollback/memory bugs (=vLLM #53912=, =SGLang #46591=).
+- Kontinuum already owns *zero-extra-RAM* speculation primitives:
+  - O(1) Decoupled-SSM Cross-Block Speculative Rewind (=b5e5343=),
+  - C4 Lineage N-Gram / Suffix Draft Pool (=server/lineage-pool.ss=),
+  - Zero-extra-RAM =T=1 -> T=3= Looped Self-Speculation (=server/self-spec.ss=).
+- Verifying =4--8= draft tokens in a single memory-bound =BM=4/8= forward pass
+  reads weights *once* (=~65--80 ms=) and emits =2.8--3.5= bit-exact tokens,
+  breaking the =B=1= bandwidth wall to *=32--42 tok/s=* (*2.5x--3.2x* vs
+  =vllm-metal=/=mlx-serve=, *2.0x--2.5x* vs PrismML =llama.cpp=) with *0 MB*
+  draft-model RAM.
+
+** Lever 2: Pure-AST Raw =PTQ1_0= (=1.75 bpw=) =BM=4/8= TG-LUT + Direct-A AMX Kernels
+- Today the fastest =BM=4/8= fused SwiGLU/GEMM and =64x32= AMX prefill kernels
+  operate on =.q2t= (=2.125 bpw=, =6.33 GiB=), while raw =PTQ1_0= (=1.75 bpw=,
+  =5.58 GiB=) only has =B=1= TG-LUT (=12.55 tok/s=).
+- Synthesizing *Pure-AST Raw =PTQ1_0= =BM=4/8= TG-LUT* and *Raw =PTQ1_0= =64x32=
+  Direct-A AMX* kernels from Scheme S-expr ASTs (=kernel/tile-pipeline/=):
+  1. Eliminates the *=+768 MiB=* =.q2t= sidecar entirely (bringing active body
+     working set straight down to *=4.95 GiB=*);
+  2. Cuts DRAM weight bytes read per token by *=-18%=* across decode, spec-verify,
+     and prefill.
+
+** Lever 3: Two-Tier 4--5 GB Unified Memory Operating Envelope (Hot-Pinned + Async =F_RDADVISE= Rolling Cold Window)
+- *5.0 GB Envelope (Zero-Page-Fault Full-Speed Mode)*:
+  - Raw =PTQ1_0= (=4.95 GiB= body, =<10 MB= touched =tok_embed=) + FP16 =w_a/w_b=
+    (=47 MB=) + Stage IX budget-capped decoupled =Q8_0= SSM (=<=6= slots =256 MB=)
+    + =Q8_0= paged KV + Zero-Copy =BF16= Looped overlay -> fits inside *=~4.8--5.0 GB=*
+    with *zero NVMe faults* and *=30--45 tok/s=* throughput.
+- *4.0--4.5 GB Tight Envelope (Overlapped Rolling Cold-Layer Window)*:
+  - Keep layers =0..51= hot-pinned (=~3.8--4.0 GB=) and stream cold tail layers
+    =52..63= (=~800 MB=) asynchronously via =fcntl(fd, F_RDADVISE)= overlapped
+    with GPU compute of layers =0..51= (=~65 ms=), immediately advising
+    =madvise(MADV_DONTNEED)= upon layer-window completion.
+  - Because Lever 1 runs speculative verification (=spec_window=6..8=, =tau>=3=),
+    any unmasked NVMe tail latency is amortized across 3--4 emitted tokens,
+    sustaining *=22--30 tok/s=* (*>= 2x* =vllm-metal=/=mlx-serve=) strictly inside
+    *=4.0--4.5 GB=* total unified RAM.
+- *Stage IX Foundation Already Landed (=d91aabf=)*:
+  - Zero-copy page-aligned Looped =T=3= (=looped_depth.c= + =metal_looped_depth.m=),
+  - Exact POSIX =mincore()= resident probe + =madvise(MADV_DONTNEED)= 0-ULP cold-weight
+    eviction (=topology.c= + =metal_mmap_pool.m=),
+  - Closed-loop 3-tier =server/memory-governor.ss= (=80% soft= / =92% hard= /
+    =98% critical= fail-closed HTTP =503= + startup 27B KV/SSM budget capping).
+
+** Lever 4: End-to-End Non-GEMM Fusion & Multi-Branch Shared-Prefix Attention on Apple Silicon Metal
+- Combined landed gains across =172103b= (Chunk16 WY AMX DeltaNet *3.24x*,
+  parallel Conv1d *3.55x*, AMX32 =w_a+w_b= *6.28x*), =2657943= (2-SG all-FP32
+  =d=256= Flash-GQA *5.82x*), =d91aabf= (10th pure-AST promoted PSO
+  =sigmoid_gate_fwht_f32= + =head_rmsnorm_f32= + Radix-4 FWHT: 27B =289x/433x=
+  cut *2.06x* from =22.86 -> 11.10 ms/tok= at =B=1=, =34.27 -> 16.64 ms/tok= at =T=3=),
+  and =a1e3b15= (ADR-0060 27B 0-ULP Lineage-GQA =d=256= + =SUPER32= Cascade:
+  *4.01x--5.98x* attention speedup, eliminating 80--83% of GQA latency at
+  =K=32, 8K+64= from =475.2 -> 79.5 ms= 16L Base / =712.8 -> 119.3 ms= 24L
+  Looped =T=3=).
+- Remaining high-value pure-AST fusions (converging onto P4 Cross-Backend S-expr
+  Emission): =head_rmsnorm + RoPE + Q8_0 KV Scatter= and native =BF16/FP16=
+  Zero-Copy Looped LoRA matvec (halving LoRA memory & BW).
+
+** Lever 5: Delimited Continuations (Control Flow) + Gerbil-POO Profiles (Declarative State) + Unified Scheme True-SMP Concurrency
+This is the *architectural multiplier* that prevents Levers 1--4 from decaying
+into unmaintainable C =if/else= spaghetti:
+
+*** A. Strict Three-Plane Sovereignty
+1. *Gerbil-POO C4 Object System (=profiles/inference-profiles/=)* -- *Sole Owner of Policy & Schema*:
+   - Orthogonal open prototypes:
+     - =ModelProfile.= (weight roles, table-driven GGUF/Safetensors bindings, architecture topology),
+     - =HardwareProfile.= (SRAM cap, RAM budget, silicon target, worker topology),
+     - =KernelDispatchProfile.= (complete flat dispatch table covering *all* ops:
+       =LINEAR=, =FUSED_SWIGLU=, =DELTANET_SSM=, =CONV1D_SSM=, =SSM_AB_PROJ=,
+       =FLASH_GQA=, =NORM_FWHT=, =SIGMOID_GATE_FWHT= -- *zero hardcoded =if (B >= 96)= in C!*),
+     - =MemoryEnvelopeProfile.= (=max_unified_mb= =4096/5120/24576=, watermarks
+       =80/92/98%=, =rolling_cold_layers=, =f_rdadvise_lead_layers=, =bf16_looped?=),
+     - =ConcurrencyProfile.= (unified Scheme True-SMP pool workers, lane caps,
+       cold/warm DFA cutoffs, BPE/C4/sampling/spec-verify cutoffs, HBM<->DRAM slice
+       budget, async =F_RDADVISE= IO worker lanes, Continuation VM wave quantum).
+   - *Model-Driven Self-Optimization*: Runtime telemetry (=true_unified_mb=,
+     =mincore()=, =gpu_active_ms=, =spec_accept_rate=, =batch_size=) feeds an
+     online POO optimizer that derives immutable patched prototypes via =.mix=
+     (=poo-apply-tuning-patch=), validates under Band-5 monotonic governance, and
+     atomically hot-swaps the flat C11 dispatch table + memory envelope + Scheme
+     concurrency parameters with zero restart and zero UAF.
+2. *Delimited Continuations (SRFI-226 =call-with-continuation-prompt= / =shift=/=reset=)* -- *Sole Owner of Control Flow*:
+   - *Zero business =if/else= control-flow state machines in C/csrc*: branching,
+     retries, speculative verification & O(1) COW rewind, semantic contract
+     rollback, memory-pressure preemption/suspend/resume, async NVMe cold-layer
+     =F_RDADVISE= suspend/resume, and multi-branch agent tree search are all
+     expressed as *first-class delimited continuations* in Scheme!
+   - *4--5 GB Synergy*: When a request hits a cold-layer boundary (=layers 52..63=)
+     or a =hard (92%)= memory-pressure watermark, Scheme captures & suspends its
+     delimited continuation cleanly at the exact layer/token boundary, yields the
+     Metal GPU immediately to hot requests while SMP workers run =F_RDADVISE= or
+     evict cold slabs, and resumes the exact continuation with 0-ULP parity once
+     ready -- zero GPU stall, zero C state-machine explosion, zero Jetsam kills!
+3. *Unified Scheme True-SMP Concurrency Substrate*:
+   - Consolidates all 6 fragmented SMP modules (=smp-pool.ss=, =smp-prep.ss=,
+     =smp-spec-verify.ss=, =kv-slice-worker.ss=, =scheduler-core.ss=,
+     =continuation-vm.ss=) plus async =F_RDADVISE= cold-weight prefetch into one
+     POO-governed Delimited-Continuation Fiber + Persistent True-SMP Executor.
+
+* 4. Audit of =0a4099a= (Contract-First POO Profiles & Unified Table-Driven Loader)
+
+Commit =0a4099a= landed P2 directly on top of Stage IX (=d91aabf=), establishing
+the canonical contract-first POO pattern that Stage X extends:
+
+- *Contract-First POO Configs (=profiles/inference-profiles/{types,poo-profiles}.ss=)*:
+  Every profile axis is a plain declarative POO prototype (=ModelConfig.=,
+  =HardwareConfig.=, =KernelDispatchConfig.=, =ServingConfig.=, =ProfileBundle.=)
+  validated by an explicit =:clan/poo/types/object-contract= =ObjectContract.=
+  and lowered into a zero-POO AOT typed struct (=compiled-runtime-profile=).
+- *Zero-C Model Onboarding (=models/profile/= + =models/qwen35/objects.ss=)*:
+  One 38-line POO object (=Qwen35Profile. @ [HybridDeltaNetGQASpec. ModelProfile.]=)
+  simultaneously satisfies =ModelSpecContract=, =ModelProfileContract=, and
+  =ModelRuntimeConfigContract=, lowering into FNV-64-signed lock-free C11
+  =kont_weight_binding_table_t= (=csrc/core/weight_binding.c=, CBMC verified).
+- *Massive C Loader Convergence*: =safetensors_hybrid_ssm.c= (-373L),
+  =safetensors_mla_moe.c= (-260L), =gguf.c= (-194L), and =quant_pack.c= (-132L)
+  converged onto table-driven =safetensors_profile.c= + =weight_binding.c=,
+  maintaining =ZERO_FILES_GE_1000L= repo-wide.
+- *Three Remaining Unification Gaps Exposed by Audit*:
+  1. *Scheme Concurrency Fragmentation (Priority #1)*: 7 separate modules carry
+     scattered thread pools, ad-hoc batch cutoffs, and independent queues
+     (=smp-pool.ss=, =smp-prep.ss=, =smp-spec-verify.ss=, =kv-slice-worker.ss=,
+     =kv-disk-store.ss=, =dfa-tools.ss=, =scheduler-core.ss:286=, =continuation-vm.ss=),
+     while =HardwareConfig.smp-workers= is a single unwired scalar.
+  2. *Memory Envelope & Layer-Slice Boundary*: Stage IX's =server/memory-governor.ss=
+     still reads raw env vars instead of a POO =MemoryEnvelopeConfig.=, and C11
+     forward execution lacks a stateless =(layer_start, layer_end)= slice hook
+     for Scheme Delimited-Continuation cold-layer suspend/resume.
+  3. *Remaining C Dispatch Hardcoding*: =kont_kernel_dispatch_table_t= covers
+     only 2 ops (=LINEAR=, =FUSED_SWIGLU=), leaving 27B thresholds in
+     =metal_hybrid_ssm.m= (=B>=96=, =max_chain_len>=16=, =B in [25..256]=) and
+     =metal_exec.m= outside POO control.
+
+* 5. Priority #1 Specification: Unified Scheme Concurrency Substrate Boundary
+
+** 5.1 Contract-First POO Axis (=ConcurrencyProfileContract= / =ConcurrencyConfig.=)
+
+Extends =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= using
+the exact =ObjectContract.= + zero-POO AOT lowering pattern of =0a4099a=:
+
+| Slot | Domain / Default | Hot-Swappable? | Governs |
+|------+------------------+----------------+---------|
+| =profile-id= | =Symbol= (='default-smp-8=) | no | Identity & provenance |
+| =pool-workers= | =1..32= (default =HardwareConfig.smp-workers=) | no (pool resize on drain) | Persistent zero-alloc Gambit-SMP pool (=server/smp-pool.ss=) |
+| =pool-scratch-cap= | =16..4096= (default =64=) | no | Per-lane pre-allocated =s32vector= scratch |
+| =min-batch-tokenize= | =1..256= (default =4=) | *yes* | =smp-prep.ss= BPE tokenize & prefix-hash fanout |
+| =min-batch-c4-compile= | =1..256= (default =4=) | *yes* | =smp-prep.ss= C4 Graph-KV compilation |
+| =min-batch-cold-dfa= | =1..256= (default =4=) | *yes* | Replaces hardcoded =4= in =scheduler-core.ss:286= & =dfa-tools.ss= |
+| =min-batch-warm-dfa= | =1..512= (default =64=) | *yes* | Replaces hardcoded =64= in =scheduler-core.ss:286= |
+| =min-batch-sample= | =1..256= (default =4=) | *yes* | =smp-prep.ss= & =smp-spec-verify.ss= parallel vocab sampling |
+| =min-batch-spec-verify= | =1..256= (default =2=) | *yes* | =smp-spec-verify.ss= 3-pass coalesced speculative verification |
+| =kv-slice-slabs= | =1..64= (default =8=) | *yes* | =kv-slice-worker.ss= bounded HBM<->DRAM copy slice |
+| =io-prefetch-lanes= | =0..4= (default =1=) | no | Unified async IO lane (Tier-3 disk + =F_RDADVISE= cold-layer prefetch) |
+| =cont-vm-quanta-per-tick= | =1..16= (default =1=) | *yes* | =continuation-vm.ss= cooperative wave quantum budget |
+
+** 5.2 Exact Three-Lane Unified Scheme Concurrency Architecture
+
+All Scheme concurrent execution converges behind *one* zero-POO AOT facade
+(=runtime/concurrency/executor.ss= or =server/smp-executor.ss=) fed by
+=compiled-concurrency-policy= lowered from =ConcurrencyConfig.=:
+
+1. *Lane A -- CPU Data-Parallel Persistent Pool (=smp-exec-parallel-range!=)*:
+   - Backed by =server/smp-pool.ss= (=W-1= persistent OS worker threads + inline
+     caller lane 0, zero per-wave heap allocation, monotone epoch guard).
+   - Every CPU host workload (=smp-prep.ss=, =smp-spec-verify.ss=, =dfa-tools.ss=,
+     =smp-quant.ss=, =scheduler-core.ss=) queries =(concurrency-policy-should-parallelize? kind count)=
+     from the active compiled POO policy instead of duplicating magic constants.
+2. *Lane B -- Unified Non-Blocking Async IO & Memory-Tiering Lane (=smp-exec-io-submit!=)*:
+   - Unifies HBM<->DRAM sliced offload/prefetch (=kv-slice-worker.ss=), Tier-3
+     SHA-256 KV-Cartridge disk persist/hydrate (=kv-disk-store.ss=), and 4--5 GB
+     cold-layer =fcntl(fd, F_RDADVISE)= prefetch onto *one* structured channel +
+     =:std/sync/completion= protocol (zero ad-hoc background threads, zero
+     =(thread-sleep!= anywhere in =server/=).
+3. *Lane C -- SRFI-226 Delimited-Continuation Cooperative Fiber Plane (=runtime/concurrency/control.ss=)*:
+   - Owns *100%* of inference control flow via =call-with-control-prompt= /
+     =shift-to-control-prompt= / =abort-to-control-prompt= + lock-free 3-state
+     =oneshot-guard= (=runtime/continuation/funcs.ss=):
+     - GPU hardware-fence =wake_fd= suspend/resume,
+     - Layer-Range cold-weight =F_RDADVISE= suspend/resume (Section 6),
+     - 92% hard-watermark memory-pressure preemption & 0-ULP resume,
+     - Speculative draft/verify/O(1)-COW-rewind & semantic contract rollback,
+     - Continuation VM multi-branch tree execution.
+
+** 5.3 Hard Boundary Invariants (Scheme vs C11)
+
+- *Scheme Owns*: ALL =if/else= business control flow, thread-pool sizing, batch
+  fanout thresholds, continuation suspend/resume/abort, retry/spec/rollback
+  sequencing, and memory-pressure eviction/preemption decisions.
+- *C11 Owns*: ONLY stateless numeric kernels, lock-free double-buffered policy
+  table reads (=kont_weight_binding_table_t=, =kont_kernel_dispatch_table_t=),
+  O(1) atomic refcounted COW/SSM slabs, and POSIX OS primitives (=mmap=,
+  =mincore=, =madvise=, =fcntl(F_RDADVISE)=, =wake_fd=).
+
+* 6. Layer-Range Continuation Yield Specification (=layer_start .. layer_end=)
+
+** 6.1 Minimal Stateless C11 Layer-Slice ABI (Zero Control Flow in C)
+
+Building directly on the proven =mc->buf_X= persistence already used by
+=bc->looped_stage_mode= in =csrc/backends/metal/metal_hybrid_ssm.m:916-938=:
+
+1. =void kont_batch_set_layer_slice(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end);=
+   - Default =(0, 0)= means full model =[0, n_layers)= with *zero* runtime overhead.
+   - When =layer_end > layer_start= (clamped fail-closed to =<= n_layers=):
+     - =layer_start == 0=: runs =tok_embed= into =mc->buf_X=, then executes
+       layers =[0, layer_end)=.
+     - =layer_start > 0=: skips =tok_embed=, reads persistent =mc->buf_X=,
+       sets =pre_normed = (l > layer_start)= so cross-layer fused
+       =RESIDUAL_RMS_NEXT= never breaks at slice boundaries, and executes layers
+       =[layer_start, layer_end)=.
+     - =layer_end == n_layers=: runs =rms_final + lm_head + argmax= iff
+       =compute_logits != 0=.
+     - *0-ULP Slice Invariance Contract*: Executing =[0, k)= followed by
+       =[k, n_layers)= MUST produce *literal =memcmp == 0=* identical FP32 logits
+       to unsliced =[0, n_layers)= for every valid split =k in [1..n_layers-1]=!
+     - *Looped =T=3= Semantic Slice Alignment*: Valid slice boundaries align
+       with =Prelude [0..core_start)=, =Core pass p [core_start..core_end)=
+       (reusing 16 layers = =~1.25 GB= 3x!), and =Coda [core_end..n_layers)=.
+2. =uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);=
+   - Computes the exact page-aligned byte span of layers =[layer_start, layer_end)=
+     inside read-only file-backed =m->mmap_base= (using tensor offsets recorded
+     at load time) and issues non-blocking macOS =fcntl(fd, F_RDADVISE, &ra)=
+     (or Linux =posix_fadvise(POSIX_FADV_WILLNEED)=). Called exclusively from
+     Scheme's Unified Async IO Lane (Lane B).
+3. =uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);=
+   - Issues =kont_madvise_dontneed_range= on the exact page-aligned byte span
+     of completed cold layers =[layer_start, layer_end)= (skipping any shared
+     global tensors like =rms_final=/=lm_head=). Called by Scheme only after
+     the corresponding GPU ticket completes (=inflight_slots == 0= on that range).
+
+** 6.2 Delimited-Continuation Execution Flow Under 4.0--4.5 GB Envelope
+
+#+begin_example
+  [Scheme %kont-wave-prompt]
+    1. Submit hot slice [0 .. 52) on Metal GPU (async ticket T_hot)
+    2. Concurrently enqueue Lane B IO: kont_engine_prefetch_layer_range(52, 64)
+    3. (shift k) -> yield scheduler cleanly until BOTH T_hot & F_RDADVISE complete
+                    (zero GPU stall; hot requests can interleave freely)
+    4. Resume (k 'cold-ready) -> submit cold slice [52 .. 64) (async ticket T_cold)
+    5. (shift k) -> await T_cold via wake_fd; sample / spec-verify on Lane A
+    6. Enqueue Lane B: kont_engine_evict_layer_range(52, 64) (MADV_DONTNEED)
+    7. If MemoryGovernor hits hard(92%): (shift k) suspends low-priority fibers at
+       exact token/slice boundary until high-priority wave drains -> 0-ULP resume!
+#+end_example
+
+* 7. Phased Stage X Execution Plan & 3-Session Zero-Conflict Ownership Matrix
+
+** 7.1 Parallel Session Ownership Boundaries (Synced to =a1e3b15=)
+
+To prevent merge churn across the three active work sessions on
+=feat/inward-convergence-v2=:
+
+| Active Worktree / Session | Primary Domain & Files Owned | Strictly Avoided by Stage X-1 |
+|---------------------------+------------------------------+-------------------------------|
+| =kontinuum-pr1= (Session A, landed =a1e3b15= ADR-0060) | 27B Metal silicon kernels (=csrc/backends/metal/shaders_*=, =metal_lineage_gqa.m=, =metal_q2t.m=, =metal_exec.m=) | Stage X-1 touches *zero* Metal kernel/shader files |
+| =kontinuum-p1-p2= (Session B, landed =0a4099a= P2, now implementing *P3 + P4*) | *P3*: Unified Plan Bytecode VM (=csrc/core/plan_vm.*= + CPU/Metal/CUDA forward loop convergence); *P4*: Cross-Backend S-expr Kernel Emission (=kernel/tile-pipeline/*=, MSL + CUDA C++) | Stage X-1 touches *zero* C/Metal/CUDA forward loops and *zero* =kernel/tile-pipeline/*= emitters |
+| =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference-profiles/*=), unified Scheme 3-lane executor (=server/smp-executor.ss=), and migrating =server/{smp-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
+
+** 7.2 Phased Delivery Sequence
+
+- *Completed Foundation*: Stage IX (=d91aabf=: 4G--5G governor, zero-copy Looped
+  =T=3=, =mincore=/=MADV_DONTNEED=, 10th AST PSO) + P2 (=0a4099a=: contract-first
+  POO model profiles & unified table-driven GGUF/Safetensors loader) + ADR-0060
+  (=a1e3b15=: 27B 0-ULP Lineage-GQA =d=256= & =SUPER32= Cascade *4.01x--5.98x*).
+- *Stage X-1 (Priority #1 -- Unified Scheme Concurrency Substrate & POO Contracts, 100% Zero-Conflict with P3/P4)*:
+  1. Add =ConcurrencyProfileContract= (=ConcurrencyConfig.=) and
+     =MemoryEnvelopeContract= (=MemoryEnvelopeConfig.=) to
+     =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= and
+     =server/runtime-profile.ss=.
+  2. Introduce unified zero-POO AOT =server/smp-executor.ss= (Lanes A/B/C) and
+     migrate all 6 fragmented SMP/IO modules + =server/memory-governor.ss= onto
+     the single POO-compiled runtime policy (eliminating scattered env/magic
+     constants, with zero edits to =csrc/backends/*= or =kernel/tile-pipeline/*=).
+- *Stage X-2 (Stateless Layer-Range Continuation Yield -- Aligned with P3 Unified Plan Bytecode VM)*:
+  1. Land the OS/mmap range primitives (=kont_engine_prefetch_layer_range= via
+     =F_RDADVISE= & =kont_engine_evict_layer_range= via =MADV_DONTNEED=) in
+     =csrc/core/{topology,registry}.c= + =metal_mmap_pool.m=.
+  2. Hook =(layer_start, layer_end)= directly onto *P3's Unified Plan Bytecode VM*
+     loop (giving CPU, Metal, and CUDA stateless 0-ULP layer-range continuation
+     slicing from ONE shared VM loop instead of duplicating across 3 backends!),
+     and wire SRFI-226 Delimited-Continuation slice suspend/resume + 92%
+     hard-watermark fiber preemption in Scheme.
+- *Stage X-3 (27B >= 2x SGLang/vLLM Silicon Roofline -- Aligned with P4 Cross-Backend S-expr Emission)*:
+  1. Expand =kont_kernel_dispatch_table_t= to cover all 27B ops so zero hardcoded
+     batch thresholds remain in C.
+  2. Emit Pure-AST Raw =PTQ1_0= (=1.75 bpw=) =BM=4/8= TG-LUT & Direct-A AMX
+     kernels + native =BF16/FP16= Zero-Copy Looped overlay through *P4's unified
+     MSL + CUDA C++ S-expr emitter*, proving *4--5 GB* and *>= 2.0x SGLang/vLLM*
+     end-to-end on Apple Silicon Metal.
+

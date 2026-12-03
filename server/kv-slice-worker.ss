@@ -13,7 +13,8 @@
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/serve-types)
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/smp-executor)
 
 (export *kv-pf-chan*
         *kv-pf-hint-ch*
@@ -91,10 +92,13 @@
      (else "cost"))))
 
 ;; Maximum slabs copied per interleaved wave while an SSE/SLA streaming victim is active.
-;; Set `KONTINUUM_KV_SLICE_SLABS=0` to disable slicing (monolithic transfer ablation).
+;; Reads live POO `ConcurrencyProfile.kv-slice-slabs` once installed; falls back to
+;; `KONTINUUM_KV_SLICE_SLABS` (default 192; 0 disables slicing for ablation).
 (def (kv-slice-slabs-config)
   => :fixnum
-  (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))
+  (if (smp-exec-policy-installed?)
+    (smp-exec-kv-slice-slabs)
+    (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
 
 (def (active-has-victim? (active : :list) (now : :integer))
   => :boolean
@@ -128,65 +132,65 @@
                   (fx+ n 1)))))))
   (void))
 
-;; Dedicated SMP background worker executing bounded `'restore-slice` (DRAM->HBM) and
-;; `'offload-slice` (HBM->DRAM) transfers over disjoint slabs (Quint Specs #18 & #23).
+;; Unified Lane B background worker handlers executing bounded `'restore-slice`
+;; (DRAM->HBM) and `'offload-slice` (HBM->DRAM) transfers over disjoint slabs
+;; (ADR-0059 Priority #1: zero ad-hoc unjoined threads).
+(def (%handle-restore-slice-msg! msg)
+  => :void
+  (let* ((ps (:- (vector-ref msg 1) pinned-session))
+         (dst-seq (vector-ref msg 2))
+         (off (vector-ref msg 3))
+         (start-blk (:- (vector-ref msg 4) :fixnum))
+         (cnt (:- (vector-ref msg 5) :fixnum))
+         (tot (:- (vector-ref msg 6) :fixnum))
+         (comp (:- (vector-ref msg 7) Completion))
+         (t0 (now-s))
+         (rc (c-kont-seq-copy-dram-slice dst-seq off start-blk cnt))
+         (dt (* (- (now-s) t0) 1000.0))
+         (end-blk (fxmin tot (fx+ start-blk cnt)))
+         (next-st (if (fx= rc 1)
+                    (if (fx>= end-blk tot) 2 4)
+                    3)))
+    (atom-swap! *kv-pf-bg-copy-ms*
+      (lambda ((cur :- :flonum)) (fl+ cur dt)))
+    (atomic-fxbox-fetch-add! *kv-sliced-restore-slices* 1 (memory-order relaxed))
+    (using (p ps :- pinned-session)
+      (set! p.pf-cursor end-blk)
+      (atomic-fxbox-set! p.pf-state next-st (memory-order release))
+      (completion-post! comp next-st)))
+  (void))
+
+(def (%handle-offload-slice-msg! msg)
+  => :void
+  (let* ((ps (:- (vector-ref msg 1) pinned-session))
+         (off (vector-ref msg 2))
+         (src-seq (vector-ref msg 3))
+         (start-blk (:- (vector-ref msg 4) :fixnum))
+         (cnt (:- (vector-ref msg 5) :fixnum))
+         (tot (:- (vector-ref msg 6) :fixnum))
+         (comp (:- (vector-ref msg 7) Completion))
+         (t0 (now-s))
+         (rc (c-kont-seq-offload-copy-slice off src-seq start-blk cnt))
+         (dt (* (- (now-s) t0) 1000.0))
+         (end-blk (fxmin tot (fx+ start-blk cnt)))
+         (next-st (if (fx>= rc 0)
+                    (if (fx>= end-blk tot) 2 4)
+                    3)))
+    (atom-swap! *kv-pf-bg-copy-ms*
+      (lambda ((cur :- :flonum)) (fl+ cur dt)))
+    (atomic-fxbox-fetch-add! *kv-sliced-offload-slices* 1 (memory-order relaxed))
+    (using (p ps :- pinned-session)
+      (set! p.off-cursor end-blk)
+      (atomic-fxbox-set! p.off-state next-st (memory-order release))
+      (completion-post! comp next-st)))
+  (void))
+
 (def (start-kv-prefetch-worker!)
   => :void
-  (unless *kv-pf-chan*
-    (let ((ch (make-channel 256)))
-      (set! *kv-pf-chan* ch)
-      (spawn
-        (lambda ()
-          (let loop ()
-            (let ((msg (channel-get ch)))
-              (when (vector? msg)
-                (let ((tag (vector-ref msg 0)))
-                  (cond
-                   ((eq? tag 'restore-slice)
-                    (let* ((ps (:- (vector-ref msg 1) pinned-session))
-                           (dst-seq (vector-ref msg 2))
-                           (off (vector-ref msg 3))
-                           (start-blk (:- (vector-ref msg 4) :fixnum))
-                           (cnt (:- (vector-ref msg 5) :fixnum))
-                           (tot (:- (vector-ref msg 6) :fixnum))
-                           (comp (:- (vector-ref msg 7) Completion))
-                           (t0 (now-s))
-                           (rc (c-kont-seq-copy-dram-slice dst-seq off start-blk cnt))
-                           (dt (* (- (now-s) t0) 1000.0))
-                           (end-blk (fxmin tot (fx+ start-blk cnt)))
-                           (next-st (if (fx= rc 1)
-                                      (if (fx>= end-blk tot) 2 4)
-                                      3)))
-                      (atom-swap! *kv-pf-bg-copy-ms*
-                        (lambda ((cur :- :flonum)) (fl+ cur dt)))
-                      (atomic-fxbox-fetch-add! *kv-sliced-restore-slices* 1 (memory-order relaxed))
-                      (using (p ps :- pinned-session)
-                        (set! p.pf-cursor end-blk)
-                        (atomic-fxbox-set! p.pf-state next-st (memory-order release))
-                        (completion-post! comp next-st))))
-                   ((eq? tag 'offload-slice)
-                    (let* ((ps (:- (vector-ref msg 1) pinned-session))
-                           (off (vector-ref msg 2))
-                           (src-seq (vector-ref msg 3))
-                           (start-blk (:- (vector-ref msg 4) :fixnum))
-                           (cnt (:- (vector-ref msg 5) :fixnum))
-                           (tot (:- (vector-ref msg 6) :fixnum))
-                           (comp (:- (vector-ref msg 7) Completion))
-                           (t0 (now-s))
-                           (rc (c-kont-seq-offload-copy-slice off src-seq start-blk cnt))
-                           (dt (* (- (now-s) t0) 1000.0))
-                           (end-blk (fxmin tot (fx+ start-blk cnt)))
-                           (next-st (if (fx>= rc 0)
-                                      (if (fx>= end-blk tot) 2 4)
-                                      3)))
-                      (atom-swap! *kv-pf-bg-copy-ms*
-                        (lambda ((cur :- :flonum)) (fl+ cur dt)))
-                      (atomic-fxbox-fetch-add! *kv-sliced-offload-slices* 1 (memory-order relaxed))
-                      (using (p ps :- pinned-session)
-                        (set! p.off-cursor end-blk)
-                        (atomic-fxbox-set! p.off-state next-st (memory-order release))
-                        (completion-post! comp next-st)))))))
-              (loop)))))))
+  (smp-exec-io-register-handler! 'restore-slice %handle-restore-slice-msg!)
+  (smp-exec-io-register-handler! 'offload-slice %handle-offload-slice-msg!)
+  (smp-exec-start-io-lanes!)
+  (set! *kv-pf-chan* (smp-exec-io-channel))
   (void))
 
 (def (reset-kv-slice-worker-stats!)

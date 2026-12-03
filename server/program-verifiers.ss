@@ -17,7 +17,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-executor
         (only-in :tao3k/kontinuum/server/smp-prep smp-adaptive-worker-count))
 
 (export external-verifier-allowed?
@@ -176,33 +176,22 @@
 ;; `#(passed? reward diagnostic hint-ban-substr elapsed-ms)`.
 (def (smp-verify-candidates-parallel! (vspec : verifier-spec)
                                       (texts-vec : :vector)
-                                      (max-workers : :fixnum := 4))
+                                      (max-workers : :fixnum := -1))
   => :vector
-  (let* ((n (vector-length texts-vec))
-         (out (make-vector n #f)))
-    (cond
-     ((fx= n 0) out)
-     ((or (fx= n 1) (fx<= max-workers 1))
-      (let lp ((i 0 :- :fixnum))
-        (when (fx< i n)
-          (vector-set! out i (verify-single-candidate vspec (:- (vector-ref texts-vec i) :string)))
-          (lp (fx+ i 1))))
-      out)
-     (else
-      (let ((w (smp-adaptive-worker-count n 2 max-workers)))
-        (if (fx<= w 1)
-          (let lp ((i 0 :- :fixnum))
-            (when (fx< i n)
-              (vector-set! out i (verify-single-candidate vspec (:- (vector-ref texts-vec i) :string)))
-              (lp (fx+ i 1))))
-          (begin
-            (atomic-fxbox-fetch-add! %pv-smp-waves 1 (memory-order relaxed))
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! w)
-              n
-              (lambda (_tid _sbuf lo hi)
-                (let lp ((i lo :- :fixnum))
-                  (when (fx< i hi)
-                    (vector-set! out i (verify-single-candidate vspec (:- (vector-ref texts-vec i) :string)))
-                    (lp (fx+ i 1)))))))))
-      out))))
+  (let* ((n     (vector-length texts-vec))
+         (out   (make-vector n #f))
+         (eff-w (if (fx> max-workers 0) max-workers (smp-exec-pool-workers))))
+    (when (fx> n 0)
+      (let* ((w (if (or (fx= n 1) (fx<= eff-w 1)) 1 (smp-adaptive-worker-count n 2 eff-w)))
+             (ran-p?
+              (smp-exec-parallel-range!
+                'verifier n
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((i lo :- :fixnum))
+                    (when (fx< i hi)
+                      (vector-set! out i (verify-single-candidate vspec (:- (vector-ref texts-vec i) :string)))
+                      (lp (fx+ i 1)))))
+                2 w)))
+        (when ran-p?
+          (atomic-fxbox-fetch-add! %pv-smp-waves 1 (memory-order relaxed)))))
+    out))

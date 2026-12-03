@@ -29,6 +29,7 @@
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/continuation-vm
+        :tao3k/kontinuum/server/smp-executor
         (only-in :tao3k/kontinuum/server/smp-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
@@ -174,6 +175,7 @@
             ("ascent_plas_admission" #t)
             ("online_exec_plan" (online-solver-health-plan))
             ("runtime_profile" (runtime-profile-health-payload))
+            ("smp_executor" (smp-exec-metrics))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
@@ -238,6 +240,7 @@
             ("smp_parallel_spec_verify_waves" (smp-parallel-spec-verify-waves-count))
             ("smp_tokenize_waves" (smp-tokenize-waves-count))
             ("smp_c4_compile_waves" (smp-c4-compile-waves-count))
+            ("smp_executor" (smp-exec-metrics))
             ("mode_selector" (mode-selector-metrics))
             ("self_spec" (self-spec-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))

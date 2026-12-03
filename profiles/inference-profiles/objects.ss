@@ -21,6 +21,8 @@
         HardwareConfig.
         KernelDispatchConfig.
         ServingConfig.
+        ConcurrencyConfig.
+        MemoryEnvelopeConfig.
         ProfileBundle.
         slot-schema
         derive-config

@@ -13,7 +13,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
@@ -65,33 +65,31 @@
                                           (vocab-size : :fixnum)
                                           (states-vec : :vector)
                                           (out-popcounts-s32 : :s32vector)
-                                          (min-parallel : :fixnum := 2)
-                                          (workers : :fixnum := 4))
+                                          (min-parallel : :fixnum := -1)
+                                          (workers : :fixnum := -1))
   => :fixnum
   (let ((n (vector-length states-vec)))
     (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx<= n 0))
       0
-      (let ((compile-one!
-             (lambda (idx)
-               (let* ((st (:- (vector-ref states-vec idx) :fixnum))
-                      (bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
-                 (s32vector-set! out-popcounts-s32 idx
-                   (if bs (c-kont-bitset-popcount bs) -1))))))
-        (if (and (fx>= n min-parallel) (fx> workers 1))
-          (begin
-            (atomic-fxbox-fetch-add! %dfa-smp-precompile-waves-cnt 1 (memory-order relaxed))
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
-              (lambda (_tid _sbuf lo hi)
-                (let lp ((idx lo))
-                  (when (fx< idx hi)
-                    (compile-one! idx)
-                    (lp (fx+ idx 1)))))))
-          (let lp ((idx 0))
-            (when (fx< idx n)
-              (compile-one! idx)
-              (lp (fx+ idx 1)))))
+      (let* ((eff-min (if (fx> min-parallel 0) min-parallel (fxmin 2 (smp-exec-cutoff 'cold-dfa))))
+             (eff-w   (if (fx> workers 0) workers (smp-exec-pool-workers)))
+             (compile-one!
+              (lambda (idx)
+                (let* ((st (:- (vector-ref states-vec idx) :fixnum))
+                       (bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
+                  (s32vector-set! out-popcounts-s32 idx
+                    (if bs (c-kont-bitset-popcount bs) -1)))))
+             (ran-parallel?
+              (smp-exec-parallel-range!
+                'cold-dfa n
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (compile-one! idx)
+                      (lp (fx+ idx 1)))))
+                eff-min eff-w)))
+        (when ran-parallel?
+          (atomic-fxbox-fetch-add! %dfa-smp-precompile-waves-cnt 1 (memory-order relaxed)))
         n))))
 
 ;;; Pre-compile states `0 .. min(num_states, max-states) - 1` of a shared Byte-DFA
@@ -100,7 +98,7 @@
                                               tok
                                               (vocab-size : :fixnum)
                                               (max-states : :fixnum := 64)
-                                              (workers : :fixnum := 4))
+                                              (workers : :fixnum := -1))
   => :s32vector
   (let* ((nst (if dfa (c-kont-dfa-num-states dfa) 0))
          (lim (if (and (fx> max-states 0) (fx< max-states nst)) max-states nst))

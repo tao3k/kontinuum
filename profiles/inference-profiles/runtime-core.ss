@@ -14,7 +14,10 @@
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
 ;;;   by the open Gerbil-POO C4 self-tuning object system in `poo-profiles.ss`.
 
-(export (struct-out profile-slot-meta)
+(import "concurrency-core.ss")
+
+(export (import: "concurrency-core.ss")
+        (struct-out profile-slot-meta)
         (struct-out model-profile-desc)
         (struct-out hardware-profile-desc)
         (struct-out kernel-dispatch-rule)
@@ -174,7 +177,9 @@
    (weight-roles              : :list)
    (provenance                : :list)
    (bundle-digest             : :integer)
-   (generation                : :fixnum))
+   (generation                : :fixnum)
+   (concurrency-policy        : concurrency-profile-desc)
+   (memory-envelope           : memory-envelope-desc))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#compiled-runtime-profile)
@@ -183,7 +188,7 @@
 ;;; 1. Machine-Introspectable Tunable Slot Schema (Self-Tuning Contract)
 ;;; =========================================================================
 
-(def +runtime-profile-slot-schema+
+(def +core-profile-slot-schema+
   (list
     (make-profile-slot-meta 'weight-mem-mode 'serving 'enum
       '(auto mmap-raw anonymous-q2t mmap-q2t) "mode" 'exclusive #f
@@ -230,6 +235,14 @@
     (make-profile-slot-meta 'smp-workers 'hardware 'range
       '(1 64) "threads" 'exclusive #f
       "True-SMP Gambit host worker pool concurrency")))
+
+(def +runtime-profile-slot-schema+
+  (append
+    +core-profile-slot-schema+
+    (map (lambda (spec)
+           (apply make-profile-slot-meta spec))
+         (append (concurrency-slot-schema-specs)
+                 (memory-envelope-slot-schema-specs)))))
 
 (def (profile-slot-schema-lookup (slot-name : :symbol))
   (let lp ((rest +runtime-profile-slot-schema+))
@@ -377,8 +390,10 @@
            (h22 (let lp ((ws cp.weight-roles) (acc h21))
                   (if (null? ws)
                     acc
-                    (lp (cdr ws) (prof-fnv64-mix-sym acc (car ws)))))))
-      (if (= h22 0) 1 h22))))
+                    (lp (cdr ws) (prof-fnv64-mix-sym acc (car ws))))))
+           (h23 (mix-concurrency-profile-fnv64 h22 cp.concurrency-policy))
+           (h24 (mix-memory-envelope-fnv64 h23 cp.memory-envelope)))
+      (if (= h24 0) 1 h24))))
 
 ;;; =========================================================================
 ;;; 3. Composition, Band-5 Monotonic Governance Floor & Validation
@@ -413,7 +428,9 @@
                               (floor-0ulp? : :boolean := #f)
                               (floor-formal? : :boolean := #f)
                               (actual-ssm-pool-slots : :fixnum := -1)
-                              (generation : :fixnum := 1))
+                              (generation : :fixnum := 1)
+                              (conc-p : concurrency-profile-desc := +ref-concurrency-default+)
+                              (mem-p : memory-envelope-desc := +ref-mem-envelope-unbounded+))
   => compiled-runtime-profile
   (using ((m mp :- model-profile-desc)
           (h hp :- hardware-profile-desc)
@@ -458,7 +475,8 @@
                           pool-slots eff-ring-mb ring-rows
                           s.reserved-active-ssm-slots spine-cap
                           req-poo? req-0ulp? req-formal?
-                          rules m.weight-roles prov 0 generation))
+                          rules m.weight-roles prov 0 generation
+                          conc-p mem-p))
            (dig         (compute-profile-bundle-digest draft)))
       (make-compiled-runtime-profile
         m.id h.id s.id
@@ -472,7 +490,8 @@
         pool-slots eff-ring-mb ring-rows
         s.reserved-active-ssm-slots spine-cap
         req-poo? req-0ulp? req-formal?
-        rules m.weight-roles prov dig generation))))
+        rules m.weight-roles prov dig generation
+        conc-p mem-p))))
 
 ;;; Fail-closed bundle validator mirroring Quint `invAll`.
 ;;; Returns `'ok` or `(list 'invalid reason detail)`.
@@ -501,6 +520,10 @@
          (list 'invalid 'spine-slot-cap-overflow "spine-ssm-slot-cap exceeds ssm-pool-slots"))
         ((or (= cp.bundle-digest 0) (not (= cp.bundle-digest expected-dig)))
          (list 'invalid 'bundle-digest-mismatch "FNV-64 profile bundle digest mismatch"))
+        ((not (eq? (validate-concurrency-profile-desc cp.concurrency-policy) 'ok))
+         (validate-concurrency-profile-desc cp.concurrency-policy))
+        ((not (eq? (validate-memory-envelope-desc cp.memory-envelope) 'ok))
+         (validate-memory-envelope-desc cp.memory-envelope))
         ((not (let ((sel (select-kernel-dispatch-rule
                            cp.dispatch-rules 'fused-swiglu cp.weight-dtype
                            (if cp.require-audit-0ulp? 'audit 'fast)
@@ -546,6 +569,8 @@
        (require-formal-proof? ,cp.require-formal-proof?)
        (dispatch-rules-count ,(length cp.dispatch-rules))
        (weight-roles-count ,(length cp.weight-roles))
+       (concurrency ,(concurrency-profile-desc->sexpr cp.concurrency-policy))
+       (memory-envelope ,(memory-envelope-desc->sexpr cp.memory-envelope))
        (bundle-digest ,cp.bundle-digest)
        (generation ,cp.generation))))
 
