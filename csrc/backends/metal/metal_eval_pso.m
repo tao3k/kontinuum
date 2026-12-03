@@ -74,6 +74,14 @@ static id<MTLComputePipelineState> compile_candidate_pso(kont_metal_runtime_t *r
     return pso;
 }
 
+int32_t kont_metal_verify_msl_compiles(const char *msl_source, const char *fn_name) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name) return -1;
+    @autoreleasepool {
+        return (compile_candidate_pso(rt, msl_source, fn_name) != nil) ? 1 : 0;
+    }
+}
+
 static int eval_commit_cb(id<MTLCommandBuffer> cb, _Atomic uint64_t *metric_us) {
     uint64_t t0 = kont_now_us();
     [cb commit];

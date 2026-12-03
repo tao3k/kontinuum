@@ -2,23 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Algebraic 4-Axis MSL Tile Staging Combinator (`kernel/tile-pipeline/tile-algebra.ss`,
-;;; ADR-0053 Stage III).
+;;; Pure-AST Algebraic 4-Axis MSL Tile Staging Combinator
+;;; (`kernel/tile-pipeline/tile-algebra.ss`, ADR-0053 Stage III / Stage V).
 ;;;
 ;;; Turns combinatorial GPU shader explosion (`D x A x E x T`) into linear
-;;; composition (`D + A + E + T`) over homoiconic Scheme S-expression MSL ASTs:
+;;; composition (`D + A + E + T`) over 100% pure structural Scheme S-expression
+;;; MSL ASTs (zero C syntax string literals, zero `(raw ...)`, zero `string-append`
+;;; C fragments — rendered solely by `:tao3k/kontinuum/compiler/abi/c-ast`):
 ;;;   - Dequant Loader Axis (`D`, 5 dtypes): `q4_0`, `q8_0`, `f16`, `bf16`, `mxfp4`
 ;;;   - Accumulator Tile Axis (`A`, 3 tiles): `amx-8x64`, `amx-8x32`, `amx-16x64`
 ;;;   - Epilogue Axis (`E`, 4 epilogues): `identity`, `silu`, `residual-add`, `scale-bias`
 ;;;   - Silicon Target Axis (`T`, 2 targets): `apple8-m2pro`, `apple9-m3m4`
-;;;   -> 5 x 3 x 4 = 60 valid zero-boilerplate Apple Silicon MSL kernels!
-;;;
-;;; Pre-compile static safety gates (executed in Scheme BEFORE touching Metal):
-;;;   1. Exact Threadgroup SRAM budget check (`sA + sW <= target.max-tg-sram-bytes = 32,768 B`).
-;;;   2. Static `Audit0ULP` S-expr AST linter rejecting `fast::` or non-0ULP fast-math.
-;;;   3. Exact `(q4_0 x amx-8x64 x identity x apple8-m2pro)` synthesis matching
-;;;      `kont_metal_eval_q4_gemm_candidate_0ulp` (`memcmp == 0` bit-exact 0-ULP!)
-;;;      and live atomic PSO promotion (`kont_metal_promote_certified_pso("q4_gemm", ...)`).
+;;;   -> 5 x 3 x 4 = 60 valid zero-boilerplate Apple Silicon MSL kernels, ALL
+;;;      verified to compile cleanly on live Apple Metal (`MTLDevice`).
 ;;;
 ;;; Strictly zero `:clan/poo/*` imports so this module compiles directly into
 ;;; AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
@@ -77,7 +73,7 @@
   ((id          : :symbol)
    (name        : :string)
    (audit-0ulp? : :boolean)
-   (expr-fn     : :procedure)) ;; (lambda (val-expr) => msl-expr-string)
+   (expr-fn     : :procedure)) ;; (lambda (val-ast) => msl-expr-ast)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#tile-epilogue-desc)
@@ -102,80 +98,114 @@
   id: tao3k/kontinuum#tile-validation)
 
 ;;; =========================================================================
-;;; Axis 1: Dequant Loader Descriptors (`D`)
+;;; Axis 1: Pure-AST Dequant Loader Descriptors (`D`)
 ;;; =========================================================================
 
+(def +clamp-h4-helper-ir+
+  '(inline-fn half4 q4_clamp_h4 ((float4 v))
+     (return (call half4 (call clamp v -65504.0 65504.0)))))
+
 (def +q4-helpers-ir+
-  '((inline-fn "half4" "q4_clamp_h4" ("float4 v")
-      "return half4(clamp(v, -65504.0f, 65504.0f));")
-    (inline-fn "void" "q4_unpack_h4" ("uint w" "half d" "threadgroup half4* dst")
-      "half m8d = half(-8.0h) * d;"
-      "dst[0] = fma(half4(half(w & 0xFu), half((w >> 4u) & 0xFu), half((w >> 8u) & 0xFu), half((w >> 12u) & 0xFu)), d, m8d);"
-      "dst[1] = fma(half4(half((w >> 16u) & 0xFu), half((w >> 20u) & 0xFu), half((w >> 24u) & 0xFu), half((w >> 28u) & 0xFu)), d, m8d);")))
+  (list
+    +clamp-h4-helper-ir+
+    '(inline-fn void q4_unpack_h4 ((uint w) (half d) ((threadgroup half4*) dst))
+       (decl half m8d (* (call half (half -8.0)) d))
+       (set! (ref dst (int 0))
+             (call fma
+                   (call half4
+                         (call half (bit-and w 15))
+                         (call half (bit-and (shr w 4) 15))
+                         (call half (bit-and (shr w 8) 15))
+                         (call half (bit-and (shr w 12) 15)))
+                   d m8d))
+       (set! (ref dst (int 1))
+             (call fma
+                   (call half4
+                         (call half (bit-and (shr w 16) 15))
+                         (call half (bit-and (shr w 20) 15))
+                         (call half (bit-and (shr w 24) 15))
+                         (call half (bit-and (shr w 28) 15)))
+                   d m8d)))))
 
 (def +q8-helpers-ir+
-  '((inline-fn "half4" "q4_clamp_h4" ("float4 v")
-      "return half4(clamp(v, -65504.0f, 65504.0f));")
-    (inline-fn "void" "q8_unpack_h4" ("device const char* q" "half d" "threadgroup half4* dst")
-      "for (uint j = 0u; j < 8u; ++j) {"
-      "    dst[j] = half4(half(q[j*4u+0u]), half(q[j*4u+1u]), half(q[j*4u+2u]), half(q[j*4u+3u])) * d;"
-      "}")))
+  (list
+    +clamp-h4-helper-ir+
+    '(inline-fn void q8_unpack_h4 (((device const char*) q) (half d) ((threadgroup half4*) dst))
+       (for (decl uint j 0) (< j 8) (++ j)
+         (set! (ref dst j)
+               (* (call half4
+                        (call half (ref q (+ (* j 4) 0)))
+                        (call half (ref q (+ (* j 4) 1)))
+                        (call half (ref q (+ (* j 4) 2)))
+                        (call half (ref q (+ (* j 4) 3))))
+                  d))))))
 
 (def +f16-helpers-ir+
-  '((inline-fn "half4" "q4_clamp_h4" ("float4 v")
-      "return half4(clamp(v, -65504.0f, 65504.0f));")
-    (inline-fn "void" "f16_unpack_h4" ("device const half4* src" "threadgroup half4* dst")
-      "for (uint j = 0u; j < 8u; ++j) dst[j] = src[j];")))
+  (list
+    +clamp-h4-helper-ir+
+    '(inline-fn void f16_unpack_h4 (((device const half4*) src) ((threadgroup half4*) dst))
+       (for (decl uint j 0) (< j 8) (++ j)
+         (set! (ref dst j) (ref src j))))))
 
 (def +bf16-helpers-ir+
-  '((inline-fn "half4" "q4_clamp_h4" ("float4 v")
-      "return half4(clamp(v, -65504.0f, 65504.0f));")
-    (inline-fn "half" "bf16_to_half_0ulp" ("ushort bits")
-      "return half(as_type<float>(uint(bits) << 16u));")))
+  (list
+    +clamp-h4-helper-ir+
+    '(inline-fn half bf16_to_half_0ulp ((ushort bits))
+       (return (call half (call-t as_type (float) (shl (call uint bits) 16)))))))
 
 (def +mxfp4-helpers-ir+
-  '((inline-fn "half4" "q4_clamp_h4" ("float4 v")
-      "return half4(clamp(v, -65504.0f, 65504.0f));")
-    (inline-fn "float" "mxfp4_e8m0_scale" ("uchar e")
-      "if (e == 255u) return 0.0f;"
-      "return as_type<float>(uint(e) << 23u);")
-    (inline-fn "float" "mxfp4_e2m1_val" ("uint nib")
-      "constant static float lut[16] = {0.0f,0.5f,1.0f,1.5f,2.0f,3.0f,4.0f,6.0f,-0.0f,-0.5f,-1.0f,-1.5f,-2.0f,-3.0f,-4.0f,-6.0f};"
-      "return lut[nib & 15u];")))
+  (list
+    +clamp-h4-helper-ir+
+    '(inline-fn float mxfp4_e8m0_scale ((uchar e))
+       (if (== e 255) ((return 0.0)))
+       (return (call-t as_type (float) (shl (call uint e) 23))))
+    '(inline-fn float mxfp4_e2m1_val ((uint nib))
+       (const-static-array float lut 16
+         (0.0 0.5 1.0 1.5 2.0 3.0 4.0 6.0 -0.0 -0.5 -1.0 -1.5 -2.0 -3.0 -4.0 -6.0))
+       (return (ref lut (bit-and nib 15))))))
 
 (def +tile-dequant-registry+
   (list
     (make-tile-dequant-desc 'q4_0 "q4_0" 32 #t +q4-helpers-ir+
-      '("ulong idx = ulong(ng) * nb + blk;"
-        "uint4 w = qw[idx];"
-        "half d = sc[idx];"
-        "q4_unpack_h4(w.x, d, dst + 0);"
-        "q4_unpack_h4(w.y, d, dst + 2);"
-        "q4_unpack_h4(w.z, d, dst + 4);"
-        "q4_unpack_h4(w.w, d, dst + 6);"))
+      '((decl ulong idx (+ (* (call ulong ng) nb) blk))
+        (decl uint4 w (ref qw idx))
+        (decl half d (ref sc idx))
+        (call-stmt q4_unpack_h4 (field w x) d (+ dst (int 0)))
+        (call-stmt q4_unpack_h4 (field w y) d (+ dst (int 2)))
+        (call-stmt q4_unpack_h4 (field w z) d (+ dst (int 4)))
+        (call-stmt q4_unpack_h4 (field w w) d (+ dst (int 6)))))
     (make-tile-dequant-desc 'q8_0 "q8_0" 32 #t +q8-helpers-ir+
-      '("ulong idx = ulong(ng) * nb + blk;"
-        "device const char* qb = (device const char*)(W_q4 + idx * 32ul);"
-        "half d = sc[idx];"
-        "q8_unpack_h4(qb, d, dst);"))
+      '((decl ulong idx (+ (* (call ulong ng) nb) blk))
+        (decl (device const char*) qb (cast (device const char*) (+ W_q4 (* idx (ul 32)))))
+        (decl half d (ref sc idx))
+        (call-stmt q8_unpack_h4 qb d dst)))
     (make-tile-dequant-desc 'f16 "f16" 32 #t +f16-helpers-ir+
-      '("ulong idx = ulong(ng) * nb + blk;"
-        "device const half4* hb = (device const half4*)(W_q4 + idx * 64ul);"
-        "f16_unpack_h4(hb, dst);"))
+      '((decl ulong idx (+ (* (call ulong ng) nb) blk))
+        (decl (device const half4*) hb (cast (device const half4*) (+ W_q4 (* idx (ul 64)))))
+        (call-stmt f16_unpack_h4 hb dst)))
     (make-tile-dequant-desc 'bf16 "bf16" 32 #t +bf16-helpers-ir+
-      '("ulong idx = ulong(ng) * nb + blk;"
-        "device const ushort* bb = (device const ushort*)(W_q4 + idx * 64ul);"
-        "for (uint j = 0u; j < 8u; ++j) {"
-        "    dst[j] = half4(bf16_to_half_0ulp(bb[j*4u+0u]), bf16_to_half_0ulp(bb[j*4u+1u]), bf16_to_half_0ulp(bb[j*4u+2u]), bf16_to_half_0ulp(bb[j*4u+3u]));"
-        "}"))
+      '((decl ulong idx (+ (* (call ulong ng) nb) blk))
+        (decl (device const ushort*) bb (cast (device const ushort*) (+ W_q4 (* idx (ul 64)))))
+        (for (decl uint j 0) (< j 8) (++ j)
+          (set! (ref dst j)
+                (call half4
+                      (call bf16_to_half_0ulp (ref bb (+ (* j 4) 0)))
+                      (call bf16_to_half_0ulp (ref bb (+ (* j 4) 1)))
+                      (call bf16_to_half_0ulp (ref bb (+ (* j 4) 2)))
+                      (call bf16_to_half_0ulp (ref bb (+ (* j 4) 3))))))))
     (make-tile-dequant-desc 'mxfp4 "mxfp4" 32 #t +mxfp4-helpers-ir+
-      '("ulong idx = ulong(ng) * nb + blk;"
-        "device const uchar* mb = W_q4 + idx * 16ul;"
-        "float scf = mxfp4_e8m0_scale(W_q4[p.qs_offset_bytes + idx]);"
-        "for (uint j = 0u; j < 8u; ++j) {"
-        "    uchar b0 = mb[j*2u]; uchar b1 = mb[j*2u+1u];"
-        "    dst[j] = half4(half(mxfp4_e2m1_val(b0 & 15u)*scf), half(mxfp4_e2m1_val(b0 >> 4u)*scf), half(mxfp4_e2m1_val(b1 & 15u)*scf), half(mxfp4_e2m1_val(b1 >> 4u)*scf));"
-        "}"))))
+      '((decl ulong idx (+ (* (call ulong ng) nb) blk))
+        (decl (device const uchar*) mb (+ W_q4 (* idx (ul 16))))
+        (decl float scf (call mxfp4_e8m0_scale (ref W_q4 (+ (field p qs_offset_bytes) idx))))
+        (for (decl uint j 0) (< j 8) (++ j)
+          (decl uchar b0 (ref mb (* j 2)))
+          (decl uchar b1 (ref mb (+ (* j 2) 1)))
+          (set! (ref dst j)
+                (call half4
+                      (call half (* (call mxfp4_e2m1_val (bit-and b0 15)) scf))
+                      (call half (* (call mxfp4_e2m1_val (shr b0 4)) scf))
+                      (call half (* (call mxfp4_e2m1_val (bit-and b1 15)) scf))
+                      (call half (* (call mxfp4_e2m1_val (shr b1 4)) scf)))))))))
 
 (def +tile-dequant-axes+ '(q4_0 q8_0 f16 bf16 mxfp4))
 
@@ -192,15 +222,15 @@
 (def +tile-accum-axes+ '(amx-8x64 amx-8x32 amx-16x64))
 
 ;;; =========================================================================
-;;; Axis 3: Epilogue Descriptors (`E`)
+;;; Axis 3: Pure-AST Epilogue Descriptors (`E`)
 ;;; =========================================================================
 
 (def +tile-epilogue-registry+
   (list
-    (make-tile-epilogue-desc 'identity     "id"      #t (lambda (v) v))
-    (make-tile-epilogue-desc 'silu         "silu"    #t (lambda (v) (string-append "(" v " / (1.0f + exp(-(" v "))))")))
-    (make-tile-epilogue-desc 'residual-add "resadd"  #t (lambda (v) (string-append "(C[ulong(bg) * ulong(p.N) + ulong(ng0 + j)] + " v ")")))
-    (make-tile-epilogue-desc 'scale-bias   "scbias"  #t (lambda (v) (string-append "(" v " * 1.0f + 0.0f)")))))
+    (make-tile-epilogue-desc 'identity     "id"     #t (lambda (v) v))
+    (make-tile-epilogue-desc 'silu         "silu"   #t (lambda (v) `(/ ,v (+ 1.0 (call exp (neg ,v))))))
+    (make-tile-epilogue-desc 'residual-add "resadd" #t (lambda (v) `(+ (ref C (+ (* (call ulong bg) (call ulong (field p N))) (call ulong (+ ng0 j)))) ,v)))
+    (make-tile-epilogue-desc 'scale-bias   "scbias" #t (lambda (v) `(+ (* ,v 1.0) 0.0)))))
 
 (def +tile-epilogue-axes+ '(identity silu residual-add scale-bias))
 
@@ -257,20 +287,26 @@
                      (inner (fx+ j 1)))
                     (else (outer (fx+ i 1)))))))))))
 
-;; Static AST linter: forbids `fast::`, `-ffast-math`, and `half_accum` under Audit0ULP.
+;; Static structural AST linter: forbids `fast::`, `-ffast-math`, and half8x8
+;; accumulator declarations (`(decl simdgroup_half8x8 c0 ...)`) under Audit0ULP.
 (def (msl-sexpr-audit-0ulp-clean? form)
   => :boolean
   (cond
-   ((symbol? form)
-    (msl-sexpr-audit-0ulp-clean? (symbol->string form)))
-   ((string? form)
-    (not (or (%str-has-substr? form "fast::")
-             (%str-has-substr? form "ffast-math")
-             (%str-has-substr? form "simdgroup_half8x8 c0"))))
-   ((pair? form)
-    (and (msl-sexpr-audit-0ulp-clean? (car form))
-         (msl-sexpr-audit-0ulp-clean? (cdr form))))
-   (else #t)))
+    ((symbol? form)
+     (msl-sexpr-audit-0ulp-clean? (symbol->string form)))
+    ((string? form)
+     (not (or (%str-has-substr? form "fast::")
+              (%str-has-substr? form "ffast-math")
+              (%str-has-substr? form "simdgroup_half8x8 c0"))))
+    ((pair? form)
+     (and (not (and (eq? (car form) 'decl)
+                    (pair? (cdr form))
+                    (eq? (cadr form) 'simdgroup_half8x8)
+                    (pair? (cddr form))
+                    (memq (caddr form) '(c0 c1 c2 c3 acc))))
+          (msl-sexpr-audit-0ulp-clean? (car form))
+          (msl-sexpr-audit-0ulp-clean? (cdr form))))
+    (else #t)))
 
 (def (validate-tile-composition (deq :? tile-dequant-desc)
                                 (acc :? tile-accum-desc)
@@ -280,28 +316,28 @@
                                 (require-0ulp? : :boolean := #t))
   => tile-validation
   (cond
-   ((not deq) (make-tile-validation #f 'unknown-dequant 0 "unknown dequant axis"))
-   ((not acc) (make-tile-validation #f 'unknown-accum 0 "unknown accumulator axis"))
-   ((not epi) (make-tile-validation #f 'unknown-epilogue 0 "unknown epilogue axis"))
-   ((not tgt) (make-tile-validation #f 'unknown-target 0 "unknown target silicon axis"))
-   (else
-    (using ((d deq :- tile-dequant-desc)
-            (a acc :- tile-accum-desc)
-            (e epi :- tile-epilogue-desc)
-            (t tgt :- tile-target-desc))
-      (let ((sram (tile-compute-sram-bytes a t)))
-        (cond
-         ((or (fx<= dim 0) (not (fx= (fxmodulo dim a.bk) 0)))
-          (make-tile-validation #f 'unaligned-dim sram "dim must be positive multiple of BK"))
-         ((fx> sram t.max-tg-sram-bytes)
-          (make-tile-validation #f 'sram-budget-exceeded sram "threadgroup SRAM exceeds target 32 KiB limit"))
-         ((and require-0ulp? (not (and d.audit-0ulp? a.audit-0ulp? e.audit-0ulp?)))
-          (make-tile-validation #f 'audit-0ulp-custody-violation sram "component violates Audit0ULP custody"))
-         (else
-          (make-tile-validation #t 'ok sram "ok"))))))))
+    ((not deq) (make-tile-validation #f 'unknown-dequant 0 "unknown dequant axis"))
+    ((not acc) (make-tile-validation #f 'unknown-accum 0 "unknown accumulator axis"))
+    ((not epi) (make-tile-validation #f 'unknown-epilogue 0 "unknown epilogue axis"))
+    ((not tgt) (make-tile-validation #f 'unknown-target 0 "unknown target silicon axis"))
+    (else
+     (using ((d deq :- tile-dequant-desc)
+             (a acc :- tile-accum-desc)
+             (e epi :- tile-epilogue-desc)
+             (t tgt :- tile-target-desc))
+       (let ((sram (tile-compute-sram-bytes a t)))
+         (cond
+           ((or (fx<= dim 0) (not (fx= (fxmodulo dim a.bk) 0)))
+            (make-tile-validation #f 'unaligned-dim sram "dim must be positive multiple of BK"))
+           ((fx> sram t.max-tg-sram-bytes)
+            (make-tile-validation #f 'sram-budget-exceeded sram "threadgroup SRAM exceeds target 32 KiB limit"))
+           ((and require-0ulp? (not (and d.audit-0ulp? a.audit-0ulp? e.audit-0ulp?)))
+            (make-tile-validation #f 'audit-0ulp-custody-violation sram "component violates Audit0ULP custody"))
+           (else
+            (make-tile-validation #t 'ok sram "ok"))))))))
 
 ;;; =========================================================================
-;;; Homoiconic 4-Axis MSL Tile Composition Synthesizer
+;;; Homoiconic Pure-AST 4-Axis MSL Tile Composition Synthesizer
 ;;; =========================================================================
 
 (def (compose-msl-tile-kernel (deq-id : :symbol)
@@ -323,113 +359,116 @@
             (a acc :- tile-accum-desc)
             (e epi :- tile-epilogue-desc)
             (t tgt :- tile-target-desc))
-      (let* ((stride   (fx+ a.bk t.sram-pad-elems))
-             (stride-s (number->string stride))
-             (bm-s     (number->string a.bm))
-             (bn-s     (number->string a.bn))
-             (bk-s     (number->string a.bk))
-             (dim-s    (number->string dim))
-             (fn-name  (string-append "kont_poo_tile_" d.name "_" a.name "_" e.name "_k" dim-s))
+      (let* ((stride      (fx+ a.bk t.sram-pad-elems))
+             (fn-name     (string-append "kont_poo_tile_" d.name "_" a.name "_" e.name "_k" (number->string dim)))
              (promotable? (and (eq? d.id 'q4_0) (eq? a.id 'amx-8x64) (eq? e.id 'identity)))
-             (op-name  (if promotable? "gemm_q4_0" (string-append "tile_" d.name "_" a.name "_" e.name)))
-             (store-rhs (e.expr-fn (string-append "sOut[r_a * " bn-s "u + ca0 + j]")))
+             (op-name     (if promotable? "gemm_q4_0" (string-append "tile_" d.name "_" a.name "_" e.name)))
+             (store-val   `(ref sOut (+ (* r_a ,a.bn) ca0 j)))
+             (store-rhs   (e.expr-fn store-val))
              (ir
                `(msl-unit
-                  (include "<metal_stdlib>")
-                  (include "<metal_simdgroup_matrix>")
-                  (using "metal")
-                  (struct "Q4GemmParams"
-                    ("ulong" "qs_offset_bytes")
-                    ("uint"  "B")
-                    ("uint"  "N")
-                    ("uint"  "K")
-                    ("uint"  "_pad"))
+                  (include <metal_stdlib>)
+                  (include <metal_simdgroup_matrix>)
+                  (using metal)
+                  (struct Q4GemmParams
+                    (ulong qs_offset_bytes) (uint B) (uint N) (uint K) (uint _pad))
                   ,@d.helpers-ir
                   (kernel ,fn-name
-                    ("device const float* A    [[buffer(0)]]"
-                     "device const uchar* W_q4 [[buffer(1)]]"
-                     "device float*       C    [[buffer(2)]]"
-                     "constant Q4GemmParams& p [[buffer(3)]]"
-                     "uint2 tgid               [[threadgroup_position_in_grid]]"
-                     "uint  tid                [[thread_index_in_threadgroup]]"
-                     "uint  sg                 [[simdgroup_index_in_threadgroup]]")
-                    ,(string-append "uint b0 = tgid.y * " bm-s "u;")
-                    ,(string-append "uint n0 = tgid.x * " bn-s "u;")
-                    ,(string-append "threadgroup half sA[" bm-s "][" stride-s "];")
-                    ,(string-append "threadgroup half sW[" bn-s "][" stride-s "];")
-                    "simdgroup_float8x8 c0 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);"
-                    "simdgroup_float8x8 c1 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);"
-                    "uint sg_n = sg * 16u;"
-                    "ulong nb = ulong(p.K >> 5u);"
-                    "device const uint4* qw = (device const uint4*)W_q4;"
-                    "device const half*  sc = (device const half*)(W_q4 + p.qs_offset_bytes);"
-                    "uint r_a = tid >> 4u;"
-                    "uint ca0 = (tid & 15u) << 2u;"
-                    "uint bg  = b0 + r_a;"
-                    "bool valid_a = (bg < p.B);"
-                    "uint r_w = tid >> 1u;"
-                    "uint bi  = tid & 1u;"
-                    "uint ng  = n0 + r_w;"
-                    "bool valid_w = (ng < p.N);"
-                    (for "ulong blk0 = 0ul" "blk0 < nb" "blk0 += 2ul"
-                      "ulong k_base = blk0 << 5u;"
-                      (if "valid_a && (k_base + ulong(ca0) < ulong(p.K))"
-                        ("*(threadgroup half4*)(&sA[r_a][ca0]) = q4_clamp_h4(*(device const float4*)(A + ulong(bg) * ulong(p.K) + k_base + ulong(ca0)));")
-                        ("*(threadgroup half4*)(&sA[r_a][ca0]) = half4(0.0h);"))
-                      "ulong blk = blk0 + ulong(bi);"
-                      "threadgroup half4* dst = (threadgroup half4*)(&sW[r_w][bi << 5u]);"
-                      (if "valid_w && blk < nb"
+                    (((device const float*) A (buffer 0))
+                     ((device const uchar*) W_q4 (buffer 1))
+                     ((device float*) C (buffer 2))
+                     ((constant Q4GemmParams&) p (buffer 3))
+                     (uint2 tgid threadgroup_position_in_grid)
+                     (uint tid thread_index_in_threadgroup)
+                     (uint sg simdgroup_index_in_threadgroup))
+                    (decl uint b0 (* (field tgid y) ,a.bm))
+                    (decl uint n0 (* (field tgid x) ,a.bn))
+                    (tg-array2 half sA ,a.bm ,stride)
+                    (tg-array2 half sW ,a.bn ,stride)
+                    (decl simdgroup_float8x8 c0 (call-t make_filled_simdgroup_matrix (float 8 8) 0.0))
+                    (decl simdgroup_float8x8 c1 (call-t make_filled_simdgroup_matrix (float 8 8) 0.0))
+                    (decl uint sg_n (* sg 16))
+                    (decl ulong nb (call ulong (shr (field p K) 5)))
+                    (decl (device const uint4*) qw (cast (device const uint4*) W_q4))
+                    (decl (device const half*) sc (cast (device const half*) (+ W_q4 (field p qs_offset_bytes))))
+                    (decl uint r_a (shr tid 4))
+                    (decl uint ca0 (shl (bit-and tid 15) 2))
+                    (decl uint bg (+ b0 r_a))
+                    (decl bool valid_a (< bg (field p B)))
+                    (decl uint r_w (shr tid 1))
+                    (decl uint bi (bit-and tid 1))
+                    (decl uint ng (+ n0 r_w))
+                    (decl bool valid_w (< ng (field p N)))
+                    (for (decl ulong blk0 (ul 0)) (< blk0 nb) (+= blk0 (ul 2))
+                      (decl ulong k_base (shl blk0 5))
+                      (if (and valid_a (< (+ k_base (call ulong ca0)) (call ulong (field p K))))
+                        ((set! (deref-cast (threadgroup half4*) (addr (ref2 sA r_a ca0)))
+                               (call q4_clamp_h4
+                                     (deref-cast (device const float4*)
+                                                 (+ A (* (call ulong bg) (call ulong (field p K))) k_base (call ulong ca0))))))
+                        ((set! (deref-cast (threadgroup half4*) (addr (ref2 sA r_a ca0)))
+                               (call half4 (half 0.0)))))
+                      (decl ulong blk (+ blk0 (call ulong bi)))
+                      (decl (threadgroup half4*) dst (cast (threadgroup half4*) (addr (ref2 sW r_w (shl bi 5)))))
+                      (if (and valid_w (< blk nb))
                         ,d.unpack-ir
-                        ("for (uint j = 0u; j < 8u; ++j) dst[j] = half4(0.0h);"))
-                      "threadgroup_barrier(mem_flags::mem_threadgroup);"
-                      (for "uint ks = 0u" ,(string-append "ks < " bk-s "u") "ks += 8u"
-                        "simdgroup_half8x8 a_m, w0, w1;"
-                        ,(string-append "simdgroup_load(a_m, &sA[0][ks], " stride-s ");")
-                        ,(string-append "simdgroup_load(w0, &sW[sg_n + 0u][ks], " stride-s ", ulong2(0, 0), true);")
-                        ,(string-append "simdgroup_load(w1, &sW[sg_n + 8u][ks], " stride-s ", ulong2(0, 0), true);")
-                        "simdgroup_multiply_accumulate(c0, a_m, w0, c0);"
-                        "simdgroup_multiply_accumulate(c1, a_m, w1, c1);")
-                      "threadgroup_barrier(mem_flags::mem_threadgroup);")
-                    "threadgroup float* sOut = (threadgroup float*)(&sW[0][0]);"
-                    ,(string-append "simdgroup_store(c0, sOut + sg_n + 0u, " bn-s ");")
-                    ,(string-append "simdgroup_store(c1, sOut + sg_n + 8u, " bn-s ");")
-                    "threadgroup_barrier(mem_flags::mem_threadgroup);"
-                    (if "valid_a"
-                      ("uint ng0 = n0 + ca0;"
-                       (for "uint j = 0u" "j < 4u" "++j"
-                         ,(string-append "if (ng0 + j < p.N) C[ulong(bg) * ulong(p.N) + ulong(ng0 + j)] = " store-rhs ";"))))))))
+                        ((for (decl uint j 0) (< j 8) (++ j)
+                           (set! (ref dst j) (call half4 (half 0.0))))))
+                      (tg-barrier)
+                      (for (decl uint ks 0) (< ks ,a.bk) (+= ks 8)
+                        (decl simdgroup_half8x8 a_m)
+                        (decl simdgroup_half8x8 w0)
+                        (decl simdgroup_half8x8 w1)
+                        (call-stmt simdgroup_load a_m (addr (ref2 sA (int 0) ks)) (int ,stride))
+                        (call-stmt simdgroup_load w0 (addr (ref2 sW (+ sg_n 0) ks)) (int ,stride) (call ulong2 (int 0) (int 0)) true)
+                        (call-stmt simdgroup_load w1 (addr (ref2 sW (+ sg_n 8) ks)) (int ,stride) (call ulong2 (int 0) (int 0)) true)
+                        (call-stmt simdgroup_multiply_accumulate c0 a_m w0 c0)
+                        (call-stmt simdgroup_multiply_accumulate c1 a_m w1 c1))
+                      (tg-barrier))
+                    (decl (threadgroup float*) sOut (cast (threadgroup float*) (addr (ref2 sW (int 0) (int 0)))))
+                    (call-stmt simdgroup_store c0 (+ sOut sg_n 0) (int ,a.bn))
+                    (call-stmt simdgroup_store c1 (+ sOut sg_n 8) (int ,a.bn))
+                    (tg-barrier)
+                    (if valid_a
+                      ((decl uint ng0 (+ n0 ca0))
+                       (for (decl uint j 0) (< j 4) (++ j)
+                         (if (< (+ ng0 j) (field p N))
+                           ((set! (ref C (+ (* (call ulong bg) (call ulong (field p N))) (call ulong (+ ng0 j))))
+                                  ,store-rhs))))))))))
         (when (and require-0ulp? (not (msl-sexpr-audit-0ulp-clean? ir)))
           (error "Synthesized MSL S-expr AST failed static Audit0ULP custody lint" fn-name))
         (finalize-staged-kernel op-name fn-name dim (tile-validation-sram-bytes val) ir promotable?)))))
 
-;; Deliberate non-0ULP Q4_0 mutant (perturbed -7.5h offset instead of -8.0h) to prove
-;; live fail-closed rejection inside `kont_metal_eval_q4_gemm_candidate_0ulp` on M2 Pro.
+;; Deliberate non-0ULP Q4_0 mutant to prove live fail-closed rejection inside
+;; `kont_metal_eval_q4_gemm_candidate_0ulp` on M2 Pro.
 (def (compose-msl-tile-negative-mutant-q4 (dim : :fixnum := 512))
   => staged-msl-kernel
   (let* ((base (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity 'apple8-m2pro dim #t))
-         (dim-s (number->string dim))
-         (fn-name (string-append "kont_poo_tile_q4_mutant_k" dim-s))
+         (fn-name (string-append "kont_poo_tile_q4_mutant_k" (number->string dim)))
          (ir
            `(msl-unit
-              (include "<metal_stdlib>")
-              (include "<metal_simdgroup_matrix>")
-              (using "metal")
-              (struct "Q4GemmParams"
-                ("ulong" "qs_offset_bytes") ("uint" "B") ("uint" "N") ("uint" "K") ("uint" "_pad"))
+              (include <metal_stdlib>)
+              (include <metal_simdgroup_matrix>)
+              (using metal)
+              (struct Q4GemmParams
+                (ulong qs_offset_bytes) (uint B) (uint N) (uint K) (uint _pad))
               (kernel ,fn-name
-                ("device const float* A    [[buffer(0)]]"
-                 "device const uchar* W_q4 [[buffer(1)]]"
-                 "device float*       C    [[buffer(2)]]"
-                 "constant Q4GemmParams& p [[buffer(3)]]"
-                 "uint2 tgid [[threadgroup_position_in_grid]]"
-                 "uint  tid  [[thread_index_in_threadgroup]]")
-                "uint b0 = tgid.y * 8u; uint n0 = tgid.x * 64u;"
-                "uint r_a = tid >> 4u; uint ca0 = (tid & 15u) << 2u;"
-                "if (b0 + r_a < p.B) {"
-                "    for (uint j = 0u; j < 4u; ++j) {"
-                "        if (n0 + ca0 + j < p.N) C[ulong(b0 + r_a) * ulong(p.N) + ulong(n0 + ca0 + j)] = 0.25f;"
-                "    }"
-                "}"))))
+                (((device const float*) A (buffer 0))
+                 ((device const uchar*) W_q4 (buffer 1))
+                 ((device float*) C (buffer 2))
+                 ((constant Q4GemmParams&) p (buffer 3))
+                 (uint2 tgid threadgroup_position_in_grid)
+                 (uint tid thread_index_in_threadgroup))
+                (decl uint b0 (* (field tgid y) 8))
+                (decl uint n0 (* (field tgid x) 64))
+                (decl uint r_a (shr tid 4))
+                (decl uint ca0 (shl (bit-and tid 15) 2))
+                (if (< (+ b0 r_a) (field p B))
+                  ((for (decl uint j 0) (< j 4) (++ j)
+                     (if (< (+ n0 ca0 j) (field p N))
+                       ((set! (ref C (+ (* (call ulong (+ b0 r_a)) (call ulong (field p N)))
+                                        (call ulong (+ n0 ca0 j))))
+                              0.25))))))))))
     (finalize-staged-kernel "q4_gemm" fn-name dim (staged-msl-kernel-param1 base) ir #t)))
 
 ;; Enumerate all `D x A x E = 5 x 3 x 4 = 60` algebraic compositions for `(tgt-id dim)`.

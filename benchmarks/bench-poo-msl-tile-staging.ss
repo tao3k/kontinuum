@@ -39,6 +39,20 @@
       (dynamic-wind
         (lambda () (void))
         (lambda ()
+          ;; 1b. Verify ALL 60/60 pure-AST algebraic tile kernels JIT-compile on live Apple Silicon Metal!
+          (let* ((t-jit0 (now-s))
+                 (all60  (all-algebraic-tile-combinations 'apple8-m2pro 512))
+                 (ok-cnt 0))
+            (for-each
+              (lambda (k)
+                (using (sk k :- staged-msl-kernel)
+                  (when (= (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) 1)
+                    (set! ok-cnt (fx+ ok-cnt 1)))))
+              all60)
+            (unless (= ok-cnt 60)
+              (error "Not all 60 pure-AST algebraic MSL kernels compiled on live Metal!" ok-cnt))
+            (displayln "  [metal-jit-60] compiled=" ok-cnt "/60 total_ms="
+                       (/ (round (* (- (now-s) t-jit0) 100000.0)) 100.0)))
           (for-each
             (lambda (cfg)
               (let* ((dim (car cfg))

@@ -52,11 +52,14 @@
         (check (fx> (tile-validation-sram-bytes v-sram) +apple-max-tg-sram-bytes+) => #t)
         (check (tile-validation-ok? v-cust) => #f)
         (check (tile-validation-reason v-cust) => 'audit-0ulp-custody-violation)
+        (check (msl-sexpr-audit-0ulp-clean? '(kernel bad () (decl float y (call fast::exp x)))) => #f)
+        (check (msl-sexpr-audit-0ulp-clean? '(kernel bad () (decl simdgroup_half8x8 c0))) => #f)
         (check (msl-sexpr-audit-0ulp-clean? '(kernel "bad" () "float y = fast::exp(x);")) => #f)))
 
-    (test-case "Live Apple Silicon Metal: Q4_0 8x64 AMX staged kernel passes memcmp==0 0-ULP, mutant fails closed & live PSO promotes"
+    (test-case "Live Apple Silicon Metal: ALL 60/60 pure-AST algebraic tile kernels JIT-compile cleanly, Q4_0 8x64 AMX passes memcmp==0 0-ULP, mutant fails closed & live PSO promotes"
       (when (= (c-kont-backend-available "metal") 1)
-        (let* ((k-good (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity 'apple8-m2pro 512 #t))
+        (let* ((all60  (all-algebraic-tile-combinations 'apple8-m2pro 512))
+               (k-good (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity 'apple8-m2pro 512 #t))
                (k-mut  (compose-msl-tile-negative-mutant-q4 512))
                (model  (c-kont-model-create 2 512 8 2 1024 256 16 42))
                (arena  (c-kont-arena-create 128 (c-kont-model-kv-block-bytes model)))
@@ -64,6 +67,12 @@
           (dynamic-wind
             (lambda () (void))
             (lambda ()
+              ;; 0. Live Apple Metal `MTLDevice newLibraryWithSource:` JIT compile check on ALL 60/60 pure-AST tile kernels!
+              (for-each
+                (lambda (k)
+                  (using (sk k :- staged-msl-kernel)
+                    (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1)))
+                all60)
               ;; 1. Live GPU `memcmp == 0` 0-ULP qualification vs genesis `kont_msl_gemm_q4_0ulp_8x64`
               (check (c-kont-metal-eval-q4-gemm-candidate-0ulp
                        (staged-msl-kernel-msl-source k-good)

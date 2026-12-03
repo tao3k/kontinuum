@@ -782,6 +782,7 @@ int32_t  kont_metal_eval_is_healthy(void);
 uint64_t kont_metal_eval_last_compile_us(void);
 uint64_t kont_metal_eval_last_baseline_us(void);
 uint64_t kont_metal_eval_last_candidate_us(void);
+int32_t  kont_metal_verify_msl_compiles(const char *msl_source, const char *fn_name);
 int32_t  kont_metal_eval_rmsnorm_candidate_0ulp(const char *msl_source,
                                                 const char *fn_name,
                                                 uint32_t dim,

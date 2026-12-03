@@ -11,6 +11,7 @@
 
 (def +ffi-modules+
   '("compiler/abi/spec-tables"
+    "csrc/ffi-syntax"
     "csrc/ffi-platform"
     "csrc/ffi-arena"
     "csrc/ffi-model-props"
