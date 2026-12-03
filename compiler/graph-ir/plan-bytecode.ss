@@ -61,6 +61,8 @@
         +plan-op-ext-provider-attn+
         +plan-op-loop-workspace-enter+
         +plan-op-loop-cross-pass-mix+
+        +plan-op-loop-anchor-save+
+        +plan-op-loop-cd-hidden+
         +plan-op-count+
         +plan-flag-audit-0ulp-ok+
         +plan-flag-allow-inplace+
@@ -120,7 +122,9 @@
 (def +plan-op-ext-provider-attn+      19)
 (def +plan-op-loop-workspace-enter+   20)
 (def +plan-op-loop-cross-pass-mix+    21)
-(def +plan-op-count+                  22)
+(def +plan-op-loop-anchor-save+       22)
+(def +plan-op-loop-cd-hidden+         23)
+(def +plan-op-count+                  24)
 
 ;;; Per-op custody & fusion flags.
 (def +plan-flag-audit-0ulp-ok+  1)
@@ -338,14 +342,41 @@
          (unroll?  (sexpr-field spec 'unroll? #f))
          (sched    (sexpr-field spec 'layer-schedule '(gqa)))
          (qk-norm? (sexpr-field spec 'qk-norm? #f))
-         (ffn-kind (sexpr-field spec 'ffn 'dense-swiglu)))
+         (ffn-kind (sexpr-field spec 'ffn 'dense-swiglu))
+         (looped?  (sexpr-field spec 'looped? #f))
+         (core-s   (sexpr-field spec 'core-start (if (fx>= n-layers 40) 24 0)))
+         (core-e   (sexpr-field spec 'core-end   (if (fx>= n-layers 40) 40 0)))
+         (finp     (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+)))
     (if unroll?
       (let lp ((l 0) (rest sched) (acc '()))
         (if (fx>= l n-layers)
           acc
           (let* ((lk (if (pair? rest) (car rest) 'gqa))
-                 (lops (expand-single-layer-ops lk ffn-kind qk-norm? l)))
-            (lp (fx+ l 1) (if (pair? rest) (cdr rest) '()) (append acc lops)))))
+                 (lops (expand-single-layer-ops lk ffn-kind qk-norm? l))
+                 ;; Stage XV-3: Annotate Looped T=3 declarative transitions with the
+                 ;; 4 certified stateless Looped opcodes (monotonic layer-idx preserved).
+                 (pre-loop
+                   (if (and looped? (fx> core-e core-s) (fx>= l core-s) (fx< l core-e))
+                     (append
+                       (if (fx= l core-s)
+                         (list (make-plan-op +plan-op-loop-workspace-enter+ +scratch-x+ +scratch-none+
+                                             +scratch-x+ finp l 0 0))
+                         '())
+                       (list (make-plan-op +plan-op-loop-cross-pass-mix+ +scratch-x+ +scratch-none+
+                                           +scratch-x+ finp l (fx- l core-s) 0)))
+                     '()))
+                 (post-loop
+                   (cond
+                     ((and looped? (fx> core-s 0) (fx= (fx+ l 1) core-s))
+                      (list (make-plan-op +plan-op-loop-anchor-save+ +scratch-x+ +scratch-none+
+                                          +scratch-x+ finp l 0 0)))
+                     ((and looped? (fx> core-e core-s) (fx= (fx+ l 1) core-e))
+                      (list (make-plan-op +plan-op-loop-anchor-save+ +scratch-x+ +scratch-none+
+                                          +scratch-x+ finp l 1 0)
+                            (make-plan-op +plan-op-loop-cd-hidden+ +scratch-x+ +scratch-none+
+                                          +scratch-x+ finp l 0 0)))
+                     (else '()))))
+            (lp (fx+ l 1) (if (pair? rest) (cdr rest) '()) (append acc pre-loop lops post-loop)))))
       (let ((lk (if (pair? sched) (car sched) 'gqa)))
         (expand-single-layer-ops lk ffn-kind qk-norm? +plan-layer-per-iter+)))))
 

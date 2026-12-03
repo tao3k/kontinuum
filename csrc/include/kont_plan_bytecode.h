@@ -72,7 +72,9 @@ typedef enum {
     KONT_PLAN_OP_EXT_PROVIDER_ATTN      = 19,
     KONT_PLAN_OP_LOOP_WORKSPACE_ENTER   = 20,
     KONT_PLAN_OP_LOOP_CROSS_PASS_MIX    = 21,
-    KONT_PLAN_OP_COUNT                  = 22
+    KONT_PLAN_OP_LOOP_ANCHOR_SAVE       = 22, /* param0: 0=X->anchor, 1=X->m_prev, 2=m_prev->s_ref */
+    KONT_PLAN_OP_LOOP_CD_HIDDEN         = 23, /* LoopCD-Hidden(omega, rms_match) on X & s_ref */
+    KONT_PLAN_OP_COUNT                  = 24
 } kont_plan_opcode_t;
 
 /* Per-instruction custody & fusion flags (bitmask in `kont_plan_op_t.flags`). */
@@ -193,6 +195,52 @@ int32_t kont_plan_vm_exec(const kont_plan_program_t *prog,
                           kont_plan_vm_op_fn exec_op,
                           void *ctx,
                           kont_plan_vm_stats_t *stats_out);
+
+/* Stage XV-3 (ADR-0065): Unified Backend-Agnostic Looped Recurrent-Depth Plan VM.
+ * Drives Prelude / Hot Core [core_start..core_end) x T / Rolling Coda [core_end..n_layers)
+ * and all 4 stateless Looped opcodes (LOOP_ANCHOR_SAVE, LOOP_WORKSPACE_ENTER,
+ * LOOP_CROSS_PASS_MIX, LOOP_CD_HIDDEN) with semantic 3-stage layer slicing and
+ * 0-ULP Prelude+Core0 skip across Metal, CPU, and CUDA. */
+typedef struct {
+    uint32_t core_start;
+    uint32_t core_end;
+    uint32_t active_passes;
+    uint32_t max_passes;
+    uint32_t coda_lora_layers;
+    uint8_t  loop_cd_enabled;
+    uint8_t  loop_cd_ref_first;
+    uint8_t  stage_mode; /* 0=full, 1=capture_core0, 2=resume_core1, 3=capture_core0_only */
+    uint8_t  _pad;
+} kont_plan_loop_desc_t;
+
+typedef struct {
+    uint32_t phys_layer;
+    uint32_t cache_slot;
+    int32_t  lora_mode;      /* -1=none, 0=core_lora, 1=coda_lora */
+    uint32_t lora_idx;
+    int32_t  lora_pass_idx;  /* pass-1 for core_lora, else -1 */
+    int32_t  fused_rms_prev; /* 1 iff prev layer fused this layer's rms_att */
+    int32_t  has_next_rms;   /* 1 iff this layer may fuse next_rms_layer's rms_att */
+    uint32_t next_rms_layer;
+    int32_t  is_final_exec;  /* 1 iff final executed layer of the whole model */
+} kont_plan_loop_step_t;
+
+typedef int32_t (*kont_plan_vm_loop_op_fn)(void *ctx,
+                                           const kont_plan_loop_step_t *step,
+                                           const kont_plan_op_t *plan_op,
+                                           int32_t graph_op);
+
+int32_t kont_plan_vm_exec_looped_range(const kont_plan_program_t *prog,
+                                       const int32_t *fallback_graph_ops,
+                                       uint32_t fallback_op_count,
+                                       const kont_plan_loop_desc_t *loop,
+                                       uint32_t layer_start,
+                                       uint32_t layer_end,
+                                       uint32_t total_layers,
+                                       uint8_t require_0ulp,
+                                       kont_plan_vm_loop_op_fn exec_op,
+                                       void *ctx,
+                                       kont_plan_vm_stats_t *stats_out);
 
 /* Native C11 self-test verifying unbounded >32-op plans, fail-closed Audit0ULP custody,
  * static scratch non-aliasing, digest tamper rejection, unrolled layer slicing, and VM exec. */

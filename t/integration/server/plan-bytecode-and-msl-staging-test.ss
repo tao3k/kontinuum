@@ -43,15 +43,24 @@
     (test-case "Pillar 1: Unbounded 64L unrolled Hybrid-SSM (>384 ops) & custom S-expr onboarding"
       (check (c-kont-plan-bytecode-self-test) => 1)
       (check (c-kont-attn-provider-self-test) => 1)
-      ;; 64-layer heterogeneous 3:1 Hybrid-SSM compiles to an unbounded unrolled bytecode stream:
-      ;; 48 SSM * 6 + 16 GQA * 8 = 416 raw ops -> 63 cross-layer RESIDUAL_RMS_NEXT fusions -> 353 fused ops!
-      (let ((p64 (compile-plan-bytecode 'looped-qwen35-ptq1 64 'apple-metal #t 'mixed 1)))
+      ;; 64-layer heterogeneous 3:1 Looped Hybrid-SSM compiles to an unbounded unrolled bytecode stream:
+      ;; 48 SSM * 6 + 16 GQA * 8 = 416 base ops + 20 Stage XV-3 stateless Looped ops (ANCHOR_SAVE x2,
+      ;; WORKSPACE_ENTER x1, CROSS_PASS_MIX x16, CD_HIDDEN x1) = 436 raw ops -> 46 Prelude+Coda
+      ;; RESIDUAL_RMS_NEXT fusions -> 390 fused ops!
+      (let* ((p64 (compile-plan-bytecode 'looped-qwen35-ptq1 64 'apple-metal #t 'mixed 1))
+             (ops (compiled-plan-ops p64))
+             (cnt-op (lambda (code)
+                       (length (filter (lambda (o) (fx= (plan-op-opcode o) code)) ops)))))
         (check (compiled-plan-unrolled? p64) => #t)
-        (check (compiled-plan-op-count p64) => 353)
-        (check (compiled-plan-fused-saved-ops p64) => 63)
-        (check (fx= (fx+ (compiled-plan-op-count p64) (compiled-plan-fused-saved-ops p64)) 416) => #t)
+        (check (compiled-plan-op-count p64) => 390)
+        (check (compiled-plan-fused-saved-ops p64) => 46)
+        (check (fx= (fx+ (compiled-plan-op-count p64) (compiled-plan-fused-saved-ops p64)) 436) => #t)
+        (check (cnt-op +plan-op-loop-anchor-save+) => 2)
+        (check (cnt-op +plan-op-loop-workspace-enter+) => 1)
+        (check (cnt-op +plan-op-loop-cross-pass-mix+) => 16)
+        (check (cnt-op +plan-op-loop-cd-hidden+) => 1)
         (check (fx= (compiled-plan-ext-provider-ops p64) 0) => #t)
-        (check (verify-plan-liveness-and-custody (compiled-plan-ops p64) 64 #t) => 'ok))
+        (check (verify-plan-liveness-and-custody ops 64 #t) => 'ok))
       ;; Brand-new experimental architecture onboarded in ~10 lines of Scheme S-expr (zero C edits!)
       (let* ((custom-spec
                '(model-plan

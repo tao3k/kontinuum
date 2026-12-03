@@ -470,6 +470,76 @@ static int32_t cpu_hybrid_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_
     return KONT_PLAN_VM_CONT;
 }
 
+typedef struct {
+    const hybrid_layer_exec_env_t *env;
+    const kont_plan_program_t     *plan_bc;
+    size_t                         x_bytes;
+    uint8_t                        lstage;
+    uint32_t                       last_cache_slot;
+    int                            ran_any;
+} cpu_hybrid_loop_vm_ctx_t;
+
+static int32_t cpu_hybrid_loop_vm_exec_op(void *vptr, const kont_plan_loop_step_t *step,
+                                          const kont_plan_op_t *op, int32_t gop) {
+    cpu_hybrid_loop_vm_ctx_t *hc = (cpu_hybrid_loop_vm_ctx_t *)vptr;
+    const hybrid_layer_exec_env_t *e = hc->env;
+    const kont_model_t *m = e->m;
+    const struct kont_looped_adapter *ad = m->loop_adapter;
+    struct kont_hybrid_ssm_cpu_scratch *sc = e->sc;
+    kont_batch_ctx_t *bc = e->bc;
+    const uint32_t B = bc->cur_batch, H = m->hidden_dim;
+    if (!step && op) {
+        switch (op->opcode) {
+            case KONT_PLAN_OP_LOOP_ANCHOR_SAVE:
+                if (op->param0 == 0u) {
+                    memcpy(sc->lp_anchor, bc->X, hc->x_bytes);
+                    if (hc->lstage == 1u || hc->lstage == 3u) memcpy(bc->looped_anchor_buf, bc->X, hc->x_bytes);
+                } else if (op->param0 == 1u) {
+                    memcpy(sc->lp_m_prev, bc->X, hc->x_bytes);
+                    if (hc->lstage == 1u || hc->lstage == 3u) memcpy(bc->looped_core0_buf, bc->X, hc->x_bytes);
+                } else {
+                    memcpy(sc->lp_s_ref, sc->lp_m_prev, hc->x_bytes);
+                }
+                return KONT_PLAN_VM_CONT;
+            case KONT_PLAN_OP_LOOP_WORKSPACE_ENTER:
+                kont_looped_workspace_entry_f32(&ad->ws, op->param0, sc->lp_anchor, sc->lp_m_prev,
+                                                bc->X, B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
+                return KONT_PLAN_VM_CONT;
+            case KONT_PLAN_OP_LOOP_CROSS_PASS_MIX:
+                kont_looped_cross_pass_mixer_f32(&ad->mixers[op->param0], op->param1, bc->X, sc->lp_m_prev,
+                                                 B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
+                return KONT_PLAN_VM_CONT;
+            case KONT_PLAN_OP_LOOP_CD_HIDDEN:
+                kont_looped_cd_hidden_f32(sc->lp_m_prev, sc->lp_s_ref, bc->X, B, H,
+                                          ad->loop_cd_omega, ad->loop_cd_rms_match);
+                return KONT_PLAN_VM_CONT;
+            default:
+                return KONT_PLAN_VM_ERR;
+        }
+    }
+    if (!step) return KONT_PLAN_VM_ERR;
+    const uint32_t l = step->phys_layer;
+    const int is_ssm = (m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+    const uint16_t opc = op ? op->opcode : (uint16_t)gop;
+    if (op && hc->plan_bc && hc->plan_bc->unrolled_layers) {
+        if (opc == (uint16_t)KONT_PLAN_OP_SSM_DELTANET && !is_ssm) return KONT_PLAN_VM_ERR;
+        if ((opc == (uint16_t)KONT_PLAN_OP_QKV_PROJ || opc == (uint16_t)KONT_PLAN_OP_GQA_ATTN) && is_ssm) return KONT_PLAN_VM_ERR;
+    }
+    if ((gop == (int32_t)KONT_GRAPH_OP_SSM_DELTANET ||
+         gop == (int32_t)KONT_GRAPH_OP_QKV_PROJ ||
+         gop == (int32_t)KONT_GRAPH_OP_GQA_ATTN) &&
+        (!hc->ran_any || hc->last_cache_slot != step->cache_slot)) {
+        hc->ran_any = 1;
+        hc->last_cache_slot = step->cache_slot;
+        const kont_loop_layer_lora_t *ll = (step->lora_mode == 0) ? &ad->core_lora[step->lora_idx]
+                                         : ((step->lora_mode == 1) ? &ad->coda_lora[step->lora_idx] : NULL);
+        if (!exec_hybrid_layer_cpu(e, l, step->cache_slot, ll, step->lora_pass_idx, step->is_final_exec)) {
+            return KONT_PLAN_VM_ERR;
+        }
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                           int32_t deterministic_gemm, int32_t compute_logits,
                                           uint32_t max_threads, int force_scalar) {
@@ -483,7 +553,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const uint32_t D_qkv = 2u * kont_model_ssm_n_k_heads(m) * m->ssm_head_k_dim + m->ssm_n_heads * m->ssm_head_v_dim;
 
     const uint8_t lstage = m->loop_adapter ? bc->looped_stage_mode : 0u;
-    const kont_slice_plan_t sp = (!m->loop_adapter)
+    const kont_slice_plan_t sp = (lstage == 0u)
         ? kont_resolve_slice_plan(bc, m->n_layers)
         : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
     const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
@@ -544,61 +614,37 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
                 bc->spec_op_dispatches += vm_stats.ops_dispatched;
             }
         }
-    } else {
+    } else if (ok) {
         const struct kont_looped_adapter *ad = m->loop_adapter;
-        const uint32_t T = ad->active_passes;
-        const uint32_t n_coda = m->n_layers - ad->core_end;
         const size_t x_bytes = (size_t)B * H * sizeof(float);
-
-        if (lstage != 2u) {
-            for (uint32_t l = 0u; ok && l < ad->core_start; ++l) {
-                ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, 0);
-            }
-            if (ok && (T > 1u || lstage == 1u || lstage == 3u)) memcpy(sc->lp_anchor, bc->X, x_bytes);
-            if (ok && (lstage == 1u || lstage == 3u)) memcpy(bc->looped_anchor_buf, bc->X, x_bytes);
-            for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
-                int is_fin = (lstage != 3u && T == 1u && n_coda == 0u && j + 1u == ad->n_core);
-                ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, ad->core_start + j, NULL, -1, is_fin);
-            }
-            if (ok && (T > 1u || lstage == 1u || lstage == 3u)) memcpy(sc->lp_m_prev, bc->X, x_bytes);
-            if (ok && (lstage == 1u || lstage == 3u)) memcpy(bc->looped_core0_buf, bc->X, x_bytes);
-            if (lstage == 3u) {
-                memset(bc->out_tokens, 0, (size_t)B * sizeof(int32_t));
-                return ok ? (int32_t)B : 0;
-            }
-        } else if (ok) {
+        if (lstage == 2u) {
             memcpy(sc->lp_anchor, bc->looped_anchor_buf, x_bytes);
             memcpy(sc->lp_m_prev, bc->looped_core0_buf,  x_bytes);
             memcpy(bc->X,         bc->looped_core0_buf,  x_bytes);
             bc->looped_prelude_skips += 1ULL;
         }
-        if (ok && T > 1u) {
-            if (ad->loop_cd_omega != 0.0f && ad->loop_cd_ref_first) memcpy(sc->lp_s_ref, sc->lp_m_prev, x_bytes);
-            for (uint32_t p = 1u; ok && p < T; ++p) {
-                uint32_t p_idx = p - 1u;
-                if (ad->loop_cd_omega != 0.0f && !ad->loop_cd_ref_first && p == T - 1u) {
-                    memcpy(sc->lp_s_ref, sc->lp_m_prev, x_bytes);
-                }
-                kont_looped_workspace_entry_f32(&ad->ws, p_idx, sc->lp_anchor, sc->lp_m_prev,
-                                                bc->X, B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
-                for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
-                    kont_looped_cross_pass_mixer_f32(&ad->mixers[j], p_idx, bc->X, sc->lp_m_prev,
-                                                     B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
-                    uint32_t slot = ad->core_start + p * ad->n_core + j;
-                    int is_fin = (n_coda == 0u && p + 1u == T && j + 1u == ad->n_core);
-                    ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, slot, &ad->core_lora[j], (int32_t)p_idx, is_fin);
-                }
-                if (ok) memcpy(sc->lp_m_prev, bc->X, x_bytes);
+        kont_model_spec_t mspec;
+        if (!kont_model_spec_derive(m, &mspec)) {
+            ok = 0;
+        } else {
+            int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+            for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
+                fb_ops[i] = (int32_t)mspec.layer_ops[i];
             }
-            if (ok && ad->loop_cd_omega != 0.0f) {
-                kont_looped_cd_hidden_f32(sc->lp_m_prev, sc->lp_s_ref, bc->X, B, H,
-                                          ad->loop_cd_omega, ad->loop_cd_rms_match);
+            const kont_plan_loop_desc_t ldesc = {
+                ad->core_start, ad->core_end, ad->active_passes, ad->max_passes, ad->coda_lora_layers,
+                (ad->loop_cd_omega != 0.0f) ? 1u : 0u, ad->loop_cd_ref_first ? 1u : 0u, lstage, 0u
+            };
+            cpu_hybrid_loop_vm_ctx_t lvm = { &env, bc->active_plan_bytecode, x_bytes, lstage, 0u, 0 };
+            kont_plan_vm_stats_t vm_stats;
+            ok = kont_plan_vm_exec_looped_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count, &ldesc,
+                                                sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                                cpu_hybrid_loop_vm_exec_op, &lvm, &vm_stats);
+            bc->spec_op_dispatches += vm_stats.ops_dispatched;
+            if (ok && lstage == 3u) {
+                memset(bc->out_tokens, 0, (size_t)B * sizeof(int32_t));
+                return (int32_t)B;
             }
-        }
-        for (uint32_t k = 0u; ok && k < n_coda; ++k) {
-            uint32_t slot = ad->core_start + ad->max_passes * ad->n_core + k;
-            const kont_loop_layer_lora_t *ll = (T > 1u && k < ad->coda_lora_layers) ? &ad->coda_lora[k] : NULL;
-            ok = exec_hybrid_layer_cpu(&env, ad->core_end + k, slot, ll, -1, (k + 1u == n_coda));
         }
     }
 

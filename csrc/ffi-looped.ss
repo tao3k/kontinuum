@@ -64,6 +64,8 @@
     (c-kont-engine-reclaim-idle-gpu-mem (kont_engine_t*) void "kont_engine_reclaim_idle_gpu_mem")
     ;; Wave B2/B3: Looped Self-Speculation, Dynamic Recurrent Depth & Q2T mmap Sidecar
     (c-kont-model-has-mtp-head          (kont_model_t*) unsigned-int32 "kont_model_has_mtp_head")
+    (c-kont-model-loop-core-start       (kont_model_t*) unsigned-int32 "kont_model_loop_core_start")
+    (c-kont-model-loop-core-end         (kont_model_t*) unsigned-int32 "kont_model_loop_core_end")
     (c-kont-engine-row-confidence-f32   (kont_engine_t* unsigned-int32 scheme-object) int32 "kont_engine_row_confidence_f32_shim")
     (c-kont-engine-looped-self-spec-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_looped_self_spec_s32_shim")
     (c-kont-engine-dynamic-depth-s32    (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim")

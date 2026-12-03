@@ -35,6 +35,7 @@
         compile-multi-layer-slice-plan
         compute-rolling-cold-cuts
         compute-adaptive-rolling-cuts
+        compute-looped-3stage-cuts
         register-layer-slice-backend!
         engine-supports-layer-slice?
         active-layer-slice-cuts
@@ -236,6 +237,40 @@
       (else
        (list (fx- n-layers rc))))))
 
+;;; Stage XV-3 Semantic 3-Stage Slicing for Looped Recurrent-Depth Models (T > 1):
+;;;   Locks Prelude + 3x-reused Hot Core `[0 .. core-end)` in segment 0 (NEVER evicted!)
+;;;   while rolling Coda `[c1 .. n-layers)` in 1, 2, or 3 cold windows (`c1 >= core-end`),
+;;;   halving/thirding peak active cold window RAM (~696--1,044 MiB) for 4.5--5.0 GB serving.
+(def (compute-looped-3stage-cuts (n-layers : :fixnum)
+                                 (core-end : :fixnum)
+                                 (rolling-cold-layers : :fixnum := -1)
+                                 (pressure-level : :fixnum := -1))
+  => :list
+  (let* ((rc (if (fx>= rolling-cold-layers 0)
+               rolling-cold-layers
+               (memory-governor-rolling-cold-layers)))
+         (pl (if (fx>= pressure-level 0)
+               pressure-level
+               (memory-governor-pressure-code)))
+         (c1 (fxmax core-end (fx- n-layers rc)))
+         (rem (fx- n-layers c1)))
+    (cond
+      ((or (fx<= rc 0) (fx<= core-end 0) (fx>= core-end n-layers) (fx<= rem 0)) '())
+      ((and (fx>= rem 20) (fx>= pl 1))
+       (let* ((step (fxquotient (fx+ rem 2) 3))
+              (c2   (fx+ c1 step))
+              (c3   (fx+ c1 (fx* step 2))))
+         (if (and (fx> c2 c1) (fx> c3 c2) (fx< c3 n-layers))
+           (list c1 c2 c3)
+           (list c1))))
+      ((fx>= rem 12)
+       (let ((c2 (fx+ c1 (fxquotient rem 2))))
+         (if (and (fx> c2 c1) (fx< c2 n-layers))
+           (list c1 c2)
+           (list c1))))
+      (else
+       (list c1)))))
+
 ;;; Declarative Plan-VM slice-capable backend registry (zero hardcoded `or string=?` chain).
 (def %layer-slice-capable-backends
   (let ((ht (make-hash-table)))
@@ -249,10 +284,10 @@
   (void))
 
 ;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice
-;;; execution across all registered Plan-VM unified backends and non-looped architectures.
+;;; execution across all registered Plan-VM unified backends (including Stage XV-3
+;;; Looped T=3 semantic 3-stage slicing on Metal/CPU/CUDA).
 (def (engine-supports-layer-slice? model eng) => :boolean
   (and (hash-get %layer-slice-capable-backends (c-kont-engine-backend-name eng))
-       (fx<= (c-kont-model-loop-passes model) 1)
        (fx>= (c-kont-model-n-layers model) 2)
        #t))
 
@@ -270,12 +305,16 @@
         (lp (cdr cs) (if (and (fixnum? b) (fx> b 0)) (fx+ tot b) tot))))))
 
 (def (active-layer-slice-cuts model eng) => :list
-  (let ((cuts (if (not (engine-supports-layer-slice? model eng))
-                '()
-                (compute-adaptive-rolling-cuts (c-kont-model-n-layers model)))))
-    ;; Only clear reclaimable cold bytes when rolling-cold-layers itself is disabled (<= 0);
-    ;; never wipe startup/idle cold-tail eviction accounting for Looped T=3 models where
-    ;; `engine-supports-layer-slice?` is #f while `rolling-cold-layers > 0`.
+  (let* ((nl   (c-kont-model-n-layers model))
+         (lp   (c-kont-model-loop-passes model))
+         (ce   (if (fx> lp 1) (c-kont-model-loop-core-end model) 0))
+         (cuts (cond
+                 ((not (engine-supports-layer-slice? model eng)) '())
+                 ((and (fx> lp 1) (fx> ce 0) (fx< ce nl))
+                  (compute-looped-3stage-cuts nl ce))
+                 (else
+                  (compute-adaptive-rolling-cuts nl)))))
+    ;; Only clear reclaimable cold bytes when rolling-cold-layers itself is disabled (<= 0).
     (when (and (null? cuts) (fx<= (memory-governor-rolling-cold-layers) 0))
       (memory-governor-record-reclaimable-cold-bytes! 0))
     cuts))

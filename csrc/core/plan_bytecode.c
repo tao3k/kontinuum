@@ -320,6 +320,227 @@ int32_t kont_plan_vm_exec(const kont_plan_program_t *prog,
                                    exec_op, ctx, stats_out);
 }
 
+static inline int plan_op_is_loop_meta(uint16_t opcode) {
+    return (opcode == (uint16_t)KONT_PLAN_OP_LOOP_WORKSPACE_ENTER ||
+            opcode == (uint16_t)KONT_PLAN_OP_LOOP_CROSS_PASS_MIX  ||
+            opcode == (uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE     ||
+            opcode == (uint16_t)KONT_PLAN_OP_LOOP_CD_HIDDEN) ? 1 : 0;
+}
+
+static int32_t plan_vm_emit_loop_meta(uint16_t opcode, uint16_t layer_idx,
+                                      uint32_t param0, uint32_t param1,
+                                      kont_plan_vm_loop_op_fn exec_op, void *ctx,
+                                      uint64_t *dispatches) {
+    const kont_plan_op_t mop = {
+        opcode, (uint8_t)KONT_SCRATCH_X, (uint8_t)KONT_SCRATCH_NONE,
+        (uint8_t)KONT_SCRATCH_X,
+        (uint8_t)(KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK | KONT_PLAN_OP_FLAG_ALLOW_INPLACE),
+        layer_idx, param0, param1
+    };
+    *dispatches += 1ULL;
+    return exec_op(ctx, NULL, &mop, -1);
+}
+
+static int32_t plan_vm_run_loop_layer(const kont_plan_program_t *prog,
+                                      const int32_t *fallback_graph_ops,
+                                      uint32_t fallback_op_count,
+                                      const kont_plan_loop_step_t *step,
+                                      uint8_t require_0ulp,
+                                      kont_plan_vm_loop_op_fn exec_op, void *ctx,
+                                      uint64_t *dispatches, uint64_t *fused_cnt,
+                                      uint32_t *ran_layers) {
+    const kont_plan_op_t *pops = NULL;
+    uint32_t op_cnt = prog
+        ? kont_plan_program_layer_ops(prog, step->phys_layer, &pops)
+        : fallback_op_count;
+    if (op_cnt == 0u) return KONT_PLAN_VM_ERR;
+    *ran_layers += 1u;
+    for (uint32_t oi = 0u; oi < op_cnt; ++oi) {
+        const kont_plan_op_t *op = pops ? &pops[oi] : NULL;
+        int32_t gop = -1;
+        if (op) {
+#ifndef MUTANT_VM_SKIP_OPCODE_BOUNDS
+            if (op->opcode >= (uint16_t)KONT_PLAN_OP_COUNT) return KONT_PLAN_VM_ERR;
+#endif
+#ifndef MUTANT_VM_SKIP_AUDIT_CUSTODY
+            if (require_0ulp && ((op->flags & (uint8_t)KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK) == 0u)) {
+                return KONT_PLAN_VM_ERR;
+            }
+#endif
+            if (plan_op_is_loop_meta(op->opcode)) continue;
+            if ((op->flags & (uint8_t)KONT_PLAN_OP_FLAG_FUSED_NEXT_RMS) != 0u ||
+                op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_NEXT ||
+                op->opcode == (uint16_t)KONT_PLAN_OP_RMSNORM_FWHT_FUSED ||
+                op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_FWHT_NEXT) {
+                *fused_cnt += 1ULL;
+            }
+            gop = kont_plan_opcode_to_graph_op(op->opcode);
+        } else {
+            gop = fallback_graph_ops[oi];
+            if (gop < 0) continue;
+        }
+        *dispatches += 1ULL;
+        int32_t rc = exec_op(ctx, step, op, gop);
+        if (rc == KONT_PLAN_VM_ERR) return KONT_PLAN_VM_ERR;
+        if (rc == KONT_PLAN_VM_LAYER_DONE) break;
+        if (rc == KONT_PLAN_VM_STOP) return KONT_PLAN_VM_STOP;
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
+int32_t kont_plan_vm_exec_looped_range(const kont_plan_program_t *prog,
+                                       const int32_t *fallback_graph_ops,
+                                       uint32_t fallback_op_count,
+                                       const kont_plan_loop_desc_t *loop,
+                                       uint32_t layer_start,
+                                       uint32_t layer_end,
+                                       uint32_t total_layers,
+                                       uint8_t require_0ulp,
+                                       kont_plan_vm_loop_op_fn exec_op,
+                                       void *ctx,
+                                       kont_plan_vm_stats_t *stats_out) {
+    if (stats_out) memset(stats_out, 0, sizeof(*stats_out));
+    if (!loop || !exec_op) return 0;
+    if (layer_start > layer_end || layer_end > total_layers) return 0;
+    if (loop->core_start > loop->core_end || loop->core_end > total_layers) return 0;
+    if (loop->active_passes == 0u || loop->active_passes > loop->max_passes) return 0;
+    if (layer_start == layer_end) return 1;
+    if (prog) {
+        if (!prog->ops || prog->op_count == 0u || prog->op_count > KONT_PLAN_MAX_OPS) return 0;
+        if (prog->unrolled_layers && prog->n_layers < total_layers) return 0;
+#ifndef MUTANT_VM_SKIP_AUDIT_CUSTODY
+        if (require_0ulp && !prog->require_0ulp) return 0;
+#endif
+    } else if (!fallback_graph_ops || fallback_op_count == 0u) {
+        return 0;
+    }
+
+    const uint32_t cs = loop->core_start, ce = loop->core_end, n_core = ce - cs;
+    const uint32_t T = loop->active_passes;
+    const uint8_t st = loop->stage_mode;
+    uint64_t dispatches = 0ULL, fused_cnt = 0ULL;
+    uint32_t ran_layers = 0u;
+    int32_t rc = KONT_PLAN_VM_CONT;
+
+    /* Stage 1: Prelude [max(ls, 0) .. min(le, core_start)) + Anchor Save. */
+    if (st != 2u && layer_start < cs) {
+        const uint32_t pe = (layer_end < cs) ? layer_end : cs;
+        for (uint32_t l = layer_start; l < pe; ++l) {
+            const kont_plan_loop_step_t step = {
+                l, l, -1, 0u, -1, (l > layer_start) ? 1 : 0, (l + 1u < pe) ? 1 : 0, l + 1u, 0
+            };
+            rc = plan_vm_run_loop_layer(prog, fallback_graph_ops, fallback_op_count, &step,
+                                        require_0ulp, exec_op, ctx, &dispatches, &fused_cnt, &ran_layers);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+        if (pe == cs && (T > 1u || st == 1u || st == 3u)) {
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE, (uint16_t)cs, 0u, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+    }
+
+    /* Stage 2A: Core Pass 0 [max(ls, core_start) .. min(le, core_end)) + m_prev Save. */
+    if (st != 2u && layer_start < ce && layer_end > cs) {
+        const uint32_t c0s = (layer_start > cs) ? layer_start : cs;
+        const uint32_t c0e = (layer_end < ce) ? layer_end : ce;
+        for (uint32_t l = c0s; l < c0e; ++l) {
+            const int32_t is_fin = (st != 3u && T == 1u && ce == total_layers && l + 1u == ce) ? 1 : 0;
+            const kont_plan_loop_step_t step = {
+                l, l, -1, 0u, -1, (l > c0s) ? 1 : 0, (l + 1u < c0e) ? 1 : 0, l + 1u, is_fin
+            };
+            rc = plan_vm_run_loop_layer(prog, fallback_graph_ops, fallback_op_count, &step,
+                                        require_0ulp, exec_op, ctx, &dispatches, &fused_cnt, &ran_layers);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+        if (c0e == ce && (T > 1u || st == 1u || st == 3u)) {
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE, (uint16_t)ce, 1u, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+        if (st == 3u) goto done;
+    }
+
+    /* Stage 2B: Recurrent Hot Core Passes p = 1..T-1 + LoopCD-Hidden. */
+    if (T > 1u && (st == 2u || (layer_start < ce && layer_end >= ce))) {
+        if (loop->loop_cd_enabled && loop->loop_cd_ref_first) {
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE, (uint16_t)cs, 2u, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+        for (uint32_t p = 1u; p < T; ++p) {
+            const uint32_t p_idx = p - 1u;
+            if (loop->loop_cd_enabled && !loop->loop_cd_ref_first && p == T - 1u) {
+                rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE, (uint16_t)cs, 2u, 0u,
+                                            exec_op, ctx, &dispatches);
+                if (rc == KONT_PLAN_VM_ERR) return 0;
+                if (rc == KONT_PLAN_VM_STOP) goto done;
+            }
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_WORKSPACE_ENTER, (uint16_t)cs, p_idx, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+            for (uint32_t j = 0u; j < n_core; ++j) {
+                rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_CROSS_PASS_MIX, (uint16_t)(cs + j), j, p_idx,
+                                            exec_op, ctx, &dispatches);
+                if (rc == KONT_PLAN_VM_ERR) return 0;
+                if (rc == KONT_PLAN_VM_STOP) goto done;
+                const uint32_t cslot = cs + p * n_core + j;
+                const int32_t is_fin = (ce == total_layers && p + 1u == T && j + 1u == n_core) ? 1 : 0;
+                const kont_plan_loop_step_t step = {
+                    cs + j, cslot, 0, j, (int32_t)p_idx, 0, 0, 0u, is_fin
+                };
+                rc = plan_vm_run_loop_layer(prog, fallback_graph_ops, fallback_op_count, &step,
+                                            require_0ulp, exec_op, ctx, &dispatches, &fused_cnt, &ran_layers);
+                if (rc == KONT_PLAN_VM_ERR) return 0;
+                if (rc == KONT_PLAN_VM_STOP) goto done;
+            }
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE, (uint16_t)ce, 1u, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+        if (loop->loop_cd_enabled) {
+            rc = plan_vm_emit_loop_meta((uint16_t)KONT_PLAN_OP_LOOP_CD_HIDDEN, (uint16_t)ce, 0u, 0u,
+                                        exec_op, ctx, &dispatches);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+    }
+
+    /* Stage 3: Rolling Coda [max(ls, core_end) .. min(le, total_layers)). */
+    if (layer_end > ce) {
+        const uint32_t coda_s = (layer_start > ce) ? layer_start : ce;
+        const uint32_t coda_e = (layer_end < total_layers) ? layer_end : total_layers;
+        for (uint32_t l = coda_s; l < coda_e; ++l) {
+            const uint32_t k = l - ce;
+            const uint32_t cslot = cs + loop->max_passes * n_core + k;
+            const int32_t lmode = (T > 1u && k < loop->coda_lora_layers) ? 1 : -1;
+            const kont_plan_loop_step_t step = {
+                l, cslot, lmode, k, -1, (l > coda_s) ? 1 : 0, (l + 1u < coda_e) ? 1 : 0, l + 1u,
+                (l + 1u == total_layers) ? 1 : 0
+            };
+            rc = plan_vm_run_loop_layer(prog, fallback_graph_ops, fallback_op_count, &step,
+                                        require_0ulp, exec_op, ctx, &dispatches, &fused_cnt, &ran_layers);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_STOP) goto done;
+        }
+    }
+
+done:
+    if (stats_out) {
+        stats_out->ops_dispatched       = dispatches;
+        stats_out->fused_ops_dispatched = fused_cnt;
+        stats_out->layers_executed      = ran_layers;
+    }
+    return 1;
+}
+
 typedef struct {
     uint32_t count;
     uint32_t last_layer;
@@ -335,6 +556,35 @@ static int32_t plan_vm_selftest_cb(void *vctx, uint32_t layer_idx,
     st->last_opcode = op ? op->opcode : (uint16_t)gop;
     if (st->stop_on_last_gqa && is_last_layer && op && op->opcode == (uint16_t)KONT_PLAN_OP_GQA_ATTN) {
         return KONT_PLAN_VM_LAYER_DONE;
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
+typedef struct {
+    uint32_t meta_anchor;
+    uint32_t meta_ws;
+    uint32_t meta_mix;
+    uint32_t meta_cd;
+    uint32_t min_phys;
+    uint32_t max_phys;
+    uint32_t seen_prelude_or_core0;
+} plan_vm_loop_selftest_ctx_t;
+
+static int32_t plan_vm_loop_selftest_cb(void *vctx, const kont_plan_loop_step_t *step,
+                                        const kont_plan_op_t *op, int32_t gop) {
+    (void)gop;
+    plan_vm_loop_selftest_ctx_t *lc = (plan_vm_loop_selftest_ctx_t *)vctx;
+    if (!step && op) {
+        if (op->opcode == (uint16_t)KONT_PLAN_OP_LOOP_ANCHOR_SAVE)     lc->meta_anchor++;
+        if (op->opcode == (uint16_t)KONT_PLAN_OP_LOOP_WORKSPACE_ENTER) lc->meta_ws++;
+        if (op->opcode == (uint16_t)KONT_PLAN_OP_LOOP_CROSS_PASS_MIX)  lc->meta_mix++;
+        if (op->opcode == (uint16_t)KONT_PLAN_OP_LOOP_CD_HIDDEN)       lc->meta_cd++;
+        return KONT_PLAN_VM_CONT;
+    }
+    if (step) {
+        if (step->phys_layer < lc->min_phys) lc->min_phys = step->phys_layer;
+        if (step->phys_layer > lc->max_phys) lc->max_phys = step->phys_layer;
+        if (step->cache_slot < 40u) lc->seen_prelude_or_core0++;
     }
     return KONT_PLAN_VM_CONT;
 }
@@ -402,6 +652,37 @@ int32_t kont_plan_bytecode_self_test(void) {
     vctx.count = 0u; vctx.stop_on_last_gqa = 0;
     if (ok && kont_plan_vm_exec(&prog, NULL, 0u, n_layers, 1u, plan_vm_selftest_cb, &vctx, &vstats) != 0) {
         ok = 0;
+    }
+    ops[total - 1u].flags |= KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK;
+
+    /* 3. Stage XV-3 Unified Looped T=3 Plan VM: unsliced (96L) == 3-stage sliced (40,52)
+     *    and Prelude+Core0 skip (stage_mode=2) runs exact 56L (-41.7%, zero slots < 40). */
+    if (ok) {
+        const kont_plan_loop_desc_t ldesc = { 24u, 40u, 3u, 3u, 12u, 1u, 1u, 0u, 0u };
+        kont_plan_loop_desc_t lskip = ldesc;
+        lskip.stage_mode = 2u;
+        plan_vm_loop_selftest_ctx_t cf = { 0u, 0u, 0u, 0u, 999u, 0u, 0u };
+        plan_vm_loop_selftest_ctx_t cs = { 0u, 0u, 0u, 0u, 999u, 0u, 0u };
+        plan_vm_loop_selftest_ctx_t ck = { 0u, 0u, 0u, 0u, 999u, 0u, 0u };
+        kont_plan_vm_stats_t sf, s0, s1, s2, sk;
+        if (!kont_plan_vm_exec_looped_range(&prog, NULL, 0u, &ldesc, 0u, 64u, 64u, 1u,
+                                            plan_vm_loop_selftest_cb, &cf, &sf) ||
+            sf.layers_executed != 96u || cf.meta_anchor != 5u || cf.meta_ws != 2u ||
+            cf.meta_mix != 32u || cf.meta_cd != 1u) {
+            ok = 0;
+        }
+        if (ok && (!kont_plan_vm_exec_looped_range(&prog, NULL, 0u, &ldesc, 0u, 40u, 64u, 1u, plan_vm_loop_selftest_cb, &cs, &s0) ||
+                   !kont_plan_vm_exec_looped_range(&prog, NULL, 0u, &ldesc, 40u, 52u, 64u, 1u, plan_vm_loop_selftest_cb, &cs, &s1) ||
+                   !kont_plan_vm_exec_looped_range(&prog, NULL, 0u, &ldesc, 52u, 64u, 64u, 1u, plan_vm_loop_selftest_cb, &cs, &s2) ||
+                   (s0.layers_executed + s1.layers_executed + s2.layers_executed) != 96u ||
+                   cs.meta_anchor != cf.meta_anchor || cs.meta_ws != cf.meta_ws ||
+                   cs.meta_mix != cf.meta_mix || cs.meta_cd != cf.meta_cd)) {
+            ok = 0;
+        }
+        if (ok && (!kont_plan_vm_exec_looped_range(&prog, NULL, 0u, &lskip, 0u, 64u, 64u, 1u, plan_vm_loop_selftest_cb, &ck, &sk) ||
+                   sk.layers_executed != 56u || ck.seen_prelude_or_core0 != 0u)) {
+            ok = 0;
+        }
     }
 
     free(ops);

@@ -965,3 +965,11 @@ uint32_t kont_model_loop_passes(const kont_model_t *m) {
 uint32_t kont_model_loop_max_passes(const kont_model_t *m) {
     return (m && m->loop_adapter) ? m->loop_adapter->max_passes : 1u;
 }
+
+uint32_t kont_model_loop_core_start(const kont_model_t *m) {
+    return (m && m->loop_adapter) ? m->loop_adapter->core_start : 0u;
+}
+
+uint32_t kont_model_loop_core_end(const kont_model_t *m) {
+    return (m && m->loop_adapter) ? m->loop_adapter->core_end : 0u;
+}

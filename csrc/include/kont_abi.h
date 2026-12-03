@@ -288,6 +288,8 @@ uint32_t      kont_model_ssm_n_layers(const kont_model_t *model);
 uint32_t      kont_model_logical_cache_slots(const kont_model_t *model);
 uint32_t      kont_model_loop_passes(const kont_model_t *model);
 uint32_t      kont_model_loop_max_passes(const kont_model_t *model);
+uint32_t      kont_model_loop_core_start(const kont_model_t *model);
+uint32_t      kont_model_loop_core_end(const kont_model_t *model);
 int32_t       kont_model_attach_synthetic_looped_adapter(kont_model_t *model,
                                                          uint32_t core_start, uint32_t core_end,
                                                          uint32_t max_passes, uint32_t active_passes,
