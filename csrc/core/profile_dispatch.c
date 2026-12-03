@@ -56,7 +56,7 @@ int32_t kont_kernel_dispatch_validate(const kont_kernel_dispatch_table_t *tbl,
 
     for (uint32_t i = 0u; i < tbl->rule_count; ++i) {
         const kont_kernel_dispatch_rule_t *r = &tbl->rules[i];
-        if (r->op_kind > (uint16_t)KONT_KOP_LINEAGE_GQA) return 0;
+        if (r->op_kind > (uint16_t)KONT_KOP_FUSED_MULTI) return 0;
         if (r->weight_dtype > (uint16_t)KONT_KDTYPE_MXFP4) return 0;
         if (r->regime > (uint8_t)KONT_KREGIME_AUDIT) return 0;
         if (r->min_b == 0u || r->min_b > r->max_b) return 0;

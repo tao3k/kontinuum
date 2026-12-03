@@ -177,6 +177,18 @@
         ;; FastCommodity B=5 SwiGLU -> slot 101 (BM=8); Audit0ULP B=5 SwiGLU -> slot 104 (BM=8 0-ULP)!
         (check (c-kont-kernel-dispatch-active-select 2 1 1 5 17408 0 0) => 101)
         (check (c-kont-kernel-dispatch-active-select 2 1 2 5 17408 1 0) => 104)
+        ;; Stage XV-2 Raw PTQ1_0 Audit0ULP GEMM / SwiGLU / Fused Multi-Proj (B=1, 4, 8) + Q2T AMX tiles:
+        (check (c-kont-kernel-dispatch-active-select 1 2 2 1 5120 1 0) => 124)
+        (check (c-kont-kernel-dispatch-active-select 1 2 2 4 5120 1 0) => 125)
+        (check (c-kont-kernel-dispatch-active-select 1 2 2 8 5120 1 0) => 126)
+        (check (c-kont-kernel-dispatch-active-select 2 2 2 1 17408 1 0) => 127)
+        (check (c-kont-kernel-dispatch-active-select 2 2 2 4 17408 1 0) => 128)
+        (check (c-kont-kernel-dispatch-active-select 2 2 2 8 17408 1 0) => 129)
+        (check (c-kont-kernel-dispatch-active-select 8 2 2 1 5120 1 0) => 130)
+        (check (c-kont-kernel-dispatch-active-select 8 2 2 4 5120 1 0) => 131)
+        (check (c-kont-kernel-dispatch-active-select 8 2 2 8 5120 1 0) => 132)
+        (check (c-kont-kernel-dispatch-active-select 1 1 1 16 5120 0 0) => 133)
+        (check (c-kont-kernel-dispatch-active-select 1 1 1 32 5120 0 0) => 134)
         ;; Requesting FastCommodity (regime=1) while enforcing Audit0ULP (req0=1) MUST NOT return 101!
         (check (c-kont-kernel-dispatch-active-select 2 1 1 5 17408 1 0) => 0)
         ;; C11 overflow-free 27B SSM ring budget guard matches Scheme (`512 MiB / 42.75 MiB == 11`)!

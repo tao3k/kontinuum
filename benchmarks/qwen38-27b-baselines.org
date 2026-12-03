@@ -261,6 +261,18 @@ Quint/Apalache (=layer_slice_continuation_yield.qnt=, =invAll= 7 VCs =NoError=,
 | Live =kontinuum-serve= Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= | Ready =425 ms=; 3/3 HTTP 200 | *=260--261 MiB=* =phys= / *=4,523--4,524 MiB=* (*=4.42 GiB=*, =soft=) | =rolling=18=, warm-cache idle auto-evict, 100% identical outputs to S1, =SHUTDOWN_OK (0,0,0)= |
 | Live =kontinuum-serve= Looped =T=3= (=ckpt_200=) *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= | Ready =882 ms=; 3/3 HTTP 200 | *=446 MiB=* =phys= (0 drift!) / *=4,545 MiB=* (*=4.44 GiB=*, =soft=) | =rolling=20=, =zc_loop=161 MiB=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
 
+** Stage XV-1 & XV-2: Zero-Config 4.5--5.0 GB Live HTTP 3.2x--4.1x Speedup, Zero-=.q2t= Raw =PTQ1_0= =Audit0ULP= Full Fusion & Full KDT Convergence
+
+Stage XV-1 (=61145fa=) eliminated the per-token =soft= GPU drain & double =mincore()= storm, added analytic zero-config =rolling_cold_layers= (=rc*=) with proactive =t=0= cold-tail eviction and overlapped Lookahead =F_RDADVISE= slice prefetch (Lean 4 10/10, Quint Apalache 8 VCs =NoError=, 8/8 mutants). Stage XV-2 unlocked zero-=.q2t= raw =PTQ1_0= =Audit0ULP= Fused SwiGLU & Fused Multi-Proj across =B >= 1=, integrated =4174bb4='s 7-kernel hygienic GPU-DSL raw =PTQ1_0= staging (=13= staged 27B kernels), and migrated remaining C batch heuristics into =kont_kernel_dispatch_active_select= (=KONT_KOP_FUSED_MULTI= + 12 certified KDT slots):
+
+| Workload (Real Official 27B on Apple M2 Pro, 200 GB/s, Zero =.q2t=, Zero Manual =rolling=) | Measured Throughput / Latency | True =phys_footprint= / =true_unified= | Regime & Verification |
+|--------------------------------------------------------------------------------------------+-------------------------------+----------------------------------------+-----------------------|
+| Direct C11 Base =T=1= (64L) =Audit0ULP= *FUSED+KDT* (=B=1 / 4 / 8=) | *=12.74--13.43 / 16.34 / 17.90 tok/s=* (=74.5--78.5 / 244.8 / 447.0 ms=) | *=88 MiB=* =phys= | *=+37%--+44.4%=* vs XIV-C =9.30=, beats =FastCommodity= =11.56= at 0-ULP; =fnv64=0xede68b1efd5ced9a= (=eq4=1, eq8=1=) |
+| Direct C11 Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) =Audit0ULP= *FUSED+KDT* (=B=1 / 4 / 8=) | *=8.47--9.25 / 10.89 / 11.42 tok/s=* (=108.1--118.1 / 367.5 / 700.2 ms=) | *=277 MiB=* =phys= | *=+28%--+39.7%=* vs XIV-C =6.62= (=1.65x= BW-norm =mlx-serve= =T=3=); =fnv64=0x9a1666d638bcd9e1= (=eq4=1, eq8=1=) |
+| Live =kontinuum-serve= S1 Base =T=1= *Strict 4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= | TTFT =236 ms=, *=9.67--11.16 tok/s=* (*3.5x--4.1x* vs XIV-C) | *=263--276 MiB=* / *=3,961--3,974 MiB=* (*3.87--3.88 GiB*, sub-4 GB!) | Zero-config auto =rc=25=, =crit_rej=0=, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= S2 Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= *FUSED* =F32= | TTFT =305--324 ms=, *=9.77--12.38 tok/s=* (*3.7x* vs XIV-C) | *=261--268 MiB=* / *=4,442--4,449 MiB=* (*4.34 GiB*, =soft=) | Zero-config auto =rc=19=, =crit_rej=0=, 100% deterministic, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= S3 Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) *Strict 5.0 GB* =Audit0ULP= *FUSED* | TTFT =402--480 ms=, *=7.76 tok/s=* (*3.2x* vs XIV-C, *+42%* vs =.q2t= =5.45=) | *=445--446 MiB=* / *=4,544--4,545 MiB=* (*4.44 GiB*, =soft=) | Zero-config auto =rc=21=, =crit_rej=0=, 100% deterministic, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+
 * Root-Cause Attribution & Remaining Roofline Gap
 
 ** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)

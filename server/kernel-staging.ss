@@ -108,7 +108,11 @@
                                  (list (gpu-kernel->staged-msl
                                          (stage-gpu-q2t-gemm-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)
                                        (gpu-kernel->staged-msl
-                                         (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)))
+                                         (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)
+                                       (gpu-kernel->staged-msl
+                                         (stage-gpu-ptq1-gemm-bm-0ulp 'apple8-m2pro 8 hidden-dim) #f)
+                                       (gpu-kernel->staged-msl
+                                         (stage-gpu-ptq1-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #f)))
                          with-q4)))
          (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
          (promoted   0)

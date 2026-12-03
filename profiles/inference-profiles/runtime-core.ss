@@ -595,8 +595,20 @@
     (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 5 65536     1 1048576  2048 #t 104 "q2t_fused_swiglu_0ulp_b8")
     (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 2     4     1 1048576  2048 #t 105 "q2t_fused_swiglu_0ulp_b4")
     (make-kernel-dispatch-rule 'linear       'q2t    'fast  2     8     1 1048576  2048 #f 106 "q2t_gemm_bm4_tglut_4sg_nr2")
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast  9 65536     1 1048576 16384 #f 107 "q2t_amx_dirA_tiled")
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast  9    24     1 1048576 16384 #f 133 "q2t_amx_16x16_bk64_1sg")
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast 25 65536     1 1048576 16384 #f 134 "q2t_amx_64x64_dirA")
     (make-kernel-dispatch-rule 'linear       'q2t    'audit 2 65536     1 1048576  2048 #t 108 "q2t_gemm_0ulp_b4")
+    ;; Stage XV-2 (ADR-0065): Zero-.q2t Raw PTQ1_0 Audit0ULP TG-LUT (GEMM / SwiGLU / Fused Multi) + QKV Ext:
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 1     1     1 1048576  2560 #t 124 "ptq1_strict_gemv_b1_tglut")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 2     4     1 1048576  2560 #t 125 "ptq1_strict_gemm_bm4_tglut")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 5 65536     1 1048576  2560 #t 126 "ptq1_strict_gemm_bm8_tglut")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 1     1     1 1048576  2560 #t 127 "ptq1_strict_swiglu_b1_tglut")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 2     4     1 1048576  2560 #t 128 "ptq1_strict_swiglu_bm4_tglut")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 5 65536     1 1048576  2560 #t 129 "ptq1_strict_swiglu_bm8_tglut")
+    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 1     1     1 1048576  2560 #t 130 "ptq1_strict_multi_b1_tglut")
+    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 2     4     1 1048576  2560 #t 131 "ptq1_strict_multi_bm4_tglut")
+    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 5 65536     1 1048576  2560 #t 132 "ptq1_strict_multi_bm8_tglut")
+    (make-kernel-dispatch-rule 'fused-multi  'any    'any   1    48     1 1048576  2048 #t 135 "metal_fused_qkv_ex")
     ;; Stage X-3 (ADR-0061): Raw PTQ1_0 (1.75 bpw, zero .q2t sidecar) + Full 27B SSM/GQA/Lineage POO rules:
     (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  2     4     1 1048576  2560 #f 109 "ptq1_gemm_bm4_tglut_4sg_nr2")
     (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  5     8     1 1048576  2560 #f 110 "ptq1_gemm_bm8_tglut_4sg_nr2")
@@ -712,6 +724,7 @@
     ((ssm-ab-proj)  5)
     ((flash-gqa)    6)
     ((lineage-gqa)  7)
+    ((fused-multi)  8)
     (else           0)))
 
 (def (kernel-dtype->code (dt : :symbol)) => :fixnum

@@ -316,8 +316,9 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
         return kont_metal_ptq1_x3_encode_gemm_off(rt, mc, enc, bufA, b_pad_f16, bufW, w_off, bufC, B, N, K, deterministic_gemm);
     }
 
-    /* POO-driven BM=4 NR=2 TG-LUT vs Direct-A AMX for B >= 2. */
-    const uint32_t g_def = (B <= 8u) ? (uint32_t)KONT_KSLOT_M_Q2T_GEMM_BM4 : (uint32_t)KONT_KSLOT_M_Q2T_AMX_DIRA;
+    /* POO/KDT-driven BM=4 NR=2 TG-LUT vs Direct-A AMX (8x16 / 16x16 / 64x64) for B >= 2. */
+    const uint32_t g_def = (B <= 8u)  ? (uint32_t)KONT_KSLOT_M_Q2T_GEMM_BM4
+                         : ((B >= 25u) ? (uint32_t)KONT_KSLOT_M_Q2T_AMX_64X64 : (uint32_t)KONT_KSLOT_M_Q2T_AMX_16X16);
     const uint32_t g_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_Q2T,
                                                               (uint8_t)KONT_KREGIME_FAST, B, N, 0u, g_def);
     if (g_sel == (uint32_t)KONT_KSLOT_M_Q2T_GEMM_BM4 && B >= 2u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
@@ -328,14 +329,18 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
         return 1;
     }
 
-    /* FastCommodity Direct-A_f16 HW-transpose AMX for B >= 2. */
+    /* FastCommodity Direct-A_f16 HW-transpose AMX for B >= 2 (tile selected by KDT). */
     if (B >= 2u && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm) &&
         rt->pso_q2t_amx_8x16_bk64_1sg && rt->pso_q2t_amx_16x16_bk64_1sg && rt->pso_q2t_amx_64x64_dirA) {
-        id<MTLComputePipelineState> pso = (B >= 25u) ? rt->pso_q2t_amx_64x64_dirA
-                                        : ((B >= 9u) ? rt->pso_q2t_amx_16x16_bk64_1sg : rt->pso_q2t_amx_8x16_bk64_1sg);
-        uint32_t tile_m = (B >= 25u) ? 64u : ((B >= 9u) ? 16u : 8u);
-        uint32_t tile_n = (B >= 25u) ? 64u : 16u;
-        uint32_t tgx    = (B >= 25u) ? 128u : 32u;
+        const int is_64 = (g_sel == (uint32_t)KONT_KSLOT_M_Q2T_AMX_64X64) ||
+                          (g_sel == (uint32_t)KONT_KSLOT_M_Q2T_AMX_DIRA && B >= 25u);
+        const int is_16 = (!is_64) && ((g_sel == (uint32_t)KONT_KSLOT_M_Q2T_AMX_16X16) ||
+                                       (g_sel == (uint32_t)KONT_KSLOT_M_Q2T_AMX_DIRA && B >= 9u));
+        id<MTLComputePipelineState> pso = is_64 ? rt->pso_q2t_amx_64x64_dirA
+                                        : (is_16 ? rt->pso_q2t_amx_16x16_bk64_1sg : rt->pso_q2t_amx_8x16_bk64_1sg);
+        uint32_t tile_m = is_64 ? 64u : (is_16 ? 16u : 8u);
+        uint32_t tile_n = is_64 ? 64u : 16u;
+        uint32_t tgx    = is_64 ? 128u : 32u;
         const uint32_t need_pad = (B + tile_m - 1u) & ~(tile_m - 1u);
         int pad_ready = (b_pad_f16 >= (int)need_pad && ((uint32_t)b_pad_f16 % tile_m) == 0u)
                       ? b_pad_f16 : kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, K, deterministic_gemm);
@@ -506,7 +511,7 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
                                              const kont_dtype_t *dts,
                                              const uint32_t *Ns, uint32_t B, uint32_t K,
                                              int32_t deterministic_gemm) {
-    if (!rt || !mc || !enc || !bufA || B != 1u || n_outs < 2u || n_outs > 4u || (K & 127u) != 0u) return 0;
+    if (!rt || !mc || !enc || !bufA || B == 0u || n_outs < 2u || n_outs > 4u || (K & 127u) != 0u) return 0;
     id<MTLBuffer> qs[4] = { nil, nil, nil, nil }, rws[4] = { nil, nil, nil, nil };
     uint64_t qoffs[4] = { 0ULL, 0ULL, 0ULL, 0ULL }, roffs[4] = { 0ULL, 0ULL, 0ULL, 0ULL };
     uint32_t ns[4] = { 0u, 0u, 0u, 0u };
@@ -529,13 +534,13 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
         B, K, nb, n_outs, ns[0], ns[1], ns[2], ns[3], scs[0], scs[1], scs[2], scs[3]
     };
     const int fast_b1 = kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm);
-    if (all_q2t && fast_b1 && rt->pso_q2t_fused_multi_b1_tglut_4sg_nr2 &&
+    if (B == 1u && all_q2t && fast_b1 && rt->pso_q2t_fused_multi_b1_tglut_4sg_nr2 &&
         q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
         q2t_dispatch_multi(enc, rt->pso_q2t_fused_multi_b1_tglut_4sg_nr2,
                            mc->buf_A_f16, qs, qoffs, bufCs, n_outs, &p, (total_n + 7u) / 8u, 128u);
         return 1;
     }
-    if (!all_q2t && all_ptq1 && fast_b1 && rt->pso_ptq1_fused_multi_b1_tglut_4sg_nr2 &&
+    if (B == 1u && !all_q2t && all_ptq1 && fast_b1 && rt->pso_ptq1_fused_multi_b1_tglut_4sg_nr2 &&
         q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
         for (uint32_t i = 0u; i < n_outs; ++i) {
             rws[i] = (roffs[i] == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWs[i], Ns[i], K) : bufWs[i];
@@ -544,7 +549,17 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
                            mc->buf_A_f16, rws, roffs, bufCs, n_outs, &p, (total_n + 7u) / 8u, 128u);
         return 1;
     }
-    if (!all_q2t || !rt->pso_q2t_fused_multi_b1) return 0;
+    /* Stage XV-2: Strict Audit0ULP (and B>=2 raw PTQ1_0) half4 TG-LUT Fused Multi-Proj
+     * (`fastMathEnabled = NO`, literal B=1 == B=2..2048 memcmp == 0, ZERO .q2t sidecar). */
+    if (!all_q2t && all_ptq1) {
+        for (uint32_t i = 0u; i < n_outs; ++i) {
+            rws[i] = (roffs[i] == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWs[i], Ns[i], K) : bufWs[i];
+        }
+        if (kont_metal_ptq1_x3_encode_strict_multi_raw(rt, enc, bufA, n_outs, rws, roffs, bufCs, ns, B, K)) {
+            return 1;
+        }
+    }
+    if (B != 1u || !all_q2t || !rt->pso_q2t_fused_multi_b1) return 0;
     q2t_dispatch_multi(enc, rt->pso_q2t_fused_multi_b1, bufA, qs, qoffs, bufCs, n_outs, &p, (total_n + 7u) / 8u, 64u);
     return 1;
 }

@@ -410,11 +410,18 @@ int kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLCo
                                               id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K) {
     if (!rt || !enc || !bufA || !rawW || !bufC || B == 0u || N == 0u || K == 0u || (K & 127u) != 0u) return 0;
     const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
-    id<MTLComputePipelineState> pso = (B == 1u) ? sp->gemv_b1
-                                    : ((B <= 4u) ? sp->gemm_bm4 : sp->gemm_bm8);
+    const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B1
+                            : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B4
+                                         : (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B8);
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_AUDIT, B, N, 1u, def_slot);
+    const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B1);
+    const int is_bm4 = (!is_b1) && (sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B4);
+    id<MTLComputePipelineState> pso = is_b1 ? sp->gemv_b1 : (is_bm4 ? sp->gemm_bm4 : sp->gemm_bm8);
     if (!pso) return 0;
-    const uint32_t bm = (B == 1u) ? 1u : ((B <= 4u) ? 4u : 8u);
-    const uint32_t rn = (B == 1u) ? 16u : 8u;
+    const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
+    const uint32_t rn = is_b1 ? 16u : 8u;
     kont_ptq1_strict_params_t p = { B, N, K, K >> 7u, 0ULL };
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0                 atIndex:0];
@@ -433,11 +440,18 @@ int kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTL
                                                 id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H) {
     if (!rt || !enc || !bufA || !rg || !ru || !bufC || B == 0u || F == 0u || H == 0u || (H & 127u) != 0u) return 0;
     const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
-    id<MTLComputePipelineState> pso = (B == 1u) ? sp->swiglu_b1
-                                    : ((B <= 4u) ? sp->swiglu_bm4 : sp->swiglu_bm8);
+    const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B1
+                            : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B4
+                                         : (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B8);
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_AUDIT, B, F, 1u, def_slot);
+    const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B1);
+    const int is_bm4 = (!is_b1) && (sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B4);
+    id<MTLComputePipelineState> pso = is_b1 ? sp->swiglu_b1 : (is_bm4 ? sp->swiglu_bm4 : sp->swiglu_bm8);
     if (!pso) return 0;
-    const uint32_t bm = (B == 1u) ? 1u : ((B <= 4u) ? 4u : 8u);
-    const uint32_t rn = (B == 1u) ? 8u : 4u;
+    const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
+    const uint32_t rn = is_b1 ? 8u : 4u;
     kont_ptq1_strict_params_t p = { B, F, H, H >> 7u, 0ULL };
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0                  atIndex:0];
@@ -458,11 +472,18 @@ int kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *rt, id<MTLC
     if (!rt || !enc || !bufA || !bufWs || !bufCs || !Ns ||
         n_projs < 2u || n_projs > 4u || B == 0u || K == 0u || (K & 127u) != 0u) return 0;
     const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
-    id<MTLComputePipelineState> pso = (B == 1u) ? sp->multi_b1
-                                    : ((B <= 4u) ? sp->multi_bm4 : sp->multi_bm8);
+    const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1
+                            : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4
+                                         : (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B8);
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_FUSED_MULTI, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_AUDIT, B, Ns[0], 1u, def_slot);
+    const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1);
+    const int is_bm4 = (!is_b1) && (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4);
+    id<MTLComputePipelineState> pso = is_b1 ? sp->multi_b1 : (is_bm4 ? sp->multi_bm4 : sp->multi_bm8);
     if (!pso) return 0;
-    const uint32_t bm = (B == 1u) ? 1u : ((B <= 4u) ? 4u : 8u);
-    const uint32_t rn = (B == 1u) ? 16u : 8u;
+    const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
+    const uint32_t rn = is_b1 ? 16u : 8u;
     kont_ptq1_strict_multi_params_t p;
     memset(&p, 0, sizeof(p));
     p.B = B; p.K = K; p.nb = K >> 7u; p.n_projs = n_projs;

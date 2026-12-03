@@ -151,6 +151,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             const int ptq1_pf = (kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm) && B >= 2u && sl->dt_qkv == KONT_DTYPE_PTQ1_0);
             const int q2t_ssm = (sl->dt_qkv == KONT_DTYPE_PTQ1_0 &&
                                  (kont_metal_q2t_lookup_off(mc, sl->w_qkv, sl->off_qkv, D_qkv, H, NULL) != nil ||
+                                  e->deterministic_gemm ||
                                   (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm))));
             id<MTLBuffer> ws4[4] = { sl->w_qkv, sl->w_z, sl->w_a, sl->w_b };
             uint64_t      wo4[4] = { sl->off_qkv, sl->off_z, sl->off_a, sl->off_b };
@@ -371,6 +372,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         const int gqa_ptq1_pf = (kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm) && B >= 2u && bl->wq_dt == KONT_DTYPE_PTQ1_0);
         const int gqa_q2t = (bl->wq_dt == KONT_DTYPE_PTQ1_0 &&
                              (kont_metal_q2t_lookup_off(mc, bl->wq, bl->wq_off, m->has_attn_q_gate ? (2u * q_dim) : q_dim, H, NULL) != nil ||
+                              e->deterministic_gemm ||
                               (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm))));
         if (m->has_attn_q_gate && buf_q_full && buf_q_gate) {
             id<MTLBuffer> ws3[3] = { bl->wq, bl->wk, bl->wv };
@@ -405,7 +407,11 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, x_att, 3u, ws3, wo3, cs3, dts3, ns3, B, H, e->deterministic_gemm)) {
                 /* B=1 Q2T / FastCommodity PTQ1_0 Fused QKV */
             } else if (!gqa_ptq1_pf && !gqa_q2t && bl->wq_off == 0ULL && bl->wk_off == 0ULL && bl->wv_off == 0ULL &&
-                bl->wq_dt != KONT_DTYPE_PTQ1_0 && q_dim == H && B <= 48u && bl->wq_dt == bl->wk_dt && bl->wk_dt == bl->wv_dt &&
+                bl->wq_dt != KONT_DTYPE_PTQ1_0 && q_dim == H && bl->wq_dt == bl->wk_dt && bl->wk_dt == bl->wv_dt &&
+                kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_MULTI, (uint16_t)KONT_KDTYPE_ANY,
+                    e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST,
+                    B, q_dim, e->deterministic_gemm ? 1u : 0u,
+                    (B <= 48u) ? (uint32_t)KONT_KSLOT_M_FUSED_QKV_EXT : 0u) == (uint32_t)KONT_KSLOT_M_FUSED_QKV_EXT &&
                 kont_metal_encode_fused_qkv_ex(rt, enc, x_att, bl->wq, bl->wk, bl->wv,
                                                mc->buf_Q, mc->buf_K, mc->buf_V,
                                                bl->wq_dt, bl->wq_scale_off,
@@ -487,11 +493,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         const int ffn_ptq1_pf = (kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm) && B >= 2u && bl->w_gate_dt == KONT_DTYPE_PTQ1_0);
         const int ffn_q2t = (bl->w_gate_dt == KONT_DTYPE_PTQ1_0 && bl->w_up_dt == KONT_DTYPE_PTQ1_0 &&
                              (kont_metal_q2t_lookup_off(mc, bl->w_gate, bl->w_gate_off, F, H, NULL) != nil ||
+                              e->deterministic_gemm ||
                               kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm) ||
                               kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm)));
         const uint32_t swiglu_def = (!ffn_ptq1_pf || (B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm)) || (B >= 25u && B <= 256u))
             ? (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_BM8 : 0u;
-        const uint32_t swiglu_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_DTYPE_PTQ1_0,
+        const uint32_t swiglu_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
             e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST, B, F, e->deterministic_gemm ? 1u : 0u, swiglu_def);
         if (!has_up_lora && (swiglu_sel != 0u) && ffn_q2t &&
             kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, x_ffn, bl->w_gate, bl->w_gate_off,
