@@ -40,6 +40,12 @@
 (export has-scheduler-exclusive?
         drain-scheduler-exclusive!
         enqueue-scheduler-exclusive!
+        has-scheduler-wave-quantum?
+        drain-scheduler-wave-quantum-one!
+        enqueue-scheduler-wave-quantum!
+        vm-register-active!
+        vm-unregister-active!
+        has-active-vm-programs?
         run-srfi226-dfa-cow-repair!)
 
 (def %srfi226-repair-tag (make-continuation-prompt-tag 'kont-srfi226-repair))
@@ -48,11 +54,47 @@
 ;; guaranteeing zero concurrent GPU/engine access when `scheduler-loop!` is active.
 (def %excl-mu (make-mutex 'kont-repair-excl))
 (def %excl-queues (make-hash-table-eq))
+(def %wave-q-queues (make-hash-table-eq))
+(def %active-vm-tbl (make-hash-table-eq))
+
+(def (%get-active-vm-box (st : server-state))
+  => AtomicFxBox
+  (do-with-lock %excl-mu
+    (let ((b (hash-get %active-vm-tbl st)))
+      (if b
+        b
+        (let ((nb (make-atomic-fxbox 0)))
+          (hash-put! %active-vm-tbl st nb)
+          nb)))))
+
+(def (vm-register-active! (st : server-state))
+  => :void
+  (atomic-fxbox-fetch-add! (%get-active-vm-box st) 1 (memory-order acquire-release))
+  (void))
+
+(def (vm-unregister-active! (st : server-state))
+  => :void
+  (using (s st :- server-state)
+    (atomic-fxbox-fetch-add! (%get-active-vm-box st) -1 (memory-order acquire-release))
+    (mutex-lock! s.q-mutex)
+    (condition-variable-broadcast! s.q-cv)
+    (mutex-unlock! s.q-mutex))
+  (void))
+
+(def (has-active-vm-programs? (st : server-state))
+  => :boolean
+  (let ((b (do-with-lock %excl-mu (hash-get %active-vm-tbl st))))
+    (and b (fx> (atomic-fxbox-ref b (memory-order acquire)) 0))))
 
 (def (has-scheduler-exclusive? (st : server-state))
   => :boolean
   (do-with-lock %excl-mu
     (pair? (or (hash-get %excl-queues st) '()))))
+
+(def (has-scheduler-wave-quantum? (st : server-state))
+  => :boolean
+  (do-with-lock %excl-mu
+    (pair? (or (hash-get %wave-q-queues st) '()))))
 
 (def (drain-scheduler-exclusive! (st : server-state))
   => :void
@@ -72,6 +114,27 @@
       jobs))
   (void))
 
+;; Pop and execute AT MOST ONE cooperative wave quantum in strict FIFO order
+;; so Continuation VM waves interleave cleanly with live continuous-batching SSE!
+(def (drain-scheduler-wave-quantum-one! (st : server-state))
+  => :boolean
+  (let ((job
+         (do-with-lock %excl-mu
+           (let ((q (or (hash-get %wave-q-queues st) '())))
+             (if (pair? q)
+               (let ((hd (car q)))
+                 (hash-put! %wave-q-queues st (cdr q))
+                 hd)
+               #f)))))
+    (if (not job)
+      #f
+      (let ((thunk (car job))
+            (compl (cdr job)))
+        (with-catch
+          (lambda (e) (completion-try-post! compl (cons 'err e)))
+          (lambda () (completion-try-post! compl (cons 'ok (thunk)))))
+        #t))))
+
 (def (enqueue-scheduler-exclusive! (st : server-state) (thunk : :procedure))
   (using (s st :- server-state)
     (let ((compl (make-completion 'kont-repair-done)))
@@ -79,6 +142,20 @@
         (let ((q (or (hash-get %excl-queues st) '())))
           (hash-put! %excl-queues st (cons (cons thunk compl) q))))
       (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
+      (mutex-lock! s.q-mutex)
+      (condition-variable-signal! s.q-cv)
+      (mutex-unlock! s.q-mutex)
+      (let ((res (completion-wait! compl)))
+        (if (eq? (car res) 'ok)
+          (cdr res)
+          (raise (cdr res)))))))
+
+(def (enqueue-scheduler-wave-quantum! (st : server-state) (thunk : :procedure))
+  (using (s st :- server-state)
+    (let ((compl (make-completion 'kont-vm-wave-done)))
+      (do-with-lock %excl-mu
+        (let ((q (or (hash-get %wave-q-queues st) '())))
+          (hash-put! %wave-q-queues st (append q (list (cons thunk compl))))))
       (mutex-lock! s.q-mutex)
       (condition-variable-signal! s.q-cv)
       (mutex-unlock! s.q-mutex)

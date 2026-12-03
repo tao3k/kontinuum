@@ -86,6 +86,7 @@
     "server/rollback-engine"
     "server/actor-protocol/semantic-repair-actor"
     "server/program-verifiers"
+    "server/continuation-vm-spec"
     "server/continuation-vm-prefill"
     "server/continuation-vm"
     "server/metrics-routes"

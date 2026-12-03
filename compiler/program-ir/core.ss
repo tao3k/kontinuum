@@ -22,6 +22,7 @@
         +program-ir-max-rewinds-cap+
         +program-ir-max-wall-ms-cap+
         +program-ir-max-turns-cap+
+        +program-ir-max-spec-w-cap+
         (struct-out program-budget)
         (struct-out verifier-spec)
         (struct-out program-spec)
@@ -34,6 +35,8 @@
         program-budget-admit-step?
         program-cow-prefix-blocks-saved
         program-branch-rollback-coherent?
+        program-uncertainty-fork-admit?
+        program-trunk-tokens-saved
         extract-fenced-code-block
         verify-candidate-builtin)
 
@@ -42,9 +45,10 @@
 (def +program-ir-max-rewinds-cap+  8)
 (def +program-ir-max-wall-ms-cap+  300000)
 (def +program-ir-max-turns-cap+    4)
+(def +program-ir-max-spec-w-cap+   8)
 
 (def +valid-program-strategies+
-  '("race_verified" "rlvr_group" "verify_and_rewind"))
+  '("race_verified" "rlvr_group" "verify_and_rewind" "fork_on_uncertainty"))
 
 (def +valid-verifier-kinds+
   '("none" "json_object" "json_schema_keys" "contains_all" "forbid_substrings"
@@ -191,7 +195,7 @@
   final: #t)
 
 (defstruct program-spec
-  ((strategy              :  :string) ;; "race_verified" | "rlvr_group" | "verify_and_rewind"
+  ((strategy              :  :string) ;; "race_verified" | "rlvr_group" | "verify_and_rewind" | "fork_on_uncertainty"
    (budget                :  program-budget)
    (branches              :  :fixnum)
    (max-branch-tokens     :  :fixnum) ;; 0 = derive from budget
@@ -209,7 +213,10 @@
    (return-token-ids?     :  :boolean)
    (return-logprobs?      :  :boolean)
    (verify-0ulp?          :  :boolean)
-   (dfa-regex             :? :string))
+   (dfa-regex             :? :string)
+   (speculative-w         :  :fixnum) ;; 0..8 in-VM 0-ULP speculative draft window
+   (use-lineage-pool?     :  :boolean)
+   (fork-margin-threshold :  :flonum)) ;; > 0.0 enables in-flight top-2 margin SRFI-226 fork
   final: #t)
 
 ;; ============================================================================
@@ -276,7 +283,7 @@
     "invalid inference_program: arbitrary code evaluation is forbidden; use bounded Program IR")
    ((let ((s (%hget prog "strategy")))
       (not (and (string? s) (member s +valid-program-strategies+))))
-    "invalid inference_program.strategy: expected race_verified, rlvr_group, or verify_and_rewind")
+    "invalid inference_program.strategy: expected race_verified, rlvr_group, verify_and_rewind, or fork_on_uncertainty")
    ((%validate-budget-obj (%hget prog "budget"))
     => (lambda (err) err))
    ((and (hash-key? prog "branches")
@@ -325,6 +332,15 @@
     "invalid inference_program.return_logprobs: expected boolean")
    ((not (%opt-bool? prog "verify_0ulp"))
     "invalid inference_program.verify_0ulp: expected boolean")
+   ((and (hash-key? prog "speculative_w")
+         (not (%exact-int-range? (hash-ref prog "speculative_w") 0 +program-ir-max-spec-w-cap+)))
+    "invalid inference_program.speculative_w: expected exact integer in [0, 8]")
+   ((not (%opt-bool? prog "use_lineage_pool"))
+    "invalid inference_program.use_lineage_pool: expected boolean")
+   ((and (hash-key? prog "fork_margin_threshold")
+         (let ((fm (hash-ref prog "fork_margin_threshold")))
+           (not (and (real? fm) (>= fm 0.0) (<= fm 50.0)))))
+    "invalid inference_program.fork_margin_threshold: expected real in [0.0, 50.0]")
    ((and (hash-key? prog "verifier")
          (validate-verifier-obj (hash-ref prog "verifier")))
     => (lambda (err) err))
@@ -364,6 +380,11 @@
     "invalid rlvr_rollout.return_logprobs: expected boolean")
    ((not (%opt-bool? rl "verify_0ulp"))
     "invalid rlvr_rollout.verify_0ulp: expected boolean")
+   ((and (hash-key? rl "speculative_w")
+         (not (%exact-int-range? (hash-ref rl "speculative_w") 0 +program-ir-max-spec-w-cap+)))
+    "invalid rlvr_rollout.speculative_w: expected exact integer in [0, 8]")
+   ((not (%opt-bool? rl "use_lineage_pool"))
+    "invalid rlvr_rollout.use_lineage_pool: expected boolean")
    ((and (hash-key? rl "verifier")
          (validate-verifier-obj (hash-ref rl "verifier")))
     => (lambda (err) err))
@@ -432,9 +453,20 @@
          (v0ulp? (if (hash-key? prog "verify_0ulp")
                    (eq? (hash-ref prog "verify_0ulp") #t)
                    #t))
-         (dfa-rx (%hget prog "dfa_regex")))
+         (dfa-rx (%hget prog "dfa_regex"))
+         (sw-raw (%hget prog "speculative_w"))
+         (spec-w (if (fixnum? sw-raw) (fxmax 0 (fxmin +program-ir-max-spec-w-cap+ sw-raw)) 0))
+         (use-lp? (if (hash-key? prog "use_lineage_pool")
+                    (eq? (hash-ref prog "use_lineage_pool") #t)
+                    (fx> spec-w 0)))
+         (fm-raw (%hget prog "fork_margin_threshold"))
+         (fork-m (cond
+                  ((real? fm-raw) (exact->inexact fm-raw))
+                  ((string=? strat "fork_on_uncertainty") 2.0)
+                  (else 0.0))))
     (make-program-spec strat bud br mbt sd temp top-p delims margin loop-p vspec
-                       bans le-id turns fb-pref ret-ids? ret-lps? v0ulp? dfa-rx)))
+                       bans le-id turns fb-pref ret-ids? ret-lps? v0ulp? dfa-rx
+                       spec-w use-lp? fork-m)))
 
 (def (parse-rlvr-rollout->program-spec rl
                                        (req-max-toks : :fixnum := 32)
@@ -465,9 +497,15 @@
          (vspec (parse-verifier-spec (%hget rl "verifier")))
          (ret-ids? (if (hash-key? rl "return_token_ids") (eq? (hash-ref rl "return_token_ids") #t) #t))
          (ret-lps? (if (hash-key? rl "return_logprobs") (eq? (hash-ref rl "return_logprobs") #t) #t))
-         (v0ulp? (if (hash-key? rl "verify_0ulp") (eq? (hash-ref rl "verify_0ulp") #t) #t)))
+         (v0ulp? (if (hash-key? rl "verify_0ulp") (eq? (hash-ref rl "verify_0ulp") #t) #t))
+         (sw-raw (%hget rl "speculative_w"))
+         (spec-w (if (fixnum? sw-raw) (fxmax 0 (fxmin +program-ir-max-spec-w-cap+ sw-raw)) 0))
+         (use-lp? (if (hash-key? rl "use_lineage_pool")
+                    (eq? (hash-ref rl "use_lineage_pool") #t)
+                    (fx> spec-w 0))))
     (make-program-spec "rlvr_group" bud g mt sd temp top-p '() 0.0 1 vspec
-                       '() #f turns "\nVerifier feedback: " ret-ids? ret-lps? v0ulp? #f)))
+                       '() #f turns "\nVerifier feedback: " ret-ids? ret-lps? v0ulp? #f
+                       spec-w use-lp? 0.0)))
 
 ;; ============================================================================
 ;; 4. Pure Formal-Invariant Algebra (Mirrors Lean 4 Theorems 1, 2, 6)
@@ -487,6 +525,24 @@
   => :fixnum
   (if (and (fx> group-size 1) (fx> prefix-blocks 0))
     (fx* (fx- group-size 1) prefix-blocks)
+    0))
+
+(def (program-uncertainty-fork-admit? (already-forked? : :boolean)
+                                      (target-k : :fixnum)
+                                      (top-count : :fixnum)
+                                      (margin : :flonum)
+                                      (fork-threshold : :flonum))
+  => :boolean
+  (and (not already-forked?)
+       (fx> target-k 1)
+       (fx>= top-count 2)
+       (> fork-threshold 0.0)
+       (< margin fork-threshold)))
+
+(def (program-trunk-tokens-saved (fanout-k : :fixnum) (trunk-steps : :fixnum))
+  => :fixnum
+  (if (and (fx> fanout-k 1) (fx> trunk-steps 0))
+    (fx* (fx- fanout-k 1) trunk-steps)
     0))
 
 (def (program-branch-rollback-coherent? (kv-pos : :fixnum) (ssm-pos : :fixnum)

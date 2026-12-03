@@ -48,11 +48,15 @@
         (mutex-lock! s.q-mutex)
         (when (and (null? active)
                    (null? s.pending-reqs)
-                   (not (server-shutting-down?))
                    (not (has-scheduler-exclusive? s))
+                   (not (has-scheduler-wave-quantum? s))
                    (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
-          (mutex-unlock! s.q-mutex s.q-cv)
+                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
+                   (or (not (server-shutting-down?))
+                       (has-active-vm-programs? s)))
+          (if (server-shutting-down?)
+            (mutex-unlock! s.q-mutex s.q-cv 0.05)
+            (mutex-unlock! s.q-mutex s.q-cv))
           (mutex-lock! s.q-mutex))
         (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
               (pending-rel s.pending-session-releases)
@@ -80,6 +84,12 @@
         (when (and (null? active) (has-scheduler-exclusive? s))
           (mutex-unlock! s.q-mutex)
           (drain-scheduler-exclusive! s)
+          (mutex-lock! s.q-mutex))
+        ;; Cooperative wave-granular Continuation VM interleaving: execute at most
+        ;; ONE micro-quantum per scheduler tick even while SSE requests are active!
+        (when (has-scheduler-wave-quantum? s)
+          (mutex-unlock! s.q-mutex)
+          (drain-scheduler-wave-quantum-one! s)
           (mutex-lock! s.q-mutex))
         (if (server-shutting-down?)
           (begin
@@ -151,8 +161,12 @@
             (set! s.pending-reqs still-pending)))
         (mutex-unlock! s.q-mutex)
 
-        ;; Graceful shutdown exit: once all in-flight active requests have drained, exit loop cleanly.
-        (if (and (server-shutting-down?) (null? active))
+        ;; Graceful shutdown exit: wait until active requests AND active cooperative
+        ;; VM programs / cleanup quanta have fully drained before tearing down arena.
+        (if (and (server-shutting-down?)
+                 (null? active)
+                 (not (has-scheduler-wave-quantum? s))
+                 (not (has-active-vm-programs? s)))
           (begin
             (atomic-fxbox-set! s.active-reqs 0 (memory-order release))
             (void))

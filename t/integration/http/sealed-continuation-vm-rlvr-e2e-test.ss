@@ -333,8 +333,8 @@
                         (check (%hget ad2 "shared_spine_peers") => '("asc-s1")))))
 
                   ;; 2. Cold VM RLVR (pins Spine to HBM + Tier-3 Disk Cartridge) + Warm HBM Spine Hit!
-                  (let-values (((s-cold j-cold) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
-                               ((s-warm j-warm) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
+                  (let*-values (((s-cold j-cold) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
+                                ((s-warm j-warm) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
                     (check s-cold => 200)
                     (check s-warm => 200)
                     (let ((vm-c (%hpath j-cold "kontinuum" "continuation_vm"))
@@ -359,13 +359,57 @@
                             (check (%hget (list-ref wt i) "logits_chain_fnv64") => (%hget (list-ref cold-trajs i) "logits_chain_fnv64"))
                             (lp (+ i 1)))))))
 
-                  ;; 3. Metrics expose Ascent Datalog & VM Prefill Spine counters
+                  ;; 2b. Live HTTP Continuation VM: 0-ULP `speculative_w=4 == w=0` & `fork_on_uncertainty`!
+                  (let* ((mk-sp-rlvr (lambda (sw)
+                                       (hash ("messages" (list (hash ("role" "user") ("content" "Repeat JSON: {\"ok\":true,\"val\":320,\"tag\":\"exact\"}"))))
+                                             ("temperature" 0.0)
+                                             ("rlvr_rollout"
+                                              (hash ("group_size" 4) ("base_seed" 5151) ("turns" 1) ("max_tokens" 14)
+                                                    ("return_token_ids" #t) ("return_logprobs" #t) ("verify_0ulp" #t)
+                                                    ("speculative_w" sw) ("use_lineage_pool" #t))))))
+                         (fk-body (hash ("messages" (list (hash ("role" "user") ("content" "Answer with one city name:"))))
+                                        ("inference_program"
+                                         (hash ("strategy" "fork_on_uncertainty") ("branches" 3) ("max_branch_tokens" 6)
+                                               ("temperature" 0.0) ("fork_margin_threshold" 50.0)
+                                               ("return_token_ids" #t) ("return_logprobs" #t)
+                                               ("budget" (hash ("max_tokens" 48) ("max_branches" 3)
+                                                               ("max_rewinds" 0) ("max_wall_ms" 15000)))
+                                               ("verifier" (hash ("kind" "none"))))))))
+                    (let*-values (((s0 j0) (%http-json p1 "POST" "/v1/chat/completions" (mk-sp-rlvr 0)))
+                                  ((s4a _j4a) (%http-json p1 "POST" "/v1/chat/completions" (mk-sp-rlvr 4)))
+                                  ((s4b j4b) (%http-json p1 "POST" "/v1/chat/completions" (mk-sp-rlvr 4)))
+                                  ((sfk jfk) (%http-json p1 "POST" "/v1/chat/completions" fk-body)))
+                      (check s0 => 200) (check s4a => 200) (check s4b => 200) (check sfk => 200)
+                      (let ((vm0 (%hpath j0 "kontinuum" "continuation_vm"))
+                            (vm4 (%hpath j4b "kontinuum" "continuation_vm"))
+                            (vmf (%hpath jfk "kontinuum" "continuation_vm")))
+                        (check (> (%hget vm4 "spec_waves") 0) => #t)
+                        (check (> (%hget vm4 "spec_accepted_tokens") 0) => #t)
+                        (check (%hget vm4 "live_cow_slabs_delta") => 0)
+                        (let ((t0 (%hget vm0 "trajectories"))
+                              (t4 (%hget vm4 "trajectories")))
+                          (let lp ((i 0))
+                            (when (< i 4)
+                              (check (%hget (list-ref t4 i) "token_ids") => (%hget (list-ref t0 i) "token_ids"))
+                              (check (%max-abs-lp-diff (%hget (list-ref t4 i) "token_logprobs")
+                                                       (%hget (list-ref t0 i) "token_logprobs")) => 0.0)
+                              (check (%hget (list-ref t4 i) "logits_chain_fnv64") => (%hget (list-ref t0 i) "logits_chain_fnv64"))
+                              (lp (+ i 1)))))
+                        (check (%hget vmf "uncertainty_forked") => #t)
+                        (check (%hget vmf "branches_spawned") => 3)
+                        (check (%hget vmf "losers_pruned") => 2)
+                        (check (%hget vmf "live_cow_slabs_delta") => 0))))
+
+                  ;; 3. Metrics expose Ascent Datalog, VM Prefill Spine & Spec/Fork counters
                   (let-values (((sm m) (%http-json p1 "GET" "/metrics" #f)))
                     (check sm => 200)
                     (check (>= (%hpath m "c4_graph_kv" "ascent_datalog_evals") 2) => #t)
                     (check (>= (%hpath m "c4_graph_kv" "ascent_cycles_rejected") 1) => #t)
                     (check (>= (%hpath m "continuation_vm" "prefill" "spine_hits") 1) => #t)
-                    (check (>= (%hpath m "continuation_vm" "prefill" "coalesced_feedback_waves") 2) => #t)))
+                    (check (>= (%hpath m "continuation_vm" "prefill" "coalesced_feedback_waves") 2) => #t)
+                    (check (>= (%hpath m "continuation_vm" "spec_and_fork" "cooperative_quanta") 1) => #t)
+                    (check (>= (%hpath m "continuation_vm" "spec_and_fork" "spec_waves") 1) => #t)
+                    (check (>= (%hpath m "continuation_vm" "spec_and_fork" "uncertainty_forks") 1) => #t)))
                 (check (%stop-clean! proc1) => 0)))
 
             ;; Server Instance #2 (Cold Restart!): hydrates Tier-3 SHA-256 Disk Cartridge inside VM with 0-ULP!
@@ -374,8 +418,8 @@
               (unwind-protect
                 (begin
                   (check (%wait-health p2 proc2 60.0) => #t)
-                  (let-values (((s-d j-d) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
-                               ((s-f j-f) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
+                  (let*-values (((s-d j-d) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
+                                ((s-f j-f) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
                     (check s-d => 200)
                     (check s-f => 200)
                     (let ((vm-d (%hpath j-d "kontinuum" "continuation_vm"))

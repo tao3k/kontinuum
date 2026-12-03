@@ -334,10 +334,52 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
       =shared_spine_peers=["bench-asc-1"]=, =/metrics= =ascent_datalog_evals=2=
       & =ascent_shared_spine_hits=1=, both server instances exit cleanly with
       =SIGTERM rc=0=.
+  - *Cooperative Wave-Granular Interleaving, 0-ULP Cross-Sibling Lineage-Shared Speculative Rollouts & SRFI-226 Margin-Triggered Counterfactual Fork*:
+    [[file:../../../server/continuation-vm-spec.ss][server/continuation-vm-spec.ss]],
+    [[file:../../../server/actor-protocol/semantic-repair-actor.ss][semantic-repair-actor.ss]],
+    [[file:../../../server/scheduler-core.ss][scheduler-core.ss]],
+    [[file:../../../server/continuation-vm-prefill.ss][continuation-vm-prefill.ss]],
+    [[file:../../../server/continuation-vm.ss][continuation-vm.ss]], and
+    [[file:../../../compiler/program-ir/core.ss][compiler/program-ir/core.ss]]
+    replace monolithic exclusive GPU holding with single-wave FIFO cooperative
+    quanta (=enqueue-scheduler-wave-quantum!= / =drain-scheduler-wave-quantum-one!=,
+    active-VM shutdown drain guard, per-wave scoped =loop_passes=, and
+    out-of-lock True-SMP external verifier overlap), wire 0-ULP cross-sibling
+    Lineage-Shared Speculative Decoding (=speculative_w= in =[0, 8]=,
+    =smp-exec-spec-wave-core!= + =ProducerDigest=/=kv_scope=-salted
+    =lineage_pool= + sub-wave batch packing), and add zero-recompute
+    top-2-margin SRFI-226 counterfactual forking (=strategy: "fork_on_uncertainty"=,
+    =fork_margin_threshold=). Verified by =280/280= official PBT cases
+    ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
+    =26/26= True-SMP server unit suites
+    ([[file:../../../t/integration/server/continuation-vm-spec-and-fork-test.ss][continuation-vm-spec-and-fork-test.ss]]),
+    =4/4= live HTTP E2E suites
+    ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]]),
+    and quiet-host Apple M2 Pro Metal =Qwen2.5-3B-Instruct= (=Q4_0=, =audit=
+    0-ULP, =load=4.92=) benchmark
+    ([[file:../../../benchmarks/bench-vm-spec-interleave-and-fork.ss][bench-vm-spec-interleave-and-fork.ss]]):
+    - *Live Concurrent SSE Victim during Active =G=16= RLVR (=3,099.1 ms=)*:
+      SSE TTFT =*82.4 ms*= (eliminating the =2.4--3.1 s= monolithic freeze),
+      ITL =p50=102.5 ms=, =p95=108.4 ms=, =MAX=108.5 ms= (=20/20= chunks,
+      completing in =1,907.6 ms= before RLVR ends, =interleaved=#t=,
+      =/metrics interleaved_with_active_sse=19=).
+    - *0-ULP Cross-Sibling Lineage-Shared Speculation (Warm Global Spine)*:
+      Greedy structured =K=4, 48t= drops =1,998.3 -> 921.4 ms= (*2.17x*,
+      waves =48 -> 10=, =152/156= drafts accepted, $\bar{\tau}=4.70$, *4/4*
+      exact =token_ids=, =logits_chain_fnv64= & *0.0 ULP*); seeded stochastic
+      RLVR =G=16, T=0.7, 32t= drops =2,391.4 -> 2,072.5 ms= (*1.15x*, =6.69 -> 7.72 rollouts/s=,
+      waves =32 -> 14=, =368/368= drafts accepted under =64=-row sub-wave cap,
+      *16/16* exact *0.0 ULP*, =slabs_delta=0=).
+    - *SRFI-226 Margin-Triggered Counterfactual Fork (=fork_on_uncertainty=)*:
+      High-confidence SQLite query (=threshold=1.5=) stays single-trunk
+      (=17= vs =68= tokens, *-75.0%* wasted tokens, =trunk_saved=51=,
+      =738.0= vs =777.3 ms=, =verified=#t=); ambiguous SQL alias prompt
+      (=threshold=2.5=) triggers live fork at =margin=0.69= (=forked=#t=,
+      =spawned=4=, =pruned=3=, =slabs_delta=0=, =SIGTERM rc=0=).
 - *Next Pure-Engine Work*: real =csrc/= net LOC reduction via parametric MSL
-  templates & Scheme staging consolidation, and every-layer 27B
-  =residual_rmsnorm_fwht_f32= specialized MSL staging (127/128 norm+Hadamard
-  dispatches/token).
+  templates & Scheme staging consolidation, every-layer 27B
+  =residual_rmsnorm_fwht_f32= specialized MSL staging, and comprehensive 27B
+  multi-dimensional serving dominance vs SGLang / vLLM / MLX baselines.
 
 ** Four Binding Stop-Loss Rules
 1. *No more isolated single-function C -> =smp-pool= micro-loop sprints* that

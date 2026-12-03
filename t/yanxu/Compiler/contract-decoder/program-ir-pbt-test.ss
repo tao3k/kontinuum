@@ -184,4 +184,68 @@
                            (eq? ok1 (not bad?))
                            (if bad? (equal? h1 "DROP_IT") (not h1))))))
                 (%tuple-spec 3) name: 'program-ir-verifier-determinism cases: 40 seed: 20261215)))
+        (require-passed rep)))
+
+    ;; Property 6 (40 cases): `speculative_w` & `use_lineage_pool` fail-closed validation on
+    ;; both `inference_program` and `rlvr_rollout`.
+    (test-case "PBT (40 cases): speculative_w bounds and lineage-pool defaults"
+      (let* ((gen-tc
+              (gen.generator-sequence
+                (list (gen.generator-integer-range -4 14)     ;; speculative_w (valid: 0..8)
+                      (gen.generator-integer-range 0 1))))    ;; explicit use_lineage_pool?
+             (rep
+              (pbt.check-property gen-tc
+                (lambda (tc)
+                  (let* ((sw (car tc))
+                         (explicit-lp? (= (cadr tc) 1))
+                         (valid? (and (>= sw 0) (<= sw +program-ir-max-spec-w-cap+)))
+                         (rl (if explicit-lp?
+                               (hash ("group_size" 4) ("max_tokens" 16) ("speculative_w" sw) ("use_lineage_pool" #f))
+                               (hash ("group_size" 4) ("max_tokens" 16) ("speculative_w" sw))))
+                         (pg (hash ("strategy" "fork_on_uncertainty")
+                                   ("branches" 4)
+                                   ("speculative_w" sw)
+                                   ("budget" (hash ("max_tokens" 64) ("max_branches" 4)
+                                                   ("max_rewinds" 1) ("max_wall_ms" 5000)))))
+                         (err-rl (validate-rlvr-rollout-obj rl))
+                         (err-pg (validate-inference-program-obj pg)))
+                    (if valid?
+                      (let ((sr (parse-rlvr-rollout->program-spec rl))
+                            (sp (parse-inference-program-spec pg)))
+                        (and (not err-rl) (not err-pg)
+                             (= (program-spec-speculative-w sr) sw)
+                             (eq? (program-spec-use-lineage-pool? sr) (and (not explicit-lp?) (> sw 0)))
+                             (= (program-spec-speculative-w sp) sw)
+                             (= (program-spec-fork-margin-threshold sp) 2.0)))
+                      (and (string? err-rl) (string? err-pg)))))
+                (%tuple-spec 2) name: 'program-ir-spec-w-bounds cases: 40 seed: 20261216)))
+        (require-passed rep)))
+
+    ;; Property 7 (40 cases): In-flight margin-triggered uncertainty fork admission &
+    ;; trunk token conservation law `(K - 1) * trunk_steps + trunk_steps == K * trunk_steps`.
+    (test-case "PBT (40 cases): uncertainty fork admission and trunk token conservation"
+      (let* ((gen-tc
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 0 1)       ;; already-forked?
+                      (gen.generator-integer-range 1 16)      ;; target-k
+                      (gen.generator-integer-range 0 8)       ;; top-count
+                      (gen.generator-integer-range 0 100)     ;; margin * 10
+                      (gen.generator-integer-range 0 100)     ;; thresh * 10
+                      (gen.generator-integer-range 0 64))))   ;; trunk-steps
+             (rep
+              (pbt.check-property gen-tc
+                (lambda (tc)
+                  (let* ((af? (= (list-ref tc 0) 1))
+                         (k   (list-ref tc 1))
+                         (tc2 (list-ref tc 2))
+                         (mg  (/ (exact->inexact (list-ref tc 3)) 10.0))
+                         (th  (/ (exact->inexact (list-ref tc 4)) 10.0))
+                         (ts  (list-ref tc 5))
+                         (adm (program-uncertainty-fork-admit? af? k tc2 mg th))
+                         (saved (program-trunk-tokens-saved k ts))
+                         (expected (and (not af?) (> k 1) (>= tc2 2) (> th 0.0) (< mg th))))
+                    (and (eq? adm expected)
+                         (>= saved 0)
+                         (= (+ saved ts) (* k ts)))))
+                (%tuple-spec 6) name: 'program-ir-uncertainty-fork-law cases: 40 seed: 20261217)))
         (require-passed rep)))))
