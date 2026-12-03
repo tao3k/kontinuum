@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-looped#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_weight_binding.h" "<stdint.h>")
+  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_profile_bundle.h" "kont_weight_binding.h" "<stdint.h>")
   (ptr-types kont_seq_t kont_model_t kont_batch_ctx_t kont_engine_t)
   (decls
     "static int32_t kont_engine_row_confidence_f32_shim(const kont_engine_t *eng, uint32_t row, ___SCMOBJ out_f32) {
@@ -46,6 +46,11 @@
     "static int32_t kont_weight_binding_install_u8_shim(___SCMOBJ buf_u8, uint32_t buf_len, uint32_t entry_count, uint32_t meta_flags, uint32_t gen, uint64_t expected_digest) {
       const uint8_t *b = ___CAST(const uint8_t *, ___BODY_AS(buf_u8, ___tU8VECTOR));
       return kont_weight_binding_install_u8(b, (size_t)buf_len, entry_count, meta_flags, gen, expected_digest);
+    }"
+    "static int32_t kont_profile_bundle_install_atomic_u32_shim(___SCMOBJ kdt_u32, uint32_t kdt_n, uint32_t max_sram, ___SCMOBJ pol_u32, uint32_t pol_n, uint32_t req0, uint32_t gen, uint64_t wbt_d, uint64_t plan_d, uint64_t kdt_d, uint64_t pol_d, uint64_t bun_d) {
+      const uint32_t *kw = ___CAST(const uint32_t *, ___BODY_AS(kdt_u32, ___tU32VECTOR));
+      const uint32_t *pw = ___CAST(const uint32_t *, ___BODY_AS(pol_u32, ___tU32VECTOR));
+      return kont_profile_bundle_install_atomic_u32(kw, kdt_n, max_sram, pw, pol_n, (uint8_t)(req0 ? 1u : 0u), gen, wbt_d, plan_d, kdt_d, pol_d, bun_d);
     }")
   (fns
     ;; Wave B1: Zero-Copy mmap Metal Weights, Decoupled SSM Pool & Idle GPU Reclaim
@@ -94,6 +99,16 @@
     (c-kont-kernel-dispatch-active-rule-count () unsigned-int32 "kont_kernel_dispatch_active_rule_count")
     (c-kont-kernel-dispatch-reset            () void "kont_kernel_dispatch_reset")
     (c-kont-ssm-ring-max-rows-checked        (unsigned-int32 unsigned-int32) unsigned-int32 "kont_ssm_ring_max_rows_checked")
+    ;; Unified Atomic Profile Bundle (WBT + Plan + KDT + RuntimePolicy + O(1) Rollback)
+    (c-kont-profile-bundle-install-atomic-u32 (scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_profile_bundle_install_atomic_u32_shim")
+    (c-kont-profile-bundle-rollback          () int32 "kont_profile_bundle_rollback")
+    (c-kont-profile-bundle-acquire-ticket    () int32 "kont_profile_bundle_acquire_ticket")
+    (c-kont-profile-bundle-release-ticket    (int32) void "kont_profile_bundle_release_ticket")
+    (c-kont-profile-bundle-active-digest     () unsigned-int64 "kont_profile_bundle_active_digest")
+    (c-kont-profile-bundle-active-policy-digest () unsigned-int64 "kont_profile_bundle_active_policy_digest")
+    (c-kont-profile-bundle-active-generation () unsigned-int32 "kont_profile_bundle_active_generation")
+    (c-kont-profile-bundle-rollback-count    () unsigned-int32 "kont_profile_bundle_rollback_count")
+    (c-kont-profile-bundle-reset             () void "kont_profile_bundle_reset")
     ;; Profile-Driven Model-Blind Weight Binding Table (P2)
     (c-kont-weight-binding-install-u8        (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_weight_binding_install_u8_shim")
     (c-kont-weight-binding-active-digest     () unsigned-int64 "kont_weight_binding_active_digest")

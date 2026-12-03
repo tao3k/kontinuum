@@ -16,10 +16,21 @@
 (import :std/test
         :std/os/pid
         :std/misc/ports
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/abi/gpu-ast
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
-        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/runtime-profile
+        :tao3k/kontinuum/server/online-profile-tuner
+        :tao3k/kontinuum/server/kernel-staging)
 
 (export plan-vm-and-cross-backend-ast-test)
 
@@ -261,4 +272,112 @@
               (check (%has-sub? gk.source "__shfl_down_sync(0xFFFFFFFFu, ") => #t)
               (check (%has-sub? gk.source "__fmaf_rn(") => #t)
               (check (%cuda-syntax-check-source! gk.source gk.op) => #t)))
-          cuda-suite)))))
+          cuda-suite)))
+
+    (test-case "4. Unified Atomic C11 Profile Bundle, Ticket Pinning & O(1) Online Tuner Rollback"
+      (reset-server-runtime-profile!)
+      (reset-online-profile-tuner!)
+      (let* ((tok-path (string-append "/tmp/kont-bundle-tok-" (number->string (getpid)) ".json"))
+             (_        (call-with-output-file tok-path
+                         (lambda (op)
+                           (display
+                             (string-append
+                               "{\"added_tokens\":[{\"id\":0,\"content\":\"<|im_end|>\",\"special\":true}],"
+                               "\"model\":{\"type\":\"BPE\",\"vocab\":{"
+                               "\"<|im_end|>\":0,\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7"
+                               "},\"merges\":[]}}")
+                             op))))
+             (tok      (c-kont-tok-load tok-path))
+             (_        (when (file-exists? tok-path) (delete-file tok-path)))
+             (m        (c-kont-model-create 2 64 4 2 128 64 4 9042))
+             (bpb      (c-kont-model-kv-block-bytes m))
+             (a        (c-kont-arena-create 16 bpb))
+             (eng      (c-kont-engine-create "cpu" m a 4 16))
+             (bctx     (c-kont-batch-ctx-create m 4 16))
+             (bctx-pf  (c-kont-batch-ctx-create m 4 16))
+             (radix    (c-kont-radix-create a 32))
+             (st       (make-server-state
+                         "synth-bundle-test" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
+                         16 16 16 bpb 4 64
+                         (make-hash-table) (make-hash-table)
+                         (make-live-fact-store) (create-graph-kv-store) #f
+                         (make-mutex 'kont-bun-q) (make-condition-variable 'kont-bun-q) '()
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         "audit" "native_0ulp" #t 1
+                         '() '() (make-atomic-fxbox 0)
+                         #f -1 #f
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+        (dynamic-wind
+          void
+          (lambda ()
+            ;; Install Gen 1 unified atomic bundle under Audit0ULP=1 (`det=1`)
+            (let* ((cp1  (install-server-runtime-profile! st))
+                   (sw1  (compiled-runtime-profile-spec-window cp1))
+                   (sw2  (if (= sw1 6) 5 6))
+                   (sw3  (if (= sw1 5) 7 5))
+                   (dig1 (c-kont-profile-bundle-active-digest))
+                   (kdt1 (c-kont-kernel-dispatch-active-digest)))
+              (check (compiled-runtime-profile-generation cp1) => 1)
+              (check (c-kont-profile-bundle-active-generation) => 1)
+              (check (> dig1 0) => #t)
+              (check (> kdt1 0) => #t)
+              ;; Hotswap to Gen 2 — succeeds & bumps bundle digest!
+              (let-values (((ok2 cp2) (hotswap-server-runtime-profile! `((spec-window . ,sw2)))))
+                (check ok2 => #t)
+                (check (compiled-runtime-profile-generation cp2) => 2)
+                (check (compiled-runtime-profile-spec-window cp2) => sw2)
+                (check (c-kont-profile-bundle-active-generation) => 2)
+                (check (not (= (c-kont-profile-bundle-active-digest) dig1)) => #t)
+                ;; Pin a ticket on Gen 2, trigger O(1) rollback on simulated latency regression (>20%)
+                (let ((tk (c-kont-profile-bundle-acquire-ticket)))
+                  (check (>= tk 0) => #t)
+                  (check (online-profile-tuner-rollback-if-regressed! 150 100 500 500) => #t)
+                  (check (c-kont-profile-bundle-active-generation) => 1)
+                  (check (c-kont-profile-bundle-active-digest) => dig1)
+                  (check (c-kont-kernel-dispatch-active-digest) => kdt1)
+                  (check (compiled-runtime-profile-spec-window (active-runtime-profile)) => sw1)
+                  (check (c-kont-profile-bundle-rollback-count) => 1)
+                  ;; While Gen 2 slot still holds an active ticket, Gen 3 install fails closed!
+                  (let-values (((ok-pin _r) (hotswap-server-runtime-profile! `((spec-window . ,sw3)))))
+                    (check ok-pin => #f))
+                  ;; Releasing ticket immediately unblocks Gen 3 atomic hotswap!
+                  (c-kont-profile-bundle-release-ticket tk)
+                  (let-values (((ok3 cp3) (hotswap-server-runtime-profile! `((spec-window . ,sw3)))))
+                    (check ok3 => #t)
+                    (check (compiled-runtime-profile-spec-window cp3) => sw3)
+                    (check (c-kont-profile-bundle-active-generation) => 2))))))
+          (lambda ()
+            (reset-online-profile-tuner!)
+            (reset-server-runtime-profile!)
+            (reset-memory-governor!)
+            (smp-exec-shutdown!)
+            (c-kont-radix-destroy radix)
+            (c-kont-batch-ctx-destroy bctx-pf)
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-engine-destroy eng)
+            (c-kont-arena-destroy a)
+            (c-kont-model-destroy m)
+            (c-kont-tok-destroy tok)))))
+
+    (test-case "5. Live Apple Metal 0-ULP Qualification & Atomic Promotion of Typed-AST 27B Q2T Kernels"
+      (when (= (c-kont-backend-available "metal") 1)
+        (c-kont-metal-rollback-psos)
+        (let* ((evo  (make-live-evolution-engine 16 4))
+               (cdir ".cache/msl-staging-test-q2t")
+               (res  (stage-and-promote-27b-q2t-kernels! evo 512 8 cdir)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (check (hash-get res "synthesized") => 2)
+              (check (hash-get res "promoted") => 2)
+              (check (hash-get res "rejected") => 0)
+              (check (>= (hash-get res "metal_pso_generation") 2) => #t))
+            (lambda ()
+              (c-kont-metal-rollback-psos))))))))

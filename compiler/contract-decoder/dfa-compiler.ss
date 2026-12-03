@@ -37,7 +37,7 @@
 (defstruct response-format-spec
   ((kind    : :symbol)   ; 'json-object | 'json-schema | 'regex
    (key     : :string)   ; canonical deterministic key (MergeKey & DFA cache)
-   (payload : :t))       ; schema hash-table, regex string, or #f
+   payload)              ; schema hash-table, regex string, or #f
   final: #t)
 
 ;;; -------------------------------------------------------------------------
@@ -131,7 +131,7 @@
   => response-format-spec
   (make-response-format-spec 'json-lines "json_lines:v1" #f))
 
-(def (resolve-json-ref (root : :t) (ref-str : :string))
+(def (resolve-json-ref root (ref-str : :string))
   (if (and (hash-table? root) (string? ref-str))
     (let* ((pfx1 "#/$defs/")
            (pfx2 "#/definitions/")
@@ -148,7 +148,7 @@
        (else #f)))
     #f))
 
-(def (json-schema->regex (schema : :t) (root : :t := #f) (depth : :fixnum := 0))
+(def (json-schema->regex schema (root #f) (depth : :fixnum := 0))
   (when (fx> depth 12)
     (error "JSON schema nesting depth exceeds limit (12)"))
   (let ((root-s (or root schema)))

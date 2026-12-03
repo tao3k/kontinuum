@@ -21,6 +21,7 @@
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!
+        rollback-server-runtime-profile!
         reset-server-runtime-profile!
         active-runtime-profile
         active-concurrency-policy
@@ -30,6 +31,7 @@
         active-spine-ssm-reserved-slots
         active-kernel-dispatch-rule
         server-runtime-profile-hotswap-count
+        server-runtime-profile-rollback-count
         runtime-profile-health-payload
         runtime-profile-metrics-payload)
 
@@ -42,7 +44,13 @@
 (def *active-memory-envelope* +ref-mem-envelope-unbounded+)
 (def *active-floor-0ulp?* #f)
 (def *active-ssm-pool-slots* -1)
+(def *active-plan-digest* 0)
+(def *prev-runtime-profile* #f)
+(def *prev-serving-desc* #f)
+(def *prev-concurrency-desc* +ref-concurrency-default+)
+(def *prev-memory-envelope* +ref-mem-envelope-unbounded+)
 (def *runtime-profile-hotswaps* (make-fx-counter 0))
+(def *runtime-profile-rollbacks* (make-fx-counter 0))
 
 (def (active-runtime-profile)
   *active-runtime-profile*)
@@ -56,7 +64,11 @@
 (def (server-runtime-profile-hotswap-count) => :fixnum
   (fx-counter-ref *runtime-profile-hotswaps*))
 
+(def (server-runtime-profile-rollback-count) => :fixnum
+  (fx-counter-ref *runtime-profile-rollbacks*))
+
 (def (reset-server-runtime-profile!) => :void
+  (c-kont-profile-bundle-reset)
   (c-kont-kernel-dispatch-reset)
   (set! *active-runtime-profile* #f)
   (set! *active-model-desc* #f)
@@ -67,7 +79,13 @@
   (set! *active-memory-envelope* +ref-mem-envelope-unbounded+)
   (set! *active-floor-0ulp?* #f)
   (set! *active-ssm-pool-slots* -1)
+  (set! *active-plan-digest* 0)
+  (set! *prev-runtime-profile* #f)
+  (set! *prev-serving-desc* #f)
+  (set! *prev-concurrency-desc* +ref-concurrency-default+)
+  (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
   (fx-counter-set! *runtime-profile-hotswaps* 0)
+  (fx-counter-set! *runtime-profile-rollbacks* 0)
   (smp-exec-reset!)
   (void))
 
@@ -142,21 +160,31 @@
     (make-model-profile-desc
       fam fam sk dec? ssm-sb kv-bb nlayers wdt pub-pol cart-mode 4 512 roles)))
 
-(def (install-c11-kernel-dispatch-table! (cp : compiled-runtime-profile)) => :boolean
+(def (install-c11-kernel-dispatch-table! (cp : compiled-runtime-profile)
+                                         (plan-digest : :integer := 0))
+  => :boolean
   (using (c cp :- compiled-runtime-profile)
     (let* ((rules c.dispatch-rules)
            (n     (length rules)))
       (if (fx<= n 0)
         #f
-        (let* ((words (pack-kernel-dispatch-rules-u32 rules))
-               (dig   (kernel-dispatch-table-digest-fnv64
-                        rules c.max-sram-bytes c.require-audit-0ulp?))
-               (rc    (c-kont-kernel-dispatch-install-u32
-                        words n c.max-sram-bytes
-                        (if c.require-audit-0ulp? 1 0)
-                        c.generation dig)))
+        (let* ((kdt-words (pack-kernel-dispatch-rules-u32 rules))
+               (kdt-dig   (kernel-dispatch-table-digest-fnv64
+                            rules c.max-sram-bytes c.require-audit-0ulp?))
+               (pol-words (pack-runtime-policy-u32 c))
+               (pol-dig   (runtime-policy-digest-fnv64 c))
+               (wbt-dig   (c-kont-weight-binding-active-digest))
+               (bun-dig   (unified-profile-bundle-digest-fnv64
+                            wbt-dig plan-digest kdt-dig pol-dig c.require-audit-0ulp?))
+               (rc        (c-kont-profile-bundle-install-atomic-u32
+                            kdt-words n c.max-sram-bytes
+                            pol-words 14
+                            (if c.require-audit-0ulp? 1 0)
+                            c.generation
+                            wbt-dig plan-digest kdt-dig pol-dig bun-dig)))
           (and (fx= rc 1)
-               (= (c-kont-kernel-dispatch-active-digest) dig)))))))
+               (= (c-kont-kernel-dispatch-active-digest) kdt-dig)
+               (= (c-kont-profile-bundle-active-digest) bun-dig)))))))
 
 ;;; Compile and atomically install the unified Runtime Profile for `st` at startup.
 ;;; Reads `KONTINUUM_*` operator env overrides ONCE before enforcing Band-5 governance floor.
@@ -196,13 +224,15 @@
            (mem-p     (make-memory-envelope-desc
                         (if (fx> max-mem 0) 'live-mem-bounded 'live-mem-unbounded)
                         max-mem soft-p hard-p crit-p probe-ms #t roll-cold))
+           (plan-dig  (c-kont-engine-active-plan-digest s.engine))
            (cp        (compose-runtime-profile
                         mp hp rules sp #t audit? #f ssm-cap 1 conc-p mem-p))
            (chk       (validate-compiled-runtime-profile cp)))
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
-      (unless (install-c11-kernel-dispatch-table! cp)
-        (error "Fail-closed C11 rejection installing kernel dispatch policy table"))
+      (c-kont-profile-bundle-reset)
+      (unless (install-c11-kernel-dispatch-table! cp plan-dig)
+        (error "Fail-closed C11 rejection installing unified profile bundle"))
       (set! *active-model-desc* mp)
       (set! *active-hw-desc* hp)
       (set! *active-kernel-rules* rules)
@@ -211,6 +241,11 @@
       (set! *active-memory-envelope* mem-p)
       (set! *active-floor-0ulp?* audit?)
       (set! *active-ssm-pool-slots* ssm-cap)
+      (set! *active-plan-digest* plan-dig)
+      (set! *prev-runtime-profile* #f)
+      (set! *prev-serving-desc* #f)
+      (set! *prev-concurrency-desc* +ref-concurrency-default+)
+      (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
       (set! *active-runtime-profile* cp)
       (smp-exec-install-policy! conc-p mem-p)
       (apply-memory-envelope-policy! mem-p)
@@ -245,11 +280,15 @@
                               next-mem))
                  (vchk      (validate-compiled-runtime-profile next-cp)))
             (if (or (not (eq? vchk 'ok))
-                    (not (install-c11-kernel-dispatch-table! next-cp)))
+                    (not (install-c11-kernel-dispatch-table! next-cp *active-plan-digest*)))
               (values #f (if (eq? vchk 'ok)
-                           '(invalid c11-dispatch-install-failed "C11 dispatch validator rejected table")
+                           '(invalid c11-bundle-install-failed "C11 unified profile bundle validator rejected install")
                            vchk))
               (begin
+                (set! *prev-runtime-profile* cur)
+                (set! *prev-serving-desc* *active-serving-desc*)
+                (set! *prev-concurrency-desc* *active-concurrency-desc*)
+                (set! *prev-memory-envelope* *active-memory-envelope*)
                 (set! *active-serving-desc* next-sp)
                 (set! *active-concurrency-desc* next-conc)
                 (set! *active-memory-envelope* next-mem)
@@ -258,6 +297,32 @@
                 (apply-memory-envelope-policy! next-mem)
                 (fx-counter-add! *runtime-profile-hotswaps* 1)
                 (values #t next-cp)))))))))
+
+;;; O(1) atomic rollback to the immediately prior profile bundle generation
+;;; (restores BOTH C11 bundle/KDT and Scheme serving/concurrency/memory policies).
+(def (rollback-server-runtime-profile!)
+  (let ((cur  *active-runtime-profile*)
+        (prev *prev-runtime-profile*))
+    (if (or (not (compiled-runtime-profile? cur))
+            (not (compiled-runtime-profile? prev)))
+      (values #f '(invalid no-previous-bundle "No prior profile bundle generation available for rollback"))
+      (if (not (fx= (c-kont-profile-bundle-rollback) 1))
+        (values #f '(invalid c11-bundle-rollback-rejected "C11 bundle rollback refused fail-closed"))
+        (let ((prev-srv  *prev-serving-desc*)
+              (prev-conc *prev-concurrency-desc*)
+              (prev-mem  *prev-memory-envelope*))
+          (set! *prev-runtime-profile* cur)
+          (set! *prev-serving-desc* *active-serving-desc*)
+          (set! *prev-concurrency-desc* *active-concurrency-desc*)
+          (set! *prev-memory-envelope* *active-memory-envelope*)
+          (set! *active-runtime-profile* prev)
+          (set! *active-serving-desc* prev-srv)
+          (set! *active-concurrency-desc* prev-conc)
+          (set! *active-memory-envelope* prev-mem)
+          (smp-exec-install-policy! prev-conc prev-mem)
+          (apply-memory-envelope-policy! prev-mem)
+          (fx-counter-add! *runtime-profile-rollbacks* 1)
+          (values #t prev))))))
 
 ;;; Zero-alloc hot-path getters for `continuation-vm-spec.ss` & `serve-types.ss`.
 (def (active-ssm-ring-max-mb) => :fixnum
@@ -320,6 +385,11 @@
               ("kernel_rules_count" (length c.dispatch-rules))
               ("c11_dispatch_rules" (c-kont-kernel-dispatch-active-rule-count))
               ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
+              ("c11_bundle_digest" (number->string (c-kont-profile-bundle-active-digest) 16))
+              ("c11_bundle_policy_digest" (number->string (c-kont-profile-bundle-active-policy-digest) 16))
+              ("c11_bundle_generation" (c-kont-profile-bundle-active-generation))
+              ("c11_bundle_rollbacks" (c-kont-profile-bundle-rollback-count))
+              ("rollbacks" (server-runtime-profile-rollback-count))
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))
               ("concurrency_policy" (smp-exec-metrics))

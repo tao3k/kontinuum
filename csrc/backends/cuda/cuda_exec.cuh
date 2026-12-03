@@ -194,13 +194,18 @@ static inline void cu_launch_linear_dag(cudaStream_t stream,
                                         uint32_t B, uint32_t N, uint32_t K,
                                         uint32_t dt, uint64_t q4_off,
                                         int32_t deterministic_gemm) {
-    /* Layer-4 Bare-Device-Pointer External Linear Provider hook (cuBLASLt / CUTLASS),
+    /* POO Kernel Dispatch Table (KDT) + Layer-4 External Linear Provider hook (cuBLASLt / CUTLASS),
      * strictly fail-closed under Audit0ULP when provider lacks 0-ULP certification. */
+    const uint32_t fb_lin = kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)
+        ? (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP : (uint32_t)KONT_KSLOT_CU_EXT_LINEAR_PROV;
+    const uint32_t kslot = cu_kdt_select_linear(dt, B, N, deterministic_gemm, fb_lin);
     const kont_linear_ops_t *ext = kont_linear_get_external();
     if (ext && ext->encode_gemm && ext->device_backend == KONT_BACKEND_CUDA &&
         ext->available && ext->available() == 1 &&
         (ext->dtype_mask & KONT_LINEAR_DTYPE_BIT(dt)) != 0u &&
-        (!deterministic_gemm || ext->supports_audit_0ulp)) {
+        (deterministic_gemm ? ext->supports_audit_0ulp
+                            : (kslot == (uint32_t)KONT_KSLOT_CU_EXT_LINEAR_PROV ||
+                               kont_kernel_dispatch_active_rule_count() == 0u))) {
         kont_linear_gemm_desc_t desc = {
             (void *)stream, NULL, (void *)A, (void *)W, (void *)C,
             B, N, K, dt,
@@ -209,7 +214,8 @@ static inline void cu_launch_linear_dag(cudaStream_t stream,
         };
         if (ext->encode_gemm(&desc) == 1) return;
     }
-    if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)) {
+    if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K) &&
+        (kslot == (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP || kslot == (uint32_t)KONT_KSLOT_GENESIS_0ULP)) {
         cu_launch_gemm_ptq1_alg_0ulp(stream, A, W, C, B, N, K);
     } else {
         cu_launch_matvec(stream, A, W, C, B, N, K, dt, q4_off);
@@ -476,11 +482,8 @@ static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *pla
             cu_launch_multi_proj_9dt(stream, cc->d_XB, 4u, ssm_Ws, ssm_Cs, ssm_Ns, ssm_ds, ssm_os, B, H);
             float *ring_layer = vc->ssm_ring_on
                 ? (float *)(cc->d_ssm_spec_ring + (size_t)vc->ssm_layer_slot * vc->ssm_layer_b) : NULL;
-            const uint32_t ssm_state_mode =
-                (kont_dag_cuda_gdn_state_q8_allowed(&cc->active_dag, vc->deterministic_gemm) && (((size_t)d_k * d_v) & 31u) == 0u)
-                    ? KONT_CU_SSM_STATE_Q8
-                    : (kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, vc->deterministic_gemm)
-                           ? KONT_CU_SSM_STATE_F16 : KONT_CU_SSM_STATE_F32);
+            const uint32_t ssm_state_mode = cu_kdt_select_ssm_state_mode(
+                B, (uint32_t)((size_t)d_k * d_v), &cc->active_dag, vc->deterministic_gemm);
             kont_cu_ssm_params_t sp = {
                 vc->n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
                 m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
@@ -639,6 +642,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                     ((uint64_t)m->vocab_size << 32u) ^
                                     cc->active_dag.dag_digest_fnv64 ^
                                     ((plan && plan->plan_bytecode) ? plan->plan_bytecode->plan_digest_fnv64 : 0ULL) ^
+                                    kont_kernel_dispatch_active_digest() ^
                                     ((uint64_t)(uintptr_t)kont_linear_get_external() << 3u) ^
                                     ((uint64_t)(uintptr_t)kont_attn_get_external() << 7u);
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);

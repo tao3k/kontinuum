@@ -867,6 +867,8 @@ static void swap_pso_slot(kont_metal_runtime_t *rt,
     atomic_fetch_add_explicit(&g_metal_pso_generation, 1ULL, memory_order_release);
 }
 
+#include "metal_eval_q2t.h"
+
 int32_t kont_metal_promote_certified_pso(const char *op, const char *msl_source,
                                          const char *fn_name, uint32_t dim, uint32_t batch_size) {
     if (!op || !msl_source || !fn_name) return -1;
@@ -887,6 +889,8 @@ int32_t kont_metal_promote_certified_pso(const char *op, const char *msl_source,
         else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0)       { rc = eval_gdn_v_perm_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_gdn_v_perm_fwht_0ulp; }
         else if (strcmp(op, "sigmoid_gate_fwht_f32") == 0)     { rc = eval_sigmoid_gate_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_sigmoid_gate_fwht_0ulp; }
         else if (strcmp(op, "fwht_f32") == 0)                  { rc = eval_fwht_standalone_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_fwht_0ulp; }
+        else if (strcmp(op, "q2t_gemm_bm_0ulp") == 0)          { rc = eval_q2t_gemm_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_gemm_staged_0ulp; }
+        else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0)  { rc = eval_q2t_swiglu_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_swiglu_staged_0ulp; }
         if (rc == 1 && promoted != nil && slot != NULL) swap_pso_slot(rt, slot, promoted);
         return rc;
     }
@@ -906,6 +910,8 @@ void kont_metal_rollback_psos(void) {
     rt->pso_fwht_0ulp                  = nil;
     rt->pso_gemm_q4_8x64               = rt->base_pso_gemm_q4_8x64;
     rt->pso_flash_gqa_f16_s8_merge     = rt->base_pso_flash_gqa_f16_s8_merge;
+    rt->pso_q2t_gemm_staged_0ulp       = nil;
+    rt->pso_q2t_swiglu_staged_0ulp     = nil;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);
 }

@@ -9,7 +9,7 @@
 (import :clan/poo/object
         (only-in :tao3k/yuanxu/module-system/convergence/types
                  make-slot-spec make-global-profile by-tag)
-        "poo-profiles.ss")
+        "configs.ss")
 (export KontinuumSlotSpecs
         KontinuumDefaultSlots
         KontinuumGovernanceFloor
@@ -26,6 +26,9 @@
         ProfileBundle.
         slot-schema
         derive-config
+        compose-bundle
+        validate-bundle
+        explain-bundle
         lower-bundle
         patch-bundle)
 

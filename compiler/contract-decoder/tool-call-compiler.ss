@@ -40,7 +40,7 @@
       (if (void? v) #f v))
     #f))
 
-(def (build-single-tool-call-schema (fname : :string) (params-schema : :t))
+(def (build-single-tool-call-schema (fname : :string) params-schema)
   (let* ((args-s (if (hash-table? params-schema)
                    params-schema
                    (hash ("type" "object"))))

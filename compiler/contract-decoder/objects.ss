@@ -255,14 +255,14 @@
   ((mode                : :symbol)
    (accepted?           : :boolean)
    (final-source        : :string)
-   (plan-poo            :? :t)
+   plan-poo
    (tokens-generated    : :fixnum)
    (tokens-wasted       : :fixnum)
    (syntax-masked-count : :fixnum)
    (contract-backtracks : :fixnum)
    (kv-blocks-reclaimed : :fixnum)
    (kv-pool-stats       : :list)
-   (grammar-digest      : :t))
+   grammar-digest)
   id: tao3k/kontinuum#decode-report
   transparent: #t
   final: #t)

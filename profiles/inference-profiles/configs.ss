@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Minimal Contract-Driven Gerbil-POO Profile Configs & Zero-POO Lowering
-;;; (`profiles/inference-profiles/poo-profiles.ss`):
+;;; Minimal Contract-Driven Profile Configs & Zero-POO Lowering
+;;; (`profiles/inference-profiles/configs.ss`):
 ;;;
-;;;   Profiles are plain declarative POO Config prototypes constrained by
-;;;   explicit `ObjectContract.`s (`types.ss`). Concrete models (such as
+;;;   Profiles are plain declarative prototype configs constrained by explicit
+;;;   `ObjectContract.`s (`types.ss`). Concrete models (such as
 ;;;   `models/qwen35/objects.ss`) and hardware targets simply mix/override the
 ;;;   slots that differ via `.mix` or `derive-config`, satisfy the contract,
 ;;;   and lower straight into zero-POO AOT `compiled-runtime-profile`.
@@ -26,6 +26,9 @@
         ProfileBundle.
         slot-schema
         derive-config
+        compose-bundle
+        validate-bundle
+        explain-bundle
         lower-bundle
         patch-bundle)
 
@@ -259,3 +262,40 @@
     (unless (eq? chk 'ok)
       (error "Lowered hot-swap bundle rejected fail-closed" chk))
     next-b))
+
+;;; =========================================================================
+;;; 3. Self-Tuning Bundle Composition, Static Validation & Provenance
+;;; =========================================================================
+
+;; Composes orthogonal profile configs under the Band-5 monotonic governance floor
+;; (monotonic `or` across floor + serving assurance slots; safety can only tighten).
+(def (compose-bundle model-p hw-p kernel-p serving-p floor-p
+                     (conc-p ConcurrencyConfig.)
+                     (mem-p MemoryEnvelopeConfig.))
+  (let* ((eff-floor (.o require-poo-contract?: (or (.@ floor-p require-poo-contract?)
+                                                   (.@ serving-p require-poo-contract?))
+                        require-audit-0ulp?:   (or (.@ floor-p require-audit-0ulp?)
+                                                   (.@ serving-p require-audit-0ulp?))
+                        require-formal-proof?: (or (.@ floor-p require-formal-proof?)
+                                                   (.@ serving-p require-formal-proof?))))
+         (bundle    (.mix (.o model-profile: model-p
+                              hardware-profile: hw-p
+                              kernel-profile: kernel-p
+                              serving-profile: serving-p
+                              concurrency-profile: conc-p
+                              memory-envelope: mem-p
+                              governance-floor: eff-floor)
+                          ProfileBundle.)))
+    (unless (element? ProfileBundleContract bundle)
+      (error "Composed ProfileBundle violated contract" (diagnose ProfileBundleContract bundle)))
+    bundle))
+
+;; Fail-closed static gate verifying contract, SRAM ceiling, Audit0ULP custody,
+;; weight-role completeness, and SSM conservation before lowering.
+(def (validate-bundle bundle)
+  (if (not (element? ProfileBundleContract bundle))
+    (list 'invalid 'profile-bundle-contract (diagnose ProfileBundleContract bundle))
+    (validate-compiled-runtime-profile (lower-bundle bundle))))
+
+(def (explain-bundle bundle) => :list
+  (explain-compiled-runtime-profile (lower-bundle bundle)))

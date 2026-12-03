@@ -227,4 +227,46 @@ static inline void cu_launch_gemm_q2t_0ulp(cudaStream_t stream,
 #endif
 }
 
+/* POO Kernel Dispatch Table (KDT) selectors for NVIDIA CUDA hot paths:
+ * mirrors Metal's `kont_kernel_dispatch_active_select` 1:1 while preserving
+ * fail-closed `Audit0ULP` custody and backward-compatible defaults when no KDT is active. */
+static inline uint16_t cu_kdt_dtype_code(uint32_t dt) {
+    if (dt == (uint32_t)KONT_DTYPE_PTQ1_0)   return (uint16_t)KONT_KDTYPE_PTQ1;
+    if (dt == (uint32_t)KONT_DTYPE_Q4_0)     return (uint16_t)KONT_KDTYPE_Q4_0;
+    if (dt == (uint32_t)KONT_DTYPE_FP8_E4M3) return (uint16_t)KONT_KDTYPE_FP8;
+    if (dt == (uint32_t)KONT_DTYPE_MXFP4)    return (uint16_t)KONT_KDTYPE_MXFP4;
+    return (uint16_t)KONT_KDTYPE_ANY;
+}
+
+static inline uint32_t cu_kdt_select_linear(uint32_t dt, uint32_t B, uint32_t N,
+                                            int32_t deterministic_gemm,
+                                            uint32_t fallback_slot) {
+    const uint8_t reg  = deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST;
+    const uint8_t req0 = deterministic_gemm ? 1u : 0u;
+    return kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAR, cu_kdt_dtype_code(dt), reg, B, N, req0, fallback_slot);
+}
+
+static inline uint32_t cu_kdt_select_attn(uint16_t kop, uint32_t B, uint32_t N,
+                                          int32_t deterministic_gemm,
+                                          uint32_t fallback_slot) {
+    const uint8_t reg  = deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST;
+    const uint8_t req0 = deterministic_gemm ? 1u : 0u;
+    return kont_kernel_dispatch_active_select(
+        kop, (uint16_t)KONT_KDTYPE_ANY, reg, B, N, req0, fallback_slot);
+}
+
+static inline uint32_t cu_launch_gemm_q2t_kdt(cudaStream_t stream,
+                                              const float *A, const uint32_t *W_q2t, float *C,
+                                              uint32_t B, uint32_t N, uint32_t K,
+                                              int32_t deterministic_gemm) {
+    const uint8_t reg  = deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST;
+    const uint8_t req0 = deterministic_gemm ? 1u : 0u;
+    const uint32_t slot = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_Q2T, reg, B, N, req0,
+        (uint32_t)KONT_KSLOT_CU_Q2T_GEMM_BM8_0ULP);
+    cu_launch_gemm_q2t_0ulp(stream, A, W_q2t, C, B, N, K);
+    return slot;
+}
+
 #endif /* KONT_CUDA_Q2T_FAST_CUH */

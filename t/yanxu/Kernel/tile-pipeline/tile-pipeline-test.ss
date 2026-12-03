@@ -12,7 +12,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/gpu-ast-parser
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/poo-tile-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-prototypes
         :tao3k/kontinuum/csrc/ffi)
 (export tile-pipeline-test)
 
@@ -66,7 +66,7 @@
               (lambda (ap)
                 (for-each
                   (lambda (ep)
-                    (let ((k (poo-compose-msl-tile dp ap ep AppleM2ProTargetProto. dim: 512)))
+                    (let ((k (compose-msl-tile dp ap ep AppleM2ProTargetProto. dim: 512)))
                       (check (staged-msl-kernel? k) => #t)
                       (check (<= (staged-msl-kernel-param1 k) +apple-max-tg-sram-bytes+) => #t)
                       (hash-put! digs (staged-msl-kernel-digest-hex k) #t)
@@ -76,15 +76,15 @@
           d-protos)
         (check cnt => 60)
         (check (hash-length digs) => 60)
-        ;; Open POO extension: a custom non-0ULP epilogue prototype is rejected fail-closed!
+        ;; Open extension: a custom non-0ULP epilogue prototype is rejected fail-closed!
         (.def (UnsafeFastEpilogueProto. @ EpilogueProto.)
           epilogue-id: 'silu
           audit-0ulp?: #f)
-        (let ((v (poo-validate-msl-tile Q4_0DequantProto. Amx8x64AccumProto.
-                                        UnsafeFastEpilogueProto. AppleM2ProTargetProto.
-                                        dim: 512 require-0ulp?: #t)))
+        (let ((v (validate-msl-tile Q4_0DequantProto. Amx8x64AccumProto.
+                                    UnsafeFastEpilogueProto. AppleM2ProTargetProto.
+                                    dim: 512 require-0ulp?: #t)))
           (check (tile-validation-ok? v) => #f)
-          (check (tile-validation-reason v) => 'poo-audit-0ulp-custody-violation))))
+          (check (tile-validation-reason v) => 'audit-0ulp-custody-violation))))
 
     (test-case "Stage VII..X-3 pure-AST 27B Hybrid-SSM, Q2T, Raw PTQ1_0 1.75bpw, d=256 GQA & SUPER32 Cascade kernels pass static AST custody, 32 KiB SRAM bounds, and live Apple Metal JIT compile"
       (let* ((suite (stage-msl-27b-ssm-suite))
@@ -97,16 +97,32 @@
               (check (<= sk.param1 +apple-max-tg-sram-bytes+) => #t)
               (check (msl-sexpr-audit-0ulp-clean? sk.sexpr-ir) => #t)
               (check (> (string-length sk.msl-source) 200) => #t)
+              (let ((parsed (verify-msl-staged-kernel-parsed sk +apple-max-tg-sram-bytes+)))
+                (check (element? ParsedGpuUnitContract parsed) => #t)
+                (check (.@ parsed roundtrip-ok?) => #t)
+                (check (.@ parsed audit-0ulp-ok?) => #t)
+                (check (.@ parsed shared-sram-bytes) => sk.param1))
               (hash-put! digs sk.digest-hex #t)
               (when (= (c-kont-backend-available "metal") 1)
                 (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1))))
           suite)
-        (check (hash-length digs) => 12)))
+        (check (hash-length digs) => 12)
+        ;; Repo-wide static 0-ULP custody audit over core Metal & CUDA shader headers
+        (for-each
+          (lambda (path)
+            (let ((rep (audit-shader-file path)))
+              (check (> (cdr (assq 'kernel-entries rep)) 0) => #t)
+              (check (cdr (assq 'audit-0ulp-clean? rep)) => #t)))
+          '("csrc/backends/metal/shaders_q2t.h"
+            "csrc/backends/metal/shaders_hybrid_ssm.h"
+            "csrc/backends/metal/shaders_looped_depth.h"
+            "csrc/backends/cuda/cuda_q2t_fast.cuh"
+            "csrc/backends/cuda/cuda_hybrid_ssm.cuh"))))
 
-    (test-case "Contract-First POO Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
-      (let* ((msl-ks  (poo-stage-target-27b-suite AppleM2ProTargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
-             (cu89-ks (poo-stage-target-27b-suite CudaSm89TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
-             (cu90-ks (poo-stage-target-27b-suite CudaSm90TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8)))
+    (test-case "Contract-First Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
+      (let* ((msl-ks  (stage-target-27b-suite AppleM2ProTargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
+             (cu89-ks (stage-target-27b-suite CudaSm89TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
+             (cu90-ks (stage-target-27b-suite CudaSm90TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8)))
         (check (length msl-ks) => 5)
         (check (length cu89-ks) => 5)
         (check (length cu90-ks) => 5)

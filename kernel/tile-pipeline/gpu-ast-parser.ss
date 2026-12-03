@@ -31,6 +31,7 @@
                  token-event-token-kind
                  token-event-lexeme)
         :tao3k/kontinuum/compiler/abi/gpu-ast
+        "./msl-staging.ss"
         "./cross-backend-ast.ss")
 
 (export gpu-kernel-syntax
@@ -40,7 +41,9 @@
         ParsedGpuUnitContract
         parse-gpu-kernel-source
         project-parsed-gpu-unit
-        verify-gpu-ast-bidirectional)
+        verify-gpu-ast-bidirectional
+        verify-msl-staged-kernel-parsed
+        audit-shader-file)
 
 ;;; =========================================================================
 ;;; 1. Declarative LALR(1) Grammar for Apple Metal MSL & NVIDIA CUDA C++
@@ -134,21 +137,25 @@
      (node Block (seq (literal "{") (repeat stmt) (literal "}"))))
     (stmt
      (choice directive-item
-             shared-array-decl
+             shared-decl
              if-stmt
              for-stmt
              return-stmt
              continue-stmt
              block
              simple-stmt))
-    (shared-array-decl
-     (node SharedArrayDecl
+    (shared-decl
+     (node SharedDecl
            (seq (field space (choice (literal "threadgroup") (literal "__shared__")))
                 (field elem-type identifier)
-                (field name identifier)
-                (literal "[") (field dim0 number) (literal "]")
-                (optional (seq (literal "[") (field dim1 number) (literal "]")))
-                (literal ";"))))
+                (choice
+                  (node SharedArrayTail
+                        (seq (field name identifier)
+                             (literal "[") (field dim0 number) (literal "]")
+                             (optional (seq (literal "[") (field dim1 number) (literal "]")))
+                             (literal ";")))
+                  (node SharedPtrTail
+                        (seq (literal "*") (field rest expr-seq) (literal ";")))))))
     (if-stmt
      (node IfStmt
            (seq (literal "if") (literal "(") (field cond expr-seq) (literal ")")
@@ -286,13 +293,13 @@
           ((start-node)
            (let ((nk (vector-ref ev 2)))
              (set! node-stack (cons nk node-stack))
-             (when (eq? nk 'SharedArrayDecl)
+             (when (eq? nk 'SharedDecl)
                (set! sh-type #f) (set! sh-dim0 0) (set! sh-dim1 #f))
              (when (eq? nk 'IdentExpr)
                (set! id-ns #f) (set! id-mem #f))))
           ((finish-node)
            (let ((nk (vector-ref ev 2)))
-             (when (and (eq? nk 'SharedArrayDecl) sh-type (> sh-dim0 0))
+             (when (and (eq? nk 'SharedArrayTail) sh-type (> sh-dim0 0))
                (let ((elem-b (gpu-type-scalar-bytes (gpu-type sh-type))))
                  (set! sram-bytes (fx+ sram-bytes (fx* sh-dim0 (or sh-dim1 1) elem-b)))))
              (when (eq? nk 'IdentExpr)
@@ -318,11 +325,11 @@
                       ((string=? lex "__global__") (set! backend 'cuda))))
                ((and (eq? cur-node 'KernelDecl) (eq? cur-field 'name) (eq? tk 'identifier))
                 (set! kernels (cons (string->symbol lex) kernels)))
-               ((and (eq? cur-node 'SharedArrayDecl) (eq? cur-field 'elem-type) (eq? tk 'identifier))
+               ((and (eq? cur-node 'SharedDecl) (eq? cur-field 'elem-type) (eq? tk 'identifier))
                 (set! sh-type (string->symbol lex)))
-               ((and (eq? cur-node 'SharedArrayDecl) (eq? cur-field 'dim0) (eq? tk 'number))
+               ((and (eq? cur-node 'SharedArrayTail) (eq? cur-field 'dim0) (eq? tk 'number))
                 (set! sh-dim0 (%parse-positive-int-lexeme lex)))
-               ((and (eq? cur-node 'SharedArrayDecl) (eq? cur-field 'dim1) (eq? tk 'number))
+               ((and (eq? cur-node 'SharedArrayTail) (eq? cur-field 'dim1) (eq? tk 'number))
                 (set! sh-dim1 (%parse-positive-int-lexeme lex)))
                ((and (eq? cur-node 'IdentExpr) (eq? cur-field 'name) (eq? tk 'identifier))
                 (let ((sym (string->symbol lex)))
@@ -381,3 +388,110 @@
       (error "Bidirectional Audit0ULP mismatch"
              (staged-gpu-kernel-audit-0ulp? gk) (.@ parsed audit-0ulp-ok?)))
     parsed))
+
+;;; Reverse-parse & contract-verify any `staged-msl-kernel` (including all 12
+;;; 27B `ssm-ast.ss` kernels) against `ParsedGpuUnitContract` and SRAM ceiling.
+(def (verify-msl-staged-kernel-parsed (sk : staged-msl-kernel)
+                                      (max-sram-bytes : :fixnum := 32768))
+  (using (k sk :- staged-msl-kernel)
+    (let* ((art    (parse-gpu-kernel-source k.msl-source))
+           (parsed (project-parsed-gpu-unit art k.msl-source))
+           (fn-sym (string->symbol k.fn-name)))
+      (unless (eq? (.@ parsed backend) 'apple-metal)
+        (error "Staged MSL reverse parse backend mismatch" k.fn-name (.@ parsed backend)))
+      (unless (memq fn-sym (.@ parsed kernel-names))
+        (error "Staged MSL kernel entry missing in parsed CST" fn-sym (.@ parsed kernel-names)))
+      (unless (<= (.@ parsed shared-sram-bytes) max-sram-bytes)
+        (error "Staged MSL parsed SRAM exceeds target ceiling"
+               k.fn-name (.@ parsed shared-sram-bytes) max-sram-bytes))
+      (unless (.@ parsed audit-0ulp-ok?)
+        (error "Staged MSL failed gerbil-parser Audit0ULP custody gate"
+               k.fn-name (.@ parsed forbidden-calls)))
+      parsed)))
+
+;;; =========================================================================
+;;; 4. Repo-Wide Static Shader File Audit (`.h` Metal `@R"(...)"` & `.cuh` CUDA)
+;;; =========================================================================
+
+(def (%string-find-sub (hay : :string) (needle : :string) (start : :fixnum))
+  (let ((hn (string-length hay))
+        (nn (string-length needle)))
+    (if (or (fx= nn 0) (fx> (fx+ start nn) hn))
+      #f
+      (let lp ((i start))
+        (cond
+          ((fx> (fx+ i nn) hn) #f)
+          ((let chk ((j 0))
+             (cond
+               ((fx>= j nn) #t)
+               ((char=? (string-ref hay (fx+ i j)) (string-ref needle j)) (chk (fx+ j 1)))
+               (else #f)))
+           i)
+          (else (lp (fx+ i 1))))))))
+
+(def (%read-file-text (path : :string)) => :string
+  (call-with-input-file path
+    (lambda (p)
+      (let ((out (open-output-string)))
+        (let lp ((c (read-char p)))
+          (if (eof-object? c)
+            (get-output-string out)
+            (begin (write-char c out) (lp (read-char p)))))))))
+
+(def (%extract-msl-raw-blocks (src : :string)) => :list
+  (let ((open-pfx "@R\""))
+    (let lp ((pos 0) (acc '()))
+      (let ((i (%string-find-sub src open-pfx pos)))
+        (if (not i)
+          (reverse acc)
+          (let* ((delim-start (fx+ i (string-length open-pfx)))
+                 (paren (%string-find-sub src "(" delim-start)))
+            (if (not paren)
+              (reverse acc)
+              (let* ((delim (substring src delim-start paren))
+                     (close-tok (string-append ")" delim "\""))
+                     (body-start (fx+ paren 1))
+                     (j (%string-find-sub src close-tok body-start)))
+                (if (not j)
+                  (reverse acc)
+                  (lp (fx+ j (string-length close-tok))
+                      (cons (substring src body-start j) acc)))))))))))
+
+(def (%scan-forbidden-patterns (text : :string)) => :list
+  (let ((patterns '("fast::" "__expf(" "__fdividef(" "__frsqrt_rn(" "__fsqrt_rn("
+                    "__fadd_rz(" "__fmul_rz(" "__fmaf_rz(" "__logf(" "__sinf(" "__cosf(" "__powf(")))
+    (let lp ((ps patterns) (hits '()))
+      (if (null? ps)
+        (reverse hits)
+        (lp (cdr ps)
+            (if (%string-find-sub text (car ps) 0)
+              (cons (string->symbol (car ps)) hits)
+              hits))))))
+
+(def (%count-kernel-entries (text : :string) (marker : :string)) => :fixnum
+  (let ((mlen (string-length marker)))
+    (let lp ((pos 0) (cnt 0))
+      (let ((i (%string-find-sub text marker pos)))
+        (if (not i)
+          cnt
+          (lp (fx+ i mlen) (fx+ cnt 1)))))))
+
+;;; Static custody audit over any hand-written Metal `.h` or CUDA `.cuh` shader file.
+;;; Extracts embedded MSL `@R"(...)"` blocks (or full CUDA `.cuh` source), counts kernel
+;;; entries, scans forbidden fast-math primitives, and returns a structured audit report.
+(def (audit-shader-file (path : :string)) => :list
+  (let* ((raw       (%read-file-text path))
+         (blocks    (%extract-msl-raw-blocks raw))
+         (is-msl?   (pair? blocks))
+         (body      (if is-msl? (apply string-append blocks) raw))
+         (marker    (if is-msl? "kernel void " "__global__ void "))
+         (kcount    (%count-kernel-entries body marker))
+         (forb      (%scan-forbidden-patterns body))
+         (fast-opt? (if (%string-find-sub raw "fastMathEnabled = YES" 0) #t #f)))
+    `((path . ,path)
+      (backend . ,(if is-msl? 'apple-metal 'cuda))
+      (msl-raw-blocks . ,(length blocks))
+      (kernel-entries . ,kcount)
+      (fastmath-library-flag? . ,fast-opt?)
+      (forbidden-fastmath . ,forb)
+      (audit-0ulp-clean? . ,(and (null? forb) (not fast-opt?))))))

@@ -312,6 +312,10 @@
                         (c-kont-metal-eval-q4-gemm-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "flash_gqa_s8_merge")
                         (c-kont-metal-eval-flash-gqa-candidate-0ulp msl-src msl-fn dim batch))
+                       ((string=? op "q2t_gemm_bm_0ulp")
+                        (c-kont-metal-eval-q2t-gemm-candidate-0ulp msl-src msl-fn dim batch))
+                       ((string=? op "q2t_fused_swiglu_bm_0ulp")
+                        (c-kont-metal-eval-q2t-swiglu-candidate-0ulp msl-src msl-fn dim batch))
                        (else
                         (c-kont-metal-eval-rmsnorm-candidate-0ulp msl-src msl-fn dim batch))))
              (m-ok?  (fx= (c-kont-metal-eval-is-healthy) 1))

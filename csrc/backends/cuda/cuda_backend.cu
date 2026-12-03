@@ -6,6 +6,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_profile_dispatch.h"
 
 #if defined(KONT_ENABLE_CUDA)
 

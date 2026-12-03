@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Open POO C4 Prototype Algebra for Apple Silicon MSL Tile Staging
-;;; (`kernel/tile-pipeline/poo-tile-prototypes.ss`, ADR-0053 Stage III).
+;;; Open C4 Prototype Algebra for Cross-Backend GPU Tile Staging
+;;; (`kernel/tile-pipeline/tile-prototypes.ss`):
 ;;;
 ;;; Demonstrates algebraic compounding of Prototype-Oriented Objects (`:clan/poo/object`)
 ;;; with Kontinuum's homoiconic S-expr MSL staging compiler (`tile-algebra.ss`):
@@ -49,10 +49,10 @@
         AppleM3M4TargetProto.
         CudaSm89TargetProto.
         CudaSm90TargetProto.
-        poo-validate-msl-tile
-        poo-compose-msl-tile
-        poo-select-target-dispatch-rule
-        poo-stage-target-27b-suite)
+        validate-msl-tile
+        compose-msl-tile
+        select-target-dispatch-rule
+        stage-target-27b-suite)
 
 (define-type (KernelRuleListType @ Type.)
   .element?: (lambda (xs) (and (list? xs) (andmap kernel-dispatch-rule? xs))))
@@ -134,15 +134,15 @@
 (.def (CudaSm90TargetProto. @ SiliconTargetProto.)
   target-id: 'cuda-sm90
   max-tg-sram-bytes: 49152
-  dispatch-rules: +cuda-sm89-q2t-rules+)
+  dispatch-rules: +cuda-sm90-h100-rules+)
 
 ;;; =========================================================================
 ;;; POO -> Homoiconic S-Expr MSL Tile Composition Entrypoints
 ;;; =========================================================================
 
-(def (poo-validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
-                            dim: (dim : :fixnum := 512)
-                            require-0ulp?: (req0 : :boolean := #t))
+(def (validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
+                        dim: (dim : :fixnum := 512)
+                        require-0ulp?: (req0 : :boolean := #t))
   => tile-validation
   (let* ((d-id (.@ deq-proto dtype-id))
          (a-id (.@ acc-proto accum-id))
@@ -152,8 +152,8 @@
                       (.@ acc-proto audit-0ulp?)
                       (.@ epi-proto audit-0ulp?))))
     (if (and req0 (not p-0ulp))
-      (make-tile-validation #f 'poo-audit-0ulp-custody-violation 0
-                            "POO prototype declares audit-0ulp?: #f under require-0ulp?: #t")
+      (make-tile-validation #f 'audit-0ulp-custody-violation 0
+                            "Prototype declares audit-0ulp?: #f under require-0ulp?: #t")
       (validate-tile-composition
         (lookup-tile-dequant d-id)
         (lookup-tile-accum a-id)
@@ -161,14 +161,14 @@
         (lookup-tile-target t-id)
         dim req0))))
 
-(def (poo-compose-msl-tile deq-proto acc-proto epi-proto tgt-proto
-                           dim: (dim : :fixnum := 512)
-                           require-0ulp?: (req0 : :boolean := #t))
+(def (compose-msl-tile deq-proto acc-proto epi-proto tgt-proto
+                       dim: (dim : :fixnum := 512)
+                       require-0ulp?: (req0 : :boolean := #t))
   => staged-msl-kernel
-  (let ((v (poo-validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
-                                  dim: dim require-0ulp?: req0)))
+  (let ((v (validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
+                              dim: dim require-0ulp?: req0)))
     (unless (tile-validation-ok? v)
-      (error "POO MSL tile composition rejected"
+      (error "MSL tile composition rejected"
              (tile-validation-reason v) (tile-validation-detail v)))
     (compose-msl-tile-kernel
       (.@ deq-proto dtype-id)
@@ -177,11 +177,11 @@
       (.@ tgt-proto target-id)
       dim req0)))
 
-;;; Query the POO target prototype's declarative `dispatch-rules:` under SRAM & Audit0ULP custody.
-(def (poo-select-target-dispatch-rule tgt-proto
-                                      (op : :symbol) (dtype : :symbol)
-                                      (regime : :symbol) (b : :fixnum) (n : :fixnum)
-                                      require-0ulp?: (req0 : :boolean := #t))
+;;; Query the target prototype's declarative `dispatch-rules:` under SRAM & Audit0ULP custody.
+(def (select-target-dispatch-rule tgt-proto
+                                  (op : :symbol) (dtype : :symbol)
+                                  (regime : :symbol) (b : :fixnum) (n : :fixnum)
+                                  require-0ulp?: (req0 : :boolean := #t))
   => kernel-dispatch-rule
   (unless (element? SiliconTargetContract tgt-proto)
     (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))
@@ -192,12 +192,12 @@
     req0))
 
 ;;; Synthesize the 5-kernel 27B cross-backend suite (Apple Metal MSL or NVIDIA CUDA C++)
-;;; directly from any `SiliconTargetContract`-conforming POO target config, verifying
+;;; directly from any `SiliconTargetContract`-conforming target config, verifying
 ;;; each typed AST's derived SRAM bytes against the target's `max-tg-sram-bytes` ceiling.
-(def (poo-stage-target-27b-suite tgt-proto
-                                 hidden-dim: (h : :fixnum := 5120)
-                                 head-dim: (d : :fixnum := 256)
-                                 bm: (bm : :fixnum := 8))
+(def (stage-target-27b-suite tgt-proto
+                             hidden-dim: (h : :fixnum := 5120)
+                             head-dim: (d : :fixnum := 256)
+                             bm: (bm : :fixnum := 8))
   => :list
   (unless (element? SiliconTargetContract tgt-proto)
     (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))

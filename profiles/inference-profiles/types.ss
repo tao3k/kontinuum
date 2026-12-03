@@ -220,6 +220,9 @@
 (define-type (ProfileBundleConfigType @ Type.)
   .element?: (lambda (x) (element? ProfileBundleContract x)))
 
+(define-type BundleValidationResult
+  (Or (Exactly 'ok) SlotSpecList))
+
 (define-type InferenceProfilesScopeType
   (.cc (Record slot-specs: [SlotSpecList]
                default-slots: [Object]
@@ -239,6 +242,13 @@
                  [(.cc Function. inputs: [Symbol] outputs: [SlotSpecList])]
                derive-config:
                  [(.cc Function. inputs: [Object SlotSpecList] outputs: [Object])]
+               compose-bundle:
+                 [(.cc Function. inputs: [ModelRuntimeConfigType HardwareProfileConfigType KernelDispatchProfileConfigType ServingProfileConfigType GovernanceFloorConfigType]
+                       outputs: [ProfileBundleConfigType])]
+               validate-bundle:
+                 [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [BundleValidationResult])]
+               explain-bundle:
+                 [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [SlotSpecList])]
                lower-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [CompiledRuntimeProfileType])]
                patch-bundle:

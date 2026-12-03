@@ -30,7 +30,7 @@
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check ((.get ff matches-paths?) '("dev/architecture/runtime/profile-driven-model-kernel-framework.org")) => #t)
       (check ((.get ff matches-paths?) '("profiles/inference-profiles/runtime-core.ss")) => #t)
-      (check ((.get ff matches-paths?) '("profiles/inference-profiles/poo-profiles.ss")) => #t)
+      (check ((.get ff matches-paths?) '("profiles/inference-profiles/configs.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/weight_binding.c")) => #t)
       (check ((.get ff matches-paths?) '("models/profile/objects.ss")) => #t)
       (check ((.get ff matches-paths?) '("server/runtime-profile.ss")) => #t)

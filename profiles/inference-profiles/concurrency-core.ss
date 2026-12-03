@@ -18,7 +18,7 @@
 ;;;   Strictly ZERO `:clan/poo/*` imports and ZERO `Any`/`:t` types so this
 ;;;   module compiles directly into AOT True-SMP `kontinuum-serve` AND is
 ;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
-;;;   `profiles/inference-profiles/{types,poo-profiles}.ss`.
+;;;   `profiles/inference-profiles/{types,configs}.ss`.
 
 (export (struct-out concurrency-profile-desc)
         (struct-out memory-envelope-desc)

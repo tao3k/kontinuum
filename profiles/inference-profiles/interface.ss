@@ -34,6 +34,9 @@
           ProfileBundle.: impl.ProfileBundle.
           slot-schema: impl.slot-schema
           derive-config: impl.derive-config
+          compose-bundle: impl.compose-bundle
+          validate-bundle: impl.validate-bundle
+          explain-bundle: impl.explain-bundle
           lower-bundle: impl.lower-bundle
           patch-bundle: impl.patch-bundle))
   features: (.o))

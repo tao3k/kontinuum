@@ -19,6 +19,7 @@
 #define KONT_CUDA_CI_HOST_HARNESS 1
 
 #include "../backends/cuda/cuda_backend.cu"
+#include "kont_profile_bundle.h"
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -595,7 +596,55 @@ int main(void) {
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 1u) == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 2u) == 1);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok)\n",
+    /* POO Kernel Dispatch Table (KDT) CUDA 1:1 Convergence + Audit0ULP Custody + Unified Profile Bundle */
+    {
+        kont_kernel_dispatch_reset();
+        kont_profile_bundle_reset();
+        kont_kernel_dispatch_table_t kdt;
+        std::memset(&kdt, 0, sizeof(kdt));
+        kdt.magic          = KONT_KDT_MAGIC;
+        kdt.version        = KONT_KDT_VERSION;
+        kdt.rule_count     = 7u;
+        kdt.max_sram_bytes = 49152u;
+        kdt.generation     = 1u;
+        kdt.require_0ulp   = 0u;
+        kdt.rules[0] = (kont_kernel_dispatch_rule_t){ KONT_KOP_LINEAR,       KONT_KDTYPE_Q2T,  KONT_KREGIME_FAST,  0u, 0u, 2u, 65536u,   1u, 1048576u,  4096u, KONT_KSLOT_CU_Q2T_GEMM_BM8 };
+        kdt.rules[1] = (kont_kernel_dispatch_rule_t){ KONT_KOP_LINEAR,       KONT_KDTYPE_Q2T,  KONT_KREGIME_AUDIT, 1u, 0u, 1u, 65536u,   1u, 1048576u,  4096u, KONT_KSLOT_CU_Q2T_GEMM_BM8_0ULP };
+        kdt.rules[2] = (kont_kernel_dispatch_rule_t){ KONT_KOP_LINEAR,       KONT_KDTYPE_PTQ1, KONT_KREGIME_ANY,   1u, 0u, 1u, 65536u,   1u, 1048576u,  4096u, KONT_KSLOT_CU_PTQ1_ALG_0ULP };
+        kdt.rules[3] = (kont_kernel_dispatch_rule_t){ KONT_KOP_LINEAR,       KONT_KDTYPE_ANY,  KONT_KREGIME_FAST,  0u, 0u, 4u, 65536u,  32u, 1048576u,  8192u, KONT_KSLOT_CU_EXT_LINEAR_PROV };
+        kdt.rules[4] = (kont_kernel_dispatch_rule_t){ KONT_KOP_FLASH_GQA,    KONT_KDTYPE_ANY,  KONT_KREGIME_FAST,  0u, 0u, 4u, 65536u,   1u, 1048576u, 16384u, KONT_KSLOT_CU_EXT_ATTN_PROV };
+        kdt.rules[5] = (kont_kernel_dispatch_rule_t){ KONT_KOP_DELTANET_SSM, KONT_KDTYPE_ANY,  KONT_KREGIME_FAST,  0u, 0u, 1u, 65536u,   1u, 1048576u, 16384u, KONT_KSLOT_CU_SSM_GDN_Q8_FAST };
+        kdt.rules[6] = (kont_kernel_dispatch_rule_t){ KONT_KOP_ANY,          KONT_KDTYPE_ANY,  KONT_KREGIME_ANY,   1u, 0u, 1u, 65536u,   1u, 1048576u,  2048u, KONT_KSLOT_GENESIS_0ULP };
+        uint64_t kdt_dig = kont_kernel_dispatch_digest_fnv64(&kdt);
+        uint32_t words[7u * KONT_KDT_WORDS_PER_RULE];
+        for (uint32_t i = 0u; i < 7u; ++i) {
+            const kont_kernel_dispatch_rule_t *r = &kdt.rules[i];
+            uint32_t *w = words + i * KONT_KDT_WORDS_PER_RULE;
+            w[0] = (uint32_t)r->op_kind | ((uint32_t)r->weight_dtype << 16u);
+            w[1] = (uint32_t)r->regime  | ((uint32_t)r->audit_0ulp_ok << 8u);
+            w[2] = r->min_b; w[3] = r->max_b; w[4] = r->min_n; w[5] = r->max_n;
+            w[6] = r->sram_bytes; w[7] = r->kernel_slot_id;
+        }
+        CHECK(kont_kernel_dispatch_install_u32(words, 7u, 49152u, 0u, 1u, kdt_dig) == 1);
+        CHECK(kont_kernel_dispatch_active_digest() == kdt_dig);
+        /* FastCommodity selects Layer-4 external linear / FlashInfer / Q2T / Q8 GDN */
+        CHECK(cu_kdt_select_linear(KONT_DTYPE_F16, 8u, 256u, 0, KONT_KSLOT_GENESIS_0ULP) == KONT_KSLOT_CU_EXT_LINEAR_PROV);
+        CHECK(cu_kdt_select_attn(KONT_KOP_FLASH_GQA, 8u, 256u, 0, KONT_KSLOT_GENESIS_0ULP) == KONT_KSLOT_CU_EXT_ATTN_PROV);
+        CHECK(cu_kdt_select_linear(KONT_DTYPE_PTQ1_0, 4u, 256u, 1, KONT_KSLOT_GENESIS_0ULP) == KONT_KSLOT_CU_PTQ1_ALG_0ULP);
+        /* Audit0ULP MUST skip non-0ULP external/fast rules and select certified 0-ULP slots */
+        CHECK(cu_kdt_select_linear(KONT_DTYPE_F16, 8u, 256u, 1, KONT_KSLOT_GENESIS_0ULP) == KONT_KSLOT_GENESIS_0ULP);
+        CHECK(cu_kdt_select_attn(KONT_KOP_FLASH_GQA, 8u, 256u, 1, KONT_KSLOT_GENESIS_0ULP) == KONT_KSLOT_GENESIS_0ULP);
+        kont_dag_desc_t dummy_dag;
+        std::memset(&dummy_dag, 0, sizeof(dummy_dag));
+        dummy_dag.flags = KONT_DAG_CUDA_GDN_STATE_Q8;
+        CHECK(cu_kdt_select_ssm_state_mode(4u, 4096u, &dummy_dag, 0) == KONT_CU_SSM_STATE_Q8);
+        CHECK(cu_kdt_select_ssm_state_mode(4u, 4096u, &dummy_dag, 1) == KONT_CU_SSM_STATE_F32);
+        /* Run full CUDA E2E vs CPU with live POO KDT installed (bit-exact parity!) */
+        CHECK(verify_cuda_full_engine_e2e_vs_cpu() == 0);
+        kont_kernel_dispatch_reset();
+    }
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_kdt=ok)\n",
                 info.device_name);
     return 0;
 }

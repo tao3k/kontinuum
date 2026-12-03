@@ -827,6 +827,14 @@ int32_t  kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
                                                   const char *fn_name,
                                                   uint32_t n_heads,
                                                   uint32_t batch_size);
+int32_t  kont_metal_eval_q2t_gemm_candidate_0ulp(const char *msl_source,
+                                                 const char *fn_name,
+                                                 uint32_t dim,
+                                                 uint32_t batch_size);
+int32_t  kont_metal_eval_q2t_swiglu_candidate_0ulp(const char *msl_source,
+                                                   const char *fn_name,
+                                                   uint32_t dim,
+                                                   uint32_t batch_size);
 int32_t  kont_metal_promote_certified_pso(const char *op,
                                           const char *msl_source,
                                           const char *fn_name,

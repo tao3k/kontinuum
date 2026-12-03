@@ -40,6 +40,7 @@
         online-profile-tuner-enabled?
         online-profile-tuner-derive-patch
         online-profile-tuner-tick!
+        online-profile-tuner-rollback-if-regressed!
         preempt-low-priority-reqs-on-pressure!
         resume-preempted-reqs-if-headroom!
         drain-preempted-reqs-on-shutdown!
@@ -76,6 +77,7 @@
 (def %tuner-ticks          (make-fx-counter 0))
 (def %tuner-hotswaps       (make-fx-counter 0))
 (def %tuner-hotswap-fails  (make-fx-counter 0))
+(def %tuner-rollbacks      (make-fx-counter 0))
 (def %tuner-preemptions    (make-fx-counter 0))
 (def %tuner-resumes        (make-fx-counter 0))
 (def %tuner-shutdown-drops (make-fx-counter 0))
@@ -104,6 +106,7 @@
   (fx-counter-set! %tuner-ticks 0)
   (fx-counter-set! %tuner-hotswaps 0)
   (fx-counter-set! %tuner-hotswap-fails 0)
+  (fx-counter-set! %tuner-rollbacks 0)
   (fx-counter-set! %tuner-preemptions 0)
   (fx-counter-set! %tuner-resumes 0)
   (fx-counter-set! %tuner-shutdown-drops 0)
@@ -395,6 +398,25 @@
             outs)
           dropped)))))
 
+;;; Instant O(1) rollback guard: if post-hotswap telemetry regresses materially
+;;; (>20% latency increase or >250 milli-unit acceptance drop), atomically rolls
+;;; back the unified C11 Profile Bundle & Scheme policy to the prior generation.
+(def (online-profile-tuner-rollback-if-regressed! (observed-lat-ms : :fixnum)
+                                                  (baseline-lat-ms : :fixnum)
+                                                  (observed-acc-milli : :fixnum)
+                                                  (baseline-acc-milli : :fixnum))
+  => :boolean
+  (let ((lat-reg? (and (fx> baseline-lat-ms 0)
+                       (fx> (fx* observed-lat-ms 100) (fx* baseline-lat-ms 120))))
+        (acc-reg? (and (fx> baseline-acc-milli 250)
+                       (fx< (fx+ observed-acc-milli 250) baseline-acc-milli))))
+    (if (not (or lat-reg? acc-reg?))
+      #f
+      (let-values (((ok? _res) (rollback-server-runtime-profile!)))
+        (when ok?
+          (fx-counter-add! %tuner-rollbacks 1))
+        (if ok? #t #f)))))
+
 ;;; =========================================================================
 ;;; 4. Observability Payload (`/health` & `/metrics`)
 ;;; =========================================================================
@@ -406,6 +428,7 @@
           ("ticks" (fx-counter-ref %tuner-ticks))
           ("tuning_hotswaps" (fx-counter-ref %tuner-hotswaps))
           ("tuning_hotswap_failures" (fx-counter-ref %tuner-hotswap-fails))
+          ("tuning_rollbacks" (fx-counter-ref %tuner-rollbacks))
           ("spec_accept_milli" (fx-counter-ref %tuner-accept-milli))
           ("cooldown_ms" (fx-counter-ref %tuner-cooldown-ms))
           ("hysteresis_ticks" (fx-counter-ref %tuner-hyst-ticks))

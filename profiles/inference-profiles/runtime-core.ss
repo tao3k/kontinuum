@@ -12,7 +12,7 @@
 ;;;
 ;;;   Strictly ZERO `:clan/poo/*` imports so this module compiles directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
-;;;   by the open Gerbil-POO C4 self-tuning object system in `poo-profiles.ss`.
+;;;   by the open C4 self-tuning config system in `configs.ss`.
 
 (import "concurrency-core.ss")
 
@@ -27,6 +27,7 @@
         +genesis-0ulp-kernel-rule+
         +apple8-m2pro-q2t-rules+
         +cuda-sm89-q2t-rules+
+        +cuda-sm90-h100-rules+
         +portable-cpu-rules+
         +ref-model-qwen35-27b-ptq1+
         +ref-model-qwen25-3b-gqa+
@@ -55,6 +56,10 @@
         kernel-regime->code
         pack-kernel-dispatch-rules-u32
         kernel-dispatch-table-digest-fnv64
+        pack-runtime-policy-u32
+        runtime-policy-digest-fnv64
+        unified-profile-bundle-digest-fnv64
+        explain-compiled-runtime-profile
         lookup-reference-model-profile
         lookup-reference-hardware-profile
         lookup-reference-kernel-rules)
@@ -609,13 +614,37 @@
     (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536    64 1048576 20480 #t 123 "lineage_gqa_lin4_d256")
     +genesis-0ulp-kernel-rule+))
 
-;; NVIDIA Ada / Hopper (SM89/SM90): 256 regs/thread supports BM=8 across all Q2T projections.
+;; NVIDIA Ada (SM89) & Hopper (SM90): 256 regs/thread supports BM=8 Q2T, algebraic PTQ1_0,
+;; Layer-4 external providers (`cuBLASLt` / `FlashInfer` under FastCommodity), Split-8/Lineage GQA,
+;; and decoupled GDN state quantization (`Audit0ULP` always latches to F32 / certified 0-ULP slots).
 (def +cuda-sm89-q2t-rules+
   (list
-    (make-kernel-dispatch-rule 'linear       'q2t 'fast  2 65536     1 1048576 4096 #f 201 "cuda_q2t_gemm_bm8_float4")
-    (make-kernel-dispatch-rule 'linear       'q2t 'audit 2 65536     1 1048576 4096 #t 202 "cuda_q2t_gemm_bm8_0ulp")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'fast  2 65536     1 1048576 4096 #f 203 "cuda_q2t_swiglu_bm8")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'audit 2 65536     1 1048576 4096 #t 204 "cuda_q2t_swiglu_bm8_0ulp")
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast  2 65536     1 1048576  4096 #f 201 "cuda_q2t_gemm_bm8_float4")
+    (make-kernel-dispatch-rule 'linear       'q2t    'audit 2 65536     1 1048576  4096 #t 202 "cuda_q2t_gemm_bm8_0ulp")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  2 65536     1 1048576  4096 #f 203 "cuda_q2t_swiglu_bm8")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 2 65536     1 1048576  4096 #t 204 "cuda_q2t_swiglu_bm8_0ulp")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'any   1 65536     1 1048576  4096 #t 206 "cuda_ptq1_alg_collapse_0ulp")
+    (make-kernel-dispatch-rule 'linear       'any    'fast  8 65536   256 1048576  8192 #f 205 "cuda_ext_cublaslt_linear")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast  8 65536     1 1048576 16384 #f 207 "cuda_ext_flashinfer_attn")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   1 65536     1 1048576 16384 #t 208 "cuda_flash_gqa_split8_0ulp")
+    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536     1 1048576 16384 #t 209 "cuda_lineage_gqa_cow_0ulp")
+    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast  1 65536     1 1048576 16384 #f 210 "cuda_ssm_gdn_q8_fast")
+    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'audit 1 65536     1 1048576 16384 #t 212 "cuda_ssm_gdn_f32_0ulp")
+    +genesis-0ulp-kernel-rule+))
+
+(def +cuda-sm90-h100-rules+
+  (list
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast  1 65536     1 1048576  8192 #f 201 "cuda_sm90_q2t_gemm_bm8")
+    (make-kernel-dispatch-rule 'linear       'q2t    'audit 1 65536     1 1048576  8192 #t 202 "cuda_sm90_q2t_gemm_bm8_0ulp")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  1 65536     1 1048576  8192 #f 203 "cuda_sm90_q2t_swiglu_bm8")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 1 65536     1 1048576  8192 #t 204 "cuda_sm90_q2t_swiglu_bm8_0ulp")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'any   1 65536     1 1048576  4096 #t 206 "cuda_sm90_ptq1_alg_0ulp")
+    (make-kernel-dispatch-rule 'linear       'any    'fast  4 65536   256 1048576 16384 #f 205 "cuda_sm90_ext_cublaslt_fp8")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast  4 65536     1 1048576 24576 #f 207 "cuda_sm90_ext_flashinfer_fa3")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   1 65536     1 1048576 24576 #t 208 "cuda_sm90_flash_gqa_split8_0ulp")
+    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536     1 1048576 24576 #t 209 "cuda_sm90_lineage_gqa_cow_0ulp")
+    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast  1 65536     1 1048576 24576 #f 211 "cuda_sm90_ssm_gdn_f16_fast")
+    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'audit 1 65536     1 1048576 24576 #t 212 "cuda_sm90_ssm_gdn_f32_0ulp")
     +genesis-0ulp-kernel-rule+))
 
 (def +portable-cpu-rules+
@@ -774,5 +803,127 @@
 (def (lookup-reference-kernel-rules (target-id : :symbol)) => :list
   (case target-id
     ((apple8-m2pro apple9-m3m4) +apple8-m2pro-q2t-rules+)
-    ((cuda-sm89 cuda-sm90)      +cuda-sm89-q2t-rules+)
+    ((cuda-sm89)                +cuda-sm89-q2t-rules+)
+    ((cuda-sm90)                +cuda-sm90-h100-rules+)
     (else                       +portable-cpu-rules+)))
+
+;;; =========================================================================
+;;; 5. Unified Atomic Profile Bundle Wire Packing, FNV-64 Digests & Provenance
+;;; =========================================================================
+
+(def +rpolicy-magic+   #x4B52504C) ;; "KRPL" matching `kont_profile_bundle.h`
+(def +rpolicy-version+ 1)
+(def +pbundle-magic+   #x4B50424E) ;; "KPBN" matching `kont_profile_bundle.h`
+(def +pbundle-version+ 1)
+
+(def (prof-fnv64-mix-u64 (h : :integer) (v : :integer)) => :integer
+  (let* ((lo (bitwise-and v +prof-u32-mask+))
+         (hi (bitwise-and (arithmetic-shift v -32) +prof-u32-mask+)))
+    (prof-fnv64-mix-u32 (prof-fnv64-mix-u32 h lo) hi)))
+
+(def (policy-dtype-sym->code (sym : :symbol)) => :fixnum
+  (case sym
+    ((f32)  0)
+    ((f16)  1)
+    ((q8_0) 2)
+    (else   3)))
+
+;;; Pack a `compiled-runtime-profile` into the 14-word `kont_runtime_policy_t`
+;;; wire vector matching `kont_profile_bundle_install_atomic_u32`.
+(def (pack-runtime-policy-u32 (cp : compiled-runtime-profile))
+  (using (c cp :- compiled-runtime-profile)
+    (using (conc c.concurrency-policy :- concurrency-profile-desc)
+      (using (mem c.memory-envelope :- memory-envelope-desc)
+        (let* ((flags (fxior (if c.tier3-enabled? 1 0)
+                             (if mem.preempt-on-hard? 2 0)
+                             (if c.require-poo-contract? 4 0)
+                             (if c.require-audit-0ulp? 8 0)
+                             (if c.require-formal-proof? 16 0)))
+               (vec   (make-u32vector 14 0)))
+          (u32vector-set! vec 0  (fxmax 0 c.ssm-ring-max-rows))
+          (u32vector-set! vec 1  (fxmax 0 c.spine-ssm-slot-cap))
+          (u32vector-set! vec 2  (policy-dtype-sym->code c.kv-dtype))
+          (u32vector-set! vec 3  (policy-dtype-sym->code c.ssm-state-dtype))
+          (u32vector-set! vec 4  (fxmax 0 c.spec-window))
+          (u32vector-set! vec 5  (fxmax 32 c.prefill-chunk-tokens))
+          (u32vector-set! vec 6  (fxmax 0 mem.max-unified-mb))
+          (u32vector-set! vec 7  (fxmax 50 mem.soft-pct))
+          (u32vector-set! vec 8  (fxmax 51 mem.hard-pct))
+          (u32vector-set! vec 9  (fxmax 52 mem.crit-pct))
+          (u32vector-set! vec 10 (fxmax 0 mem.rolling-cold-layers))
+          (u32vector-set! vec 11 flags)
+          (u32vector-set! vec 12 (fxmax 1 conc.pool-workers))
+          (u32vector-set! vec 13 (fxmax 0 conc.kv-slice-slabs))
+          vec)))))
+
+;;; Bit-exact mirror of `kont_runtime_policy_digest_fnv64` in C11.
+(def (runtime-policy-digest-fnv64 (cp : compiled-runtime-profile)) => :integer
+  (let* ((vec (pack-runtime-policy-u32 cp))
+         (h0  (prof-fnv64-mix-u32
+                (prof-fnv64-mix-u32 +prof-fnv64-offset+ +rpolicy-magic+)
+                +rpolicy-version+)))
+    (let lp ((i 0) (h h0))
+      (if (fx>= i 14)
+        (if (= h 0) 1 h)
+        (lp (fx+ i 1) (prof-fnv64-mix-u32 h (u32vector-ref vec i)))))))
+
+;;; Bit-exact mirror of `kont_profile_bundle_digest_fnv64` in C11.
+(def (unified-profile-bundle-digest-fnv64 (wbt-digest : :integer)
+                                          (plan-digest : :integer)
+                                          (kdt-digest : :integer)
+                                          (policy-digest : :integer)
+                                          (require-0ulp? : :boolean))
+  => :integer
+  (let* ((h0 (prof-fnv64-mix-u32
+               (prof-fnv64-mix-u32 +prof-fnv64-offset+ +pbundle-magic+)
+               +pbundle-version+))
+         (h1 (prof-fnv64-mix-u64 h0 wbt-digest))
+         (h2 (prof-fnv64-mix-u64 h1 plan-digest))
+         (h3 (prof-fnv64-mix-u64 h2 kdt-digest))
+         (h4 (prof-fnv64-mix-u64 h3 policy-digest))
+         (h5 (prof-fnv64-mix-u32 h4 (if require-0ulp? 1 0))))
+    (if (= h5 0) 1 h5)))
+
+;;; Structured provenance, computed resource budgets, SRAM headroom, and
+;;; Band-5 clamps for automated tuners & diagnostic inspection.
+(def (explain-compiled-runtime-profile (cp : compiled-runtime-profile)) => :list
+  (using (c cp :- compiled-runtime-profile)
+    (let* ((max-rule-sram
+            (let lp ((rs c.dispatch-rules) (mx 0))
+              (if (null? rs)
+                mx
+                (using (kr (car rs) :- kernel-dispatch-rule)
+                  (lp (cdr rs) (if (and (or (not c.require-audit-0ulp?) kr.audit-0ulp-ok?)
+                                        (fx> kr.sram-bytes mx)
+                                        (fx<= kr.sram-bytes c.max-sram-bytes))
+                                 kr.sram-bytes mx))))))
+           (kdt-dig (kernel-dispatch-table-digest-fnv64
+                      c.dispatch-rules c.max-sram-bytes c.require-audit-0ulp?))
+           (pol-dig (runtime-policy-digest-fnv64 c))
+           (band5-clamps
+            (append
+              (if c.require-poo-contract? '(require-poo-contract-enforced) '())
+              (if c.require-audit-0ulp?
+                (if c.decoupled-ssm?
+                  '(audit-0ulp-enforced ssm-state-clamped-f32)
+                  '(audit-0ulp-enforced))
+                '())
+              (if c.require-formal-proof? '(formal-proof-enforced) '()))))
+      `((model-id . ,c.model-id)
+        (hardware-id . ,c.hardware-id)
+        (serving-id . ,c.serving-id)
+        (backend . ,c.backend)
+        (silicon-target . ,c.silicon-target)
+        (generation . ,c.generation)
+        (provenance . ,c.provenance)
+        (budgets . ((max-sram-bytes . ,c.max-sram-bytes)
+                    (peak-eligible-rule-sram-bytes . ,max-rule-sram)
+                    (sram-headroom-bytes . ,(fx- c.max-sram-bytes max-rule-sram))
+                    (ssm-pool-slots . ,c.ssm-pool-slots)
+                    (ssm-ring-max-mib . ,c.ssm-ring-max-mib)
+                    (ssm-ring-max-rows . ,c.ssm-ring-max-rows)
+                    (spine-ssm-slot-cap . ,c.spine-ssm-slot-cap)))
+        (band5-clamps . ,band5-clamps)
+        (digests . ((bundle-digest . ,c.bundle-digest)
+                    (kdt-digest . ,kdt-dig)
+                    (policy-digest . ,pol-dig)))))))

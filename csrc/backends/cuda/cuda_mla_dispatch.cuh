@@ -11,6 +11,30 @@
 #ifndef KONT_CUDA_MLA_DISPATCH_CUH
 #define KONT_CUDA_MLA_DISPATCH_CUH
 
+static inline uint32_t cu_kdt_select_ssm_state_mode(uint32_t B, uint32_t state_elems,
+                                                    const kont_dag_desc_t *dag,
+                                                    int32_t deterministic_gemm) {
+    if (deterministic_gemm) return KONT_CU_SSM_STATE_F32;
+    const uint32_t fb =
+        (kont_dag_cuda_gdn_state_q8_allowed(dag, deterministic_gemm) && ((state_elems & 31u) == 0u))
+            ? (uint32_t)KONT_KSLOT_CU_SSM_GDN_Q8_FAST
+            : (kont_dag_cuda_gdn_state_f16_allowed(dag, deterministic_gemm)
+                   ? (uint32_t)KONT_KSLOT_CU_SSM_GDN_F16_FAST
+                   : (uint32_t)KONT_KSLOT_CU_SSM_GDN_F32_0ULP);
+    const uint32_t slot = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_DELTANET_SSM, (uint16_t)KONT_KDTYPE_ANY,
+        (uint8_t)KONT_KREGIME_FAST, B, state_elems, 0u, fb);
+    if (slot == (uint32_t)KONT_KSLOT_CU_SSM_GDN_Q8_FAST && ((state_elems & 31u) == 0u) &&
+        kont_dag_cuda_gdn_state_q8_allowed(dag, deterministic_gemm)) {
+        return KONT_CU_SSM_STATE_Q8;
+    }
+    if (slot == (uint32_t)KONT_KSLOT_CU_SSM_GDN_F16_FAST &&
+        kont_dag_cuda_gdn_state_f16_allowed(dag, deterministic_gemm)) {
+        return KONT_CU_SSM_STATE_F16;
+    }
+    return KONT_CU_SSM_STATE_F32;
+}
+
 static inline void cu_exec_mla_attention_layer(
     kont_cuda_ctx_t *cc, cudaStream_t stream,
     const kont_model_t *m, const kont_layer_weights_t *lw,
@@ -44,14 +68,20 @@ static inline void cu_exec_mla_attention_layer(
                                          cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
                                          cc->d_mla_lat, mp);
     /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA),
-     * strictly fail-closed under Audit0ULP when provider lacks 0-ULP certification. */
+     * governed by POO KDT (`KONT_KSLOT_CU_EXT_ATTN_PROV`) and strictly fail-closed under Audit0ULP. */
     const uint32_t ak_bit = (m->mla_sparse_topk_blocks >= 2u) ? KONT_ATTN_KIND_BIT_DSA_MLA : KONT_ATTN_KIND_BIT_MLA;
+    const uint32_t mla_kdt_slot = cu_kdt_select_attn(
+        use_lineage_mla ? (uint16_t)KONT_KOP_LINEAGE_GQA : (uint16_t)KONT_KOP_FLASH_GQA,
+        B, m->mla_latent_dim, deterministic_gemm,
+        deterministic_gemm ? (uint32_t)KONT_KSLOT_GENESIS_0ULP : (uint32_t)KONT_KSLOT_CU_EXT_ATTN_PROV);
     const kont_attn_provider_ops_t *ext_attn = kont_attn_get_external();
     if (ext_attn && ext_attn->encode_attn && ext_attn->device_backend == KONT_BACKEND_CUDA &&
         ext_attn->available && ext_attn->available() == 1 &&
         (ext_attn->attn_kind_mask & ak_bit) != 0u &&
         (ext_attn->kv_dtype_mask & KONT_LINEAR_DTYPE_BIT(kv_dt)) != 0u &&
-        (!deterministic_gemm || ext_attn->supports_audit_0ulp)) {
+        (deterministic_gemm ? ext_attn->supports_audit_0ulp
+                            : (mla_kdt_slot == (uint32_t)KONT_KSLOT_CU_EXT_ATTN_PROV ||
+                               kont_kernel_dispatch_active_rule_count() == 0u))) {
         kont_attn_provider_desc_t adesc = {
             (void *)stream, (void *)cc->d_mla_q, (void *)cc->arena->slab_mem,
             (void *)cc->d_page_table, (void *)cc->d_positions, (void *)cc->d_XB,
@@ -104,13 +134,22 @@ static inline void cu_exec_gqa_attention_layer(
                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                     cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                     m->rope_neox, m->rope_theta, m->rms_eps);
-    /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA). */
+    /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA),
+     * governed by POO KDT (`KONT_KSLOT_CU_EXT_ATTN_PROV` / `LINEAGE_GQA` / `FLASH_GQA_SPLIT8`). */
+    const uint32_t gqa_kdt_slot = cu_kdt_select_attn(
+        use_lineage_gqa ? (uint16_t)KONT_KOP_LINEAGE_GQA : (uint16_t)KONT_KOP_FLASH_GQA,
+        B, H, deterministic_gemm,
+        use_lineage_gqa ? (uint32_t)KONT_KSLOT_CU_LINEAGE_GQA_0ULP
+                        : (use_splitk_gqa ? (uint32_t)KONT_KSLOT_CU_FLASH_GQA_SPLIT8
+                                          : (uint32_t)KONT_KSLOT_CU_EXT_ATTN_PROV));
     const kont_attn_provider_ops_t *ext_attn = kont_attn_get_external();
     if (ext_attn && ext_attn->encode_attn && ext_attn->device_backend == KONT_BACKEND_CUDA &&
         ext_attn->available && ext_attn->available() == 1 &&
         (ext_attn->attn_kind_mask & KONT_ATTN_KIND_BIT_GQA) != 0u &&
         (ext_attn->kv_dtype_mask & KONT_LINEAR_DTYPE_BIT(kv_dt)) != 0u &&
-        (!deterministic_gemm || ext_attn->supports_audit_0ulp)) {
+        (deterministic_gemm ? ext_attn->supports_audit_0ulp
+                            : (gqa_kdt_slot == (uint32_t)KONT_KSLOT_CU_EXT_ATTN_PROV ||
+                               kont_kernel_dispatch_active_rule_count() == 0u))) {
         kont_attn_provider_desc_t adesc = {
             (void *)stream, (void *)cc->d_Q, (void *)gqa_slab,
             (void *)cc->d_page_table, (void *)cc->d_positions, (void *)cc->d_XB,

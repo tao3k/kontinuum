@@ -39,7 +39,7 @@
                    "compiler/graph-ir/plan-bytecode.ss"
                    "kernel/tile-pipeline/msl-staging.ss"
                    "kernel/tile-pipeline/tile-algebra.ss"
-                   "kernel/tile-pipeline/poo-tile-prototypes.ss"
+                   "kernel/tile-pipeline/tile-prototypes.ss"
                    "server/kernel-staging.ss"
                    "csrc/include/kont_plan_bytecode.h"
                    "csrc/core/plan_bytecode.c"

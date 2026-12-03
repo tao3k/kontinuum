@@ -149,7 +149,7 @@
 
 (defstruct compiled-plan
   ((ops              : :list)
-   (u32-words        : :t)
+   (u32-words        : :u32vector)
    (op-count         : :fixnum)
    (n-layers         : :fixnum)
    (regime           : :symbol)

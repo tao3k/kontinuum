@@ -15,14 +15,25 @@
 
 (import :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
 (export stage-and-promote-model-kernels!
+        stage-and-promote-27b-q2t-kernels!
         stage-server-kernels!
         staged-kernels-health-payload
         reset-staged-kernels-state!)
+
+(def (gpu-kernel->staged-msl (gk : staged-gpu-kernel) (promotable? : :boolean))
+  => staged-msl-kernel
+  (using (g gk :- staged-gpu-kernel)
+    (make-staged-msl-kernel
+      g.op g.fn-name g.dim g.sram-bytes
+      g.digest-hex
+      (string-append g.fn-name "-" g.digest-hex)
+      g.source '(typed-gpu-ast) promotable?)))
 
 (def *staged-kernels-state* #f)
 
@@ -84,12 +95,21 @@
          (head-dim   (c-kont-model-head-dim model))
          (state-kind (c-kont-model-state-kind model))
          (n-heads    (if (fx= state-kind 0) 8 0))
-         (suite      (let ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind head-dim)))
-                       (if (and (fx>= hidden-dim 64) (fx= (fxmodulo hidden-dim 64) 0))
-                         (append base
-                                 (list (compose-msl-tile-kernel
-                                         'q4_0 'amx-8x64 'identity 'apple8-m2pro hidden-dim #t)))
-                         base)))
+         (suite      (let* ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind head-dim))
+                            (with-q4 (if (and (fx>= hidden-dim 64) (fx= (fxmodulo hidden-dim 64) 0))
+                                       (append base
+                                               (list (compose-msl-tile-kernel
+                                                       'q4_0 'amx-8x64 'identity 'apple8-m2pro hidden-dim #t)))
+                                       base)))
+                       (if (and (fx= state-kind 2)
+                                (fx>= hidden-dim 128)
+                                (fx= (fxmodulo hidden-dim 128) 0))
+                         (append with-q4
+                                 (list (gpu-kernel->staged-msl
+                                         (stage-gpu-q2t-gemm-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)
+                                       (gpu-kernel->staged-msl
+                                         (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)))
+                         with-q4)))
          (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
          (promoted   0)
          (rejected   0)
@@ -168,6 +188,64 @@
                          ("kernels" (reverse receipts)))))
       (set! *staged-kernels-state* summary)
       summary)))
+
+;;; Stage, CAS-cache, subprocess-qualify, and atomically promote Typed-AST 27B
+;;; Split-SoA Q2T kernels (`q2t_gemm_bm_0ulp` + `q2t_fused_swiglu_bm_0ulp`).
+(def (stage-and-promote-27b-q2t-kernels! (evo-engine : evolution-engine)
+                                         (k-dim : :fixnum := 5120)
+                                         (bm : :fixnum := 8)
+                                         (cache-dir : :string := ".cache/msl-staging"))
+  (let* ((is-metal?  (fx= (c-kont-backend-available "metal") 1))
+         (suite      (list (gpu-kernel->staged-msl
+                             (stage-gpu-q2t-gemm-bm-0ulp 'apple8-m2pro bm k-dim) #t)
+                           (gpu-kernel->staged-msl
+                             (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro bm k-dim) #t)))
+         (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
+         (promoted   0)
+         (rejected   0)
+         (receipts   '()))
+    (for-each
+      (lambda (k)
+        (using (sk k :- staged-msl-kernel)
+          (let ((hit? (write-cas-msl-artifact! cache-dir sk)))
+            (if is-metal?
+              (let* ((ep-snap (evolution-engine-epoch-snapshot evo-engine))
+                     (cur-ep  (or (hash-get ep-snap "epoch_id") 1))
+                     (req     (hash ("artifact_sha256" (string-append "staged-" sk.cache-key))
+                                    ("expected_epoch" cur-ep)
+                                    ("trust_domain" "native-prod")
+                                    ("certified" #t)
+                                    ("producer_digest" p1)
+                                    ("kv_root" (hash ("producer_digest" p1)
+                                                     ("token_count" 4096)
+                                                     ("readable" #t)))
+                                    ("eval_op" sk.op)
+                                    ("eval_dim" sk.dim)
+                                    ("eval_batch" bm)
+                                    ("eval_timeout_s" 20)
+                                    ("msl_source" sk.msl-source)
+                                    ("msl_fn_name" sk.fn-name)))
+                     (res     (evolution-engine-admit! evo-engine req))
+                     (prom?   (eq? (hash-get res "metal_pso_promoted") #t))
+                     (st-str  (or (hash-get res "status") "unknown")))
+                (if prom?
+                  (set! promoted (fx+ promoted 1))
+                  (set! rejected (fx+ rejected 1)))
+                (set! receipts
+                  (cons (hash ("op" sk.op) ("fn" sk.fn-name) ("dim" sk.dim)
+                              ("cache_hit" hit?) ("promoted" prom?) ("status" st-str))
+                        receipts)))
+              (set! receipts
+                (cons (hash ("op" sk.op) ("fn" sk.fn-name) ("dim" sk.dim)
+                            ("cache_hit" hit?) ("promoted" #f) ("status" "synthesized-standby"))
+                      receipts))))))
+      suite)
+    (hash ("enabled" is-metal?)
+          ("synthesized" (length suite))
+          ("promoted" promoted)
+          ("rejected" rejected)
+          ("metal_pso_generation" (c-kont-metal-pso-generation))
+          ("kernels" (reverse receipts)))))
 
 ;;; Server startup hook controlled by `KONTINUUM_STAGE_MSL` ("1" activates live
 ;;; isolated subprocess 0-ULP qualification + atomic PSO promotion; "0" synthesizes
