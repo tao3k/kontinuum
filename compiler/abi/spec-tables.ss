@@ -62,6 +62,7 @@
     (c-kont-model-tokens-per-block        "kont_model_tokens_per_block"        unsigned-int32)
     (c-kont-model-n-layers                "kont_model_n_layers"                unsigned-int32)
     (c-kont-model-hidden-dim              "kont_model_hidden_dim"              unsigned-int32)
+    (c-kont-model-head-dim                "kont_model_head_dim"                unsigned-int32)
     (c-kont-model-vocab-size              "kont_model_vocab_size"              unsigned-int32)
     (c-kont-model-weight-dtype            "kont_model_weight_dtype"            unsigned-int32)
     (c-kont-model-state-kind              "kont_model_state_kind"              unsigned-int32)

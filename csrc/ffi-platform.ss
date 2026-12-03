@@ -35,6 +35,8 @@
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp")
     (c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_candidate_0ulp")
+    (c-kont-metal-eval-head-rmsnorm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_head_rmsnorm_candidate_0ulp")
     (c-kont-metal-eval-rmsnorm-fwht-candidate-0ulp
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_fwht_candidate_0ulp")
     (c-kont-metal-eval-residual-rmsnorm-fwht-candidate-0ulp

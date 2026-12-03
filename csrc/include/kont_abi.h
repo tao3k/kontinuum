@@ -422,6 +422,7 @@ double        kont_bench_hybrid_ssm_simd_lineage_ms(const char *backend_name,
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);
+uint32_t      kont_model_head_dim(const kont_model_t *model);
 uint32_t      kont_model_vocab_size(const kont_model_t *model);
 uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 uint32_t      kont_model_state_kind(const kont_model_t *model);
@@ -791,6 +792,10 @@ int32_t  kont_metal_eval_residual_rmsnorm_candidate_0ulp(const char *msl_source,
                                                          const char *fn_name,
                                                          uint32_t dim,
                                                          uint32_t batch_size);
+int32_t  kont_metal_eval_head_rmsnorm_candidate_0ulp(const char *msl_source,
+                                                     const char *fn_name,
+                                                     uint32_t head_dim,
+                                                     uint32_t batch_size);
 int32_t  kont_metal_eval_rmsnorm_fwht_candidate_0ulp(const char *msl_source,
                                                      const char *fn_name,
                                                      uint32_t dim,

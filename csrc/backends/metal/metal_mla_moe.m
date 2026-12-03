@@ -197,14 +197,18 @@ static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev,
     return mla_wrap_or_copy(dev, f32_ptr, (size_t)rows * cols * sizeof(float));
 }
 
+static id<MTLBuffer> mla_alloc_shared(id<MTLDevice> dev, size_t nbytes, int *ok) {
+    id<MTLBuffer> b = [dev newBufferWithLength:nbytes options:MTLResourceStorageModeShared];
+    if (!b && ok) *ok = 0;
+    return b;
+}
+
 static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext) {
     NSError *err = nil;
     NSString *src = [@[
         @"#include <metal_stdlib>\nusing namespace metal;\n",
-        kKontinuumMslDequantTraitsPart,
-        kKontinuumMslMlaMoePart,
-        kKontinuumMslMlaAmxPart,
-        kKontinuumMslMoeFusedPart
+        kKontinuumMslDequantTraitsPart, kKontinuumMslMlaMoePart,
+        kKontinuumMslMlaAmxPart, kKontinuumMslMoeFusedPart
     ] componentsJoinedByString:@""];
     MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
 #pragma clang diagnostic push
@@ -217,45 +221,47 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
                 err ? [[err localizedDescription] UTF8String] : "unknown");
         return 0;
     }
-    ext->pso_dense_f32_1sg_8x16       = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_dense_f32_1sg_8x16");
-    ext->pso_dense_f32_32x64          = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_dense_f32_32x64");
-    ext->pso_dense_q4_f32_1sg_8x16    = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_dense_q4_f32_1sg_8x16");
-    ext->pso_dense_q4_f32_32x64       = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_dense_q4_f32_32x64");
-    ext->pso_mla_q_rope_inplace       = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_q_rope_inplace_0ulp");
-    ext->pso_mla_norm_rope_scatter    = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_norm_rope_scatter_0ulp");
-    ext->pso_mla_absorbed_attn_split8 = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_absorbed_attn_split8_0ulp");
-    ext->pso_moe_router_select_topk   = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_router_select_topk_0ulp");
-    ext->pso_moe_build_group_plan     = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_build_group_plan");
-    ext->pso_moe_canonical_reduce     = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_canonical_reduce_0ulp");
-    ext->pso_moe_canonical_reduce_rmsnorm = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_canonical_reduce_rmsnorm_0ulp");
+    id<MTLComputePipelineState> __strong *scalar_slots[11] = {
+        &ext->pso_dense_f32_1sg_8x16, &ext->pso_dense_f32_32x64,
+        &ext->pso_dense_q4_f32_1sg_8x16, &ext->pso_dense_q4_f32_32x64,
+        &ext->pso_mla_q_rope_inplace, &ext->pso_mla_norm_rope_scatter,
+        &ext->pso_mla_absorbed_attn_split8, &ext->pso_moe_router_select_topk,
+        &ext->pso_moe_build_group_plan, &ext->pso_moe_canonical_reduce,
+        &ext->pso_moe_canonical_reduce_rmsnorm
+    };
+    static NSString *const scalar_names[11] = {
+        @"kont_msl_mla_dense_f32_1sg_8x16", @"kont_msl_mla_dense_f32_32x64",
+        @"kont_msl_mla_dense_q4_f32_1sg_8x16", @"kont_msl_mla_dense_q4_f32_32x64",
+        @"kont_msl_mla_q_rope_inplace_0ulp", @"kont_msl_mla_norm_rope_scatter_0ulp",
+        @"kont_msl_mla_absorbed_attn_split8_0ulp", @"kont_msl_moe_router_select_topk_0ulp",
+        @"kont_msl_moe_build_group_plan", @"kont_msl_moe_canonical_reduce_0ulp",
+        @"kont_msl_moe_canonical_reduce_rmsnorm_0ulp"
+    };
+    int ok = 1;
+    for (int i = 0; i < 11; ++i) {
+        *scalar_slots[i] = kont_metal_compile_pso(dev, lib, scalar_names[i]);
+        if (!*scalar_slots[i]) ok = 0;
+    }
 
     static NSString *const dt_names[10] = {
         @"f32", @"f16", @"q4_0", @"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4", @"ptq1_0"
     };
-    int grouped_ok = 1;
+    static NSString *const fmt_names[6] = {
+        @"kont_msl_moe_grouped_amx_8x16_%@", @"kont_msl_moe_grouped_fused_swiglu_8x8_%@",
+        @"kont_msl_moe_grouped_amx_8x64_%@", @"kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_%@",
+        @"kont_msl_mla_batched_wuk_amx_8x32_%@", @"kont_msl_mla_batched_wuv_amx_8x16_%@"
+    };
+    id<MTLComputePipelineState> __strong *arrs[6] = {
+        ext->pso_moe_grouped, ext->pso_moe_grouped_fused, ext->pso_moe_grouped_4sg,
+        ext->pso_moe_grouped_fused_gu_4sg, ext->pso_mla_wuk_amx, ext->pso_mla_wuv_amx
+    };
     for (int i = 0; i < 10; ++i) {
-        NSString *kname = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x16_%@", dt_names[i]];
-        NSString *fname = [NSString stringWithFormat:@"kont_msl_moe_grouped_fused_swiglu_8x8_%@", dt_names[i]];
-        NSString *k4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x64_%@", dt_names[i]];
-        NSString *f4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_%@", dt_names[i]];
-        NSString *ukname = [NSString stringWithFormat:@"kont_msl_mla_batched_wuk_amx_8x32_%@", dt_names[i]];
-        NSString *uvname = [NSString stringWithFormat:@"kont_msl_mla_batched_wuv_amx_8x16_%@", dt_names[i]];
-        ext->pso_moe_grouped[i]              = kont_metal_compile_pso(dev, lib, kname);
-        ext->pso_moe_grouped_fused[i]        = kont_metal_compile_pso(dev, lib, fname);
-        ext->pso_moe_grouped_4sg[i]          = kont_metal_compile_pso(dev, lib, k4name);
-        ext->pso_moe_grouped_fused_gu_4sg[i] = kont_metal_compile_pso(dev, lib, f4name);
-        ext->pso_mla_wuk_amx[i]              = kont_metal_compile_pso(dev, lib, ukname);
-        ext->pso_mla_wuv_amx[i]              = kont_metal_compile_pso(dev, lib, uvname);
-        if (!ext->pso_moe_grouped[i] || !ext->pso_moe_grouped_fused[i] ||
-            !ext->pso_moe_grouped_4sg[i] || !ext->pso_moe_grouped_fused_gu_4sg[i] ||
-            !ext->pso_mla_wuk_amx[i] || !ext->pso_mla_wuv_amx[i]) grouped_ok = 0;
+        for (int k = 0; k < 6; ++k) {
+            arrs[k][i] = kont_metal_compile_pso(dev, lib, [NSString stringWithFormat:fmt_names[k], dt_names[i]]);
+            if (!arrs[k][i]) ok = 0;
+        }
     }
-    return (grouped_ok && ext->pso_dense_f32_1sg_8x16 && ext->pso_dense_f32_32x64 &&
-            ext->pso_dense_q4_f32_1sg_8x16 && ext->pso_dense_q4_f32_32x64 &&
-            ext->pso_mla_q_rope_inplace && ext->pso_mla_norm_rope_scatter &&
-            ext->pso_mla_absorbed_attn_split8 && ext->pso_moe_router_select_topk &&
-            ext->pso_moe_build_group_plan && ext->pso_moe_canonical_reduce &&
-            ext->pso_moe_canonical_reduce_rmsnorm) ? 1 : 0;
+    return ok;
 }
 
 int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
@@ -333,53 +339,40 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
         }
     }
 
+    int alloc_ok = 1;
     if (is_mla) {
         size_t spill_bytes = (r_kv > 512u) ? ((size_t)B * n_h * 8u * r_kv * sizeof(float)) : 16u;
-        ext->buf_mla_q          = [dev newBufferWithLength:(size_t)B * n_h * q_hd * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_ckv        = [dev newBufferWithLength:(size_t)B * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_kpe        = [dev newBufferWithLength:(size_t)B * d_rp * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_lat        = [dev newBufferWithLength:(size_t)B * L * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_qabs       = [dev newBufferWithLength:(size_t)B * n_h * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_olat       = [dev newBufferWithLength:(size_t)B * n_h * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_sg_olat    = [dev newBufferWithLength:spill_bytes options:MTLResourceStorageModeShared];
-        ext->buf_mla_blk_scores = [dev newBufferWithLength:(size_t)B * n_h * max_b * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_mla_blk_sel    = [dev newBufferWithLength:(size_t)B * n_h * max_b * sizeof(uint8_t) options:MTLResourceStorageModeShared];
-        if (!ext->buf_mla_q || !ext->buf_mla_ckv || !ext->buf_mla_kpe || !ext->buf_mla_lat ||
-            !ext->buf_mla_qabs || !ext->buf_mla_olat || !ext->buf_mla_sg_olat ||
-            !ext->buf_mla_blk_scores || !ext->buf_mla_blk_sel) {
-            kont_metal_mla_moe_destroy(ext); return 0;
-        }
+        ext->buf_mla_q          = mla_alloc_shared(dev, (size_t)B * n_h * q_hd * sizeof(float), &alloc_ok);
+        ext->buf_mla_ckv        = mla_alloc_shared(dev, (size_t)B * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_kpe        = mla_alloc_shared(dev, (size_t)B * d_rp * sizeof(float), &alloc_ok);
+        ext->buf_mla_lat        = mla_alloc_shared(dev, (size_t)B * L * sizeof(float), &alloc_ok);
+        ext->buf_mla_qabs       = mla_alloc_shared(dev, (size_t)B * n_h * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_olat       = mla_alloc_shared(dev, (size_t)B * n_h * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_sg_olat    = mla_alloc_shared(dev, spill_bytes, &alloc_ok);
+        ext->buf_mla_blk_scores = mla_alloc_shared(dev, (size_t)B * n_h * max_b * sizeof(float), &alloc_ok);
+        ext->buf_mla_blk_sel    = mla_alloc_shared(dev, (size_t)B * n_h * max_b * sizeof(uint8_t), &alloc_ok);
     }
     if (E > 0u) {
         size_t max_slots = (size_t)B * (size_t)K;
-        ext->buf_moe_top_idx    = [dev newBufferWithLength:max_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_top_w      = [dev newBufferWithLength:max_slots * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_probs      = [dev newBufferWithLength:(size_t)B * E * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_sel        = [dev newBufferWithLength:(size_t)B * E * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_used       = [dev newBufferWithLength:(size_t)B * E * sizeof(uint8_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_counts     = [dev newBufferWithLength:(size_t)E * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_cursors    = [dev newBufferWithLength:(size_t)E * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_sorted_b   = [dev newBufferWithLength:max_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_sorted_k   = [dev newBufferWithLength:max_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_tile_descs = [dev newBufferWithLength:max_slots * 16u options:MTLResourceStorageModeShared];
-        ext->buf_moe_indirect   = [dev newBufferWithLength:80u options:MTLResourceStorageModeShared];
-        ext->buf_moe_hb_gate    = [dev newBufferWithLength:max_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_hb_up      = [dev newBufferWithLength:max_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_out_bk     = [dev newBufferWithLength:max_slots * H * sizeof(float) options:MTLResourceStorageModeShared];
-        if (!ext->buf_moe_top_idx || !ext->buf_moe_top_w || !ext->buf_moe_probs ||
-            !ext->buf_moe_sel || !ext->buf_moe_used || !ext->buf_moe_counts ||
-            !ext->buf_moe_cursors || !ext->buf_moe_sorted_b || !ext->buf_moe_sorted_k ||
-            !ext->buf_moe_tile_descs || !ext->buf_moe_indirect ||
-            !ext->buf_moe_hb_gate || !ext->buf_moe_hb_up || !ext->buf_moe_out_bk) {
-            kont_metal_mla_moe_destroy(ext); return 0;
-        }
+        ext->buf_moe_top_idx    = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_top_w      = mla_alloc_shared(dev, max_slots * sizeof(float), &alloc_ok);
+        ext->buf_moe_probs      = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
+        ext->buf_moe_sel        = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
+        ext->buf_moe_used       = mla_alloc_shared(dev, (size_t)B * E * sizeof(uint8_t), &alloc_ok);
+        ext->buf_moe_counts     = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_cursors    = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_sorted_b   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_sorted_k   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_tile_descs = mla_alloc_shared(dev, max_slots * 16u, &alloc_ok);
+        ext->buf_moe_indirect   = mla_alloc_shared(dev, 80u, &alloc_ok);
+        ext->buf_moe_hb_gate    = mla_alloc_shared(dev, max_slots * F_exp * sizeof(float), &alloc_ok);
+        ext->buf_moe_hb_up      = mla_alloc_shared(dev, max_slots * F_exp * sizeof(float), &alloc_ok);
+        ext->buf_moe_out_bk     = mla_alloc_shared(dev, max_slots * H * sizeof(float), &alloc_ok);
     }
-    ext->buf_sh_hb  = [dev newBufferWithLength:(F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u) options:MTLResourceStorageModeShared];
-    ext->buf_sh_hb2 = [dev newBufferWithLength:(F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u) options:MTLResourceStorageModeShared];
-    ext->buf_sh_out = [dev newBufferWithLength:(F_sh > 0u ? (size_t)B * H    * sizeof(float) : 16u) options:MTLResourceStorageModeShared];
-    if (!ext->buf_sh_hb || !ext->buf_sh_hb2 || !ext->buf_sh_out) {
-        kont_metal_mla_moe_destroy(ext); return 0;
-    }
+    ext->buf_sh_hb  = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u, &alloc_ok);
+    ext->buf_sh_hb2 = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u, &alloc_ok);
+    ext->buf_sh_out = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * H    * sizeof(float) : 16u, &alloc_ok);
+    if (!alloc_ok) { kont_metal_mla_moe_destroy(ext); return 0; }
 
     mc->mla_moe_ext = ext;
     return 1;

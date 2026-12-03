@@ -2,36 +2,28 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Zero-LLVM Homoiconic Scheme -> Apple Metal MSL Staging Compiler
+;;; Zero-LLVM Homoiconic Scheme -> Apple Metal MSL Multi-Stage Compiler
 ;;; (`kernel/tile-pipeline/msl-staging.ss`):
 ;;;   Implements Leverage 2 Pillar 2 (`composable-continuation-program-and-plan-ir.org`
 ;;;   Route 2 Level 2): synthesizes model-dimension-specialized, 0-ULP batch-invariant
-;;;   Apple Silicon Metal shaders directly from 100% pure structural Scheme S-expression
-;;;   ASTs (zero C syntax string literals, zero `(raw ...)`, zero `string-append` C
-;;;   fragments), serialized at the single bottom-most Metal driver boundary via the
-;;;   shared AST printer `:tao3k/kontinuum/compiler/abi/c-ast` (`render-msl-ast`).
+;;;   Apple Silicon Metal shaders from declarative higher-level Scheme multi-stage
+;;;   combinators (`%emit-simd32-sum-reduce`, `%emit-fwht-mid-stages`,
+;;;   `%emit-fwht-radix2-finish`, `%emit-fwht-radix4-1024`, `%emit-fwht-generic-tg-loop`)
+;;;   lowering into pure structural S-expression ASTs (zero C syntax string literals,
+;;;   zero `(raw ...)`, zero `string-append` C fragments), serialized at the single
+;;;   bottom-most Metal driver boundary via `:tao3k/kontinuum/compiler/abi/c-ast`.
 ;;;
-;;;   Synthesized specialized kernels:
+;;;   Synthesized specialized kernels (8 ops here + 1 AMX tile op in `tile-algebra.ss` = 9 live PSOs):
 ;;;     1. `rmsnorm_f32`: exact `H_SPEC` register-cached single-read pass (`H <= 2048`)
 ;;;        or `#pragma unroll(4)` streaming pass (`H > 2048`) + 4-barrier SIMD tree.
 ;;;     2. `residual_rmsnorm_f32`: fused `X += Add` + specialized `RMSNorm`.
-;;;     3. `flash_gqa_s8_merge`: specialized Split-8 Flash-GQA online-softmax merge.
-;;;     4. `rmsnorm_fwht_f32`: fused `RMSNorm` + compile-time unrolled shift/mask FWHT
-;;;        with radix-4 register butterfly (`h=256+512` fused into `Y_rot` for `blk=1024`,
-;;;        reducing threadgroup barriers from `44 -> 28`, `-36.4%`).
-;;;     5. `residual_rmsnorm_fwht_f32`: every-layer 27B hot-path fused `X += Add` +
-;;;        `RMSNorm` + unrolled shift/mask FWHT with radix-4 `Y_rot` fusion (`45 -> 28`
-;;;        barriers, `-37.8%`, zero GPU `/` or `%`, zero `mem_device` fence on aligned
-;;;        same-thread-owned rows).
-;;;     6. `gdn_v_perm_fwht_f32`: 27B Hybrid-SSM per-layer GDN v-head tiled->grouped
-;;;        permute + compile-time unrolled shift/mask FWHT with radix-4 `dst_rot`
-;;;        fusion (`6 -> 4` barriers per block, `-33.3%`, zero GPU `/` or `%` on
-;;;        `d_v=128, rep=2` + all butterfly stages).
-;;;     7. `fwht_f32`: 27B per-layer FFN (`F=17408`, 64x/tok) + GQA (`q_dim=6144`,
-;;;        16x/tok) + embed (`H=5120`, inv=1) blockwise signed FWHT with unrolled
-;;;        shift/mask + radix-4 `dst` fusion (`6 -> 4` barriers per block, `-33.3%`,
-;;;        in-place `src==dst` safe, completing 100% of 27B's 257/385 Hadamard+Norm
-;;;        dispatches/token).
+;;;     3. `head_rmsnorm_f32`: 27B GQA QK-Norm (`32x/tok T=1`, `48x/tok T=3`, `head_dim=256/128/64`),
+;;;        register-cached `float rval[K]` single-pass (50% fewer `X` device reads, 0 TG barriers).
+;;;     4. `flash_gqa_s8_merge`: specialized Split-8 Flash-GQA online-softmax merge.
+;;;     5. `rmsnorm_fwht_f32`: fused `RMSNorm` + unrolled shift/mask FWHT + radix-4 `Y_rot` fusion.
+;;;     6. `residual_rmsnorm_fwht_f32`: 27B every-layer `X += Add` + `RMSNorm` + radix-4 FWHT (`45->28` barriers).
+;;;     7. `gdn_v_perm_fwht_f32`: 27B Hybrid-SSM GDN v-head zero-div permute + radix-4 FWHT (`6->4` barriers).
+;;;     8. `fwht_f32`: 27B FFN (`F=17408`) + GQA (`q_dim=6144`) + embed (`H=5120`, inv=1) radix-4 FWHT.
 ;;;
 ;;;   Strictly zero `:clan/poo/*` imports so this module compiles directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss`.
@@ -44,6 +36,7 @@
         finalize-staged-kernel
         stage-msl-rmsnorm-f32
         stage-msl-residual-rmsnorm-f32
+        stage-msl-head-rmsnorm-f32
         stage-msl-flash-gqa-s8-merge
         stage-msl-rmsnorm-fwht-fused
         stage-msl-residual-rmsnorm-fwht-fused
@@ -92,6 +85,134 @@
     (make-staged-msl-kernel op fn-name dim param1 dig ckey src ir promotable?)))
 
 ;;; =========================================================================
+;;; Reusable Multi-Stage Scheme Combinators (0-ULP GPU Schedule Algebra)
+;;; =========================================================================
+
+;; Deterministic 5-step SIMD32 down-shuffle sum reduction (bit-exact with `kont_simd_reduce_sum_0ulp`).
+(def (%emit-simd32-sum-reduce var-sym)
+  (map (lambda (d)
+         `(set! ,var-sym (+ ,var-sym (call simd_shuffle_down ,var-sym ,d))))
+       '(16 8 4 2 1)))
+
+(def (choose-fwht-block (dim : :fixnum) (hint : :fixnum)) => :fixnum
+  (cond
+    ((and (fx> hint 0) (fx<= hint 1024)
+          (fx= (bitwise-and hint (fx- hint 1)) 0)
+          (fx= (fxmodulo dim hint) 0))
+     hint)
+    ((and (fx>= dim 1024) (fx= (fxmodulo dim 1024) 0)) 1024)
+    ((and (fx>= dim 256)  (fx= (fxmodulo dim 256)  0)) 256)
+    ((and (fx>= dim 128)  (fx= (fxmodulo dim 128)  0)) 128)
+    ((and (fx>= dim 64)   (fx= (fxmodulo dim 64)   0)) 64)
+    (else 32)))
+
+(def (%log2-pow2 (n : :fixnum)) => :fixnum
+  (let lp ((v n) (s 0))
+    (if (fx<= v 1) s (lp (fxarithmetic-shift-right v 1) (fx+ s 1)))))
+
+;; Compile-time unrolled 5-step SIMD32 butterfly helper (zero runtime branch for blk >= 32).
+(def (%fwht-simd32-helper)
+  `(inline-fn float kont_staged_fwht_simd32 ((float val) (uint lane))
+     ,@(map (lambda (h)
+              `(scope
+                 (decl float pr (call simd_shuffle_xor val ,h))
+                 (set! val (?: (== (bit-and lane ,h) 0) (+ val pr) (- pr val)))))
+            '(1 2 4 8 16))
+     (return val)))
+
+;; Single power-of-two shift/mask shared-memory butterfly stage (`h = 2^s`, ZERO GPU `/` or `%`).
+(def (%emit-fwht-tg-stage-large (s : :fixnum) (pairs-per-thread : :fixnum))
+  (let ((h (fxarithmetic-shift-left 1 s))
+        (mask (fx- (fxarithmetic-shift-left 1 s) 1))
+        (s1 (fx+ s 1)))
+    (let ((pair-body
+            (lambda (pr-expr)
+              `((decl uint grp (shr ,pr-expr ,s))
+                (decl uint pos (bit-and ,pr-expr ,mask))
+                (decl uint i0 (+ (shl grp ,s1) pos))
+                (decl uint i1 (+ i0 ,h))
+                (decl float u (ref fbuf i0))
+                (decl float v (ref fbuf i1))
+                (set! (ref fbuf i0) (+ u v))
+                (set! (ref fbuf i1) (- u v))))))
+      `(scope
+         ,(if (fx= pairs-per-thread 1)
+            `(block ,@(pair-body 'tid))
+            `(unroll-for k ,pairs-per-thread
+               (decl uint pr (+ tid (shl k 8)))
+               ,@(pair-body 'pr)))
+         (tg-barrier)))))
+
+;; Compile-time unrolled shift/mask mid-stages (`s = 5 .. log2(blk)-2`) for `blk in {64,128,256}`.
+(def (%emit-fwht-mid-stages (eff-blk : :fixnum) idx-expr sub-off-expr)
+  (let* ((log-b  (%log2-pow2 eff-blk))
+         (half-b (fxarithmetic-shift-right eff-blk 1))
+         (mid-sh (let lp ((s 5) (acc '()))
+                   (if (fx>= s (fx- log-b 1)) (reverse acc) (lp (fx+ s 1) (cons s acc))))))
+    (map (lambda (s)
+           (let ((h    (fxarithmetic-shift-left 1 s))
+                 (mask (fx- (fxarithmetic-shift-left 1 s) 1))
+                 (s1   (fx+ s 1)))
+             `(scope
+                (if (< ,idx-expr ,half-b)
+                  ((decl uint grp (shr ,idx-expr ,s))
+                   (decl uint pos (bit-and ,idx-expr ,mask))
+                   (decl uint i0 ,(if sub-off-expr
+                                    `(+ ,sub-off-expr (shl grp ,s1) pos)
+                                    `(+ (shl grp ,s1) pos)))
+                   (decl uint i1 (+ i0 ,h))
+                   (decl float u (ref fbuf i0))
+                   (decl float v (ref fbuf i1))
+                   (set! (ref fbuf i0) (+ u v))
+                   (set! (ref fbuf i1) (- u v))))
+                (tg-barrier))))
+         mid-sh)))
+
+;; Fused Radix-4 register butterfly for `blk = 1024` (`h = 256` + `h = 512` straight into store!).
+(def (%emit-fwht-radix4-1024 store-fn)
+  `(scope
+     (decl float a0 (ref fbuf tid))
+     (decl float a1 (ref fbuf (+ tid 256)))
+     (decl float a2 (ref fbuf (+ tid 512)))
+     (decl float a3 (ref fbuf (+ tid 768)))
+     (decl float b0 (+ a0 a1))
+     (decl float b1 (- a0 a1))
+     (decl float b2 (+ a2 a3))
+     (decl float b3 (- a2 a3))
+     (decl float c0 (+ b0 b2))
+     (decl float c1 (+ b1 b3))
+     (decl float c2 (- b0 b2))
+     (decl float c3 (- b1 b3))
+     ,(store-fn 'c0 'tid)
+     ,(store-fn 'c1 '(+ tid 256))
+     ,(store-fn 'c2 '(+ tid 512))
+     ,(store-fn 'c3 '(+ tid 768))))
+
+;; Fused Radix-2 final stage (`h = half-b`) straight from `fbuf` registers into `store-fn`.
+(def (%emit-fwht-radix2-finish idx-expr half-b store-fn)
+  `(scope
+     (decl float u (ref fbuf ,idx-expr))
+     (decl float v (ref fbuf (+ ,idx-expr ,half-b)))
+     (decl float s0 (+ u v))
+     (decl float d0 (- u v))
+     ,(store-fn 's0 idx-expr)
+     ,(store-fn 'd0 `(+ ,idx-expr ,half-b))))
+
+;; Generic fallback TG butterfly loop shared across all FWHT kernels.
+(def (%emit-fwht-generic-tg-loop h-start-expr blk-expr half-expr stride-expr)
+  `(for (decl uint h ,h-start-expr) (< h ,blk-expr) (<<= h 1)
+     (for (decl uint pair tid) (< pair ,half-expr) (+= pair ,stride-expr)
+       (decl uint grp (/ pair h))
+       (decl uint pos (% pair h))
+       (decl uint i0 (+ (* grp (shl h 1)) pos))
+       (decl uint i1 (+ i0 h))
+       (decl float u (ref fbuf i0))
+       (decl float v (ref fbuf i1))
+       (set! (ref fbuf i0) (+ u v))
+       (set! (ref fbuf i1) (- u v)))
+     (tg-barrier)))
+
+;;; =========================================================================
 ;;; 1 & 2. Specialized 0-ULP `rmsnorm_f32` & `residual_rmsnorm_f32`
 ;;; =========================================================================
 
@@ -108,9 +229,6 @@
 (def (%stage-msl-rms-common (dim : :fixnum) (is-res? : :boolean)) => staged-msl-kernel
   (let* ((eff-dim     (if (fx> dim 0) dim 512))
          (k-iters     (quotient (fx+ eff-dim 255) 256))
-         ;; Hardware-calibrated Apple Silicon register-pressure ceiling:
-         ;;   `k-iters <= 8` (`H <= 2048`): full register cache `float rval[K]`.
-         ;;   `k-iters >  8` (`H >  2048`): constant-bound `#pragma unroll(4)` stream.
          (use-reg?    (and (fx>= k-iters 1) (fx<= k-iters 8)))
          (exact-mult? (fx= (fxmodulo eff-dim 256) 0))
          (op-name     (if is-res? "residual_rmsnorm_f32" "rmsnorm_f32"))
@@ -160,15 +278,6 @@
                (for (decl uint i tid) (< i ,eff-dim) (+= i 256)
                  (set! (ref Y (+ base i)) (* (ref X (+ base i)) inv_rms (ref weight i))))
                (return))))
-         (generic-body
-           `((decl float partial 0.0)
-             (for (decl uint i tid) (< i (field p H)) (+= i 256)
-               ,@(%rms-load-stmts 'i is-res? #f))
-             (set! (ref sdata tid) partial)
-             (simd-tree-reduce-256 sdata tid)
-             (decl float inv_rms (/ 1.0 (call sqrt (+ (/ (ref sdata 0) (call float (field p H))) (field p eps)))))
-             (for (decl uint i tid) (< i (field p H)) (+= i 256)
-               (set! (ref Y (+ base i)) (* (ref X (+ base i)) inv_rms (ref weight i))))))
          (ir
            `(msl-unit
               (include <metal_stdlib>)
@@ -179,7 +288,14 @@
                 (tg-array float sdata 256)
                 (decl ulong base (* (call ulong b) (call ulong (field p H))))
                 (if (== (field p H) ,eff-dim) ,fast-body)
-                ,@generic-body))))
+                (decl float partial 0.0)
+                (for (decl uint i tid) (< i (field p H)) (+= i 256)
+                  ,@(%rms-load-stmts 'i is-res? #f))
+                (set! (ref sdata tid) partial)
+                (simd-tree-reduce-256 sdata tid)
+                (decl float inv_rms (/ 1.0 (call sqrt (+ (/ (ref sdata 0) (call float (field p H))) (field p eps)))))
+                (for (decl uint i tid) (< i (field p H)) (+= i 256)
+                  (set! (ref Y (+ base i)) (* (ref X (+ base i)) inv_rms (ref weight i))))))))
     (finalize-staged-kernel op-name fn-name eff-dim k-iters ir #t)))
 
 (def (stage-msl-rmsnorm-f32 (dim : :fixnum)) => staged-msl-kernel
@@ -189,7 +305,60 @@
   (%stage-msl-rms-common dim #t))
 
 ;;; =========================================================================
-;;; 3. Specialized 0-ULP `flash_gqa_s8_merge` (Split-8 Online Softmax Merge)
+;;; 3. Specialized 0-ULP Per-Head QK-RMSNorm (`head_rmsnorm_f32`)
+;;;    27B GQA QK-Norm (`head_dim=256`, 32x/tok T=1, 48x/tok T=3) & Qwen3 (`128`).
+;;;    Register-caches `float rval[K]` -> 50% fewer `X` device reads, 0 barriers!
+;;; =========================================================================
+
+(def (stage-msl-head-rmsnorm-f32 (head-dim : :fixnum := 256)) => staged-msl-kernel
+  (let* ((eff-hd  (if (and (fx>= head-dim 32) (fx<= head-dim 256) (fx= (fxmodulo head-dim 32) 0))
+                    head-dim
+                    128))
+         (k-iters (quotient eff-hd 32))
+         (fn-name (string-append "kont_staged_head_rmsnorm_d" (number->string eff-hd)))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct HeadRmsParams (uint B) (uint n_heads) (uint head_dim) (float eps))
+              (kernel ,fn-name
+                (((device float*) X (buffer 0))
+                 ((device const float*) weight (buffer 1))
+                 ((constant HeadRmsParams&) p (buffer 2))
+                 (uint2 tgid threadgroup_position_in_grid)
+                 (uint lane thread_index_in_simdgroup))
+                (decl uint h (field tgid x))
+                (decl uint b (field tgid y))
+                (if (or (>= b (field p B)) (>= h (field p n_heads))) ((return)))
+                (decl uint base (* (+ (* b (field p n_heads)) h) (field p head_dim)))
+                (if (== (field p head_dim) ,eff-hd)
+                  ((array-decl float rval ,k-iters)
+                   (decl float ssq 0.0)
+                   (unroll-for k ,k-iters
+                     (decl uint d (+ lane (shl k 5)))
+                     (decl float v (ref X (+ base d)))
+                     (set! (ref rval k) v)
+                     (set! ssq (+ ssq (* v v))))
+                   ,@(%emit-simd32-sum-reduce 'ssq)
+                   (decl float total (call simd_broadcast ssq 0))
+                   (decl float inv_rms (/ 1.0 (call sqrt (+ (/ total (call float ,eff-hd)) (field p eps)))))
+                   (unroll-for k ,k-iters
+                     (decl uint d (+ lane (shl k 5)))
+                     (set! (ref X (+ base d)) (* (* (ref rval k) inv_rms) (ref weight d))))
+                   (return)))
+                (decl float ssq 0.0)
+                (for (decl uint d lane) (< d (field p head_dim)) (+= d 32)
+                  (decl float v (ref X (+ base d)))
+                  (set! ssq (+ ssq (* v v))))
+                ,@(%emit-simd32-sum-reduce 'ssq)
+                (decl float total (call simd_broadcast ssq 0))
+                (decl float inv_rms (/ 1.0 (call sqrt (+ (/ total (call float (field p head_dim))) (field p eps)))))
+                (for (decl uint d lane) (< d (field p head_dim)) (+= d 32)
+                  (set! (ref X (+ base d)) (* (* (ref X (+ base d)) inv_rms) (ref weight d))))))))
+    (finalize-staged-kernel "head_rmsnorm_f32" fn-name eff-hd k-iters ir #t)))
+
+;;; =========================================================================
+;;; 4. Specialized 0-ULP `flash_gqa_s8_merge` (Split-8 Online Softmax Merge)
 ;;; =========================================================================
 
 (def (stage-msl-flash-gqa-s8-merge (n-heads : :fixnum) (head-dim : :fixnum := 64)) => staged-msl-kernel
@@ -248,245 +417,116 @@
     (finalize-staged-kernel "flash_gqa_s8_merge" fn-name eff-nh eff-hd ir #t)))
 
 ;;; =========================================================================
-;;; 4 & 5. Specialized 0-ULP Fused `rmsnorm_fwht_f32` & `residual_rmsnorm_fwht_f32`
-;;;        Compile-Time Scheme Unrolled Shift/Mask FWHT + Radix-4 `Y_rot` Fusion
+;;; 5 & 6. Specialized 0-ULP Fused `rmsnorm_fwht_f32` & `residual_rmsnorm_fwht_f32`
 ;;; =========================================================================
 
-(def (choose-fwht-block (dim : :fixnum) (hint : :fixnum)) => :fixnum
-  (cond
-    ((and (fx> hint 0) (fx<= hint 1024)
-          (fx= (bitwise-and hint (fx- hint 1)) 0)
-          (fx= (fxmodulo dim hint) 0))
-     hint)
-    ((and (fx>= dim 1024) (fx= (fxmodulo dim 1024) 0)) 1024)
-    ((and (fx>= dim 256)  (fx= (fxmodulo dim 256)  0)) 256)
-    ((and (fx>= dim 128)  (fx= (fxmodulo dim 128)  0)) 128)
-    ((and (fx>= dim 64)   (fx= (fxmodulo dim 64)   0)) 64)
-    (else 32)))
-
-(def (%log2-pow2 (n : :fixnum)) => :fixnum
-  (let lp ((v n) (s 0))
-    (if (fx<= v 1) s (lp (fxarithmetic-shift-right v 1) (fx+ s 1)))))
-
-;; Compile-time unrolled 5-step SIMD32 butterfly helper (zero runtime branch for blk >= 32).
-(def (%fwht-simd32-helper)
-  `(inline-fn float kont_staged_fwht_simd32 ((float val) (uint lane))
-     ,@(map (lambda (h)
-              `(scope
-                 (decl float pr (call simd_shuffle_xor val ,h))
-                 (set! val (?: (== (bit-and lane ,h) 0) (+ val pr) (- pr val)))))
-            '(1 2 4 8 16))
-     (return val)))
-
-;; Compile-time unrolled shared-memory butterfly stage for power-of-two `h = 2^s`
-;; using pure bit-shifts & masks (ZERO GPU integer `/` or `%`).
-(def (%fwht-tg-stage-large (s : :fixnum) (pairs-per-thread : :fixnum))
-  (let ((h (fxarithmetic-shift-left 1 s))
-        (mask (fx- (fxarithmetic-shift-left 1 s) 1))
-        (s1 (fx+ s 1)))
-    `(scope
-       ,(if (fx= pairs-per-thread 1)
-          `(block
-             (decl uint grp (shr tid ,s))
-             (decl uint pos (bit-and tid ,mask))
-             (decl uint i0 (+ (shl grp ,s1) pos))
-             (decl uint i1 (+ i0 ,h))
-             (decl float u (ref fbuf i0))
-             (decl float v (ref fbuf i1))
-             (set! (ref fbuf i0) (+ u v))
-             (set! (ref fbuf i1) (- u v)))
-          `(unroll-for k ,pairs-per-thread
-             (decl uint pr (+ tid (shl k 8)))
-             (decl uint grp (shr pr ,s))
-             (decl uint pos (bit-and pr ,mask))
-             (decl uint i0 (+ (shl grp ,s1) pos))
-             (decl uint i1 (+ i0 ,h))
-             (decl float u (ref fbuf i0))
-             (decl float v (ref fbuf i1))
-             (set! (ref fbuf i0) (+ u v))
-             (set! (ref fbuf i1) (- u v))))
-       (tg-barrier))))
-
-;; Specialized compile-time unrolled FWHT finish body for `(eff-dim, eff-blk)`
-;; when `eff-dim % 256 == 0` and `eff-blk in {32, 64, 128, 256, 512, 1024}`.
 (def (%fwht-specialized-finish (eff-dim : :fixnum) (eff-blk : :fixnum))
-  (cond
-    ((fx= eff-blk 1024)
-     ;; `blk = 1024` (27B hot path `H=5120`):
-     ;;   - Load + SIMD32 (`h = 1..16`) -> `fbuf`
-     ;;   - Unrolled shift/mask stages `h = 32, 64, 128` (`s = 5, 6, 7`)
-     ;;   - Fused Radix-4 register butterfly for `h = 256` AND `h = 512` straight into `Y_rot`!
-     ;;   Total TG barriers for `H=5120`: 4 (RMSNorm) + 5*4 + 4 (inter-block) = 28 vs 45 (-37.8%)!
-     `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 1024)
-         (if (> blk0 0) ((tg-barrier)))
-         (unroll-for k 4
-           (decl uint i (+ tid (shl k 8)))
-           (decl uint col (+ blk0 i))
-           (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
-           (set! (ref Y (+ base col)) y)
-           (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
-         (tg-barrier)
-         ,@(map (lambda (s) (%fwht-tg-stage-large s 2)) '(5 6 7))
-         (scope
-           (decl float a0 (ref fbuf tid))
-           (decl float a1 (ref fbuf (+ tid 256)))
-           (decl float a2 (ref fbuf (+ tid 512)))
-           (decl float a3 (ref fbuf (+ tid 768)))
-           (decl float b0 (+ a0 a1))
-           (decl float b1 (- a0 a1))
-           (decl float b2 (+ a2 a3))
-           (decl float b3 (- a2 a3))
-           (decl float c0 (+ b0 b2))
-           (decl float c1 (+ b1 b3))
-           (decl float c2 (- b0 b2))
-           (decl float c3 (- b1 b3))
-           (set! (ref Y_rot (+ base blk0 tid)) (* c0 inv_sqrt))
-           (set! (ref Y_rot (+ base blk0 (+ tid 256))) (* c1 inv_sqrt))
-           (set! (ref Y_rot (+ base blk0 (+ tid 512))) (* c2 inv_sqrt))
-           (set! (ref Y_rot (+ base blk0 (+ tid 768))) (* c3 inv_sqrt))))
-       (return)))
-    ((fx= eff-blk 512)
-     `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 512)
-         (if (> blk0 0) ((tg-barrier)))
-         (unroll-for k 2
-           (decl uint i (+ tid (shl k 8)))
-           (decl uint col (+ blk0 i))
-           (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
-           (set! (ref Y (+ base col)) y)
-           (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
-         (tg-barrier)
-         ,@(map (lambda (s) (%fwht-tg-stage-large s 1)) '(5 6 7))
-         (scope
-           (decl float u (ref fbuf tid))
-           (decl float v (ref fbuf (+ tid 256)))
-           (decl float s0 (+ u v))
-           (decl float d0 (- u v))
-           (set! (ref Y_rot (+ base blk0 tid)) (* s0 inv_sqrt))
-           (set! (ref Y_rot (+ base blk0 (+ tid 256))) (* d0 inv_sqrt))))
-       (return)))
-    ((fx= eff-blk 32)
-     `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 256)
-         (decl uint col (+ blk0 tid))
-         (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
-         (set! (ref Y (+ base col)) y)
-         (decl float v (call kont_staged_fwht_simd32 (* y (ref signs col)) lane))
-         (set! (ref Y_rot (+ base col)) (* v inv_sqrt)))
-       (return)))
-    (else
-     ;; `eff-blk in {64, 128, 256}`: parallel `n_par = 256 / eff-blk` blocks per TG,
-     ;; compile-time unrolled shift/mask stages `32 .. eff-blk/4`, final `eff-blk/2` fused into `Y_rot`!
-     (let* ((log-b    (%log2-pow2 eff-blk))
-            (half-b   (fxarithmetic-shift-right eff-blk 1))
-            (lt-mask  (fx- eff-blk 1))
-            (mid-sh   (let lp ((s 5) (acc '()))
-                        (if (fx>= s (fx- log-b 1)) (reverse acc) (lp (fx+ s 1) (cons s acc))))))
-       `((decl uint sub (shr tid ,log-b))
-         (decl uint lt  (bit-and tid ,lt-mask))
-         (decl uint sub_off (shl sub ,log-b))
-         (for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 256)
+  (let ((store-yrot (lambda (v off) `(set! (ref Y_rot (+ base blk0 ,off)) (* ,v inv_sqrt)))))
+    (cond
+      ((fx= eff-blk 1024)
+       `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 1024)
            (if (> blk0 0) ((tg-barrier)))
+           (unroll-for k 4
+             (decl uint i (+ tid (shl k 8)))
+             (decl uint col (+ blk0 i))
+             (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
+             (set! (ref Y (+ base col)) y)
+             (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
+           (tg-barrier)
+           ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 2)) '(5 6 7))
+           ,(%emit-fwht-radix4-1024 store-yrot))
+         (return)))
+      ((fx= eff-blk 512)
+       `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 512)
+           (if (> blk0 0) ((tg-barrier)))
+           (unroll-for k 2
+             (decl uint i (+ tid (shl k 8)))
+             (decl uint col (+ blk0 i))
+             (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
+             (set! (ref Y (+ base col)) y)
+             (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
+           (tg-barrier)
+           ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 1)) '(5 6 7))
+           ,(%emit-fwht-radix2-finish 'tid 256 store-yrot))
+         (return)))
+      ((fx= eff-blk 32)
+       `((for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 256)
            (decl uint col (+ blk0 tid))
            (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
            (set! (ref Y (+ base col)) y)
-           (set! (ref fbuf tid) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane))
-           (tg-barrier)
-           ,@(map (lambda (s)
-                    (let ((h    (fxarithmetic-shift-left 1 s))
-                          (mask (fx- (fxarithmetic-shift-left 1 s) 1))
-                          (s1   (fx+ s 1)))
-                      `(scope
-                         (if (< lt ,half-b)
-                           ((decl uint grp (shr lt ,s))
-                            (decl uint pos (bit-and lt ,mask))
-                            (decl uint i0 (+ sub_off (shl grp ,s1) pos))
-                            (decl uint i1 (+ i0 ,h))
-                            (decl float u (ref fbuf i0))
-                            (decl float v (ref fbuf i1))
-                            (set! (ref fbuf i0) (+ u v))
-                            (set! (ref fbuf i1) (- u v))))
-                         (tg-barrier))))
-                  mid-sh)
-           (if (< lt ,half-b)
-             ((decl uint i0 (+ sub_off lt))
-              (decl float u (ref fbuf i0))
-              (decl float v (ref fbuf (+ i0 ,half-b)))
-              (decl float s0 (+ u v))
-              (decl float d0 (- u v))
-              (set! (ref Y_rot (+ base blk0 i0)) (* s0 inv_sqrt))
-              (set! (ref Y_rot (+ base blk0 (+ i0 ,half-b))) (* d0 inv_sqrt)))))
-         (return))))))
+           (decl float v (call kont_staged_fwht_simd32 (* y (ref signs col)) lane))
+           (set! (ref Y_rot (+ base col)) (* v inv_sqrt)))
+         (return)))
+      (else
+       (let* ((log-b   (%log2-pow2 eff-blk))
+              (half-b  (fxarithmetic-shift-right eff-blk 1))
+              (lt-mask (fx- eff-blk 1)))
+         `((decl uint sub (shr tid ,log-b))
+           (decl uint lt  (bit-and tid ,lt-mask))
+           (decl uint sub_off (shl sub ,log-b))
+           (for (decl uint blk0 0) (< blk0 ,eff-dim) (+= blk0 256)
+             (if (> blk0 0) ((tg-barrier)))
+             (decl uint col (+ blk0 tid))
+             (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
+             (set! (ref Y (+ base col)) y)
+             (set! (ref fbuf tid) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane))
+             (tg-barrier)
+             ,@(%emit-fwht-mid-stages eff-blk 'lt 'sub_off)
+             (if (< lt ,half-b)
+               ((decl uint i0 (+ sub_off lt))
+                ,(%emit-fwht-radix2-finish 'i0 half-b store-yrot))))
+           (return)))))))
 
 (def (%fwht-generic-finish)
-  `((if (<= blk 256)
-      ((decl uint n_par (/ 256 blk))
-       (decl uint sub (/ tid blk))
-       (decl uint lt (% tid blk))
-       (for (decl uint b0 0) (< b0 (field p H)) (+= b0 (* n_par blk))
-         (decl uint col0 (+ b0 (* sub blk)))
-         (decl bool valid (< col0 (field p H)))
-         (decl float val 0.0)
-         (if valid
-           ((decl uint col (+ col0 lt))
-            (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
-            (set! (ref Y (+ base col)) y)
-            (set! val (* y (ref signs col)))))
-         (if (>= blk 32)
-           ((set! val (call kont_staged_fwht_simd32 val lane))
-            (if (== blk 32)
-              ((if valid ((set! (ref Y_rot (+ base col0 lt)) (* val inv_sqrt))))
-               (continue)))
-            (if valid ((set! (ref fbuf (+ (* sub blk) lt)) val)))
-            (tg-barrier)
-            (for (decl uint h 32) (< h blk) (<<= h 1)
-              (if (and valid (< lt half_blk))
-                ((decl uint grp (/ lt h))
-                 (decl uint pos (% lt h))
-                 (decl uint i0 (+ (* sub blk) (* grp (shl h 1)) pos))
-                 (decl uint i1 (+ i0 h))
-                 (decl float u (ref fbuf i0))
-                 (decl float v (ref fbuf i1))
-                 (set! (ref fbuf i0) (+ u v))
-                 (set! (ref fbuf i1) (- u v))))
-              (tg-barrier))
-            (if valid ((set! (ref Y_rot (+ base col0 lt)) (* (ref fbuf (+ (* sub blk) lt)) inv_sqrt))))
-            (tg-barrier))
-           ((if valid ((set! (ref fbuf (+ (* sub blk) lt)) val)))
-            (tg-barrier)
-            (for (decl uint h 1) (< h blk) (<<= h 1)
-              (if (and valid (< lt half_blk))
-                ((decl uint grp (/ lt h))
-                 (decl uint pos (% lt h))
-                 (decl uint i0 (+ (* sub blk) (* grp (shl h 1)) pos))
-                 (decl uint i1 (+ i0 h))
-                 (decl float u (ref fbuf i0))
-                 (decl float v (ref fbuf i1))
-                 (set! (ref fbuf i0) (+ u v))
-                 (set! (ref fbuf i1) (- u v))))
-              (tg-barrier))
-            (if valid ((set! (ref Y_rot (+ base col0 lt)) (* (ref fbuf (+ (* sub blk) lt)) inv_sqrt))))
-            (tg-barrier))))
-       (return)))
-    (for (decl uint b0 0) (< b0 (field p H)) (+= b0 blk)
-      (for (decl uint i tid) (< i blk) (+= i 256)
-        (decl uint col (+ b0 i))
-        (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
-        (set! (ref Y (+ base col)) y)
-        (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
-      (tg-barrier)
-      (for (decl uint h 32) (< h blk) (<<= h 1)
-        (for (decl uint pair tid) (< pair half_blk) (+= pair 256)
-          (decl uint grp (/ pair h))
-          (decl uint pos (% pair h))
-          (decl uint i0 (+ (* grp (shl h 1)) pos))
-          (decl uint i1 (+ i0 h))
-          (decl float u (ref fbuf i0))
-          (decl float v (ref fbuf i1))
-          (set! (ref fbuf i0) (+ u v))
-          (set! (ref fbuf i1) (- u v)))
-        (tg-barrier))
-      (for (decl uint i tid) (< i blk) (+= i 256)
-        (set! (ref Y_rot (+ base b0 i)) (* (ref fbuf i) inv_sqrt)))
-      (tg-barrier))))
+  (let ((sub-stage-loop
+          (lambda (h-start)
+            `((if valid ((set! (ref fbuf (+ (* sub blk) lt)) val)))
+              (tg-barrier)
+              (for (decl uint h ,h-start) (< h blk) (<<= h 1)
+                (if (and valid (< lt half_blk))
+                  ((decl uint grp (/ lt h))
+                   (decl uint pos (% lt h))
+                   (decl uint i0 (+ (* sub blk) (* grp (shl h 1)) pos))
+                   (decl uint i1 (+ i0 h))
+                   (decl float u (ref fbuf i0))
+                   (decl float v (ref fbuf i1))
+                   (set! (ref fbuf i0) (+ u v))
+                   (set! (ref fbuf i1) (- u v))))
+                (tg-barrier))
+              (if valid ((set! (ref Y_rot (+ base col0 lt)) (* (ref fbuf (+ (* sub blk) lt)) inv_sqrt))))
+              (tg-barrier)))))
+    `((if (<= blk 256)
+        ((decl uint n_par (/ 256 blk))
+         (decl uint sub (/ tid blk))
+         (decl uint lt (% tid blk))
+         (for (decl uint b0 0) (< b0 (field p H)) (+= b0 (* n_par blk))
+           (decl uint col0 (+ b0 (* sub blk)))
+           (decl bool valid (< col0 (field p H)))
+           (decl float val 0.0)
+           (if valid
+             ((decl uint col (+ col0 lt))
+              (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
+              (set! (ref Y (+ base col)) y)
+              (set! val (* y (ref signs col)))))
+           (if (>= blk 32)
+             ((set! val (call kont_staged_fwht_simd32 val lane))
+              (if (== blk 32)
+                ((if valid ((set! (ref Y_rot (+ base col0 lt)) (* val inv_sqrt))))
+                 (continue)))
+              ,@(sub-stage-loop 32))
+             ,(sub-stage-loop 1)))
+         (return)))
+      (for (decl uint b0 0) (< b0 (field p H)) (+= b0 blk)
+        (for (decl uint i tid) (< i blk) (+= i 256)
+          (decl uint col (+ b0 i))
+          (decl float y (* (ref X (+ base col)) inv_rms (ref weight col)))
+          (set! (ref Y (+ base col)) y)
+          (set! (ref fbuf i) (call kont_staged_fwht_simd32 (* y (ref signs col)) lane)))
+        (tg-barrier)
+        ,(%emit-fwht-generic-tg-loop 32 'blk 'half_blk 256)
+        (for (decl uint i tid) (< i blk) (+= i 256)
+          (set! (ref Y_rot (+ base b0 i)) (* (ref fbuf i) inv_sqrt)))
+        (tg-barrier)))))
 
 (def (%stage-msl-fwht-common (dim : :fixnum) (hadamard-block : :fixnum) (is-res? : :boolean))
   => staged-msl-kernel
@@ -563,8 +603,7 @@
   (%stage-msl-fwht-common dim hadamard-block #t))
 
 ;;; =========================================================================
-;;; 6. Specialized 0-ULP Fused `gdn_v_perm_fwht_f32`
-;;;    GDN v-head tiled->grouped permute + Unrolled Shift/Mask + Radix-4 FWHT
+;;; 7. Specialized 0-ULP Fused `gdn_v_perm_fwht_f32`
 ;;; =========================================================================
 
 (def (%gdn-load-signed-stmts i-expr)
@@ -584,93 +623,48 @@
     (decl float sv (* v (ref signs col)))))
 
 (def (%gdn-specialized-body (eff-blk : :fixnum))
-  (cond
-    ((fx= eff-blk 1024)
-     `((if (and (== (field p block) 1024) (== tg_size 256))
-         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 1024))))
-          (unroll-for k 4
-            (decl uint i (+ tid (shl k 8)))
-            ,@(%gdn-load-signed-stmts 'i)
-            (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
-          (tg-barrier)
-          ,@(map (lambda (s) (%fwht-tg-stage-large s 2)) '(5 6 7))
-          (scope
-            (decl float a0 (ref fbuf tid))
-            (decl float a1 (ref fbuf (+ tid 256)))
-            (decl float a2 (ref fbuf (+ tid 512)))
-            (decl float a3 (ref fbuf (+ tid 768)))
-            (decl float b0 (+ a0 a1))
-            (decl float b1 (- a0 a1))
-            (decl float b2 (+ a2 a3))
-            (decl float b3 (- a2 a3))
-            (decl float c0 (+ b0 b2))
-            (decl float c1 (+ b1 b3))
-            (decl float c2 (- b0 b2))
-            (decl float c3 (- b1 b3))
-            (set! (ref dst_rot (+ row_off tid)) (* c0 inv_sqrt))
-            (set! (ref dst_rot (+ row_off (+ tid 256))) (* c1 inv_sqrt))
-            (set! (ref dst_rot (+ row_off (+ tid 512))) (* c2 inv_sqrt))
-            (set! (ref dst_rot (+ row_off (+ tid 768))) (* c3 inv_sqrt)))
-          (return)))))
-    ((fx= eff-blk 512)
-     `((if (and (== (field p block) 512) (== tg_size 256))
-         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 512))))
-          (unroll-for k 2
-            (decl uint i (+ tid (shl k 8)))
-            ,@(%gdn-load-signed-stmts 'i)
-            (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
-          (tg-barrier)
-          ,@(map (lambda (s) (%fwht-tg-stage-large s 1)) '(5 6 7))
-          (scope
-            (decl float u (ref fbuf tid))
-            (decl float v (ref fbuf (+ tid 256)))
-            (decl float s0 (+ u v))
-            (decl float d0 (- u v))
-            (set! (ref dst_rot (+ row_off tid)) (* s0 inv_sqrt))
-            (set! (ref dst_rot (+ row_off (+ tid 256))) (* d0 inv_sqrt)))
-          (return)))))
-    ((fx= eff-blk 32)
-     `((if (and (== (field p block) 32) (== tg_size 32))
-         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 32))))
-          ,@(%gdn-load-signed-stmts 'tid)
-          (decl float w (call kont_staged_fwht_simd32 sv lane))
-          (set! (ref dst_rot (+ row_off tid)) (* w inv_sqrt))
-          (return)))))
-    ((memv eff-blk '(64 128 256))
-     (let* ((log-b  (%log2-pow2 eff-blk))
-            (half-b (fxarithmetic-shift-right eff-blk 1))
-            (mid-sh (let lp ((s 5) (acc '()))
-                      (if (fx>= s (fx- log-b 1)) (reverse acc) (lp (fx+ s 1) (cons s acc))))))
-       `((if (and (== (field p block) ,eff-blk) (== tg_size ,eff-blk))
-           ((decl float inv_sqrt (/ 1.0 (call sqrt (call float ,eff-blk))))
-            ,@(%gdn-load-signed-stmts 'tid)
-            (set! (ref fbuf tid) (call kont_staged_fwht_simd32 sv lane))
+  (let ((store-rot (lambda (v off) `(set! (ref dst_rot (+ row_off ,off)) (* ,v inv_sqrt)))))
+    (cond
+      ((fx= eff-blk 1024)
+       `((if (and (== (field p block) 1024) (== tg_size 256))
+           ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 1024))))
+            (unroll-for k 4
+              (decl uint i (+ tid (shl k 8)))
+              ,@(%gdn-load-signed-stmts 'i)
+              (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
             (tg-barrier)
-            ,@(map (lambda (s)
-                     (let ((h    (fxarithmetic-shift-left 1 s))
-                           (mask (fx- (fxarithmetic-shift-left 1 s) 1))
-                           (s1   (fx+ s 1)))
-                       `(scope
-                          (if (< tid ,half-b)
-                            ((decl uint grp (shr tid ,s))
-                             (decl uint pos (bit-and tid ,mask))
-                             (decl uint i0 (+ (shl grp ,s1) pos))
-                             (decl uint i1 (+ i0 ,h))
-                             (decl float u (ref fbuf i0))
-                             (decl float v (ref fbuf i1))
-                             (set! (ref fbuf i0) (+ u v))
-                             (set! (ref fbuf i1) (- u v))))
-                          (tg-barrier))))
-                   mid-sh)
-            (if (< tid ,half-b)
-              ((decl float u (ref fbuf tid))
-               (decl float v (ref fbuf (+ tid ,half-b)))
-               (decl float s0 (+ u v))
-               (decl float d0 (- u v))
-               (set! (ref dst_rot (+ row_off tid)) (* s0 inv_sqrt))
-               (set! (ref dst_rot (+ row_off (+ tid ,half-b))) (* d0 inv_sqrt))))
-            (return))))))
-    (else '())))
+            ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 2)) '(5 6 7))
+            ,(%emit-fwht-radix4-1024 store-rot)
+            (return)))))
+      ((fx= eff-blk 512)
+       `((if (and (== (field p block) 512) (== tg_size 256))
+           ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 512))))
+            (unroll-for k 2
+              (decl uint i (+ tid (shl k 8)))
+              ,@(%gdn-load-signed-stmts 'i)
+              (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
+            (tg-barrier)
+            ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 1)) '(5 6 7))
+            ,(%emit-fwht-radix2-finish 'tid 256 store-rot)
+            (return)))))
+      ((fx= eff-blk 32)
+       `((if (and (== (field p block) 32) (== tg_size 32))
+           ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 32))))
+            ,@(%gdn-load-signed-stmts 'tid)
+            (decl float w (call kont_staged_fwht_simd32 sv lane))
+            (set! (ref dst_rot (+ row_off tid)) (* w inv_sqrt))
+            (return)))))
+      ((memv eff-blk '(64 128 256))
+       (let ((half-b (fxarithmetic-shift-right eff-blk 1)))
+         `((if (and (== (field p block) ,eff-blk) (== tg_size ,eff-blk))
+             ((decl float inv_sqrt (/ 1.0 (call sqrt (call float ,eff-blk))))
+              ,@(%gdn-load-signed-stmts 'tid)
+              (set! (ref fbuf tid) (call kont_staged_fwht_simd32 sv lane))
+              (tg-barrier)
+              ,@(%emit-fwht-mid-stages eff-blk 'tid #f)
+              (if (< tid ,half-b) (,(%emit-fwht-radix2-finish 'tid half-b store-rot)))
+              (return))))))
+      (else '()))))
 
 (def (stage-msl-gdn-v-perm-fwht-fused (width : :fixnum) (hadamard-block : :fixnum := 0))
   => staged-msl-kernel
@@ -717,25 +711,14 @@
                 (tg-barrier)
                 (decl uint half_blk (shr (field p block) 1))
                 (decl uint h_start (?: (>= (field p block) 32) 32 1))
-                (for (decl uint h h_start) (< h (field p block)) (<<= h 1)
-                  (for (decl uint pair tid) (< pair half_blk) (+= pair tg_size)
-                    (decl uint grp (/ pair h))
-                    (decl uint pos (% pair h))
-                    (decl uint i0 (+ (* grp (shl h 1)) pos))
-                    (decl uint i1 (+ i0 h))
-                    (decl float u (ref fbuf i0))
-                    (decl float v (ref fbuf i1))
-                    (set! (ref fbuf i0) (+ u v))
-                    (set! (ref fbuf i1) (- u v)))
-                  (tg-barrier))
+                ,(%emit-fwht-generic-tg-loop 'h_start '(field p block) 'half_blk 'tg_size)
                 (decl float inv_sqrt (/ 1.0 (call sqrt (call float (field p block)))))
                 (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
                   (set! (ref dst_rot (+ row_off i)) (* (ref fbuf i) inv_sqrt)))))))
     (finalize-staged-kernel "gdn_v_perm_fwht_f32" fn-name eff-w eff-blk ir #t)))
 
 ;;; =========================================================================
-;;; 7. Specialized 0-ULP Standalone `fwht_f32` (27B F=17408 / q_dim=6144 / H=5120)
-;;;    Unrolled Shift/Mask + Radix-4 `dst` Fusion (Disjoint & In-Place `src==dst`)
+;;; 8. Specialized 0-ULP Standalone `fwht_f32` (27B F=17408 / q_dim=6144 / H=5120)
 ;;; =========================================================================
 
 (def (%fwht-store-val val-expr idx-expr inv?)
@@ -749,76 +732,31 @@
     `(* (ref src (+ row_off ,idx-expr)) (ref signs (+ base_col ,idx-expr)))))
 
 (def (%fwht-standalone-branch (eff-blk : :fixnum) (inv? : :boolean))
-  (cond
-    ((fx= eff-blk 1024)
-     `((unroll-for k 4
-         (decl uint i (+ tid (shl k 8)))
-         (set! (ref fbuf i) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'i inv?) lane)))
-       (tg-barrier)
-       ,@(map (lambda (s) (%fwht-tg-stage-large s 2)) '(5 6 7))
-       (scope
-         (decl float a0 (ref fbuf tid))
-         (decl float a1 (ref fbuf (+ tid 256)))
-         (decl float a2 (ref fbuf (+ tid 512)))
-         (decl float a3 (ref fbuf (+ tid 768)))
-         (decl float b0 (+ a0 a1))
-         (decl float b1 (- a0 a1))
-         (decl float b2 (+ a2 a3))
-         (decl float b3 (- a2 a3))
-         (decl float c0 (+ b0 b2))
-         (decl float c1 (+ b1 b3))
-         (decl float c2 (- b0 b2))
-         (decl float c3 (- b1 b3))
-         (set! (ref dst (+ row_off tid))         ,(%fwht-store-val 'c0 'tid inv?))
-         (set! (ref dst (+ row_off (+ tid 256))) ,(%fwht-store-val 'c1 '(+ tid 256) inv?))
-         (set! (ref dst (+ row_off (+ tid 512))) ,(%fwht-store-val 'c2 '(+ tid 512) inv?))
-         (set! (ref dst (+ row_off (+ tid 768))) ,(%fwht-store-val 'c3 '(+ tid 768) inv?)))))
-    ((fx= eff-blk 512)
-     `((unroll-for k 2
-         (decl uint i (+ tid (shl k 8)))
-         (set! (ref fbuf i) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'i inv?) lane)))
-       (tg-barrier)
-       ,@(map (lambda (s) (%fwht-tg-stage-large s 1)) '(5 6 7))
-       (scope
-         (decl float u (ref fbuf tid))
-         (decl float v (ref fbuf (+ tid 256)))
-         (decl float s0 (+ u v))
-         (decl float d0 (- u v))
-         (set! (ref dst (+ row_off tid))         ,(%fwht-store-val 's0 'tid inv?))
-         (set! (ref dst (+ row_off (+ tid 256))) ,(%fwht-store-val 'd0 '(+ tid 256) inv?)))))
-    ((fx= eff-blk 32)
-     `((decl float w (call kont_staged_fwht_simd32 ,(%fwht-load-val 'tid inv?) lane))
-       (set! (ref dst (+ row_off tid)) ,(%fwht-store-val 'w 'tid inv?))))
-    (else
-     (let* ((log-b  (%log2-pow2 eff-blk))
-            (half-b (fxarithmetic-shift-right eff-blk 1))
-            (mid-sh (let lp ((s 5) (acc '()))
-                      (if (fx>= s (fx- log-b 1)) (reverse acc) (lp (fx+ s 1) (cons s acc))))))
-       `((set! (ref fbuf tid) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'tid inv?) lane))
+  (let ((store-dst (lambda (v off) `(set! (ref dst (+ row_off ,off)) ,(%fwht-store-val v off inv?)))))
+    (cond
+      ((fx= eff-blk 1024)
+       `((unroll-for k 4
+           (decl uint i (+ tid (shl k 8)))
+           (set! (ref fbuf i) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'i inv?) lane)))
          (tg-barrier)
-         ,@(map (lambda (s)
-                  (let ((h    (fxarithmetic-shift-left 1 s))
-                        (mask (fx- (fxarithmetic-shift-left 1 s) 1))
-                        (s1   (fx+ s 1)))
-                    `(scope
-                       (if (< tid ,half-b)
-                         ((decl uint grp (shr tid ,s))
-                          (decl uint pos (bit-and tid ,mask))
-                          (decl uint i0 (+ (shl grp ,s1) pos))
-                          (decl uint i1 (+ i0 ,h))
-                          (decl float u (ref fbuf i0))
-                          (decl float v (ref fbuf i1))
-                          (set! (ref fbuf i0) (+ u v))
-                          (set! (ref fbuf i1) (- u v))))
-                       (tg-barrier))))
-                mid-sh)
-         (if (< tid ,half-b)
-           ((decl float u (ref fbuf tid))
-            (decl float v (ref fbuf (+ tid ,half-b)))
-            (decl float s0 (+ u v))
-            (decl float d0 (- u v))
-            (set! (ref dst (+ row_off tid))             ,(%fwht-store-val 's0 'tid inv?))
-            (set! (ref dst (+ row_off (+ tid ,half-b))) ,(%fwht-store-val 'd0 `(+ tid ,half-b) inv?)))))))))
+         ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 2)) '(5 6 7))
+         ,(%emit-fwht-radix4-1024 store-dst)))
+      ((fx= eff-blk 512)
+       `((unroll-for k 2
+           (decl uint i (+ tid (shl k 8)))
+           (set! (ref fbuf i) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'i inv?) lane)))
+         (tg-barrier)
+         ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 1)) '(5 6 7))
+         ,(%emit-fwht-radix2-finish 'tid 256 store-dst)))
+      ((fx= eff-blk 32)
+       `((decl float w (call kont_staged_fwht_simd32 ,(%fwht-load-val 'tid inv?) lane))
+         ,(store-dst 'w 'tid)))
+      (else
+       (let ((half-b (fxarithmetic-shift-right eff-blk 1)))
+         `((set! (ref fbuf tid) (call kont_staged_fwht_simd32 ,(%fwht-load-val 'tid inv?) lane))
+           (tg-barrier)
+           ,@(%emit-fwht-mid-stages eff-blk 'tid #f)
+           (if (< tid ,half-b) (,(%emit-fwht-radix2-finish 'tid half-b store-dst)))))))))
 
 (def (stage-msl-fwht-f32 (width : :fixnum) (hadamard-block : :fixnum := 0))
   => staged-msl-kernel
@@ -873,17 +811,7 @@
                      (set! (ref fbuf i) v))
                    (tg-barrier)))
                 (decl uint half_blk (shr (field p block) 1))
-                (for (decl uint h h_start) (< h (field p block)) (<<= h 1)
-                  (for (decl uint pair tid) (< pair half_blk) (+= pair tg_size)
-                    (decl uint grp (/ pair h))
-                    (decl uint pos (% pair h))
-                    (decl uint i0 (+ (* grp (shl h 1)) pos))
-                    (decl uint i1 (+ i0 h))
-                    (decl float u (ref fbuf i0))
-                    (decl float v (ref fbuf i1))
-                    (set! (ref fbuf i0) (+ u v))
-                    (set! (ref fbuf i1) (- u v)))
-                  (tg-barrier))
+                ,(%emit-fwht-generic-tg-loop 'h_start '(field p block) 'half_blk 'tg_size)
                 (decl float inv_sqrt (/ 1.0 (call sqrt (call float (field p block)))))
                 (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
                   (decl float v (* (ref fbuf i) inv_sqrt))
@@ -914,17 +842,20 @@
                   (set! (ref Y (+ base i)) (* (ref X (+ base i)) 0.5 (ref weight i))))))))
     (finalize-staged-kernel "rmsnorm_f32" fn-name eff-dim 0 ir #t)))
 
-;;; Synthesize the complete model-specialized MSL staging suite for `(hidden-dim n-heads state-kind)`.
+;;; Synthesize the complete model-specialized MSL staging suite for `(hidden-dim n-heads state-kind [head-dim])`.
 (def (stage-msl-suite-for-model (hidden-dim : :fixnum)
                                 (n-heads : :fixnum)
-                                (state-kind : :fixnum))
+                                (state-kind : :fixnum)
+                                (head-dim : :fixnum := 128))
   => :list
-  (let ((core (list (stage-msl-rmsnorm-f32 hidden-dim)
-                    (stage-msl-residual-rmsnorm-f32 hidden-dim)
-                    (stage-msl-rmsnorm-fwht-fused hidden-dim 0)
-                    (stage-msl-residual-rmsnorm-fwht-fused hidden-dim 0)
-                    (stage-msl-gdn-v-perm-fwht-fused hidden-dim 0)
-                    (stage-msl-fwht-f32 hidden-dim 0))))
+  (let* ((eff-hd (if (fx> head-dim 0) head-dim (if (fx= state-kind 2) 256 128)))
+         (core (list (stage-msl-rmsnorm-f32 hidden-dim)
+                     (stage-msl-residual-rmsnorm-f32 hidden-dim)
+                     (stage-msl-head-rmsnorm-f32 eff-hd)
+                     (stage-msl-rmsnorm-fwht-fused hidden-dim 0)
+                     (stage-msl-residual-rmsnorm-fwht-fused hidden-dim 0)
+                     (stage-msl-gdn-v-perm-fwht-fused hidden-dim 0)
+                     (stage-msl-fwht-f32 hidden-dim 0))))
     (if (and (fx= state-kind 0) (fx> n-heads 0) (fx= (fxmodulo n-heads 2) 0))
       (append core (list (stage-msl-flash-gqa-s8-merge n-heads 64)))
       core)))

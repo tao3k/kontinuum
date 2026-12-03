@@ -296,6 +296,8 @@
       (let* ((rc     (cond
                        ((string=? op "residual_rmsnorm_f32")
                         (c-kont-metal-eval-residual-rmsnorm-candidate-0ulp msl-src msl-fn dim batch))
+                       ((string=? op "head_rmsnorm_f32")
+                        (c-kont-metal-eval-head-rmsnorm-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "rmsnorm_fwht_f32")
                         (c-kont-metal-eval-rmsnorm-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "residual_rmsnorm_fwht_f32")

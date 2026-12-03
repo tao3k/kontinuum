@@ -81,9 +81,10 @@
   (let* ((backend    (c-kont-engine-backend-name engine))
          (is-metal?  (string=? backend "metal"))
          (hidden-dim (c-kont-model-hidden-dim model))
+         (head-dim   (c-kont-model-head-dim model))
          (state-kind (c-kont-model-state-kind model))
          (n-heads    (if (fx= state-kind 0) 8 0))
-         (suite      (let ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind)))
+         (suite      (let ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind head-dim)))
                        (if (and (fx>= hidden-dim 64) (fx= (fxmodulo hidden-dim 64) 0))
                          (append base
                                  (list (compose-msl-tile-kernel

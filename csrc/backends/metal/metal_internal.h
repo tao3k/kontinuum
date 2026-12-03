@@ -146,6 +146,7 @@ typedef struct {
     /* Immutable genesis certified baselines (0-ULP diff reference + rollback target) */
     id<MTLComputePipelineState> base_pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> base_pso_residual_add_rmsnorm_0ulp;
+    id<MTLComputePipelineState> base_pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> base_pso_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_residual_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gdn_v_perm_fwht_0ulp;
@@ -160,68 +161,45 @@ typedef struct {
 } kont_metal_runtime_t;
 
 /* ARC-safe atomic PSO snapshot helpers for live certified Metal hot-swap. */
+static inline id<MTLComputePipelineState> kont_metal_snapshot_pso(kont_metal_runtime_t *rt,
+                                                                  id<MTLComputePipelineState> __strong *slot,
+                                                                  id<MTLComputePipelineState> fallback) {
+    if (!rt) return fallback;
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = *slot;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p ? p : fallback;
+}
 static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_rmsnorm_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_rmsnorm_0ulp, nil);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_residual_add_rmsnorm_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_residual_add_rmsnorm_0ulp, nil);
 }
-
+static inline id<MTLComputePipelineState> kont_metal_active_pso_head_rmsnorm(kont_metal_runtime_t *rt) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_head_rmsnorm_0ulp, nil);
+}
 static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm_fwht(kont_metal_runtime_t *rt,
                                                                               id<MTLComputePipelineState> fallback) {
-    if (!rt) return fallback;
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_rmsnorm_fwht_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p ? p : fallback;
+    return kont_metal_snapshot_pso(rt, &rt->pso_rmsnorm_fwht_0ulp, fallback);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm_fwht(kont_metal_runtime_t *rt,
                                                                                        id<MTLComputePipelineState> fallback) {
-    if (!rt) return fallback;
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_residual_rmsnorm_fwht_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p ? p : fallback;
+    return kont_metal_snapshot_pso(rt, &rt->pso_residual_rmsnorm_fwht_0ulp, fallback);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_gdn_v_perm_fwht(kont_metal_runtime_t *rt,
                                                                                  id<MTLComputePipelineState> fallback) {
-    if (!rt) return fallback;
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_gdn_v_perm_fwht_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p ? p : fallback;
+    return kont_metal_snapshot_pso(rt, &rt->pso_gdn_v_perm_fwht_0ulp, fallback);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_fwht(kont_metal_runtime_t *rt,
                                                                      id<MTLComputePipelineState> fallback) {
-    if (!rt) return fallback;
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_fwht_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p ? p : fallback;
+    return kont_metal_snapshot_pso(rt, &rt->pso_fwht_0ulp, fallback);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_gemm_q4_8x64(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_gemm_q4_8x64;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_gemm_q4_8x64, nil);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_flash_gqa_merge(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_flash_gqa_f16_s8_merge;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_flash_gqa_f16_s8_merge, nil);
 }
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;

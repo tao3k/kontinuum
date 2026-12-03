@@ -93,6 +93,8 @@ int main(int argc, char **argv) {
         rc = kont_metal_eval_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "residual_rmsnorm_f32") == 0) {
         rc = kont_metal_eval_residual_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
+    } else if (strcmp(op, "head_rmsnorm_f32") == 0) {
+        rc = kont_metal_eval_head_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "rmsnorm_fwht_f32") == 0) {
         rc = kont_metal_eval_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) {
