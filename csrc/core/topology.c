@@ -176,6 +176,9 @@ int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *s, const char *f, uin
 int32_t kont_metal_eval_residual_rmsnorm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)s; (void)f; (void)d; (void)b; return -2;
 }
+int32_t kont_metal_eval_rmsnorm_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
+    (void)s; (void)f; (void)d; (void)b; return -2;
+}
 int32_t kont_metal_eval_q4_gemm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)s; (void)f; (void)d; (void)b; return -2;
 }

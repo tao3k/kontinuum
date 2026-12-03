@@ -41,10 +41,13 @@
                    "server/kernel-staging.ss"
                    "csrc/include/kont_plan_bytecode.h"
                    "csrc/core/plan_bytecode.c"
-                   "csrc/backends/linear/kontinuum_linear_registry.c")
+                   "csrc/include/kont_provider_plugin.h"
+                   "csrc/backends/linear/kontinuum_linear_registry.c"
+                   "csrc/backends/linear/kontinuum_cuda_providers.c")
     quint-spec: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt"
     quint-adversarial: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
     quint-invariant: "invAll"
     lean-suites: '("dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean")
     cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c"
-                      "dev/proofs/cbmc/program-ir-budget-and-rollout-c11/harness.c")))
+                      "dev/proofs/cbmc/program-ir-budget-and-rollout-c11/harness.c"
+                      "dev/proofs/cbmc/provider-plugin-abi-c11/harness.c")))

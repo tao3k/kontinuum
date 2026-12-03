@@ -11,6 +11,8 @@
 
 #include "kont_linear_backend.h"
 #include "kont_plan_bytecode.h"
+#include "kont_provider_plugin.h"
+#include <cstdlib>
 
 static uint64_t g_ci_cutlass_calls    = 0ULL;
 static uint64_t g_ci_flashinfer_calls = 0ULL;
@@ -150,6 +152,13 @@ static int verify_cuda_plan_bytecode_and_layer4_providers(void) {
 
     kont_linear_register_external(NULL);
     kont_attn_register_external(NULL);
+
+    /* 4. Real OS `dlopen()` Layer-4 shared-library plugin verification (Stage III):
+     *    proves live dynamic symbol resolution, FastCommodity dispatch, Audit0ULP
+     *    fail-closed isolation, and zero-leak unload with CUDA kernel count still 93u. */
+    CHECK(kont_provider_plugin_self_test(std::getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);
+    CHECK(kont_registry_kernel_count(KONT_BACKEND_CUDA) == 93u);
+
     (void)kont_seq_release_all(s_base);
     (void)kont_seq_release_all(s_plan);
     kont_batch_ctx_destroy(bc);

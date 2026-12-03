@@ -6,6 +6,7 @@
 .cache/
 .state/
 .venv/
+dist/
 *.o1
 *.scm
 *.ssi

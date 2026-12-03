@@ -122,14 +122,14 @@
             (let ((mplan (compile-and-install-model-plan! eng m 'mixed #t 1)))
               (check (c-kont-engine-active-plan-scheme-owned eng) => 1)
               (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest mplan)) => #t))
-            ;; 3. Stage specialized MSL kernels (incl. ADR-0053 algebraic Q4_0 8x64 AMX)
-            ;;    -> isolated worker 0-ULP -> live PSO promotion!
+            ;; 3. Stage specialized MSL kernels (rmsnorm_f32, residual_rmsnorm_f32, rmsnorm_fwht_f32,
+            ;;    flash_gqa_s8_merge + ADR-0053 algebraic Q4_0 8x64 AMX) -> isolated worker 0-ULP -> live PSO promotion!
             (let ((s1 (stage-and-promote-model-kernels! eng m evo #t cdir)))
               (check (hash-get s1 "enabled") => #t)
               (check (hash-get s1 "synthesized") => 5)
-              (check (hash-get s1 "promoted") => 4)
+              (check (hash-get s1 "promoted") => 5)
               (check (hash-get s1 "rejected") => 0)
-              (check (c-kont-metal-pso-generation) => 4))
+              (check (c-kont-metal-pso-generation) => 5))
             ;; 4. Second staging call hits CAS cache for all 5 synthesized artifacts
             (let ((s2 (stage-and-promote-model-kernels! eng m evo #f cdir)))
               (check (hash-get s2 "cache_hits") => 5))
@@ -156,9 +156,12 @@
                                 ("msl_fn_name" (staged-msl-kernel-fn-name mut))))))
               (check (hash-get res "status") => "declined")
               (check (hash-get res "metal_pso_promoted") => #f)
-              (check (c-kont-metal-pso-generation) => 4)
+              (check (c-kont-metal-pso-generation) => 5)
               (check (hash-get (hash-get res "metal_qualification") "status") => "diff-mismatch"))
-            ;; 7. Genesis rollback cleanly restores PSO generation == 0
+            ;; 7. Stage III Layer-4 Dynamic Provider Plugin ABI fail-closed FFI check
+            (check (c-kont-provider-plugin-self-test "") => 1)
+            (check (c-kont-provider-loaded-plugin-count) => 0)
+            ;; 8. Genesis rollback cleanly restores PSO generation == 0
             (evolution-engine-reset-worker! evo)
             (check (c-kont-metal-pso-generation) => 0))
           (c-kont-batch-ctx-destroy bctx)

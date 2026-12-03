@@ -77,7 +77,7 @@
                    (evo2 (make-live-evolution-engine 16 4))
                    (s2   (stage-and-promote-model-kernels! eng model evo2 #f cdir)))
               (unless (and (= (hash-get s1 "synthesized") 5)
-                           (= (hash-get s1 "promoted") 4)
+                           (= (hash-get s1 "promoted") 5)
                            (= (hash-get s1 "rejected") 0)
                            (= (hash-get s2 "cache_hits") 5))
                 (error "Live server staging promotion check failed" s1 s2))

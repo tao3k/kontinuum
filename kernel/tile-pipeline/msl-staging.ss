@@ -421,58 +421,126 @@
     (finalize-staged-kernel "flash_gqa_s8_merge" fn-name eff-nh eff-hd ir #t)))
 
 ;;; =========================================================================
-;;; 4. Fused `RMSNorm + Signed SIMD-Shuffle FWHT` Staged MSL Artifact
-;;;    (Specialized to `(H, hadamard_block)` for Bonsai PTQ1.0 rotated weights)
+;;; 4. Specialized 0-ULP Fused `RMSNorm + Signed SIMD-Shuffle FWHT`
+;;;    (Matches production 6-buffer `Qwen35RmsFwhtParams` ABI bit-for-bit:
+;;;     writes both unrotated `Y` and rotated `Y_rot` in one pass with
+;;;     4-barrier SIMD-shuffle RMSNorm reduction + SIMD32 butterfly FWHT;
+;;;     live-promotable via `kontinuum-metal-eval-worker`!)
 ;;; =========================================================================
 
-(def (stage-msl-rmsnorm-fwht-fused (dim : :fixnum) (hadamard-block : :fixnum := 128)) => staged-msl-kernel
-  (let* ((eff-dim (if (fx> dim 0) dim 5120))
-         (eff-blk (if (and (fx>= hadamard-block 32) (fx<= hadamard-block 128)) hadamard-block 128))
-         (fn-name (string-append "kont_staged_rmsnorm_fwht_h" (number->string eff-dim) "_b" (number->string eff-blk)))
+(def (choose-fwht-block (dim : :fixnum) (hint : :fixnum)) => :fixnum
+  (cond
+   ((and (fx> hint 0) (fx<= hint 1024)
+         (fx= (bitwise-and hint (fx- hint 1)) 0)
+         (fx= (fxmodulo dim hint) 0))
+    hint)
+   ((and (fx>= dim 1024) (fx= (fxmodulo dim 1024) 0)) 1024)
+   ((and (fx>= dim 256) (fx= (fxmodulo dim 256) 0)) 256)
+   ((and (fx>= dim 128) (fx= (fxmodulo dim 128) 0)) 128)
+   ((and (fx>= dim 64) (fx= (fxmodulo dim 64) 0)) 64)
+   (else 32)))
+
+(def (stage-msl-rmsnorm-fwht-fused (dim : :fixnum) (hadamard-block : :fixnum := 0)) => staged-msl-kernel
+  (let* ((eff-dim (if (and (fx>= dim 32) (fx= (fxmodulo dim 32) 0)) dim 5120))
+         (eff-blk (choose-fwht-block eff-dim hadamard-block))
+         (dim-s   (number->string eff-dim))
+         (blk-s   (number->string eff-blk))
+         (fn-name (string-append "kont_staged_rmsnorm_fwht_h" dim-s "_b" blk-s))
          (ir
            `(msl-unit
               (include "<metal_stdlib>")
               (using "metal")
-              (struct "RmsFwhtParams" ("uint" "B") ("uint" "H") ("uint" "blk") ("float" "eps") ("float" "inv_sqrt_blk"))
+              (struct "Qwen35RmsFwhtParams" ("uint" "B") ("uint" "H") ("float" "eps") ("uint" "block"))
+              (raw "static inline float kont_staged_fwht_simd32(float val, uint lane, uint blk) {")
+              (raw "  #pragma unroll")
+              (raw "  for (uint h = 1u; h <= 16u; h <<= 1u) {")
+              (raw "    if (h < blk) { float p = simd_shuffle_xor(val, h); val = ((lane & h) == 0u) ? (val + p) : (p - val); }")
+              (raw "  }")
+              (raw "  return val;")
+              (raw "}")
               (kernel ,fn-name
                 ("device const float* X [[buffer(0)]]"
                  "device const float* weight [[buffer(1)]]"
                  "device const float* signs [[buffer(2)]]"
                  "device float* Y [[buffer(3)]]"
-                 "constant RmsFwhtParams& p [[buffer(4)]]"
+                 "device float* Y_rot [[buffer(4)]]"
+                 "constant Qwen35RmsFwhtParams& p [[buffer(5)]]"
                  "uint b [[threadgroup_position_in_grid]]"
                  "uint tid [[thread_index_in_threadgroup]]")
                 "if (b >= p.B) return;"
                 "threadgroup float sdata[256];"
+                "threadgroup float fbuf[1024];"
                 "ulong base = ulong(b) * ulong(p.H);"
                 "float partial = 0.0f;"
+                (raw "#pragma unroll(4)")
                 (for "uint i = tid" "i < p.H" "i += 256u"
                   "float v = X[base + i];"
                   "partial = partial + (v * v);")
                 "sdata[tid] = partial;"
                 (simd-tree-reduce-256 "sdata" "tid")
                 "float inv_rms = 1.0f / sqrt(sdata[0] / float(p.H) + p.eps);"
-                "uint lane = tid & 31u; uint sg = tid >> 5u;"
-                "threadgroup float hbuf[256];"
-                (for "uint blk0 = 0u" "blk0 < p.H" "blk0 += 256u"
-                  "uint i = blk0 + tid;"
-                  "float v = (i < p.H) ? (X[base + i] * inv_rms * weight[i] * signs[i]) : 0.0f;"
-                  "for (uint s = 1u; s < 32u; s <<= 1u) { float o = simd_shuffle_xor(v, s); v = ((lane & s) == 0u) ? (v + o) : (o - v); }"
-                  "hbuf[tid] = v;"
+                "uint blk = p.block;"
+                "float inv_sqrt = 1.0f / sqrt(float(blk));"
+                "uint half_blk = blk >> 1u;"
+                "uint lane = tid & 31u;"
+                (if "blk <= 256u"
+                  ("uint n_par = 256u / blk;"
+                   "uint sub = tid / blk;"
+                   "uint lt = tid % blk;"
+                   (for "uint b0 = 0u" "b0 < p.H" "b0 += n_par * blk"
+                     "uint col0 = b0 + sub * blk;"
+                     "bool valid = (col0 < p.H);"
+                     "float val = 0.0f;"
+                     (if "valid"
+                       ("uint col = col0 + lt;"
+                        "float y = X[base + col] * inv_rms * weight[col];"
+                        "Y[base + col] = y;"
+                        "val = y * signs[col];"))
+                     (if "blk >= 32u"
+                       ("val = kont_staged_fwht_simd32(val, lane, blk);"
+                        "if (blk == 32u) { if (valid) Y_rot[base + col0 + lt] = val * inv_sqrt; continue; }"
+                        "if (valid) fbuf[sub * blk + lt] = val;"
+                        "threadgroup_barrier(mem_flags::mem_threadgroup);"
+                        (for "uint h = 32u" "h < blk" "h <<= 1u"
+                          (if "valid && lt < half_blk"
+                            ("uint group = lt / h; uint pos = lt % h;"
+                             "uint i0 = sub * blk + group * (h << 1u) + pos; uint i1 = i0 + h;"
+                             "float u = fbuf[i0]; float v = fbuf[i1];"
+                             "fbuf[i0] = u + v; fbuf[i1] = u - v;"))
+                          "threadgroup_barrier(mem_flags::mem_threadgroup);")
+                        "if (valid) Y_rot[base + col0 + lt] = fbuf[sub * blk + lt] * inv_sqrt;"
+                        "threadgroup_barrier(mem_flags::mem_threadgroup);"))
+                     (if "blk < 32u"
+                       ("if (valid) fbuf[sub * blk + lt] = val;"
+                        "threadgroup_barrier(mem_flags::mem_threadgroup);"
+                        (for "uint h = 1u" "h < blk" "h <<= 1u"
+                          (if "valid && lt < half_blk"
+                            ("uint group = lt / h; uint pos = lt % h;"
+                             "uint i0 = sub * blk + group * (h << 1u) + pos; uint i1 = i0 + h;"
+                             "float u = fbuf[i0]; float v = fbuf[i1];"
+                             "fbuf[i0] = u + v; fbuf[i1] = u - v;"))
+                          "threadgroup_barrier(mem_flags::mem_threadgroup);")
+                        "if (valid) Y_rot[base + col0 + lt] = fbuf[sub * blk + lt] * inv_sqrt;"
+                        "threadgroup_barrier(mem_flags::mem_threadgroup);")))
+                   "return;"))
+                (for "uint b0 = 0u" "b0 < p.H" "b0 += blk"
+                  (for "uint i = tid" "i < blk" "i += 256u"
+                    "uint col = b0 + i;"
+                    "float y = X[base + col] * inv_rms * weight[col];"
+                    "Y[base + col] = y;"
+                    "fbuf[i] = kont_staged_fwht_simd32(y * signs[col], lane, blk);")
                   "threadgroup_barrier(mem_flags::mem_threadgroup);"
-                  (if "p.blk >= 64u"
-                    ("uint p64 = tid ^ 32u; float a64 = hbuf[tid]; float b64 = hbuf[p64];"
-                     "float r64 = ((tid & 32u) == 0u) ? (a64 + b64) : (b64 - a64);"
-                     "threadgroup_barrier(mem_flags::mem_threadgroup); hbuf[tid] = r64;"
-                     "threadgroup_barrier(mem_flags::mem_threadgroup);"))
-                  (if "p.blk >= 128u"
-                    ("uint p128 = tid ^ 64u; float a128 = hbuf[tid]; float b128 = hbuf[p128];"
-                     "float r128 = ((tid & 64u) == 0u) ? (a128 + b128) : (b128 - a128);"
-                     "threadgroup_barrier(mem_flags::mem_threadgroup); hbuf[tid] = r128;"
-                     "threadgroup_barrier(mem_flags::mem_threadgroup);"))
-                  "if (i < p.H) Y[base + i] = hbuf[tid] * p.inv_sqrt_blk;"
+                  (for "uint h = 32u" "h < blk" "h <<= 1u"
+                    (for "uint pair = tid" "pair < half_blk" "pair += 256u"
+                      "uint group = pair / h; uint pos = pair % h;"
+                      "uint i0 = group * (h << 1u) + pos; uint i1 = i0 + h;"
+                      "float u = fbuf[i0]; float v = fbuf[i1];"
+                      "fbuf[i0] = u + v; fbuf[i1] = u - v;")
+                    "threadgroup_barrier(mem_flags::mem_threadgroup);")
+                  (for "uint i = tid" "i < blk" "i += 256u"
+                    "Y_rot[base + b0 + i] = fbuf[i] * inv_sqrt;")
                   "threadgroup_barrier(mem_flags::mem_threadgroup);")))))
-    (finalize-staged-kernel "rmsnorm_fwht_f32" fn-name eff-dim eff-blk ir #f)))
+    (finalize-staged-kernel "rmsnorm_fwht_f32" fn-name eff-dim eff-blk ir #t)))
 
 ;;; Deliberate non-0-ULP negative-control mutant (perturbed eps) to prove fail-closed
 ;;; rejection in isolated OS subprocess evaluation.
@@ -504,7 +572,7 @@
   => :list
   (let ((core (list (stage-msl-rmsnorm-f32 hidden-dim)
                     (stage-msl-residual-rmsnorm-f32 hidden-dim)
-                    (stage-msl-rmsnorm-fwht-fused hidden-dim 128))))
+                    (stage-msl-rmsnorm-fwht-fused hidden-dim 0))))
     (if (and (fx= state-kind 0) (fx> n-heads 0) (fx= (fxmodulo n-heads 2) 0))
       (append core (list (stage-msl-flash-gqa-s8-merge n-heads 64)))
       core)))

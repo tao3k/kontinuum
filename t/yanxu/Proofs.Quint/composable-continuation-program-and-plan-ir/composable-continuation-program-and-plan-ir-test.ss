@@ -37,7 +37,7 @@
       (check (file-exists? (.get desc adversarial-file)) => #t)
       (check (.get ff identity) => 'composable-continuation-program-and-plan-ir)
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
-      (check (length ((.get ff node-specs))) => 5)
+      (check (length ((.get ff node-specs))) => 6)
       (check ((.get ff matches-paths?) '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org")) => #t)
       (check ((.get ff matches-paths?) '("compiler/c4-graph-kv/core.ss")) => #t)
       (check ((.get ff matches-paths?) '("compiler/program-ir/core.ss")) => #t)
@@ -45,6 +45,7 @@
       (check ((.get ff matches-paths?) '("server/graph-kv-serve.ss")) => #t)
       (check ((.get ff matches-paths?) '("compiler/graph-ir/plan-bytecode.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/plan_bytecode.c")) => #t)
+      (check ((.get ff matches-paths?) '("csrc/backends/linear/kontinuum_cuda_providers.c")) => #t)
       (check ((.get ff matches-paths?) '("project.sysml")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))
 

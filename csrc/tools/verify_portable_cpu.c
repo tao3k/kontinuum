@@ -22,6 +22,7 @@
 #include "kont_graph_capture.h"
 #include "kont_linear_backend.h"
 #include "kont_plan_bytecode.h"
+#include "kont_provider_plugin.h"
 #include "kont_sampler.h"
 
 #include <math.h>
@@ -741,11 +742,12 @@ int main(void) {
     CHECK(verify_frontier_loaders_and_tier3_security() == 0);
     CHECK(verify_dfa_lockfree_cas_and_security() == 0);
 
-    /* 8. Route 2: Unbounded Scheme Plan Bytecode & Layer-4 Attention Provider Custody */
+    /* 8. Route 2 & Stage III: Unbounded Scheme Plan Bytecode & Layer-4 Provider Plugin ABI */
     CHECK(kont_plan_bytecode_self_test() == 1);
     CHECK(kont_linear_backend_self_test() == 1);
     CHECK(kont_attn_provider_self_test() == 1);
+    CHECK(kont_provider_plugin_self_test(getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok)\n", isa, threads);
     return 0;
 }

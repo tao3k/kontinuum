@@ -9,6 +9,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
+#include "shaders_looped_depth.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -636,6 +637,161 @@ int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
     return eval_flash_gqa_internal(msl_source, fn_name, n_heads, batch_size, NULL);
 }
 
+static id<MTLComputePipelineState> ensure_base_rmsnorm_fwht_pso(kont_metal_runtime_t *rt) {
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> base = rt->base_pso_rmsnorm_fwht_0ulp;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    if (base) return base;
+
+    NSString *fullSrc = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n%@\n",
+                         kKontinuumMslLoopedDepthPart];
+    MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+    NSError *err = nil;
+    id<MTLLibrary> lib = [rt->device newLibraryWithSource:fullSrc options:opts error:&err];
+    if (!lib) return nil;
+    id<MTLComputePipelineState> pso = kont_metal_compile_pso(rt->device, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
+    if (!pso) return nil;
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    if (!rt->base_pso_rmsnorm_fwht_0ulp) rt->base_pso_rmsnorm_fwht_0ulp = pso;
+    base = rt->base_pso_rmsnorm_fwht_0ulp;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return base;
+}
+
+static uint32_t choose_fwht_eval_block(uint32_t dim) {
+    if (dim >= 1024u && (dim % 1024u) == 0u) return 1024u;
+    if (dim >= 256u && (dim % 256u) == 0u) return 256u;
+    if (dim >= 128u && (dim % 128u) == 0u) return 128u;
+    if (dim >= 64u && (dim % 64u) == 0u) return 64u;
+    return 32u;
+}
+
+static int32_t eval_rmsnorm_fwht_internal(const char *msl_source,
+                                          const char *fn_name,
+                                          uint32_t dim,
+                                          uint32_t batch_size,
+                                          id<MTLComputePipelineState> __strong *out_pso) {
+    if (out_pso) *out_pso = nil;
+    if (!kont_metal_eval_is_healthy()) return -2;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name || dim < 32u || (dim % 32u) != 0u || batch_size == 0u) return -1;
+
+    @autoreleasepool {
+        id<MTLComputePipelineState> base_pso = ensure_base_rmsnorm_fwht_pso(rt);
+        if (!base_pso) return -2;
+        id<MTLComputePipelineState> cand_pso = compile_candidate_pso(rt, msl_source, fn_name);
+        if (!cand_pso) return -1;
+
+        uint32_t blk = choose_fwht_eval_block(dim);
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t x_bytes   = (size_t)batch_size * row_bytes;
+        id<MTLBuffer> bufX        = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW        = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufSigns    = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYBase    = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufRBase    = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYCand    = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufRCand    = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYCand1   = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufRCand1   = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        if (!bufX || !bufW || !bufSigns || !bufYBase || !bufRBase ||
+            !bufYCand || !bufRCand || !bufYCand1 || !bufRCand1) return -4;
+
+        float *x = (float *)bufX.contents;
+        float *w = (float *)bufW.contents;
+        float *s = (float *)bufSigns.contents;
+        for (uint32_t i = 0u; i < dim; ++i) {
+            w[i] = 0.75f + 0.001f * (float)(i % 31u);
+            s[i] = ((i * 2654435761u) & 1u) ? -1.0f : 1.0f;
+        }
+        for (uint32_t b = 0u; b < batch_size; ++b) {
+            for (uint32_t i = 0u; i < dim; ++i) {
+                x[(size_t)b * dim + i] = sinf(0.11f * (float)(i + 1u) + 0.29f * (float)(b + 1u));
+            }
+        }
+        uint64_t fp_x = kont_fnv1a64_bytes(bufX.contents, x_bytes);
+        uint64_t fp_w = kont_fnv1a64_bytes(bufW.contents, row_bytes);
+        uint64_t fp_s = kont_fnv1a64_bytes(bufSigns.contents, row_bytes);
+
+        typedef struct { uint32_t B; uint32_t H; float eps; uint32_t block; } kont_eval_rms_fwht_params_t;
+        kont_eval_rms_fwht_params_t pN = { batch_size, dim, 1e-6f, blk };
+        kont_eval_rms_fwht_params_t p1 = { 1u, dim, 1e-6f, blk };
+
+        id<MTLCommandBuffer> cbBase = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> encBase = [cbBase computeCommandEncoder];
+        [encBase setComputePipelineState:base_pso];
+        [encBase setBuffer:bufX     offset:0 atIndex:0];
+        [encBase setBuffer:bufW     offset:0 atIndex:1];
+        [encBase setBuffer:bufSigns offset:0 atIndex:2];
+        [encBase setBuffer:bufYBase offset:0 atIndex:3];
+        [encBase setBuffer:bufRBase offset:0 atIndex:4];
+        [encBase setBytes:&pN length:sizeof(pN) atIndex:5];
+        [encBase dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encBase endEncoding];
+        uint64_t tb0 = kont_now_us();
+        [cbBase commit];
+        [cbBase waitUntilCompleted];
+        uint64_t base_us = kont_now_us() - tb0;
+        if (cbBase.GPUEndTime > cbBase.GPUStartTime) base_us = (uint64_t)((cbBase.GPUEndTime - cbBase.GPUStartTime) * 1e6);
+        atomic_store_explicit(&g_metal_eval_baseline_us, base_us, memory_order_release);
+        if (cbBase.status != MTLCommandBufferStatusCompleted) { kont_metal_eval_trip_fault(); return -4; }
+
+        id<MTLCommandBuffer> cbCand = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> encCand = [cbCand computeCommandEncoder];
+        [encCand setComputePipelineState:cand_pso];
+        [encCand setBuffer:bufX     offset:0 atIndex:0];
+        [encCand setBuffer:bufW     offset:0 atIndex:1];
+        [encCand setBuffer:bufSigns offset:0 atIndex:2];
+        [encCand setBuffer:bufYCand offset:0 atIndex:3];
+        [encCand setBuffer:bufRCand offset:0 atIndex:4];
+        [encCand setBytes:&pN length:sizeof(pN) atIndex:5];
+        [encCand dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encCand setBuffer:bufX      offset:0 atIndex:0];
+        [encCand setBuffer:bufW      offset:0 atIndex:1];
+        [encCand setBuffer:bufSigns  offset:0 atIndex:2];
+        [encCand setBuffer:bufYCand1 offset:0 atIndex:3];
+        [encCand setBuffer:bufRCand1 offset:0 atIndex:4];
+        [encCand setBytes:&p1 length:sizeof(p1) atIndex:5];
+        [encCand dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encCand endEncoding];
+        uint64_t tc0 = kont_now_us();
+        [cbCand commit];
+        [cbCand waitUntilCompleted];
+        uint64_t cand_us = kont_now_us() - tc0;
+        if (cbCand.GPUEndTime > cbCand.GPUStartTime) cand_us = (uint64_t)((cbCand.GPUEndTime - cbCand.GPUStartTime) * 1e6);
+        atomic_store_explicit(&g_metal_eval_candidate_us, cand_us, memory_order_release);
+        if (cbCand.status != MTLCommandBufferStatusCompleted) { kont_metal_eval_trip_fault(); return -4; }
+
+        if (kont_fnv1a64_bytes(bufX.contents, x_bytes) != fp_x ||
+            kont_fnv1a64_bytes(bufW.contents, row_bytes) != fp_w ||
+            kont_fnv1a64_bytes(bufSigns.contents, row_bytes) != fp_s) {
+            kont_metal_eval_trip_fault();
+            return -3;
+        }
+
+        int ok_y  = (memcmp(bufYBase.contents, bufYCand.contents, x_bytes) == 0);
+        int ok_r  = (memcmp(bufRBase.contents, bufRCand.contents, x_bytes) == 0);
+        int ok_y1 = (memcmp(bufYCand1.contents, bufYCand.contents, row_bytes) == 0);
+        int ok_r1 = (memcmp(bufRCand1.contents, bufRCand.contents, row_bytes) == 0);
+        if (ok_y && ok_r && ok_y1 && ok_r1) {
+            if (out_pso) *out_pso = cand_pso;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+int32_t kont_metal_eval_rmsnorm_fwht_candidate_0ulp(const char *msl_source,
+                                                    const char *fn_name,
+                                                    uint32_t dim,
+                                                    uint32_t batch_size) {
+    return eval_rmsnorm_fwht_internal(msl_source, fn_name, dim, batch_size, NULL);
+}
+
 int32_t kont_metal_promote_certified_pso(const char *op,
                                          const char *msl_source,
                                          const char *fn_name,
@@ -680,6 +836,14 @@ int32_t kont_metal_promote_certified_pso(const char *op,
                 os_unfair_lock_unlock(&rt->pso_swap_lock);
                 atomic_fetch_add_explicit(&g_metal_pso_generation, 1ULL, memory_order_release);
             }
+        } else if (strcmp(op, "rmsnorm_fwht_f32") == 0) {
+            rc = eval_rmsnorm_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted);
+            if (rc == 1 && promoted != nil) {
+                os_unfair_lock_lock(&rt->pso_swap_lock);
+                rt->pso_rmsnorm_fwht_0ulp = promoted;
+                os_unfair_lock_unlock(&rt->pso_swap_lock);
+                atomic_fetch_add_explicit(&g_metal_pso_generation, 1ULL, memory_order_release);
+            }
         }
         return rc;
     }
@@ -695,6 +859,7 @@ void kont_metal_rollback_psos(void) {
     os_unfair_lock_lock(&rt->pso_swap_lock);
     rt->pso_rmsnorm_0ulp              = rt->base_pso_rmsnorm_0ulp;
     rt->pso_residual_add_rmsnorm_0ulp = rt->base_pso_residual_add_rmsnorm_0ulp;
+    rt->pso_rmsnorm_fwht_0ulp         = nil;
     rt->pso_gemm_q4_8x64              = rt->base_pso_gemm_q4_8x64;
     rt->pso_flash_gqa_f16_s8_merge = rt->base_pso_flash_gqa_f16_s8_merge;
     os_unfair_lock_unlock(&rt->pso_swap_lock);

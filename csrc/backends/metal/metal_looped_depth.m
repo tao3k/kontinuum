@@ -523,7 +523,7 @@ int kont_metal_looped_encode_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<MTLComput
         !bufX || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
         B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
     host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
-    [enc setComputePipelineState:ext->pso_rmsnorm_fwht];
+    [enc setComputePipelineState:kont_metal_active_pso_rmsnorm_fwht(kont_metal_rt_get(), ext->pso_rmsnorm_fwht)];
     [enc setBuffer:bufX                    offset:0 atIndex:0];
     [enc setBuffer:bufW                    offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:2];

@@ -35,7 +35,15 @@
   c-kont-engine-active-plan-fused-saved-ops
   c-kont-plan-bytecode-self-test
   c-kont-attn-active-provider-name
-  c-kont-attn-provider-self-test)
+  c-kont-attn-provider-self-test
+  ;; Stage III: Layer-4 Dynamic Shared-Library Provider Plugin ABI
+  c-kont-provider-load-plugin-so
+  c-kont-provider-load-plugin-list
+  c-kont-provider-unload-all-plugins
+  c-kont-provider-loaded-plugin-count
+  c-kont-provider-loaded-plugin-name
+  c-kont-linear-cuda-cublaslt-register-dynamic
+  c-kont-provider-plugin-self-test)
 
 (extern
   c-kont-model-set-weight-mem-mode
@@ -61,12 +69,21 @@
   c-kont-engine-active-plan-fused-saved-ops
   c-kont-plan-bytecode-self-test
   c-kont-attn-active-provider-name
-  c-kont-attn-provider-self-test)
+  c-kont-attn-provider-self-test
+  ;; Stage III: Layer-4 Dynamic Shared-Library Provider Plugin ABI
+  c-kont-provider-load-plugin-so
+  c-kont-provider-load-plugin-list
+  c-kont-provider-unload-all-plugins
+  c-kont-provider-loaded-plugin-count
+  c-kont-provider-loaded-plugin-name
+  c-kont-linear-cuda-cublaslt-register-dynamic
+  c-kont-provider-plugin-self-test)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
   (c-declare "#include \"kont_linear_backend.h\"")
   (c-declare "#include \"kont_plan_bytecode.h\"")
+  (c-declare "#include \"kont_provider_plugin.h\"")
   (c-declare "#include <stdint.h>")
 
   (c-define-type kont_seq_t "kont_seq_t")
@@ -107,6 +124,9 @@
   (c-declare "static char *kont_attn_active_provider_name_shim(const char *b, const char *m, uint32_t ak, uint32_t kvdt) {
     return (char *)kont_attn_active_provider_name(b, m, ak, kvdt);
   }")
+  (c-declare "static char *kont_provider_loaded_plugin_name_shim(uint32_t idx) {
+    return (char *)kont_provider_loaded_plugin_name(idx);
+  }")
 
   (namespace ("tao3k/kontinuum/csrc/ffi-looped#"
               c-kont-model-set-weight-mem-mode
@@ -132,7 +152,14 @@
               c-kont-engine-active-plan-fused-saved-ops
               c-kont-plan-bytecode-self-test
               c-kont-attn-active-provider-name
-              c-kont-attn-provider-self-test))
+              c-kont-attn-provider-self-test
+              c-kont-provider-load-plugin-so
+              c-kont-provider-load-plugin-list
+              c-kont-provider-unload-all-plugins
+              c-kont-provider-loaded-plugin-count
+              c-kont-provider-loaded-plugin-name
+              c-kont-linear-cuda-cublaslt-register-dynamic
+              c-kont-provider-plugin-self-test))
 
   (define c-kont-model-set-weight-mem-mode (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_weight_mem_mode"))
   (define c-kont-model-weight-mem-mode (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_mem_mode"))
@@ -157,4 +184,11 @@
   (define c-kont-engine-active-plan-fused-saved-ops (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_fused_saved_ops"))
   (define c-kont-plan-bytecode-self-test (c-lambda () int32 "kont_plan_bytecode_self_test"))
   (define c-kont-attn-active-provider-name (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) nonnull-char-string "kont_attn_active_provider_name_shim"))
-  (define c-kont-attn-provider-self-test (c-lambda () int32 "kont_attn_provider_self_test")))
+  (define c-kont-attn-provider-self-test (c-lambda () int32 "kont_attn_provider_self_test"))
+  (define c-kont-provider-load-plugin-so (c-lambda (nonnull-char-string) int32 "kont_provider_load_plugin_so"))
+  (define c-kont-provider-load-plugin-list (c-lambda (nonnull-char-string int32) int32 "kont_provider_load_plugin_list"))
+  (define c-kont-provider-unload-all-plugins (c-lambda () int32 "kont_provider_unload_all_plugins"))
+  (define c-kont-provider-loaded-plugin-count (c-lambda () unsigned-int32 "kont_provider_loaded_plugin_count"))
+  (define c-kont-provider-loaded-plugin-name (c-lambda (unsigned-int32) nonnull-char-string "kont_provider_loaded_plugin_name_shim"))
+  (define c-kont-linear-cuda-cublaslt-register-dynamic (c-lambda (nonnull-char-string) int32 "kont_linear_cuda_cublaslt_register_dynamic"))
+  (define c-kont-provider-plugin-self-test (c-lambda (nonnull-char-string) int32 "kont_provider_plugin_self_test")))

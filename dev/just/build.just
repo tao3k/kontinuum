@@ -94,10 +94,15 @@ verify-portable-c11: prepare-store
       objs="${objs} ${obj}"; \
     done; \
     {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/libkontinuum_portable.{{ native_lib_ext }}"; \
+    {{ darwin_env }} cc {{ cpu_verify_cflags }} -fPIC -shared \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      "{{ justfile_directory() }}/csrc/tools/kontinuum_provider_plugin_ref.c" \
+      -o "{{ native_runtime_dir }}/portable-check/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
+    REF_PLUG="{{ native_runtime_dir }}/portable-check/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
     {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"{{ justfile_directory() }}/csrc/include" \
       "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm \
       -o "{{ native_runtime_dir }}/portable-check/verify_portable_native"; \
-    OUT=$("{{ native_runtime_dir }}/portable-check/verify_portable_native"); echo "$OUT"; \
+    OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_portable_native"); echo "$OUT"; \
     echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"; \
     if [ -n "{{ cpu_expected_isa }}" ]; then echo "$OUT" | grep -q "simd_isa={{ cpu_expected_isa }}"; fi; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
@@ -110,14 +115,14 @@ verify-portable-c11: prepare-store
       {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"{{ justfile_directory() }}/csrc/include" \
         "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm \
         -o "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"; \
-      SCALAR_OUT=$("{{ native_runtime_dir }}/portable-check/verify_portable_scalar"); echo "$SCALAR_OUT"; \
+      SCALAR_OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"); echo "$SCALAR_OUT"; \
       echo "$SCALAR_OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"; \
     fi; \
     {{ darwin_env }} c++ -O3 -std=c++17 -Wall -Wextra -Werror \
       -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" -I"{{ justfile_directory() }}/csrc/verify" \
       "{{ justfile_directory() }}/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} -lpthread -lm \
       -o "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"; \
-    CUDA_OUT=$("{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"); echo "$CUDA_OUT"; \
+    CUDA_OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"); echo "$CUDA_OUT"; \
     echo "$CUDA_OUT" | grep -q "CUDA_VMM_CI_VERIFY_ALL_OK"; \
     {{ darwin_env }} cc {{ cpu_verify_cflags }} \
       -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" -I"{{ justfile_directory() }}/csrc/verify" \
@@ -278,6 +283,11 @@ build-rocm rocm_root="/opt/rocm": prepare-store
       -DKONT_ENABLE_ROCM \
       ${srcs} -lpthread -lm \
       -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
+
+# Stage III: Package self-contained relocatable multi-agent workstation bundle (`dist/kontinuum-workstation-<os>-<arch>/` + `.tar.gz`).
+[group('build')]
+package-workstation out_dir="dist": build-serve
+    bash "{{ justfile_directory() }}/dev/package-workstation.sh" "{{ out_dir }}"
 
 # Clean local compiled artifacts.
 [group('build')]

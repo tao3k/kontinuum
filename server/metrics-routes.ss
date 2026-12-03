@@ -100,6 +100,15 @@
         ((fx= m 2) "q8_0")
         (else "f32")))
 
+(def (loaded-provider-plugin-names)
+  => :list
+  (let ((n (c-kont-provider-loaded-plugin-count)))
+    (let lp ((i 0 :- :fixnum) (acc '() :- :list))
+      => :list
+      (if (fx>= i n)
+        (reverse acc)
+        (lp (fx+ i 1) (cons (c-kont-provider-loaded-plugin-name i) acc))))))
+
 (def (build-health-payload (st : server-state) (ep :~ hash-table?)
                            (sealed-ev-count : :fixnum) (causal-bypass-hits : :fixnum))
   (using (s st :- server-state)
@@ -142,6 +151,7 @@
             ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
             ("linear_mode" s.linear-mode)
             ("linear_provider" s.linear-provider)
+            ("provider_plugins" (loaded-provider-plugin-names))
             ("batch_invariant_0ulp" s.linear-0ulp?)
             ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
             ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
