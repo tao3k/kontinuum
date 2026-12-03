@@ -803,6 +803,10 @@ int32_t  kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *msl_source,
                                                         const char *fn_name,
                                                         uint32_t dim,
                                                         uint32_t batch_size);
+int32_t  kont_metal_eval_fwht_candidate_0ulp(const char *msl_source,
+                                             const char *fn_name,
+                                             uint32_t dim,
+                                             uint32_t batch_size);
 int32_t  kont_metal_eval_q4_gemm_candidate_0ulp(const char *msl_source,
                                                 const char *fn_name,
                                                 uint32_t dim,

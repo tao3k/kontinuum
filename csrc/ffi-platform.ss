@@ -41,6 +41,8 @@
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp")
     (c-kont-metal-eval-gdn-v-perm-fwht-candidate-0ulp
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp")
+    (c-kont-metal-eval-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_fwht_candidate_0ulp")
     (c-kont-metal-eval-q4-gemm-candidate-0ulp
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp")
     (c-kont-metal-eval-flash-gqa-candidate-0ulp

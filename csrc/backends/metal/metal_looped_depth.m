@@ -459,7 +459,7 @@ void kont_metal_looped_encode_fwht_kind(kont_metal_ctx_t *mc, id<MTLComputeComma
                         : ((which_signs == 2) ? ext->buf_hadamard_signs_ffn : ext->buf_hadamard_signs);
     if (!signs) return;
     host_loop_fwht_params_t fp = { B, width, block, inverse };
-    [enc setComputePipelineState:ext->pso_fwht];
+    [enc setComputePipelineState:kont_metal_active_pso_fwht(kont_metal_rt_get(), ext->pso_fwht)];
     [enc setBuffer:src   offset:0 atIndex:0];
     [enc setBuffer:signs offset:0 atIndex:1];
     [enc setBuffer:dst   offset:0 atIndex:2];

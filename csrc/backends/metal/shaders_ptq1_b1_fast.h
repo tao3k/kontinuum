@@ -64,76 +64,30 @@ inline float b4_tglut_dot16_h(threadgroup const half4* lut, uint w,
 }
 
 /* =========================================================================
- * 1A. Q2T B=1 FastCommodity TG-LUT GEMV (4SG = 128t, NR=2 -> 8 rows/TG)
- *     2.0 KB TG SRAM, zero barrier in K-loop, 100--157 GB/s on M2 Pro.
+ * 1A/1B. Parametric Q2T B=1 FastCommodity TG-LUT GEMV (2.0 KB TG SRAM):
+ *        <128, 2> = 4SG NR=2 (8 rows/TG, 100--157 GB/s);
+ *        < 64, 4> = 2SG NR=4 (8 rows/TG, 248320x5120 lm_head -> 164 GB/s!).
  * ========================================================================= */
-kernel void kont_msl_q2t_gemv_b1_tglut_4sg_nr2(
-    device const half4*    Ah [[buffer(0)]],
-    device const uint*     W  [[buffer(1)]],
-    device float*          C  [[buffer(2)]],
-    constant Q2tB1Params&  p  [[buffer(3)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint  tid  [[thread_index_in_threadgroup]],
-    uint  sgid [[simdgroup_index_in_threadgroup]],
-    uint  lane [[thread_index_in_simdgroup]])
-{
-    threadgroup half4 lut[256];
-    for (uint i = tid; i < 256u; i += 128u) lut[i] = b4_q2t_u8_to_h4(i);
+template <uint TG_THREADS, uint NR>
+static inline void kont_q2t_gemv_b1_tglut_impl(device const half4* Ah, device const uint* W,
+                                               device float* C, constant Q2tB1Params& p,
+                                               threadgroup half4* lut,
+                                               uint3 tgid, uint tid, uint sgid, uint lane) {
+    for (uint i = tid; i < 256u; i += TG_THREADS) lut[i] = b4_q2t_u8_to_h4(i);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    const uint rb = tgid.x * 8u + sgid * 2u;
-    const uint nb = p.nb;
-    const uint n_w = nb * 8u;
-    device const uint* w0 = W + ulong(rb) * ulong(n_w);
-    device const uint* w1 = w0 + ulong(n_w);
-    device const half* s0 = ((device const half*)W) + p.sc_off_h + ulong(rb) * ulong(nb);
-    device const half* s1 = s0 + ulong(nb);
-
-    float a0 = 0.0f, a1 = 0.0f;
-    for (uint wi = lane; wi < n_w; wi += 32u) {
-        uint blk = wi >> 3u;
-        half4 x0 = Ah[wi * 4u + 0u], x1 = Ah[wi * 4u + 1u];
-        half4 x2 = Ah[wi * 4u + 2u], x3 = Ah[wi * 4u + 3u];
-        if (rb < p.N)      a0 += float(s0[blk]) * float(b4_tglut_dot16_h(lut, w0[wi], x0, x1, x2, x3));
-        if (rb + 1u < p.N) a1 += float(s1[blk]) * float(b4_tglut_dot16_h(lut, w1[wi], x0, x1, x2, x3));
-    }
-    a0 = simd_sum(a0);
-    a1 = simd_sum(a1);
-    if (lane == 0u) {
-        if (rb < p.N)      C[rb]      = a0;
-        if (rb + 1u < p.N) C[rb + 1u] = a1;
-    }
-}
-
-/* =========================================================================
- * 1B. Q2T B=1 FastCommodity TG-LUT GEMV (2SG = 64t, NR=4 -> 8 rows/TG)
- *     Optimal for huge-N lm_head (248320x5120 -> 164 GB/s on M2 Pro!).
- * ========================================================================= */
-kernel void kont_msl_q2t_gemv_b1_tglut_2sg_nr4(
-    device const half4*    Ah [[buffer(0)]],
-    device const uint*     W  [[buffer(1)]],
-    device float*          C  [[buffer(2)]],
-    constant Q2tB1Params&  p  [[buffer(3)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint  tid  [[thread_index_in_threadgroup]],
-    uint  sgid [[simdgroup_index_in_threadgroup]],
-    uint  lane [[thread_index_in_simdgroup]])
-{
-    threadgroup half4 lut[256];
-    for (uint i = tid; i < 256u; i += 64u) lut[i] = b4_q2t_u8_to_h4(i);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    const uint rb = tgid.x * 8u + sgid * 4u;
-    const uint nb = p.nb;
-    const uint n_w = nb * 8u;
+    const uint rb = tgid.x * 8u + sgid * NR;
+    const uint nb = p.nb, n_w = nb * 8u;
     device const half* sc = ((device const half*)W) + p.sc_off_h;
-    float acc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float acc[NR];
+    #pragma unroll
+    for (uint r = 0u; r < NR; ++r) acc[r] = 0.0f;
     for (uint wi = lane; wi < n_w; wi += 32u) {
         uint blk = wi >> 3u;
         half4 x0 = Ah[wi * 4u + 0u], x1 = Ah[wi * 4u + 1u];
         half4 x2 = Ah[wi * 4u + 2u], x3 = Ah[wi * 4u + 3u];
         #pragma unroll
-        for (uint r = 0u; r < 4u; ++r) {
+        for (uint r = 0u; r < NR; ++r) {
             uint row = rb + r;
             if (row < p.N) {
                 uint w = W[ulong(row) * ulong(n_w) + ulong(wi)];
@@ -143,10 +97,28 @@ kernel void kont_msl_q2t_gemv_b1_tglut_2sg_nr4(
         }
     }
     #pragma unroll
-    for (uint r = 0u; r < 4u; ++r) {
+    for (uint r = 0u; r < NR; ++r) {
         float v = simd_sum(acc[r]);
         if (lane == 0u && rb + r < p.N) C[rb + r] = v;
     }
+}
+
+kernel void kont_msl_q2t_gemv_b1_tglut_4sg_nr2(
+    device const half4* Ah [[buffer(0)]], device const uint* W [[buffer(1)]],
+    device float* C [[buffer(2)]], constant Q2tB1Params& p [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup half4 lut[256];
+    kont_q2t_gemv_b1_tglut_impl<128u, 2u>(Ah, W, C, p, lut, tgid, tid, sgid, lane);
+}
+
+kernel void kont_msl_q2t_gemv_b1_tglut_2sg_nr4(
+    device const half4* Ah [[buffer(0)]], device const uint* W [[buffer(1)]],
+    device float* C [[buffer(2)]], constant Q2tB1Params& p [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup half4 lut[256];
+    kont_q2t_gemv_b1_tglut_impl<64u, 4u>(Ah, W, C, p, lut, tgid, tid, sgid, lane);
 }
 
 /* =========================================================================
