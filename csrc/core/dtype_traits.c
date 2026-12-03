@@ -109,8 +109,10 @@ static void dequant_q8_0_row(const void *src, float *dst, size_t n_elems) {
 
 static void dequant_q4_0_row(const void *src, float *dst, size_t n_elems) {
     /* Single-row split-SoA Q4_0 layout: [qs (n_elems/2 bytes, 16B aligned)] [scales (n_elems/32 f16)]. */
+    if (!src || !dst || n_elems == 0u || (n_elems & 31u) != 0u || n_elems > (size_t)UINT32_MAX) return;
     const uint8_t *base = (const uint8_t *)src;
     size_t qs_off = kont_q4_qs_bytes(1u, (uint32_t)n_elems);
+    if (qs_off == 0u) return;
     const uint32_t *qs = (const uint32_t *)base;
     const uint16_t *sc = (const uint16_t *)(base + qs_off);
     size_t n_blocks = n_elems / 32u;
@@ -209,7 +211,7 @@ static const float k_kont_mxfp4_e2m1_lut[16] = {
      0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f
 };
 
-float kont_e8m0_to_f32(uint8_t e) {
+static inline float e8m0_to_f32_inline(uint8_t e) {
     if (e == 255u) return 0.0f;
     uint32_t bits = (e == 0u) ? 0x00400000u : ((uint32_t)e << 23u);
     float f = 0.0f;
@@ -217,11 +219,15 @@ float kont_e8m0_to_f32(uint8_t e) {
     return f;
 }
 
+float kont_e8m0_to_f32(uint8_t e) {
+    return e8m0_to_f32_inline(e);
+}
+
 float kont_mxfp4_e2m1_to_f32(uint8_t nib) {
     return k_kont_mxfp4_e2m1_lut[nib & 0xFu];
 }
 
-uint8_t kont_pack_fp4_e2m1(float v) {
+static inline uint8_t pack_fp4_e2m1_inline(float v) {
     if (!isfinite(v)) return 0u;
     uint8_t sign = (v < 0.0f) ? 8u : 0u;
     float a = fabsf(v);
@@ -237,7 +243,11 @@ uint8_t kont_pack_fp4_e2m1(float v) {
     return (code == 0u) ? 0u : (uint8_t)(sign | code);
 }
 
-void kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17) {
+uint8_t kont_pack_fp4_e2m1(float v) {
+    return pack_fp4_e2m1_inline(v);
+}
+
+static inline void quantize_f32_to_mxfp4_block_inline(const float *xb, uint8_t *dst17) {
     float amax = 0.0f;
     for (uint32_t i = 0u; i < 32u; ++i) {
         if (isfinite(xb[i])) {
@@ -250,25 +260,44 @@ void kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17) {
         dst17[0] = 127u;
         return;
     }
-    int sh_exp = (int)ceilf(log2f(amax / 6.0f));
+    /* ADR-0050: exact bit-level IEEE-754 `ceil(log2(amax / 6.0f))` with
+     * fail-closed subnormal handling — eliminates libm `log2f` overhead AND
+     * avoids C11 UB `(int)ceilf(log2f(0.0f))` when `amax / 6.0f` flushes to 0. */
+    float ratio = amax / 6.0f;
+    int sh_exp = -127;
+    if (ratio > 0.0f && isfinite(ratio)) {
+        uint32_t rbits = 0u;
+        memcpy(&rbits, &ratio, sizeof(uint32_t));
+        uint32_t bexp = (rbits >> 23u) & 0xFFu;
+        uint32_t mant = rbits & 0x7FFFFFu;
+        if (bexp == 0u) {
+            sh_exp = (mant > 0x400000u) ? -126 : -127;
+        } else {
+            sh_exp = ((int)bexp - 127) + (mant != 0u ? 1 : 0);
+        }
+    }
     if (sh_exp < -127) sh_exp = -127;
     if (sh_exp >  125) sh_exp =  125;
     uint8_t e = (uint8_t)(sh_exp + 127);
-    float scale = kont_e8m0_to_f32(e);
+    float scale = e8m0_to_f32_inline(e);
     float inv_s = (scale > 0.0f) ? (1.0f / scale) : 0.0f;
     dst17[0] = e;
     for (uint32_t j = 0u; j < 16u; ++j) {
-        uint8_t q0 = kont_pack_fp4_e2m1(xb[j]       * inv_s);
-        uint8_t q1 = kont_pack_fp4_e2m1(xb[j + 16u] * inv_s);
+        uint8_t q0 = pack_fp4_e2m1_inline(xb[j]       * inv_s);
+        uint8_t q1 = pack_fp4_e2m1_inline(xb[j + 16u] * inv_s);
         dst17[1u + j] = (uint8_t)((q0 & 0xFu) | ((q1 & 0xFu) << 4u));
     }
+}
+
+void kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17) {
+    quantize_f32_to_mxfp4_block_inline(xb, dst17);
 }
 
 void kont_dequant_mxfp4_row(const void *src, float *dst, size_t n_elems) {
     const uint8_t *p = (const uint8_t *)src;
     size_t nb = n_elems / 32u;
     for (size_t b = 0u; b < nb; ++b) {
-        float s = kont_e8m0_to_f32(p[0]);
+        float s = e8m0_to_f32_inline(p[0]);
         const uint8_t *qs = p + 1u;
         float *y = dst + b * 32u;
         for (uint32_t j = 0u; j < 16u; ++j) {
@@ -378,7 +407,8 @@ void kont_dequant_ptq1_0_row(const void *src, float *dst, size_t n_elems) {
 int32_t kont_fwht_f32(const float *x, const float *signs, float *out,
                       uint32_t B, uint32_t width, uint32_t block, int32_t inverse) {
     if (!x || !out || B == 0u || width == 0u || block == 0u) return 0;
-    if ((block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
+    /* ADR-0050: cap `block <= 2^20` so `step = len << 1u` & `i += step` never wrap `uint32_t`. */
+    if (block > (1u << 20) || (block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
     const float inv_sqrt = 1.0f / sqrtf((float)block);
     const uint32_t n_blk = width / block;
     for (uint32_t r = 0u; r < B; ++r) {
@@ -426,16 +456,62 @@ static const kont_dtype_traits_t g_dtype_traits[KONT_DTYPE_COUNT] = {
     [KONT_DTYPE_Q8_0]     = { KONT_DTYPE_Q8_0,     "q8_0",    32u,  34u,  16u, 1u, 1u, dequant_q8_0_row },
     [KONT_DTYPE_Q4_K_M]   = { KONT_DTYPE_Q4_K_M,   "q4_k_m", 256u, 144u,  16u, 1u, 1u, kont_dequant_q4_k_row },
     [KONT_DTYPE_Q6_K]     = { KONT_DTYPE_Q6_K,     "q6_k",   256u, 210u,  16u, 1u, 1u, kont_dequant_q6_k_row },
-    [KONT_DTYPE_AWQ_INT4] = { KONT_DTYPE_AWQ_INT4, "awq_int4", 128u, 72u, 16u, 1u, 1u, dequant_unimplemented_row },
+    /* ADR-0050: fail-closed Audit0ULP custody — unimplemented dequantizer MUST NOT claim 0-ULP! */
+    [KONT_DTYPE_AWQ_INT4] = { KONT_DTYPE_AWQ_INT4, "awq_int4", 128u, 72u, 16u, 1u, 0u, dequant_unimplemented_row },
     [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, kont_dequant_mxfp4_row },
     [KONT_DTYPE_PTQ1_0]   = { KONT_DTYPE_PTQ1_0,   "ptq1_0", 128u,  28u,  16u, 1u, 1u, kont_dequant_ptq1_0_row }
 };
 
 size_t kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols) {
+    if (rows == 0u || cols == 0u) return 0u;
     if (dtype == KONT_DTYPE_Q4_0) return kont_q4_matrix_bytes(rows, cols);
     const kont_dtype_traits_t *tr = kont_dtype_traits(dtype);
-    if (!tr || tr->block_elems == 0u || (cols % tr->block_elems) != 0u) return 0u;
-    return (size_t)rows * ((size_t)cols / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+    if (!tr || tr->block_elems == 0u || tr->block_bytes == 0u || (cols % tr->block_elems) != 0u) return 0u;
+    size_t blocks_per_row = (size_t)(cols / tr->block_elems);
+    if (blocks_per_row > SIZE_MAX / (size_t)tr->block_bytes) return 0u;
+    size_t row_bytes = blocks_per_row * (size_t)tr->block_bytes;
+    if ((size_t)rows > SIZE_MAX / row_bytes) return 0u;
+    return (size_t)rows * row_bytes;
+}
+
+uint64_t kont_dtype_matrix_bytes_u64(int32_t dtype_int, uint32_t rows, uint32_t cols) {
+    if (dtype_int < 0 || dtype_int >= (int32_t)KONT_DTYPE_COUNT) return 0ULL;
+    return (uint64_t)kont_dtype_matrix_bytes((kont_dtype_t)dtype_int, rows, cols);
+}
+
+/* Lock-free stateless multi-row FP32 -> OCP MXFP4 quantizer over `[row_lo, row_hi)`
+ * for zero-allocation persistent-pool True-SMP weight packing (ADR-0050). */
+int32_t kont_dtype_quant_mxfp4_rows_f32(const float *src_f32, uint8_t *dst_u8,
+                                        uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+    if (!src_f32 || !dst_u8 || row_lo > row_hi || cols == 0u || (cols & 31u) != 0u) return 0;
+    const uint32_t nb = cols / 32u;
+    const size_t row_bytes = (size_t)nb * 17u;
+    for (uint32_t r = row_lo; r < row_hi; ++r) {
+        const float *xrow = src_f32 + (size_t)r * (size_t)cols;
+        uint8_t     *drow = dst_u8 + (size_t)r * row_bytes;
+        for (uint32_t b = 0u; b < nb; ++b) {
+            quantize_f32_to_mxfp4_block_inline(xrow + (size_t)b * 32u, drow + (size_t)b * 17u);
+        }
+    }
+    return 1;
+}
+
+/* Lock-free stateless multi-row universal dtype -> FP32 dequantizer over `[row_lo, row_hi)`
+ * (ADR-0050): rejects unimplemented dtypes (`AWQ_INT4`) and `Q4_0` matrix-level split-SoA
+ * fail-closed; safe for concurrent disjoint True-SMP row ranges. */
+int32_t kont_dtype_dequant_rows_f32(int32_t dtype_int, const uint8_t *src_u8, float *dst_f32,
+                                    uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+    if (!src_u8 || !dst_f32 || row_lo > row_hi || cols == 0u) return 0;
+    if (dtype_int < 0 || dtype_int >= (int32_t)KONT_DTYPE_COUNT) return 0;
+    kont_dtype_t dt = (kont_dtype_t)dtype_int;
+    if (dt == KONT_DTYPE_AWQ_INT4 || dt == KONT_DTYPE_Q4_0) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits(dt);
+    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u || (cols % tr->block_elems) != 0u) return 0;
+    const size_t row_bytes = (size_t)(cols / tr->block_elems) * (size_t)tr->block_bytes;
+    for (uint32_t r = row_lo; r < row_hi; ++r) {
+        tr->dequant_row_f32(src_u8 + (size_t)r * row_bytes, dst_f32 + (size_t)r * (size_t)cols, (size_t)cols);
+    }
+    return 1;
 }
 
 const kont_dtype_traits_t *kont_dtype_traits(kont_dtype_t dtype) {

@@ -13,6 +13,7 @@
         :tao3k/kontinuum/models/oracles/spec-batch-oracles
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/smp-quant
         :tao3k/kontinuum/csrc/ffi)
 (export models-spec-test)
 
@@ -765,5 +766,111 @@
                 spec-sh
                 name: 'smp-multishard-plas-w1-eq-w4-parity
                 cases: 80 seed: 20260492)))
+        (shutdown-default-smp-pool!)
+        (require-passed rep)))
+
+    (test-case "ADR-0050 PBT: Bidirectional Scheme-vs-C11 12-dtype sizing, AWQ 0-ULP reject, subnormal MXFP4 & FWHT cap (80 cases)"
+      (let* ((gen-dt
+              (gen.generator-sequence
+                (list (gen.generator-integer-range -1 12)   ;; dtype (-1..12 including OOB)
+                      (gen.generator-integer-range 0 64)    ;; rows (incl 0)
+                      (gen.generator-integer-range 0 512)   ;; cols (incl misaligned & 0)
+                      (gen.generator-integer-range 1 500)))) ;; seed
+             (spec-dt
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-dt
+                (lambda (tup)
+                  (let* ((dt (list-ref tup 0))
+                         (r  (list-ref tup 1))
+                         (c  (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (c-bytes (c-kont-dtype-matrix-bytes dt r c))
+                         (o-bytes (oracle-dtype-matrix-bytes dt r c))
+                         ;; Concrete 64-bit overflow F32: 0xFFFFFFFF x 0xFFFFFFFF x 4 > UINT64_MAX -> 0
+                         (ov-ok (= (c-kont-dtype-matrix-bytes 0 #xffffffff #xffffffff) 0))
+                         ;; Audit0ULP custody: AWQ_INT4 (9) MUST NOT advertise 0-ULP support
+                         (awq-ok (= (c-kont-dtype-supports-0ulp 9) 0))
+                         (mxfp4-ok (= (c-kont-dtype-supports-0ulp 10) 1))
+                         ;; Subnormal MXFP4 guard: 1.0e-45f -> E8M0 code == 0 (never 255 NaN), finite dequant
+                         (sub-src (make-f32vector 32 1.0e-45))
+                         (sub-dst (make-u8vector 17 255))
+                         (sub-deq (make-f32vector 32 0.0))
+                         (q-ok (= (c-kont-dtype-quant-mxfp4-rows-f32 sub-src sub-dst 0 1 32) 1))
+                         (d-ok (= (c-kont-dtype-dequant-rows-f32 10 sub-dst sub-deq 0 1 32) 1))
+                         (e-code (u8vector-ref sub-dst 0))
+                         (e-oracle (oracle-mxfp4-shared-exp-safe 1.0e-45))
+                         (deq-fin (finite? (f32vector-ref sub-deq (fxmodulo sd 32))))
+                         ;; FWHT block-cap guard: block = 2^21 > 2^20 rejected fail-closed by both C11 & oracle
+                         (fw-x (make-f32vector 4 1.0))
+                         (fw-s (make-f32vector 4 1.0))
+                         (fw-o (make-f32vector 4 0.0))
+                         (big-blk (arithmetic-shift 1 21))
+                         (fw-rej-ok (and (not (oracle-fwht-block-valid? big-blk big-blk))
+                                         (= (c-kont-fwht-f32 fw-x fw-s fw-o 1 big-blk big-blk 0) 0)
+                                         (oracle-fwht-block-valid? 4 4)
+                                         (= (c-kont-fwht-f32 fw-x fw-s fw-o 1 4 4 0) 1))))
+                    (and (= c-bytes o-bytes)
+                         ov-ok awq-ok mxfp4-ok q-ok d-ok
+                         (= e-code e-oracle)
+                         (= e-code 0)
+                         deq-fin fw-rej-ok)))
+                spec-dt
+                name: 'scheme-vs-c11-12dtype-awq-mxfp4-fwht-guard
+                cases: 80 seed: 20260501)))
+        (require-passed rep)))
+
+    (test-case "ADR-0050 PBT: Persistent-pool SMP MXFP4 quant & dequant W1==W4 parity & AWQ/Q4_0 fail-closed (80 cases)"
+      (let* ((gen-sq
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 32 48)   ;; rows (with cols >= 2048 -> >= 65536 triggers SMP)
+                      (gen.generator-integer-range 64 80)   ;; nb blocks of 32 (cols = 2048..2560)
+                      (gen.generator-integer-range 1 500)))) ;; seed
+             (spec-sq
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 3)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-sq
+                (lambda (tup)
+                  (let* ((rows (list-ref tup 0))
+                         (nb   (list-ref tup 1))
+                         (cols (fx* nb 32))
+                         (sd   (list-ref tup 2))
+                         (n-f32 (fx* rows cols))
+                         (n-u8  (fx* rows (fx* nb 17)))
+                         (src (make-f32vector n-f32 0.0))
+                         (q1  (make-u8vector n-u8 0))
+                         (q4  (make-u8vector n-u8 0))
+                         (d1  (make-f32vector n-f32 0.0))
+                         (d4  (make-f32vector n-f32 0.0)))
+                    ;; Fill sparse deterministic spots + subnormal sentinel to keep 80 cases fast
+                    (let lp ((i 0))
+                      (when (fx< i n-f32)
+                        (f32vector-set! src i
+                          (if (fx= (fxand i 255) 0)
+                            1.0e-44
+                            (fl/ (exact->inexact (fx- (fxmodulo (fx+ sd i) 129) 64)) 16.0)))
+                        (lp (fx+ i 17))))
+                    (let* ((rq1 (smp-parallel-quant-mxfp4-rows! src q1 rows cols 1))
+                           (rq4 (smp-parallel-quant-mxfp4-rows! src q4 rows cols 4))
+                           (rd1 (smp-parallel-dequant-rows-f32! 10 q1 d1 rows cols 1))
+                           (rd4 (smp-parallel-dequant-rows-f32! 10 q4 d4 rows cols 4))
+                           ;; Reject AWQ_INT4 (9) & split-SoA Q4_0 (2) fail-closed
+                           (rej-awq (= (smp-parallel-dequant-rows-f32! 9 q1 d1 rows cols 4) 0))
+                           (rej-q4  (= (smp-parallel-dequant-rows-f32! 2 q1 d1 rows cols 4) 0))
+                           (hq1 (c-kont-format-fnv64-span-u8 q1 0 n-u8))
+                           (hq4 (c-kont-format-fnv64-span-u8 q4 0 n-u8)))
+                      (and (= rq1 1) (= rq4 1) (= rd1 1) (= rd4 1)
+                           rej-awq rej-q4
+                           (= hq1 hq4)
+                           (equal? q1 q4)
+                           (= (f32vector-ref d1 0) (f32vector-ref d4 0))
+                           (= (f32vector-ref d1 (fx- n-f32 1)) (f32vector-ref d4 (fx- n-f32 1)))))))
+                spec-sq
+                name: 'smp-quant-mxfp4-w1-eq-w4-parity
+                cases: 80 seed: 20260502)))
         (shutdown-default-smp-pool!)
         (require-passed rep)))))

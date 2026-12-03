@@ -63,6 +63,10 @@
   c-kont-container-check-mxfp4-pair
   c-kont-lineage-build-plan-flat
   c-kont-plas-step-arrays
+  c-kont-dtype-matrix-bytes
+  c-kont-dtype-supports-0ulp
+  c-kont-dtype-quant-mxfp4-rows-f32
+  c-kont-dtype-dequant-rows-f32
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -142,6 +146,10 @@
   c-kont-container-check-mxfp4-pair
   c-kont-lineage-build-plan-flat
   c-kont-plas-step-arrays
+  c-kont-dtype-matrix-bytes
+  c-kont-dtype-supports-0ulp
+  c-kont-dtype-quant-mxfp4-rows-f32
+  c-kont-dtype-dequant-rows-f32
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -355,6 +363,41 @@
       ___CAST(uint32_t *, ___BODY_AS(out_u32, ___tU32VECTOR)) + out_off,
       eff_cap);
   }")
+  (c-declare "static int32_t kont_dtype_supports_0ulp_int_shim(int32_t dt) {
+    if (dt < 0 || dt >= (int32_t)KONT_DTYPE_COUNT) return 0;
+    return kont_dtype_supports_0ulp((kont_dtype_t)dt);
+  }")
+  (c-declare "static int32_t kont_dtype_quant_mxfp4_rows_f32_shim(___SCMOBJ src_f32, ___SCMOBJ dst_u8, uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+    if (row_lo > row_hi || cols == 0u || (cols & 31u) != 0u) return 0;
+    size_t need_f32 = (size_t)row_hi * (size_t)cols;
+    size_t need_u8  = (size_t)row_hi * (size_t)(cols / 32u) * 17u;
+    if ((size_t)___F32VECTORSIZE(src_f32) < need_f32 ||
+        (size_t)___U8VECTORSIZE(dst_u8) < need_u8) return 0;
+    return kont_dtype_quant_mxfp4_rows_f32(
+      ___CAST(const float *, ___BODY_AS(src_f32, ___tF32VECTOR)),
+      ___CAST(uint8_t *,     ___BODY_AS(dst_u8,  ___tU8VECTOR)),
+      row_lo, row_hi, cols);
+  }")
+  (c-declare "static int32_t kont_dtype_dequant_rows_f32_shim(int32_t dt, ___SCMOBJ src_u8, ___SCMOBJ dst_f32, uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+    if (row_lo > row_hi || cols == 0u) return 0;
+    if (row_lo == row_hi) {
+      return kont_dtype_dequant_rows_f32(
+        dt,
+        ___CAST(const uint8_t *, ___BODY_AS(src_u8,  ___tU8VECTOR)),
+        ___CAST(float *,         ___BODY_AS(dst_f32, ___tF32VECTOR)),
+        row_lo, row_hi, cols);
+    }
+    uint64_t need_u8 = kont_dtype_matrix_bytes_u64(dt, row_hi, cols);
+    size_t need_f32  = (size_t)row_hi * (size_t)cols;
+    if (need_u8 == 0ULL ||
+        (uint64_t)___U8VECTORSIZE(src_u8) < need_u8 ||
+        (size_t)___F32VECTORSIZE(dst_f32) < need_f32) return 0;
+    return kont_dtype_dequant_rows_f32(
+      dt,
+      ___CAST(const uint8_t *, ___BODY_AS(src_u8,  ___tU8VECTOR)),
+      ___CAST(float *,         ___BODY_AS(dst_f32, ___tF32VECTOR)),
+      row_lo, row_hi, cols);
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
@@ -419,6 +462,10 @@
               c-kont-container-check-mxfp4-pair
               c-kont-lineage-build-plan-flat
               c-kont-plas-step-arrays
+              c-kont-dtype-matrix-bytes
+              c-kont-dtype-supports-0ulp
+              c-kont-dtype-quant-mxfp4-rows-f32
+              c-kont-dtype-dequant-rows-f32
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -496,6 +543,10 @@
   (define c-kont-container-check-mxfp4-pair (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32) int32 "kont_container_check_mxfp4_pair"))
   (define c-kont-lineage-build-plan-flat (c-lambda (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_lineage_build_plan_flat_shim"))
   (define c-kont-plas-step-arrays (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_plas_step_arrays_shim"))
+  (define c-kont-dtype-matrix-bytes (c-lambda (int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_dtype_matrix_bytes_u64"))
+  (define c-kont-dtype-supports-0ulp (c-lambda (int32) int32 "kont_dtype_supports_0ulp_int_shim"))
+  (define c-kont-dtype-quant-mxfp4-rows-f32 (c-lambda (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_quant_mxfp4_rows_f32_shim"))
+  (define c-kont-dtype-dequant-rows-f32 (c-lambda (int32 scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_dequant_rows_f32_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

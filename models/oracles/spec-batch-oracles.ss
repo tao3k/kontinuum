@@ -18,7 +18,10 @@
         oracle-st-shard-filename-safe?
         oracle-gguf-align-up
         oracle-format-fnv64-span-u8
-        oracle-plas-step)
+        oracle-plas-step
+        oracle-dtype-matrix-bytes
+        oracle-mxfp4-shared-exp-safe
+        oracle-fwht-block-valid?)
 
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
@@ -297,3 +300,68 @@
                            (better? e (vector-ref next best))))
                 (find (fx+ i 1) i)
                 (find (fx+ i 1) best)))))))))
+
+;; Exact pure-Scheme 12-dtype matrix byte-size oracle matching
+;; `kont_dtype_matrix_bytes` / `kont_dtype_matrix_bytes_u64`
+;; (`csrc/core/dtype_traits.c` + `csrc/core/kont_internal.h`, ADR-0050).
+;; Returns `0` fail-closed on invalid dtype, zero dims, misaligned `cols`, or
+;; 64-bit overflow (`> 2^64 - 1`).
+(def (oracle-dtype-matrix-bytes (dtype-int : :fixnum)
+                                (rows : :integer)
+                                (cols : :integer)) => :integer
+  (let ((max-u64 #xffffffffffffffff))
+    (if (or (<= rows 0) (<= cols 0) (< dtype-int 0) (>= dtype-int 12))
+      0
+      (if (fx= dtype-int 2)
+        ;; Q4_0 split-SoA: align16(rows * (cols / 2)) + rows * (cols / 32) * 2
+        (if (not (= (remainder cols 32) 0))
+          0
+          (let* ((raw-qs (* rows (quotient cols 2)))
+                 (qs-aligned (bitwise-and (+ raw-qs 15) (bitwise-not 15)))
+                 (scales (* rows (quotient cols 32) 2))
+                 (total (+ qs-aligned scales)))
+            (if (> total max-u64) 0 total)))
+        (let-values (((be bb)
+                      (case dtype-int
+                        ((0)  (values 1 4))     ;; F32
+                        ((1)  (values 1 2))     ;; F16
+                        ((3)  (values 1 2))     ;; BF16
+                        ((4)  (values 1 1))     ;; FP8_E4M3
+                        ((5)  (values 1 1))     ;; FP8_E5M2
+                        ((6)  (values 32 34))   ;; Q8_0
+                        ((7)  (values 256 144)) ;; Q4_K_M
+                        ((8)  (values 256 210)) ;; Q6_K
+                        ((9)  (values 128 72))  ;; AWQ_INT4
+                        ((10) (values 32 17))   ;; MXFP4
+                        ((11) (values 128 28))  ;; PTQ1_0
+                        (else (values 0 0)))))
+          (if (or (fx= be 0) (not (= (remainder cols be) 0)))
+            0
+            (let ((total (* rows (quotient cols be) bb)))
+              (if (> total max-u64) 0 total))))))))
+
+;; Exact pure-Scheme OCP MXFP4 E8M0 shared-exponent oracle matching
+;; `kont_quantize_f32_to_mxfp4_block` (ADR-0050): guards subnormal underflow
+;; (`amax / 6.0 <= 0.0`) so the biased E8M0 exponent code always lies in `[0..252]`.
+(def (oracle-mxfp4-shared-exp-safe (amax : :real)) => :fixnum
+  (let ((a (exact->inexact amax)))
+    (cond
+     ((or (not (finite? a)) (<= a 0.0)) 127)
+     (else
+      (let ((ratio (/ a 6.0)))
+        (if (or (not (finite? ratio)) (<= ratio 0.0))
+          0
+          (let* ((sh (inexact->exact (ceiling (/ (log ratio) (log 2.0)))))
+                 (clamped (max -127 (min 125 sh))))
+            (+ clamped 127))))))))
+
+;; Exact pure-Scheme FWHT block-size guard oracle matching `kont_fwht_f32`
+;; (`csrc/core/dtype_traits.c`, ADR-0050): `width > 0`, `1 <= block <= 2^20`,
+;; power of two, and `width % block == 0`.
+(def (oracle-fwht-block-valid? (width : :integer)
+                               (block : :integer)) => :boolean
+  (and (> width 0)
+       (> block 0)
+       (<= block (arithmetic-shift 1 20))
+       (= (bitwise-and block (- block 1)) 0)
+       (= (remainder width block) 0)))

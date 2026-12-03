@@ -43,6 +43,7 @@
     "models/oracles/frontier-tier3-and-cuda-oracles"
     "server/smp-pool"
     "server/smp-prep"
+    "server/smp-quant"
     "server/route-contract"
     "server/http-json"
     "server/sampler-config"

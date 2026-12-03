@@ -42,11 +42,18 @@ extern "C" {
  *   [qs_bytes .. total-1]:  N * (K / 32) IEEE-754 FP16 scales (2B per 32-weight block)
  * `K` must be a multiple of 32 for 128-bit coalesced GPU loads. */
 static inline size_t kont_q4_qs_bytes(uint32_t N, uint32_t K) {
-    size_t raw = (size_t)N * ((size_t)K / 2u);
+    if (N == 0u || K == 0u || (K & 31u) != 0u) return 0u;
+    size_t half_k = (size_t)(K / 2u);
+    if ((size_t)N > (SIZE_MAX - 15u) / half_k) return 0u;
+    size_t raw = (size_t)N * half_k;
     return (raw + 15u) & ~(size_t)15u;
 }
 static inline size_t kont_q4_matrix_bytes(uint32_t N, uint32_t K) {
-    return kont_q4_qs_bytes(N, K) + (size_t)N * ((size_t)K / 32u) * sizeof(uint16_t);
+    size_t qs = kont_q4_qs_bytes(N, K);
+    if (qs == 0u) return 0u;
+    size_t nb = (size_t)(K / 32u);
+    if ((size_t)N > (SIZE_MAX - qs) / (nb * sizeof(uint16_t))) return 0u;
+    return qs + (size_t)N * nb * sizeof(uint16_t);
 }
 
 typedef struct {

@@ -509,6 +509,11 @@ int32_t       kont_plas_step_arrays(uint32_t n_progs,
                                     int32_t use_plas,
                                     uint32_t *out_picked,
                                     uint32_t out_cap);
+uint64_t      kont_dtype_matrix_bytes_u64(int32_t dtype_int, uint32_t rows, uint32_t cols);
+int32_t       kont_dtype_quant_mxfp4_rows_f32(const float *src_f32, uint8_t *dst_u8,
+                                              uint32_t row_lo, uint32_t row_hi, uint32_t cols);
+int32_t       kont_dtype_dequant_rows_f32(int32_t dtype_int, const uint8_t *src_u8, float *dst_f32,
+                                          uint32_t row_lo, uint32_t row_hi, uint32_t cols);
 uint32_t      kont_plas_last_picked_count(const kont_plas_t *sched);
 uint32_t      kont_plas_last_picked_at(const kont_plas_t *sched, uint32_t idx);
 uint32_t      kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_agents, uint32_t budget);
