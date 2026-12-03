@@ -332,6 +332,8 @@ They count B twice, admit a late merge, drop A's joined deadline, reuse a
 cancelled generation, reopen a committed command, or suppress solo fallback.
 [[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt][Finite models and adversarial fixtures]] · [[file:../just/proofs.just::verify-27b-weight-paths:][Verification entry point]]
 
+Stage XV-2 enables fused raw PTQ1 projections on the Audit0ULP path without a Q2T sidecar. When the dispatch table already selects fused SwiGLU for the comparison, the incremental saving from enabling fusion is zero. Combining two four-row commands can still remove one logical tile sweep if both are ready, fit the deadline and would otherwise run as separate commands. The cold-tail result depends on certified page ownership and the memory target. [[file:../../benchmarks/qwen38-27b-baselines.org::Stage XV-1 & XV-2][Stage XV baseline and observed regimes]]
+
 The Stage XIV M2 Pro table gives 0.534 to 0.205 ms for a single
 17,408-by-5,120 gate/up-shaped projection. Its 2.60× is an operator result.
 The table also gives times for partial-layer runs and rates projected to 64
