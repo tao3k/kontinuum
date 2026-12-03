@@ -154,9 +154,14 @@ int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx);
 int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
 int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq);
 uint32_t kont_arena_high_water_live_index(const kont_arena_t *arena);
+uint64_t kont_mincore_resident_bytes(const void *base, size_t size);
+uint64_t kont_madvise_dontneed_range(const void *base, size_t size);
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 void kont_metal_reclaim_idle_gpu_mem(void *bctx);
 uint64_t kont_metal_q2t_mmap_bytes(const void *bctx);
+uint64_t kont_metal_mmap_resident_bytes(const void *bctx);
+uint64_t kont_metal_advise_cold_weights(void *bctx, int32_t level);
+uint64_t kont_metal_looped_zero_copy_bytes(const void *bctx);
 #endif
 
 struct kont_bitset {

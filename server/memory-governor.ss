@@ -1,0 +1,288 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Closed-Loop 3-Tier Unified Memory Stability Governor (`server/memory-governor.ss`):
+;;;   Keeps 27B model serving strictly inside a 4G--5G (`4096--5120 MB`) unified
+;;;   memory stability envelope without sawtooth spikes or macOS Jetsam kills.
+;;;
+;;;   1. Budget-Aware Startup Pool Sizing (`compute-budgeted-pool-caps`):
+;;;      Caps decoupled SSM pool slots and paged KV arena blocks proportionally
+;;;      inside `KONTINUUM_MAX_MEM_MB` so worst-case burst commitment never starves
+;;;      active weight pages.
+;;;   2. Honest True Unified RAM Probe (`sample-unified-memory-mb`):
+;;;      Combines `phys_footprint` (`c-kont-process-rss-kb`) with live POSIX
+;;;      `mincore()` resident clean `mmap` weight pages (`c-kont-engine-mmap-resident-kb`).
+;;;   3. 3-Tier Closed-Loop Reclamation & Fail-Closed Backpressure:
+;;;        - normal   (< soft 80%): zero hot-path overhead (probe throttled)
+;;;        - soft     (>= 80%):     sweep expired sessions + idle GPU/SSM reclaim
+;;;                                 + drop redundant raw `.gguf` pages under `.q2t`
+;;;                                 + offload cold cached KV to DRAM
+;;;        - hard     (>= 92%):     evict all idle sessions/spines + drain & advise
+;;;                                 `MADV_DONTNEED` on cold file-backed weight pages
+;;;                                 + throttle non-urgent admission
+;;;        - critical (>= 98%):     full hard reclaim + fail-closed HTTP 503
+;;;                                 backpressure instead of OOM/Jetsam termination.
+;;;
+;;; Strictly ZERO `Any` / `:t` types, ZERO `(thread-sleep!`.
+
+(import :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering)
+
+(export reset-memory-governor!
+        configure-memory-governor!
+        compute-budgeted-pool-caps
+        evaluate-memory-pressure-level
+        memory-governor-budget-mb
+        memory-governor-pressure-level
+        memory-governor-admit-allowed?
+        memory-governor-set-test-probe!
+        memory-governor-tick!
+        memory-governor-record-reject!
+        memory-governor-metrics)
+
+;; Pressure level integer encoding for lock-free atomic reads from HTTP handlers:
+;;   0 = normal, 1 = soft, 2 = hard, 3 = critical
+(def %gov-budget-mb      (make-atomic-fxbox 0))
+(def %gov-soft-pct       (make-atomic-fxbox 80))
+(def %gov-hard-pct       (make-atomic-fxbox 92))
+(def %gov-crit-pct       (make-atomic-fxbox 98))
+(def %gov-probe-ms       (make-atomic-fxbox 250))
+(def %gov-level          (make-atomic-fxbox 0))
+(def %gov-phys-mb        (make-atomic-fxbox 0))
+(def %gov-mmap-res-mb    (make-atomic-fxbox 0))
+(def %gov-unified-mb     (make-atomic-fxbox 0))
+(def %gov-last-probe-ms  (box 0))
+(def %gov-soft-triggers  (make-atomic-fxbox 0))
+(def %gov-hard-triggers  (make-atomic-fxbox 0))
+(def %gov-crit-triggers  (make-atomic-fxbox 0))
+(def %gov-crit-rejects   (make-atomic-fxbox 0))
+(def %gov-idle-reclaims  (make-atomic-fxbox 0))
+(def %gov-advised-kb     (box 0))
+(def %gov-test-probe-fn  (box #f))
+
+(def (pressure-code->string (code : :fixnum))
+  => :string
+  (cond ((fx= code 1) "soft")
+        ((fx= code 2) "hard")
+        ((fx>= code 3) "critical")
+        (else "normal")))
+
+(def (reset-memory-governor!)
+  => :void
+  (atomic-fxbox-set! %gov-budget-mb 0 (memory-order release))
+  (atomic-fxbox-set! %gov-soft-pct 80 (memory-order release))
+  (atomic-fxbox-set! %gov-hard-pct 92 (memory-order release))
+  (atomic-fxbox-set! %gov-crit-pct 98 (memory-order release))
+  (atomic-fxbox-set! %gov-probe-ms 250 (memory-order release))
+  (atomic-fxbox-set! %gov-level 0 (memory-order release))
+  (atomic-fxbox-set! %gov-phys-mb 0 (memory-order release))
+  (atomic-fxbox-set! %gov-mmap-res-mb 0 (memory-order release))
+  (atomic-fxbox-set! %gov-unified-mb 0 (memory-order release))
+  (set-box! %gov-last-probe-ms 0)
+  (atomic-fxbox-set! %gov-soft-triggers 0 (memory-order release))
+  (atomic-fxbox-set! %gov-hard-triggers 0 (memory-order release))
+  (atomic-fxbox-set! %gov-crit-triggers 0 (memory-order release))
+  (atomic-fxbox-set! %gov-crit-rejects 0 (memory-order release))
+  (atomic-fxbox-set! %gov-idle-reclaims 0 (memory-order release))
+  (set-box! %gov-advised-kb 0)
+  (set-box! %gov-test-probe-fn #f)
+  (void))
+
+(def (configure-memory-governor! (budget-mb : :fixnum)
+                                 (soft-pct : :fixnum := 0)
+                                 (hard-pct : :fixnum := 0)
+                                 (crit-pct : :fixnum := 0)
+                                 (probe-ms : :fixnum := 0))
+  => :void
+  (let* ((eff-soft (let ((v (if (fx> soft-pct 0) soft-pct (env-int "KONTINUUM_MEM_SOFT_PCT" 80))))
+                     (fxmax 50 (fxmin 95 v))))
+         (eff-hard (let ((v (if (fx> hard-pct 0) hard-pct (env-int "KONTINUUM_MEM_HARD_PCT" 92))))
+                     (fxmax (fx+ eff-soft 1) (fxmin 98 v))))
+         (eff-crit (let ((v (if (fx> crit-pct 0) crit-pct (env-int "KONTINUUM_MEM_CRIT_PCT" 98))))
+                     (fxmax (fx+ eff-hard 1) (fxmin 100 v))))
+         (eff-pms  (let ((v (if (fx> probe-ms 0) probe-ms (env-int "KONTINUUM_MEM_PROBE_MS" 250))))
+                     (fxmax 10 (fxmin 5000 v)))))
+    (atomic-fxbox-set! %gov-budget-mb (fxmax 0 budget-mb) (memory-order release))
+    (atomic-fxbox-set! %gov-soft-pct eff-soft (memory-order release))
+    (atomic-fxbox-set! %gov-hard-pct eff-hard (memory-order release))
+    (atomic-fxbox-set! %gov-crit-pct eff-crit (memory-order release))
+    (atomic-fxbox-set! %gov-probe-ms eff-pms (memory-order release))
+    (atomic-fxbox-set! %gov-level 0 (memory-order release))
+    (set-box! %gov-last-probe-ms 0))
+  (void))
+
+(def (memory-governor-set-test-probe! fn)
+  => :void
+  (set-box! %gov-test-probe-fn fn)
+  (void))
+
+(def (memory-governor-budget-mb)
+  => :fixnum
+  (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
+
+(def (memory-governor-pressure-level)
+  => :string
+  (pressure-code->string (atomic-fxbox-ref %gov-level (memory-order acquire))))
+
+(def (memory-governor-admit-allowed?)
+  => :boolean
+  (let ((budget (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
+        (lvl    (atomic-fxbox-ref %gov-level (memory-order acquire))))
+    (or (fx<= budget 0) (fx< lvl 3))))
+
+(def (memory-governor-record-reject!)
+  => :void
+  (atomic-fxbox-fetch-add! %gov-crit-rejects 1 (memory-order relaxed))
+  (void))
+
+;;; Pure watermark classifier: returns 0 (normal), 1 (soft), 2 (hard), 3 (critical).
+(def (evaluate-memory-pressure-level (true-unified-mb : :fixnum)
+                                     (budget-mb : :fixnum)
+                                     (soft-pct : :fixnum := 80)
+                                     (hard-pct : :fixnum := 92)
+                                     (crit-pct : :fixnum := 98))
+  => :fixnum
+  (if (fx<= budget-mb 0)
+    0
+    (let* ((pct (quotient (* true-unified-mb 100) budget-mb)))
+      (cond ((>= pct crit-pct) 3)
+            ((>= pct hard-pct) 2)
+            ((>= pct soft-pct) 1)
+            (else 0)))))
+
+;;; Budget-aware startup auto-sizing for 27B 4G--5G deployment envelopes:
+;;; returns `(values capped-arena-blocks capped-ssm-slots)`.
+;;; When `max-mem-mb > 0`, reserves <= 20% of budget for dynamic KV + decoupled
+;;; SSM burst state (split 50/50 when SSM is decoupled), keeping >= 80% headroom
+;;; for active weight pages and scratch without violating minimum context floors.
+(def (compute-budgeted-pool-caps (max-mem-mb : :fixnum)
+                                 (ssm-decoupled : :fixnum)
+                                 (kv-bytes : :fixnum)
+                                 (ssm-slot-bytes : :fixnum)
+                                 (raw-arena-blocks : :fixnum)
+                                 (raw-ssm-slots : :fixnum)
+                                 (min-ctx-blks : :fixnum))
+  (if (fx<= max-mem-mb 0)
+    (values raw-arena-blocks raw-ssm-slots)
+    (let* ((dyn-budget-bytes (* (quotient (* max-mem-mb 20) 100) 1024 1024))
+           (kv-budget-bytes  (if (fx= ssm-decoupled 1)
+                               (quotient dyn-budget-bytes 2)
+                               dyn-budget-bytes))
+           (ssm-budget-bytes (if (fx= ssm-decoupled 1)
+                               (quotient dyn-budget-bytes 2)
+                               0))
+           (kv-cap-blks      (fxmax min-ctx-blks
+                                    (quotient kv-budget-bytes (fxmax 1 kv-bytes))))
+           (capped-arena     (fxmin raw-arena-blocks kv-cap-blks))
+           (capped-ssm       (if (and (fx= ssm-decoupled 1) (fx> ssm-slot-bytes 0))
+                               (let ((ssm-cap (fxmax 2 (quotient ssm-budget-bytes ssm-slot-bytes))))
+                                 (fxmin raw-ssm-slots ssm-cap))
+                               raw-ssm-slots)))
+      (values capped-arena capped-ssm))))
+
+(def (probe-unified-memory-mb! engine)
+  (let ((override (unbox %gov-test-probe-fn)))
+    (let-values (((phys-mb mmap-mb)
+                  (if (procedure? override)
+                    (override)
+                    (values (quotient (c-kont-process-rss-kb) 1024)
+                            (quotient (c-kont-engine-mmap-resident-kb engine) 1024)))))
+      (let ((unified-mb (+ phys-mb mmap-mb)))
+        (atomic-fxbox-set! %gov-phys-mb phys-mb (memory-order release))
+        (atomic-fxbox-set! %gov-mmap-res-mb mmap-mb (memory-order release))
+        (atomic-fxbox-set! %gov-unified-mb unified-mb (memory-order release))
+        (values phys-mb mmap-mb unified-mb)))))
+
+;;; Closed-loop scheduler tick: probes unified RAM (throttled when normal),
+;;; runs progressive 3-tier reclamation when over soft/hard/critical watermarks,
+;;; and returns the resulting pressure code (0..3).
+(def (memory-governor-tick! (st : server-state)
+                            (active : :list)
+                            (now : :integer)
+                            (sweep-sessions-fn : :procedure)
+                            (force-probe? : :boolean := #f))
+  => :fixnum
+  (using (s st :- server-state)
+    (let* ((budget   (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
+           (cur-lvl  (atomic-fxbox-ref %gov-level (memory-order acquire)))
+           (interval (atomic-fxbox-ref %gov-probe-ms (memory-order acquire)))
+           (last-ms  (unbox %gov-last-probe-ms)))
+      (if (and (not force-probe?)
+               (fx= cur-lvl 0)
+               (> last-ms 0)
+               (< (- now last-ms) interval))
+        cur-lvl
+        (begin
+          (set-box! %gov-last-probe-ms now)
+          (let-values (((_phys _mmap unified-mb) (probe-unified-memory-mb! s.engine)))
+            (let* ((soft-p (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
+                   (hard-p (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
+                   (crit-p (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
+                   (lvl    (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p)))
+              (cond
+               ((fx= lvl 0)
+                (atomic-fxbox-set! %gov-level 0 (memory-order release))
+                0)
+               ((fx= lvl 1)
+                ;; Tier 1 (Soft >= 80%): sweep expired sessions, reclaim idle SSM/GPU & redundant GGUF pages,
+                ;; spill cold HBM KV slabs if idle cache entries exist.
+                (atomic-fxbox-fetch-add! %gov-soft-triggers 1 (memory-order relaxed))
+                (sweep-sessions-fn s #f)
+                (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
+                  (when (> adv-kb 0)
+                    (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
+                (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
+                (when (null? active)
+                  (offload-cold-kv-for-headroom! s (fxmax 8 (fxquotient s.arena-blocks 4))))
+                (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
+                  (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
+                    (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
+                    lvl2)))
+               (else
+                ;; Tier 2/3 (Hard >= 92% / Critical >= 98%): evict all idle sessions + global spines,
+                ;; drain GPU & advise `MADV_DONTNEED` on cold file-backed weight pages, re-probe.
+                (if (fx>= lvl 3)
+                  (atomic-fxbox-fetch-add! %gov-crit-triggers 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! %gov-hard-triggers 1 (memory-order relaxed)))
+                (sweep-sessions-fn s #t)
+                (when (null? active)
+                  (sweep-global-spines! s now #t))
+                (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 2)))
+                  (when (> adv-kb 0)
+                    (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
+                (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
+                (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
+                  (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
+                    (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
+                    lvl2)))))))))))
+
+(def (memory-governor-metrics (st : server-state))
+  (using (s st :- server-state)
+    (let-values (((phys-mb mmap-res-mb unified-mb) (probe-unified-memory-mb! s.engine)))
+      (let* ((budget   (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
+             (soft-p   (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
+             (hard-p   (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
+             (crit-p   (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
+             (lvl      (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))
+             (zc-mb    (quotient (c-kont-engine-looped-zero-copy-bytes s.engine) (* 1024 1024))))
+        (hash ("enabled" (fx> budget 0))
+              ("budget_mb" budget)
+              ("soft_pct" soft-p)
+              ("hard_pct" hard-p)
+              ("critical_pct" crit-p)
+              ("phys_footprint_mb" phys-mb)
+              ("mmap_resident_mb" mmap-res-mb)
+              ("true_unified_mb" unified-mb)
+              ("looped_zero_copy_mb" zc-mb)
+              ("pressure_level" (pressure-code->string lvl))
+              ("admit_allowed" (or (fx<= budget 0) (fx< lvl 3)))
+              ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
+              ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
+              ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))
+              ("critical_rejects" (atomic-fxbox-ref %gov-crit-rejects (memory-order acquire)))
+              ("idle_reclaims" (atomic-fxbox-ref %gov-idle-reclaims (memory-order acquire)))
+              ("cold_weight_advised_mb" (quotient (unbox %gov-advised-kb) 1024)))))))

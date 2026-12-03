@@ -467,9 +467,10 @@ int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *s, const char *fn, 
 }
 
 static id<MTLComputePipelineState> ensure_base_fwht_pso(kont_metal_runtime_t *rt, int kind) {
-    id<MTLComputePipelineState> __strong *slots[4] = {
+    id<MTLComputePipelineState> __strong *slots[5] = {
         &rt->base_pso_rmsnorm_fwht_0ulp, &rt->base_pso_residual_rmsnorm_fwht_0ulp,
-        &rt->base_pso_gdn_v_perm_fwht_0ulp, &rt->base_pso_fwht_0ulp
+        &rt->base_pso_gdn_v_perm_fwht_0ulp, &rt->base_pso_fwht_0ulp,
+        &rt->base_pso_sigmoid_gate_fwht_0ulp
     };
     os_unfair_lock_lock(&rt->pso_swap_lock);
     id<MTLComputePipelineState> base = *slots[kind];
@@ -481,17 +482,18 @@ static id<MTLComputePipelineState> ensure_base_fwht_pso(kont_metal_runtime_t *rt
     NSError *err = nil;
     id<MTLLibrary> lib = [rt->device newLibraryWithSource:fullSrc options:make_strict_msl_opts() error:&err];
     if (!lib) return nil;
-    static NSString *const kNames[4] = {
+    static NSString *const kNames[5] = {
         @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp", @"kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp",
-        @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp", @"kont_msl_looped_fwht_f32_0ulp"
+        @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp", @"kont_msl_looped_fwht_f32_0ulp",
+        @"kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp"
     };
-    id<MTLComputePipelineState> ps[4];
-    for (int i = 0; i < 4; ++i) {
+    id<MTLComputePipelineState> ps[5];
+    for (int i = 0; i < 5; ++i) {
         ps[i] = kont_metal_compile_pso(rt->device, lib, kNames[i]);
         if (!ps[i]) return nil;
     }
     os_unfair_lock_lock(&rt->pso_swap_lock);
-    for (int i = 0; i < 4; ++i) if (!*slots[i]) *slots[i] = ps[i];
+    for (int i = 0; i < 5; ++i) if (!*slots[i]) *slots[i] = ps[i];
     base = *slots[kind];
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     return base;
@@ -764,6 +766,98 @@ int32_t kont_metal_eval_fwht_candidate_0ulp(const char *s, const char *fn, uint3
     return eval_fwht_standalone_internal(s, fn, d, b, NULL);
 }
 
+static int32_t eval_sigmoid_gate_fwht_internal(const char *msl_source, const char *fn_name,
+                                               uint32_t dim, uint32_t batch_size,
+                                               id<MTLComputePipelineState> __strong *out_pso) {
+    if (out_pso) *out_pso = nil;
+    if (!kont_metal_eval_is_healthy()) return -2;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name || dim < 32u || (dim % 32u) != 0u || batch_size == 0u) return -1;
+
+    @autoreleasepool {
+        id<MTLComputePipelineState> base_pso = ensure_base_fwht_pso(rt, 4);
+        if (!base_pso) return -2;
+        id<MTLComputePipelineState> cand_pso = compile_candidate_pso(rt, msl_source, fn_name);
+        if (!cand_pso) return -1;
+
+        uint32_t blk = choose_fwht_eval_block(dim), tg = (blk < 32u) ? 32u : ((blk > 256u) ? 256u : blk);
+        size_t row_bytes = (size_t)dim * sizeof(float), x_bytes = (size_t)batch_size * row_bytes;
+        id<MTLBuffer> bufXBase  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufXCand  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufXCand0 = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufXC1    = eval_alloc_buf(rt, row_bytes);
+        id<MTLBuffer> bufGate   = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufSigns  = eval_alloc_buf(rt, row_bytes);
+        id<MTLBuffer> bufDBase  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufDCand  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufDCand0 = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufDC1    = eval_alloc_buf(rt, row_bytes);
+        if (!bufXBase || !bufXCand || !bufXCand0 || !bufXC1 || !bufGate || !bufSigns ||
+            !bufDBase || !bufDCand || !bufDCand0 || !bufDC1) return -4;
+
+        float *xb = (float *)bufXBase.contents, *gp = (float *)bufGate.contents;
+        eval_fill_signs((float *)bufSigns.contents, dim);
+        for (uint32_t b = 0u; b < batch_size; ++b) {
+            for (uint32_t i = 0u; i < dim; ++i) {
+                size_t idx = (size_t)b * dim + i;
+                xb[idx] = sinf(0.13f * (float)(i + 1u) + 0.29f * (float)(b + 1u));
+                gp[idx] = cosf(0.11f * (float)(i + 3u) - 0.19f * (float)(b + 2u)) * 1.7f;
+            }
+        }
+        memcpy(bufXCand.contents,  bufXBase.contents, x_bytes);
+        memcpy(bufXCand0.contents, bufXBase.contents, x_bytes);
+        memcpy(bufXC1.contents,    bufXBase.contents, row_bytes);
+        uint64_t fp_x0   = kont_fnv1a64_bytes(bufXCand0.contents, x_bytes);
+        uint64_t fp_gate = kont_fnv1a64_bytes(bufGate.contents, x_bytes);
+        uint64_t fp_s    = kont_fnv1a64_bytes(bufSigns.contents, row_bytes);
+
+        typedef struct { uint32_t B, width, block, write_unrot; } kont_eval_sg_fwht_params_t;
+        kont_eval_sg_fwht_params_t pN1 = { batch_size, dim, blk, 1u };
+        kont_eval_sg_fwht_params_t pN0 = { batch_size, dim, blk, 0u };
+        kont_eval_sg_fwht_params_t p1  = { 1u, dim, blk, 1u };
+
+        int (^dispatch_op)(id<MTLComputePipelineState>, id<MTLBuffer>, id<MTLBuffer>,
+                           const kont_eval_sg_fwht_params_t *, _Atomic uint64_t *) =
+            ^int(id<MTLComputePipelineState> pso, id<MTLBuffer> bx, id<MTLBuffer> bdst,
+                 const kont_eval_sg_fwht_params_t *p, _Atomic uint64_t *metric) {
+            return eval_run_cb(rt, metric, ^(id<MTLComputeCommandEncoder> enc) {
+                [enc setComputePipelineState:pso];
+                [enc setBuffer:bx       offset:0 atIndex:0];
+                [enc setBuffer:bufGate  offset:0 atIndex:1];
+                [enc setBuffer:bufSigns offset:0 atIndex:2];
+                [enc setBuffer:bdst     offset:0 atIndex:3];
+                [enc setBytes:p length:sizeof(*p) atIndex:4];
+                [enc dispatchThreadgroups:MTLSizeMake(dim / blk, p->B, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+            });
+        };
+
+        if (!dispatch_op(base_pso, bufXBase,  bufDBase,  &pN1, &g_metal_eval_baseline_us) ||
+            !dispatch_op(cand_pso, bufXCand,  bufDCand,  &pN1, &g_metal_eval_candidate_us) ||
+            !dispatch_op(cand_pso, bufXCand0, bufDCand0, &pN0, NULL) ||
+            !dispatch_op(cand_pso, bufXC1,    bufDC1,    &p1,  NULL)) return -4;
+
+        if (kont_fnv1a64_bytes(bufGate.contents, x_bytes) != fp_gate ||
+            kont_fnv1a64_bytes(bufSigns.contents, row_bytes) != fp_s ||
+            kont_fnv1a64_bytes(bufXCand0.contents, x_bytes) != fp_x0) {
+            kont_metal_eval_trip_fault();
+            return -3;
+        }
+        if (memcmp(bufXBase.contents, bufXCand.contents, x_bytes) == 0 &&
+            memcmp(bufDBase.contents, bufDCand.contents, x_bytes) == 0 &&
+            memcmp(bufDBase.contents, bufDCand0.contents, x_bytes) == 0 &&
+            memcmp(bufXC1.contents,   bufXCand.contents, row_bytes) == 0 &&
+            memcmp(bufDC1.contents,   bufDCand.contents, row_bytes) == 0) {
+            if (out_pso) *out_pso = cand_pso;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+int32_t kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
+    return eval_sigmoid_gate_fwht_internal(s, fn, d, b, NULL);
+}
+
 static void swap_pso_slot(kont_metal_runtime_t *rt,
                           id<MTLComputePipelineState> __strong *slot,
                           id<MTLComputePipelineState> promoted) {
@@ -791,6 +885,7 @@ int32_t kont_metal_promote_certified_pso(const char *op, const char *msl_source,
         else if (strcmp(op, "rmsnorm_fwht_f32") == 0)          { rc = eval_fwht_common(msl_source, fn_name, dim, batch_size, 0, &promoted); slot = &rt->pso_rmsnorm_fwht_0ulp; }
         else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) { rc = eval_fwht_common(msl_source, fn_name, dim, batch_size, 1, &promoted); slot = &rt->pso_residual_rmsnorm_fwht_0ulp; }
         else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0)       { rc = eval_gdn_v_perm_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_gdn_v_perm_fwht_0ulp; }
+        else if (strcmp(op, "sigmoid_gate_fwht_f32") == 0)     { rc = eval_sigmoid_gate_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_sigmoid_gate_fwht_0ulp; }
         else if (strcmp(op, "fwht_f32") == 0)                  { rc = eval_fwht_standalone_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_fwht_0ulp; }
         if (rc == 1 && promoted != nil && slot != NULL) swap_pso_slot(rt, slot, promoted);
         return rc;
@@ -807,6 +902,7 @@ void kont_metal_rollback_psos(void) {
     rt->pso_rmsnorm_fwht_0ulp          = nil;
     rt->pso_residual_rmsnorm_fwht_0ulp = nil;
     rt->pso_gdn_v_perm_fwht_0ulp       = nil;
+    rt->pso_sigmoid_gate_fwht_0ulp     = nil;
     rt->pso_fwht_0ulp                  = nil;
     rt->pso_gemm_q4_8x64               = rt->base_pso_gemm_q4_8x64;
     rt->pso_flash_gqa_f16_s8_merge     = rt->base_pso_flash_gqa_f16_s8_merge;

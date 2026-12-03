@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch
@@ -39,11 +40,14 @@
     (let ((active '())
           (eos (c-kont-tok-eos-id s.tok)))
       (let loop ()
-        ;; 0. Reclaim idle decoupled SSM GPU prefix mapping back to macOS when drained.
+        ;; 0. Reclaim idle decoupled SSM GPU prefix mapping back to macOS when drained,
+        ;;    and enforce the 3-tier closed-loop 4G--5G unified memory governor.
         (when (and (null? active)
                    (fx= (c-kont-model-ssm-decoupled s.model) 1)
                    (fx= (c-kont-arena-ssm-live-slots s.arena) 0))
           (c-kont-engine-reclaim-idle-gpu-mem s.engine))
+        (when (fx> (memory-governor-budget-mb) 0)
+          (memory-governor-tick! s active (now-ms) sweep-expired-sessions!))
         ;; 1. Admit pending requests (wait on condvar if completely idle)
         (mutex-lock! s.q-mutex)
         (when (and (null? active)

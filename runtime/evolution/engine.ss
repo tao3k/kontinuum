@@ -304,6 +304,8 @@
                         (c-kont-metal-eval-residual-rmsnorm-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "gdn_v_perm_fwht_f32")
                         (c-kont-metal-eval-gdn-v-perm-fwht-candidate-0ulp msl-src msl-fn dim batch))
+                       ((string=? op "sigmoid_gate_fwht_f32")
+                        (c-kont-metal-eval-sigmoid-gate-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "fwht_f32")
                         (c-kont-metal-eval-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "gemm_q4_0")

@@ -40,6 +40,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> pso_residual_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> pso_gdn_v_perm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_sigmoid_gate_fwht_0ulp;
     id<MTLComputePipelineState> pso_fwht_0ulp;
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
@@ -150,6 +151,7 @@ typedef struct {
     id<MTLComputePipelineState> base_pso_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_residual_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gdn_v_perm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_sigmoid_gate_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gemm_q4_8x64;
     id<MTLComputePipelineState> base_pso_flash_gqa_f16_s8_merge;
@@ -190,6 +192,10 @@ static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm
 static inline id<MTLComputePipelineState> kont_metal_active_pso_gdn_v_perm_fwht(kont_metal_runtime_t *rt,
                                                                                  id<MTLComputePipelineState> fallback) {
     return kont_metal_snapshot_pso(rt, &rt->pso_gdn_v_perm_fwht_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_sigmoid_gate_fwht(kont_metal_runtime_t *rt,
+                                                                                   id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_sigmoid_gate_fwht_0ulp, fallback);
 }
 static inline id<MTLComputePipelineState> kont_metal_active_pso_fwht(kont_metal_runtime_t *rt,
                                                                      id<MTLComputePipelineState> fallback) {
@@ -759,8 +765,16 @@ int           kont_metal_looped_encode_residual_rmsnorm_fwht_off(kont_metal_ctx_
                                                                  id<MTLBuffer> bufW, uint64_t w_off,
                                                                  id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
                                                                  uint32_t B, uint32_t H, float eps, uint32_t block);
+int           kont_metal_looped_encode_sigmoid_gate_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                         id<MTLBuffer> x_inout, id<MTLBuffer> gate,
+                                                         id<MTLBuffer> dst_rot, uint32_t B, uint32_t width,
+                                                         uint32_t block, uint32_t write_unrot);
 
 void          kont_metal_hybrid_ssm_detach_spec_ring(void *ext_ptr, void **ptr_out, size_t *cap_out);
+int           kont_metal_q2t_mmap_range(const void *bctx, void **base_out, size_t *size_out);
+uint64_t      kont_metal_mmap_resident_bytes(const void *bctx);
+uint64_t      kont_metal_advise_cold_weights(void *bctx, int32_t level);
+uint64_t      kont_metal_looped_zero_copy_bytes(const void *bctx);
 
 /* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,

@@ -5,12 +5,20 @@
  * OS thread hash bucket telemetry, and process resident memory queries.
  */
 
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
+
 #include "kont_internal.h"
 
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -164,6 +172,47 @@ uint64_t kont_process_peak_rss_kb(void) {
     return 0ULL;
 }
 
+uint64_t kont_mincore_resident_bytes(const void *base, size_t size) {
+    if (!base || size == 0u) return 0ULL;
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    uintptr_t p_lo = ((uintptr_t)base) & ~(psz - 1u);
+    uintptr_t p_hi = (((uintptr_t)base + size) + psz - 1u) & ~(psz - 1u);
+    if (p_hi <= p_lo) return 0ULL;
+    size_t total_pages = (size_t)((p_hi - p_lo) / psz);
+    uint64_t resident_pages = 0ULL;
+    enum { CHUNK_PAGES = 4096 };
+#if defined(__APPLE__)
+    char vec[CHUNK_PAGES];
+#else
+    unsigned char vec[CHUNK_PAGES];
+#endif
+    for (size_t off_p = 0u; off_p < total_pages; off_p += (size_t)CHUNK_PAGES) {
+        size_t n = total_pages - off_p;
+        if (n > (size_t)CHUNK_PAGES) n = (size_t)CHUNK_PAGES;
+        if (mincore((void *)(p_lo + off_p * psz), n * psz, vec) == 0) {
+            for (size_t i = 0u; i < n; ++i) {
+                if ((vec[i] & 1) != 0) resident_pages++;
+            }
+        }
+    }
+    return resident_pages * (uint64_t)psz;
+}
+
+uint64_t kont_madvise_dontneed_range(const void *base, size_t size) {
+    if (!base || size == 0u) return 0ULL;
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    uintptr_t p_lo = (((uintptr_t)base) + psz - 1u) & ~(psz - 1u);
+    uintptr_t p_hi = (((uintptr_t)base) + size) & ~(psz - 1u);
+    if (p_hi <= p_lo) return 0ULL;
+    size_t len = (size_t)(p_hi - p_lo);
+    if (madvise((void *)p_lo, len, MADV_DONTNEED) == 0) {
+        return (uint64_t)len;
+    }
+    return 0ULL;
+}
+
 #if !(defined(KONT_ENABLE_METAL) && defined(__APPLE__))
 void kont_metal_eval_reset_worker(void) {}
 int32_t kont_metal_eval_is_healthy(void) { return 0; }
@@ -186,6 +235,9 @@ int32_t kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(const char *s, cons
     (void)s; (void)f; (void)d; (void)b; return -2;
 }
 int32_t kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
+    (void)s; (void)f; (void)d; (void)b; return -2;
+}
+int32_t kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)s; (void)f; (void)d; (void)b; return -2;
 }
 int32_t kont_metal_eval_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {

@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/mode-selector
@@ -139,11 +140,22 @@
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
-        (if (server-shutting-down?)
+        (cond
+         ((server-shutting-down?)
           (write-openai-error! resp Service-Unavailable
             "Server is shutting down and draining active requests"
             "server_error"
-            "server_shutting_down")
+            "server_shutting_down"))
+         ((not (memory-governor-admit-allowed?))
+          (memory-governor-record-reject!)
+          (write-openai-error! resp Service-Unavailable
+            "Unified memory budget critically saturated; failing closed to prevent OOM/Jetsam"
+            "server_error"
+            "memory_budget_exceeded"
+            #f
+            `(("budget_mb" . ,(memory-governor-budget-mb))
+              ("pressure_level" . ,(memory-governor-pressure-level)))))
+         (else
           (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
                  (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
             (if (not worker-healthy?)
@@ -287,7 +299,7 @@
                                           ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                           live-prod-key spec-w spec-b ad-cut verify-logits?
                                           eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                          stop-seqs include-usage? sampling prio-boost scope))))))))))))))))))))
+                                          stop-seqs include-usage? sampling prio-boost scope)))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
@@ -466,16 +478,27 @@
            ;; Declarative fail-closed physical memory budget governance:
            ;; demand-paged virtual arena + prefix-bound decoupled SSM pool.
            (min-ctx-blks (fxmax 16 (fx+ (fxquotient (fx+ max-seq-len tpb -1) tpb) 8)))
-           (arena-blocks (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
-                           (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
-                           (if (fx= ssm-decoupled 1)
-                             (fxmin 1024 (fxmax min-ctx-blks (quotient (* 512 1024 1024) (fxmax 1 kv-bytes))))
-                             (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes)))))))
-           (ssm-slots (if (fx= ssm-decoupled 1)
-                        (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
-                          (env-int "KONTINUUM_SSM_SLOTS" 12)
-                          (fxmax 8 (fxmin 32 (fx* max-batch 2))))
-                        0))
+           (arena-blocks-raw (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
+                               (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
+                               (if (fx= ssm-decoupled 1)
+                                 (fxmin 1024 (fxmax min-ctx-blks (quotient (* 512 1024 1024) (fxmax 1 kv-bytes))))
+                                 (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes)))))))
+           (ssm-slots-raw (if (fx= ssm-decoupled 1)
+                            (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
+                              (env-int "KONTINUUM_SSM_SLOTS" 12)
+                              (fxmax 8 (fxmin 32 (fx* max-batch 2))))
+                            0))
+           ;; When `KONTINUUM_MAX_MEM_MB` is set (e.g. 4096--5120 MB for 27B 4G--5G deployment)
+           ;; and the caller did not explicitly pin pool capacities, auto-cap dynamic KV+SSM pools.
+           (caps-pair (let-values (((ca cs) (compute-budgeted-pool-caps
+                                              max-mem-mb ssm-decoupled kv-bytes ssm-slot-bytes
+                                              arena-blocks-raw ssm-slots-raw min-ctx-blks)))
+                        (cons (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
+                                arena-blocks-raw ca)
+                              (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
+                                ssm-slots-raw cs))))
+           (arena-blocks (car caps-pair))
+           (ssm-slots (cdr caps-pair))
            (min-commit-mb (if (fx= ssm-decoupled 1)
                             (quotient (+ (* (fxmin arena-blocks 8) kv-bytes) ssm-slot-bytes) (* 1024 1024))
                             (quotient (* arena-blocks kv-bytes) (* 1024 1024))))
@@ -551,6 +574,7 @@
                  (car wake-pair) (cdr wake-pair) #f
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+           (_ (configure-memory-governor! max-mem-mb))
            (_ (start-smp-post-worker! st))
            (_ (configure-kv-dram-pool! st))
            (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
@@ -596,7 +620,11 @@
                                   " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")")
                    "")
                  " | Footprint: " (quotient (c-kont-process-rss-kb) 1024) " MB"
-                 " | MmapFile: " (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
+                 " | MmapRes: " (quotient (c-kont-engine-mmap-resident-kb engine) 1024) "/"
+                 (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
+                 (if (fx> max-mem-mb 0)
+                   (string-append " | MemGov: " (number->string max-mem-mb) " MB")
+                   "")
                  (if (fx= (c-kont-model-ssm-decoupled model) 1)
                    (string-append " | DecoupledSSM: "
                                   (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")

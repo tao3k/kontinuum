@@ -101,6 +101,8 @@ int main(int argc, char **argv) {
         rc = kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0) {
         rc = kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(src, fn_name, dim, batch);
+    } else if (strcmp(op, "sigmoid_gate_fwht_f32") == 0) {
+        rc = kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "fwht_f32") == 0) {
         rc = kont_metal_eval_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "gemm_q4_0") == 0) {

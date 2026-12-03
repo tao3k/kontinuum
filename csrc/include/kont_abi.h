@@ -346,6 +346,9 @@ uint32_t      kont_arena_ssm_live_slots(const kont_arena_t *arena);
 uint32_t      kont_arena_ssm_capacity(const kont_arena_t *arena);
 void          kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng);
 uint64_t      kont_engine_q2t_mmap_bytes(const kont_engine_t *eng);
+uint64_t      kont_engine_mmap_resident_kb(const kont_engine_t *eng);
+uint64_t      kont_engine_advise_cold_weights(kont_engine_t *eng, int32_t level);
+uint64_t      kont_engine_looped_zero_copy_bytes(const kont_engine_t *eng);
 uint64_t      kont_batch_looped_prelude_skips(const kont_batch_ctx_t *bc);
 /* Wave B2: Zero-Extra-RAM T=1->T=3 Self-Speculation, SRFI-226 Dynamic Depth & Optional MTP Head */
 uint32_t      kont_model_has_mtp_head(const kont_model_t *model);
@@ -808,6 +811,10 @@ int32_t  kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *msl_source,
                                                         const char *fn_name,
                                                         uint32_t dim,
                                                         uint32_t batch_size);
+int32_t  kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(const char *msl_source,
+                                                          const char *fn_name,
+                                                          uint32_t dim,
+                                                          uint32_t batch_size);
 int32_t  kont_metal_eval_fwht_candidate_0ulp(const char *msl_source,
                                              const char *fn_name,
                                              uint32_t dim,

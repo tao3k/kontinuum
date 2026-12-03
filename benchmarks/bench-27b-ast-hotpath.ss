@@ -65,7 +65,7 @@
           (list t1-b t1-c t3-b t3-c))))))
 
 (def (main . _args)
-  (displayln "=== STAGE VIII 27B MAIN-BATTLEFIELD PURE-AST METAL HOT-PATH BENCHMARK (Apple M2 Pro) ===")
+  (displayln "=== STAGE IX 27B MAIN-BATTLEFIELD PURE-AST METAL HOT-PATH BENCHMARK (Apple M2 Pro) ===")
   (for-each
     (lambda (batch)
       (displayln "--- Batch B=" batch " ---")
@@ -75,7 +75,7 @@
                  (bench-shape "residual_rmsnorm_fwht_f32" (stage-msl-residual-rmsnorm-fwht-fused 5120 1024) 5120  batch 127 191 "res_rmsnorm_fwht_H5120")
                  (bench-shape "gdn_v_perm_fwht_f32"       (stage-msl-gdn-v-perm-fwht-fused 4096 1024)       4096  batch  48  72 "gdn_v_perm_fwht_W4096")
                  (bench-shape "fwht_f32"                  (stage-msl-fwht-f32 17408 1024)                  17408  batch  64  96 "fwht_FFN_F17408")
-                 (bench-shape "fwht_f32"                  (stage-msl-fwht-f32 6144 1024)                    6144  batch  16  24 "fwht_GQA_Q6144")
+                 (bench-shape "sigmoid_gate_fwht_f32"     (stage-msl-sigmoid-gate-fwht-fused 6144 1024)     6144  batch  16  24 "sig_gate_fwht_Q6144")
                  (bench-shape "fwht_f32"                  (stage-msl-fwht-f32 5120 1024)                    5120  batch   1   1 "fwht_EMB_H5120")
                  (bench-shape "head_rmsnorm_f32"          (stage-msl-head-rmsnorm-f32 256)                   256  batch  32  48 "head_rmsnorm_D256")))
              (t1-b (apply + (map car rows)))

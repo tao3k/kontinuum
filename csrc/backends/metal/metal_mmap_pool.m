@@ -199,6 +199,57 @@ void kont_metal_reclaim_idle_gpu_mem(void *bctx) {
     os_unfair_lock_unlock(&mc->owner_lock);
 }
 
+uint64_t kont_metal_mmap_resident_bytes(const void *bctx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)bctx;
+    if (!mc) return 0ULL;
+    uint64_t total = 0ULL;
+    if (mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u) {
+        total += kont_mincore_resident_bytes(mc->model->mmap_base, mc->model->mmap_size);
+    }
+    void *q2t_base = NULL;
+    size_t q2t_sz = 0u;
+    if (kont_metal_q2t_mmap_range(mc, &q2t_base, &q2t_sz)) {
+        total += kont_mincore_resident_bytes(q2t_base, q2t_sz);
+    }
+    return total;
+}
+
+/* Advise OS page cache to drop cold read-only file-backed weight pages so total unified
+ * RAM (`phys_footprint + mmap_resident`) stays strictly bounded inside a 4G-5G envelope.
+ *   level 1 (soft): reclaim idle SSM/ring + drop raw `.gguf` pages if `.q2t` sidecar active.
+ *   level >= 2 (hard/critical): drain GPU + drop cold `.gguf` AND `.q2t` clean file pages
+ *                               (they fault back transparently with 0-ULP bit-exact parity). */
+uint64_t kont_metal_advise_cold_weights(void *bctx, int32_t level) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)bctx;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!mc || !rt || !rt->ready || level <= 0) return 0ULL;
+    kont_metal_reclaim_idle_gpu_mem(bctx);
+    uint64_t advised = 0ULL;
+    void *q2t_base = NULL;
+    size_t q2t_sz = 0u;
+    int has_q2t = kont_metal_q2t_mmap_range(mc, &q2t_base, &q2t_sz);
+    os_unfair_lock_lock(&mc->owner_lock);
+    @autoreleasepool {
+        for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
+            if (mc->slots[s].in_flight && mc->slots[s].cb) {
+                [mc->slots[s].cb waitUntilCompleted];
+                mc->slots[s].cb = nil;
+                mc->slots[s].in_flight = 0;
+            }
+        }
+        if (mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u) {
+            if (level >= 2 || has_q2t) {
+                advised += kont_madvise_dontneed_range(mc->model->mmap_base, mc->model->mmap_size);
+            }
+        }
+        if (level >= 2 && has_q2t) {
+            advised += kont_madvise_dontneed_range(q2t_base, q2t_sz);
+        }
+    }
+    os_unfair_lock_unlock(&mc->owner_lock);
+    return advised;
+}
+
 int32_t kont_metal_verify_mmap_and_decoupled_ssm_0ulp(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt || !rt->ready) return 0;
@@ -250,6 +301,26 @@ int32_t kont_metal_verify_mmap_and_decoupled_ssm_0ulp(void) {
             if (!r0 || !r1 || cb.status != MTLCommandBufferStatusCompleted ||
                 memcmp(bufC0.contents, bufC1.contents, (size_t)B * N * sizeof(float)) != 0) {
                 ok = 0;
+            }
+            /* 1b. Verify POSIX `mincore()` resident probe + `madvise(MADV_DONTNEED)` cold-weight
+             * eviction preserves literal 0-ULP (`memcmp == 0`) on active Metal `NoCopy` buffers! */
+            if (ok) {
+                uint64_t res_before = kont_mincore_resident_bytes(anon, map_len);
+                uint64_t advised    = kont_madvise_dontneed_range(anon, map_len);
+                if (res_before == 0ULL || advised == 0ULL) ok = 0;
+            }
+            if (ok) {
+                memset(bufC1.contents, 0, (size_t)B * N * sizeof(float));
+                id<MTLCommandBuffer> cb2 = [rt->queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc2 = [cb2 computeCommandEncoder];
+                int r2 = kont_metal_encode_gemm_ext_off(rt, enc2, bufA, buf_mmap, (uint64_t)off_unaligned, bufC1, KONT_DTYPE_PTQ1_0, 0ULL, B, N, K);
+                [enc2 endEncoding];
+                [cb2 commit];
+                [cb2 waitUntilCompleted];
+                if (!r2 || cb2.status != MTLCommandBufferStatusCompleted ||
+                    memcmp(bufC0.contents, bufC1.contents, (size_t)B * N * sizeof(float)) != 0) {
+                    ok = 0;
+                }
             }
         }
         buf_mmap = nil; buf_solo = nil; bufA = nil; bufC0 = nil; bufC1 = nil;

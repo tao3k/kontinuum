@@ -29,15 +29,34 @@ static uint64_t lp_splitmix64(uint64_t *st) {
     return z ^ (z >> 31);
 }
 
+/* Page-aligned shared allocator for buffers >= 1 OS page so Apple Silicon Metal
+ * wraps Looped T=3 overlay weights zero-copy via `newBufferWithBytesNoCopy`,
+ * eliminating ~300-450 MB of duplicate anonymous `phys_footprint` on 27B. */
+static float *lp_alloc_shared_f32(size_t n) {
+    if (n == 0u) return NULL;
+    size_t bytes = n * sizeof(float);
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    if (bytes >= psz) {
+        size_t aligned = (bytes + psz - 1u) & ~(psz - 1u);
+        void *p = NULL;
+        if (posix_memalign(&p, psz, aligned) == 0 && p != NULL) {
+            if (aligned > bytes) memset((uint8_t *)p + bytes, 0, aligned - bytes);
+            return (float *)p;
+        }
+    }
+    return kont_alloc_aligned_f32(n);
+}
+
 static float *lp_alloc_zero(size_t n) {
     if (n == 0u) return NULL;
-    float *p = kont_alloc_aligned_f32(n);
+    float *p = lp_alloc_shared_f32(n);
     if (p) memset(p, 0, n * sizeof(float));
     return p;
 }
 
 static float *lp_alloc_ones(size_t n) {
-    float *p = kont_alloc_aligned_f32(n);
+    float *p = lp_alloc_shared_f32(n);
     if (!p) return NULL;
     for (size_t i = 0u; i < n; ++i) p[i] = 1.0f;
     return p;
@@ -45,7 +64,7 @@ static float *lp_alloc_ones(size_t n) {
 
 static float *lp_alloc_seeded(size_t n, float scale, uint64_t *rng) {
     if (n == 0u) return NULL;
-    float *p = kont_alloc_aligned_f32(n);
+    float *p = lp_alloc_shared_f32(n);
     if (!p) return NULL;
     for (size_t i = 0u; i < n; ++i) {
         uint32_t r = (uint32_t)(lp_splitmix64(rng) >> 40);
@@ -135,7 +154,7 @@ static int32_t lora_pair_refold(kont_lora_pair_t *lp, uint32_t n_extra, int is_c
     const size_t n_el = (size_t)lp->out_dim * (size_t)lp->rank;
     if (is_coda) {
         if (!lp->b_eff[0]) {
-            lp->b_eff[0] = kont_alloc_aligned_f32(n_el);
+            lp->b_eff[0] = lp_alloc_shared_f32(n_el);
             if (!lp->b_eff[0]) return 0;
         }
         for (size_t i = 0u; i < n_el; ++i) lp->b_eff[0][i] = lp->lora_b[i] * scale;
@@ -144,7 +163,7 @@ static int32_t lora_pair_refold(kont_lora_pair_t *lp, uint32_t n_extra, int is_c
     for (uint32_t p_idx = 0u; p_idx < n_extra; ++p_idx) {
         const uint32_t rem_idx = (n_extra - 1u) - p_idx;
         if (!lp->b_eff[p_idx]) {
-            lp->b_eff[p_idx] = kont_alloc_aligned_f32(n_el);
+            lp->b_eff[p_idx] = lp_alloc_shared_f32(n_el);
             if (!lp->b_eff[p_idx]) return 0;
         }
         const int has_gate = (lp->pass_delta && lp->rem_delta &&
@@ -183,8 +202,8 @@ int32_t kont_looped_adapter_refold(struct kont_looped_adapter *ad) {
     const uint32_t H = ad->ws.hidden_dim;
     for (uint32_t p_idx = 0u; p_idx < n_extra; ++p_idx) {
         const uint32_t rem_idx = (n_extra - 1u) - p_idx;
-        if (!ad->ws.gs_eff[p_idx]) ad->ws.gs_eff[p_idx] = kont_alloc_aligned_f32(H);
-        if (!ad->ws.gm_eff[p_idx]) ad->ws.gm_eff[p_idx] = kont_alloc_aligned_f32(H);
+        if (!ad->ws.gs_eff[p_idx]) ad->ws.gs_eff[p_idx] = lp_alloc_shared_f32(H);
+        if (!ad->ws.gm_eff[p_idx]) ad->ws.gm_eff[p_idx] = lp_alloc_shared_f32(H);
         if (!ad->ws.gs_eff[p_idx] || !ad->ws.gm_eff[p_idx]) return 0;
         const uint32_t pi = (ad->ws.pass_rows > 0u && p_idx < ad->ws.pass_rows) ? p_idx : 0u;
         const uint32_t ri = (ad->ws.pass_rows > 0u && rem_idx < ad->ws.pass_rows) ? rem_idx : 0u;
@@ -203,8 +222,8 @@ int32_t kont_looped_adapter_refold(struct kont_looped_adapter *ad) {
         kont_cross_pass_mixer_t *mx = &ad->mixers[j];
         for (uint32_t p_idx = 0u; p_idx < n_extra; ++p_idx) {
             const uint32_t rem_idx = (n_extra - 1u) - p_idx;
-            if (!mx->one_plus_dk[p_idx]) mx->one_plus_dk[p_idx] = kont_alloc_aligned_f32(H);
-            if (!mx->g_eff[p_idx])       mx->g_eff[p_idx]       = kont_alloc_aligned_f32(H);
+            if (!mx->one_plus_dk[p_idx]) mx->one_plus_dk[p_idx] = lp_alloc_shared_f32(H);
+            if (!mx->g_eff[p_idx])       mx->g_eff[p_idx]       = lp_alloc_shared_f32(H);
             if (!mx->one_plus_dk[p_idx] || !mx->g_eff[p_idx]) return 0;
             const uint32_t pi = (mx->pass_rows > 0u && p_idx < mx->pass_rows) ? p_idx : 0u;
             const uint32_t ri = (mx->pass_rows > 0u && rem_idx < mx->pass_rows) ? rem_idx : 0u;
@@ -625,7 +644,7 @@ static float *st_file_load_f32(const st_single_file_t *sf, const char *tname,
     if (expected_elems > 0u && elems != expected_elems) return NULL;
     if (dims_out) memcpy(dims_out, dims, sizeof(dims));
     if (ndims_out) *ndims_out = nd;
-    float *buf = kont_alloc_aligned_f32(elems);
+    float *buf = lp_alloc_shared_f32(elems);
     if (!buf) return NULL;
     if (!kont_load_tensor_f32_from_mmap(buf, elems, sf->data_base, sf->data_size, dt, s0, s1)) {
         free(buf);
@@ -849,7 +868,7 @@ int32_t kont_model_set_hadamard(kont_model_t *m, uint32_t block_size, const floa
         return 1;
     }
     if ((block_size & (block_size - 1u)) != 0u || (m->hidden_dim % block_size) != 0u) return 0;
-    float *sbuf = kont_alloc_aligned_f32(m->hidden_dim);
+    float *sbuf = lp_alloc_shared_f32(m->hidden_dim);
     if (!sbuf) return 0;
     if (signs) {
         memcpy(sbuf, signs, (size_t)m->hidden_dim * sizeof(float));

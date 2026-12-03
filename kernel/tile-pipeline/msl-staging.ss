@@ -41,6 +41,7 @@
         stage-msl-rmsnorm-fwht-fused
         stage-msl-residual-rmsnorm-fwht-fused
         stage-msl-gdn-v-perm-fwht-fused
+        stage-msl-sigmoid-gate-fwht-fused
         stage-msl-fwht-f32
         stage-msl-negative-mutant-rmsnorm
         stage-msl-suite-for-model)
@@ -819,6 +820,103 @@
                   (set! (ref dst (+ row_off i)) v))))))
     (finalize-staged-kernel "fwht_f32" fn-name eff-w eff-blk ir #t)))
 
+;;; 27B GQA Fused Sigmoid Gate + Blockwise Signed FWHT (16x/tok T=1, 24x/tok T=3):
+;;; fuses `sigmoid_gate` + `fwht` into a single Radix-4 `blk=1024` dispatch, skipping
+;;; intermediate `buf_XB` writes completely when `write_unrot == 0` (Base 27B T=1).
+(def (%sig-gate-load-stmts idx-expr)
+  `((decl float y (* (ref x_inout (+ row_off ,idx-expr))
+                     (/ 1.0 (+ 1.0 (call exp (neg (ref gate (+ row_off ,idx-expr))))))))
+    (if (!= (field p write_unrot) 0) ((set! (ref x_inout (+ row_off ,idx-expr)) y)))
+    (set! (ref fbuf ,idx-expr)
+          (call kont_staged_fwht_simd32 (* y (ref signs (+ base_col ,idx-expr))) lane))))
+
+(def (%sig-gate-fwht-spec-branch eff-blk)
+  (let ((store-dst (lambda (v off) `(set! (ref dst_rot (+ row_off ,off)) (* ,v inv_sqrt)))))
+    (cond
+      ((fx= eff-blk 1024)
+       `((unroll-for k 4
+           (decl uint i (+ tid (shl k 8)))
+           ,@(%sig-gate-load-stmts 'i))
+         (tg-barrier)
+         ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 2)) '(5 6 7))
+         ,(%emit-fwht-radix4-1024 store-dst)))
+      ((fx= eff-blk 512)
+       `((unroll-for k 2
+           (decl uint i (+ tid (shl k 8)))
+           ,@(%sig-gate-load-stmts 'i))
+         (tg-barrier)
+         ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 1)) '(5 6 7))
+         ,(%emit-fwht-radix2-finish 'tid 256 store-dst)))
+      ((fx= eff-blk 32)
+       `((decl float y (* (ref x_inout (+ row_off tid))
+                          (/ 1.0 (+ 1.0 (call exp (neg (ref gate (+ row_off tid))))))))
+         (if (!= (field p write_unrot) 0) ((set! (ref x_inout (+ row_off tid)) y)))
+         (decl float w (call kont_staged_fwht_simd32 (* y (ref signs (+ base_col tid))) lane))
+         ,(store-dst 'w 'tid)))
+      (else
+       (let ((half-b (fxarithmetic-shift-right eff-blk 1)))
+         `(,@(%sig-gate-load-stmts 'tid)
+           (tg-barrier)
+           ,@(%emit-fwht-mid-stages eff-blk 'tid #f)
+           (if (< tid ,half-b) (,(%emit-fwht-radix2-finish 'tid half-b store-dst)))))))))
+
+(def (stage-msl-sigmoid-gate-fwht-fused (width : :fixnum) (hadamard-block : :fixnum := 0))
+  => staged-msl-kernel
+  (let* ((eff-w   (if (and (fx>= width 32) (fx= (fxmodulo width 32) 0)) width 6144))
+         (eff-blk (choose-fwht-block eff-w hadamard-block))
+         (eff-tg  (if (fx> eff-blk 256) 256 eff-blk))
+         (can-spec? (memv eff-blk '(32 64 128 256 512 1024)))
+         (fn-name (string-append "kont_staged_sigmoid_gate_fwht_w" (number->string eff-w) "_b" (number->string eff-blk)))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct Qwen35SigGateFwhtParams (uint B) (uint width) (uint block) (uint write_unrot))
+              ,(%fwht-simd32-helper)
+              (kernel ,fn-name
+                (((device float*) x_inout (buffer 0))
+                 ((device const float*) gate (buffer 1))
+                 ((device const float*) signs (buffer 2))
+                 ((device float*) dst_rot (buffer 3))
+                 ((constant Qwen35SigGateFwhtParams&) p (buffer 4))
+                 (uint2 tgp threadgroup_position_in_grid)
+                 (uint2 tid2 thread_position_in_threadgroup)
+                 (uint2 tgd2 threads_per_threadgroup)
+                 (uint lane thread_index_in_simdgroup))
+                (decl uint blk_idx (field tgp x))
+                (decl uint b (field tgp y))
+                (decl uint tid (field tid2 x))
+                (decl uint tg_size (field tgd2 x))
+                (decl uint n_blks (/ (field p width) (field p block)))
+                (if (or (>= blk_idx n_blks) (>= b (field p B))) ((return)))
+                (tg-array float fbuf 1024)
+                (decl uint base_col (* blk_idx (field p block)))
+                (decl ulong row_off (+ (* (call ulong b) (call ulong (field p width))) (call ulong base_col)))
+                ,@(if can-spec?
+                    `((if (and (== (field p block) ,eff-blk) (== tg_size ,eff-tg))
+                        ((decl float inv_sqrt (/ 1.0 (call sqrt (call float ,eff-blk))))
+                         ,@(%sig-gate-fwht-spec-branch eff-blk)
+                         (return))))
+                    '())
+                (decl uint h_start 1)
+                (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
+                  (decl float y (* (ref x_inout (+ row_off i))
+                                   (/ 1.0 (+ 1.0 (call exp (neg (ref gate (+ row_off i))))))))
+                  (if (!= (field p write_unrot) 0) ((set! (ref x_inout (+ row_off i)) y)))
+                  (decl float s (* y (ref signs (+ base_col i))))
+                  (if (and (>= (field p block) 32) (== (bit-and tg_size 31) 0))
+                    ((set! (ref fbuf i) (call kont_staged_fwht_simd32 s lane)))
+                    ((set! (ref fbuf i) s))))
+                (tg-barrier)
+                (if (and (>= (field p block) 32) (== (bit-and tg_size 31) 0))
+                  ((set! h_start 32)))
+                (decl uint half_blk (shr (field p block) 1))
+                ,(%emit-fwht-generic-tg-loop 'h_start '(field p block) 'half_blk 'tg_size)
+                (decl float inv_sqrt (/ 1.0 (call sqrt (call float (field p block)))))
+                (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
+                  (set! (ref dst_rot (+ row_off i)) (* (ref fbuf i) inv_sqrt)))))))
+    (finalize-staged-kernel "sigmoid_gate_fwht_f32" fn-name eff-w eff-blk ir #t)))
+
 ;;; Deliberate non-0-ULP negative-control mutant to prove fail-closed
 ;;; rejection in isolated OS subprocess evaluation.
 (def (stage-msl-negative-mutant-rmsnorm (dim : :fixnum)) => staged-msl-kernel
@@ -855,6 +953,7 @@
                      (stage-msl-rmsnorm-fwht-fused hidden-dim 0)
                      (stage-msl-residual-rmsnorm-fwht-fused hidden-dim 0)
                      (stage-msl-gdn-v-perm-fwht-fused hidden-dim 0)
+                     (stage-msl-sigmoid-gate-fwht-fused hidden-dim 0)
                      (stage-msl-fwht-f32 hidden-dim 0))))
     (if (and (fx= state-kind 0) (fx> n-heads 0) (fx= (fxmodulo n-heads 2) 0))
       (append core (list (stage-msl-flash-gqa-s8-merge n-heads 64)))

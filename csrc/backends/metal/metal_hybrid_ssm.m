@@ -681,14 +681,20 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         kont_metal_encode_gqa_attention_at(rt, mc, e->slot, enc, &rp, layer_off,
                                            e->use_f16_kv, e->use_q8_kv, e->use_lineage_gqa, e->lin_plan);
 
-        if (m->has_attn_q_gate && buf_q_gate) {
-            kont_metal_looped_encode_sigmoid_gate(mc, enc, mc->buf_XB, buf_q_gate, B * q_dim);
-        }
         id<MTLBuffer> o_in = mc->buf_XB;
         id<MTLBuffer> buf_rot_qd = kont_metal_looped_buf(mc, 6);
-        if (e->use_fwht && m->hadamard_signs_qdim && buf_rot_qd) {
-            kont_metal_looped_encode_fwht_kind(mc, enc, 1, mc->buf_XB, buf_rot_qd, B, q_dim, m->hadamard_block, 0u);
+        if (m->has_attn_q_gate && buf_q_gate && e->use_fwht && m->hadamard_signs_qdim && buf_rot_qd &&
+            kont_metal_looped_encode_sigmoid_gate_fwht(mc, enc, mc->buf_XB, buf_q_gate, buf_rot_qd,
+                                                       B, q_dim, m->hadamard_block, (lora_mode >= 0) ? 1u : 0u)) {
             o_in = buf_rot_qd;
+        } else {
+            if (m->has_attn_q_gate && buf_q_gate) {
+                kont_metal_looped_encode_sigmoid_gate(mc, enc, mc->buf_XB, buf_q_gate, B * q_dim);
+            }
+            if (e->use_fwht && m->hadamard_signs_qdim && buf_rot_qd) {
+                kont_metal_looped_encode_fwht_kind(mc, enc, 1, mc->buf_XB, buf_rot_qd, B, q_dim, m->hadamard_block, 0u);
+                o_in = buf_rot_qd;
+            }
         }
         encode_hybrid_gemm(e, o_in, bl->wo, bl->wo_off, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, q_dim);
         if (lora_mode >= 0) {

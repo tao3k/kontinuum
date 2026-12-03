@@ -16,6 +16,7 @@
         :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/mode-selector
@@ -117,6 +118,9 @@
            (mmap-mb (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024)))
            (q2t-mmap-b (c-kont-engine-q2t-mmap-bytes s.engine))
            (q2t-mmap-mb (quotient q2t-mmap-b (* 1024 1024)))
+           (mmap-res-mb (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024))
+           (true-unified-mb (+ rss-mb mmap-res-mb))
+           (looped-zc-mb (quotient (c-kont-engine-looped-zero-copy-bytes s.engine) (* 1024 1024)))
            (est-total-mb (+ rss-mb (max mmap-mb q2t-mmap-mb))))
       (hash ("status" "ok")
             ("engine" "kontinuum")
@@ -128,9 +132,13 @@
             ("weight_mem_mode" (weight-mem-mode->string (c-kont-model-weight-mem-mode s.model)))
             ("rss_mb" rss-mb)
             ("mmap_file_mb" mmap-mb)
+            ("mmap_resident_mb" mmap-res-mb)
+            ("true_unified_mb" true-unified-mb)
+            ("looped_zero_copy_mb" looped-zc-mb)
             ("q2t_mmap_bytes" q2t-mmap-b)
             ("q2t_mmap_mb" q2t-mmap-mb)
             ("est_total_ram_mb" est-total-mb)
+            ("memory_governor" (memory-governor-metrics s))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))
             ("ssm_decoupled" (= (c-kont-model-ssm-decoupled s.model) 1))
             ("ssm_state_mode" (ssm-state-mode->string (c-kont-model-ssm-state-mode s.model)))
@@ -284,6 +292,11 @@
             ("rss_kb" (c-kont-process-rss-kb))
             ("rss_mb" (quotient (c-kont-process-rss-kb) 1024))
             ("mmap_file_mb" (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024)))
+            ("mmap_resident_mb" (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024))
+            ("true_unified_mb" (+ (quotient (c-kont-process-rss-kb) 1024)
+                                  (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024)))
+            ("looped_zero_copy_mb" (quotient (c-kont-engine-looped-zero-copy-bytes s.engine) (* 1024 1024)))
+            ("memory_governor" (memory-governor-metrics s))
             ("q2t_mmap_bytes" (c-kont-engine-q2t-mmap-bytes s.engine))
             ("q2t_mmap_mb" (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))

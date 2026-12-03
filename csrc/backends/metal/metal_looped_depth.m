@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct { uint32_t B, N, K, add_mode; } host_loop_matvec_params_t;
 typedef struct { uint32_t B, H, has_delta, _pad; } host_loop_ws_params_t;
@@ -28,6 +29,7 @@ typedef struct { uint32_t B, n_heads, hd, _pad; } host_qwen35_split_qg_params_t;
 typedef struct { uint32_t B, n_k, n_v, d_v; } host_qwen35_gdn_perm_params_t;
 typedef struct { uint32_t B, H; float eps; uint32_t block; } host_qwen35_rms_fwht_params_t;
 typedef struct { uint32_t B, n_k, n_v, d_v, block, write_grouped; } host_qwen35_gdn_perm_fwht_params_t;
+typedef struct { uint32_t B, width, block, write_unrot; } host_qwen35_sig_gate_fwht_params_t;
 
 typedef struct {
     uint32_t      in_dim;
@@ -69,6 +71,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_fwht;
     id<MTLComputePipelineState> pso_residual_rmsnorm_fwht;
     id<MTLComputePipelineState> pso_gdn_v_perm_fwht;
+    id<MTLComputePipelineState> pso_sigmoid_gate_fwht;
 
     /* WorkspaceEntry */
     uint32_t                    ws_rank;
@@ -104,12 +107,40 @@ typedef struct {
     id<MTLBuffer>               buf_hadamard_signs_ffn;
     uint32_t                    synced_hadamard_block;
     uint64_t                    synced_epoch;
+    uint64_t                    zero_copy_bytes;
 } kont_metal_looped_ext_t;
 
-static id<MTLBuffer> lp_upload_f32(id<MTLDevice> dev, const float *src, size_t count) {
-    if (!src || count == 0u) return nil;
-    return [dev newBufferWithBytes:src length:(count * sizeof(float))
+static id<MTLBuffer> lp_upload_f32(id<MTLDevice> dev, const float *src, size_t count,
+                                   uint64_t *zc_bytes_acc) {
+    if (!dev || !src || count == 0u) return nil;
+    size_t nbytes = count * sizeof(float);
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    if (nbytes >= psz && ((((uintptr_t)src) & (psz - 1u)) == 0u)) {
+        size_t aligned_len = (nbytes + psz - 1u) & ~(psz - 1u);
+        id<MTLBuffer> zc = [dev newBufferWithBytesNoCopy:(void *)src
+                                                  length:aligned_len
+                                                 options:MTLResourceStorageModeShared
+                                             deallocator:nil];
+        if (zc) {
+            if (zc_bytes_acc) *zc_bytes_acc += (uint64_t)aligned_len;
+            return zc;
+        }
+    }
+    return [dev newBufferWithBytes:src length:nbytes
                            options:MTLResourceStorageModeShared];
+}
+
+static int lp_sync_vec_f32(id<MTLDevice> dev, const float *src, size_t count,
+                           id<MTLBuffer> __strong *slot, uint64_t *zc_bytes_acc) {
+    if (!src || count == 0u || !slot) return 1;
+    if (*slot != nil) {
+        if ((*slot).contents == (const void *)src) return 1; /* Zero-copy shared unified pages: 0 B memcpy */
+        memcpy((*slot).contents, src, count * sizeof(float));
+        return 1;
+    }
+    *slot = lp_upload_f32(dev, src, count, zc_bytes_acc);
+    return (*slot != nil) ? 1 : 0;
 }
 
 static void lp_free_lora_pair(kont_metal_lora_pair_t *lp) {
@@ -122,62 +153,65 @@ static void lp_free_lora_pair(kont_metal_lora_pair_t *lp) {
 }
 
 static int lp_upload_lora_pair(id<MTLDevice> dev, const kont_lora_pair_t *src,
-                               uint32_t max_slots, kont_metal_lora_pair_t *dst) {
+                               uint32_t max_slots, kont_metal_lora_pair_t *dst,
+                               uint64_t *zc_bytes_acc) {
     lp_free_lora_pair(dst);
     if (!src || !src->present || src->rank == 0u || !src->lora_a) return 1;
     dst->in_dim  = src->in_dim;
     dst->out_dim = src->out_dim;
     dst->rank    = src->rank;
     dst->present = 1;
-    dst->lora_a  = lp_upload_f32(dev, src->lora_a, (size_t)src->rank * src->in_dim);
+    dst->lora_a  = lp_upload_f32(dev, src->lora_a, (size_t)src->rank * src->in_dim, zc_bytes_acc);
     if (!dst->lora_a) return 0;
     size_t b_el = (size_t)src->out_dim * src->rank;
+    /* Lazily wrap/allocate `b_eff[s]` only for already-folded slots (0 MB wasted at T=1). */
     for (uint32_t s = 0u; s < max_slots && s < KONT_LOOP_MAX_PASSES; ++s) {
-        dst->b_eff[s] = [dev newBufferWithLength:(b_el * sizeof(float))
-                                         options:MTLResourceStorageModeShared];
-        if (!dst->b_eff[s]) return 0;
-        if (src->b_eff[s]) memcpy(dst->b_eff[s].contents, src->b_eff[s], b_el * sizeof(float));
+        if (src->b_eff[s]) {
+            dst->b_eff[s] = lp_upload_f32(dev, src->b_eff[s], b_el, zc_bytes_acc);
+            if (!dst->b_eff[s]) return 0;
+        }
     }
     return 1;
 }
 
-static void lp_sync_lora_pair(const kont_lora_pair_t *src, uint32_t n_slots,
-                              kont_metal_lora_pair_t *dst) {
+static void lp_sync_lora_pair(id<MTLDevice> dev, const kont_lora_pair_t *src, uint32_t n_slots,
+                              kont_metal_lora_pair_t *dst, uint64_t *zc_bytes_acc) {
     if (!src || !src->present || !dst || !dst->present) return;
-    size_t b_bytes = (size_t)src->out_dim * src->rank * sizeof(float);
+    size_t b_el = (size_t)src->out_dim * src->rank;
     for (uint32_t s = 0u; s < n_slots && s < KONT_LOOP_MAX_PASSES; ++s) {
-        if (src->b_eff[s] && dst->b_eff[s]) {
-            memcpy(dst->b_eff[s].contents, src->b_eff[s], b_bytes);
+        if (src->b_eff[s]) {
+            (void)lp_sync_vec_f32(dev, src->b_eff[s], b_el, &dst->b_eff[s], zc_bytes_acc);
         }
     }
 }
 
 static int lp_upload_layer_lora(id<MTLDevice> dev, const kont_loop_layer_lora_t *src,
-                                uint32_t max_slots, kont_metal_layer_lora_t *dst) {
-    return lp_upload_lora_pair(dev, &src->ssm_qkv,  max_slots, &dst->ssm_qkv)  &&
-           lp_upload_lora_pair(dev, &src->ssm_a,    max_slots, &dst->ssm_a)    &&
-           lp_upload_lora_pair(dev, &src->ssm_b,    max_slots, &dst->ssm_b)    &&
-           lp_upload_lora_pair(dev, &src->ssm_o,    max_slots, &dst->ssm_o)    &&
-           lp_upload_lora_pair(dev, &src->q,        max_slots, &dst->q)        &&
-           lp_upload_lora_pair(dev, &src->k,        max_slots, &dst->k)        &&
-           lp_upload_lora_pair(dev, &src->v,        max_slots, &dst->v)        &&
-           lp_upload_lora_pair(dev, &src->o,        max_slots, &dst->o)        &&
-           lp_upload_lora_pair(dev, &src->mlp_up,   max_slots, &dst->mlp_up)   &&
-           lp_upload_lora_pair(dev, &src->mlp_down, max_slots, &dst->mlp_down);
+                                uint32_t max_slots, kont_metal_layer_lora_t *dst,
+                                uint64_t *zc_bytes_acc) {
+    return lp_upload_lora_pair(dev, &src->ssm_qkv,  max_slots, &dst->ssm_qkv,  zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->ssm_a,    max_slots, &dst->ssm_a,    zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->ssm_b,    max_slots, &dst->ssm_b,    zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->ssm_o,    max_slots, &dst->ssm_o,    zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->q,        max_slots, &dst->q,        zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->k,        max_slots, &dst->k,        zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->v,        max_slots, &dst->v,        zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->o,        max_slots, &dst->o,        zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->mlp_up,   max_slots, &dst->mlp_up,   zc_bytes_acc) &&
+           lp_upload_lora_pair(dev, &src->mlp_down, max_slots, &dst->mlp_down, zc_bytes_acc);
 }
 
-static void lp_sync_layer_lora(const kont_loop_layer_lora_t *src, uint32_t n_slots,
-                               kont_metal_layer_lora_t *dst) {
-    lp_sync_lora_pair(&src->ssm_qkv,  n_slots, &dst->ssm_qkv);
-    lp_sync_lora_pair(&src->ssm_a,    n_slots, &dst->ssm_a);
-    lp_sync_lora_pair(&src->ssm_b,    n_slots, &dst->ssm_b);
-    lp_sync_lora_pair(&src->ssm_o,    n_slots, &dst->ssm_o);
-    lp_sync_lora_pair(&src->q,        n_slots, &dst->q);
-    lp_sync_lora_pair(&src->k,        n_slots, &dst->k);
-    lp_sync_lora_pair(&src->v,        n_slots, &dst->v);
-    lp_sync_lora_pair(&src->o,        n_slots, &dst->o);
-    lp_sync_lora_pair(&src->mlp_up,   n_slots, &dst->mlp_up);
-    lp_sync_lora_pair(&src->mlp_down, n_slots, &dst->mlp_down);
+static void lp_sync_layer_lora(id<MTLDevice> dev, const kont_loop_layer_lora_t *src, uint32_t n_slots,
+                               kont_metal_layer_lora_t *dst, uint64_t *zc_bytes_acc) {
+    lp_sync_lora_pair(dev, &src->ssm_qkv,  n_slots, &dst->ssm_qkv,  zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->ssm_a,    n_slots, &dst->ssm_a,    zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->ssm_b,    n_slots, &dst->ssm_b,    zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->ssm_o,    n_slots, &dst->ssm_o,    zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->q,        n_slots, &dst->q,        zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->k,        n_slots, &dst->k,        zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->v,        n_slots, &dst->v,        zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->o,        n_slots, &dst->o,        zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->mlp_up,   n_slots, &dst->mlp_up,   zc_bytes_acc);
+    lp_sync_lora_pair(dev, &src->mlp_down, n_slots, &dst->mlp_down, zc_bytes_acc);
 }
 
 static void lp_free_layer_lora(kont_metal_layer_lora_t *ll) {
@@ -197,6 +231,7 @@ void kont_metal_looped_destroy(void *ext_ptr) {
     ext->pso_cd_hidden = nil; ext->pso_fwht = nil;
     ext->pso_split_qg = nil; ext->pso_sigmoid_gate = nil; ext->pso_gdn_v_perm = nil;
     ext->pso_rmsnorm_fwht = nil; ext->pso_residual_rmsnorm_fwht = nil; ext->pso_gdn_v_perm_fwht = nil;
+    ext->pso_sigmoid_gate_fwht = nil;
     ext->ws_norm_s = nil; ext->ws_norm_a = nil;
     ext->ws_entry_a = nil; ext->ws_entry_b = nil;
     for (uint32_t p = 0u; p < KONT_LOOP_MAX_PASSES; ++p) {
@@ -273,10 +308,12 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
     ext->pso_rmsnorm_fwht         = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
     ext->pso_residual_rmsnorm_fwht = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp");
     ext->pso_gdn_v_perm_fwht      = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp");
+    ext->pso_sigmoid_gate_fwht    = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp");
     if (!ext->pso_copy || !ext->pso_matvec || !ext->pso_matvec_kpar || !ext->pso_ws_prep || !ext->pso_ws_combine ||
         !ext->pso_mixer_prep || !ext->pso_mixer_combine || !ext->pso_cd_hidden || !ext->pso_fwht ||
         !ext->pso_split_qg || !ext->pso_sigmoid_gate || !ext->pso_gdn_v_perm ||
-        !ext->pso_rmsnorm_fwht || !ext->pso_residual_rmsnorm_fwht || !ext->pso_gdn_v_perm_fwht) {
+        !ext->pso_rmsnorm_fwht || !ext->pso_residual_rmsnorm_fwht || !ext->pso_gdn_v_perm_fwht ||
+        !ext->pso_sigmoid_gate_fwht) {
         kont_metal_looped_destroy(ext);
         return 0;
     }
@@ -288,15 +325,15 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
     const uint32_t B_cap = (mc->max_batch + 63u) & ~63u;
     if (m->hadamard_block > 0u && m->hadamard_signs) {
         ext->buf_x_rot          = [dev newBufferWithLength:(size_t)B_cap * H * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_hadamard_signs = lp_upload_f32(dev, m->hadamard_signs, H);
+        ext->buf_hadamard_signs = lp_upload_f32(dev, m->hadamard_signs, H, &ext->zero_copy_bytes);
         ext->synced_hadamard_block = m->hadamard_block;
         if (!ext->buf_x_rot || !ext->buf_hadamard_signs) { kont_metal_looped_destroy(ext); return 0; }
         if (m->hadamard_signs_qdim) {
-            ext->buf_hadamard_signs_qdim = lp_upload_f32(dev, m->hadamard_signs_qdim, max_qd);
+            ext->buf_hadamard_signs_qdim = lp_upload_f32(dev, m->hadamard_signs_qdim, max_qd, &ext->zero_copy_bytes);
             if (!ext->buf_hadamard_signs_qdim) { kont_metal_looped_destroy(ext); return 0; }
         }
         if (m->hadamard_signs_ffn) {
-            ext->buf_hadamard_signs_ffn = lp_upload_f32(dev, m->hadamard_signs_ffn, m->ffn_dim);
+            ext->buf_hadamard_signs_ffn = lp_upload_f32(dev, m->hadamard_signs_ffn, m->ffn_dim, &ext->zero_copy_bytes);
             ext->buf_x_rot_ffn = [dev newBufferWithLength:(size_t)B_cap * m->ffn_dim * sizeof(float) options:MTLResourceStorageModeShared];
             if (!ext->buf_hadamard_signs_ffn || !ext->buf_x_rot_ffn) { kont_metal_looped_destroy(ext); return 0; }
         }
@@ -322,16 +359,11 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
         ext->n_core           = ad->n_core;
         ext->coda_lora_layers = ad->coda_lora_layers;
         ext->ws_rank          = ad->ws.entry_rank;
-        ext->ws_norm_s        = lp_upload_f32(dev, ad->ws.norm_s, H);
-        ext->ws_norm_a        = lp_upload_f32(dev, ad->ws.norm_a, H);
+        ext->ws_norm_s        = lp_upload_f32(dev, ad->ws.norm_s, H, &ext->zero_copy_bytes);
+        ext->ws_norm_a        = lp_upload_f32(dev, ad->ws.norm_a, H, &ext->zero_copy_bytes);
         if (ad->ws.entry_rank > 0u && ad->ws.entry_a && ad->ws.entry_b) {
-            ext->ws_entry_a = lp_upload_f32(dev, ad->ws.entry_a, (size_t)ad->ws.entry_rank * 2u * H);
-            ext->ws_entry_b = lp_upload_f32(dev, ad->ws.entry_b, (size_t)H * ad->ws.entry_rank);
-        }
-        for (uint32_t p = 0u; p < max_extra; ++p) {
-            ext->ws_gs_eff[p] = [dev newBufferWithLength:(size_t)H * sizeof(float) options:MTLResourceStorageModeShared];
-            ext->ws_gm_eff[p] = [dev newBufferWithLength:(size_t)H * sizeof(float) options:MTLResourceStorageModeShared];
-            if (!ext->ws_gs_eff[p] || !ext->ws_gm_eff[p]) { kont_metal_looped_destroy(ext); return 0; }
+            ext->ws_entry_a = lp_upload_f32(dev, ad->ws.entry_a, (size_t)ad->ws.entry_rank * 2u * H, &ext->zero_copy_bytes);
+            ext->ws_entry_b = lp_upload_f32(dev, ad->ws.entry_b, (size_t)H * ad->ws.entry_rank, &ext->zero_copy_bytes);
         }
         ext->mixers    = (kont_metal_cross_mixer_t *)calloc(ad->n_core, sizeof(kont_metal_cross_mixer_t));
         ext->core_lora = (kont_metal_layer_lora_t *)calloc(ad->n_core, sizeof(kont_metal_layer_lora_t));
@@ -347,23 +379,18 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
             const kont_cross_pass_mixer_t *sm = &ad->mixers[j];
             kont_metal_cross_mixer_t *dm = &ext->mixers[j];
             dm->mixer_rank = sm->mixer_rank;
-            dm->norm  = lp_upload_f32(dev, sm->norm, H);
+            dm->norm  = lp_upload_f32(dev, sm->norm, H, &ext->zero_copy_bytes);
             if (sm->mixer_rank > 0u && sm->mix_a && sm->mix_b) {
-                dm->mix_a = lp_upload_f32(dev, sm->mix_a, (size_t)sm->mixer_rank * H);
-                dm->mix_b = lp_upload_f32(dev, sm->mix_b, (size_t)H * sm->mixer_rank);
+                dm->mix_a = lp_upload_f32(dev, sm->mix_a, (size_t)sm->mixer_rank * H, &ext->zero_copy_bytes);
+                dm->mix_b = lp_upload_f32(dev, sm->mix_b, (size_t)H * sm->mixer_rank, &ext->zero_copy_bytes);
             }
-            for (uint32_t p = 0u; p < max_extra; ++p) {
-                dm->one_plus_dk[p] = [dev newBufferWithLength:(size_t)H * sizeof(float) options:MTLResourceStorageModeShared];
-                dm->g_eff[p]       = [dev newBufferWithLength:(size_t)H * sizeof(float) options:MTLResourceStorageModeShared];
-                if (!dm->one_plus_dk[p] || !dm->g_eff[p]) { kont_metal_looped_destroy(ext); return 0; }
-            }
-            if (!dm->norm || !lp_upload_layer_lora(dev, &ad->core_lora[j], max_extra, &ext->core_lora[j])) {
+            if (!dm->norm || !lp_upload_layer_lora(dev, &ad->core_lora[j], max_extra, &ext->core_lora[j], &ext->zero_copy_bytes)) {
                 kont_metal_looped_destroy(ext);
                 return 0;
             }
         }
         for (uint32_t k = 0u; k < ad->coda_lora_layers; ++k) {
-            if (!lp_upload_layer_lora(dev, &ad->coda_lora[k], 1u, &ext->coda_lora[k])) {
+            if (!lp_upload_layer_lora(dev, &ad->coda_lora[k], 1u, &ext->coda_lora[k], &ext->zero_copy_bytes)) {
                 kont_metal_looped_destroy(ext);
                 return 0;
             }
@@ -387,31 +414,36 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
     return 1;
 }
 
+uint64_t kont_metal_looped_zero_copy_bytes(const void *bctx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)bctx;
+    if (!mc || !mc->looped_ext) return 0ULL;
+    const kont_metal_looped_ext_t *ext = (const kont_metal_looped_ext_t *)mc->looped_ext;
+    return ext->zero_copy_bytes;
+}
+
 void kont_metal_looped_sync_epoch(kont_metal_ctx_t *mc, const kont_model_t *m) {
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext || !m || !m->loop_adapter) return;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    id<MTLDevice> dev = (rt && rt->ready) ? rt->device : nil;
     const struct kont_looped_adapter *ad = m->loop_adapter;
     uint64_t cur = atomic_load_explicit(&ad->fold_epoch, memory_order_acquire);
     if (ext->synced_epoch == cur) return;
     const uint32_t H = m->hidden_dim;
     const uint32_t n_extra = (ad->active_passes > 1u) ? (ad->active_passes - 1u) : 0u;
     for (uint32_t p = 0u; p < n_extra; ++p) {
-        if (ad->ws.gs_eff[p] && ext->ws_gs_eff[p]) memcpy(ext->ws_gs_eff[p].contents, ad->ws.gs_eff[p], (size_t)H * sizeof(float));
-        if (ad->ws.gm_eff[p] && ext->ws_gm_eff[p]) memcpy(ext->ws_gm_eff[p].contents, ad->ws.gm_eff[p], (size_t)H * sizeof(float));
+        (void)lp_sync_vec_f32(dev, ad->ws.gs_eff[p], H, &ext->ws_gs_eff[p], &ext->zero_copy_bytes);
+        (void)lp_sync_vec_f32(dev, ad->ws.gm_eff[p], H, &ext->ws_gm_eff[p], &ext->zero_copy_bytes);
     }
     for (uint32_t j = 0u; j < ad->n_core; ++j) {
         for (uint32_t p = 0u; p < n_extra; ++p) {
-            if (ad->mixers[j].one_plus_dk[p] && ext->mixers[j].one_plus_dk[p]) {
-                memcpy(ext->mixers[j].one_plus_dk[p].contents, ad->mixers[j].one_plus_dk[p], (size_t)H * sizeof(float));
-            }
-            if (ad->mixers[j].g_eff[p] && ext->mixers[j].g_eff[p]) {
-                memcpy(ext->mixers[j].g_eff[p].contents, ad->mixers[j].g_eff[p], (size_t)H * sizeof(float));
-            }
+            (void)lp_sync_vec_f32(dev, ad->mixers[j].one_plus_dk[p], H, &ext->mixers[j].one_plus_dk[p], &ext->zero_copy_bytes);
+            (void)lp_sync_vec_f32(dev, ad->mixers[j].g_eff[p],       H, &ext->mixers[j].g_eff[p],       &ext->zero_copy_bytes);
         }
-        lp_sync_layer_lora(&ad->core_lora[j], n_extra, &ext->core_lora[j]);
+        lp_sync_layer_lora(dev, &ad->core_lora[j], n_extra, &ext->core_lora[j], &ext->zero_copy_bytes);
     }
     for (uint32_t k = 0u; k < ad->coda_lora_layers; ++k) {
-        lp_sync_layer_lora(&ad->coda_lora[k], 1u, &ext->coda_lora[k]);
+        lp_sync_layer_lora(dev, &ad->coda_lora[k], 1u, &ext->coda_lora[k], &ext->zero_copy_bytes);
     }
     ext->synced_epoch = cur;
 }
@@ -485,8 +517,10 @@ void kont_metal_looped_encode_split_qg(kont_metal_ctx_t *mc, id<MTLComputeComman
     [enc setBuffer:q_out    offset:0 atIndex:1];
     [enc setBuffer:gate_out offset:0 atIndex:2];
     [enc setBytes:&sp length:sizeof(sp) atIndex:3];
-    uint32_t tgx = (hd < 64u) ? hd : 64u;
-    [enc dispatchThreads:MTLSizeMake(hd, (size_t)B * n_heads, 1) threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
+    uint32_t grid_x = ((hd & 3u) == 0u) ? (hd >> 2u) : hd;
+    uint32_t tgx = (grid_x < 64u) ? grid_x : 64u;
+    if (tgx == 0u) tgx = 1u;
+    [enc dispatchThreads:MTLSizeMake(grid_x, (size_t)B * n_heads, 1) threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
 }
 
 void kont_metal_looped_encode_sigmoid_gate(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
@@ -589,6 +623,27 @@ int kont_metal_looped_encode_gdn_v_perm_fwht(kont_metal_ctx_t *mc, id<MTLCompute
     [enc setBuffer:(dst_grouped ? dst_grouped : dst_rot) offset:0 atIndex:2];
     [enc setBuffer:dst_rot                           offset:0 atIndex:3];
     [enc setBytes:&gp length:sizeof(gp) atIndex:4];
+    uint32_t tg = (block < 32u) ? 32u : ((block > 256u) ? 256u : block);
+    [enc dispatchThreadgroups:MTLSizeMake(width / block, B, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    return 1;
+}
+
+int kont_metal_looped_encode_sigmoid_gate_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                               id<MTLBuffer> x_inout, id<MTLBuffer> gate,
+                                               id<MTLBuffer> dst_rot, uint32_t B, uint32_t width,
+                                               uint32_t block, uint32_t write_unrot) {
+    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
+    if (!ext || !ext->pso_sigmoid_gate_fwht || !ext->buf_hadamard_signs_qdim ||
+        !x_inout || !gate || !dst_rot || x_inout == dst_rot ||
+        B == 0u || width == 0u || block == 0u || block > 1024u ||
+        (block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
+    host_qwen35_sig_gate_fwht_params_t sp = { B, width, block, write_unrot ? 1u : 0u };
+    [enc setComputePipelineState:kont_metal_active_pso_sigmoid_gate_fwht(kont_metal_rt_get(), ext->pso_sigmoid_gate_fwht)];
+    [enc setBuffer:x_inout                      offset:0 atIndex:0];
+    [enc setBuffer:gate                         offset:0 atIndex:1];
+    [enc setBuffer:ext->buf_hadamard_signs_qdim offset:0 atIndex:2];
+    [enc setBuffer:dst_rot                      offset:0 atIndex:3];
+    [enc setBytes:&sp length:sizeof(sp) atIndex:4];
     uint32_t tg = (block < 32u) ? 32u : ((block > 256u) ? 256u : block);
     [enc dispatchThreadgroups:MTLSizeMake(width / block, B, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
     return 1;

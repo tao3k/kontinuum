@@ -217,6 +217,18 @@ uint64_t kont_metal_q2t_mmap_bytes(const void *bctx) {
     return (c->q2t_mmap_buf != nil) ? (uint64_t)c->q2t_mmap_size : 0ULL;
 }
 
+int kont_metal_q2t_mmap_range(const void *bctx, void **base_out, size_t *size_out) {
+    if (base_out) *base_out = NULL;
+    if (size_out) *size_out = 0u;
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)bctx;
+    if (!mc || !mc->q2t_ext) return 0;
+    const kont_q2t_cache_t *c = (const kont_q2t_cache_t *)mc->q2t_ext;
+    if (!c->q2t_mmap_buf || !c->q2t_mmap_base || c->q2t_mmap_size == 0u) return 0;
+    if (base_out) *base_out = c->q2t_mmap_base;
+    if (size_out) *size_out = c->q2t_mmap_size;
+    return 1;
+}
+
 static void q2t_madvise_drop_mmap(const kont_model_t *m, const void *ptr, size_t len) {
     if (!m || !m->mmap_base || m->mmap_size == 0u || !ptr || len == 0u) return;
     const uintptr_t base = (uintptr_t)m->mmap_base;
@@ -907,84 +919,55 @@ int32_t kont_metal_verify_q2t_0ulp(void) {
             }
         }
 
-        /* Build heap-allocated mock kont_metal_ctx_t + q2t cache (100% ARC-clean, 0 warnings). */
         kont_metal_ctx_t *mc = (kont_metal_ctx_t *)calloc(1u, sizeof(kont_metal_ctx_t));
         kont_q2t_cache_t *cache = (kont_q2t_cache_t *)calloc(1u, sizeof(kont_q2t_cache_t));
         if (!mc || !cache) { free(mc); free(cache); return 0; }
         mc->buf_A_f16 = bufAf16;
         cache->repacked = 1;
-        q2t_cache_insert(cache, bufPtq,  bufQ2t,  N, K);
+        q2t_cache_insert(cache, bufPtq, bufQ2t, N, K);
         q2t_cache_insert(cache, bufPtq2, bufQ2t2, N, K);
         mc->q2t_ext = cache;
         int ok = 1;
 
         /* 2. Audit0ULP literal memcmp == 0: B=1 == B=13 row 0 on GEMM and Fused SwiGLU. */
         kont_dag_desc_init_default(&mc->active_dag, 1u);
-        /* Fail-closed custody: Audit0ULP MUST reject padded AMX prefill! */
-        if (ok) {
+        for (int pass = 0; ok && pass < 2; ++pass) {
             id<MTLCommandBuffer> cb0 = [rt->queue commandBuffer];
             id<MTLComputeCommandEncoder> e0 = [cb0 computeCommandEncoder];
-            if (kont_metal_q2t_f32_to_f16_pad(rt, mc, e0, bufA, 8u, K, 1) != 0 ||
-                kont_metal_q2t_f32_to_f16_pad(rt, mc, e0, bufA, 8u, K, 0) != 0 ||
-                !kont_metal_q2t_encode_gemm_f16a(rt, mc, e0, bufA, 0, bufPtq, bufC1, 1u,  N, K, 1) ||
-                !kont_metal_q2t_encode_gemm_f16a(rt, mc, e0, bufA, 0, bufPtq, bufC2, 13u, N, K, 1)) {
-                ok = 0;
-            }
-            [e0 endEncoding]; [cb0 commit]; [cb0 waitUntilCompleted];
-            if (ok && memcmp(bufC1.contents, bufC2.contents, N * sizeof(float)) != 0) ok = 0;
-        }
-        if (ok) {
-            id<MTLCommandBuffer> cb0 = [rt->queue commandBuffer];
-            id<MTLComputeCommandEncoder> e0 = [cb0 computeCommandEncoder];
-            if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, e0, bufA, bufPtq, bufPtq2, bufC1, 1u,  N, K, 1) ||
-                !kont_metal_q2t_encode_fused_swiglu(rt, mc, e0, bufA, bufPtq, bufPtq2, bufC2, 13u, N, K, 1)) {
-                ok = 0;
+            if (pass == 0) {
+                if (kont_metal_q2t_f32_to_f16_pad(rt, mc, e0, bufA, 8u, K, 1) != 0 ||
+                    kont_metal_q2t_f32_to_f16_pad(rt, mc, e0, bufA, 8u, K, 0) != 0 ||
+                    !kont_metal_q2t_encode_gemm_f16a(rt, mc, e0, bufA, 0, bufPtq, bufC1, 1u,  N, K, 1) ||
+                    !kont_metal_q2t_encode_gemm_f16a(rt, mc, e0, bufA, 0, bufPtq, bufC2, 13u, N, K, 1)) ok = 0;
+            } else {
+                if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, e0, bufA, bufPtq, bufPtq2, bufC1, 1u,  N, K, 1) ||
+                    !kont_metal_q2t_encode_fused_swiglu(rt, mc, e0, bufA, bufPtq, bufPtq2, bufC2, 13u, N, K, 1)) ok = 0;
             }
             [e0 endEncoding]; [cb0 commit]; [cb0 waitUntilCompleted];
             if (ok && memcmp(bufC1.contents, bufC2.contents, N * sizeof(float)) != 0) ok = 0;
         }
 
-        /* 3. FastCommodity 8x16_bk64_1sg (B=5), 16x16_bk64_1sg (B=13), 64x64 GEMM (B=65), & 64x32 Fused SwiGLU (B=65) + OOB sentinels! */
+        /* 3. FastCommodity 8x16_bk64_1sg (B=5), 16x16_bk64_1sg (B=13), 64x64 GEMM & 64x32 Fused SwiGLU (B=65) + OOB sentinels! */
         const uint32_t bs[4] = { 5u, 13u, 65u, 65u };
         for (int bi = 0; ok && bi < 4; ++bi) {
             uint32_t B = bs[bi];
             const int is_sw = (bi == 3);
             uint32_t *c2u = (uint32_t *)bufC2.contents;
             for (uint32_t s = 0u; s < sent_elems; ++s) c2u[B * N + s] = 0xDEADBEEFu;
-
-            kont_dag_desc_init_default(&mc->active_dag, 1u);
-            id<MTLCommandBuffer> cb_r = [rt->queue commandBuffer];
-            id<MTLComputeCommandEncoder> er = [cb_r computeCommandEncoder];
-            if (is_sw) {
-                if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, er, bufA, bufPtq, bufPtq2, bufC1, B, N, K, 1)) ok = 0;
-            } else {
-                if (!kont_metal_q2t_encode_gemm_f16a(rt, mc, er, bufA, 0, bufPtq, bufC1, B, N, K, 1)) ok = 0;
+            for (int det = 1; ok && det >= 0; --det) {
+                kont_dag_desc_init_default(&mc->active_dag, (uint32_t)det);
+                id<MTLCommandBuffer> cbx = [rt->queue commandBuffer];
+                id<MTLComputeCommandEncoder> ex = [cbx computeCommandEncoder];
+                id<MTLBuffer> dst = det ? bufC1 : bufC2;
+                int enc_ok = is_sw ? kont_metal_q2t_encode_fused_swiglu(rt, mc, ex, bufA, bufPtq, bufPtq2, dst, B, N, K, det)
+                                   : kont_metal_q2t_encode_gemm_f16a(rt, mc, ex, bufA, 0, bufPtq, dst, B, N, K, det);
+                if (!enc_ok) ok = 0;
+                [ex endEncoding]; [cbx commit]; [cbx waitUntilCompleted];
+                if (cbx.status == MTLCommandBufferStatusError) ok = 0;
             }
-            [er endEncoding]; [cb_r commit]; [cb_r waitUntilCompleted];
-
-            kont_dag_desc_init_default(&mc->active_dag, 0u);
-            id<MTLCommandBuffer> cb_f = [rt->queue commandBuffer];
-            id<MTLComputeCommandEncoder> ef = [cb_f computeCommandEncoder];
-            if (ok) {
-                if (is_sw) {
-                    if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, ef, bufA, bufPtq, bufPtq2, bufC2, B, N, K, 0)) ok = 0;
-                } else {
-                    if (!kont_metal_q2t_encode_gemm_f16a(rt, mc, ef, bufA, 0, bufPtq, bufC2, B, N, K, 0)) ok = 0;
-                }
-            }
-            [ef endEncoding]; [cb_f commit]; [cb_f waitUntilCompleted];
-            if (!ok || cb_f.status == MTLCommandBufferStatusError) { ok = 0; break; }
-
-            for (uint32_t s = 0u; s < sent_elems; ++s) {
-                if (c2u[B * N + s] != 0xDEADBEEFu) { ok = 0; break; } /* OOB write caught! */
-            }
+            for (uint32_t s = 0u; ok && s < sent_elems; ++s) if (c2u[B * N + s] != 0xDEADBEEFu) ok = 0;
             const float *r1 = (const float *)bufC1.contents, *r2 = (const float *)bufC2.contents;
-            float max_d = 0.0f;
-            for (uint32_t i = 0u; ok && i < B * N; ++i) {
-                float d = fabsf(r1[i] - r2[i]);
-                if (d > max_d) max_d = d;
-            }
-            if (!(max_d < 5e-3f)) ok = 0;
+            for (uint32_t i = 0u; ok && i < B * N; ++i) if (!(fabsf(r1[i] - r2[i]) < 5e-3f)) ok = 0;
         }
         mc->buf_A_f16 = nil;
         kont_metal_q2t_destroy(cache);

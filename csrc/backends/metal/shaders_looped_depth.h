@@ -436,6 +436,7 @@ struct Qwen35SplitQgParams { uint B; uint n_heads; uint hd; uint _pad; };
 struct Qwen35GdnPermParams { uint B; uint n_k; uint n_v; uint d_v; };
 struct Qwen35RmsFwhtParams { uint B; uint H; float eps; uint block; };
 struct Qwen35GdnPermFwhtParams { uint B; uint n_k; uint n_v; uint d_v; uint block; uint write_grouped; };
+struct Qwen35SigGateFwhtParams { uint B; uint width; uint block; uint write_unrot; };
 
 kernel void kont_msl_qwen35_split_qg(
     device const float*         q_full   [[buffer(0)]],
@@ -444,9 +445,20 @@ kernel void kont_msl_qwen35_split_qg(
     constant Qwen35SplitQgParams& p      [[buffer(3)]],
     uint2                       gid      [[thread_position_in_grid]])
 {
-    uint d  = gid.x;
     uint bh = gid.y;
-    if (d >= p.hd || bh >= p.B * p.n_heads) return;
+    if (bh >= p.B * p.n_heads) return;
+    if ((p.hd & 3u) == 0u) {
+        uint d4 = gid.x, hd4 = p.hd >> 2u;
+        if (d4 >= hd4) return;
+        ulong s4 = (ulong)bh * (ulong)(2u * hd4) + (ulong)d4;
+        ulong o4 = (ulong)bh * (ulong)hd4 + (ulong)d4;
+        device const float4* qf4 = (device const float4*)q_full;
+        ((device float4*)q_out)[o4]    = qf4[s4];
+        ((device float4*)gate_out)[o4] = qf4[s4 + (ulong)hd4];
+        return;
+    }
+    uint d = gid.x;
+    if (d >= p.hd) return;
     ulong s = (ulong)bh * (ulong)(2u * p.hd) + (ulong)d;
     ulong o = (ulong)bh * (ulong)p.hd + (ulong)d;
     q_out[o]    = q_full[s];
@@ -622,6 +634,48 @@ kernel void kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp(
     threadgroup_barrier(mem_flags::mem_threadgroup);
     kont_fwht_tg_stages_0ulp(buf, 0u, p.block, (p.block >= 32u) ? 32u : 1u, tid, tg_size, true);
 
+    float inv_sqrt = 1.0f / sqrt(float(p.block));
+    for (uint i = tid; i < p.block; i += tg_size) dst_rot[row_off + i] = buf[i] * inv_sqrt;
+}
+
+/* 0-ULP Fused GQA Sigmoid Gate + Blockwise Signed FWHT (eliminates 16--24 dispatches/tok on 27B). */
+kernel void kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp(
+    device float*                     x_inout [[buffer(0)]],
+    device const float*               gate    [[buffer(1)]],
+    device const float*               signs   [[buffer(2)]],
+    device float*                     dst_rot [[buffer(3)]],
+    constant Qwen35SigGateFwhtParams& p       [[buffer(4)]],
+    uint2 tgp [[threadgroup_position_in_grid]], uint2 tid2 [[thread_position_in_threadgroup]],
+    uint2 tgd2 [[threads_per_threadgroup]])
+{
+    uint blk_idx = tgp.x, b = tgp.y, tid = tid2.x, tg_size = tgd2.x;
+    uint n_blks = p.width / p.block;
+    if (blk_idx >= n_blks || b >= p.B) return;
+
+    threadgroup float buf[1024];
+    uint  base_col = blk_idx * p.block, lane = tid & 31u;
+    ulong row_off  = ulong(b) * ulong(p.width) + ulong(base_col);
+
+    if (p.block == 1024u && tg_size == 256u) {
+        #pragma unroll
+        for (uint k = 0u; k < 4u; ++k) {
+            uint i = tid + (k << 8u);
+            float y = x_inout[row_off + i] * (1.0f / (1.0f + exp(-gate[row_off + i])));
+            if (p.write_unrot != 0u) x_inout[row_off + i] = y;
+            buf[i] = kont_fwht_simd32_0ulp(y * signs[base_col + i], lane, 1024u);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        kont_fwht_radix4_1024_store(buf, signs, dst_rot, base_col, row_off, tid, 0u);
+        return;
+    }
+    for (uint i = tid; i < p.block; i += tg_size) {
+        float y = x_inout[row_off + i] * (1.0f / (1.0f + exp(-gate[row_off + i])));
+        if (p.write_unrot != 0u) x_inout[row_off + i] = y;
+        float s = y * signs[base_col + i];
+        buf[i] = (p.block >= 32u && (tg_size & 31u) == 0u) ? kont_fwht_simd32_0ulp(s, lane, p.block) : s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    kont_fwht_tg_stages_0ulp(buf, 0u, p.block, (p.block >= 32u && (tg_size & 31u) == 0u) ? 32u : 1u, tid, tg_size, true);
     float inv_sqrt = 1.0f / sqrt(float(p.block));
     for (uint i = tid; i < p.block; i += tg_size) dst_rot[row_off + i] = buf[i] * inv_sqrt;
 }
