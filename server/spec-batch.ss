@@ -389,19 +389,9 @@
               cur-active
               (let* ((t-gpu0 (now-s))
                      (cpu-pre-ms (* (- t-gpu0 t-cpu0) 1000.0))
-                     (slice-cuts (active-layer-slice-cuts s.model s.engine))
-                     (use-sliced-spec? (and (list? slice-cuts) (pair? slice-cuts)))
-                     (ran (if (or use-sliced-spec? (and (fx>= n-staged 2) (fx> n-coexec 0)))
-                            (smp-exec-coalesced-spec-wave!
-                              s smp-items eos 1 need-hash? out-stride
-                              *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
-                              *shared-out-hashes* *shared-out-chosen-lps*
-                              *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps* 4)
-                            (c-kont-spec-wave-exec-ex-s32
-                              wave s.engine s.bctx 1 (if need-hash? 1 0)
-                              *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
-                              *shared-out-hashes* *shared-out-chosen-lps*
-                              *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*)))
+                     (mode (%select-spec-subwave-mode s n-staged n-coexec))
+                     (exec-fn (hash-get %spec-subwave-exec-table mode))
+                     (ran (:- (exec-fn s wave smp-items eos need-hash? out-stride) :fixnum))
                      (t-gpu1 (now-s))
                      (v-ms (* (- t-gpu1 t-gpu0) 1000.0)))
                 (when (fx>= n-staged 2)
@@ -510,6 +500,43 @@
                                   (finish-fn s r st-sym)
                                   (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act))))))))))))))))))))
 
+;; Declarative O(1) speculative subwave executor table (ADR-0066):
+;; decouples strategy selection from execution (`'scheme-effect` vs `'c11-fast`).
+(def %spec-subwave-exec-table
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'scheme-effect
+      (lambda (s wave smp-items eos need-hash? out-stride)
+        (smp-exec-coalesced-spec-wave!
+          s smp-items eos 1 need-hash? out-stride
+          *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+          *shared-out-hashes* *shared-out-chosen-lps*
+          *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps* 4)))
+    (hash-put! ht 'c11-fast
+      (lambda (s wave smp-items eos need-hash? out-stride)
+        (using (st s :- server-state)
+          (c-kont-spec-wave-exec-ex-s32
+            wave st.engine st.bctx 1 (if need-hash? 1 0)
+            *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+            *shared-out-hashes* *shared-out-chosen-lps*
+            *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*))))
+    ht))
+
+(def (%select-spec-subwave-mode (st : server-state) (n-staged : :fixnum) (n-coexec : :fixnum))
+  => :symbol
+  (using (s st :- server-state)
+    (if (or (pair? (active-layer-slice-cuts s.model s.engine))
+            (and (fx>= n-staged 2) (fx> n-coexec 0)))
+      'scheme-effect
+      'c11-fast)))
+
+(def (%allow-c11-solo-spec-fast? (st : server-state) (r : gen-req)) => :boolean
+  (using ((s st :- server-state)
+          (rq r :- gen-req))
+    (and (null? (active-layer-slice-cuts s.model s.engine))
+         (not rq.dfa)
+         (not (req-needs-host-sampler? rq))
+         (null? rq.stop-seqs))))
+
 ;; Partition `#(req assigned-w staged-idx)` items into minimal GPU waves fitting `gpu-batch`.
 (def (exec-packed-wave-pairs! (st : server-state) (items : :list)
                               (active : :list) (eos : :fixnum)
@@ -554,14 +581,9 @@
         spec-cands)
       (let* ((singles (reverse single-rev))
              (multis (reverse multi-rev))
-             (sliced-active?
-              (using (s st :- server-state)
-                (pair? (active-layer-slice-cuts s.model s.engine))))
              (solo-plain?
-              (and (not sliced-active?)
-                   (fx= (length singles) 1)
-                   (using (sr (:- (vector-ref (car singles) 0) gen-req) :- gen-req)
-                     (and (not sr.dfa) (not (req-needs-host-sampler? sr)) (null? sr.stop-seqs)))))
+              (and (fx= (length singles) 1)
+                   (%allow-c11-solo-spec-fast? st (:- (vector-ref (car singles) 0) gen-req))))
              (direct-list (if solo-plain?
                             (append multis (list (vector-ref (car singles) 0)))
                             multis))
@@ -656,17 +678,10 @@
                 ;; M2/M3: Heterogeneous coalesced speculative wave (`sum(1+w_r)`).
                 (let* ((n (length elig))
                        (first-r (car elig))
-                       (sliced-active?
-                        (using (s st :- server-state)
-                          (pair? (active-layer-slice-cuts s.model s.engine))))
                        (use-single-fast?
-                        (and (not sliced-active?)
-                             (fx= n 1)
-                             (using (fr first-r :- gen-req)
-                               (and (fx> fr.speculative-w 0)
-                                    (not fr.dfa)
-                                    (not (req-needs-host-sampler? fr))
-                                    (null? fr.stop-seqs)))))
+                        (and (fx= n 1)
+                             (using (fr first-r :- gen-req) (fx> fr.speculative-w 0))
+                             (%allow-c11-solo-spec-fast? st first-r)))
                        (act2
                         (if use-single-fast?
                           (let ((st-sym (run-speculative-decode-step! st first-r eos)))

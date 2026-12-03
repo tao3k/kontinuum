@@ -12,6 +12,7 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/checkpoint-protocol
@@ -256,71 +257,73 @@
   => :boolean
   (using (b br :- vm-branch)
     (let ((rewound? #f))
-      (call-with-continuation-prompt
+      (with-effect-handlers
+        (make-effect-handler-table
+          (cons 'vm-rewind
+                (lambda (info ek)
+                  (abort-effect-k! ek)
+                  (let ((t-rw0 (now-s))
+                        (r-sym (list-ref info 0))
+                        (r-tok (list-ref info 1))
+                        (r-diag (list-ref info 2))
+                        (r-hint (list-ref info 3)))
+                    (%release-branch-seq! b)
+                    (if (fx>= b.rewinds-used max-rewinds)
+                      (begin
+                        (set! b.status 'exhausted)
+                        (set! b.diagnostic r-diag)
+                        (set! rewound? #f))
+                      (let* ((next-rew (fx+ b.rewinds-used 1))
+                             (prev-ext b.ext-effect-count)
+                             (rv (restore-unified-checkpoint!
+                                   root-ckpt
+                                   expected-state-kind: state-kind
+                                   current-producer-digest: producer-key
+                                   current-committed-pos: b.committed-out-pos
+                                   current-external-receipts: b.ext-effect-count
+                                   current-fact-revision: 0
+                                   next-generation: next-rew)))
+                        (when (and b.ban-bs (fx>= r-tok 0))
+                          (c-kont-bitset-ban b.ban-bs r-tok)
+                          (set! b.has-bans? #t))
+                        (when (and b.ban-bs r-hint (fx> (string-length r-hint) 0))
+                          (%ban-substr-on-bitset! s.tok b.ban-bs r-hint)
+                          (set! b.has-bans? #t))
+                        (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
+                              (rdfa (checkpoint-restore-view-dfa-state rv))
+                              (rrng (checkpoint-restore-view-sampler-step rv)))
+                          ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
+                          (let ((c11-rb-ok?
+                                 (fx= (c-kont-branch-rollback-check
+                                        b.committed-out-pos
+                                        (unified-checkpoint-materialized-kv-pos root-ckpt)
+                                        (fxmax 0 rdfa)
+                                        (fxmax 0 rrng))
+                                      1)))
+                            (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
+                            (unless (and c11-rb-ok?
+                                         (program-branch-rollback-coherent?
+                                           rpos rpos rdfa rrng
+                                           (unified-checkpoint-materialized-kv-pos root-ckpt)
+                                           (unified-checkpoint-dfa-state root-ckpt)
+                                           (unified-checkpoint-sampler-step root-ckpt)
+                                           b.committed-out-pos prev-ext b.ext-effect-count))
+                              (error "Atomic 6-tuple branch rollback coherence violated" b.idx)))
+                          (set! b.seq (checkpoint-restore-view-seq rv))
+                          (set! b.pos rpos) (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
+                          (set! b.dfa-state rdfa) (set! b.step rrng) (set! b.turn-step 0) (set! b.first-tok -1)
+                          (set! b.rev-ids '()) (set! b.rev-lps '()) (set! b.text "")
+                          (set! b.logits-chain 14695981039346656037)
+                          (vm-branch-hist-reset! b.hist (fx+ rpos 1))
+                          (set! b.rewinds-used next-rew)
+                          (when (> temperature 0.0)
+                            (set! b.seed (bitwise-and (+ b.seed 1000003) #xffffffffffffffff)))
+                          (set! b.status 'active)
+                          (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
+                          (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
+                          (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
+                          (set! rewound? #t))))))))
         (lambda ()
-          (abort-current-continuation %vm-rewind-prompt-tag
-            (list reason off-tok diag hint-ban)))
-        %vm-rewind-prompt-tag
-        (lambda (info)
-          (let ((t-rw0 (now-s))
-                (r-sym (list-ref info 0))
-                (r-tok (list-ref info 1))
-                (r-diag (list-ref info 2))
-                (r-hint (list-ref info 3)))
-            (%release-branch-seq! b)
-            (if (fx>= b.rewinds-used max-rewinds)
-              (begin
-                (set! b.status 'exhausted)
-                (set! b.diagnostic r-diag)
-                (set! rewound? #f))
-              (let* ((next-rew (fx+ b.rewinds-used 1))
-                     (prev-ext b.ext-effect-count)
-                     (rv (restore-unified-checkpoint!
-                           root-ckpt
-                           expected-state-kind: state-kind
-                           current-producer-digest: producer-key
-                           current-committed-pos: b.committed-out-pos
-                           current-external-receipts: b.ext-effect-count
-                           current-fact-revision: 0
-                           next-generation: next-rew)))
-                (when (and b.ban-bs (fx>= r-tok 0))
-                  (c-kont-bitset-ban b.ban-bs r-tok)
-                  (set! b.has-bans? #t))
-                (when (and b.ban-bs r-hint (fx> (string-length r-hint) 0))
-                  (%ban-substr-on-bitset! s.tok b.ban-bs r-hint)
-                  (set! b.has-bans? #t))
-                (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
-                      (rdfa (checkpoint-restore-view-dfa-state rv))
-                      (rrng (checkpoint-restore-view-sampler-step rv)))
-                  ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
-                  (let ((c11-rb-ok?
-                         (fx= (c-kont-branch-rollback-check
-                                b.committed-out-pos
-                                (unified-checkpoint-materialized-kv-pos root-ckpt)
-                                (fxmax 0 rdfa)
-                                (fxmax 0 rrng))
-                              1)))
-                    (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
-                    (unless (and c11-rb-ok?
-                                 (program-branch-rollback-coherent?
-                                   rpos rpos rdfa rrng
-                                   (unified-checkpoint-materialized-kv-pos root-ckpt)
-                                   (unified-checkpoint-dfa-state root-ckpt)
-                                   (unified-checkpoint-sampler-step root-ckpt)
-                                   b.committed-out-pos prev-ext b.ext-effect-count))
-                      (error "Atomic 6-tuple branch rollback coherence violated" b.idx)))
-                  (set! b.seq (checkpoint-restore-view-seq rv))
-                  (set! b.pos rpos) (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
-                  (set! b.dfa-state rdfa) (set! b.step rrng) (set! b.turn-step 0) (set! b.first-tok -1)
-                  (set! b.rev-ids '()) (set! b.rev-lps '()) (set! b.text "")
-                  (set! b.logits-chain 14695981039346656037)
-                  (vm-branch-hist-reset! b.hist (fx+ rpos 1))
-                  (set! b.rewinds-used next-rew)
-                  (when (> temperature 0.0)
-                    (set! b.seed (bitwise-and (+ b.seed 1000003) #xffffffffffffffff)))
-                  (set! b.status 'active)
-                  (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
-                  (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
-                  (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
-                  (set! rewound? #t)))))))
+          (perform! 'vm-rewind (list reason off-tok diag hint-ban)))
+        'kont-continuation-vm-rewind)
       rewound?)))

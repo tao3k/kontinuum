@@ -145,6 +145,44 @@
         (set-box! %tuner-base-captured? #t))))
   (void))
 
+;;; Declarative O(1) Regime -> Policy-Transform Table (ADR-0066).
+;;; Replaces six duplicated `(case regime ...)` / `(cond ((eq? regime ...) ...))`
+;;; branches with one pure, extensible dispatch table returning
+;;; `#(want-spec-w want-ring-mib want-chunk want-slice want-quanta want-cold-l)`.
+(def (%clamp-slice (base-slice : :fixnum) (cap : :fixnum)) => :fixnum
+  (if (fx= base-slice 0) 0 (fxmin base-slice cap)))
+
+(def %regime-policy-table
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'pressure-hard
+      (lambda (bw br bc bs bcl nl acc-m vic? vm? b5g? t4g?)
+        (let ((cold (if (and b5g? (fx>= nl 8))
+                      (if t4g?
+                        (fxmax bcl (fxmax 2 (fxmin 16 (fxquotient nl 4))))
+                        (fxmax bcl (fxmax 2 (fxmin 12 (fxquotient nl 5)))))
+                      bcl)))
+          (vector 0 64 256 (%clamp-slice bs 64) 1 cold))))
+    (hash-put! ht 'pressure-soft
+      (lambda (bw br bc bs bcl nl acc-m vic? vm? b5g? t4g?)
+        (let ((cold (if (and b5g? (fx>= nl 8))
+                      (fxmax bcl (fxmax 1 (fxmin 8 (fxquotient nl 6))))
+                      bcl)))
+          (vector (fxmin bw 4) (fxmin br 256) (fxmin bc 384) (%clamp-slice bs 96) 1 cold))))
+    (hash-put! ht 'high-spec-throughput
+      (lambda (bw br bc bs bcl nl acc-m vic? vm? b5g? t4g?)
+        (vector (if (fx>= acc-m 800) 8 6) br bc
+                (if vic? (%clamp-slice bs 128) bs)
+                (if vm? 2 1) bcl)))
+    (hash-put! ht 'burst-concurrency
+      (lambda (bw br bc bs bcl nl acc-m vic? vm? b5g? t4g?)
+        (vector (fxmin 4 (fxmax 2 bw)) br bc
+                (if vic? (%clamp-slice bs 96) bs)
+                (if vm? 2 1) bcl)))
+    (hash-put! ht 'balanced-normal
+      (lambda (bw br bc bs bcl nl acc-m vic? vm? b5g? t4g?)
+        (vector bw br bc bs (if vm? 2 1) bcl)))
+    ht))
+
 ;;; Pure regime classifier + minimal POO hot-swap patch synthesizer.
 ;;; Returns `(values target-regime patch-alist)`.
 (def (online-profile-tuner-derive-patch (cp : compiled-runtime-profile)
@@ -173,46 +211,17 @@
                ((or (fx>= active-count 8) (fx>= queued-count 4))
                 'burst-concurrency)
                (else 'balanced-normal)))
-             (want-spec-w
-              (case regime
-                ((pressure-hard) 0)
-                ((pressure-soft) (fxmin base-w 4))
-                ((high-spec-throughput) (if (fx>= accept-milli 800) 8 6))
-                ((burst-concurrency) (fxmin 4 (fxmax 2 base-w)))
-                (else base-w)))
-             (want-ring-mib
-              (case regime
-                ((pressure-hard) 64)
-                ((pressure-soft) (fxmin base-ring 256))
-                (else base-ring)))
-             (want-chunk
-              (case regime
-                ((pressure-hard) 256)
-                ((pressure-soft) (fxmin base-chunk 384))
-                (else base-chunk)))
-             (want-slice
-              (case regime
-                ((pressure-hard) (if (fx= base-slice 0) 0 (fxmin base-slice 64)))
-                ((pressure-soft) (if (fx= base-slice 0) 0 (fxmin base-slice 96)))
-                ((burst-concurrency) (if (fx= base-slice 0) 0 (if has-victim? (fxmin base-slice 96) base-slice)))
-                ((high-spec-throughput) (if (fx= base-slice 0) 0 (if has-victim? (fxmin base-slice 128) base-slice)))
-                (else base-slice)))
-             (want-quanta
-              (case regime
-                ((pressure-hard pressure-soft) 1)
-                (else (if has-vm-programs? 2 1))))
-             (want-cold-l
-              (cond
-               ((and (eq? regime 'pressure-hard) bounded-5g? (fx>= c.n-layers 8))
-                (if tight-4g?
-                  ;; 4.0--4.5 GB tight envelope: stream top 25% (capped at 16L on 64L 27B)
-                  (fxmax base-cold (fxmax 2 (fxmin 16 (fxquotient c.n-layers 4))))
-                  ;; 4.5--5.5 GB envelope: stream top 20% (capped at 12L on 64L 27B)
-                  (fxmax base-cold (fxmax 2 (fxmin 12 (fxquotient c.n-layers 5))))))
-               ((and (eq? regime 'pressure-soft) bounded-5g? (fx>= c.n-layers 8))
-                ;; Proactive soft(80%) streaming window before reaching hard(92%) watermark
-                (fxmax base-cold (fxmax 1 (fxmin 8 (fxquotient c.n-layers 6)))))
-               (else base-cold)))
+             (policy-fn (or (hash-get %regime-policy-table regime)
+                            (hash-get %regime-policy-table 'balanced-normal)))
+             (targets   (policy-fn base-w base-ring base-chunk base-slice base-cold
+                                   c.n-layers accept-milli has-victim? has-vm-programs?
+                                   bounded-5g? tight-4g?))
+             (want-spec-w   (:- (vector-ref targets 0) :fixnum))
+             (want-ring-mib (:- (vector-ref targets 1) :fixnum))
+             (want-chunk    (:- (vector-ref targets 2) :fixnum))
+             (want-slice    (:- (vector-ref targets 3) :fixnum))
+             (want-quanta   (:- (vector-ref targets 4) :fixnum))
+             (want-cold-l   (:- (vector-ref targets 5) :fixnum))
              ;; Emit ONLY slots whose desired value actually differs from live `cp`!
              (patch '()))
         (unless (fx= want-spec-w c.spec-window)

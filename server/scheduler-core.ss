@@ -259,10 +259,9 @@
 
           (let ((ordered-wave '())
                 (wlen 0)
-                (dec-ticket #f)
-                (dec-sliced-ran -1)
-                (dec-submit-s 0.0)
-                (dec-submit-failed? #f))
+                (dec-retire-thunk #f)
+                (dec-async-overlap? #f)
+                (dec-submit-s 0.0))
             ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
             (let ((stage-decode!
                    (lambda ((cands :- :list))
@@ -369,18 +368,18 @@
                                       (want-l (if need-dense? 3 1))
                                       (slice-cuts (and (not pf-ticket)
                                                        (active-layer-slice-cuts s.model s.engine))))
-                                 (if (and (list? slice-cuts) (pair? slice-cuts))
-                                   (let ((sran (execute-live-sliced-wave!
-                                                 s.engine s.bctx (c-kont-model-n-layers s.model)
-                                                 slice-cuts s.deterministic-gemm want-l 'decode)))
-                                     (if (fx>= sran 0)
-                                       (set! dec-sliced-ran sran)
-                                       (set! dec-submit-failed? #t)))
-                                   (let ((ticket (c-kont-engine-batch-submit-async
-                                                   s.engine s.bctx s.deterministic-gemm want-l)))
-                                     (if ticket
-                                       (set! dec-ticket ticket)
-                                       (set! dec-submit-failed? #t)))))))))))))
+                                 (set! dec-retire-thunk
+                                       (if (and (list? slice-cuts) (pair? slice-cuts))
+                                         (let ((sran (execute-live-sliced-wave!
+                                                       s.engine s.bctx (c-kont-model-n-layers s.model)
+                                                       slice-cuts s.deterministic-gemm want-l 'decode)))
+                                           (lambda () (if (fx>= sran 0) sran 0)))
+                                         (let ((ticket (c-kont-engine-batch-submit-async
+                                                         s.engine s.bctx s.deterministic-gemm want-l)))
+                                           (when ticket (set! dec-async-overlap? #t))
+                                           (if ticket
+                                             (lambda () (await-engine-ticket-coop! s ticket s.bctx))
+                                             (lambda () 0))))))))))))))
 
               ;; Step 4a: Unified Phase G/I Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
               (let ((in-pf?
@@ -414,7 +413,7 @@
                   (when wave-regime
                     (sync-server-dag-regime! s wave-regime)))
                 (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!))
-                (when (and pf-ticket pf-fin-logits? dec-ticket)
+                (when (and pf-ticket pf-fin-logits? dec-async-overlap?)
                   (record-dual-slot-logits-overlap!)))
 
               ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
@@ -427,7 +426,7 @@
                   (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
 
               ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
-              (when (and (pair? pf-entries) (not dec-ticket) (fx< dec-sliced-ran 0) (not dec-submit-failed?))
+              (when (and (pair? pf-entries) (not dec-retire-thunk))
                 (let ((c-ready '()))
                   (for-each
                     (lambda (e)
@@ -442,13 +441,10 @@
                     pf-entries)
                   (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
 
-              ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
-              (when (or dec-ticket (fx>= dec-sliced-ran 0) dec-submit-failed?)
+              ;; Step 4b: Retire Decode Slot 1 via uniform continuation thunk (zero sentinel flags!)
+              (when dec-retire-thunk
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
-                       (ran (cond
-                              ((fx>= dec-sliced-ran 0) dec-sliced-ran)
-                              (dec-ticket (await-engine-ticket-coop! s dec-ticket s.bctx))
-                              (else 0)))
+                       (ran   (:- (dec-retire-thunk) :fixnum))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
                   (if (not (fx= ran wlen))
                     (for-each

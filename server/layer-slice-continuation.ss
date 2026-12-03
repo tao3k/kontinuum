@@ -22,6 +22,7 @@
 (import :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/memory-governor)
 
@@ -34,6 +35,7 @@
         compile-multi-layer-slice-plan
         compute-rolling-cold-cuts
         compute-adaptive-rolling-cuts
+        register-layer-slice-backend!
         engine-supports-layer-slice?
         active-layer-slice-cuts
         submit-cold-layer-prefetch!
@@ -41,6 +43,8 @@
         make-sliced-step-fiber-thunk
         run-sliced-fiber-step!
         execute-live-sliced-wave!
+        make-wave-exec-handler-table
+        perform-wave-exec!
         run-cooperative-hot-cold-wave!
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics)
@@ -229,16 +233,25 @@
       (else
        (list (fx- n-layers rc))))))
 
+;;; Declarative Plan-VM slice-capable backend registry (zero hardcoded `or string=?` chain).
+(def %layer-slice-capable-backends
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "metal" #t)
+    (hash-put! ht "cpu"   #t)
+    (hash-put! ht "cuda"  #t)
+    ht))
+
+(def (register-layer-slice-backend! (backend-name : :string)) => :void
+  (hash-put! %layer-slice-capable-backends backend-name #t)
+  (void))
+
 ;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice
-;;; execution across all Plan-VM unified backends (Metal, CPU, CUDA) and
-;;; non-looped architectures (GQA, Hybrid DeltaNet SSM, MLA-MoE).
+;;; execution across all registered Plan-VM unified backends and non-looped architectures.
 (def (engine-supports-layer-slice? model eng) => :boolean
-  (let ((bn (c-kont-engine-backend-name eng)))
-    (and (or (string=? bn "metal")
-             (string=? bn "cpu")
-             (string=? bn "cuda"))
-         (fx<= (c-kont-model-loop-passes model) 1)
-         (fx>= (c-kont-model-n-layers model) 2))))
+  (and (hash-get %layer-slice-capable-backends (c-kont-engine-backend-name eng))
+       (fx<= (c-kont-model-loop-passes model) 1)
+       (fx>= (c-kont-model-n-layers model) 2)
+       #t))
 
 ;;; Active live server layer-slice cut list (`'()` => zero-overhead unsliced fast path).
 (def (drain-cold-evict-completions! (ev-comps : :list))
@@ -344,19 +357,28 @@
                                  (:- (cadr s.evict-after) :fixnum))
                                ev-comps)
                          ev-comps)))
-                  ;; 4. Overlapped Lane B F_RDADVISE prefetch + SRFI-226 cooperative yield
+                  ;; 4. Overlapped Lane B F_RDADVISE prefetch + SRFI-226 algebraic effect yield
                   (when (pair? s.prefetch-next)
                     (let* ((pls  (:- (car s.prefetch-next) :fixnum))
                            (ple  (:- (cadr s.prefetch-next) :fixnum))
-                           (comp (submit-cold-layer-prefetch! eng pls ple)))
+                           (comp (submit-cold-layer-prefetch! eng pls ple))
+                           (pay  (vector comp pls ple)))
                       (fx-counter-add! %slice-yields-total 1)
-                      (smp-exec-fiber-yield! sched 'layer-slice (vector comp pls ple))))
+                      (if (effect-handler-installed? 'layer-slice)
+                        (smp-exec-perform-effect! 'layer-slice pay)
+                        (smp-exec-fiber-yield! sched 'layer-slice pay))))
                   (lp (cdr segs) ran ev-comps2))))))))))
 
-;;; Drive a single sliced fiber to completion inside `sched`, optionally invoking
-;;; `on-yield-fn` (e.g. to interleave hot requests on the same Metal GPU while
-;;; Lane B prefetches cold layers) and waiting cleanly on Lane B completions
-;;; (strictly zero `thread-sleep!`).
+;;; Declarative O(1) wave-kind telemetry dispatch table (zero `cond eq? wave-kind`).
+(def %wave-kind-counters
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'prefill     %slice-live-prefill-waves)
+    (hash-put! ht 'decode      %slice-live-decode-waves)
+    (hash-put! ht 'spec-verify %slice-live-spec-waves)
+    ht))
+
+;;; Drive a single sliced fiber to completion via composable SRFI-226 Algebraic
+;;; Effect Handlers (`with-effect-handlers`, zero `cond eq? reason` trampoline loop).
 (def (run-sliced-fiber-step! (sched : kont-fiber-scheduler)
                              eng
                              bctx
@@ -367,39 +389,27 @@
                              (want-logits : :fixnum := 1)
                              (pressure-probe-fn : :procedure := memory-governor-pressure-code)
                              (on-yield-fn : :procedure := void))
-  (let ((thunk (make-sliced-step-fiber-thunk
-                 sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn)))
-    (let-values (((st0 val0) (smp-exec-run-fiber! sched priority thunk)))
-      (let lp ((st st0) (val val0))
-        (cond
-          ((eq? st 'done)
-           (let ((ev-comps (cadr val)))
-             (drain-cold-evict-completions! ev-comps)
-             (car val)))
-          ((eq? st 'suspended)
-           (using (fb val :- suspended-fiber)
-             (on-yield-fn fb)
-             (cond
-               ((eq? fb.reason 'layer-slice)
-                (let ((comp (vector-ref fb.payload 0)))
-                  (when (Completion? comp)
-                    (completion-wait! comp)))
-                (let-values (((st2 val2) (smp-exec-resume-fiber! sched fb 'cold-ready)))
-                  (lp st2 val2)))
-               ((eq? fb.reason 'mem-pressure)
-                (let-values (((st2 val2) (smp-exec-resume-fiber! sched fb 'pressure-cleared)))
-                  (lp st2 val2)))
-               (else
-                (let-values (((st2 val2) (smp-exec-resume-fiber! sched fb 'resumed)))
-                  (lp st2 val2))))))
-          (else
-           (error "Unexpected delimited fiber status" st)))))))
+  (let* ((thunk (make-sliced-step-fiber-thunk
+                  sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn))
+         (handlers
+          (make-effect-handler-table
+            (cons 'layer-slice
+                  (lambda (payload ek)
+                    (on-yield-fn payload)
+                    (let ((comp (vector-ref payload 0)))
+                      (when (Completion? comp)
+                        (completion-wait! comp)))
+                    (smp-exec-resume-effect! ek 'cold-ready)))
+            (cons 'mem-pressure
+                  (lambda (payload ek)
+                    (on-yield-fn payload)
+                    (smp-exec-resume-effect! ek 'pressure-cleared)))))
+         (res (smp-exec-with-effect-handlers handlers thunk 'kont-slice-step-effect)))
+    (drain-cold-evict-completions! (cadr res))
+    (car res)))
 
-;;; Execute one live server prefill or decode wave via declarative SRFI-226
-;;; layer-slice continuation (`priority = 1` so the already-admitted wave
-;;; completes deterministically without self-preempting; request-level 92%
-;;; preemption runs in `scheduler-core.ss` before wave dispatch). Always resets
-;;; `bctx` slice plan back to `(0, 0, 0)` on exit.
+;;; Execute one live server wave via declarative SRFI-226 layer-slice algebraic
+;;; effect handlers (`priority = 1`). Always resets `bctx` slice plan on exit.
 (def (execute-live-sliced-wave! eng
                                 bctx
                                 (n-layers : :fixnum)
@@ -409,13 +419,8 @@
                                 (wave-kind : :symbol := 'decode))
   => :fixnum
   (fx-counter-add! %slice-live-waves 1)
-  (cond
-    ((eq? wave-kind 'prefill)
-     (fx-counter-add! %slice-live-prefill-waves 1))
-    ((eq? wave-kind 'spec-verify)
-     (fx-counter-add! %slice-live-spec-waves 1))
-    (else
-     (fx-counter-add! %slice-live-decode-waves 1)))
+  (let ((ctr (or (hash-get %wave-kind-counters wave-kind) %slice-live-decode-waves)))
+    (fx-counter-add! ctr 1))
   (let ((ran
          (with-catch
            (lambda (_e)
@@ -431,14 +436,67 @@
       (fx-counter-add! %slice-live-spec-rows ran))
     ran))
 
-;;; Cooperative Hot+Cold multi-fiber wave driver:
-;;;   1. Starts cold sliced fiber (`priority=0`) on `sched`.
-;;;   2. Whenever cold fiber yields (`'layer-slice` for Lane B prefetch OR
-;;;      `'mem-pressure` at 92% hard watermark), immediately runs every pending
-;;;      hot fiber (`priority=1`) on the SAME GPU with zero stall!
-;;;   3. Drains memory-preempted fibers via `smp-exec-drain-mem-preempted!` once
-;;;      hot wave clears memory pressure, waits cleanly on Lane B completions,
-;;;      and returns `(values cold-ran hot-results interleave-count preempt-count)`.
+;;; Declarative Wave-Execution Algebraic Effect Handler (`'exec-batch`).
+;;; Selects the concrete execution handler ONCE at the prompt boundary so inner
+;;; server modules (`smp-spec-verify.ss`, `scheduler-core.ss`) perform `'exec-batch`
+;;; uniformly with zero embedded `if sliced else if async else sync` branches.
+(def (make-wave-exec-handler-table model eng await-fn)
+  (let* ((cuts (active-layer-slice-cuts model eng))
+         (exec-fn
+          (cond
+            ((and (list? cuts) (pair? cuts))
+             (let ((nl (c-kont-model-n-layers model)))
+               (lambda (payload ek)
+                 (let ((ran (execute-live-sliced-wave!
+                              (vector-ref payload 0)
+                              (vector-ref payload 1)
+                              nl
+                              cuts
+                              (:- (vector-ref payload 2) :fixnum)
+                              (:- (vector-ref payload 3) :fixnum)
+                              (:- (vector-ref payload 4) :symbol))))
+                   (smp-exec-resume-effect! ek ran)))))
+            ((and await-fn (fx> (c-kont-engine-supports-async-pipeline eng) 0))
+             (lambda (payload ek)
+               (let* ((e   (vector-ref payload 0))
+                      (bc  (vector-ref payload 1))
+                      (det (:- (vector-ref payload 2) :fixnum))
+                      (lm  (:- (vector-ref payload 3) :fixnum))
+                      (tkt (c-kont-engine-batch-submit-async e bc det lm))
+                      (ran (if tkt (await-fn tkt bc) -1)))
+                 (smp-exec-resume-effect! ek ran))))
+            (else
+             (lambda (payload ek)
+               (let ((ran (c-kont-engine-batch-exec
+                            (vector-ref payload 0)
+                            (vector-ref payload 1)
+                            (:- (vector-ref payload 2) :fixnum)
+                            (:- (vector-ref payload 3) :fixnum))))
+                 (smp-exec-resume-effect! ek ran)))))))
+    (make-effect-handler-table (cons 'exec-batch exec-fn))))
+
+;;; Perform a batch execution through the active `'exec-batch` algebraic effect
+;;; handler (reusing any enclosing wave prompt, or installing the canonical
+;;; handler table for `(model, eng, await-fn)`).
+(def (perform-wave-exec! model eng bctx
+                         (det-gemm : :fixnum)
+                         (logits-mode : :fixnum)
+                         (wave-kind : :symbol)
+                         (await-fn :? :procedure := #f))
+  => :fixnum
+  (let ((pay (vector eng bctx det-gemm logits-mode wave-kind)))
+    (:- (if (effect-handler-installed? 'exec-batch)
+          (perform! 'exec-batch pay)
+          (smp-exec-with-effect-handlers
+            (make-wave-exec-handler-table model eng await-fn)
+            (lambda () (perform! 'exec-batch pay))
+            'kont-wave-exec-effect))
+        :fixnum)))
+
+;;; Cooperative Hot+Cold multi-fiber wave driver powered purely by SRFI-226
+;;; Algebraic Effect Handlers (`'layer-slice` interleaves one hot fiber while
+;;; Lane B prefetches; `'mem-pressure` drains all hot fibers, clears pressure,
+;;; and resumes the one-shot delimited continuation — zero `cond` trampoline!).
 (def (run-cooperative-hot-cold-wave! (sched : kont-fiber-scheduler)
                                      eng
                                      cold-bctx
@@ -463,45 +521,32 @@
                   (unless (eq? hst 'done)
                     (error "Hot priority=1 fiber unexpectedly suspended" hst))
                   (set! hot-results (cons hval hot-results))
-                  (set! interleaves (fx+ interleaves 1))))))))
-    (let-values (((st0 val0) (smp-exec-run-fiber! sched 0 cold-thunk)))
-      (let lp ((st st0) (val val0))
-        (cond
-          ((eq? st 'done)
-           ;; Finish any remaining hot fibers
-           (let hlp ()
-             (when (pair? pending-hot)
-               (run-one-hot!)
-               (hlp)))
-           (drain-cold-evict-completions! (cadr val))
-           (values (:- (car val) :fixnum) (reverse hot-results) interleaves preempts))
-          ((eq? st 'suspended)
-           (using (fb val :- suspended-fiber)
-             (cond
-               ((eq? fb.reason 'layer-slice)
-                ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
+                  (set! interleaves (fx+ interleaves 1)))))))
+         (drain-all-hot!
+          (lambda ()
+            (let hlp ()
+              (when (pair? pending-hot)
                 (run-one-hot!)
-                (let ((comp (vector-ref fb.payload 0)))
-                  (when (Completion? comp)
-                    (completion-wait! comp)))
-                (let-values (((st2 val2) (smp-exec-resume-fiber! sched fb 'cold-ready)))
-                  (lp st2 val2)))
-               ((eq? fb.reason 'mem-pressure)
-                (set! preempts (fx+ preempts 1))
-                ;; Drain high-priority hot fibers while low-priority cold fiber is parked
-                (let hlp ()
-                  (when (pair? pending-hot)
+                (hlp)))))
+         (coop-handlers
+          (make-effect-handler-table
+            (cons 'layer-slice
+                  (lambda (payload ek)
+                    ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
                     (run-one-hot!)
-                    (hlp)))
-                ;; Drop pressure below hard 92% watermark and drain via Lane C
-                (set-box! pressure-box 0)
-                (let-values (((rc outs) (smp-exec-drain-mem-preempted! sched 0 4)))
-                  (if (and (fx> rc 0) (pair? outs))
-                    (let ((first-out (car outs)))
-                      (lp (cadr first-out) (caddr first-out)))
-                    (error "Expected memory-preempted cold fiber to resume" rc))))
-               (else
-                (let-values (((st2 val2) (smp-exec-resume-fiber! sched fb 'resumed)))
-                  (lp st2 val2))))))
-          (else
-           (error "Unexpected cooperative wave status" st)))))))
+                    (let ((comp (vector-ref payload 0)))
+                      (when (Completion? comp)
+                        (completion-wait! comp)))
+                    (smp-exec-resume-effect! ek 'cold-ready)))
+            (cons 'mem-pressure
+                  (lambda (_payload ek)
+                    (set! preempts (fx+ preempts 1))
+                    ;; Drain high-priority hot fibers while low-priority cold continuation is parked
+                    (drain-all-hot!)
+                    ;; Drop pressure below hard 92% watermark and resume one-shot continuation
+                    (set-box! pressure-box 0)
+                    (smp-exec-resume-effect! ek 'pressure-cleared)))))
+         (res (smp-exec-with-effect-handlers coop-handlers cold-thunk 'kont-coop-wave-effect)))
+    (drain-all-hot!)
+    (drain-cold-evict-completions! (cadr res))
+    (values (:- (car res) :fixnum) (reverse hot-results) interleaves preempts)))

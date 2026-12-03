@@ -59,6 +59,7 @@
     "models/oracles/frontier-tier3-and-cuda-oracles"
     "models/oracles/dfa-and-lineage-mla-oracles"
     "server/smp-pool"
+    "server/effect-handlers"
     "server/smp-executor"
     "server/smp-prep"
     "server/smp-quant"

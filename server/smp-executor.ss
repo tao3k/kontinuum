@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
-        :tao3k/kontinuum/server/smp-pool)
+        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/effect-handlers)
 
 (export (struct-out suspended-fiber)
         (struct-out kont-fiber-scheduler)
@@ -56,7 +57,7 @@
         smp-exec-io-channel
         smp-exec-io-submit!
         smp-exec-shutdown-io-lanes!
-        ;; Lane C: SRFI-226 Delimited-Continuation Cooperative Fiber Plane
+        ;; Lane C: SRFI-226 Delimited-Continuation Cooperative Fiber & Effect Plane
         create-kont-fiber-scheduler
         smp-exec-run-fiber!
         smp-exec-fiber-yield!
@@ -65,6 +66,9 @@
         smp-exec-abort-fiber!
         smp-exec-drain-mem-preempted!
         smp-exec-fiber-scheduler-suspended-count
+        smp-exec-with-effect-handlers
+        smp-exec-perform-effect!
+        smp-exec-resume-effect!
         ;; Unified shutdown & telemetry
         smp-exec-shutdown!
         smp-exec-metrics)
@@ -304,8 +308,7 @@
   (prompt-token
    mu
    next-id
-   (mem-queue     : :list)
-   (io-queue      : :list))
+   (queues        :~ hash-table?))
   final: #t
   id: tao3k/kontinuum#kont-fiber-scheduler)
 
@@ -315,26 +318,27 @@
     (make-prompt-token name)
     (make-mutex 'kont-fiber-sched)
     (make-fx-counter 1)
-    '()
-    '()))
+    (make-hash-table-eq)))
 
+;; Declarative O(1) reason->queue storage (zero hardcoded `if (eq? reason 'mem-pressure)`).
 (def (%enqueue-suspended-fiber! (sched : kont-fiber-scheduler) (f : suspended-fiber))
   => :void
   (using ((sc sched :- kont-fiber-scheduler)
           (fb f :- suspended-fiber))
     (mutex-lock! sc.mu)
-    (if (eq? fb.reason 'mem-pressure)
-      (set! sc.mem-queue (append sc.mem-queue (list f)))
-      (set! sc.io-queue (append sc.io-queue (list f))))
+    (let ((cur (or (hash-get sc.queues fb.reason) '())))
+      (hash-put! sc.queues fb.reason (append cur (list f))))
     (mutex-unlock! sc.mu))
   (void))
 
 (def (%remove-suspended-fiber! (sched : kont-fiber-scheduler) (f : suspended-fiber))
   => :void
-  (using (sc sched :- kont-fiber-scheduler)
+  (using ((sc sched :- kont-fiber-scheduler)
+          (fb f :- suspended-fiber))
     (mutex-lock! sc.mu)
-    (set! sc.mem-queue (filter (lambda (x) (not (eq? x f))) sc.mem-queue))
-    (set! sc.io-queue (filter (lambda (x) (not (eq? x f))) sc.io-queue))
+    (let ((cur (hash-get sc.queues fb.reason)))
+      (when (pair? cur)
+        (hash-put! sc.queues fb.reason (filter (lambda (x) (not (eq? x f))) cur))))
     (mutex-unlock! sc.mu))
   (void))
 
@@ -342,7 +346,8 @@
   => :fixnum
   (using (sc sched :- kont-fiber-scheduler)
     (mutex-lock! sc.mu)
-    (let ((n (fx+ (length sc.mem-queue) (length sc.io-queue))))
+    (let ((n 0))
+      (hash-for-each (lambda (_k q) (set! n (fx+ n (length q)))) sc.queues)
       (mutex-unlock! sc.mu)
       n)))
 
@@ -383,15 +388,35 @@
       (lambda (k)
         (vector reason payload k)))))
 
+;;; Declarative Lane C Algebraic Effect boundary (`with-effect-handlers`)
+;;; with integrated Lane C yield/resume telemetry.
+(def (smp-exec-with-effect-handlers (handler-table :~ hash-table?)
+                                    (thunk : :procedure)
+                                    (prompt-name : :symbol := 'kont-lane-c-effect))
+  (with-effect-handlers handler-table thunk prompt-name))
+
+(def (smp-exec-perform-effect! (tag : :symbol) payload)
+  (fx-counter-add! %exec-lane-c-yields 1)
+  (when (eq? tag 'mem-pressure)
+    (fx-counter-add! %exec-lane-c-preempts 1))
+  (perform! tag payload))
+
+(def (smp-exec-resume-effect! (ek : effect-continuation) val)
+  (fx-counter-add! %exec-lane-c-resumes 1)
+  (resume-effect-k! ek val))
+
 ;;; Declarative POO-governed 92% hard-watermark memory-pressure preemption gate.
-;;; Returns `'continued` when no preemption occurs, or the resume token once resumed.
+;;; Performs the `'mem-pressure` algebraic effect when an enclosing handler is
+;;; installed, or yields directly to `sched` for standalone fiber callers.
 (def (smp-exec-maybe-preempt-on-pressure! (sched : kont-fiber-scheduler)
                                           (pressure-level : :fixnum)
                                           (priority : :fixnum))
   (if (and (smp-exec-preempt-on-hard?)
            (fx>= pressure-level 2)
            (fx<= priority 0))
-    (smp-exec-fiber-yield! sched 'mem-pressure pressure-level)
+    (if (effect-handler-installed? 'mem-pressure)
+      (smp-exec-perform-effect! 'mem-pressure pressure-level)
+      (smp-exec-fiber-yield! sched 'mem-pressure pressure-level))
     'continued))
 
 ;;; Atomically claim one-shot guard (`0 -> 1`) and resume `fiber` with `val`.
@@ -451,12 +476,12 @@
       (let ((batch
              (begin
                (mutex-lock! sc.mu)
-               (let* ((sorted (%sort-fibers-by-priority sc.mem-queue))
+               (let* ((sorted (%sort-fibers-by-priority (or (hash-get sc.queues 'mem-pressure) '())))
                       (n      (fxmin max-resume (length sorted))))
                  (let lp ((i 0) (rest sorted) (take '()))
                    (if (or (fx>= i n) (null? rest))
                      (begin
-                       (set! sc.mem-queue rest)
+                       (hash-put! sc.queues 'mem-pressure rest)
                        (mutex-unlock! sc.mu)
                        (reverse take))
                      (lp (fx+ i 1) (cdr rest) (cons (car rest) take))))))))
@@ -493,6 +518,7 @@
   (fx-counter-set! %exec-lane-c-resumes 0)
   (fx-counter-set! %exec-lane-c-preempts 0)
   (fx-counter-set! %exec-lane-c-aborts 0)
+  (reset-effect-handler-metrics!)
   (void))
 
 (def (smp-exec-metrics)
@@ -526,4 +552,5 @@
             ("lane_c_yields" (fx-counter-ref %exec-lane-c-yields))
             ("lane_c_resumes" (fx-counter-ref %exec-lane-c-resumes))
             ("lane_c_mem_preemptions" (fx-counter-ref %exec-lane-c-preempts))
-            ("lane_c_aborts" (fx-counter-ref %exec-lane-c-aborts))))))
+            ("lane_c_aborts" (fx-counter-ref %exec-lane-c-aborts))
+            ("effect_handlers" (effect-handler-metrics))))))

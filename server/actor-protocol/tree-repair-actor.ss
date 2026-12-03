@@ -34,6 +34,7 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/checkpoint-protocol
@@ -427,11 +428,16 @@
                                   (using (b (car bs) :- tree-branch)
                                     (when (eq? b.status 'active)
                                       (let ((out-tok (c-kont-batch-result-token s.bctx slot)))
-                                        (call-with-continuation-prompt
+                                        (with-effect-handlers
+                                          (make-effect-handler-table
+                                            (cons 'tree-branch-repair
+                                                  (lambda (abort-info ek)
+                                                    (abort-effect-k! ek)
+                                                    (rewind-branch-isolated! s b root-ckpt max-repairs abort-info))))
                                           (lambda ()
                                             (cond
                                              ((fx< out-tok 0)
-                                              (abort-current-continuation %tree-branch-repair-tag
+                                              (perform! 'tree-branch-repair
                                                 (list 'engine-error b.first-tok b.suf-txt b.step b.dfa-state)))
                                              ((fx= out-tok eos)
                                               (set! b.status 'accepted)
@@ -442,15 +448,15 @@
                                                      (nfirst (if (fx>= b.first-tok 0) b.first-tok out-tok))
                                                      (ndfa (c-kont-dfa-step-token dfa s.tok b.dfa-state out-tok)))
                                                 (when (fx< ndfa 0)
-                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                  (perform! 'tree-branch-repair
                                                     (list 'dfa-dead nfirst piece b.step ndfa)))
                                                 (when (and b.forbidden-substr
                                                            (fx> (string-length b.forbidden-substr) 0)
                                                            (str-contains-ci? nsuf b.forbidden-substr))
-                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                  (perform! 'tree-branch-repair
                                                     (list 'forbidden-substr nfirst nsuf b.step ndfa)))
                                                 (when (and b.retract-first? (fx= b.repairs-used 0) (fx>= b.step 1))
-                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                  (perform! 'tree-branch-repair
                                                     (list 'live-fact-retraction nfirst nsuf b.step ndfa)))
                                                 (set! b.pos (fx+ b.pos 1))
                                                 (set! b.in-tok out-tok)
@@ -481,9 +487,7 @@
                                                     (begin
                                                       (set! b.status 'accepted)
                                                       (release-branch-seq! b))))))))
-                                          %tree-branch-repair-tag
-                                          (lambda (abort-info)
-                                            (rewind-branch-isolated! s b root-ckpt max-repairs abort-info))))))
+                                          'kont-tree-branch-repair))))
                                   (eval-lp (cdr bs) (fx+ slot 1)))))))
                       (wave-lp (fx+ iter 1)))))))
 

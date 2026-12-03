@@ -40,7 +40,8 @@
 (import :std/control
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers)
 
 (export (struct-out unified-checkpoint)
         (struct-out checkpoint-restore-view)
@@ -358,13 +359,17 @@
 (def (with-unified-checkpoint-prompt (ckpt : unified-checkpoint)
                                      (thunk : :procedure)
                                      (abort-handler : :procedure))
-  (call-with-continuation-prompt
+  (with-effect-handlers
+    (make-effect-handler-table
+      (cons 'checkpoint-abort
+            (lambda (payload ek)
+              (abort-effect-k! ek)
+              (abort-handler payload))))
     thunk
-    (unified-checkpoint-prompt-tag ckpt)
-    abort-handler))
+    'kont-unified-checkpoint))
 
-(def (abort-unified-checkpoint-prompt (ckpt : unified-checkpoint) payload)
-  (abort-current-continuation (unified-checkpoint-prompt-tag ckpt) payload))
+(def (abort-unified-checkpoint-prompt (_ckpt : unified-checkpoint) payload)
+  (perform! 'checkpoint-abort payload))
 
 (def (checkpoint->telemetry-alist (ckpt : unified-checkpoint))
   => :list

@@ -22,12 +22,12 @@
 ;;;
 ;;; Strictly zero `:clan/poo`, zero untyped wildcards.
 
-(import :std/control
-        :std/sync/atomic
+(import :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
@@ -60,7 +60,6 @@
         continuation-vm-spec-metrics
         reset-continuation-vm-spec-metrics!)
 
-(def %vm-fork-prompt-tag     (make-continuation-prompt-tag 'kont-vm-uncertainty-fork))
 (def %vms-empty-bids         (make-s32vector 0 0))
 (def %vms-empty-bvals        (make-f64vector 0 0.0))
 (def %vms-fp64-buf           (make-f64vector 6 0.0))
@@ -436,29 +435,33 @@
                            (tids : :s32vector) (tlps : :f64vector) (tcnt : :fixnum)
                            (base-off : :fixnum := 0))
   => :list
-  (call-with-continuation-prompt
-    (lambda ()
-      (abort-current-continuation %vm-fork-prompt-tag
-        (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))
-    %vm-fork-prompt-tag
-    (lambda (req)
-      (let* ((k    (:- (vector-ref req 0) :fixnum))
-             (ptok (:- (vector-ref req 1) :fixnum))
-             (plp  (:- (vector-ref req 2) :flonum))
-             (tv   (:- (vector-ref req 3) :s32vector))
-             (lv   (:- (vector-ref req 4) :f64vector))
-             (cnt  (:- (vector-ref req 5) :fixnum))
-             (boff (:- (vector-ref req 6) :fixnum))
-             (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
-        (let lp ((i 0 :- :fixnum) (acc init :- :list))
-          => :list
-          (if (or (fx>= i cnt) (fx>= (length acc) k))
-            (reverse acc)
-            (let ((tid (s32vector-ref tv (fx+ boff i)))
-                  (tlp (f64vector-ref lv (fx+ boff i))))
-              (if (or (fx< tid 0) (assv tid acc))
-                (lp (fx+ i 1) acc)
-                (lp (fx+ i 1) (cons (cons tid tlp) acc))))))))))
+  (:- (with-effect-handlers
+        (make-effect-handler-table
+          (cons 'vm-uncertainty-fork
+                (lambda (req ek)
+                  (abort-effect-k! ek)
+                  (let* ((k    (:- (vector-ref req 0) :fixnum))
+                         (ptok (:- (vector-ref req 1) :fixnum))
+                         (plp  (:- (vector-ref req 2) :flonum))
+                         (tv   (:- (vector-ref req 3) :s32vector))
+                         (lv   (:- (vector-ref req 4) :f64vector))
+                         (cnt  (:- (vector-ref req 5) :fixnum))
+                         (boff (:- (vector-ref req 6) :fixnum))
+                         (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
+                    (let lp ((i 0 :- :fixnum) (acc init :- :list))
+                      => :list
+                      (if (or (fx>= i cnt) (fx>= (length acc) k))
+                        (reverse acc)
+                        (let ((tid (s32vector-ref tv (fx+ boff i)))
+                              (tlp (f64vector-ref lv (fx+ boff i))))
+                          (if (or (fx< tid 0) (assv tid acc))
+                            (lp (fx+ i 1) acc)
+                            (lp (fx+ i 1) (cons (cons tid tlp) acc))))))))))
+        (lambda ()
+          (perform! 'vm-uncertainty-fork
+            (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))
+        'kont-vm-uncertainty-fork)
+      :list))
 
 ;; End-to-end 0-ULP speculative wave driver over plain per-branch info vectors:
 ;; each element of `rows-vec` is `#(seq pos in-tok ban-bs dfa-state rev-ids seed step turn-step hist)`.
