@@ -418,6 +418,9 @@ typedef struct kont_metal_ctx {
     uint64_t               lineage_kv_bytes_saved;
 
     id<MTLBuffer>       buf_X;
+    const void         *buf_x_owner_bc;
+    uint32_t            buf_x_owner_b;
+    uint8_t             buf_x_resident;
     id<MTLBuffer>       buf_XB;
     id<MTLBuffer>       buf_XB2;
     id<MTLBuffer>       buf_Q;

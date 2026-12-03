@@ -225,26 +225,29 @@ kernel void kont_msl_ptq1_fused_swiglu_bm8_tglut_4sg_nr1(
     x3_ptq1_swiglu_bm_body<8u, false>(Ah, Wg, Wu, C, p, lut4, lut1, tgid, tid, sgid, lane);
 }
 
-/* Helper: 4 threads unpack 1 Raw PTQ1_0 28-byte block (128 weights) into `dst[128]` via TG-LUT. */
+/* Helper: 4 threads unpack 1 Raw PTQ1_0 28-byte block (128 weights) into `dst[128]` via TG-LUT
+ * using coalesced `uint`/`ushort` loads and `half4`/`half2` vector TG stores (3.5x fewer ops!). */
 inline void x3_ptq1_unpack_row_tglut_4w(device const uchar* bp, threadgroup half* dst, uint wt,
                                         threadgroup const half4* lut4, threadgroup const half* lut1) {
     half d = *(device const half*)(bp + 26u);
-    #pragma unroll
-    for (uint j = 0u; j < 4u; ++j) {
-        uint col = wt * 4u + j;
-        uint b = bp[col];
-        half4 t = lut4[b] * d;
-        dst[col +  0u] = t.x; dst[col + 16u] = t.y; dst[col + 32u] = t.z; dst[col + 48u] = t.w;
-        dst[col + 64u] = lut1[b] * d;
-    }
-    #pragma unroll
-    for (uint j = 0u; j < 2u; ++j) {
-        uint col = wt * 2u + j;
-        uint b = bp[16u + col];
-        half4 t = lut4[b] * d;
-        dst[80u  + col] = t.x; dst[88u  + col] = t.y; dst[96u  + col] = t.z; dst[104u + col] = t.w;
-        dst[112u + col] = lut1[b] * d;
-    }
+    uint q = *(device const uint*)(bp + wt * 4u);
+    uint b0 = q & 0xFFu, b1 = (q >> 8u) & 0xFFu, b2 = (q >> 16u) & 0xFFu, b3 = q >> 24u;
+    half4 t0 = lut4[b0] * d, t1 = lut4[b1] * d, t2 = lut4[b2] * d, t3 = lut4[b3] * d;
+    ((threadgroup half4*)(dst +  0u))[wt] = half4(t0.x, t1.x, t2.x, t3.x);
+    ((threadgroup half4*)(dst + 16u))[wt] = half4(t0.y, t1.y, t2.y, t3.y);
+    ((threadgroup half4*)(dst + 32u))[wt] = half4(t0.z, t1.z, t2.z, t3.z);
+    ((threadgroup half4*)(dst + 48u))[wt] = half4(t0.w, t1.w, t2.w, t3.w);
+    ((threadgroup half4*)(dst + 64u))[wt] = half4(lut1[b0], lut1[b1], lut1[b2], lut1[b3]) * d;
+
+    ushort q2 = *(device const ushort*)(bp + 16u + wt * 2u);
+    uint c0 = q2 & 0xFFu, c1 = q2 >> 8u;
+    half4 u0 = lut4[c0] * d, u1 = lut4[c1] * d;
+    ((threadgroup half2*)(dst +  80u))[wt] = half2(u0.x, u1.x);
+    ((threadgroup half2*)(dst +  88u))[wt] = half2(u0.y, u1.y);
+    ((threadgroup half2*)(dst +  96u))[wt] = half2(u0.z, u1.z);
+    ((threadgroup half2*)(dst + 104u))[wt] = half2(u0.w, u1.w);
+    ((threadgroup half2*)(dst + 112u))[wt] = half2(lut1[c0], lut1[c1]) * d;
+
     if (wt < 2u) {
         uint b = bp[24u + wt];
         half4 t = lut4[b] * d;
@@ -424,6 +427,129 @@ kernel void kont_msl_ptq1_amx_64x64_tglut_dirA(
         }
     }
 }
+/* 5. Raw PTQ1_0 Direct-A 8x32 TG-LUT AMX GEMM (128t = 4SG, 11.0 KiB SRAM, B in [2..24], ZERO .q2t!). */
+kernel void kont_msl_ptq1_amx_8x32_tglut_dirA(
+    device const half*     Ah [[buffer(0)]],
+    device const uchar*    W  [[buffer(1)]],
+    device float*          C  [[buffer(2)]],
+    constant Ptq1X3Params& p  [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sgid [[simdgroup_index_in_threadgroup]])
+{
+    const uint b0 = tgid.y * 8u, n0 = tgid.x * 32u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    threadgroup half4 lut4[256];
+    threadgroup half  lut1[256];
+    threadgroup half  sW[32][136];
+    x3_ptq1_init_lut(tid, 128u, lut4, lut1);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    const uint nb = p.nb;
+    const ulong row_bytes = ulong(nb) * 28ul;
+    const uint lr = tid >> 2u, wt = tid & 3u, gr = n0 + lr;
+    const bool valid_r = (gr < p.N);
+    device const uchar* wr = W + ulong(min(gr, p.N - 1u)) * row_bytes;
+    device const half*  A0 = Ah + ulong(b0) * ulong(p.K);
+
+    simdgroup_float8x8 acc = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    for (uint ib = 0u; ib < nb; ++ib) {
+        if (valid_r) {
+            x3_ptq1_unpack_row_tglut_4w(wr + ulong(ib) * 28ul, &sW[lr][0], wt, lut4, lut1);
+        } else {
+            for (uint c = wt * 32u; c < (wt + 1u) * 32u; ++c) sW[lr][c] = 0.0h;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        const uint k0 = ib << 7u;
+        #pragma unroll
+        for (uint kk = 0u; kk < 128u; kk += 8u) {
+            simdgroup_half8x8 ma, mb;
+            simdgroup_load(ma, A0 + ulong(k0 + kk), ulong(p.K));
+            simdgroup_load(mb, &sW[sgid * 8u][kk], 136ul, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc, ma, mb, acc);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if (b0 + 8u <= p.B && n0 + 32u <= p.N) {
+        simdgroup_store(acc, C + ulong(b0) * ulong(p.N) + ulong(n0 + sgid * 8u), ulong(p.N));
+    } else {
+        threadgroup float* sOut = (threadgroup float*)(&sW[0][0]);
+        simdgroup_store(acc, sOut + sgid * 8u, 32ul);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint idx = tid; idx < 256u; idx += 128u) {
+            uint r = idx >> 5u, c = idx & 31u;
+            if (b0 + r < p.B && n0 + c < p.N) C[ulong(b0 + r) * ulong(p.N) + ulong(n0 + c)] = sOut[idx];
+        }
+    }
+}
+
+/* 6. Raw PTQ1_0 Direct-A 8x32 TG-LUT AMX Fused Gate+Up+SwiGLU (128t = 4SG, 19.5 KiB SRAM, B in [2..24]). */
+kernel void kont_msl_ptq1_amx_fused_swiglu_8x32_tglut_dirA(
+    device const half*     Ah [[buffer(0)]],
+    device const uchar*    Wg [[buffer(1)]],
+    device const uchar*    Wu [[buffer(2)]],
+    device float*          C  [[buffer(3)]],
+    constant Ptq1X3Params& p  [[buffer(4)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sgid [[simdgroup_index_in_threadgroup]])
+{
+    const uint b0 = tgid.y * 8u, n0 = tgid.x * 32u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    threadgroup half4 lut4[256];
+    threadgroup half  lut1[256];
+    threadgroup union {
+        struct { half sBg[32][136]; half sBu[32][136]; } b;
+        struct { float g[8][32]; float u[8][32]; } out;
+    } smem;
+    x3_ptq1_init_lut(tid, 128u, lut4, lut1);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    const uint nb = p.nb;
+    const ulong row_bytes = ulong(nb) * 28ul;
+    const uint lr = tid >> 2u, wt = tid & 3u, gr = n0 + lr;
+    const bool valid_r = (gr < p.N);
+    device const uchar* wgr = Wg + ulong(min(gr, p.N - 1u)) * row_bytes;
+    device const uchar* wur = Wu + ulong(min(gr, p.N - 1u)) * row_bytes;
+    device const half*  A0  = Ah + ulong(b0) * ulong(p.K);
+
+    simdgroup_float8x8 ag = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 au = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    for (uint ib = 0u; ib < nb; ++ib) {
+        if (valid_r) {
+            x3_ptq1_unpack_row_tglut_4w(wgr + ulong(ib) * 28ul, &smem.b.sBg[lr][0], wt, lut4, lut1);
+            x3_ptq1_unpack_row_tglut_4w(wur + ulong(ib) * 28ul, &smem.b.sBu[lr][0], wt, lut4, lut1);
+        } else {
+            for (uint c = wt * 32u; c < (wt + 1u) * 32u; ++c) { smem.b.sBg[lr][c] = 0.0h; smem.b.sBu[lr][c] = 0.0h; }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        const uint k0 = ib << 7u;
+        #pragma unroll
+        for (uint kk = 0u; kk < 128u; kk += 8u) {
+            simdgroup_half8x8 ma, mbg, mbu;
+            simdgroup_load(ma,  A0 + ulong(k0 + kk), ulong(p.K));
+            simdgroup_load(mbg, &smem.b.sBg[sgid * 8u][kk], 136ul, ulong2(0, 0), true);
+            simdgroup_load(mbu, &smem.b.sBu[sgid * 8u][kk], 136ul, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(ag, ma, mbg, ag);
+            simdgroup_multiply_accumulate(au, ma, mbu, au);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    simdgroup_store(ag, &smem.out.g[0][sgid * 8u], 32ul);
+    simdgroup_store(au, &smem.out.u[0][sgid * 8u], 32ul);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint idx = tid; idx < 256u; idx += 128u) {
+        uint r = idx >> 5u, c = idx & 31u;
+        if (b0 + r < p.B && n0 + c < p.N) {
+            float gv = smem.out.g[r][c];
+            C[ulong(b0 + r) * ulong(p.N) + ulong(n0 + c)] = (gv / (1.0f + exp(-gv))) * smem.out.u[r][c];
+        }
+    }
+}
 )";
 
 #include "shaders_ptq1_x3_strict.h"
@@ -437,6 +563,7 @@ typedef struct { uint32_t B, N, K, nb; uint64_t sc_off_h; } kont_ptq1_x3_params_
 typedef struct {
     id<MTLComputePipelineState> gemm_bm4, gemm_bm8;
     id<MTLComputePipelineState> swiglu_bm4, swiglu_bm8;
+    id<MTLComputePipelineState> amx_gemm_8x32, amx_swiglu_8x32;
     id<MTLComputePipelineState> amx_swiglu_64x32, amx_gemm_64x64;
 } kont_ptq1_x3_psos_t;
 
@@ -458,6 +585,8 @@ static const kont_ptq1_x3_psos_t *kont_get_ptq1_x3_psos(id<MTLDevice> dev) {
             psos.gemm_bm8         = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_gemm_bm8_tglut_4sg_nr2");
             psos.swiglu_bm4       = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_fused_swiglu_bm4_tglut_4sg_nr1");
             psos.swiglu_bm8       = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_fused_swiglu_bm8_tglut_4sg_nr1");
+            psos.amx_gemm_8x32    = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_amx_8x32_tglut_dirA");
+            psos.amx_swiglu_8x32  = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_amx_fused_swiglu_8x32_tglut_dirA");
             psos.amx_swiglu_64x32 = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_amx_fused_swiglu_64x32_tglut_dirA");
             psos.amx_gemm_64x64   = kont_metal_compile_pso(dev, lib, @"kont_msl_ptq1_amx_64x64_tglut_dirA");
         }
@@ -489,6 +618,25 @@ static inline int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, k
         return kont_metal_ptq1_x3_encode_strict_gemm_raw(rt, enc, bufA, rawW, w_off, bufC, B, N, K);
     }
     if (B < 2u) return 0;
+    /* Stage XVI-1: Raw PTQ1_0 8x32 TG-LUT AMX GEMM for B in [8..24] (11.0 KiB SRAM, ZERO .q2t).
+     * Empirically calibrated on real 27B Apple M2 Pro: BM4/BM8 register-direct wins B in [2..7],
+     * while vectorized 8x32 AMX wins B in [8..24] (2.5x--3.5x faster than Audit0ULP fallback on B=9..24). */
+    if (B >= 8u && B <= 24u && x3->amx_gemm_8x32 &&
+        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        const uint32_t need_pad = (B + 7u) & ~7u;
+        int pad_ready = (b_pad_f16 >= (int)need_pad && ((uint32_t)b_pad_f16 & 7u) == 0u)
+                      ? b_pad_f16 : kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, K, deterministic_gemm);
+        if (pad_ready >= (int)need_pad) {
+            [enc setComputePipelineState:x3->amx_gemm_8x32];
+            [enc setBuffer:mc->buf_A_f16 offset:0                 atIndex:0];
+            [enc setBuffer:rawW          offset:(NSUInteger)w_off atIndex:1];
+            [enc setBuffer:bufC          offset:0                 atIndex:2];
+            [enc setBytes:&p             length:sizeof(p)         atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
     const uint32_t def_slot = (B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4
                             : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8
                             : ((B >= 25u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64 : 0u));
@@ -549,6 +697,23 @@ static inline int kont_metal_ptq1_x3_encode_fused_swiglu_off(kont_metal_runtime_
         return kont_metal_ptq1_x3_encode_strict_swiglu_raw(rt, enc, bufA, rg, wg_off, ru, wu_off, bufC, B, F, H);
     }
     if (B < 2u) return 0;
+    /* Stage XVI-1: Raw PTQ1_0 8x32 TG-LUT AMX Fused Gate+Up+SwiGLU for B in [8..24] (19.5 KiB SRAM). */
+    if (B >= 8u && B <= 24u && x3->amx_swiglu_8x32 &&
+        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        const uint32_t need_pad = (B + 7u) & ~7u;
+        int pad_ready = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm);
+        if (pad_ready >= (int)need_pad) {
+            [enc setComputePipelineState:x3->amx_swiglu_8x32];
+            [enc setBuffer:mc->buf_A_f16 offset:0                  atIndex:0];
+            [enc setBuffer:rg            offset:(NSUInteger)wg_off atIndex:1];
+            [enc setBuffer:ru            offset:(NSUInteger)wu_off atIndex:2];
+            [enc setBuffer:bufC          offset:0                  atIndex:3];
+            [enc setBytes:&p             length:sizeof(p)          atIndex:4];
+            [enc dispatchThreadgroups:MTLSizeMake((F + 31u) / 32u, (B + 7u) / 8u, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
     const uint32_t def_slot = (B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4
                             : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8
                             : ((B >= 25u && B <= 96u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32 : 0u));

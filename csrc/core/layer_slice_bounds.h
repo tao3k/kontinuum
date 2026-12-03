@@ -20,6 +20,7 @@
 #define KONT_SLICE_ENTRY_LOAD_X  (1u << 1)
 #define KONT_SLICE_EXIT_SAVE_X   (1u << 2)
 #define KONT_SLICE_EXIT_LOGITS   (1u << 3)
+#define KONT_SLICE_KEEP_GPU_X    (1u << 4)
 #endif
 
 typedef struct {
@@ -29,13 +30,14 @@ typedef struct {
     uint8_t  entry_load_x;
     uint8_t  exit_save_x;
     uint8_t  exit_logits;
+    uint8_t  keep_gpu_x;
 } kont_slice_plan_t;
 
 static inline kont_slice_plan_t kont_resolve_slice_plan_fields(uint32_t ls_in,
                                                                uint32_t le_in,
                                                                uint32_t flags_in,
                                                                uint32_t n_layers) {
-    kont_slice_plan_t sp = { 0u, n_layers, 0u, 0u, 0u, 1u };
+    kont_slice_plan_t sp = { 0u, n_layers, 0u, 0u, 0u, 1u, 0u };
     if (le_in > ls_in && n_layers > 0u) {
         uint32_t ls = (ls_in < n_layers) ? ls_in : 0u;
 #ifdef MUTANT_SKIP_LE_CLAMP
@@ -59,6 +61,7 @@ static inline kont_slice_plan_t kont_resolve_slice_plan_fields(uint32_t ls_in,
             sp.entry_load_x = (fl & KONT_SLICE_ENTRY_LOAD_X) ? 1u : 0u;
             sp.exit_save_x  = (fl & KONT_SLICE_EXIT_SAVE_X)  ? 1u : 0u;
             sp.exit_logits  = (fl & KONT_SLICE_EXIT_LOGITS)  ? 1u : 0u;
+            sp.keep_gpu_x   = (fl & KONT_SLICE_KEEP_GPU_X)   ? 1u : 0u;
         }
     }
     return sp;

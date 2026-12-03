@@ -485,7 +485,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
     const uint8_t lstage = (m->loop_adapter && mc->looped_ext) ? bc->looped_stage_mode : 0u;
     const kont_slice_plan_t sp = (lstage == 0u)
         ? kont_resolve_slice_plan(bc, m->n_layers)
-        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
+        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u, 0u };
     if (lstage != 0u) {
         if (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B) return invalid_ticket;
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
@@ -628,9 +628,15 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             memcpy(buf_anchor.contents, bc->looped_anchor_buf, x_bytes);
             memcpy(buf_m_prev.contents, bc->looped_core0_buf,  x_bytes);
             memcpy(mc->buf_X.contents,  bc->looped_core0_buf,  x_bytes);
+            mc->buf_x_resident = 0u;
         } else if (sp.entry_load_x) {
-            memcpy(mc->buf_X.contents, bc->X, (size_t)B * H * sizeof(float));
+            if (!(sp.keep_gpu_x && mc->buf_x_resident &&
+                  mc->buf_x_owner_bc == (const void *)bc && mc->buf_x_owner_b == B)) {
+                memcpy(mc->buf_X.contents, bc->X, (size_t)B * H * sizeof(float));
+            }
+            mc->buf_x_resident = 0u;
         } else {
+            mc->buf_x_resident = 0u;
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
             if (m->hadamard_inv_embed && m->hadamard_block > 0u && mc->looped_ext) {
@@ -841,9 +847,18 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
                 memcpy(bc->looped_anchor_buf, buf_anchor.contents, x_bytes);
                 memcpy(bc->looped_core0_buf,  buf_m_prev.contents, x_bytes);
             }
-        } else if (!had_err && bc && bc->X && ran > 0 &&
-                   kont_resolve_slice_plan(bc, mc->model->n_layers).exit_save_x) {
-            memcpy(bc->X, mc->buf_X.contents, (size_t)ran * mc->model->hidden_dim * sizeof(float));
+        } else if (!had_err && bc && bc->X && ran > 0) {
+            const kont_slice_plan_t sp_exit = kont_resolve_slice_plan(bc, mc->model->n_layers);
+            if (sp_exit.exit_save_x) {
+                if (sp_exit.keep_gpu_x) {
+                    mc->buf_x_owner_bc = (const void *)bc;
+                    mc->buf_x_owner_b  = (uint32_t)ran;
+                    mc->buf_x_resident = 1u;
+                } else {
+                    memcpy(bc->X, mc->buf_X.contents, (size_t)ran * mc->model->hidden_dim * sizeof(float));
+                    mc->buf_x_resident = 0u;
+                }
+            }
         }
         slot->looped_stage_mode = 0u;
         kont_metal_unpack_selective_results(mc, slot, ticket.slot_id, bc, ran);

@@ -30,6 +30,7 @@
         +KONT-SLICE-ENTRY-LOAD-X+
         +KONT-SLICE-EXIT-SAVE-X+
         +KONT-SLICE-EXIT-LOGITS+
+        +KONT-SLICE-KEEP-GPU-X+
         (struct-out layer-slice-segment)
         compile-layer-slice-plan
         compile-multi-layer-slice-plan
@@ -58,6 +59,7 @@
 (def +KONT-SLICE-ENTRY-LOAD-X+ 2)
 (def +KONT-SLICE-EXIT-SAVE-X+  4)
 (def +KONT-SLICE-EXIT-LOGITS+  8)
+(def +KONT-SLICE-KEEP-GPU-X+   16)
 
 ;;; Lock-free telemetry counters for Stage X-2 slice continuation lifecycle.
 (def %slice-segments-executed   (make-fx-counter 0))
@@ -73,6 +75,7 @@
 (def %slice-live-spec-waves     (make-fx-counter 0))
 (def %slice-live-spec-rows      (make-fx-counter 0))
 (def %slice-lookahead-overlaps  (make-fx-counter 0))
+(def %slice-gpu-resident-skips  (make-fx-counter 0))
 
 ;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
 ;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
@@ -92,6 +95,7 @@
   (fx-counter-set! %slice-live-spec-waves 0)
   (fx-counter-set! %slice-live-spec-rows 0)
   (fx-counter-set! %slice-lookahead-overlaps 0)
+  (fx-counter-set! %slice-gpu-resident-skips 0)
   (set! %live-slice-fiber-sched (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
   (void))
 
@@ -104,6 +108,7 @@
         ("slice_evict_bytes"         (fx-counter-ref %slice-evict-bytes))
         ("slice_preempt_resumes"     (fx-counter-ref %slice-preempt-resumes))
         ("slice_lookahead_overlaps"  (fx-counter-ref %slice-lookahead-overlaps))
+        ("slice_gpu_resident_skips"  (fx-counter-ref %slice-gpu-resident-skips))
         ("live_sliced_waves"         (fx-counter-ref %slice-live-waves))
         ("live_sliced_prefill_waves" (fx-counter-ref %slice-live-prefill-waves))
         ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
@@ -149,7 +154,8 @@
 ;;; execution and post-retirement `MADV_DONTNEED` eviction after GPU completion.
 (def (compile-multi-layer-slice-plan (n-layers : :fixnum)
                                      (cuts : :list)
-                                     (want-logits : :fixnum := 1))
+                                     (want-logits : :fixnum := 1)
+                                     (keep-gpu-x? : :boolean := #f))
   => :list
   (if (fx<= n-layers 0)
     '()
@@ -162,7 +168,8 @@
                 want-logits
                 '()
                 '()))
-        (let* ((bounds (append (cons 0 clean) (list n-layers))))
+        (let* ((bounds (append (cons 0 clean) (list n-layers)))
+               (keep-fl (if keep-gpu-x? +KONT-SLICE-KEEP-GPU-X+ 0)))
           (let lp ((bs bounds) (idx 0) (acc '()))
             (if (or (null? bs) (null? (cdr bs)))
               (reverse acc)
@@ -183,7 +190,7 @@
                     (fx+ idx 1)
                     (cons (layer-slice-segment
                             ls le
-                            (fxior entry-fl exit-fl)
+                            (fxior entry-fl exit-fl keep-fl)
                             (if last? want-logits 0)
                             pf-next
                             ev-after)
@@ -368,9 +375,10 @@
                                    (priority : :fixnum := 0)
                                    (det-gemm : :fixnum := 1)
                                    (want-logits : :fixnum := 1)
-                                   (pressure-probe-fn : :procedure := memory-governor-pressure-code))
+                                   (pressure-probe-fn : :procedure := memory-governor-pressure-code)
+                                   (keep-gpu-x? : :boolean := #f))
   => :procedure
-  (let ((plan (compile-multi-layer-slice-plan n-layers cuts want-logits)))
+  (let ((plan (compile-multi-layer-slice-plan n-layers cuts want-logits keep-gpu-x?)))
     (lambda ()
       (let lp ((segs plan) (last-ran 0) (ev-comps '()))
         (if (null? segs)
@@ -407,6 +415,8 @@
                       (with-catch void (lambda () (completion-wait! pf-comp))))
                     (error "Sliced Metal/C11 batch execution failed" s.layer-start s.layer-end ran))
                   (fx-counter-add! %slice-segments-executed 1)
+                  (when (and keep-gpu-x? (fx> (fxand s.flags +KONT-SLICE-KEEP-GPU-X+) 0))
+                    (fx-counter-add! %slice-gpu-resident-skips 1))
                   ;; 4. Post-retirement cold-layer eviction strictly AFTER GPU ticket finishes
                   ;;    (disjoint from `s.prefetch-next` [pls..ple): s.layer-end <= pls!).
                   (let ((ev-comps2
@@ -446,9 +456,10 @@
                              (det-gemm : :fixnum := 1)
                              (want-logits : :fixnum := 1)
                              (pressure-probe-fn : :procedure := memory-governor-pressure-code)
-                             (on-yield-fn : :procedure := void))
+                             (on-yield-fn : :procedure := void)
+                             (keep-gpu-x? : :boolean := #f))
   (let* ((thunk (make-sliced-step-fiber-thunk
-                  sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn))
+                  sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn keep-gpu-x?))
          (handlers
           (make-effect-handler-table
             (cons 'layer-slice
@@ -487,7 +498,7 @@
            (lambda ()
              (:- (run-sliced-fiber-step!
                    %live-slice-fiber-sched eng bctx n-layers cuts
-                   1 det-gemm want-logits (lambda () 0))
+                   1 det-gemm want-logits (lambda () 0) void #t)
                  :fixnum)))))
     (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
     (when (and (eq? wave-kind 'spec-verify) (fx> ran 0))

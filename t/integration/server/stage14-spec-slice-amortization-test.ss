@@ -16,9 +16,11 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
         :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation
-        :tao3k/kontinuum/server/smp-spec-verify)
+        :tao3k/kontinuum/server/smp-spec-verify
+        :tao3k/kontinuum/server/self-spec)
 
 (export stage14-spec-slice-amortization-test)
 
@@ -162,13 +164,108 @@
         (c-kont-arena-destroy a)
         (c-kont-model-destroy m)))))
 
+(def (%verify-keep-gpu-x-0ulp! kind)
+  (let* ((m (%make-test-model kind))
+         (bpb (c-kont-model-kv-block-bytes m))
+         (a (c-kont-arena-create 64 bpb))
+         (eng (c-kont-engine-create "metal" m a 8 64))
+         (bctx (c-kont-batch-ctx-create m 8 64))
+         (su (c-kont-seq-create a 8))
+         (sk (c-kont-seq-create a 8)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (c-kont-seq-append-new-block su)
+        (c-kont-seq-append-new-block sk)
+        (c-kont-batch-reset bctx)
+        (c-kont-batch-push-unmasked bctx su 0 7)
+        (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+        (let ((tok-ref (c-kont-batch-result-token bctx 0))
+              (h-ref   (c-kont-engine-batch-logits-fnv64 eng 0)))
+          (reset-layer-slice-continuation-metrics!)
+          (c-kont-batch-reset bctx)
+          (c-kont-batch-push-unmasked bctx sk 0 7)
+          (check (execute-live-sliced-wave! eng bctx 4 '(2) 1 1 'decode) => 1)
+          (let ((tok-k (c-kont-batch-result-token bctx 0))
+                (h-k   (c-kont-engine-batch-logits-fnv64 eng 0))
+                (sm    (layer-slice-continuation-metrics)))
+            (check tok-k => tok-ref)
+            (check h-k => h-ref)
+            (check (>= (hash-get sm "slice_gpu_resident_skips") 2) => #t))))
+      (lambda ()
+        (c-kont-seq-release-all su)
+        (c-kont-seq-release-all sk)
+        (check (c-kont-arena-live-blocks a) => 0)
+        (c-kont-batch-ctx-destroy bctx)
+        (c-kont-engine-destroy eng)
+        (c-kont-arena-destroy a)
+        (c-kont-model-destroy m)))))
+
 (def stage14-spec-slice-amortization-test
-  (test-suite "Stage XIV-1: Speculative Verification (w=4) x SRFI-226 Rolling Layer-Slice 0-ULP"
+  (test-suite "Stage XIV-1 & XVI-1: Spec-Slice 0-ULP, KONT_SLICE_KEEP_GPU_X & True-SMP Spec Actors"
     (test-case "Apple Metal GQA, Hybrid-SSM & MLA-MoE sliced spec == unsliced spec (0-ULP)"
       (smp-exec-reset!)
       (%verify-spec-slice-parity! "metal" 'gqa)
       (%verify-spec-slice-parity! "metal" 'hybrid-ssm)
       (%verify-spec-slice-parity! "metal" 'mla-moe))
+    (test-case "Stage XVI-1: KONT_SLICE_KEEP_GPU_X zero-memcpy GPU-resident slice continuity (0-ULP)"
+      (%verify-keep-gpu-x-0ulp! 'gqa)
+      (%verify-keep-gpu-x-0ulp! 'hybrid-ssm))
+    (test-case "Stage XVI-1: Parallel True-SMP `:std/actor` Spec-Slice Workers (isolated ctx, clean shutdown)"
+      (let* ((n 4)
+             (peers (make-vector n #f))
+             (ths   (make-vector n #f))
+             (ids   (make-hash-table)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (let lp ((i 0))
+              (when (< i n)
+                (let-values (((p th) (start-spec-actor! 'kont-test-spec-actor)))
+                  (vector-set! peers i p)
+                  (vector-set! ths i th))
+                (lp (+ i 1))))
+            (let lp ((i 0))
+              (when (< i n)
+                (let* ((st (spec-actor-call-stats (vector-ref peers i)))
+                       (aid (hash-get st "actor_id")))
+                  (check (fixnum? aid) => #t)
+                  (check (hash-get ids aid) => #f)
+                  (hash-put! ids aid #t)
+                  (check (hash-get st "waves") => 0))
+                (lp (+ i 1))))
+            (check (hash-length ids) => n))
+          (lambda ()
+            (let lp ((i 0))
+              (when (< i n)
+                (when (vector-ref peers i)
+                  (stop-spec-actor! (vector-ref peers i) (vector-ref ths i)))
+                (lp (+ i 1))))))))
+    (test-case "Stage XVI-1: Cooperative SRFI-226 Hot+Spec-Slice Fiber Non-Starvation"
+      (reset-self-spec-metrics!)
+      (let* ((sched (create-kont-fiber-scheduler 'kont-test-spec-actor-prompt))
+             (order '())
+             (spec-thunk
+              (lambda ()
+                (set! order (cons 'spec-draft-prep order))
+                (perform! 'spec-slice-yield (vector 1 'looped-pre-verify 4 4 #f))
+                (set! order (cons 'spec-verify-done order))
+                'spec-ok))
+             (hot1 (lambda () (set! order (cons 'hot-1-done order)) 'h1))
+             (hot2 (lambda () (set! order (cons 'hot-2-done order)) 'h2)))
+        (let-values (((sres hres interleaves)
+                      (run-cooperative-spec-actor-wave! sched spec-thunk (list hot1 hot2))))
+          (check sres => 'spec-ok)
+          (check hres => '(h1 h2))
+          (check (>= interleaves 2) => #t)
+          ;; Hot-1 MUST complete strictly BEFORE `spec-verify-done` (zero starvation!)
+          (let ((seq (reverse order)))
+            (check (car seq) => 'spec-draft-prep)
+            (check (cadr seq) => 'hot-1-done)
+            (check (caddr seq) => 'spec-verify-done)
+            (check (cadddr seq) => 'hot-2-done))
+          (let ((sm (self-spec-metrics)))
+            (check (>= (hash-get sm "fiber_yields") 1) => #t)))))
     (test-case "CPU SIMD GQA, Hybrid-SSM & MLA-MoE sliced spec == unsliced spec (0-ULP)"
       (%verify-spec-slice-parity! "cpu" 'gqa)
       (%verify-spec-slice-parity! "cpu" 'hybrid-ssm)

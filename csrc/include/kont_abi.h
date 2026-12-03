@@ -862,6 +862,7 @@ void     kont_metal_rollback_psos(void);
 #define KONT_SLICE_ENTRY_LOAD_X  (1u << 1) /* Restore fiber bc->X into persistent buf_X */
 #define KONT_SLICE_EXIT_SAVE_X   (1u << 2) /* Persist buf_X back to fiber bc->X on await */
 #define KONT_SLICE_EXIT_LOGITS   (1u << 3) /* Emit final RMSNorm + lm_head + argmax */
+#define KONT_SLICE_KEEP_GPU_X    (1u << 4) /* Keep buf_X GPU-resident across uninterrupted slices */
 #ifdef __cplusplus
 extern "C" {
 #endif

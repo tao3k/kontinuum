@@ -555,7 +555,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const uint8_t lstage = m->loop_adapter ? bc->looped_stage_mode : 0u;
     const kont_slice_plan_t sp = (lstage == 0u)
         ? kont_resolve_slice_plan(bc, m->n_layers)
-        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
+        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u, 0u };
     const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
     if (lstage != 0u && (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B)) {
         return 0;

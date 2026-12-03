@@ -131,6 +131,7 @@ inline void x3_strict_gemv_b1_core(
     }
 }
 
+/* 0-ULP NR=2 (8 rows/TG, 2x L1 A reuse, 2.5 KiB LUT only, zero barriers in K-loop) */
 template <uint BM>
 inline void x3_strict_gemm_core(
     device const float* A, device const uchar* W, device float* C,
@@ -151,9 +152,10 @@ inline void x3_strict_gemm_core(
 
     for (uint ib = ix; ib < nb; ib += 4u) {
         ulong boff = ulong(ib) * 28ul, aoff = ulong(ib) * 128ul;
-        half4 p0, p1, p2, p3, q0, q1, q2, q3; float d0, d1;
+        half4 p0, p1, p2, p3, q0 = half4(0.0h), q1 = half4(0.0h), q2 = half4(0.0h), q3 = half4(0.0h);
+        float d0, d1 = 0.0f;
         x3_strict_decode_blk(W0 + boff, it, trit_k, lut4, lut1, p0, p1, p2, p3, d0);
-        x3_strict_decode_blk(W1 + boff, it, trit_k, lut4, lut1, q0, q1, q2, q3, d1);
+        if (has1) x3_strict_decode_blk(W1 + boff, it, trit_k, lut4, lut1, q0, q1, q2, q3, d1);
 
         #pragma unroll
         for (uint b = 0u; b < BM; ++b) {
@@ -161,7 +163,7 @@ inline void x3_strict_gemm_core(
                 float4 y0a, y1a, y2a, yrem;
                 x3_strict_load_yb(A + ulong(b0 + b) * ulong(K) + aoff, it, y0a, y1a, y2a, yrem);
                 a0[b] = a0[b] + x3_strict_dot16(p0, p1, p2, p3, d0, y0a, y1a, y2a, yrem);
-                a1[b] = a1[b] + x3_strict_dot16(q0, q1, q2, q3, d1, y0a, y1a, y2a, yrem);
+                if (has1) a1[b] = a1[b] + x3_strict_dot16(q0, q1, q2, q3, d1, y0a, y1a, y2a, yrem);
             }
         }
     }

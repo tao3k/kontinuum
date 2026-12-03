@@ -2,26 +2,57 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave B2 Zero-Extra-RAM Self-Speculation & SRFI-226 Entropy/Margin Dynamic
-;;; Depth Controller for `kontinuum-serve` (`server/self-spec.ss`).
-;;;   - Mode `"looped"`: Hybrid ADR-0043 Lineage n-gram + lossless T=1 -> T=target
-;;;     self-speculation (`kont_engine_looped_self_spec_step`) with 0 extra weight RAM.
-;;;   - Mode `"dynamic"`: SRFI-226 confidence-gated T=1 <-> T=target dynamic depth
-;;;     escalation (`kont_engine_dynamic_depth_step`) with O(1) COW rollback.
-;;; Strictly ZERO `Any` / `:t` types and zero blocking sleep loops.
+;;; Stage XVI-1 (ADR-0067): True-SMP Scheme Actor + SRFI-226 Delimited-Continuation
+;;; Fiber & Algebraic Effect Handler Self-Speculation & Dynamic Depth Controller
+;;; (`server/self-spec.ss`).
+;;;   - Zero shared mutable FFI scratch: every actor/fiber owns an isolated
+;;;     `spec-actor-ctx` (non-aliasing `pf-buf`, `acc-buf`, `dr-u32`, `dd-meta-u32`,
+;;;     `dd-mg-f32`), enabling safe parallel True-SMP actor execution.
+;;;   - Composable SRFI-226 Algebraic Effects (`'spec-lineage-propose`,
+;;;     `'spec-coda-prefetch`, `'spec-coda-evict`, `'spec-slice-yield`):
+;;;       * Overlaps Lane B `F_RDADVISE` cold Coda prefetch before verification and
+;;;         post-retirement `MADV_DONTNEED` eviction after verification, amortizing
+;;;         Rolling Coda I/O across all `1 + w` verified tokens (`5x` for `w=4`).
+;;;       * Cooperatively yields via SRFI-226 delimited continuations so priority=1
+;;;         hot short requests immediately interleave on Metal GPU without starving
+;;;         behind multi-pass Looped `T=3` speculative waves.
+;;;   - Native `:std/actor` (`proto:/kontinuum-spec-actor`) zero-hop actor supervision
+;;;     with structured `:std/sync/completion` handshake and thread-joined shutdown.
+;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/atomic
+(import :std/actor
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/threads
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline)
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/server/layer-slice-continuation)
 
-(export configure-self-spec!
+(export proto:/kontinuum-spec-actor
+        (struct-out spec-actor-ctx)
+        create-spec-actor-ctx
+        configure-self-spec!
         self-spec-mode
         self-spec-active-for-req?
+        make-default-spec-effect-handlers
+        run-self-spec-step-with-ctx!
         run-self-spec-step!
+        start-spec-actor!
+        spec-actor-call-stats
+        spec-actor-call-lineage-propose!
+        spec-actor-call-step!
+        stop-spec-actor!
+        run-cooperative-spec-actor-wave!
+        reset-self-spec-metrics!
         self-spec-health-payload
         self-spec-metrics)
+
+(def proto:/kontinuum-spec-actor "/tao3k/kontinuum/spec-actor/v1")
 
 (def %self-spec-mode "off")
 (def %self-spec-margin 1.5)
@@ -29,19 +60,65 @@
 (def %self-spec-window 1)
 (def %self-spec-target-passes 3)
 
-(def %ss-waves (make-atomic-fxbox 0))
-(def %ss-drafted (make-atomic-fxbox 0))
-(def %ss-accepted (make-atomic-fxbox 0))
-(def %ss-emitted (make-atomic-fxbox 0))
-(def %dd-t1-toks (make-atomic-fxbox 0))
-(def %dd-t3-toks (make-atomic-fxbox 0))
-(def %dd-escalations (make-atomic-fxbox 0))
+(def %ss-waves               (make-atomic-fxbox 0))
+(def %ss-drafted             (make-atomic-fxbox 0))
+(def %ss-accepted            (make-atomic-fxbox 0))
+(def %ss-emitted             (make-atomic-fxbox 0))
+(def %dd-t1-toks             (make-atomic-fxbox 0))
+(def %dd-t3-toks             (make-atomic-fxbox 0))
+(def %dd-escalations         (make-atomic-fxbox 0))
+(def %ss-actor-waves         (make-atomic-fxbox 0))
+(def %ss-fiber-yields        (make-atomic-fxbox 0))
+(def %ss-coda-amortizations  (make-atomic-fxbox 0))
+(def %ss-coda-amortized-rows (make-atomic-fxbox 0))
+(def %ss-next-actor-id       (make-fx-counter 1))
 
-(def %ss-pf-buf (make-s32vector 16 0))
-(def %ss-acc-buf (make-s32vector 18 0))
-(def %ss-dr-u32 (make-u32vector 1 0))
-(def %dd-meta-u32 (make-u32vector 2 0))
-(def %dd-mg-f32 (make-f32vector 1 0.0))
+;;; Per-actor / per-fiber isolated scratch context (ZERO shared mutable buffers!).
+(defstruct spec-actor-ctx
+  ((actor-id           : :fixnum)
+   pf-buf
+   acc-buf
+   dr-u32
+   dd-meta-u32
+   dd-mg-f32
+   waves
+   yields
+   coda-amortizations)
+  final: #t
+  id: tao3k/kontinuum#spec-actor-ctx)
+
+(def (create-spec-actor-ctx (actor-id : :fixnum := -1)) => spec-actor-ctx
+  (let ((aid (if (fx>= actor-id 0)
+               actor-id
+               (fx-counter-add! %ss-next-actor-id 1))))
+    (spec-actor-ctx
+      aid
+      (make-s32vector 16 0)
+      (make-s32vector 18 0)
+      (make-u32vector 1 0)
+      (make-u32vector 2 0)
+      (make-f32vector 1 0.0)
+      (make-fx-counter 0)
+      (make-fx-counter 0)
+      (make-fx-counter 0))))
+
+;; Default main-scheduler isolated context (used only by single-threaded
+;; `run-self-spec-step!` callers; parallel actors always own their own ctx).
+(def %default-spec-ctx (create-spec-actor-ctx 0))
+
+(def (reset-self-spec-metrics!) => :void
+  (atomic-fxbox-set! %ss-waves 0 (memory-order release))
+  (atomic-fxbox-set! %ss-drafted 0 (memory-order release))
+  (atomic-fxbox-set! %ss-accepted 0 (memory-order release))
+  (atomic-fxbox-set! %ss-emitted 0 (memory-order release))
+  (atomic-fxbox-set! %dd-t1-toks 0 (memory-order release))
+  (atomic-fxbox-set! %dd-t3-toks 0 (memory-order release))
+  (atomic-fxbox-set! %dd-escalations 0 (memory-order release))
+  (atomic-fxbox-set! %ss-actor-waves 0 (memory-order release))
+  (atomic-fxbox-set! %ss-fiber-yields 0 (memory-order release))
+  (atomic-fxbox-set! %ss-coda-amortizations 0 (memory-order release))
+  (atomic-fxbox-set! %ss-coda-amortized-rows 0 (memory-order release))
+  (void))
 
 (def (configure-self-spec! (mode : :string) (margin : :flonum) (prob : :flonum)
                            (window : :fixnum) (target-passes : :fixnum))
@@ -75,16 +152,30 @@
               (null? r.stop-seqs)
               (fx> (c-kont-model-loop-max-passes s.model) 1)))))
 
+(def (%propose-lineage-into-ctx! (req : gen-req) (max-w : :fixnum) (ctx : spec-actor-ctx))
+  => :fixnum
+  (if (fx<= max-w 0)
+    0
+    (using (c ctx :- spec-actor-ctx)
+      (let-values (((hbuf hlen) (get-req-history-s32! req)))
+        (let* ((lp   (ensure-lineage-pool!))
+               (lkey (req-lineage-key req))
+               (n    (c-kont-lineage-pool-propose-ngram-s32
+                       lp lkey hbuf hlen max-w 2 c.pf-buf)))
+          (if (fx> n 0) n 0))))))
+
 (def (commit-self-spec-tokens! (st : server-state) (req : gen-req)
+                               (ctx : spec-actor-ctx)
                                (n-toks : :fixnum) (eos : :fixnum))
   => :symbol
   (using ((s st :- server-state)
-          (r req :- gen-req))
+          (r req :- gen-req)
+          (c ctx :- spec-actor-ctx))
     (let lp ((i 0 :- :fixnum))
       => :symbol
       (if (fx>= i n-toks)
         'continue
-        (let ((nt (s32vector-ref %ss-acc-buf i)))
+        (let ((nt (s32vector-ref c.acc-buf i)))
           (if (fx= nt eos)
             'stop
             (begin
@@ -97,76 +188,278 @@
                 'length
                 (lp (fx+ i 1))))))))))
 
-(def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
+;;; Build the canonical SRFI-226 algebraic effect handler table for speculative
+;;; & dynamic-depth waves:
+;;;   - `'spec-lineage-propose`: runs Lineage n-gram proposal into per-actor `ctx.pf-buf`.
+;;;   - `'spec-coda-prefetch`:   dispatches Lane B `F_RDADVISE` lookahead on cold Coda.
+;;;   - `'spec-coda-evict`:      dispatches Lane B `MADV_DONTNEED` after wave retirement.
+;;;   - `'spec-slice-yield`:     awaits optional prefetch completion & runs `on-yield-fn`.
+(def (make-default-spec-effect-handlers (on-yield-fn : :procedure := void))
+  (make-effect-handler-table
+    (cons 'spec-lineage-propose
+          (lambda (payload ek)
+            (let ((n (%propose-lineage-into-ctx!
+                       (:- (vector-ref payload 0) gen-req)
+                       (:- (vector-ref payload 1) :fixnum)
+                       (:- (vector-ref payload 2) spec-actor-ctx))))
+              (smp-exec-resume-effect! ek n))))
+    (cons 'spec-coda-prefetch
+          (lambda (payload ek)
+            (let ((comp (submit-cold-layer-prefetch!
+                          (vector-ref payload 0)
+                          (:- (vector-ref payload 1) :fixnum)
+                          (:- (vector-ref payload 2) :fixnum))))
+              (smp-exec-resume-effect! ek comp))))
+    (cons 'spec-coda-evict
+          (lambda (payload ek)
+            (let ((comp (submit-cold-layer-evict!
+                          (vector-ref payload 0)
+                          (:- (vector-ref payload 1) :fixnum)
+                          (:- (vector-ref payload 2) :fixnum))))
+              (when (Completion? comp)
+                (completion-wait! comp))
+              (smp-exec-resume-effect! ek 'evicted))))
+    (cons 'spec-slice-yield
+          (lambda (payload ek)
+            (atomic-fxbox-fetch-add! %ss-fiber-yields 1 (memory-order relaxed))
+            (on-yield-fn payload)
+            (let ((pf-comp (vector-ref payload 4)))
+              (when (Completion? pf-comp)
+                (completion-wait! pf-comp)))
+            (smp-exec-resume-effect! ek 'resumed)))))
+
+;;; Execute one self-speculation or dynamic-depth wave using ONLY the isolated
+;;; `ctx : spec-actor-ctx` and declarative SRFI-226 algebraic effects.
+(def (run-self-spec-step-with-ctx! (st : server-state)
+                                   (req : gen-req)
+                                   (eos : :fixnum)
+                                   (ctx : spec-actor-ctx))
   => :symbol
   (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let* ((cur-pos (fx+ r.plen r.decode-step -1))
+          (r req :- gen-req)
+          (c ctx :- spec-actor-ctx))
+    (let* ((cur-pos  (fx+ r.plen r.decode-step -1))
            (rem-room (fxmax 0 (fx- s.max-seq-len cur-pos 1)))
-           (rem-gen (fxmax 0 (fx- r.max-tokens r.decode-step 1)))
-           (rem-cap (fxmin rem-room rem-gen))
-           (det s.deterministic-gemm))
+           (rem-gen  (fxmax 0 (fx- r.max-tokens r.decode-step 1)))
+           (rem-cap  (fxmin rem-room rem-gen))
+           (det      s.deterministic-gemm)
+           (n-layers (c-kont-model-n-layers s.model))
+           (cuts     (active-layer-slice-cuts s.model s.engine))
+           (has-coda? (and (pair? cuts) (fx> (:- (car cuts) :fixnum) 0)
+                           (fx< (:- (car cuts) :fixnum) n-layers)))
+           (coda-lo  (if has-coda? (:- (car cuts) :fixnum) 0)))
       (cond
        ((req-cancelled-now? r) 'cancelled)
        ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
        ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
        ((string=? %self-spec-mode "dynamic")
         (let* ((win (fxmin %self-spec-window (fxmax 1 (fx+ rem-cap 1))))
+               (pf-comp
+                (if has-coda?
+                  (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
+                                (lambda () (submit-cold-layer-prefetch! s.engine coda-lo n-layers)))
+                  #f))
+               (_ (begin
+                    (fx-counter-add! c.yields 1)
+                    (try-perform! 'spec-slice-yield
+                                  (vector c.actor-id 'dynamic-pre cur-pos win pf-comp)
+                                  (lambda ()
+                                    (when (Completion? pf-comp) (completion-wait! pf-comp))
+                                    'inline))))
                (t0 (now-s))
                (dn (c-kont-engine-dynamic-depth-s32
                      s.engine s.bctx r.seq cur-pos r.last-tok
                      %self-spec-target-passes win %self-spec-margin %self-spec-prob
-                     det %ss-acc-buf %dd-meta-u32 %dd-mg-f32))
+                     det c.acc-buf c.dd-meta-u32 c.dd-mg-f32))
                (ms (* (- (now-s) t0) 1000.0)))
+          (when has-coda?
+            (fx-counter-add! c.coda-amortizations 1)
+            (atomic-fxbox-fetch-add! %ss-coda-amortizations 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! %ss-coda-amortized-rows (fxmax 1 dn) (memory-order relaxed))
+            (try-perform! 'spec-coda-evict (vector s.engine coda-lo n-layers)
+                          (lambda ()
+                            (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
+                              (when (Completion? ev) (completion-wait! ev))
+                              'evicted))))
           (set! r.decode-ms (+ r.decode-ms ms))
           (if (fx< dn 1)
             'oom
-            (let ((esc (u32vector-ref %dd-meta-u32 1)))
+            (let ((esc (u32vector-ref c.dd-meta-u32 1)))
+              (fx-counter-add! c.waves 1)
               (atomic-fxbox-fetch-add! %ss-waves 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! %ss-actor-waves 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! %ss-emitted dn (memory-order relaxed))
               (if (fx> esc 0)
                 (begin
                   (atomic-fxbox-fetch-add! %dd-escalations 1 (memory-order relaxed))
                   (atomic-fxbox-fetch-add! %dd-t3-toks dn (memory-order relaxed)))
                 (atomic-fxbox-fetch-add! %dd-t1-toks dn (memory-order relaxed)))
-              (let ((res (commit-self-spec-tokens! st req dn eos)))
+              (let ((res (commit-self-spec-tokens! st req ctx dn eos)))
                 (when (eq? res 'continue)
                   (maybe-publish-stream-chunk! r))
                 res)))))
        (else
-        ;; Mode "looped": Hybrid Lineage n-gram + lossless T=1 -> T=target self-speculation.
+        ;; Mode "looped": Hybrid Lineage n-gram + lossless T=1 -> T=target self-speculation
+        ;; with 5x Rolling Coda I/O amortization (Lane B) and cooperative SRFI-226 yield (Lane C).
         (let* ((max-w (fxmin (fxmax 1 %self-spec-window) rem-cap))
                (pf-len
                 (if (fx> max-w 0)
-                  (let-values (((hbuf hlen) (get-req-history-s32! r)))
-                    (let ((lp (ensure-lineage-pool!))
-                          (lkey (req-lineage-key r)))
-                      (let ((n (c-kont-lineage-pool-propose-ngram-s32
-                                 lp lkey hbuf hlen max-w 2 %ss-pf-buf)))
-                        (if (fx> n 0) n 0))))
+                  (:- (try-perform! 'spec-lineage-propose (vector req max-w ctx)
+                                    (lambda () (%propose-lineage-into-ctx! req max-w ctx)))
+                      :fixnum)
                   0))
+               (pf-comp
+                (if has-coda?
+                  (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
+                                (lambda () (submit-cold-layer-prefetch! s.engine coda-lo n-layers)))
+                  #f))
+               (_ (begin
+                    (fx-counter-add! c.yields 1)
+                    (try-perform! 'spec-slice-yield
+                                  (vector c.actor-id 'looped-pre-verify cur-pos max-w pf-comp)
+                                  (lambda ()
+                                    (when (Completion? pf-comp) (completion-wait! pf-comp))
+                                    'inline))))
                (t0 (now-s))
                (acc (c-kont-engine-looped-self-spec-s32
                       s.engine s.bctx r.seq cur-pos r.last-tok
                       1 (fxmin 7 max-w) %self-spec-margin
-                      %ss-pf-buf pf-len det %ss-acc-buf %ss-dr-u32))
+                      c.pf-buf pf-len det c.acc-buf c.dr-u32))
                (ms (* (- (now-s) t0) 1000.0)))
+          (when has-coda?
+            (let ((amort-rows (fx+ 1 (fxmin 7 max-w))))
+              (fx-counter-add! c.coda-amortizations 1)
+              (atomic-fxbox-fetch-add! %ss-coda-amortizations 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! %ss-coda-amortized-rows amort-rows (memory-order relaxed))
+              (try-perform! 'spec-coda-evict (vector s.engine coda-lo n-layers)
+                            (lambda ()
+                              (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
+                                (when (Completion? ev) (completion-wait! ev))
+                                'evicted)))))
           (set! r.spec-verify-ms (+ r.spec-verify-ms ms))
           (if (fx< acc 1)
             'oom
-            (let ((dr (u32vector-ref %ss-dr-u32 0))
+            (let ((dr   (u32vector-ref c.dr-u32 0))
                   (hits (fxmax 0 (fx- acc 1))))
+              (fx-counter-add! c.waves 1)
               (atomic-fxbox-fetch-add! %ss-waves 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! %ss-actor-waves 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! %ss-drafted dr (memory-order relaxed))
               (atomic-fxbox-fetch-add! %ss-accepted hits (memory-order relaxed))
               (atomic-fxbox-fetch-add! %ss-emitted acc (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-passes-t 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-drafted-t dr (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-accepted-t hits (memory-order relaxed))
-              (let ((res (commit-self-spec-tokens! st req acc eos)))
+              (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
                 (when (eq? res 'continue)
                   (maybe-publish-stream-chunk! r))
                 res)))))))))
+
+(def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
+  => :symbol
+  (if (effect-handler-installed? 'spec-slice-yield)
+    (run-self-spec-step-with-ctx! st req eos %default-spec-ctx)
+    (:- (smp-exec-with-effect-handlers
+          (make-default-spec-effect-handlers)
+          (lambda () (run-self-spec-step-with-ctx! st req eos %default-spec-ctx))
+          'kont-self-spec-effect)
+        :symbol)))
+
+;;; =========================================================================
+;;; True-SMP Gerbil `:std/actor` Spec-Slice Worker (`proto:/kontinuum-spec-actor`)
+;;; =========================================================================
+
+;;; Start a dedicated True-SMP `:std/actor` worker owning an isolated `spec-actor-ctx`.
+;;; Returns `(values peer thread)` so callers can cleanly `stop-spec-actor!`.
+(def (start-spec-actor! (actor-name : :symbol := 'kont-spec-actor))
+  (let* ((ctx         (create-spec-actor-ctx))
+         (ready-compl (make-completion 'spec-actor-ready))
+         (th
+          (spawn/name actor-name
+            (lambda ()
+              (completion-try-post! ready-compl #t)
+              (let serve ()
+                (<- protocol: proto:/kontinuum-spec-actor
+                    (['stats]
+                     (using (c ctx :- spec-actor-ctx)
+                       (--> (hash ("actor_id"           c.actor-id)
+                                  ("waves"              (fx-counter-ref c.waves))
+                                  ("yields"             (fx-counter-ref c.yields))
+                                  ("coda_amortizations" (fx-counter-ref c.coda-amortizations)))))
+                     (serve))
+                    (['propose-lineage req max-w]
+                     (let* ((r (:- req gen-req))
+                            (w (:- max-w :fixnum))
+                            (n (%propose-lineage-into-ctx! r w ctx))
+                            (out (make-s32vector n 0)))
+                       (using (c ctx :- spec-actor-ctx)
+                         (let cp ((i 0))
+                           (when (fx< i n)
+                             (s32vector-set! out i (s32vector-ref c.pf-buf i))
+                             (cp (fx+ i 1)))))
+                       (--> (cons n out)))
+                     (serve))
+                    (['step st req eos]
+                     (let ((res
+                            (smp-exec-with-effect-handlers
+                              (make-default-spec-effect-handlers)
+                              (lambda ()
+                                (run-self-spec-step-with-ctx!
+                                  (:- st server-state)
+                                  (:- req gen-req)
+                                  (:- eos :fixnum)
+                                  ctx))
+                              'kont-actor-spec-effect)))
+                       (--> res))
+                     (serve))
+                    ('stop
+                     (--> 'stopped))))))))
+    (completion-wait! ready-compl)
+    (values (LocalActor th) th)))
+
+(def (spec-actor-call-stats (peer : Peer))
+  (actor-call peer ['stats] proto:/kontinuum-spec-actor timeout: 10.0))
+
+(def (spec-actor-call-lineage-propose! (peer : Peer) (req : gen-req) (max-w : :fixnum))
+  (actor-call peer ['propose-lineage req max-w] proto:/kontinuum-spec-actor timeout: 10.0))
+
+(def (spec-actor-call-step! (peer : Peer) (st : server-state) (req : gen-req) (eos : :fixnum))
+  => :symbol
+  (:- (actor-call peer ['step st req eos] proto:/kontinuum-spec-actor timeout: 60.0) :symbol))
+
+(def (stop-spec-actor! (peer : Peer) th) => :void
+  (with-catch void (lambda () (actor-call peer 'stop proto:/kontinuum-spec-actor timeout: 5.0)))
+  (when (thread? th)
+    (with-catch void (lambda () (thread-join! th))))
+  (void))
+
+;;; Cooperative Hot+Spec-Slice SRFI-226 Fiber Wave Driver:
+;;; Runs a speculative/dynamic-depth thunk inside `with-effect-handlers` while
+;;; interleaving priority=1 `hot-thunks` directly on every `'spec-slice-yield`
+;;; effect so short hot requests NEVER starve behind long Looped `T=3` waves!
+(def (run-cooperative-spec-actor-wave! (sched : kont-fiber-scheduler)
+                                       (spec-thunk : :procedure)
+                                       (hot-thunks : :list))
+  (let* ((pending-hot hot-thunks)
+         (hot-results '())
+         (interleaves 0)
+         (run-one-hot!
+          (lambda ()
+            (when (pair? pending-hot)
+              (let ((ht (:- (car pending-hot) :procedure)))
+                (set! pending-hot (cdr pending-hot))
+                (let-values (((hst hval) (smp-exec-run-fiber! sched 1 ht)))
+                  (unless (eq? hst 'done)
+                    (error "Hot priority=1 fiber unexpectedly suspended during spec-slice" hst))
+                  (set! hot-results (cons hval hot-results))
+                  (set! interleaves (fx+ interleaves 1)))))))
+         (handlers (make-default-spec-effect-handlers (lambda (_pay) (run-one-hot!))))
+         (spec-res (smp-exec-with-effect-handlers handlers spec-thunk 'kont-coop-spec-actor)))
+    (let drain ()
+      (when (pair? pending-hot)
+        (run-one-hot!)
+        (drain)))
+    (values spec-res (reverse hot-results) interleaves)))
 
 (def (self-spec-health-payload model)
   (hash ("mode" %self-spec-mode)
@@ -175,11 +468,16 @@
         ("loop_max_passes" (if model (c-kont-model-loop-max-passes model) 1))
         ("margin_thresh" %self-spec-margin)
         ("prob_thresh" %self-spec-prob)
-        ("window" %self-spec-window)))
+        ("window" %self-spec-window)
+        ("actor_isolated_ctx" #t)))
 
 (def (self-spec-metrics)
   (hash ("mode" %self-spec-mode)
         ("waves" (atomic-fxbox-ref %ss-waves (memory-order acquire)))
+        ("actor_waves" (atomic-fxbox-ref %ss-actor-waves (memory-order acquire)))
+        ("fiber_yields" (atomic-fxbox-ref %ss-fiber-yields (memory-order acquire)))
+        ("coda_amortizations" (atomic-fxbox-ref %ss-coda-amortizations (memory-order acquire)))
+        ("coda_amortized_rows" (atomic-fxbox-ref %ss-coda-amortized-rows (memory-order acquire)))
         ("drafted_tokens" (atomic-fxbox-ref %ss-drafted (memory-order acquire)))
         ("accepted_tokens" (atomic-fxbox-ref %ss-accepted (memory-order acquire)))
         ("emitted_tokens" (atomic-fxbox-ref %ss-emitted (memory-order acquire)))

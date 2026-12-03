@@ -496,7 +496,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                               e->deterministic_gemm ||
                               kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm) ||
                               kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm)));
-        const uint32_t swiglu_def = (!ffn_ptq1_pf || (B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm)) || (B >= 25u && B <= 256u))
+        const uint32_t swiglu_def = (!ffn_ptq1_pf || (B <= 256u))
             ? (uint32_t)KONT_KSLOT_M_Q2T_SWIGLU_BM8 : 0u;
         const uint32_t swiglu_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
             e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST, B, F, e->deterministic_gemm ? 1u : 0u, swiglu_def);
@@ -739,7 +739,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         const uint8_t lstage = bc ? bc->looped_stage_mode : 0u;
         const kont_slice_plan_t slp = (lstage == 0u)
             ? kont_resolve_slice_plan(bc, m->n_layers)
-            : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
+            : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u, 0u };
         if (lstage == 2u && bc) bc->looped_prelude_skips += 1ULL;
         const kont_plan_loop_desc_t ldesc = {
             ad->core_start, ad->core_end, ad->active_passes, ad->max_passes, ad->coda_lora_layers,
