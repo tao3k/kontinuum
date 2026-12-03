@@ -26,108 +26,19 @@ struct RopeScatterParams {
     uint  rope_dim;
 };
 
-kernel void kont_msl_rope_kv_scatter(
-    device float*       Q          [[buffer(0)]],
-    device float*       K          [[buffer(1)]],
-    device const float* V          [[buffer(2)]],
-    device float*       slab_mem   [[buffer(3)]],
-    device const int*   page_table [[buffer(4)]],
-    device const uint*  positions  [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    device const float* bq         [[buffer(7)]],
-    device const float* bk         [[buffer(8)]],
-    device const float* bv         [[buffer(9)]],
-    uint2 gid                      [[thread_position_in_grid]])
-{
-    uint pair_idx = gid.x;
-    uint b        = gid.y;
-    if (b >= p.B) return;
-
-    uint pos = positions[b];
-    uint half_hd = p.head_dim >> 1u;
-    uint rdim    = (p.rope_dim > 0u && p.rope_dim < p.head_dim) ? p.rope_dim : p.head_dim;
-    uint half_rd = rdim >> 1u;
-    uint q_total_pairs = p.n_heads * half_hd;
-    if (pair_idx < q_total_pairs) {
-        uint h = pair_idx / half_hd;
-        uint i = pair_idx % half_hd;
-        uint qbase = b * p.H + h * p.head_dim;
-        uint qbi   = h * p.head_dim;
-        if (i < half_rd) {
-            uint d0 = (p.rope_neox != 0u) ? i : (i << 1u);
-            uint d1 = (p.rope_neox != 0u) ? (i + half_rd) : (d0 + 1u);
-            float freq = 1.0f / pow(p.rope_theta, float(i << 1u) / float(rdim));
-            float angle = float(pos) * freq;
-            float c = cos(angle), s = sin(angle);
-            float v0 = Q[qbase + d0] + ((p.has_bias != 0u) ? bq[qbi + d0] : 0.0f);
-            float v1 = Q[qbase + d1] + ((p.has_bias != 0u) ? bq[qbi + d1] : 0.0f);
-            Q[qbase + d0] = v0 * c - v1 * s;
-            Q[qbase + d1] = v0 * s + v1 * c;
-        } else if (p.has_bias != 0u) {
-            uint d0 = rdim + ((i - half_rd) << 1u);
-            Q[qbase + d0]      += bq[qbi + d0];
-            Q[qbase + d0 + 1u] += bq[qbi + d0 + 1u];
-        }
-    }
-
-    uint kv_total_pairs = p.n_kv_heads * half_hd;
-    if (pair_idx < kv_total_pairs) {
-        uint kvh = pair_idx / half_hd;
-        uint i   = pair_idx % half_hd;
-        uint kbase = b * p.KV + kvh * p.head_dim;
-        uint kbi   = kvh * p.head_dim;
-        uint d0, d1;
-        float rk0, rk1;
-        if (i < half_rd) {
-            d0 = (p.rope_neox != 0u) ? i : (i << 1u);
-            d1 = (p.rope_neox != 0u) ? (i + half_rd) : (d0 + 1u);
-            float freq = 1.0f / pow(p.rope_theta, float(i << 1u) / float(rdim));
-            float angle = float(pos) * freq;
-            float c = cos(angle), s = sin(angle);
-            float k0 = K[kbase + d0] + ((p.has_bias != 0u) ? bk[kbi + d0] : 0.0f);
-            float k1 = K[kbase + d1] + ((p.has_bias != 0u) ? bk[kbi + d1] : 0.0f);
-            rk0 = k0 * c - k1 * s;
-            rk1 = k0 * s + k1 * c;
-        } else {
-            d0 = rdim + ((i - half_rd) << 1u);
-            d1 = d0 + 1u;
-            rk0 = K[kbase + d0] + ((p.has_bias != 0u) ? bk[kbi + d0] : 0.0f);
-            rk1 = K[kbase + d1] + ((p.has_bias != 0u) ? bk[kbi + d1] : 0.0f);
-        }
-        K[kbase + d0] = rk0;
-        K[kbase + d1] = rk1;
-
-        uint blk_idx  = pos / p.tokens_per_block;
-        uint blk_slot = pos % p.tokens_per_block;
-        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
-
-        ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
-        ulong per_slot  = 2ul * ulong(p.KV);
-        ulong base = ulong(bid) * ulong(p.block_stride_elems)
-                   + ulong(p.layer) * per_layer
-                   + ulong(blk_slot) * per_slot;
-        ulong k_dst = base + ulong(kvh) * ulong(p.head_dim);
-        ulong v_dst = base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
-
-        slab_mem[k_dst + ulong(d0)] = rk0;
-        slab_mem[k_dst + ulong(d1)] = rk1;
-        slab_mem[v_dst + ulong(d0)] = V[kbase + d0] + ((p.has_bias != 0u) ? bv[kbi + d0] : 0.0f);
-        slab_mem[v_dst + ulong(d1)] = V[kbase + d1] + ((p.has_bias != 0u) ? bv[kbi + d1] : 0.0f);
-    }
-}
-
-kernel void kont_msl_rope_kv_scatter_f16(
-    device float*       Q          [[buffer(0)]],
-    device float*       K          [[buffer(1)]],
-    device const float* V          [[buffer(2)]],
-    device half*        slab_mem   [[buffer(3)]],
-    device const int*   page_table [[buffer(4)]],
-    device const uint*  positions  [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    device const float* bq         [[buffer(7)]],
-    device const float* bk         [[buffer(8)]],
-    device const float* bv         [[buffer(9)]],
-    uint2 gid                      [[thread_position_in_grid]])
+template <bool IS_F16, typename SlabT>
+inline void kont_rope_kv_scatter_dense(
+    device float*       Q,
+    device float*       K,
+    device const float* V,
+    device SlabT*       slab_mem,
+    device const int*   page_table,
+    device const uint*  positions,
+    constant RopeScatterParams& p,
+    device const float* bq,
+    device const float* bk,
+    device const float* bv,
+    uint2 gid)
 {
     uint pair_idx = gid.x;
     uint b        = gid.y;
@@ -201,11 +112,51 @@ kernel void kont_msl_rope_kv_scatter_f16(
 
         float vv0 = V[kbase + d0] + ((p.has_bias != 0u) ? bv[kbi + d0] : 0.0f);
         float vv1 = V[kbase + d1] + ((p.has_bias != 0u) ? bv[kbi + d1] : 0.0f);
-        slab_mem[k_dst + ulong(d0)] = half(clamp(rk0, -65504.0f, 65504.0f));
-        slab_mem[k_dst + ulong(d1)] = half(clamp(rk1, -65504.0f, 65504.0f));
-        slab_mem[v_dst + ulong(d0)] = half(clamp(vv0, -65504.0f, 65504.0f));
-        slab_mem[v_dst + ulong(d1)] = half(clamp(vv1, -65504.0f, 65504.0f));
+        if (IS_F16) {
+            slab_mem[k_dst + ulong(d0)] = SlabT(clamp(rk0, -65504.0f, 65504.0f));
+            slab_mem[k_dst + ulong(d1)] = SlabT(clamp(rk1, -65504.0f, 65504.0f));
+            slab_mem[v_dst + ulong(d0)] = SlabT(clamp(vv0, -65504.0f, 65504.0f));
+            slab_mem[v_dst + ulong(d1)] = SlabT(clamp(vv1, -65504.0f, 65504.0f));
+        } else {
+            slab_mem[k_dst + ulong(d0)] = SlabT(rk0);
+            slab_mem[k_dst + ulong(d1)] = SlabT(rk1);
+            slab_mem[v_dst + ulong(d0)] = SlabT(vv0);
+            slab_mem[v_dst + ulong(d1)] = SlabT(vv1);
+        }
     }
+}
+
+#define KONT_DEFINE_ROPE_SCATTER_KERNEL(NAME, IS_F16, SLAB_T) \
+kernel void NAME( \
+    device float*       Q          [[buffer(0)]], \
+    device float*       K          [[buffer(1)]], \
+    device const float* V          [[buffer(2)]], \
+    device SLAB_T*      slab_mem   [[buffer(3)]], \
+    device const int*   page_table [[buffer(4)]], \
+    device const uint*  positions  [[buffer(5)]], \
+    constant RopeScatterParams& p  [[buffer(6)]], \
+    device const float* bq         [[buffer(7)]], \
+    device const float* bk         [[buffer(8)]], \
+    device const float* bv         [[buffer(9)]], \
+    uint2 gid                      [[thread_position_in_grid]]) \
+{ kont_rope_kv_scatter_dense<IS_F16, SLAB_T>(Q, K, V, slab_mem, page_table, positions, p, bq, bk, bv, gid); }
+
+KONT_DEFINE_ROPE_SCATTER_KERNEL(kont_msl_rope_kv_scatter,     false, float)
+KONT_DEFINE_ROPE_SCATTER_KERNEL(kont_msl_rope_kv_scatter_f16, true,  half)
+#undef KONT_DEFINE_ROPE_SCATTER_KERNEL
+
+inline char kont_q8_quant_lane(float val, thread half& sc_out) {
+    float amax = fabs(val);
+    amax = max(amax, simd_shuffle_xor(amax, 16u));
+    amax = max(amax, simd_shuffle_xor(amax, 8u));
+    amax = max(amax, simd_shuffle_xor(amax, 4u));
+    amax = max(amax, simd_shuffle_xor(amax, 2u));
+    amax = max(amax, simd_shuffle_xor(amax, 1u));
+    half sc = half(clamp((amax > 0.0f) ? (amax / 127.0f) : 0.0f, 0.0f, 65504.0f));
+    sc_out = sc;
+    float d = float(sc);
+    float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
+    return char(clamp(rint(val * inv_d), -127.0f, 127.0f));
 }
 
 /* Split-SoA Q8_0 RoPE + KV scatter: 1 simdgroup (32 lanes) per (head h, batch b).
@@ -299,27 +250,9 @@ kernel void kont_msl_rope_kv_scatter_q8_0(
         }
         float vv = V[kbase + d] + ((p.has_bias != 0u) ? bv[kbi + d] : 0.0f);
 
-        float amax_k = fabs(rk);
-        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 16u));
-        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 8u));
-        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 4u));
-        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 2u));
-        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 1u));
-        half sc_kh = half(clamp((amax_k > 0.0f) ? (amax_k / 127.0f) : 0.0f, 0.0f, 65504.0f));
-        float dk = float(sc_kh);
-        float inv_dk = (dk > 0.0f) ? (1.0f / dk) : 0.0f;
-        char kq = char(clamp(rint(rk * inv_dk), -127.0f, 127.0f));
-
-        float amax_v = fabs(vv);
-        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 16u));
-        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 8u));
-        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 4u));
-        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 2u));
-        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 1u));
-        half sc_vh = half(clamp((amax_v > 0.0f) ? (amax_v / 127.0f) : 0.0f, 0.0f, 65504.0f));
-        float dv = float(sc_vh);
-        float inv_dv = (dv > 0.0f) ? (1.0f / dv) : 0.0f;
-        char vq = char(clamp(rint(vv * inv_dv), -127.0f, 127.0f));
+        half sc_kh, sc_vh;
+        char kq = kont_q8_quant_lane(rk, sc_kh);
+        char vq = kont_q8_quant_lane(vv, sc_vh);
 
         ulong elem_off = ulong(kvh * p.head_dim + d);
         ((device char*)(slab_bytes + slot_off))[elem_off] = kq;
@@ -332,233 +265,21 @@ kernel void kont_msl_rope_kv_scatter_q8_0(
     }
 }
 
-kernel void kont_msl_paged_cow_gqa(
-    device const float* Q          [[buffer(0)]],
-    device const float* slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       OUT        [[buffer(4)]],
-    constant RopeScatterParams& p  [[buffer(5)]],
-    uint2 tgid                     [[threadgroup_position_in_grid]],
-    uint tid                       [[thread_index_in_threadgroup]])
-{
-    uint h = tgid.x;
-    uint b = tgid.y;
-    if (b >= p.B || h >= p.n_heads) return;
-
-    uint pos = positions[b];
-    uint kv_mul = p.n_heads / p.n_kv_heads;
-    uint kvh = h / kv_mul;
-    float inv_sqrt_hd = 1.0f / sqrt(float(p.head_dim));
-    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
-    ulong per_slot  = 2ul * ulong(p.KV);
-    uint q_base = b * p.H + h * p.head_dim;
-
-    uint sg   = tid >> 5u;
-    uint lane = tid & 31u;
-    uint d0   = lane << 2u;
-    uint d1   = 128u + d0;
-    bool active_d0 = (d0 < p.head_dim);
-    bool active_d1 = (d1 < p.head_dim);
-    float4 qv0 = active_d0 ? *(device const float4*)(Q + q_base + d0) : float4(0.0f);
-    float4 qv1 = active_d1 ? *(device const float4*)(Q + q_base + d1) : float4(0.0f);
-
-    float4 out_v0 = float4(0.0f), out_v1 = float4(0.0f);
-    float  rmax  = -FLT_MAX;
-    float  rsum  = 0.0f;
-
-    for (uint t = sg; t <= pos; t += 8u) {
-        uint blk_idx  = t / p.tokens_per_block;
-        uint blk_slot = t % p.tokens_per_block;
-        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
-        ulong kv_base = ulong(bid) * ulong(p.block_stride_elems)
-                      + ulong(p.layer) * per_layer
-                      + ulong(blk_slot) * per_slot;
-        ulong k_off = kv_base + ulong(kvh) * ulong(p.head_dim);
-        ulong v_off = kv_base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
-
-        float4 kv0 = active_d0 ? *(device const float4*)(slab_mem + k_off + ulong(d0)) : float4(0.0f);
-        float4 pr0 = qv0 * kv0;
-        float dot = (pr0.x + pr0.y) + (pr0.z + pr0.w);
-        if (active_d1) {
-            float4 kv1 = *(device const float4*)(slab_mem + k_off + ulong(d1));
-            float4 pr1 = qv1 * kv1;
-            dot = dot + ((pr1.x + pr1.y) + (pr1.z + pr1.w));
-        }
-        dot = dot + simd_shuffle_down(dot, 16);
-        dot = dot + simd_shuffle_down(dot, 8);
-        dot = dot + simd_shuffle_down(dot, 4);
-        dot = dot + simd_shuffle_down(dot, 2);
-        dot = dot + simd_shuffle_down(dot, 1);
-        dot = simd_broadcast(dot, 0);
-
-        float score = dot * inv_sqrt_hd;
-        float new_max = (score > rmax) ? score : rmax;
-        float scale_old = (rsum == 0.0f) ? 0.0f : exp(rmax - new_max);
-        float weight_t  = exp(score - new_max);
-        rsum = rsum * scale_old + weight_t;
-        rmax = new_max;
-
-        if (active_d0) {
-            float4 vv0 = *(device const float4*)(slab_mem + v_off + ulong(d0));
-            out_v0 = out_v0 * scale_old + weight_t * vv0;
-        }
-        if (active_d1) {
-            float4 vv1 = *(device const float4*)(slab_mem + v_off + ulong(d1));
-            out_v1 = out_v1 * scale_old + weight_t * vv1;
-        }
-    }
-
-    threadgroup float  tg_max[8];
-    threadgroup float  tg_sum[8];
-    threadgroup float4 tg_out0[8][32];
-    threadgroup float4 tg_out1[8][32];
-    if (lane == 0u) {
-        tg_max[sg] = rmax;
-        tg_sum[sg] = rsum;
-    }
-    tg_out0[sg][lane] = out_v0;
-    if (active_d1) tg_out1[sg][lane] = out_v1;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    if (sg == 0u && active_d0) {
-        float g_max = -FLT_MAX;
-        for (uint s = 0u; s < 8u; ++s) {
-            if (tg_sum[s] > 0.0f && tg_max[s] > g_max) g_max = tg_max[s];
-        }
-        float  g_sum  = 0.0f;
-        float4 g_out0 = float4(0.0f), g_out1 = float4(0.0f);
-        for (uint s = 0u; s < 8u; ++s) {
-            if (tg_sum[s] > 0.0f) {
-                float sc = exp(tg_max[s] - g_max);
-                g_sum  = g_sum  + tg_sum[s] * sc;
-                g_out0 = g_out0 + tg_out0[s][lane] * sc;
-                if (active_d1) g_out1 = g_out1 + tg_out1[s][lane] * sc;
-            }
-        }
-        *(device float4*)(OUT + b * p.H + h * p.head_dim + d0) = g_out0 / g_sum;
-        if (active_d1) *(device float4*)(OUT + b * p.H + h * p.head_dim + d1) = g_out1 / g_sum;
-    }
-}
-
-kernel void kont_msl_paged_cow_gqa_f16(
-    device const float* Q          [[buffer(0)]],
-    device const half*  slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       OUT        [[buffer(4)]],
-    constant RopeScatterParams& p  [[buffer(5)]],
-    uint2 tgid                     [[threadgroup_position_in_grid]],
-    uint tid                       [[thread_index_in_threadgroup]])
-{
-    uint h = tgid.x;
-    uint b = tgid.y;
-    if (b >= p.B || h >= p.n_heads) return;
-
-    uint pos = positions[b];
-    uint kv_mul = p.n_heads / p.n_kv_heads;
-    uint kvh = h / kv_mul;
-    float inv_sqrt_hd = 1.0f / sqrt(float(p.head_dim));
-    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
-    ulong per_slot  = 2ul * ulong(p.KV);
-    uint q_base = b * p.H + h * p.head_dim;
-
-    uint sg   = tid >> 5u;
-    uint lane = tid & 31u;
-    uint d0   = lane << 2u;
-    uint d1   = 128u + d0;
-    bool active_d0 = (d0 < p.head_dim);
-    bool active_d1 = (d1 < p.head_dim);
-    float4 qv0 = active_d0 ? *(device const float4*)(Q + q_base + d0) : float4(0.0f);
-    float4 qv1 = active_d1 ? *(device const float4*)(Q + q_base + d1) : float4(0.0f);
-
-    float4 out_v0 = float4(0.0f), out_v1 = float4(0.0f);
-    float  rmax  = -FLT_MAX;
-    float  rsum  = 0.0f;
-
-    for (uint t = sg; t <= pos; t += 8u) {
-        uint blk_idx  = t / p.tokens_per_block;
-        uint blk_slot = t % p.tokens_per_block;
-        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
-        ulong kv_base = ulong(bid) * ulong(p.block_stride_elems)
-                      + ulong(p.layer) * per_layer
-                      + ulong(blk_slot) * per_slot;
-        ulong k_off = kv_base + ulong(kvh) * ulong(p.head_dim);
-        ulong v_off = kv_base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
-
-        float4 kv0 = active_d0 ? float4(*(device const half4*)(slab_mem + k_off + ulong(d0))) : float4(0.0f);
-        float4 pr0 = qv0 * kv0;
-        float dot = (pr0.x + pr0.y) + (pr0.z + pr0.w);
-        if (active_d1) {
-            float4 kv1 = float4(*(device const half4*)(slab_mem + k_off + ulong(d1)));
-            float4 pr1 = qv1 * kv1;
-            dot = dot + ((pr1.x + pr1.y) + (pr1.z + pr1.w));
-        }
-        dot = dot + simd_shuffle_down(dot, 16);
-        dot = dot + simd_shuffle_down(dot, 8);
-        dot = dot + simd_shuffle_down(dot, 4);
-        dot = dot + simd_shuffle_down(dot, 2);
-        dot = dot + simd_shuffle_down(dot, 1);
-        dot = simd_broadcast(dot, 0);
-
-        float score = dot * inv_sqrt_hd;
-        float new_max = (score > rmax) ? score : rmax;
-        float scale_old = (rsum == 0.0f) ? 0.0f : exp(rmax - new_max);
-        float weight_t  = exp(score - new_max);
-        rsum = rsum * scale_old + weight_t;
-        rmax = new_max;
-
-        if (active_d0) {
-            float4 vv0 = float4(*(device const half4*)(slab_mem + v_off + ulong(d0)));
-            out_v0 = out_v0 * scale_old + weight_t * vv0;
-        }
-        if (active_d1) {
-            float4 vv1 = float4(*(device const half4*)(slab_mem + v_off + ulong(d1)));
-            out_v1 = out_v1 * scale_old + weight_t * vv1;
-        }
-    }
-
-    threadgroup float  tg_max[8];
-    threadgroup float  tg_sum[8];
-    threadgroup float4 tg_out0[8][32];
-    threadgroup float4 tg_out1[8][32];
-    if (lane == 0u) {
-        tg_max[sg] = rmax;
-        tg_sum[sg] = rsum;
-    }
-    tg_out0[sg][lane] = out_v0;
-    if (active_d1) tg_out1[sg][lane] = out_v1;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    if (sg == 0u && active_d0) {
-        float g_max = -FLT_MAX;
-        for (uint s = 0u; s < 8u; ++s) {
-            if (tg_sum[s] > 0.0f && tg_max[s] > g_max) g_max = tg_max[s];
-        }
-        float  g_sum  = 0.0f;
-        float4 g_out0 = float4(0.0f), g_out1 = float4(0.0f);
-        for (uint s = 0u; s < 8u; ++s) {
-            if (tg_sum[s] > 0.0f) {
-                float sc = exp(tg_max[s] - g_max);
-                g_sum  = g_sum  + tg_sum[s] * sc;
-                g_out0 = g_out0 + tg_out0[s][lane] * sc;
-                if (active_d1) g_out1 = g_out1 + tg_out1[s][lane] * sc;
-            }
-        }
-        *(device float4*)(OUT + b * p.H + h * p.head_dim + d0) = g_out0 / g_sum;
-        if (active_d1) *(device float4*)(OUT + b * p.H + h * p.head_dim + d1) = g_out1 / g_sum;
-    }
-}
-
-kernel void kont_msl_paged_cow_gqa_q8_0(
-    device const float* Q          [[buffer(0)]],
-    device const uchar* slab_bytes [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       OUT        [[buffer(4)]],
-    constant RopeScatterParams& p  [[buffer(5)]],
-    uint2 tgid                     [[threadgroup_position_in_grid]],
-    uint tid                       [[thread_index_in_threadgroup]])
+/* Unified parametric Paged COW GQA attention across KV_MODE 0=F32, 1=F16, 2=Q8_0. */
+template <uint KV_MODE, typename SlabT>
+inline void kont_paged_cow_gqa_impl(
+    device const float* Q,
+    device const SlabT* slab_mem,
+    device const int*   page_table,
+    device const uint*  positions,
+    device float*       OUT,
+    constant RopeScatterParams& p,
+    threadgroup float  (&tg_max)[8],
+    threadgroup float  (&tg_sum)[8],
+    threadgroup float4 (&tg_out0)[8][32],
+    threadgroup float4 (&tg_out1)[8][32],
+    uint2 tgid,
+    uint tid)
 {
     uint h = tgid.x;
     uint b = tgid.y;
@@ -569,8 +290,8 @@ kernel void kont_msl_paged_cow_gqa_q8_0(
     uint kvh = h / kv_mul;
     float inv_sqrt_hd = 1.0f / sqrt(float(p.head_dim));
     uint kv_groups = p.KV >> 5u;
-    ulong slot_bytes = ulong(2u * p.KV + 4u * kv_groups);
-    ulong per_layer  = ulong(p.tokens_per_block) * slot_bytes;
+    ulong per_slot  = (KV_MODE == 2u) ? ulong(2u * p.KV + 4u * kv_groups) : (2ul * ulong(p.KV));
+    ulong per_layer = ulong(p.tokens_per_block) * per_slot;
     uint q_base = b * p.H + h * p.head_dim;
 
     uint sg   = tid >> 5u;
@@ -594,18 +315,29 @@ kernel void kont_msl_paged_cow_gqa_q8_0(
         int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
         ulong slot_off = ulong(bid) * ulong(p.block_stride_elems)
                        + ulong(p.layer) * per_layer
-                       + ulong(blk_slot) * slot_bytes;
+                       + ulong(blk_slot) * per_slot;
+        ulong k_off = slot_off + ulong(kvh) * ulong(p.head_dim);
+        ulong v_off = slot_off + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
 
         float4 kv0 = float4(0.0f);
         if (active_d0) {
-            float sk = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(g_idx0) * 2ul));
-            kv0 = float4(*(device const char4*)(slab_bytes + slot_off + ulong(elem0))) * sk;
+            if (KV_MODE == 0u) kv0 = *(device const float4*)(slab_mem + k_off + ulong(d0));
+            else if (KV_MODE == 1u) kv0 = float4(*(device const half4*)(slab_mem + k_off + ulong(d0)));
+            else {
+                float sk = float(*(device const half*)((device const uchar*)slab_mem + slot_off + ulong(2u * p.KV) + ulong(g_idx0) * 2ul));
+                kv0 = float4(*(device const char4*)((device const uchar*)slab_mem + slot_off + ulong(elem0))) * sk;
+            }
         }
         float4 pr0 = qv0 * kv0;
         float dot = (pr0.x + pr0.y) + (pr0.z + pr0.w);
         if (active_d1) {
-            float sk1 = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(g_idx1) * 2ul));
-            float4 kv1 = float4(*(device const char4*)(slab_bytes + slot_off + ulong(elem1))) * sk1;
+            float4 kv1;
+            if (KV_MODE == 0u) kv1 = *(device const float4*)(slab_mem + k_off + ulong(d1));
+            else if (KV_MODE == 1u) kv1 = float4(*(device const half4*)(slab_mem + k_off + ulong(d1)));
+            else {
+                float sk1 = float(*(device const half*)((device const uchar*)slab_mem + slot_off + ulong(2u * p.KV) + ulong(g_idx1) * 2ul));
+                kv1 = float4(*(device const char4*)((device const uchar*)slab_mem + slot_off + ulong(elem1))) * sk1;
+            }
             float4 pr1 = qv1 * kv1;
             dot = dot + ((pr1.x + pr1.y) + (pr1.z + pr1.w));
         }
@@ -624,21 +356,27 @@ kernel void kont_msl_paged_cow_gqa_q8_0(
         rmax = new_max;
 
         if (active_d0) {
-            float sv0 = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx0) * 2ul));
-            float4 vv0 = float4(*(device const char4*)(slab_bytes + slot_off + ulong(p.KV) + ulong(elem0))) * sv0;
+            float4 vv0;
+            if (KV_MODE == 0u) vv0 = *(device const float4*)(slab_mem + v_off + ulong(d0));
+            else if (KV_MODE == 1u) vv0 = float4(*(device const half4*)(slab_mem + v_off + ulong(d0)));
+            else {
+                float sv0 = float(*(device const half*)((device const uchar*)slab_mem + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx0) * 2ul));
+                vv0 = float4(*(device const char4*)((device const uchar*)slab_mem + slot_off + ulong(p.KV) + ulong(elem0))) * sv0;
+            }
             out_v0 = out_v0 * scale_old + weight_t * vv0;
         }
         if (active_d1) {
-            float sv1 = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx1) * 2ul));
-            float4 vv1 = float4(*(device const char4*)(slab_bytes + slot_off + ulong(p.KV) + ulong(elem1))) * sv1;
+            float4 vv1;
+            if (KV_MODE == 0u) vv1 = *(device const float4*)(slab_mem + v_off + ulong(d1));
+            else if (KV_MODE == 1u) vv1 = float4(*(device const half4*)(slab_mem + v_off + ulong(d1)));
+            else {
+                float sv1 = float(*(device const half*)((device const uchar*)slab_mem + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx1) * 2ul));
+                vv1 = float4(*(device const char4*)((device const uchar*)slab_mem + slot_off + ulong(p.KV) + ulong(elem1))) * sv1;
+            }
             out_v1 = out_v1 * scale_old + weight_t * vv1;
         }
     }
 
-    threadgroup float  tg_max[8];
-    threadgroup float  tg_sum[8];
-    threadgroup float4 tg_out0[8][32];
-    threadgroup float4 tg_out1[8][32];
     if (lane == 0u) {
         tg_max[sg] = rmax;
         tg_sum[sg] = rsum;
@@ -666,6 +404,28 @@ kernel void kont_msl_paged_cow_gqa_q8_0(
         if (active_d1) *(device float4*)(OUT + b * p.H + h * p.head_dim + d1) = g_out1 / g_sum;
     }
 }
+
+#define KONT_DEFINE_PAGED_GQA_KERNEL(NAME, KV_MODE, SLAB_T) \
+kernel void NAME( \
+    device const float* Q          [[buffer(0)]], \
+    device const SLAB_T* slab_mem  [[buffer(1)]], \
+    device const int*   page_table [[buffer(2)]], \
+    device const uint*  positions  [[buffer(3)]], \
+    device float*       OUT        [[buffer(4)]], \
+    constant RopeScatterParams& p  [[buffer(5)]], \
+    uint2 tgid                     [[threadgroup_position_in_grid]], \
+    uint tid                       [[thread_index_in_threadgroup]]) { \
+    threadgroup float  tg_max[8]; \
+    threadgroup float  tg_sum[8]; \
+    threadgroup float4 tg_out0[8][32]; \
+    threadgroup float4 tg_out1[8][32]; \
+    kont_paged_cow_gqa_impl<KV_MODE, SLAB_T>(Q, slab_mem, page_table, positions, OUT, p, tg_max, tg_sum, tg_out0, tg_out1, tgid, tid); \
+}
+
+KONT_DEFINE_PAGED_GQA_KERNEL(kont_msl_paged_cow_gqa,      0u, float)
+KONT_DEFINE_PAGED_GQA_KERNEL(kont_msl_paged_cow_gqa_f16,  1u, half)
+KONT_DEFINE_PAGED_GQA_KERNEL(kont_msl_paged_cow_gqa_q8_0, 2u, uchar)
+#undef KONT_DEFINE_PAGED_GQA_KERNEL
 
 kernel void kont_msl_residual_add(
     device float*       X   [[buffer(0)]],

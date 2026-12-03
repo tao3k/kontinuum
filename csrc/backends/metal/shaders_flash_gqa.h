@@ -346,93 +346,33 @@ inline void kont_flash_gqa_cow8_s8_body(
     }
 }
 
-kernel void kont_msl_flash_gqa_f16_s8_d128(
-    device const float* Q          [[buffer(0)]],
-    device const half*  slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  tid                      [[thread_index_in_threadgroup]],
-    uint  sg                       [[simdgroup_index_in_threadgroup]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][132];
-    threadgroup float sV[16][132];
-    threadgroup int   sBids[8];
-    threadgroup uint  sMaxBlk;
-    kont_flash_gqa_cow8_s8_body<false, 128u, 16u, 132u, 5u>(
-        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p,
-        sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
+#define KONT_DEFINE_FLASH_GQA_COW8_KERNEL(NAME, IS_Q8, SLAB_T, D, ND8, STRIDE, D4S) \
+kernel void NAME( \
+    device const float* Q          [[buffer(0)]], \
+    device const SLAB_T* slab_mem  [[buffer(1)]], \
+    device const int*   page_table [[buffer(2)]], \
+    device const uint*  positions  [[buffer(3)]], \
+    device float*       split_O    [[buffer(4)]], \
+    device float2*      split_MS   [[buffer(5)]], \
+    constant RopeScatterParams& p  [[buffer(6)]], \
+    uint3 tgid                     [[threadgroup_position_in_grid]], \
+    uint  tid                      [[thread_index_in_threadgroup]], \
+    uint  sg                       [[simdgroup_index_in_threadgroup]], \
+    uint  lane                     [[thread_index_in_simdgroup]]) { \
+    threadgroup float sK[16][STRIDE]; \
+    threadgroup float sV[16][STRIDE]; \
+    threadgroup int   sBids[8]; \
+    threadgroup uint  sMaxBlk; \
+    kont_flash_gqa_cow8_s8_body<IS_Q8, D, ND8, STRIDE, D4S>( \
+        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p, \
+        sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane); \
 }
 
-kernel void kont_msl_flash_gqa_f16_s8_d64(
-    device const float* Q          [[buffer(0)]],
-    device const half*  slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  tid                      [[thread_index_in_threadgroup]],
-    uint  sg                       [[simdgroup_index_in_threadgroup]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][68];
-    threadgroup float sV[16][68];
-    threadgroup int   sBids[8];
-    threadgroup uint  sMaxBlk;
-    kont_flash_gqa_cow8_s8_body<false, 64u, 8u, 68u, 4u>(
-        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p,
-        sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
-}
-
-kernel void kont_msl_flash_gqa_q8_s8_d128(
-    device const float* Q          [[buffer(0)]],
-    device const uchar* slab_bytes [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  tid                      [[thread_index_in_threadgroup]],
-    uint  sg                       [[simdgroup_index_in_threadgroup]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][132];
-    threadgroup float sV[16][132];
-    threadgroup int   sBids[8];
-    threadgroup uint  sMaxBlk;
-    kont_flash_gqa_cow8_s8_body<true, 128u, 16u, 132u, 5u>(
-        Q, slab_bytes, page_table, positions, split_O, split_MS, p,
-        sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
-}
-
-kernel void kont_msl_flash_gqa_q8_s8_d64(
-    device const float* Q          [[buffer(0)]],
-    device const uchar* slab_bytes [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  tid                      [[thread_index_in_threadgroup]],
-    uint  sg                       [[simdgroup_index_in_threadgroup]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][68];
-    threadgroup float sV[16][68];
-    threadgroup int   sBids[8];
-    threadgroup uint  sMaxBlk;
-    kont_flash_gqa_cow8_s8_body<true, 64u, 8u, 68u, 4u>(
-        Q, slab_bytes, page_table, positions, split_O, split_MS, p,
-        sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
-}
+KONT_DEFINE_FLASH_GQA_COW8_KERNEL(kont_msl_flash_gqa_f16_s8_d128, false, half,  128u, 16u, 132u, 5u)
+KONT_DEFINE_FLASH_GQA_COW8_KERNEL(kont_msl_flash_gqa_f16_s8_d64,  false, half,   64u,  8u,  68u, 4u)
+KONT_DEFINE_FLASH_GQA_COW8_KERNEL(kont_msl_flash_gqa_q8_s8_d128,  true,  uchar, 128u, 16u, 132u, 5u)
+KONT_DEFINE_FLASH_GQA_COW8_KERNEL(kont_msl_flash_gqa_q8_s8_d64,   true,  uchar,  64u,  8u,  68u, 4u)
+#undef KONT_DEFINE_FLASH_GQA_COW8_KERNEL
 
 /* Single-simdgroup (32-thread) Split-8 FlashGQA specialization for B <= 2 decode. */
 template <bool IS_Q8, uint D, uint N_D8, uint S_STRIDE, uint D4_SHIFT>
@@ -530,73 +470,28 @@ inline void kont_flash_gqa_1row_s8_body(
     }
 }
 
-kernel void kont_msl_flash_gqa_f16_s8_1row_d128(
-    device const float* Q          [[buffer(0)]],
-    device const half*  slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][132];
-    threadgroup float sV[16][132];
-    kont_flash_gqa_1row_s8_body<false, 128u, 16u, 132u, 5u>(
-        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p, sK, sV, tgid, lane);
+#define KONT_DEFINE_FLASH_GQA_1ROW_KERNEL(NAME, IS_Q8, SLAB_T, D, ND8, STRIDE, D4S) \
+kernel void NAME( \
+    device const float* Q          [[buffer(0)]], \
+    device const SLAB_T* slab_mem  [[buffer(1)]], \
+    device const int*   page_table [[buffer(2)]], \
+    device const uint*  positions  [[buffer(3)]], \
+    device float*       split_O    [[buffer(4)]], \
+    device float2*      split_MS   [[buffer(5)]], \
+    constant RopeScatterParams& p  [[buffer(6)]], \
+    uint3 tgid                     [[threadgroup_position_in_grid]], \
+    uint  lane                     [[thread_index_in_simdgroup]]) { \
+    threadgroup float sK[16][STRIDE]; \
+    threadgroup float sV[16][STRIDE]; \
+    kont_flash_gqa_1row_s8_body<IS_Q8, D, ND8, STRIDE, D4S>( \
+        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p, sK, sV, tgid, lane); \
 }
 
-kernel void kont_msl_flash_gqa_f16_s8_1row_d64(
-    device const float* Q          [[buffer(0)]],
-    device const half*  slab_mem   [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][68];
-    threadgroup float sV[16][68];
-    kont_flash_gqa_1row_s8_body<false, 64u, 8u, 68u, 4u>(
-        Q, (device const uchar*)slab_mem, page_table, positions, split_O, split_MS, p, sK, sV, tgid, lane);
-}
-
-kernel void kont_msl_flash_gqa_q8_s8_1row_d128(
-    device const float* Q          [[buffer(0)]],
-    device const uchar* slab_bytes [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][132];
-    threadgroup float sV[16][132];
-    kont_flash_gqa_1row_s8_body<true, 128u, 16u, 132u, 5u>(
-        Q, slab_bytes, page_table, positions, split_O, split_MS, p, sK, sV, tgid, lane);
-}
-
-kernel void kont_msl_flash_gqa_q8_s8_1row_d64(
-    device const float* Q          [[buffer(0)]],
-    device const uchar* slab_bytes [[buffer(1)]],
-    device const int*   page_table [[buffer(2)]],
-    device const uint*  positions  [[buffer(3)]],
-    device float*       split_O    [[buffer(4)]],
-    device float2*      split_MS   [[buffer(5)]],
-    constant RopeScatterParams& p  [[buffer(6)]],
-    uint3 tgid                     [[threadgroup_position_in_grid]],
-    uint  lane                     [[thread_index_in_simdgroup]])
-{
-    threadgroup float sK[16][68];
-    threadgroup float sV[16][68];
-    kont_flash_gqa_1row_s8_body<true, 64u, 8u, 68u, 4u>(
-        Q, slab_bytes, page_table, positions, split_O, split_MS, p, sK, sV, tgid, lane);
-}
+KONT_DEFINE_FLASH_GQA_1ROW_KERNEL(kont_msl_flash_gqa_f16_s8_1row_d128, false, half,  128u, 16u, 132u, 5u)
+KONT_DEFINE_FLASH_GQA_1ROW_KERNEL(kont_msl_flash_gqa_f16_s8_1row_d64,  false, half,   64u,  8u,  68u, 4u)
+KONT_DEFINE_FLASH_GQA_1ROW_KERNEL(kont_msl_flash_gqa_q8_s8_1row_d128,  true,  uchar, 128u, 16u, 132u, 5u)
+KONT_DEFINE_FLASH_GQA_1ROW_KERNEL(kont_msl_flash_gqa_q8_s8_1row_d64,   true,  uchar,  64u,  8u,  68u, 4u)
+#undef KONT_DEFINE_FLASH_GQA_1ROW_KERNEL
 
 kernel void kont_msl_flash_gqa_f16_s8_merge(
     device const float*         split_O  [[buffer(0)]],

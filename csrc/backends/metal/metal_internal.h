@@ -38,6 +38,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_residual_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
@@ -144,6 +145,7 @@ typedef struct {
     id<MTLComputePipelineState> base_pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> base_pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> base_pso_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_residual_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gemm_q4_8x64;
     id<MTLComputePipelineState> base_pso_flash_gqa_f16_s8_merge;
     os_unfair_lock              pso_swap_lock;
@@ -173,6 +175,15 @@ static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm_fwht(kon
     if (!rt) return fallback;
     os_unfair_lock_lock(&rt->pso_swap_lock);
     id<MTLComputePipelineState> p = rt->pso_rmsnorm_fwht_0ulp;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p ? p : fallback;
+}
+
+static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm_fwht(kont_metal_runtime_t *rt,
+                                                                                       id<MTLComputePipelineState> fallback) {
+    if (!rt) return fallback;
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = rt->pso_residual_rmsnorm_fwht_0ulp;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     return p ? p : fallback;
 }

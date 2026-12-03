@@ -82,10 +82,10 @@
                 (let ((sum (stage-and-promote-model-kernels!
                              eng model evo #t ".cache/msl-staging-test-adr0053")))
                   (check (hash-get sum "algebraic_tile_combinations") => 60)
-                  (check (hash-get sum "synthesized") => 5)
-                  (check (hash-get sum "promoted") => 5)
+                  (check (hash-get sum "synthesized") => 6)
+                  (check (hash-get sum "promoted") => 6)
                   (check (hash-get sum "rejected") => 0)
-                  (check (hash-get sum "metal_pso_generation") => 5))
+                  (check (hash-get sum "metal_pso_generation") => 6))
                 (evolution-engine-reset-worker! evo)))
             (lambda ()
               (c-kont-engine-destroy eng)

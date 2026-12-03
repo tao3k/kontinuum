@@ -29,6 +29,7 @@
     "runtime/evolution/engine"
     "kernel/tile-schedule/funcs"
     "kernel/tile-schedule/online-solver"
+    "compiler/abi/c-ast"
     "kernel/tile-pipeline/msl-staging"
     "kernel/tile-pipeline/tile-algebra"
     "compiler/c4-graph-kv/core"

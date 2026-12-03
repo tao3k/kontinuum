@@ -551,7 +551,7 @@ int kont_metal_looped_encode_residual_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<
         !bufX || !bufAdd || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
         B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
     host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
-    [enc setComputePipelineState:ext->pso_residual_rmsnorm_fwht];
+    [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm_fwht(kont_metal_rt_get(), ext->pso_residual_rmsnorm_fwht)];
     [enc setBuffer:bufX                    offset:0 atIndex:0];
     [enc setBuffer:bufAdd                  offset:0 atIndex:1];
     [enc setBuffer:bufW                    offset:(NSUInteger)w_off atIndex:2];

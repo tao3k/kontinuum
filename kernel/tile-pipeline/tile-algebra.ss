@@ -261,6 +261,8 @@
 (def (msl-sexpr-audit-0ulp-clean? form)
   => :boolean
   (cond
+   ((symbol? form)
+    (msl-sexpr-audit-0ulp-clean? (symbol->string form)))
    ((string? form)
     (not (or (%str-has-substr? form "fast::")
              (%str-has-substr? form "ffast-math")
