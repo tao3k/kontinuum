@@ -10,9 +10,10 @@
 (import :std/make)
 
 (def +ffi-modules+
-  '("csrc/ffi-platform"
+  '("compiler/abi/spec-tables"
+    "csrc/ffi-platform"
     "csrc/ffi-arena"
-    "csrc/ffi-model-props-gen"
+    "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
     "csrc/ffi-verify"
@@ -31,7 +32,7 @@
     "kernel/tile-pipeline/msl-staging"
     "compiler/c4-graph-kv/core"
     "compiler/c4-graph-kv/agent-shield"
-    "compiler/graph-ir/dag-flags-gen"
+    "compiler/graph-ir/dag-flags"
     "compiler/graph-ir/dag-lowerer"
     "compiler/graph-ir/plan-bytecode"
     "compiler/contract-decoder/plan-validator"

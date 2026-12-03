@@ -12,9 +12,9 @@
 ;;;   Strictly zero `:clan/poo/*` imports so this module compiles both under
 ;;;   Yuanxu typed-module mounts and directly into AOT True-SMP `kontinuum-serve`.
 
-(import "./dag-flags-gen.ss")
+(import "./dag-flags.ss")
 
-(export (import: "./dag-flags-gen.ss")
+(export (import: "./dag-flags.ss")
         (struct-out dag-node)
         (struct-out lowered-dag)
         +dag-max-cpu-min-ops+

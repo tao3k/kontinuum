@@ -9,10 +9,10 @@
 ;;; `:tao3k/kontinuum/csrc/ffi-verify`; both are re-exported transparently by
 ;;; `:tao3k/kontinuum/csrc/ffi`.
 
-(import :tao3k/kontinuum/csrc/ffi-model-props-gen)
+(import :tao3k/kontinuum/csrc/ffi-model-props)
 
 (export
-  (import: :tao3k/kontinuum/csrc/ffi-model-props-gen)
+  (import: :tao3k/kontinuum/csrc/ffi-model-props)
   ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
   c-kont-dtype-name c-kont-dtype-parse c-kont-dtype-is-quantized c-kont-dtype-supports-0ulp
   c-kont-format-probe c-kont-format-parse c-kont-format-name
