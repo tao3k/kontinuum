@@ -37,6 +37,7 @@
         configure-memory-governor!
         apply-memory-envelope-policy!
         compute-budgeted-pool-caps
+        compute-analytic-rolling-cold-layers
         evaluate-memory-pressure-level
         memory-governor-budget-mb
         memory-governor-pressure-code
@@ -60,6 +61,7 @@
 (def %gov-probe-ms       (make-atomic-fxbox 250))
 (def %gov-preempt-hard   (make-atomic-fxbox 1))
 (def %gov-rolling-layers (make-atomic-fxbox 0))
+(def %gov-analytic-floor (make-atomic-fxbox 0))
 (def %gov-level          (make-atomic-fxbox 0))
 (def %gov-phys-mb        (make-atomic-fxbox 0))
 (def %gov-mmap-res-mb    (make-atomic-fxbox 0))
@@ -92,6 +94,7 @@
   (atomic-fxbox-set! %gov-probe-ms 250 (memory-order release))
   (atomic-fxbox-set! %gov-preempt-hard 1 (memory-order release))
   (atomic-fxbox-set! %gov-rolling-layers 0 (memory-order release))
+  (atomic-fxbox-set! %gov-analytic-floor 0 (memory-order release))
   (atomic-fxbox-set! %gov-level 0 (memory-order release))
   (atomic-fxbox-set! %gov-phys-mb 0 (memory-order release))
   (atomic-fxbox-set! %gov-mmap-res-mb 0 (memory-order release))
@@ -142,7 +145,12 @@
     (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
     (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
     (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
-    (let ((rc (fxmax 0 e.rolling-cold-layers)))
+    (when (fx<= e.max-unified-mb 0)
+      (atomic-fxbox-set! %gov-analytic-floor 0 (memory-order release)))
+    (let* ((afloor (if (fx> e.max-unified-mb 0)
+                     (atomic-fxbox-ref %gov-analytic-floor (memory-order acquire))
+                     0))
+           (rc     (fxmax afloor (fxmax 0 e.rolling-cold-layers))))
       (atomic-fxbox-set! %gov-rolling-layers rc (memory-order release))
       (when (fx<= rc 0)
         (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))))
@@ -248,6 +256,29 @@
                                raw-ssm-slots)))
       (values capped-arena capped-ssm))))
 
+;;; Stage XV-1 Analytic Auto-Derivation of `rolling-cold-layers` (Lean 4 Theorem 9):
+;;;   Given `(phys-mb, mmap-total-mb, n-layers, budget-mb, target-pct)`:
+;;;   Computes the minimal cold-tail layer count `rc*` (capped at 45% of `n-layers`)
+;;;   using a conservative 85% per-layer body factor (accounting for global `embed`
+;;;   + `lm_head` outside layer spans) so `phys + (mmap - coldTail(rc*)) <= target`.
+(def (compute-analytic-rolling-cold-layers (phys-mb : :fixnum)
+                                           (mmap-total-mb : :fixnum)
+                                           (n-layers : :fixnum)
+                                           (budget-mb : :fixnum)
+                                           (target-pct : :fixnum := 90))
+  => :fixnum
+  (if (or (fx<= budget-mb 0) (fx<= mmap-total-mb 0) (fx< n-layers 4))
+    0
+    (let* ((target-mb (quotient (* budget-mb (fxmax 50 (fxmin 98 target-pct))) 100))
+           (raw-mb    (+ phys-mb mmap-total-mb)))
+      (if (<= raw-mb target-mb)
+        0
+        (let* ((excess-mb   (- raw-mb target-mb))
+               (layer-mb    (fxmax 1 (quotient (* mmap-total-mb 85) (* n-layers 100))))
+               (need-layers (quotient (+ excess-mb (- layer-mb 1)) layer-mb))
+               (max-rc      (fxmax 1 (quotient (* n-layers 45) 100))))
+          (fxmin max-rc (fxmax 1 need-layers)))))))
+
 (def (probe-unified-memory-mb! engine)
   (let ((override (unbox %gov-test-probe-fn)))
     (let-values (((phys-mb mmap-mb)
@@ -292,37 +323,74 @@
            (cur-lvl  (atomic-fxbox-ref %gov-level (memory-order acquire)))
            (interval (atomic-fxbox-ref %gov-probe-ms (memory-order acquire)))
            (last-ms  (unbox %gov-last-probe-ms)))
+      ;; Stage XV-1: Throttle probes in BOTH `normal (0)` AND steady-state `soft (1)`!
+      ;; Under 4.5--5.0 GB 27B envelopes, `soft (1)` is the normal operating regime;
+      ;; skipping interval throttling at `cur-lvl == 1` previously ran two full
+      ;; `5.58 GiB` `mincore()` scans + GPU drain on EVERY decoded token (~3x tax!).
       (if (and (not force-probe?)
-               (fx= cur-lvl 0)
+               (fx<= cur-lvl 1)
                (> last-ms 0)
                (< (- now last-ms) interval))
         cur-lvl
         (begin
           (set-box! %gov-last-probe-ms now)
-          (let-values (((_phys _mmap unified-mb) (probe-unified-memory-mb! s.engine)))
+          (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine)))
             (let* ((soft-p (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
                    (hard-p (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
                    (crit-p (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
                    (lvl    (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p)))
+              ;; Stage XV-1 proactive cold-start analytic sizing + t=0 cold-tail eviction:
+              ;; when `budget > 0` on a real mmap model whose full file exceeds the target
+              ;; envelope, derive `rc*` AND evict `[nl - rc* .. nl)` while idle at `t=0`
+              ;; so Request #1..N stay strictly in `soft` (never hitting transient 503 or
+              ;; Tier-2 full-file advise stalls on Looped T=3 or back-to-back Base waves!).
+              (let ((mmap-b0 (c-kont-model-mmap-bytes s.model)))
+                (when (and (fx> budget 0) (> mmap-b0 0))
+                  (let* ((nl0     (c-kont-model-n-layers s.model))
+                         (rc0     (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+                         (tot-mb0 (fxmax mmap-mb (quotient mmap-b0 (* 1024 1024))))
+                         (auto0   (compute-analytic-rolling-cold-layers
+                                    phys-mb tot-mb0 nl0 budget (fxmax 70 (fx- hard-p 2))))
+                         (rc-eff  (if (fx> auto0 rc0)
+                                    (begin
+                                      (atomic-fxbox-set! %gov-analytic-floor auto0 (memory-order release))
+                                      (atomic-fxbox-set! %gov-rolling-layers auto0 (memory-order release))
+                                      auto0)
+                                    rc0)))
+                    (when (and (null? active)
+                               (fx> rc-eff 0)
+                               (fx< rc-eff nl0)
+                               (fx= (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)) 0))
+                      (let ((ev0 (c-kont-engine-evict-layer-range s.engine (fx- nl0 rc-eff) nl0)))
+                        (when (and (fixnum? ev0) (fx> ev0 0))
+                          (memory-governor-record-reclaimable-cold-bytes! ev0)
+                          (set! unified-mb
+                            (let-values (((_p0 _m0 u0) (probe-unified-memory-mb! s.engine))) u0))
+                          (set! lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))))))))
               (cond
                ((fx= lvl 0)
                 (atomic-fxbox-set! %gov-level 0 (memory-order release))
                 0)
                ((fx= lvl 1)
-                ;; Tier 1 (Soft >= 80%): sweep expired sessions, reclaim idle SSM/GPU & redundant GGUF pages,
-                ;; spill cold HBM KV slabs if idle cache entries exist.
+                ;; Tier 1 (Soft >= 80%): sweep expired sessions; ONLY run GPU/mmap cold
+                ;; advise, KV offload & second `mincore()` re-probe when quiescent `(null? active)`
+                ;; so active 27B decoding waves suffer ZERO GPU pipeline stalls!
                 (atomic-fxbox-fetch-add! %gov-soft-triggers 1 (memory-order relaxed))
                 (sweep-sessions-fn s #f)
-                (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
-                  (when (> adv-kb 0)
-                    (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
-                (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
-                (when (null? active)
-                  (offload-cold-kv-for-headroom! s (fxmax 8 (fxquotient s.arena-blocks 4))))
-                (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
-                  (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
-                    (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
-                    lvl2)))
+                (if (null? active)
+                  (begin
+                    (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
+                      (when (> adv-kb 0)
+                        (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
+                    (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
+                    (offload-cold-kv-for-headroom! s (fxmax 8 (fxquotient s.arena-blocks 4)))
+                    (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
+                      (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
+                        (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
+                        lvl2)))
+                  (begin
+                    (atomic-fxbox-set! %gov-level 1 (memory-order release))
+                    1)))
                (else
                 ;; Tier 2/3 (Hard >= 92% / Critical >= 98%): evict all idle sessions + global spines,
                 ;; drain GPU & advise `MADV_DONTNEED` on cold file-backed weight pages, re-probe.
@@ -332,10 +400,24 @@
                 (sweep-sessions-fn s #t)
                 (when (null? active)
                   (sweep-global-spines! s now #t)
-                  ;; Stage XIV-B startup/idle cold-tail eviction: prevents Catch-22 false 503
-                  ;; when a warm 27B mmap file starts already resident in macOS page cache.
-                  (let* ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
-                         (nl (c-kont-model-n-layers s.model)))
+                  ;; Stage XIV-C / XV-1 startup/idle cold-tail eviction + analytic auto-derivation:
+                  ;; On real mmap models, if `rolling-cold-layers == 0` (no explicit operator pin)
+                  ;; or insufficient under strict budget, derive minimal `rc*` analytically so
+                  ;; warm page-cache startup NEVER deadlocks in HTTP 503 (Lean 4 Theorems 8 & 9).
+                  (let* ((rc0    (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+                         (nl     (c-kont-model-n-layers s.model))
+                         (mmap-b (c-kont-model-mmap-bytes s.model))
+                         (rc     (if (and (fx> budget 0) (> mmap-b 0) (fx>= nl 4))
+                                   (let* ((tot-mb (fxmax mmap-mb (quotient mmap-b (* 1024 1024))))
+                                          (auto-rc (compute-analytic-rolling-cold-layers
+                                                     phys-mb tot-mb nl budget (fxmax 70 (fx- hard-p 2)))))
+                                     (if (fx> auto-rc rc0)
+                                       (begin
+                                         (atomic-fxbox-set! %gov-analytic-floor auto-rc (memory-order release))
+                                         (atomic-fxbox-set! %gov-rolling-layers auto-rc (memory-order release))
+                                         auto-rc)
+                                       rc0))
+                                   rc0)))
                     (when (and (fx> rc 0) (fx< rc nl))
                       (let ((ev-bytes (c-kont-engine-evict-layer-range s.engine (fx- nl rc) nl)))
                         (when (and (fixnum? ev-bytes) (fx> ev-bytes 0))

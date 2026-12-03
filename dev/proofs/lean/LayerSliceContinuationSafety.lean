@@ -173,4 +173,61 @@ theorem warm_startup_idle_evict_breaks_503_deadlock
   simp [h1, h2]
   omega
 
+def analyticRollingColdLayers (phys mmapTotal layerMb targetMb : Nat) : Nat :=
+  if phys + mmapTotal <= targetMb || layerMb == 0 then 0
+  else ((phys + mmapTotal - targetMb) + layerMb - 1) / layerMb
+
+/-- Theorem 9 (Stage XV-1): Analytic auto-derivation of `rolling_cold_layers`
+    guarantees bounded admission by construction. Whenever `phys + mmapTotal > targetMb`,
+    choosing `rc = ceil((phys + mmapTotal - targetMb) / layerMb)` yields `rc > 0`
+    and any actual cold-tail eviction `coldTail >= rc * layerMb` (with `coldTail <= mmapTotal`)
+    strictly forces `phys + xnuEffMmap mmapTotal mmapTotal coldTail rc <= targetMb`. -/
+theorem analytic_rolling_cold_layers_guarantees_admit
+    (phys mmapTotal layerMb targetMb coldTail : Nat)
+    (hl : layerMb > 0)
+    (hover : phys + mmapTotal > targetMb)
+    (hcov : coldTail >= analyticRollingColdLayers phys mmapTotal layerMb targetMb * layerMb)
+    (hbound : coldTail <= mmapTotal) :
+    let rc := analyticRollingColdLayers phys mmapTotal layerMb targetMb
+    rc > 0 ∧ phys + xnuEffMmap mmapTotal mmapTotal coldTail rc <= targetMb := by
+  have hle : ¬ (phys + mmapTotal <= targetMb) := by omega
+  have hl0 : (layerMb == 0) = false := by simp; omega
+  have hrc_def : analyticRollingColdLayers phys mmapTotal layerMb targetMb =
+      ((phys + mmapTotal - targetMb) + layerMb - 1) / layerMb := by
+    unfold analyticRollingColdLayers
+    simp [hle, hl0]
+  have hrc_pos : analyticRollingColdLayers phys mmapTotal layerMb targetMb > 0 := by
+    rw [hrc_def]
+    have hnum : (phys + mmapTotal - targetMb) + layerMb - 1 >= layerMb := by omega
+    exact Nat.div_pos hnum hl
+  have hceil : (((phys + mmapTotal - targetMb) + layerMb - 1) / layerMb) * layerMb >=
+      phys + mmapTotal - targetMb := by
+    have hmod := Nat.div_add_mod ((phys + mmapTotal - targetMb) + layerMb - 1) layerMb
+    rw [Nat.mul_comm] at hmod
+    have hlt := Nat.mod_lt ((phys + mmapTotal - targetMb) + layerMb - 1) hl
+    omega
+  have hc_pos : coldTail > 0 := by
+    rw [hrc_def] at hcov
+    omega
+  refine ⟨hrc_pos, ?_⟩
+  have h1 : (analyticRollingColdLayers phys mmapTotal layerMb targetMb == 0) = false := by
+    simp; omega
+  have h2 : (coldTail == 0) = false := by simp; omega
+  unfold xnuEffMmap
+  simp [h1, h2]
+  rw [hrc_def] at hcov
+  omega
+
+/-- Theorem 10 (Stage XV-1): Lookahead `F_RDADVISE` prefetch of `seg[i+1]` (`[c2, nLayers)`)
+    overlapped with GPU execution of `seg[i]` (`[c1, c2)`) is strictly disjoint from
+    post-retirement `MADV_DONTNEED` eviction of `seg[i]` (`[c1, c2)`): no layer index `l`
+    can reside in both spans simultaneously. -/
+theorem lookahead_prefetch_disjoint_from_evict
+    (c1 c2 nLayers l : Nat)
+    (_horder : c1 < c2 ∧ c2 < nLayers)
+    (hinEvict : c1 <= l ∧ l < c2)
+    (hinPrefetch : c2 <= l ∧ l < nLayers) :
+    False := by
+  omega
+
 end Kontinuum.LayerSliceContinuationSafety

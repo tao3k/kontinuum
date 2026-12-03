@@ -172,7 +172,79 @@
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
-    (test-case "4. Stage XIV-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
+    (test-case "4. Stage XV-1 analytic auto-rolling-cold-layers (rolling=0 -> auto rc*) & lookahead overlap"
+      ;; Verify pure analytic formula on exact real 27B dimensions (`mmap=5716 MiB, 64L, target=90%`):
+      (check (compute-analytic-rolling-cold-layers 192 5716 64 4608 90) => 24)
+      (check (compute-analytic-rolling-cold-layers 192 5716 64 5120 90) => 18)
+      (check (compute-analytic-rolling-cold-layers 370 5716 64 5120 90) => 20)
+      (check (compute-analytic-rolling-cold-layers 192 5716 64 0 90)    => 0)
+      (when (c-kont-backend-available "metal")
+        (reset-memory-governor!)
+        (reset-layer-slice-continuation-metrics!)
+        (let* ((path (string-append "/tmp/kont_stage15_64l_" (number->string (random-integer 1000000)) ".gguf"))
+               (m0   (c-kont-model-create 64 128 4 2 512 64 4 7715)))
+          (check (c-kont-model-save-gguf m0 path 0) => 1)
+          (c-kont-model-destroy m0)
+          (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
+                 (bpb   (c-kont-model-kv-block-bytes mq))
+                 (arena (c-kont-arena-create 64 bpb))
+                 (eng   (c-kont-engine-create "metal" mq arena 2 64))
+                 (bctx  (c-kont-batch-ctx-create mq 2 64))
+                 (radix (c-kont-radix-create arena 16))
+                 (seq   (c-kont-seq-create arena 16))
+                 (st    (make-server-state
+                          "auto-rolling-64l" mq mq '#() arena eng bctx bctx radix
+                          4 64 64 bpb 16 64
+                          (make-hash-table) (make-hash-table)
+                          (make-live-fact-store) (create-graph-kv-store) #f
+                          (make-mutex 's15-q) (make-condition-variable 's15-q) '()
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          "audit" "metal-native" #t 1
+                          '() '() (make-atomic-fxbox 0) #f -1 #f
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+            (with-catch (lambda (_e) (void)) (lambda () (delete-file path)))
+            ;; Start with rolling=0 (NO operator env var!) inside tight 68 MiB budget on ~66 MiB 64L GGUF
+            ;; (~1.03 MiB/layer >= 1 MiB conservative bound -> Lean 4 Theorem 9 holds!).
+            ;; Governor MUST analytically derive rc* > 0, evict >= 10 MiB cold tail, and break 503 automatically!
+            (apply-memory-envelope-policy! (memory-envelope-desc '27b-zero-config 68 80 92 98 250 #t 0))
+            (memory-governor-set-test-probe! (lambda () (values 12 66)))
+            (let ((lvl-after (memory-governor-tick! st '() 1000 (lambda (_s _h) (void)) #t)))
+              (check (> (memory-governor-rolling-cold-layers) 0) => #t)
+              (check (>= (memory-governor-reclaimable-cold-mb) 10) => #t)
+              (check (< lvl-after 3) => #t)
+              (check (memory-governor-admit-allowed?) => #t)
+              ;; Analytic floor MUST NOT be weakened by a lower POO hot-swap while budget > 0!
+              (let ((derived-rc (memory-governor-rolling-cold-layers)))
+                (apply-memory-envelope-policy! (memory-envelope-desc '27b-tuner-lower 68 80 92 98 250 #t 4))
+                (check (memory-governor-rolling-cold-layers) => derived-rc))
+              ;; Soft (lvl=1) throttle check: immediate re-tick within probe-ms (250 ms) MUST throttle!
+              (let ((t-soft-0 (hash-ref (memory-governor-metrics st) "soft_triggers")))
+                (memory-governor-tick! st (list 'dummy-active) 1050 (lambda (_s _h) (void)) #f)
+                (check (hash-ref (memory-governor-metrics st) "soft_triggers") => t-soft-0))
+              ;; Live sliced wave MUST record `slice_lookahead_overlaps > 0`!
+              (let ((cuts (active-layer-slice-cuts mq eng)))
+                (check (pair? cuts) => #t)
+                (c-kont-batch-reset bctx)
+                (c-kont-batch-push bctx seq 0 5 #f)
+                (check (execute-live-sliced-wave! eng bctx 64 cuts 1 1 'decode) => 1)
+                (check (> (hash-ref (layer-slice-continuation-metrics) "slice_lookahead_overlaps") 0) => #t)))
+            (c-kont-seq-release-all seq)
+            (check (c-kont-arena-live-blocks arena) => 0)
+            (c-kont-radix-destroy radix)
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-engine-destroy eng)
+            (c-kont-arena-destroy arena)
+            (c-kont-model-destroy mq)))
+        (reset-memory-governor!)))
+
+    (test-case "5. Stage XIV-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
       (when (c-kont-backend-available "metal")
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 1) => 1)
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 4) => 1)

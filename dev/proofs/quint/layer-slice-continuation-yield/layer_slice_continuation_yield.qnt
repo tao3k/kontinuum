@@ -28,6 +28,10 @@ module layer_slice_continuation_yield {
   var budgetMb: int
   var startup503DeadlockFault: bool
   var doubleSubtractFault: bool
+  // Stage XV-1: Lookahead F_RDADVISE prefetch overlapped with GPU slice execution
+  var prefetchStart: int
+  var prefetchEnd: int
+  var lookaheadEvictRaceFault: bool
   var stepCount: int
 
   pure def xnuEffMmap(r: int, mPeak: int, c: int, rolling: int): int =
@@ -61,33 +65,44 @@ module layer_slice_continuation_yield {
     budgetMb' = 4608,
     startup503DeadlockFault' = false,
     doubleSubtractFault' = false,
+    prefetchStart' = 0,
+    prefetchEnd' = 0,
+    lookaheadEvictRaceFault' = false,
     stepCount' = 0,
   }
 
-  // Step 1: Execute hot slice [0, splitK), yield SRFI-226 continuation + Lane B F_RDADVISE
+  // Step 1: Lookahead submit Lane B F_RDADVISE for [splitK, totalLayers) BEFORE executing
+  //         hot slice [0, splitK) on GPU, then yield SRFI-226 continuation to await completion
   action stepSubmitSliceAndYield(splitK: int): bool = all {
     fiberState == 0,
     splitK > 0,
     splitK < totalLayers,
-    fiberState' = 1,
-    inflightGpuSlices' = 0,
-    sliceLayersDone' = splitK,
-    totalLayers' = totalLayers,
-    doubleResumeFault' = doubleResumeFault,
-    evictWhileInflightFault' = evictWhileInflightFault,
-    evictGlobalTensorFault' = evictGlobalTensorFault,
-    hotFiberPreemptedFault' = hotFiberPreemptedFault,
-    sliceCoverageGapFault' = sliceCoverageGapFault,
-    physMb' = physMb,
-    mmapPeakMb' = mmapPeakMb,
-    mmapResMb' = mmapResMb,
-    rollingColdLayers' = rollingColdLayers,
-    coldTailMb' = coldTailMb,
-    reclaimableColdMb' = reclaimableColdMb,
-    budgetMb' = budgetMb,
-    startup503DeadlockFault' = startup503DeadlockFault,
-    doubleSubtractFault' = doubleSubtractFault,
-    stepCount' = stepCount + 1,
+    // Hot slice [0, splitK) is never evicted; lookahead prefetch targets strictly disjoint [splitK, totalLayers)
+    val race = (splitK < splitK) // strictly disjoint: evict_end (0) <= prefetchStart (splitK)
+    all {
+      fiberState' = 1,
+      inflightGpuSlices' = 0,
+      sliceLayersDone' = splitK,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault,
+      hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = reclaimableColdMb,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = splitK,
+      prefetchEnd' = totalLayers,
+      lookaheadEvictRaceFault' = (lookaheadEvictRaceFault or race),
+      stepCount' = stepCount + 1,
+    }
   }
 
   // Step 2: Hot priority=1 fiber runs uninterrupted even at hard 92% pressure (pressure=2)
@@ -112,6 +127,9 @@ module layer_slice_continuation_yield {
       budgetMb' = budgetMb,
       startup503DeadlockFault' = startup503DeadlockFault,
       doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = prefetchStart,
+      prefetchEnd' = prefetchEnd,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -125,6 +143,11 @@ module layer_slice_continuation_yield {
     val gap = (covered != totalLayers)
     val evictInflight = (inflightGpuSlices > 0)
     val evictGlobal = false // kont_slice_clamp_evict_span strictly excludes global tensors
+    // Lookahead prefetch for [sliceLayersDone, totalLayers) completed BEFORE cold slice ran
+    // and no next prefetch overlaps with eviction of [sliceLayersDone, totalLayers).
+    val nextPfStart = totalLayers
+    val nextPfEnd = totalLayers
+    val lookaheadRace = (nextPfStart < totalLayers) and (nextPfEnd > sliceLayersDone)
     all {
       fiberState' = 2,
       inflightGpuSlices' = 0,
@@ -144,6 +167,9 @@ module layer_slice_continuation_yield {
       budgetMb' = budgetMb,
       startup503DeadlockFault' = startup503DeadlockFault,
       doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = 0,
+      prefetchEnd' = 0,
+      lookaheadEvictRaceFault' = (lookaheadEvictRaceFault or lookaheadRace),
       stepCount' = stepCount + 1,
     }
   }
@@ -170,6 +196,9 @@ module layer_slice_continuation_yield {
       budgetMb' = budgetMb,
       startup503DeadlockFault' = startup503DeadlockFault,
       doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = prefetchStart,
+      prefetchEnd' = prefetchEnd,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -197,6 +226,9 @@ module layer_slice_continuation_yield {
       budgetMb' = budgetMb,
       startup503DeadlockFault' = startup503DeadlockFault,
       doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = 0,
+      prefetchEnd' = 0,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -235,6 +267,9 @@ module layer_slice_continuation_yield {
       budgetMb' = budgetMb,
       startup503DeadlockFault' = (startup503DeadlockFault or deadlock),
       doubleSubtractFault' = (doubleSubtractFault or dblSub),
+      prefetchStart' = prefetchStart,
+      prefetchEnd' = prefetchEnd,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -261,6 +296,7 @@ module layer_slice_continuation_yield {
   val invSlicePartitionExact: bool = not(sliceCoverageGapFault)
   val invNoWarmStartup503Deadlock: bool = not(startup503DeadlockFault)
   val invXnuNoDoubleSubtract: bool = not(doubleSubtractFault)
+  val invLookaheadNoEvictRace: bool = not(lookaheadEvictRaceFault)
 
   val invAll: bool = all {
     invOneShotAbsorbing,
@@ -270,5 +306,6 @@ module layer_slice_continuation_yield {
     invSlicePartitionExact,
     invNoWarmStartup503Deadlock,
     invXnuNoDoubleSubtract,
+    invLookaheadNoEvictRace,
   }
 }

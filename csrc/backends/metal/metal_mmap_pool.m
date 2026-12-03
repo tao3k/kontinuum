@@ -223,11 +223,24 @@ uint64_t kont_metal_advise_cold_weights(void *bctx, int32_t level) {
     kont_metal_ctx_t *mc = (kont_metal_ctx_t *)bctx;
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!mc || !rt || !rt->ready || level <= 0) return 0ULL;
-    kont_metal_reclaim_idle_gpu_mem(bctx);
-    uint64_t advised = 0ULL;
     void *q2t_base = NULL;
     size_t q2t_sz = 0u;
     int has_q2t = kont_metal_q2t_mmap_range(mc, &q2t_base, &q2t_sz);
+    /* Stage XV-1: At level 1 (soft) with zero .q2t sidecar, there are no redundant
+     * raw GGUF pages to drop. Never stall in-flight Metal GPU slots or thrash the
+     * SSM pool on active waves; only reclaim idle GPU memory when GPU is quiescent. */
+    if (level == 1 && !has_q2t) {
+        int any_inflight = 0;
+        os_unfair_lock_lock(&mc->owner_lock);
+        for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
+            if (mc->slots[s].in_flight) { any_inflight = 1; break; }
+        }
+        os_unfair_lock_unlock(&mc->owner_lock);
+        if (!any_inflight) kont_metal_reclaim_idle_gpu_mem(bctx);
+        return 0ULL;
+    }
+    kont_metal_reclaim_idle_gpu_mem(bctx);
+    uint64_t advised = 0ULL;
     os_unfair_lock_lock(&mc->owner_lock);
     @autoreleasepool {
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {

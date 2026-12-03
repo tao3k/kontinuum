@@ -23,6 +23,8 @@ module layer_slice_continuation_yield_adversarial {
     reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
     startup503DeadlockFault' = startup503DeadlockFault,
     doubleSubtractFault' = doubleSubtractFault,
+    prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+    lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
     stepCount' = stepCount + 1,
   }
 
@@ -41,6 +43,8 @@ module layer_slice_continuation_yield_adversarial {
     reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
     startup503DeadlockFault' = startup503DeadlockFault,
     doubleSubtractFault' = doubleSubtractFault,
+    prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+    lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
     stepCount' = stepCount + 1,
   }
 
@@ -59,6 +63,8 @@ module layer_slice_continuation_yield_adversarial {
     reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
     startup503DeadlockFault' = startup503DeadlockFault,
     doubleSubtractFault' = doubleSubtractFault,
+    prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+    lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
     stepCount' = stepCount + 1,
   }
 
@@ -77,6 +83,8 @@ module layer_slice_continuation_yield_adversarial {
     reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
     startup503DeadlockFault' = startup503DeadlockFault,
     doubleSubtractFault' = doubleSubtractFault,
+    prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+    lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
     stepCount' = stepCount + 1,
   }
 
@@ -95,6 +103,8 @@ module layer_slice_continuation_yield_adversarial {
     reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
     startup503DeadlockFault' = startup503DeadlockFault,
     doubleSubtractFault' = doubleSubtractFault,
+    prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+    lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
     stepCount' = stepCount + 1,
   }
 
@@ -116,6 +126,8 @@ module layer_slice_continuation_yield_adversarial {
       reclaimableColdMb' = 0, budgetMb' = budgetMb,
       startup503DeadlockFault' = deadlock,
       doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -137,6 +149,33 @@ module layer_slice_continuation_yield_adversarial {
       reclaimableColdMb' = coldTailMb, budgetMb' = budgetMb,
       startup503DeadlockFault' = startup503DeadlockFault,
       doubleSubtractFault' = dblSub,
+      prefetchStart' = prefetchStart, prefetchEnd' = prefetchEnd,
+      lookaheadEvictRaceFault' = lookaheadEvictRaceFault,
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  // Mutant 8 (Stage XV-1): Buggy lookahead prefetch overlaps with an active eviction span
+  // (e.g. evicting [48..56) while lookahead prefetches overlapping [52..64)) -> caught!
+  action mutLookaheadEvictRace: bool = all {
+    val evStart = 48
+    val evEnd = 56
+    val pfStart = 52
+    val pfEnd = 64
+    val race = (pfStart < evEnd) and (pfEnd > evStart)
+    all {
+      fiberState' = fiberState, inflightGpuSlices' = inflightGpuSlices,
+      sliceLayersDone' = sliceLayersDone, totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault, evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault, hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb, mmapPeakMb' = mmapPeakMb, mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers, coldTailMb' = coldTailMb,
+      reclaimableColdMb' = reclaimableColdMb, budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
+      prefetchStart' = pfStart, prefetchEnd' = pfEnd,
+      lookaheadEvictRaceFault' = race,
       stepCount' = stepCount + 1,
     }
   }
@@ -161,4 +200,7 @@ module layer_slice_continuation_yield_adversarial {
 
   run catchNaiveXnuDoubleSubtractTest =
     init.then(mutNaiveXnuDoubleSubtract).expect(not(invXnuNoDoubleSubtract))
+
+  run catchLookaheadEvictRaceTest =
+    init.then(mutLookaheadEvictRace).expect(not(invLookaheadNoEvictRace))
 }
