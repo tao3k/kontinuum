@@ -14,7 +14,8 @@
 ;;;      `_Static_assert`s required by non-Gambit C11/Obj-C/CUDA/CBMC compilers.
 
 (export +dag-flag-specs+
-        +model-prop-ffi-specs+)
+        +model-prop-ffi-specs+
+        +program-custody-ffi-specs+)
 
 ;; Format: `(c-macro scheme-const bit-pos category comment)`
 ;; category ∈ '(default fast-only custody ownership)
@@ -74,3 +75,20 @@
     (c-kont-model-logical-cache-slots     "kont_model_logical_cache_slots"     unsigned-int32)
     (c-kont-model-loop-passes             "kont_model_loop_passes"             unsigned-int32)
     (c-kont-model-loop-max-passes         "kont_model_loop_max_passes"         unsigned-int32)))
+
+;; CBMC #41-verified C11 Program IR Budget, Atomic 6-Tuple Rollback & 0-ULP RLVR
+;; Custody ABI (`csrc/include/kont_program_budget.h`, ADR-0054 Stage IV).
+;; Entry format: (scheme-sym c-fn-name (arg-types ...) ret-type)
+(def +program-custody-ffi-specs+
+  '((c-kont-program-budget-check-params
+     "kont_program_budget_check_params"
+     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+     int32)
+    (c-kont-branch-rollback-check
+     "kont_branch_rollback_check"
+     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+     int32)
+    (c-kont-rollout-receipt-check
+     "kont_rollout_receipt_check"
+     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+     int32)))

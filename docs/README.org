@@ -84,6 +84,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0051-spec-mask-unification-dag-fusion-and-codegen.org][ADR 0051 — Unified 4-State Speculative Mask Contract, Sound DAG Fusion Edge Rewriting, Single-Source Scheme->C11/FFI Codegen & Scheme-Driven GQA QKV Plan (CBMC #39)]]
 - [[file:../dev/architecture/adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][ADR 0052 — Stage I-A Wedge A Foundation: Fail-Closed C4 Tail Compaction, Tier-3 SHA-256 KV-Cartridge & Reproducible Charter Bench 1/2]]
 - [[file:../dev/architecture/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][ADR 0053 — Stage III: POO-Composed Algebraic 4-Axis MSL Tile Staging (60 Kernels from 12 Descriptors) & Zero-Scheme Python/TypeScript Thin SDKs]]
+- [[file:../dev/architecture/adr-0054-live-ascent-datalog-c11-custody-and-sdk-e2e.org][ADR 0054 — Stage IV: Cached Live Gerbil-Ascent Datalog, Live CBMC #41 C11 Custody FFI, Yuanxu export-impl-slots Macro & Live M2 Pro Metal SDK E2E]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

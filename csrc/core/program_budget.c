@@ -100,3 +100,44 @@ int32_t kont_rollout_group_validate_receipt(const kont_rollout_group_receipt_t* 
     if (r->live_slabs_after_drain != 0u) return 0;
     return 1;
 }
+
+int32_t kont_program_budget_check_params(uint32_t max_tokens,
+                                         uint32_t max_branches,
+                                         uint32_t max_rewinds,
+                                         uint32_t max_wall_ms) {
+    kont_program_budget_t b;
+    return kont_program_budget_init(&b, max_tokens, max_branches, max_rewinds, max_wall_ms);
+}
+
+int32_t kont_branch_rollback_check(uint32_t committed_out_pos,
+                                   uint32_t ckpt_pos,
+                                   uint32_t dfa_state,
+                                   uint32_t rng_step) {
+    kont_branch_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.committed_out_pos = committed_out_pos;
+    kont_branch_checkpoint_t ckpt;
+    ckpt.pos       = ckpt_pos;
+    ckpt.dfa_state = dfa_state;
+    ckpt.rng_step  = rng_step;
+    if (kont_branch_atomic_rollback(&st, &ckpt) != 1) return 0;
+    return (st.kv_pos == ckpt_pos && st.ssm_pos == ckpt_pos
+            && st.dfa_state == dfa_state && st.rng_step == rng_step
+            && st.committed_out_pos == committed_out_pos) ? 1 : 0;
+}
+
+int32_t kont_rollout_receipt_check(uint32_t group_size,
+                                   uint32_t prefix_blocks,
+                                   uint32_t saved_prefix_blocks,
+                                   uint32_t audit_0ulp,
+                                   uint32_t max_drift_ulp,
+                                   uint32_t live_slabs_after_drain) {
+    kont_rollout_group_receipt_t r;
+    r.group_size             = group_size;
+    r.prefix_blocks          = prefix_blocks;
+    r.saved_prefix_blocks    = saved_prefix_blocks;
+    r.audit_0ulp             = audit_0ulp;
+    r.max_drift_ulp          = max_drift_ulp;
+    r.live_slabs_after_drain = live_slabs_after_drain;
+    return kont_rollout_group_validate_receipt(&r);
+}

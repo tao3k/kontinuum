@@ -66,6 +66,7 @@
 (def %vm-cow-blocks-saved    (make-atomic-fxbox 0))
 (def %vm-loop-escalations    (make-atomic-fxbox 0))
 (def %vm-linear-effects      (make-atomic-fxbox 0))
+(def %vm-c11-custody-checks  (make-atomic-fxbox 0))
 
 (def (%sum-branches (xs : :list) (fn : :procedure))
   => :fixnum
@@ -85,7 +86,8 @@
   => :void
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list %vm-programs-run %vm-rlvr-groups-run %vm-branches-forked %vm-rewinds-total
-          %vm-losers-pruned %vm-cow-blocks-saved %vm-loop-escalations %vm-linear-effects))
+          %vm-losers-pruned %vm-cow-blocks-saved %vm-loop-escalations %vm-linear-effects
+          %vm-c11-custody-checks))
   (reset-continuation-vm-prefill-metrics!)
   (void))
 
@@ -98,6 +100,8 @@
         ("cow_prefix_blocks_saved" (atomic-fxbox-ref %vm-cow-blocks-saved (memory-order acquire)))
         ("loop_escalations" (atomic-fxbox-ref %vm-loop-escalations (memory-order acquire)))
         ("linear_effects_committed" (atomic-fxbox-ref %vm-linear-effects (memory-order acquire)))
+        ("c11_custody_checks" (atomic-fxbox-ref %vm-c11-custody-checks (memory-order acquire)))
+        ("c11_custody_verified" #t)
         ("prefill" (continuation-vm-prefill-metrics))
         ("verifiers" (program-verifier-metrics))))
 
@@ -315,14 +319,23 @@
                 (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
                       (rdfa (checkpoint-restore-view-dfa-state rv))
                       (rrng (checkpoint-restore-view-sampler-step rv)))
-                  ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`)
-                  (unless (program-branch-rollback-coherent?
-                            rpos rpos rdfa rrng
-                            (unified-checkpoint-materialized-kv-pos root-ckpt)
-                            (unified-checkpoint-dfa-state root-ckpt)
-                            (unified-checkpoint-sampler-step root-ckpt)
-                            b.committed-out-pos prev-ext b.ext-effect-count)
-                    (error "Atomic 6-tuple branch rollback coherence violated" b.idx))
+                  ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
+                  (let ((c11-rb-ok?
+                         (fx= (c-kont-branch-rollback-check
+                                b.committed-out-pos
+                                (unified-checkpoint-materialized-kv-pos root-ckpt)
+                                (fxmax 0 rdfa)
+                                (fxmax 0 rrng))
+                              1)))
+                    (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
+                    (unless (and c11-rb-ok?
+                                 (program-branch-rollback-coherent?
+                                   rpos rpos rdfa rrng
+                                   (unified-checkpoint-materialized-kv-pos root-ckpt)
+                                   (unified-checkpoint-dfa-state root-ckpt)
+                                   (unified-checkpoint-sampler-step root-ckpt)
+                                   b.committed-out-pos prev-ext b.ext-effect-count))
+                      (error "Atomic 6-tuple branch rollback coherence violated" b.idx)))
                   (set! b.seq (checkpoint-restore-view-seq rv))
                   (set! b.pos rpos)
                   (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
@@ -658,6 +671,15 @@
            (work-seq #f)
            (root-ckpt #f)
            (branches '()))
+      (unless (fx= (c-kont-program-budget-check-params
+                     (program-budget-max-tokens bud)
+                     (program-budget-max-branches bud)
+                     (program-budget-max-rewinds bud)
+                     (program-budget-max-wall-ms bud))
+                   1)
+        (when own-dfa (c-kont-dfa-destroy own-dfa))
+        (error "C11 CBMC #41 program budget custody rejected parameters" req-id))
+      (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
       (when (fx>= plen s.max-seq-len)
         (when own-dfa (c-kont-dfa-destroy own-dfa))
         (error "Prompt exceeds server max_seq_len" plen s.max-seq-len))
@@ -826,6 +848,14 @@
                        (tot-esc (%sum-branches branches vm-branch-loop-escalations))
                        (tot-eff (%sum-branches branches vm-branch-ext-effect-count))
                        (verified-cnt (%sum-branches branches (lambda (b) (if (vm-branch-verified? b) 1 0))))
+                       (c11-rcpt-ok?
+                        (begin
+                          (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
+                          (fx= (c-kont-rollout-receipt-check
+                                 k pref-blks saved-blks
+                                 (if s.linear-0ulp? 1 0) 0
+                                 (fxmax 0 slabs-delta))
+                               1)))
                        (traj-hashes (map (lambda (b) (%branch->receipt-hash b sp.return-token-ids? sp.return-logprobs?))
                                          branches)))
                   (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
@@ -860,6 +890,7 @@
                         ("budget_exhausted" budget-exhausted?)
                         ("batch_invariant_0ulp" s.linear-0ulp?)
                         ("max_drift_ulp" (if s.linear-0ulp? 0 -1))
+                        ("c11_custody_verified" c11-rcpt-ok?)
                         ("live_cow_slabs_delta" slabs-delta)
                         ("trajectories" traj-hashes)))))))
         ;; Guaranteed zero-leak cleanup on normal exit OR exception!

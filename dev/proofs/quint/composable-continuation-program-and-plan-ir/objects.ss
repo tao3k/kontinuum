@@ -24,6 +24,8 @@
     scope-paths: '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org"
                    "project.sysml"
                    "compiler/c4-graph-kv/core.ss"
+                   "compiler/c4-graph-kv/ascent-live.ss"
+                   "compiler/abi/interface-macro.ss"
                    "compiler/program-ir/core.ss"
                    "server/continuation-vm.ss"
                    "csrc/include/kont_program_budget.h"

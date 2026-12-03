@@ -114,5 +114,13 @@ int main(void) {
     r.max_drift_ulp          = 0u;
     r.live_slabs_after_drain = 1u;
     assert(kont_rollout_group_validate_receipt(&r) == 0);
+
+    /* 4. Live Scheme FFI value-passing C11 custody wrappers (ADR-0054). */
+    assert(kont_program_budget_check_params(max_tok, max_br, max_rew, max_ms) == 1);
+    assert(kont_program_budget_check_params(0u, max_br, max_rew, max_ms) == 0);
+    assert(kont_branch_rollback_check(2u, 4u, 7u, 9u) == 1);
+    assert(kont_branch_rollback_check(5u, 4u, 7u, 9u) == 0);
+    assert(kont_rollout_receipt_check(G, P, (G - 1u) * P, 1u, 0u, 0u) == 1);
+    assert(kont_rollout_receipt_check(G, P, (G - 1u) * P, 1u, 1u, 0u) == 0);
     return 0;
 }

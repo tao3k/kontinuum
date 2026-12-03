@@ -96,6 +96,24 @@
 
    (limits 2048 16384 65536)))
 
+;; Lazily compile the 5-rule semi-naive Datalog program ONCE per process
+;; (immutable compiled program shared across thread-local sessions — avoids
+;; per-request Datalog rule recompilation & stratification overhead).
+(def %live-c4-datalog-mu (make-mutex 'c4-ascent-live-prog))
+(def %live-c4-datalog-prog #f)
+
+(def (%get-cached-live-c4-datalog-program)
+  (or %live-c4-datalog-prog
+      (begin
+        (mutex-lock! %live-c4-datalog-mu)
+        (dynamic-wind
+          (lambda () (void))
+          (lambda ()
+            (unless %live-c4-datalog-prog
+              (set! %live-c4-datalog-prog (%make-live-c4-datalog-program)))
+            %live-c4-datalog-prog)
+          (lambda () (mutex-unlock! %live-c4-datalog-mu))))))
+
 ;; Run embedded semi-naive `:gerbil-ascent` Datalog over a live C4 node table.
 ;; `active-session-spines` is an alist of `(peer-session-id . spine-hash)`.
 (def (c4-ascent-analyze-table (nodes-tbl :~ hash-table?)
@@ -162,7 +180,7 @@
     (let* ((edb-count (fx+ (length meta-rows) (length parent-rows) (length dep-rows)
                            (length sup-rows) (length mut-rows) (length view-rows)
                            (length spine-rows)))
-           (prog (%make-live-c4-datalog-program))
+           (prog (%get-cached-live-c4-datalog-program))
            (sess (relational-open-program-session prog)))
       (relational-program-transaction!
         sess

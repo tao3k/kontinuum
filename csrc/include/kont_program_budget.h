@@ -83,6 +83,24 @@ int32_t kont_program_budget_release_losers(kont_program_budget_t* b,
 /* Lean Thm 6: 0-ULP RLVR/GRPO group rollout receipt conservation & drift check. */
 int32_t kont_rollout_group_validate_receipt(const kont_rollout_group_receipt_t* r);
 
+/* Stateless value-passing C11 FFI wrappers for live Scheme Continuation VM custody (ADR-0054). */
+int32_t kont_program_budget_check_params(uint32_t max_tokens,
+                                         uint32_t max_branches,
+                                         uint32_t max_rewinds,
+                                         uint32_t max_wall_ms);
+
+int32_t kont_branch_rollback_check(uint32_t committed_out_pos,
+                                   uint32_t ckpt_pos,
+                                   uint32_t dfa_state,
+                                   uint32_t rng_step);
+
+int32_t kont_rollout_receipt_check(uint32_t group_size,
+                                   uint32_t prefix_blocks,
+                                   uint32_t saved_prefix_blocks,
+                                   uint32_t audit_0ulp,
+                                   uint32_t max_drift_ulp,
+                                   uint32_t live_slabs_after_drain);
+
 #ifdef __cplusplus
 }
 #endif

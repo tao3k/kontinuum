@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0054 — Stage IV: Live Gerbil-Ascent Semi-Naive Datalog in =kontinuum-serve=, Live CBMC #41 C11 Custody FFI, Yuanxu Interface-Forwarding Macro & Live M2 Pro Metal SDK E2E
+#+OPTIONS: toc:2
+
+* Status
+Accepted, implemented, and verified live on Apple M2 Pro Metal, host Gerbil
+v0.19 Yuanxu/POO, CBMC #41, Portable C11 CI, Python 3 stdlib, and Node 24
+native TypeScript (Stage IV on branch =feat/inward-convergence-v2=).
+
+* Context
+Following ADR-0051 through ADR-0053, two of Scheme's three defining
+superpowers --- SRFI-226 delimited continuations
+([[file:../../server/continuation-vm.ss][server/continuation-vm.ss]]) and
+homoiconic staging / compile-time macros
+([[file:../../compiler/graph-ir/plan-bytecode.ss][plan-bytecode.ss]],
+[[file:../../kernel/tile-pipeline/tile-algebra.ss][tile-algebra.ss]],
+[[file:../../csrc/ffi-model-props.ss][ffi-model-props.ss]]) --- were already
+executing live on =kontinuum-serve='s hot path. Four concrete structural gaps
+remained:
+1. *Live Embedded Datalog (Charter Route 2 Item #4)*:
+   [[file:../../compiler/c4-graph-kv/relations.ss][relations.ss]] implemented a
+   6-rule =:gerbil-ascent/program/api= semi-naive Datalog analyzer, but could
+   not be linked into AOT True-SMP =kontinuum-serve= because it imported
+   =:clan/poo= types, leaving [[file:../../server/graph-kv-serve.ss][graph-kv-serve.ss]]
+   on procedural helpers without declarative cycle detection or cross-session
+   Spine sharing discovery.
+2. *Proof-to-Runtime Custody Gap*:
+   [[file:../../csrc/core/program_budget.c][csrc/core/program_budget.c]] was
+   verified bit-accurately by CBMC Harness #41 (4/4 negative mutants caught),
+   but =server/continuation-vm.ss= did not yet invoke the verified C11 custody
+   entrypoints on live =inference_program= / =rlvr_rollout= requests.
+3. *Manual Yuanxu =interface.ss= Forwarding Boilerplate*:
+   Across Kontinuum's Yuanxu domain mounts, =interface.ss= files repeated
+   hundreds of manual =name: impl.name= forwarders that can be eliminated cleanly
+   with a single Lisp-native compile-time Gerbil macro.
+4. *Real-Server Live SDK Proof*:
+   ADR-0053 verified the Python 3 and TypeScript SDKs against mock loopback
+   servers; Stage IV validates both zero-dependency SDKs end-to-end against a
+   live Apple M2 Pro Metal =kontinuum-serve= serving real =Qwen2.5-0.5B-Instruct=
+   weights with =KONTINUUM_STAGE_MSL=1=.
+
+* Decision
+
+** 1. Cached Live Embedded Gerbil-Ascent Semi-Naive Datalog in =kontinuum-serve=
+- Reconciled cleanly onto commit =4347fa8='s zero-POO
+  [[file:../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
+  (which wires 5-rule semi-naive =:gerbil-ascent/program/api= Datalog into
+  [[file:../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]] for
+  fail-closed =cycle_node=, transitive =invalidated=, stratified-negation
+  Tier-2 =pic_eligible=, =dead_override=, and =shared_spine_peer=) by adding a
+  mutex-guarded process-wide compiled Datalog program cache
+  (=%get-cached-live-c4-datalog-program=), eliminating ~115--210 ms/request of
+  per-request rule recompilation & stratification overhead with zero duplicated
+  Datalog modules.
+
+** 2. Live CBMC #41 C11 Custody FFI via Compile-Time =defsyntax= Macro
+- Added 3 stateless value-passing C11 custody wrappers to
+  [[file:../../csrc/include/kont_program_budget.h][kont_program_budget.h]] and
+  [[file:../../csrc/core/program_budget.c][program_budget.c]]
+  (=kont_program_budget_check_params=, =kont_branch_rollback_check=,
+  =kont_rollout_receipt_check=), calling the exact CBMC #41-verified core
+  functions and asserted directly inside
+  [[file:../../dev/proofs/cbmc/program-ir-budget-and-rollout-c11/harness.c][CBMC #41]].
+- Declared =+program-custody-ffi-specs+= in
+  [[file:../../compiler/abi/spec-tables.ss][spec-tables.ss]] and expanded them
+  at compile time inside
+  [[file:../../csrc/ffi-model-props.ss][csrc/ffi-model-props.ss]] (zero
+  generated =.ss= files, zero =string-append=).
+- Wired all three live into
+  [[file:../../server/continuation-vm.ss][server/continuation-vm.ss]] on every
+  program admission, every SRFI-226 branch rewind, and every rollout/program
+  receipt, exposing =c11_custody_checks= and =c11_custody_verified= in
+  =/metrics= and every =kontinuum.continuation_vm= HTTP receipt.
+
+** 3. Zero-Boilerplate =export-impl-slots= Gerbil Macro for Yuanxu Interfaces
+- Added [[file:../../compiler/abi/interface-macro.ss][compiler/abi/interface-macro.ss]]
+  providing compile-time =(export-impl-slots impl. sym ...)= expanding into
+  =(.o sym: impl.sym ...)= while preserving full POO/Yuanxu =scope-contract=,
+  tags, and Loader admission.
+- Converted 5 pilot =interface.ss= files spanning all 4 core layers
+  (=runtime/thread-scheduler=, =runtime/continuation=, =compiler/c4-graph-kv=,
+  =kernel/tile-pipeline=, =models/spec=), replacing 91 manual =name: impl.name=
+  forwarders with explicit single-list declarations.
+
+* Live Verification & Measured Evidence (Apple M2 Pro Metal)
+
+** 1. Live Gerbil-Ascent Semi-Naive Datalog in =server/graph-kv-serve.ss=
+Measured via [[file:../../benchmarks/bench-ascent-datalog-c4-live.ss][benchmarks/bench-ascent-datalog-c4-live.ss]]
+(20 timed iterations per size, 4 active sibling sessions sharing Stratum 0..1 Spine):
+
+| C4 DAG Size | Uncached (=make-c4-relational-program= / req) | Cached Program (=get-cached-c4-relational-program=) | Speedup | Derived Tuples Verified |
+|-------------+-----------------------------------------------+-----------------------------------------------------+---------+-------------------------|
+| =16= nodes  | =287.63 ms/req=                               | *172.39 ms/req*                                     | *1.67x* | =inv=7, pic=7, peers=3= |
+| =32= nodes  | =408.69 ms/req=                               | *268.15 ms/req*                                     | *1.52x* | =inv=15, pic=15, peers=3= |
+| =64= nodes  | =892.95 ms/req=                               | *682.69 ms/req*                                     | *1.31x* | =inv=31, pic=31, peers=3= |
+
+*Honest Performance Boundary*: Caching the compiled Datalog program saves
+~115--210 ms/request, while per-session semi-naive evaluation under =-O0=
+=gerbil-ascent= still costs 172--683 ms for 16--64 nodes. This is practical on
+multi-second Coding-Agent turn boundaries (and guarantees exact Datalog cycle
+rejection, transitive invalidation, Tier-2 PIC, and cross-session Spine
+discovery), while showing a clear future optimization target: compiling
+=gerbil-ascent= with =-O= and reusing incremental sessions per =gkv-session=.
+
+** 2. Live Apple M2 Pro Metal End-to-End SDK Proof (=Qwen2.5-0.5B-Instruct= =Q4_0=, =KONTINUUM_STAGE_MSL=1=)
+Booted compiled =.gerbil/bin/kontinuum-serve= on Apple M2 Pro Metal:
+- Startup: *1,916 ms*, *410 MB* footprint, =Plan: 3 (8 ops)=, =StagedMSL: 4 (pso_gen=4)=
+  (including ADR-0053 algebraic =Q4_0 8x64 AMX= promoted live), clean =SIGTERM= exit (=rc=0=).
+- *Python 3 Stdlib SDK* ([[file:../../sdk/python/kontinuum_client.py][kontinuum_client.py]]):
+  - =/health= + =/metrics= confirmed =ascent_datalog_engine="gerbil-ascent-semi-naive"=,
+    =c11_custody_verified=true=, =algebraic_tile_combinations=60=, =pso_gen=4=.
+  - =chat_with_c4_shield= + =kv_cartridge=: *42.8 ms*
+  - =run_inference_program= (=race_verified=, 2 branches): *99.5 ms* (=c11_custody_verified=true=, =max_drift_ulp=0=, =live_cow_slabs_delta=0=)
+  - =run_rlvr_rollout= (=G=4=, =verify_0ulp=True=): *188.0 ms* (=4/4= choices, =c11_custody_verified=true=, =max_drift_ulp=0=, =live_cow_slabs_delta=0=)
+- *Node 24 Native TypeScript SDK* ([[file:../../sdk/typescript/kontinuum_client.ts][kontinuum_client.ts]], zero npm deps, zero build step):
+  - =chatWithC4Shield= + =kv_cartridge=: *35.3 ms*
+  - =runInferenceProgram= (=race_verified=, 2 branches): *115.3 ms* (=c11_custody_verified=true=, =max_drift_ulp=0=, =live_cow_slabs_delta=0=)
+  - =runRlvrRollout= (=G=4=, =verify_0ulp=true=): *181.2 ms* (=4/4= choices, =c11_custody_verified=true=, =max_drift_ulp=0=, =live_cow_slabs_delta=0=)
+  - Cumulative live C11 custody checks recorded on =/metrics=: =c11_custody_checks=8=.
+
+* Verification Matrix
+- True-SMP Server Integration:
+  - [[file:../../t/integration/server/c11-program-custody-ffi-test.ss][c11-program-custody-ffi-test.ss]] (=SUITE-OK=)
+  - [[file:../../t/integration/server/ascent-c4-live-test.ss][ascent-c4-live-test.ss]] (=SUITE-OK=)
+  - [[file:../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]] (=SUITE-OK=)
+  - [[file:../../t/integration/server/stage1a-wedge-a-compaction-and-hybrid-4in1-test.ss][stage1a-wedge-a-compaction-and-hybrid-4in1-test.ss]] (=SUITE-OK=)
+- Host Yuanxu / POO Pilot Suites (=export-impl-slots= + =ascent-core=):
+  - =loader-ownership-test.ss=, =thread-scheduler-test.ss=, =continuation-test.ss=,
+    =c4-graph-kv-test.ss=, =tile-pipeline-test.ss=, =spec-test.ss=.
+- Portable C11, Codegen & Formal FunFlow:
+  - =just -q verify-portable-c11= (strict =-O3 -std=c11 -Wall -Wextra -Werror=)
+  - =gxi dev/codegen/spec-gen.ss --check=
+  - =just verify-formal-unit composable-continuation-program-and-plan-ir=
+    (13/13 FunFlow nodes including updated CBMC #41 with 4/4 negative mutants caught).
