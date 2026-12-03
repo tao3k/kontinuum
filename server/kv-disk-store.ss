@@ -30,10 +30,12 @@
         kv-disk-store-metrics
         reset-kv-disk-store-stats!)
 
-(def *disk-store*         #f)
-(def *disk-root-dir*      "")
-(def *disk-engine-prefix* "")
-(def *disk-restore-hits*  (make-atomic-fxbox 0))
+(def *disk-store*            #f)
+(def *disk-root-dir*         "")
+(def *disk-engine-prefix*    "")
+(def *disk-ssm-decoupled?*   #f)
+(def *disk-tokens-per-block* 0)
+(def *disk-restore-hits*     (make-atomic-fxbox 0))
 (def *disk-persist-calls* (make-atomic-fxbox 0))
 (def *disk-cartridge-hits* (make-atomic-fxbox 0))
 (def *disk-cartridge-tokens* (make-atomic-fxbox 0))
@@ -86,23 +88,30 @@
   (if (or (not root-dir) (fx= (string-length root-dir) 0))
     #f
     (using (s st :- server-state)
-      (let* ((kv-dt (c-kont-model-kv-dtype s.model))
-             (sk    (c-kont-model-state-kind s.model))
-             (max-b (* (max 1 max-mb) 1048576))
-             (ds    (c-kont-disk-store-create
-                      root-dir max-b s.bytes-per-block s.tokens-per-block
-                      kv-dt sk (if do-fsync? 1 0))))
+      (let* ((kv-dt    (c-kont-model-kv-dtype s.model))
+             (sk       (c-kont-model-state-kind s.model))
+             (ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (ssm-sb   (c-kont-model-ssm-pool-slot-bytes s.model))
+             (max-b    (* (max 1 max-mb) 1048576))
+             (ds       (c-kont-disk-store-create
+                         root-dir max-b s.bytes-per-block s.tokens-per-block
+                         kv-dt sk (if do-fsync? 1 0))))
         (if ds
           (begin
             (set! *disk-store* ds)
             (set! *disk-root-dir* root-dir)
+            (set! *disk-ssm-decoupled?* ssm-dec?)
+            (set! *disk-tokens-per-block* s.tokens-per-block)
             (set! *disk-engine-prefix*
                   (string-append s.model-name "|"
                                  (c-kont-engine-backend-name s.engine) "|"
                                  (c-kont-dtype-name (c-kont-model-weight-dtype s.model)) "|"
                                  (c-kont-dtype-name kv-dt) "|"
                                  s.linear-mode "|"
-                                 (if s.linear-0ulp? "0ulp" "non0ulp") "|"))
+                                 (if s.linear-0ulp? "0ulp" "non0ulp") "|"
+                                 (if ssm-dec?
+                                   (string-append "ssmd:" (number->string ssm-sb) "|")
+                                   "")))
             #t)
           #f)))))
 
@@ -112,7 +121,9 @@
     (c-kont-disk-store-destroy *disk-store*)
     (set! *disk-store* #f)
     (set! *disk-root-dir* "")
-    (set! *disk-engine-prefix* ""))
+    (set! *disk-engine-prefix* "")
+    (set! *disk-ssm-decoupled?* #f)
+    (set! *disk-tokens-per-block* 0))
   (void))
 
 (def (%pvec->u32vector (pvec : :vector) (n : :fixnum))
@@ -214,6 +225,31 @@
               (values seq (c-kont-seq-block-count seq))
               (values #f 0))))))))
 
+(def (%persist-u32-with-optional-ssm! (seq : :foreign) (u32 : :u32vector)
+                                      (lim : :fixnum) (dom : :string) (workers : :fixnum))
+  => :fixnum
+  (let ((n (smp-parallel-disk-persist-prefix! *disk-store* seq u32 lim dom 4 workers)))
+    (if (fx< n 0)
+      -1
+      (if (and *disk-ssm-decoupled?*
+               (fx> *disk-tokens-per-block* 0)
+               (fx= (fxmodulo lim *disk-tokens-per-block*) 0))
+        (let ((s (c-kont-disk-store-put-seq-prefix *disk-store* seq u32 lim dom)))
+          (if (fx< s 0) -1 (fx+ n s)))
+        n))))
+
+(def (%hydrate-u32-with-optional-ssm! (arena : :foreign) (max-blocks : :fixnum)
+                                      (u32 : :u32vector) (lim : :fixnum)
+                                      (dom : :string) (workers : :fixnum))
+  (if *disk-ssm-decoupled?*
+    (let* ((out (make-u32vector 1 0))
+           (seq (c-kont-disk-store-load-prefix *disk-store* arena max-blocks u32 lim dom out))
+           (cnt (u32vector-ref out 0)))
+      (if (and seq (fx> cnt 0))
+        (values seq cnt)
+        (values #f 0)))
+    (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 lim dom 4 workers)))
+
 (def (kv-disk-persist-prefix! (seq : :foreign)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
@@ -224,7 +260,7 @@
     (let* ((lim (fxmin n-tokens (vector-length pvec)))
            (u32 (%pvec->u32vector pvec lim))
            (dom (%full-domain-key scope-key))
-           (n   (smp-parallel-disk-persist-prefix! *disk-store* seq u32 lim dom 4 4)))
+           (n   (%persist-u32-with-optional-ssm! seq u32 lim dom 4)))
       (when (fx>= n 0)
         (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
       (if (fx> n 0) n 0))))
@@ -242,7 +278,7 @@
              (u32 (%pvec->u32vector pvec eff-n))
              (dom (%full-domain-key scope-key)))
         (let-values (((seq loaded)
-                      (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 eff-n dom 4 4)))
+                      (%hydrate-u32-with-optional-ssm! arena max-blocks u32 eff-n dom 4)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
               (begin
@@ -253,8 +289,8 @@
 
 ;; AOT Tier-3 SHA-256 KV-Cartridge Spine Pin (Charter Bench 2 / SGLang #53151):
 ;; persists ALL `floor(n-spine-tokens / tpb)` full immutable Stratum-0/1 Spine
-;; blocks under a 4-tuple scope-fenced domain key via True-SMP parallel SHA-256
-;; disk persistence.
+;; blocks (plus matching `.kssm` snapshot on decoupled SSM pools) under a
+;; 4-tuple scope-fenced domain key via True-SMP parallel SHA-256 persistence.
 (def (kv-disk-pin-cartridge! (seq : :foreign)
                              (tok-u32 : :u32vector)
                              (n-spine-tokens : :fixnum)
@@ -265,15 +301,15 @@
     0
     (let* ((lim (fxmin n-spine-tokens (u32vector-length tok-u32)))
            (dom (%full-domain-key scope-key))
-           (n   (smp-parallel-disk-persist-prefix! *disk-store* seq tok-u32 lim dom 4 workers)))
+           (n   (%persist-u32-with-optional-ssm! seq tok-u32 lim dom workers)))
       (when (fx>= n 0)
         (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
       (if (fx> n 0) n 0))))
 
 ;; AOT Tier-3 SHA-256 KV-Cartridge Cold-Restart Spine Hydration (Charter Bench 2):
-;; hydrates ALL `floor(n-spine-tokens / tpb)` full Spine blocks directly into a
-;; fresh arena with FIPS 180-4 SHA-256 integrity verification and zero last-block
-;; drop (caller appends dynamic tail tokens >= 1 after the Spine).
+;; hydrates ALL `floor(n-spine-tokens / tpb)` full Spine blocks (plus verified
+;; `.kssm` snapshot on decoupled SSM pools) directly into a fresh arena with
+;; FIPS 180-4 SHA-256 integrity verification and zero last-block drop.
 (def (kv-disk-hydrate-cartridge! (arena : :foreign)
                                  (max-blocks : :fixnum)
                                  (tok-u32 : :u32vector)
@@ -286,8 +322,7 @@
       (let* ((t0  (now-s))
              (dom (%full-domain-key scope-key)))
         (let-values (((seq loaded)
-                      (smp-parallel-disk-hydrate-prefix!
-                        *disk-store* arena max-blocks tok-u32 lim dom 4 workers)))
+                      (%hydrate-u32-with-optional-ssm! arena max-blocks tok-u32 lim dom workers)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
               (begin
@@ -300,6 +335,7 @@
   (let ((ds *disk-store*))
     (if (not ds)
       (hash ("enabled" #f)
+            ("ssm_decoupled_cartridge" #f)
             ("used_bytes" 0)
             ("max_bytes" 0)
             ("entries" 0)
@@ -318,6 +354,7 @@
             ("smp_hydrate_waves" 0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
+            ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
             ("used_bytes" (c-kont-disk-store-used-bytes ds))
             ("max_bytes" (c-kont-disk-store-max-bytes ds))
             ("entries" (c-kont-disk-store-entry-count ds))

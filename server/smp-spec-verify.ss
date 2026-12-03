@@ -508,7 +508,8 @@
                           (when (fx> w3 1)
                             (fx-counter-add! *smp-spec-verify-waves* 1)))
                         ;; Commit each request's accepted COW prefix + optional SSM snapshot.
-                        (let ((commit-ok? #t))
+                        (let ((commit-ok? #t)
+                              (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled model) 1)))
                           (let cm ((r 0))
                             (when (and commit-ok? (fx< r num-reqs))
                               (unless (vector-ref req-unsat r)
@@ -518,20 +519,42 @@
                                        (acc     (u32vector-ref out-cnts r))
                                        (ew      (s32vector-ref eff-w r))
                                        (sc      (vector-ref scratches r))
-                                       (keep-blks (fxquotient (fx+ cur-pos acc tpb -1) tpb)))
-                                  (when (and any-ssm-drafts? (fx> ew 0)
-                                             (fx>= acc 1) (fx< acc (fx+ 1 ew)))
-                                    (let ((win-blk (fxquotient (fx+ cur-pos acc -1) tpb))
-                                          (win-row (fx+ (s32vector-ref row-off r) (fx- acc 1))))
-                                      (when (fx= (c-kont-hybrid-ssm-commit-spec-row
-                                                   model sc win-blk bctx win-row) 0)
-                                        (set! commit-ok? #f))))
-                                  (when commit-ok?
-                                    (if (%adopt-committed-fork! seq sc keep-blks)
-                                      (begin
-                                        (c-kont-seq-release-all sc)
-                                        (vector-set! scratches r #f))
-                                      (set! commit-ok? #f)))))
+                                       (sc-blks (c-kont-seq-block-count sc))
+                                       (keep-blks (fxmin sc-blks (fxquotient (fx+ cur-pos acc tpb -1) tpb)))
+                                       (partial-blks? (fx< keep-blks sc-blks))
+                                       (need-ssm-rewind?
+                                        (and any-ssm-drafts? (fx> ew 0) (fx>= acc 1)
+                                             (or (fx< acc (fx+ 1 ew))
+                                                 (and decoupled-ssm? partial-blks?))))
+                                       (win-blk (fxquotient (fx+ cur-pos acc -1) tpb))
+                                       (win-row (fx+ (s32vector-ref row-off r) (fx- acc 1))))
+                                  (if (and decoupled-ssm? partial-blks? need-ssm-rewind?)
+                                    ;; Cross-block decoupled-SSM partial fork clears `ssm_slot_id` to -1.
+                                    ;; Fork KV prefix first, release `sc` to recycle its SSM slot immediately
+                                    ;; (zero peak-slot increase), write exact `win_row` SSM state onto
+                                    ;; `committed`, then adopt atomically into `seq`.
+                                    (let ((committed (c-kont-seq-fork-prefix sc keep-blks)))
+                                      (if (not committed)
+                                        (set! commit-ok? #f)
+                                        (begin
+                                          (c-kont-seq-release-all sc)
+                                          (vector-set! scratches r #f)
+                                          (unless (and (fx> (c-kont-hybrid-ssm-commit-spec-row
+                                                              model committed win-blk bctx win-row) 0)
+                                                       (not (fx= (c-kont-seq-adopt seq committed) 0)))
+                                            (c-kont-seq-release-all committed)
+                                            (set! commit-ok? #f)))))
+                                    (begin
+                                      (when need-ssm-rewind?
+                                        (when (fx= (c-kont-hybrid-ssm-commit-spec-row
+                                                     model sc win-blk bctx win-row) 0)
+                                          (set! commit-ok? #f)))
+                                      (when commit-ok?
+                                        (if (%adopt-committed-fork! seq sc keep-blks)
+                                          (begin
+                                            (c-kont-seq-release-all sc)
+                                            (vector-set! scratches r #f))
+                                          (set! commit-ok? #f)))))))
                               (cm (fx+ r 1))))
                           (if commit-ok? num-reqs -1)))))))))))
           (lambda ()

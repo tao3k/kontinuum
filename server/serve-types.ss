@@ -52,6 +52,8 @@
         await-pinned-offload!
         abort-pinned-offload!
         release-pinned-entry!
+        prefix-stratum-publish-tokens
+        ensure-ssm-spine-headroom!
         pin-one-prefix-hash!
         pin-global-spine!
         lookup-longest-shared-prefix
@@ -649,20 +651,72 @@
       (set! ps.offload #f))
     (void)))
 
+;; Canonical stratum publication length shared across HBM Global Spine,
+;; Single-Flight prefill coalescing, Tier-3 disk cartridges, and Continuation VM.
+;; On decoupled SSM pools, `raw-tl >= tpb` aligns to exact KV-block boundaries
+;; (`floor(raw-tl / tpb) * tpb`) for zero partial-KV COW copies and Tier-3 disk
+;; cartridge parity; sub-block spines (`0 < raw-tl < tpb`) publish at exact `raw-tl`.
+(def (prefix-stratum-publish-tokens (model : :foreign) (raw-tl : :fixnum) (tpb : :fixnum))
+  => :fixnum
+  (cond
+   ((fx<= raw-tl 0) 0)
+   ((fx= (c-kont-model-ssm-decoupled model) 1)
+    (if (fx>= raw-tl (fxmax 1 tpb))
+      (c-kont-model-prefix-publish-tokens model raw-tl)
+      raw-tl))
+   (else
+    (c-kont-model-prefix-publish-tokens model raw-tl))))
+
+;; Bound decoupled SSM pool residency for pinned HBM spines via LRU eviction so
+;; cached C4 strata never starve active decoding streams on 24--32 GB hosts.
+;; Returns `#t` when at least 1 free SSM slot remains for the caller's next COW split.
+(def (ensure-ssm-spine-headroom! (st : server-state) (keep-phash : :integer))
+  => :boolean
+  (using (s st :- server-state)
+    (if (not (fx= (c-kont-model-ssm-decoupled s.model) 1))
+      #t
+      (let* ((cap (c-kont-arena-ssm-capacity s.arena))
+             (act (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
+             (reserve (fxmin (fxmax 1 (fxquotient cap 3)) (fxmax 1 (fx+ act 1)))))
+        (let evict-lp ()
+          (let ((free-now (fxmax 0 (fx- cap (c-kont-arena-ssm-live-slots s.arena)))))
+            (if (fx>= free-now reserve)
+              #t
+              (let ((vic-k #f)
+                    (vic-ps #f)
+                    (vic-ts 0))
+                (hash-for-each
+                  (lambda (k (ps :- pinned-session))
+                    (when (and (not (equal? k keep-phash)) ps.seq
+                               (or (not vic-ps) (< ps.last-access-ms vic-ts)))
+                      (set! vic-k k)
+                      (set! vic-ps ps)
+                      (set! vic-ts ps.last-access-ms)))
+                  s.spine-seqs)
+                (if vic-ps
+                  (begin
+                    (release-pinned-entry! s vic-ps #f)
+                    (hash-remove! s.spine-seqs vic-k)
+                    (evict-lp))
+                  (fx>= free-now 1))))))))))
+
 (def (pin-one-prefix-hash! (st : server-state) (req : gen-req) (phash : :integer)
                            (tok-len : :fixnum) (now : :integer))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    ;; ADR-0030 (Quint #38 & Lean Thm 137): State-aware stratum publication length & blocks.
-    ;; On SSM_SNAPSHOT, only finalized full blocks (`floor(tok_len / tpb)`) are immutable.
-    ;; On Decoupled SSM Pool, publish only full-spine boundaries (`tok-len == r.plen`)
-    ;; so `c-kont-seq-fork-prefix` preserves the exact terminal SSM slot in O(1).
+    ;; State-aware stratum publication length and blocks:
+    ;; on decoupled SSM pools, recurrent state is valid ONLY at the exact moment
+    ;; `r.prefill-pos == pub-toks` (mid-prefill chunk-clamped boundary or exact full prompt),
+    ;; preserving both GQA KV blocks and the exact terminal SSM slot via full `fork`.
     (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+           (raw-pub (if (and decoupled-ssm? (fx= tok-len r.plen))
+                      r.plen
+                      (prefix-stratum-publish-tokens s.model tok-len s.tokens-per-block)))
            (pub-toks (cond
-                      (decoupled-ssm? (if (and (fx> tok-len 0) (fx= tok-len r.plen)) tok-len 0))
-                      ((fx> tok-len 0) (c-kont-model-prefix-publish-tokens s.model tok-len))
-                      (else 0)))
+                      (decoupled-ssm?
+                       (if (and (fx> raw-pub 0) (fx= r.prefill-pos raw-pub)) raw-pub 0))
+                      (else raw-pub)))
            (keep-blks (cond
                        (decoupled-ssm?
                         (if (and (fx> pub-toks 0) r.seq) (c-kont-seq-block-count r.seq) 0))
@@ -675,22 +729,27 @@
            ((or (not existing)
                 (using (ps existing :- pinned-session)
                   (or (>= now ps.expire-ms)
+                      (and decoupled-ssm? (not (fx= (vector-length ps.pvec) pub-toks)))
                       (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
                         (not ok?)))))
             (when existing
-              (release-pinned-entry! s existing #f))
-            (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
-              (when forked
-                (hash-put! s.spine-seqs phash
-                           (make-hbm-pinned-session forked
-                                                    (subvector-prefix r.pvec pub-toks)
-                                                    phash
-                                                    (+ now ttl)
-                                                    r.producer-key
-                                                    now
-                                                    (c-kont-seq-block-count forked)
-                                                    phash
-                                                    r.gov)))))
+              (release-pinned-entry! s existing #f)
+              (hash-remove! s.spine-seqs phash))
+            (when (or (not decoupled-ssm?) (ensure-ssm-spine-headroom! s phash))
+              (let ((forked (if decoupled-ssm?
+                              (c-kont-seq-fork r.seq)
+                              (c-kont-seq-fork-prefix r.seq keep-blks))))
+                (when forked
+                  (hash-put! s.spine-seqs phash
+                             (make-hbm-pinned-session forked
+                                                      (subvector-prefix r.pvec pub-toks)
+                                                      phash
+                                                      (+ now ttl)
+                                                      r.producer-key
+                                                      now
+                                                      (c-kont-seq-block-count forked)
+                                                      phash
+                                                      r.gov))))))
            (else
             ;; Refresh TTL & LRU access timestamp on matching live global spine so session
             ;; and spine expiration stay aligned on follow-up turns.
@@ -714,18 +773,23 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let ((best #f)
-          (best-len 0))
+          (best-len 0)
+          (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1)))
       (def (consider! phash)
         (when (> phash 0)
           (let ((cand (hash-get s.spine-seqs phash)))
             (when cand
               (using (ps cand :- pinned-session)
                 (when (and (< now ps.expire-ms)
-                           (or ps.seq ps.offload))
+                           (or ps.seq (and (not decoupled-ssm?) ps.offload)))
                   (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
                     (if ok?
                       (let ((m (shared-prefix-len ps.pvec r.pvec)))
-                        (when (fx> m best-len)
+                        ;; On decoupled SSM pools, skip partial-prefix matches so a longer
+                        ;; diverged stratum never shadows a valid exact shorter stratum!
+                        (when (and (fx> m best-len)
+                                   (or (not decoupled-ssm?)
+                                       (and (fx= m (vector-length ps.pvec)) (fx< m r.plen))))
                           (set! best cand)
                           (set! best-len m)
                           (set! r.kv-admit-reason rsn)))

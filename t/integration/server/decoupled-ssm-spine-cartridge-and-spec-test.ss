@@ -1,0 +1,388 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; True-SMP Server Unit Suite: Decoupled-SSM Cross-Block Speculative Rewind,
+;;; Exact-Boundary Mid-Prefill HBM Global Spines & Tier-3 SHA-256 Disk Cartridges
+;;;   1. Cross-block decoupled-SSM speculative rewind inside `smp-exec-spec-wave-core!`:
+;;;      verifies `keep_blks < sc_blks` draft rejection preserves exact recurrent
+;;;      SSM state (literal 0-ULP parity vs `w=0` serial over subsequent steps)
+;;;      with zero peak-slot inflation and zero leaked KV/SSM slabs.
+;;;   2. Exact-boundary mid-prefill decoupled-SSM HBM Global Spine & Single-Flight
+;;;      sharing (`server/serve-types.ss`, `server/prefill-coalescer.ss`):
+;;;      verifies chunk clamping at Stratum-0/1 boundaries, exact 0-ULP follow-up
+;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
+;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
+;;;   3. Tier-3 FIPS 180-4 SHA-256 Disk KV+SSM Cartridges (`arena_disk.c` `.kssm`,
+;;;      `server/kv-disk-store.ss`, `server/continuation-vm-prefill.ss`):
+;;;      verifies cold-restart hydration of BOTH GQA KV slabs and decoupled SSM
+;;;      slot (`disk_restored = #t`, immediate HBM re-pin, literal 0-ULP parity vs
+;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
+;;;      (`corrupt_rejects >= 1`, zero leaked KV slabs, zero leaked SSM slots).
+
+(import :std/test
+        :std/os/pid
+        :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/kv-disk-store
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/smp-spec-verify
+        :tao3k/kontinuum/server/continuation-vm-prefill)
+
+(export decoupled-ssm-spine-cartridge-and-spec-test)
+
+(def (%write-mini-tok path)
+  (call-with-output-file path
+    (lambda (op)
+      (display
+        (string-append
+          "{\"added_tokens\":[{\"id\":0,\"content\":\"<|im_end|>\",\"special\":true}],"
+          "\"model\":{\"type\":\"BPE\",\"vocab\":{"
+          "\"<|im_end|>\":0,\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,"
+          "\"h\":8,\"i\":9,\"j\":10,\"k\":11,\"l\":12,\"m\":13,\"n\":14,\"o\":15,"
+          "\"p\":16,\"q\":17,\"r\":18,\"s\":19,\"t\":20,\"u\":21,\"v\":22,\"w\":23,"
+          "\"x\":24,\"y\":25,\"z\":26,\" \":27,\"0\":28,\"1\":29,\"2\":30,\"3\":31"
+          "},\"merges\":[]}}")
+        op))))
+
+(def (%mk-decoupled-ssm-env ssm-slots tpb)
+  (let* ((tok-path (string-append "/tmp/kont-dssm-tok-" (number->string (getpid)) "-"
+                                  (number->string (inexact->exact (floor (* (now-s) 1000)))) ".json"))
+         (_ (%write-mini-tok tok-path))
+         (tok (c-kont-tok-load tok-path))
+         (V (c-kont-tok-vocab-size tok))
+         (m (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 V tpb 9027))
+         (_ (when (file-exists? tok-path) (delete-file tok-path)))
+         (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
+         (bpb (c-kont-model-kv-block-bytes m))
+         (ssb (c-kont-model-ssm-pool-slot-bytes m))
+         (a (c-kont-arena-create 128 bpb))
+         (_ (check (c-kont-arena-attach-ssm-pool a ssm-slots ssb) => 0))
+         (eng (c-kont-engine-create "cpu" m a 64 128))
+         (bctx (c-kont-batch-ctx-create m 64 128))
+         (bctx-pf (c-kont-batch-ctx-create m 64 128))
+         (radix (c-kont-radix-create a 256))
+         (st (make-server-state
+               "synth-27b-decoupled-ssm" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
+               16 128 128 bpb tpb 32
+               (make-hash-table) (make-hash-table)
+               (make-live-fact-store) (create-graph-kv-store) #f
+               (make-mutex 'kont-dssm-q) (make-condition-variable 'kont-dssm-q) '()
+               (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               "audit" "native_0ulp" #t 1
+               '() '() (make-atomic-fxbox 0)
+               #f -1 #f
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (values st tok m a eng bctx bctx-pf radix)))
+
+(def (%destroy-env! tok m a eng bctx bctx-pf radix)
+  (shutdown-kv-disk-store!)
+  (c-kont-radix-destroy radix)
+  (c-kont-batch-ctx-destroy bctx-pf)
+  (c-kont-batch-ctx-destroy bctx)
+  (c-kont-engine-destroy eng)
+  (c-kont-arena-destroy a)
+  (c-kont-model-destroy m)
+  (c-kont-tok-destroy tok))
+
+(def (%rm-rf! dir)
+  (when (file-exists? dir)
+    (let ((st (file-info-type (file-info dir #f))))
+      (if (eq? st 'directory)
+        (begin
+          (for-each (lambda (e) (%rm-rf! (string-append dir "/" e)))
+                    (directory-files dir))
+          (delete-directory dir))
+        (delete-file dir)))))
+
+(def (%find-first-file-with-suffix dir suffix)
+  (let ((found #f))
+    (def (walk d)
+      (when (and (not found) (file-exists? d))
+        (for-each
+          (lambda (name)
+            (unless found
+              (let* ((p (string-append d "/" name))
+                     (ty (file-info-type (file-info p #f))))
+                (cond
+                 ((eq? ty 'directory) (walk p))
+                 ((and (fx>= (string-length name) (string-length suffix))
+                       (string=? (substring name (- (string-length name) (string-length suffix))
+                                            (string-length name))
+                                 suffix))
+                  (set! found p))))))
+          (directory-files d))))
+    (walk dir)
+    found))
+
+(def (%flip-last-byte! path)
+  (let* ((sz (file-info-size (file-info path)))
+         (buf (make-u8vector sz 0)))
+    (call-with-input-file path
+      (lambda (ip) (read-subu8vector buf 0 sz ip)))
+    (u8vector-set! buf (- sz 1) (bitwise-xor (u8vector-ref buf (- sz 1)) #xFF))
+    (call-with-output-file path
+      (lambda (op) (write-subu8vector buf 0 sz op)))))
+
+(def (%prefill-and-final-hash eng bctx seq pvec)
+  (let ((plen (vector-length pvec)))
+    (c-kont-batch-reset bctx)
+    (let lp ((i 0))
+      (when (< i plen)
+        (c-kont-batch-push-unmasked-ex bctx seq i (vector-ref pvec i) (if (= i (- plen 1)) 1 0))
+        (lp (+ i 1))))
+    (check (c-kont-engine-batch-exec eng bctx 1 2) => plen)
+    (values (c-kont-batch-result-token bctx (- plen 1))
+            (c-kont-engine-batch-logits-fnv64 eng (- plen 1)))))
+
+(def decoupled-ssm-spine-cartridge-and-spec-test
+  (test-suite "Decoupled-SSM Cross-Block Spec Rewind, Mid-Prefill Spines & Tier-3 Disk Cartridges"
+
+    (test-case "cross-block decoupled-SSM speculative rejection preserves exact 0-ULP state"
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 8 4)))
+        (try
+          (let* ((pvec '#(1 2 3 4))
+                 (seq-ref (c-kont-seq-create a 16))
+                 (seq-spc (c-kont-seq-create a 16)))
+            ;; Prefill 3 tokens `[0..2]` on both; next token at `pos=3` is the final slot of block 0 (`tpb=4`).
+            (c-kont-batch-reset bctx)
+            (for-each (lambda (i) (c-kont-batch-push-unmasked bctx seq-ref i (vector-ref pvec i))) '(0 1 2))
+            (check (c-kont-engine-batch-exec eng bctx 1 0) => 3)
+            (c-kont-batch-reset bctx)
+            (for-each (lambda (i) (c-kont-batch-push-unmasked bctx seq-spc i (vector-ref pvec i))) '(0 1 2))
+            (check (c-kont-engine-batch-exec eng bctx 1 0) => 3)
+
+            ;; Step at `pos=3` (crossing block 0 -> block 1 when `w=3` pushes `3,4,5,6`!).
+            ;; First compute serial ground truth at `pos=3`.
+            (c-kont-batch-reset bctx)
+            (c-kont-batch-push-unmasked bctx seq-ref 3 (vector-ref pvec 3))
+            (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+            (let* ((tok3-ref (c-kont-batch-result-token bctx 0))
+                   (fnv3-ref (c-kont-engine-batch-logits-fnv64 eng 0))
+                   ;; Deliberately wrong draft0 guarantees rejection (`acc=1`, `keep_blks=1 < sc_blks=2`).
+                   (bad-d0 (if (= tok3-ref 1) 2 1))
+                   (drafts (s32vector bad-d0 5 6))
+                   (descs (vector (vector seq-spc 3 (vector-ref pvec 3) drafts 0 3 #f #f -1 '() #f #f 0)))
+                   (out-toks (make-s32vector 4 -1))
+                   (out-cnts (make-u32vector 1 0))
+                   (out-ew   (make-u32vector 1 0))
+                   (out-h    (make-u64vector 4 0))
+                   (out-clps (make-f64vector 4 0.0))
+                   (out-tc   (make-s32vector 4 0))
+                   (out-tids (make-s32vector 80 0))
+                   (out-tlps (make-f64vector 80 0.0)))
+              (check (smp-exec-spec-wave-core!
+                       eng m bctx tok 32 128 #f descs 0 1 #t 4
+                       out-toks out-cnts out-ew out-h out-clps out-tc out-tids out-tlps 1)
+                     => 1)
+              (check (u32vector-ref out-cnts 0) => 1)
+              (check (s32vector-ref out-toks 0) => tok3-ref)
+              (check (u64vector-ref out-h 0) => fnv3-ref)
+              ;; Now advance 8 more autoregressive tokens on BOTH and verify literal 0-ULP parity!
+              (let lp ((step 0) (pos 4) (last-ref tok3-ref) (last-spc (s32vector-ref out-toks 0)))
+                (when (< step 8)
+                  (c-kont-batch-reset bctx)
+                  (c-kont-batch-push-unmasked bctx seq-ref pos last-ref)
+                  (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                  (let ((tr (c-kont-batch-result-token bctx 0))
+                        (hr (c-kont-engine-batch-logits-fnv64 eng 0)))
+                    (c-kont-batch-reset bctx)
+                    (c-kont-batch-push-unmasked bctx seq-spc pos last-spc)
+                    (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                    (let ((ts (c-kont-batch-result-token bctx 0))
+                          (hs (c-kont-engine-batch-logits-fnv64 eng 0)))
+                      (check ts => tr)
+                      (check hs => hr)
+                      (lp (+ step 1) (+ pos 1) tr ts))))))
+            (c-kont-seq-release-all seq-ref)
+            (c-kont-seq-release-all seq-spc)
+            (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0))
+          (finally (%destroy-env! tok m a eng bctx bctx-pf radix)))))
+
+    (test-case "mid-prefill decoupled-SSM HBM Global Spine clamping, exact 0-ULP hit, diverged fallback & LRU headroom"
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 5 4)))
+        (try
+          (reset-prefill-coalescer-state!)
+          (let* ((s0 "abcdefgh")
+                 (s1 "ijklmnop")
+                 (p1 (string-append s0 s1 "qrstuv"))
+                 (p2 (string-append s0 s1 "wxyz012"))
+                 (p3 (string-append s0 "zzzzzzzz" "0123"))
+                 (c4-1 (hash ("spine_hash" 11001) ("spine_char_len" 16)
+                             ("stratum_prefixes" (list (hash ("hash" 10001) ("char_len" 8))
+                                                       (hash ("hash" 11001) ("char_len" 16))))))
+                 (c4-2 (hash ("spine_hash" 11001) ("spine_char_len" 16)
+                             ("stratum_prefixes" (list (hash ("hash" 10001) ("char_len" 8))
+                                                       (hash ("hash" 11001) ("char_len" 16))))))
+                 (c4-3 (hash ("spine_hash" 11001) ("spine_char_len" 16)
+                             ("stratum_prefixes" (list (hash ("hash" 10001) ("char_len" 8))
+                                                       (hash ("hash" 11001) ("char_len" 16)))))))
+            (let-values (((r1 _pl1) (build-gen-req st "r1" p1 2 #f #f #f #f #f #f c4-1 "1:0:1:4" 0 1 0 #t #f)))
+              (admit-req-single-flight! st r1)
+              ;; Run coalesced prefill waves for r1: must halt at exact `prefill-pos=8` then `16`, pinning BOTH!
+              (let ((stops '()))
+                (let lp ((act (list r1)))
+                  (when (and (pair? act) (< (gen-req-prefill-pos r1) (gen-req-plen r1)))
+                    (let-values (((ents rows _any tkt act2)
+                                  (stage-coalesced-prefill-wave! st act (lambda (_s _r _why) (void)))))
+                      (if tkt
+                        (let ((act3 (retire-coalesced-prefill-wave!
+                                      st ents rows tkt act2 0
+                                      (lambda (_s _r _why) (void))
+                                      (lambda (_s _r) (void)))))
+                          (set! stops (cons (gen-req-prefill-pos r1) stops))
+                          (lp act3))
+                        (lp act2)))))
+                (check (and (member 8 stops) #t) => #t)
+                (check (and (member 16 stops) #t) => #t)
+                (check (hash-key? (server-state-spine-seqs st) 10001) => #t)
+                (check (hash-key? (server-state-spine-seqs st) 11001) => #t))
+              (reclaim-req-resources! r1))
+
+            ;; Request 2 shares Stratum-1 (16 tokens) -> MUST hit HBM Global Spine (`ttl_cached = 16`) & match cold 0-ULP!
+            (let-values (((r2-warm _pl2) (build-gen-req st "r2w" p2 2 #f #f #f #f #f #f c4-2 "1:0:1:4" 0 1 0 #t #f))
+                         ((r2-cold _pl2c) (build-gen-req st "r2c" p2 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #t)))
+              (admit-req! st r2-warm)
+              (check (gen-req-global-spine-hit? r2-warm) => #t)
+              (check (gen-req-ttl-cached r2-warm) => 16)
+              ;; Finish remaining tail `[16 .. plen-1]` on r2-warm vs full cold prefill on r2-cold.
+              (let ((pv (gen-req-pvec r2-warm)) (pl (gen-req-plen r2-warm)))
+                (c-kont-batch-reset bctx)
+                (let lp ((i 16))
+                  (when (< i pl)
+                    (c-kont-batch-push-unmasked-ex bctx (gen-req-seq r2-warm) i (vector-ref pv i)
+                                                   (if (= i (- pl 1)) 1 0))
+                    (lp (+ i 1))))
+                (check (c-kont-engine-batch-exec eng bctx 1 2) => (- pl 16))
+                (let ((w-tok (c-kont-batch-result-token bctx (- pl 17)))
+                      (w-fnv (c-kont-engine-batch-logits-fnv64 eng (- pl 17))))
+                  (admit-req! st r2-cold)
+                  (let-values (((c-tok c-fnv) (%prefill-and-final-hash eng bctx (gen-req-seq r2-cold) pv)))
+                    (check w-tok => c-tok)
+                    (check w-fnv => c-fnv))))
+              (reclaim-req-resources! r2-warm)
+              (reclaim-req-resources! r2-cold))
+
+            ;; Request 3 diverges inside Stratum-1 (at pos 8) -> MUST NOT match Stratum-1, MUST hit exact Stratum-0 (8 tok)!
+            (let-values (((r3-warm _pl3) (build-gen-req st "r3w" p3 2 #f #f #f #f #f #f c4-3 "1:0:1:4" 0 1 0 #t #f))
+                         ((r3-cold _pl3c) (build-gen-req st "r3c" p3 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #t)))
+              (admit-req! st r3-warm)
+              (check (gen-req-global-spine-hit? r3-warm) => #t)
+              (check (gen-req-ttl-cached r3-warm) => 8)
+              (let ((pv (gen-req-pvec r3-warm)) (pl (gen-req-plen r3-warm)))
+                (c-kont-batch-reset bctx)
+                (let lp ((i 8))
+                  (when (< i pl)
+                    (c-kont-batch-push-unmasked-ex bctx (gen-req-seq r3-warm) i (vector-ref pv i)
+                                                   (if (= i (- pl 1)) 1 0))
+                    (lp (+ i 1))))
+                (check (c-kont-engine-batch-exec eng bctx 1 2) => (- pl 8))
+                (let ((w-tok (c-kont-batch-result-token bctx (- pl 9)))
+                      (w-fnv (c-kont-engine-batch-logits-fnv64 eng (- pl 9))))
+                  (admit-req! st r3-cold)
+                  (let-values (((c-tok c-fnv) (%prefill-and-final-hash eng bctx (gen-req-seq r3-cold) pv)))
+                    (check w-tok => c-tok)
+                    (check w-fnv => c-fnv))))
+              (reclaim-req-resources! r3-warm)
+              (reclaim-req-resources! r3-cold))
+
+            ;; Clean sweep releases all pinned KV slabs and SSM slots (0 leaks).
+            (sweep-global-spines! st (now-ms) #t)
+            (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0))
+          (finally (%destroy-env! tok m a eng bctx bctx-pf radix)))))
+
+    (test-case "Tier-3 SHA-256 decoupled-SSM disk cartridge cold-restart hydration & fail-closed .kssm tamper rejection"
+      (let* ((disk-dir (string-append "/tmp/kont-dssm-disk-" (number->string (getpid)))))
+        (%rm-rf! disk-dir)
+        (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 8 4)))
+          (try
+            (check (configure-kv-disk-store! st disk-dir 64 #f) => #t)
+            (check (hash-ref (kv-disk-store-metrics) "ssm_decoupled_cartridge") => #t)
+            (let* ((prompt "abcdefghijklmnopqrstuv")
+                   (pvec (encode-to-vector tok prompt))
+                   (plen (vector-length pvec))
+                   (scope (default-kv-scope "1:0:1:4"))
+                   (c4 (hash ("spine_hash" 22001) ("spine_char_len" 16)
+                             ("stratum_prefixes" (list (hash ("hash" 22001) ("char_len" 16)))))))
+              ;; 1. Cold Continuation VM shared-prefix acquisition -> persists `.kslab` + `.kssm` to Tier-3 disk!
+              (let-values (((seq-cold c0 p0 sh0 dr0 _np0)
+                            (vm-acquire-shared-prefix-seq! st prompt pvec plen c4 "1:0:1:4" scope 32 #t)))
+                (check c0 => 0)
+                (check sh0 => #f)
+                (check dr0 => #f)
+                (c-kont-batch-reset bctx)
+                (c-kont-batch-push-unmasked bctx seq-cold (- plen 1) (vector-ref pvec (- plen 1)))
+                (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                (let ((ref-tok (c-kont-batch-result-token bctx 0))
+                      (ref-fnv (c-kont-engine-batch-logits-fnv64 eng 0)))
+                  (c-kont-seq-release-all seq-cold)
+
+                  ;; Verify `.kssm` cartridge file actually exists on disk!
+                  (let ((kssm-path (%find-first-file-with-suffix disk-dir ".kssm")))
+                    (check (string? kssm-path) => #t)
+
+                    ;; 2. Simulate COLD SERVER RESTART: wipe all HBM spines & reopen disk store from disk!
+                    (sweep-global-spines! st (now-ms) #t)
+                    (check (c-kont-arena-live-blocks a) => 0)
+                    (check (c-kont-arena-ssm-live-slots a) => 0)
+                    (shutdown-kv-disk-store!)
+                    (check (configure-kv-disk-store! st disk-dir 64 #f) => #t)
+
+                    ;; 3. Hydrate via Continuation VM -> MUST hit Tier-3 `.kslab`+`.kssm` (`disk-restored=#t`, 16 tok)
+                    ;;    AND re-pin into HBM AND produce literal 0-ULP exact logits!
+                    (let-values (((seq-hyd c1 p1 sh1 dr1 _np1)
+                                  (vm-acquire-shared-prefix-seq! st prompt pvec plen c4 "1:0:1:4" scope 32 #t)))
+                      (check dr1 => #t)
+                      (check c1 => 16)
+                      (check p1 => (- plen 1 16))
+                      (c-kont-batch-reset bctx)
+                      (c-kont-batch-push-unmasked bctx seq-hyd (- plen 1) (vector-ref pvec (- plen 1)))
+                      (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                      (check (c-kont-batch-result-token bctx 0) => ref-tok)
+                      (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)
+                      (c-kont-seq-release-all seq-hyd))
+
+                    ;; 4. Follow-up call MUST hit freshly re-pinned HBM Global Spine (`spine-hit?=#t`, `disk-restored?=#f`)!
+                    (let-values (((seq-hbm c2 _p2 sh2 dr2 _np2)
+                                  (vm-acquire-shared-prefix-seq! st prompt pvec plen c4 "1:0:1:4" scope 32 #t)))
+                      (check sh2 => #t)
+                      (check dr2 => #f)
+                      (check c2 => 16)
+                      (c-kont-batch-reset bctx)
+                      (c-kont-batch-push-unmasked bctx seq-hbm (- plen 1) (vector-ref pvec (- plen 1)))
+                      (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                      (check (c-kont-batch-result-token bctx 0) => ref-tok)
+                      (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)
+                      (c-kont-seq-release-all seq-hbm))
+
+                    ;; 5. Adversarial 1-byte `.kssm` corruption -> MUST fail closed (`dseq=#f`), increment
+                    ;;    `corrupt_rejects`, and release ALL KV slabs & SSM slots with ZERO leak!
+                    (sweep-global-spines! st (now-ms) #t)
+                    (shutdown-kv-disk-store!)
+                    (%flip-last-byte! kssm-path)
+                    (check (configure-kv-disk-store! st disk-dir 64 #f) => #t)
+                    (let-values (((dseq dblk _dms)
+                                  (kv-disk-restore-prefix! a 32 pvec plen (kv-scope-composite-scope-key scope))))
+                      (check dseq => #f)
+                      (check dblk => 0)
+                      (check (>= (hash-ref (kv-disk-store-metrics) "corrupt_rejects") 1) => #t)
+                      (check (c-kont-arena-live-blocks a) => 0)
+                      (check (c-kont-arena-ssm-live-slots a) => 0))))))
+            (finally
+              (%destroy-env! tok m a eng bctx bctx-pf radix)
+              (%rm-rf! disk-dir))))))))

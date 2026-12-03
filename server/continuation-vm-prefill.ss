@@ -97,17 +97,22 @@
     out))
 
 (def (%vm-pin-one-spine! (s : server-state) (seq : :foreign) (pvec : :vector)
-                         (phash : :integer) (tok-len : :fixnum)
+                         (phash : :integer) (tok-len : :fixnum) (cur-pos : :fixnum)
                          (producer-key : :string) (scope : kv-scope)
                          (ttl-ms : :fixnum) (now : :integer))
   => :fixnum
   (if (or (<= phash 0) (fx<= tok-len 0))
     0
-    (let* ((pub-toks (c-kont-model-prefix-publish-tokens s.model tok-len))
-           (keep-blks (if (fx> pub-toks 0)
-                        (c-kont-model-prefix-keep-blocks s.model pub-toks)
-                        0))
-           (avail-blks (c-kont-seq-block-count seq)))
+    (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+           (raw-pub (prefix-stratum-publish-tokens s.model tok-len s.tokens-per-block))
+           (pub-toks (if decoupled-ssm?
+                       (if (and (fx> raw-pub 0) (fx= cur-pos raw-pub)) raw-pub 0)
+                       raw-pub))
+           (avail-blks (c-kont-seq-block-count seq))
+           (keep-blks (cond
+                       ((fx<= pub-toks 0) 0)
+                       (decoupled-ssm? avail-blks)
+                       (else (c-kont-model-prefix-keep-blocks s.model pub-toks)))))
       (if (or (fx<= keep-blks 0) (fx> keep-blks avail-blks))
         0
         (let ((existing (hash-get s.spine-seqs phash)))
@@ -115,6 +120,7 @@
            ((and existing
                  (using (ps existing :- pinned-session)
                    (and (< now ps.expire-ms)
+                        (or (not decoupled-ssm?) (fx= (vector-length ps.pvec) pub-toks))
                         (let-values (((ok? _r) (kv-scope-admit-prefix ps.gov scope "" "" #f))) ok?)
                         ps.seq)))
             (using (ps existing :- pinned-session)
@@ -125,28 +131,33 @@
             (when existing
               (release-pinned-entry! s existing #f)
               (hash-remove! s.spine-seqs phash))
-            (let ((forked (c-kont-seq-fork-prefix seq keep-blks)))
-              (if (not forked)
-                0
-                (let ((blks (c-kont-seq-block-count forked)))
-                  (hash-put! s.spine-seqs phash
-                             (make-hbm-pinned-session
-                               forked
-                               (%vector-prefix-copy pvec pub-toks)
-                               phash
-                               (+ now ttl-ms)
-                               producer-key
-                               now
-                               blks
-                               phash
-                               scope))
-                  blks))))))))))
+            (if (and decoupled-ssm? (not (ensure-ssm-spine-headroom! s phash)))
+              0
+              (let ((forked (if decoupled-ssm?
+                              (c-kont-seq-fork seq)
+                              (c-kont-seq-fork-prefix seq keep-blks))))
+                (if (not forked)
+                  0
+                  (let ((blks (c-kont-seq-block-count forked)))
+                    (hash-put! s.spine-seqs phash
+                               (make-hbm-pinned-session
+                                 forked
+                                 (%vector-prefix-copy pvec pub-toks)
+                                 phash
+                                 (+ now ttl-ms)
+                                 producer-key
+                                 now
+                                 blks
+                                 phash
+                                 scope))
+                    blks)))))))))))
 
-(def (%vm-lookup-hbm-spine (s : server-state) (pvec : :vector)
+(def (%vm-lookup-hbm-spine (s : server-state) (pvec : :vector) (plen : :fixnum)
                            (spine-hash : :integer) (prefix-entries : :list)
                            (scope : kv-scope) (now : :integer))
   (let ((best #f)
-        (best-len 0))
+        (best-len 0)
+        (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1)))
     (def (consider! phash)
       (when (> phash 0)
         (let ((cand (hash-get s.spine-seqs phash)))
@@ -156,18 +167,50 @@
                 (let-values (((ok? _r) (kv-scope-admit-prefix ps.gov scope "" "" #f)))
                   (when ok?
                     (let ((m (shared-prefix-len ps.pvec pvec)))
-                      (when (fx> m best-len)
+                      (when (and (fx> m best-len)
+                                 (or (not decoupled-ssm?)
+                                     (and (fx= m (vector-length ps.pvec)) (fx< m plen))))
                         (set! best cand)
                         (set! best-len m)))))))))))
     (for-each (lambda (e) (when (pair? e) (consider! (car e)))) prefix-entries)
     (consider! spine-hash)
     (values best best-len)))
 
+(def (%vm-sorted-strata (s : server-state) (s-hash : :integer) (s-tlen : :fixnum)
+                        (p-entries : :list) (max-tok : :fixnum))
+  => :list
+  (let ((raw '()))
+    (def (add! ph tl)
+      (let ((ptl (prefix-stratum-publish-tokens s.model tl s.tokens-per-block)))
+        (when (and (> ph 0) (fx> ptl 0) (fx<= ptl max-tok))
+          (unless (let dup? ((xs raw :- :list))
+                    => :boolean
+                    (cond ((null? xs) #f)
+                          ((= (caar xs) ph) #t)
+                          (else (dup? (cdr xs)))))
+            (set! raw (cons (cons ph ptl) raw))))))
+    (for-each (lambda (e) (when (pair? e) (add! (car e) (:- (cdr e) :fixnum)))) p-entries)
+    (when (and (> s-hash 0) (fx> s-tlen 0))
+      (add! s-hash s-tlen))
+    (let slp ((xs raw :- :list) (acc '() :- :list))
+      => :list
+      (if (null? xs)
+        acc
+        (let* ((it (car xs))
+               (tl (:- (cdr it) :fixnum)))
+          (slp (cdr xs)
+               (let ins ((ys acc :- :list))
+                 => :list
+                 (if (or (null? ys) (fx< tl (:- (cdar ys) :fixnum)))
+                   (cons it ys)
+                   (cons (car ys) (ins (cdr ys)))))))))))
+
 ;; Stage 1 prefix acquisition for Continuation VM & 0-ULP RLVR:
 ;; probes HBM Global Spine (`s.spine-seqs`) and Tier-3 SHA-256 Disk Cartridge
-;; (`kv-disk-restore-prefix!`), prefills ONLY the uncached delta `[cached..plen-2]`,
-;; and pins newly materialized C4 spines into HBM + Tier-3 Disk for subsequent
-;; `inference_program` / `rlvr_rollout` calls.
+;; (`kv-disk-restore-prefix!`, including `.kssm` decoupled SSM snapshots),
+;; prefills ONLY the uncached delta `[cached..plen-2]` (halting at exact stratum
+;; boundaries on decoupled SSM pools to pin exact recurrent states in O(1)),
+;; and pins newly materialized C4 spines into HBM + Tier-3 Disk.
 ;; Returns `(values work-seq cached-toks prefilled-toks spine-hit? disk-restored? net-pinned-slabs)`.
 (def (vm-acquire-shared-prefix-seq! (s : server-state)
                                     (prompt-str : :string)
@@ -191,7 +234,9 @@
          (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
          (has-c4? (or (and (> s-hash 0) (fx> s-tlen 0)) (pair? p-entries)))
          (ttl-ms 600000)
+         (end-pos (fx- plen 1))
          (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+         (strata (if has-c4? (%vm-sorted-strata s s-hash s-tlen p-entries end-pos) '()))
          ;; Step 1A-1C: atomic micro-quantum probe of HBM Global Spine & Tier-3 Disk Cartridge
          (probe-res
           (:- (vm-run-quantum! s direct?
@@ -200,10 +245,11 @@
                         (cached-toks 0)
                         (spine-hit? #f)
                         (disk-restored? #f)
-                        (hbm-blks-out 0))
+                        (hbm-blks-out 0)
+                        (hyd-pin-mx 0))
                     (let-values (((best-ps best-lcp)
                                   (if has-c4?
-                                    (%vm-lookup-hbm-spine s pvec-safe s-hash p-entries scope now)
+                                    (%vm-lookup-hbm-spine s pvec-safe plen s-hash p-entries scope now)
                                     (values #f 0))))
                       (let* ((decoupled-ok?
                               (and decoupled-ssm? best-ps
@@ -222,10 +268,11 @@
                                            0))
                                         ((fx> hbm-start 0) (c-kont-model-prefix-keep-blocks s.model hbm-start))
                                         (else 0)))
-                             (target-toks (if (and (> s-hash 0) (fx> s-tlen 0))
-                                            (fxmin (fx- plen 1) (c-kont-model-prefix-publish-tokens s.model s-tlen))
-                                            0))
-                             (probe-disk? (and has-c4? (not decoupled-ssm?) (kv-disk-store-enabled?)
+                             (target-toks
+                              (let lp ((xs strata :- :list) (mx 0 :- :fixnum))
+                                => :fixnum
+                                (if (null? xs) mx (lp (cdr xs) (fxmax mx (:- (cdar xs) :fixnum))))))
+                             (probe-disk? (and has-c4? (kv-disk-store-enabled?)
                                                (fx> plen s.tokens-per-block)
                                                (or (fx= hbm-start 0)
                                                    (and (fx> target-toks hbm-start)
@@ -243,11 +290,24 @@
                                   (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                                   (atomic-fxbox-fetch-add! %vm-disk-hydrations 1 (memory-order relaxed))
                                   (atomic-fxbox-fetch-add! %vm-spine-cached-tokens dtoks (memory-order relaxed))
-                                  (record-disk-cartridge-hit! dtoks))
+                                  (record-disk-cartridge-hit! dtoks)
+                                  ;; Immediately re-pin exact hydrated stratum in HBM on decoupled SSM
+                                  ;; before tail prefill mutates `work-seq`'s recurrent SSM slot.
+                                  (when decoupled-ssm?
+                                    (for-each
+                                      (lambda (e)
+                                        (when (fx= (:- (cdr e) :fixnum) dtoks)
+                                          (let ((pb (%vm-pin-one-spine!
+                                                      s dseq pvec-safe (car e) dtoks dtoks
+                                                      producer-key scope ttl-ms now)))
+                                            (when (fx> pb hyd-pin-mx) (set! hyd-pin-mx pb)))))
+                                      strata)))
                                 (when dseq (c-kont-seq-release-all dseq))))))
                         (when (and (not work-seq) best-ps (fx> hbm-start 0) (fx> hbm-blks 0))
                           (using (ps best-ps :- pinned-session)
-                            (let ((forked (c-kont-seq-fork-prefix ps.seq hbm-blks)))
+                            (let ((forked (if decoupled-ssm?
+                                            (c-kont-seq-fork ps.seq)
+                                            (c-kont-seq-fork-prefix ps.seq hbm-blks))))
                               (when forked
                                 (set! work-seq forked)
                                 (set! cached-toks hbm-start)
@@ -259,42 +319,86 @@
                         (unless work-seq
                           (set! work-seq (c-kont-seq-create s.arena max-blks))
                           (set! cached-toks 0))))
-                    (vector work-seq cached-toks spine-hit? disk-restored? hbm-blks-out))))
+                    (vector work-seq cached-toks spine-hit? disk-restored? hbm-blks-out hyd-pin-mx))))
               :vector))
          (work-seq (vector-ref probe-res 0))
          (cached-toks (:- (vector-ref probe-res 1) :fixnum))
          (spine-hit? (:- (vector-ref probe-res 2) :boolean))
          (disk-restored? (:- (vector-ref probe-res 3) :boolean))
          (hbm-blks (:- (vector-ref probe-res 4) :fixnum))
-         (end-pos (fx- plen 1)))
-    ;; Chunked cooperative prefill of ONLY `[cached-toks .. plen-2]` (yields every <= 64 tok!)
-    (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cached-toks end-pos direct?))
-      (when work-seq
-        (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
-      (error "Continuation VM shared-prefix prefill failed" cached-toks plen))
-    ;; Pin C4 Spine(s) into HBM Global Spine & Tier-3 Disk Cartridge (0 extra slabs on hit!)
-    (let* ((max-new-pin-blks
-            (if (not has-c4?)
-              0
-              (:- (vm-run-quantum! s direct?
-                    (lambda ()
-                      (let ((mx 0))
-                        (when (and (> s-hash 0) (fx> s-tlen 0))
-                          (let ((pb (%vm-pin-one-spine! s work-seq pvec-safe s-hash s-tlen producer-key scope ttl-ms now)))
-                            (when (fx> pb mx) (set! mx pb))))
-                        (for-each
-                          (lambda (e)
-                            (when (pair? e)
-                              (let ((pb (%vm-pin-one-spine! s work-seq pvec-safe (car e) (cdr e) producer-key scope ttl-ms now)))
-                                (when (fx> pb mx) (set! mx pb)))))
-                          p-entries)
-                        (when (and (not decoupled-ssm?) (kv-disk-store-enabled?) (fx>= plen s.tokens-per-block))
-                          (let ((written (kv-disk-persist-prefix! work-seq pvec-safe plen scope-key)))
-                            (when (fx> written 0)
-                              (record-disk-cartridge-persist!))))
-                        mx)))
-                  :fixnum)))
-           (shared-hbm-blks (if spine-hit? hbm-blks 0))
+         (hyd-pin-mx (:- (vector-ref probe-res 5) :fixnum))
+         (max-new-pin-blks hyd-pin-mx))
+    ;; Chunked cooperative prefill of ONLY `[cached-toks .. plen-2]` (yields every <= 64 tok!).
+    ;; On decoupled SSM pools, halt at each uncached C4 stratum boundary `ptl` to pin the
+    ;; exact recurrent state in O(1) HBM + Tier-3 SHA-256 `.kslab`/`.kssm` disk cartridge.
+    (if (and decoupled-ssm? (pair? strata))
+      (let seg-lp ((cur cached-toks :- :fixnum) (rem strata :- :list))
+        (cond
+         ((null? rem)
+          (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cur end-pos direct?))
+            (when work-seq
+              (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+            (error "Continuation VM shared-prefix tail prefill failed" cur plen)))
+         ((fx<= (:- (cdar rem) :fixnum) cur)
+          (seg-lp cur (cdr rem)))
+         (else
+          (let ((stop-tl (:- (cdar rem) :fixnum)))
+            (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cur stop-tl direct?))
+              (when work-seq
+                (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+              (error "Continuation VM decoupled-SSM stratum prefill failed" cur stop-tl))
+            (let ((pb (:- (vm-run-quantum! s direct?
+                            (lambda ()
+                              (let ((mx 0))
+                                (let plp ((xs rem :- :list))
+                                  (when (and (pair? xs) (fx= (:- (cdar xs) :fixnum) stop-tl))
+                                    (let ((b (%vm-pin-one-spine!
+                                               s work-seq pvec-safe (caar xs) stop-tl stop-tl
+                                               producer-key scope ttl-ms now)))
+                                      (when (fx> b mx) (set! mx b)))
+                                    (plp (cdr xs))))
+                                (when (and (kv-disk-store-enabled?)
+                                           (fx>= stop-tl s.tokens-per-block)
+                                           (fx= (fxmodulo stop-tl s.tokens-per-block) 0))
+                                  (let ((written (kv-disk-persist-prefix!
+                                                   work-seq pvec-safe stop-tl scope-key)))
+                                    (when (fx> written 0)
+                                      (record-disk-cartridge-persist!))))
+                                mx)))
+                          :fixnum)))
+              (when (fx> pb max-new-pin-blks) (set! max-new-pin-blks pb)))
+            (let skip ((xs rem :- :list))
+              (if (and (pair? xs) (fx= (:- (cdar xs) :fixnum) stop-tl))
+                (skip (cdr xs))
+                (seg-lp stop-tl xs)))))))
+      (begin
+        (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cached-toks end-pos direct?))
+          (when work-seq
+            (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+          (error "Continuation VM shared-prefix prefill failed" cached-toks plen))
+        (when (and has-c4? (not decoupled-ssm?))
+          (let ((pb (:- (vm-run-quantum! s direct?
+                          (lambda ()
+                            (let ((mx 0))
+                              (when (and (> s-hash 0) (fx> s-tlen 0))
+                                (let ((b (%vm-pin-one-spine! s work-seq pvec-safe s-hash s-tlen end-pos
+                                                             producer-key scope ttl-ms now)))
+                                  (when (fx> b mx) (set! mx b))))
+                              (for-each
+                                (lambda (e)
+                                  (when (pair? e)
+                                    (let ((b (%vm-pin-one-spine! s work-seq pvec-safe (car e) (cdr e) end-pos
+                                                                 producer-key scope ttl-ms now)))
+                                      (when (fx> b mx) (set! mx b)))))
+                                p-entries)
+                              (when (and (kv-disk-store-enabled?) (fx>= plen s.tokens-per-block))
+                                (let ((written (kv-disk-persist-prefix! work-seq pvec-safe plen scope-key)))
+                                  (when (fx> written 0)
+                                    (record-disk-cartridge-persist!))))
+                              mx)))
+                        :fixnum)))
+            (when (fx> pb max-new-pin-blks) (set! max-new-pin-blks pb))))))
+    (let* ((shared-hbm-blks (if spine-hit? hbm-blks 0))
            (newly-pinned (fxmax 0 (fx- max-new-pin-blks shared-hbm-blks)))
            (prefilled-toks (fxmax 0 (fx- end-pos cached-toks))))
       (values work-seq cached-toks prefilled-toks spine-hit? disk-restored? newly-pinned))))

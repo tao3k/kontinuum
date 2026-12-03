@@ -90,6 +90,7 @@ static uint32_t key_bucket(const uint8_t key[32]) {
 
 typedef struct kont_disk_entry {
     uint8_t                 key[32];
+    uint8_t                 is_ssm;
     uint64_t                file_bytes;
     int64_t                 mtime_sec;
     struct kont_disk_entry *hash_next;
@@ -145,16 +146,17 @@ static int make_dirs_recursive(const char *path) {
     return make_dir_if_needed(tmp);
 }
 
-static void build_slab_path(const kont_disk_store_t *ds, const uint8_t key[32],
-                            char out_dir[KONT_DISK_PATH_MAX],
-                            char out_path[KONT_DISK_PATH_MAX]) {
+static void build_entry_path(const kont_disk_store_t *ds, const uint8_t key[32],
+                             uint8_t is_ssm,
+                             char out_dir[KONT_DISK_PATH_MAX],
+                             char out_path[KONT_DISK_PATH_MAX]) {
     char hex[65];
     key_to_hex64(key, hex);
     if (out_dir) {
         snprintf(out_dir, KONT_DISK_PATH_MAX, "%s/%c%c", ds->root_dir, hex[0], hex[1]);
     }
-    snprintf(out_path, KONT_DISK_PATH_MAX, "%s/%c%c/%s.kslab",
-             ds->root_dir, hex[0], hex[1], hex);
+    snprintf(out_path, KONT_DISK_PATH_MAX, "%s/%c%c/%s.%s",
+             ds->root_dir, hex[0], hex[1], hex, is_ssm ? "kssm" : "kslab");
 }
 
 static void lru_unlink(kont_disk_store_t *ds, kont_disk_entry_t *e) {
@@ -174,10 +176,11 @@ static void lru_push_front(kont_disk_store_t *ds, kont_disk_entry_t *e) {
     ds->lru_head = e;
 }
 
-static kont_disk_entry_t *index_find_locked(kont_disk_store_t *ds, const uint8_t key[32]) {
+static kont_disk_entry_t *index_find_locked(kont_disk_store_t *ds, const uint8_t key[32],
+                                            uint8_t is_ssm) {
     uint32_t b = key_bucket(key);
     for (kont_disk_entry_t *e = ds->buckets[b]; e; e = e->hash_next) {
-        if (memcmp(e->key, key, 32u) == 0) return e;
+        if (e->is_ssm == is_ssm && memcmp(e->key, key, 32u) == 0) return e;
     }
     return NULL;
 }
@@ -203,7 +206,7 @@ static void evict_until_budget_locked(kont_disk_store_t *ds, uint64_t reserve_by
     while (ds->lru_tail && ds->used_bytes + reserve_bytes > ds->max_bytes) {
         kont_disk_entry_t *victim = ds->lru_tail;
         char path[KONT_DISK_PATH_MAX];
-        build_slab_path(ds, victim->key, NULL, path);
+        build_entry_path(ds, victim->key, victim->is_ssm, NULL, path);
         (void)unlink(path);
         index_remove_locked(ds, victim);
         atomic_fetch_add_explicit(&ds->evictions, 1ULL, memory_order_relaxed);
@@ -245,7 +248,10 @@ static void scan_existing_locked(kont_disk_store_t *ds) {
         while ((fe = readdir(sdir)) != NULL) {
             const char *fn = fe->d_name;
             size_t flen = strlen(fn);
-            if (flen != 70u || strcmp(fn + 64u, ".kslab") != 0) continue;
+            uint8_t is_ssm = 0u;
+            if (flen == 70u && strcmp(fn + 64u, ".kslab") == 0) is_ssm = 0u;
+            else if (flen == 69u && strcmp(fn + 64u, ".kssm") == 0) is_ssm = 1u;
+            else continue;
             uint8_t key[32];
             if (!hex64_to_key(fn, key)) continue;
             char fpath[KONT_DISK_PATH_MAX];
@@ -263,6 +269,7 @@ static void scan_existing_locked(kont_disk_store_t *ds) {
             kont_disk_entry_t *e = (kont_disk_entry_t *)calloc(1u, sizeof(*e));
             if (!e) continue;
             memcpy(e->key, key, 32u);
+            e->is_ssm = is_ssm;
             e->file_bytes = (uint64_t)st.st_size;
             e->mtime_sec = (int64_t)st.st_mtime;
             found[count++] = e;
@@ -276,7 +283,7 @@ static void scan_existing_locked(kont_disk_store_t *ds) {
         /* Insert oldest first at front so newest ends up at lru_head (MRU) and oldest at lru_tail (LRU). */
         for (size_t i = 0u; i < count; ++i) {
             kont_disk_entry_t *e = found[i];
-            if (index_find_locked(ds, e->key)) {
+            if (index_find_locked(ds, e->key, e->is_ssm)) {
                 free(e);
                 continue;
             }
@@ -323,6 +330,17 @@ static void advance_merkle_block_key(const uint8_t prev_h[32], uint32_t blk_idx,
         kont_sha256_update_le32(&ctx, blk_tokens[i]);
     }
     kont_sha256_final(&ctx, next_h);
+}
+
+static void compute_ssm_slot_key(const uint8_t kv_key[32], uint32_t ssm_slot_bytes,
+                                 uint8_t out_key[32]) {
+    static const char TAG[] = "KONT_SSM_SLOT_V1";
+    kont_sha256_ctx_t ctx;
+    kont_sha256_init(&ctx);
+    kont_sha256_update(&ctx, (const uint8_t *)TAG, 16u);
+    kont_sha256_update(&ctx, kv_key, 32u);
+    kont_sha256_update_le32(&ctx, ssm_slot_bytes);
+    kont_sha256_final(&ctx, out_key);
 }
 
 static int write_all_fd(int fd, const uint8_t *buf, size_t len) {
@@ -413,14 +431,17 @@ void kont_disk_store_destroy(kont_disk_store_t *ds) {
     free(ds);
 }
 
-/* Single-block lock-minimized persist: returns 1 if written, 0 on dedup skip, -1 on error. */
-static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *slab_ptr,
-                                        const uint8_t key[32]) {
-    uint64_t file_bytes = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)ds->bytes_per_block;
-    if (file_bytes > ds->max_bytes) return 0;
+/* Single-blob lock-minimized persist (`.kslab` KV block or `.kssm` decoupled SSM slot).
+ * Returns 1 if written, 0 on dedup skip or over-budget, -1 on I/O error. */
+static int32_t disk_put_blob_keyed(kont_disk_store_t *ds, const uint8_t *blob_ptr,
+                                   uint32_t blob_bytes, const uint8_t key[32],
+                                   uint8_t is_ssm, const char magic8[8],
+                                   uint32_t meta_word) {
+    uint64_t file_bytes = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)blob_bytes;
+    if (blob_bytes == 0u || file_bytes > ds->max_bytes) return 0;
 
     pthread_mutex_lock(&ds->mu);
-    kont_disk_entry_t *existing = index_find_locked(ds, key);
+    kont_disk_entry_t *existing = index_find_locked(ds, key, is_ssm);
     if (existing) {
         lru_unlink(ds, existing);
         lru_push_front(ds, existing);
@@ -431,19 +452,19 @@ static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *sl
     pthread_mutex_unlock(&ds->mu);
 
     uint8_t hdr[KONT_DISK_HDR_BYTES];
-    memcpy(hdr, "KONTSLB1", 8u);
+    memcpy(hdr, magic8, 8u);
     put_le32(hdr + 8u,  KONT_DISK_VERSION);
     put_le32(hdr + 12u, ds->kv_dtype);
     put_le32(hdr + 16u, ds->state_kind);
-    put_le32(hdr + 20u, ds->bytes_per_block);
+    put_le32(hdr + 20u, blob_bytes);
     put_le32(hdr + 24u, ds->tokens_per_block);
-    put_le32(hdr + 28u, 0u);
-    kont_sha256_bytes(slab_ptr, (size_t)ds->bytes_per_block, hdr + 32u);
+    put_le32(hdr + 28u, meta_word);
+    kont_sha256_bytes(blob_ptr, (size_t)blob_bytes, hdr + 32u);
 
     char shard_dir[KONT_DISK_PATH_MAX];
     char final_path[KONT_DISK_PATH_MAX];
     char tmp_path[KONT_DISK_PATH_MAX];
-    build_slab_path(ds, key, shard_dir, final_path);
+    build_entry_path(ds, key, is_ssm, shard_dir, final_path);
     if (!make_dir_if_needed(shard_dir)) return -1;
 
     uint64_t tseq = atomic_fetch_add_explicit(&ds->tmp_seq, 1ULL, memory_order_relaxed);
@@ -453,7 +474,7 @@ static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *sl
     int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
     if (fd < 0) return -1;
     int ok = write_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
-             write_all_fd(fd, slab_ptr, (size_t)ds->bytes_per_block);
+             write_all_fd(fd, blob_ptr, (size_t)blob_bytes);
     if (ok && ds->do_fsync) {
         if (fsync(fd) != 0) ok = 0;
     }
@@ -468,7 +489,7 @@ static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *sl
     }
 
     pthread_mutex_lock(&ds->mu);
-    kont_disk_entry_t *race = index_find_locked(ds, key);
+    kont_disk_entry_t *race = index_find_locked(ds, key, is_ssm);
     if (race) {
         lru_unlink(ds, race);
         lru_push_front(ds, race);
@@ -480,6 +501,7 @@ static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *sl
     kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
     if (ne) {
         memcpy(ne->key, key, 32u);
+        ne->is_ssm = is_ssm;
         ne->file_bytes = file_bytes;
         uint32_t hbk = key_bucket(key);
         ne->hash_next = ds->buckets[hbk];
@@ -495,25 +517,33 @@ static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *sl
     return 1;
 }
 
-/* Single-block lock-minimized verified load: returns HBM `bid >= 0` on hit,
+static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *slab_ptr,
+                                        const uint8_t key[32]) {
+    return disk_put_blob_keyed(ds, slab_ptr, ds->bytes_per_block, key, 0u, "KONTSLB1", 0u);
+}
+
+/* Single-blob lock-minimized verified load: returns arena `bid >= 0` on hit,
  * `-1` on miss/OOM, `-2` on symlink/header/SHA-256 rejection (zero slab leak). */
-static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *arena,
-                                         const uint8_t key[32], int count_miss) {
-    uint64_t expected_fsize = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)ds->bytes_per_block;
+static int32_t disk_load_blob_keyed(kont_disk_store_t *ds, kont_arena_t *target_arena,
+                                    uint32_t blob_bytes, const uint8_t key[32],
+                                    uint8_t is_ssm, const char magic8[8],
+                                    uint32_t meta_word, int count_miss) {
+    if (!target_arena || blob_bytes == 0u || target_arena->bytes_per_block != blob_bytes) return -1;
+    uint64_t expected_fsize = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)blob_bytes;
 
     pthread_mutex_lock(&ds->mu);
-    kont_disk_entry_t *ent = index_find_locked(ds, key);
+    kont_disk_entry_t *ent = index_find_locked(ds, key, is_ssm);
     int in_index = (ent != NULL);
     pthread_mutex_unlock(&ds->mu);
 
     char fpath[KONT_DISK_PATH_MAX];
-    build_slab_path(ds, key, NULL, fpath);
+    build_entry_path(ds, key, is_ssm, NULL, fpath);
     int fd = open(fpath, O_RDONLY | O_NOFOLLOW);
     if (fd < 0) {
         int open_err = errno;
         if (in_index) {
             pthread_mutex_lock(&ds->mu);
-            kont_disk_entry_t *stale = index_find_locked(ds, key);
+            kont_disk_entry_t *stale = index_find_locked(ds, key, is_ssm);
             if (stale) index_remove_locked(ds, stale);
             pthread_mutex_unlock(&ds->mu);
         }
@@ -530,44 +560,44 @@ static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *ar
     int hdr_ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
                   (uint64_t)st.st_size == expected_fsize &&
                   read_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
-                  memcmp(hdr, "KONTSLB1", 8u) == 0 &&
+                  memcmp(hdr, magic8, 8u) == 0 &&
                   get_le32(hdr + 8u)  == KONT_DISK_VERSION &&
                   get_le32(hdr + 12u) == ds->kv_dtype &&
                   get_le32(hdr + 16u) == ds->state_kind &&
-                  get_le32(hdr + 20u) == ds->bytes_per_block &&
+                  get_le32(hdr + 20u) == blob_bytes &&
                   get_le32(hdr + 24u) == ds->tokens_per_block &&
-                  get_le32(hdr + 28u) == 0u);
+                  get_le32(hdr + 28u) == meta_word);
 
     if (!hdr_ok) {
         close(fd);
         pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *bad = index_find_locked(ds, key);
+        kont_disk_entry_t *bad = index_find_locked(ds, key, is_ssm);
         if (bad) index_remove_locked(ds, bad);
         pthread_mutex_unlock(&ds->mu);
         atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
         return -2;
     }
 
-    int32_t bid = kont_slab_alloc(arena);
+    int32_t bid = kont_slab_alloc(target_arena);
     if (bid < 0) {
         close(fd);
         return -1;
     }
-    uint8_t *dst = arena->slab_mem + (size_t)bid * (size_t)ds->bytes_per_block;
-    int body_ok = read_all_fd(fd, dst, (size_t)ds->bytes_per_block);
+    uint8_t *dst = target_arena->slab_mem + (size_t)bid * (size_t)blob_bytes;
+    int body_ok = read_all_fd(fd, dst, (size_t)blob_bytes);
     close(fd);
 
     uint8_t digest[32];
     if (body_ok) {
-        kont_sha256_bytes(dst, (size_t)ds->bytes_per_block, digest);
+        kont_sha256_bytes(dst, (size_t)blob_bytes, digest);
         body_ok = kont_consttime_eq32(digest, hdr + 32u);
     }
 
     if (!body_ok) {
-        /* Fail-closed: immediately release HBM slab so corrupt reads never leak. */
-        (void)kont_slab_release(arena, bid);
+        /* Fail-closed: immediately release slab so corrupt reads never leak. */
+        (void)kont_slab_release(target_arena, bid);
         pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *bad = index_find_locked(ds, key);
+        kont_disk_entry_t *bad = index_find_locked(ds, key, is_ssm);
         if (bad) index_remove_locked(ds, bad);
         pthread_mutex_unlock(&ds->mu);
         atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
@@ -575,16 +605,17 @@ static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *ar
     }
 
     pthread_mutex_lock(&ds->mu);
-    kont_disk_entry_t *hit = index_find_locked(ds, key);
+    kont_disk_entry_t *hit = index_find_locked(ds, key, is_ssm);
     if (hit) {
         lru_unlink(ds, hit);
         lru_push_front(ds, hit);
     } else if (expected_fsize <= ds->max_bytes) {
-        /* Admit peer-written verified slab into local LRU index without unlinking it. */
+        /* Admit peer-written verified blob into local LRU index without unlinking it. */
         evict_until_budget_locked(ds, expected_fsize);
         kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
         if (ne) {
             memcpy(ne->key, key, 32u);
+            ne->is_ssm = is_ssm;
             ne->file_bytes = expected_fsize;
             uint32_t hbk = key_bucket(key);
             ne->hash_next = ds->buckets[hbk];
@@ -597,6 +628,11 @@ static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *ar
     pthread_mutex_unlock(&ds->mu);
     atomic_fetch_add_explicit(&ds->hit_blocks, 1ULL, memory_order_relaxed);
     return bid;
+}
+
+static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *arena,
+                                         const uint8_t key[32], int count_miss) {
+    return disk_load_blob_keyed(ds, arena, ds->bytes_per_block, key, 0u, "KONTSLB1", 0u, count_miss);
 }
 
 int32_t kont_disk_store_derive_chain_keys(const kont_disk_store_t *ds,
@@ -701,6 +737,23 @@ int32_t kont_disk_store_put_seq_prefix(kont_disk_store_t *ds,
         if (rc < 0) return -1;
         if (rc > 0) newly_written++;
     }
+    /* Decoupled SSM snapshot cartridge (`.kssm`): strictly require exact block
+     * alignment AND `seq->num_blocks == n_full` so an over-advanced recurrent
+     * state can never be bound to an earlier KV block boundary. */
+    if (arena->ssm_pool &&
+        (n_tokens % ds->tokens_per_block) == 0u &&
+        seq->num_blocks == n_full &&
+        seq->ssm_slot_id >= 0 &&
+        (uint32_t)seq->ssm_slot_id < arena->ssm_pool->max_blocks) {
+        uint32_t ssm_bytes = arena->ssm_pool->bytes_per_block;
+        const uint8_t *ssm_ptr = arena->ssm_pool->slab_mem +
+                                 (size_t)seq->ssm_slot_id * (size_t)ssm_bytes;
+        uint8_t ssm_key[32];
+        compute_ssm_slot_key(chain_h, ssm_bytes, ssm_key);
+        int32_t src = disk_put_blob_keyed(ds, ssm_ptr, ssm_bytes, ssm_key, 1u, "KONTSSM1", n_full);
+        if (src < 0) return -1;
+        if (src > 0) newly_written++;
+    }
     return newly_written;
 }
 
@@ -719,6 +772,12 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
     if (n_full == 0u) return NULL;
     if (n_full > max_blocks) n_full = max_blocks;
 
+    uint8_t *chain_keys = NULL;
+    if (arena->ssm_pool) {
+        chain_keys = (uint8_t *)malloc((size_t)n_full * 32u);
+        if (!chain_keys) return NULL;
+    }
+
     uint8_t chain_h[32];
     compute_domain_root(ds, domain_key, chain_h);
 
@@ -728,6 +787,7 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
         advance_merkle_block_key(chain_h, b, tokens + (size_t)b * ds->tokens_per_block,
                                  ds->tokens_per_block, next_h);
         memcpy(chain_h, next_h, 32u);
+        if (chain_keys) memcpy(chain_keys + (size_t)b * 32u, chain_h, 32u);
 
         int32_t bid = disk_load_one_block_keyed(ds, arena, chain_h, (b == 0u) ? 1 : 0);
         if (bid < 0) break;
@@ -744,8 +804,41 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
 
     if (!seq || seq->num_blocks == 0u) {
         if (seq) (void)kont_seq_release_all(seq);
+        free(chain_keys);
         return NULL;
     }
+
+    /* Decoupled SSM pool: require a verified `.kssm` snapshot matching the exact
+     * terminal KV block; walk backward to the deepest verified boundary and release
+     * any trailing KV slabs fail-closed with zero leak. */
+    if (arena->ssm_pool) {
+        uint32_t ssm_bytes = arena->ssm_pool->bytes_per_block;
+        uint32_t matched_blks = 0u;
+        int32_t matched_sid = -1;
+        for (uint32_t j = seq->num_blocks; j > 0u; --j) {
+            uint8_t ssm_key[32];
+            compute_ssm_slot_key(chain_keys + (size_t)(j - 1u) * 32u, ssm_bytes, ssm_key);
+            int32_t sid = disk_load_blob_keyed(ds, arena->ssm_pool, ssm_bytes,
+                                               ssm_key, 1u, "KONTSSM1", j, 0);
+            if (sid >= 0) {
+                matched_blks = j;
+                matched_sid = sid;
+                break;
+            }
+        }
+        free(chain_keys);
+        if (matched_sid < 0 || matched_blks == 0u) {
+            (void)kont_seq_release_all(seq);
+            return NULL;
+        }
+        for (uint32_t t = matched_blks; t < seq->num_blocks; ++t) {
+            if (seq->block_ids[t] >= 0) (void)kont_slab_release(arena, seq->block_ids[t]);
+            seq->block_ids[t] = -1;
+        }
+        seq->num_blocks = matched_blks;
+        seq->ssm_slot_id = matched_sid;
+    }
+
     if (out_loaded_blocks) *out_loaded_blocks = seq->num_blocks;
     return seq;
 }

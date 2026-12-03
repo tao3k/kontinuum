@@ -26,7 +26,7 @@
 #define KONT_CU_Q2T_CODE_BYTES      32u
 #define KONT_CU_Q2T_SCALE_BYTES      2u
 #define KONT_CU_Q2T_BLK_BYTES       34u
-#define KONT_CU_Q2T_BM               4u
+#define KONT_CU_Q2T_BM               8u
 
 /* Exact bijective mapping from canonical PTQ1_0 28-byte block (`kont_dequant_ptq1_0_row`)
  * to 2-bit code `q = t + 1 in {0, 1, 2}`: zero divisions, zero modulos. */
@@ -100,10 +100,10 @@ __global__ void kont_cu_ptq1_to_q2t_repack(const uint8_t *__restrict__ ptq_in,
     q2t_out[(size_t)global_blk * KONT_CU_Q2T_WORDS_PER_BLK + w_in_blk] = acc;
 }
 
-/* Kernel 2: 0-ULP Batch-Invariant Split-SoA Q2T GEMV/GEMM.
- * Grid: dim3(N, ceil(B / 4), 1), Block: dim3(32, 1, 1).
- * Identical ascending `wi = lane; wi < nb * 8; wi += 32` FP32 accumulation +
- * fixed 5-step binary warp tree per row -> literal `memcmp == 0` across B=1..2048. */
+/* Kernel 2: 0-ULP Batch-Invariant Split-SoA Q2T GEMV/GEMM (BM=8, hoisted unpack + float4 loads).
+ * Grid: dim3(N, ceil(B / 8), 1), Block: dim3(32, 1, 1).
+ * Hoists 16-weight 0x6400 unpack once per BM=8 tile (8x less unpack ALU, 2x fewer weight reads)
+ * with identical ascending `wi` FP32 order + fixed 5-step binary warp tree -> literal `memcmp == 0`. */
 __global__ void kont_cu_gemm_q2t_0ulp(const float *__restrict__ A,
                                       const uint32_t *__restrict__ W_q2t,
                                       float *__restrict__ C,
@@ -145,19 +145,44 @@ __global__ void kont_cu_gemm_q2t_0ulp(const float *__restrict__ A,
 #else
     const uint32_t lane = threadIdx.x;
     const uint32_t rows = (B - b0 < KONT_CU_Q2T_BM) ? (B - b0) : KONT_CU_Q2T_BM;
-    float acc[KONT_CU_Q2T_BM] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float acc[KONT_CU_Q2T_BM] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     for (uint32_t wi = lane; wi < n_words; wi += 32u) {
         uint32_t blk = wi >> 3u;
         uint32_t w   = w_row[wi];
         float    d   = cu_f16_le_to_f32(sc_row[(size_t)blk * 2u], sc_row[(size_t)blk * 2u + 1u]);
-        for (uint32_t m = 0u; m < rows; ++m) {
-            const float *x16 = A + (size_t)(b0 + m) * K + (size_t)wi * 16u;
-            acc[m] = __fadd_rn(acc[m], __fmul_rn(d, cu_q2t_dot16_f32(w, x16)));
+        float wv[16];
+        #pragma unroll
+        for (uint32_t g = 0u; g < 4u; ++g) {
+            uint32_t bq = (w >> (g * 8u)) & 0xFFu;
+            wv[g * 4u + 0u] = cu_q2t_code_to_f32_magic(bq & 3u);
+            wv[g * 4u + 1u] = cu_q2t_code_to_f32_magic((bq >> 2u) & 3u);
+            wv[g * 4u + 2u] = cu_q2t_code_to_f32_magic((bq >> 4u) & 3u);
+            wv[g * 4u + 3u] = cu_q2t_code_to_f32_magic((bq >> 6u) & 3u);
+        }
+        #pragma unroll
+        for (uint32_t m = 0u; m < KONT_CU_Q2T_BM; ++m) {
+            if (m < rows) {
+                const float4 *x4 = (const float4 *)(A + (size_t)(b0 + m) * K + (size_t)wi * 16u);
+                float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+                #pragma unroll
+                for (uint32_t g = 0u; g < 4u; ++g) {
+                    float4 xv = x4[g];
+                    s0 = __fadd_rn(s0, __fmul_rn(wv[g * 4u + 0u], xv.x));
+                    s1 = __fadd_rn(s1, __fmul_rn(wv[g * 4u + 1u], xv.y));
+                    s2 = __fadd_rn(s2, __fmul_rn(wv[g * 4u + 2u], xv.z));
+                    s3 = __fadd_rn(s3, __fmul_rn(wv[g * 4u + 3u], xv.w));
+                }
+                float dot16 = __fadd_rn(__fadd_rn(s0, s1), __fadd_rn(s2, s3));
+                acc[m] = __fadd_rn(acc[m], __fmul_rn(d, dot16));
+            }
         }
     }
-    for (uint32_t m = 0u; m < rows; ++m) {
-        float v = warp_reduce_sum_0ulp(acc[m]);
-        if (lane == 0u) C[(size_t)(b0 + m) * N + n] = v;
+    #pragma unroll
+    for (uint32_t m = 0u; m < KONT_CU_Q2T_BM; ++m) {
+        if (m < rows) {
+            float v = warp_reduce_sum_0ulp(acc[m]);
+            if (lane == 0u) C[(size_t)(b0 + m) * N + n] = v;
+        }
     }
 #endif
 }

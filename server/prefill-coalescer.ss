@@ -23,6 +23,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/mode-selector)
@@ -85,9 +86,7 @@
     (let ((raw '())
           (max-t (fx- r.plen 1)))
       (def (add-entry! ph tl)
-        (let ((eff-tl (if (fx> tl 0)
-                        (c-kont-model-prefix-publish-tokens s.model tl)
-                        0)))
+        (let ((eff-tl (prefix-stratum-publish-tokens s.model tl s.tokens-per-block)))
           (when (and (> ph 0) (fx> eff-tl 0) (fx<= eff-tl max-t))
             (unless (let dup? ((xs raw :- :list))
                       => :boolean
@@ -123,29 +122,39 @@
           (r req :- gen-req))
     (if r.disable-sharing?
       0
-      (let* ((reused (and r.session-id (hash-get s.session-seqs r.session-id)))
+      (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (reused (and r.session-id (hash-get s.session-seqs r.session-id)))
              (lcp-sess
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
                               (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f))) ok?)
-                              (or ps.offload
+                              (or (and (not decoupled-ssm?) ps.offload)
                                   (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
-                (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
+                (using (ps reused :- pinned-session)
+                  (let ((m (shared-prefix-len ps.pvec r.pvec)))
+                    (if decoupled-ssm?
+                      (if (and (fx= m (vector-length ps.pvec)) (fx< m r.plen)) m 0)
+                      m)))
                 0))
              (g-spine (lookup-longest-shared-prefix s r now))
              (lcp-glob
               (if (and g-spine
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
-                              (or gp.seq gp.offload)
+                              (or gp.seq (and (not decoupled-ssm?) gp.offload))
                               (let-values (((ok? _rsn) (kv-scope-admit-prefix gp.gov r.gov "" "" #f))) ok?))))
-                (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
+                (using (gp g-spine :- pinned-session)
+                  (let ((m (shared-prefix-len gp.pvec r.pvec)))
+                    (if decoupled-ssm?
+                      (if (and (fx= m (vector-length gp.pvec)) (fx< m r.plen)) m 0)
+                      m)))
                 0)))
         (let ((raw-lcp (fxmax lcp-sess lcp-glob)))
-          (if (fx> raw-lcp 0)
-            (c-kont-model-prefix-align-pos s.model raw-lcp r.plen)
-            0))))))
+          (cond
+           (decoupled-ssm? raw-lcp)
+           ((fx> raw-lcp 0) (c-kont-model-prefix-align-pos s.model raw-lcp r.plen))
+           (else 0)))))))
 
 ;; Find the DEEPEST uncached stratum `(ph . tlen)` (> `cached-lcp`) that already has an
 ;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`
@@ -239,17 +248,54 @@
           (r req :- gen-req))
     (when (and (not r.disable-sharing?) r.seq (fx> r.prefill-pos 0))
       (let ((now (now-ms))
+            (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
             (strata (req-sorted-strata s r)))
         (for-each
           (lambda (entry)
             (let ((ph (car entry))
                   (tl (:- (cdr entry) :fixnum)))
-              (when (fx>= r.prefill-pos tl)
+              (when (if decoupled-ssm? (fx= r.prefill-pos tl) (fx>= r.prefill-pos tl))
                 (pin-one-prefix-hash! s r ph tl now)
+                (when (and decoupled-ssm? (kv-disk-store-enabled?)
+                           (fx>= tl s.tokens-per-block)
+                           (fx= (fxmodulo tl s.tokens-per-block) 0))
+                  (let ((written (kv-disk-persist-prefix!
+                                   r.seq r.pvec tl (kv-scope-composite-scope-key r.gov))))
+                    (when (fx> written 0)
+                      (record-disk-cartridge-persist!)))))
+              (when (fx>= r.prefill-pos tl)
                 (let ((ld (hash-get *sf-leaders* ph)))
                   (when (eq? ld r)
                     (hash-remove! *sf-leaders* ph))))))
           strata)))))
+
+;; For decoupled SSM pools, return the smallest uncached C4 stratum token boundary
+;; strictly greater than `ppos` so the prefill chunk halts at exact recurrent state.
+(def (%next-decoupled-stratum-boundary (s : server-state) (r : gen-req)
+                                       (ppos : :fixnum) (now : :integer))
+  => :fixnum
+  (if (or r.disable-sharing? (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+    0
+    (let lp ((xs (req-sorted-strata s r) :- :list))
+      => :fixnum
+      (if (null? xs)
+        0
+        (let* ((e (car xs))
+               (ph (car e))
+               (tl (:- (cdr e) :fixnum)))
+          (if (fx<= tl ppos)
+            (lp (cdr xs))
+            (let* ((ex (hash-get s.spine-seqs ph))
+                   (cached? (and ex
+                                 (using (ps ex :- pinned-session)
+                                   (and (< now ps.expire-ms) ps.seq
+                                        (fx= (vector-length ps.pvec) tl)
+                                        (let-values (((ok? _rsn)
+                                                      (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
+                                          ok?))))))
+              (if (and cached? (not (eq? (hash-get *sf-leaders* ph) r)))
+                (lp (cdr xs))
+                tl))))))))
 
 ;; Resolve waiting single-flight followers after mid-prefill publications or leader cancels:
 ;;   - If waited stratum is now published (or a deeper matching stratum has an active leader),
@@ -421,7 +467,11 @@
                        (lim (if step-masked? (fx- r.plen 1) r.plen))
                        (rem (fx- lim ppos))
                        (room (fx- budget total-rows))
-                       (take (fxmin rem room))
+                       (stop-tl (%next-decoupled-stratum-boundary s r ppos now))
+                       (raw-take (fxmin rem room))
+                       (take (if (and (fx> stop-tl ppos) (fx< (fx- stop-tl ppos) raw-take))
+                               (fx- stop-tl ppos)
+                               raw-take))
                        (reaches-end? (and (not step-masked?) (fx= (fx+ ppos take) r.plen))))
                   ;; Respect compact selective logits capacity (`invCoalescedPrefillBudgetSafe`).
                   (let* ((eff-take (if (and reaches-end? (fx>= logits-k max-logits-k))
