@@ -19,6 +19,8 @@
         kv-disk-store-enabled?
         kv-disk-persist-prefix!
         kv-disk-restore-prefix!
+        kv-disk-pin-cartridge!
+        kv-disk-hydrate-cartridge!
         smp-parallel-disk-persist-prefix!
         smp-parallel-disk-hydrate-prefix!
         smp-disk-persist-waves-count
@@ -221,6 +223,51 @@
              (dom (%full-domain-key scope-key)))
         (let-values (((seq loaded)
                       (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 eff-n dom 4 4)))
+          (let ((ms (* (- (now-s) t0) 1000.0)))
+            (if (and seq (fx> loaded 0))
+              (begin
+                (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
+                (set! *disk-restore-ms* (+ *disk-restore-ms* ms))
+                (values seq loaded ms))
+              (values #f 0 ms))))))))
+
+;; AOT Tier-3 SHA-256 KV-Cartridge Spine Pin (Charter Bench 2 / SGLang #53151):
+;; persists ALL `floor(n-spine-tokens / tpb)` full immutable Stratum-0/1 Spine
+;; blocks under a 4-tuple scope-fenced domain key via True-SMP parallel SHA-256
+;; disk persistence.
+(def (kv-disk-pin-cartridge! (seq : :foreign)
+                             (tok-u32 : :u32vector)
+                             (n-spine-tokens : :fixnum)
+                             (scope-key : :string)
+                             (workers : :fixnum := 4))
+  => :fixnum
+  (if (or (not *disk-store*) (fx<= n-spine-tokens 0))
+    0
+    (let* ((lim (fxmin n-spine-tokens (u32vector-length tok-u32)))
+           (dom (%full-domain-key scope-key))
+           (n   (smp-parallel-disk-persist-prefix! *disk-store* seq tok-u32 lim dom 4 workers)))
+      (when (fx>= n 0)
+        (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
+      (if (fx> n 0) n 0))))
+
+;; AOT Tier-3 SHA-256 KV-Cartridge Cold-Restart Spine Hydration (Charter Bench 2):
+;; hydrates ALL `floor(n-spine-tokens / tpb)` full Spine blocks directly into a
+;; fresh arena with FIPS 180-4 SHA-256 integrity verification and zero last-block
+;; drop (caller appends dynamic tail tokens >= 1 after the Spine).
+(def (kv-disk-hydrate-cartridge! (arena : :foreign)
+                                 (max-blocks : :fixnum)
+                                 (tok-u32 : :u32vector)
+                                 (n-spine-tokens : :fixnum)
+                                 (scope-key : :string)
+                                 (workers : :fixnum := 4))
+  (let ((lim (fxmin n-spine-tokens (u32vector-length tok-u32))))
+    (if (or (not *disk-store*) (fx<= lim 0))
+      (values #f 0 0.0)
+      (let* ((t0  (now-s))
+             (dom (%full-domain-key scope-key)))
+        (let-values (((seq loaded)
+                      (smp-parallel-disk-hydrate-prefix!
+                        *disk-store* arena max-blocks tok-u32 lim dom 4 workers)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
               (begin

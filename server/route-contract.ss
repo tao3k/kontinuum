@@ -151,7 +151,9 @@
                       (cond ((null? xs) #t)
                             ((string? (car xs)) (lp (cdr xs)))
                             (else #f)))))
-             #t))
+             #t)
+           (%opt-bool? g "compact_tail")
+           (%opt-str-list? g "compact_drop_ids"))
     #t #f))
 
 (def (%causal-context-obj? cc)

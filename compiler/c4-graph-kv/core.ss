@@ -25,7 +25,8 @@
         c4-linearize-node-table
         c4-transitive-invalidated-ids
         c4-pic-eligible-ids
-        c4-epoch-rebase-node-table)
+        c4-epoch-rebase-node-table
+        c4-compact-tail-node-table)
 
 ;; Deterministic stable merge-sort (portable across all Gerbil v0.19 builds).
 (def (c4-stable-sort (xs : :list) (less? : :procedure))
@@ -429,3 +430,42 @@
                 (hash-put! rewritten nid (rebuild-node nd dedup cdeps csup)))))
           nodes-tbl)
         (values rewritten #t)))))
+
+;; Fail-closed C4 Stratified Tail Compaction GC (Charter Lean Theorem 5
+;; `c4_stratified_spine_immune_to_tail_compaction`):
+;;   - Refuses (fail-closed) any explicit request to drop an immutable Spine
+;;     node (`suffix? == #t` or `stratum <= 1`).
+;;   - Evicts unreachable non-spine dynamic tail nodes (`suffix? == #f` and
+;;     `stratum >= 2`) not present in `live-emit-ids` (or explicitly listed in
+;;     `drop-ids` once detached from the live DAG), keeping 100% of Stratum-0/1
+;;     Spine nodes intact.
+;; Returns `(values compacted-hash-table dropped-count)`.
+(def (c4-compact-tail-node-table (nodes-tbl :~ hash-table?)
+                                 (live-emit-ids : :list)
+                                 (drop-ids : :list)
+                                 (get-stratum : :procedure)
+                                 (get-suffix? : :procedure))
+  (let ((live-set (make-hash-table))
+        (drop-set (make-hash-table)))
+    (for-each (lambda (id) (hash-put! live-set id #t)) live-emit-ids)
+    (for-each
+      (lambda (id)
+        (let ((nd (hash-get nodes-tbl id)))
+          (when (and nd (or (get-suffix? nd) (fx<= (get-stratum nd) 1)))
+            (error "Refusing to compact immutable C4 Stratum-0/1 Spine node" id))
+          (hash-put! drop-set id #t)))
+      drop-ids)
+    (let ((compacted (make-hash-table))
+          (dropped 0))
+      (hash-for-each
+        (lambda (nid nd)
+          (let ((is-spine? (or (get-suffix? nd) (fx<= (get-stratum nd) 1))))
+            (cond
+             (is-spine?
+              (hash-put! compacted nid nd))
+             ((and (hash-get live-set nid) (not (hash-get drop-set nid)))
+              (hash-put! compacted nid nd))
+             (else
+              (set! dropped (fx+ dropped 1))))))
+        nodes-tbl)
+      (values compacted dropped))))

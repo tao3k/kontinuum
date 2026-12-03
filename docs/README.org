@@ -82,6 +82,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/runtime/dfa-lockfree-cas-lineage-mla-and-format-bounds.org][Runtime — Lock-Free CAS Byte-DFA, Persistent-Pool True-SMP Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds]]
 - [[file:../dev/architecture/runtime/composable-continuation-program-and-plan-ir.org][Charter — Composable Continuation-Native Inference VM, Scheme Plan Bytecode & Issue-Anchored Competitive Wedges]]
 - [[file:../dev/architecture/adr-0051-spec-mask-unification-dag-fusion-and-codegen.org][ADR 0051 — Unified 4-State Speculative Mask Contract, Sound DAG Fusion Edge Rewriting, Single-Source Scheme->C11/FFI Codegen & Scheme-Driven GQA QKV Plan (CBMC #39)]]
+- [[file:../dev/architecture/adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][ADR 0052 — Stage I-A Wedge A Foundation: Fail-Closed C4 Tail Compaction, Tier-3 SHA-256 KV-Cartridge & Reproducible Charter Bench 1/2]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

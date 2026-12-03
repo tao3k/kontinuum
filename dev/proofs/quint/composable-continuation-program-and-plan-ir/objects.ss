@@ -23,8 +23,12 @@
     identity: 'composable-continuation-program-and-plan-ir
     scope-paths: '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org"
                    "project.sysml"
+                   "compiler/c4-graph-kv/core.ss"
+                   "server/graph-kv-serve.ss"
+                   "server/kv-disk-store.ss"
                    "server/checkpoint-protocol.ss"
                    "server/route-contract.ss"
+                   "server/smp-spec-verify.ss"
                    "compiler/graph-ir/dag-lowerer.ss")
     quint-spec: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt"
     quint-adversarial: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
