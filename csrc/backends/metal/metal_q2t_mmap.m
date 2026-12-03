@@ -178,19 +178,33 @@ static uint64_t q2t_source_fingerprint(const kont_model_t *m, const q2t_mmap_pla
     return q2t_fnv64_update(h, &tot, sizeof(tot));
 }
 
+static char g_q2t_explicit_cache_path[1024] = {0};
+static char g_q2t_explicit_cache_dir[1024]  = {0};
+
+void kont_metal_q2t_set_cache_paths(const char *explicit_path, const char *cache_dir) {
+    if (explicit_path && explicit_path[0]) {
+        snprintf(g_q2t_explicit_cache_path, sizeof(g_q2t_explicit_cache_path), "%s", explicit_path);
+    } else {
+        g_q2t_explicit_cache_path[0] = '\0';
+    }
+    if (cache_dir && cache_dir[0]) {
+        snprintf(g_q2t_explicit_cache_dir, sizeof(g_q2t_explicit_cache_dir), "%s", cache_dir);
+    } else {
+        g_q2t_explicit_cache_dir[0] = '\0';
+    }
+}
+
 static int q2t_resolve_cache_path(const kont_model_t *m, char *out, size_t cap) {
-    const char *explicit_p = getenv("KONTINUUM_Q2T_CACHE_PATH");
-    if (explicit_p && explicit_p[0]) {
-        int n = snprintf(out, cap, "%s", explicit_p);
+    if (g_q2t_explicit_cache_path[0]) {
+        int n = snprintf(out, cap, "%s", g_q2t_explicit_cache_path);
         return (n > 0 && (size_t)n < cap) ? 1 : 0;
     }
     if (!m || !m->source_path || !m->source_path[0]) return 0;
-    const char *dir = getenv("KONTINUUM_Q2T_CACHE_DIR");
-    if (dir && dir[0]) {
+    if (g_q2t_explicit_cache_dir[0]) {
         const char *slash = strrchr(m->source_path, '/');
         const char *base = slash ? (slash + 1) : m->source_path;
         if (!base[0]) return 0;
-        int n = snprintf(out, cap, "%s/%s.q2t.v1.cache", dir, base);
+        int n = snprintf(out, cap, "%s/%s.q2t.v1.cache", g_q2t_explicit_cache_dir, base);
         return (n > 0 && (size_t)n < cap) ? 1 : 0;
     }
     int n = snprintf(out, cap, "%s.q2t.v1.cache", m->source_path);

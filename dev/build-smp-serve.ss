@@ -99,6 +99,7 @@
     "server/program-verifiers"
     "server/continuation-vm-spec"
     "server/continuation-vm-prefill"
+    "server/continuation-vm-branches"
     "server/continuation-vm"
     "server/metrics-routes"
     "server/actor-protocol/portable-checkpoint-actor"

@@ -1,0 +1,281 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Apple Silicon Metal MLA/DSA + Grouped AMX Sparse MoE Lifecycle
+ * (PSO compilation, weight upload, scratch allocation & teardown).
+ * Extracted from `metal_mla_moe.m` to stay well below the 1,000-line ceiling.
+ */
+
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+
+#include "metal_mla_moe_internal.h"
+#include "shaders_dequant_traits.h"
+#include "shaders_mla_moe.h"
+#include "shaders_mla_amx.h"
+#include "shaders_moe_fused.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static id<MTLBuffer> mla_wrap_or_copy(id<MTLDevice> dev, const void *ptr, size_t nbytes) {
+    if (!ptr || nbytes == 0u) return nil;
+    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
+    if (page_sz >= 4096u && (((uintptr_t)ptr) & (page_sz - 1u)) == 0u) {
+        size_t aligned = (nbytes + page_sz - 1u) & ~(page_sz - 1u);
+        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)ptr
+                                                   length:aligned
+                                                  options:MTLResourceStorageModeShared
+                                              deallocator:nil];
+        if (buf) return buf;
+    }
+    return [dev newBufferWithBytes:ptr length:nbytes options:MTLResourceStorageModeShared];
+}
+
+static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev,
+                                          const kont_weight_tensor_t *wt,
+                                          const float *f32_ptr,
+                                          uint32_t rows, uint32_t cols,
+                                          uint32_t *dt_out, uint64_t *q4_off_out) {
+    if (wt && wt->data && wt->byte_len > 0u) {
+        *dt_out = (uint32_t)wt->dtype;
+        if (wt->dtype == KONT_DTYPE_FP8_E4M3 && wt->scale_inv &&
+            wt->scale_block_r > 0u && wt->scale_block_c > 0u) {
+            return kont_metal_pack_fp8_block_scaled(dev, wt, q4_off_out);
+        }
+        *q4_off_out = (wt->dtype == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, cols) : 0ULL;
+        return mla_wrap_or_copy(dev, wt->data, wt->byte_len);
+    }
+    *dt_out     = (uint32_t)KONT_DTYPE_F32;
+    *q4_off_out = 0ULL;
+    return mla_wrap_or_copy(dev, f32_ptr, (size_t)rows * cols * sizeof(float));
+}
+
+static id<MTLBuffer> mla_alloc_shared(id<MTLDevice> dev, size_t nbytes, int *ok) {
+    id<MTLBuffer> b = [dev newBufferWithLength:nbytes options:MTLResourceStorageModeShared];
+    if (!b && ok) *ok = 0;
+    return b;
+}
+
+int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext) {
+    NSError *err = nil;
+    NSString *src = [@[
+        @"#include <metal_stdlib>\nusing namespace metal;\n",
+        kKontinuumMslDequantTraitsPart, kKontinuumMslMlaMoePart,
+        kKontinuumMslMlaAmxPart, kKontinuumMslMoeFusedPart
+    ] componentsJoinedByString:@""];
+    MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:opts error:&err];
+    if (!lib) {
+        fprintf(stderr, "kontinuum_metal(mla_moe): MSL compile error: %s\n",
+                err ? [[err localizedDescription] UTF8String] : "unknown");
+        return 0;
+    }
+    id<MTLComputePipelineState> __strong *scalar_slots[11] = {
+        &ext->pso_dense_f32_1sg_8x16, &ext->pso_dense_f32_32x64,
+        &ext->pso_dense_q4_f32_1sg_8x16, &ext->pso_dense_q4_f32_32x64,
+        &ext->pso_mla_q_rope_inplace, &ext->pso_mla_norm_rope_scatter,
+        &ext->pso_mla_absorbed_attn_split8, &ext->pso_moe_router_select_topk,
+        &ext->pso_moe_build_group_plan, &ext->pso_moe_canonical_reduce,
+        &ext->pso_moe_canonical_reduce_rmsnorm
+    };
+    static NSString *const scalar_names[11] = {
+        @"kont_msl_mla_dense_f32_1sg_8x16", @"kont_msl_mla_dense_f32_32x64",
+        @"kont_msl_mla_dense_q4_f32_1sg_8x16", @"kont_msl_mla_dense_q4_f32_32x64",
+        @"kont_msl_mla_q_rope_inplace_0ulp", @"kont_msl_mla_norm_rope_scatter_0ulp",
+        @"kont_msl_mla_absorbed_attn_split8_0ulp", @"kont_msl_moe_router_select_topk_0ulp",
+        @"kont_msl_moe_build_group_plan", @"kont_msl_moe_canonical_reduce_0ulp",
+        @"kont_msl_moe_canonical_reduce_rmsnorm_0ulp"
+    };
+    int ok = 1;
+    for (int i = 0; i < 11; ++i) {
+        *scalar_slots[i] = kont_metal_compile_pso(dev, lib, scalar_names[i]);
+        if (!*scalar_slots[i]) ok = 0;
+    }
+
+    static NSString *const dt_names[10] = {
+        @"f32", @"f16", @"q4_0", @"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4", @"ptq1_0"
+    };
+    static NSString *const fmt_names[6] = {
+        @"kont_msl_moe_grouped_amx_8x16_%@", @"kont_msl_moe_grouped_fused_swiglu_8x8_%@",
+        @"kont_msl_moe_grouped_amx_8x64_%@", @"kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_%@",
+        @"kont_msl_mla_batched_wuk_amx_8x32_%@", @"kont_msl_mla_batched_wuv_amx_8x16_%@"
+    };
+    id<MTLComputePipelineState> __strong *arrs[6] = {
+        ext->pso_moe_grouped, ext->pso_moe_grouped_fused, ext->pso_moe_grouped_4sg,
+        ext->pso_moe_grouped_fused_gu_4sg, ext->pso_mla_wuk_amx, ext->pso_mla_wuv_amx
+    };
+    for (int i = 0; i < 10; ++i) {
+        for (int k = 0; k < 6; ++k) {
+            arrs[k][i] = kont_metal_compile_pso(dev, lib, [NSString stringWithFormat:fmt_names[k], dt_names[i]]);
+            if (!arrs[k][i]) ok = 0;
+        }
+    }
+    return ok;
+}
+
+int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
+    if (!dev || !mc || !m) return 0;
+    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)calloc(1u, sizeof(*ext));
+    if (!ext) return 0;
+    ext->n_layers = m->n_layers;
+    if (!compile_mla_moe_psos(dev, ext)) {
+        kont_metal_mla_moe_destroy(ext);
+        return 0;
+    }
+
+    ext->layers = (kont_metal_mla_layer_t *)calloc(m->n_layers, sizeof(kont_metal_mla_layer_t));
+    if (!ext->layers) {
+        kont_metal_mla_moe_destroy(ext);
+        return 0;
+    }
+
+    const int      is_mla = (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT);
+    const uint32_t H      = m->hidden_dim;
+    const uint32_t n_h    = m->n_heads;
+    const uint32_t r_kv   = m->mla_kv_lora_rank;
+    const uint32_t d_np   = m->mla_qk_nope_dim;
+    const uint32_t d_rp   = m->mla_qk_rope_dim;
+    const uint32_t d_v    = m->mla_v_head_dim;
+    const uint32_t L      = m->mla_latent_dim;
+    const uint32_t q_hd   = d_np + d_rp;
+    const uint32_t E      = m->n_routed_experts;
+    const uint32_t K      = m->n_experts_per_tok;
+    const uint32_t F_exp  = m->moe_ffn_dim;
+    const uint32_t F_sh   = m->shared_ffn_dim;
+    const uint32_t B      = mc->max_batch;
+    const uint32_t max_b  = (mc->max_blocks_per_seq > 0u) ? mc->max_blocks_per_seq : 1u;
+
+    if (E > 0u) {
+        ext->buf_zero_bias = [dev newBufferWithLength:(size_t)E * sizeof(float) options:MTLResourceStorageModeShared];
+        if (!ext->buf_zero_bias) { kont_metal_mla_moe_destroy(ext); return 0; }
+        memset(ext->buf_zero_bias.contents, 0, (size_t)E * sizeof(float));
+    }
+
+    for (uint32_t l = 0u; l < m->n_layers; ++l) {
+        const kont_layer_weights_t *lw = &m->layers[l];
+        kont_metal_mla_layer_t *ml = &ext->layers[l];
+        if (is_mla) {
+            ml->w_q     = mla_upload_wt_or_f32(dev, &lw->wt_mla_q,   lw->mla_w_q,   n_h * q_hd, H,    &ml->dt_q,   &ml->q4_off_q);
+            ml->w_dkv   = mla_upload_wt_or_f32(dev, &lw->wt_mla_dkv, lw->mla_w_dkv, r_kv,       H,    &ml->dt_dkv, &ml->q4_off_dkv);
+            ml->kv_norm = mla_wrap_or_copy(dev, lw->mla_kv_norm, (size_t)r_kv * sizeof(float));
+            ml->w_kr    = mla_upload_wt_or_f32(dev, &lw->wt_mla_kr,  lw->mla_w_kr,  d_rp,       H,    &ml->dt_kr,  &ml->q4_off_kr);
+            ml->w_uk    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uk,  lw->mla_w_uk,  n_h * d_np, r_kv, &ml->dt_uk,  &ml->q4_off_uk);
+            ml->w_uv    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uv,  lw->mla_w_uv,  n_h * d_v,  r_kv, &ml->dt_uv,  &ml->q4_off_uv);
+            if (!ml->w_q || !ml->w_dkv || !ml->kv_norm || !ml->w_kr || !ml->w_uk || !ml->w_uv) {
+                kont_metal_mla_moe_destroy(ext); return 0;
+            }
+        }
+        if (E > 0u) {
+            ml->moe_router      = mla_upload_wt_or_f32(dev, &lw->wt_moe_router, lw->moe_router, E,         H,     &ml->dt_router, &ml->q4_off_router);
+            ml->moe_router_bias = lw->moe_router_bias
+                                ? mla_wrap_or_copy(dev, lw->moe_router_bias, (size_t)E * sizeof(float))
+                                : ext->buf_zero_bias;
+            ml->moe_w_gate      = mla_upload_wt_or_f32(dev, &lw->wt_moe_gate, lw->moe_w_gate, E * F_exp, H,     &ml->dt_gate, &ml->q4_off_gate);
+            ml->moe_w_up        = mla_upload_wt_or_f32(dev, &lw->wt_moe_up,   lw->moe_w_up,   E * F_exp, H,     &ml->dt_up,   &ml->q4_off_up);
+            ml->moe_w_down      = mla_upload_wt_or_f32(dev, &lw->wt_moe_down, lw->moe_w_down, E * H,     F_exp, &ml->dt_down, &ml->q4_off_down);
+            if (!ml->moe_router || !ml->moe_router_bias ||
+                !ml->moe_w_gate || !ml->moe_w_up || !ml->moe_w_down) {
+                kont_metal_mla_moe_destroy(ext); return 0;
+            }
+            if (F_sh > 0u) {
+                ml->moe_sh_gate = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_gate, lw->moe_sh_gate, F_sh, H,    &ml->dt_sh_gate, &ml->q4_off_sh_gate);
+                ml->moe_sh_up   = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_up,   lw->moe_sh_up,   F_sh, H,    &ml->dt_sh_up,   &ml->q4_off_sh_up);
+                ml->moe_sh_down = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_down, lw->moe_sh_down, H,    F_sh, &ml->dt_sh_down, &ml->q4_off_sh_down);
+                if (!ml->moe_sh_gate || !ml->moe_sh_up || !ml->moe_sh_down) {
+                    kont_metal_mla_moe_destroy(ext); return 0;
+                }
+            }
+        }
+    }
+
+    int alloc_ok = 1;
+    if (is_mla) {
+        size_t spill_bytes = (r_kv > 512u) ? ((size_t)B * n_h * 8u * r_kv * sizeof(float)) : 16u;
+        ext->buf_mla_q          = mla_alloc_shared(dev, (size_t)B * n_h * q_hd * sizeof(float), &alloc_ok);
+        ext->buf_mla_ckv        = mla_alloc_shared(dev, (size_t)B * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_kpe        = mla_alloc_shared(dev, (size_t)B * d_rp * sizeof(float), &alloc_ok);
+        ext->buf_mla_lat        = mla_alloc_shared(dev, (size_t)B * L * sizeof(float), &alloc_ok);
+        ext->buf_mla_qabs       = mla_alloc_shared(dev, (size_t)B * n_h * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_olat       = mla_alloc_shared(dev, (size_t)B * n_h * r_kv * sizeof(float), &alloc_ok);
+        ext->buf_mla_sg_olat    = mla_alloc_shared(dev, spill_bytes, &alloc_ok);
+        ext->buf_mla_blk_scores = mla_alloc_shared(dev, (size_t)B * n_h * max_b * sizeof(float), &alloc_ok);
+        ext->buf_mla_blk_sel    = mla_alloc_shared(dev, (size_t)B * n_h * max_b * sizeof(uint8_t), &alloc_ok);
+    }
+    if (E > 0u) {
+        size_t max_slots = (size_t)B * (size_t)K;
+        ext->buf_moe_top_idx    = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_top_w      = mla_alloc_shared(dev, max_slots * sizeof(float), &alloc_ok);
+        ext->buf_moe_probs      = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
+        ext->buf_moe_sel        = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
+        ext->buf_moe_used       = mla_alloc_shared(dev, (size_t)B * E * sizeof(uint8_t), &alloc_ok);
+        ext->buf_moe_counts     = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_cursors    = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_sorted_b   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_sorted_k   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
+        ext->buf_moe_tile_descs = mla_alloc_shared(dev, max_slots * 16u, &alloc_ok);
+        ext->buf_moe_indirect   = mla_alloc_shared(dev, 80u, &alloc_ok);
+        ext->buf_moe_hb_gate    = mla_alloc_shared(dev, max_slots * F_exp * sizeof(float), &alloc_ok);
+        ext->buf_moe_hb_up      = mla_alloc_shared(dev, max_slots * F_exp * sizeof(float), &alloc_ok);
+        ext->buf_moe_out_bk     = mla_alloc_shared(dev, max_slots * H * sizeof(float), &alloc_ok);
+    }
+    ext->buf_sh_hb  = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u, &alloc_ok);
+    ext->buf_sh_hb2 = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u, &alloc_ok);
+    ext->buf_sh_out = mla_alloc_shared(dev, F_sh > 0u ? (size_t)B * H    * sizeof(float) : 16u, &alloc_ok);
+    if (!alloc_ok) { kont_metal_mla_moe_destroy(ext); return 0; }
+
+    mc->mla_moe_ext = ext;
+    return 1;
+}
+
+void kont_metal_mla_moe_destroy(void *ext_ptr) {
+    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)ext_ptr;
+    if (!ext) return;
+    if (ext->layers) {
+        for (uint32_t l = 0u; l < ext->n_layers; ++l) {
+            ext->layers[l].w_q = nil; ext->layers[l].w_dkv = nil; ext->layers[l].kv_norm = nil;
+            ext->layers[l].w_kr = nil; ext->layers[l].w_uk = nil; ext->layers[l].w_uv = nil;
+            ext->layers[l].moe_router = nil; ext->layers[l].moe_router_bias = nil;
+            ext->layers[l].moe_w_gate = nil; ext->layers[l].moe_w_up = nil; ext->layers[l].moe_w_down = nil;
+            ext->layers[l].moe_sh_gate = nil; ext->layers[l].moe_sh_up = nil; ext->layers[l].moe_sh_down = nil;
+        }
+        free(ext->layers);
+    }
+    ext->pso_dense_f32_1sg_8x16 = nil;
+    ext->pso_dense_f32_32x64 = nil;
+    ext->pso_dense_q4_f32_1sg_8x16 = nil;
+    ext->pso_dense_q4_f32_32x64 = nil;
+    ext->pso_mla_q_rope_inplace = nil;
+    ext->pso_mla_norm_rope_scatter = nil;
+    ext->pso_mla_absorbed_attn_split8 = nil;
+    ext->pso_moe_router_select_topk = nil;
+    ext->pso_moe_build_group_plan = nil;
+    for (int i = 0; i < 10; ++i) {
+        ext->pso_moe_grouped[i] = nil;
+        ext->pso_moe_grouped_fused[i] = nil;
+        ext->pso_moe_grouped_4sg[i] = nil;
+        ext->pso_moe_grouped_fused_gu_4sg[i] = nil;
+        ext->pso_mla_wuk_amx[i] = nil;
+        ext->pso_mla_wuv_amx[i] = nil;
+    }
+    ext->pso_moe_canonical_reduce = nil;
+    ext->pso_moe_canonical_reduce_rmsnorm = nil;
+    ext->buf_mla_q = nil; ext->buf_mla_ckv = nil; ext->buf_mla_kpe = nil;
+    ext->buf_mla_lat = nil; ext->buf_mla_qabs = nil; ext->buf_mla_olat = nil;
+    ext->buf_mla_sg_olat = nil; ext->buf_mla_blk_scores = nil; ext->buf_mla_blk_sel = nil;
+    ext->buf_moe_top_idx = nil; ext->buf_moe_top_w = nil; ext->buf_moe_probs = nil;
+    ext->buf_moe_sel = nil; ext->buf_moe_used = nil; ext->buf_moe_counts = nil;
+    ext->buf_moe_cursors = nil; ext->buf_moe_sorted_b = nil; ext->buf_moe_sorted_k = nil;
+    ext->buf_moe_tile_descs = nil; ext->buf_moe_indirect = nil;
+    ext->buf_moe_hb_gate = nil; ext->buf_moe_hb_up = nil; ext->buf_moe_out_bk = nil;
+    ext->buf_sh_hb = nil; ext->buf_sh_hb2 = nil; ext->buf_sh_out = nil;
+    ext->buf_zero_bias = nil;
+    free(ext);
+}
+
+#endif /* KONT_ENABLE_METAL && __APPLE__ */

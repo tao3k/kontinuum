@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/mode-selector)
@@ -388,7 +389,9 @@
               cur-active
               (let* ((t-gpu0 (now-s))
                      (cpu-pre-ms (* (- t-gpu0 t-cpu0) 1000.0))
-                     (ran (if (and (fx>= n-staged 2) (fx> n-coexec 0))
+                     (slice-cuts (active-layer-slice-cuts s.model s.engine))
+                     (use-sliced-spec? (and (list? slice-cuts) (pair? slice-cuts)))
+                     (ran (if (or use-sliced-spec? (and (fx>= n-staged 2) (fx> n-coexec 0)))
                             (smp-exec-coalesced-spec-wave!
                               s smp-items eos 1 need-hash? out-stride
                               *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
@@ -551,8 +554,12 @@
         spec-cands)
       (let* ((singles (reverse single-rev))
              (multis (reverse multi-rev))
+             (sliced-active?
+              (using (s st :- server-state)
+                (pair? (active-layer-slice-cuts s.model s.engine))))
              (solo-plain?
-              (and (fx= (length singles) 1)
+              (and (not sliced-active?)
+                   (fx= (length singles) 1)
                    (using (sr (:- (vector-ref (car singles) 0) gen-req) :- gen-req)
                      (and (not sr.dfa) (not (req-needs-host-sampler? sr)) (null? sr.stop-seqs)))))
              (direct-list (if solo-plain?
@@ -649,8 +656,12 @@
                 ;; M2/M3: Heterogeneous coalesced speculative wave (`sum(1+w_r)`).
                 (let* ((n (length elig))
                        (first-r (car elig))
+                       (sliced-active?
+                        (using (s st :- server-state)
+                          (pair? (active-layer-slice-cuts s.model s.engine))))
                        (use-single-fast?
-                        (and (fx= n 1)
+                        (and (not sliced-active?)
+                             (fx= n 1)
                              (using (fr first-r :- gen-req)
                                (and (fx> fr.speculative-w 0)
                                     (not fr.dfa)

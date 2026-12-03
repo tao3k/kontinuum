@@ -164,6 +164,13 @@ static void *kont_cpu_pool_worker_main(void *raw_arg) {
     return NULL;
 }
 
+static uint32_t g_kont_cpu_pool_cfg_threads = 0u;
+
+static inline void kont_cpu_pool_set_max_threads(uint32_t n) {
+    if (n > KONT_CPU_POOL_MAX_THREADS) n = KONT_CPU_POOL_MAX_THREADS;
+    __atomic_store_n(&g_kont_cpu_pool_cfg_threads, n, __ATOMIC_RELEASE);
+}
+
 static void kont_cpu_pool_init_once(void) {
     memset(&g_kont_cpu_pool, 0, sizeof(g_kont_cpu_pool));
     pthread_mutex_init(&g_kont_cpu_pool.submit_mu, NULL);
@@ -174,13 +181,9 @@ static void kont_cpu_pool_init_once(void) {
     uint32_t n_threads = kont_hw_pcore_count();
     if (n_threads < 1u) n_threads = 1u;
     if (n_threads > 8u) n_threads = 8u;
-    const char *env = getenv("KONTINUUM_CPU_THREADS");
-    if (env && env[0] != '\0') {
-        int parsed = atoi(env);
-        if (parsed >= 1) {
-            n_threads = (uint32_t)parsed;
-            if (n_threads > KONT_CPU_POOL_MAX_THREADS) n_threads = KONT_CPU_POOL_MAX_THREADS;
-        }
+    uint32_t cfg = __atomic_load_n(&g_kont_cpu_pool_cfg_threads, __ATOMIC_ACQUIRE);
+    if (cfg >= 1u) {
+        n_threads = (cfg > KONT_CPU_POOL_MAX_THREADS) ? KONT_CPU_POOL_MAX_THREADS : cfg;
     }
 
     uint32_t spawned = 0u;

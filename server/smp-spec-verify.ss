@@ -26,6 +26,7 @@
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
         :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types)
@@ -454,13 +455,23 @@
                           (c-kont-batch-set-spec-ssm-capture bctx 1)))
                       (when exec-ok?
                         (let* ((logits-mode (if any-dense-logits? 3 1))
+                               (slice-cuts  (active-layer-slice-cuts model eng))
                                (ran
-                                (if (and await-fn (fx> (c-kont-engine-supports-async-pipeline eng) 0))
-                                  (let ((tkt (c-kont-engine-batch-submit-async
-                                               eng bctx deterministic-gemm logits-mode)))
-                                    (if tkt (await-fn tkt bctx) -1))
-                                  (c-kont-engine-batch-exec
-                                    eng bctx deterministic-gemm logits-mode))))
+                                (cond
+                                  ((and (list? slice-cuts) (pair? slice-cuts))
+                                   ;; Stage XIV-1 (ADR-0059 Lever 1 x Lever 3): amortize every
+                                   ;; rolling cold-layer F_RDADVISE/MADV_DONTNEED pass across all
+                                   ;; sum(1 + w_r) speculative verification rows in one sliced wave.
+                                   (execute-live-sliced-wave!
+                                     eng bctx (c-kont-model-n-layers model)
+                                     slice-cuts deterministic-gemm logits-mode 'spec-verify))
+                                  ((and await-fn (fx> (c-kont-engine-supports-async-pipeline eng) 0))
+                                   (let ((tkt (c-kont-engine-batch-submit-async
+                                                eng bctx deterministic-gemm logits-mode)))
+                                     (if tkt (await-fn tkt bctx) -1)))
+                                  (else
+                                   (c-kont-engine-batch-exec
+                                     eng bctx deterministic-gemm logits-mode)))))
                           (c-kont-batch-set-spec-ssm-capture bctx 0)
                           (unless (fx= ran total-rows)
                             (set! exec-ok? #f)))))

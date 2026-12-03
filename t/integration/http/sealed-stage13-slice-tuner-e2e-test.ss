@@ -147,7 +147,21 @@
             (check (string? txt) => #t)
             (check (> (string-length txt) 0) => #t)))
 
-        ;; 6. /metrics proves live SRFI-226 rolling slices executed, online tuner active, 0 leaks
+        ;; 5b. Stage XIV-1 (ADR-0059 Lever 1 x Lever 3): live speculative_w=4 amortized
+        ;;     across SRFI-226 rolling cold-layer slices with exact spec == greedy parity
+        (let-values (((st5 r5)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" prompt))))
+                              ("max_completion_tokens" 10)
+                              ("temperature" 0.0)
+                              ("speculative_w" 4)
+                              ("stream" #f)))))
+          (check st5 => 200)
+          (let* ((ch0 (car (%hget r5 "choices")))
+                 (spec-txt (%hget (%hget ch0 "message") "content")))
+            (check spec-txt => greedy-txt)))
+
+        ;; 6. /metrics proves live SRFI-226 rolling slices + speculative slice waves executed, 0 leaks
         (let-values (((stm m) (%http-json port "GET" "/metrics")))
           (check stm => 200)
           (let ((lsc (%hget m "layer_slice_continuation"))
@@ -160,6 +174,8 @@
             (check (hash-table? exe) => #t)
             (check (> (%hget lsc "slice_segments_executed") 0) => #t)
             (check (> (%hget lsc "slice_yields_total") 0) => #t)
+            (check (> (%hget lsc "live_sliced_spec_waves") 0) => #t)
+            (check (> (%hget lsc "live_sliced_spec_rows") 0) => #t)
             (check (%hget m "inflight_engine_slots") => 0)
             (check (%hget m "live_cow_slabs") => 0))))
       (finally

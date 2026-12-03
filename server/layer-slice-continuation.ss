@@ -65,6 +65,8 @@
 (def %slice-live-waves          (make-fx-counter 0))
 (def %slice-live-prefill-waves  (make-fx-counter 0))
 (def %slice-live-decode-waves   (make-fx-counter 0))
+(def %slice-live-spec-waves     (make-fx-counter 0))
+(def %slice-live-spec-rows      (make-fx-counter 0))
 
 ;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
 ;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
@@ -81,6 +83,8 @@
   (fx-counter-set! %slice-live-waves 0)
   (fx-counter-set! %slice-live-prefill-waves 0)
   (fx-counter-set! %slice-live-decode-waves 0)
+  (fx-counter-set! %slice-live-spec-waves 0)
+  (fx-counter-set! %slice-live-spec-rows 0)
   (set! %live-slice-fiber-sched (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
   (void))
 
@@ -95,6 +99,8 @@
         ("live_sliced_waves"         (fx-counter-ref %slice-live-waves))
         ("live_sliced_prefill_waves" (fx-counter-ref %slice-live-prefill-waves))
         ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
+        ("live_sliced_spec_waves"    (fx-counter-ref %slice-live-spec-waves))
+        ("live_sliced_spec_rows"     (fx-counter-ref %slice-live-spec-rows))
         ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))))
 
 ;;; =========================================================================
@@ -403,9 +409,13 @@
                                 (wave-kind : :symbol := 'decode))
   => :fixnum
   (fx-counter-add! %slice-live-waves 1)
-  (if (eq? wave-kind 'prefill)
-    (fx-counter-add! %slice-live-prefill-waves 1)
-    (fx-counter-add! %slice-live-decode-waves 1))
+  (cond
+    ((eq? wave-kind 'prefill)
+     (fx-counter-add! %slice-live-prefill-waves 1))
+    ((eq? wave-kind 'spec-verify)
+     (fx-counter-add! %slice-live-spec-waves 1))
+    (else
+     (fx-counter-add! %slice-live-decode-waves 1)))
   (let ((ran
          (with-catch
            (lambda (_e)
@@ -417,6 +427,8 @@
                    1 det-gemm want-logits (lambda () 0))
                  :fixnum)))))
     (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
+    (when (and (eq? wave-kind 'spec-verify) (fx> ran 0))
+      (fx-counter-add! %slice-live-spec-rows ran))
     ran))
 
 ;;; Cooperative Hot+Cold multi-fiber wave driver:
