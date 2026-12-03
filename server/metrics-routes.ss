@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
+        :tao3k/kontinuum/server/continuation-vm
         (only-in :tao3k/kontinuum/server/smp-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
@@ -158,6 +159,8 @@
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
             ("agent_c4_shield" #t)
+            ("continuation_vm" #t)
+            ("rlvr_0ulp_rollout" #t)
             ("kv_scope_isolation" #t)
             ("kv_disk_enabled" (kv-disk-store-enabled?))
             ("plan_id" (c-kont-engine-active-plan-id s.engine))
@@ -257,6 +260,7 @@
             ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
             ("agent_shield" (agent-shield-metrics))
+            ("continuation_vm" (continuation-vm-metrics))
             ("kv_scope" (kv-scope-metrics))
             ("weight_mem_mode" (weight-mem-mode->string (c-kont-model-weight-mem-mode s.model)))
             ("ssm_decoupled" (= (c-kont-model-ssm-decoupled s.model) 1))

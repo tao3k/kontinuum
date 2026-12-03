@@ -8,6 +8,8 @@
 ;;; payload validation. Gateway routing, Cedar policy evaluation, authorization,
 ;;; and agent orchestration belong strictly outside Kontinuum (Weaver).
 
+(import :tao3k/kontinuum/compiler/program-ir/core)
+
 (export +canonical-client-routes+
         +admitted-server-routes+
         canonical-client-route?
@@ -281,4 +283,19 @@
    ((and (hash-key? obj "kv_cartridge")
          (not (%kv-cartridge-obj? (hash-get obj "kv_cartridge"))))
     "invalid kv_cartridge: expected object with non-empty string id and optional pin/ttl_ms")
+   ((and (hash-key? obj "inference_program")
+         (validate-inference-program-obj (hash-get obj "inference_program")))
+    => (lambda (err) err))
+   ((and (hash-key? obj "rlvr_rollout")
+         (validate-rlvr-rollout-obj (hash-get obj "rlvr_rollout")))
+    => (lambda (err) err))
+   ((and (hash-table? (%rc-get obj "inference_program"))
+         (hash-table? (%rc-get obj "rlvr_rollout")))
+    "invalid request: inference_program and rlvr_rollout are mutually exclusive")
+   ((and (or (hash-table? (%rc-get obj "inference_program"))
+             (hash-table? (%rc-get obj "rlvr_rollout")))
+         (or (eq? (%rc-get obj "stream") #t)
+             (hash-table? (%rc-get obj "causal_context"))
+             (hash-table? (%rc-get obj "plan_contract"))))
+    "invalid request: inference_program/rlvr_rollout require stream=false and cannot combine with causal_context or plan_contract")
    (else #f)))

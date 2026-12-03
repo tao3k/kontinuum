@@ -37,10 +37,12 @@
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
+        :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
+        :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine)
@@ -238,32 +240,53 @@
                                                 (values base-prompt #f session-id tool-ttl-ms #f))))
                                              ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
                                               (parse-spec-options eff-obj req-id)))
-                                  (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
-                                    (if (hash-table? causal-ctx)
-                                      (begin
+                                  (let ((eff-disable-sharing? (or disable-sharing? contaminated?))
+                                        (inf-prog-obj (json-get eff-obj "inference_program"))
+                                        (rlvr-obj (json-get eff-obj "rlvr_rollout")))
+                                    (cond
+                                     ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
+                                      (let ((pspec
+                                             (if (hash-table? inf-prog-obj)
+                                               (parse-inference-program-spec
+                                                 inf-prog-obj
+                                                 (sampling-params-temperature sampling)
+                                                 (sampling-params-top-p sampling)
+                                                 (sampling-params-seed sampling))
+                                               (parse-rlvr-rollout->program-spec
+                                                 rlvr-obj
+                                                 max-toks
+                                                 n-choices
+                                                 (sampling-params-temperature sampling)
+                                                 (sampling-params-top-p sampling)
+                                                 (sampling-params-seed sampling)))))
                                         (set! dfa-handed-off? #t)
-                                        (serve-causal-req!
-                                          s resp ev-store causal-bypass-hits ep causal-ctx
-                                          is-chat? stream? req-id prompt-str max-toks
+                                        (serve-continuation-program!
+                                          s resp is-chat? req-id prompt-str pspec c4-receipt
+                                          live-prod-key scope cdfa dfa-owned?)))
+                                     ((hash-table? causal-ctx)
+                                      (set! dfa-handed-off? #t)
+                                      (serve-causal-req!
+                                        s resp ev-store causal-bypass-hits ep causal-ctx
+                                        is-chat? stream? req-id prompt-str max-toks
+                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                        live-prod-key contaminated? applied-facts
+                                        spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
+                                     (else
+                                      (set! dfa-handed-off? #t)
+                                      (if (fx> n-choices 1)
+                                        (submit-and-serve-multi!
+                                          s resp is-chat? req-id prompt-str max-toks stream? n-choices
+                                          ban-substr eff-sid eff-ttl timeout-ms c4-receipt
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope)
+                                        (submit-and-serve!
+                                          s resp is-chat? req-id prompt-str max-toks stream?
                                           ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                          live-prod-key contaminated? applied-facts
-                                          spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                          tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
-                                      (begin
-                                        (set! dfa-handed-off? #t)
-                                        (if (fx> n-choices 1)
-                                          (submit-and-serve-multi!
-                                            s resp is-chat? req-id prompt-str max-toks stream? n-choices
-                                            ban-substr eff-sid eff-ttl timeout-ms c4-receipt
-                                            live-prod-key spec-w spec-b ad-cut verify-logits?
-                                            eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                            stop-seqs include-usage? sampling prio-boost scope)
-                                          (submit-and-serve!
-                                            s resp is-chat? req-id prompt-str max-toks stream?
-                                            ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                            live-prod-key spec-w spec-b ad-cut verify-logits?
-                                            eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                            stop-seqs include-usage? sampling prio-boost scope))))))))))))))))))))
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

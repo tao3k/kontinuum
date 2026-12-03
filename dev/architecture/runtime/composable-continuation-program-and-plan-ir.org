@@ -211,17 +211,60 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
     (=disk_restored=#t=, *5.95x* cold-restart speedup =13,074.0 -> 2,196.4 ms=)
     and immediately pins HBM Global Spine for the next stateless turn
     (=global_spine_hit=#t=, =1,094.8 ms=).
-- *Priority 2 (Next — Stage I-B: Route 1 Programmable Inference VM & Bench 3/4)*:
-  Unify =checkpoint-protocol.ss=, =tree-repair-actor.ss=, =rollback-engine.ss=,
-  and =self-spec.ss= into the 6-primitive Continuation Program Runtime +
-  bounded Program IR validator + async SMP verifier pipeline + 0-ULP RLVR
-  rollout receipt mode.
+- *Priority 2 (Completed — Stage I-B: Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*:
+  Landed pure single-source Bounded Kontinuum Program IR & 0-ULP RLVR rollout
+  schema ([[file:../../../compiler/program-ir/core.ss][compiler/program-ir/core.ss]],
+  fail-closed hard budgets, zero =eval=/=shell_cmd=, atomic 6-tuple rollback
+  & COW prefix conservation algebra), True-SMP parallel verifier pipeline
+  ([[file:../../../server/program-verifiers.ss][server/program-verifiers.ss]]:
+  built-in JSON/keys/substrings, Byte-DFA regex, and opt-in
+  =KONTINUUM_ALLOW_EXTERNAL_VERIFIER=1= isolated =sqlite3 :memory:= &
+  =python3 -I -S=), and the 6-primitive Continuation Program VM & multi-turn
+  0-ULP RLVR executor
+  ([[file:../../../server/continuation-vm.ss][server/continuation-vm.ss]]:
+  =vm-fork-k!=, =vm-gen-until!=, =vm-rewind-with-constraint!=,
+  =vm-race-verified!=, =vm-set-loop-depth!=, =vm-with-linear-effect!=) wired
+  into the sealed 5-route OpenAI surface
+  (=server/route-contract.ss=, =server/metrics-routes.ss=,
+  =bin/kontinuum-serve.ss=). Verified by =22/22= True-SMP server unit suites
+  ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
+  =200/200= official PBT cases
+  ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
+  live HTTP E2E suite across =Qwen2.5-0.5B-Instruct= + Hybrid-SSM GGUF
+  ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]],
+  =8/8= 0-ULP =G=8= parity + =ssm-snapshot= atomic rewind), and live Apple M2
+  Pro Metal Bench 3 & Bench 4 on =Qwen2.5-3B-Instruct= (=Q4_0=, =audit= 0-ULP)
+  ([[file:../../../benchmarks/bench-route1-continuation-vm-and-rlvr.ss][bench-route1-continuation-vm-and-rlvr.ss]]):
+  - *Bench 3 (Verifier-in-the-Loop Continuation Tree Search, =K=4= COW + SMP
+    =sqlite3 :memory:= / =python3 -I -S= + SRFI-226 Rewind)*:
+    ABBA SQLite search cuts end-to-end wall from =13,525.8 ms= (4x external
+    HTTP, =4,960= prefilled prompt tokens) to =3,615.4 ms= (*3.74x* speedup,
+    =1= shared prefill of =1,240= tokens, =reprefilled=0=, =234= COW blocks
+    saved, =3= CAS-pruned losers, =23.66--25.42 ms= SMP verification,
+    =verified=#t=, =slabs_delta=0=); live =python3 -I -S= =race_verified=
+    (=K=4=, branch 0 initial ban) verifies =fib(7)==13= in =2,422.2 ms=
+    (=72= COW blocks saved, =3= losers pruned, =slabs_delta=0=); live
+    =verify_and_rewind= on 1,239 prompt tokens executes =3= SRFI-226
+    counterfactual rewinds in =4,185.6 ms= with =reprefilled=0= and
+    =slabs_delta=0=.
+  - *Bench 4 (=G=16= 0-ULP RLVR / GRPO Multi-Turn Group Rollout)*:
+    =G=16, T=1= (=1,543= prompt tokens, =408= completion tokens, =temp=0.7=)
+    finishes in =6,135.8 ms= (=2.61 rollouts/s=) vs =76,837.2 ms= estimated
+    for 16x independent =G=1= calls (=avg 4,802.3 ms=) -> *12.52x* speedup,
+    saving exact =1,455= (=15 x 97=) COW prefix blocks with
+    =reprefilled=0=; cross-verification against standalone =G=1= proves
+    =4/4= bit-exact =token_ids=, =4/4= exact =logits_chain_fnv64=, and exact
+    =max |lp(B=1) - lp(B=16)| == 0.0= (*0 ULP*); multi-turn =G=16, T=2=
+    (=489= completion tokens + in-engine verifier feedback delta append)
+    finishes in =7,607.9 ms= (=prompt_prefills=1=, =reprefilled=0=, lifting
+    verified count =0/16 -> 1/16=, =0= hangs, =live_cow_slabs=0=,
+    =SIGTERM rc=0=).
 - *Priority 3 (Completed — Stage II: Route 2 Scheme Plan Bytecode, MSL Staging & CUDA Layer-4 Provider ABI)*:
   - *Level 1 (Scheme Plan Bytecode)*: [[file:../../../compiler/graph-ir/plan-bytecode.ss][compiler/graph-ir/plan-bytecode.ss]] (zero =:clan/poo/*= imports) compiles declarative Scheme architectures and arbitrary caller S-expressions through 4 passes (normalize -> cross-layer =RESIDUAL_RMS_NEXT= fusion -> static scratch-slot non-aliasing + =Audit0ULP= custody -> little-endian =u32vector= encoding + canonical FNV-64 digest) into unbounded =kont_plan_op_t[]= bytecode ([[file:../../../csrc/include/kont_plan_bytecode.h][kont_plan_bytecode.h]], [[file:../../../csrc/core/plan_bytecode.c][plan_bytecode.c]], up to 4,096 ops) executed live across CPU, Metal, and CUDA and exposed on =/health= + =/metrics= via [[file:../../../server/dag-compiler.ss][server/dag-compiler.ss]].
   - *Level 2 (Scheme Homoiconic MSL Staging)*: [[file:../../../kernel/tile-pipeline/msl-staging.ss][kernel/tile-pipeline/msl-staging.ss]] synthesizes model-dimension-specialized 0-ULP Metal shaders (=rmsnorm_f32=, =residual_rmsnorm_f32=, =flash_gqa_s8_merge=, fused =rmsnorm_fwht_f32=; register-calibrated at =k-iters <= 8= vs zero-spill constant-bound streaming for =H > 2048= such as 27B =H=5120=), wired live via [[file:../../../server/kernel-staging.ss][server/kernel-staging.ss]] + [[file:../../../runtime/evolution/engine.ss][runtime/evolution/engine.ss]] through CAS disk caching, isolated OS subprocess 0-ULP qualification (=kontinuum-metal-eval-worker=), and atomic live Metal PSO promotion (=KONTINUUM_STAGE_MSL=1=).
   - *Level 3 (NVIDIA CUDA Layer-4 Bare-Device-Pointer Provider Pivot)*: enforces Stop-Loss #2 (native CUDA kernel registry frozen at =93u=), adds =KONT_LINEAR_PROV_CUDA_CUTLASS = 6= and the Layer-4 External Attention Provider ABI (=kont_attn_provider_ops_t= for FlashInfer / cuDNN SDPA) in [[file:../../../csrc/include/kont_linear_backend.h][kont_linear_backend.h]] & [[file:../../../csrc/backends/linear/kontinuum_linear_registry.c][kontinuum_linear_registry.c]], wired fail-closed under =Audit0ULP= into [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]] & [[file:../../../csrc/backends/cuda/cuda_mla_dispatch.cuh][cuda_mla_dispatch.cuh]] and verified by [[file:../../../csrc/tools/verify_cuda_plan_provider.hpp][verify_cuda_plan_provider.hpp]].
   - *Live Apple M2 Pro 27B Verification (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, =q2t-mmap=, =q8_0= decoupled SSM, =KONTINUUM_MAX_MEM_MB=2048=)*: executes 64-layer unrolled =369=-op Scheme Plan Bytecode (=63= fused ops saved, =plan_bytecode_digest_fnv64=a5e8dd360b039ed1=, =hot_loop_env_scans=0=), promotes =2/2= specialized =H=5120= MSL shaders (=metal_pso_generation=2=, =3/3= warm CAS cache hits, startup =16.79s -> 12.42s=), produces bit-exact identical output across =staged-cold=, =staged-warm= (=10.30 tok/s=), and =genesis= (=10.26 tok/s=), holds =276--283 MB= startup anonymous =phys_footprint= (=6,760--6,767 MB= honest total unified RAM), and drains cleanly (=SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0=).
-- *Priority 4 (Planned — Stage III: Provider Ecosystem & Zero-Scheme SDK)*:
+- *Priority 4 (Next — Stage III: Provider Ecosystem, Live Ascent Datalog & Zero-Scheme SDK)*:
   Connect NVIDIA Layer-4 Provider ABI (FlashInfer / cuBLASLt), ship thin
   Python/TS SDK for Program IR & RLVR Rollout, and package single-binary
   multi-agent workstation distribution.
