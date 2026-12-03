@@ -35,21 +35,26 @@
     (with-catch void (lambda () (close-port proc)))
     rc))
 
-(def (%launch-serve serve-bin model-path format-req dtype-req backend port max-batch max-seq allow-ext?)
+(def (%launch-serve serve-bin model-path format-req dtype-req backend port max-batch max-seq allow-ext? (disk-dir #f))
   (open-process
     (list path: "/usr/bin/env"
           arguments:
-            (list (string-append "KONTINUUM_PORT=" (number->string port))
-                  (string-append "KONTINUUM_MODEL_DIR=" model-path)
-                  (string-append "KONTINUUM_FORMAT=" format-req)
-                  (string-append "KONTINUUM_DTYPE=" dtype-req)
-                  (string-append "KONTINUUM_BACKEND=" backend)
-                  "KONTINUUM_LINEAR_MODE=audit"
-                  (string-append "KONTINUUM_MAX_BATCH=" (number->string max-batch))
-                  "KONTINUUM_ARENA_BLOCKS=1024"
-                  (string-append "KONTINUUM_MAX_SEQ_LEN=" (number->string max-seq))
-                  (string-append "KONTINUUM_ALLOW_EXTERNAL_VERIFIER=" (if allow-ext? "1" "0"))
-                  serve-bin "-:p4,max-heap=2G")
+            (append
+              (list (string-append "KONTINUUM_PORT=" (number->string port))
+                    (string-append "KONTINUUM_MODEL_DIR=" model-path)
+                    (string-append "KONTINUUM_FORMAT=" format-req)
+                    (string-append "KONTINUUM_DTYPE=" dtype-req)
+                    (string-append "KONTINUUM_BACKEND=" backend)
+                    "KONTINUUM_LINEAR_MODE=audit"
+                    (string-append "KONTINUUM_MAX_BATCH=" (number->string max-batch))
+                    "KONTINUUM_ARENA_BLOCKS=1024"
+                    (string-append "KONTINUUM_MAX_SEQ_LEN=" (number->string max-seq))
+                    (string-append "KONTINUUM_ALLOW_EXTERNAL_VERIFIER=" (if allow-ext? "1" "0")))
+              (if disk-dir
+                (list (string-append "KONTINUUM_KV_DISK_DIR=" disk-dir)
+                      "KONTINUUM_KV_DISK_MAX_MB=256")
+                '())
+              (list serve-bin "-:p4,max-heap=2G"))
           stdin-redirection: #f
           stdout-redirection: #t
           stderr-redirection: #t)))
@@ -257,4 +262,138 @@
               (check (%stop-clean! proc) => 0)))
           (when (file-exists? dir-ssm)
             (let ((p (open-process (list path: "/bin/rm" arguments: (list "-rf" dir-ssm)))))
-              (process-status p) (close-port p))))))))
+              (process-status p) (close-port p))))))
+
+    (test-case "Live Ascent Datalog C4 + Continuation VM Global Spine & Cold-Restart Tier-3 Disk Cartridge 0-ULP"
+      (let* ((serve-bin (or (getenv "KONTINUUM_SERVE_BIN" #f) ".gerbil/bin/kontinuum-serve"))
+             (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+             (backend   (if (= (c-kont-backend-available "metal") 1) "metal" "cpu"))
+             (disk-dir  "/tmp/kont-vm-spine-cartridge-e2e-disk")
+             (rm-disk!  (lambda ()
+                          (when (file-exists? disk-dir)
+                            (let ((p (open-process (list path: "/bin/rm" arguments: (list "-rf" disk-dir)))))
+                              (process-status p) (close-port p)))))
+             (sys-pad   (let lp ((i 0) (acc '()))
+                          (if (>= i 16)
+                            (apply string-append acc)
+                            (lp (+ i 1)
+                                (cons "Kontinuum immutable system charter and deterministic 0-ULP RLVR spine policy. " acc)))))
+             (rlvr-body
+              (lambda (q-suffix)
+                (hash ("c4_shield" #t)
+                      ("messages"
+                       (list (hash ("role" "system") ("content" sys-pad))
+                             (hash ("role" "user") ("cache_control" (hash ("type" "ephemeral")))
+                                   ("content" "PINNED_PROBLEM_SPEC: Balance starts 140 + 3*75 - 45 = 320."))
+                             (hash ("role" "user") ("content" q-suffix))))
+                      ("temperature" 0.7)
+                      ("rlvr_rollout"
+                       (hash ("group_size" 4) ("base_seed" 77701) ("turns" 2) ("max_tokens" 8)
+                             ("return_token_ids" #t) ("return_logprobs" #t) ("verify_0ulp" #t)
+                             ("verifier" (hash ("kind" "contains_all") ("contains_all" '("NEVER_MATCH_320_XYZ"))))))))))
+        (rm-disk!)
+        (unwind-protect
+          (let ((cold-trajs #f))
+            ;; Server Instance #1: Ascent Datalog C4 + Cold VM Spine Pin + Warm HBM Spine Hit
+            (let* ((p1 (%pick-free-port))
+                   (proc1 (%launch-serve serve-bin model-dir "auto" "q4_0" backend p1 16 1024 #f disk-dir)))
+              (unwind-protect
+                (begin
+                  (check (%wait-health p1 proc1 60.0) => #t)
+                  ;; 1. Live Ascent Datalog C4 Graph-KV: PIC admission + cross-session Spine discovery + cyclic 400
+                  (let* ((sp-txt "IMMUTABLE_ASCENT_SPINE_PAYLOAD_BLOCK_FOR_LIVE_DATALOG_E2E")
+                         (g1 (hash ("context_graph"
+                                    (hash ("session_id" "asc-s1") ("root_id" "r1")
+                                          ("nodes" (list (hash ("id" "sp") ("version" 1) ("stratum" 0) ("suffix" #t) ("parents" '()) ("payload" sp-txt))
+                                                         (hash ("id" "pic1") ("version" 1) ("stratum" 3) ("suffix" #f) ("parents" '("sp")) ("payload" "indep"))
+                                                         (hash ("id" "r1") ("version" 1) ("stratum" 3) ("suffix" #f) ("parents" '("pic1")) ("payload" "q1"))))))
+                                   ("max_tokens" 4) ("temperature" 0.0)))
+                         (g2 (hash ("context_graph"
+                                    (hash ("session_id" "asc-s2") ("root_id" "r2")
+                                          ("nodes" (list (hash ("id" "sp") ("version" 1) ("stratum" 0) ("suffix" #t) ("parents" '()) ("payload" sp-txt))
+                                                         (hash ("id" "r2") ("version" 1) ("stratum" 3) ("suffix" #f) ("parents" '("sp")) ("payload" "q2"))))))
+                                   ("max_tokens" 4) ("temperature" 0.0)))
+                         (g-cyc (hash ("context_graph"
+                                       (hash ("session_id" "asc-cyc") ("root_id" "ok")
+                                             ("nodes" (list (hash ("id" "ok") ("version" 1) ("stratum" 0) ("suffix" #t) ("parents" '()) ("payload" "ok"))
+                                                            (hash ("id" "ca") ("version" 1) ("stratum" 3) ("suffix" #f) ("parents" '("cb")) ("payload" "a"))
+                                                            (hash ("id" "cb") ("version" 1) ("stratum" 3) ("suffix" #f) ("parents" '("ca")) ("payload" "b"))))))
+                                      ("max_tokens" 4))))
+                    (let-values (((s1 j1) (%http-json p1 "POST" "/v1/completions" g1))
+                                 ((s2 j2) (%http-json p1 "POST" "/v1/completions" g2))
+                                 ((sc _jc) (%http-json p1 "POST" "/v1/completions" g-cyc)))
+                      (check s1 => 200)
+                      (check s2 => 200)
+                      (check sc => 400)
+                      (let ((ad1 (%hpath j1 "kontinuum" "c4_graph_kv" "ascent_datalog"))
+                            (ad2 (%hpath j2 "kontinuum" "c4_graph_kv" "ascent_datalog")))
+                        (check (%hget ad1 "engine") => "gerbil-ascent-semi-naive")
+                        (check (%hget ad1 "cycle_free") => #t)
+                        (check (>= (%hget ad1 "pic_eligible_count") 1) => #t)
+                        (check (%hget ad2 "shared_spine_peers") => '("asc-s1")))))
+
+                  ;; 2. Cold VM RLVR (pins Spine to HBM + Tier-3 Disk Cartridge) + Warm HBM Spine Hit!
+                  (let-values (((s-cold j-cold) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
+                               ((s-warm j-warm) (%http-json p1 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
+                    (check s-cold => 200)
+                    (check s-warm => 200)
+                    (let ((vm-c (%hpath j-cold "kontinuum" "continuation_vm"))
+                          (vm-w (%hpath j-warm "kontinuum" "continuation_vm")))
+                      (set! cold-trajs (%hget vm-c "trajectories"))
+                      (check (%hget vm-c "spine_hit") => #f)
+                      (check (> (%hget vm-c "spine_pinned_slabs") 0) => #t)
+                      (check (> (%hget vm-c "coalesced_feedback_waves") 0) => #t)
+                      (check (%hget vm-c "live_cow_slabs_delta") => 0)
+                      (check (%hget vm-w "spine_hit") => #t)
+                      (check (> (%hget vm-w "cached_prompt_tokens") 0) => #t)
+                      (check (< (%hget vm-w "prefilled_prompt_tokens")
+                                (%hget vm-c "prefilled_prompt_tokens")) => #t)
+                      (check (%hget vm-w "live_cow_slabs_delta") => 0)
+                      ;; 4/4 exact 0-ULP parity between Warm HBM Spine and Cold!
+                      (let ((wt (%hget vm-w "trajectories")))
+                        (let lp ((i 0))
+                          (when (< i 4)
+                            (check (%hget (list-ref wt i) "token_ids") => (%hget (list-ref cold-trajs i) "token_ids"))
+                            (check (%max-abs-lp-diff (%hget (list-ref wt i) "token_logprobs")
+                                                     (%hget (list-ref cold-trajs i) "token_logprobs")) => 0.0)
+                            (check (%hget (list-ref wt i) "logits_chain_fnv64") => (%hget (list-ref cold-trajs i) "logits_chain_fnv64"))
+                            (lp (+ i 1)))))))
+
+                  ;; 3. Metrics expose Ascent Datalog & VM Prefill Spine counters
+                  (let-values (((sm m) (%http-json p1 "GET" "/metrics" #f)))
+                    (check sm => 200)
+                    (check (>= (%hpath m "c4_graph_kv" "ascent_datalog_evals") 2) => #t)
+                    (check (>= (%hpath m "c4_graph_kv" "ascent_cycles_rejected") 1) => #t)
+                    (check (>= (%hpath m "continuation_vm" "prefill" "spine_hits") 1) => #t)
+                    (check (>= (%hpath m "continuation_vm" "prefill" "coalesced_feedback_waves") 2) => #t)))
+                (check (%stop-clean! proc1) => 0)))
+
+            ;; Server Instance #2 (Cold Restart!): hydrates Tier-3 SHA-256 Disk Cartridge inside VM with 0-ULP!
+            (let* ((p2 (%pick-free-port))
+                   (proc2 (%launch-serve serve-bin model-dir "auto" "q4_0" backend p2 16 1024 #f disk-dir)))
+              (unwind-protect
+                (begin
+                  (check (%wait-health p2 proc2 60.0) => #t)
+                  (let-values (((s-d j-d) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance.")))
+                               ((s-f j-f) (%http-json p2 "POST" "/v1/chat/completions" (rlvr-body "Compute final balance."))))
+                    (check s-d => 200)
+                    (check s-f => 200)
+                    (let ((vm-d (%hpath j-d "kontinuum" "continuation_vm"))
+                          (vm-f (%hpath j-f "kontinuum" "continuation_vm")))
+                      (check (%hget vm-d "disk_restored") => #t)
+                      (check (> (%hget vm-d "cached_prompt_tokens") 0) => #t)
+                      (check (%hget vm-d "live_cow_slabs_delta") => 0)
+                      ;; Follow-up immediately hits re-pinned HBM Global Spine!
+                      (check (%hget vm-f "spine_hit") => #t)
+                      (check (%hget vm-f "live_cow_slabs_delta") => 0)
+                      ;; 4/4 exact 0-ULP parity across cold restart Tier-3 Disk Hydration!
+                      (let ((dt (%hget vm-d "trajectories")))
+                        (let lp ((i 0))
+                          (when (< i 4)
+                            (check (%hget (list-ref dt i) "token_ids") => (%hget (list-ref cold-trajs i) "token_ids"))
+                            (check (%max-abs-lp-diff (%hget (list-ref dt i) "token_logprobs")
+                                                     (%hget (list-ref cold-trajs i) "token_logprobs")) => 0.0)
+                            (check (%hget (list-ref dt i) "logits_chain_fnv64") => (%hget (list-ref cold-trajs i) "logits_chain_fnv64"))
+                            (lp (+ i 1))))))))
+                (check (%stop-clean! proc2) => 0))))
+          (rm-disk!))))))

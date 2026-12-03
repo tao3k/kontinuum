@@ -281,7 +281,7 @@
                     (check (hash-ref tr "logits_chain_fnv64") => (hash-ref tr1 "logits_chain_fnv64"))))
                 '(0 3 7)))
 
-            ;; (E) Multi-turn RLVR (`G=4`, `turns=2`): appends verifier feedback delta without re-prefilling prompt!
+            ;; (E) Multi-turn RLVR (`G=4`, `turns=2`): coalesced multi-sequence feedback delta!
             (let* ((mt-spec (parse-rlvr-rollout->program-spec
                               (hash ("group_size" 4) ("base_seed" 9001)
                                     ("turns" 2) ("max_tokens" 5)
@@ -293,8 +293,44 @@
               (check (length trajs) => 4)
               (check (hash-ref mt-res "prompt_prefills") => 1)
               (check (hash-ref mt-res "reprefilled_prompt_tokens") => 0)
+              (check (> (hash-ref mt-res "coalesced_feedback_waves") 0) => #t)
               (check (hash-ref (car trajs) "turns_done") => 2)
               (check (hash-ref mt-res "live_cow_slabs_delta") => 0)
+              (check (c-kont-arena-live-blocks a) => 0))
+
+            ;; (F) Global Spine O(1) COW Reuse inside Continuation VM (`warm_spine == cold` 0-ULP!)
+            (let* ((c4-rcpt (hash ("spine_hash" 987654321)
+                                  ("spine_char_len" 18)))
+                   (sp-spec (parse-rlvr-rollout->program-spec
+                              (hash ("group_size" 4) ("base_seed" 31337)
+                                    ("turns" 1) ("max_tokens" 6)
+                                    ("temperature" 0.7) ("return_token_ids" #t)
+                                    ("return_logprobs" #t) ("verify_0ulp" #t))))
+                   (cold-res (execute-continuation-program! st "vm-sp-cold" prompt sp-spec "1:0:1:16" sc #f #t c4-rcpt))
+                   (warm-res (execute-continuation-program! st "vm-sp-warm" prompt sp-spec "1:0:1:16" sc #f #t c4-rcpt)))
+              (check (hash-ref cold-res "spine_hit") => #f)
+              (check (> (hash-ref cold-res "spine_pinned_slabs") 0) => #t)
+              (check (hash-ref cold-res "live_cow_slabs_delta") => 0)
+              (check (hash-ref warm-res "spine_hit") => #t)
+              (check (> (hash-ref warm-res "cached_prompt_tokens") 0) => #t)
+              (check (< (hash-ref warm-res "prefilled_prompt_tokens")
+                        (hash-ref cold-res "prefilled_prompt_tokens")) => #t)
+              (check (hash-ref warm-res "spine_pinned_slabs") => 0)
+              (check (hash-ref warm-res "live_cow_slabs_delta") => 0)
+              ;; Exact 0-ULP parity between Cold and Global-Spine Warm across all 4 trajectories!
+              (let ((ct (hash-ref cold-res "trajectories"))
+                    (wt (hash-ref warm-res "trajectories")))
+                (let lp ((i 0))
+                  (when (< i 4)
+                    (check (hash-ref (list-ref wt i) "token_ids")
+                           => (hash-ref (list-ref ct i) "token_ids"))
+                    (check (hash-ref (list-ref wt i) "token_logprobs")
+                           => (hash-ref (list-ref ct i) "token_logprobs"))
+                    (check (hash-ref (list-ref wt i) "logits_chain_fnv64")
+                           => (hash-ref (list-ref ct i) "logits_chain_fnv64"))
+                    (lp (+ i 1)))))
+              ;; Sweep global spines cleanly -> exact 0 live slabs!
+              (sweep-global-spines! st (+ (now-ms) 9999999) #t)
               (check (c-kont-arena-live-blocks a) => 0)))
           (begin
             (c-kont-radix-destroy radix)

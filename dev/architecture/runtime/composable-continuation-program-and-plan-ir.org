@@ -10,8 +10,8 @@ Accepted architectural charter and formal specification contract under feature
 namespace =Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr= /
 =composable_continuation_program_and_plan_ir=.
 
-- *Priority 1 (Stage I-A — Wedge A Foundation & Bench 1/2)*, *Priority 2 (Stage I-B — Route 1 Programmable Inference VM & Bench 3/4)*, *Priority 3 (Stage II — Route 2 Levels 1--3: Scheme Plan Bytecode, Homoiconic Apple Silicon MSL Staging & Layer-4 NVIDIA CUDA Provider ABI)*, and *Priority 4 (Stage III — POO Algebraic 4-Axis MSL Tile Staging, Zero-Scheme Python/TS Thin SDKs & CBMC #41 Program Custody, [[file:../adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][ADR-0053]])*: *IMPLEMENTED & VERIFIED LIVE* on CPU, Apple M2 Pro Metal (including live 27B =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= HTTP/SSE serving), C++17 CUDA CI (native kernel registry frozen at =93u=), and CBMC #40/#41 (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 13/13 FunFlow nodes).
-- *Remaining follow-on ecosystem work*: binding external NVIDIA FlashInfer/cuBLASLt vendor binaries on CUDA hardware and single-binary workstation distribution packaging.
+- *Priority 1 (Wedge A Foundation & Bench 1/2)*, *Priority 2 (Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*, *Priority 3 (Route 2 Levels 1--3: Scheme Plan Bytecode, Homoiconic Apple Silicon MSL Staging & Layer-4 NVIDIA CUDA Provider ABI)*, *Priority 4 (POO Algebraic 4-Axis MSL Tile Staging & C11 Program Custody, [[file:../adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*, and *Pure-Engine Convergence (Live Embedded =:gerbil-ascent= Semi-Naive Datalog inside C4 Graph-KV + Continuation VM Global Spine, Tier-3 SHA-256 Disk KV-Cartridge Hydration & Coalesced Multi-Turn GPU Feedback Prefill)*: *IMPLEMENTED & VERIFIED LIVE* on Portable C11 CPU, Apple M2 Pro Metal (including live 27B =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= HTTP/SSE serving and live =Qwen2.5-3B-Instruct= =Q4_0= 0-ULP benchmarks), C++17 CUDA CI (native kernel registry frozen at =93u=), and formal proofs (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 13/13 FunFlow nodes).
+- *Remaining Pure-Engine Work*: binding external NVIDIA FlashInfer/cuBLASLt vendor binaries on CUDA hardware and single-binary native distribution packaging; gateway routing, coding-agent HTTP proxies, and Cedar governance live strictly in *Weaver* per =REQ-GATEWAY-ENGINE-SEPARATION=.
 
 * 1. Honest Structural Audit: Why Incremental Optimization Alone Cannot Separate Kontinuum from vLLM and SGLang
 A static structure and live-import audit of Kontinuum reveals three structural
@@ -110,12 +110,18 @@ at zero distance from the COW KV/SSM arena:
 7. =dispatch-tree-cluster!=: seamless distribution of continuation search trees
    over =:std/ensemble/network= Actors with cluster-wide loser cancellation.
 
-*Zero-Scheme-Friction Ingress & Safety Sandbox*:
-- External developers do NOT need to write Scheme. Kontinuum exposes a bounded,
+*Zero-Scheme-Friction Pure-Engine Ingress & Safety Sandbox*:
+- External callers do NOT need to write Scheme. Kontinuum exposes a bounded,
   non-Turing-complete *Kontinuum Program IR* (JSON / S-expr with mandatory hard
-  budgets: =max_tokens=, =max_branches=, =max_rewinds=, =max_wall_ms=) plus thin
-  Python/TS SDK wrappers and built-in AOT-compiled signed Scheme strategies.
+  budgets: =max_tokens=, =max_branches=, =max_rewinds=, =max_wall_ms=) directly
+  on its sealed 5-route OpenAI HTTP surface alongside built-in AOT-compiled
+  signed Scheme strategies.
 - Untrusted client requests NEVER execute arbitrary =eval=.
+- Per =REQ-GATEWAY-ENGINE-SEPARATION=
+  ([[file:../adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]),
+  thin Python/TypeScript client SDKs, coding-agent HTTP proxies, IDE
+  middleware, model routing, and Cedar governance belong exclusively in
+  *Weaver* (=github.com/tao3k/weaver=) and MUST NOT be hosted in Kontinuum.
 
 ** Route 2: Scheme True Compiler, Plan Bytecode & Staging Metaprogramming
 Reverses the 71.8k LOC handwritten C inversion across three staged levels:
@@ -143,10 +149,15 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
    focusing custom native work exclusively on Kontinuum's differentiated cores
    (0-ULP deterministic reductions, O(1) COW prefix segments, Lineage Attention,
    Hybrid GDN & Looped state).
-4. *Live Ascent Datalog Integration*:
-   Wire =compiler/ascent-scheduler/= and =compiler/c4-graph-kv/= into live
-   program and graph compilation for minimal causal invalidation cuts and
-   Tier-2 PIC independence admission.
+4. *Live Ascent Datalog Integration (Completed)*:
+   [[file:../../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
+   embeds live =:gerbil-ascent/program/api= semi-naive Datalog inside
+   [[file:../../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]] at
+   compile boundaries (=REQ-COMPILER-CONTRACT=, never per-token hot path) for
+   fail-closed cycle rejection (including disconnected cyclic fragments),
+   certified transitive causal invalidation cuts, stratified-negation Tier-2
+   PIC independence admission, active-view dead-override detection, and
+   cross-session content-addressed Global Spine peer discovery.
 
 ** Route 3: Two Issue-Anchored Killer Wedges & Four End-to-End Benchmarks
 1. *Wedge A (Primary Local/Private Entrypoint) — Unbreakable Coding Agent & Hybrid-SSM Workstation*:
@@ -264,8 +275,66 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
   - *Level 2 (Scheme Homoiconic MSL Staging)*: [[file:../../../kernel/tile-pipeline/msl-staging.ss][kernel/tile-pipeline/msl-staging.ss]] synthesizes model-dimension-specialized 0-ULP Metal shaders (=rmsnorm_f32=, =residual_rmsnorm_f32=, =flash_gqa_s8_merge=, fused =rmsnorm_fwht_f32=; register-calibrated at =k-iters <= 8= vs zero-spill constant-bound streaming for =H > 2048= such as 27B =H=5120=), wired live via [[file:../../../server/kernel-staging.ss][server/kernel-staging.ss]] + [[file:../../../runtime/evolution/engine.ss][runtime/evolution/engine.ss]] through CAS disk caching, isolated OS subprocess 0-ULP qualification (=kontinuum-metal-eval-worker=), and atomic live Metal PSO promotion (=KONTINUUM_STAGE_MSL=1=).
   - *Level 3 (NVIDIA CUDA Layer-4 Bare-Device-Pointer Provider Pivot)*: enforces Stop-Loss #2 (native CUDA kernel registry frozen at =93u=), adds =KONT_LINEAR_PROV_CUDA_CUTLASS = 6= and the Layer-4 External Attention Provider ABI (=kont_attn_provider_ops_t= for FlashInfer / cuDNN SDPA) in [[file:../../../csrc/include/kont_linear_backend.h][kont_linear_backend.h]] & [[file:../../../csrc/backends/linear/kontinuum_linear_registry.c][kontinuum_linear_registry.c]], wired fail-closed under =Audit0ULP= into [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]] & [[file:../../../csrc/backends/cuda/cuda_mla_dispatch.cuh][cuda_mla_dispatch.cuh]] and verified by [[file:../../../csrc/tools/verify_cuda_plan_provider.hpp][verify_cuda_plan_provider.hpp]].
   - *Live Apple M2 Pro 27B Verification (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, =q2t-mmap=, =q8_0= decoupled SSM, =KONTINUUM_MAX_MEM_MB=2048=)*: executes 64-layer unrolled =369=-op Scheme Plan Bytecode (=63= fused ops saved, =plan_bytecode_digest_fnv64=a5e8dd360b039ed1=, =hot_loop_env_scans=0=), promotes =2/2= specialized =H=5120= MSL shaders (=metal_pso_generation=2=, =3/3= warm CAS cache hits, startup =16.79s -> 12.42s=), produces bit-exact identical output across =staged-cold=, =staged-warm= (=10.30 tok/s=), and =genesis= (=10.26 tok/s=), holds =276--283 MB= startup anonymous =phys_footprint= (=6,760--6,767 MB= honest total unified RAM), and drains cleanly (=SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0=).
-- *Priority 4 (Completed — Stage III: POO Algebraic 4-Axis MSL Tile Staging, Zero-Scheme Python/TS Thin SDKs & CBMC #41 Program Custody — [[file:../adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][ADR-0053]])*:
-  Shipped zero-POO AOT 4-axis MSL tile algebra (=kernel/tile-pipeline/tile-algebra.ss=: 5 Dequant x 3 Accum x 4 Epilogue -> 60 valid kernels in =56.19 ms=, static 32 KiB TG SRAM & =Audit0ULP= S-expr AST linter) + open =:clan/poo/object= C4 prototype algebra (=kernel/tile-pipeline/poo-tile-prototypes.ss=), wired live into =server/kernel-staging.ss= (Apple M2 Pro Metal =Q4_0 8x64 AMX= =memcmp == 0= & =B=1 == B=N=, negative mutant =rc == 0=, =synthesized=5 promoted=4 pso_gen=4=); shipped zero-dependency Python 3 (=sdk/python/kontinuum_client.py=) and Node 24 TypeScript (=sdk/typescript/kontinuum_client.ts=) thin SDKs (=sdk/README.org=) matching the sealed 5-route HTTP contract; mounted portable C11 program-budget & rollout-custody CBMC #41 (=program-ir-budget-and-rollout-c11=, 4/4 mutants) on the Charter =PureCAS.= FunFlow (13/13 nodes). Remaining follow-on work: external NVIDIA FlashInfer/cuBLASLt vendor binary binding on CUDA hardware and single-binary workstation packaging.
+- *Priority 4 (Completed — POO Algebraic 4-Axis MSL Tile Staging, Zero-Scheme Thin Clients & C11 Program Custody — [[file:../adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*:
+  Shipped zero-POO AOT 4-axis MSL tile algebra (=kernel/tile-pipeline/tile-algebra.ss=: 5 Dequant x 3 Accum x 4 Epilogue -> 60 valid kernels in =56.19 ms=, static 32 KiB TG SRAM & =Audit0ULP= S-expr AST linter) + open =:clan/poo/object= C4 prototype algebra (=kernel/tile-pipeline/poo-tile-prototypes.ss=), wired live into =server/kernel-staging.ss= (Apple M2 Pro Metal =Q4_0 8x64 AMX= =memcmp == 0= & =B=1 == B=N=, negative mutant =rc == 0=, =synthesized=5 promoted=4 pso_gen=4=); shipped zero-dependency Python 3 (=sdk/python/kontinuum_client.py=) and Node 24 TypeScript (=sdk/typescript/kontinuum_client.ts=) thin clients (=sdk/README.org=) matching the sealed 5-route HTTP contract; mounted portable C11 program-budget & rollout-custody verification (=program-ir-budget-and-rollout-c11=, 4/4 mutants) on the Charter =PureCAS.= FunFlow (13/13 nodes). Strictly per =REQ-GATEWAY-ENGINE-SEPARATION= ([[file:../adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]), gateway routing, coding-agent HTTP proxies, virtual models, and Cedar governance remain exclusively in *Weaver* (=github.com/tao3k/weaver=).
+- *Pure-Engine Convergence (Completed — Live =:gerbil-ascent= Datalog in C4 Graph-KV + Continuation VM Global Spine, Tier-3 Disk Cartridge & Coalesced Multi-Turn GPU Feedback Prefill)*:
+  - *Live Embedded =:gerbil-ascent= Semi-Naive Datalog*:
+    [[file:../../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
+    (zero =:clan/poo= imports) wired directly into
+    [[file:../../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]]
+    (=graph-kv-compile-request!=) with fail-closed cycle rejection (even
+    disconnected cyclic fragments, zero mutex deadlock), certified transitive
+    invalidation cuts, stratified-negation Tier-2 PIC admission, active-view
+    =dead_override= detection, cross-session content-addressed
+    =shared_spine_peers= discovery, and live =/metrics -> c4_graph_kv=
+    telemetry (=ascent_datalog_evals=, =ascent_pic_admitted_total=,
+    =ascent_invalidated_total=, =ascent_shared_spine_hits=,
+    =ascent_cycles_rejected=). Verified by =200/200= official PBT cases
+    ([[file:../../../t/yanxu/Compiler/c4-graph-kv/ascent-live-pbt-test.ss][ascent-live-pbt-test.ss]])
+    and live server unit suite
+    ([[file:../../../t/integration/server/ascent-c4-live-test.ss][ascent-c4-live-test.ss]]).
+  - *Continuation VM Global Spine + Tier-3 Disk KV-Cartridge + Coalesced Lockstep GPU Feedback Waves*:
+    [[file:../../../server/continuation-vm-prefill.ss][server/continuation-vm-prefill.ss]]
+    + [[file:../../../server/continuation-vm.ss][server/continuation-vm.ss]]
+    unify Continuation Program & 0-ULP RLVR/GRPO prefix acquisition with
+    state-aware O(1) COW HBM Global Spine fork (=s.spine-seqs=), cold-restart
+    Tier-3 SHA-256 Disk KV-Cartridge hydration (=kv-disk-restore-prefix!=) with
+    immediate HBM spine re-pinning, exact multi-stratum net-pinned slab delta
+    accounting, and lockstep coalesced multi-sequence GPU feedback prefill
+    waves (=vm-coalesced-feedback-prefill!=), surfacing telemetry under
+    =/metrics -> continuation_vm.prefill=. Verified across =24/24= True-SMP
+    server unit suites
+    ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
+    =4/4= live HTTP E2E suites
+    ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]]),
+    and live Apple M2 Pro Metal =Qwen2.5-3B-Instruct= (=Q4_0=, =audit= 0-ULP)
+    benchmark
+    ([[file:../../../benchmarks/bench-vm-spine-cartridge-and-ascent.ss][bench-vm-spine-cartridge-and-ascent.ss]]):
+    - *Warm HBM Global Spine (=G=16, T=1=, =1,750= prompt tok)*: cuts wall from
+      =6,413.8 ms= (Cold =G=16=, =2.49 rollouts/s=, =109= pinned slabs) to
+      =2,127.4 ms= (*7.52 rollouts/s*, *3.01x* faster than Cold =G=16=,
+      =1,732/1,750= =99.0%= cached, =17= prefilled, =slabs_delta=0=), with
+      *16/16* bit-exact =token_ids=, *16/16* exact =logits_chain_fnv64=, and
+      exact *max |lp_warm - lp_cold| == 0.0 (0 ULP)*.
+    - *Cold Process Restart -> Tier-3 SHA-256 Disk KV-Cartridge Hydration
+      (=G=16, T=1=)*: hydrates =1,744/1,750 (99.7%)= tokens from disk
+      (=disk_restored=#t=, =5= prefilled) in =2,398.8 ms= (*6.67 rollouts/s*,
+      *2.67x* faster than Cold =G=16=, =slabs_delta=0=) with *16/16* bit-exact
+      =token_ids=, *16/16* exact =logits_chain_fnv64=, and exact
+      *max |lp_disk - lp_cold| == 0.0 (0 ULP)*, immediately re-pinning HBM
+      Global Spine for the follow-up wave (=2,389.4 ms=, *2.68x* vs Cold,
+      =spine_hit=#t=, =slabs_delta=0=).
+    - *Coalesced Multi-Turn Feedback (=G=16, T=2=, =512= completion tok)*:
+      executes =12= lockstep coalesced GPU feedback waves (vs =192= serial
+      calls) in =3,926.4 ms= (=spine_hit=#t=, =cached=1,732=, =prefilled=13=,
+      =slabs_delta=0=); Live Ascent Datalog reports
+      =engine=gerbil-ascent-semi-naive=, =pic_admitted=2=,
+      =shared_spine_peers=["bench-asc-1"]=, =/metrics= =ascent_datalog_evals=2=
+      & =ascent_shared_spine_hits=1=, both server instances exit cleanly with
+      =SIGTERM rc=0=.
+- *Next Pure-Engine Work*: connect external NVIDIA Layer-4 Provider ABI plugins
+  (FlashInfer / cuBLASLt / CUTLASS) and package single-binary native inference
+  distribution.
 
 ** Four Binding Stop-Loss Rules
 1. *No more isolated single-function C -> =smp-pool= micro-loop sprints* that

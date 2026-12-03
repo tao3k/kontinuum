@@ -11,6 +11,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/compiler/c4-graph-kv/core
+        :tao3k/kontinuum/compiler/c4-graph-kv/ascent-live
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope)
 
@@ -73,14 +74,19 @@
   final: #t)
 
 (defstruct graph-kv-store
-  ((mu                  :- :mutex)
-   (sessions            :~ hash-table?)
-   (total-execs         :  AtomicFxBox)
-   (prefix-appends      :  AtomicFxBox)
-   (selective-rollbacks :  AtomicFxBox)
-   (epoch-rebases       :  AtomicFxBox)
-   (tail-compactions    :  AtomicFxBox)
-   (cold-prefills       :  AtomicFxBox))
+  ((mu                   :- :mutex)
+   (sessions             :~ hash-table?)
+   (total-execs          :  AtomicFxBox)
+   (prefix-appends       :  AtomicFxBox)
+   (selective-rollbacks  :  AtomicFxBox)
+   (epoch-rebases        :  AtomicFxBox)
+   (tail-compactions     :  AtomicFxBox)
+   (cold-prefills        :  AtomicFxBox)
+   (ascent-evals         :  AtomicFxBox)
+   (ascent-pic-admitted  :  AtomicFxBox)
+   (ascent-invalidated   :  AtomicFxBox)
+   (ascent-shared-spines :  AtomicFxBox)
+   (ascent-cycles-rej    :  AtomicFxBox))
   final: #t)
 
 (def (create-graph-kv-store)
@@ -88,6 +94,11 @@
   (make-graph-kv-store
     (make-mutex 'graph-kv-store)
     (make-hash-table)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -303,10 +314,44 @@
                                     (gkv-seg id n.stratum n.content-hash
                                              (c4-render-node-wire-fields n.id n.version n.supersedes n.payload wire-fmt)))))
                               emit-ids))
-                   (inv-ids (if (pair? mutated-ids)
-                              (c4-transitive-invalidated-ids
-                                (gkv-session-nodes sess) mutated-ids gkv-node-deps gkv-node-supersedes)
-                              '()))
+                   (spine-text
+                    (let lp ((xs segs) (k spine-len) (acc '()))
+                      (if (or (null? xs) (fx<= k 0))
+                        (apply string-append (reverse acc))
+                        (lp (cdr xs) (fx- k 1) (cons (gkv-seg-text (car xs)) acc)))))
+                   ;; 4-tuple salted spine & stratum hashes: distinct domains, principals, or
+                   ;; restriction digests NEVER collide in global HBM/DRAM prefix sharing.
+                   (spine-hash (if (fx> (string-length spine-text) 0)
+                                 (c4-fnv1a-64-string (string-append scope-key "|" spine-text))
+                                 0))
+                   ;; Collect peer sessions' salted Spine hashes for live Datalog discovery
+                   (peer-spines
+                    (let ((acc '()))
+                      (hash-for-each
+                        (lambda (other-sid other-sess)
+                          (unless (string=? other-sid sid)
+                            (let ((osh (gkv-session-last-spine-hash other-sess)))
+                              (when (> osh 0)
+                                (set! acc (cons (cons other-sid osh) acc))))))
+                        st.sessions)
+                      acc))
+                   ;; Live embedded `:gerbil-ascent` semi-naive Datalog analysis:
+                   ;; cycle check, transitive causal invalidation, stratified-negation
+                   ;; Tier-2 PIC independence gate, dead overrides & cross-session Spine peers.
+                   (ascent-rep (c4-ascent-analyze-table
+                                 (gkv-session-nodes sess) emit-ids mutated-ids
+                                 spine-hash peer-spines
+                                 gkv-node-stratum gkv-node-suffix?
+                                 gkv-node-parents gkv-node-deps gkv-node-supersedes))
+                   (_ (when (pair? (c4-ascent-analysis-cycle-nodes ascent-rep))
+                        (atomic-fxbox-fetch-add! st.ascent-cycles-rej 1 (memory-order relaxed))
+                        (error "Cyclic C4 context_graph rejected by live Ascent Datalog"
+                               (c4-ascent-analysis-cycle-nodes ascent-rep))))
+                   (inv-ids (c4-ascent-analysis-invalidated-nodes ascent-rep))
+                   (pic-ids (c4-ascent-analysis-pic-eligible-nodes ascent-rep))
+                   (ascent-deads (c4-ascent-analysis-dead-overrides ascent-rep))
+                   (shared-peers (c4-ascent-analysis-shared-spine-peers ascent-rep))
+                   (ascent-facts (c4-ascent-analysis-edb-fact-count ascent-rep))
                    (inv-tbl (let ((ht (make-hash-table)))
                               (for-each (lambda (x) (hash-put! ht x #t)) inv-ids)
                               ht))
@@ -335,18 +380,6 @@
                      ((fx= reused-nodes (length prev-segs)) "prefix-append")
                      ((fx>= reused-nodes spine-len) "partial-prefix-reuse")
                      (else "cold-prefill")))
-                   (pic-ids (c4-pic-eligible-ids (gkv-session-nodes sess) emit-ids
-                                                 gkv-node-stratum gkv-node-suffix? gkv-node-deps gkv-node-supersedes))
-                   (spine-text
-                    (let lp ((xs segs) (k spine-len) (acc '()))
-                      (if (or (null? xs) (fx<= k 0))
-                        (apply string-append (reverse acc))
-                        (lp (cdr xs) (fx- k 1) (cons (gkv-seg-text (car xs)) acc)))))
-                   ;; 4-tuple salted spine & stratum hashes: distinct domains, principals, or
-                   ;; restriction digests NEVER collide in global HBM/DRAM prefix sharing.
-                   (spine-hash (if (fx> (string-length spine-text) 0)
-                                 (c4-fnv1a-64-string (string-append scope-key "|" spine-text))
-                                 0))
                    (spine-preserved?
                     (and (not producer-contaminated?)
                          (pair? prev-segs)
@@ -390,6 +423,13 @@
               (set! (gkv-session-last-producer-key sess) live-producer-key)
               (set! (gkv-session-last-gov sess) req-gov)
               (atomic-fxbox-fetch-add! st.total-execs 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! st.ascent-evals 1 (memory-order relaxed))
+              (when (pair? pic-ids)
+                (atomic-fxbox-fetch-add! st.ascent-pic-admitted (length pic-ids) (memory-order relaxed)))
+              (when (pair? inv-ids)
+                (atomic-fxbox-fetch-add! st.ascent-invalidated (length inv-ids) (memory-order relaxed)))
+              (when (pair? shared-peers)
+                (atomic-fxbox-fetch-add! st.ascent-shared-spines (length shared-peers) (memory-order relaxed)))
               (cond
                ((string=? action "prefix-append") (atomic-fxbox-fetch-add! st.prefix-appends 1 (memory-order relaxed)))
                ((string=? action "tail-compaction") (atomic-fxbox-fetch-add! st.tail-compactions 1 (memory-order relaxed)))
@@ -433,6 +473,14 @@
                       ("invalidated_nodes" inv-ids)
                       ("stale_poison_free" #t)
                       ("pic_eligible_nodes" pic-ids)
+                      ("ascent_datalog"
+                       (hash ("engine" "gerbil-ascent-semi-naive")
+                             ("edb_facts" ascent-facts)
+                             ("cycle_free" #t)
+                             ("invalidated_count" (length inv-ids))
+                             ("pic_eligible_count" (length pic-ids))
+                             ("dead_override_nodes" ascent-deads)
+                             ("shared_spine_peers" shared-peers)))
                       ("rendered_chars" total-chars))))))))
         (lambda () (mutex-unlock! st.mu))))))
 
@@ -447,7 +495,12 @@
             ("tail_compactions" (atomic-fxbox-ref st.tail-compactions (memory-order acquire)))
             ("selective_rollbacks" (atomic-fxbox-ref st.selective-rollbacks (memory-order acquire)))
             ("epoch_rebases" (atomic-fxbox-ref st.epoch-rebases (memory-order acquire)))
-            ("cold_prefills" (atomic-fxbox-ref st.cold-prefills (memory-order acquire)))))))
+            ("cold_prefills" (atomic-fxbox-ref st.cold-prefills (memory-order acquire)))
+            ("ascent_datalog_evals" (atomic-fxbox-ref st.ascent-evals (memory-order acquire)))
+            ("ascent_pic_admitted_total" (atomic-fxbox-ref st.ascent-pic-admitted (memory-order acquire)))
+            ("ascent_invalidated_total" (atomic-fxbox-ref st.ascent-invalidated (memory-order acquire)))
+            ("ascent_shared_spine_hits" (atomic-fxbox-ref st.ascent-shared-spines (memory-order acquire)))
+            ("ascent_cycles_rejected" (atomic-fxbox-ref st.ascent-cycles-rej (memory-order acquire)))))))
 
 (def (graph-kv-store-clear! (store : graph-kv-store))
   => :void

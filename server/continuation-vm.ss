@@ -37,6 +37,7 @@
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/program-verifiers
+        :tao3k/kontinuum/server/continuation-vm-prefill
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export (struct-out vm-branch)
@@ -85,6 +86,7 @@
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list %vm-programs-run %vm-rlvr-groups-run %vm-branches-forked %vm-rewinds-total
           %vm-losers-pruned %vm-cow-blocks-saved %vm-loop-escalations %vm-linear-effects))
+  (reset-continuation-vm-prefill-metrics!)
   (void))
 
 (def (continuation-vm-metrics)
@@ -96,6 +98,7 @@
         ("cow_prefix_blocks_saved" (atomic-fxbox-ref %vm-cow-blocks-saved (memory-order acquire)))
         ("loop_escalations" (atomic-fxbox-ref %vm-loop-escalations (memory-order acquire)))
         ("linear_effects_committed" (atomic-fxbox-ref %vm-linear-effects (memory-order acquire)))
+        ("prefill" (continuation-vm-prefill-metrics))
         ("verifiers" (program-verifier-metrics))))
 
 ;; ============================================================================
@@ -162,52 +165,6 @@
       (c-kont-bitset-destroy b.ban-bs)
       (set! b.ban-bs #f)))
   (void))
-
-(def (%vm-exec-wave! (s : server-state) (compute-logits : :fixnum))
-  => :fixnum
-  (if (fx= (c-kont-engine-supports-async-pipeline s.engine) 1)
-    (let ((ticket (c-kont-engine-batch-submit-async
-                    s.engine s.bctx s.deterministic-gemm compute-logits)))
-      (if ticket
-        (await-engine-ticket-coop! s ticket s.bctx)
-        -1))
-    (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
-
-(def (%vm-prefill-delta! (s : server-state) (seq : :foreign)
-                         (base-pos : :fixnum) (dvec : :vector) (n-toks : :fixnum))
-  => :boolean
-  (let ((chunk (fxmax 1 (fxmin 64 s.prefill-chunk))))
-    (let lp ((off 0 :- :fixnum))
-      => :boolean
-      (if (fx>= off n-toks)
-        #t
-        (let ((hi (fxmin n-toks (fx+ off chunk))))
-          (c-kont-batch-reset s.bctx)
-          (let push ((j off :- :fixnum))
-            (when (fx< j hi)
-              (c-kont-batch-push-unmasked s.bctx seq (fx+ base-pos j) (vector-ref dvec j))
-              (push (fx+ j 1))))
-          (if (fx> (%vm-exec-wave! s 0) 0)
-            (lp hi)
-            #f))))))
-
-(def (%vm-prefill-range! (s : server-state) (seq : :foreign)
-                         (pvec : :vector) (start-pos : :fixnum) (end-pos : :fixnum))
-  => :boolean
-  (let ((chunk (fxmax 1 (fxmin 64 s.prefill-chunk))))
-    (let lp ((pos start-pos :- :fixnum))
-      => :boolean
-      (if (fx>= pos end-pos)
-        #t
-        (let ((hi (fxmin end-pos (fx+ pos chunk))))
-          (c-kont-batch-reset s.bctx)
-          (let push ((i pos :- :fixnum))
-            (when (fx< i hi)
-              (c-kont-batch-push-unmasked s.bctx seq i (vector-ref pvec i))
-              (push (fx+ i 1))))
-          (if (fx> (%vm-exec-wave! s 0) 0)
-            (lp hi)
-            #f))))))
 
 (def (%ban-substr-on-bitset! (tok : :foreign) (bs : :foreign) (sub : :string))
   => :fixnum
@@ -448,7 +405,7 @@
                 (let* ((need-dense? (or sp.return-logprobs? sp.verify-0ulp?
                                         (> sp.temperature 0.0) (> sp.margin-threshold 0.0)))
                        (lmode (if need-dense? 3 1))
-                       (rc (%vm-exec-wave! s lmode)))
+                       (rc (vm-exec-wave! s lmode)))
                   (if (not (fx= rc wlen))
                     (begin
                       (for-each
@@ -679,7 +636,8 @@
 (def (execute-continuation-program-direct! (st : server-state) (req-id : :string)
                                            (prompt-str : :string) (spec : program-spec)
                                            (producer-key : :string) (scope : kv-scope)
-                                           (req-cdfa :? :foreign := #f))
+                                           (req-cdfa :? :foreign := #f)
+                                           (c4-receipt :~ opt-hash-table? := #f))
   (using ((s st :- server-state)
           (sp spec :- program-spec))
     (let* ((t0 (now-s))
@@ -708,192 +666,202 @@
           (atomic-fxbox-fetch-add! %vm-programs-run 1 (memory-order relaxed))
           (when (string=? sp.strategy "rlvr_group")
             (atomic-fxbox-fetch-add! %vm-rlvr-groups-run 1 (memory-order relaxed)))
-          ;; Stage 1: Single Shared-Prefix Prefill `[0 .. plen-2]` (`prompt_prefills == 1`).
-          (set! work-seq (c-kont-seq-create s.arena max-blks))
-          (unless (and work-seq (%vm-prefill-range! s work-seq pvec-safe 0 (fx- plen 1)))
-            (error "Continuation VM shared-prefix prefill failed" req-id plen))
-          (let* ((pref-blks (c-kont-seq-block-count work-seq))
-                 (k sp.branches)
-                 (saved-blks (program-cow-prefix-blocks-saved k pref-blks)))
-            (when (fx> saved-blks 0)
-              (atomic-fxbox-fetch-add! %vm-cow-blocks-saved saved-blks (memory-order relaxed)))
-            (set! root-ckpt (capture-unified-checkpoint!
-                              branch-id: req-id
-                              incarnation: 1
-                              generation: 0
-                              prompt-tag-name: 'kont-continuation-vm-rewind
-                              prompt-tag: %vm-rewind-prompt-tag
-                              source-seq: work-seq
-                              state-kind: state-kind
-                              cut-policy: 'keep
-                              materialized-kv-pos: (fx- plen 1)
-                              pending-input-tok: (vector-ref pvec-safe (fx- plen 1))
-                              prefix-ids: '()
-                              prefix-text: ""
-                              dfa-state: dfa-start
-                              sampler-seed: sp.base-seed
-                              sampler-step: 0
-                              sampling-mode: (if (> sp.temperature 0.0) 'seeded 'greedy)
-                              custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
-                              fact-revision: 0
-                              producer-digest: producer-key
-                              kv-scope-key: (kv-scope-composite-scope-key scope)
-                              committed-output-pos: 0
-                              external-receipt-count: (fact-store-write-count s.facts)))
-            (c-kont-seq-release-all work-seq)
-            (set! work-seq #f)
-            ;; Stage 2: Primitive 1 (`vm-fork-k!`) — O(1) COW fork into K branches.
-            (set! branches (vm-fork-k! s root-ckpt k sp.base-seed sp.branch-initial-bans
-                                       state-kind producer-key orig-loop-passes))
-            ;; Stage 3: Bounded Multi-Turn / Race-Verified / Rewind Execution Loop.
-            (let* ((winner-box (make-atomic-fxbox -1))
-                   (total-toks 0)
-                   (total-waves 0)
-                   (total-pruned 0)
-                   (total-verify-ms 0.0)
-                   (budget-exhausted? #f)
-                   (is-rlvr? (string=? sp.strategy "rlvr_group"))
-                   (per-turn-cap
-                    (cond
-                     ((fx> sp.max-branch-tokens 0) sp.max-branch-tokens)
-                     (is-rlvr?
-                      (fxmax 1 (fxquotient (program-budget-max-tokens bud) (fxmax 1 (fx* k sp.turns)))))
-                     ((fx> (program-budget-max-rewinds bud) 0)
-                      (fxmax 1 (fxquotient (program-budget-max-tokens bud)
-                                           (fxmax 1 (fx* k (fx+ (program-budget-max-rewinds bud) 1))))))
-                     (else
-                      (fxmax 1 (fxquotient (program-budget-max-tokens bud) (fxmax 1 k))))))
-                   (max-waves (fx* (fx+ (program-budget-max-tokens bud) 4)
-                                   (fx+ (program-budget-max-rewinds bud) 2))))
-              (let turn-lp ((turn 1 :- :fixnum))
-                (let wave-lp ((w-iter 0 :- :fixnum))
-                  (let* ((elapsed-ms (* (- (now-s) t0) 1000.0))
-                         (tot-rew (%sum-branches branches vm-branch-rewinds-used))
-                         (any-active? (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'active)) branches)))
-                         (has-winner? (and (not is-rlvr?)
-                                           (fx>= (atomic-fxbox-ref winner-box (memory-order acquire)) 0))))
-                    (cond
-                     (has-winner? (void))
-                     ((not any-active?)
-                      ;; Verify all suspended candidates in parallel (Primitive 4).
-                      (let-values (((_w pr vms)
-                                    (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
-                        (set! total-pruned (fx+ total-pruned pr))
-                        (set! total-verify-ms (+ total-verify-ms vms))
-                        ;; If any branch rewound back to 'active, keep stepping!
-                        (when (and (not is-rlvr?)
-                                   (fx< (atomic-fxbox-ref winner-box (memory-order acquire)) 0)
-                                   (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'active)) branches))
-                                   (fx< w-iter max-waves))
-                          (wave-lp (fx+ w-iter 1)))))
-                     ((or (not (program-budget-admit-step? bud total-toks (fxmin tot-rew (program-budget-max-rewinds bud)) elapsed-ms))
-                          (fx>= w-iter max-waves))
-                      (set! budget-exhausted? #t)
+          ;; Stage 1: State-Aware Global Spine / Tier-3 Disk Cartridge / Shared-Prefix Prefill.
+          (let-values (((wseq cached-toks prefilled-toks spine-hit? disk-restored? newly-pinned-slabs)
+                        (vm-acquire-shared-prefix-seq!
+                          s prompt-str pvec-safe plen c4-receipt producer-key scope max-blks)))
+            (set! work-seq wseq)
+            (let* ((pref-blks (c-kont-seq-block-count work-seq))
+                   (k sp.branches)
+                   (saved-blks (program-cow-prefix-blocks-saved k pref-blks)))
+              (when (fx> saved-blks 0)
+                (atomic-fxbox-fetch-add! %vm-cow-blocks-saved saved-blks (memory-order relaxed)))
+              (set! root-ckpt (capture-unified-checkpoint!
+                                branch-id: req-id
+                                incarnation: 1
+                                generation: 0
+                                prompt-tag-name: 'kont-continuation-vm-rewind
+                                prompt-tag: %vm-rewind-prompt-tag
+                                source-seq: work-seq
+                                state-kind: state-kind
+                                cut-policy: 'keep
+                                materialized-kv-pos: (fx- plen 1)
+                                pending-input-tok: (vector-ref pvec-safe (fx- plen 1))
+                                prefix-ids: '()
+                                prefix-text: ""
+                                dfa-state: dfa-start
+                                sampler-seed: sp.base-seed
+                                sampler-step: 0
+                                sampling-mode: (if (> sp.temperature 0.0) 'seeded 'greedy)
+                                custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
+                                fact-revision: 0
+                                producer-digest: producer-key
+                                kv-scope-key: (kv-scope-composite-scope-key scope)
+                                committed-output-pos: 0
+                                external-receipt-count: (fact-store-write-count s.facts)))
+              (c-kont-seq-release-all work-seq)
+              (set! work-seq #f)
+              ;; Stage 2: Primitive 1 (`vm-fork-k!`) — O(1) COW fork into K branches.
+              (set! branches (vm-fork-k! s root-ckpt k sp.base-seed sp.branch-initial-bans
+                                         state-kind producer-key orig-loop-passes))
+              ;; Stage 3: Bounded Multi-Turn / Race-Verified / Rewind Execution Loop.
+              (let* ((winner-box (make-atomic-fxbox -1))
+                     (total-toks 0)
+                     (total-waves 0)
+                     (total-fb-waves 0)
+                     (total-pruned 0)
+                     (total-verify-ms 0.0)
+                     (budget-exhausted? #f)
+                     (is-rlvr? (string=? sp.strategy "rlvr_group"))
+                     (per-turn-cap
+                      (cond
+                       ((fx> sp.max-branch-tokens 0) sp.max-branch-tokens)
+                       (is-rlvr?
+                        (fxmax 1 (fxquotient (program-budget-max-tokens bud) (fxmax 1 (fx* k sp.turns)))))
+                       ((fx> (program-budget-max-rewinds bud) 0)
+                        (fxmax 1 (fxquotient (program-budget-max-tokens bud)
+                                             (fxmax 1 (fx* k (fx+ (program-budget-max-rewinds bud) 1))))))
+                       (else
+                        (fxmax 1 (fxquotient (program-budget-max-tokens bud) (fxmax 1 k))))))
+                     (max-waves (fx* (fx+ (program-budget-max-tokens bud) 4)
+                                     (fx+ (program-budget-max-rewinds bud) 2))))
+                (let turn-lp ((turn 1 :- :fixnum))
+                  (let wave-lp ((w-iter 0 :- :fixnum))
+                    (let* ((elapsed-ms (* (- (now-s) t0) 1000.0))
+                           (tot-rew (%sum-branches branches vm-branch-rewinds-used))
+                           (any-active? (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'active)) branches)))
+                           (has-winner? (and (not is-rlvr?)
+                                             (fx>= (atomic-fxbox-ref winner-box (memory-order acquire)) 0))))
+                      (cond
+                       (has-winner? (void))
+                       ((not any-active?)
+                        (let-values (((_w pr vms)
+                                      (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
+                          (set! total-pruned (fx+ total-pruned pr))
+                          (set! total-verify-ms (+ total-verify-ms vms))
+                          (when (and (not is-rlvr?)
+                                     (fx< (atomic-fxbox-ref winner-box (memory-order acquire)) 0)
+                                     (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'active)) branches))
+                                     (fx< w-iter max-waves))
+                            (wave-lp (fx+ w-iter 1)))))
+                       ((or (not (program-budget-admit-step? bud total-toks (fxmin tot-rew (program-budget-max-rewinds bud)) elapsed-ms))
+                            (fx>= w-iter max-waves))
+                        (set! budget-exhausted? #t)
+                        (for-each
+                          (lambda ((b :- vm-branch))
+                            (when (eq? b.status 'active)
+                              (set! b.status 'suspended)
+                              (set! b.finish-reason 'budget_exhausted)))
+                          branches)
+                        (let-values (((_w pr vms)
+                                      (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
+                          (set! total-pruned (fx+ total-pruned pr))
+                          (set! total-verify-ms (+ total-verify-ms vms))))
+                       (else
+                        (let-values (((g-toks ran?)
+                                      (vm-gen-until! s branches sp eff-dfa eos per-turn-cap total-toks)))
+                          (when ran? (set! total-waves (fx+ total-waves 1)))
+                          (set! total-toks (fx+ total-toks g-toks))
+                          (when (and (not is-rlvr?)
+                                     (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'suspended)) branches)))
+                            (let-values (((_w pr vms)
+                                          (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
+                              (set! total-pruned (fx+ total-pruned pr))
+                              (set! total-verify-ms (+ total-verify-ms vms))))
+                          (wave-lp (fx+ w-iter 1)))))))
+                  ;; Multi-turn RLVR coalesced lockstep GPU feedback delta prefill (0 prompt re-prefill!).
+                  (when (and is-rlvr? (fx< turn sp.turns) (not budget-exhausted?))
+                    (let ((fb-jobs '())
+                          (fb-updates '()))
                       (for-each
                         (lambda ((b :- vm-branch))
-                          (when (eq? b.status 'active)
-                            (set! b.status 'suspended)
-                            (set! b.finish-reason 'budget_exhausted)))
+                          (when (and (eq? b.status 'suspended) (not b.verified?) b.seq)
+                            (let* ((fb-txt (string-append sp.turn-feedback-prefix b.diagnostic "\n"))
+                                   (fb-vec (encode-to-vector s.tok fb-txt))
+                                   (fb-len (vector-length fb-vec)))
+                              (when (and (fx> fb-len 0) (fx< (fx+ b.pos fb-len 2) s.max-seq-len))
+                                (if (fx>= b.in-tok 0)
+                                  (let ((delta (make-vector (fx+ 1 fb-len) 0)))
+                                    (vector-set! delta 0 b.in-tok)
+                                    (let cp ((j 0 :- :fixnum))
+                                      (when (fx< j fb-len)
+                                        (vector-set! delta (fx+ j 1) (vector-ref fb-vec j))
+                                        (cp (fx+ j 1))))
+                                    (set! fb-jobs (cons (vector b.seq b.pos delta fb-len) fb-jobs))
+                                    (set! fb-updates (cons (vector b (fx+ b.pos fb-len) (vector-ref delta fb-len)) fb-updates)))
+                                  (let ((n-push (fx- fb-len 1)))
+                                    (when (fx> n-push 0)
+                                      (set! fb-jobs (cons (vector b.seq b.pos fb-vec n-push) fb-jobs)))
+                                    (set! fb-updates (cons (vector b (fx+ b.pos n-push) (vector-ref fb-vec n-push)) fb-updates))))))))
                         branches)
-                      ;; Final verification pass on budget cutoff
-                      (let-values (((_w pr vms)
-                                    (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
-                        (set! total-pruned (fx+ total-pruned pr))
-                        (set! total-verify-ms (+ total-verify-ms vms))))
-                     (else
-                      (let-values (((g-toks ran?)
-                                    (vm-gen-until! s branches sp eff-dfa eos per-turn-cap total-toks)))
-                        (when ran? (set! total-waves (fx+ total-waves 1)))
-                        (set! total-toks (fx+ total-toks g-toks))
-                        ;; Immediately verify any newly suspended branches in race mode so winner prunes fast!
-                        (when (and (not is-rlvr?)
-                                   (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'suspended)) branches)))
-                          (let-values (((_w pr vms)
-                                        (vm-race-verified! s branches root-ckpt sp state-kind producer-key winner-box)))
-                            (set! total-pruned (fx+ total-pruned pr))
-                            (set! total-verify-ms (+ total-verify-ms vms))))
-                        (wave-lp (fx+ w-iter 1)))))))
-                ;; Multi-turn RLVR feedback append: prefill ONLY the short feedback delta onto
-                ;; each unverified trajectory's private COW sequence (0 prompt re-prefill!).
-                (when (and is-rlvr? (fx< turn sp.turns) (not budget-exhausted?))
-                  (let ((any-next? #f))
-                    (for-each
-                      (lambda ((b :- vm-branch))
-                        (when (and (eq? b.status 'suspended) (not b.verified?) b.seq)
-                          (let* ((fb-txt (string-append sp.turn-feedback-prefix b.diagnostic "\n"))
-                                 (fb-vec (encode-to-vector s.tok fb-txt))
-                                 (fb-len (vector-length fb-vec)))
-                            (when (and (fx> fb-len 0) (fx< (fx+ b.pos fb-len 2) s.max-seq-len))
-                              (if (fx>= b.in-tok 0)
-                                (let ((delta (make-vector (fx+ 1 fb-len) 0)))
-                                  (vector-set! delta 0 b.in-tok)
-                                  (let cp ((j 0 :- :fixnum))
-                                    (when (fx< j fb-len)
-                                      (vector-set! delta (fx+ j 1) (vector-ref fb-vec j))
-                                      (cp (fx+ j 1))))
-                                  (when (%vm-prefill-delta! s b.seq b.pos delta fb-len)
-                                    (set! b.pos (fx+ b.pos fb-len))
-                                    (set! b.in-tok (vector-ref delta fb-len))
-                                    (set! b.turn-step 0)
-                                    (set! b.status 'active)
-                                    (set! any-next? #t)))
-                                (let ((n-push (fx- fb-len 1)))
-                                  (when (or (fx= n-push 0)
-                                            (%vm-prefill-delta! s b.seq b.pos fb-vec n-push))
-                                    (set! b.pos (fx+ b.pos n-push))
-                                    (set! b.in-tok (vector-ref fb-vec n-push))
-                                    (set! b.turn-step 0)
-                                    (set! b.status 'active)
-                                    (set! any-next? #t))))))))
-                      branches)
-                    (when any-next?
-                      (turn-lp (fx+ turn 1))))))
-              ;; Release all branch sequences BEFORE computing final slab delta!
-              (for-each %destroy-branch! branches)
-              (when root-ckpt
-                (release-unified-checkpoint! root-ckpt)
-                (set! root-ckpt #f))
-              (let* ((wall-ms (* (- (now-s) t0) 1000.0))
-                     (slabs-after (c-kont-arena-live-blocks s.arena))
-                     (slabs-delta (fx- slabs-after slabs-before))
-                     (w-idx (atomic-fxbox-ref winner-box (memory-order acquire)))
-                     (win-br (if (fx>= w-idx 0)
-                               (list-ref branches w-idx)
-                               (car branches)))
-                     (tot-rew (%sum-branches branches vm-branch-rewinds-used))
-                     (tot-esc (%sum-branches branches vm-branch-loop-escalations))
-                     (tot-eff (%sum-branches branches vm-branch-ext-effect-count))
-                     (verified-cnt (%sum-branches branches (lambda (b) (if (vm-branch-verified? b) 1 0))))
-                     (traj-hashes (map (lambda (b) (%branch->receipt-hash b sp.return-token-ids? sp.return-logprobs?))
-                                       branches)))
-                (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! s.toks-generated total-toks (memory-order relaxed))
-                (hash ("prompt_tokens" plen)
-                      ("completion_tokens" total-toks)
-                      ("strategy" sp.strategy)
-                      ("state_kind" (symbol->string state-kind))
-                      ("winner_index" w-idx)
-                      ("winner_text" (vm-branch-text win-br))
-                      ("winner_reason" (symbol->string (vm-branch-finish-reason win-br)))
-                      ("verified" (or (fx>= w-idx 0) (fx> verified-cnt 0)))
-                      ("verified_count" verified-cnt)
-                      ("prompt_prefills" 1)
-                      ("reprefilled_prompt_tokens" 0)
-                      ("prefix_blocks" pref-blks)
-                      ("cow_prefix_blocks_saved" saved-blks)
-                      ("branches_spawned" k)
-                      ("losers_pruned" total-pruned)
-                      ("rewinds_executed" tot-rew)
-                      ("loop_escalations" tot-esc)
-                      ("linear_effects_committed" tot-eff)
-                      ("batched_waves" total-waves)
-                      ("verifier_ms" total-verify-ms)
-                      ("vm_wall_ms" wall-ms)
-                      ("budget_exhausted" budget-exhausted?)
-                      ("batch_invariant_0ulp" s.linear-0ulp?)
-                      ("max_drift_ulp" (if s.linear-0ulp? 0 -1))
-                      ("live_cow_slabs_delta" slabs-delta)
-                      ("trajectories" traj-hashes))))))
+                      (when (pair? fb-updates)
+                        (let-values (((ok? fw _ft)
+                                      (if (pair? fb-jobs)
+                                        (vm-coalesced-feedback-prefill! s (reverse fb-jobs))
+                                        (values #t 0 0))))
+                          (set! total-fb-waves (fx+ total-fb-waves fw))
+                          (when ok?
+                            (for-each
+                              (lambda (u)
+                                (using (b (vector-ref u 0) :- vm-branch)
+                                  (set! b.pos (:- (vector-ref u 1) :fixnum))
+                                  (set! b.in-tok (:- (vector-ref u 2) :fixnum))
+                                  (set! b.turn-step 0)
+                                  (set! b.status 'active)))
+                              fb-updates)
+                            (turn-lp (fx+ turn 1))))))))
+                ;; Release all branch sequences BEFORE computing final slab delta!
+                (for-each %destroy-branch! branches)
+                (when root-ckpt
+                  (release-unified-checkpoint! root-ckpt)
+                  (set! root-ckpt #f))
+                (let* ((wall-ms (* (- (now-s) t0) 1000.0))
+                       (slabs-after (c-kont-arena-live-blocks s.arena))
+                       (slabs-delta (fx- (fx- slabs-after slabs-before) newly-pinned-slabs))
+                       (w-idx (atomic-fxbox-ref winner-box (memory-order acquire)))
+                       (win-br (if (fx>= w-idx 0)
+                                 (list-ref branches w-idx)
+                                 (car branches)))
+                       (tot-rew (%sum-branches branches vm-branch-rewinds-used))
+                       (tot-esc (%sum-branches branches vm-branch-loop-escalations))
+                       (tot-eff (%sum-branches branches vm-branch-ext-effect-count))
+                       (verified-cnt (%sum-branches branches (lambda (b) (if (vm-branch-verified? b) 1 0))))
+                       (traj-hashes (map (lambda (b) (%branch->receipt-hash b sp.return-token-ids? sp.return-logprobs?))
+                                         branches)))
+                  (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! s.toks-generated total-toks (memory-order relaxed))
+                  (hash ("prompt_tokens" plen)
+                        ("cached_prompt_tokens" cached-toks)
+                        ("prefilled_prompt_tokens" prefilled-toks)
+                        ("spine_hit" spine-hit?)
+                        ("disk_restored" disk-restored?)
+                        ("spine_pinned_slabs" newly-pinned-slabs)
+                        ("completion_tokens" total-toks)
+                        ("strategy" sp.strategy)
+                        ("state_kind" (symbol->string state-kind))
+                        ("winner_index" w-idx)
+                        ("winner_text" (vm-branch-text win-br))
+                        ("winner_reason" (symbol->string (vm-branch-finish-reason win-br)))
+                        ("verified" (or (fx>= w-idx 0) (fx> verified-cnt 0)))
+                        ("verified_count" verified-cnt)
+                        ("prompt_prefills" 1)
+                        ("reprefilled_prompt_tokens" 0)
+                        ("prefix_blocks" pref-blks)
+                        ("cow_prefix_blocks_saved" saved-blks)
+                        ("branches_spawned" k)
+                        ("losers_pruned" total-pruned)
+                        ("rewinds_executed" tot-rew)
+                        ("loop_escalations" tot-esc)
+                        ("linear_effects_committed" tot-eff)
+                        ("batched_waves" total-waves)
+                        ("coalesced_feedback_waves" total-fb-waves)
+                        ("verifier_ms" total-verify-ms)
+                        ("vm_wall_ms" wall-ms)
+                        ("budget_exhausted" budget-exhausted?)
+                        ("batch_invariant_0ulp" s.linear-0ulp?)
+                        ("max_drift_ulp" (if s.linear-0ulp? 0 -1))
+                        ("live_cow_slabs_delta" slabs-delta)
+                        ("trajectories" traj-hashes)))))))
         ;; Guaranteed zero-leak cleanup on normal exit OR exception!
         (begin
           (when (fx> (c-kont-model-loop-max-passes s.model) 1)
@@ -907,12 +875,13 @@
 ;; scheduler exclusive queue so `s.engine` / `s.bctx` NEVER race live HTTP traffic).
 (def (execute-continuation-program! (st : server-state) (req-id : :string) (prompt-str : :string)
                                     (spec : program-spec) (producer-key : :string) (scope : kv-scope)
-                                    (req-cdfa :? :foreign := #f) (direct? : :boolean := #f))
+                                    (req-cdfa :? :foreign := #f) (direct? : :boolean := #f)
+                                    (c4-receipt :~ opt-hash-table? := #f))
   (if direct?
-    (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa)
+    (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa c4-receipt)
     (enqueue-scheduler-exclusive! st
       (lambda ()
-        (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa)))))
+        (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa c4-receipt)))))
 
 (def (serve-continuation-program! (st : server-state) (resp : ResponseHandler) (is-chat? : :boolean)
                                   (req-id : :string) (prompt-str : :string) (spec : program-spec)
@@ -929,7 +898,7 @@
             "server_error"
             "continuation_vm_execution_error"))
         (lambda ()
-          (let* ((res (execute-continuation-program! s req-id prompt-str sp producer-key scope cdfa #f))
+          (let* ((res (execute-continuation-program! s req-id prompt-str sp producer-key scope cdfa #f c4-receipt))
                  (plen (:- (json-get res "prompt_tokens") :fixnum))
                  (ctoks (:- (json-get res "completion_tokens") :fixnum))
                  (trajs (:- (json-get res "trajectories") :list))
