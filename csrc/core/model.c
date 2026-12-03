@@ -497,10 +497,10 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
 
 int kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits) {
     if (!bc || !m) return 0;
-    if (!bc->X) {
+    if (!bc->XB) {
         uint32_t qd = kont_model_q_dim(m);
         uint32_t xb_w = (qd > m->hidden_dim) ? qd : m->hidden_dim;
-        bc->X   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        if (!bc->X) bc->X = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
         bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
         bc->XB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
         bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
@@ -603,6 +603,9 @@ void kont_batch_reset(kont_batch_ctx_t *bc) {
         bc->cur_batch = 0;
         bc->spec_ssm_capture = 0;
         bc->looped_stage_mode = 0u;
+        bc->layer_slice_start = 0u;
+        bc->layer_slice_end = 0u;
+        bc->layer_slice_flags = 0u;
     }
 }
 

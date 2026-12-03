@@ -75,6 +75,7 @@
     "server/kv-offload"
     "server/kv-tiering"
     "server/memory-governor"
+    "server/layer-slice-continuation"
     "server/lineage-pool"
     "server/spec-pipeline"
     "server/self-spec"

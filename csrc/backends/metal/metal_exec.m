@@ -423,15 +423,26 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
     kont_metal_cmd_slot_t *slot = &mc->slots[slot_id];
 
     const uint8_t lstage = (m->loop_adapter && mc->looped_ext) ? bc->looped_stage_mode : 0u;
+    const kont_slice_plan_t sp = (lstage == 0u)
+        ? kont_resolve_slice_plan(bc, m->n_layers)
+        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
     if (lstage != 0u) {
         if (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B) return invalid_ticket;
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
             if (mc->slots[s].in_flight) return invalid_ticket; /* require quiescent shared looped staging bufs */
         }
+    } else if (sp.is_sliced) {
+        if (!bc->X) {
+            bc->X = (float *)calloc((size_t)bc->max_batch * (size_t)m->hidden_dim, sizeof(float));
+            if (!bc->X) return invalid_ticket;
+        }
+        for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
+            if (mc->slots[s].in_flight) return invalid_ticket; /* quiescent persistent buf_X across slices */
+        }
     }
 
     @autoreleasepool {
-        if (lstage == 3u) compute_logits = 0;
+        if (lstage == 3u || !sp.exit_logits) compute_logits = 0;
         uint32_t sel_k = (compute_logits == 2) ? kont_metal_prepare_selective_rows(bc, slot, B) : 0u;
         const int eff_logits = (compute_logits == 2) ? (sel_k > 0u ? 2 : 0) : (compute_logits ? 1 : 0);
         const uint32_t logits_rows = (eff_logits == 2) ? sel_k : B;
@@ -557,6 +568,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             memcpy(buf_anchor.contents, bc->looped_anchor_buf, x_bytes);
             memcpy(buf_m_prev.contents, bc->looped_core0_buf,  x_bytes);
             memcpy(mc->buf_X.contents,  bc->looped_core0_buf,  x_bytes);
+        } else if (sp.entry_load_x) {
+            memcpy(mc->buf_X.contents, bc->X, (size_t)B * H * sizeof(float));
         } else {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
@@ -591,7 +604,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             }
             mc->spec_op_dispatches += (uint64_t)spec->n_layers * (uint64_t)spec->layer_op_count;
         } else {
-        for (uint32_t l = 0; l < spec->n_layers; ++l) {
+        for (uint32_t l = sp.ls; l < sp.le; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
             host_rope_params_t rp = {
                 B, H, KV, spec->n_heads, spec->n_kv_heads, spec->head_dim,
@@ -611,8 +624,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 bc->spec_op_dispatches += 1ULL;
                 switch (gop) {
                 case KONT_GRAPH_OP_RMSNORM_ATT:
-                    /* Layer 0 pre-attention norm; layers > 0 already fused into prev RESIDUAL_ADD. */
-                    if (l == 0u) {
+                    /* First layer of declarative slice runs pre-attention norm; subsequent layers fuse into prev RESIDUAL_ADD. */
+                    if (l == sp.ls) {
                         encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_att, ml->rms_att_off, mc->buf_XB, B, H, m->rms_eps);
                     }
                     break;
@@ -756,9 +769,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     if (spec->ffn_kind == KONT_FFN_SPARSE_MOE && mc->mla_moe_ext) {
                         /* Residual reduction + next-layer RMSNorm already fused in KONT_GRAPH_OP_SPARSE_MOE_FFN. */
                     } else {
-                        if (l + 1u < spec->n_layers) {
+                        if (l + 1u < sp.le) {
                             encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->layers[l + 1u].rms_att_off, mc->buf_XB, B, H, m->rms_eps);
-                        } else if (eff_logits) {
+                        } else if (sp.exit_logits && eff_logits) {
                             encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->rms_final_off, mc->buf_XB, B, H, m->rms_eps);
                         } else {
                             kont_metal_encode_elemwise_buf2(ensure_enc(cb, &active_enc), rt->pso_residual_add, mc->buf_X, mc->buf_XB2, bh_len);
@@ -925,6 +938,9 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
                 memcpy(bc->looped_anchor_buf, buf_anchor.contents, x_bytes);
                 memcpy(bc->looped_core0_buf,  buf_m_prev.contents, x_bytes);
             }
+        } else if (!had_err && bc && bc->X && ran > 0 &&
+                   kont_resolve_slice_plan(bc, mc->model->n_layers).exit_save_x) {
+            memcpy(bc->X, mc->buf_X.contents, (size_t)ran * mc->model->hidden_dim * sizeof(float));
         }
         slot->looped_stage_mode = 0u;
         kont_metal_unpack_selective_results(mc, slot, ticket.slot_id, bc, ran);

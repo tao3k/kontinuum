@@ -100,4 +100,10 @@
     (c-kont-weight-binding-active-generation () unsigned-int32 "kont_weight_binding_active_generation")
     (c-kont-weight-binding-active-entry-count () unsigned-int32 "kont_weight_binding_active_entry_count")
     (c-kont-weight-binding-active-meta-flags () unsigned-int32 "kont_weight_binding_active_meta_flags")
-    (c-kont-weight-binding-reset             () void "kont_weight_binding_reset")))
+    (c-kont-weight-binding-reset             () void "kont_weight_binding_reset")
+    ;; Stage X-2 (ADR-0059 §6 / ADR-0062): Pure Declarative Layer-Slice Plan & OS Prefetch/Evict ABI
+    (c-kont-batch-set-layer-slice-plan       (kont_batch_ctx_t* unsigned-int32 unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice_plan")
+    (c-kont-batch-set-layer-slice            (kont_batch_ctx_t* unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice")
+    (c-kont-engine-prefetch-layer-range      (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_prefetch_layer_range")
+    (c-kont-engine-evict-layer-range         (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_evict_layer_range")
+    (c-kont-verify-layer-slice-0ulp          (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_layer_slice_0ulp")))

@@ -910,14 +910,11 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     };
 
     if (!m->loop_adapter || !mc->looped_ext) {
-        for (uint32_t l = 0u; l < m->n_layers; ++l) {
-            id<MTLBuffer> next_rms = (l + 1u < m->n_layers)
-                ? mc->layers[l + 1u].rms_att
-                : (compute_logits ? mc->rms_final : nil);
-            uint64_t next_off = (l + 1u < m->n_layers)
-                ? mc->layers[l + 1u].rms_att_off
-                : (compute_logits ? mc->rms_final_off : 0ULL);
-            encode_hybrid_layer_metal(&env, l, l, -1, 0u, -1, (l > 0u), next_rms, next_off, (l + 1u == m->n_layers));
+        const kont_slice_plan_t sp = kont_resolve_slice_plan(bc, m->n_layers);
+        for (uint32_t l = sp.ls; l < sp.le; ++l) {
+            id<MTLBuffer> next_rms = (l + 1u < sp.le) ? mc->layers[l + 1u].rms_att : ((sp.exit_logits && compute_logits) ? mc->rms_final : nil);
+            uint64_t next_off = (l + 1u < sp.le) ? mc->layers[l + 1u].rms_att_off : ((sp.exit_logits && compute_logits) ? mc->rms_final_off : 0ULL);
+            encode_hybrid_layer_metal(&env, l, l, -1, 0u, -1, (l > sp.ls), next_rms, next_off, (l + 1u == m->n_layers));
         }
     } else {
         const struct kont_looped_adapter *ad = m->loop_adapter;

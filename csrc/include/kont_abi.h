@@ -835,4 +835,16 @@ int32_t  kont_metal_promote_certified_pso(const char *op,
 uint64_t kont_metal_pso_generation(void);
 void     kont_metal_rollback_psos(void);
 
+/* Stage X-2 (ADR-0059 §6 / ADR-0062): Pure Declarative Layer-Slice Plan & OS Prefetch/Evict ABI. */
+#define KONT_SLICE_ENTRY_EMBED   (1u << 0) /* Run tok_embed into persistent buf_X */
+#define KONT_SLICE_ENTRY_LOAD_X  (1u << 1) /* Restore fiber bc->X into persistent buf_X */
+#define KONT_SLICE_EXIT_SAVE_X   (1u << 2) /* Persist buf_X back to fiber bc->X on await */
+#define KONT_SLICE_EXIT_LOGITS   (1u << 3) /* Emit final RMSNorm + lm_head + argmax */
+void     kont_batch_set_layer_slice_plan(kont_batch_ctx_t *bc, uint32_t layer_start,
+                                         uint32_t layer_end, uint32_t slice_flags);
+void     kont_batch_set_layer_slice(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end);
+uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);
+uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);
+int32_t  kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm);
+
 #endif /* KONT_ABI_H */
