@@ -59,6 +59,9 @@
   '(("shaders_ptq1_s18_roofline.gen.h" "KONTINUUM_SHADERS_PTQ1_S18_ROOFLINE_GEN_H"
      "kKontinuumMslPtq1S18RooflinePart" "kKontinuumAstDigestPtq1S18Roofline"
      "ptq1_s18_roofline" emit-ptq1-s18-roofline-bundle)
+    ("shaders_ptq1_s20_pretrans.gen.h" "KONTINUUM_SHADERS_PTQ1_S20_PRETRANS_GEN_H"
+     "kKontinuumMslPtq1S20PretransPart" "kKontinuumAstDigestPtq1S20Pretrans"
+     "ptq1_s20_pretrans" emit-ptq1-s20-pretrans-bundle)
     ("shaders_ptq1_x3_fast.gen.h" "KONTINUUM_SHADERS_PTQ1_X3_FAST_GEN_H"
      "kKontinuumMslPtq1X3FastPart" "kKontinuumAstDigestPtq1X3Fast"
      "ptq1_x3_fast" emit-ptq1-x3-fast-bundle)

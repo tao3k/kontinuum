@@ -191,15 +191,15 @@
         (check (c-kont-kernel-dispatch-active-select 8 2 2 8 5120 1 0) => 132)
         (check (c-kont-kernel-dispatch-active-select 1 1 1 16 5120 0 0) => 133)
         (check (c-kont-kernel-dispatch-active-select 1 1 1 32 5120 0 0) => 134)
-        ;; Stage XVIII-1 (ADR-0069) Raw PTQ1_0 Pareto KDT (B=8 -> BM8, B=10 -> BM4, B=14 -> 16x32 CLUT, B=20 -> 32x32 CLUT):
-        (check (c-kont-kernel-dispatch-active-select 1 2 1 8  5120  0 0) => 110)
-        (check (c-kont-kernel-dispatch-active-select 1 2 1 10 5120  0 0) => 109)
-        (check (c-kont-kernel-dispatch-active-select 1 2 1 14 5120  0 0) => 143)
-        (check (c-kont-kernel-dispatch-active-select 1 2 1 20 5120  0 0) => 144)
+        ;; Stage XX (ADR-0072) Raw PTQ1_0 Pareto KDT (B=8 -> PT8x64 [147], B=10 -> PT16x64 [148], B=14 -> PT16x64 [148], B=20 -> PT32x64 [149]):
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 8  5120  0 0) => 147)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 10 5120  0 0) => 148)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 14 5120  0 0) => 148)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 20 5120  0 0) => 149)
         (check (c-kont-kernel-dispatch-active-select 2 2 1 8  17408 0 0) => 112)
-        (check (c-kont-kernel-dispatch-active-select 2 2 1 10 17408 0 0) => 111)
-        (check (c-kont-kernel-dispatch-active-select 2 2 1 14 17408 0 0) => 145)
-        (check (c-kont-kernel-dispatch-active-select 2 2 1 20 17408 0 0) => 146)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 10 17408 0 0) => 151)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 14 17408 0 0) => 151)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 20 17408 0 0) => 150)
         ;; Fail-closed Audit0ULP custody MUST reject FastCommodity 16x32/24x32 AMX!
         (check (c-kont-kernel-dispatch-active-select 1 2 1 16 5120  1 0) => 0)
         (check (c-kont-kernel-dispatch-active-select 2 2 1 20 17408 1 0) => 0)

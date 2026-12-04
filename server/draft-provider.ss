@@ -22,6 +22,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/serve-types
@@ -33,6 +34,7 @@
         unregister-external-draft-provider!
         active-external-draft-provider
         adaptive-topk-branch-k
+        propose-symbolic-dfa-tree-frontier!
         propose-lineage-tree-frontier!
         propose-mtp-head-frontier!
         propose-self-spec-topk-tree-frontier!
@@ -51,14 +53,16 @@
 
 (def *dp-ext-mu*          (make-mutex 'kont-draft-provider-ext))
 (def *dp-ext-provider*    #f)
-(def *dp-lineage-hits*         (make-atomic-fxbox 0))
-(def *dp-external-hits*        (make-atomic-fxbox 0))
-(def *dp-mtp-hits*             (make-atomic-fxbox 0))
-(def *dp-topk-tree-hits*       (make-atomic-fxbox 0))
-(def *dp-adaptive-k1-waves*    (make-atomic-fxbox 0))
+(def *dp-symbolic-dfa-hits*     (make-atomic-fxbox 0))
+(def *dp-symbolic-dfa-tokens*   (make-atomic-fxbox 0))
+(def *dp-lineage-hits*          (make-atomic-fxbox 0))
+(def *dp-external-hits*         (make-atomic-fxbox 0))
+(def *dp-mtp-hits*              (make-atomic-fxbox 0))
+(def *dp-topk-tree-hits*        (make-atomic-fxbox 0))
+(def *dp-adaptive-k1-waves*     (make-atomic-fxbox 0))
 (def *dp-adaptive-branch-waves* (make-atomic-fxbox 0))
-(def *dp-root-fallbacks*       (make-atomic-fxbox 0))
-(def *dp-drafted-nodes*        (make-atomic-fxbox 0))
+(def *dp-root-fallbacks*        (make-atomic-fxbox 0))
+(def *dp-drafted-nodes*         (make-atomic-fxbox 0))
 
 (def (register-external-draft-provider! (prov : draft-provider)) => :void
   (mutex-lock! *dp-ext-mu*)
@@ -79,6 +83,8 @@
     p))
 
 (def (reset-draft-provider-metrics!) => :void
+  (atomic-fxbox-set! *dp-symbolic-dfa-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-symbolic-dfa-tokens* 0 (memory-order release))
   (atomic-fxbox-set! *dp-lineage-hits* 0 (memory-order release))
   (atomic-fxbox-set! *dp-external-hits* 0 (memory-order release))
   (atomic-fxbox-set! *dp-mtp-hits* 0 (memory-order release))
@@ -116,6 +122,74 @@
                 (set! added (fx+ added 1))
                 (lp (fx+ i 1) nid)))))
         (values (if (fx> added 0) 1 0) added)))))
+
+;; 0.5 / 1.5 (ADR-0073 Planes A & C): 0-ms Deterministic Byte-DFA Jump-Forward +
+;; Low-Branching Symbolic Multi-Branch `SpecFrontier` Tree Provider.
+;;   - First follows any uniquely-forced `out_degree == 1` chain from `dfa-state`
+;;     (`100%` guaranteed acceptance under the contract!).
+;;   - Then at the tail state, if `2 <= out_degree <= max-b` (e.g. JSON enum,
+;;     boolean, struct key, or OpenAI tool-name choice), fans out ALL legal
+;;     non-EOS sibling branches and chases each branch's own forced `out_degree == 1`
+;;     suffix chain in ONE coalesced AMX tree verification wave!
+(def (propose-symbolic-dfa-tree-frontier! dfa tok (vocab-size : :fixnum)
+                                          (dfa-state : :fixnum) (max-w : :fixnum)
+                                          (max-b : :fixnum) (eos : :fixnum)
+                                          (f : spec-tree-frontier))
+  (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< dfa-state 0) (fx<= max-w 0))
+    (values 0 0)
+    (let* ((mw   (fxmin 63 max-w))
+           (mb   (fxmax 1 (fxmin 4 max-b)))
+           (jbuf (make-s32vector mw 0))
+           (meta (make-s32vector 2 0))
+           (jk   (c-kont-dfa-jump-forward-s32 dfa tok vocab-size dfa-state mw jbuf meta))
+           (end-s (s32vector-ref meta 0))
+           (hit-eos? (not (fx= (s32vector-ref meta 1) 0)))
+           (stem-len (if (and hit-eos? (fx> jk 0)) (fx- jk 1) jk))
+           (added 0)
+           (tail-node 0))
+      ;; Append forced stem under root 0.
+      (let slp ((i 0) (par 0))
+        (when (fx< i stem-len)
+          (let ((nid (spec-tree-atomic-append! f par (s32vector-ref jbuf i))))
+            (when (fx> nid 0)
+              (set! added (fx+ added 1))
+              (set! tail-node nid)
+              (slp (fx+ i 1) nid)))))
+      ;; If stem did not terminate at EOS and room remains, fan out bounded low-branching DFA states.
+      (let ((n-branches (if (fx> added 0) 1 0))
+            (rem-d (fx- mw stem-len)))
+        (when (and (not hit-eos?) (fx> rem-d 0) (fx>= end-s 0))
+          (let* ((bbuf (make-s32vector mb 0))
+                 (deg  (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size end-s mb bbuf)))
+            (when (and (fx>= deg 2) (fx<= deg mb))
+              (let ((b-added 0)
+                    (sub-buf (make-s32vector (fxmax 1 (fx- rem-d 1)) 0))
+                    (sub-meta (make-s32vector 2 0)))
+                (let blp ((b 0))
+                  (when (fx< b deg)
+                    (let ((btok (s32vector-ref bbuf b)))
+                      (when (and (fx>= btok 0) (or (fx< eos 0) (not (fx= btok eos))))
+                        (let ((bnid (spec-tree-atomic-append! f tail-node btok)))
+                          (when (fx> bnid 0)
+                            (set! added (fx+ added 1))
+                            (set! b-added (fx+ b-added 1))
+                            (when (fx> rem-d 1)
+                              (let ((ns (c-kont-dfa-step-token dfa tok end-s btok)))
+                                (when (fx>= ns 0)
+                                  (let* ((sk (c-kont-dfa-jump-forward-s32
+                                               dfa tok vocab-size ns (fx- rem-d 1) sub-buf sub-meta))
+                                         (s-eos? (not (fx= (s32vector-ref sub-meta 1) 0)))
+                                         (slen (if (and s-eos? (fx> sk 0)) (fx- sk 1) sk)))
+                                    (let flp ((j 0) (p bnid))
+                                      (when (fx< j slen)
+                                        (let ((cnid (spec-tree-atomic-append! f p (s32vector-ref sub-buf j))))
+                                          (when (fx> cnid 0)
+                                            (set! added (fx+ added 1))
+                                            (flp (fx+ j 1) cnid)))))))))))))
+                    (blp (fx+ b 1))))
+                (when (fx> b-added 0)
+                  (set! n-branches b-added))))))
+        (values n-branches added)))))
 
 ;; 1. 0-ms Warm Lineage Suffix Multi-Branch Tree Provider.
 (def (propose-lineage-tree-frontier! (req : gen-req) (max-w : :fixnum)
@@ -283,62 +357,77 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let* ((cap (fxmin +spec-tree-max-nodes+ (fxmax 2 (fx+ 1 (fx* max-b max-w)))))
-           (f (create-spec-tree-frontier r.last-tok cap)))
-      ;; Tier 1: 0-ms Warm Lineage Suffix Tree
-      (let-values (((nb-l dr-l) (propose-lineage-tree-frontier! req max-w max-b f)))
-        (if (fx> dr-l 0)
+           (f (create-spec-tree-frontier r.last-tok cap))
+           (V (if s.model (c-kont-model-vocab-size s.model) 0)))
+      ;; Tier 0.5 / 1.5 (ADR-0073 Planes A & C): 0-ms Symbolic Byte-DFA Jump-Forward & Fan-Out Tree
+      (let-values (((nb-d dr-d)
+                    (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
+                      (propose-symbolic-dfa-tree-frontier!
+                        r.dfa s.tok V r.dfa-state max-w max-b eos f)
+                      (values 0 0))))
+        (if (fx> dr-d 0)
           (begin
-            (atomic-fxbox-fetch-add! *dp-lineage-hits* 1 (memory-order relaxed))
-            (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-l (memory-order relaxed))
-            (values f nb-l dr-l 'lineage))
-          ;; Tier 2: Pluggable ExternalTinyDraft / native MTPHead
-          (let ((ext (active-external-draft-provider)))
-            (let-values (((nb-e dr-e)
-                          (if ext
-                            (using (ep ext :- draft-provider)
-                              (ep.propose-fn st req cur-pos max-w max-b f))
-                            (values 0 0))))
-              (if (fx> dr-e 0)
-                (begin
-                  (atomic-fxbox-fetch-add! *dp-external-hits* 1 (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-e (memory-order relaxed))
-                  (values f nb-e dr-e (using (ep ext :- draft-provider) ep.id)))
-                ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).
-                (let-values (((nb-m dr-m)
-                              (if (and (fx> max-w 0)
-                                       (fx= (c-kont-model-has-mtp-head s.model) 1))
-                                (propose-mtp-head-frontier! s.model r.last-tok max-w eos f)
+            (atomic-fxbox-fetch-add! *dp-symbolic-dfa-hits* 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! *dp-symbolic-dfa-tokens* dr-d (memory-order relaxed))
+            (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-d (memory-order relaxed))
+            (values f nb-d dr-d 'symbolic-dfa-jump-forward))
+          ;; Tier 1: 0-ms Warm Lineage Suffix Tree
+          (let-values (((nb-l dr-l) (propose-lineage-tree-frontier! req max-w max-b f)))
+            (if (fx> dr-l 0)
+              (begin
+                (atomic-fxbox-fetch-add! *dp-lineage-hits* 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-l (memory-order relaxed))
+                (values f nb-l dr-l 'lineage))
+              ;; Tier 2: Pluggable ExternalTinyDraft / native MTPHead
+              (let ((ext (active-external-draft-provider)))
+                (let-values (((nb-e dr-e)
+                              (if ext
+                                (using (ep ext :- draft-provider)
+                                  (ep.propose-fn st req cur-pos max-w max-b f))
                                 (values 0 0))))
-                  (if (fx> dr-m 0)
+                  (if (fx> dr-e 0)
                     (begin
-                      (atomic-fxbox-fetch-add! *dp-mtp-hits* 1 (memory-order relaxed))
-                      (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-m (memory-order relaxed))
-                      (values f nb-m dr-m 'mtp-head))
-                    ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
-                    (let-values (((nb-t dr-t)
+                      (atomic-fxbox-fetch-add! *dp-external-hits* 1 (memory-order relaxed))
+                      (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-e (memory-order relaxed))
+                      (values f nb-e dr-e (using (ep ext :- draft-provider) ep.id)))
+                    ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).
+                    (let-values (((nb-m dr-m)
                                   (if (and (fx> max-w 0)
-                                           (fx> (c-kont-model-loop-passes s.model) 1)
-                                           ;; Guard decoupled SSM slot headroom before forking K branches
-                                           (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
-                                               (fx>= (fx- (c-kont-arena-ssm-capacity s.arena)
-                                                          (c-kont-arena-ssm-live-slots s.arena))
-                                                     (fx+ 1 max-b))))
-                                    (propose-self-spec-topk-tree-frontier!
-                                      s.engine s.model s.bctx r.seq cur-pos r.last-tok
-                                      (fxmin 3 max-w) max-b eos det f)
+                                           (fx= (c-kont-model-has-mtp-head s.model) 1))
+                                    (propose-mtp-head-frontier! s.model r.last-tok max-w eos f)
                                     (values 0 0))))
-                      (if (fx> dr-t 0)
+                      (if (fx> dr-m 0)
                         (begin
-                          (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
-                          (values f nb-t dr-t 'self-spec-topk-tree))
-                        (begin
-                          (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
-                          (values f 0 0 'root-only))))))))))))))
+                          (atomic-fxbox-fetch-add! *dp-mtp-hits* 1 (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-m (memory-order relaxed))
+                          (values f nb-m dr-m 'mtp-head))
+                        ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
+                        (let-values (((nb-t dr-t)
+                                      (if (and (fx> max-w 0)
+                                               (fx> (c-kont-model-loop-passes s.model) 1)
+                                               ;; Guard decoupled SSM slot headroom before forking K branches
+                                               (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
+                                                   (fx>= (fx- (c-kont-arena-ssm-capacity s.arena)
+                                                              (c-kont-arena-ssm-live-slots s.arena))
+                                                         (fx+ 1 max-b))))
+                                        (propose-self-spec-topk-tree-frontier!
+                                          s.engine s.model s.bctx r.seq cur-pos r.last-tok
+                                          (fxmin 3 max-w) max-b eos det f)
+                                        (values 0 0))))
+                          (if (fx> dr-t 0)
+                            (begin
+                              (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
+                              (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
+                              (values f nb-t dr-t 'self-spec-topk-tree))
+                            (begin
+                              (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
+                              (values f 0 0 'root-only))))))))))))))))
 
 (def (draft-provider-telemetry)
   (let ((ext (active-external-draft-provider)))
     (hash ("hot_path_wired"        #t)
+          ("symbolic_dfa_hits"     (atomic-fxbox-ref *dp-symbolic-dfa-hits* (memory-order acquire)))
+          ("symbolic_dfa_tokens"   (atomic-fxbox-ref *dp-symbolic-dfa-tokens* (memory-order acquire)))
           ("lineage_hits"          (atomic-fxbox-ref *dp-lineage-hits* (memory-order acquire)))
           ("external_hits"         (atomic-fxbox-ref *dp-external-hits* (memory-order acquire)))
           ("mtp_hits"              (atomic-fxbox-ref *dp-mtp-hits* (memory-order acquire)))

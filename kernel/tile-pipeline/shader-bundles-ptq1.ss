@@ -19,11 +19,13 @@
         "./ptq1-fast-ast.ss"
         "./ptq1-strict-ast.ss"
         "./ptq1-s18-roofline-ast.ss"
+        "./ptq1-s20-pretrans-ast.ss"
         "./ptq1-b1-fast-ast.ss"
         "./ptq1-alg-ast.ss"
         "./ptq1-amx-bk128-ast.ss")
 
 (export emit-ptq1-s18-roofline-bundle
+        emit-ptq1-s20-pretrans-bundle
         emit-ptq1-x3-fast-bundle
         emit-ptq1-x3-strict-bundle
         emit-looped-depth-bundle
@@ -45,6 +47,16 @@
       (cons (stage-msl-ptq1-b1-nr4-gemv)          "kont_msl_ptq1_gemv_b1_tglut_4sg_nr4")
       (cons (stage-msl-ptq1-b1-nr4-swiglu)        "kont_msl_ptq1_fused_swiglu_b1_tglut_4sg_nr4")
       (cons (stage-msl-ptq1-b1-nr4-multi)         "kont_msl_ptq1_fused_multi_b1_tglut_4sg_nr4"))))
+
+(def (emit-ptq1-s20-pretrans-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ptq1-s20-amx-8x64)         "kont_msl_ptq1_amx_8x64_k64_f32")
+      (cons (stage-msl-ptq1-s20-amx-8x64-multi3)  "kont_msl_ptq1_amx_8x64_k64_multi3_f32")
+      (cons (stage-msl-ptq1-s20-amx-16x64)        "kont_msl_ptq1_amx_16x64_k64_f32")
+      (cons (stage-msl-ptq1-s20-amx-32x64)        "kont_msl_ptq1_amx_32x64_k64_f32")
+      (cons (stage-msl-ptq1-s20-swiglu-16x64)     "kont_msl_ptq1_amx_swiglu_16x64_k64_f32")
+      (cons (stage-msl-ptq1-s20-swiglu-32x64)     "kont_msl_ptq1_amx_swiglu_32x64_k64_f32"))))
 
 (def (emit-ptq1-x3-fast-bundle)
   (assemble-metal-shader-bundle

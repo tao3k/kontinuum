@@ -29,6 +29,9 @@
         record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
+        dfa-state-allowed-tokens
+        dfa-jump-forward-span!
+        dfa-jump-forward-spec-drafts!
         req-dfa-meta-alist
         attach-dfa-meta!
         attach-dfa-meta-from-bypass!
@@ -43,6 +46,8 @@
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
 (def %dfa-empty-intersections-cnt (make-atomic-fxbox 0))
 (def %dfa-smp-precompile-waves-cnt (make-atomic-fxbox 0))
+(def %dfa-jump-forward-waves-cnt (make-atomic-fxbox 0))
+(def %dfa-jump-forward-tokens-cnt (make-atomic-fxbox 0))
 
 (def (smp-dfa-precompile-waves-count)
   => :fixnum
@@ -53,7 +58,49 @@
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
         ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))
-        ("smp_dfa_precompile_waves" (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))))
+        ("smp_dfa_precompile_waves" (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
+        ("dfa_jump_forward_waves" (atomic-fxbox-ref %dfa-jump-forward-waves-cnt (memory-order acquire)))
+        ("dfa_jump_forward_tokens" (atomic-fxbox-ref %dfa-jump-forward-tokens-cnt (memory-order acquire)))))
+
+;;; ADR-0073 Plane C: Enumerate up to `max-k` ascending legal token IDs from DFA
+;;; `state`. Returns total legal popcount (or -1 on fail-closed error).
+(def (dfa-state-allowed-tokens dfa tok (vocab-size : :fixnum)
+                               (state : :fixnum) (max-k : :fixnum)
+                               (out-s32 : :s32vector))
+  => :fixnum
+  (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< state 0) (fx< max-k 0))
+    -1
+    (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size state max-k out-s32)))
+
+;;; ADR-0073 Plane A: Active Byte-DFA Deterministic Jump-Forward (0-ULP exact).
+;;; Greedily collects up to `max-len` (<= 63) consecutive uniquely-forced tokens
+;;; (`out_degree == 1`), returning `(values count end-state hit-eos?)`.
+(def (dfa-jump-forward-span! dfa tok (vocab-size : :fixnum)
+                             (state : :fixnum) (max-len : :fixnum)
+                             (out-s32 : :s32vector))
+  (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< state 0) (fx<= max-len 0))
+    (values 0 state #f)
+    (let* ((cap  (fxmin (fxmin max-len 63) (s32vector-length out-s32)))
+           (meta (make-s32vector 2 0))
+           (k    (if (fx> cap 0)
+                   (c-kont-dfa-jump-forward-s32 dfa tok vocab-size state cap out-s32 meta)
+                   0)))
+      (values k (s32vector-ref meta 0) (not (fx= (s32vector-ref meta 1) 0))))))
+
+;;; ADR-0073 Plane A: Return exact count `dlen` of non-EOS forced draft tokens
+;;; (`100%` guaranteed acceptance under Byte-DFA contract) for `SpecFrontier` /
+;;; `spec-batch` coalesced AMX verification.
+(def (dfa-jump-forward-spec-drafts! dfa tok (vocab-size : :fixnum)
+                                    (state : :fixnum) (max-w : :fixnum)
+                                    (out-s32 : :s32vector))
+  => :fixnum
+  (let-values (((k _end-s hit-eos?)
+                (dfa-jump-forward-span! dfa tok vocab-size state max-w out-s32)))
+    (let ((dlen (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+      (when (fx> dlen 0)
+        (atomic-fxbox-fetch-add! %dfa-jump-forward-waves-cnt 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! %dfa-jump-forward-tokens-cnt dlen (memory-order relaxed)))
+      dlen)))
 
 ;;; Persistent-pool True-SMP lock-free shared-DFA multi-state pre-compilation.
 ;;; Compiles all cold states listed in `states-vec` on ONE shared `kont_dfa_t*`

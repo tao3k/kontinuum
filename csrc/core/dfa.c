@@ -293,3 +293,75 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
     atomic_fetch_add_explicit(&dfa->cas_race_losses, 1u, memory_order_relaxed);
     return (expected && expected->vocab_size == vocab_size) ? expected : NULL;
 }
+
+static inline uint32_t dfa_ctz64(uint64_t w) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint32_t)__builtin_ctzll(w);
+#else
+    uint32_t n = 0u;
+    while ((w & 1ULL) == 0ULL) { w >>= 1u; ++n; }
+    return n;
+#endif
+}
+
+int32_t kont_dfa_state_allowed_tokens(kont_dfa_t *dfa,
+                                      const kont_tokenizer_t *tok,
+                                      uint32_t vocab_size,
+                                      int32_t state,
+                                      uint32_t max_k,
+                                      int32_t *out_tokens) {
+    if (!dfa || !tok || vocab_size == 0u || (max_k > 0u && !out_tokens)) return -1;
+    kont_bitset_t *bs = kont_dfa_get_state_mask(dfa, tok, vocab_size, state);
+    if (!bs) return -1;
+    uint32_t total = 0u;
+    uint32_t written = 0u;
+    const uint32_t n_words = bs->n_words;
+    const uint64_t *words = bs->words;
+    for (uint32_t wi = 0u; wi < n_words; ++wi) {
+        uint64_t w = words[wi];
+        while (w != 0ULL) {
+            uint32_t bit = dfa_ctz64(w);
+            uint32_t tid = (wi << 6u) + bit;
+            if (tid < vocab_size) {
+                if (written < max_k) {
+                    out_tokens[written++] = (int32_t)tid;
+                }
+                ++total;
+            }
+            w &= (w - 1ULL);
+        }
+    }
+    return (int32_t)total;
+}
+
+int32_t kont_dfa_jump_forward_forced_span(kont_dfa_t *dfa,
+                                          const kont_tokenizer_t *tok,
+                                          uint32_t vocab_size,
+                                          int32_t state,
+                                          uint32_t max_len,
+                                          int32_t *out_tokens,
+                                          int32_t *out_end_state,
+                                          int32_t *out_hit_eos) {
+    if (out_end_state) *out_end_state = state;
+    if (out_hit_eos) *out_hit_eos = 0;
+    if (!dfa || !tok || !out_tokens || vocab_size == 0u || max_len == 0u) return 0;
+    if (state < 0 || (uint32_t)state >= dfa->num_states) return 0;
+    uint32_t cap = (max_len > 63u) ? 63u : max_len;
+    int32_t cur = state;
+    uint32_t count = 0u;
+    while (count < cap) {
+        int32_t tok_id = -1;
+        int32_t deg = kont_dfa_state_allowed_tokens(dfa, tok, vocab_size, cur, 1u, &tok_id);
+        if (deg != 1 || tok_id < 0) break;
+        out_tokens[count++] = tok_id;
+        if (tok_id == tok->eos_id) {
+            if (out_hit_eos) *out_hit_eos = 1;
+            break;
+        }
+        int32_t next_s = kont_dfa_step_token(dfa, tok, cur, tok_id);
+        if (next_s < 0) break;
+        cur = next_s;
+    }
+    if (out_end_state) *out_end_state = cur;
+    return (int32_t)count;
+}

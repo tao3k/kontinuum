@@ -14,11 +14,9 @@ bench-aot: build
     "{{ gerbil_path }}/bin/kontinuum-aot-bench"
 
 # Compile and run any True-SMP Scheme benchmark under benchmarks/ (single unified runner).
-# Examples:
-#   just bench-smp benchmarks/smp-qwen25-q4-3b-bench.ss
-#   just bench-smp benchmarks/exp1-branching-cow-bench.ss 8 .cache/models/Qwen2.5-3B-Instruct q4_0 auto
+# Canonical real-model target (ADR-0073): Qwen/Qwen4-35B-A3B.
 [group('benchmark')]
-bench-smp script workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto": build-smp-libs
+bench-smp script workers="8" model_dir=".cache/models/Qwen4-35B-A3B" dtype="q4_0" backend="auto": build-smp-libs
     @name=$(basename "{{ script }}" .ss); \
     out_bin="{{ gerbil_path }}/bin/kontinuum-${name}"; \
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" \
@@ -34,13 +32,13 @@ bench-smp script workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype
 # Canonical scenario-driven pure-Scheme live HTTP/SSE benchmark suite (ADR-0013 Stage 3B; zero Python).
 # Scenarios: all | single-req | spec-coexec | cpu-vs-metal | multi-choice | quant-tiled | tiering-13k.
 [group('benchmark')]
-bench-suite scenario="all" model="3b" dtype="": build-serve
+bench-suite scenario="all" model="qwen4-35b-a3b" dtype="": build-serve
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxi {{ gerbil_runtime_opts }} benchmarks/kontinuum-suite.ss "{{ scenario }}" "{{ model }}" "{{ dtype }}"
 
 # The pinned PolyStrata checkout supplies the original Metal sampler and runtime.
 [group('benchmark')]
-bench-policy-panel-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" mode="panel":
+bench-policy-panel-metal model=".cache/models/Qwen4-35B-A3B" mode="panel":
     #!/usr/bin/env bash
     set -euo pipefail
     poly=.data/PolyStrata
@@ -65,7 +63,7 @@ bench-policy-panel-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" mode="panel
     STRATA_METAL_KERNELS="$PWD/$poly/engine/metal/kernels" "$build/policy-panel" "${args[@]}"
 
 [group('benchmark')]
-bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" tokenizer=".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json" mode="fixed" ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
+bench-conditional-labels-metal model=".cache/models/Qwen4-35B-A3B" tokenizer=".cache/models/Qwen4-35B-A3B/tokenizer.json" mode="fixed" ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     #!/usr/bin/env bash
     set -euo pipefail
     build="$PWD/.cache/policy-panel"
@@ -84,7 +82,7 @@ bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" token
     "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}
 
 [group('benchmark')]
-bench-choice-prefix-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" tokenizer=".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json":
+bench-choice-prefix-metal model=".cache/models/Qwen4-35B-A3B" tokenizer=".cache/models/Qwen4-35B-A3B/tokenizer.json":
     #!/usr/bin/env bash
     set -euo pipefail
     build="$PWD/.cache/choice-prefix"

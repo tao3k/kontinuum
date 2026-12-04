@@ -16,7 +16,7 @@
 #include "kont_dag_desc.h"
 #include "shaders_ptq1_x3_fast.gen.h"
 #include "shaders_ptq1_s18_roofline.gen.h"
-#include "shaders_ptq1_s20_pretrans.h"
+#include "shaders_ptq1_s20_pretrans.gen.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
@@ -51,6 +51,7 @@ static inline uint16_t kont_s18_trit_to_f16(int t) {
 uint64_t kont_metal_generated_shader_digest(const char *family_name) {
     if (!family_name) return 0ULL;
     if (strcmp(family_name, "ptq1_s18_roofline") == 0) return kKontinuumAstDigestPtq1S18Roofline;
+    if (strcmp(family_name, "ptq1_s20_pretrans") == 0) return kKontinuumAstDigestPtq1S20Pretrans;
     if (strcmp(family_name, "ptq1_x3_fast") == 0)      return kKontinuumAstDigestPtq1X3Fast;
     if (strcmp(family_name, "ptq1_x3_strict") == 0)    return kont_metal_ptq1_strict_shader_digest();
     if (strcmp(family_name, "looped_depth") == 0)      return kont_metal_looped_depth_shader_digest();

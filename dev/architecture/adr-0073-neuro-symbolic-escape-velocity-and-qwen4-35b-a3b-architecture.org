@@ -138,17 +138,17 @@ AMX verification through =server/draft-provider.ss=:
 
 ** 3.1 Verified Architecture & Kontinuum Substrate Fit
 
-| Property | Verified =Qwen/Qwen4-35B-A3B= Spec | Kontinuum Native Substrate |
-|----------+------------------------------------+----------------------------|
+| Property | Verified =Qwen/Qwen4-35B-A3B= Spec (HF SHA =849378c8=) | Kontinuum Native Substrate |
+|----------+-------------------------------------------------------+----------------------------|
 | Base / Active Params | =~35B= base, *=~3.0--3.8B= active/tok* | Fits M2 Pro DRAM & AMX ceilings for =100--400+ tok/s= |
-| Total Footprint | =~56--57.5B= (=35B= MoE + *=20.5B= PLE* + *=2B= MTP*) | Solved by Bucket-Major *PLE Cold-Strata =mmap=* (§3.2) |
+| Total Checkpoint Layout | =1,466= tensors / =33= shards (=113.65 GB= BF16: =35B= MoE + =20.48B= PLE on =layers.1= + =1L= MTP + Vision) | Solved by *PLE Cold-Strata =mmap=* (§3.2); ready HF quants: =bartowski/Qwen4-35B-A3B-GGUF= (=Q4_0/Q4_K_M=), =intel-ai/Qwen4-35B-A3B-MXFP4-AutoRound= |
 | Layer Schedule (=40L=) | =10 x (3 x Gated DeltaNet [GDN] + 1 x Qwen Sparse Attention [QSA])= (=30L= GDN + =10L= QSA) | Reuses =KONT_STATE_SSM_SNAPSHOT=2= + Adaptive Stride-S SSM Ring |
-| Dimensions | =H=2048=, =head_dim=256=, =V=248,320=, native =1,048,576= (1M) context | Reuses =flash_gqa_d256= / =lineage_gqa_d256=; GDN SSM slot =~11 MiB= |
-| Sparse MoE | =256= routed experts (=d_exp=512=, *Top-8*) + =1= shared expert | Reuses =server/moe-strata-cache.ss= (SRFI-230 CAS) & Grouped AMX MoE |
-| QSA Sparse Attention | =indexer_budget=2048=, =indexer_compress_ratio=4= (512 top 4-token blocks), =indexer_n_heads=4=, =indexer_kv_heads=1= | Generalizes DSA Top-K Sparse Block Attention to 4-tok compressed-key GQA |
-| Per-Layer N-gram Embedding (PLE) | =~20.5B= table, =heads_per_ngram=8=, sparse lookup (=K=16= rows / ~32--64 KB per token, zero dense matmul) | Bucket-Major Tier-2/3 =mmap= + Zipf Hot-Set (*<= 256 MiB*) + Lane-B =F_RDADVISE= |
-| Native MTP Module | Built-in *=~2B= Multi-Token Prediction* head (=V=248,320=) | Plugs directly into =server/draft-provider.ss= Tier-2 -> =SpecFrontier= |
-| Residual Routing | Hyper-Connections (=hc_count=4=, =hc_lowrank=256=) | Fused 4-stream mixing kernel (=< 0.5%= compute) |
+| Dimensions & Norms | =H=2048=, =16= Q / =2= KV heads (=head_dim=256=, =partial_rotary=0.25= / 64 M-RoPE dims, =sigmoid= out gate), =V=248,320=, =1M= ctx, zero-centered =1+w= RMSNorm | Reuses =flash_gqa_d256= / =lineage_gqa_d256=; GDN (=16= QK / =32= V, =dim=128=, =conv=4=) slot =~11 MiB= |
+| Sparse MoE | =256= routed experts (=d_exp=512=, *Top-8*, packed 3D =gate_up_proj [256,1024,2048]= & =down_proj [256,2048,512]=) + =1= gated shared expert (=512=) | Reuses 3D stacked experts (=ADR-0023=), =server/moe-strata-cache.ss= & Grouped AMX MoE |
+| QSA Sparse Attention | =index_qk_proj [640,2048]=, =4= Q / =1= KV indexer heads (=d=128=), =4=-tok F32-mean block keys + =ReLU(q·k)/sqrt(128)= -> Top-512 causal blocks (=2048= tok) + tail (<=3) | Generalizes DSA Top-K Sparse Block Attention (=ADR-0019/0020=) to 4-tok compressed-key GQA |
+| Per-Layer N-gram Embedding (PLE) | *Single layer only (=layers.1=, =ple_layer_ids=[2]= 1-based!)*: =128= shards =BF16[1250028,128]= (=20.48B=), =K=16= rows (*=4 KB/tok total!*) via SplitMix64 (=seed=1234=) XOR-mul hash mod 16 primes =>10^7= + =conv1d(k=4, d=3)= | *Kontinuum Killer Moat*: Single-layer Tier-2/3 =mmap= + Zipf Hot-Set (*<= 256 MiB*) + Layer-0 overlapped Lane-B =F_RDADVISE= (*=0 ms= stall!*) |
+| Native MTP Module | *1 QSA+MoE+HC layer* (=31= tensors, =mtp.*=, shares =embed_tokens=/=lm_head=) | Plugs directly into =server/draft-provider.ss= Tier-2 -> =SpecFrontier= (*~0.15 ms/tok* draft!) |
+| Residual Routing | Hyper-Connections (=hc_count=4=, =8192=-dim 4-stream, =hc_lowrank=256=, final =hyper_connection_mixer=) | Fused 4-stream mixing kernel (=< 0.5%= compute) |
 
 ** 3.2 Hard-Risk Resolutions (Proved in Lean 4 + Quint + Apalache)
 
@@ -160,27 +160,27 @@ hits =L * K = 40 * 16 = 640= disjoint disk pages per token.
 
 Kontinuum eliminates *both* walls via three formally proved layers
 (=Qwen4EscapeVelocitySafety.lean= Thms 1--3 + =qwen4_escape_velocity.qnt=):
-1. *Bucket-Major Striped Page Packing (=40x= IOPS Collapse — Lean Thm 1)*:
-   Pack PLE in *Bucket-Major =[ngram_bucket][layer=0..39]=* order aligned to
-   *16 KiB Apple Silicon VM pages*. Every n-gram bucket's 40-layer slices live
-   in contiguous pages, collapsing worst-case page reads per token from
-   =640 -> <= 16= (*exact 40x IOPS reduction*).
+1. *Single-Layer PLE Discovery & Contiguous Page Alignment (<= 16 Reads/Tok — Lean Thm 1)*:
+   Direct checkpoint inspection (=SHA 849378c8=, =modeling_qwen4_moe.py=)
+   confirms =ple_layer_ids = [2]= (1-based -> *ONLY =layers.1=* carries the
+   =20.48B= PLE table!). Every token gathers exactly *=K = 16= rows of =128 BF16=
+   (=4 KB= total!)* once per token across 128 sharded tables — zero 40-layer
+   multiplication, with Bucket-Major alignment preserving =<= K = 16= pages even
+   for future multi-layer PLE models (=40x= IOPS collapse).
 2. *Zipf Hot-Set Pinning (=<= 256 MiB= Hot RAM — Lean Thm 2)*:
-   Pin the top =0.5%--1%= hottest n-gram buckets in Unified RAM (=<= 256 MiB=).
+   Pin the top =0.5%--1%= hottest n-gram rows in Unified RAM (=<= 256 MiB=).
    At =75%+= Zipf hit rate (=h >= 12= of =16=), cold NVMe pages drop to
-   *=<= 4= pages (=<= 64 KiB=)* per token. Total 32 GiB M2 Pro Hot RAM stays
-   strictly inside =28 GiB=:
-   - =Q4_0/MXFP4=: =256 MiB= Hot PLE + =21,299 MiB= (=37B= core) + =2,560 MiB=
-     (30L GDN + 10L QSA KV) = *=24,115 MiB <= 28,672 MiB=* (*> 4.5 GiB* headroom).
-   - =PTQ1_0= (=1.75 bpw=): =256 + 8,320 + 2,560 = 11,136 MiB <= 28,672 MiB=.
+   *=<= 4= pages* per token. Total 32 GiB M2 Pro Hot RAM stays strictly inside
+   =28 GiB= (=Q4_0/MXFP4=: =256 + 21,299 + 2,560 = 24,115 MiB <= 28,672 MiB=;
+   =PTQ1_0=: =11,136 MiB <= 28,672 MiB=).
 3. *Token-ID-Only Lookahead Pipelining (=0.00 ms= Critical Path — Lean Thm 3)*:
-   Unlike MoE routers (which depend on layer-=L= hidden states), *all 40 layers'
-   PLE addresses depend exclusively on input token IDs =(t_{i-k}, ..., t_i)=*.
-   Before Layer 0 starts, SMP Lane-B hashes all n-gram IDs for the current
-   token *and all =W=4..6= MTP / SpecFrontier draft tokens*, issuing one
-   parallel vectorized =F_RDADVISE= / =preadv= batch for the =<= 4= cold pages.
-   Because parallel NVMe prefetch (=~0.2--0.4 ms=) completes strictly within
-   the GPU wave (=6--15 ms=), **critical-path PLE stall is identically =0 ms=**.
+   Because =layers.1='s PLE hash (=SplitMix64 seed=1234=, multipliers
+   =[23703573157769, 20109073645365, 8052911324071]= mod 16 consecutive primes
+   => 10^7=) depends *exclusively on input token IDs =(x_t, x_{t-1}, x_{t-2})=*,
+   SMP Lane-B issues parallel =F_RDADVISE= / =preadv= for the =<= 4= cold pages
+   *before Layer 0 begins* (and across all =W=4..6= MTP draft tokens from the
+   1-layer MTP head). The =<= 0.3 ms= NVMe read finishes completely inside
+   Layer 0 / the prior GPU wave -> **critical-path PLE stall is =0 ms=**.
 
 *** Hard Risk #2 — QSA (=indexer_budget=2048=) Causality & Attention-Sink Safety at 1M Context
 

@@ -21,7 +21,9 @@
     "static int32_t kont_disk_put_block_keyed_u8_shim(kont_disk_store_t *ds, kont_seq_t *seq, uint32_t blk_idx, ___SCMOBJ keys_u8, uint32_t key_off) { size_t sz = (size_t)___U8VECTORSIZE(keys_u8); if ((size_t)key_off > sz || sz - (size_t)key_off < 32u) return -1; const uint8_t *kp = ___CAST(const uint8_t*, ___BODY_AS(keys_u8, ___tU8VECTOR)) + key_off; return kont_disk_store_put_block_keyed(ds, seq, blk_idx, kp); }"
     "static int32_t kont_disk_load_block_keyed_u8_shim(kont_disk_store_t *ds, kont_arena_t *a, ___SCMOBJ keys_u8, uint32_t key_off) { size_t sz = (size_t)___U8VECTORSIZE(keys_u8); if ((size_t)key_off > sz || sz - (size_t)key_off < 32u) return -1; const uint8_t *kp = ___CAST(const uint8_t*, ___BODY_AS(keys_u8, ___tU8VECTOR)) + key_off; return kont_disk_store_load_block_keyed(ds, a, kp); }"
     "static kont_seq_t* kont_seq_assemble_s32_shim(kont_arena_t *a, uint32_t max_blks, ___SCMOBJ bids_s32, uint32_t n_blocks) { if ((size_t)n_blocks > (size_t)___S32VECTORSIZE(bids_s32)) return NULL; const int32_t *bp = ___CAST(const int32_t*, ___BODY_AS(bids_s32, ___tS32VECTOR)); return kont_seq_assemble_from_blocks(a, max_blks, bp, n_blocks); }"
-    "static int32_t kont_bitset_argmax_f32_shim(kont_bitset_t *bs, ___SCMOBJ lg_f32, uint32_t vocab_size) { float *lp = ___CAST(float*, ___BODY_AS(lg_f32, ___tF32VECTOR)); return kont_bitset_apply_and_argmax_f32(bs, lp, vocab_size); }")
+    "static int32_t kont_bitset_argmax_f32_shim(kont_bitset_t *bs, ___SCMOBJ lg_f32, uint32_t vocab_size) { float *lp = ___CAST(float*, ___BODY_AS(lg_f32, ___tF32VECTOR)); return kont_bitset_apply_and_argmax_f32(bs, lp, vocab_size); }"
+    "static int32_t kont_dfa_allowed_tokens_s32_shim(kont_dfa_t *dfa, kont_tokenizer_t *tok, uint32_t vocab_size, int32_t state, uint32_t max_k, ___SCMOBJ out_s32) { if ((size_t)max_k > (size_t)___S32VECTORSIZE(out_s32)) return -1; int32_t *op = (max_k > 0u) ? ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)) : NULL; return kont_dfa_state_allowed_tokens(dfa, tok, vocab_size, state, max_k, op); }"
+    "static int32_t kont_dfa_jump_forward_s32_shim(kont_dfa_t *dfa, kont_tokenizer_t *tok, uint32_t vocab_size, int32_t state, uint32_t max_len, ___SCMOBJ out_s32, ___SCMOBJ meta_s32) { if ((size_t)max_len > (size_t)___S32VECTORSIZE(out_s32) || (size_t)___S32VECTORSIZE(meta_s32) < 2u) return 0; int32_t *op = ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)); int32_t *mp = ___CAST(int32_t*, ___BODY_AS(meta_s32, ___tS32VECTOR)); int32_t end_s = state, hit_eos = 0; int32_t k = kont_dfa_jump_forward_forced_span(dfa, tok, vocab_size, state, max_len, op, &end_s, &hit_eos); mp[0] = end_s; mp[1] = hit_eos; return k; }")
   (fns
     ;; Host Topology & Process Memory Telemetry
     (c-kont-backend-kind           () int "kont_backend_kind")
@@ -136,6 +138,8 @@
     (c-kont-dfa-match-utf8         (kont_dfa_t* UTF-8-string) int32 "kont_dfa_match_utf8")
     (c-kont-dfa-step-token         (kont_dfa_t* kont_tokenizer_t* int32 int32) int32 "kont_dfa_step_token")
     (c-kont-dfa-get-state-mask     (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask")
+    (c-kont-dfa-state-allowed-tokens-s32 (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32 unsigned-int32 scheme-object) int32 "kont_dfa_allowed_tokens_s32_shim")
+    (c-kont-dfa-jump-forward-s32   (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32 unsigned-int32 scheme-object scheme-object) int32 "kont_dfa_jump_forward_s32_shim")
     (c-kont-ring-create            (unsigned-int32) kont_ring_t* "kont_ring_create")
     (c-kont-ring-destroy           (kont_ring_t*) void "kont_ring_destroy")
     (c-kont-ring-enqueue           (kont_ring_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_ring_enqueue")

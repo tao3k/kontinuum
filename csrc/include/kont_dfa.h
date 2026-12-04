@@ -67,6 +67,33 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
                                        uint32_t vocab_size,
                                        int32_t state);
 
+/* ADR-0073 Plane C: Enumerate up to `max_k` legal token IDs from DFA `state`
+ * (sorted strictly ascending for 0-ULP determinism). Writes up to `max_k` IDs
+ * into `out_tokens` and returns total legal popcount (which may exceed `max_k`),
+ * or -1 on fail-closed error (invalid state, vocab mismatch, or NULL inputs). */
+int32_t     kont_dfa_state_allowed_tokens(kont_dfa_t *dfa,
+                                          const kont_tokenizer_t *tok,
+                                          uint32_t vocab_size,
+                                          int32_t state,
+                                          uint32_t max_k,
+                                          int32_t *out_tokens);
+
+/* ADR-0073 Plane A: Active Byte-DFA Deterministic Jump-Forward (0-ULP exact).
+ * Starting at `state`, greedily collects up to `max_len` (clamped <= 63)
+ * consecutive uniquely-forced tokens (`popcount(mask(s)) == 1`), advancing `s`
+ * via `kont_dfa_step_token` after each forced non-EOS token and stopping
+ * immediately if `tid == tok->eos_id` (setting `*out_hit_eos = 1`).
+ * Writes forced token IDs into `out_tokens[0..k-1]`, final state into
+ * `*out_end_state`, and returns `k` (`0` if `state` has out-degree != 1). */
+int32_t     kont_dfa_jump_forward_forced_span(kont_dfa_t *dfa,
+                                              const kont_tokenizer_t *tok,
+                                              uint32_t vocab_size,
+                                              int32_t state,
+                                              uint32_t max_len,
+                                              int32_t *out_tokens,
+                                              int32_t *out_end_state,
+                                              int32_t *out_hit_eos);
+
 #ifdef __cplusplus
 }
 #endif

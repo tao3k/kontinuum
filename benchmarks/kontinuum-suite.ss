@@ -27,8 +27,8 @@
 (import "lib/eval-http.ss")
 
 (def (resolve-model-spec _tag dtype-override)
-  (values "Qwen2.5-3B-Instruct"
-          ".cache/models/Qwen2.5-3B-Instruct"
+  (values "Qwen4-35B-A3B"
+          ".cache/models/Qwen4-35B-A3B"
           (if (and dtype-override (> (string-length dtype-override) 0)) dtype-override "q4_0")))
 
 (def (make-repo-spine prefix idx repeat-k)
@@ -309,7 +309,7 @@
 ;; ============================================================================
 (def (run-scenario-cpu-vs-metal serve-bin)
   (displayln "\n=== Scenario: cpu-vs-metal (Portable POSIX C11 SMP CPU vs Metal Parity) ===")
-  (let* ((model-dir ".cache/models/Qwen2.5-3B-Instruct")
+  (let* ((model-dir ".cache/models/Qwen4-35B-A3B")
          (run-be
           (lambda (be)
             (let* ((port (pick-free-port))
@@ -329,7 +329,7 @@
                 (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc))))))
          (cpu (run-be "cpu"))
          (mtl (run-be "metal")))
-    (displayln "  [cpu-vs-metal 3B-Q4] CPU=" (r1 (hget cpu "ms")) "ms (" (r1 (hget cpu "tok_s"))
+    (displayln "  [cpu-vs-metal Qwen4-35B-A3B-Q4] CPU=" (r1 (hget cpu "ms")) "ms (" (r1 (hget cpu "tok_s"))
                " tok/s) vs Metal=" (r1 (hget mtl "ms")) "ms (" (r1 (hget mtl "tok_s"))
                " tok/s) | exact_text_parity=" (equal? (hget cpu "txt") (hget mtl "txt"))
                " | reply=" (hget cpu "txt"))
@@ -520,13 +520,13 @@
   (force-output)
   (for-each
     (lambda (dt)
-      (run-quant-tiled-arm serve-bin (string-append "3B-" dt) ".cache/models/Qwen2.5-3B-Instruct" dt))
+      (run-quant-tiled-arm serve-bin (string-append "Qwen4-35B-A3B-" dt) ".cache/models/Qwen4-35B-A3B" dt))
     '("bf16" "fp8_e4m3" "q4_k_m" "q6_k")))
 
 (def (main . args)
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
          (scenario (if (pair? args) (car args) "all"))
-         (model-tag (if (and (pair? args) (pair? (cdr args))) (cadr args) "3b"))
+         (model-tag (if (and (pair? args) (pair? (cdr args))) (cadr args) "qwen4-35b-a3b"))
          (dtype-ov (if (and (pair? args) (pair? (cdr args)) (pair? (cddr args))) (caddr args) "")))
     (unless (file-exists? serve-bin)
       (error "Missing .gerbil/bin/kontinuum-serve — run `just build-serve` first"))

@@ -15,6 +15,7 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/runtime-profile
@@ -309,16 +310,23 @@
                              (else
                               (let ((t-p0 (now-s))
                                     (lkey (req-lineage-key r)))
-                                (let-values (((hist hlen) (get-req-history-s32! r)))
-                                  (let* ((nw (if (> lkey 0)
-                                               (c-kont-lineage-pool-propose-ngram-s32
-                                                 (ensure-lineage-pool!) lkey hist hlen max-w 2 *shared-draft-buf*)
-                                               (c-kont-spec-propose-ngram-s32
-                                                 hist hlen max-w 2 *shared-draft-buf*)))
-                                         (prop-us (* (- (now-s) t-p0) 1000000.0)))
-                                    (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
-                                    (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
-                                    nw))))))
+                                (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
+                                       (dfa-nw (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
+                                                 (dfa-jump-forward-spec-drafts!
+                                                   r.dfa s.tok V r.dfa-state max-w *shared-draft-buf*)
+                                                 0))
+                                       (nw (if (fx> dfa-nw 0)
+                                             dfa-nw
+                                             (let-values (((hist hlen) (get-req-history-s32! r)))
+                                               (if (> lkey 0)
+                                                 (c-kont-lineage-pool-propose-ngram-s32
+                                                   (ensure-lineage-pool!) lkey hist hlen max-w 2 *shared-draft-buf*)
+                                                 (c-kont-spec-propose-ngram-s32
+                                                   hist hlen max-w 2 *shared-draft-buf*)))))
+                                       (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                                  (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
+                                  (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                                  nw)))))
                            (drafts-buf (cond (use-pre? staged-drafts)
                                              (use-smp? *smp-wave-drafts*)
                                              (else *shared-draft-buf*)))

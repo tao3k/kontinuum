@@ -72,7 +72,10 @@
         (check ds => #f))
       (let-values (((w _b _c _v _d)
                     (parse-spec-options (hash ("speculative_w" 50)) #f)))
-        (check w => 15)))
+        (check w => 50))
+      (let-values (((w _b _c _v _d)
+                    (parse-spec-options (hash ("speculative_w" 99)) #f)))
+        (check w => 63)))
 
     (test-case "spec-phase-ctrl clamping [2, 6] & take-spec-ctrl! one-shot cleanup"
       (let ((c1 (get-or-init-spec-ctrl! "req-ctrl-1" 1))
