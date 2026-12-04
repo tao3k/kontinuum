@@ -102,6 +102,8 @@
     "server/kernel-staging"
     "server/mode-selector"
     "server/smp-spec-verify"
+    "server/moe-strata-cache"
+    "server/spec-tree-actors"
     "server/self-spec-coalesced"
     "server/spec-batch"
     "server/prefill-coalescer"

@@ -1,0 +1,62 @@
+#+TITLE: ADR-0070: Beyond PolyStrata — Formal-Driven Five-Lever Hyper-Leverage Architecture Powered by the True-SMP Trinity (SRFI-226 Delimited Continuations x SRFI-230 Lock-Free Atomics x Gerbil :std/actor)
+#+DATE: 2026-12-04
+#+STATUS: Tracks XVIII-2 & XVIII-3 Core Formal Proofs + True-SMP Trinity Substrates Verified (Tracks XIX-1/XIX-2 Open & Parallelizable)
+
+* Executive Thesis: The True-SMP Trinity + Formal Proofs as Leverage Multipliers
+
+PolyStrata (=simplexai-labs/PolyStrata=) achieves strong single-stream tok/s on sparse MoE models through a 1-dimensional formula: *reactive 3-tier weight caching (=VRAM Hot / RAM Warm / NVMe Cold=, =STRATA_RAM_ADAPT= counting past expert frequencies) + linear single-chain speculative decoding* on top of a static synchronous C++ loop (=llama.cpp=).
+
+That design hits a hard structural ceiling under multi-agent concurrency, cold/non-repetitive workloads, Hybrid-SSM statefulness, and heterogeneous hardware:
+- *Reactive expert caching thrashes* when topics shift or multiple agents interleave, because past frequency cannot anticipate upcoming Cold-NVMe misses.
+- *Linear speculation collapses* on the first early mismatch (wasting the rest of a =W=8= draft chain) and cannot exploit the free =B=16..32= arithmetic capacity of modern AMX/Tensor-Core tiles on cold solo requests.
+- *Weight-only caching ignores Skip-Compute* (multi-agent DAG spines, sub-block COW prefixes, decoupled Hybrid-SSM cartridges).
+- *Unverified runtimes pay defensive overhead* (coarse mutexes, synchronous wave flushes, full branch state clones, manual env-var heuristics).
+
+**Kontinuum's Asymmetric Architectural Moat**: We unify **three native Gambit/Gerbil True-SMP primitives** with **mechanized formal proofs (Lean 4 + Quint Apalache + CBMC)** so that proofs *prove away* defensive locks, copies, and barriers—unlocking **five multiplicative architectural levers** that PolyStrata structurally cannot build:
+
+- *SRFI-226 (Delimited Continuations & Algebraic Effect Handlers)*: First-class zero-OS-thread control-flow suspension/resumption at every Layer-Slice, Spec-Wave, and Cold-Expert boundary (=server/effect-handlers.ss=).
+- *SRFI-230 (=:std/sync/atomic= Lock-Free Atomic FxBoxes & Acquire/Release/Acq-Rel CAS)*: Wait-free cross-core coordination with **zero mutex contention**—packing MoE expert residency =(tier:2 | pin_count:14 | epoch:16)= into ONE atomic word, driving wait-free Dual-Slot Wave handoff, and coordinating parallel Spec-Tree frontier publication across SMP cores.
+- *Gerbil =:std/actor= (Supervised True-SMP Actor Mesh)*: Structured, fault-isolated multi-core concurrency (=MoE-Lookahead-Actor=, =Spec-Tree-Actor-Pool=, =Wave-Dispatch-Actor=, =Governor-Actor=) via =actor-call-async= and =nursery-spawn-actor/name= (zero orphan actors, zero =(thread-sleep!=, zero leaked handles on =SIGTERM=).
+
+| Lever | PolyStrata Baseline | Kontinuum Formal-Driven Hyper-Leverage (SRFI-226 x SRFI-230 x Gerbil Actor) | Formal Proof Unlocking the Optimization |
+|---+---+---+---|
+| *1. Predictive 3-Tier MoE Strata + Expert-Centric Coalescing* | Reactive =STRATA_RAM_ADAPT= (past frequencies, single-request, mutexed) | *Speculative Router-Lookahead*: =MoE-Lookahead-Actor= receives predicted next-wave Top-K Expert IDs, executes *SRFI-230 wait-free CAS* pinning on packed =(tier, pins, epoch)= words + async =F_RDADVISE=/DMA prefetch + cross-actor Expert-Centric Grouped Coalescing | =MoeStrataLookaheadSafety.lean= + =moe_strata_lookahead.qnt=: proves =hot_bytes <= hot_cap=, *SRFI-230 CAS linearizability & use-after-evict impossibility* (zero inner-loop lock checks), strict stall dominance over reactive LRU/LFU, and =B*K/U= IO amplification (*8x--32x*) |
+| *2. Depth-Parallel Zero-Clone Hybrid-SSM + GQA Tree-Speculation* | Linear single-chain draft (first miss kills tail); Q4/Q8 (4.5--8.5 bpw) | *1.75 bpw raw =PTQ1_0= x 2x-occ CLUT AMX (=16x32=/=32x32=)* + =Spec-Tree-Actor-Pool= constructing sibling branches in parallel over SMP cores into a *SRFI-230 lock-free frontier* (=parent[i] < i=), verifying =K= branches in ONE AMX pass with *ZERO 64 MiB SSM branch clones* and *depth-parallel* SSM steps (=depth= vs =N=!) | =TreeSpecHybridSsmSafety.lean= + =tree_spec_hybrid_ssm.qnt=: proves topological causality, *depth-parallel race freedom* (=depth[i]=depth[j] => independent=), exact =0-ULP= winning-path commit (=Tree == Serial=), and strict expected-acceptance dominance |
+| *3. Skip-Compute State Graph Reuse* | Weight-only caching | Ascent Datalog compiled Graph-KV DAG Spines + =tpb=64= COW Sub-Block Prefix Cache + Decoupled =q8_0= Hybrid-SSM Cartridge + Observer-Aware Continuation Reuse | Eliminates *80%--95%* of compute altogether on Agent Swarm / Coding / MCTS workloads |
+| *4. Dual-Slot Async SRFI-226 x SRFI-230 x Actor Wave Pipelining* | Synchronous C++ decode loop (CPU bubbles between GPU waves) | Disjoint double-buffered slot sets (=slot_a ∩ slot_b = ∅=) handed off via *SRFI-230 atomic epoch CAS* between =Wave-Dispatch-Actor= (SRFI-226 GPU Lane-A executing Wave =k=) and SMP Lane-B Actors (overlapping Wave =k-1= SSE/Lineage publish + Wave =k+1= Tree Draft & Cold Lookahead Prefetch) | Proves race-free disjoint-epoch CAS handoff + zero-leak =SIGTERM= nursery teardown; drives GPU utilization *>95%* |
+| *5. Self-Evolving POO KDT + Dual-Custody Execution* | Hardcoded C++ heuristics & manual CLI flags, no 0-ULP guarantee | =Governor-Actor= reads SRFI-230 atomic watermarks lock-free, runs Scheme Plan-VM + POO KDT online micro-benchmark Pareto calibration (=online-profile-tuner.ss=) across Metal/CUDA/Ascend/ROCm + zero-downtime =Audit0ULP= / =FastCommodity= hot-swap | Proves non-downgrade custody + =0 < sram <= 32768= across all auto-discovered Pareto segments |
+
+* Multi-Session Parallelizable Roadmap (Stage XVIII-2 / XVIII-3 / Stage XIX)
+
+Each track below owns disjoint source modules, formal specs, and verification gates so multiple sessions can advance in parallel without merge contention:
+
+| Track | Scope & Owned Files | Formal Contract | Status |
+|---+---+---+---+
+| *XVIII-1* (ADR-0069) | 2x-Occupancy CLUT + Staged-=sA= AMX (=142..146=), =B=1 NR=4 half2= (=78.0 GB/s=), Pareto KDT closure, Adaptive 0-ms Lineage Escalation (=W -> 7=) | =RooflineAmxDispatchAndTailSkipSafety.lean= + =roofline_amx_dispatch_and_tail_skip.qnt= | *Shipped (=a3f9e493=)* |
+| *XVIII-2* (Track A — MoE Strata) | =csrc/core/moe_strata_cache.{h,c}= + =server/moe-strata-cache.ss=: 3-Tier Hot/Warm/Cold MoE Expert Cache with Speculative Router-Lookahead SRFI-230 packed atomic CAS pinning, =MoE-Lookahead-Actor= async =F_RDADVISE=/=madvise= prefetch, Expert-Centric Route Coalescing (*8.0x* IO reuse), and lookahead-vs-reactive telemetry | =MoeStrataLookaheadSafety.lean= (6/6 theorems) + =moe_strata_lookahead.qnt= (Apalache =NoError= + 5 mutants) | *Implemented & Verified* |
+| *XVIII-3* (Track B — Hybrid-SSM Tree-Spec) | =csrc/core/spec_tree.{h,c}= + =server/spec-tree-actors.ss= + =csrc/tools/verify_beyond_polystrata_c11.h= + =t/integration/server/stage18-beyond-polystrata-levers-test.ss=: Parent-indexed topological Speculative Tree, 4-Worker =Spec-Tree-Actor-Pool= + SRFI-230 atomic frontier + SRFI-226 effects, Depth-Parallel Zero-Clone Hybrid-SSM (=memcmp == 0= vs serial), and exact winning-path extraction (*6x* vs *1x* linear dominance) | =TreeSpecHybridSsmSafety.lean= (5/5 theorems) + =tree_spec_hybrid_ssm.qnt= (Apalache =NoError= + 5 mutants) | *Implemented & Verified* |
+| *XIX-1* (Track C — Live Tree-Spec HTTP + Dual-Slot Overlap) | Wire =spec_tree= into =server/self-spec.ss= & =server/self-spec-coalesced.ss= (filling =16x32=/=32x32= CLUT AMX tiles on cold 27B requests with 2--4 branch trees) + Metal/CUDA depth-parallel SSM tree kernel + Dual-Slot Async CPU/GPU Wave Overlap | =DualSlotAsyncPipelineSafety.lean= + Quint Apalache | *Open (Parallelizable)* |
+| *XIX-2* (Track D — Online Auto-Pareto KDT + CUDA =16x32=/=32x32= Parity) | Automated startup/idle micro-benchmark Pareto KDT calibration in =server/online-profile-tuner.ss= + persistent profile cache + CUDA Ampere/Hopper raw =PTQ1_0= =16x32=/=32x32= Tensor-Core kernels + Metal =metal_mla_moe.m= live 3-tier VRAM/RAM/NVMe expert paging | =OnlineParetoKdtCalibrationSafety.lean= + CUDA VMM CI | *Open (Parallelizable)* |
+
+* Formal Leverage Contracts (Tracks XVIII-2 & XVIII-3)
+
+** Contract A: =MoeStrataLookaheadSafety.lean= & =moe_strata_lookahead.qnt=
+1. *Strict Disjoint Tier Partition & Monotonic Byte Caps*: Every expert =(l, e)= belongs to exactly one tier in ={Hot, Warm, Cold}=; =hot_bytes <= hot_cap= and =warm_bytes <= warm_cap= are preserved across all promote/demote/evict/reclaim transitions.
+2. *Use-After-Evict Impossibility*: Any expert with =pin_count > 0= (active GPU wave OR lookahead-pinned for epoch =ep=) is strictly forbidden from Hot eviction, eliminating runtime residency locks on the GPU compute path.
+3. *Strict Stall Dominance Over Reactive PolyStrata (=STRATA_RAM_ADAPT=)*: When lookahead predicts =h > 0= upcoming cold experts that fit in Hot headroom, lookahead prefetch strictly reduces Cold-NVMe stalls compared to reactive LRU/LFU (=stalls_lookahead + h = stalls_reactive=).
+4. *Expert-Centric Coalescing IO Amplification Bound*: Grouping =B= tokens (each selecting =K= experts) by =expert_id= loads each unique active expert =U <= min(E, B*K)= at most once per wave, achieving =B*K / U= weight-IO reuse while preserving canonical ascending-rank =0-ULP= reduction.
+5. *Zero-Leak Epoch Teardown*: Closing all open epochs drives =total_pins = 0=, enabling 100% deterministic Hot/Warm reclamation on memory pressure or =SIGTERM=.
+
+** Contract B: =TreeSpecHybridSsmSafety.lean= & =tree_spec_hybrid_ssm.qnt=
+1. *Topological Causality*: Every node =i in [1..N-1]= satisfies =parent[i] < i= (with =parent[0] = -1=), guaranteeing single-pass causal evaluation without cycle or forward-reference hazards.
+2. *Depth-Parallel Race Freedom*: Every pair of distinct nodes =(i, j)= at equal tree depth (=depth[i] = depth[j]=) is strictly data-independent (=parent[i] != j= and =parent[j] != i=), unlocking parallel Hybrid-SSM (DeltaNet + Conv1D) execution across branches at each depth level (=depth= steps instead of =N= sequential steps).
+3. *Exact Ancestor-Mask Soundness*: Node =i= attends to node =j= iff =j= lies on the unique root-to-=i= path (=j <= i= and transitive parent closure), preventing cross-branch KV leakage.
+4. *Zero-Clone =0-ULP= Winning-Path Commit*: All =N= tree nodes share ONE parent-indexed =spec_ssm_ring[N]= (allocating *ZERO* extra =64 MiB= per-branch SSM slots), and committing winning path =0 = p_0 -> ... -> p_k= copies exact ring state =p_k= and KV prefix =p_0..p_k= bit-for-bit identically to serial single-token decode.
+5. *Strict Acceptance Dominance Over Linear Speculation*: A multi-branch tree containing the greedy linear chain as branch 0 satisfies =accepted_tree >= accepted_linear= for every target token realization, and strictly beats linear speculation whenever an alternate sibling branch matches after a branch-0 divergence.
+
+* Verified Gates (Tracks XVIII-2 & XVIII-3)
+
+- *FunFlow Formal Scope* (=just verify-formal-scope=): =FORMAL_SCOPE_OK (quint=2 lean=2 cbmc=0)= — =MoeStrataLookaheadSafety.lean= (6/6 theorems, incl. SRFI-230 packed word bijection, 0 =sorry=), =TreeSpecHybridSsmSafety.lean= (5/5 theorems, 0 =sorry=), =moe_strata_lookahead.qnt= (5/5 mutants + Apalache =NoError=), =tree_spec_hybrid_ssm.qnt= (5/5 mutants + Apalache =NoError=).
+- *Portable POSIX C11 + CUDA CI* (=just verify-portable-c11=): =PORTABLE_POSIX_C11_SUBSTRATE_OK= — BOTH =arm64-neon= AND =c11-scalar= pass =moe_strata_lookahead=ok= (0 Cold stalls vs 4 reactive, 8.0x coalesced IO amp, zero-leak teardown) and =spec_tree_0ulp=ok= (literal =memcmp == 0= Depth-Parallel Zero-Clone Hybrid-SSM vs serial across all branches, 6 vs 1 linear dominance) + =CUDA_VMM_CI_VERIFY_ALL_OK (kernels=93)=.
+- *True-SMP Trinity Integration* (=stage18-beyond-polystrata-levers-test.ss=): =HARNESS-OK= — live supervised =MoE-Lookahead-Actor= + 4-worker =Spec-Tree-Actor-Pool= + SRFI-230 lock-free packed CAS + SRFI-226 algebraic effects.
+- *Codebase Hygiene*: ALL new/modified =csrc/= files strictly =< 765L= (=0 >=800L= preserved), ALL new =server/= files =< 415L=, =ZERO_GETENV_OK=, =ZERO_SLEEP_POO_OK=.

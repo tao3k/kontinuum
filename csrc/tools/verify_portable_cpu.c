@@ -24,6 +24,7 @@
 #include "kont_plan_bytecode.h"
 #include "kont_provider_plugin.h"
 #include "kont_sampler.h"
+#include "verify_beyond_polystrata_c11.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -750,7 +751,8 @@ int main(void) {
     CHECK(kont_linear_backend_self_test() == 1);
     CHECK(kont_attn_provider_self_test() == 1);
     CHECK(kont_provider_plugin_self_test(getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);
+    CHECK(verify_beyond_polystrata_levers_c11() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok moe_strata_lookahead=ok spec_tree_0ulp=ok)\n", isa, threads);
     return 0;
 }
