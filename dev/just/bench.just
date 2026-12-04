@@ -74,10 +74,10 @@ bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" token
     sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
     /usr/bin/clang -isysroot "$sdk" -O3 -fobjc-arc -DKONT_ENABLE_METAL -Icsrc/core -Icsrc/include -Icsrc/backends/metal -c benchmarks/conditional-labels-replay.m -o "$build/label-replay.o"
     /usr/bin/clang -isysroot "$sdk" -O3 -fobjc-arc -DKONT_ENABLE_METAL -Icsrc/core -Icsrc/include -Icsrc/backends/metal -c benchmarks/position-panel.m -o "$build/position-panel.o"
-    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp benchmarks/position-panel.cpp "$build/label-replay.o" "$build/position-panel.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp benchmarks/position-panel.cpp benchmarks/first-layout.cpp "$build/label-replay.o" "$build/position-panel.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
     plan_args=()
-    if [[ "{{mode}}" == positions ]]; then plan_args+=(--positions); fi
+    if [[ "{{mode}}" == positions || "{{mode}}" == first-layout || "{{mode}}" == first-layout-switch ]]; then plan_args+=(--positions); fi
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$build/conditional-labels.plan" ${plan_args[@]+"${plan_args[@]}"}
     args=()
-    case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions) args+=("{{mode}}") ;; *) exit 2 ;; esac
+    case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions|first-layout|first-layout-switch) args+=("{{mode}}") ;; *) exit 2 ;; esac
     "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}

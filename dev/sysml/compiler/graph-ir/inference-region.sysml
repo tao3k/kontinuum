@@ -227,4 +227,13 @@ package InferenceRegion {
         attribute kvDependsOnlyOnLayerInput : Boolean; attribute tailOnlyProducesHidden : Boolean;
         attribute otherHiddenRows : Integer[0..*];
     }
+
+    calc def SamePhysicalParent {
+        doc /* Producer identity interns authorized input closure, operator, model,
+           adapter, positions, numeric contract and execution island in this wave.
+           The compiler must expose independent legal materialization boundaries. */
+        in firstId : Integer; in otherId : Integer; in closedReads : Boolean;
+        in sameShareDomain : Boolean; in oneEvaluationLive : Boolean; return : Boolean;
+        firstId >= 0 and firstId == otherId and closedReads and sameShareDomain and oneEvaluationLive
+    }
 }

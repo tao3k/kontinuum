@@ -127,6 +127,11 @@ the inference producer's read law and Gerbil's original-ticket custody.
 [[https://matthewhammer.org/adapton/][Adapton, PLDI 2014]] ·
 [[https://research.google/pubs/linear-elastic-caching-via-ski-rental/][Linear Elastic Caching via Ski Rental, CIDR 2025]]
 
+The [[file:org-context-region-placement.org][joint region placement study]] solves the next capacity decision across
+several producers. It prices shared upstream work once, proves a minimum
+over legal retained sets and gives the conditions for closing a parent's
+consumer set early.
+
 *** Formal replay
 
 The Lean model quantifies over arbitrary publication and read traces

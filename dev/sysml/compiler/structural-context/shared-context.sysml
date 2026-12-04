@@ -101,4 +101,35 @@ package SharedOrgContext {
                 (1..scores->size())->ControlFunctions::forAll { in i : Integer;
                     scores#(i) > lastScore or (scores#(i) == lastScore and ids#(i) > lastId) })
     }
+
+    requirement def GovernedDecisionObservation {
+        doc /* Marlin binds a source cut, parser, ordered GQL result and grants.
+           ASCENT may discharge a required choice when the consumer observes
+           the same result for every permitted candidate. Include abstention,
+           confidence, effects and downstream reads when the consumer sees them.
+           POO binds a scored receipt to its question, producer and invocation. */
+    }
+    calc def DecisionGate {
+        doc /* -2 withholds, -1 certifies empty, 0 resolves locally and 1
+           requests an isolated score. The counts refer to a complete set
+           of legal outcomes under the declared observation. */
+        in authorized : Boolean; in closed : Boolean;
+        in choices : Integer; in distinctOutcomes : Integer; return : Integer;
+        if not authorized or not closed or choices<0 or distinctOutcomes<0
+           or distinctOutcomes>choices or (choices>0 and distinctOutcomes==0) ? -2
+        else if choices==0 ? -1 else if distinctOutcomes==1 ? 0 else 1
+    }
+    calc def MayShareDecisionPrefix {
+        in currentGrants : Boolean; in sameGovernedInput : Boolean;
+        in sameProducerAndPositions : Boolean; in independentHeads : Boolean;
+        in isolatedNumericPlan : Boolean; return : Boolean;
+        currentGrants and sameGovernedInput and sameProducerAndPositions and
+            independentHeads and isolatedNumericPlan
+    }
+    calc def RetainedPrefixPanelCheaper {
+        doc /* One cold build or first warm read is common. A retained solo
+           prefix pays a marginal hit per subsequent question. */
+        in heads : Integer; in hit : Integer; in panelOverhead : Integer; return : Boolean;
+        heads>0 and hit>=0 and panelOverhead>=0 and panelOverhead<(heads-1)*hit
+    }
 }

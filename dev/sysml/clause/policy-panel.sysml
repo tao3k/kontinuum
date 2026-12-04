@@ -126,8 +126,32 @@ package PolicyPanel {
         in tailBoundToLeader : Boolean; in qualifiedEditMath : Boolean; return : Boolean;
         mayReadOriginal and vocab >= 2 and edits == 1 and tailBoundToLeader and qualifiedEditMath
     }
+    requirement def FirstLayoutRead :> KontinuumInvariant {
+        doc /* A previously unbound query names ordered original token IDs.
+        Index the original head, borrow a bounded interval and scatter, or
+        copy selected weight rows into private storage. Bind the actual
+        ordered mapping, head family, revision and arithmetic. Preserve
+        duplicate outputs. Scratch for unnamed interval cells requires an
+        appropriate scope. An invalid replacement invalidates the old binding.
+        Prices compare qualified plans for one batch shape and lifetime. */
+    }
+    calc def MayBorrowInterval {
+        in idsValid : Boolean; in span : Integer; in capacity : Integer;
+        in sameHeadAndScope : Boolean; in privateHolesAllowed : Boolean; return : Boolean;
+        idsValid and span > 0 and span <= capacity and sameHeadAndScope and privateHolesAllowed
+    }
+    calc def PackPays {
+        in extraSetup : Integer; in perUseSaving : Integer; in uses : Integer;
+        in sameShapeAndPrices : Boolean; return : Boolean;
+        sameShapeAndPrices and extraSetup >= 0 and perUseSaving > 0 and uses > 0 and
+            extraSetup <= uses*perUseSaving
+    }
     calc def Audit {
         return : Boolean;
+        MayBorrowInterval(true,127,128,true,true) and not MayBorrowInterval(true,129,128,true,true) and
+        not MayBorrowInterval(false,8,128,true,true) and not MayBorrowInterval(true,8,128,false,true) and
+        not MayBorrowInterval(true,8,128,true,false) and PackPays(12,3,4,true) and
+        not PackPays(12,3,3,true) and not PackPays(12,0,8,true) and not PackPays(12,3,4,false) and
         MayDeliverPosition(true,true,true,true,true) and not MayDeliverPosition(false,true,true,true,true) and
         not MayDeliverPosition(true,false,true,true,true) and not MayDeliverPosition(true,true,false,true,true) and
         not MayDeliverPosition(true,true,true,false,true) and not MayDeliverPosition(true,true,true,true,false) and
@@ -183,6 +207,7 @@ package PolicyPanel {
         if ready <= 0 or ready > width ? 0 else
             (if ready == width and qualifiedRectangle ? 2 else 1)
     }
+    dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
     dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
     dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;

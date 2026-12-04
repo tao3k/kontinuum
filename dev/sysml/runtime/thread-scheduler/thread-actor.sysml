@@ -784,4 +784,17 @@ package ThreadActorWake {
         return : Boolean;
         protocolMatch and seqnoMatch and not abandoned and actorContextPreserved
     }
+
+    calc def MayIssueReadWindow {
+        doc /* The serialized home owns the saved continuation and its timer epoch.
+           The booked issue turn includes bounded carrier and owner service. */
+        in visibleAt : Integer; in dispatchBound : Integer; in issueAt : Integer;
+        in currentTurn : Integer; in coldBound : Integer; in readyBy : Integer;
+        in savedEpoch : Integer; in liveEpoch : Integer; in booked : Boolean;
+        in currentRead : Boolean; return : Boolean;
+        visibleAt >= 0 and dispatchBound >= 0 and coldBound >= 0 and
+            visibleAt + dispatchBound <= issueAt and issueAt == currentTurn and
+            issueAt + coldBound <= readyBy and savedEpoch >= 0 and savedEpoch == liveEpoch
+            and booked and currentRead
+    }
 }

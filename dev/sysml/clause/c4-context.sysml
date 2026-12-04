@@ -918,4 +918,46 @@ package C4ContextClause {
             not GraphKv::KeepIdleRegion(0,false,0,0,8) and
             GraphKv::KeepIdleRegion(1,false,5,4,8)
     }
+
+    calc def SharedPlacementBoundary {
+        return : Boolean;
+        attribute budget : Integer = GraphKv::OptionalPlacementPages(5,2,1);
+        attribute share : Boolean = InferenceRegion::SamePhysicalParent(17,17,true,true,true);
+        attribute holdBothLeaves : Integer = 12 + GraphKvCachePolicy::SharedParentCharge(0,false,240);
+        attribute holdOtherAndLeaf : Integer = 1 + GraphKvCachePolicy::SharedParentCharge(1,false,240);
+        attribute holdOtherAndParent : Integer = 2 + GraphKvCachePolicy::SharedParentCharge(2,true,240);
+        GraphKvCachePolicy::ClosePlacementParent(true,0,true) and
+            not GraphKvCachePolicy::ClosePlacementParent(true,1,true) and
+            not GraphKvCachePolicy::ClosePlacementParent(false,0,true) and
+            GraphKvCachePolicy::SkipExactPlacement(2,1,1) and
+            not GraphKvCachePolicy::SkipExactPlacement(241,1,1) and
+            share and budget == 2 and holdBothLeaves == 12 and holdOtherAndLeaf == 241 and
+            holdOtherAndParent == 2 and GraphKvCachePolicy::SharedParentCharge(2,false,240) == 240 and
+            GraphKvCachePolicy::RetentionMinimum(budget,3,true,1,240,0,2) == 241 and
+            GraphKvCachePolicy::RetentionMinimum(budget,1,true,1,240,0,2) == 2 and
+            GraphKvCachePolicy::RetentionMinimum(budget,1,false,1,240,0,2) == 241 and
+            not InferenceRegion::SamePhysicalParent(17,18,true,true,true) and
+            not InferenceRegion::SamePhysicalParent(17,17,true,false,true) and
+            not InferenceRegion::SamePhysicalParent(17,17,true,true,false) and
+            GraphKv::OptionalPlacementPages(2,1,2) < 0
+    }
+
+    calc def SharedReadWindowBoundary {
+        return : Boolean;
+        attribute qualified : Boolean = InferenceRegion::SamePhysicalParent(17,17,true,true,true);
+        attribute enough : Boolean = GraphKv::LeaseTickFits(6,2,1,3,4,4);
+        attribute original : Boolean = GraphKv::BindAttentionEvidence(true,17,17,true,true);
+        qualified and enough and original and
+            GraphKvCachePolicy::WindowHandoff(9,12,6,10) == 9 and
+            GraphKvCachePolicy::WindowHandoff(11,12,6,10) == -1 and
+            GraphKvCachePolicy::WindowHandoff(7,8,9,12) == -1 and
+            GraphKvCachePolicy::DenseWindowBudget(64,12,3,4) and
+            not GraphKvCachePolicy::DenseWindowBudget(64,11,3,4) and
+            not GraphKv::LeaseTickFits(6,2,1,4,4,4) and not GraphKv::LeaseTickFits(6,2,1,3,5,4) and
+            ThreadActorWake::MayIssueReadWindow(2,1,3,3,1,4,7,7,enough,qualified) and
+            not ThreadActorWake::MayIssueReadWindow(3,1,3,3,1,4,7,7,enough,qualified) and
+            not ThreadActorWake::MayIssueReadWindow(2,1,3,3,1,4,7,8,enough,qualified) and
+            not GraphKv::BindAttentionEvidence(true,17,18,true,true) and
+            not GraphKv::BindAttentionEvidence(true,17,17,true,false)
+    }
 }

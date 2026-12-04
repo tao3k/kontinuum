@@ -469,6 +469,7 @@ verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     plan="$(mktemp)"
     trap 'rm -f "$plan"' EXIT
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$plan" --positions
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/first-layout.ss
     result="$(sysml -strict -no-record-cache -validate -calc 'PolicyPanel::Audit()' project.sysml dev/sysml)"
     grep -Eq '^  = true$' <<< "$result" || { echo "$result"; exit 1; }
     echo 'PolicyPanel::Audit() = true'

@@ -300,10 +300,43 @@ ORG_BUFFER_FAULTS = [
 ]
 
 
+REGION_PLACEMENT_FAULTS = [
+    ("frontierOracleTest", "after.get(left).get(missMask) + (if (not(x.parent) or u.contains(x.id))",
+     "after.get(left).get(missMask) + (if (not(x.parent) or keepMask.contains(x.id))"),
+    ("physicalOracleTest", "val later = if (x.parent) u else u.union(x.deps)", "val later = if (x.parent) u else x.deps"),
+    ("physicalOracleTest", "prev.price+x.holding", "prev.price"),
+    ("physicalOracleTest", "if (not(x.ok) or x.pages>left) miss else {", "if (x.pages>left) miss else {"),
+    ("parentAlternativeTest", "previous.get(left-x.pages).get(u)", "previous.get(left).get(u)"),
+    ("complementTest", "val charged = if (not(x.parent) or u.contains(x.id))", "val charged = if (not(x.parent))"),
+    ("graphAdmissionTest", "x.deps.subseteq(producers)", "true"),
+    ("graphAdmissionTest", "ids(xs).size()==xs.length()", "true"),
+    ("currentUseTest", "old==current and lease", "old.op==current.op and lease"),
+    ("planningGateTest", "price*x.pages) else x.work))-price*b", "price*x.pages) else x.work))"),
+]
+
+
+READ_WINDOW_FAULTS = [
+    ("variableLeaseTest", "pool[b].hi<pool[i].hi", "pool[b].lo<pool[i].lo"),
+    ("frontierTest", "or r.lo<=s.front", "or r.lo<s.front"),
+    ("warmAndDeadlineTest", "rs[i].hi<=endTick", "true"),
+    ("causalCutTest", "o.issue>=seen+turn", "o.issue>=seen"),
+    ("causalCutTest", "o.issue+cold<=o.value.lo", "o.issue<=o.value.lo"),
+    ("causalCutTest", "readers<=o.fanout", "true"),
+    ("causalCutTest", "o.pages<=free", "true"),
+    ("rebindTest", "s.serial==original.gen and ", ""),
+    ("rebindTest", "alarm.epoch==epoch and ", ""),
+    ("rebindTest", "held.lo<=t and t<=held.hi", "true"),
+    ("rebindTest", "w.lo<=t and t<=w.hi", "true"),
+    ("onlineOracleTest", "activate=urgent and", "activate=pending.size()>0 and"),
+]
+
+
 if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--org-windows", action="store_true")
+    suite.add_argument("--org-placement", action="store_true")
     suite.add_argument("--org-buffer", action="store_true")
     suite.add_argument("--marlin-retrieval", action="store_true")
     suite.add_argument("--graph-kv-reuse", action="store_true")
@@ -322,7 +355,14 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.org_buffer:
+    if options.org_windows:
+        check_mutations("org_context_read_windows.qnt", "^(offerOracle|frontier|variableLease|causalCut|"
+                        "coupledCalendar|rebind|revokeRace|onlineOracle|warmAndDeadline)Test$", READ_WINDOW_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_placement:
+        check_mutations("org_context_region_placement.qnt", ".*Test$", REGION_PLACEMENT_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_buffer:
         check_mutations("org_context_demand_buffer.qnt", ".*Test$", ORG_BUFFER_FAULTS,
                         MODELS.parent / "transactional-plan-rollback")
     elif options.marlin_retrieval:

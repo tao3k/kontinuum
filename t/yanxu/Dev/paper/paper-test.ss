@@ -7,7 +7,7 @@
       (def paper (.get Dev paper))
       (def entries (.@ paper ideas))
       (def ids (map (lambda (item) (.@ item id)) entries))
-      (def studies '(suffix-rejoin entropy-gated-branching nested-stores multi-resumption-state
+      (def studies '(structural-decision-panel suffix-rejoin entropy-gated-branching nested-stores multi-resumption-state
                      smc-steering arbor-kv sequential-vs-parallel cypress legion regent exo2 terra
                      delimited-control effect-handlers tilelang mlir sglang))
       (for-each (lambda (id) (check (length (filter (lambda (key) (eq? id key)) ids)) => 1)) ids)
@@ -15,7 +15,7 @@
        (lambda (id)
          (check (and (memq id ids) #t) => #t)
          (check ((.@ paper verify-idea) id) =>
-                (if (memq id '(suffix-rejoin entropy-gated-branching)) 'formally-verified 'modeled)))
+                (if (memq id '(structural-decision-panel suffix-rejoin entropy-gated-branching)) 'formally-verified 'modeled)))
        studies)
       (check-exception ((.@ paper verify-idea) 'missing) exception?))
     (test-case "the public catalog reports sources, declarations and open work for every entry"

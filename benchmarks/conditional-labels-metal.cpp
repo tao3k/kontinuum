@@ -2,6 +2,7 @@
 // A prepared, borrowed view for a closed-domain Q8_0 experiment.
 #include "kont_internal.h"
 #include "position-panel.h"
+#include "first-layout.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -535,7 +536,9 @@ static void global_edit_panel(const kont_model_t& m, const std::array<Ids,2>& in
     }
 }
 static void run(const char *model_path, const char *tokenizer, const char *plan_path, const std::string& mode) {
-    Plan plan(plan_path, mode=="positions");
+    bool promotionStudy = mode=="first-layout-switch";
+    bool firstLayout = mode=="first-layout" || promotionStudy;
+    Plan plan(plan_path, mode=="positions" || firstLayout);
     std::unique_ptr<kont_tokenizer_t, decltype(&kont_tok_destroy)> tok(kont_tok_load(tokenizer), kont_tok_destroy);
     require(bool(tok), "no tokenizer");
     std::vector<std::vector<const char*>> words{{" blue"," green"," white"},{" white"," gray"," black"},{" yes"," no"}};
@@ -573,15 +576,17 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     start = Clock::now();
     Runner dense(*model);
     auto dense_ms = elapsed(start);
-    if (mode == "positions") {
+    if (mode == "positions" || firstLayout) {
         std::vector<std::vector<float>> rows;
         std::vector<float> residuals;
         Values partitions;
-        for (int lane = 0; lane < POSITION_COUNT; ++lane) {
-            int position = plan.positions.owners[lane];
+        int captures = firstLayout ? LayoutMaxBatch*LayoutUses : POSITION_COUNT;
+        for (int lane = 0; lane < captures; ++lane) {
+            int position = plan.positions.owners[lane % POSITION_COUNT];
             auto prefix = inputs[position / 4];
             prefix.push_back(plan.ids[position / 4]);
             prefix.resize(1 + position % 4);
+            if (firstLayout) prefix.push_back(1000 + lane / POSITION_COUNT);
             double step;
             auto *oracle = dense.score(prefix,step);
             rows.emplace_back(oracle,oracle+model->vocab_size);
@@ -597,7 +602,8 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
         // Retire the final device slot as well. Worker plans consume only owned values.
         double step;
         dense.score(inputs[0],step);
-        measure_position_panels(*model,rows,residuals,partitions,plan.positions);
+        if (firstLayout) measure_first_layout(*model,rows,residuals,partitions,promotionStudy);
+        else measure_position_panels(*model,rows,residuals,partitions,plan.positions);
         return;
     }
     if (mode == "global-edits") {
@@ -666,7 +672,9 @@ int main(int argc, char **argv) {
     if (argc != 4 && !(argc == 5 && (std::strcmp(argv[4],"adaptive") == 0 ||
                                       std::strcmp(argv[4],"global") == 0 ||
                                       std::strcmp(argv[4],"global-edits") == 0 ||
-                                      std::strcmp(argv[4],"positions") == 0))) return 2;
+                                      std::strcmp(argv[4],"positions") == 0 ||
+                                      std::strcmp(argv[4],"first-layout") == 0 ||
+                                      std::strcmp(argv[4],"first-layout-switch") == 0))) return 2;
     try { run(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "fixed"); }
     catch (const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }
 }

@@ -235,4 +235,23 @@ package GraphKv {
         mandatoryHolds > 0 or (mandatoryHolds == 0 and room and paid >= 0 and
             nextRent >= 0 and refill > 0 and paid + nextRent < refill)
     }
+
+    calc def OptionalPlacementPages {
+        doc /* Reservations are disjoint physical pages, including peak scratch and
+           original in-flight holds. A negative result rejects this wave. */
+        in capacity : Integer; in fixedPages : Integer; in peakScratch : Integer; return : Integer;
+        if capacity < 0 or fixedPages < 0 or peakScratch < 0 or capacity < fixedPages + peakScratch
+            ? -1 else capacity - fixedPages - peakScratch
+    }
+
+    calc def LeaseTickFits {
+        doc /* Per tick of the combined calendar. Charge distinct physical generations,
+           original ticket holds through retirement, peak scratch and fanout service.
+           Fixed and selected page classes are disjoint. */
+        in pages : Integer; in fixedPages : Integer; in peakScratch : Integer;
+        in selectedPages : Integer; in handoffs : Integer; in bookedHandoffs : Integer;
+        return : Boolean;
+        selectedPages >= 0 and OptionalPlacementPages(pages,fixedPages,peakScratch) >= selectedPages
+            and handoffs >= 0 and bookedHandoffs >= handoffs
+    }
 }

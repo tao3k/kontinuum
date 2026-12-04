@@ -327,4 +327,56 @@ package GraphKvCachePolicy {
         else if not qualifiedKey ? 5 else if resident ? 1
         else if occupied ? (if matchingFlight ? 2 else 3) else 4
     }
+
+    calc def SharedParentCharge {
+        doc /* Count demanded distinct physical leaf misses after admission. One
+           qualified shared parent rebuild serves every miss reading that parent. */
+        in missedConsumers : Integer; in retained : Boolean; in refill : Integer; return : Integer;
+        if missedConsumers < 0 or refill < 0 ? -1
+        else if retained or missedConsumers == 0 ? 0 else refill
+    }
+    calc def RetentionMinimum {
+        doc /* One row of the exact solver. The miss tail already includes this
+           region's parent read bits. The hold tail has the original need set
+           and the residual capacity after paying the candidate's physical pages. */
+        in budget : Integer; in pages : Integer; in qualified : Boolean;
+        in missWork : Integer; in missTail : Integer; in holdWork : Integer; in holdTail : Integer;
+        return : Integer;
+        if budget < 0 or pages < 0 or missWork < 0 or missTail < 0 or holdWork < 0 or holdTail < 0 ? -1
+        else if qualified and pages <= budget and holdWork + holdTail < missWork + missTail
+            ? holdWork + holdTail else missWork + missTail
+    }
+
+    calc def ClosePlacementParent {
+        doc /* The complete consumer index covers the sealed admission wave. Close
+           only after the final possible reader and charge using the incoming need bit. */
+        in sealedConsumers : Boolean; in readersRemaining : Integer;
+        in parentPriced : Boolean; return : Boolean;
+        sealedConsumers and readersRemaining == 0 and parentPriced
+    }
+    calc def SkipExactPlacement {
+        doc /* relaxedFloor is the proven feasible-cost lower bound. Incremental
+           solver cost uses a lower bound for a guaranteed skip decision. */
+        in incumbent : Integer; in relaxedFloor : Integer; in solverFloor : Integer;
+        return : Boolean;
+        incumbent >= 0 and relaxedFloor >= 0 and solverFloor >= 0 and
+            incumbent <= relaxedFloor + solverFloor
+    }
+
+    calc def WindowHandoff {
+        doc /* Earliest usable handoff under both closed intervals. -1 means no overlap. */
+        in releaseTick : Integer; in due : Integer; in readyBy : Integer; in validThrough : Integer;
+        return : Integer;
+        if releaseTick < 0 or readyBy < 0 or releaseTick > due or readyBy > validThrough
+            or readyBy > due or releaseTick > validThrough ? -1
+        else if releaseTick > readyBy ? releaseTick else readyBy
+    }
+    calc def DenseWindowBudget {
+        doc /* One committed read per turn of one qualified physical producer.
+           Each regular opportunity is independently and jointly serviceable. */
+        in reads : Integer; in maxWait : Integer; in extraLeaseTicks : Integer;
+        in builds : Integer; return : Boolean;
+        reads >= 0 and maxWait >= 0 and extraLeaseTicks >= 0 and builds >= 0 and
+            reads <= builds * (maxWait + extraLeaseTicks + 1)
+    }
 }

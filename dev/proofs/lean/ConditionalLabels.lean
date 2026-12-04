@@ -212,3 +212,43 @@ theorem extraCells (n s p : Nat) :
 example : (11 : Int) - 19 ≠ 11 - 23 := by decide
 
 end CrossPosition
+
+namespace FirstLayout
+
+/-- Stable incremental costs with the same common cost c. The crossover
+compares the extra bind cost with the total savings on later executions. -/
+theorem packedWins (c setup uses base saving : Nat) :
+    c + setup + uses * base ≤ c + uses * (base+saving) ↔ setup ≤ uses*saving := by
+  rw [Nat.mul_add]
+  omega
+
+/-- For an unknown lifetime, rent at most r times and then buy. Assumptions
+price one qualified shape in a single work currency with stable saving d.
+The twofold bound compares only the incremental premium to the best offline
+choice. Initialization, invalidation, or changing prices need fresh accounting. -/
+theorem boundedPremium (r d setup n : Nat)
+    (below : r*d ≤ setup) (crosses : setup ≤ (r+1)*d) :
+    (if n ≤ r then n*d else r*d+setup) ≤ 2 * min (n*d) setup := by
+  split
+  next h =>
+    have hsave := Nat.mul_le_mul_right d h
+    rw [Nat.min_eq_left (Nat.le_trans hsave below)]
+    omega
+  next h =>
+    have hsteps : r+1 ≤ n := by omega
+    have hbuy := Nat.le_trans crosses (Nat.mul_le_mul_right d hsteps)
+    rw [Nat.min_eq_right hbuy]
+    omega
+
+/-- Borrowing the interval, including any private holes, restores every
+requested column in order. The lower bound prevents truncated subtraction. -/
+theorem borrowInOrder (lo : Nat) (ids : List Nat) (score : Nat → Int)
+    (start : ∀ i ∈ ids, lo ≤ i) :
+    ids.map (fun i => score (lo + (i-lo))) = ids.map score := by
+  apply List.map_congr_left
+  intro i hi
+  have h := start i hi
+  have eq : lo + (i-lo) = i := by omega
+  rw [eq]
+
+end FirstLayout

@@ -50,6 +50,27 @@
 
 (def ideas
   (list
+   (study 'structural-decision-panel
+     "Gemini Decision 1 and the Decisions API (product documentation)"
+     "https://aistudio.google.com/docs/decisions-api"
+     "Which code-research decisions follow from a closed governed GQL projection, and which residual questions can share one encoded input?"
+     "Lean characterizes observer-equivalent choices and prices independent families. Quint compares addressed answers with solo scoring and checks graph edits, grants, question isolation and retained KV. In the 12-question fixture exact target reads leave five scores on two prefixes. A queue-only consumer in one scope leaves three on one prefix."
+     "Open evidence includes real consumer observables, complete parser and query journals, calibrated local scores, an isolated numeric producer and comparative costs of retaining or re-reading the prefix."
+     (contract "compiler/structural-context/shared-context" "requirement def GovernedDecisionObservation" "calc def DecisionGate"
+               "calc def MayShareDecisionPrefix" "calc def RetainedPrefixPanelCheaper")
+     (proof "StructuralDecisionPanel" "uniform_choices" "can_omit_iff" "isolated_panel" "carry_answer" "unread_head" "family_optimum"
+            "independent_optimum" "panel_threshold" "partial_filter_threshold" "memo_panel_threshold" "campaign_invoices"
+            "memo_comparator" "queue_consumer_invoices")
+     (rollback "structural_decision_panel" "panelEquivalenceTest" "panelIsolationTest" "panelRevisionTest" "observableBoundaryTest"
+               "panelCostTest" "retainedPrefixTest" "queueConsumerTest")
+     "SharedOrgContext"
+     (string-append "SharedOrgContext::DecisionGate(true,true,2,1)==0 and SharedOrgContext::DecisionGate(true,true,2,2)==1"
+                    " and SharedOrgContext::DecisionGate(true,true,0,0)==-1 and SharedOrgContext::DecisionGate(true,false,0,0)==-2"
+                    " and SharedOrgContext::DecisionGate(false,true,1,1)==-2"
+                    " and SharedOrgContext::MayShareDecisionPrefix(true,true,true,true,true)"
+                    " and not SharedOrgContext::MayShareDecisionPrefix(true,true,true,false,true)"
+                    " and SharedOrgContext::RetainedPrefixPanelCheaper(3,2,2) and not SharedOrgContext::RetainedPrefixPanelCheaper(3,1,2)")
+     "StructuralDecisionPanel")
    (study 'suffix-rejoin
      "C3: Lightweight Incrementalized MCMC for Probabilistic Programs using Continuations and Callsite Caching"
      "https://proceedings.mlr.press/v51/ritchie16.html"
