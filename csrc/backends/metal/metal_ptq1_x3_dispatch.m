@@ -3,9 +3,9 @@
  *
  * Raw PTQ1_0 (1.75 bpw, ZERO `.q2t` sidecar) Metal PSO Lifecycle, POO-KDT
  * Dispatch & Hardware Conformance Verifier (`metal_ptq1_x3_dispatch.m`):
- *   - Strict Audit0ULP (`fastMathEnabled = NO`, `shaders_ptq1_x3_strict.h`)
+ *   - Strict Audit0ULP (`fastMathEnabled = NO`, `metal_ptq1_x3_strict_dispatch.m` + `shaders_ptq1_x3_strict.gen.h`)
  *   - FastCommodity TG-LUT (`BM=4/8`) + Direct-A AMX (`8x32`, `16x32`, `24x32`,
- *     `64x32`, `64x64`, `shaders_ptq1_x3_fast.h`) 100% governed by POO KDT
+ *     `64x32`, `64x64`, `shaders_ptq1_x3_fast.gen.h`) 100% governed by POO KDT
  *     (`kont_kernel_dispatch_active_select`, slots 109..114 & 136..141).
  */
 
@@ -15,7 +15,6 @@
 #include "kont_profile_dispatch.h"
 #include "kont_dag_desc.h"
 #include "shaders_ptq1_x3_fast.gen.h"
-#include "shaders_ptq1_x3_strict.h"
 #include "shaders_ptq1_s18_roofline.gen.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -48,6 +47,8 @@ uint64_t kont_metal_generated_shader_digest(const char *family_name) {
     if (!family_name) return 0ULL;
     if (strcmp(family_name, "ptq1_s18_roofline") == 0) return kKontinuumAstDigestPtq1S18Roofline;
     if (strcmp(family_name, "ptq1_x3_fast") == 0)      return kKontinuumAstDigestPtq1X3Fast;
+    if (strcmp(family_name, "ptq1_x3_strict") == 0)    return kont_metal_ptq1_strict_shader_digest();
+    if (strcmp(family_name, "looped_depth") == 0)      return kont_metal_looped_depth_shader_digest();
     return 0ULL;
 }
 

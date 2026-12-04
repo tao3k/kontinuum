@@ -8,7 +8,11 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_looped_internal.h"
-#include "shaders_looped_depth.h"
+#include "shaders_looped_depth.gen.h"
+
+uint64_t kont_metal_looped_depth_shader_digest(void) {
+    return kKontinuumAstDigestLoopedDepth;
+}
 
 #include <stdio.h>
 #include <stdlib.h>

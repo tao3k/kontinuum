@@ -14,8 +14,13 @@
 ;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
 
 (import "./msl-staging-core.ss"
+        "./msl-staging-fwht.ss"
+        "./msl-staging.ss"
+        "./qwen35-ops-ast.ss"
+        "./looped-depth-ast.ss"
         "./ptq1-amx-ast.ss"
         "./ptq1-fast-ast.ss"
+        "./ptq1-strict-ast.ss"
         "./ptq1-s18-roofline-ast.ss")
 
 (export fnv1a64-string
@@ -23,6 +28,8 @@
         assemble-metal-shader-bundle
         emit-ptq1-s18-roofline-bundle
         emit-ptq1-x3-fast-bundle
+        emit-ptq1-x3-strict-bundle
+        emit-looped-depth-bundle
         render-metal-shader-header)
 
 (def +fnv64-offset+ 14695981039346656037)
@@ -121,8 +128,10 @@
       (substring body (fx+ idx (string-length needle)) (string-length body)))))
 
 ;; Assemble a single deduplicated `MTLLibrary` string from `(staged-msl-kernel . export-name)` pairs.
+;; When `omit-std-header?` is `#t`, drops `#include <metal_stdlib>` and `using namespace metal;`
+;; for callers that prepend the standard Metal header themselves.
 ;; Returns (values msl-source digest-u64 digest-hex kernel-count).
-(def (assemble-metal-shader-bundle (entries : :list))
+(def (assemble-metal-shader-bundle (entries : :list) (omit-std-header? : :boolean := #f))
   (let ((seen-inc  (make-hash-table))
         (seen-decl (make-hash-table))
         (includes  '())
@@ -144,11 +153,13 @@
               (lambda (decl)
                 (cond
                  ((%str-prefix? "#include " decl)
-                  (unless (hash-get seen-inc decl)
+                  (unless (or (and omit-std-header? (string=? decl "#include <metal_stdlib>"))
+                              (hash-get seen-inc decl))
                     (hash-put! seen-inc decl #t)
                     (set! includes (cons decl includes))))
                  ((%str-prefix? "using " decl)
-                  (unless (hash-get seen-decl decl)
+                  (unless (or (and omit-std-header? (string=? decl "using namespace metal;"))
+                              (hash-get seen-decl decl))
                     (hash-put! seen-decl decl #t)
                     (set! usings (cons decl usings))))
                  ((not (string=? decl ""))
@@ -198,6 +209,47 @@
       (cons (stage-msl-ptq1-amx-64x32-swiglu)      "kont_msl_ptq1_amx_fused_swiglu_64x32_tglut_dirA")
       (cons (stage-msl-ptq1-amx-64x64-gemm)        "kont_msl_ptq1_amx_64x64_tglut_dirA"))))
 
+;; Strict Audit0ULP Raw PTQ1_0 Family (10/10 kernels — physically replaces
+;; legacy hand-written `csrc/backends/metal/shaders_ptq1_x3_strict.h`).
+(def (emit-ptq1-x3-strict-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ptq1-strict-gemm 1 4)    "kont_msl_ptq1_strict_gemv_b1_tglut")
+      (cons (stage-msl-ptq1-strict-gemm 4 4)    "kont_msl_ptq1_strict_gemm_bm4_tglut")
+      (cons (stage-msl-ptq1-strict-gemm 8 2)    "kont_msl_ptq1_strict_gemm_bm8_tglut")
+      (cons (stage-msl-ptq1-strict-gemm-tga8)   "kont_msl_ptq1_strict_gemm_tga_8sg_bm8_nr2")
+      (cons (stage-msl-ptq1-strict-swiglu 1 1)  "kont_msl_ptq1_strict_swiglu_b1_tglut")
+      (cons (stage-msl-ptq1-strict-swiglu 4 2)  "kont_msl_ptq1_strict_swiglu_bm4_tglut")
+      (cons (stage-msl-ptq1-strict-swiglu 8 1)  "kont_msl_ptq1_strict_swiglu_bm8_tglut")
+      (cons (stage-msl-ptq1-strict-multi 1 2)   "kont_msl_ptq1_strict_multi_b1_tglut")
+      (cons (stage-msl-ptq1-strict-multi 4 4)   "kont_msl_ptq1_strict_multi_bm4_tglut")
+      (cons (stage-msl-ptq1-strict-multi 8 2)   "kont_msl_ptq1_strict_multi_bm8_tglut"))))
+
+;; Looped Recurrent Latent Depth + Blockwise FWHT + Qwen3.5 Ops Family (18/18 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_looped_depth.h`).
+(def (emit-looped-depth-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-looped-copy-f32)                   "kont_msl_looped_copy_f32")
+      (cons (stage-msl-looped-matvec-seq #f)              "kont_msl_looped_matvec_f32_0ulp")
+      (cons (stage-msl-looped-matvec-kpar #f)             "kont_msl_looped_matvec_kpar_f32_0ulp")
+      (cons (stage-msl-looped-matvec-seq #t)              "kont_msl_looped_matvec_bf16_0ulp")
+      (cons (stage-msl-looped-matvec-kpar #t)             "kont_msl_looped_matvec_kpar_bf16_gated_0ulp")
+      (cons (stage-msl-looped-ws-prep)                    "kont_msl_looped_ws_prep_0ulp")
+      (cons (stage-msl-looped-ws-combine)                 "kont_msl_looped_ws_combine_0ulp")
+      (cons (stage-msl-looped-mixer-prep)                 "kont_msl_looped_mixer_prep_0ulp")
+      (cons (stage-msl-looped-mixer-combine)              "kont_msl_looped_mixer_combine_0ulp")
+      (cons (stage-msl-looped-cd-hidden)                  "kont_msl_looped_cd_hidden_0ulp")
+      (cons (stage-msl-fwht-f32 5120 0)                   "kont_msl_looped_fwht_f32_0ulp")
+      (cons (stage-msl-qwen35-split-qg-0ulp 256)          "kont_msl_qwen35_split_qg")
+      (cons (stage-msl-qwen35-sigmoid-gate-0ulp 5120)     "kont_msl_qwen35_apply_sigmoid_gate")
+      (cons (stage-msl-qwen35-gdn-v-perm-0ulp 5120)       "kont_msl_qwen35_gdn_v_perm")
+      (cons (stage-msl-rmsnorm-fwht-fused 5120 0)         "kont_msl_qwen35_rmsnorm_fwht_f32_0ulp")
+      (cons (stage-msl-residual-rmsnorm-fwht-fused 5120 0) "kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp")
+      (cons (stage-msl-gdn-v-perm-fwht-fused 6144 0)      "kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp")
+      (cons (stage-msl-sigmoid-gate-fwht-fused 6144 0)    "kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp"))
+    #t))
+
 (def (render-metal-shader-header (guard-macro : :string)
                                  (ns-sym : :string)
                                  (digest-sym : :string)
@@ -207,7 +259,7 @@
                                  (kernel-count : :fixnum)) => :string
   (string-append
     "/* AUTO-GENERATED SINGLE-SOURCE METAL SHADER HEADER — DO NOT HAND-EDIT.\n"
-    " * Source of truth: kernel/tile-pipeline/{ptq1-s18-roofline-ast,ptq1-amx-ast,ptq1-fast-ast,shader-bundles}.ss\n"
+    " * Source of truth: kernel/tile-pipeline/{ptq1-s18-roofline-ast,ptq1-amx-ast,ptq1-fast-ast,ptq1-strict-ast,looped-depth-ast,shader-bundles}.ss\n"
     " * Family: " family-label " (" (number->string kernel-count) " kernels)\n"
     " * AST FNV-1a 64-bit digest: 0x" digest-hex "\n"
     " */\n"

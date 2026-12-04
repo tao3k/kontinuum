@@ -22,34 +22,41 @@ deps:
 
 # Single-source build-time Metal shader header codegen (ADR-0071 Pillar III,
 # `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`, `shadow_handwritten_count == 0`):
-# Emits `.gerbil/runtime/generated/shaders_ptq1_{s18_roofline,x3_fast}.gen.h`
-# directly from `kernel/tile-pipeline/*.ss` ASTs when missing or stale.
+# Emits `.gerbil/runtime/generated/shaders_{ptq1_s18_roofline,ptq1_x3_fast,
+# ptq1_x3_strict,looped_depth}.gen.h` directly from `kernel/tile-pipeline/*.ss`
+# ASTs when missing or stale.
 [group('build')]
 generate-metal-shaders: prepare-store
     @set -euo pipefail; \
     if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
     root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
     h18="$gen_dir/shaders_ptq1_s18_roofline.gen.h"; hxf="$gen_dir/shaders_ptq1_x3_fast.gen.h"; \
+    hxs="$gen_dir/shaders_ptq1_x3_strict.gen.h"; hld="$gen_dir/shaders_looped_depth.gen.h"; \
     stale=0; \
-    if [ ! -f "$h18" ] || [ ! -f "$hxf" ]; then stale=1; else \
+    if [ ! -f "$h18" ] || [ ! -f "$hxf" ] || [ ! -f "$hxs" ] || [ ! -f "$hld" ]; then stale=1; else \
       for dep in \
         "$root/dev/codegen/metal-shader-gen.ss" \
         "$root/kernel/tile-pipeline/shader-bundles.ss" \
         "$root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss" \
         "$root/kernel/tile-pipeline/ptq1-amx-ast.ss" \
         "$root/kernel/tile-pipeline/ptq1-fast-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-strict-ast.ss" \
+        "$root/kernel/tile-pipeline/looped-depth-ast.ss" \
+        "$root/kernel/tile-pipeline/msl-staging.ss" \
+        "$root/kernel/tile-pipeline/msl-staging-fwht.ss" \
+        "$root/kernel/tile-pipeline/qwen35-ops-ast.ss" \
         "$root/compiler/abi/gpu-dsl.ss" \
         "$root/compiler/abi/c-ast.ss"; do \
-        if [ "$dep" -nt "$h18" ] || [ "$dep" -nt "$hxf" ]; then stale=1; break; fi; \
+        if [ "$dep" -nt "$h18" ] || [ "$dep" -nt "$hxf" ] || [ "$dep" -nt "$hxs" ] || [ "$dep" -nt "$hld" ]; then stale=1; break; fi; \
       done; \
     fi; \
     if [ "$stale" -eq 1 ]; then \
       mkdir -p "$gen_dir"; \
       if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
-        GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:$root" {{ darwin_env }} \
+        GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$root:{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib" {{ darwin_env }} \
           "{{ smp_gerbil_bin }}/gxi" "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
       else \
-        GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}:$root" {{ darwin_env }} \
+        GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="$root:{{ kontinuum_loadpath }}" {{ darwin_env }} \
           gxi "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
       fi; \
     fi

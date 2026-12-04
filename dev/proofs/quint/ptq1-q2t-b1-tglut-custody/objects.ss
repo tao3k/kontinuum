@@ -30,7 +30,7 @@
                    "csrc/backends/metal/metal_exec.m"
                    "csrc/backends/metal/shaders_hybrid_ssm.h"
                    "csrc/backends/metal/metal_hybrid_ssm.m"
-                   "csrc/backends/metal/shaders_looped_depth.h")
+                   "kernel/tile-pipeline/looped-depth-ast.ss")
     quint-spec: "dev/proofs/quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody.qnt"
     quint-adversarial: "dev/proofs/quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody_adversarial.qnt"
     quint-invariant: "invAll"

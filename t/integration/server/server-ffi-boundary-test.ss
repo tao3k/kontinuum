@@ -106,22 +106,34 @@
           abi-files)))
 
     (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: shadow_handwritten_count == 0 & live AST digest parity"
-      ;; Legacy hand-written shadow headers MUST stay physically deleted:
+      ;; Legacy hand-written shadow headers MUST stay physically deleted (Waves 1 & 2, -2,672 LOC):
       (check (file-exists? "csrc/backends/metal/shaders_ptq1_s18_roofline.h") => #f)
       (check (file-exists? "csrc/backends/metal/shaders_ptq1_x3_fast.h") => #f)
-      ;; Single-source Scheme AST bundles emit exact 7 + 12 kernels and match C11 compiled digests:
+      (check (file-exists? "csrc/backends/metal/shaders_ptq1_x3_strict.h") => #f)
+      (check (file-exists? "csrc/backends/metal/shaders_looped_depth.h") => #f)
+      ;; Single-source Scheme AST bundles emit exact 7 + 12 + 10 + 18 = 47 kernels and match C11 compiled digests:
       (let-values (((_m18 d18 _h18 n18) (emit-ptq1-s18-roofline-bundle))
-                   ((_mxf dxf _hxf nxf) (emit-ptq1-x3-fast-bundle)))
+                   ((_mxf dxf _hxf nxf) (emit-ptq1-x3-fast-bundle))
+                   ((_mxs dxs _hxs nxs) (emit-ptq1-x3-strict-bundle))
+                   ((_mld dld _hld nld) (emit-looped-depth-bundle)))
         (check n18 => 7)
         (check nxf => 12)
+        (check nxs => 10)
+        (check nld => 18)
         (check (> d18 0) => #t)
         (check (> dxf 0) => #t)
+        (check (> dxs 0) => #t)
+        (check (> dld 0) => #t)
         (let ((c18 (c-kont-metal-generated-shader-digest "ptq1_s18_roofline"))
-              (cxf (c-kont-metal-generated-shader-digest "ptq1_x3_fast")))
+              (cxf (c-kont-metal-generated-shader-digest "ptq1_x3_fast"))
+              (cxs (c-kont-metal-generated-shader-digest "ptq1_x3_strict"))
+              (cld (c-kont-metal-generated-shader-digest "looped_depth")))
           ;; On Apple Silicon Metal builds, compiled shader digest MUST equal Scheme AST digest bit-for-bit:
           (when (> c18 0)
             (check c18 => d18)
-            (check cxf => dxf))
+            (check cxf => dxf)
+            (check cxs => dxs)
+            (check cld => dld))
           (check (c-kont-metal-generated-shader-digest "unknown_family") => 0))))
 
     (test-case "REQ-NO-UNWIRED-HOTPATH-SILOS: governor, dual-slot & moe-strata wired in live HTTP server & scheduler"

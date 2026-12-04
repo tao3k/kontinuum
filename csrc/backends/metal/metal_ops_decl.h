@@ -409,6 +409,8 @@ int           kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *r
                                                          id<MTLBuffer> const *bufCs, const uint32_t *Ns,
                                                          uint32_t B, uint32_t K);
 int32_t       kont_metal_verify_ptq1_x3_amx_mx32(void);
+uint64_t      kont_metal_ptq1_strict_shader_digest(void);
+uint64_t      kont_metal_looped_depth_shader_digest(void);
 
 /* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,
