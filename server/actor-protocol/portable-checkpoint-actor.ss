@@ -22,7 +22,8 @@
 ;;;        directly to `descriptor.dfa-state`, and execute SRFI-226 delimited
 ;;;        semantic suffix repair with exact `live_cow_slabs == slabs_before`.
 
-(import :std/control
+(import :std/actor
+        :std/control
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
@@ -230,7 +231,20 @@
                                              (model-state-kind->symbol (c-kont-model-state-kind s.model))
                                              dfa-regex
                                              s.linear-mode))
-                  frame-schema-epoch: 1)))))
+                  frame-schema-epoch: 1
+                  demand-read-set: (let ((dm (actor-context-ref 'continuation-demand)))
+                                     (if (frame-demand-descriptor? dm)
+                                       (frame-demand-descriptor-read-set dm)
+                                       '()))
+                  demand-dep-positions: (let ((dm (actor-context-ref 'continuation-demand)))
+                                          (if (frame-demand-descriptor? dm)
+                                            (frame-demand-descriptor-dep-positions dm)
+                                            '()))
+                  demand-opaque-top?: (let ((dm (actor-context-ref 'continuation-demand)))
+                                        (and (frame-demand-descriptor? dm)
+                                             (frame-demand-descriptor-opaque-top? dm)))
+                  capture-kt: (registry-kt-epoch (or (current-continuation-registry)
+                                                     (default-continuation-registry))))))))
         (begin
           (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
           (c-kont-dfa-destroy dfa))))))
@@ -263,7 +277,9 @@
                     next-generation: next-gen
                     current-tool-commit-floor: cur-tool-floor
                     expected-frame-code-digest: expected-frame-digest
-                    target-min-schema-epoch: min-schema-epoch)))
+                    target-min-schema-epoch: min-schema-epoch
+                    target-registry: (or (current-continuation-registry)
+                                         (default-continuation-registry)))))
       (if (not ok?)
         `((accepted . #f)
           (rejected-reason . ,reason)

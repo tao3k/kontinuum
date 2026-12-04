@@ -61,6 +61,7 @@
         abort-unified-checkpoint-prompt
         checkpoint->telemetry-alist
         make-portable-checkpoint-descriptor
+        portable-checkpoint->demand-descriptor
         portable-checkpoint-validate)
 
 (def (valid-state-kind? (sk : :symbol))
@@ -427,7 +428,11 @@
        pass-watermark: (pass-watermark : :fixnum := 1)
        tool-commit-floor: (tool-commit-floor : :fixnum := 0)
        frame-code-digest: (frame-code-digest : :string := "")
-       frame-schema-epoch: (frame-schema-epoch : :fixnum := 0))
+       frame-schema-epoch: (frame-schema-epoch : :fixnum := 0)
+       demand-read-set: (demand-read-set : :list := '())
+       demand-dep-positions: (demand-dep-positions : :list := '())
+       demand-opaque-top?: (demand-opaque-top? : :boolean := #f)
+       capture-kt: (capture-kt : :fixnum := 0))
   => :list
   (unless (valid-state-kind? state-kind)
     (error "Invalid portable checkpoint state-kind" state-kind))
@@ -461,7 +466,24 @@
     (pass-watermark . ,pass-watermark)
     (tool-commit-floor . ,tool-commit-floor)
     (frame-code-digest . ,frame-code-digest)
-    (frame-schema-epoch . ,frame-schema-epoch)))
+    (frame-schema-epoch . ,frame-schema-epoch)
+    (demand-read-set . ,demand-read-set)
+    (demand-dep-positions . ,demand-dep-positions)
+    (demand-opaque-top? . ,demand-opaque-top?)
+    (capture-kt . ,(fxmax 0 capture-kt))))
+
+;; Reconstruct typed `frame-demand-descriptor` from a wire-clean portable descriptor
+;; (`TopicDirectoryAffinitySafety.lean` Thm 4).
+(def (portable-checkpoint->demand-descriptor (desc : :list)) => frame-demand-descriptor
+  (let* ((get (lambda (k d) (let ((p (and (list? desc) (assq k desc)))) (if p (cdr p) d))))
+         (rs  (let ((v (get 'demand-read-set '()))) (if (list? v) v '())))
+         (dp  (let ((v (get 'demand-dep-positions '()))) (if (list? v) v '())))
+         (op? (and (get 'demand-opaque-top? #f) #t))
+         (sse (let ((v (get 'committed-output-pos 0))) (if (fixnum? v) (fxmax 0 v) 0)))
+         (tf  (let ((v (get 'tool-commit-floor 0))) (if (fixnum? v) (fxmax 0 v) 0)))
+         (dig (let ((v (get 'frame-code-digest ""))) (if (string? v) v "")))
+         (sep (let ((v (get 'frame-schema-epoch 0))) (if (fixnum? v) (fxmax 0 v) 0))))
+    (make-frame-demand-descriptor rs op? (fxmax sse tf) sse tf dig sep '() dp)))
 
 ;; Fail-closed pre-flight guard executed on the destination node BEFORE
 ;; allocating any HBM slab or reading Tier-3 disk.
@@ -478,7 +500,10 @@
        target-max-passes: (target-max-passes : :fixnum := 0)
        current-tool-commit-floor: (cur-tool-floor : :fixnum := 0)
        expected-frame-code-digest: (exp-frame-digest : :string := "")
-       target-min-schema-epoch: (min-schema-epoch : :fixnum := 0))
+       target-min-schema-epoch: (min-schema-epoch : :fixnum := 0)
+       target-retracted-keys: (target-retracted-keys : :list := '())
+       retract-log-overflowed?: (retract-log-overflowed? : :boolean := #f)
+       target-registry: (target-reg #f))
   (let* ((pc-get (lambda (k defval)
                    (let ((p (and (list? desc) (assq k desc))))
                      (if p (cdr p) defval))))
@@ -547,4 +572,36 @@
            (fx<= next-gen gen))
       (values #f 'fact-change-requires-fresh-generation))
      (else
-      (values #t 'ok)))))
+      ;; Cross-node bi-temporal demand + `capture-kt` catch-up (`TopicDirectoryAffinitySafety.lean` Thm 4).
+      (let* ((dem     (portable-checkpoint->demand-descriptor desc))
+             (has-dep (or (frame-demand-descriptor-opaque-top? dem)
+                          (pair? (frame-demand-descriptor-read-set dem))))
+             (ckpt-kt (let ((v (pc-get 'capture-kt 0))) (if (fixnum? v) (fxmax 0 v) 0))))
+        (if (not has-dep)
+          (values #t 'ok)
+          (let-values (((reg-keys reg-ov?)
+                        (if (continuation-registry? target-reg)
+                          (let-values (((_ck ks ov?) (registry-retracts-since target-reg ckpt-kt)))
+                            (values ks ov?))
+                          (values '() #f))))
+            (let* ((all-lost (if (null? reg-keys)
+                               target-retracted-keys
+                               (append target-retracted-keys reg-keys)))
+                   (ov?      (or retract-log-overflowed? reg-ov?))
+                   (eff-fl   (fxmax (if (fixnum? ckpt-committed) ckpt-committed 0)
+                                    cur-committed-pos
+                                    (if (fixnum? ckpt-tool-floor) ckpt-tool-floor 0)
+                                    cur-tool-floor)))
+              (cond
+               ((and ov? (fx<= next-gen gen))
+                (values #f 'migrated-demand-log-overflow))
+               ((pair? all-lost)
+                (let ((pmin (frame-demand-pmin dem all-lost)))
+                  (cond
+                   ((not pmin) (values #t 'ok))
+                   ((fx< (:- pmin :fixnum) eff-fl)
+                    (values #f 'migrated-demand-barrier-escalated))
+                   ((fx<= next-gen gen)
+                    (values #f 'migrated-demand-retracted))
+                   (else (values #t 'ok)))))
+               (else (values #t 'ok)))))))))))

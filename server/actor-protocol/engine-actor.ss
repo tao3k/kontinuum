@@ -23,6 +23,8 @@
         :std/sync/threads
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/concurrency/continuation-registry
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
@@ -36,6 +38,7 @@
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
 (export proto:/kontinuum-engine
+        enrich-continuation-actor-context
         submit-actor-req-and-await!
         start-engine-actor!
         engine-actor-call
@@ -43,6 +46,26 @@
         actor-fanout-branches!)
 
 (def proto:/kontinuum-engine "/tao3k/kontinuum/engine/v1")
+
+;; Propagate `(continuation-epoch, kt-epoch, continuation-demand)` automatically across
+;; spawned `:std/actor` workers via continuation marks (Wave D3, `REQ-ANIP-2/4`).
+(def (enrich-continuation-actor-context (base-ctx : :list)
+                                        (reg :? continuation-registry := #f)
+                                        (demand #f))
+  => :list
+  (let* ((eff-reg (or reg (current-continuation-registry) (default-continuation-registry)))
+         (ep      (current-continuation-epoch))
+         (kt      (registry-kt-epoch eff-reg))
+         (eff-dem (or demand (actor-context-ref 'continuation-demand)))
+         (ctx1    (if (assq 'continuation-epoch base-ctx)
+                    base-ctx
+                    (cons (cons 'continuation-epoch ep) base-ctx)))
+         (ctx2    (if (assq 'kt-epoch ctx1)
+                    ctx1
+                    (cons (cons 'kt-epoch kt) ctx1))))
+    (if (and eff-dem (not (assq 'continuation-demand ctx2)))
+      (cons (cons 'continuation-demand eff-dem) ctx2)
+      ctx2)))
 
 ;; Submit one native non-streaming inference request into the continuous-batching
 ;; scheduler and return a wire-clean Scheme alist suitable for `:std/actor/serde`.
@@ -162,15 +185,20 @@
                                        (lambda ()
                                          (let ((exec-gen
                                                 (lambda ()
-                                                  (with-actor-context `((req-id . ,req-id)
-                                                                        (session-id . ,session-id)
-                                                                        (linear-mode . ,s.linear-mode))
+                                                  (with-actor-context
+                                                    (enrich-continuation-actor-context
+                                                      `((req-id . ,req-id)
+                                                        (session-id . ,session-id)
+                                                        (linear-mode . ,s.linear-mode)))
                                                     (lambda ()
-                                                      (let ((info (submit-actor-req-and-await!
-                                                                    s req-id prompt-str max-toks ban-substr
-                                                                    session-id tool-ttl-ms timeout-ms contract
-                                                                    parent-sid scfg)))
-                                                        (send-reply! info in-reply)))))))
+                                                      (with-continuation-registry (default-continuation-registry)
+                                                        (lambda ()
+                                                          (let ((info (submit-actor-req-and-await!
+                                                                        s req-id prompt-str max-toks ban-substr
+                                                                        session-id tool-ttl-ms timeout-ms contract
+                                                                        parent-sid scfg)))
+                                                            (send-reply! info in-reply)))
+                                                        req-id))))))
                                            (if eff-host
                                              (parameterize ((current-actor-host eff-host)) (exec-gen))
                                              (exec-gen))))))
@@ -314,6 +342,24 @@
                                    (cancel-tree-race! race-id)
                                    (--> 'cancelled)
                                    (serve))
+                                  ;; Wave D3 binary `:std/actor` partitioned fact-retraction & probe verbs
+                                  ;; (zero JSON/HTTP hops, `REQ-ANIP-2` & `REQ-ANIP-4`).
+                                  (['fact-retract roots auto-abort?]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((reg (default-continuation-registry))
+                                         (rs  (if (list? roots) roots '())))
+                                     (let-values (((decs imm-cnt mode)
+                                                   (registry-invalidate-facts-fast! reg rs (and auto-abort? #t))))
+                                       (--> `((mode . ,mode)
+                                              (roots . ,rs)
+                                              (affected-count . ,(length decs))
+                                              (immune-count . ,imm-cnt)
+                                              (kt-epoch . ,(registry-kt-epoch reg))))))
+                                   (serve))
+                                  (['watch-probe key]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (--> (registry-watches-fact? (default-continuation-registry) key))
+                                   (serve))
                                   ('stop
                                    (--> 'stopped)))))))
                      (if eff-host
@@ -348,7 +394,8 @@
         (let ((results (make-vector n #f)))
           (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! s.actor-branch-spawns n (memory-order relaxed))
-          (with-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx)
+          (with-actor-context
+            (enrich-continuation-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx))
             (lambda ()
               (with-actor-nursery
                 (lambda (an)

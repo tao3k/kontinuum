@@ -12,6 +12,7 @@
         :std/sync/completion
         :std/sync/mutex-guard
         :std/sync/threads
+        :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger
@@ -24,6 +25,11 @@
         cluster-state?
         estimate-worker-placement-ms
         select-worker-cost-aware!
+        select-worker-expert-aware!
+        route-fact-retraction-partitioned!
+        cluster-topic-directory
+        cluster-affinity-directory
+        cluster-affinity-lookup-fast
         start-cluster-router!
         cluster-call
         cluster-call-async
@@ -419,6 +425,77 @@
                                         (let ((res (reclaim-sessions-across-cluster! cs sids)))
                                           (send-reply! res in-reply)))))
                                   (serve))
+                                 ;; Wave D3 binary `:std/actor` topic mesh, wait-free affinity & MoE expert verbs
+                                 ;; (`REQ-ANIP-2`, `REQ-ANIP-4`, `REQ-ANIP-5`).
+                                 (['topic-subscribe node-id keys opaque?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (topic-directory-subscribe!
+                                    (cluster-topic-directory cs) node-id
+                                    (if (list? keys) keys '()) (and opaque? #t))
+                                  (--> `((subscribed . ,node-id) (opaque . ,(and opaque? #t))))
+                                  (serve))
+                                 (['topic-unsubscribe node-id keys opaque?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (topic-directory-unsubscribe!
+                                    (cluster-topic-directory cs) node-id
+                                    (if (list? keys) keys '()) (and opaque? #t))
+                                  (--> `((unsubscribed . ,node-id) (opaque . ,(and opaque? #t))))
+                                  (serve))
+                                 (['publish-expert-bitmap node-id expert-ids]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((bm (if (u32vector? expert-ids)
+                                              expert-ids
+                                              (expert-bitmap-from-ids (if (list? expert-ids) expert-ids '()) 256))))
+                                    (worker-expert-bitmap-set! (cluster-affinity-directory cs) node-id bm)
+                                    (--> `((node-id . ,node-id) (hot-experts . ,(expert-bitmap-popcount bm)))))
+                                  (serve))
+                                 (['select-placement-expert session-id parent-sid prefix-tokens branch-count
+                                   per-slot-queue-ms prefill-ms-per-tok expert-ids cold-expert-ms require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let-values (((w hit? spilled? eff-par ce tot cold ov)
+                                                (select-worker-expert-aware!
+                                                  cs session-id parent-sid prefix-tokens branch-count
+                                                  (exact->inexact per-slot-queue-ms)
+                                                  (exact->inexact prefill-ms-per-tok)
+                                                  (if (list? expert-ids) expert-ids '())
+                                                  (exact->inexact cold-expert-ms)
+                                                  (and require-0ulp? #t))))
+                                    (--> (if w
+                                           `((node-id . ,(cluster-worker-node-id w))
+                                             (affinity-hit . ,hit?)
+                                             (spilled-from-affinity . ,spilled?)
+                                             (effective-parent-sid . ,eff-par)
+                                             (cluster-epoch . ,ce)
+                                             (est-total-ms . ,tot)
+                                             (cold-expert-misses . ,cold)
+                                             (warm-expert-overlap . ,ov))
+                                           `((error . ,(if require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
+                                             (cluster-epoch . ,ce)))))
+                                  (serve))
+                                 (['route-fact-retract roots auto-abort?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name 'kont-cretract
+                                      (lambda ()
+                                        (let ((res (route-fact-retraction-partitioned!
+                                                     cs (if (list? roots) roots '()) (and auto-abort? #t))))
+                                          (send-reply! res in-reply)))))
+                                  (serve))
+                                 (['affinity-put-fast key node-id warm-blocks]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
+                                    (affinity-put! (cluster-affinity-directory cs) key node-id ce warm-blocks "")
+                                    (--> `((key . ,key) (node-id . ,node-id) (cluster-epoch . ,ce))))
+                                  (serve))
+                                 (['affinity-lookup-fast key]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((ae (cluster-affinity-lookup-fast cs key)))
+                                    (--> (if (affinity-entry? ae)
+                                           (using (e (:- ae affinity-entry) :- affinity-entry)
+                                             `((hit . #t) (node-id . ,e.node-id)
+                                               (epoch . ,e.epoch) (warm-blocks . ,e.warm-blocks)))
+                                           `((hit . #f)))))
+                                  (serve))
                                  (['cluster-stats]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let* ((ws (do-with-lock (cluster-state-mu cs) (cluster-state-workers cs)))
@@ -446,6 +523,7 @@
                                            (stale-route-rejects . ,(atomic-fxbox-ref (cluster-state-stale-rejects-b cs) (memory-order acquire)))
                                            (cross-node-reclaims . ,(atomic-fxbox-ref (cluster-state-reclaims-b cs) (memory-order acquire)))
                                            (rpc-calls . ,(atomic-fxbox-ref (cluster-state-rpc-calls-b cs) (memory-order acquire)))
+                                           (topic-directory . ,(topic-directory-stats (cluster-topic-directory cs)))
                                            (workers . ,wstats))))
                                   (serve))
                                  ('stop

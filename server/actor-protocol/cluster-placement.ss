@@ -9,6 +9,8 @@
         :std/error
         :std/sync/atomic
         :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/concurrency/micro-stream
+        :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger)
@@ -26,6 +28,11 @@
         select-worker-for-request!
         estimate-worker-placement-ms
         select-worker-cost-aware!
+        cluster-topic-directory
+        cluster-affinity-directory
+        cluster-affinity-lookup-fast
+        select-worker-expert-aware!
+        route-fact-retraction-partitioned!
         dispatch-generate-placed!
         dispatch-generate-to-cluster!
         reclaim-sessions-across-cluster!)
@@ -47,8 +54,8 @@
   final: #t)
 
 (defstruct cluster-state
-  ((ehost               : :object)      ;; #f or ensemble-actor-host
-   (actor-host          : :object)      ;; #f or ActorHost
+  ((ehost               :? :object)     ;; #f or ensemble-actor-host
+   (actor-host          :? :object)     ;; #f or ActorHost
    (epoch-ledger        :? coordinator-epoch-ledger) ;; #f or POSIX atomic fsync+rename epoch ledger
    (mu                  : :mutex)
    (workers             : :list)        ;; list of cluster-worker
@@ -94,6 +101,25 @@
      ((equal? (cluster-worker-did (car ws)) did) (car ws))
      (else (lp (cdr ws))))))
 
+;; Per-`cluster-state` wait-free TopicDirectory + AffinityDirectory (`REQ-ANIP-2/4/5`),
+;; attached via `eq?` `ConcurrentTable` to keep `make-cluster-state` ABI 100% unchanged.
+(def %cluster-mesh-ct (new-eq-concurrent-table 32))
+
+(def (%get-cluster-mesh (cs : cluster-state))
+  (eq-ct-get-or-create! %cluster-mesh-ct cs
+    (lambda () (cons (new-topic-directory 1024) (new-affinity-directory 1024)))))
+
+(def (cluster-topic-directory (cs : cluster-state)) => topic-directory
+  (:- (car (%get-cluster-mesh cs)) topic-directory))
+
+(def (cluster-affinity-directory (cs : cluster-state)) => affinity-directory
+  (:- (cdr (%get-cluster-mesh cs)) affinity-directory))
+
+;; 100% wait-free prefix/session affinity lookup against current monotonic cluster epoch.
+(def (cluster-affinity-lookup-fast (cs : cluster-state) (key : :string))
+  (let ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
+    (affinity-lookup (cluster-affinity-directory cs) key ce)))
+
 ;; Advance monotonic clusterEpoch and synchronize surviving healthy workers + affinity entries.
 (def (bump-cluster-epoch-locked! (cs : cluster-state) (dead-node-id :? :string))
   => :fixnum
@@ -118,6 +144,11 @@
           s.affinity)
         (for-each (lambda (sid) (hash-remove! s.affinity sid)) to-remove)
         (for-each (lambda (p) (hash-put! s.affinity (car p) (cons (cdr p) new-ep))) to-update))
+      (let ((raw (eq-ct-ref %cluster-mesh-ct cs)))
+        (when (pair? raw)
+          (when dead-node-id
+            (topic-directory-remove-node! (:- (car raw) topic-directory) dead-node-id))
+          (affinity-advance-epoch! (:- (cdr raw) affinity-directory) new-ep dead-node-id)))
       new-ep)))
 
 (def (mark-worker-down! (cs : cluster-state) (node-id-or-did : :string))
@@ -294,7 +325,9 @@
                                  (when (worker-healthy? worker)
                                    (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
                                      (hash-put! s.affinity session-id
-                                                (cons wnode ep-now))))))
+                                                (cons wnode ep-now))
+                                     (affinity-put! (cluster-affinity-directory s)
+                                                    session-id wnode ep-now 0 "")))))
                              (when failed-from
                                (atomic-fxbox-fetch-add! s.lost-kv-recoveries-b 1 (memory-order relaxed)))
                              (cons 'ok
@@ -362,7 +395,10 @@
                                 (when (worker-healthy? worker)
                                   (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
                                     (hash-put! s.affinity session-id
-                                               (cons (cluster-worker-node-id worker) ep-now))))))
+                                               (cons (cluster-worker-node-id worker) ep-now))
+                                    (affinity-put! (cluster-affinity-directory s)
+                                                   session-id (cluster-worker-node-id worker)
+                                                   ep-now 0 "")))))
                             (append `((node-id . ,(cluster-worker-node-id worker))
                                       (affinity-hit . ,aff-hit?)
                                       (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
@@ -386,7 +422,8 @@
                         (when (and w (worker-healthy? w))
                           (hash-put! by-worker (cluster-worker-node-id w)
                                      (cons sid (or (hash-get by-worker (cluster-worker-node-id w)) '()))))))
-                    (hash-remove! s.affinity sid)))
+                    (hash-remove! s.affinity sid)
+                    (affinity-delete! (cluster-affinity-directory s) sid)))
                 sids)
               (when (and (fx= (hash-length by-worker) 0) (pair? sids))
                 (for-each
@@ -426,6 +463,117 @@
             (do-reclaim))))
       `((reclaimed . ,(atomic-fxbox-ref total-box (memory-order acquire)))
         (cluster-epoch . ,new-ep)))))
+
+;; MoE Hot-Expert Affinity + KV Cost-Aware Placement (`REQ-ANIP-5`, Wave D3):
+;; Strictly filters by `worker-admitted?` (`Audit0ULP` fail-closed + `cluster-epoch`),
+;; then scores each candidate by `estimate-worker-placement-ms + cold_misses * cold-expert-ms`.
+;; Returns `(values worker aff-hit? spilled? eff-parent ce total-ms cold-misses warm-overlap)`.
+(def (select-worker-expert-aware! (cs : cluster-state)
+                                  (session-id :? :string)
+                                  (parent-sid :? :string)
+                                  (prefix-tokens : :fixnum)
+                                  (branch-count : :fixnum)
+                                  (per-slot-queue-ms : :flonum)
+                                  (prefill-ms-per-tok : :flonum)
+                                  (expert-ids : :list)
+                                  (cold-expert-ms : :flonum)
+                                  (require-0ulp? : :boolean))
+  (using (s cs :- cluster-state)
+    (let* ((req-bm (expert-bitmap-from-ids expert-ids 256))
+           (adir   (cluster-affinity-directory s)))
+      (do-with-lock s.mu
+        (let* ((ce        (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+               (lookup    (or parent-sid session-id))
+               (pinned    (and lookup (hash-get s.affinity lookup)))
+               (pinned-id (and pinned (fx= (cdr pinned) ce) (car pinned)))
+               (eligible  (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
+          (if (null? eligible)
+            (begin
+              (when require-0ulp?
+                (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+              (values #f #f #f #f ce 0.0 0 0))
+            (let ((base-map (make-hash-table))
+                  (hit-map  (make-hash-table))
+                  (w-map    (make-hash-table))
+                  (nids     '()))
+              (for-each
+                (lambda (w)
+                  (let* ((nid  (cluster-worker-node-id w))
+                         (hit? (and pinned-id (equal? nid pinned-id) #t)))
+                    (let-values (((tot _q _pf _br)
+                                  (estimate-worker-placement-ms
+                                    w hit? prefix-tokens branch-count
+                                    per-slot-queue-ms prefill-ms-per-tok)))
+                      (hash-put! base-map nid tot)
+                      (hash-put! hit-map nid hit?)
+                      (hash-put! w-map nid w)
+                      (set! nids (cons nid nids)))))
+                eligible)
+              (let-values (((best-id best-sc best-cold best-ov)
+                            (select-expert-affinity-node
+                              adir (reverse nids) req-bm cold-expert-ms
+                              (lambda (nid) (hash-get base-map nid)))))
+                (let* ((bw       (:- (hash-get w-map best-id) cluster-worker))
+                       (bhit?    (and (hash-get hit-map best-id) #t))
+                       (spilled? (and pinned-id (not bhit?) #t)))
+                  (when bhit?
+                    (atomic-fxbox-fetch-add! (cluster-worker-affinity-b bw) 1 (memory-order relaxed))
+                    (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
+                  (when spilled?
+                    (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
+                  (values bw bhit? spilled? (if bhit? parent-sid #f)
+                          ce best-sc best-cold best-ov))))))))))
+
+;; Partitioned Remote Fact-Retraction Routing (`REQ-ANIP-4`, Wave D3):
+;; Routes binary `['fact-retract roots auto-abort?]` frames STRICTLY to healthy
+;; nodes subscribed to `roots` (or hosting `opaque-top? = #t` continuations).
+;; Unrelated healthy nodes and dead nodes receive ZERO frames!
+(def (route-fact-retraction-partitioned! (cs : cluster-state)
+                                         (roots : :list)
+                                         (auto-abort? : :boolean := #f))
+  => :list
+  (using (s cs :- cluster-state)
+    (let* ((tdir       (cluster-topic-directory s))
+           (ws         (do-with-lock s.mu (filter worker-healthy? s.workers)))
+           (healthy-n  (length ws))
+           (target-ids (if (null? roots) '() (topic-directory-targets tdir roots)))
+           (targets    (filter (lambda (w) (member (cluster-worker-node-id w) target-ids)) ws))
+           (sent-n     (length targets))
+           (sup-n      (fxmax 0 (fx- healthy-n sent-n)))
+           (replies    (make-vector sent-n #f)))
+      (topic-directory-record-dispatch! tdir sent-n healthy-n)
+      (when (fx> sent-n 0)
+        (let ((do-send
+               (lambda ()
+                 (with-actor-nursery
+                   (lambda (an)
+                     (let lp ((ts targets) (i 0))
+                       (when (pair? ts)
+                         (let ((w (car ts)) (idx i))
+                           (nursery-spawn-actor/name an (list 'kont-fact-retract (cluster-worker-node-id w))
+                             (lambda ()
+                               (let ((nid (cluster-worker-node-id w)))
+                                 (vector-set! replies idx
+                                   (with-catch
+                                     (lambda (e)
+                                       (mark-worker-down! s nid)
+                                       `((node-id . ,nid) (error . ,(error-message e))))
+                                     (lambda ()
+                                       (let ((r (engine-actor-call
+                                                  (cluster-worker-peer w)
+                                                  ['fact-retract roots auto-abort?]
+                                                  timeout: 10.0)))
+                                         (cons (cons 'node-id nid) (if (list? r) r `((reply . ,r))))))))))))
+                         (lp (cdr ts) (fx+ i 1)))))))))
+          (if s.actor-host
+            (parameterize ((current-actor-host s.actor-host)) (do-send))
+            (do-send))))
+      `((roots . ,roots)
+        (healthy-workers . ,healthy-n)
+        (routed-frames . ,sent-n)
+        (suppressed-frames . ,sup-n)
+        (target-nodes . ,(map cluster-worker-node-id targets))
+        (replies . ,(vector->list replies))))))
 
 ;; Cross-Node Distributed Parallel SRFI-226/230 Tree-Race with
 ;; Fail-Closed Audit0ULP Shard Custody, Unique SRFI-230 Atomic CAS Winner,
