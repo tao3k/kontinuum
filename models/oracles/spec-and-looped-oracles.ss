@@ -8,7 +8,7 @@
 ;;; NaN-Safe Masked Argmax (`models/oracles/spec-and-looped-oracles.ss`,
 ;;; `Kontinuum.Runtime.SmpSpecCoexecAndCudaLoopedSelective`).
 ;;;
-;;; Zero C FFI and zero `:clan/poo/*` imports so every oracle compiles cleanly
+;;; Pure Scheme typed AOT module (zero C FFI) so every oracle compiles cleanly
 ;;; under both Yuanxu PBT mounts and AOT True-SMP `kontinuum-serve`.
 
 (import :tao3k/kontinuum/models/oracles/core-oracles)

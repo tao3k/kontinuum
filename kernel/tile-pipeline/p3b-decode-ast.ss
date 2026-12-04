@@ -10,7 +10,7 @@
 ;;;   `threadgroup_barrier` 1-simdgroup (`1sg_8x16` / `1sg_8x8`) Q4_0 & FP16
 ;;;   GEMM, fused Gate+Up+SwiGLU, and single-pass fused QKV kernels.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

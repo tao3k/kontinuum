@@ -19,7 +19,7 @@
 ;;;     9. `kont_msl_looped_mixer_combine_0ulp`
 ;;;    10. `kont_msl_looped_cd_hidden_0ulp`
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

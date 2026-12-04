@@ -19,7 +19,7 @@
 ;;;        - `ptq1_b1_swiglu_nr4` (optional UpBias)
 ;;;        - `ptq1_b1_multi_nr4`
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP ready).
+;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

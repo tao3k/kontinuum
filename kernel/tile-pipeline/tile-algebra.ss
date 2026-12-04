@@ -16,7 +16,7 @@
 ;;;   -> 5 x 3 x 4 = 60 valid zero-boilerplate Apple Silicon MSL kernels, ALL
 ;;;      verified to compile cleanly on live Apple Metal (`MTLDevice`).
 ;;;
-;;; Strictly zero `:clan/poo/*` imports so this module compiles directly into
+;;;   Typed AOT compiled module so it links directly into
 ;;; AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
 ;;; by open POO C4 prototypes in `kernel/tile-pipeline/objects.ss`.
 

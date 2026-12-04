@@ -6,7 +6,7 @@
 ;;; Split-SoA 2-Bit Ternary (`Q2T`), Hybrid Gated DeltaNet 64B Slab Layout,
 ;;; and Fail-Closed Compute DAG Custody (`Kontinuum.Runtime.SmpTokenizerAndCudaQ2tGdn`).
 ;;;
-;;; Strictly zero `:clan/poo/*` imports so this module compiles both under
+;;;   Typed AOT compiled module so it runs uniformly under
 ;;; Yuanxu typed-module mounts / PBT suites and directly into AOT True-SMP
 ;;; `kontinuum-serve`.
 

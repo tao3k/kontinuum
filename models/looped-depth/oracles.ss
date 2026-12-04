@@ -6,7 +6,7 @@
 ;;; Algebraic Kernel Lowering Descriptor for `Looped-Qwen3.8-27B` + `PTQ1_0`
 ;;; (`1.75` bpw) + Blockwise Signed FWHT Hadamard (`models/looped-depth/oracles.ss`).
 ;;;
-;;; Zero `:clan/poo` dependency so this Single Source of Truth compiles cleanly
+;;; Typed AOT Single Source of Truth compiling cleanly
 ;;; into BOTH the Yuanxu `Models.looped-depth` mount AND AOT True-SMP binaries!
 
 (export looped-27b-memory-budget-mb

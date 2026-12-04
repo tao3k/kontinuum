@@ -13,7 +13,7 @@
 ;;;   - `shader-bundles-quant` (4 headers: Dequant-Traits/Quant-Ext/Fused-Ext/Fused-P3)
 ;;;   - `shader-bundles-mla`   (4 headers: MLA-MoE/MoE-Router/MLA-AMX/MoE-Fused)
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./shader-bundles-ptq1.ss"

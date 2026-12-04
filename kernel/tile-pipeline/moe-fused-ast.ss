@@ -15,7 +15,7 @@
 ;;;         3. `kont_msl_moe_grouped_amx_8x64_<dt>` (10 weight dtypes)
 ;;;         4. `kont_msl_moe_canonical_reduce_rmsnorm_0ulp`
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

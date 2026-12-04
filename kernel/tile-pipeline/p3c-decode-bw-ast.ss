@@ -13,7 +13,7 @@
 ;;; (`q4_clamp_h4`, `q4_unpack_h4`) and `shaders_p3b_decode.h`
 ;;; (`struct FusedQkvParams`), so assembled with `omit-std-header? = #t`.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

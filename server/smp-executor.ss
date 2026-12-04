@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Three-Lane Zero-POO AOT Scheme Concurrency & Delimited-Continuation
+;;; Unified Three-Lane POO-lowered AOT Scheme Concurrency & Delimited-Continuation
 ;;; Executor (`server/smp-executor.ss`, ADR-0059 Priority #1 Stage X-1):
 ;;;
 ;;;   Consolidates all Scheme concurrent execution behind ONE POO-governed facade
@@ -26,7 +26,7 @@
 ;;;       layer-slice suspend/resume, and 92% hard-watermark memory-pressure
 ;;;       fiber preemption cleanly in Scheme with zero C control-flow state.
 ;;;
-;;;   Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/channel
         :std/sync/completion

@@ -11,7 +11,7 @@
 ;;;        hydration (`kv-disk-restore-prefix!`) with immediate HBM re-pinning.
 ;;;     2. Lockstep coalesced multi-sequence GPU wave feedback prefill across
 ;;;        all active multi-turn RLVR trajectories (0-ULP batch-invariant).
-;;;   Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena

@@ -76,7 +76,7 @@ Public ABI:
 
 * 3. Scheme SRFI-226 Delimited-Continuation Control Plane (=server/layer-slice-continuation.ss=)
 
-Zero-POO AOT module (=387 L=, zero =:clan/poo/*=, zero =Any=/:t, zero =(thread-sleep!=)
+POO-lowered AOT module (=387 L=, zero =:clan/poo/*=, zero =Any=/:t, zero =(thread-sleep!=)
 built directly on Stage X-1's =server/smp-executor.ss= Lanes B & C and
 =server/memory-governor.ss=:
 

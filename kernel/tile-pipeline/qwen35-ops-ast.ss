@@ -11,7 +11,7 @@
 ;;;     2. `stage-gpu-qwen35-sigmoid-gate-0ulp` (`qwen35_sigmoid_gate_0ulp`)
 ;;;     3. `stage-gpu-qwen35-gdn-v-perm-0ulp`   (`qwen35_gdn_v_perm_0ulp`)
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP ready).
+;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

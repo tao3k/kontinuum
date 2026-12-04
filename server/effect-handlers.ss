@@ -17,7 +17,7 @@
 ;;;   - Nested handlers automatically delegate unhandled effects upward to outer
 ;;;     scopes, and handlers execute in the outer dynamic scope (zero self-recursion).
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control)

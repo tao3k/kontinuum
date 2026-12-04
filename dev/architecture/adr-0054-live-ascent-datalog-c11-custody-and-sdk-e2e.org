@@ -45,7 +45,7 @@ remained:
 * Decision
 
 ** 1. Cached Live Embedded Gerbil-Ascent Semi-Naive Datalog in =kontinuum-serve=
-- Reconciled cleanly onto the zero-POO
+- Reconciled cleanly onto the POO-lowered AOT
   [[file:../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
   (which wires 5-rule semi-naive =:gerbil-ascent/program/api= Datalog into
   [[file:../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]] for

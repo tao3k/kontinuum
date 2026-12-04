@@ -9,7 +9,7 @@
 ;;;   `SparseLmHeadParams` and eliminates C++ 2D array-reference helpers via
 ;;;   compile-time hygienic `gpu-dsl-stmts` combinators.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

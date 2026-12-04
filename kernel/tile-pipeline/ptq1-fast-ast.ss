@@ -14,7 +14,7 @@
 ;;;     - `ptq1_amx_fused_swiglu_64x32_tglut_dirA`   (slot 113, 64x32 Direct-A AMX)
 ;;;     - `ptq1_amx_64x64_tglut_dirA`                (slot 114, 64x64 Direct-A AMX)
 ;;;   Consumed directly by `:clan/poo/mop`'s `gpu-kernel-pipeline` long method
-;;;   combination (`mop-pipeline.ss`) AND zero-POO AOT `server/kernel-staging.ss`.
+;;;   combination (`mop-pipeline.ss`) AND POO-lowered AOT `server/kernel-staging.ss`.
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast
@@ -407,7 +407,7 @@
              (set! (ref C (+ (* (call ulong (+ b0 r)) (call ulong (field p N))) (call ulong (+ n0 c)))) (ref sOut idx)))))))))
 
 ;;; =========================================================================
-;;; 4. Thin Zero-POO AOT Entrypoints (Same Atomic Stages as MOP Pipeline)
+;;; 4. Thin POO-lowered AOT Entrypoints (Same Atomic Stages as MOP Pipeline)
 ;;; =========================================================================
 
 (def (%pf-finalize op fn-name k-dim includes helpers params body)

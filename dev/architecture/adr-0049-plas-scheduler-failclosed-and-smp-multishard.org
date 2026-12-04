@@ -22,7 +22,7 @@ Kontinuum's fast-path C11 RadixTree prefix cache and Autellix PLAS (Program-Leve
    - Enforced fail-closed duplicate active =prog_id= rejection in =kont_plas_submit=, strict lexicographic total order =(attained_tokens, arrival_step, prog_id)= under PLAS (and =(arrival_step, prog_id)= under FIFO), saturating =attained_tokens= at =UINT32_MAX=, and 64-bit overflow guards in =run_plas_sim_p95=.
    - Added lock-free stateless =kont_plas_step_arrays= (=csrc/core/scheduler.c=, =csrc/include/kont_abi.h=, bounds-checked =c-kont-plas-step-arrays= in =csrc/ffi-verify.ss=) with stack scratch for =n_progs <= 1024=.
 2. *Pure-Scheme Oracle & Persistent-Pool Multi-Shard True-SMP*:
-   - Extended zero-POO =models/oracles/spec-batch-oracles.ss= with =oracle-plas-step=.
+   - Extended POO-lowered AOT =models/oracles/spec-batch-oracles.ss= with =oracle-plas-step=.
    - Added adaptive =smp-parallel-plas-schedule-shards!= and =smp-parallel-plas-waves-count= in =server/smp-prep.ss=, scheduling independent tenant queues concurrently across =ensure-default-smp-pool!= with disjoint flat =out_picked_u32= slices.
 3. *Day-1 Interface-Mounted Four-Pillar Formal Assurance*:
    - *CBMC #29* (=dev/proofs/cbmc/plas-scheduler-c11/harness.c=, 4 negative mutants: =MUTANT_PLAS_ALLOW_DUP_PROG=, =MUTANT_PLAS_ATTN_WRAP=, =MUTANT_PLAS_WRONG_ORDER=, =MUTANT_RADIX_U64MAX_UNEVICTABLE=) -> *29 CBMC harnesses*.

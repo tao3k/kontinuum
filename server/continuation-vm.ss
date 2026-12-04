@@ -19,7 +19,7 @@
 ;;;
 ;;; Formal grounding: `Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr`
 ;;; (Lean 4 Theorems 1, 2, 6 + Quint `composable_continuation_program_and_plan_ir`).
-;;; Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/control
         :std/sync/atomic

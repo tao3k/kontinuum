@@ -5,7 +5,7 @@
 ;;; Continuation-VM Branch Tuple, Telemetry Counters & Core Branch Primitives
 ;;; (`server/continuation-vm-branches.ss`). Extracted from `server/continuation-vm.ss`
 ;;; to keep every server module strictly well below the 1,000-line structural ceiling.
-;;; Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/control
         :std/sync/atomic

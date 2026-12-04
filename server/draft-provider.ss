@@ -18,7 +18,7 @@
 ;;; closes BUG E): returns exact `(values frontier n-branches drafted-nodes provider-id)`
 ;;; where `drafted-nodes = max(0, committed-nodes - 1)` (`0` on root-only fallback).
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena

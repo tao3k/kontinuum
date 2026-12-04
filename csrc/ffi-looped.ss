@@ -139,7 +139,7 @@
     (c-kont-profile-bundle-active-generation () unsigned-int32 "kont_profile_bundle_active_generation")
     (c-kont-profile-bundle-rollback-count    () unsigned-int32 "kont_profile_bundle_rollback_count")
     (c-kont-profile-bundle-reset             () void "kont_profile_bundle_reset")
-    ;; Compiled Flat Speculation Policy (ADR-0072: zero-POO C11 execution plane)
+    ;; Compiled Flat Speculation Policy (ADR-0072: POO-lowered C11 execution plane)
     (c-kont-spec-policy-install-u32          (scheme-object unsigned-int32 unsigned-int64) int32 "kont_spec_policy_install_u32_shim")
     (c-kont-spec-policy-active-digest        () unsigned-int64 "kont_spec_policy_active_digest")
     (c-kont-spec-policy-active-generation    () unsigned-int32 "kont_spec_policy_active_generation")

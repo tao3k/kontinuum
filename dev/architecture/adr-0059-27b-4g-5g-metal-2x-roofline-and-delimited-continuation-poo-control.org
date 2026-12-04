@@ -178,7 +178,7 @@ the canonical contract-first POO pattern that Stage X extends:
   Every profile axis is a plain declarative POO prototype (=ModelConfig.=,
   =HardwareConfig.=, =KernelDispatchConfig.=, =ServingConfig.=, =ProfileBundle.=)
   validated by an explicit =:clan/poo/types/object-contract= =ObjectContract.=
-  and lowered into a zero-POO AOT typed struct (=compiled-runtime-profile=).
+  and lowered into a POO-lowered AOT typed struct (=compiled-runtime-profile=).
 - *Zero-C Model Onboarding (=models/profile/= + =models/qwen35/objects.ss=)*:
   One 38-line POO object (=Qwen35Profile. @ [HybridDeltaNetGQASpec. ModelProfile.]=)
   simultaneously satisfies =ModelSpecContract=, =ModelProfileContract=, and
@@ -208,7 +208,7 @@ the canonical contract-first POO pattern that Stage X extends:
 ** 5.1 Contract-First POO Axis (=ConcurrencyProfileContract= / =ConcurrencyConfig.=)
 
 Extends =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= using
-the exact =ObjectContract.= + zero-POO AOT lowering pattern of P2:
+the exact =ObjectContract.= + POO-lowered AOT lowering pattern of P2:
 
 | Slot | Domain / Default | Hot-Swappable? | Governs |
 |------+------------------+----------------+---------|
@@ -227,7 +227,7 @@ the exact =ObjectContract.= + zero-POO AOT lowering pattern of P2:
 
 ** 5.2 Exact Three-Lane Unified Scheme Concurrency Architecture
 
-All Scheme concurrent execution converges behind *one* zero-POO AOT facade
+All Scheme concurrent execution converges behind *one* POO-lowered AOT facade
 (=runtime/concurrency/executor.ss= or =server/smp-executor.ss=) fed by
 =compiled-concurrency-policy= lowered from =ConcurrencyConfig.=:
 
@@ -338,7 +338,7 @@ To prevent merge churn across the three active work sessions on
      =MemoryEnvelopeContract= (=MemoryEnvelopeConfig.=) to
      =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= and
      =server/runtime-profile.ss=.
-  2. Introduce unified zero-POO AOT =server/smp-executor.ss= (Lanes A/B/C) and
+  2. Introduce unified POO-lowered AOT =server/smp-executor.ss= (Lanes A/B/C) and
      migrate all 6 fragmented SMP/IO modules + =server/memory-governor.ss= onto
      the single POO-compiled runtime policy (eliminating scattered env/magic
      constants, with zero edits to =csrc/backends/*= or =kernel/tile-pipeline/*=).
@@ -363,7 +363,7 @@ To prevent merge churn across the three active work sessions on
 
 ** 8.1 Stage XI-A: Closed-Loop POO Online Self-Tuning & SRFI-226 =hard(92%)= Preemption
 
-- Implemented zero-POO AOT =server/online-profile-tuner.ss= (=408L=, zero
+- Implemented POO-lowered AOT =server/online-profile-tuner.ss= (=408L=, zero
   =:clan/poo/*=, zero =Any=/:=t=, zero =(thread-sleep!=) wired into
   =server/scheduler-core.ss= (=632L=) and =server/metrics-routes.ss= (=348L=):
   - *Closed-loop POO regime controller* (=online-profile-tuner-tick!=): tracks

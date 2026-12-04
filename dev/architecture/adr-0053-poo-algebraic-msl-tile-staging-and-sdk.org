@@ -29,7 +29,7 @@ Two high-leverage gaps remained for Stage III (Priority 4):
    Gerbil-POO C4 prototype composition with an algebraic 4-axis S-expr AST
    synthesizer turns $O(D \cdot A \cdot E \cdot T)$ kernel authoring into
    $O(D + A + E + T)$ orthogonal descriptors --- while still respecting
-   Kontinuum's strict AOT True-SMP zero-POO server build boundary and
+   Kontinuum's strict AOT True-SMP POO-lowered AOT server build boundary and
    fail-closed =Audit0ULP= / 32 KiB threadgroup SRAM gates.
 2. *Zero-Scheme External Developer Ingress (Charter Priority 4)*:
    External coding agents (Claude Code / OpenCode) and RLVR/GRPO post-training
@@ -41,7 +41,7 @@ Two high-leverage gaps remained for Stage III (Priority 4):
 * Decision
 
 ** 1. Dual-Layer Algebraic 4-Axis MSL Tile Staging (=D x A x E x T=)
-1. *Zero-POO AOT Core Algebra*
+1. *POO-lowered AOT Core Algebra*
    ([[file:../../kernel/tile-pipeline/tile-algebra.ss][kernel/tile-pipeline/tile-algebra.ss]]):
    Compiles into BOTH AOT True-SMP =kontinuum-serve= (zero =:clan/poo/*=
    imports) and host Gerbil v0.19. Defines 4 orthogonal axes from 12 core

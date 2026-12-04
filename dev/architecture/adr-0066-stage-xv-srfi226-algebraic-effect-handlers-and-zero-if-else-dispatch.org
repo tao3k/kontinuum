@@ -34,7 +34,7 @@ Although Stages X--XIV introduced SRFI-226 Delimited Continuations in Lane C
 
 ** 2.1 First-Class SRFI-226 Deep Algebraic Effect Handler Substrate (=server/effect-handlers.ss=)
 
-Introduce a zero-POO, zero-=:t=, lock-free one-shot CAS-guarded deep algebraic
+Introduce a POO-lowered AOT, zero-=:t=, lock-free one-shot CAS-guarded deep algebraic
 effect handler runtime built directly on =call-with-control-prompt= and
 =shift-to-control-prompt= (=runtime/concurrency/control.ss=):
 

@@ -21,7 +21,7 @@
 ;;;      FP16 magic unpack (`q2t_u8_to_h4(x) * s`, statically free of FP16
 ;;;      catastrophic cancellation) into `simdgroup_float8x8` AMX tiles.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports so this module compiles directly into
+;;;   Typed AOT compiled module so it links directly into
 ;;; AOT True-SMP `kontinuum-serve`.
 
 (import "./msl-staging.ss"

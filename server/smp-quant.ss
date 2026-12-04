@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Modular Zero-POO Persistent-Pool True-SMP Multi-Row Quantization &
+;;; Modular POO-lowered AOT Persistent-Pool True-SMP Multi-Row Quantization &
 ;;; Dequantization Kernels (ADR-0050).
 ;;;
 ;;; Dispatches disjoint row slices `[lo, hi)` across the persistent zero-alloc
@@ -10,7 +10,7 @@
 ;;; kernels (`kont_dtype_quant_mxfp4_rows_f32` and `kont_dtype_dequant_rows_f32`),
 ;;; ensuring 100% bit-exact parity across `W=1` and `W>=2` with zero heap churn.
 ;;;
-;;; Strictly ZERO `:clan/poo` dependency so this module compiles identically
+;;; Strictly Typed AOT module compiling identically
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic

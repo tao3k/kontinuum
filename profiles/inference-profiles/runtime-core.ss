@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Zero-POO AOT Profile Framework Core (`profiles/inference-profiles/runtime-core.ss`):
+;;; POO-lowered AOT Profile Framework Core (`profiles/inference-profiles/runtime-core.ss`):
 ;;;   Pure typed Gerbil records, Band-5 monotonic governance floor, SSM memory
 ;;;   budget derivation, ordered fail-closed kernel dispatch selection, canonical
 ;;;   FNV-64 bundle digesting, and machine-introspectable tunable slot schemas.
@@ -10,7 +10,7 @@
 ;;;   Mirrors `dev/proofs/lean/ProfileDrivenModelKernelFramework.lean` &
 ;;;   `dev/proofs/quint/profile-driven-model-kernel-framework/` bit-for-bit.
 ;;;
-;;;   Strictly ZERO `:clan/poo/*` imports so this module compiles directly into
+;;;   Typed AOT compiled module so it links directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
 ;;;   by the open C4 self-tuning config system in `configs.ss`.
 

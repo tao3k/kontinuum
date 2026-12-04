@@ -13,7 +13,7 @@
 ;;;      (`2,320 B <= 49,152 B`) & FastCommodity Split-SoA `Q8_0` GDN State
 ;;;      (`17/64` byte compression = 3.76x) + Scheme DAG Bits 25--26 Oracles.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports and strictly concrete types so this
+;;; Strictly concrete v0.19 types so this
 ;;; module compiles cleanly into both Yuanxu host tests and True-SMP AOT binaries.
 
 (export +oracle-fp8-max-block-dim+

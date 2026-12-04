@@ -5,7 +5,7 @@
 ;;; Pure-Scheme Reference Oracles for Coalesced Speculative Batch Packing &
 ;;; Prefix-Block Merkle LCP Admission (ADR-0046).
 ;;;
-;;; Strictly ZERO `:clan/poo` dependency so this module compiles identically
+;;; Strictly Typed AOT module compiling identically
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
 (export oracle-spec-batch-pack-wave

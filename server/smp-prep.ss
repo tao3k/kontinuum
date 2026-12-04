@@ -17,7 +17,7 @@
 ;;;   4. Multi-request pure-Scheme reference oracle evaluation & checksum
 ;;;      (`smp-parallel-eval-oracles`).
 ;;;
-;;; Zero `:clan/poo` dependency so this module compiles cleanly into BOTH
+;;; Typed AOT module compiling cleanly into BOTH
 ;;; Yuanxu test suites AND AOT True-SMP `gsc -O` binaries.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic

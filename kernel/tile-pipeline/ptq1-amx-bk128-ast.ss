@@ -13,7 +13,7 @@
 ;;;     3. `kont_msl_ptq1_amx_half_64x64`
 ;;;     4. `kont_msl_ptq1_amx_half_64x64_dirA`
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

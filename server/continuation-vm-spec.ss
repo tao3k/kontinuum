@@ -20,7 +20,7 @@
 ;;;   3. `vm-srfi226-fork-plan`: delimited-continuation (`%vm-fork-prompt-tag`)
 ;;;      zero-recompute counterfactual top-K selection on top-2 logprob margin drop.
 ;;;
-;;; Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
         :std/net/http/server

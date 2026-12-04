@@ -11,15 +11,19 @@ This document is the *binding coding style specification* for writing Gerbil-POO
 prototypes, contracts, and =:clan/poo/mop= generic dispatch across Kontinuum
 (Layer B of [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]]).
 
-Kontinuum enforces a strict *Three-Plane Boundary* so declarative meta-programming
-never leaks runtime overhead into the token loop and hot-path code never
-accumulates scattered magic numbers:
+Kontinuum is a *POO-first* architecture: Gerbil-POO (=:clan/poo/object=,
+=:clan/poo/mop=, =ObjectContract.=) is the primary modeling, composition,
+extensibility, and verification substrate across the entire system (including
+the True-SMP server toolchain, which ships =:clan/poo/*= in =.gerbil/smp-home/lib=).
+To combine full POO meta-programming power with zero per-token runtime overhead,
+Kontinuum separates *declarative POO composition* from *POO-lowered compiled
+execution snapshots*:
 
-| Plane | Scope | Allowed Mechanism | Forbidden Patterns |
-|-------+-------+-------------------+--------------------|
+| Plane | Scope | Recommended Mechanism | Anti-Patterns to Avoid |
+|-------+-------+-----------------------+------------------------|
 | *Plane 1 — Single-Source ABI & Limits* | =compiler/abi/*-tables.ss=, =dev/codegen/*-gen.ss=, =csrc/include/*_gen.h= | Declarative Scheme tables generating both C11 =_Static_assert= headers and Scheme =defsyntax= constants | Duplicating numeric constants by hand across C11 and Scheme |
-| *Plane 2 — Declarative Profiles, Contracts & MOP* | =profiles/=, =models/*/=, =compiler/=, =kernel/tile-*/=, =interface.ss=, =types.ss= | Native POO =(.def (Name @ Proto.) ...)=, prototype method slots, =:clan/poo/mop= =.defgeneric= / =.defmethod= / =.new/checked=, =ObjectContract.= | Redundant =def*-*= wrapper macros, ad-hoc external =if/cond= dispatch tables over POO fields, =Any= / untyped slots |
-| *Plane 3 — Zero-POO AOT Hot Path & C11 Substrate* | =server/*.ss=, =bin/kontinuum-serve.ss=, =csrc/= | Gerbil v0.19 =defstruct ... final: #t=, =using=, checked =:= / =:~= / ===>=, flat C11 atomic policy structs (=kont_spec_policy_t=) | Importing =:clan/poo/*= inside =server/= hot loops, calling =.get=/=.call= per wave or per token |
+| *Plane 2 — First-Class POO Prototypes, Contracts & MOP* | =profiles/=, =models/*/=, =compiler/=, =kernel/tile-*/=, =server/= controllers, =interface.ss=, =types.ss= | Native POO =(.def (Name @ Proto.) ...)=, self-bound method slots, memoized computed slots, =:clan/poo/mop= =.defgeneric= / =.defmethod= / =.new/checked=, =ObjectContract.= | Redundant =def*-*= wrapper macros, ad-hoc external =if/cond= dispatch tables over POO fields, =Any= / untyped slots, or artificially avoiding POO where dynamic extensibility helps |
+| *Plane 3 — POO-Lowered Compiled Execution Snapshots & C11/Metal ABI* | Per-wave/per-token inner loops in =server/*.ss= & =csrc/= | Gerbil v0.19 =defstruct ... final: #t= compiled snapshots lowered once from POO prototypes (or generation-checked O(1) CLOS caches), =using=, checked =:= / =:~= / ===>=, flat C11 atomic policy structs (=kont_spec_policy_t=) | Uncached dynamic slot lookup or allocation inside tight per-token/per-wave inner loops (lower once via =.lower= or cache by CLOS generation instead) |
 
 * 2. Core Rule 1: Native POO Prototypes — No Redundant Wrapper Macros
 
@@ -237,19 +241,23 @@ Pair every domain prototype with:
   Every open-world prototype contract must therefore declare real domain
   invariant constraints rather than empty structural bags.
 
-* 5. Core Rule 4: Zero-POO Lowering & Formal Contract Alignment
+* 5. Core Rule 4: POO-Lowered Compiled Snapshots & Formal Contract Alignment
 
-Every Plane-2 POO prototype that governs Plane-3 execution *must* provide a
-deterministic =.lower= method producing a flat Gerbil v0.19 =defstruct ... final: #t=
-descriptor (and, where C11 reads the policy, an FNV-64 signed fixed-size C11
-struct installed via atomic generation swap):
+Every Plane-2 POO prototype that governs tight inner-loop or native C11/Metal
+execution *should* provide a deterministic =.lower= method producing a flat
+Gerbil v0.19 =defstruct ... final: #t= compiled snapshot (and, where C11 reads
+the policy, an FNV-64 signed fixed-size C11 struct installed via atomic
+generation swap). Where open CLOS extensibility is also needed on a warm path,
+use a generation-checked O(1) CLOS dispatch cache (checking
+=clos-generic-generation=) so unspecialized paths run at direct speed while
+=.defmethod= extensions take effect automatically:
 
 #+begin_example
   Plane 1: compiler/abi/spec-tables.ss (+spec-limit-specs+)
                |                              |
        [spec-gen.ss]                  [defsyntax]
                v                              v
-     kont_spec_limits_gen.h        spec-profile.ss (Zero-POO AOT)
+     kont_spec_limits_gen.h        spec-profile.ss (Compiled AOT Record)
                ^                              ^
                |         Plane 2              | (.lower / .admit)
                |   SpeculationProfile.        |
@@ -258,7 +266,7 @@ struct installed via atomic generation swap):
                |   + .new/checked             |
                |                              v
                +------> [kont_spec_policy_t] <- runtime-profile.ss
-                       Plane 3 (Zero-POO Hot Path & C11)
+                 Plane 3 (POO-Lowered Compiled Snapshot & C11 ABI)
 #+end_example
 
 * 6. Checklist Before Submitting Any POO/MOP Change
@@ -271,8 +279,9 @@ struct installed via atomic generation swap):
        and multi-argument dispatch with CLOS =.defgeneric= + =.defmethod=?
 4. [ ] Does construction-time admission use =ObjectContract.= + =.new/checked=
        (with both positive and fail-closed negative tests)?
-5. [ ] Is Plane 3 (=server/*.ss= hot paths and =csrc/=) 100% free of
-       =:clan/poo/*= imports and runtime hash lookups?
+5. [ ] Do per-token/per-wave inner loops consume POO-lowered compiled snapshots
+       (or generation-checked O(1) CLOS caches) instead of uncached per-token
+       slot allocation, without banning POO from setup, control, or codegen?
 6. [ ] Are all ABI bounds generated from a single Scheme table in
        =compiler/abi/*-tables.ss=?
 7. [ ] Have all positive and fail-closed negative contract/MOP assertions been

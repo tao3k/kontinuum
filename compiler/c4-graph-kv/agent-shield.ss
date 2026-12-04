@@ -20,7 +20,7 @@
 ;;;   Tier-3 Merkle Disk KV-Cartridges directly.
 ;;;
 ;;;   Imports ONLY `:tao3k/kontinuum/compiler/c4-graph-kv/core` (zero FFI,
-;;;   zero `:std/net`, zero `:clan/poo`, strictly zero `Any` / `:t` types).
+;;;   zero `:std/net`, strictly zero `Any` / `:t` types).
 
 (import :tao3k/kontinuum/compiler/c4-graph-kv/core)
 

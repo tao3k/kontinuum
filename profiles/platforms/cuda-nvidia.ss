@@ -6,7 +6,7 @@
 ;;; (`profiles/platforms/cuda-nvidia.ss`):
 ;;;   Canonical owner of all NVIDIA CUDA dispatch rules, hardware profiles, and
 ;;;   pure immutable kernel profile overlays (zero mutable registries, zero
-;;;   imperative loaders, zero `:clan/poo/*`, AOT True-SMP ready).
+;;;   imperative loaders, POO-lowered AOT True-SMP ready).
 
 (import :tao3k/kontinuum/profiles/inference-profiles/profile-records
         :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)

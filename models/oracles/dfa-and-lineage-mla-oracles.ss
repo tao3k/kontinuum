@@ -6,7 +6,7 @@
 ;;; Decoding, CUDA Bounded-SMEM Lineage-Batched Flash-MLA (DAG Bit 27), and
 ;;; Frontier Safetensors MLA/SSM/FP8 Checked Span Validation.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports so this module compiles both under
+;;;   Typed AOT compiled module so it runs uniformly under
 ;;; Yuanxu host PBT suites and directly into AOT True-SMP `kontinuum-serve`.
 
 (export +oracle-dfa-max-states+

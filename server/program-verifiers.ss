@@ -8,7 +8,7 @@
 ;;;   verifiers (`sqlite3 :memory:` and isolated `python3 -I -S` unittests
 ;;;   gated behind `KONTINUUM_ALLOW_EXTERNAL_VERIFIER=1`) concurrently across
 ;;;   persistent Gambit-SMP P-core workers (`ensure-default-smp-pool!`).
-;;;   Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
         :std/os/signal

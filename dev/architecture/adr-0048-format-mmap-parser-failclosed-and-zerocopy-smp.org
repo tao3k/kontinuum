@@ -26,7 +26,7 @@ In addition, ADR-0047's self-reflection identified that =nonnull-char-string= FF
    - Hardened =csrc/formats/gguf.c= (=rd_bytes=, =rd_str=, =rd_str_alloc=, =skip_gguf_value_depth= capped at depth 16, power-of-two =general.alignment=, overflow-safe 3D dimension checks, leak-free error teardown) and =csrc/formats/safetensors_common.c= (overflow-safe =count * elem_bytes= & =rows * cols * sizeof(float)=).
    - Added zero-copy =c-kont-tok-encode-u8-into-s32-off= and the four format validator/hasher FFI bindings in =csrc/ffi-verify.ss=.
 2. *Pure-Scheme Oracles & Zero-Copy Persistent-Pool True-SMP*:
-   - Extended zero-POO =models/oracles/spec-batch-oracles.ss= with =oracle-st-hdr-bounds-valid?=, =oracle-st-shard-filename-safe?=, =oracle-gguf-align-up=, and =oracle-format-fnv64-span-u8=.
+   - Extended POO-lowered AOT =models/oracles/spec-batch-oracles.ss= with =oracle-st-hdr-bounds-valid?=, =oracle-st-shard-filename-safe?=, =oracle-gguf-align-up=, and =oracle-format-fnv64-span-u8=.
    - Added =smp-parallel-tokenize-u8-batch!= (zero-copy =u8vector= slice BPE) and =smp-parallel-hash-tensor-spans!= (parallel FNV-64 tensor-span integrity audit) in =server/smp-prep.ss=.
 3. *Day-1 Interface-Mounted Four-Pillar Formal Assurance*:
    - *CBMC #24* (=dev/proofs/cbmc/format-mmap-parser-c11/harness.c=, 4 negative mutants: =MUTANT_ST_HDR_ADD_WRAP=, =MUTANT_GGUF_CURSOR_ADD_WRAP=, =MUTANT_GGUF_NONPOW2_ALIGN=, =MUTANT_ST_ALLOW_PATH_TRAVERSAL=) -> *24 CBMC harnesses / 86 negative mutants caught*.

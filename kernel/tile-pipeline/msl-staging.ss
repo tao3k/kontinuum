@@ -25,7 +25,7 @@
 ;;;     7. `gdn_v_perm_fwht_f32`: 27B Hybrid-SSM GDN v-head zero-div permute + radix-4 FWHT (`6->4` barriers).
 ;;;     8. `fwht_f32`: 27B FFN (`F=17408`) + GQA (`q_dim=6144`) + embed (`H=5120`, inv=1) radix-4 FWHT.
 ;;;
-;;;   Strictly zero `:clan/poo/*` imports so this module compiles directly into
+;;;   Typed AOT compiled module so it links directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss`.
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/msl-staging-core

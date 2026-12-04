@@ -12,7 +12,7 @@
 ;;;     - Typed built-in and opt-in external verifier specifications
 ;;;     - Pure rollback-coherence & COW prefix-conservation algebra matching
 ;;;       `Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr`
-;;;   Imports ONLY `:std/encoding/json` (zero FFI, zero `:std/net`, zero `:clan/poo`,
+;;;   Imports ONLY `:std/encoding/json` (zero FFI, zero `:std/net`,
 ;;;   strictly zero untyped wildcards).
 
 (import :std/encoding/json)

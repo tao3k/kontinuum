@@ -21,7 +21,7 @@
 ;;;   - Strictly zero sequence/fork leaks (`release-external-draft-req!` called
 ;;;     from `finish-req!` in `server/rollback-engine.ss` + `shutdown-external-draft!`).
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena

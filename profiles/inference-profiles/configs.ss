@@ -13,7 +13,7 @@
 ;;;       slot dispatch and multi-argument CLOS dispatch.
 ;;;     - Construction-time fail-closed `ObjectContract.` enforcement via `.new/checked`
 ;;;       on every axis (`*ProfileClass`).
-;;;     - Zero-POO AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
+;;;     - POO-lowered AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
 
 (import (only-in :clan/poo/object .def .o .@ .cc .call .mix object<-alist)
         (only-in :clan/poo/type define-type Type. element?)
@@ -225,7 +225,7 @@
                 (.@ self require-audit-0ulp?)
                 (.@ self max-sram-bytes)))))
 
-;; Helper lowering validated SpeculationProfile. slots into zero-POO AOT `spec-policy-desc`.
+;; Helper lowering validated SpeculationProfile. slots into POO-lowered AOT `spec-policy-desc`.
 (def (lower-spec-profile-slots sp) => spec-policy-desc
   (overlay-spec-policy
     +spec-policy-gqa-code-edit+

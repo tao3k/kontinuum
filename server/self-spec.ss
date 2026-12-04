@@ -18,7 +18,7 @@
 ;;;         behind multi-pass Looped `T=3` speculative waves.
 ;;;   - Native `:std/actor` (`proto:/kontinuum-spec-actor`) zero-hop actor supervision
 ;;;     with structured `:std/sync/completion` handshake and thread-joined shutdown.
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/actor
         :std/sync/atomic

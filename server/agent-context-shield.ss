@@ -11,7 +11,7 @@
 ;;;       and `c4-receipt` envelopes feeding Global Spine COW sharing,
 ;;;       Single-Flight prefill deduplication, and Tier-3 Disk KV-Cartridges
 ;;;     - Tracks atomic telemetry exposed on `GET /metrics`
-;;;   Zero `:clan/poo`, strictly zero `Any` / `:t` types.
+;;;   Typed AOT hot-path module, strictly zero `Any` / `:t` types.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/compiler/c4-graph-kv/agent-shield

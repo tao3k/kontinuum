@@ -4,7 +4,7 @@
 ;;;
 ;;; Strictly Typed Gerbil-POO Contracts for `Profiles.inference-profiles`
 ;;; (ZERO `Any` / `:t` types). Every profile axis is a declarative POO Config
-;;; constrained by an explicit `ObjectContract.` and lowered to zero-POO AOT.
+;;; constrained by an explicit `ObjectContract.` and lowered to POO-lowered AOT.
 
 (import (only-in :clan/poo/object .cc .o .@ object?)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol String Object List element?)

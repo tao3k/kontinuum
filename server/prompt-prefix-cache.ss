@@ -20,7 +20,7 @@
 ;;;   - Guaranteed zero-leak teardown: wired into `sweep-expired-sessions!` on
 ;;;     both MemoryGovernor pressure reclaim and `SIGTERM` shutdown.
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena

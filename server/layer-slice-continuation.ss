@@ -17,7 +17,7 @@
 ;;;     preemption/resume execute exclusively on Stage X-1's SRFI-226 Delimited-
 ;;;     Continuation Fiber Plane (Lane C, `kont-fiber-scheduler`).
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic

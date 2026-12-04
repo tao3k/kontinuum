@@ -65,7 +65,7 @@
           (check (staged-kernel-spec-bm s-swiglu) => 4)
           (check (staged-kernel-spec-bm s-multi) => 4)))
 
-    (test-case "Stage XVIII/XIX POO MOP-projected profiles match zero-POO AOT platform descriptors bit-for-bit"
+    (test-case "Stage XVIII/XIX POO MOP-projected profiles match POO-lowered AOT platform descriptors bit-for-bit"
       (let* ((mod       (.get Profiles inference-profiles))
              (plat      (.get Profiles platforms))
              (lower-kp  (.get mod lower-kernel-profile))

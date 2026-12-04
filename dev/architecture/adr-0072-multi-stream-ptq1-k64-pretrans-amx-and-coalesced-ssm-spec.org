@@ -143,7 +143,7 @@ policies onto the Three-Plane architecture codified in
      multi-argument CLOS generics (~select-spec-profile-for-arch~,
      ~admit-spec-profile-for-regime~), and construction-time fail-closed
      ~.new/checked~ via ~SpeculationProfileClass~ / ~HybridSsmSpecProfileClass~.
-3. *Plane 3 — Zero-POO AOT Runtime & Atomic Signed C11 Policy*:
+3. *Plane 3 — POO-Lowered Compiled AOT Runtime & Atomic Signed C11 Policy*:
    - ~csrc/include/kont_spec_policy.h~ + ~csrc/core/spec_policy.c~: 48-byte
      double-buffered lock-free atomic ~kont_spec_policy_t~ signed with FNV-64,
      enforcing Lean Thm 9 (~L > 32 => S = 8~, ~<= 8~ SSM checkpoints = ~358.6 MiB <= 512 MiB~).

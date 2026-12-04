@@ -5,7 +5,7 @@
 ;;; Pure-Scheme Executable Reference Oracles for Zero-Copy Container Bounds,
 ;;; Cross-Backend COW Lineage Clustering & CUDA Lineage-GQA DAG Gating
 ;;; (`models/oracles/container-and-lineage-oracles.ss`):
-;;;   Zero `:clan/poo` and zero `Any`/`:t` so this module compiles both under
+;;;   Typed AOT module (zero `Any`/`:t`) compiling both under
 ;;;   Yuanxu typed-module mounts and AOT True-SMP `kontinuum-serve`.
 
 (export +st-max-header-bytes+

@@ -6,7 +6,7 @@
 ;;;   Mirrors `models/qwen35/objects.ss` (`@ [KernelProfile.]` delta inheritance)
 ;;;   for macOS Apple Silicon (M2 Pro / M3 / M4) and NVIDIA CUDA (SM89 / SM90).
 ;;;   Callers mix/extend these objects via `.def` / `.mix` and lower directly into
-;;;   zero-POO AOT `kernel-profile-desc` via `lower-kernel-profile`.
+;;;   POO-lowered AOT `kernel-profile-desc` via `lower-kernel-profile`.
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/profiles/inference-profiles/configs

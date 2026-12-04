@@ -17,7 +17,7 @@
 ;;;   4. Enforces monotone `epoch` verification on every completion token and
 ;;;      fail-closed rejection after idempotent `smp-worker-pool-close!`.
 ;;;
-;;; Zero `:clan/poo` dependency: compiles cleanly into BOTH Yuanxu tests and
+;;; Typed AOT module: compiles cleanly into BOTH Yuanxu tests and
 ;;; AOT True-SMP `dev/build-smp-serve.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery

@@ -2,13 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Single-Source Zero-POO AOT Speculation Policy Profile Core
+;;; Single-Source POO-lowered AOT Speculation Policy Profile Core
 ;;; (`profiles/inference-profiles/spec-profile.ss`, ADR-0072):
 ;;;
 ;;;   1. Compile-time `defsyntax` expands `+spec-limit-specs+` directly from
 ;;;      `compiler/abi/spec-tables.ss` (matching `kont_spec_limits_gen.h` 1:1).
 ;;;   2. Immutable `spec-policy-desc` (`final: #t`) + functional delta composer
-;;;      `overlay-spec-policy` (zero-POO mirror of POO `SpeculationConfig.` `.mix`).
+;;;      `overlay-spec-policy` (compiled AOT lowering helper for POO `SpeculationConfig.` `.mix`).
 ;;;   3. Fail-closed formal admission (`validate-spec-policy!`, enforcing Lean 4
 ;;;      Thm 9 `adaptive_stride_s_ring_fits_512mb` & `KONT_SPEC_ALLOC_*` ceilings).
 ;;;   4. Wire-exact FNV-64 digest & u32 serializer matching `csrc/core/spec_policy.c`.
@@ -125,7 +125,7 @@
       (if (fl>= dpw 0.0) dpw b.deep-prior-weight)
       (if (fl>= npw 0.0) npw b.normal-prior-weight))))
 
-;;; Zero-alloc hot-path lookup helpers (compiled flat table reads, zero POO dispatch).
+;;; Zero-alloc hot-path lookup helpers (compiled flat table reads lowered from POO prototypes).
 (def (spec-policy-stride-for-w (pol : spec-policy-desc) (wi : :fixnum)) => :fixnum
   (using (p pol :- spec-policy-desc)
     (if (fx> (fx+ 1 wi) p.ssm-stride-thresh)

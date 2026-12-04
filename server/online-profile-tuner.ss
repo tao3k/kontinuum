@@ -23,7 +23,7 @@
 ;;;        (`smp-exec-drain-mem-preempted!`) once pressure drops below `hard`
 ;;;        (or drains cleanly on shutdown with `live_cow_slabs == 0`).
 ;;;
-;;;   Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic

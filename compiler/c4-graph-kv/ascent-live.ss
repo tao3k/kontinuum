@@ -2,17 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Zero-POO Embedded `:gerbil-ascent` Semi-Naive Datalog Engine for C4
+;;; Live POO-lowered AOT Embedded `:gerbil-ascent` Semi-Naive Datalog Engine for C4
 ;;; Graph-KV Compilation (`compiler/c4-graph-kv/ascent-live.ss`):
 ;;;   Wires declarative Datalog relational analysis directly into live
-;;;   `server/graph-kv-serve.ss` (`kontinuum-serve`) without `:clan/poo`
+;;;   `server/graph-kv-serve.ss` (`kontinuum-serve`) via compiled AOT lowering
 ;;;   dependencies:
 ;;;     1. Transitive parent reachability & cycle detection (`cycle_node`)
 ;;;     2. Certified transitive causal invalidation cut (`invalidated`)
 ;;;     3. Stratified-negation Tier-2 PIC causal-independence gate (`pic_eligible`)
 ;;;     4. Active-view dead `supersedes` detection (`dead_override`)
 ;;;     5. Cross-session content-addressed Spine COW peer discovery (`shared_spine_peer`)
-;;;   Strictly zero `:clan/poo`, zero untyped wildcards.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
         :gerbil-ascent/program/api

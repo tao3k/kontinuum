@@ -16,7 +16,7 @@
 ;;;   Also exports `emit-ext-gemm-{8x32,16x64,32x64}-stmts` for verbatim reuse
 ;;;   by `kernel/tile-pipeline/fused-ext-ast.ss`.
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

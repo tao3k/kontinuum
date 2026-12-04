@@ -11,7 +11,7 @@
 ;;;   - Lean 4: `dev/proofs/lean/DualSlotAsyncPipelineSafety.lean` (5/5 theorems)
 ;;;   - Quint Apalache: `dev/proofs/quint/dual-slot-async-pipeline/` (NoError + 5 mutants)
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :std/sync/completion

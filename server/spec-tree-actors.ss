@@ -11,7 +11,7 @@
 ;;;   - Lean 4: `dev/proofs/lean/TreeSpecHybridSsmSafety.lean` (5/5 theorems)
 ;;;   - Quint Apalache: `dev/proofs/quint/tree-spec-hybrid-ssm/` (NoError + 5 mutants)
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
         :std/sync/completion

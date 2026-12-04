@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Neutral Zero-POO Profile Record Definitions, Genesis Portable Rules & KDT Digest
+;;; Neutral POO-lowered AOT Profile Record Definitions, Genesis Portable Rules & KDT Digest
 ;;; (`profiles/inference-profiles/profile-records.ss`):
 ;;;   Contains ZERO platform-specific rules (macOS Apple Silicon & NVIDIA CUDA rules
 ;;;   live exclusively under `profiles/platforms/`). Re-exported transparently by

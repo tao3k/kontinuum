@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Zero-POO AOT Model Weight Binding Table Compiler & Wire Packer
+;;; POO-lowered AOT Model Weight Binding Table Compiler & Wire Packer
 ;;; (`models/profile/binding-core.ss`):
-;;;   Strictly ZERO `:clan/poo/*` imports and ZERO `Any` / `:t` types so this
+;;;   Strictly concrete v0.19 types (ZERO `Any` / `:t`) so this
 ;;;   module compiles cleanly into both AOT True-SMP `kontinuum-serve` and
 ;;;   host Yuanxu Gerbil.
 ;;;

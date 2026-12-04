@@ -4,7 +4,7 @@
 ;;;
 ;;; Single-Source Metal Shader Bundles — Group 1 (`ptq1`):
 ;;;   PTQ1_0 / Looped Depth / Hybrid SSM / Q2T BM=8 families (11 `.gen.h` headers).
-;;; Strictly zero `:clan/poo/*` imports.
+;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./msl-staging-fwht.ss"

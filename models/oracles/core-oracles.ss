@@ -7,7 +7,7 @@
 ;;; silos by cross-checking native C11/SIMD/Metal kernels via `c-lambda` +
 ;;; official `:clan/poo/testing/property` PBT).
 ;;;
-;;; Zero `:clan/poo` and zero FFI dependency so this module compiles cleanly
+;;; Pure Scheme typed AOT module (zero FFI dependency) compiling cleanly
 ;;; into BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries.
 
 (import ./core-spec-sampler-oracles)

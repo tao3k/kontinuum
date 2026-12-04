@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
  * Compiled Flat Active Speculation Policy ABI (`csrc/include/kont_spec_policy.h`):
- *   Zero-POO C11 execution plane for Scheme POO `SpeculationConfig.` /
+ *   POO-lowered C11 execution plane for Scheme POO `SpeculationConfig.` /
  *   `SpeculationProfileContract` (`profiles/inference-profiles/spec-profile.ss`).
  *
  *   C11 runtime code (`lineage_pool.c`, `spec_frontier.c`, `spec_frontier_wave.c`)

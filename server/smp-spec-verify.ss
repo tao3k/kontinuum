@@ -19,7 +19,7 @@
 ;;;      newest-first `[y_{i-1}..y_0, hist]` penalty history, followed by O(1)
 ;;;      COW `fork_prefix` + `seq_adopt` commit and `try/finally` zero-leak cleanup.
 ;;;
-;;; Strictly ZERO `:clan/poo/*` and ZERO `Any`/`:t` types.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi-arena

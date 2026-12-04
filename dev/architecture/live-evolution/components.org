@@ -37,7 +37,7 @@ Live Evolution:
      =clean_plane_preserved= without recomputation.
   2. *Hot Path (v0.19 Typed Final Structs)*: Freeze each admitted revision into
      a flat, immutable =EpochHandle= struct (=final: #t=, =using= dotted access,
-     static =:>= / ==>= contracts). Per-token decode pays zero POO dispatch or
+     static =:>= / ==>= contracts). Per-token decode pays pre-lowered AOT dispatch or
      Datalog lookup tax.
 
 ** 3. ASCENT (=gerbil-ascent= Incremental Dependency Invalidation)

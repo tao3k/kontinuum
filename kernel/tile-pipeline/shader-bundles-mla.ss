@@ -5,7 +5,7 @@
 ;;; Single-Source Metal Shader Bundles — Group 5 (`mla`):
 ;;;   MLA-MoE / MoE-Router / MLA-AMX / MoE-Fused families
 ;;;   (4 `.gen.h` headers, 71 concrete kernels).
-;;; Strictly zero `:clan/poo/*` imports.
+;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./mla-moe-ast.ss"

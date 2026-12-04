@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Base Gerbil-POO Model Profile Config (`ModelProfile.`) + Contract-Checked
-;;; Derivation & Zero-POO Lowering (`models/profile/objects.ss`).
+;;; Derivation & POO-Lowered Snapshot Compilation (`models/profile/objects.ss`).
 ;;;
 ;;; Concrete model configs (such as `models/qwen35/`) simply inherit
 ;;; `ModelProfile.` (and any existing `ModelSpec.` mixin), override only their
@@ -62,7 +62,7 @@
       (error "Derived ModelProfile config violated contract" (diagnose ModelProfileContract derived)))
     derived))
 
-;; Lower any `ModelProfileContract`-conforming POO config to zero-POO C11 wire table.
+;; Lower any `ModelProfileContract`-conforming POO config to POO-lowered C11 wire table.
 (def (lower-model-profile cfg (generation : :fixnum)) => compiled-weight-binding-table
   (unless (element? ModelProfileContract cfg)
     (error "Invalid ModelProfile config" (diagnose ModelProfileContract cfg)))
@@ -76,7 +76,7 @@
     generation))
 
 ;; Lower any `ModelProfileContract`-conforming POO config straight into a
-;; validated zero-POO Execution Plan Bytecode (`compiled-plan`) for P3 VM.
+;; validated POO-lowered AOT Execution Plan Bytecode (`compiled-plan`) for P3 VM.
 (def (lower-model-plan cfg
                        (n-layers : :fixnum)
                        (backend : :symbol)

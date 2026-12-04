@@ -5,7 +5,7 @@
 ;;; Single-Source Metal Shader Bundles — Group 2 (`core`):
 ;;;   GEMM / F16 / Decode-Fast / P3b / Q2T / Spec-Tree / P3c families
 ;;;   (7 `.gen.h` headers, 72 concrete kernels).
-;;; Strictly zero `:clan/poo/*` imports.
+;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./gemm-core-ast.ss"

@@ -17,7 +17,7 @@
 ;;;     8. `kont_msl_q2t_gemm_bm4_tglut_4sg_nr2`
 ;;;     9. `kont_msl_q2t_fused_swiglu_bm4_tglut_4sg_nr1`
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

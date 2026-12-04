@@ -12,7 +12,7 @@
 ;;;   `tile-prototypes.ss`): callers plug in `mt-tiles`, `dual-weight?`, `emit-helpers`,
 ;;;   `emit-init-lut`, `emit-unpack-row`, and `emit-epilogue` CST closures directly
 ;;;   from POO slots — zero `case` dispatch on tile or epilogue symbols!
-;;;   Strictly zero `:clan/poo/*` imports (AOT True-SMP ready).
+;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

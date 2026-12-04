@@ -6,7 +6,7 @@
 ;;; (`profiles/platforms/macos-apple-silicon.ss`):
 ;;;   Canonical owner of all Apple Silicon Metal dispatch rules, hardware profiles,
 ;;;   and pure immutable kernel profile overlays (zero mutable registries, zero
-;;;   imperative loaders, zero `:clan/poo/*`, AOT True-SMP ready).
+;;;   imperative loaders, POO-lowered AOT True-SMP ready).
 
 (import :tao3k/kontinuum/profiles/inference-profiles/profile-records
         :tao3k/kontinuum/profiles/inference-profiles/concurrency-core

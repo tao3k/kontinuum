@@ -14,7 +14,7 @@
 ;;;     12. `kont_msl_q2t_amx_16x16_bk64_1sg`            (2.25 KB SRAM, 1 SG)
 ;;;     13. `kont_msl_q2t_amx_fused_swiglu_64x32_dirA`   (11.0 KB SRAM, 4 SGs)
 ;;;
-;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

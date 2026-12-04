@@ -7,7 +7,7 @@
 ;;;     1. C11 headers (`c-header->c-tree`, `render-c-ast` — zero raw `display`!)
 ;;;     2. Compile-time hygienic GPU DSL (`compiler/abi/gpu-dsl.ss`)
 ;;;     3. Legacy S-expression GPU IR (`msl-staging.ss`, `ssm-ast.ss`, `tile-algebra.ss`)
-;;;   Strictly zero `:clan/poo/*` or `:gerbil-parser/*` imports (AOT True-SMP).
+;;; Compiled AOT True-SMP AST module (composable with POO prototypes & `:gerbil-parser`).
 
 (import "./c/tree.ss")
 

@@ -6,7 +6,7 @@
 ;;; (`server/online-cut-policy.ss`, bridging `kernel/tile-schedule/online-solver.ss`
 ;;; — Lean 4 Theorems 17-19 — directly into PR #1's SMP serving scheduler).
 ;;;
-;;; Strictly ZERO `:clan/poo`, ZERO `Any` types, and ZERO Metal coupling.
+;;; Typed AOT policy module: ZERO `Any` types and ZERO Metal coupling.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena

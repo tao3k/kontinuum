@@ -5,7 +5,7 @@
 ;;; Core structs, FNV-1a digest helpers, and reusable 0-ULP GPU Schedule Algebra
 ;;; combinators shared by `kernel/tile-pipeline/msl-staging.ss` and
 ;;; `kernel/tile-pipeline/msl-staging-fwht.ss`.
-;;; Strictly zero `:clan/poo/*` imports so this compiles directly into AOT True-SMP.
+;;; Compiled AOT True-SMP staging core (consumable from POO prototypes & server controllers).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast)

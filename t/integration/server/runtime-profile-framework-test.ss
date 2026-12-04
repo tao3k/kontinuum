@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: Zero-POO AOT Runtime Profile Controller,
+;;; True-SMP Server Unit Suite: POO-lowered AOT Runtime Profile Controller,
 ;;; Band-5 Monotonic Governance Floor, Live Self-Tuning Hot-Swap &
 ;;; Fail-Closed Kernel Dispatch Selection (`server/runtime-profile.ss`).
 

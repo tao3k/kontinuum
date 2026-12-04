@@ -21,7 +21,7 @@
 ;;;   4. Phase 3: Commit verified tokens, publish prompt-to-gen seam + verified
 ;;;      slice into Lineage pool (including on final `'stop`/`'length` waves).
 ;;;
-;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/actor
         :std/sync/completion

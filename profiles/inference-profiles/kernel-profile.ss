@@ -4,7 +4,7 @@
 ;;;
 ;;; Hardware-Agnostic Pure Immutable KernelProfile Core
 ;;; (`profiles/inference-profiles/kernel-profile.ss`):
-;;;   Zero mutable registries, zero imperative loaders, zero `:clan/poo/*`.
+;;;   Zero mutable registries, zero imperative loaders (POO-lowered AOT descriptor core).
 ;;;   Defines `staged-kernel-spec`, `kernel-profile-desc`, and functional delta
 ;;;   composition (`overlay-kernel-profile`), mirroring POO `(.def (... @ [KernelProfile.]))`
 ;;;   inheritance for AOT True-SMP `kontinuum-serve`.
@@ -43,7 +43,7 @@
   final: #t
   id: tao3k/kontinuum#kernel-profile-desc)
 
-;;; Pure functional delta overlay (zero-POO mirror of POO `@` / `.mix` extension).
+;;; Pure functional delta overlay (compiled AOT lowering helper for POO `@` / `.mix` extension).
 (def (overlay-kernel-profile (base : kernel-profile-desc)
                              (new-id : :symbol)
                              backend: (bk : :symbol := 'inherit)

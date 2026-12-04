@@ -65,13 +65,13 @@ custody defects*:
      =kont_dtype_quant_mxfp4_rows_f32= and =kont_dtype_dequant_rows_f32= for
      disjoint-row True-SMP execution.
 
-* Architectural Additions (Zero-POO Modular SMP + Pure-Scheme Oracles)
+* Architectural Additions (POO-lowered AOT Modular SMP + Pure-Scheme Oracles)
 
 - *Pure-Scheme Reference Oracles (=models/oracles/spec-batch-oracles.ss=)*:
   Added =oracle-dtype-matrix-bytes= (all 12 dtypes including split-SoA =Q4_0=
   16-byte alignment and 64-bit overflow check), =oracle-mxfp4-shared-exp-safe=
   (subnormal-safe E8M0 code in =[0..252]=), and =oracle-fwht-block-valid?=.
-- *Modular Zero-POO True-SMP Quantizer (=server/smp-quant.ss=)*:
+- *Modular POO-lowered AOT True-SMP Quantizer (=server/smp-quant.ss=)*:
   To keep =server/smp-prep.ss= strictly under the 1,000-line modularity ceiling
   (980L), ADR-0050 introduces a dedicated zero-=:clan/poo= module
   =server/smp-quant.ss= (registered in =dev/build-smp-serve.ss=) exporting

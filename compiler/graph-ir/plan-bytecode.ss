@@ -17,7 +17,7 @@
 ;;;     Pass 4: Flat `u32vector` wire packing (4 uint32 words/op, up to 4096 ops)
 ;;;             + canonical 64-bit FNV-64 digest matching `csrc/core/plan_bytecode.c`.
 ;;;
-;;;   Strictly zero `:clan/poo/*` imports so this module compiles directly into
+;;;   Typed AOT compiled module so it links directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss`.
 
 (export (struct-out plan-op)

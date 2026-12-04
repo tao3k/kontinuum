@@ -9,7 +9,7 @@
 ;;;   the 64-byte cacheline-aligned C11 `kont_dag_desc_t` descriptor installed
 ;;;   onto the active engine graph via direct Gambit `c-lambda`.
 ;;;
-;;;   Strictly zero `:clan/poo/*` imports so this module compiles both under
+;;;   Typed AOT compiled module so it runs uniformly under
 ;;;   Yuanxu typed-module mounts and directly into AOT True-SMP `kontinuum-serve`.
 
 (import "./dag-flags.ss")

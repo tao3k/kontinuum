@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Zero-POO AOT Unified Concurrency & Memory-Envelope Profile Core
+;;; POO-lowered AOT Unified Concurrency & Memory-Envelope Profile Core
 ;;; (`profiles/inference-profiles/concurrency-core.ss`, ADR-0059 Stage X-1):
 ;;;
 ;;;   Pure typed Gerbil records, slot schemas, domain/watermark validators,
@@ -15,7 +15,7 @@
 ;;;        SRFI-226 hard-watermark fiber preemption toggle, and rolling cold-
 ;;;        layer window size.
 ;;;
-;;;   Strictly ZERO `:clan/poo/*` imports and ZERO `Any`/`:t` types so this
+;;;   Strictly concrete v0.19 types (ZERO `Any`/`:t`) so this
 ;;;   module compiles directly into AOT True-SMP `kontinuum-serve` AND is
 ;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
 ;;;   `profiles/inference-profiles/{types,configs}.ss`.
@@ -48,7 +48,7 @@
                +cc-u64-mask+))
 
 ;;; =========================================================================
-;;; 1. Typed Zero-POO Concurrency & Memory-Envelope Descriptors
+;;; 1. Typed POO-lowered AOT Concurrency & Memory-Envelope Descriptors
 ;;; =========================================================================
 
 (defstruct concurrency-profile-desc

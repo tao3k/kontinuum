@@ -106,7 +106,7 @@ proofs of the core memory and speculative engines:
 - Demonstrates real multi-core Gambit-SMP speedup (*5.69x* at =-:p4=, *6.74x* at
   =-:p8=) with 100% bit-exact output parity on production host-preparation
   workloads directly in compiled AOT Gerbil Scheme.
-- Establishes pure-Scheme zero-POO reference oracles as the executable Single
+- Establishes pure-Scheme POO-lowered AOT reference oracles as the executable Single
   Source of Truth cross-checking native C11 kernels via =c-lambda= + shrinking
   =:clan/poo/testing/property= PBT.
 - Extends bit-accurate CBMC C11/PSO verification to the two highest-risk
