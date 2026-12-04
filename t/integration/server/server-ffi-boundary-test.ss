@@ -106,7 +106,7 @@
           abi-files)))
 
     (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: shadow_handwritten_count == 0 & live AST digest parity"
-      ;; Legacy hand-written shadow headers MUST stay physically deleted (Waves 1..3, -4,393 LOC):
+      ;; Legacy hand-written shadow headers MUST stay physically deleted (Waves 1..4, -5,841 LOC, ZERO shaders_ptq1_*.h):
       (for-each
         (lambda (retired) (check (file-exists? retired) => #f))
         '("csrc/backends/metal/shaders_ptq1_s18_roofline.h"
@@ -115,8 +115,11 @@
           "csrc/backends/metal/shaders_looped_depth.h"
           "csrc/backends/metal/shaders_hybrid_ssm.h"
           "csrc/backends/metal/shaders_hybrid_ssm_27b.h"
-          "csrc/backends/metal/shaders_q2t_bm8.h"))
-      ;; Single-source Scheme AST bundles emit exact 58 kernels across 8 generated headers and match C11 compiled digests:
+          "csrc/backends/metal/shaders_q2t_bm8.h"
+          "csrc/backends/metal/shaders_ptq1_b1_fast.h"
+          "csrc/backends/metal/shaders_ptq1_fast.h"
+          "csrc/backends/metal/shaders_ptq1_amx.h"))
+      ;; Single-source Scheme AST bundles emit exact 80 kernels across 11 generated headers and match C11 compiled digests:
       (let-values (((_m18 d18 _h18 n18) (emit-ptq1-s18-roofline-bundle))
                    ((_mxf dxf _hxf nxf) (emit-ptq1-x3-fast-bundle))
                    ((_mxs dxs _hxs nxs) (emit-ptq1-x3-strict-bundle))
@@ -124,10 +127,13 @@
                    ((_mhs dhs _hhs nhs) (emit-hybrid-ssm-bundle))
                    ((_mh2 dh2 _hh2 nh2) (emit-hybrid-ssm-27b-bundle))
                    ((_mqf dqf _hqf nqf) (emit-q2t-bm8-fast-bundle))
-                   ((_mqa dqa _hqa nqa) (emit-q2t-bm8-audit-bundle)))
-        (check (list n18 nxf nxs nld nhs nh2 nqf nqa) => '(7 12 10 18 4 5 1 1))
+                   ((_mqa dqa _hqa nqa) (emit-q2t-bm8-audit-bundle))
+                   ((_mb1 db1 _hb1 nb1) (emit-ptq1-b1-fast-bundle))
+                   ((_mpf dpf _hpf npf) (emit-ptq1-fast-bundle))
+                   ((_mpa dpa _hpa npa) (emit-ptq1-amx-bundle)))
+        (check (list n18 nxf nxs nld nhs nh2 nqf nqa nb1 npf npa) => '(7 12 10 18 4 5 1 1 9 9 4))
         (for-each (lambda (d) (check (> d 0) => #t))
-                  (list d18 dxf dxs dld dhs dh2 dqf dqa))
+                  (list d18 dxf dxs dld dhs dh2 dqf dqa db1 dpf dpa))
         (let ((c18 (c-kont-metal-generated-shader-digest "ptq1_s18_roofline"))
               (cxf (c-kont-metal-generated-shader-digest "ptq1_x3_fast"))
               (cxs (c-kont-metal-generated-shader-digest "ptq1_x3_strict"))
@@ -135,11 +141,14 @@
               (chs (c-kont-metal-generated-shader-digest "hybrid_ssm"))
               (ch2 (c-kont-metal-generated-shader-digest "hybrid_ssm_27b"))
               (cqf (c-kont-metal-generated-shader-digest "q2t_bm8_fast"))
-              (cqa (c-kont-metal-generated-shader-digest "q2t_bm8_audit")))
+              (cqa (c-kont-metal-generated-shader-digest "q2t_bm8_audit"))
+              (cb1 (c-kont-metal-generated-shader-digest "ptq1_b1_fast"))
+              (cpf (c-kont-metal-generated-shader-digest "ptq1_fast"))
+              (cpa (c-kont-metal-generated-shader-digest "ptq1_amx")))
           ;; On Apple Silicon Metal builds, every compiled shader digest MUST equal Scheme AST digest bit-for-bit:
           (when (> c18 0)
-            (check (list c18 cxf cxs cld chs ch2 cqf cqa)
-                   => (list d18 dxf dxs dld dhs dh2 dqf dqa)))
+            (check (list c18 cxf cxs cld chs ch2 cqf cqa cb1 cpf cpa)
+                   => (list d18 dxf dxs dld dhs dh2 dqf dqa db1 dpf dpa)))
           (check (c-kont-metal-generated-shader-digest "unknown_family") => 0))))
 
     (test-case "REQ-NO-UNWIRED-HOTPATH-SILOS: governor, dual-slot & moe-strata wired in live HTTP server & scheduler"

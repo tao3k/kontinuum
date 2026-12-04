@@ -77,4 +77,19 @@
                    "KONTINUUM_SHADERS_Q2T_BM8_AUDIT_GEN_H"
                    "kKontinuumMslQ2tBm8AuditSrc"
                    "kKontinuumAstDigestQ2tBm8Audit"
-                   "q2t_bm8_audit" emit-q2t-bm8-audit-bundle)))
+                   "q2t_bm8_audit" emit-q2t-bm8-audit-bundle)
+    (%emit-family! out-dir "shaders_ptq1_b1_fast.gen.h"
+                   "KONTINUUM_SHADERS_PTQ1_B1_FAST_GEN_H"
+                   "kKontinuumMslPtq1B1FastPart"
+                   "kKontinuumAstDigestPtq1B1Fast"
+                   "ptq1_b1_fast" emit-ptq1-b1-fast-bundle)
+    (%emit-family! out-dir "shaders_ptq1_fast.gen.h"
+                   "KONTINUUM_SHADERS_PTQ1_FAST_GEN_H"
+                   "kKontinuumMslPtq1FastPart"
+                   "kKontinuumAstDigestPtq1Fast"
+                   "ptq1_fast" emit-ptq1-fast-bundle)
+    (%emit-family! out-dir "shaders_ptq1_amx.gen.h"
+                   "KONTINUUM_SHADERS_PTQ1_AMX_GEN_H"
+                   "kKontinuumMslPtq1AmxPart"
+                   "kKontinuumAstDigestPtq1Amx"
+                   "ptq1_amx" emit-ptq1-amx-bundle)))

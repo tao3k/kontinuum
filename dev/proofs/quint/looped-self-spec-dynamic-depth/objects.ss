@@ -30,7 +30,7 @@
                    "csrc/core/looped_depth.c"
                    "csrc/core/speculative.c"
                    "csrc/core/spec_batch.c"
-                   "csrc/backends/metal/shaders_ptq1_fast.h"
+                   "kernel/tile-pipeline/ptq1-alg-ast.ss"
                    "csrc/backends/metal/metal_frontier_fusion.m"
                    "csrc/formats/gguf.c"
                    "server/self-spec.ss")

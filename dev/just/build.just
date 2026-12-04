@@ -30,7 +30,7 @@ generate-metal-shaders: prepare-store
     @set -euo pipefail; \
     if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
     root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
-    outs="$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h"; \
+    outs="$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h $gen_dir/shaders_ptq1_b1_fast.gen.h $gen_dir/shaders_ptq1_fast.gen.h $gen_dir/shaders_ptq1_amx.gen.h"; \
     stale=0; \
     for out in $outs; do if [ ! -f "$out" ]; then stale=1; break; fi; done; \
     if [ "$stale" -eq 0 ]; then \
@@ -41,6 +41,9 @@ generate-metal-shaders: prepare-store
         "$root/kernel/tile-pipeline/ptq1-amx-ast.ss" \
         "$root/kernel/tile-pipeline/ptq1-fast-ast.ss" \
         "$root/kernel/tile-pipeline/ptq1-strict-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-b1-fast-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-alg-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-amx-bk128-ast.ss" \
         "$root/kernel/tile-pipeline/looped-depth-ast.ss" \
         "$root/kernel/tile-pipeline/ssm-ast.ss" \
         "$root/kernel/tile-pipeline/hybrid-ssm-ast.ss" \

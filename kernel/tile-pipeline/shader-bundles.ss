@@ -25,7 +25,10 @@
         "./ptq1-amx-ast.ss"
         "./ptq1-fast-ast.ss"
         "./ptq1-strict-ast.ss"
-        "./ptq1-s18-roofline-ast.ss")
+        "./ptq1-s18-roofline-ast.ss"
+        "./ptq1-b1-fast-ast.ss"
+        "./ptq1-alg-ast.ss"
+        "./ptq1-amx-bk128-ast.ss")
 
 (export fnv1a64-string
         u64->hex16
@@ -38,6 +41,9 @@
         emit-hybrid-ssm-27b-bundle
         emit-q2t-bm8-fast-bundle
         emit-q2t-bm8-audit-bundle
+        emit-ptq1-b1-fast-bundle
+        emit-ptq1-fast-bundle
+        emit-ptq1-amx-bundle
         render-metal-shader-header)
 
 (def +fnv64-offset+ 14695981039346656037)
@@ -311,6 +317,48 @@
 (def (emit-q2t-bm8-audit-bundle)
   (assemble-metal-shader-bundle
     (list (cons (stage-msl-q2t-swiglu-bm8-audit) "kont_msl_q2t_fused_swiglu_0ulp_b8"))))
+
+;; Wave B4 FastCommodity B=1 / BM=4 TG-LUT Q2T + Raw PTQ1_0 Family (9/9 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_ptq1_b1_fast.h`).
+(def (emit-ptq1-b1-fast-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-q2t-b1-gemv 128 2) "kont_msl_q2t_gemv_b1_tglut_4sg_nr2")
+      (cons (stage-msl-q2t-b1-gemv 64 4)  "kont_msl_q2t_gemv_b1_tglut_2sg_nr4")
+      (cons (stage-msl-q2t-b1-swiglu)     "kont_msl_q2t_fused_swiglu_b1_tglut_4sg_nr4")
+      (cons (stage-msl-q2t-b1-multi)      "kont_msl_q2t_fused_multi_b1_tglut_4sg_nr2")
+      (cons (stage-msl-ptq1-b1-gemv)      "kont_msl_ptq1_gemv_b1_tglut_4sg_nr2")
+      (cons (stage-msl-ptq1-b1-swiglu)    "kont_msl_ptq1_fused_swiglu_b1_tglut_4sg_nr2")
+      (cons (stage-msl-ptq1-b1-multi)     "kont_msl_ptq1_fused_multi_b1_tglut_4sg_nr2")
+      (cons (stage-msl-q2t-bm4-gemm)      "kont_msl_q2t_gemm_bm4_tglut_4sg_nr2")
+      (cons (stage-msl-q2t-bm4-swiglu)    "kont_msl_q2t_fused_swiglu_bm4_tglut_4sg_nr1"))))
+
+;; Pure Float-Pipe Algebraic-Collapse PTQ1_0 Audit0ULP Family (9/9 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_ptq1_fast.h`).
+(def (emit-ptq1-fast-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ptq1-alg-gemm 1 8 "b1")   "kont_msl_gemm_ptq1_0_fast_b1")
+      (cons (stage-msl-ptq1-alg-gemm 4 2 "b4")   "kont_msl_gemm_ptq1_0_fast_b4")
+      (cons (stage-msl-ptq1-alg-gemm 4 2 "b8")   "kont_msl_gemm_ptq1_0_fast_b8")
+      (cons (stage-msl-ptq1-alg-swiglu 1 4 "b1") "kont_msl_ext_fused_swiglu_ptq1_0_fast_b1")
+      (cons (stage-msl-ptq1-alg-swiglu 4 1 "b4") "kont_msl_ext_fused_swiglu_ptq1_0_fast_b4")
+      (cons (stage-msl-ptq1-alg-swiglu 4 1 "b8") "kont_msl_ext_fused_swiglu_ptq1_0_fast_b8")
+      (cons (stage-msl-ptq1-alg-multi 1 8 "b1")  "kont_msl_ext_fused_multi_ptq1_0_fast_b1")
+      (cons (stage-msl-ptq1-alg-multi 4 2 "b4")  "kont_msl_ext_fused_multi_ptq1_0_fast_b4")
+      (cons (stage-msl-ptq1-alg-multi 4 2 "b8")  "kont_msl_ext_fused_multi_ptq1_0_fast_b8"))
+    #t))
+
+;; Byte-Owning BK=128 FastCommodity AMX Prefill PTQ1_0 Family (4/4 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_ptq1_amx.h`).
+(def (emit-ptq1-amx-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ptq1-amx-half-8x16)       "kont_msl_ptq1_amx_half_8x16")
+      (cons (stage-msl-ptq1-amx-half-16x64)      "kont_msl_ptq1_amx_half_16x64")
+      (cons (stage-msl-ptq1-amx-half-64x64)      "kont_msl_ptq1_amx_half_64x64")
+      (cons (stage-msl-ptq1-amx-half-64x64-dirA) "kont_msl_ptq1_amx_half_64x64_dirA"))
+    #t))
 
 (def (render-metal-shader-header (guard-macro : :string)
                                  (ns-sym : :string)

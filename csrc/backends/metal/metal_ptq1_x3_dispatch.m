@@ -53,6 +53,9 @@ uint64_t kont_metal_generated_shader_digest(const char *family_name) {
     if (strcmp(family_name, "hybrid_ssm_27b") == 0)    return kont_metal_hybrid_ssm_27b_shader_digest();
     if (strcmp(family_name, "q2t_bm8_fast") == 0)      return kont_metal_q2t_bm8_fast_shader_digest();
     if (strcmp(family_name, "q2t_bm8_audit") == 0)     return kont_metal_q2t_bm8_audit_shader_digest();
+    if (strcmp(family_name, "ptq1_b1_fast") == 0)      return kont_metal_ptq1_b1_fast_shader_digest();
+    if (strcmp(family_name, "ptq1_fast") == 0)         return kont_metal_ptq1_fast_shader_digest();
+    if (strcmp(family_name, "ptq1_amx") == 0)          return kont_metal_ptq1_amx_shader_digest();
     return 0ULL;
 }
 

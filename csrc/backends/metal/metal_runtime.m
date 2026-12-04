@@ -19,10 +19,10 @@
 #include "shaders_quant_ext.h"
 #include "shaders_fused_ext.h"
 #include "shaders_decode_fast.h"
-#include "shaders_ptq1_fast.h"
-#include "shaders_ptq1_amx.h"
+#include "shaders_ptq1_fast.gen.h"
+#include "shaders_ptq1_amx.gen.h"
 #include "shaders_q2t.h"
-#include "shaders_ptq1_b1_fast.h"
+#include "shaders_ptq1_b1_fast.gen.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -36,6 +36,10 @@
 
 static kont_metal_runtime_t g_metal_rt;
 static dispatch_once_t      g_metal_once;
+
+uint64_t kont_metal_ptq1_b1_fast_shader_digest(void) { return kKontinuumAstDigestPtq1B1Fast; }
+uint64_t kont_metal_ptq1_fast_shader_digest(void)    { return kKontinuumAstDigestPtq1Fast; }
+uint64_t kont_metal_ptq1_amx_shader_digest(void)     { return kKontinuumAstDigestPtq1Amx; }
 
 @implementation KontMetalFence
 - (instancetype)initWithTicket:(kont_exec_ticket_t)ticket wakeFd:(int32_t)wakeFd {

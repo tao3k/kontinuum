@@ -415,6 +415,9 @@ uint64_t      kont_metal_hybrid_ssm_shader_digest(void);
 uint64_t      kont_metal_hybrid_ssm_27b_shader_digest(void);
 uint64_t      kont_metal_q2t_bm8_fast_shader_digest(void);
 uint64_t      kont_metal_q2t_bm8_audit_shader_digest(void);
+uint64_t      kont_metal_ptq1_b1_fast_shader_digest(void);
+uint64_t      kont_metal_ptq1_fast_shader_digest(void);
+uint64_t      kont_metal_ptq1_amx_shader_digest(void);
 
 typedef struct {
     id<MTLComputePipelineState> pso_swiglu_bm8_fast;
