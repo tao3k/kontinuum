@@ -130,7 +130,8 @@ the inference producer's read law and Gerbil's original-ticket custody.
 The [[file:org-context-region-placement.org][joint region placement study]] solves the next capacity decision across
 several producers. It prices shared upstream work once, proves a minimum
 over legal retained sets and gives the conditions for closing a parent's
-consumer set early.
+consumer set early. The [[file:org-context-read-windows.org][read-window study]] extends the same physical producer
+across waves and derives how much deadline slack can replace residency.
 
 *** Formal replay
 

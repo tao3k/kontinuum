@@ -1077,3 +1077,59 @@ could change only the result-column mapping. Compare both against direct
 indexing and full repacking under the same owner, lease, first-return and
 memory constraints. The 64-to-1 copy count is a work estimate. Its latency
 effect and the frequency of such edits remain open.
+
+** Edits between retired-position output layouts
+:PROPERTIES:
+:CUSTOM_ID: incremental-output-layout
+:END:
+
+Freeze the study on PR #2 at =36570a52=. Use the same 64 retired Q8_0
+positions, with one position or eight already-ready positions per read.
+Each episode starts by binding 64 distinct scattered IDs and delivering
+the seed answer. Deliver seven further answers for distinct positions or
+cohorts. Rotate the declared order every step and replace 0, 1, 8 or 64
+physical IDs. Compare a full ordered index upload, a full ordered weight
+pack, discovering the missing packed rows from a complete new ID vector,
+and applying a versioned slot-edit receipt to either packed weights or
+original indices. Give the indexed editor the same trusted edits as the
+packed editor. Charge receipt validation, column reconstruction or scatter,
+Metal work and delivery. Separate initial, transition and complete-episode
+times. Record actual payload writes, median binding and transition p95,
+and paired totals in 31 rotated trials after warm-up in two fresh processes.
+A live comparison excludes model capture and transport.
+
+Check raw F32 bits and per-position global log probabilities on every
+delivered ID. Gate a real Metal command with a shared event to hold an old
+reader outstanding. Withhold physical writes until the read retires. A
+logical reorder may publish a new mapping while the old read uses its
+own immutable map. Require rejection of stale base versions, bad old
+values, out-of-range IDs and duplicate edit slots before any partial write.
+Keep estimates about copy work separate from complete query latency.
+
+Keep the physical ID in a stable slot and bind the caller's order to its
+read ticket. At 64 IDs, one packed replacement writes 952 bytes, a complete
+repack writes 60,928 bytes, and the same edit to an index writes four.
+A cyclic reorder writes no GPU-visible layout bytes. A gated Metal command
+returned its earlier order after a new order had been published. The worker
+refused physical writes until that reader retired. An update derived from
+a retired read carries that read's owner and generation to the next call.
+
+An existing packed layout can therefore attain the minimum row writes.
+For a new scattered layout keep the original-index baseline. A client
+that supplies only a new ordered list pays discovery. A producer that
+already knows which slot changed can preserve that fact in the edit it
+sends. Measured episode and tail costs govern route selection.
+[[file:../evidence/layout-edits-m2-pro.org][Five-way M2 Pro comparison, proof boundary and native receipts]].
+
+The next candidate is to share a head projection across already-ready
+positions whose requested layouts differ. For an initial width W and E
+slot writes, Lean bounds the union of IDs across the entire edit history
+by W+E. For eight positions, each requesting 64 IDs and replacing one per
+transition, an authorized private rectangle computes at most 568 values
+to deliver 512. At full churn it can compute 4,096. Keep both independent
+indexed encodings in one submission and serial first delivery as controls.
+A Scheme fiber owns its position, exact ordered output, authorization
+epoch and deadline. ASCENT can group compatible ready reads. Metal
+executes the chosen geometry. An answer-dependent future request cannot
+join early. The next native test must price time to first authorized
+delivery, tails, submission count and additional private memory.

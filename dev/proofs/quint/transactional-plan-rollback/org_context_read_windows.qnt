@@ -72,6 +72,21 @@ module org_context_read_windows {
       and count(pool,regular(64,0),63)==16 and count(pool,regular(64,11),74)==5
       and count(regular(76,0),rs,75)==5 and count(regular(64,63),regular(64,0),63)==1
   })
+  pure def certificate(pool:List[Span],rs:List[Span],kept:Set[int],witness:Set[int]):bool =
+    kept.subseteq(pool.indices()) and witness.subseteq(rs.indices()) and
+      witness.size()==kept.size() and rs.indices().forall(i => supplies(pool,kept,rs[i])) and
+      witness.forall(i => witness.forall(j => i==j or
+        pool.indices().forall(k => not(hits(pool[k],rs[i]) and hits(pool[k],rs[j])))))
+  run proposalTest = assert({
+    val pool=regular(76,3)
+    val rs=regular(64,12)
+    val kept=Set(12,28,44,60)
+    val proof=Set(0,16,32,48)
+    certificate(pool,rs,kept,proof) and not(certificate(pool,rs,kept,Set(0,1,32,48))) and
+      not(certificate(pool,rs,kept,Set(0,16,32,72))) and
+      not(certificate(pool,rs,Set(12,28,44),Set(0,16,32))) and
+      not(certificate(pool.append(span(0,63)),rs,kept,proof))
+  })
   run variableLeaseTest = assert({
     val pool=[span(1,1),span(0,3),span(2,2),span(3,3)]
     val rs=[span(3,3),span(0,1)]
@@ -167,6 +182,40 @@ module org_context_read_windows {
       use(replaced,rd,span(11,13),newLease,12,fresh)==replaced and
       use(replaced,rd,span(11,13),newLease,10,fresh)==replaced and
       not(use(replaced,rd,newLease,newLease,10,fresh).wait.contains(rd))
+  })
+  // Reuse the real model's request, publication, adoption and ticket transitions.
+  // One actor owns each read. The same physical value may serve distinct peers.
+  run actorDeliveryTest = assert(Set(1,64).forall(peers => {
+    val rs=regular(64,12)
+    val planned=choose(regular(76,3),rs,75)
+    val end=range(0,76).foldl({cell:B::start(B::base),available:span(0,-1),waitCost:0,valid:true},
+      (state,t) => {
+        val resident=if (t>state.available.hi) B::evict(state.cell) else state.cell
+        val posted=if (t<64) B::request(resident,B::reader(B::base,t,t%peers)) else resident
+        val booked=planned.indices().exists(i => planned[i]==t)
+        val trigger=rd.with("id",t-12).with("peer",(t-12)%peers)
+        val started=if (booked) fire(posted,{...alarm,issue:t,reader:trigger},7,t,true) else posted
+        val done=B::complete(started)
+        val active=if (booked) span(t,t+3) else state.available
+        val receipt={gen:done.serial,key:B::key(done.c)}
+        val served=done.wait.fold({cell:done,delay:state.waitCost},(z,r) => {
+          val landed=use(z.cell,r,rs[r.id],active,t,receipt)
+          {cell:landed,delay:z.delay+(if (landed.wait.contains(r)) 0 else t-r.id)}
+        })
+        {cell:served.cell,available:active,waitCost:served.delay,
+          valid:state.valid and served.cell.wait.forall(r => t<rs[r.id].hi)}
+      })
+    end.valid and end.cell.deliveries.size()==64 and end.cell.builds==4 and end.waitCost==312
+  }))
+
+  run holdingPriceTest = assert({
+    val pool=[span(0,3),span(0,0),span(3,3)]
+    val rs=[span(0,0),span(3,3)]
+    val price=[9,1,1]
+    val legal=pool.indices().powerset().filter(ids => rs.indices().forall(i => supplies(pool,ids,rs[i])))
+    val cheapest=legal.fold(12,(b,ids) => min2(b,ids.fold(0,(p,i) => p+price[i])))
+    val minimumCalls=choose(pool,rs,3)
+    minimumCalls==[0] and minimumCalls.foldl(0,(p,i) => p+price[i])==9 and cheapest==2
   })
   pure def event(s:B::State,k:int):B::State =
     if (k==0) fire(s,alarm,7,4,true)

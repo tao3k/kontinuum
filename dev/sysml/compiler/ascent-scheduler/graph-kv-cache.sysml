@@ -379,4 +379,31 @@ package GraphKvCachePolicy {
         reads >= 0 and maxWait >= 0 and extraLeaseTicks >= 0 and builds >= 0 and
             reads <= builds * (maxWait + extraLeaseTicks + 1)
     }
+
+    calc def ReadWitnessGap {
+        doc /* The left read has an eligible offer. The maximum covers all legally
+           available offers ready by its deadline on the sealed calendar. */
+        in maximumExpiry : Integer; in followingRelease : Integer; in sealedCalendar : Boolean;
+        return : Boolean;
+        sealedCalendar and maximumExpiry >= 0 and followingRelease > maximumExpiry
+    }
+
+    calc def PriceEdgeBound {
+        doc /* Check every offer on the complete sealed calendar. Prefix zero and
+           monotonicity are checked separately. Read indices bind to one ordered basis. */
+        in firstPotential : Integer; in lastPotential : Integer; in price : Integer;
+        return : Boolean;
+        firstPotential >= 0 and lastPotential >= firstPotential and price >= 0 and
+            lastPotential <= firstPotential + price
+    }
+    calc def CanReusePriceRegion {
+        doc /* An admitted plan has optimality certificates at both endpoints of
+           this one-dimensional price interval. Every other resolved policy value,
+           physical resource vector and feasible alternative is fixed by the seal. */
+        in rent : Integer; in lowerRent : Integer; in upperRent : Integer;
+        in samePlan : Boolean; in bothCertified : Boolean; in sameProblem : Boolean;
+        return : Boolean;
+        lowerRent >= 0 and lowerRent <= rent and rent <= upperRent and
+            samePlan and bothCertified and sameProblem
+    }
 }

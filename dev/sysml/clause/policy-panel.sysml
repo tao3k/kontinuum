@@ -146,8 +146,40 @@ package PolicyPanel {
         sameShapeAndPrices and extraSetup >= 0 and perUseSaving > 0 and uses > 0 and
             extraSetup <= uses*perUseSaving
     }
+    requirement def IncrementalOutputLayout :> KontinuumInvariant {
+        doc /* A serialized worker binds original token IDs to physical slots.
+        Each submitted read owns its output order until it retires. A pure
+        mapping edit can advance a generation during that read. Editing the
+        existing payload requires retirement. Validate the complete edit
+        against the owner, current generation, old IDs, unique slots and
+        bounds before the first write. Publish only under a live report grant.
+        Price a receipt supplied by a producer separately from discovering
+        slot changes from a complete ordered list. */
+    }
+    calc def MayApplyLayoutEdit {
+        in liveGrant : Boolean; in currentOwnerAndVersion : Boolean;
+        in validEditsAndMap : Boolean; in editCount : Integer;
+        in width : Integer; in retired : Boolean; return : Boolean;
+        liveGrant and currentOwnerAndVersion and validEditsAndMap and
+            width > 0 and editCount >= 0 and editCount <= width and
+            (editCount == 0 or retired)
+    }
+    calc def WindowColumnBound {
+        doc /* All observed generations descend through the same edit history.
+        A private union covers every requested ID using at most the seed
+        width plus all intervening writes. Inputs count rows and writes. */
+        in seedWidth : Integer; in totalWrites : Integer; return : Integer;
+        seedWidth + totalWrites
+    }
     calc def Audit {
         return : Boolean;
+        WindowColumnBound(64,0)==64 and WindowColumnBound(64,7)==71 and
+        WindowColumnBound(64,56)==120 and WindowColumnBound(64,448)==512 and
+        MayApplyLayoutEdit(true,true,true,0,64,false) and MayApplyLayoutEdit(true,true,true,64,64,true) and
+        not MayApplyLayoutEdit(true,true,true,1,64,false) and not MayApplyLayoutEdit(false,true,true,0,64,true) and
+        not MayApplyLayoutEdit(true,false,true,0,64,true) and not MayApplyLayoutEdit(true,true,false,1,64,true) and
+        not MayApplyLayoutEdit(true,true,true,-1,64,true) and not MayApplyLayoutEdit(true,true,true,65,64,true) and
+        not MayApplyLayoutEdit(true,true,true,0,0,true) and
         MayBorrowInterval(true,127,128,true,true) and not MayBorrowInterval(true,129,128,true,true) and
         not MayBorrowInterval(false,8,128,true,true) and not MayBorrowInterval(true,8,128,false,true) and
         not MayBorrowInterval(true,8,128,true,false) and PackPays(12,3,4,true) and
@@ -207,6 +239,7 @@ package PolicyPanel {
         if ready <= 0 or ready > width ? 0 else
             (if ready == width and qualifiedRectangle ? 2 else 1)
     }
+    dependency verifiesLayoutEdits from kontinuumEngine::verificationPlane::conditionalLabelProof to IncrementalOutputLayout;
     dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
     dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;

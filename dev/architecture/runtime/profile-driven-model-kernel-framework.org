@@ -282,6 +282,11 @@ upstream POO kernel object system directly:
 
 ** 3.3 DSL 3: Runtime & Hardware Policy Profile DSL (=profiles/inference-profiles/=)
 
+The [[file:../org-context-profile-pricing.org][Graph-KV price Profile study]] binds declarative tuning values to the
+existing Interface and proves when independent Profile updates can
+select a previously certified schedule.
+
+
 Upgrades [[file:../../../profiles/inference-profiles/objects.ss][profiles/inference-profiles/objects.ss]]
 from passive metadata into the *single active configuration compiler* driving
 =bin/kontinuum-serve.ss= and all =server/*.ss= modules:

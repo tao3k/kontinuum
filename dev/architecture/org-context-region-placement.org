@@ -214,7 +214,9 @@ an unknown consumer, a hard deadline, or a parent that cannot stay live
 changes the feasible graph or its costs. Normalize aliases, reserve peak
 space and certify a compatible execution, or use the existing feasible
 plan. The model prices one placement decision. Across waves the existing
-lease and retirement contracts still apply.
+lease and retirement contracts still apply. The
+[[file:org-context-read-windows.org][read-window study]] then lets continuations choose their service times
+and derives the minimum build count over the available leases.
 
 The scoped acceptance comprises Lean with warnings treated as errors,
 ten Quint cases and ten single-fault mutations. The dense finite oracle

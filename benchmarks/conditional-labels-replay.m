@@ -156,7 +156,13 @@ kernel void kont_bench_q8_indexed_8x32(device const float* A [[buffer(0)]],
     id<MTLBuffer> ids, packed;
     id<MTLComputePipelineState> indexed, indexedWide;
     LayoutMode mode;
-    unsigned width, first;
+    unsigned width, first, rotation;
+    int slotIds[LayoutMaxIds];
+    uint64_t version, readSerial;
+    size_t boundPayload;
+    LayoutRead submitted;
+    id<MTLCommandBuffer> pending;
+    id<MTLSharedEvent> gate;
 }
 @end
 @implementation LayoutWorker
@@ -188,11 +194,27 @@ void *layout_worker_open(const kont_model_t *m, size_t *capacity) {
         return (__bridge_retained void *)w;
     }
 }
-void layout_worker_close(void *handle) { (void)(__bridge_transfer LayoutWorker *)handle; }
+void layout_open_gate(void *handle) {
+    LayoutWorker *w = (__bridge LayoutWorker *)handle;
+    if (w && w->gate) w->gate.signaledValue = 1;
+}
+
+void layout_worker_close(void *handle) {
+    LayoutWorker *w = (__bridge_transfer LayoutWorker *)handle;
+    if (w && w->pending) {
+        layout_open_gate(handle);
+        [w->pending waitUntilCompleted];
+    }
+}
+
+LayoutStamp layout_stamp(void *handle) {
+    LayoutWorker *w = (__bridge LayoutWorker *)handle;
+    return (LayoutStamp){handle, w ? w->version : 0};
+}
 
 int layout_bind(void *handle, LayoutMode mode, const int *ids, unsigned count, unsigned *first) {
     LayoutWorker *w = (__bridge LayoutWorker *)handle;
-    if (!w) return 0;
+    if (!w || w->pending || w->version==UINT64_MAX) return 0;
     w->width = 0; // Failed replacement invalidates the previous binding.
     if (!first || !ids || !count || count > LayoutMaxIds ||
         (mode != LayoutIndexed && mode != LayoutPacked && mode != LayoutSpan)) return 0;
@@ -205,31 +227,85 @@ int layout_bind(void *handle, LayoutMode mode, const int *ids, unsigned count, u
         if (id > hi) hi = id;
     }
     if (mode == LayoutSpan && hi-lo+1 > LayoutMaxSpan) return 0;
-    if (mode == LayoutIndexed) memcpy(w->ids.contents,ids,count*sizeof(uint32_t));
+    w->boundPayload = 0;
+    if (mode == LayoutIndexed) {
+        w->boundPayload = count*sizeof(uint32_t);
+        memcpy(w->ids.contents,ids,w->boundPayload);
+    }
     if (mode == LayoutPacked) {
         size_t stride = w->base->stride;
-        for (unsigned j=0; j<count; ++j)
+        for (unsigned j=0; j<count; ++j) {
             memcpy((char *)w->packed.contents+j*stride,
                    (const char *)m->wt_lm_head.data+(size_t)ids[j]*stride,stride);
+            w->boundPayload += stride;
+        }
     }
     w->first = mode == LayoutSpan ? lo : 0;
     w->width = mode == LayoutSpan ? hi-lo+1 : count;
     *first = w->first;
     w->mode = mode;
+    memcpy(w->slotIds,ids,count*sizeof(*ids));
+    w->rotation = 0;
+    ++w->version;
     return 1;
 }
 
-const float *layout_scores(void *handle, const float *residuals, unsigned batch, unsigned *pitch) {
+size_t layout_bound_payload(void *handle) {
+    LayoutWorker *w = (__bridge LayoutWorker *)handle;
+    return w && w->width ? w->boundPayload : 0;
+}
+
+int layout_change(void *handle, LayoutStamp base, unsigned rotation, const LayoutEdit *edits,
+                  unsigned count, size_t *written) {
+    LayoutWorker *w = (__bridge LayoutWorker *)handle;
+    if (!w || !written || base.owner!=handle || base.version!=w->version ||
+        !w->width || w->mode==LayoutSpan || w->version==UINT64_MAX ||
+        rotation>=w->width || count>w->width || (count && (!edits || w->pending))) return 0;
+    const kont_model_t *model = w->base->model;
+    uint64_t seen = 0;
+    for (unsigned i=0; i<count; ++i) {
+        LayoutEdit e = edits[i];
+        if (e.slot>=w->width || w->slotIds[e.slot]!=e.before ||
+            (unsigned)e.after>=model->vocab_size) return 0;
+        uint64_t bit = UINT64_C(1) << e.slot;
+        if (seen & bit) return 0;
+        seen |= bit;
+    }
+    size_t bytes = 0;
+    for (unsigned i=0; i<count; ++i) {
+        LayoutEdit e = edits[i];
+        if (e.before==e.after) continue;
+        if (w->mode==LayoutIndexed) {
+            ((uint32_t *)w->ids.contents)[e.slot] = (uint32_t)e.after;
+            bytes += sizeof(uint32_t);
+        } else {
+            size_t stride = w->base->stride;
+            memcpy((char *)w->packed.contents+e.slot*stride,
+                   (const char *)model->wt_lm_head.data+(size_t)e.after*stride,stride);
+            bytes += stride;
+        }
+        w->slotIds[e.slot] = e.after;
+    }
+    w->rotation = rotation;
+    ++w->version;
+    *written = bytes;
+    return 1;
+}
+
+int layout_submit_read(void *handle, const float *residuals, unsigned batch, int gated, LayoutRead *read) {
     @autoreleasepool {
         LayoutWorker *w = (__bridge LayoutWorker *)handle;
-        if (!w || !w->width || !residuals || !pitch || !batch || batch > LayoutMaxBatch) return NULL;
+        if (!w || !w->width || !residuals || !read || w->pending || w->readSerial==UINT64_MAX || !batch || batch > LayoutMaxBatch) return 0;
         LabelHeadWorkspace *b = w->base;
         unsigned h = b->model->hidden_dim;
         memcpy(b->x.contents,residuals,(size_t)batch*h*sizeof(float));
         kont_metal_runtime_t *rt = kont_metal_rt_get();
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLSharedEvent> gate = gated ? [rt->device newSharedEvent] : nil;
+        if (gated && !gate) return 0;
+        if (gate) [cb encodeWaitForEvent:gate value:1];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-        if (!enc) return NULL;
+        if (!enc) return 0;
         kont_metal_encode_rmsnorm_enc(rt,enc,b->x,b->norm,0,b->xb,batch,h,b->model->rms_eps);
         int ok = 1;
         if (w->mode == LayoutIndexed) {
@@ -238,7 +314,7 @@ const float *layout_scores(void *handle, const float *residuals, unsigned batch,
             if (!kont_frontier_select_ext_tile(KONT_DTYPE_Q8_0,batch,w->width,h,&tile) ||
                 (tile.tile_id!=KONT_EXT_TILE_1SG_8X16 && tile.tile_id!=KONT_EXT_TILE_8X32)) {
                 [enc endEncoding];
-                return NULL;
+                return 0;
             }
             [enc setComputePipelineState:tile.tile_id==KONT_EXT_TILE_8X32 ? w->indexedWide : w->indexed];
             [enc setBuffer:b->xb offset:0 atIndex:0];
@@ -254,10 +330,31 @@ const float *layout_scores(void *handle, const float *residuals, unsigned batch,
                 span ? b->weightOffset+w->first*b->stride : 0,b->output,KONT_DTYPE_Q8_0,0,batch,w->width,h);
         }
         [enc endEncoding];
-        if (!ok) return NULL;
+        if (!ok) return 0;
+        w->gate = gate;
+        w->pending = cb;
+        *read = (LayoutRead){layout_stamp(handle),w->rotation,w->width,++w->readSerial};
+        w->submitted = *read;
         [cb commit];
-        [cb waitUntilCompleted];
-        *pitch = w->width;
-        return cb.status == MTLCommandBufferStatusCompleted ? b->output.contents : NULL;
+        return 1;
     }
+}
+
+const float *layout_receive(void *handle, const LayoutRead *read) {
+    LayoutWorker *w = (__bridge LayoutWorker *)handle;
+    if (!w || !read || !w->pending || read->stamp.owner!=handle ||
+        read->serial!=w->submitted.serial || read->stamp.version!=w->submitted.stamp.version ||
+        read->rotation!=w->submitted.rotation || read->pitch!=w->submitted.pitch) return NULL;
+    [w->pending waitUntilCompleted];
+    BOOL ok = w->pending.status==MTLCommandBufferStatusCompleted;
+    w->pending = nil;
+    w->gate = nil;
+    return ok ? w->base->output.contents : NULL;
+}
+
+const float *layout_scores(void *handle, const float *residuals, unsigned batch, unsigned *pitch) {
+    LayoutRead read;
+    if (!pitch || !layout_submit_read(handle,residuals,batch,0,&read)) return NULL;
+    *pitch = read.pitch;
+    return layout_receive(handle,&read);
 }

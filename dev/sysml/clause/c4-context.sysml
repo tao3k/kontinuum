@@ -948,6 +948,9 @@ package C4ContextClause {
         attribute enough : Boolean = GraphKv::LeaseTickFits(6,2,1,3,4,4);
         attribute original : Boolean = GraphKv::BindAttentionEvidence(true,17,17,true,true);
         qualified and enough and original and
+            GraphKvCachePolicy::ReadWitnessGap(15,16,true) and
+            not GraphKvCachePolicy::ReadWitnessGap(16,16,true) and
+            not GraphKvCachePolicy::ReadWitnessGap(15,16,false) and
             GraphKvCachePolicy::WindowHandoff(9,12,6,10) == 9 and
             GraphKvCachePolicy::WindowHandoff(11,12,6,10) == -1 and
             GraphKvCachePolicy::WindowHandoff(7,8,9,12) == -1 and
@@ -959,5 +962,27 @@ package C4ContextClause {
             not ThreadActorWake::MayIssueReadWindow(2,1,3,3,1,4,7,8,enough,qualified) and
             not GraphKv::BindAttentionEvidence(true,17,18,true,true) and
             not GraphKv::BindAttentionEvidence(true,17,17,true,false)
+    }
+
+    calc def ProfilePricedWindowBoundary {
+        return : Boolean;
+        attribute longValue : Integer = InferenceProfilePricing::QuotePrice(1,0,10,10,10,9);
+        attribute compactValue : Integer = InferenceProfilePricing::QuotePrice(2,2,5,10,10,9);
+        attribute shortValue : Integer = InferenceProfilePricing::QuotePrice(4,0,1,10,10,9);
+        attribute approved : Boolean = InferenceProfilePricing::MayPublishPrice(4,4,2,9,true,true,7,7);
+        approved and not InferenceProfilePricing::MayPublishPrice(5,4,2,9,true,true,7,7) and
+            not InferenceProfilePricing::MayPublishPrice(4,4,2,9,true,true,7,8) and
+            GraphKvCachePolicy::CanReusePriceRegion(9,6,13,true,true,true) and
+            not GraphKvCachePolicy::CanReusePriceRegion(14,6,13,true,true,true) and
+            not GraphKvCachePolicy::CanReusePriceRegion(9,6,13,true,true,false) and
+            longValue == 100 and compactValue == 85 and shortValue == 49 and
+            GraphKvCachePolicy::PriceEdgeBound(0,85,longValue) and
+            GraphKvCachePolicy::PriceEdgeBound(0,85,compactValue) and
+            GraphKvCachePolicy::PriceEdgeBound(0,49,shortValue) and
+            GraphKvCachePolicy::PriceEdgeBound(49,85,shortValue) and
+            not GraphKvCachePolicy::PriceEdgeBound(0,85,45) and
+            GraphKv::LeaseTickFits(4,2,1,1,1,1) and not GraphKv::LeaseTickFits(4,2,1,2,1,1) and
+            ThreadActorWake::MayIssueReadWindow(0,1,1,1,1,2,8,8,true,approved) and
+            not ThreadActorWake::MayIssueReadWindow(0,1,1,1,1,2,7,8,true,approved)
     }
 }

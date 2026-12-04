@@ -30,6 +30,25 @@
   (relational-program-replace-source! session 'active '((8 60928)))
   (check-rows (relational-program-session-run session) 'choice '()))
 
+;; Revoke the grant and advance the worker generation independently. A stale
+;; idle receipt never licenses a write to the current generation.
+(let* ((session (relational-open-program-session (report-program)))
+       (views '((1 4 10 42 8 3 0)))
+       (updates '((1 4 10 42 8 3 1)))
+       (next-view '((1 4 10 42 8 4 0))))
+  (relational-program-session-run session)
+  (relational-program-replace-source! session 'layout-binding '((8 10 7 2 3)))
+  (relational-program-replace-source! session 'layout-edit
+    (append views updates next-view '((1 4 10 42 8 4 1) (1 4 10 42 9 3 0)
+      (1 4 10 43 8 3 0) (1 4 11 42 8 3 0) (1 4 10 42 8 3 -1))))
+  (check-rows (relational-program-session-run session) 'may-advance-layout views)
+  (relational-program-replace-source! session 'layout-idle '((8 3)))
+  (check-rows (relational-program-session-run session) 'may-advance-layout (append views updates))
+  (relational-program-replace-source! session 'layout-binding '((8 10 7 2 4)))
+  (check-rows (relational-program-session-run session) 'may-advance-layout next-view)
+  (relational-program-replace-source! session 'live '((1 5)))
+  (check-rows (relational-program-session-run session) 'may-advance-layout '()))
+
 (let (args (member "--profile" (command-line)))
   (when args
     (let* ((samples (call-with-input-file (cadr args) read))

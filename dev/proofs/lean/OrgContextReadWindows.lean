@@ -1,6 +1,5 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-import Std
 
 namespace Kontinuum.OrgContextReadWindows
 
@@ -242,6 +241,52 @@ theorem within_build_budget (pool reads : List Span) (budget : Nat) :
     obtain ⟨out,ok,_,_,best⟩ := minimum_builds _ _ feasible
     exact ⟨out,ok,Nat.le_trans (best rival legal covers) bound⟩
 
+/-- An untrusted proposer may submit a plan and a packing of real reads.
+No physically available activation can cover two reads in the packing. -/
+def Separate (pool : List Span) (a b : Span) :=
+  ∀ s ∈ pool, Meets s a → ¬ Meets s b
+
+theorem packing_lower (pool witnesses rival : List Span)
+    (apart : witnesses.Pairwise (Separate pool)) (legal : From pool rival)
+    (covered : Covers 0 rival witnesses) : witnesses.length ≤ rival.length := by
+  induction witnesses generalizing rival with
+  | nil => simp
+  | cons r rs ih =>
+    obtain ⟨other,tail⟩ := List.pairwise_cons.mp apart
+    obtain ⟨s,hs,hit⟩ := (covered r (by simp)).resolve_left (Nat.not_lt_zero _)
+    have restLegal : From pool (rival.erase s) :=
+      fun v hv => legal v (List.mem_of_mem_erase hv)
+    have restCovered : Covers 0 (rival.erase s) rs := by
+      intro x hx
+      obtain ⟨v,hv,ok⟩ := (covered x (by simp [hx])).resolve_left (Nat.not_lt_zero _)
+      have ne : v ≠ s := by
+        intro eq
+        exact other x hx s (legal _ hs) hit (eq ▸ ok)
+      exact Or.inr ⟨v,(List.mem_erase_of_ne ne).mpr hv,ok⟩
+    have bound := ih _ tail restLegal restCovered
+    have size := List.length_erase_of_mem hs
+    have positive := List.length_pos_of_mem hs
+    simp only [List.length_cons]; omega
+
+theorem certified_proposal (pool reads proposal witnesses : List Span)
+    (legal : From pool proposal) (delivery : Covers 0 proposal reads)
+    (realReads : From reads witnesses) (apart : witnesses.Pairwise (Separate pool))
+    (equalSize : witnesses.length = proposal.length) :
+    From pool proposal ∧ Covers 0 proposal reads ∧
+    ∀ rival, From pool rival → Covers 0 rival reads → proposal.length ≤ rival.length := by
+  refine ⟨legal,delivery,?_⟩
+  intro rival eligible covers
+  rw [← equalSize]
+  exact packing_lower _ _ _ apart eligible (fun r hr => covers r (realReads r hr))
+
+theorem witness_gap (pool : List Span) (a b best : Span)
+    (index : Best a.hi pool (some best)) (gap : best.hi < b.lo) :
+    Separate pool a b := by
+  intro s hs first second
+  have cap := index.2.2 s hs first.1
+  have need := second.2
+  omega
+
 def tighten (w : Nat) (r : Span) : Span := ⟨r.lo,min r.hi (r.lo+w)⟩
 
 /-- Solve for a read's earliest possible service with this lease. -/
@@ -444,6 +489,13 @@ theorem dense_feasible (n slack hold budget : Nat) :
   obtain ⟨legal,cov,best⟩ := causal_optimum (n+slack) hold _ sorted bounds
   rw [← dense_budget]
   exact ⟨fun ⟨r,m,c,b⟩ => Nat.le_trans (best r m c) b,fun b => ⟨_,legal,cov,b⟩⟩
+
+/-- With four usable ticks per evaluation, a tenfold reduction from 160
+immediate builds to at most 16 requires at least 36 ticks of read slack. -/
+theorem tenfold_wait (slack : Nat) :
+    (∃ rival, From (uniform (640+slack+1) 3) rival ∧
+        Covers 0 rival (uniform 640 slack) ∧ rival.length ≤ 16) ↔ 36 ≤ slack := by
+  rw [dense_feasible]; omega
 
 def builds (n slack lease : Nat) :=
   (plan (uniform (n+slack) lease) (uniform n slack)).map List.length

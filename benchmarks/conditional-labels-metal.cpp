@@ -537,7 +537,8 @@ static void global_edit_panel(const kont_model_t& m, const std::array<Ids,2>& in
 }
 static void run(const char *model_path, const char *tokenizer, const char *plan_path, const std::string& mode) {
     bool promotionStudy = mode=="first-layout-switch";
-    bool firstLayout = mode=="first-layout" || promotionStudy;
+    bool editStudy = mode=="layout-edits";
+    bool firstLayout = mode=="first-layout" || promotionStudy || editStudy;
     Plan plan(plan_path, mode=="positions" || firstLayout);
     std::unique_ptr<kont_tokenizer_t, decltype(&kont_tok_destroy)> tok(kont_tok_load(tokenizer), kont_tok_destroy);
     require(bool(tok), "no tokenizer");
@@ -602,7 +603,8 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
         // Retire the final device slot as well. Worker plans consume only owned values.
         double step;
         dense.score(inputs[0],step);
-        if (firstLayout) measure_first_layout(*model,rows,residuals,partitions,promotionStudy);
+        if (editStudy) measure_layout_edits(*model,rows,residuals,partitions);
+        else if (firstLayout) measure_first_layout(*model,rows,residuals,partitions,promotionStudy);
         else measure_position_panels(*model,rows,residuals,partitions,plan.positions);
         return;
     }
@@ -674,7 +676,8 @@ int main(int argc, char **argv) {
                                       std::strcmp(argv[4],"global-edits") == 0 ||
                                       std::strcmp(argv[4],"positions") == 0 ||
                                       std::strcmp(argv[4],"first-layout") == 0 ||
-                                      std::strcmp(argv[4],"first-layout-switch") == 0))) return 2;
+                                      std::strcmp(argv[4],"first-layout-switch") == 0 ||
+                                      std::strcmp(argv[4],"layout-edits") == 0))) return 2;
     try { run(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "fixed"); }
     catch (const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }
 }

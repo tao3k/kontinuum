@@ -1,0 +1,210 @@
+#+TITLE: Editing a live 64-token Q8_0 output layout on M2 Pro
+#+LANGUAGE: en
+#+STARTUP: overview
+
+* Decision
+
+Preserve stable physical slots when an owner already holds a packed layout.
+A change to one of 64 token IDs wrote 952 bytes of weights and a cyclic
+reorder wrote zero. Either operation still needs an output projection for
+each new position. On one-position single-edit trials the packed edit bound
+in 0.625 / 0.750 us, compared with 20.916 / 22.958 us to repack. Charging
+the seed, seven reads and delivery reduced the paired repack/edit ratio to
+1.4241 / 1.0365. Direct index editing took 0.9325 / 0.8878 times the complete
+packed-edit time and wrote four bytes per replacement. Use the index route
+as the low-state baseline for a new scattered layout. Keep the choice of
+representation conditional on measured geometry, available state, remaining
+uses and where the caller obtains its edits.
+
+* Workload and controls
+
+The workstation was an Apple M2 Pro running macOS 26.6.1 (25G76). The
+Qwen2.5-0.5B-Instruct Q8_0 fixture has hidden width 896 and 151936 output
+IDs. GGUF SHA-256 =a9400f3686526dd8dab7c7c89fe08f36f58763541d6669cbef9ce6e625d5f6c9=.
+Tokenizer SHA-256 =c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539=.
+A fresh process captured 64 real residuals, each with its own independent
+full dense output row and binary64 vocabulary log partition, then retired
+the engine slot. Each episode delivered eight ordered vectors at different
+positions or cohorts. A bind always started the seed from a fresh logical
+layout on an allocated worker. Subsequent requests rotated caller order
+by 11 more columns modulo 64. Physical replacements touched 0, 1, 8 or
+64 distinct slots. Input generation supplied both a complete vector and
+its edit sequence before measurement. The benchmark began with those inputs
+available. In the final runs each edit consumed the stamp of the preceding
+read. A client with only complete vectors must pay discovery or rebind.
+
+| Arm | Input at transition | GPU-visible writes per transition |
+|-----+---------------------+-----------------------------------|
+| index-full | Complete ordered ID vector | 256 B |
+| pack-full | Complete ordered ID vector | 60,928 B |
+| pack-diff | Complete vector, fixed-capacity host hash join and column scatter | 952 B per new distinct ID |
+| pack-edit | Slot, old ID, new ID and cyclic order under the saved stamp | 952 B per changed slot |
+| index-edit | Same edit receipt and order as pack-edit | 4 B per changed slot |
+
+A packed change therefore writes 0, 952, 7,616 or 60,928 bytes in the four
+strata. Index edits write 0, 4, 32 or 256. The receipts support cyclic views
+in this experiment. Discovery accepts
+arbitrary complete vectors. A duplicate-ID control requires both outputs
+to select one new physical row. All arms ran the qualified Q8_0 Metal
+head and the same normalization. The timed episode covered binding,
+encoding, submit, completion wait, ordered scatter and subtraction of the
+position's partition. It excluded fixture capture, generating the inputs,
+worker construction, oracle comparisons, transport and scheduler grant
+issuance. All receipts were local to one serialized owner. Captured read
+metadata and the host arrays also consume space and time. The byte column
+counts writes to index or weight buffers only. The combined test worker
+allocated 126,208 bytes across its six Metal buffers for all alternatives.
+
+Per fresh process there was one warm-up trial followed by 31 trials of all
+five arms with rotated order per cell. B=1 and B=8 crossed four edit counts.
+Each process completed 1,240 timed episodes. The final pair checked
+5,713,920 ordered named outputs against the independent dense F32 bits
+and the binary64 result using the same dense partition. Positions, order,
+and all five implementations entered the count. It is a count of comparisons.
+
+* Complete episodes and tails
+
+Entries are process A / process B. Each ratio is the median of 31
+within-trial ratios with pack-edit in the denominator. Episode median
+includes the seed. Transition p95 is the nearest rank among 217 reads per
+arm and cell, after the seed. The archive gives seed bind and first return,
+transition bind and p95, whole-episode medians, and independently paired
+seven-transition ratios for all five arms in each process.
+
+| Positions | Changed IDs | Pack-edit episode median (ms) | Pack-edit transition p95 (ms) | Repack / pack-edit | Discover / pack-edit | Full index / pack-edit | Index edit / pack-edit |
+|-----------+-------------+-------------------------------+-------------------------------+--------------------+----------------------+------------------------+------------------------|
+| 1 | 0 | 1.581 / 1.951 | 0.520 / 0.827 | 1.262 / 1.105 | 1.156 / 1.207 | 0.974 / 0.939 | 0.929 / 0.895 |
+| 1 | 1 | 1.598 / 2.805 | 0.294 / 2.212 | 1.424 / 1.036 | 1.248 / 1.254 | 0.914 / 0.953 | 0.932 / 0.888 |
+| 1 | 8 | 2.171 / 2.663 | 1.972 / 1.805 | 1.136 / 1.195 | 1.076 / 1.016 | 0.991 / 1.000 | 1.005 / 0.996 |
+| 1 | 64 | 2.234 / 2.639 | 0.742 / 0.781 | 1.119 / 1.023 | 1.078 / 1.133 | 1.057 / 0.913 | 1.011 / 0.912 |
+| 8 | 0 | 2.103 / 2.327 | 0.553 / 0.526 | 1.458 / 1.135 | 1.012 / 1.269 | 0.986 / 1.033 | 0.951 / 1.021 |
+| 8 | 1 | 2.251 / 2.180 | 0.695 / 0.659 | 1.231 / 1.090 | 1.009 / 1.056 | 0.966 / 1.057 | 1.005 / 1.032 |
+| 8 | 8 | 2.276 / 5.323 | 1.933 / 2.368 | 1.126 / 0.979 | 1.158 / 1.036 | 0.999 / 0.973 | 0.946 / 0.946 |
+| 8 | 64 | 2.604 / 4.824 | 1.818 / 3.597 | 1.055 / 0.961 | 1.123 / 1.030 | 0.825 / 0.918 | 0.865 / 1.062 |
+
+With one changed ID at B=1, full-list discovery bound in 2.375 / 2.667 us.
+It issued the same 952 bytes of payload writes as the explicit update. Its
+complete paired ratio was 1.2485 / 1.2538 times pack-edit. At B=8 the
+repack/edit ratio on the seven already-seeded single-edit transitions was
+1.185 / 1.106. The earlier pair at =fe467dbe= gave 1.008 / 0.977. At full churn
+and B=8, packing and editing each wrote 60,928 bytes, and the simpler
+full index took 0.8250 / 0.9185 times the packed-edit episode. The raw tails
+vary substantially. These observations support neither a universal packing
+threshold nor a distribution of layout edits in production.
+
+We also computed an optimistic accounting bound per trial. Let T be the
+episode time and H the sum of all eight bind intervals. If every bind
+became free and all other intervals stayed fixed, the factor would be
+T/(T-H). Across the 16 final process/cell medians, its maximum for full
+packing was 1.0995 and for full indexing it was 1.0026. These are bounds
+for an intervention confined to the timed bind intervals. In the B=1,
+single-edit A process, the observed 1.424 episode ratio exceeded the
+1.094 bind-only estimate for full packing. The timing cannot attribute that
+difference to copying alone. An intervention
+that changes subsequent GPU work or waiting has a different cost model.
+The existing Lean theorem =PolicyPanel.tenfold= gives the exact inequality
+for common work and two alternative costs.
+
+* Ownership and proof boundary
+
+A real Metal shared event held one submitted reader before execution, first
+over indexed storage and then over packed storage. The owner refused payload
+replacement and full rebind, accepted a change from rotation 9 to rotation
+17, and refused a forged ticket using the newer map. Once the event opened,
+the old read returned its old token order. The subsequent physical edit
+succeeded on the current generation. Wrong owner, stale base, wrong old ID,
+duplicate slot, invalid replacement in the tail of a list and repeated
+consumption were rejected. The checks also verified the post-edit row.
+The worker supports one pending read and one host owner, with stamps scoped
+to that worker's lifetime. The benchmark provides no cross-thread or
+distributed linearizability result.
+
+Lean proves that a packed layout needs at least one slot write per distinct
+required ID absent from its seed, under ID-based storage. It also proves
+that an old ordered read is preserved when every physical value it
+references stays stable, and exhibits a counterexample to substituting a
+new map. ASCENT checks a live grant, binding, scope, revision, owner, base
+generation and an affirmative idle receipt before admitting a nonempty
+edit. Its edit-count relation assumes validated payload contents. SysML
+exercises the admission predicate with bad counts, grant, owner and receipt failures
+and a busy worker. Native validation and the real fence exercise the
+assumptions at this backend.
+[[file:../proofs/lean/ConditionalLabels.lean][Layout and window theorems]],
+[[file:../proofs/ascent/first-layout.ss][incremental rule controls]],
+[[file:../sysml/clause/policy-panel.sysml][executable system contract]].
+
+* Next experiment with a larger removable cost
+
+Group already-ready reads from adjacent layout generations. Give each fiber
+its own immutable order, residual, partition and authorization epoch. Let
+ASCENT consider grouping only compatible output heads inside a scope that
+permits the union in private scratch. Encode independent indexed reads in
+one command as a control. Compare that with projecting the union once over
+the ready positions and scattering each row through its own order.
+For busy storage, an independent index vector can represent the new view
+while the prior reader retires. Charge the additional scratch, command
+encoding, read completion and memory traffic. The current gate verifies the
+old reader's lifetime. Overlapped delivery across generations remains open.
+
+For eight B=1 positions, let W be the initial width and E the total slot
+writes after the seed. Lean's =windowUnionBound= proves that the number of
+different token IDs observed across any prefixes of the edit history is at
+most W+E. A token can first appear only in the seed or as the target of a
+write. On this fixture the observed union widths were 64, 71, 120 and 512
+for 0, 1, 8 and 64 edits per transition. The corresponding rectangles
+evaluate 512, 568, 960 and 4,096 logical scores for 512 requested values.
+At one edit per transition, shared projection buys a possible reduction
+from eight submissions to one for at most 10.94% more logical scores.
+Tile padding, extra private cells, and the time each grant becomes ready
+determine whether that exchange pays. The current 64-column indexed worker
+would need multiple tiles/binds or a separately costed wider adapter for 71
+columns. At full churn, rectangular work increases eightfold.
+
+Freeze the next comparison on the same ready positions. Compare serial
+indexed reads, separate indexed encodings in one command, and union
+projection with per-owner scatter. Replay both simultaneous and staggered
+availability, including a request whose next layout depends on the previous
+answer. Measure first authorized return, p95 per request, total time,
+commands and live scratch. A revoked or dependent lane cannot be published
+early to manufacture batching opportunity. This concerns later output
+queries over retired positions. Stage XIX-1A's two producer slots address
+a different lifetime.
+
+PolyStrata selects Metal tiles using geometry and precision. Its batching
+study also reports a device on which earlier first returns consumed expert
+cache and reduced aggregate throughput. Keep its geometry selection and
+its separate latency/throughput accounting as controls. The M2 measurements
+here compare Kontinuum output-head implementations. No cross-engine
+tokens-per-second ratio was measured.
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/poly/quantized.cpp#L103-L132][PolyStrata tile selection]],
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/BATCHING.md#L733-L751][PolyStrata batching measurements]].
+
+* Reproduction and provenance
+
+The study was registered on PR #2 at =36570a52=. All eight logs are retained.
+The first pair priced full-binds by their known fixed payload size. The
+second pair at =fe467dbe= counted bytes at the copy sites. Both obtained
+the stamp directly from the worker in the synchronous loop. Both owned-stamp
+pairs also counted bytes at the copy sites and carried forward the preceding
+reader's stamp. The table reports the final =owned-35308851= pair on PR
+head =35308851308d17646a78c43c72c62f5b8746e358=. Each pair used local research code
+over its stated revision. The archive includes the native-input fingerprints
+for the final pair and the exact summarizer. All three earlier pairs remain
+available in the CSV. They were retained irrespective of timing outcome.
+
+#+begin_src sh
+model=.cache/models/qwen25-0.5b-q8_0.gguf
+tok=.cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json
+build=.cache/policy-panel
+just bench-conditional-labels-metal "$model" "$tok" layout-edits
+"$build/conditional-labels" "$model" "$tok" "$build/conditional-labels.plan" layout-edits
+ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0 just verify-policy-panel
+#+end_src
+
+Unpack the archive and run =python3 summarize-layout-edits.py= from the
+extracted directory to reproduce =layout-edits-summary.csv=. The raw
+=edits= rows contain batch, changed IDs, trial, arm, episode microseconds
+and eight triples of bind microseconds, return microseconds and payload
+bytes. The first triple is the seed. Archive SHA-256
+=d986810ffcb5d2981419f4ff7500baa1ca8037507e25dce83d8a87236a99b2be=.
+[[file:artifacts/layout-edits-m2-pro.zip][Raw measurements and reproducible analysis]].

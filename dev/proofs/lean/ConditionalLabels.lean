@@ -252,3 +252,74 @@ theorem borrowInOrder (lo : Nat) (ids : List Nat) (score : Nat → Int)
   rw [eq]
 
 end FirstLayout
+
+namespace LayoutEdits
+
+/-- One physical write can introduce at most its one replacement value. -/
+def applyWrites (old : Nat → Nat) : List (Nat × Nat) → Nat → Nat
+  | [] => old
+  | (slot, id) :: rest =>
+    applyWrites (fun j => if j = slot then id else old j) rest
+
+theorem valueOrigin (old : Nat → Nat) (writes : List (Nat × Nat)) (j : Nat) :
+    (∃ i, old i = applyWrites old writes j) ∨
+      applyWrites old writes j ∈ writes.map Prod.snd := by
+  induction writes generalizing old with
+  | nil => exact Or.inl ⟨j, rfl⟩
+  | cons w rest ih =>
+    obtain ⟨slot,id⟩ := w
+    let base := fun j => if j = slot then id else old j
+    change (∃ i, old i = applyWrites base rest j) ∨
+      applyWrites base rest j ∈ id :: rest.map Prod.snd
+    rcases ih base with ⟨i,hi⟩ | hi
+    · by_cases h : i = slot
+      · have e : id = applyWrites base rest j := by simpa [base,h] using hi
+        exact Or.inr (List.mem_cons.mpr (Or.inl e.symm))
+      · exact Or.inl ⟨i,by simpa [base,h] using hi⟩
+    · exact Or.inr (List.mem_cons.mpr (Or.inr hi))
+
+/-- Every distinct newly required named row needs a write into an initially
+packed store lacking that ID, irrespective of output order and slot choices.
+IDs model distinct physical rows; there is no credit for content aliases. -/
+theorem minimumWrites (old : Nat → Nat) (writes : List (Nat × Nat)) (missing : List Nat)
+    (distinct : missing.Nodup) (absent : ∀ t ∈ missing, ∀ i, old i ≠ t)
+    (served : ∀ t ∈ missing, ∃ j, applyWrites old writes j = t) :
+    missing.length ≤ writes.length := by
+  have subset : missing ⊆ writes.map Prod.snd := by
+    intro t ht
+    obtain ⟨j,hj⟩ := served t ht
+    rcases valueOrigin old writes j with ⟨i,hi⟩ | hw
+    · exact False.elim (absent t ht i (hi.trans hj))
+    · simpa [hj] using hw
+  simpa using distinct.length_le_of_subset subset
+
+/-- A saved column map can outlive publication of a different map for the
+same payload, provided every cell used by the old computation retains its value. -/
+theorem oldRead (old current : Nat → Int) (snapshot : List Nat)
+    (stable : ∀ j ∈ snapshot, current j = old j) :
+    snapshot.map current = snapshot.map old := by
+  exact List.map_congr_left stable
+
+/-- A shared projection over any observed prefix of a layout history needs
+at most the seed width plus the number of slot writes in the whole window.
+The finite seed names every initial physical ID. Duplicate observations or
+reintroduction of an earlier ID do not enlarge the bound. -/
+theorem windowUnionBound (old : Nat → Nat) (seed : List Nat)
+    (writes : List (Nat × Nat)) (observed : List Nat)
+    (initial : ∀ j, old j ∈ seed) (distinct : observed.Nodup)
+    (witness : ∀ t ∈ observed, ∃ pre post j,
+        writes = pre ++ post ∧ applyWrites old pre j = t) :
+    observed.length ≤ seed.length + writes.length := by
+  have subset : observed ⊆ seed ++ writes.map Prod.snd := by
+    intro t ht
+    obtain ⟨pre,post,j,rfl,hj⟩ := witness t ht
+    rcases valueOrigin old pre j with ⟨i,hi⟩ | hw
+    · exact List.mem_append_left _ (hi.trans hj ▸ initial i)
+    · rw [List.map_append]
+      exact List.mem_append_right _ (List.mem_append_left _ (hj ▸ hw))
+  simpa using distinct.length_le_of_subset subset
+
+example : [1,0].map (fun i : Nat => if i = 0 then 3 else 7) ≠
+          [0,1].map (fun i : Nat => if i = 0 then 3 else 7) := by decide
+
+end LayoutEdits

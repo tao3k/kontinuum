@@ -50,6 +50,27 @@
 
 (def ideas
   (list
+   (study 'continuation-decision-demand
+     "Coalgebraic logic and synthesis of Mealy machines"
+     "https://ir.cwi.nl/pub/11925"
+     "When may ASCENT eliminate a model choice across resumes, and how long may a branch defer a choice that a later event can distinguish?"
+     "Lean proves trace preservation, exact forcing, stable relations across uniform output changes and ordered numerical repair. Quint checks cyclic continuations, addressed effects, original-input custody and guarded dispatch. With zero prefix hits and 3 forces the constructed cold costs are 372 eager, 288 with permanent elimination, 196 with deferral and 188 with a compiled guard. Eager wins the hot control at 84. A separate fixed-tree scorer costs 304 with deferral and 301 including prospective sibling capture."
+     "Establish the simulation of a concrete Scheme continuation, the complete event and effect alphabet, the scorer's replay contract and all-in prices for extraction, edits, holding and compiled dispatch."
+     (contract "clause/suffix-rejoin" "requirement def DeferredDecisionObservation" "calc def ResumeChoice" "calc def MayRepairDemandedReduction")
+     (proof "ContinuationDecisionDemand" "equivalent_unfold" "stable_relation" "transport_relation" "delayed_exact"
+            "unforced_iff" "must_resolve" "demand_threshold" "demand_accounts" "dispatch_threshold" "repair_path" "joint_accounts")
+     (rollback "continuation_decision_demand" "partitionTest" "replayTest" "compiledGuardTest" "custodyTest" "revisionTest"
+               "zeroPrefixAccountsTest" "originalTreeTest" "jointWorkTest")
+     "ClauseSuffixReuse"
+     (string-append "ClauseSuffixReuse::ResumeChoice(true,true,true,true,true,false,false)==0"
+                    " and ClauseSuffixReuse::ResumeChoice(true,true,true,false,true,true,false)==1"
+                    " and ClauseSuffixReuse::ResumeChoice(true,true,true,false,false,true,true)==2"
+                    " and ClauseSuffixReuse::ResumeChoice(true,true,true,false,false,true,false)==-1"
+                    " and ClauseSuffixReuse::ResumeChoice(false,true,true,true,true,true,true)==-1"
+                    " and ClauseSuffixReuse::ResumeChoice(true,false,true,true,true,true,true)==-1"
+                    " and ClauseSuffixReuse::MayRepairDemandedReduction(true,true,true,true,true)"
+                    " and not ClauseSuffixReuse::MayRepairDemandedReduction(true,true,true,false,true)")
+     "ContinuationDecisionDemand")
    (study 'structural-decision-panel
      "Gemini Decision 1 and the Decisions API (product documentation)"
      "https://aistudio.google.com/docs/decisions-api"

@@ -328,6 +328,33 @@ READ_WINDOW_FAULTS = [
     ("rebindTest", "held.lo<=t and t<=held.hi", "true"),
     ("rebindTest", "w.lo<=t and t<=w.hi", "true"),
     ("onlineOracleTest", "activate=urgent and", "activate=pending.size()>0 and"),
+    ("actorDeliveryTest", "if (booked) span(t,t+3)", "if (booked) span(t,t+2)"),
+    ("proposalTest", "i==j or\n        pool.indices().forall", "i==j or\n        kept.forall"),
+]
+
+
+PROFILE_PRICING_FAULTS = [
+    ("weightedOracleTest", "rows[q.lo].value+q.fee", "q.fee"),
+    ("weightedOracleTest", "s.v+q.fee", "q.fee"),
+    ("containmentTest", "inside(xs[i],r)", "inside(r,xs[i])"),
+    ("priceFrontierTest", "p.rent*q.pages*(q.s.hi-q.s.lo+1)", "p.rent*q.pages"),
+    ("certificateTest", "and d[0]==0", ""),
+    ("certificateTest", "and es.indices().forall(i => {val q=es[i]", "and es.indices().filter(k => ids.contains(es[k].id)).forall(i => {val q=es[i]"),
+    ("overlapDualTest", "d[i]<=d[i+1]", "true"),
+    ("profileConeTest", "rent:a*x.rent+b*y.rent", "rent:a*x.rent"),
+    ("warmTest", "if (q.prepaid) 0 else", "if (false) 0 else"),
+    ("peakConflictTest", "t<=pool[i].s.hi) pool[i].pages", "t<pool[i].s.hi) pool[i].pages"),
+    ("bindingTest", 'd.owner=="InferenceProfiles" and ', ""),
+    ("bindingTest", 'd.form=="literal" and ', ""),
+    ("bindingTest", "i==j or ds[j].slot!=d.slot", "true"),
+    ("publicationRaceTest", "s.pub!=expected or ", ""),
+    ("publicationRaceTest", "e!=stamp(s)", "e.key!=stamp(s).key"),
+    ("physicalCustodyTest", "if (s.cell.flight!=[t]) s", "if (s.cell.flight==[]) s"),
+    ("commonObjectiveTest", "proposed+switchFee<old", "proposed<old"),
+    ("interfacePathTest", "z.cut==s.cut and ", ""),
+    ("interfacePathTest", "not(fits(pool,ids,s.optionalPages,4)) or ", ""),
+    ("interfacePathTest", " and z.move==s.p.move", ""),
+    ("interfacePathTest", "s.p.rent<=z.upper", "s.p.rent>=0"),
 ]
 
 
@@ -335,6 +362,7 @@ if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--org-profile-pricing", action="store_true")
     suite.add_argument("--org-windows", action="store_true")
     suite.add_argument("--org-placement", action="store_true")
     suite.add_argument("--org-buffer", action="store_true")
@@ -355,9 +383,13 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.org_windows:
+    if options.org_profile_pricing:
+        check_mutations("org_context_profile_pricing.qnt", "^(weightedOracle|containment|priceFrontier|certificate|"
+                        "overlapDual|profileCone|warm|peakConflict|binding|publicationRace|physicalCustody|commonObjective|interfacePath)Test$",
+                        PROFILE_PRICING_FAULTS, MODELS.parent / "transactional-plan-rollback")
+    elif options.org_windows:
         check_mutations("org_context_read_windows.qnt", "^(offerOracle|frontier|variableLease|causalCut|"
-                        "coupledCalendar|rebind|revokeRace|onlineOracle|warmAndDeadline)Test$", READ_WINDOW_FAULTS,
+                        "coupledCalendar|rebind|revokeRace|onlineOracle|warmAndDeadline|actorDelivery|holdingPrice|proposal)Test$", READ_WINDOW_FAULTS,
                         MODELS.parent / "transactional-plan-rollback")
     elif options.org_placement:
         check_mutations("org_context_region_placement.qnt", ".*Test$", REGION_PLACEMENT_FAULTS,

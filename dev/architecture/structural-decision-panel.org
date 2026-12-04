@@ -106,5 +106,148 @@ follows from the fixture.
 
 Run =just paper structural-decision-panel= to check the SysML predicates,
 Lean declarations and Quint controls registered in Dev.paper. The next
-formal question is how to derive a sound observation set from the reads
-and effects of a real Scheme continuation across later resumes.
+section derives this observation for a finite resume interface. Extraction
+from the reads and effects of a real Scheme continuation remains open.
+
+* Decisions and intermediate values with zero common prefix
+:PROPERTIES:
+:CUSTOM_ID: zero-prefix-demand
+:END:
+
+Consider a Marlin review of two source definitions. Both belong to queue
+7. Publishing the queue can proceed immediately. A later inspection may
+need the body chosen by a model or a tool invocation directed at that
+definition. Many callers finish their review at the queue. The owner can
+retain the original scoring question, deliver the common publication and
+wait for the event that actually distinguishes the choices. Every request
+in the following wave has a different first token.
+
+** Reuse available at distinct boundaries
+
+| Object | Qualification at the current use | Work saved |
+|--------+----------------------------------+------------|
+| Parser projection and ASCENT relation | Scoped membership, negative reads, ordering and rule dependencies against the live cut | Reuse a structural answer across unrelated code edits. |
+| A physical producer inside attention | Same query, affected tiles covered, qualified sibling splits and original merge order | For the existing 64-tile example, 8 visits with split results or 5 with an interior checkpoint. |
+| A transition on a fresh state | Applying a retained block function refines the current sequence for every admitted input state and observed cut | Reapply the transition when incoming KV or recurrent state has changed. The existing affine proof uses exact integers and includes a binary32 rounding counterexample. |
+| A continuation's control relation | Equivalent reactions to every admitted future event, including addressed effects | Eliminate the score across different inputs. The actual next output may still change across revisions. |
+| An unresolved choice | The current input event has a common output and effect. Preserve the original ranker input, invocation binding and both successor descriptions. | Defer the scorer up to the first distinguishing event. Cancellation can retire the choice without scoring. |
+| Intermediate values of an ordered expression | Exact siblings of the changed leaf at the current cut, with the same operator and argument order | Repair just the path in the numerical producer when a score is finally demanded. |
+
+[[file:c3-c4-context-order.org::*Which computations survive loss of the token prefix?][Prior non-prefix attention study]]
+· [[file:../proofs/lean/GraphKvTransitionReuse.lean::theorem apply_fresh_input][Transition on fresh state]]
+· [[file:../proofs/quint/transactional-plan-rollback/structural_context_reads.qnt][Structural read dependencies]]
+
+** Permanent elimination and online deferral
+
+Treat each event at a captured continuation as a deterministic reaction
+that returns an observable value, ordered effect intents and a successor.
+The relation used for permanent elimination must preserve that observation
+and relate the successors for every allowed event. Lean proves the
+condition equivalent to agreement on all finite input histories. Quint
+refines state pairs to a fixed point for a five-state, four-event machine.
+Dropping the inspection event or looking only one event ahead merges two
+states whose later tool targets differ. A uniform change of the queue
+label from 7 to 17 preserves the relation after requalification. The
+owner must deliver 17 at the new revision.
+[[https://ir.cwi.nl/pub/11925][Bonsangue, Rutten and Silva on Mealy-machine equivalence]]
+
+Even distinguishable states can publish their common observation now.
+Advance both successor descriptions on that event. On the first divergent
+reaction, consult the scorer on the original bound input and continue with
+the selected successor. No prediction of future events enters that choice.
+Lean proves exact eager traces and shows that the scorer is consulted
+precisely on histories that distinguish the two alternatives. For a pure
+opaque binary choice that can attain either outcome, at least one bit
+distinguishing those outcomes is then necessary. A cheaper independent
+proof of that bit would also suffice.
+
+POO must retain a reference to the frozen question and producer (including
+any frozen randomness), the candidate-to-successor association, the effect
+owner and invocation, and the observation/rule/grant revisions. ASCENT
+can share the analysis across authorized invocations meeting its contract.
+The current owner issues each common intent once at its own delivery address.
+Two resumed incarnations can legitimately have two different delivery
+addresses. The finite ledger checks duplicate and conflicting intents.
+Holding state does not grant later access. A denied original read blocks
+the divergent step in the fixture. Re-scoring on a newer input produces
+an explicit wrong-tool counterexample.
+
+The proof assumes total reactions at the declared event boundaries and
+covers finite traces including arbitrarily many polls. Extraction of a
+complete alphabet and simulation from a real Scheme/Gambit continuation
+is open. A live contract observing a timeout, diverging computation, raw
+score, external ranking request, RNG advance or new effect must include it.
+External exactly-once delivery and asynchronous device retirement require
+their respective owner protocols.
+
+** Who pays for the still-possible score?
+
+Four of twelve requests can never distinguish the candidates. Eight can,
+but only three actually inspect. Five cancel after queue publication. Every
+request takes two events. The 48 mandatory units price one governed GQL
+read and one cut check per request, plus one owner check per event. The
+two analysis arms pay 12 for building the relation and 12 lookups. Each
+pending request pays one capture, one interval of rent, one release and
+two comparisons. Each actual force pays one origin validation. This adds
+43 units. Neither the five cancellations nor the three inspections are
+known when the bindings are retained.
+
+| Control policy | Scores | Cold, score costs 27 | Prewarmed private input, score costs 3 |
+|----------------+--------+----------------------+---------------------------------------|
+| Eager | 12 | 372 | 84 |
+| Eliminate permanently equivalent choices | 8 | 288 | 96 |
+| Also defer until the first distinguishing event | 3 | 196 | 124 |
+| Compile the divergence test into existing event dispatch | 3 | 188 | 116 |
+
+The last plan spends eight extra setup units and removes sixteen online
+comparisons if dispatch itself has zero additional lookup cost. At one
+extra unit per lookup it costs 204 cold and loses to 196. A directly
+written demand-aware consumer can use the same guard. Compilation can
+recover that behavior from qualified reusable plans. The fixture establishes
+no advantage over an equally informed consumer with the same costs.
+
+With eight eligible choices, f inspections and an all-in marginal score
+price S, online deferral strictly beats permanent elimination alone iff
+=(8-f)*S > 40+f=. At S=27 it wins through six inspections and loses at
+seven. S=3 cannot fund the retained alternatives even at zero inspections.
+Holding time, memory displaced, rule invalidation and opportunity to
+coalesce an eager batch change these prices.
+
+** Buy physical state after pricing the remaining demand
+
+In a separate scorer, 64 independent leaves feed an already balanced
+binary reduction. Each request has its own previous tree. The first leaf
+changes from 1000+i to i, so all twelve current first tokens miss every
+prior prefix. Only the leaf at heap address 64 changes in the campaign.
+Six old siblings remain admissible along its path. Read them and execute
+six original parent operations instead of rebuilding 63. Lean quantifies
+over arbitrary ordered operators and frame paths. Quint compares repairs
+at *all* 64 leaf positions to rebuilding, and exhibits a wrong answer
+when a second edited leaf invalidates a saved sibling.
+
+One full score costs 63 units. One repaired score costs 14, comprising
+six parent evaluations, six sibling reads and two units for binding and
+validation. The leaves are supplied to all arms. Prospective capture at
+the earlier cut costs 144, comprising six words for each of twelve
+requests at one unit to capture plus one to hold and release. The earlier
+owner knows the edit address and has no per-request demand information.
+Each arm uses the same cold control tariff and the same certified reads.
+
+| Three actual inspections | Full reduction | Qualified path repair, including advance capture |
+|--------------------------+----------------+--------------------------------------------------|
+| Permanent control elimination only (8 scores) | 576 | 328 |
+| Also defer the choice (3 scores) | 304 | 301 |
+
+After deferral, the numerical saving has only three opportunities to repay
+capture. Its gross value is 3 × (63 − 14) = 147 and net value is 3. Two
+inspections leave a net loss of 46. If the earlier owner can prospectively
+identify the eight eligible requests at no extra cost, its capture bill
+falls to 96. An unknown edit address, a dense change to the query or an
+operator that performs a serial reduction requires another inventory. A
+different tree can change rounded values. This study preserves the supplied
+tree and makes no floating-point backend measurement.
+
+Run =just paper continuation-decision-demand= to verify this study.
+[[file:../sysml/clause/suffix-rejoin.sysml::requirement def DeferredDecisionObservation][SysML admission]]
+· [[file:../proofs/lean/ContinuationDecisionDemand.lean][Lean trace and path proofs]]
+· [[file:../proofs/quint/transactional-plan-rollback/continuation_decision_demand.qnt][Quint traces, mutations and joint accounts]]
