@@ -11,12 +11,14 @@
         "./mla-moe-ast.ss"
         "./moe-router-ast.ss"
         "./mla-amx-ast.ss"
-        "./moe-fused-ast.ss")
+        "./moe-fused-ast.ss"
+        (rename-in "./qwen4-moe-ast.ss" (emit-qwen4-moe-bundle %emit-qwen4-moe-bundle)))
 
 (export emit-mla-moe-bundle
         emit-moe-router-bundle
         emit-mla-amx-bundle
-        emit-moe-fused-bundle)
+        emit-moe-fused-bundle
+        emit-qwen4-moe-bundle)
 
 (def (emit-mla-moe-bundle)
   (assemble-metal-shader-bundle (mla-moe-bundle-entries) #t '("#include <metal_simdgroup_matrix>")))
@@ -29,3 +31,6 @@
 
 (def (emit-moe-fused-bundle)
   (assemble-metal-shader-bundle (moe-fused-bundle-entries) #t '("#include <metal_simdgroup_matrix>")))
+
+(def (emit-qwen4-moe-bundle)
+  (%emit-qwen4-moe-bundle))

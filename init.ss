@@ -31,6 +31,14 @@
     :profiles (exec.phase0-sim assurance.contract-verified)
     :test-dir "./t"
 
+  ;; ── Neuro-Symbolic Reasoning & Ascent In-Flight Deduction Plane (ADR-0073) ──
+  :load-modules "./reasoning"
+    mode: auto
+    mount: Reasoning
+    export: ReasoningSource
+    :profiles (exec.phase0-sim assurance.contract-verified)
+    :test-dir "./t"
+
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"
     mode: auto

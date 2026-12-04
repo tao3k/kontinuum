@@ -20,12 +20,15 @@
 #include <string.h>
 #include <unistd.h>
 
+extern uint64_t kont_metal_qwen4_moe_active_digest(void);
+
 uint64_t kont_metal_mla_moe_shader_digest(const char *family_name) {
     if (!family_name) return 0ULL;
     if (strcmp(family_name, "mla_moe") == 0)    return kKontinuumAstDigestMlaMoe;
     if (strcmp(family_name, "moe_router") == 0) return kKontinuumAstDigestMoeRouter;
     if (strcmp(family_name, "mla_amx") == 0)    return kKontinuumAstDigestMlaAmx;
     if (strcmp(family_name, "moe_fused") == 0)  return kKontinuumAstDigestMoeFused;
+    if (strcmp(family_name, "qwen4_moe") == 0)  return kont_metal_qwen4_moe_active_digest();
     return 0ULL;
 }
 

@@ -26,7 +26,7 @@
         :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
-        :tao3k/kontinuum/server/ascent-think-coprocessor
+        :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch

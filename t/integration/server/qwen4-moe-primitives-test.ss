@@ -11,11 +11,17 @@
 ;;; block-average Top-K causal indexer.
 
 (import :std/test
+        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/csrc/ffi-verify)
 
 (export qwen4-moe-primitives-test)
 
 (def qwen4-moe-primitives-test
-  (test-suite "ADR-0073 Phase 3A: Qwen4-35B-A3B Portable C11 Primitives 0-ULP"
-    (test-case "PLE SplitMix64 + Cold-Strata + 4-Stream Hyper-Connections + QSA Indexer 0-ULP"
-      (check (c-kont-verify-qwen4-moe-primitives-0ulp) => 1))))
+  (test-suite "ADR-0073 Phase 3A/3B: Qwen4-35B-A3B Portable C11 & Live Metal CST Primitives 0-ULP"
+    (test-case "PLE SplitMix64 + Cold-Strata + 4-Stream Hyper-Connections + QSA Indexer 0-ULP (C11)"
+      (check (c-kont-verify-qwen4-moe-primitives-0ulp) => 1))
+    (test-case "End-to-End Qwen4-MoE Config + 3-GDN/1-QSA Forward + 1L MTP + PLE Prefetch + COW Spec 0-ULP"
+      (check (c-kont-verify-qwen4-moe-e2e-0ulp) => 1))
+    (test-case "Live Apple Silicon Metal Single-Source CST 6-Kernel Qwen4-MoE 0-ULP Parity"
+      (when (> (c-kont-metal-generated-shader-digest "qwen4_moe") 0)
+        (check (c-kont-verify-qwen4-moe-metal-0ulp) => 1)))))

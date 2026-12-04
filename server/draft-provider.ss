@@ -33,6 +33,8 @@
         register-external-draft-provider!
         unregister-external-draft-provider!
         active-external-draft-provider
+        register-frontier-lookahead-hook!
+        unregister-frontier-lookahead-hook!
         adaptive-topk-branch-k
         propose-symbolic-dfa-tree-frontier!
         propose-lineage-tree-frontier!
@@ -53,6 +55,8 @@
 
 (def *dp-ext-mu*          (make-mutex 'kont-draft-provider-ext))
 (def *dp-ext-provider*    #f)
+(def *dp-lookahead-hook*  #f)
+(def *dp-lookahead-fires* (make-atomic-fxbox 0))
 (def *dp-symbolic-dfa-hits*     (make-atomic-fxbox 0))
 (def *dp-symbolic-dfa-tokens*   (make-atomic-fxbox 0))
 (def *dp-lineage-hits*          (make-atomic-fxbox 0))
@@ -82,6 +86,30 @@
     (mutex-unlock! *dp-ext-mu*)
     p))
 
+;; Lane-B PLE/MoE lookahead hook invoked immediately whenever a speculative
+;; frontier proposes `drafted-nodes > 0`, prefetching cold strata BEFORE GPU verify.
+(def (register-frontier-lookahead-hook! (fn : :procedure)) => :void
+  (mutex-lock! *dp-ext-mu*)
+  (set! *dp-lookahead-hook* fn)
+  (mutex-unlock! *dp-ext-mu*)
+  (void))
+
+(def (unregister-frontier-lookahead-hook!) => :void
+  (mutex-lock! *dp-ext-mu*)
+  (set! *dp-lookahead-hook* #f)
+  (mutex-unlock! *dp-ext-mu*)
+  (void))
+
+(def (%fire-frontier-lookahead! (f : spec-tree-frontier) (drafted : :fixnum) (prov-id : :symbol)) => :void
+  (when (fx> drafted 0)
+    (mutex-lock! *dp-ext-mu*)
+    (let ((hk *dp-lookahead-hook*))
+      (mutex-unlock! *dp-ext-mu*)
+      (when (procedure? hk)
+        (atomic-fxbox-fetch-add! *dp-lookahead-fires* 1 (memory-order relaxed))
+        (hk f drafted prov-id))))
+  (void))
+
 (def (reset-draft-provider-metrics!) => :void
   (atomic-fxbox-set! *dp-symbolic-dfa-hits* 0 (memory-order release))
   (atomic-fxbox-set! *dp-symbolic-dfa-tokens* 0 (memory-order release))
@@ -93,6 +121,7 @@
   (atomic-fxbox-set! *dp-adaptive-branch-waves* 0 (memory-order release))
   (atomic-fxbox-set! *dp-root-fallbacks* 0 (memory-order release))
   (atomic-fxbox-set! *dp-drafted-nodes* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-lookahead-fires* 0 (memory-order release))
   (void))
 
 ;; Lean Thm 4 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`): confidence-adaptive
@@ -370,6 +399,7 @@
             (atomic-fxbox-fetch-add! *dp-symbolic-dfa-hits* 1 (memory-order relaxed))
             (atomic-fxbox-fetch-add! *dp-symbolic-dfa-tokens* dr-d (memory-order relaxed))
             (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-d (memory-order relaxed))
+            (%fire-frontier-lookahead! f dr-d 'symbolic-dfa-jump-forward)
             (values f nb-d dr-d 'symbolic-dfa-jump-forward))
           ;; Tier 1: 0-ms Warm Lineage Suffix Tree
           (let-values (((nb-l dr-l) (propose-lineage-tree-frontier! req max-w max-b f)))
@@ -377,6 +407,7 @@
               (begin
                 (atomic-fxbox-fetch-add! *dp-lineage-hits* 1 (memory-order relaxed))
                 (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-l (memory-order relaxed))
+                (%fire-frontier-lookahead! f dr-l 'lineage)
                 (values f nb-l dr-l 'lineage))
               ;; Tier 2: Pluggable ExternalTinyDraft / native MTPHead
               (let ((ext (active-external-draft-provider)))
@@ -389,7 +420,9 @@
                     (begin
                       (atomic-fxbox-fetch-add! *dp-external-hits* 1 (memory-order relaxed))
                       (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-e (memory-order relaxed))
-                      (values f nb-e dr-e (using (ep ext :- draft-provider) ep.id)))
+                      (let ((eid (using (ep ext :- draft-provider) ep.id)))
+                        (%fire-frontier-lookahead! f dr-e eid)
+                        (values f nb-e dr-e eid)))
                     ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).
                     (let-values (((nb-m dr-m)
                                   (if (and (fx> max-w 0)
@@ -400,6 +433,7 @@
                         (begin
                           (atomic-fxbox-fetch-add! *dp-mtp-hits* 1 (memory-order relaxed))
                           (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-m (memory-order relaxed))
+                          (%fire-frontier-lookahead! f dr-m 'mtp-head)
                           (values f nb-m dr-m 'mtp-head))
                         ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
                         (let-values (((nb-t dr-t)
@@ -418,6 +452,7 @@
                             (begin
                               (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
                               (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
+                              (%fire-frontier-lookahead! f dr-t 'self-spec-topk-tree)
                               (values f nb-t dr-t 'self-spec-topk-tree))
                             (begin
                               (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
@@ -436,4 +471,5 @@
           ("adaptive_branch_waves" (atomic-fxbox-ref *dp-adaptive-branch-waves* (memory-order acquire)))
           ("root_only_fallbacks"   (atomic-fxbox-ref *dp-root-fallbacks* (memory-order acquire)))
           ("total_drafted_nodes"   (atomic-fxbox-ref *dp-drafted-nodes* (memory-order acquire)))
+          ("lookahead_hook_fires"  (atomic-fxbox-ref *dp-lookahead-fires* (memory-order acquire)))
           ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))

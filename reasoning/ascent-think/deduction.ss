@@ -2,48 +2,32 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 2 (Plane B): In-Flight Lane-B Embedded Ascent Datalog
-;;; `<think>` Compression Co-Processor & Receipt-Based Choice Elimination
-;;; (`server/ascent-think-coprocessor.ss`).
+;;; Top-Level Domain `Reasoning` / Subdomain `ascent-think` (ADR-0073 Plane B):
+;;; Pure Embedded `:gerbil-ascent` Semi-Naive Datalog `<think>` Deduction &
+;;; `ContinuationChoiceElimination.lean` Exact Receipt Choice Elimination
+;;; (`reasoning/ascent-think/deduction.ss`).
 ;;;
-;;; Powered by Kontinuum's True-SMP Trinity (`:gerbil-ascent/program/api` x
-;;; `:std/actor` x SRFI-230 `:std/sync/atomic` x SRFI-226 `server/effect-handlers`):
-;;;   1. Embedded Semi-Naive Datalog Deduction (`ascent-deduce-think-state`):
-;;;      Computes reflexive/transitive `derived(s, p, o)` closure, `goal_solved`,
-;;;      and `conflict` over base facts, implication rules, contradiction pairs,
-;;;      and live streamed `<think>` assertions (< 1 ms on SMP P-cores).
-;;;   2. Exact Receipt-Based Choice Elimination (`ascent-decide-from-receipts`):
-;;;      Directly executes `ContinuationChoiceElimination.lean` (`forced_yes` /
-;;;      `forced_no` / `ambiguous` / `contradictory`) over retained query receipts
-;;;      without GPU round-trips or evicted-table fetches.
-;;;   3. Supervised Lane-B Actor (`proto:/kontinuum-ascent-think`) + SRFI-226
-;;;      Effect Dispatch (`ascent-think-step-with-effects!`):
-;;;      Emits `'ascent-subgoal-solved` (early `</think>` closure) or
-;;;      `'ascent-contradiction` (immediate O(1) `vm-rewind-with-constraint!`)
-;;;      strictly under `CognitiveFast` custody; fail-closed bypassed under
-;;;      `Audit0ULP` (`Qwen4EscapeVelocitySafety.lean` Thm 8).
-;;;
-;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Strictly ZERO dependency on `server/` — algebraic effects are injected via
+;;; dependency inversion (`set-ascent-think-effect-dispatcher!`).
 
 (import :std/sync/atomic
-        :std/sync/completion
-        :std/actor
-        :gerbil-ascent/program/api
-        :tao3k/kontinuum/server/effect-handlers)
+        :gerbil-ascent/program/api)
 
 (export (struct-out ascent-think-spec)
         (struct-out ascent-think-verdict)
+        set-ascent-think-effect-dispatcher!
+        ascent-think-dispatch-effect!
         ascent-deduce-think-state
         ascent-decide-from-receipts
         ascent-think-step-with-effects!
-        proto:/kontinuum-ascent-think
-        spawn-ascent-think-coprocessor!
-        stop-ascent-think-coprocessor!
-        ascent-think-probe-async
-        install-live-ascent-think-coprocessor!
-        shutdown-live-ascent-think-coprocessor!
-        ascent-think-coprocessor-telemetry
-        reset-ascent-think-coprocessor-metrics!)
+        *at-probes*
+        *at-short-circuits*
+        *at-early-rewinds*
+        *at-audit-blocks*
+        *at-receipt-hits*
+        *at-receipt-misses*
+        *at-receipt-ambig*
+        reset-ascent-think-deduction-metrics!)
 
 ;; Declarative task knowledge specification for in-flight `<think>` deduction:
 ;;   - `known-facts`:    list of `(subj pred obj)` base facts (symbols/strings)
@@ -74,10 +58,26 @@
 (def *at-receipt-hits*    (make-atomic-fxbox 0))
 (def *at-receipt-misses*  (make-atomic-fxbox 0))
 (def *at-receipt-ambig*   (make-atomic-fxbox 0))
-(def *at-live-mu*         (make-mutex 'kont-ascent-think-live))
-(def *at-live-actor*      #f)
 
-(def (reset-ascent-think-coprocessor-metrics!) => :void
+;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
+(def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
+(def *at-effect-dispatcher* #f)
+
+(def (set-ascent-think-effect-dispatcher! fn) => :void
+  (mutex-lock! *at-effect-mu*)
+  (set! *at-effect-dispatcher* fn)
+  (mutex-unlock! *at-effect-mu*)
+  (void))
+
+(def (ascent-think-dispatch-effect! (tag : :symbol) payload (default-thunk : :procedure))
+  (mutex-lock! *at-effect-mu*)
+  (let ((fn *at-effect-dispatcher*))
+    (mutex-unlock! *at-effect-mu*)
+    (if (procedure? fn)
+      (fn tag payload default-thunk)
+      (default-thunk))))
+
+(def (reset-ascent-think-deduction-metrics!) => :void
   (atomic-fxbox-set! *at-probes* 0 (memory-order release))
   (atomic-fxbox-set! *at-short-circuits* 0 (memory-order release))
   (atomic-fxbox-set! *at-early-rewinds* 0 (memory-order release))
@@ -317,13 +317,8 @@
       (atomic-fxbox-fetch-add! *at-receipt-ambig* 1 (memory-order relaxed))
       'ambiguous))))
 
-;;; =========================================================================
-;;; 3. SRFI-226 Effect Dispatch & Supervised True-SMP Lane-B Actor
-;;; =========================================================================
-
-;;; Execute one Lane-B Ascent probe and fire the corresponding SRFI-226
-;;; algebraic effect (`'ascent-subgoal-solved` or `'ascent-contradiction`)
-;;; when a deterministic short-circuit or contradiction witness is derived.
+;;; Execute one Lane-B Ascent probe and dispatch algebraic effects
+;;; (`'ascent-subgoal-solved` or `'ascent-contradiction`) via the injected handler.
 (def (ascent-think-step-with-effects! (spec : ascent-think-spec)
                                       (clause-facts : :list)
                                       (audit-0ulp? : :boolean := #f))
@@ -332,78 +327,9 @@
     (using (vd v :- ascent-think-verdict)
       (cond
        ((eq? vd.action 'short-circuit-think)
-        (try-perform! 'ascent-subgoal-solved vd (lambda () v))
+        (ascent-think-dispatch-effect! 'ascent-subgoal-solved vd (lambda () v))
         v)
        ((eq? vd.action 'early-rewind-contradiction)
-        (try-perform! 'ascent-contradiction vd (lambda () v))
+        (ascent-think-dispatch-effect! 'ascent-contradiction vd (lambda () v))
         v)
        (else v)))))
-
-(def proto:/kontinuum-ascent-think "/tao3k/kontinuum/ascent-think/v1")
-
-(def (spawn-ascent-think-coprocessor!)
-  (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
-         (th
-          (spawn/name 'kont-ascent-think
-            (lambda ()
-              (completion-try-post! ready #t)
-              (let loop ()
-                (<- protocol: proto:/kontinuum-ascent-think
-                    (['probe spec clause-facts audit-0ulp?]
-                     (--> (ascent-deduce-think-state
-                            (:- spec ascent-think-spec)
-                            (:- clause-facts :list)
-                            (:- audit-0ulp? :boolean)))
-                     (loop))
-                    (['decide universe pos neg q]
-                     (--> (ascent-decide-from-receipts
-                            (:- universe :list) (:- pos :list)
-                            (:- neg :list) (:- q :list)))
-                     (loop))
-                    ('stop
-                     (--> 'stopped))))))))
-    (completion-wait! ready)
-    (LocalActor th)))
-
-(def (stop-ascent-think-coprocessor! actor-ref) => :symbol
-  (when actor-ref
-    (with-catch (lambda (_) (void))
-      (lambda ()
-        (actor-call (:- actor-ref Peer) 'stop proto:/kontinuum-ascent-think timeout: 5.0))))
-  'stopped)
-
-(def (ascent-think-probe-async actor-ref (spec : ascent-think-spec)
-                               (clause-facts : :list)
-                               (audit-0ulp? : :boolean := #f))
-  (actor-call-async (:- actor-ref Peer)
-                    ['probe spec clause-facts audit-0ulp?]
-                    proto:/kontinuum-ascent-think timeout: 5.0))
-
-(def (install-live-ascent-think-coprocessor!) => :boolean
-  (mutex-lock! *at-live-mu*)
-  (let ((ok? #t))
-    (unless *at-live-actor*
-      (set! *at-live-actor* (spawn-ascent-think-coprocessor!)))
-    (mutex-unlock! *at-live-mu*)
-    ok?))
-
-(def (shutdown-live-ascent-think-coprocessor!) => :symbol
-  (mutex-lock! *at-live-mu*)
-  (let ((a *at-live-actor*))
-    (set! *at-live-actor* #f)
-    (mutex-unlock! *at-live-mu*)
-    (stop-ascent-think-coprocessor! a)))
-
-(def (ascent-think-coprocessor-telemetry)
-  (mutex-lock! *at-live-mu*)
-  (let ((live? (not (not *at-live-actor*))))
-    (mutex-unlock! *at-live-mu*)
-    (hash ("hot_path_wired"   #t)
-          ("live_actor"       live?)
-          ("probes"           (atomic-fxbox-ref *at-probes* (memory-order acquire)))
-          ("short_circuits"   (atomic-fxbox-ref *at-short-circuits* (memory-order acquire)))
-          ("early_rewinds"    (atomic-fxbox-ref *at-early-rewinds* (memory-order acquire)))
-          ("audit_blocks"     (atomic-fxbox-ref *at-audit-blocks* (memory-order acquire)))
-          ("receipt_hits"     (atomic-fxbox-ref *at-receipt-hits* (memory-order acquire)))
-          ("receipt_misses"   (atomic-fxbox-ref *at-receipt-misses* (memory-order acquire)))
-          ("receipt_ambig"    (atomic-fxbox-ref *at-receipt-ambig* (memory-order acquire))))))

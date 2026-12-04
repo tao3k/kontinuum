@@ -17,6 +17,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/http-json
@@ -29,6 +30,7 @@
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
 (export dispatch-decode-wave!
@@ -311,12 +313,24 @@
                               (let ((t-p0 (now-s))
                                     (lkey (req-lineage-key r)))
                                 (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
-                                       (dfa-nw (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
-                                                 (dfa-jump-forward-spec-drafts!
-                                                   r.dfa s.tok V r.dfa-state max-w *shared-draft-buf*)
-                                                 0))
-                                       (nw (if (fx> dfa-nw 0)
-                                             dfa-nw
+                                       ;; Plane B (ADR-0073): Forced `</think>` / verified-conclusion injection span.
+                                       (pb-nw (ascent-think-stage-forced-drafts! r.id max-w *shared-draft-buf*))
+                                       ;; Plane A (ADR-0073): 0-ms Byte-DFA Jump-Forward uniquely-forced chain.
+                                       (dfa-nw (if (fx> pb-nw 0)
+                                                 pb-nw
+                                                 (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
+                                                   (dfa-jump-forward-spec-drafts!
+                                                     r.dfa s.tok V r.dfa-state max-w *shared-draft-buf*)
+                                                   0)))
+                                       ;; Plane D (ADR-0073): Native 1-layer `MTPHead` draft projector (`mtp.*`).
+                                       (mtp-nw (if (fx> dfa-nw 0)
+                                                 dfa-nw
+                                                 (if (and s.model (fx= (c-kont-model-has-mtp-head s.model) 1))
+                                                   (c-kont-model-mtp-propose-s32
+                                                     s.model #f r.last-tok (fxmin 8 max-w) eos *shared-draft-buf*)
+                                                   0)))
+                                       (nw (if (fx> mtp-nw 0)
+                                             mtp-nw
                                              (let-values (((hist hlen) (get-req-history-s32! r)))
                                                (if (> lkey 0)
                                                  (c-kont-lineage-pool-propose-ngram-s32
@@ -472,6 +486,12 @@
                                            (set! r.last-tok nt)
                                            (set! r.decode-step (fx+ r.decode-step 1))
                                            (advance-req-dfa! s r nt)
+                                           ;; Plane B (ADR-0073): O(1) fast-path live `<think>` clause observation.
+                                           (when s.tok
+                                             (ascent-think-observe-live-token!
+                                               r.id nt
+                                               (lambda (tid) (c-kont-tok-decode-piece s.tok tid))
+                                               (lambda (txt) (c-kont-tok-encode-vector s.tok txt))))
                                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
                                                  (hit-stop? (and (pair? r.stop-seqs)
                                                                  (find-earliest-stop-index
@@ -488,11 +508,12 @@
                               (when (and (eq? st-sym 'continue) (not stochastic?))
                                 (maybe-publish-stream-chunk! r))
                               (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
-                              (if (eq? st-sym 'continue)
-                                (commit-outer (fx+ idx 1) (cdr es) act)
-                                (begin
-                                  (finish-fn s r st-sym)
-                                  (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act))))))))))))))))))))
+                                (if (eq? st-sym 'continue)
+                                  (commit-outer (fx+ idx 1) (cdr es) act)
+                                  (begin
+                                    (detach-req-ascent-think-stream! r.id)
+                                    (finish-fn s r st-sym)
+                                    (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act))))))))))))))))))))
 
 ;; Declarative O(1) speculative subwave executor table (ADR-0066):
 ;; decouples strategy selection from execution (`'scheme-effect` vs `'c11-fast`).

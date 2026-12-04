@@ -45,7 +45,7 @@
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
-        :tao3k/kontinuum/server/ascent-think-coprocessor
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/continuation-vm
@@ -57,7 +57,8 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
-        :tao3k/kontinuum/runtime/evolution/engine)
+        :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/reasoning/ascent-think/objects)
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -620,6 +621,7 @@
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))

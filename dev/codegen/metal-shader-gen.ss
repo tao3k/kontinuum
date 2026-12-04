@@ -159,7 +159,10 @@
      "mla_amx" emit-mla-amx-bundle)
     ("shaders_moe_fused.gen.h" "KONTINUUM_SHADERS_MOE_FUSED_GEN_H"
      "kKontinuumMslMoeFusedPart" "kKontinuumAstDigestMoeFused"
-     "moe_fused" emit-moe-fused-bundle)))
+     "moe_fused" emit-moe-fused-bundle)
+    ("shaders_qwen4_moe.gen.h" "KONTINUUM_SHADERS_QWEN4_MOE_GEN_H"
+     "kKontinuumMslQwen4MoePart" "kKontinuumAstDigestQwen4Moe"
+     "qwen4_moe" emit-qwen4-moe-bundle)))
 
 (def (%run-group! (out-dir : :string) (grp : :string))
   (cond

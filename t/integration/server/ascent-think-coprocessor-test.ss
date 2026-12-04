@@ -17,7 +17,8 @@
 (import :std/test
         :std/sync/completion
         :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/ascent-think-coprocessor)
+        :tao3k/kontinuum/reasoning/ascent-think/objects
+        :tao3k/kontinuum/server/draft-provider)
 
 (export ascent-think-coprocessor-test)
 
@@ -25,6 +26,7 @@
   (test-suite "ADR-0073 Phase 2: Ascent Think Co-Processor & Receipt Choice Elimination"
 
     (test-case "Transitive Datalog subgoal closure short-circuits <think> and fires SRFI-226 effect"
+      (set-ascent-think-effect-dispatcher! try-perform!)
       (reset-ascent-think-coprocessor-metrics!)
       (let* ((spec (make-ascent-think-spec
                      '((x is_prime true))
@@ -132,9 +134,61 @@
              (v     (completion-wait! fut))
              (tel   (ascent-think-coprocessor-telemetry)))
         (check (ascent-think-verdict-action v) => 'short-circuit-think)
+        (check (hash-get tel "domain") => "reasoning/ascent-think")
         (check (hash-get tel "hot_path_wired") => #t)
         (check (hash-get tel "live_actor") => #t)
         (check (fx> (hash-get tel "probes") 0) => #t)
         (check (stop-ascent-think-coprocessor! actor) => 'stopped)
         (check (shutdown-live-ascent-think-coprocessor!) => 'stopped)
-        (check (hash-get (ascent-think-coprocessor-telemetry) "live_actor") => #f)))))
+        (check (hash-get (ascent-think-coprocessor-telemetry) "live_actor") => #f)))
+
+    (test-case "Live streaming <think> clause extractor -> Lane-B actor -> forced </think> draft staging"
+      (reset-ascent-think-coprocessor-metrics!)
+      (install-live-ascent-think-coprocessor!)
+      (let* ((spec (make-ascent-think-spec
+                     '()
+                     '((is_valid ready_for_commit)
+                       (ready_for_commit goal_done))
+                     '((is_valid corrupted))
+                     '((tx1 goal_done ok))))
+             (enc  (lambda (txt) (vector 101 102 103 (string-length txt))))
+             (req-id "req-live-think-1")
+             (sbuf (make-s32vector 8 0))
+             (eff-hit #f))
+        (attach-req-ascent-think-stream! req-id spec #f)
+        (check (ascent-extract-clause-facts "step 1: fact(tx1, is_valid, ok) done")
+               => '((tx1 is_valid ok)))
+        ;; Stream pieces across `<think>` boundary; clause triggers non-blocking Lane-B actor probe.
+        (check (ascent-think-observe-live-piece! req-id "<think> checking " enc) => 'continue)
+        (let ((r2 (ascent-think-observe-live-piece! req-id "assert(tx1, is_valid, ok)" enc)))
+          (check (or (eq? r2 'probe-dispatched) (eq? r2 'short-circuit-think)) => #t))
+        ;; Harvest Lane-B verdict under SRFI-226 effect handler.
+        (let ((ht (make-effect-handler-table
+                    (cons 'ascent-subgoal-solved
+                          (make-tail-effect-handler
+                            (lambda (vd)
+                              (set! eff-hit (ascent-think-verdict-action vd))
+                              vd))))))
+          (with-effect-handlers ht
+            (lambda ()
+              (ascent-think-await-pending! req-id enc))))
+        (check eff-hit => 'short-circuit-think)
+        ;; Verify forced-closure token span is staged directly for `spec-batch.ss`!
+        (let ((nw (ascent-think-stage-forced-drafts! req-id 6 sbuf)))
+          (check nw => 4)
+          (check (s32vector-ref sbuf 0) => 101)
+          (check (s32vector-ref sbuf 1) => 102)
+          (check (s32vector-ref sbuf 2) => 103))
+        (check (ascent-think-stage-forced-drafts! req-id 6 sbuf) => 0)
+        (detach-req-ascent-think-stream! req-id)
+        (check (hash-get (ascent-think-coprocessor-telemetry) "active_streams") => 0)
+        (shutdown-live-ascent-think-coprocessor!)))
+
+    (test-case "DraftProvider Lane-B lookahead hook registration and clean unregister"
+      (reset-draft-provider-metrics!)
+      (let ((seen 0))
+        (register-frontier-lookahead-hook!
+          (lambda (_f drafted _pid) (set! seen (fx+ seen drafted))))
+        (unregister-frontier-lookahead-hook!)
+        (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 0)
+        (check seen => 0)))))

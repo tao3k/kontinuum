@@ -232,6 +232,11 @@ uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD,
  * + ReLU top-K + Sink+Local+Tail causality). Returns 1 iff all pass, else 0. */
 int32_t kont_verify_qwen4_moe_primitives_0ulp(void);
 
+/* Apple Silicon Metal single-source CST kernel digest & live GPU 0-ULP verifier
+ * (returns 0 on non-Metal/portable CPU builds). */
+uint64_t kont_metal_qwen4_moe_active_digest(void);
+int32_t  kont_verify_qwen4_moe_metal_0ulp(void);
+
 #ifdef __cplusplus
 }
 #endif
