@@ -95,7 +95,13 @@ static int q4_ext_insert_weight(kont_metal_qwen4_ext_t *ext, const void *key, si
     const uint32_t mask = ext->w_tab_cap - 1u;
     uint32_t s = (uint32_t)(q4_ptr_hash(key) & mask);
     while (ext->w_tab[s].key) {
-        if (ext->w_tab[s].key == key) return 1;
+        if (ext->w_tab[s].key == key) {
+            if (bytes > ext->w_tab[s].bytes && ext->w_tab[s].buf_idx < ext->w_buf_count) {
+                ext->w_bufs[ext->w_tab[s].buf_idx] = buf;
+                ext->w_tab[s].bytes = bytes;
+            }
+            return 1;
+        }
         s = (s + 1u) & mask;
     }
     if (ext->w_buf_count >= ext->w_buf_cap) {
@@ -132,12 +138,21 @@ static id<MTLBuffer> q4_ext_lookup_weight(kont_metal_qwen4_ext_t *ext, const voi
     return nil;
 }
 
-static id<MTLBuffer> q4_ext_get_weight(kont_metal_qwen4_ext_t *ext, const void *ptr, size_t bytes) {
+id<MTLBuffer> kont_metal_qwen4_ext_lookup_or_cache_weight(kont_metal_qwen4_ext_t *ext,
+                                                          const void *ptr, size_t bytes) {
+    if (!ext || !ptr || bytes == 0u) return nil;
     id<MTLBuffer> b = q4_ext_lookup_weight(ext, ptr, bytes);
     if (b) return b;
-    b = qwen4_buf_from(ext->device, ptr, bytes);
-    if (b) (void)__atomic_add_fetch(&ext->per_step_buf_allocs, 1ULL, __ATOMIC_RELAXED);
+    b = q4_wrap_or_copy(ext->device, ptr, bytes, NULL);
+    if (b) {
+        (void)q4_ext_insert_weight(ext, ptr, bytes, b);
+        (void)__atomic_add_fetch(&ext->per_step_buf_allocs, 1ULL, __ATOMIC_RELAXED);
+    }
     return b;
+}
+
+static id<MTLBuffer> q4_ext_get_weight(kont_metal_qwen4_ext_t *ext, const void *ptr, size_t bytes) {
+    return kont_metal_qwen4_ext_lookup_or_cache_weight(ext, ptr, bytes);
 }
 
 static id<MTLBuffer> q4_ext_ensure_scratch(kont_metal_qwen4_ext_t *ext, id<MTLBuffer> __strong *slot,
@@ -158,7 +173,10 @@ static int q4_name_is_gpu_resident_weight(const char *name) {
     return name && (strstr(name, ".hc_attn_") || strstr(name, ".hc_moe_") ||
                     strstr(name, "hyper_connection_mixer.") || strstr(name, ".q_norm.weight") ||
                     strstr(name, ".k_norm.weight") || strstr(name, ".index_q_ln.weight") ||
-                    strstr(name, ".index_k_ln.weight") || strstr(name, "mtp.norm_"));
+                    strstr(name, ".index_k_ln.weight") || strstr(name, "mtp.norm_") ||
+                    strstr(name, "_proj.weight") || strstr(name, ".proj.weight") ||
+                    strstr(name, ".router.weight") || strstr(name, "lm_head.weight") ||
+                    strstr(name, "mtp.fc.weight"));
 }
 
 static int32_t q4_visit_upload_cb(void *ctx, const char *name, float *data,
@@ -226,6 +244,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
             kont_metal_qwen4_ext_destroy(ext);
             return NULL;
         }
+        kont_metal_qwen4_quant_init(ext, qm);
         return ext;
     }
 }
@@ -233,6 +252,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
 void kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext) {
     if (!ext) return;
     @autoreleasepool {
+        kont_metal_qwen4_quant_destroy(ext);
         if (ext->w_bufs) {
             for (uint32_t i = 0u; i < ext->w_buf_count; ++i) ext->w_bufs[i] = nil;
             free(ext->w_bufs);
@@ -457,6 +477,22 @@ static int32_t qwen4_metal_ple_gather_cb(const uint16_t *table_bf16, uint64_t n_
     return 1;
 }
 
+static int32_t qwen4_metal_quant_matvec_cb(const kont_qwen4_quant_mat_t *qmat, const float *f32_w,
+                                           uint32_t row_off, const float *x, float *out,
+                                           uint32_t N, uint32_t K) {
+    return kont_metal_qwen4_quant_matvec_exec(t_active_q4_ext, qmat, f32_w, row_off, x, out, N, K);
+}
+
+static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *q_gate, const float *f_gate,
+                                         const kont_qwen4_quant_mat_t *q_up, const float *f_up,
+                                         const kont_qwen4_quant_mat_t *q_down, const float *f_down,
+                                         const float *x_H, const uint32_t *top_ids, const float *top_w,
+                                         uint32_t E, uint32_t top_k, uint32_t H, uint32_t F_e,
+                                         float *out_H) {
+    return kont_metal_qwen4_moe_routed_exec(t_active_q4_ext, q_gate, f_gate, q_up, f_up,
+                                            q_down, f_down, x_H, top_ids, top_w, E, top_k, H, F_e, out_H);
+}
+
 static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .rmsnorm_zc         = qwen4_metal_rmsnorm_zc_cb,
     .hc_pre_mix         = qwen4_metal_hc_pre_mix_cb,
@@ -464,6 +500,8 @@ static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .qsa_compress_block = qwen4_metal_qsa_compress_single,
     .qsa_score_blocks   = qwen4_metal_qsa_score_blocks,
     .ple_gather_bf16    = qwen4_metal_ple_gather_cb,
+    .quant_matvec_slice = qwen4_metal_quant_matvec_cb,
+    .moe_routed_experts = qwen4_metal_moe_routed_cb,
 };
 
 int32_t kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *model, kont_qwen4_session_t *sess,
@@ -634,13 +672,16 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
             last_gpu_tok = tg1;
         }
 
-        /* Prove resident GPU buffer hits > 0 and steady-state per-step allocs == 0. */
+        /* Prove resident GPU buffer hits > 0, quantized GEMV + fused MoE dispatches > 0,
+         * and steady-state per-step allocs == 0. */
         if (ok) {
-            uint64_t hits = 0ULL, allocs = 0ULL;
+            uint64_t hits = 0ULL, allocs = 0ULL, qmv = 0ULL, moe_f = 0ULL;
             kont_metal_qwen4_ext_stats(ext, &hits, &allocs, NULL);
-            if (hits == 0ULL || allocs != 0ULL) {
-                fprintf(stderr, "[qwen4_metal_full] resident cache fail: hits=%llu allocs=%llu\n",
-                        (unsigned long long)hits, (unsigned long long)allocs);
+            kont_metal_qwen4_ext_quant_stats(ext, &qmv, &moe_f, NULL);
+            if (hits == 0ULL || allocs != 0ULL || qmv == 0ULL || moe_f == 0ULL) {
+                fprintf(stderr, "[qwen4_metal_full] resident/quant cache fail: hits=%llu allocs=%llu qmv=%llu moe=%llu\n",
+                        (unsigned long long)hits, (unsigned long long)allocs,
+                        (unsigned long long)qmv, (unsigned long long)moe_f);
                 ok = 0;
             }
         }

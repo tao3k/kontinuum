@@ -138,6 +138,13 @@ int32_t kont_qwen4_model_visit_weights(kont_qwen4_model_t *model,
 int32_t kont_qwen4_model_ple_backing(const kont_qwen4_model_t *model,
                                      const uint16_t **out_bf16, uint64_t *out_rows);
 
+/* Register/query whole-file zero-copy mmap backing (e.g. GGUF shard) so GPU
+ * backends can wrap the full file once via zero-copy page-aligned buffers. */
+void    kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *model,
+                                          const void *base, size_t bytes);
+int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *model,
+                                      const void **out_base, size_t *out_bytes);
+
 void kont_qwen4_model_destroy(kont_qwen4_model_t *model);
 
 const kont_qwen4_config_t *kont_qwen4_model_config(const kont_qwen4_model_t *model);
@@ -205,6 +212,23 @@ typedef struct {
     int32_t (*ple_gather_bf16)(const uint16_t *table_bf16, uint64_t n_rows,
                                uint32_t head_dim, const uint64_t *row_idx_16,
                                float *out_f32);
+    /* Optional quantized linear GEMV & fused routed MoE callbacks (return 1 if
+     * executed on accelerator, 0 to fall back to portable C11). */
+    int32_t (*quant_matvec_slice)(const kont_qwen4_quant_mat_t *qmat,
+                                  const float *f32_w, uint32_t row_off,
+                                  const float *x, float *out,
+                                  uint32_t N, uint32_t K);
+    int32_t (*moe_routed_experts)(const kont_qwen4_quant_mat_t *q_gate,
+                                  const float *f_gate,
+                                  const kont_qwen4_quant_mat_t *q_up,
+                                  const float *f_up,
+                                  const kont_qwen4_quant_mat_t *q_down,
+                                  const float *f_down,
+                                  const float *x_H,
+                                  const uint32_t *top_ids, const float *top_w,
+                                  uint32_t E, uint32_t top_k,
+                                  uint32_t H, uint32_t F_e,
+                                  float *out_H);
 } kont_qwen4_accel_ops_t;
 
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,

@@ -645,6 +645,7 @@ kont_model_t *kont_gguf_load_qwen4_moe(const char *path, const kont_model_load_o
         own->fd, own, q4g_owner_destroy);
     free(ht); free(ts);
     if (!qm) { q4g_owner_destroy(own); return NULL; }
+    kont_qwen4_model_set_mmap_backing(qm, mp, fsz);
     kont_model_t *m = kont_qwen4_wrap_kont_model(qm, primary_dt, opts->tokens_per_block, path);
     if (!m) { kont_qwen4_model_destroy(qm); return NULL; }
     return m;

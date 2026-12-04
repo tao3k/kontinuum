@@ -16,6 +16,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kont_qwen4_engine.h"
+
 /* Public C ABI declarations for reusable Metal `qwen4_moe` dispatchers. */
 uint64_t kont_metal_qwen4_moe_active_digest(void);
 int32_t  kont_verify_qwen4_moe_metal_0ulp(void);
@@ -36,6 +38,15 @@ typedef struct { uint32_t B, H, _p0, _p1; } kont_qwen4_hc_post_inject_params_t;
 typedef struct { uint32_t G, D, rotary_dim, base_block_idx, has_w; float rope_theta, eps; uint32_t _p0; } kont_qwen4_qsa_compress_params_t;
 typedef struct { uint32_t G, n_q_heads, D, _p0; } kont_qwen4_qsa_score_params_t;
 typedef struct { uint64_t n_rows; uint32_t B, n_heads, head_dim, _p0; } kont_qwen4_ple_gather_params_t;
+typedef struct { uint64_t w_byte_off; uint32_t row_off, N, K, dtype, row_stride_bytes, _p0; } kont_qwen4_quant_matvec_params_t;
+typedef struct {
+    uint64_t gate_byte_off, up_byte_off;
+    uint32_t H, F_e, top_k, gate_dtype, up_dtype, gate_row_stride, up_row_stride, _p0;
+} kont_qwen4_moe_gate_up_params_t;
+typedef struct {
+    uint64_t down_byte_off;
+    uint32_t H, F_e, top_k, down_dtype, down_row_stride, _p0;
+} kont_qwen4_moe_down_params_t;
 
 typedef struct {
     id<MTLDevice>               device;
@@ -46,6 +57,9 @@ typedef struct {
     id<MTLComputePipelineState> pso_qsa_compress;
     id<MTLComputePipelineState> pso_qsa_score;
     id<MTLComputePipelineState> pso_ple_gather;
+    id<MTLComputePipelineState> pso_quant_matvec;
+    id<MTLComputePipelineState> pso_moe_gate_up_silu;
+    id<MTLComputePipelineState> pso_moe_down_accum;
     int                         ready;
 } kont_qwen4_metal_ctx_t;
 
@@ -89,8 +103,24 @@ typedef struct kont_metal_qwen4_ext {
     size_t                   cap_q_idx;
     size_t                   cap_scores;
     size_t                   cap_ple_out;
+    const uint8_t           *mmap_base;
+    size_t                   mmap_bytes;
+    id<MTLBuffer>            buf_gguf_mmap;
+    uint8_t                  gguf_mmap_zero_copy;
+    id<MTLBuffer>            buf_lin_x;
+    id<MTLBuffer>            buf_lin_out;
+    id<MTLBuffer>            buf_moe_act;
+    id<MTLBuffer>            buf_moe_ids;
+    id<MTLBuffer>            buf_moe_w;
+    size_t                   cap_lin_x;
+    size_t                   cap_lin_out;
+    size_t                   cap_moe_act;
+    size_t                   cap_moe_ids;
+    size_t                   cap_moe_w;
     uint64_t                 resident_buf_hits;
     uint64_t                 per_step_buf_allocs;
+    uint64_t                 gpu_quant_matvec_dispatches;
+    uint64_t                 gpu_moe_fused_dispatches;
 } kont_metal_qwen4_ext_t;
 
 kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, struct kont_qwen4_model *qm);
@@ -98,6 +128,25 @@ void                    kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext
 void                    kont_metal_qwen4_ext_stats(const kont_metal_qwen4_ext_t *ext,
                                                    uint64_t *out_hits, uint64_t *out_allocs,
                                                    uint8_t *out_ple_zero_copy);
+id<MTLBuffer>           kont_metal_qwen4_ext_lookup_or_cache_weight(kont_metal_qwen4_ext_t *ext,
+                                                                    const void *ptr, size_t bytes);
+void                    kont_metal_qwen4_quant_init(kont_metal_qwen4_ext_t *ext, struct kont_qwen4_model *qm);
+void                    kont_metal_qwen4_quant_destroy(kont_metal_qwen4_ext_t *ext);
+int32_t                 kont_metal_qwen4_quant_matvec_exec(kont_metal_qwen4_ext_t *ext,
+                                                           const kont_qwen4_quant_mat_t *qmat,
+                                                           const float *f32_w, uint32_t row_off,
+                                                           const float *x, float *out,
+                                                           uint32_t N, uint32_t K);
+int32_t                 kont_metal_qwen4_moe_routed_exec(kont_metal_qwen4_ext_t *ext,
+                                                         const kont_qwen4_quant_mat_t *q_gate, const float *f_gate,
+                                                         const kont_qwen4_quant_mat_t *q_up, const float *f_up,
+                                                         const kont_qwen4_quant_mat_t *q_down, const float *f_down,
+                                                         const float *x_H, const uint32_t *top_ids, const float *top_w,
+                                                         uint32_t E, uint32_t top_k, uint32_t H, uint32_t F_e,
+                                                         float *out_H);
+void                    kont_metal_qwen4_ext_quant_stats(const kont_metal_qwen4_ext_t *ext,
+                                                         uint64_t *out_quant_mv, uint64_t *out_moe_fused,
+                                                         uint8_t *out_gguf_zero_copy);
 
 static inline id<MTLBuffer> qwen4_buf_from(id<MTLDevice> dev, const void *src, size_t bytes) {
     return [dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];

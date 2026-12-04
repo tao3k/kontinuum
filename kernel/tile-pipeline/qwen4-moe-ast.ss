@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 3B (Track 1): Single-Source Pure `compiler/abi/c/tree` CST
+;;; ADR-0073 Phase 3B + Phase 5 (Track 2): Single-Source Pure `compiler/abi/c/tree` CST
 ;;; Apple Silicon Metal Kernel Family for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`):
-;;;   Zero hand-written MSL strings — all 6 kernels are authored purely via
+;;;   Zero hand-written MSL strings — all 9 kernels are authored purely via
 ;;;   `compiler/abi/gpu-dsl` -> `compiler/abi/c/tree` CST, verified Audit0ULP-clean
 ;;;   and strictly <= 16 KiB static threadgroup SRAM:
 ;;;     1. `kont_msl_qwen4_rmsnorm_zc_f32`         (32 B SRAM, 256t zero-centered Group-RMSNorm)
@@ -13,6 +13,9 @@
 ;;;     4. `kont_msl_qwen4_qsa_compress_block_f32` (32 B SRAM, 256t QSA 4-tok mean + ZC-RMS + RoPE)
 ;;;     5. `kont_msl_qwen4_qsa_index_score_f32`    (0 B SRAM, 4SG/TG ReLU-summed MQA block scorer)
 ;;;     6. `kont_msl_qwen4_ple_gather_bf16_f32`    (0 B SRAM, bit-exact BF16->F32 16-head PLE gather)
+;;;     7. `kont_msl_qwen4_quant_matvec_f32`       (0 B SRAM, 4SG/TG F32/F16/BF16/Q4_0/MXFP4 GEMV)
+;;;     8. `kont_msl_qwen4_moe_gate_up_silu_f32`   (0 B SRAM, 4SG/TG fused top-k MoE gate*up SiLU)
+;;;     9. `kont_msl_qwen4_moe_down_accum_f32`     (0 B SRAM, 4SG/TG fused top-k MoE down+weight accum)
 ;;;
 ;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
 
@@ -30,6 +33,9 @@
         stage-msl-qwen4-qsa-compress-block
         stage-msl-qwen4-qsa-index-score
         stage-msl-qwen4-ple-gather-bf16
+        stage-msl-qwen4-quant-matvec
+        stage-msl-qwen4-moe-gate-up-silu
+        stage-msl-qwen4-moe-down-accum
         stage-msl-qwen4-moe-suite
         emit-qwen4-moe-bundle)
 
@@ -398,6 +404,201 @@
     (%qwen4-finalize "qwen4_ple_gather_bf16_f32" fn-name dim cst)))
 
 ;;; =========================================================================
+;;; Shared Quantized Dot-Product Helpers (F32 / F16 / BF16 / Q4_0 / MXFP4)
+;;; =========================================================================
+
+(def +qwen4-quant-helpers-cst+
+  (list
+    (gpu-dsl-inline #f float kont_q4_e2m1_val ((uint nib))
+      (const-static-array float lut 16
+        ((f 0.0) (f 0.5) (f 1.0) (f 1.5) (f 2.0) (f 3.0) (f 4.0) (f 6.0)
+         (f 0.0) (f -0.5) (f -1.0) (f -1.5) (f -2.0) (f -3.0) (f -4.0) (f -6.0)))
+      (return (ref lut (bit-and nib 15))))
+    (gpu-dsl-inline #f float kont_q4_dot_row_simd
+      (((device const uchar*) W)
+       (ulong row_base)
+       ((device const float*) x)
+       (uint K)
+       (uint dtype)
+       (uint lane))
+      (decl float acc (f 0.0))
+      (if (== dtype 2)
+        ((const-decl uint nb (shr K 5))
+         (const-decl uint lo_lane (bit-and lane 15))
+         (for (decl uint b 0) (< b nb) (++ b)
+           (const-decl ulong blk (+ row_base (* (call ulong b) (ul 18))))
+           (const-decl uint d16
+             (bit-or (call uint (ref W blk))
+                     (shl (call uint (ref W (+ blk (ul 1)))) 8)))
+           (const-decl float d (f16-bits-to-f32 d16))
+           (const-decl uchar qb (ref W (+ blk (ul 2) (call ulong lo_lane))))
+           (const-decl uint nib
+             (?: (< lane 16) (bit-and (call uint qb) 15) (shr (call uint qb) 4)))
+           (const-decl float w (* (call float (- (call int nib) (int 8))) d))
+           (+= acc (* w (ref x (+ (shl (call ulong b) 5) (call ulong lane)))))))
+        ((if (== dtype 10)
+           ((const-decl uint nb (shr K 5))
+            (const-decl uint lo_lane (bit-and lane 15))
+            (for (decl uint b 0) (< b nb) (++ b)
+              (const-decl ulong blk (+ row_base (* (call ulong b) (ul 17))))
+              (const-decl uint e (call uint (ref W blk)))
+              (const-decl float s
+                (?: (== e 255)
+                    (f 0.0)
+                    (call-t as_type (float) (?: (== e 0) (u 4194304) (shl e 23)))))
+              (const-decl uchar qb (ref W (+ blk (ul 1) (call ulong lo_lane))))
+              (const-decl uint nib
+                (?: (< lane 16) (bit-and (call uint qb) 15) (shr (call uint qb) 4)))
+              (const-decl float w (* (call kont_q4_e2m1_val nib) s))
+              (+= acc (* w (ref x (+ (shl (call ulong b) 5) (call ulong lane)))))))
+           ((if (== dtype 0)
+              ((for (decl uint k lane) (< k K) (+= k 32)
+                 (const-decl ulong off (+ row_base (* (call ulong k) (ul 4))))
+                 (const-decl uint bits
+                   (bit-or (call uint (ref W off))
+                           (shl (call uint (ref W (+ off (ul 1)))) 8)
+                           (shl (call uint (ref W (+ off (ul 2)))) 16)
+                           (shl (call uint (ref W (+ off (ul 3)))) 24)))
+                 (+= acc (* (call-t as_type (float) bits) (ref x (call ulong k))))))
+              ((if (== dtype 1)
+                 ((for (decl uint k lane) (< k K) (+= k 32)
+                    (const-decl ulong off (+ row_base (* (call ulong k) (ul 2))))
+                    (const-decl uint bits
+                      (bit-or (call uint (ref W off))
+                              (shl (call uint (ref W (+ off (ul 1)))) 8)))
+                    (+= acc (* (f16-bits-to-f32 bits) (ref x (call ulong k))))))
+                 ((when (== dtype 3)
+                    (for (decl uint k lane) (< k K) (+= k 32)
+                      (const-decl ulong off (+ row_base (* (call ulong k) (ul 2))))
+                      (const-decl uint bits
+                        (shl (bit-or (call uint (ref W off))
+                                     (shl (call uint (ref W (+ off (ul 1)))) 8))
+                             16))
+                      (+= acc (* (call-t as_type (float) bits) (ref x (call ulong k))))))))))))))
+      (return (call simd_sum acc)))))
+
+;;; =========================================================================
+;;; 7. Quantized Row-Slice GEMV (128 threads = 4 SG/TG, 0 B SRAM)
+;;; =========================================================================
+
+(def (stage-msl-qwen4-quant-matvec (dim : :fixnum := 2048)) => staged-msl-kernel
+  (let* ((fn-name "kont_msl_qwen4_quant_matvec_f32")
+         (cst
+           (gpu-dsl-unit msl #f
+             (include <metal_stdlib>)
+             (using metal)
+             (struct Qwen4QuantMatvecParams
+               (ulong w_byte_off) (uint row_off) (uint N) (uint K)
+               (uint dtype) (uint row_stride_bytes) (uint _pad0))
+             ,@+qwen4-quant-helpers-cst+
+             (kernel ,fn-name
+               (((device const uchar*)             W   (buffer 0))
+                ((device const float*)             x   (buffer 1))
+                ((device float*)                   out (buffer 2))
+                ((constant Qwen4QuantMatvecParams&) p  (buffer 3))
+                (uint3 tgid threadgroup_position_in_grid)
+                (uint  sgi  simdgroup_index_in_threadgroup)
+                (uint  lane thread_index_in_simdgroup))
+               (const-decl uint row (+ (* (field tgid x) 4) sgi))
+               (when (or (>= row (field p N)) (== (field p K) 0)) (return))
+               (const-decl ulong abs_row (+ (call ulong (field p row_off)) (call ulong row)))
+               (const-decl ulong rbase
+                 (+ (field p w_byte_off) (* abs_row (call ulong (field p row_stride_bytes)))))
+               (const-decl float val
+                 (call kont_q4_dot_row_simd W rbase x (field p K) (field p dtype) lane))
+               (when (== lane 0)
+                 (set! (ref out (call ulong row)) val))))))
+    (%qwen4-finalize "qwen4_quant_matvec_f32" fn-name dim cst)))
+
+;;; =========================================================================
+;;; 8. Fused Top-K MoE Gate + Up + SiLU (128 threads = 4 SG/TG, 0 B SRAM)
+;;; =========================================================================
+
+(def (stage-msl-qwen4-moe-gate-up-silu (dim : :fixnum := 512)) => staged-msl-kernel
+  (let* ((fn-name "kont_msl_qwen4_moe_gate_up_silu_f32")
+         (cst
+           (gpu-dsl-unit msl #f
+             (include <metal_stdlib>)
+             (using metal)
+             (struct Qwen4MoeGateUpParams
+               (ulong gate_byte_off) (ulong up_byte_off)
+               (uint H) (uint F_e) (uint top_k)
+               (uint gate_dtype) (uint up_dtype)
+               (uint gate_row_stride) (uint up_row_stride) (uint _pad0))
+             ,@+qwen4-act-helpers-cst+
+             ,@+qwen4-quant-helpers-cst+
+             (kernel ,fn-name
+               (((device const uchar*)          W_gate  (buffer 0))
+                ((device const uchar*)          W_up    (buffer 1))
+                ((device const float*)          x       (buffer 2))
+                ((device const uint*)           top_ids (buffer 3))
+                ((device float*)                act_out (buffer 4))
+                ((constant Qwen4MoeGateUpParams&) p     (buffer 5))
+                (uint3 tgid threadgroup_position_in_grid)
+                (uint  sgi  simdgroup_index_in_threadgroup)
+                (uint  lane thread_index_in_simdgroup))
+               (const-decl uint k_idx (field tgid y))
+               (const-decl uint j (+ (* (field tgid x) 4) sgi))
+               (when (or (>= k_idx (field p top_k)) (>= j (field p F_e)) (== (field p H) 0))
+                 (return))
+               (const-decl uint e (ref top_ids (call ulong k_idx)))
+               (const-decl ulong row (+ (* (call ulong e) (call ulong (field p F_e))) (call ulong j)))
+               (const-decl ulong gbase
+                 (+ (field p gate_byte_off) (* row (call ulong (field p gate_row_stride)))))
+               (const-decl ulong ubase
+                 (+ (field p up_byte_off) (* row (call ulong (field p up_row_stride)))))
+               (const-decl float g
+                 (call kont_q4_dot_row_simd W_gate gbase x (field p H) (field p gate_dtype) lane))
+               (const-decl float u
+                 (call kont_q4_dot_row_simd W_up ubase x (field p H) (field p up_dtype) lane))
+               (when (== lane 0)
+                 (set! (ref act_out (+ (* (call ulong k_idx) (call ulong (field p F_e))) (call ulong j)))
+                       (* (call qwen4_silu g) u)))))))
+    (%qwen4-finalize "qwen4_moe_gate_up_silu_f32" fn-name dim cst)))
+
+;;; =========================================================================
+;;; 9. Fused Top-K MoE Down-Proj + Weighted Accum (128t = 4 SG/TG, 0 B SRAM)
+;;; =========================================================================
+
+(def (stage-msl-qwen4-moe-down-accum (dim : :fixnum := 2048)) => staged-msl-kernel
+  (let* ((fn-name "kont_msl_qwen4_moe_down_accum_f32")
+         (cst
+           (gpu-dsl-unit msl #f
+             (include <metal_stdlib>)
+             (using metal)
+             (struct Qwen4MoeDownParams
+               (ulong down_byte_off) (uint H) (uint F_e) (uint top_k)
+               (uint down_dtype) (uint down_row_stride) (uint _pad0))
+             ,@+qwen4-quant-helpers-cst+
+             (kernel ,fn-name
+               (((device const uchar*)        W_down  (buffer 0))
+                ((device const float*)        act_in  (buffer 1))
+                ((device const uint*)         top_ids (buffer 2))
+                ((device const float*)        top_w   (buffer 3))
+                ((device float*)              out_H   (buffer 4))
+                ((constant Qwen4MoeDownParams&) p     (buffer 5))
+                (uint3 tgid threadgroup_position_in_grid)
+                (uint  sgi  simdgroup_index_in_threadgroup)
+                (uint  lane thread_index_in_simdgroup))
+               (const-decl uint i (+ (* (field tgid x) 4) sgi))
+               (when (or (>= i (field p H)) (== (field p F_e) 0)) (return))
+               (decl float total (f 0.0))
+               (for (decl uint k_idx 0) (< k_idx (field p top_k)) (++ k_idx)
+                 (const-decl uint e (ref top_ids (call ulong k_idx)))
+                 (const-decl ulong row (+ (* (call ulong e) (call ulong (field p H))) (call ulong i)))
+                 (const-decl ulong dbase
+                   (+ (field p down_byte_off) (* row (call ulong (field p down_row_stride)))))
+                 (decl (device const float*) act_k
+                   (+ act_in (* (call ulong k_idx) (call ulong (field p F_e)))))
+                 (const-decl float dval
+                   (call kont_q4_dot_row_simd W_down dbase act_k (field p F_e) (field p down_dtype) lane))
+                 (when (== lane 0)
+                   (+= total (* (ref top_w (call ulong k_idx)) dval))))
+               (when (== lane 0)
+                 (set! (ref out_H (call ulong i)) total))))))
+    (%qwen4-finalize "qwen4_moe_down_accum_f32" fn-name dim cst)))
+
+;;; =========================================================================
 ;;; Suite & Single-Source Metal Shader Bundle Emitter
 ;;; =========================================================================
 
@@ -408,7 +609,10 @@
     (stage-msl-qwen4-hc-post-inject)
     (stage-msl-qwen4-qsa-compress-block)
     (stage-msl-qwen4-qsa-index-score)
-    (stage-msl-qwen4-ple-gather-bf16)))
+    (stage-msl-qwen4-ple-gather-bf16)
+    (stage-msl-qwen4-quant-matvec)
+    (stage-msl-qwen4-moe-gate-up-silu)
+    (stage-msl-qwen4-moe-down-accum)))
 
 (def (emit-qwen4-moe-bundle)
   (let ((ks (stage-msl-qwen4-moe-suite)))

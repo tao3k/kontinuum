@@ -180,7 +180,7 @@
                 ("moe_router"        13)
                 ("mla_amx"           20)
                 ("moe_fused"         31)
-                ("qwen4_moe"         6)))
+                ("qwen4_moe"         9)))
             (metal-live? (> (c-kont-metal-generated-shader-digest "gemm") 0)))
         (check (length families) => 33)
         (for-each

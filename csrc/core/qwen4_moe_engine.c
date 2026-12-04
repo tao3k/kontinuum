@@ -33,8 +33,9 @@ static inline float q4_dot(const float *a, const float *b, size_t n) {
 static void q4_gemv(const float *W, const float *x, float *y, uint32_t rows, uint32_t cols) {
     for (uint32_t r = 0u; r < rows; ++r) y[r] = q4_dot(W + (size_t)r * cols, x, cols);
 }
-static void q4_matvec_slice(const float *f32_ptr, const kont_qwen4_quant_mat_t *qmat,
+static void q4_matvec_slice(const kont_qwen4_accel_ops_t *ac, const float *f32_ptr, const kont_qwen4_quant_mat_t *qmat,
                             uint32_t row_off, const float *x, float *out, uint32_t N, uint32_t K) {
+    if (ac && ac->quant_matvec_slice && ac->quant_matvec_slice(qmat, f32_ptr, row_off, x, out, N, K) == 1) return;
     if (qmat && qmat->data) kont_qwen4_quant_matvec_slice(qmat, row_off, x, out, N, K);
     else if (f32_ptr) q4_gemv(f32_ptr + (size_t)row_off * (size_t)K, x, out, N, K);
     else memset(out, 0, (size_t)N * sizeof(float));
@@ -222,6 +223,7 @@ struct kont_qwen4_model {
     uint16_t *ple_bf16; uint64_t ple_backing_rows;
     q4_layer_t *layers, mtp_layer; q4_hc_w_t final_hc, mtp_final_hc;
     void *loader_owned; void (*loader_cleanup)(void *);
+    const void *mmap_base; size_t mmap_bytes;
 };
 
 typedef struct {
@@ -357,6 +359,13 @@ int32_t kont_qwen4_model_ple_backing(const kont_qwen4_model_t *m, const uint16_t
     if (!m || !m->ple_bf16 || !out_bf16 || !out_rows) return 0;
     *out_bf16 = m->ple_bf16; *out_rows = m->ple_backing_rows; return 1;
 }
+void kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *m, const void *base, size_t bytes) {
+    if (m) { m->mmap_base = base; m->mmap_bytes = bytes; }
+}
+int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *m, const void **out_base, size_t *out_bytes) {
+    if (!m || !m->mmap_base || !m->mmap_bytes) return 0;
+    if (out_base) *out_base = m->mmap_base; if (out_bytes) *out_bytes = m->mmap_bytes; return 1;
+}
 kont_qwen4_model_t *kont_qwen4_model_create_from_loader_ex(const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn,
     kont_qwen4_quant_visit_fn qfill_fn, void *ctx, const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows,
     uint64_t ple_hot_cap_bytes, int ple_mmap_fd, void *loader_owned, void (*loader_cleanup)(void *)) {
@@ -459,12 +468,12 @@ uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *s) { return (
 
 /* ---- 4. Core Layer Kernels (GDN, QSA, Sparse MoE, PLE) ---- */
 
-static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, float *S_all, float *conv_buf, const float *x, float *out_H) {
+static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac, float *S_all, float *conv_buf, const float *x, float *out_H) {
     const uint32_t H = c->hidden_dim, nk = c->gdn_n_k_heads, nv = c->gdn_n_v_heads, dk = c->gdn_head_dim, ck = c->gdn_conv_kernel;
     const uint32_t rep = nv / nk, qkv_d = (2u * nk + nv) * dk, vd = nv * dk;
     float *tmp = (float *)malloc(((size_t)qkv_d + 2u * vd + 2u * nv + dk) * sizeof(float)); if (!tmp) return 0;
     float *qkv = tmp, *z = qkv + qkv_d, *y = z + vd, *av = y + vd, *bv = av + nv, *pred = bv + nv;
-    q4_matvec_slice(L->qkv_proj, &L->q_qkv_proj, 0u, x, qkv, qkv_d, H);
+    q4_matvec_slice(ac, L->qkv_proj, &L->q_qkv_proj, 0u, x, qkv, qkv_d, H);
     for (uint32_t ch = 0u; ch < qkv_d; ++ch) {
         float *cb = conv_buf + (size_t)ch * ck;
         for (uint32_t j = 0u; j + 1u < ck; ++j) cb[j] = cb[j + 1u];
@@ -476,9 +485,9 @@ static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, float *S_a
         const float iq = isdk / sqrtf(q4_dot(qh, qh, dk) + c->rms_eps), ik = 1.0f / sqrtf(q4_dot(kh, kh, dk) + c->rms_eps);
         for (uint32_t d = 0u; d < dk; ++d) { qh[d] *= iq; kh[d] *= ik; }
     }
-    q4_matvec_slice(L->z_proj, &L->q_z_proj, 0u, x, z, vd, H);
-    q4_matvec_slice(L->a_proj, &L->q_a_proj, 0u, x, av, nv, H);
-    q4_matvec_slice(L->b_proj, &L->q_b_proj, 0u, x, bv, nv, H);
+    q4_matvec_slice(ac, L->z_proj, &L->q_z_proj, 0u, x, z, vd, H);
+    q4_matvec_slice(ac, L->a_proj, &L->q_a_proj, 0u, x, av, nv, H);
+    q4_matvec_slice(ac, L->b_proj, &L->q_b_proj, 0u, x, bv, nv, H);
     for (uint32_t hv = 0u; hv < nv; ++hv) {
         const float *qh = Q + (size_t)(hv / rep) * dk, *kh = K + (size_t)(hv / rep) * dk, *vh = V + (size_t)hv * dk, *zh = z + (size_t)hv * dk;
         float *S = S_all + (size_t)hv * dk * dk, *yh = y + (size_t)hv * dk;
@@ -496,7 +505,7 @@ static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, float *S_a
         const float ir = 1.0f / sqrtf(q4_dot(yh, yh, dk) / (float)dk + c->rms_eps);
         for (uint32_t j = 0u; j < dk; ++j) yh[j] = yh[j] * ir * L->linear_norm_w[j] * q4_silu(zh[j]);
     }
-    q4_matvec_slice(L->o_proj, &L->q_o_proj, 0u, y, out_H, H, vd); free(tmp); return 1;
+    q4_matvec_slice(ac, L->o_proj, &L->q_o_proj, 0u, y, out_H, H, vd); free(tmp); return 1;
 }
 
 typedef struct { float score; uint32_t idx; } q4_qc_t;
@@ -560,13 +569,13 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
     uint32_t *sel = (uint32_t *)malloc((size_t)vlen * sizeof(uint32_t));
     if (!tmp || !sel) { free(tmp); free(sel); return 0; }
     float *qg = tmp, *acc = qg + 2u * qd, *kvc = acc + qd, *iq = kvc + 2u * kvd, *sc = iq + iqk;
-    q4_matvec_slice(L->q_proj, &L->q_q_proj, 0u, x, qg, 2u * qd, H);
-    q4_matvec_slice(L->k_proj, &L->q_k_proj, 0u, x, kvc, kvd, H);
-    q4_matvec_slice(L->v_proj, &L->q_v_proj, 0u, x, kvc + kvd, kvd, H);
+    q4_matvec_slice(ac, L->q_proj, &L->q_q_proj, 0u, x, qg, 2u * qd, H);
+    q4_matvec_slice(ac, L->k_proj, &L->q_k_proj, 0u, x, kvc, kvd, H);
+    q4_matvec_slice(ac, L->v_proj, &L->q_v_proj, 0u, x, kvc + kvd, kvd, H);
     for (uint32_t h = 0u; h < nq; ++h) { float *qh = qg + (size_t)(2u * h) * hd; if (!q4_rmsnorm(ac, qh, L->q_norm, qh, 1u, hd, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(qh, hd, c->rotary_dim, pos, c->rope_theta); }
     for (uint32_t kh = 0u; kh < nkv; ++kh) { float *kp = kvc + (size_t)kh * hd; if (!q4_rmsnorm(ac, kp, L->k_norm, kp, 1u, hd, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(kp, hd, c->rotary_dim, pos, c->rope_theta); }
     memcpy(kc + (size_t)pos * kvd, kvc, (size_t)kvd * sizeof(float)); memcpy(vc + (size_t)pos * kvd, kvc + kvd, (size_t)kvd * sizeof(float));
-    q4_matvec_slice(L->index_qk_proj, &L->q_index_qk_proj, 0u, x, iq, iqk, H);
+    q4_matvec_slice(ac, L->index_qk_proj, &L->q_index_qk_proj, 0u, x, iq, iqk, H);
     for (uint32_t h = 0u; h < c->qsa_idx_heads; ++h) { float *qi = iq + (size_t)h * c->qsa_idx_dim; if (!q4_rmsnorm(ac, qi, L->index_q_ln, qi, 1u, c->qsa_idx_dim, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(qi, c->qsa_idx_dim, c->rotary_dim, pos, c->rope_theta); }
     memcpy(kt + (size_t)pos * c->qsa_idx_dim, iq + (size_t)c->qsa_idx_heads * c->qsa_idx_dim, (size_t)c->qsa_idx_dim * sizeof(float));
     if ((pos % KONT_QWEN4_QSA_COMPRESS_RATIO) == KONT_QWEN4_QSA_COMPRESS_RATIO - 1u) {
@@ -590,16 +599,16 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
         }
         for (uint32_t d = 0u; d < hd; ++d) ah[d] *= q4_sig(gh[d]);
     }
-    q4_matvec_slice(L->o_proj, &L->q_o_proj, 0u, acc, out_H, H, qd); free(sel); free(tmp); return 1;
+    q4_matvec_slice(ac, L->o_proj, &L->q_o_proj, 0u, acc, out_H, H, qd); free(sel); free(tmp); return 1;
 }
 
-static int run_moe(const kont_qwen4_config_t *c, const q4_layer_t *L, const float *x, float *out_H) {
+static int run_moe(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac, const float *x, float *out_H) {
     const uint32_t H = c->hidden_dim, E = c->n_routed_experts, K = c->n_experts_per_tok, mf = c->moe_ffn_dim, sf = c->shared_ffn_dim, maxf = (mf > sf) ? mf : sf;
-    float *tmp = (float *)malloc(((size_t)E + 2u * maxf + H) * sizeof(float));
+    float *tmp = (float *)malloc(((size_t)E + (size_t)K + 2u * maxf + H) * sizeof(float));
     uint32_t *top = (uint32_t *)malloc((size_t)K * sizeof(uint32_t)); uint8_t *used = (uint8_t *)calloc(E, 1u);
     if (!tmp || !top || !used) { free(tmp); free(top); free(used); return 0; }
-    float *pr = tmp, *gb = pr + E, *ub = gb + maxf, *ey = ub + maxf, mx, ps = 0.0f, ks = 0.0f;
-    q4_matvec_slice(L->router, &L->q_router, 0u, x, pr, E, H); mx = pr[0];
+    float *pr = tmp, *top_w = pr + E, *gb = top_w + K, *ub = gb + maxf, *ey = ub + maxf, mx, ps = 0.0f, ks = 0.0f;
+    q4_matvec_slice(ac, L->router, &L->q_router, 0u, x, pr, E, H); mx = pr[0];
     for (uint32_t e = 1u; e < E; ++e) if (pr[e] > mx) mx = pr[e];
     for (uint32_t e = 0u; e < E; ++e) { pr[e] = expf(pr[e] - mx); ps += pr[e]; }
     for (uint32_t e = 0u; e < E; ++e) pr[e] /= ps;
@@ -608,20 +617,24 @@ static int run_moe(const kont_qwen4_config_t *c, const q4_layer_t *L, const floa
         for (uint32_t e = 0u; e < E; ++e) if (!used[e] && pr[e] > bv) { bv = pr[e]; b = e; }
         used[b] = 1u; top[k] = b; ks += bv;
     }
-    for (uint32_t i = 0u; i < H; ++i) out_H[i] = 0.0f;
-    for (uint32_t k = 0u; k < K; ++k) {
-        const uint32_t e = top[k]; const float w = (ks > 0.0f) ? (pr[e] / ks) : (1.0f / (float)K);
-        q4_matvec_slice(L->w_gate, &L->q_w_gate, e * mf, x, gb, mf, H);
-        q4_matvec_slice(L->w_up, &L->q_w_up, e * mf, x, ub, mf, H);
-        for (uint32_t j = 0u; j < mf; ++j) gb[j] = q4_silu(gb[j]) * ub[j];
-        q4_matvec_slice(L->w_down, &L->q_w_down, e * H, gb, ey, H, mf);
-        for (uint32_t i = 0u; i < H; ++i) out_H[i] += w * ey[i];
+    for (uint32_t k = 0u; k < K; ++k) top_w[k] = (ks > 0.0f) ? (pr[top[k]] / ks) : (1.0f / (float)K);
+    if (!(ac && ac->moe_routed_experts && ac->moe_routed_experts(&L->q_w_gate, L->w_gate, &L->q_w_up, L->w_up,
+                                                                 &L->q_w_down, L->w_down, x, top, top_w, E, K, H, mf, out_H) == 1)) {
+        for (uint32_t i = 0u; i < H; ++i) out_H[i] = 0.0f;
+        for (uint32_t k = 0u; k < K; ++k) {
+            const uint32_t e = top[k]; const float w = top_w[k];
+            q4_matvec_slice(ac, L->w_gate, &L->q_w_gate, e * mf, x, gb, mf, H);
+            q4_matvec_slice(ac, L->w_up, &L->q_w_up, e * mf, x, ub, mf, H);
+            for (uint32_t j = 0u; j < mf; ++j) gb[j] = q4_silu(gb[j]) * ub[j];
+            q4_matvec_slice(ac, L->w_down, &L->q_w_down, e * H, gb, ey, H, mf);
+            for (uint32_t i = 0u; i < H; ++i) out_H[i] += w * ey[i];
+        }
     }
     const float shg = q4_sig(q4_dot(L->sh_gate_scalar, x, H));
-    q4_matvec_slice(L->sh_gate, &L->q_sh_gate, 0u, x, gb, sf, H);
-    q4_matvec_slice(L->sh_up, &L->q_sh_up, 0u, x, ub, sf, H);
+    q4_matvec_slice(ac, L->sh_gate, &L->q_sh_gate, 0u, x, gb, sf, H);
+    q4_matvec_slice(ac, L->sh_up, &L->q_sh_up, 0u, x, ub, sf, H);
     for (uint32_t j = 0u; j < sf; ++j) gb[j] = q4_silu(gb[j]) * ub[j];
-    q4_matvec_slice(L->sh_down, &L->q_sh_down, 0u, gb, ey, H, sf);
+    q4_matvec_slice(ac, L->sh_down, &L->q_sh_down, 0u, gb, ey, H, sf);
     for (uint32_t i = 0u; i < H; ++i) out_H[i] += shg * ey[i];
     free(used); free(top); free(tmp); return 1;
 }
@@ -644,8 +657,8 @@ static int run_layer_hc(const kont_qwen4_config_t *c, const q4_layer_t *L, const
                         float *p0, float *p1, float *p2, float *p3, uint32_t pos, float *h4, float *xH, float *yH) {
     float a[KONT_QWEN4_HC_COUNT];
     if (!q4_hc_pre(ac, h4, &L->attn_hc, c, xH, a)) return 0;
-    if (!(L->is_qsa ? run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, p0, p1, xH, yH))) return 0;
-    if (!q4_hc_post(ac, h4, yH, a, c->hidden_dim) || !q4_hc_pre(ac, h4, &L->mlp_hc, c, xH, a) || !run_moe(c, L, xH, yH)) return 0;
+    if (!(L->is_qsa ? run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, ac, p0, p1, xH, yH))) return 0;
+    if (!q4_hc_post(ac, h4, yH, a, c->hidden_dim) || !q4_hc_pre(ac, h4, &L->mlp_hc, c, xH, a) || !run_moe(c, L, ac, xH, yH)) return 0;
     return q4_hc_post(ac, h4, yH, a, c->hidden_dim);
 }
 
@@ -672,7 +685,7 @@ int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *m, kont_qwen4_sess
                       ? accel->ple_gather_bf16(pbf16, prows, c->ple_head_dim, rows, pbuf)
                       : kont_qwen4_ple_strata_gather_f32(m->ple_strata, rows, pbuf));
             if (!ok) break;
-            q4_matvec_slice(m->ple_proj, &m->q_ple_proj, 0u, pbuf, yH, H, (uint32_t)ple_in);
+            q4_matvec_slice(accel, m->ple_proj, &m->q_ple_proj, 0u, pbuf, yH, H, (uint32_t)ple_in);
             for (uint32_t s = 0u; s < KONT_QWEN4_HC_COUNT; ++s) for (uint32_t i = 0u; i < H; ++i) h4[(size_t)s * H + i] += yH[i];
         }
         const q4_layer_t *L = &m->layers[l]; const uint32_t si = m->layer_sub_idx[l];
@@ -689,7 +702,7 @@ int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *m, kont_qwen4_sess
     int32_t nt = -1;
     if (ok && q4_hc_pre(accel, h4, &m->final_hc, c, hid, NULL)) {
         if (out_hidden_H) memcpy(out_hidden_H, hid, (size_t)H * sizeof(float));
-        q4_matvec_slice(m->lm_head, &m->q_lm_head, 0u, hid, logits, V, H); nt = q4_argmax(logits, V);
+        q4_matvec_slice(accel, m->lm_head, &m->q_lm_head, 0u, hid, logits, V, H); nt = q4_argmax(logits, V);
         st->tok_hist[st->pos] = token_id;
         st->x_tm2 = st->x_tm1; st->x_tm1 = (int64_t)token_id; st->pos++;
         st->qsa_n_blocks = st->pos / KONT_QWEN4_QSA_COMPRESS_RATIO;
@@ -729,12 +742,12 @@ int32_t kont_qwen4_mtp_draft_with_ple_prefetch(kont_qwen4_model_t *m, const kont
         q4_dequant_row(m->embed_tokens, &m->q_embed_tokens, (uint32_t)cur_tok, xH, H);
         kont_qwen4_rmsnorm_zero_centered_f32(xH, m->mtp_norm_emb, cat, 1u, H, c->rms_eps);
         kont_qwen4_rmsnorm_zero_centered_f32(cur_h, m->mtp_norm_hid, cat + H, 1u, H, c->rms_eps);
-        q4_matvec_slice(m->mtp_fc_proj, &m->q_mtp_fc_proj, 0u, cat, yH, H, 2u * H);
+        q4_matvec_slice(NULL, m->mtp_fc_proj, &m->q_mtp_fc_proj, 0u, cat, yH, H, 2u * H);
         for (uint32_t s = 0u; s < KONT_QWEN4_HC_COUNT; ++s) memcpy(h4 + (size_t)s * H, yH, (size_t)H * sizeof(float));
         ok = run_layer_hc(c, &m->mtp_layer, NULL, kc, vc, kb, kt, k, h4, xH, yH) &&
              kont_qwen4_hc_final_collapse_f32(h4, m->mtp_final_hc.hc_norm, m->mtp_final_hc.w_down, m->mtp_final_hc.w_up, H, c->hc_lowrank, c->rms_eps, cur_h);
         if (!ok) break;
-        q4_matvec_slice(m->lm_head, &m->q_lm_head, 0u, cur_h, logits, V, H); const int32_t dt = q4_argmax(logits, V); if (dt < 0) { ok = 0; break; }
+        q4_matvec_slice(NULL, m->lm_head, &m->q_lm_head, 0u, cur_h, logits, V, H); const int32_t dt = q4_argmax(logits, V); if (dt < 0) { ok = 0; break; }
         out_draft_toks[k] = dt;
         if (m->ple_strata && ple_rows(m, (int64_t)dt, p1, p2, rows)) pref += kont_qwen4_ple_strata_prefetch(m->ple_strata, rows, KONT_QWEN4_PLE_TOTAL_HEADS);
         p2 = p1; p1 = (int64_t)dt; cur_tok = dt;
