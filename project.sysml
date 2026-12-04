@@ -144,6 +144,7 @@ package 'Kontinuum' {
             part policyPanelProof : 'FormalArtifact';
             part conditionalLabelProof : 'FormalArtifact';
             part pageMaxSimProof : 'FormalArtifact';
+            part visionEditionsProof : 'FormalArtifact';
             part rankHistoryProof : 'FormalArtifact';
             part entropyBranchGovernorProof : 'FormalArtifact';
             part structuralContextReadsProof : 'FormalArtifact';

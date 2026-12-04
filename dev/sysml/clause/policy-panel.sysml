@@ -227,6 +227,37 @@ package PolicyPanel {
         return : Boolean;
         sameScope and sameRevision and qualifiedMath and ready and ownSlice and liveGrant
     }
+    requirement def ScopedVisualReport :> KontinuumInvariant {
+        doc /* An immutable encoder input is specific to an observation and its
+        complete receptive field. A whole-page token after global attention
+        requires the whole input or a separately proved sufficient statistic.
+        Independent crops have their own geometry and numeric contract.
+        Validate the current edition, reader and grant when delivering. Admit one
+        numeric demand per shared key only after a sealed miss with a live reader. */
+    }
+    calc def MayPublishVisual {
+        in completeView : Boolean; in sameGeometry : Boolean; in sameWeights : Boolean;
+        in sameMath : Boolean; in currentScope : Boolean; in liveRead : Boolean;
+        return : Boolean;
+        completeView and sameGeometry and sameWeights and sameMath and currentScope and liveRead
+    }
+    calc def NeedsVisualEncoder {
+        doc /* Snapshot status is -1 for unresolved, 0 for missing, 1 for ready. */
+        in liveDemand : Boolean; in status : Integer; return : Boolean;
+        liveDemand and status == 0
+    }
+    calc def AuditVisualRead {
+        return : Boolean;
+        NeedsVisualEncoder(true,0) and not NeedsVisualEncoder(false,0) and
+        not NeedsVisualEncoder(true,-1) and not NeedsVisualEncoder(true,1) and
+        MayPublishVisual(true,true,true,true,true,true) and
+        not MayPublishVisual(false,true,true,true,true,true) and
+        not MayPublishVisual(true,false,true,true,true,true) and
+        not MayPublishVisual(true,true,false,true,true,true) and
+        not MayPublishVisual(true,true,true,false,true,true) and
+        not MayPublishVisual(true,true,true,true,false,true) and
+        not MayPublishVisual(true,true,true,true,true,false)
+    }
     requirement def RankedHistoryRead :> KontinuumInvariant {
         doc /* At a sealed demand cut publish the writer's last value for each
         public key. Reuse a ranking only within its current scope and arithmetic
@@ -262,7 +293,7 @@ package PolicyPanel {
     }
     calc def AuditPageRanking {
         return : Boolean;
-        AuditRankHistory() and
+        AuditVisualRead() and AuditRankHistory() and
         MeetsOldFloor(true,true,8,8,1,2) and not MeetsOldFloor(true,true,8,8,3,2) and
         not MeetsOldFloor(false,true,9,8,1,2) and not MeetsOldFloor(true,false,9,8,1,2) and
         CanRepairPageRank(true,true,true,6,5,1) and not CanRepairPageRank(true,true,true,5,5,1) and
@@ -353,6 +384,7 @@ package PolicyPanel {
     dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
     dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
+    dependency verifiesVisualRead from kontinuumEngine::verificationPlane::visionEditionsProof to ScopedVisualReport;
     dependency verifiesRankHistory from kontinuumEngine::verificationPlane::rankHistoryProof to RankedHistoryRead;
     dependency verifiesRevisionReserve from kontinuumEngine::verificationPlane::pageMaxSimProof to RevisedImagePageAnswer;
     dependency verifiesSharedPageScan from kontinuumEngine::verificationPlane::pageMaxSimProof to SharedImagePageScan;

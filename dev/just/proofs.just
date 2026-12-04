@@ -466,10 +466,12 @@ verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     lean -DwarningAsError=true dev/proofs/lean/PolicyPanel.lean
     lean -DwarningAsError=true dev/proofs/lean/ConditionalLabels.lean
     lean -DwarningAsError=true dev/proofs/lean/RankHistory.lean
+    lean -DwarningAsError=true dev/proofs/lean/VisionEditions.lean
     lean -DwarningAsError=true dev/proofs/lean/PageMaxSim.lean
     gxi benchmarks/image-page-plan.ss
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/policy-panel.ss
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/rank-history.ss
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/vision-editions.ss
     plan="$(mktemp)"
     trap 'rm -f "$plan"' EXIT
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$plan" --positions

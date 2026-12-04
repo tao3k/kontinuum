@@ -99,6 +99,18 @@ bench-image-page-revision data=".cache/page-maxsim":
     uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-revision.py "{{data}}"
 
 [group('benchmark')]
+bench-vision-editions data=".cache/vision-editions" repo=".data/PolyStrata" poppler="/opt/homebrew/opt/poppler":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    run=(uv run --no-project --python 3.12 --with torch==2.14.0 --with torchvision==0.29.2 --with timm==1.0.22 --with pillow==13.0.0 --with safetensors==0.8.0 --with numpy==2.4.6 python)
+    "${run[@]}" benchmarks/vision-editions-render.py "{{data}}" "{{repo}}" --pdftoppm "{{poppler}}/bin/pdftoppm"
+    "${run[@]}" benchmarks/vision-editions.py "{{data}}"
+    c++ -std=c++17 -Wall -Wextra -Werror -dynamiclib -I"{{poppler}}/include" -L"{{poppler}}/lib" -lpoppler-cpp benchmarks/vision-editions-poppler.cpp -o "{{data}}/poppler-view.dylib"
+    "${run[@]}" benchmarks/vision-editions-slice.py "{{data}}"
+    "${run[@]}" benchmarks/vision-editions-slice.py "{{data}}" --no-hinting
+    "${run[@]}" benchmarks/vision-editions-joint.py "{{data}}"
+
+[group('benchmark')]
 bench-rank-history repo=".data/PolyStrata" mode="main":
     #!/usr/bin/env bash
     set -euo pipefail
