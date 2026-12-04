@@ -180,16 +180,6 @@ kont_model_t *kont_load_hf_dir_qwen4_moe(const char *path, kont_dtype_t target_d
     return m;
 }
 
-typedef struct { int32_t tok; uint32_t H; float *dst; int found; } q4b_emb_grab_t;
-static int32_t q4b_grab_emb_cb(void *ctx, const char *name, float *data, uint32_t rank, const uint32_t shape[3]) {
-    q4b_emb_grab_t *g = (q4b_emb_grab_t *)ctx;
-    if (!g->found && rank == 2u && shape[1] == g->H && (uint32_t)g->tok < shape[0] &&
-        strcmp(name, "model.embed_tokens.weight") == 0) {
-        memcpy(g->dst, data + (size_t)g->tok * (size_t)g->H, (size_t)g->H * sizeof(float)); g->found = 1;
-    }
-    return 1;
-}
-
 int32_t kont_qwen4_mtp_propose_f32(kont_qwen4_model_t *model, const float *last_hidden_H, int32_t root_tok,
                                    int64_t prev_tok1, int64_t prev_tok2, uint32_t max_steps,
                                    int32_t *out_tokens, uint32_t *out_ple_prefetches) {
@@ -200,8 +190,7 @@ int32_t kont_qwen4_mtp_propose_f32(kont_qwen4_model_t *model, const float *last_
     float *fallback_hid = NULL; const float *hid_ptr = last_hidden_H;
     if (!hid_ptr) {
         if (!(fallback_hid = (float *)calloc(cfg->hidden_dim, sizeof(float)))) return 0;
-        q4b_emb_grab_t g = { root_tok, cfg->hidden_dim, fallback_hid, 0 };
-        (void)kont_qwen4_model_visit_weights(model, q4b_grab_emb_cb, &g);
+        (void)kont_qwen4_model_embed_row_f32(model, root_tok, fallback_hid);
         hid_ptr = fallback_hid;
     }
     kont_qwen4_session_t *tmp_sess = kont_qwen4_session_create(model, 1u);
@@ -506,6 +495,38 @@ static int32_t q4g_fill_weight(void *vctx, const char *name, float *dst, uint32_
     return 1;
 }
 
+static int32_t q4g_qfill_weight(void *vctx, const char *name, uint32_t rows, uint32_t cols,
+                                kont_qwen4_quant_mat_t *out_qmat) {
+    const q4g_ctx_t *ctx = (const q4g_ctx_t *)vctx;
+    const q4g_td_t *td = q4g_find(ctx, name);
+    if (!td || !out_qmat || rows == 0u || cols == 0u) return -1;
+    if (td->n_dims == 2u) {
+        if (td->dims[0] != (uint64_t)cols || td->dims[1] != (uint64_t)rows) return -1;
+    } else if (td->n_dims == 3u) {
+        uint64_t r64 = 0ULL;
+        if (td->dims[0] != (uint64_t)cols || !kont_mul_u64_checked(td->dims[1], td->dims[2], &r64) || r64 != (uint64_t)rows) return -1;
+    } else return -1;
+    uint64_t cnt64 = 0ULL, need64 = 0ULL;
+    if (!kont_mul_u64_checked((uint64_t)rows, (uint64_t)cols, &cnt64) || cnt64 == 0ULL || cnt64 > (uint64_t)SIZE_MAX) return -1;
+    kont_dtype_t kdt = KONT_DTYPE_F32; size_t align = 1u;
+    if (td->ggml_type == GGML_TYPE_Q4_0) { if ((cols & 31u) != 0u || !kont_mul_u64_checked(cnt64 / 32ULL, 18ULL, &need64)) return -1; kdt = KONT_DTYPE_Q4_0; }
+    else if (td->ggml_type == GGML_TYPE_MXFP4) { if ((cols & 31u) != 0u || !kont_mul_u64_checked(cnt64 / 32ULL, 17ULL, &need64)) return -1; kdt = KONT_DTYPE_MXFP4; }
+    else if (td->ggml_type == GGML_TYPE_F16 || td->ggml_type == GGML_TYPE_BF16) {
+        if (!kont_mul_u64_checked(cnt64, 2ULL, &need64)) return -1;
+        kdt = (td->ggml_type == GGML_TYPE_F16) ? KONT_DTYPE_F16 : KONT_DTYPE_BF16; align = 2u;
+    } else if (td->ggml_type == GGML_TYPE_F32) {
+        if (!kont_mul_u64_checked(cnt64, 4ULL, &need64)) return -1;
+        kdt = KONT_DTYPE_F32; align = 4u;
+    } else return -1;
+    if (td->offset > (uint64_t)ctx->data_size || need64 > (uint64_t)ctx->data_size - td->offset) return -1;
+    const uint8_t *src = ctx->data_base + (size_t)td->offset;
+    if (align > 1u && (((uintptr_t)src) & (align - 1u)) != 0u) return 0;
+    out_qmat->data = src; out_qmat->byte_len = (size_t)need64;
+    out_qmat->rows = rows; out_qmat->cols = cols;
+    out_qmat->dtype = (uint32_t)kdt; out_qmat->owned = 0u;
+    return 1;
+}
+
 kont_model_t *kont_gguf_load_qwen4_moe(const char *path, const kont_model_load_opts_t *opts) {
     if (!path || !opts || opts->tokens_per_block == 0u) return NULL;
     const int fd = open(path, O_RDONLY);
@@ -619,8 +640,8 @@ kont_model_t *kont_gguf_load_qwen4_moe(const char *path, const kont_model_load_o
         ple_base = gctx.data_base + (size_t)pt->offset; ple_bytes = bytes; ple_rows = pt->dims[1];
     }
 
-    kont_qwen4_model_t *qm = kont_qwen4_model_create_from_loader(
-        &cfg, q4g_fill_weight, &gctx, ple_base, ple_bytes, ple_rows, Q4B_PLE_HOT_CAP,
+    kont_qwen4_model_t *qm = kont_qwen4_model_create_from_loader_ex(
+        &cfg, q4g_fill_weight, q4g_qfill_weight, &gctx, ple_base, ple_bytes, ple_rows, Q4B_PLE_HOT_CAP,
         own->fd, own, q4g_owner_destroy);
     free(ht); free(ts);
     if (!qm) { q4g_owner_destroy(own); return NULL; }
@@ -655,6 +676,9 @@ static int q4b_check_geom_and_mtp(const kont_model_t *m, const kont_qwen4_config
 
 static int q4b_check_quant_gguf_fwd(const kont_model_t *m, const float *ref_logits,
                                     const int32_t *toks, uint32_t n_toks, uint32_t V, float max_err) {
+    uint32_t qt = 0u; uint64_t qb = 0ULL, f32b = 0ULL;
+    kont_qwen4_model_quant_stats(m->qwen4_model, &qt, &qb, &f32b);
+    if (qt == 0u || qb == 0ULL || f32b != 0ULL) return 0;
     kont_qwen4_session_t *s1 = kont_qwen4_session_create(m->qwen4_model, 32u);
     kont_qwen4_session_t *s2 = kont_qwen4_session_create(m->qwen4_model, 32u);
     float *l1 = (float *)malloc((size_t)V * sizeof(float)), *l2 = (float *)malloc((size_t)V * sizeof(float));

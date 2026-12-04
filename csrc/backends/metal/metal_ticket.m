@@ -60,7 +60,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
     const uint32_t V  = m->vocab_size;
     if (B > mc->max_batch) return invalid_ticket;
     mc->active_dag = plan->dag;
-    if (m->weight_mem_mode != 1u && m->weight_mem_mode != 3u) kont_metal_q2t_ensure_repacked(rt, mc);
+    if (!m->qwen4_model && m->weight_mem_mode != 1u && m->weight_mem_mode != 3u) kont_metal_q2t_ensure_repacked(rt, mc);
 
     int32_t slot_id = -1;
     for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
@@ -130,7 +130,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (blk_idx >= mc->max_blocks_per_seq) return invalid_ticket;
             if (!bc->spec_tree_active) {
                 if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return invalid_ticket;
-                if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return invalid_ticket;
+                if (m->ssm_decoupled_pool && mc->arena->ssm_pool && !m->qwen4_model &&
+                    kont_seq_ensure_writable_ssm_slot(seq) < 0) return invalid_ticket;
             }
         }
 
@@ -150,6 +151,14 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 }
                 slot->pinned_seqs[slot->pinned_count++] = pin;
             }
+        }
+
+        if (m->qwen4_model && mc->qwen4_ext) {
+            kont_exec_ticket_t qt = kont_metal_qwen4_submit_slot(rt, mc, slot, slot_id, plan, bc,
+                                                                 ticket, fence, cb,
+                                                                 deterministic_gemm, eff_logits);
+            if (qt.slot_id < 0) release_slot_pins(slot);
+            return qt;
         }
 
         const int use_sparse_lm = (eff_logits == 1 && compute_logits != 3)

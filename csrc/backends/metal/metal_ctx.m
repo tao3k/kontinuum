@@ -89,7 +89,13 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->zero_copy_arena = 1;
         mc->dummy_bias = [rt->device newBufferWithLength:16 options:MTLResourceStorageModeShared];
 
-        if (!kont_metal_upload_model_weights(rt->device, mc, m)) {
+        if (m->qwen4_model) {
+            mc->qwen4_ext = kont_metal_qwen4_ext_create(rt->device, m->qwen4_model);
+            if (!mc->qwen4_ext) {
+                kont_metal_plugin_ctx_destroy(mc);
+                return NULL;
+            }
+        } else if (!kont_metal_upload_model_weights(rt->device, mc, m)) {
             kont_metal_plugin_ctx_destroy(mc);
             return NULL;
         }
@@ -207,6 +213,8 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         mc->looped_ext = NULL;
         kont_metal_q2t_destroy(mc->q2t_ext);
         mc->q2t_ext = NULL;
+        kont_metal_qwen4_ext_destroy(mc->qwen4_ext);
+        mc->qwen4_ext = NULL;
         atomic_store_explicit(&mc->wake_fd, -1, memory_order_release);
         mc->event_listener = nil;
         mc->event_queue = nil;

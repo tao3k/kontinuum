@@ -83,14 +83,54 @@ typedef int32_t (*kont_qwen4_weight_visit_fn)(void *ctx, const char *name,
                                               float *data, uint32_t rank,
                                               const uint32_t shape[3]);
 
+typedef struct {
+    const void *data;      /* Zero-copy mmap pointer (NULL if F32 fallback used) */
+    size_t      byte_len;
+    uint32_t    rows;
+    uint32_t    cols;
+    uint32_t    dtype;     /* kont_dtype_t numeric enum (F32=0, F16=1, Q4_0=2, BF16=3, MXFP4=10) */
+    uint8_t     owned;     /* 0 = zero-copy mmap */
+} kont_qwen4_quant_mat_t;
+
+typedef int32_t (*kont_qwen4_quant_visit_fn)(void *ctx, const char *name,
+                                             uint32_t rows, uint32_t cols,
+                                             kont_qwen4_quant_mat_t *out_qmat);
+
 /* Construct a `qwen4_moe` model by populating weights via `fill_fn` and
- * attaching an external zero-copy mmap PLE table + cleanup hook (invoked on
- * `kont_qwen4_model_destroy`; not invoked on creation failure). */
+ * optional zero-copy quantized visitor `qfill_fn` (when `qfill_fn` returns 1
+ * and sets `out_qmat->data != NULL`, no F32 buffer is allocated for that
+ * linear/MoE/embed matrix). Attaches an external zero-copy mmap PLE table +
+ * cleanup hook (invoked on `kont_qwen4_model_destroy`; not on failure). */
+kont_qwen4_model_t *kont_qwen4_model_create_from_loader_ex(
+    const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn,
+    kont_qwen4_quant_visit_fn qfill_fn, void *ctx,
+    const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows,
+    uint64_t ple_hot_cap_bytes, int ple_mmap_fd,
+    void *loader_owned, void (*loader_cleanup)(void *));
+
+/* Wrapper over `kont_qwen4_model_create_from_loader_ex` with `qfill_fn = NULL`. */
 kont_qwen4_model_t *kont_qwen4_model_create_from_loader(
     const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn, void *ctx,
     const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows,
     uint64_t ple_hot_cap_bytes, int ple_mmap_fd,
     void *loader_owned, void (*loader_cleanup)(void *));
+
+/* Report resident zero-copy quantized matrix telemetry vs F32 linear bytes. */
+void kont_qwen4_model_quant_stats(const kont_qwen4_model_t *m,
+                                  uint32_t *out_quant_tensors,
+                                  uint64_t *out_quant_bytes,
+                                  uint64_t *out_f32_linear_bytes);
+
+/* Extract one F32 embedding row (handles both F32 and zero-copy quantized). */
+int32_t kont_qwen4_model_embed_row_f32(const kont_qwen4_model_t *model,
+                                       int32_t token_id, float *out_H);
+
+/* Zero-copy quantized row-slice matvec and single-row dequantization helpers. */
+void kont_qwen4_quant_matvec_slice(const kont_qwen4_quant_mat_t *qmat,
+                                   uint32_t row_off, const float *x,
+                                   float *out, uint32_t N, uint32_t K);
+void kont_qwen4_quant_dequant_row(const kont_qwen4_quant_mat_t *qmat,
+                                  uint32_t row, float *dst, uint32_t K);
 
 int32_t kont_qwen4_model_visit_weights(kont_qwen4_model_t *model,
                                        kont_qwen4_weight_visit_fn visit_fn, void *ctx);
@@ -245,6 +285,13 @@ int32_t kont_verify_qwen4_moe_e2e_0ulp(void);
  * non-Metal builds). Verifies all 6 C4-Tile GPU kernels execute, C11 parity
  * (< 1e-4f, 100% greedy argmax), 0-ULP repeatability, and O(1) COW rewind. */
 int32_t kont_verify_qwen4_moe_full_metal_0ulp(void);
+
+/* Unified cross-backend `kont_engine_submit_ticket` verifier across 2-shard
+ * Safetensors, zero-copy Q4_0 GGUF, and zero-copy MXFP4 GGUF checkpoints
+ * (0-F32 linear expansion proof, 6-token decode, O(1) COW fork isolation,
+ * B=4 vs B=1 0-ULP parity, DFA bitset masking, and native MTP proposal). */
+int32_t kont_verify_qwen4_moe_engine_submit_0ulp(const char *tmp_dir,
+                                                 const char *backend_name);
 
 #ifdef __cplusplus
 }

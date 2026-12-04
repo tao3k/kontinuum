@@ -180,6 +180,7 @@
     (c-kont-verify-qwen4-moe-e2e-0ulp       () int32 "kont_verify_qwen4_moe_e2e_0ulp")
     (c-kont-verify-qwen4-moe-loader-0ulp    (nonnull-char-string) int32 "kont_verify_qwen4_moe_loader_0ulp")
     (c-kont-verify-qwen4-moe-main-engine-0ulp (nonnull-char-string) int32 "kont_verify_qwen4_moe_main_engine_0ulp")
+    (c-kont-verify-qwen4-moe-engine-submit-0ulp (nonnull-char-string nonnull-char-string) int32 "kont_verify_qwen4_moe_engine_submit_0ulp")
     (c-kont-verify-qwen4-moe-metal-0ulp     () int32 "kont_verify_qwen4_moe_metal_0ulp")
     (c-kont-verify-qwen4-moe-metal-fused-step-0ulp () int32 "kont_verify_qwen4_moe_metal_fused_step_0ulp")
     (c-kont-verify-qwen4-moe-full-metal-0ulp () int32 "kont_verify_qwen4_moe_full_metal_0ulp")

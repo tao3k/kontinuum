@@ -51,6 +51,54 @@ typedef struct {
 
 const kont_qwen4_metal_ctx_t *kont_qwen4_metal_get_ctx(void);
 
+struct kont_qwen4_model;
+
+typedef struct {
+    const void *key;
+    size_t      bytes;
+    uint32_t    buf_idx;
+} kont_qwen4_wbuf_entry_t;
+
+/* GPU-resident weight & persistent scratch cache created once per Metal engine ctx. */
+typedef struct kont_metal_qwen4_ext {
+    id<MTLDevice>            device;
+    kont_qwen4_wbuf_entry_t *w_tab;
+    uint32_t                 w_tab_cap;
+    id<MTLBuffer> __strong  *w_bufs;
+    uint32_t                 w_buf_count;
+    uint32_t                 w_buf_cap;
+    const uint16_t          *ple_ptr;
+    size_t                   ple_bytes;
+    id<MTLBuffer>            buf_ple_table;
+    uint8_t                  ple_zero_copy;
+    id<MTLBuffer>            buf_h_4H;
+    id<MTLBuffer>            buf_x_H;
+    id<MTLBuffer>            buf_y_H;
+    id<MTLBuffer>            buf_alpha_4;
+    id<MTLBuffer>            buf_k4;
+    id<MTLBuffer>            buf_kbars;
+    id<MTLBuffer>            buf_q_idx;
+    id<MTLBuffer>            buf_scores;
+    id<MTLBuffer>            buf_ple_rows;
+    id<MTLBuffer>            buf_ple_out;
+    size_t                   cap_h_4H;
+    size_t                   cap_x_H;
+    size_t                   cap_y_H;
+    size_t                   cap_k4;
+    size_t                   cap_kbars;
+    size_t                   cap_q_idx;
+    size_t                   cap_scores;
+    size_t                   cap_ple_out;
+    uint64_t                 resident_buf_hits;
+    uint64_t                 per_step_buf_allocs;
+} kont_metal_qwen4_ext_t;
+
+kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, struct kont_qwen4_model *qm);
+void                    kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext);
+void                    kont_metal_qwen4_ext_stats(const kont_metal_qwen4_ext_t *ext,
+                                                   uint64_t *out_hits, uint64_t *out_allocs,
+                                                   uint8_t *out_ple_zero_copy);
+
 static inline id<MTLBuffer> qwen4_buf_from(id<MTLDevice> dev, const void *src, size_t bytes) {
     return [dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];
 }

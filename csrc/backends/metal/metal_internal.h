@@ -436,6 +436,8 @@ typedef struct {
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
 
+struct kont_metal_qwen4_ext;
+
 typedef struct kont_metal_ctx {
     const kont_model_t *model;
     kont_arena_t       *arena;
@@ -516,6 +518,7 @@ typedef struct kont_metal_ctx {
     void               *hybrid_ssm_ext;
     void               *looped_ext;
     void               *q2t_ext;
+    struct kont_metal_qwen4_ext *qwen4_ext;
     kont_model_spec_t   spec;
     uint64_t            spec_op_dispatches;
     /* Lowered 64-byte Scheme Compute DAG descriptor stamped on submit (zero getenv()). */
@@ -523,6 +526,21 @@ typedef struct kont_metal_ctx {
 } kont_metal_ctx_t;
 
 #include "metal_ops_decl.h"
+
+struct kont_metal_qwen4_ext *kont_metal_qwen4_ext_create(id<MTLDevice> dev,
+                                                         struct kont_qwen4_model *qm);
+void                         kont_metal_qwen4_ext_destroy(struct kont_metal_qwen4_ext *ext);
+kont_exec_ticket_t           kont_metal_qwen4_submit_slot(kont_metal_runtime_t *rt,
+                                                          kont_metal_ctx_t *mc,
+                                                          kont_metal_cmd_slot_t *slot,
+                                                          int32_t slot_id,
+                                                          kont_exec_plan_t *plan,
+                                                          kont_batch_ctx_t *bc,
+                                                          kont_exec_ticket_t ticket,
+                                                          KontMetalFence *fence,
+                                                          id<MTLCommandBuffer> cb,
+                                                          int32_t deterministic_gemm,
+                                                          int eff_logits);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

@@ -138,6 +138,11 @@ struct kont_offload_seq {
     uint8_t       staging;
 };
 
+struct kont_qwen4_session;
+struct kont_qwen4_session *kont_qwen4_session_clone(const struct kont_qwen4_session *src);
+int32_t kont_qwen4_session_rewind_pos(struct kont_qwen4_session *sess, uint32_t p_min);
+void kont_qwen4_session_destroy(struct kont_qwen4_session *sess);
+
 struct kont_seq {
     kont_arena_t  *arena;
     uint32_t       max_blocks;
@@ -148,6 +153,7 @@ struct kont_seq {
     uint8_t        block_ids_owned;
     uint8_t       *restore_reconverged;
     int32_t        ssm_slot_id;
+    struct kont_qwen4_session *qwen4_sess;
 };
 
 int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx);
@@ -712,6 +718,8 @@ int  kont_st_attach_hybrid_ssm_fp8_scales(const kont_hf_shards_t *hs, kont_model
 void kont_registry_ensure_init(void);
 const kont_backend_ops_t *kont_registry_resolve_backend_ops(const char *backend_name,
                                                             kont_backend_info_t *info_out);
+int32_t kont_qwen4_batch_exec_cpu(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                  int32_t deterministic_gemm, int32_t compute_logits);
 void kont_safetensors_format_register(void);
 void kont_gguf_format_register(void);
 void kont_cpu_backend_register(void);

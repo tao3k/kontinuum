@@ -210,6 +210,9 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
 int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                  int32_t deterministic_gemm, int32_t compute_logits) {
     if (!m || !bc || bc->cur_batch == 0) return 0;
+    if (m->qwen4_model) {
+        return kont_qwen4_batch_exec_cpu(m, bc, deterministic_gemm, compute_logits);
+    }
     /* Unified Cross-Backend `ModelSpec` Graph IR execution driver.
      * Portable C11 SMP CPU executes the exact same canonical op schedule
      * derived from loaded tensor geometry as Metal GPU (`DistributedTreeRaceCancel.lean`). */

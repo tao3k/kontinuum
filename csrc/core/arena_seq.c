@@ -150,6 +150,15 @@ static inline void seq_inherit_ssm_slot(kont_seq_t *child, const kont_seq_t *par
     }
 }
 
+static inline int seq_inherit_qwen4_sess(kont_seq_t *child, const kont_seq_t *parent) {
+    child->qwen4_sess = NULL;
+    if (parent && parent->qwen4_sess) {
+        child->qwen4_sess = kont_qwen4_session_clone(parent->qwen4_sess);
+        if (!child->qwen4_sess) return 0;
+    }
+    return 1;
+}
+
 int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq) {
     if (!seq || !seq->arena || !seq->arena->ssm_pool) return -1;
     kont_arena_t *sp = seq->arena->ssm_pool;
@@ -229,6 +238,7 @@ kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
         child->block_ids[0] = bid;
         child->num_blocks = 1u;
         seq_inherit_ssm_slot(child, parent, (n == parent->num_blocks));
+        if (!seq_inherit_qwen4_sess(child, parent)) { kont_seq_release_all(child); return NULL; }
         return child;
     }
 
@@ -255,6 +265,7 @@ kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
         child->prefix_blocks = parent->prefix_blocks;
         child->block_ids_owned = 0u;
         seq_inherit_ssm_slot(child, parent, 1);
+        if (!seq_inherit_qwen4_sess(child, parent)) { kont_seq_release_all(child); return NULL; }
         return child;
     }
 
@@ -280,6 +291,7 @@ kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
         child->prefix_blocks = shared_n;
         child->block_ids_owned = 0u;
         child->ssm_slot_id = -1;
+        if (!seq_inherit_qwen4_sess(child, parent)) { kont_seq_release_all(child); return NULL; }
         return child;
     }
 
@@ -302,6 +314,7 @@ kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
         child->prefix_blocks = shared_n;
         child->block_ids_owned = 0u;
         child->ssm_slot_id = -1;
+        if (!seq_inherit_qwen4_sess(child, parent)) { kont_seq_release_all(child); return NULL; }
         return child;
     }
 
@@ -320,6 +333,7 @@ kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
         if (bid >= 0) kont_slab_retain(parent->arena, bid);
     }
     child->num_blocks = n;
+    if (!seq_inherit_qwen4_sess(child, parent)) { kont_seq_release_all(child); return NULL; }
     return child;
 }
 
@@ -352,6 +366,10 @@ kont_seq_t *kont_seq_clone_eager(kont_seq_t *parent) {
                a->ssm_pool->slab_mem + (size_t)parent->ssm_slot_id * sbsz,
                sbsz);
         child->ssm_slot_id = dst_sid;
+    }
+    if (!seq_inherit_qwen4_sess(child, parent)) {
+        kont_seq_release_all(child);
+        return NULL;
     }
     return child;
 }
@@ -452,6 +470,10 @@ int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed) {
     if (dst_seq->ssm_slot_id >= 0 && dst_seq->arena && dst_seq->arena->ssm_pool) {
         (void)kont_slab_release(dst_seq->arena->ssm_pool, dst_seq->ssm_slot_id);
     }
+    if (dst_seq->qwen4_sess) {
+        kont_qwen4_session_destroy(dst_seq->qwen4_sess);
+        dst_seq->qwen4_sess = NULL;
+    }
     free(dst_seq->restore_reconverged);
 
     dst_seq->max_blocks          = committed->max_blocks;
@@ -462,6 +484,8 @@ int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed) {
     dst_seq->block_ids_owned     = committed->block_ids_owned;
     dst_seq->restore_reconverged = committed->restore_reconverged;
     dst_seq->ssm_slot_id         = committed->ssm_slot_id;
+    dst_seq->qwen4_sess          = committed->qwen4_sess;
+    committed->qwen4_sess        = NULL;
 
     free(committed);
     return 1;
@@ -478,6 +502,10 @@ int32_t kont_seq_release_all(kont_seq_t *seq) {
     if (seq->ssm_slot_id >= 0 && seq->arena && seq->arena->ssm_pool) {
         (void)kont_slab_release(seq->arena->ssm_pool, seq->ssm_slot_id);
         seq->ssm_slot_id = -1;
+    }
+    if (seq->qwen4_sess) {
+        kont_qwen4_session_destroy(seq->qwen4_sess);
+        seq->qwen4_sess = NULL;
     }
     if (seq->block_ids_owned) {
         free(seq->block_ids);

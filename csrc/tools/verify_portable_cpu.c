@@ -763,12 +763,14 @@ int main(void) {
     CHECK(kont_verify_spec_frontier_step3_q8_tree_0ulp("cpu") == 1);
     CHECK(kont_verify_qwen4_moe_primitives_0ulp() == 1);
     CHECK(kont_verify_qwen4_moe_e2e_0ulp() == 1);
-    char q4_tmp_dir[128], q4_main_dir[128];
+    char q4_tmp_dir[128], q4_main_dir[128], q4_sub_dir[128];
     snprintf(q4_tmp_dir, sizeof(q4_tmp_dir), "/tmp/kont-qwen4-loader-%ld", (long)getpid());
     CHECK(kont_verify_qwen4_moe_loader_0ulp(q4_tmp_dir) == 1);
     snprintf(q4_main_dir, sizeof(q4_main_dir), "/tmp/kont-qwen4-main-%ld", (long)getpid());
     CHECK(kont_verify_qwen4_moe_main_engine_0ulp(q4_main_dir) == 1);
+    snprintf(q4_sub_dir, sizeof(q4_sub_dir), "/tmp/kont-qwen4-sub-%ld", (long)getpid());
+    CHECK(kont_verify_qwen4_moe_engine_submit_0ulp(q4_sub_dir, "cpu") == 1);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok moe_strata_lookahead=ok spec_tree_0ulp=ok spec_frontier_s4_0ulp=ok spec_frontier_step2_0ulp=ok spec_frontier_step3_q8_tree_0ulp=ok qwen4_moe_primitives=ok qwen4_moe_e2e=ok qwen4_moe_loader=ok qwen4_moe_main_engine=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok moe_strata_lookahead=ok spec_tree_0ulp=ok spec_frontier_s4_0ulp=ok spec_frontier_step2_0ulp=ok spec_frontier_step3_q8_tree_0ulp=ok qwen4_moe_primitives=ok qwen4_moe_e2e=ok qwen4_moe_loader=ok qwen4_moe_main_engine=ok qwen4_moe_engine_submit=ok)\n", isa, threads);
     return 0;
 }
