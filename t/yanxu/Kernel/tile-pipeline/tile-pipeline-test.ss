@@ -7,7 +7,9 @@
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop .defmethod)
         (only-in :gerbil-parser/execution/artifact parse-artifact-success?)
+        (only-in :gerbil-parser/language-support/unparse/objects UnparserPolicyClass)
         :tao3k/kontinuum/init
+        :tao3k/kontinuum/compiler/abi/c/parser
         :tao3k/kontinuum/compiler/abi/c/parser-test
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
@@ -143,13 +145,19 @@
       (check +c-syntax-contract+ => "c11-msl-cuda.v1")
       ;; Official `gerbil-parser` DevelopmentLoader + `defsyntax-corpus` conformance (accepted + rejected)
       (run-c-corpus-conformance!)
-      ;; Single C grammar also parses Kontinuum's real generated C11 header (`kont_dag_flags_gen.h`)!
+      ;; Single C grammar also parses Kontinuum's real generated C11 header (`kont_dag_flags_gen.h`)
+      ;; AND roundtrips through `gerbil-parser`'s native POO/MOP `KontCUnparserPolicy.`!
+      (check (element? UnparserPolicyClass KontCUnparserPolicy.) => #t)
       (let* ((hdr-src (call-with-input-file "csrc/include/kont_dag_flags_gen.h" (lambda (p) (read-line p #f))))
              (hdr-cst (parse-c->tree hdr-src #t))
-             (hdr-sum (c-tree-summary hdr-cst)))
+             (hdr-sum (c-tree-summary hdr-cst))
+             (hdr-unp (unparse-c-tree hdr-cst)))
         (check (cdr (assq 'backend hdr-sum)) => 'c11)
         (check (cdr (assq 'static-asserts hdr-sum)) => 5)
-        (check (cdr (assq 'audit-0ulp-ok? hdr-sum)) => #t))
+        (check (cdr (assq 'audit-0ulp-ok? hdr-sum)) => #t)
+        (check (equal? hdr-cst (syntax-node->c-tree (c-tree->syntax-node hdr-cst))) => #t)
+        (check (equal? hdr-cst (parse-c->tree hdr-unp #f)) => #t)
+        (check (equal? hdr-cst (verify-c-tree-roundtrip! hdr-cst)) => #t))
       ;; Bidirectional CST isomorphism on BOTH bm: 4 (Stage XVI NR=4/2 + UpBias) AND bm: 8 across Metal & CUDA!
       (for-each
         (lambda (bm-val)

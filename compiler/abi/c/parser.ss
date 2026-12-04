@@ -2,27 +2,41 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Official Production POO `LanguageLoader.` Entry for C11 / Apple Metal MSL /
-;;; NVIDIA CUDA C++ (`compiler/abi/c/parser.ss`).
+;;; Official Production POO `LanguageLoader.` & POO/MOP Reverse-Parser (Unparser)
+;;; Entry for C11 / Apple Metal MSL / NVIDIA CUDA C++ (`compiler/abi/c/parser.ss`).
 ;;;
 ;;;   Publishes contract-admitted `c-language` (`LanguageLoaderContract`),
 ;;;   `parse-c`, ISO C11 §5.1.1.2 Phase-2 `parse-c-phase2` (splicing `\<LF>`
-;;;   macro continuations for `.h` headers), `parse-artifact->c-tree`,
-;;;   `parse-c->tree`, and `verify-c-tree-roundtrip!` (literal `equal?` CST
-;;;   isomorphism proof).
+;;;   macro continuations for `.h` headers), native `gerbil-parser` POO/MOP
+;;;   `KontCUnparserPolicy.` (`UnparserPolicyClass` over `CStyleUnparserPolicy.`),
+;;;   1:1 bijection `c-tree->syntax-node` / `syntax-node->c-tree`,
+;;;   `unparse-c-tree`, `unparse-c-artifact`, `parse-artifact->c-tree`,
+;;;   `parse-c->tree`, and `verify-c-tree-roundtrip!` (dual `c-tree` + native
+;;;   `gerbil-parser` CST isomorphism proof).
 
-(import (only-in :gerbil-parser/language-support/entry
+(import (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/mop .defmethod)
+        (only-in :gerbil-parser/language-support/entry
                  deflanguage-parser-loader
                  language-parser-entry-ref
                  language-metadata-ref)
         (only-in :gerbil-parser/execution/artifact
                  parse-artifact-success?
                  parse-artifact-valid-for-source?
-                 parse-artifact-roundtrip
-                 parse-artifact-events
-                 event-kind
-                 token-event-token-kind
-                 token-event-lexeme)
+                 parse-artifact-roundtrip)
+        (only-in :gerbil-parser/src/runtime/token
+                 token? token-kind token-lexeme)
+        (only-in :gerbil-parser/execution/unparse
+                 syntax-node? syntax-node-kind syntax-node-children
+                 syntax-field? syntax-field-name syntax-field-children
+                 cst-node cst-field cst-tok
+                 cst-strip-extras cst-structural-equal?
+                 parse-artifact->cst parse-artifact->source-fast
+                 CStyleUnparserPolicy.
+                 emit-cst-node emit-cst-node$clos-generic emit-cst-inline-items
+                 cst->string unparse-artifact verify-cst-roundtrip!)
+        (only-in :gerbil-parser/language-support/unparse/objects
+                 UnparserPolicyClass)
         ./grammar
         ./tree)
 
@@ -34,6 +48,12 @@
         parse-c
         c-splice-line-continuations
         parse-c-phase2
+        ;; Native `gerbil-parser` POO/MOP Reverse-Parser (Unparser) surface
+        KontCUnparserPolicy.
+        c-tree->syntax-node
+        syntax-node->c-tree
+        unparse-c-tree
+        unparse-c-artifact
         parse-artifact->c-tree
         parse-c->tree
         verify-c-tree-roundtrip!)
@@ -79,42 +99,117 @@
   (parse-c (c-splice-line-continuations source)))
 
 ;;; =========================================================================
-;;; Canonical Replay: `ParseArtifact v1` -> Unified `c/tree.ss` CST
+;;; Native `gerbil-parser` POO/MOP Unparser Policy (`KontCUnparserPolicy.`)
+;;; =========================================================================
+
+(.def (KontCUnparserPolicy. @ CStyleUnparserPolicy.)
+  policy-id: 'kontinuum-c11-msl-cuda
+  indent-width: 4
+  word-kinds: '(identifier number keyword)
+  punct-kind: 'punctuation
+  skip-extras: '(whitespace line-cmt block-cmt)
+  block-nodes: '(Block)
+  line-nodes: '(DirectiveItem CommentItem BlankLine UsingDecl StructDecl
+                TypedefStructDecl StaticAssertDecl SharedDecl ConstStaticArrayStmt
+                VarDeclStmt IfStmt ForStmt WhileStmt ReturnStmt ContinueStmt
+                BreakStmt ExprStmt InlineFnDecl KernelDecl)
+  unary-nodes: '(UnaryExpr))
+
+;; Validate `KontCUnparserPolicy.` against `gerbil-parser`'s `UnparserPolicyContract` at load time.
+((.@ UnparserPolicyClass .validate) KontCUnparserPolicy.)
+
+(def (%emit-kont-struct-node policy node depth out)
+  (let ((pad   (.call policy .indent-str depth))
+        (ipad  (.call policy .indent-str (fx+ depth 1))))
+    (write-string pad out)
+    (let lp ((rem (syntax-node-children node)))
+      (when (pair? rem)
+        (let ((x (car rem)))
+          (cond
+            ((and (syntax-node? x) (eq? (syntax-node-kind x) 'StructField))
+             (write-string ipad out)
+             (emit-cst-inline-items policy (syntax-node-children x) out)
+             (write-char #\newline out)
+             (lp (cdr rem)))
+            ((and (token? x) (string=? (token-lexeme x) "{"))
+             (write-string " {\n" out)
+             (lp (cdr rem)))
+            ((and (token? x) (string=? (token-lexeme x) "}"))
+             (write-string pad out)
+             (emit-cst-inline-items policy rem out)
+             (write-char #\newline out))
+            (else
+             (emit-cst-inline-items policy (list x) out)
+             (when (and (pair? (cdr rem))
+                        (not (and (token? (cadr rem))
+                                  (string=? (token-lexeme (cadr rem)) "{"))))
+               (write-char #\space out))
+             (lp (cdr rem)))))))))
+
+(.defmethod (emit-cst-node (policy (prototype KontCUnparserPolicy.))
+                           (kind (eql 'StructDecl))
+                           node depth out)
+  (%emit-kont-struct-node policy node depth out))
+
+(.defmethod (emit-cst-node (policy (prototype KontCUnparserPolicy.))
+                           (kind (eql 'TypedefStructDecl))
+                           node depth out)
+  (%emit-kont-struct-node policy node depth out))
+
+;;; =========================================================================
+;;; Lossless 1:1 Bijection: Kontinuum `c/tree` CST <-> `gerbil-parser` CST
 ;;; =========================================================================
 
 (def +c-extra-token-kinds+ '(whitespace line-cmt block-cmt))
 
+(def (c-tree->syntax-node item)
+  (cond
+    ((c-node? item)
+     (cst-node (c-node-kind item)
+               (map c-tree->syntax-node (c-node-children item))))
+    ((c-field? item)
+     (cst-field (c-field-name item)
+                (map c-tree->syntax-node (c-field-children item))))
+    ((c-tok? item)
+     (cst-tok (c-tok-kind item) (c-tok-lexeme item)))
+    ((or (syntax-node? item) (syntax-field? item) (token? item))
+     item)
+    (else
+     (error "Expected c-tree or gerbil-parser CST item" item))))
+
+(def (syntax-node->c-tree item)
+  (cond
+    ((syntax-node? item)
+     (make-c-node (syntax-node-kind item)
+                  (let lp ((xs (syntax-node-children item)) (acc '()))
+                    (if (null? xs)
+                      (reverse acc)
+                      (let ((ch (car xs)))
+                        (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
+                          (lp (cdr xs) acc)
+                          (lp (cdr xs) (cons (syntax-node->c-tree ch) acc))))))))
+    ((syntax-field? item)
+     (make-c-field (syntax-field-name item)
+                   (let lp ((xs (syntax-field-children item)) (acc '()))
+                     (if (null? xs)
+                       (reverse acc)
+                       (let ((ch (car xs)))
+                         (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
+                           (lp (cdr xs) acc)
+                           (lp (cdr xs) (cons (syntax-node->c-tree ch) acc))))))))
+    ((token? item)
+     (make-c-tok (token-kind item) (token-lexeme item)))
+    ((or (c-node? item) (c-field? item) (c-tok? item))
+     item)
+    (else
+     (error "Expected gerbil-parser CST item" item))))
+
+;;; Canonical Replay via `gerbil-parser`'s native `parse-artifact->cst`!
 (def (parse-artifact->c-tree artifact) => c-node
   (unless (parse-artifact-success? artifact)
     (error "Cannot project failed ParseArtifact to c/tree CST" (assq 'diagnostics artifact)))
-  (let ((stack '()) (root #f))
-    (def (push-child! v)
-      (if (pair? stack)
-        (let ((top (car stack)))
-          (set-car! (cddr top) (cons v (caddr top))))
-        (set! root v)))
-    (for-each
-      (lambda (ev)
-        (case (event-kind ev)
-          ((start-node)
-           (set! stack (cons (list 'node (vector-ref ev 2) '()) stack)))
-          ((finish-node)
-           (let* ((top (car stack)) (k (cadr top)) (cs (reverse (caddr top))))
-             (set! stack (cdr stack))
-             (push-child! (make-c-node k cs))))
-          ((start-field)
-           (set! stack (cons (list 'field (vector-ref ev 1) '()) stack)))
-          ((finish-field)
-           (let* ((top (car stack)) (fn (cadr top)) (cs (reverse (caddr top))))
-             (set! stack (cdr stack))
-             (push-child! (make-c-field fn cs))))
-          ((token)
-           (let ((tk (token-event-token-kind ev))
-                 (lx (token-event-lexeme ev)))
-             (unless (memq tk +c-extra-token-kinds+)
-               (push-child! (make-c-tok tk lx)))))))
-      (parse-artifact-events artifact))
-    (unless (and (null? stack) (c-node? root))
+  (let ((root (syntax-node->c-tree (.call KontCUnparserPolicy. .from-artifact artifact))))
+    (unless (c-node? root)
       (error "ParseArtifact replay did not yield single c-node root"))
     (using (r root :- c-node) r)))
 
@@ -126,15 +221,37 @@
       (error "gerbil-parser c-language rejected source" (assq 'diagnostics art)))
     (parse-artifact->c-tree art)))
 
-;;; Exact tree-level roundtrip proof: Forward `c-node` == Reverse `parse-c` `c-node`!
+;;; Reverse-parse (unparse) ANY `c-node` or `gerbil-parser` `syntax-node` via POO/MOP `KontCUnparserPolicy.`.
+(def (unparse-c-tree tree (policy KontCUnparserPolicy.)) => :string
+  (let ((cst (if (c-node? tree) (c-tree->syntax-node tree) tree)))
+    (.call policy .unparse cst)))
+
+(def (unparse-c-artifact artifact (policy KontCUnparserPolicy.)) => :string
+  (unparse-artifact artifact policy))
+
+;;; Dual exact tree-level roundtrip proof:
+;;;   1. Forward `c-tree->string` -> `parse-c` -> literal `equal?` `c-tree` isomorphism
+;;;   2. Native `gerbil-parser` POO/MOP `KontCUnparserPolicy.` (`unparse-c-tree`) ->
+;;;      `parse-c` -> `cst-structural-equal?` isomorphism!
 (def (verify-c-tree-roundtrip! (forward-tree : c-node)) => c-node
   (let* ((src (c-tree->string forward-tree))
          (art (parse-c src)))
     (unless (and (parse-artifact-success? art)
                  (parse-artifact-valid-for-source? art src)
-                 (string=? (parse-artifact-roundtrip art) src))
+                 (string=? (parse-artifact->source-fast art) src))
       (error "c/grammar.ss lossless roundtrip failed" (assq 'diagnostics art)))
     (let ((reverse-tree (parse-artifact->c-tree art)))
       (unless (equal? forward-tree reverse-tree)
         (error "Forward c/tree CST and reverse gerbil-parser CST diverged"))
+      ;; Prove native `gerbil-parser` POO/MOP reverse-parse (`KontCUnparserPolicy.`) roundtrip!
+      (let* ((native-cst (c-tree->syntax-node reverse-tree))
+             (unparsed   (unparse-c-tree native-cst KontCUnparserPolicy.))
+             (art2       (parse-c unparsed)))
+        (unless (and (parse-artifact-success? art2)
+                     (parse-artifact-valid-for-source? art2 unparsed))
+          (error "gerbil-parser KontCUnparserPolicy. unparse failed re-parse"
+                 (assq 'diagnostics art2)))
+        (let ((native-cst2 (.call KontCUnparserPolicy. .from-artifact art2)))
+          (unless (cst-structural-equal? native-cst native-cst2)
+            (error "gerbil-parser KontCUnparserPolicy. CST structural roundtrip diverged"))))
       reverse-tree)))

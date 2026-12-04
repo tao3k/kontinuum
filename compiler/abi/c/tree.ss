@@ -4,10 +4,11 @@
 ;;;
 ;;; Lightweight AOT-Safe C11 / MSL / CUDA CST & Generic Unparser
 ;;; (`compiler/abi/c/tree.ss`):
-;;;   Exact 1:1 runtime representation of `compiler/abi/c/grammar.ss` using ONLY
-;;;   3 universal structs (`c-node`, `c-field`, `c-tok`) + ONE generic unparser
-;;;   (`c-tree->string`). Strictly zero `:gerbil-parser` or `:clan/poo` runtime
-;;;   imports so AOT True-SMP `kontinuum-serve` links cleanly.
+;;;   Exact 1:1 AOT-fast runtime representation of `compiler/abi/c/grammar.ss`
+;;;   using 3 universal structs (`c-node`, `c-field`, `c-tok`) + `c-tree->string`.
+;;;   Bidirectionally isomorphic to `gerbil-parser`'s native POO/MOP CST &
+;;;   `KontCUnparserPolicy.` (`:gerbil-parser/execution/unparse`) via
+;;;   `compiler/abi/c/parser.ss`.
 
 (export
   (struct-out c-node)
