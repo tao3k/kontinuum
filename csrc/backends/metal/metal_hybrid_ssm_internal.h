@@ -35,12 +35,13 @@ typedef struct {
     id<MTLComputePipelineState> pso_ssm_conv1d_chain, pso_ssm_deltanet_chain, pso_ssm_deltanet_chain_d128, pso_ssm_f32_ab_kpar;
     id<MTLComputePipelineState> pso_ssm_f32_ab_bm8, pso_ssm_f32_ab_amx32, pso_ssm_conv1d_d4_par, pso_ssm_conv1d_d4_flush;
     id<MTLComputePipelineState> pso_ssm_deltanet_chunk16_d128_amx;
+    id<MTLComputePipelineState> pso_ssm_conv1d_tree, pso_ssm_deltanet_tree, pso_gqa_rope_tree_kv, pso_gqa_tree_attend;
     kont_metal_ssm_layer_t     *layers;
     id<MTLBuffer>               buf_chain_offsets[KONT_METAL_SLOTS], buf_chain_rows[KONT_METAL_SLOTS];
     id<MTLBuffer>               buf_ssm_qkv, buf_ssm_qkv_act, buf_ssm_z, buf_ssm_a, buf_ssm_b, buf_ssm_o;
-    id<MTLBuffer>               buf_ssm_conv_spill, buf_ssm_S_spill, buf_ssm_raw_o_spill, buf_spec_ring;
-    void                       *cached_spec_ring_ptr;
-    size_t                      cached_spec_ring_bytes;
+    id<MTLBuffer>               buf_ssm_conv_spill, buf_ssm_S_spill, buf_ssm_raw_o_spill, buf_spec_ring, buf_spec_tree_kv;
+    void                       *cached_spec_ring_ptr, *cached_spec_tree_kv_ptr;
+    size_t                      cached_spec_ring_bytes, cached_spec_tree_kv_bytes;
 } kont_metal_hybrid_ssm_ext_t;
 
 #endif /* KONT_METAL_HYBRID_SSM_INTERNAL_H */

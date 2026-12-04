@@ -794,5 +794,6 @@ uint64_t      kont_batch_last_spec_topology_digest(const kont_batch_ctx_t *bc);
 #endif
 
 #include "kont_abi_eval_slice.h"
+#include "kont_abi_spec_tree.h"
 
 #endif /* KONT_ABI_H */

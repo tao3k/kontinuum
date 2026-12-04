@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/spec-tree-actors
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation)
@@ -219,7 +220,8 @@
 (def (self-spec-enabled?)
   => :boolean
   (or (string=? %self-spec-mode "looped")
-      (string=? %self-spec-mode "dynamic")))
+      (string=? %self-spec-mode "dynamic")
+      (string=? %self-spec-mode "tree")))
 
 (def (self-spec-active-for-req? (st : server-state) (req : gen-req))
   => :boolean
@@ -232,7 +234,8 @@
               (not r.bitset)
               (not (req-needs-host-sampler? r))
               (null? r.stop-seqs)
-              (fx> (c-kont-model-loop-max-passes s.model) 1)))))
+              (or (string=? %self-spec-mode "tree")
+                  (fx> (c-kont-model-loop-max-passes s.model) 1))))))
 
 (def (%propose-lineage-into-ctx! (req : gen-req) (max-w : :fixnum) (ctx : spec-actor-ctx))
   => :fixnum
@@ -334,6 +337,58 @@
        ((req-cancelled-now? r) 'cancelled)
        ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
        ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
+       ((string=? %self-spec-mode "tree")
+        ;; Stage XIX-1B (ADR-0070): Zero-Clone Depth-Parallel Parent-Indexed Spec-Tree
+        ;; over multi-branch 0-ms Lineage proposals + SRFI-230 frontier + SRFI-226 effects.
+        (let* ((max-w (fxmin 7 (fxmax 1 (fxmin %self-spec-window rem-cap))))
+               (btoks (make-s32vector (fx* 3 8) 0))
+               (blens (make-u32vector 3 0))
+               (nb (let-values (((hbuf hlen) (get-req-history-s32! req)))
+                     (if (fx> hlen 1)
+                       (c-kont-lineage-pool-propose-tree-s32
+                         (ensure-lineage-pool!) (req-lineage-key req)
+                         hbuf hlen max-w 2 3 btoks blens)
+                       0)))
+               (f (create-spec-tree-frontier r.last-tok 24)))
+          (let blp ((b 0))
+            (when (fx< b nb)
+              (let ((bl (fxmin max-w (u32vector-ref blens b))))
+                (let dlp ((d 0) (par 0))
+                  (when (and (fx< d bl) (fx>= par 0))
+                    (let ((nid (spec-tree-atomic-append! f par (s32vector-ref btoks (fx+ (fx* b max-w) d)))))
+                      (dlp (fx+ d 1) nid)))))
+              (blp (fx+ b 1))))
+          (let* ((max-d (spec-tree-finalize! f))
+                 (_ (try-perform! 'spec-tree-ready (cons nb max-d) (lambda () #f)))
+                 (pf-comp (if has-coda?
+                            (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
+                                          (lambda () (submit-cold-layer-prefetch! s.engine coda-lo n-layers)))
+                            #f))
+                 (_ (begin
+                      (fx-counter-add! c.yields 1)
+                      (try-perform! 'spec-slice-yield
+                                    (vector c.actor-id 'tree-pre-verify cur-pos max-w pf-comp)
+                                    (lambda () 'inline))))
+                 (t0 (now-s)))
+            (let-values (((acc _win _lin)
+                          (spec-tree-verify-frontier! s.engine s.bctx r.seq cur-pos f det c.acc-buf)))
+              (let ((ms (* (- (now-s) t0) 1000.0)))
+                (when (Completion? pf-comp) (completion-wait! pf-comp))
+                (when has-coda?
+                  (try-perform! 'spec-coda-evict (vector s.engine coda-lo n-layers)
+                                (lambda ()
+                                  (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
+                                    (when (Completion? ev) (completion-wait! ev))
+                                    'evicted))))
+                (set! r.spec-verify-ms (+ r.spec-verify-ms ms))
+                (if (fx< acc 1)
+                  'oom
+                  (let ((hits (fxmax 0 (fx- acc 1))))
+                    (record-self-spec-req-stats! st (fxmax hits max-w) hits acc)
+                    (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
+                      (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
+                      (when (eq? res 'continue) (maybe-publish-stream-chunk! r))
+                      res))))))))
        ((string=? %self-spec-mode "dynamic")
         (let* ((win (fxmin %self-spec-window (fxmax 1 (fx+ rem-cap 1))))
                (pf-comp

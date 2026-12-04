@@ -128,8 +128,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (!seq || seq->arena != mc->arena || tid < 0 || (uint32_t)tid >= V) return invalid_ticket;
             uint32_t blk_idx = pos / m->tokens_per_block;
             if (blk_idx >= mc->max_blocks_per_seq) return invalid_ticket;
-            if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return invalid_ticket;
-            if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return invalid_ticket;
+            if (!bc->spec_tree_active) {
+                if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return invalid_ticket;
+                if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return invalid_ticket;
+            }
         }
 
         /* Pass 1b (Quint `invNoGpuUseAfterFree`): retain COW pins until fence retirement. */

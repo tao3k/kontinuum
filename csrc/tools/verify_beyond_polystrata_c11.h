@@ -272,6 +272,109 @@ static int verify_beyond_polystrata_levers_c11(void) {
             return 1;
         }
     }
+
+    /* ── D. Stage XIX-1B Live Full-Model Zero-Clone Hybrid-SSM + GQA Tree-Spec 0-ULP ── */
+    for (int kv_pass = 0; kv_pass < 2; ++kv_pass) {
+        kont_model_t *hm = kont_model_create_hybrid_ssm(
+            4u, 64u, 4u, 2u, 1u, 4u, 16u, 16u, 4u, "SSSA", 0u, 0u, 64u, 32u, 64u, 4u, 20260419ULL + (uint64_t)kv_pass);
+        if (!hm) return 1;
+        if (kv_pass == 1) kont_model_set_kv_dtype(hm, (int32_t)KONT_DTYPE_Q8_0);
+        kont_arena_t *har = kont_arena_create(64u, kont_model_kv_block_bytes(hm));
+        kont_engine_t *heng = har ? kont_engine_create("cpu", hm, har, 32u, 64u) : NULL;
+        kont_batch_ctx_t *hbc = heng ? kont_batch_ctx_create(hm, 32u, 64u) : NULL;
+        kont_seq_t *s_ser = hbc ? kont_seq_create(har, 16u) : NULL;
+        kont_seq_t *s_tr  = s_ser ? kont_seq_create(har, 16u) : NULL;
+        if (!har || !heng || !hbc || !s_ser || !s_tr) {
+            if (s_tr) kont_seq_release_all(s_tr);
+            if (s_ser) kont_seq_release_all(s_ser);
+            if (hbc) kont_batch_ctx_destroy(hbc);
+            if (heng) kont_engine_destroy(heng);
+            if (har) kont_arena_destroy(har);
+            kont_model_destroy(hm);
+            return 1;
+        }
+        /* Prefill 3 identical prompt tokens (pos 0,1,2) so cur_pos=3 crosses tpb=4 block boundary! */
+        const int32_t prompt[3] = { 5, 11, 23 };
+        for (uint32_t p = 0u; p < 3u; ++p) {
+            kont_batch_reset(hbc);
+            kont_batch_push(hbc, s_ser, p, prompt[p], NULL);
+            if (kont_engine_batch_exec(heng, hbc, 1, 1) != 1) return 1;
+            kont_batch_reset(hbc);
+            kont_batch_push(hbc, s_tr, p, prompt[p], NULL);
+            if (kont_engine_batch_exec(heng, hbc, 1, 1) != 1) return 1;
+        }
+        /* Ground-truth serial B=1 decode for 6 steps (pos 3..8) */
+        const int32_t cur_tok = 31;
+        int32_t gt[6];
+        int32_t step_in = cur_tok;
+        for (uint32_t k = 0u; k < 6u; ++k) {
+            kont_batch_reset(hbc);
+            kont_batch_push(hbc, s_ser, 3u + k, step_in, NULL);
+            if (kont_engine_batch_exec(heng, hbc, 1, 1) != 1) return 1;
+            gt[k] = kont_batch_result_token(hbc, 0u);
+            step_in = gt[k];
+        }
+        /* Build 16-node 3-branch parent-indexed tree:
+         * Branch 0 (linear greedy): wrong at depth 1 -> linear accepts ONLY 1 token!
+         * Branch 1: wrong at depth 1.
+         * Branch 2: matches gt[0..4] (5 tokens deep crossing tpb=4 block boundary!) -> accepts 6! */
+        int32_t nodes[16];
+        int32_t parents[16];
+        nodes[0] = cur_tok; parents[0] = -1;
+        int32_t wrong0 = (gt[0] + 1) % 64;
+        int32_t wrong1 = (gt[0] + 2) % 64;
+        for (int b = 0; b < 3; ++b) {
+            int p_idx = 0;
+            for (int d = 0; d < 5; ++d) {
+                int ni = 1 + b * 5 + d;
+                parents[ni] = p_idx;
+                nodes[ni] = (b == 2) ? gt[d] : ((b == 0) ? ((wrong0 + d) % 64) : ((wrong1 + d) % 64));
+                p_idx = ni;
+            }
+        }
+        int32_t acc_toks[16];
+        int32_t win_node = -1;
+        uint32_t lin_acc = 0u;
+        int32_t n_acc = kont_engine_spec_tree_parent_verify_step(
+            heng, hbc, s_tr, 3u, nodes, parents, 16u, NULL, 1, acc_toks, &win_node, &lin_acc);
+        int ok_tree = (n_acc == 6 && win_node == 15 && lin_acc == 1);
+        for (int k = 0; ok_tree && k < 6; ++k) {
+            if (acc_toks[k] != gt[k]) ok_tree = 0;
+        }
+        /* Post-commit 0-ULP follow-up decode (pos 9, 10, 11): literal memcmp == 0 on ALL logits! */
+        int32_t tok_s = gt[5], tok_t = acc_toks[5];
+        for (uint32_t k = 0u; ok_tree && k < 3u; ++k) {
+            float log_s[64], log_t[64];
+            kont_batch_reset(hbc);
+            kont_batch_push(hbc, s_ser, 9u + k, tok_s, NULL);
+            if (kont_engine_batch_exec(heng, hbc, 1, 1) != 1) { ok_tree = 0; break; }
+            tok_s = kont_batch_result_token(hbc, 0u);
+            memcpy(log_s, kont_engine_batch_logits_ptr(heng, 0u), 64u * sizeof(float));
+
+            kont_batch_reset(hbc);
+            kont_batch_push(hbc, s_tr, 9u + k, tok_t, NULL);
+            if (kont_engine_batch_exec(heng, hbc, 1, 1) != 1) { ok_tree = 0; break; }
+            tok_t = kont_batch_result_token(hbc, 0u);
+            memcpy(log_t, kont_engine_batch_logits_ptr(heng, 0u), 64u * sizeof(float));
+
+            if (tok_s != tok_t || memcmp(log_s, log_t, 64u * sizeof(float)) != 0) {
+                fprintf(stderr, "FAIL: post-tree-commit 0-ULP drift at step %u (tok_s=%d tok_t=%d)\n",
+                        k, tok_s, tok_t);
+                ok_tree = 0;
+            }
+        }
+        kont_seq_release_all(s_tr);
+        kont_seq_release_all(s_ser);
+        kont_batch_ctx_destroy(hbc);
+        kont_engine_destroy(heng);
+        kont_arena_destroy(har);
+        kont_model_destroy(hm);
+        if (!ok_tree) {
+            fprintf(stderr, "FAIL: full-model zero-clone hybrid-ssm tree n_acc=%d win=%d lin=%u\n",
+                    n_acc, win_node, lin_acc);
+            return 1;
+        }
+    }
     return 0;
 }
 

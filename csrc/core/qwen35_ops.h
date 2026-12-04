@@ -128,13 +128,8 @@ static inline uint8_t *qwen35_hybrid_layer_slab_ptr(const kont_model_t *m, const
            m->layer_slab_offsets[layer];
 }
 
-static inline void qwen35_hybrid_gqa_store_kv_slot(const kont_model_t *m, const kont_arena_t *arena,
-                                                   int32_t block_id, uint32_t layer, uint32_t slot,
-                                                   const float *k_vec, const float *v_vec) {
-    const uint32_t KV = m->kv_dim;
-    const uint32_t kv_dt = kont_model_kv_dtype(m);
-    const size_t slot_b = (size_t)kont_kv_slot_bytes(KV, kv_dt);
-    uint8_t *sp = qwen35_hybrid_layer_slab_ptr(m, arena, block_id, layer) + (size_t)slot * slot_b;
+static inline void qwen35_encode_kv_slot_ptr(uint8_t *sp, uint32_t KV, uint32_t kv_dt,
+                                             const float *k_vec, const float *v_vec) {
     if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
         uint32_t ng = KV >> 5u;
         int8_t   *k_qs = (int8_t *)sp;
@@ -169,6 +164,16 @@ static inline void qwen35_hybrid_gqa_store_kv_slot(const kont_model_t *m, const 
         memcpy(kdst, k_vec, (size_t)KV * sizeof(float));
         memcpy(vdst, v_vec, (size_t)KV * sizeof(float));
     }
+}
+
+static inline void qwen35_hybrid_gqa_store_kv_slot(const kont_model_t *m, const kont_arena_t *arena,
+                                                   int32_t block_id, uint32_t layer, uint32_t slot,
+                                                   const float *k_vec, const float *v_vec) {
+    const uint32_t KV = m->kv_dim;
+    const uint32_t kv_dt = kont_model_kv_dtype(m);
+    const size_t slot_b = (size_t)kont_kv_slot_bytes(KV, kv_dt);
+    uint8_t *sp = qwen35_hybrid_layer_slab_ptr(m, arena, block_id, layer) + (size_t)slot * slot_b;
+    qwen35_encode_kv_slot_ptr(sp, KV, kv_dt, k_vec, v_vec);
 }
 
 #endif /* KONTINUUM_QWEN35_OPS_H */

@@ -24,41 +24,29 @@
 #include <string.h>
 #include <unistd.h>
 
-static uint32_t metal_ssm_slot_for_cache_slot(const kont_model_t *m, uint32_t cache_slot) {
-    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
-    uint32_t cnt = 0u;
-    for (uint32_t s = 0u; s < cache_slot; ++s) {
-        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) cnt++;
-    }
-    return cnt;
-}
-
 typedef struct {
     kont_metal_runtime_t        *rt;
     kont_metal_ctx_t            *mc;
     kont_metal_hybrid_ssm_ext_t *ext;
     kont_metal_cmd_slot_t       *slot;
     id<MTLComputeCommandEncoder> enc;
-    uint32_t                     slot_id;
-    uint32_t                     B;
+    uint32_t                     slot_id, B;
     int32_t                      compute_logits;
-    uint32_t                     n_chains;
-    uint32_t                     kv_stride_elems;
-    int                          use_q8_kv;
-    int                          use_f16_kv;
-    int                          use_lineage_gqa;
+    uint32_t                     n_chains, kv_stride_elems;
+    int                          use_q8_kv, use_f16_kv, use_lineage_gqa;
     const kont_lineage_plan_t   *lin_plan;
     const host_ssm_layer_params_t *sp;
-    id<MTLBuffer>                spec_ring_buf;
+    id<MTLBuffer>                spec_ring_buf, spec_tree_kv_buf;
     uint32_t                     ring_capture;
     size_t                       ssm_layer_b;
-    int                          use_fwht;
-    int                          use_fused_rms_fwht;
+    int                          use_fwht, use_fused_rms_fwht;
     int32_t                      deterministic_gemm;
     id<MTLBuffer>                buf_x_rot;
     uint32_t                     max_chain_len;
     int                          all_chains_contiguous;
+    const kont_batch_ctx_t      *bc;
 } metal_hybrid_layer_env_t;
+#include "metal_spec_tree.h"
 
 static inline int encode_hybrid_f32_to_f16(const metal_hybrid_layer_env_t *e,
                                            id<MTLBuffer> bufA, uint32_t B, uint32_t K) {
@@ -225,6 +213,9 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         host_ssm_layer_params_t spl = *e->sp;
         spl.has_a_scale = (sl->a_scale != nil) ? 1u : 0u;
 
+        if (e->bc && e->bc->spec_tree_active) {
+            kont_metal_encode_ssm_tree_layer(e, sl, &spl, ssm_state_buf, ssm_layer_off, ring_layer_off, D_qkv, n_h);
+        } else {
         if (m->ssm_conv_kernel == 4u && (D_qkv & 3u) == 0u && e->ring_capture == 0u && e->all_chains_contiguous &&
             ext->pso_ssm_conv1d_d4_par != nil && ext->pso_ssm_conv1d_d4_flush != nil &&
             kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_CONV1D_SSM, (uint16_t)KONT_KDTYPE_ANY,
@@ -337,6 +328,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             [enc dispatchThreadgroups:MTLSizeMake(n_h, e->n_chains, 1)
                 threadsPerThreadgroup:MTLSizeMake(dn_tg, 1, 1)];
         }
+        }
 
         if (!e->compute_logits && is_final_exec) return;
 
@@ -438,17 +430,19 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_K, bl->k_norm, bl->k_norm_off, B, m->n_kv_heads, m->head_dim, m->rms_eps);
         }
 
-        host_rope_params_t rp = {
-            B, q_dim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-            0u, m->tokens_per_block, e->kv_stride_elems, mc->max_blocks_per_seq,
-            m->has_qkv_bias, m->rope_neox, m->rope_theta, m->rope_dim
-        };
-        kont_metal_encode_rope_scatter_at(rt, mc, e->slot, enc, bl, &rp, layer_off, q_dim, e->use_f16_kv, e->use_q8_kv);
-
-        if (!e->compute_logits && is_final_exec) return;
-
-        kont_metal_encode_gqa_attention_at(rt, mc, e->slot, enc, &rp, layer_off,
-                                           e->use_f16_kv, e->use_q8_kv, e->use_lineage_gqa, e->lin_plan);
+        if (e->bc && e->bc->spec_tree_active) {
+            kont_metal_encode_gqa_tree_layer(e, bl, cache_slot, layer_off, q_dim);
+        } else {
+            host_rope_params_t rp = {
+                B, q_dim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                0u, m->tokens_per_block, e->kv_stride_elems, mc->max_blocks_per_seq,
+                m->has_qkv_bias, m->rope_neox, m->rope_theta, m->rope_dim
+            };
+            kont_metal_encode_rope_scatter_at(rt, mc, e->slot, enc, bl, &rp, layer_off, q_dim, e->use_f16_kv, e->use_q8_kv);
+            if (!e->compute_logits && is_final_exec) return;
+            kont_metal_encode_gqa_attention_at(rt, mc, e->slot, enc, &rp, layer_off,
+                                               e->use_f16_kv, e->use_q8_kv, e->use_lineage_gqa, e->lin_plan);
+        }
 
         id<MTLBuffer> o_in = mc->buf_XB;
         id<MTLBuffer> buf_rot_qd = kont_metal_looped_buf(mc, 6);
@@ -673,15 +667,17 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     if (m->weight_mem_mode != 1u && m->weight_mem_mode != 3u) kont_metal_q2t_ensure_repacked(rt, mc);
     uint32_t *chain_offsets = (uint32_t *)ext->buf_chain_offsets[slot_id].contents;
     uint32_t *chain_rows    = (uint32_t *)ext->buf_chain_rows[slot_id].contents;
-    uint32_t  n_chains      = kont_hybrid_build_causal_chains(bc, chain_offsets, chain_rows);
+    uint32_t  n_chains      = bc->spec_tree_active ? 1u : kont_hybrid_build_causal_chains(bc, chain_offsets, chain_rows);
     if (n_chains == 0u) return 0;
     const uint32_t *pos_host = (const uint32_t *)slot->buf_positions.contents;
-    uint32_t max_chain_len = 0u; int all_chains_contiguous = 1;
-    for (uint32_t g = 0u; g < n_chains; ++g) {
-        uint32_t cs = chain_offsets[g], ce = chain_offsets[g + 1u];
-        if (ce - cs > max_chain_len) max_chain_len = ce - cs;
-        for (uint32_t k = cs + 1u; k < ce; ++k)
-            if (pos_host[chain_rows[k]] != pos_host[chain_rows[k - 1u]] + 1u) { all_chains_contiguous = 0; break; }
+    uint32_t max_chain_len = 0u; int all_chains_contiguous = bc->spec_tree_active ? 0 : 1;
+    if (!bc->spec_tree_active) {
+        for (uint32_t g = 0u; g < n_chains; ++g) {
+            uint32_t cs = chain_offsets[g], ce = chain_offsets[g + 1u];
+            if (ce - cs > max_chain_len) max_chain_len = ce - cs;
+            for (uint32_t k = cs + 1u; k < ce; ++k)
+                if (pos_host[chain_rows[k]] != pos_host[chain_rows[k - 1u]] + 1u) { all_chains_contiguous = 0; break; }
+        }
     }
     const uint32_t H = m->hidden_dim, KV = m->kv_dim, n_h = m->ssm_n_heads, n_k = kont_model_ssm_n_k_heads(m);
     const uint32_t d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim, d_c = m->ssm_conv_kernel;
@@ -742,11 +738,17 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
                                     m->hadamard_block <= 1024u &&
                                     (m->hadamard_block & (m->hadamard_block - 1u)) == 0u &&
                                     (H % m->hadamard_block) == 0u);
+    id<MTLBuffer> spec_tree_kv_buf = nil;
+    if (bc->spec_tree_active) {
+        if (!ring_capture) return 0;
+        spec_tree_kv_buf = kont_metal_ensure_spec_tree_kv_buf(rt->device, ext, bc);
+        if (!spec_tree_kv_buf) return 0;
+    }
     const metal_hybrid_layer_env_t env = {
         rt, mc, ext, slot, enc, slot_id, B, compute_logits, n_chains,
         kv_stride_elems, use_q8_kv, use_f16_kv, use_lineage_gqa, &lin_plan,
-        &sp, spec_ring_buf, ring_capture, ssm_layer_b, use_fwht, use_fused_rms_fwht,
-        deterministic_gemm, buf_x_rot, max_chain_len, all_chains_contiguous
+        &sp, spec_ring_buf, spec_tree_kv_buf, ring_capture, ssm_layer_b, use_fwht, use_fused_rms_fwht,
+        deterministic_gemm, buf_x_rot, max_chain_len, all_chains_contiguous, bc
     };
 
     if (!m->loop_adapter || !mc->looped_ext) {

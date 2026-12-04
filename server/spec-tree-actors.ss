@@ -16,6 +16,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/actor
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/effect-handlers)
 
 (export +spec-tree-max-nodes+ +spec-tree-max-depth+
@@ -28,6 +29,7 @@
         spec-tree-atomic-append!
         spec-tree-finalize!
         spec-tree-extract-winning-path
+        spec-tree-verify-frontier!
         spec-tree-telemetry
         proto:/kontinuum-spec-tree
         spawn-spec-tree-actor-pool!
@@ -231,3 +233,30 @@
                     (cons (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)) max-d)
                     (lambda () #f))
       (values f max-d))))
+
+;; Stage XIX-1B: Execute live C11/Metal Zero-Clone Depth-Parallel Parent-Indexed
+;; Spec-Tree Verification directly from an SRFI-230 `spec-tree-frontier`.
+;; Returns `(values n-accepted win-node lin-branch0-acc)` and records live telemetry.
+(def (spec-tree-verify-frontier! eng bc seq (cur-pos : :fixnum)
+                                 (f : spec-tree-frontier)
+                                 (det : :fixnum)
+                                 out-acc-s32)
+  (let* ((n (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)))
+         (ts (spec-tree-frontier-tokens f))
+         (ps (spec-tree-frontier-parents f))
+         (tok-s32 (make-s32vector n 0))
+         (par-s32 (make-s32vector n -1))
+         (meta-s32 (make-s32vector 2 0)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (s32vector-set! tok-s32 i (:- (vector-ref ts i) :fixnum))
+        (s32vector-set! par-s32 i (:- (vector-ref ps i) :fixnum))
+        (lp (fx+ i 1))))
+    (let* ((n-acc (c-kont-engine-spec-tree-parent-verify-s32
+                    eng bc seq cur-pos tok-s32 par-s32 n det out-acc-s32 meta-s32))
+           (win-n (s32vector-ref meta-s32 0))
+           (lin-a (s32vector-ref meta-s32 1)))
+      (when (and (fx> n-acc 0) (fx> n-acc lin-a))
+        (atomic-fxbox-fetch-add! *st-bonus-tokens-vs-linear*
+                                 (fx- n-acc lin-a) (memory-order relaxed)))
+      (values n-acc win-n lin-a))))

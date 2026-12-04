@@ -538,6 +538,7 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     free(bc->looped_anchor_buf);
     free(bc->looped_core0_buf);
     free(bc->looped_coda_ssm_buf);
+    free(bc->spec_tree_kv_buf);
     kont_hybrid_ssm_cpu_scratch_destroy(bc->ssm_cpu_scratch);
     kont_mla_moe_cpu_scratch_destroy(bc->mla_moe_cpu_scratch);
     free(bc->gqa_worker_att);

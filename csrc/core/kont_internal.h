@@ -434,6 +434,15 @@ struct kont_batch_ctx {
     uint32_t                            layer_slice_start;
     uint32_t                            layer_slice_end;
     uint32_t                            layer_slice_flags;
+    /* Stage XIX-1B (ADR-0070): Parent-Indexed Zero-Clone Hybrid-SSM + GQA Spec-Tree mode. */
+    int32_t                             spec_tree_active;
+    uint32_t                            spec_tree_base_pos;
+    uint32_t                            spec_tree_max_depth;
+    int32_t                             spec_tree_parent[64];
+    uint32_t                            spec_tree_depth[64];
+    uint64_t                            spec_tree_ancestor_mask[64];
+    uint8_t                            *spec_tree_kv_buf;
+    size_t                              spec_tree_kv_cap_bytes;
 };
 
 #include "layer_slice_bounds.h"

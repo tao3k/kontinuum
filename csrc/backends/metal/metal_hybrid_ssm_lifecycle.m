@@ -10,6 +10,7 @@
 #include "metal_hybrid_ssm_internal.h"
 #include "shaders_hybrid_ssm.h"
 #include "shaders_hybrid_ssm_27b.h"
+#include "shaders_spec_tree.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +53,8 @@ int kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const ko
     NSString *src = [@[
         @"#include <metal_stdlib>\nusing namespace metal;\n",
         kKontinuumMslHybridSsmPart,
-        kKontinuumMslHybridSsm27bPart
+        kKontinuumMslHybridSsm27bPart,
+        kKontinuumMslSpecTreePart
     ] componentsJoinedByString:@""];
     MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
 #pragma clang diagnostic push
@@ -73,6 +75,10 @@ int kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const ko
     ext->pso_ssm_f32_ab_bm8          = kont_metal_compile_pso(dev, lib, @"kont_msl_ssm_f32_ab_bm8_0ulp");
     ext->pso_ssm_conv1d_d4_par       = kont_metal_compile_pso(dev, lib, @"kont_msl_ssm_conv1d_d4_par_0ulp");
     ext->pso_ssm_conv1d_d4_flush     = kont_metal_compile_pso(dev, lib, @"kont_msl_ssm_conv1d_d4_flush_0ulp");
+    ext->pso_ssm_conv1d_tree         = kont_metal_compile_pso(dev, lib, @"kont_msl_ssm_conv1d_tree_depth_0ulp");
+    ext->pso_ssm_deltanet_tree       = kont_metal_compile_pso(dev, lib, @"kont_msl_ssm_deltanet_tree_depth_0ulp");
+    ext->pso_gqa_rope_tree_kv        = kont_metal_compile_pso(dev, lib, @"kont_msl_gqa_rope_tree_kv_0ulp");
+    ext->pso_gqa_tree_attend         = kont_metal_compile_pso(dev, lib, @"kont_msl_gqa_tree_attend_0ulp");
     {
         MTLCompileOptions *fopts = [[MTLCompileOptions alloc] init];
 #pragma clang diagnostic push
@@ -190,6 +196,7 @@ void kont_metal_hybrid_ssm_destroy(void *ext_ptr) {
     ext->buf_ssm_qkv = nil; ext->buf_ssm_qkv_act = nil; ext->buf_ssm_z = nil; ext->buf_ssm_a = nil; ext->buf_ssm_b = nil; ext->buf_ssm_o = nil;
     ext->buf_ssm_conv_spill = nil; ext->buf_ssm_S_spill = nil; ext->buf_ssm_raw_o_spill = nil;
     ext->buf_spec_ring = nil; ext->cached_spec_ring_ptr = NULL; ext->cached_spec_ring_bytes = 0u;
+    ext->buf_spec_tree_kv = nil; ext->cached_spec_tree_kv_ptr = NULL; ext->cached_spec_tree_kv_bytes = 0u;
     free(ext);
 }
 
@@ -199,6 +206,7 @@ void kont_metal_hybrid_ssm_detach_spec_ring(void *ext_ptr, void **ptr_out, size_
     if (ptr_out) *ptr_out = ext->cached_spec_ring_ptr;
     if (cap_out) *cap_out = ext->cached_spec_ring_bytes;
     ext->buf_spec_ring = nil; ext->cached_spec_ring_ptr = NULL; ext->cached_spec_ring_bytes = 0u;
+    ext->buf_spec_tree_kv = nil; ext->cached_spec_tree_kv_ptr = NULL; ext->cached_spec_tree_kv_bytes = 0u;
 }
 
 void kont_metal_hybrid_ssm_for_each_ptq1_off(kont_metal_ctx_t *mc, void *user, kont_ptq1_visit_off_fn fn) {

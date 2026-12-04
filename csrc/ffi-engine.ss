@@ -70,6 +70,13 @@
     "static int32_t kont_engine_spec_tree_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32, uint32_t nb, uint32_t stride, int32_t det, int32_t collect_h, ___SCMOBJ out_s32, ___SCMOBJ win_s32, ___SCMOBJ out_h_u64) {
       return kont_engine_spec_tree_verify_masked_s32_shim(eng, bc, seq, cur_pos, cur_tok, btoks_s32, blens_u32, nb, stride, NULL, det, collect_h, out_s32, win_s32, out_h_u64);
     }"
+    "static int32_t kont_engine_spec_tree_parent_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, ___SCMOBJ toks_s32, ___SCMOBJ parents_s32, uint32_t n_nodes, int32_t det, ___SCMOBJ out_acc_s32, ___SCMOBJ out_meta_s32) {
+      int32_t win_n = -1; uint32_t lin_acc = 0u;
+      int32_t r = kont_engine_spec_tree_parent_verify_step(eng, bc, seq, cur_pos, ___CAST(const int32_t *, ___BODY_AS(toks_s32, ___tS32VECTOR)), ___CAST(const int32_t *, ___BODY_AS(parents_s32, ___tS32VECTOR)), n_nodes, NULL, det, ___CAST(int32_t *, ___BODY_AS(out_acc_s32, ___tS32VECTOR)), &win_n, &lin_acc);
+      int32_t *mp = ___CAST(int32_t *, ___BODY_AS(out_meta_s32, ___tS32VECTOR));
+      mp[0] = win_n; mp[1] = (int32_t)lin_acc;
+      return r;
+    }"
     "static int32_t kont_spec_wave_push_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t dl) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)), dl, NULL); }"
     "static int32_t kont_spec_wave_push_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t dl, kont_bitset_t *m) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)), dl, m); }"
     "static int32_t kont_spec_wave_exec_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t ch, ___SCMOBJ t, ___SCMOBJ c, ___SCMOBJ h) { return kont_spec_wave_exec(w, eng, bc, det, ch, ___CAST(int32_t*,___BODY_AS(t,___tS32VECTOR)), ___CAST(uint32_t*,___BODY_AS(c,___tU32VECTOR)), ___CAST(uint64_t*,___BODY_AS(h,___tU64VECTOR))); }"
@@ -261,6 +268,7 @@
     (c-kont-engine-spec-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 int32 scheme-object) int32 "kont_engine_spec_verify_s32_shim")
     (c-kont-engine-spec-tree-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_s32_shim")
     (c-kont-engine-spec-tree-verify-masked-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_masked_s32_shim")
+    (c-kont-engine-spec-tree-parent-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 scheme-object scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_spec_tree_parent_verify_s32_shim")
     (c-kont-spec-wave-create       (unsigned-int32 unsigned-int32) kont_spec_wave_t* "kont_spec_wave_create")
     (c-kont-spec-wave-destroy      (kont_spec_wave_t*) void "kont_spec_wave_destroy")
     (c-kont-spec-wave-reset        (kont_spec_wave_t*) void "kont_spec_wave_reset")
