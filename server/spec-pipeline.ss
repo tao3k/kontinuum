@@ -44,7 +44,6 @@
         get-or-init-spec-ctrl!
         structural-trigger-piece?
         hard-json-anchor-piece?
-        build-history-s32
         get-req-history-s32!
         fnv64-chain
         parse-spec-options
@@ -472,22 +471,6 @@
 ;; ============================================================================
 ;; 3. Graph-Guided 0-ULP COW Speculative Decode Step (Lean Thms 18 & 26)
 ;; ============================================================================
-
-(def (build-history-s32 (pvec : :vector) (gen-ids-rev : :list))
-  (let* ((plen (vector-length pvec))
-         (glen (length gen-ids-rev))
-         (tot (fx+ plen glen))
-         (buf (make-s32vector tot 0)))
-    (let lp1 ((i 0 :- :fixnum))
-      (when (fx< i plen)
-        (s32vector-set! buf i (vector-ref pvec i))
-        (lp1 (fx+ i 1))))
-    ;; Fill generated tokens directly in reverse (zero `(reverse gen-ids-rev)` list alloc).
-    (let lp2 ((xs gen-ids-rev :- :list) (idx (fx- tot 1) :- :fixnum))
-      (when (pair? xs)
-        (s32vector-set! buf idx (car xs))
-        (lp2 (cdr xs) (fx- idx 1))))
-    (values buf tot)))
 
 ;; Executes one Graph-Guided 0-ULP Multi-Branch COW Speculative Tree verification
 ;; pass for `req` (supporting active 152k GPU bitset masking, Lean Theorem 33

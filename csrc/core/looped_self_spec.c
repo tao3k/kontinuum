@@ -188,7 +188,13 @@ static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *
     if (keep_blks > draft_seq->num_blocks) keep_blks = draft_seq->num_blocks;
     if (is_ssm && accepted >= 1u && accepted < total_b) {
         uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
-        if (!kont_hybrid_ssm_commit_spec_row(m, draft_seq, win_blk, bc, accepted - 1u)) return -1;
+        if (!kont_hybrid_ssm_commit_spec_row(m, draft_seq, win_blk, bc, accepted - 1u)) {
+            (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
+            return -1;
+        }
+    }
+    if (is_ssm && m->ssm_decoupled_pool) {
+        (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
     }
     kont_seq_t *committed = kont_seq_fork_prefix(draft_seq, keep_blks);
     if (m->ssm_decoupled_pool && committed && committed->ssm_slot_id < 0 &&
@@ -258,8 +264,12 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
                                 kont_seq_ssm_is_sole_owner(seq) &&
                                 kont_hybrid_ssm_backup_coda_slots(m, seq, cur_pos, bc));
         kont_seq_t *draft_seq = kont_seq_fork(seq);
-        if (!draft_seq) return -1;
+        if (!draft_seq) {
+            if (can_borrow) (void)kont_batch_advise_looped_coda_idle(bc);
+            return -1;
+        }
         int borrowed_ssm = can_borrow ? kont_seq_take_sole_ssm_slot(draft_seq, seq) : 0;
+        if (can_borrow && !borrowed_ssm) (void)kont_batch_advise_looped_coda_idle(bc);
         int mutated_ssm = 0;
 
         float *saved_buf = NULL;
@@ -268,13 +278,19 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
         if (use_skip) {
             if (!kont_batch_ensure_looped_stage_bufs(bc, m, max_w + 1u) ||
                 !kont_batch_ensure_spec_ssm_ring(bc, m, max_w + 1u)) {
-                if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+                if (borrowed_ssm) {
+                    (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+                    (void)kont_batch_advise_looped_coda_idle(bc);
+                }
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
             saved_buf = (float *)malloc((size_t)2u * (size_t)(max_w + 1u) * (size_t)H * sizeof(float));
             if (!saved_buf) {
-                if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+                if (borrowed_ssm) {
+                    (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+                    (void)kont_batch_advise_looped_coda_idle(bc);
+                }
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
@@ -284,7 +300,10 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
 
         if (!kont_model_set_loop_passes(m, draft_passes)) {
             free(saved_buf);
-            if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+            if (borrowed_ssm) {
+                (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+                (void)kont_batch_advise_looped_coda_idle(bc);
+            }
             kont_seq_release_all(draft_seq);
             return -1;
         }
@@ -344,6 +363,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
             }
             if (!kont_model_set_loop_passes(m, target_passes)) {
                 free(saved_buf);
+                if (borrowed_ssm) (void)kont_batch_advise_looped_coda_idle(bc);
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
@@ -360,6 +380,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
             free(saved_buf);
             if (borrowed_ssm) {
                 /* Fail-closed: `draft_seq` already mutated `seq`'s borrowed slot in-place. */
+                (void)kont_batch_advise_looped_coda_idle(bc);
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
@@ -371,6 +392,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
         free(saved_buf);
         if (borrowed_ssm) {
             if (!mutated_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+            (void)kont_batch_advise_looped_coda_idle(bc);
             kont_seq_release_all(draft_seq);
             (void)kont_model_set_loop_passes(m, target_passes);
             if (mutated_ssm) return -1;
@@ -457,6 +479,7 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
         if (out_min_margin) *out_min_margin = margin;
         if (!((margin_thresh > 0.0f && margin < margin_thresh) ||
               (prob_thresh > 0.0f && p1 < prob_thresh))) {
+            (void)kont_batch_advise_looped_coda_idle(bc);
             (void)kont_model_set_loop_passes(m, orig_passes);
             out_tokens[0] = top1;
             if (out_used_passes) *out_used_passes = 1u;

@@ -35,23 +35,59 @@
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/compiler/ascent-scheduler/admission)
 
-(export scheduler-loop!)
+(export compute-idle-coalesce-target
+        compute-idle-coalesce-wait-s
+        scheduler-loop!)
+
+;;; Stage XX: Target burst size for bounded idle-wakeup micro-coalescing.
+;;; Tight decoupled-SSM envelopes (`<= 4700 MiB`, e.g. 4.5 GB) match the `R=2`
+;;; admission gate so `R=2` bursts exit the instant request #2 arrives; wider
+;;; envelopes wait for up to `4` concurrent requests (`16x32` CLUT AMX).
+(def (compute-idle-coalesce-target (budget-mb : :fixnum) (max-batch : :fixnum))
+  => :fixnum
+  (let ((cap (if (and (fx> budget-mb 0) (fx<= budget-mb 4700)) 2 4)))
+    (fxmax 1 (fxmin max-batch cap))))
+
+;;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalesce wait (seconds).
+;;; Returns `0.0` unless a decoupled-SSM scheduler is idle (`n-active == 0`) with
+;;; `1 <= n-pending < target-batch`, not shutting down, and `remaining-s > 0.0`.
+;;; Strictly clamped to `[0.0, 0.008]` (8 ms max, zero `thread-sleep!`, deadlock-free).
+(def (compute-idle-coalesce-wait-s (ssm-decoupled? : :boolean)
+                                   (n-active : :fixnum)
+                                   (n-pending : :fixnum)
+                                   (target-batch : :fixnum)
+                                   (shutting-down? : :boolean)
+                                   (remaining-s : :flonum))
+  => :flonum
+  (if (and ssm-decoupled?
+           (fx= n-active 0)
+           (fx>= n-pending 1)
+           (fx< n-pending target-batch)
+           (not shutting-down?)
+           (> remaining-s 0.0))
+    (if (> remaining-s 0.008) 0.008 remaining-s)
+    0.0))
 
 (def (scheduler-loop! (st : server-state))
   => :void
   (using (s st :- server-state)
     (let ((active '())
           (reclaimed-since-active? #t)
+          (coalesced-this-idle? #f)
           (eos (c-kont-tok-eos-id s.tok)))
       (let loop ()
-        ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)` and `spec_ssm_ring`
-        ;;    back to macOS once each burst drains to idle — EVEN when `%sb-cache` keeps
-        ;;    slot 0 warm (`ssm_live_slots >= 1`, `metal_mmap_pool.m` shrinks to `high`!).
+        ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)`, `spec_ssm_ring`,
+        ;;    and zero-retention `looped_coda_ssm_buf` once each burst drains to idle —
+        ;;    EVEN when `%sb-cache` keeps slot 0 warm (`ssm_live_slots >= 1`).
         (if (pair? active)
-          (set! reclaimed-since-active? #f)
+          (begin
+            (set! reclaimed-since-active? #f)
+            (set! coalesced-this-idle? #f))
           (when (and (not reclaimed-since-active?)
                      (fx= (c-kont-model-ssm-decoupled s.model) 1))
             (c-kont-engine-reclaim-idle-gpu-mem s.engine)
+            (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
+            (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0))
             (set! reclaimed-since-active? #t)))
         (when (fx> (memory-governor-budget-mb) 0)
           ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
@@ -83,10 +119,38 @@
                    (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
                    (or (not (server-shutting-down?))
                        (has-active-vm-programs? s)))
+          (set! coalesced-this-idle? #f)
           (if (or (server-shutting-down?) (fx> (online-tuner-preempted-count) 0))
             (mutex-unlock! s.q-mutex s.q-cv 0.05)
             (mutex-unlock! s.q-mutex s.q-cv))
           (mutex-lock! s.q-mutex))
+        ;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalescing (<= 8 ms, zero
+        ;; `thread-sleep!`) so R=2..4 concurrent HTTP requests arriving ~0.5-4 ms apart
+        ;; enter tick-0 coalesced prefill / AMX verify in lockstep (eliminating 700-1090 ms
+        ;; `queue_wait_ms` serialization).
+        (when (and (not coalesced-this-idle?)
+                   (null? active)
+                   (pair? s.pending-reqs)
+                   (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                   (not (has-scheduler-exclusive? s))
+                   (not (has-scheduler-wave-quantum? s))
+                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+          (set! coalesced-this-idle? #t)
+          (let* ((target (compute-idle-coalesce-target (memory-governor-budget-mb) s.max-batch))
+                 (deadline (+ (now-s) 0.008)))
+            (let clp ()
+              (let ((rem (compute-idle-coalesce-wait-s
+                           #t 0 (length s.pending-reqs) target
+                           (server-shutting-down?) (- deadline (now-s)))))
+                (when (and (> rem 0.0)
+                           (not (has-scheduler-exclusive? s))
+                           (not (has-scheduler-wave-quantum? s))
+                           (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                           (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                  (mutex-unlock! s.q-mutex s.q-cv rem)
+                  (mutex-lock! s.q-mutex)
+                  (clp))))))
         (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
               (pending-rel s.pending-session-releases)
               (pending-waiters s.pending-release-waiters))

@@ -165,12 +165,12 @@ void kont_metal_reclaim_idle_gpu_mem(void *bctx) {
         if (mc->model && mc->model->ssm_decoupled_pool && mc->arena && mc->arena->ssm_pool) {
             kont_arena_t *sp = mc->arena->ssm_pool;
             uint32_t high = kont_arena_high_water_live_index(sp);
+            size_t new_b = ssm_pool_prefix_bytes(sp, high);
             if (high < mc->ssm_slab_bound_slots) {
-                size_t old_b = ssm_pool_prefix_bytes(sp, mc->ssm_slab_bound_slots);
-                size_t new_b = ssm_pool_prefix_bytes(sp, high);
-                mc->ssm_slab_buf = nil;
-                mc->ssm_slab_bound_slots = 0u;
-                ssm_pool_madvise_range(sp, new_b, old_b);
+                @autoreleasepool {
+                    mc->ssm_slab_buf = nil;
+                    mc->ssm_slab_bound_slots = 0u;
+                }
                 if (high > 0u && new_b > 0u) {
                     id<MTLBuffer> buf = [rt->device newBufferWithBytesNoCopy:sp->slab_mem
                                                                       length:new_b
@@ -182,11 +182,20 @@ void kont_metal_reclaim_idle_gpu_mem(void *bctx) {
                     }
                 }
             }
+            /* Stage XX: Always advise the full unbound tail `[new_b .. sp->slab_alloc_bytes)`,
+             * even when `high == mc->ssm_slab_bound_slots`, so pages touched earlier (e.g.
+             * startup `hw-calibration` slots 2..4 = 224.4 MiB on 27B) whose AGX/XNU wire
+             * cleared asynchronously are never permanently stranded in `phys_footprint`. */
+            if (new_b < sp->slab_alloc_bytes) {
+                ssm_pool_madvise_range(sp, new_b, sp->slab_alloc_bytes);
+            }
         }
         if (mc->hybrid_ssm_ext) {
             void *ring_ptr = NULL;
             size_t ring_cap = 0u;
-            kont_metal_hybrid_ssm_detach_spec_ring(mc->hybrid_ssm_ext, &ring_ptr, &ring_cap);
+            @autoreleasepool {
+                kont_metal_hybrid_ssm_detach_spec_ring(mc->hybrid_ssm_ext, &ring_ptr, &ring_cap);
+            }
             if (ring_ptr && ring_cap > 0u) {
 #if defined(MADV_FREE_REUSABLE)
                 (void)madvise(ring_ptr, ring_cap, MADV_FREE_REUSABLE);

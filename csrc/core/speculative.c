@@ -203,10 +203,14 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     if (is_ssm && accepted >= 1u && accepted < total_b) {
         uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
         if (!kont_hybrid_ssm_commit_spec_row(m, scratch, win_blk, bc, accepted - 1u)) {
+            if (m->ssm_decoupled_pool) (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
             if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
             kont_seq_release_all(scratch);
             return -1;
         }
+    }
+    if (is_ssm && m->ssm_decoupled_pool) {
+        (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
     }
 
     /* Replace `seq`'s block list with retained prefix of `scratch` (O(1) segment transfer). */

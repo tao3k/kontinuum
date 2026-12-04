@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/scheduler-core
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/self-spec-coalesced
@@ -727,4 +728,53 @@
               (check (c-kont-arena-ssm-live-slots a4) => 0))
             (finally
               (c-kont-batch-ctx-destroy bc1) (c-kont-engine-destroy e1) (c-kont-arena-destroy a1) (c-kont-model-destroy m1)
-              (c-kont-batch-ctx-destroy bc4) (c-kont-engine-destroy e4) (c-kont-arena-destroy a4) (c-kont-model-destroy m4))))))))
+              (c-kont-batch-ctx-destroy bc4) (c-kont-engine-destroy e4) (c-kont-arena-destroy a4) (c-kont-model-destroy m4)))))
+
+    (test-case "7. Stage XX idle micro-coalesce, zero-retention mmap Coda & multi-actor cold RESUME_CORE1 skip"
+      ;; 7a. Budget-aware idle coalesce target & bounded [0.0, 0.008] s pure-condvar wait
+      (check (compute-idle-coalesce-target 4608 16) => 2)
+      (check (compute-idle-coalesce-target 4700 16) => 2)
+      (check (compute-idle-coalesce-target 5120 16) => 4)
+      (check (compute-idle-coalesce-target 0    16) => 4)
+      (check (compute-idle-coalesce-target 5120 1)  => 1)
+      (check (compute-idle-coalesce-wait-s #f 0 1 4 #f 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 1 1 4 #f 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 0 4 #f 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 4 4 #f 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 2 2 #f 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 1 4 #t 0.005) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 1 4 #f 0.0)   => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 1 4 #f -0.01) => 0.0)
+      (check (compute-idle-coalesce-wait-s #t 0 1 4 #f 0.003) => 0.003)
+      (check (compute-idle-coalesce-wait-s #t 0 1 4 #f 0.5)   => 0.008)
+      ;; 7b. Multi-actor cold T=1 -> RESUME_CORE1 (-41.7% layers) 0-ULP parity on CPU
+      ;;     (0-free-slot decoupled cap=2, live=2, k=2 + early-EOS ring compaction + coupled)
+      (check (c-kont-verify-looped-self-spec-batch-0ulp "cpu") => 1)
+      ;; 7c. Also verify on Metal when running on Apple Silicon GPU
+      (when (fx= (c-kont-metal-available) 1)
+        (check (c-kont-verify-looped-self-spec-batch-0ulp "metal") => 1))
+      ;; 7d. Zero-retention mmap `looped_coda_ssm_buf` returns non-zero idle advised bytes
+      ;;     even when `keep_rows=0` is called right after a w=1 dynamic-depth backup.
+      (let ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 2 64 32 4 "SSSA" 0 0 0 0 64 4 7799)))
+        (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 3 3 8 8 4 8.0 1 0.25 1 9099) => 1)
+        (check (c-kont-model-set-ssm-pool-config m 0 1) => 0)
+        (let* ((a  (c-kont-arena-create 16 (c-kont-model-kv-block-bytes m)))
+               (_  (c-kont-arena-attach-ssm-pool a 2 (c-kont-model-ssm-pool-slot-bytes m)))
+               (e  (c-kont-engine-create "cpu" m a 8 32))
+               (bc (c-kont-batch-ctx-create m 8 32)))
+          (try
+            (let ((s (c-kont-seq-create a 8))
+                  (out (make-s32vector 4 0))
+                  (meta (make-u32vector 2 0))
+                  (mg (make-f32vector 1 0.0)))
+              (c-kont-batch-reset bc)
+              (c-kont-batch-push-unmasked bc s 0 5)
+              (check (c-kont-engine-batch-exec e bc 1 1) => 1)
+              (check (c-kont-engine-dynamic-depth-s32 e bc s 1 7 3 1 1000.0 0.9999 1 out meta mg) => 1)
+              (check (> (c-kont-batch-advise-spec-ssm-ring-idle bc m 0) 0) => #t)
+              (c-kont-seq-release-all s)
+              (check (c-kont-arena-live-blocks a) => 0)
+              (check (c-kont-arena-ssm-live-slots a) => 0))
+            (finally
+              (c-kont-batch-ctx-destroy bc) (c-kont-engine-destroy e)
+              (c-kont-arena-destroy a) (c-kont-model-destroy m)))))))))

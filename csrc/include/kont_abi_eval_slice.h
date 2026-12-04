@@ -108,6 +108,20 @@ uint32_t kont_model_min_cold_tail_layers(const kont_model_t *model, uint64_t def
 int32_t  kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm);
 int32_t  kont_verify_layer_slice_backend_0ulp(const char *backend_name, uint32_t n_layers,
                                               uint32_t split_k, uint32_t model_kind);
+/* Stage XX: Coalesced multi-actor cold T=1 -> RESUME_CORE1 (-41.7% layers) + Coda move-borrow. */
+int32_t  kont_engine_looped_self_spec_batch_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                                 uint32_t n_reqs, kont_seq_t *const *seqs,
+                                                 const uint32_t *cur_pos, const int32_t *cur_tok,
+                                                 const int32_t *max_w, uint32_t draft_passes,
+                                                 int32_t eos_id, int32_t deterministic_gemm,
+                                                 uint32_t out_stride, int32_t *out_tokens,
+                                                 uint32_t *out_counts, uint32_t *out_drafted);
+int32_t  kont_engine_looped_self_spec_batch_from_bc(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                                    const int32_t *max_w, uint32_t draft_passes,
+                                                    int32_t eos_id, int32_t deterministic_gemm,
+                                                    uint32_t out_stride, int32_t *out_tokens,
+                                                    uint32_t *out_counts, uint32_t *out_drafted);
+int32_t  kont_verify_looped_self_spec_batch_0ulp(const char *backend_name);
 #ifdef __cplusplus
 }
 #endif

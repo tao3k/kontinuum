@@ -275,39 +275,80 @@
                 (when (fx> mw 0)
                   (set! cold-list (cons i cold-list)))))
             (col (fx+ i 1))))
-        ;; Phase 1.5: Coalesced `B = M` `T=1` batch draft for any cold requests.
-        (when (pair? cold-list)
-          (%coalesced-t1-batch-draft!
-            st reqs (list->vector (reverse cold-list))
-            cur-poss max-ws draft-vecs draft-lens eos)))
-      ;; Phase 2: ONE single coalesced `T=3` GPU verification pass (`B = sum(1 + dlen_i)`).
-      (let* ((reqs-vec       (make-vector k #f))
-             (total-rows     0)
-             (out-stride     9)
-             (out-toks       (make-s32vector (fx* k out-stride) 0))
-             (out-cnts       (make-u32vector k 0))
-             (out-eff-w      (make-u32vector k 0))
-             (out-hashes     (make-u64vector (fx* k out-stride) 0))
-             (out-chosen-lps (make-f64vector (fx* k out-stride) 0.0))
-             (out-top-cnts   (make-s32vector (fx* k out-stride) 0))
-             (out-top-ids    (make-s32vector (fx* k out-stride) 0))
-             (out-top-lps    (make-f64vector (fx* k out-stride) 0.0)))
-        (let bp ((i 0))
-          (when (fx< i k)
-            (let* ((r    (:- (vector-ref reqs i) gen-req))
-                   (cpos (s32vector-ref cur-poss i))
-                   (dv   (:- (vector-ref draft-vecs i) :s32vector))
-                   (dl   (s32vector-ref draft-lens i)))
-              (set! total-rows (fx+ total-rows (fx+ 1 dl)))
-              ;; `smp-exec-coalesced-spec-wave!` item layout: `#(req cur-pos draft-len draft-s32 draft-off)`
-              (vector-set! reqs-vec i (vector r cpos dl dv 0)))
-            (bp (fx+ i 1))))
-        (let* ((t0  (now-s))
-               (ran (smp-exec-coalesced-spec-wave!
+        ;; Stage XX: When ALL `k` requests in the chunk are cold & unmasked on a
+        ;; Hybrid-SSM Looped model (`T > 1`), fuse batched `T=1` draft (`lstage=1`),
+        ;; batched 40L bonus (`lstage=3`), per-request zero-retention Coda-only move-borrow
+        ;; (0 extra 74.8 MiB SSM slots!), and batched 56L `RESUME_CORE1` verify (`lstage=2`,
+        ;; -41.7% heavy verify layers vs 96L!). Falls back cleanly on `-1`; fail-closed on `-2`.
+        (let* ((out-stride     9)
+               (out-toks       (make-s32vector (fx* k out-stride) 0))
+               (out-cnts       (make-u32vector k 0))
+               (out-eff-w      (make-u32vector k 0))
+               (all-cold-fast?
+                (and (fx= (length cold-list) k)
+                     (fx= (c-kont-model-state-kind s.model) 2)
+                     (fx> (c-kont-model-loop-core-end s.model) 0)
+                     (fx> (c-kont-model-loop-passes s.model) 1)
+                     (let um ((i 0))
+                       (or (fx>= i k)
+                           (and (not (using (rq (:- (vector-ref reqs i) gen-req) :- gen-req) rq.bitset))
+                                (um (fx+ i 1)))))))
+               (t0             (now-s))
+               (fast-ran
+                (if all-cold-fast?
+                  (begin
+                    (c-kont-batch-reset s.bctx)
+                    (let ((push-ok? #t))
+                      (let fp ((i 0))
+                        (when (and push-ok? (fx< i k))
+                          (using (rq (:- (vector-ref reqs i) gen-req) :- gen-req)
+                            (when (fx< (c-kont-batch-push-unmasked
+                                         s.bctx rq.seq (s32vector-ref cur-poss i) rq.last-tok)
+                                       0)
+                              (set! push-ok? #f)))
+                          (fp (fx+ i 1))))
+                      (if push-ok?
+                        (c-kont-engine-looped-self-spec-batch-s32
+                          s.engine s.bctx max-ws 1 eos s.deterministic-gemm
+                          out-stride out-toks out-cnts out-eff-w)
+                        -1)))
+                  -1))
+               (total-rows 0)
+               (ran
+                (cond
+                 ((fx> fast-ran 0)
+                  (set! total-rows fast-ran)
+                  (record-coalesced-t1-draft-step!)
+                  fast-ran)
+                 ((fx= fast-ran -2) -2)
+                 (else
+                  ;; Phase 1.5 + Phase 2 standard path (warm Lineage, mixed hot+cold, masked, or fallback).
+                  (when (pair? cold-list)
+                    (%coalesced-t1-batch-draft!
+                      st reqs (list->vector (reverse cold-list))
+                      cur-poss max-ws draft-vecs draft-lens eos))
+                  (let* ((reqs-vec       (make-vector k #f))
+                         (out-hashes     (make-u64vector (fx* k out-stride) 0))
+                         (out-chosen-lps (make-f64vector (fx* k out-stride) 0.0))
+                         (out-top-cnts   (make-s32vector (fx* k out-stride) 0))
+                         (out-top-ids    (make-s32vector (fx* k out-stride) 0))
+                         (out-top-lps    (make-f64vector (fx* k out-stride) 0.0)))
+                    (let bp ((i 0))
+                      (when (fx< i k)
+                        (let* ((r    (:- (vector-ref reqs i) gen-req))
+                               (cpos (s32vector-ref cur-poss i))
+                               (dv   (:- (vector-ref draft-vecs i) :s32vector))
+                               (dl   (s32vector-ref draft-lens i)))
+                          (set! total-rows (fx+ total-rows (fx+ 1 dl)))
+                          ;; `smp-exec-coalesced-spec-wave!` item layout: `#(req cur-pos draft-len draft-s32 draft-off)`
+                          (vector-set! reqs-vec i (vector r cpos dl dv 0)))
+                        (bp (fx+ i 1))))
+                    (set! t0 (now-s))
+                    (smp-exec-coalesced-spec-wave!
                       st reqs-vec eos s.deterministic-gemm #f out-stride
                       out-toks out-cnts out-eff-w out-hashes
-                      out-chosen-lps out-top-cnts out-top-ids out-top-lps 4))
-               (ms  (* (- (now-s) t0) 1000.0)))
+                      out-chosen-lps out-top-cnts out-top-ids out-top-lps 4)))))
+               (ms (* (- (now-s) t0) 1000.0)))
           (if (fx< ran 0)
             (if (fx= ran -2)
               ;; Fail-closed: mid-exec failure after in-place sole-owner SSM mutation;

@@ -27,6 +27,9 @@
       ___CAST(uint32_t *, ___BODY_AS(dr_u32, ___tU32VECTOR))[0] = drafted;
       return n;
     }"
+    "static int32_t kont_engine_looped_self_spec_batch_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, ___SCMOBJ mw_s32, uint32_t dp, int32_t eos, int32_t det, uint32_t stride, ___SCMOBJ out_s32, ___SCMOBJ cnt_u32, ___SCMOBJ dr_u32) {
+      return kont_engine_looped_self_spec_batch_from_bc(eng, bc, ___CAST(const int32_t *, ___BODY_AS(mw_s32, ___tS32VECTOR)), dp, eos, det, stride, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(cnt_u32, ___tU32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(dr_u32, ___tU32VECTOR)));
+    }"
     "static int32_t kont_engine_dynamic_depth_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t cur_tok, uint32_t tp, uint32_t win, float mg_th, float pr_th, int32_t det, ___SCMOBJ out_s32, ___SCMOBJ meta_u32, ___SCMOBJ mg_f32) {
       uint32_t used = 1u, esc = 0u; float min_m = 0.0f;
       int32_t n = kont_engine_dynamic_depth_step(eng, bc, seq, pos, cur_tok, tp, win, mg_th, pr_th, NULL, det, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)), &used, &esc, &min_m);
@@ -68,6 +71,8 @@
     (c-kont-model-loop-core-end         (kont_model_t*) unsigned-int32 "kont_model_loop_core_end")
     (c-kont-engine-row-confidence-f32   (kont_engine_t* unsigned-int32 scheme-object) int32 "kont_engine_row_confidence_f32_shim")
     (c-kont-engine-looped-self-spec-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_looped_self_spec_s32_shim")
+    (c-kont-engine-looped-self-spec-batch-s32 (kont_engine_t* kont_batch_ctx_t* scheme-object unsigned-int32 int32 int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_looped_self_spec_batch_s32_shim")
+    (c-kont-verify-looped-self-spec-batch-0ulp (nonnull-char-string) int32 "kont_verify_looped_self_spec_batch_0ulp")
     (c-kont-engine-dynamic-depth-s32    (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim")
     (c-kont-engine-q2t-mmap-bytes       (kont_engine_t*) unsigned-int64 "kont_engine_q2t_mmap_bytes")
     (c-kont-engine-mmap-resident-kb     (kont_engine_t*) unsigned-int64 "kont_engine_mmap_resident_kb")

@@ -399,8 +399,9 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_me
         rt, mc, enc, bufA, bufWg, wg_off, bufWu, wu_off, bufC, nil, B, F, H, deterministic_gemm);
 }
 
-/* Hardware Conformance Proof: verifies `16x32` (B=13, 16) and `24x32` (B=19, 24)
- * Raw PTQ1_0 Direct-A AMX GEMM & Fused SwiGLU (+ UpBias) on unaligned N=273:
+/* Hardware Conformance Proof: verifies `16x32`/`24x32` Direct-A TG-LUT AMX
+ * (slots 137..138, 140..141) AND live Stage XVIII-1 2x-Occupancy `16x32`/`32x32`
+ * CLUT AMX (slots 143..146) GEMM & Fused SwiGLU (+ UpBias) on unaligned N=273:
  *   1. Literal `memcmp == 0` bit-exactness against `8x32` AMX across all B*N elements.
  *   2. Zero OOB writes verified via 16x `0xDEADBEEF` tail sentinels. */
 int32_t kont_metal_verify_ptq1_x3_amx_mx32(void) {
@@ -408,9 +409,12 @@ int32_t kont_metal_verify_ptq1_x3_amx_mx32(void) {
     if (!rt || !rt->ready) return 0;
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(rt->device);
     if (!x3->amx_gemm_8x32 || !x3->amx_gemm_16x32 || !x3->amx_gemm_24x32 ||
-        !x3->amx_swiglu_8x32 || !x3->amx_swiglu_16x32 || !x3->amx_swiglu_24x32) return 0;
+        !x3->amx_swiglu_8x32 || !x3->amx_swiglu_16x32 || !x3->amx_swiglu_24x32 ||
+        !x3->amx_gemm_16x32_clut || !x3->amx_gemm_32x32_clut ||
+        !x3->amx_swiglu_16x32_clut || !x3->amx_swiglu_32x32_clut ||
+        !x3->buf_clut4 || !x3->buf_clut1) return 0;
     @autoreleasepool {
-        const uint32_t N = 273u, K = 256u, nb = 2u, B_max = 24u, B_pad_cap = 32u, sent = 16u;
+        const uint32_t N = 273u, K = 256u, nb = 2u, B_max = 32u, B_pad_cap = 32u, sent = 16u;
         const size_t w_bytes = (size_t)N * nb * 28u;
         id<MTLBuffer> bufA    = [rt->device newBufferWithLength:(size_t)B_max * K * sizeof(float) options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufAf16 = [rt->device newBufferWithLength:(size_t)B_pad_cap * K * sizeof(uint16_t) options:MTLResourceStorageModeShared];
@@ -495,6 +499,74 @@ int32_t kont_metal_verify_ptq1_x3_amx_mx32(void) {
                         [enc setBytes:&prm     length:sizeof(prm) atIndex:4];
                         [enc setBuffer:ub_arg  offset:0 atIndex:5];
                         [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + cand_bm - 1u) / cand_bm, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    }
+                }
+                [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                if (cb.status == MTLCommandBufferStatusError) ok = 0;
+                for (uint32_t s = 0u; ok && s < sent; ++s) {
+                    if (cu[B * N + s] != 0xDEADBEEFu) ok = 0;
+                }
+                if (ok && memcmp(bufRef.contents, bufCand.contents, (size_t)B * N * sizeof(float)) != 0) ok = 0;
+            }
+        }
+        /* Stage XX: Also verify live 2x-Occupancy CLUT AMX (slots 143..146) + 16x OOB sentinels. */
+        const uint32_t cbs[5] = { 13u, 16u, 19u, 24u, 32u };
+        for (int bi = 0; ok && bi < 5; ++bi) {
+            const uint32_t B = cbs[bi];
+            const uint32_t tm = (B <= 16u) ? 16u : 32u;
+            id<MTLComputePipelineState> g_clut = (B <= 16u) ? x3->amx_gemm_16x32_clut : x3->amx_gemm_32x32_clut;
+            id<MTLComputePipelineState> s_clut = (B <= 16u) ? x3->amx_swiglu_16x32_clut : x3->amx_swiglu_32x32_clut;
+            for (int mode = 0; ok && mode < 3; ++mode) {
+                kont_ptq1_x3_params_t prm = { B, N, K, nb, (mode == 2) ? 1ULL : 0ULL };
+                uint32_t *cu = (uint32_t *)bufCand.contents;
+                for (uint32_t s = 0u; s < sent; ++s) cu[B * N + s] = 0xDEADBEEFu;
+
+                id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                int pad_ok = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, K, 0);
+                if (pad_ok < (int)tm) { ok = 0; }
+                if (ok) {
+                    if (mode == 0) {
+                        [enc setComputePipelineState:x3->amx_gemm_8x32];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufRef  offset:0 atIndex:2];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+
+                        [enc setComputePipelineState:g_clut];
+                        [enc setBuffer:bufAf16      offset:0 atIndex:0];
+                        [enc setBuffer:bufWg        offset:0 atIndex:1];
+                        [enc setBuffer:bufCand      offset:0 atIndex:2];
+                        [enc setBytes:&prm          length:sizeof(prm) atIndex:3];
+                        [enc setBuffer:x3->buf_clut4 offset:0 atIndex:4];
+                        [enc setBuffer:x3->buf_clut1 offset:0 atIndex:5];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + tm - 1u) / tm, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    } else {
+                        id<MTLBuffer> ub_arg = (mode == 2) ? bufUb : bufRef;
+                        [enc setComputePipelineState:x3->amx_swiglu_8x32];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufWu   offset:0 atIndex:2];
+                        [enc setBuffer:bufRef  offset:0 atIndex:3];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:4];
+                        [enc setBuffer:ub_arg  offset:0 atIndex:5];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+
+                        [enc setComputePipelineState:s_clut];
+                        [enc setBuffer:bufAf16      offset:0 atIndex:0];
+                        [enc setBuffer:bufWg        offset:0 atIndex:1];
+                        [enc setBuffer:bufWu        offset:0 atIndex:2];
+                        [enc setBuffer:bufCand      offset:0 atIndex:3];
+                        [enc setBytes:&prm          length:sizeof(prm) atIndex:4];
+                        [enc setBuffer:ub_arg       offset:0 atIndex:5];
+                        [enc setBuffer:x3->buf_clut4 offset:0 atIndex:6];
+                        [enc setBuffer:x3->buf_clut1 offset:0 atIndex:7];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + tm - 1u) / tm, 1)
                             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                     }
                 }

@@ -28,16 +28,13 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/mode-selector)
 
-(export run-coalesced-spec-wave!
-        dispatch-decode-wave!
+(export dispatch-decode-wave!
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
-        smp-parallel-spec-waves-count
         smp-parallel-spec-verify-waves-count)
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
-(def *smp-parallel-spec-waves* (make-atomic-fxbox 0))
 (def *wave-max-reqs* 64)
 (def *wave-max-w* 15)
 (def *shared-spec-wave* #f)
@@ -65,10 +62,6 @@
 (def (coalesced-spec-reqs-count)
   => :fixnum
   (atomic-fxbox-ref *coalesced-spec-reqs* (memory-order acquire)))
-
-(def (smp-parallel-spec-waves-count)
-  => :fixnum
-  (atomic-fxbox-ref *smp-parallel-spec-waves* (memory-order acquire)))
 
 (def (ensure-spec-wave!)
   (unless *shared-spec-wave*
@@ -186,15 +179,6 @@
                     (set! req.spec-cooldown 3)
                     (set! c.phase-switches (fx+ c.phase-switches 1)))))))))))))
 
-(def (remove-req-eq (target : gen-req) (xs : :list))
-  => :list
-  (let lp ((cur xs :- :list) (acc '() :- :list))
-    => :list
-    (if (null? cur)
-      (reverse acc)
-      (let ((h (car cur)))
-        (lp (cdr cur) (if (eq? h target) acc (cons h acc)))))))
-
 ;; Executes one sub-wave of `req-w-triples` (`#(req assigned-w staged-idx)`) in ONE GPU/CPU batch.
 ;; Supports heterogeneous mixes of plain greedy, `stop`, Byte-DFA, `logprobs`, and seeded stochastic
 ;; requests inside a single coalesced wave (`kont_spec_wave_exec_ex`).
@@ -252,11 +236,9 @@
           ;; ADR-0042 nursery break-even calibration: only fan out across 4 P-cores
           ;; when total wave scan work >= 8,192 tokens (avoids ~25 us nursery overhead
           ;; on tiny O(1) bigram-hit waves that already finish in < 40 us inline).
-          (let* ((max-w-threads (if (fx>= total-hist-toks 8192) 4 1))
-                 (used-w (smp-parallel-stage-spec-drafts!
-                           jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 max-w-threads)))
-            (when (fx> used-w 1)
-              (atomic-fxbox-fetch-add! *smp-parallel-spec-waves* 1 (memory-order relaxed))))))
+          (let ((max-w-threads (if (fx>= total-hist-toks 8192) 4 1)))
+            (smp-parallel-stage-spec-drafts!
+              jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 max-w-threads))))
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme True-SMP
@@ -563,45 +545,6 @@
                   (let ((act-next (exec-coalesced-subwave! s (reverse grp-rev) act eos finish-fn staged-drafts)))
                     (wave-lp xs act-next))
                   (pack-lp (cdr xs) (cons item grp-rev) (fx+ rows need) (fx+ cnt 1)))))))))))
-
-;; Backward-compatible Phase F entry point for explicit fixed speculative lists.
-(def (run-coalesced-spec-wave! (st : server-state) (spec-cands : :list)
-                               (active : :list) (eos : :fixnum)
-                               (finish-fn : :procedure))
-  => :list
-  (if (null? spec-cands)
-    active
-    (let ((single-rev '())
-          (multi-rev '()))
-      (for-each
-        (lambda ((r :- gen-req))
-          (if (and (fx> r.spec-branches 1)
-                   (not r.dfa) (not (req-needs-host-sampler? r)) (null? r.stop-seqs))
-            (set! multi-rev (cons r multi-rev))
-            (set! single-rev (cons (vector r (fxmax 0 r.speculative-w) -1) single-rev))))
-        spec-cands)
-      (let* ((singles (reverse single-rev))
-             (multis (reverse multi-rev))
-             (solo-plain?
-              (and (fx= (length singles) 1)
-                   (%allow-c11-solo-spec-fast? st (:- (vector-ref (car singles) 0) gen-req))))
-             (direct-list (if solo-plain?
-                            (append multis (list (vector-ref (car singles) 0)))
-                            multis))
-             (batch-items (if solo-plain? '() singles))
-             (act1
-              (let lp ((xs direct-list :- :list) (act active :- :list))
-                => :list
-                (if (null? xs)
-                  act
-                  (let* ((r (car xs))
-                         (st-sym (run-speculative-decode-step! st r eos)))
-                    (if (eq? st-sym 'continue)
-                      (lp (cdr xs) act)
-                      (begin
-                        (finish-fn st r st-sym)
-                        (lp (cdr xs) (remove-req-eq r act)))))))))
-        (exec-packed-wave-pairs! st batch-items act1 eos finish-fn #f)))))
 
 ;; Phase G & ADR-0013 Stage 2 Unified Cost-Driven Wave Dispatcher (`M0..M3`):
 ;; Evaluates ALL post-prefill non-contract ready requests jointly via `select-wave-plan!`

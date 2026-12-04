@@ -537,7 +537,9 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     }
     free(bc->looped_anchor_buf);
     free(bc->looped_core0_buf);
-    free(bc->looped_coda_ssm_buf);
+    if (bc->looped_coda_ssm_buf && bc->looped_coda_ssm_cap > 0u) {
+        munmap(bc->looped_coda_ssm_buf, bc->looped_coda_ssm_cap);
+    }
     free(bc->spec_tree_kv_buf);
     kont_hybrid_ssm_cpu_scratch_destroy(bc->ssm_cpu_scratch);
     kont_mla_moe_cpu_scratch_destroy(bc->mla_moe_cpu_scratch);
@@ -583,27 +585,29 @@ void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
  * above `keep_rows` back to the OS (`MADV_FREE_REUSABLE` on Darwin / `MADV_DONTNEED`
  * on Linux) without unmapping, immediately freeing burst ring footprint under 4.5 GB. */
 uint64_t kont_batch_advise_spec_ssm_ring_idle(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t keep_rows) {
-    if (!bc || !bc->spec_ssm_ring || bc->spec_ssm_ring_cap_bytes == 0u) return 0ULL;
+    if (!bc) return 0ULL;
+    uint64_t freed = (keep_rows == 0u) ? kont_batch_advise_looped_coda_idle(bc) : 0ULL;
+    if (!bc->spec_ssm_ring || bc->spec_ssm_ring_cap_bytes == 0u) return freed;
     size_t keep_b = 0u;
     if (m && keep_rows > 0u && m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT && m->ssm_n_layers > 0u) {
         size_t row_b = (size_t)m->ssm_n_layers * (size_t)kont_model_ssm_snapshot_bytes(m);
         keep_b = (size_t)keep_rows * row_b;
     }
-    if (keep_b >= bc->spec_ssm_ring_cap_bytes) return 0ULL;
+    if (keep_b >= bc->spec_ssm_ring_cap_bytes) return freed;
     long ps = sysconf(_SC_PAGESIZE);
     size_t page_sz = (ps >= 4096L) ? (size_t)ps : 4096u;
     uintptr_t lo = ((uintptr_t)(bc->spec_ssm_ring + keep_b) + (page_sz - 1u)) & ~(page_sz - 1u);
     uintptr_t hi = ((uintptr_t)(bc->spec_ssm_ring + bc->spec_ssm_ring_cap_bytes)) & ~(page_sz - 1u);
-    if (hi <= lo) return 0ULL;
+    if (hi <= lo) return freed;
     size_t len = (size_t)(hi - lo);
 #if defined(MADV_FREE_REUSABLE)
-    if (madvise((void *)lo, len, MADV_FREE_REUSABLE) == 0) return (uint64_t)len;
+    if (madvise((void *)lo, len, MADV_FREE_REUSABLE) == 0) freed += (uint64_t)len;
 #elif defined(MADV_FREE)
-    if (madvise((void *)lo, len, MADV_FREE) == 0) return (uint64_t)len;
+    if (madvise((void *)lo, len, MADV_FREE) == 0) freed += (uint64_t)len;
 #elif defined(MADV_DONTNEED)
-    if (madvise((void *)lo, len, MADV_DONTNEED) == 0) return (uint64_t)len;
+    if (madvise((void *)lo, len, MADV_DONTNEED) == 0) freed += (uint64_t)len;
 #endif
-    return 0ULL;
+    return freed;
 }
 
 int kont_batch_ensure_looped_stage_bufs(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows) {
