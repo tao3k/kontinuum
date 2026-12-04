@@ -146,10 +146,10 @@ package EscapeVelocityFormalContracts {
     }
 
     // =========================================================================
-    // C5: SRFI-226 Compiler Frame Specialization, COW Ownership & Barriers
+    // C5: Continuation Compiler Frame Specialization, COW Ownership & Barriers
     // =========================================================================
 
-    part def Srfi226FrameContract {
+    part def ContinuationFrameContract {
         // mode: 0=tail, 1=abort, 2=oneShot, 3=multiShot
         attribute promptMode : Integer;
         attribute capturesHeapFrame : Boolean;
@@ -164,8 +164,8 @@ package EscapeVelocityFormalContracts {
         attribute targetMinEpoch : Integer;
     }
 
-    calc def Srfi226FrameAdmitted {
-        in f : Srfi226FrameContract;
+    calc def ContinuationFrameAdmitted {
+        in f : ContinuationFrameContract;
         return : Boolean =
             (f.promptMode >= 0) and (f.promptMode <= 3) and
             (((f.promptMode != 0) and (f.promptMode != 1)) or (not f.capturesHeapFrame)) and
@@ -177,10 +177,10 @@ package EscapeVelocityFormalContracts {
     }
 
     // =========================================================================
-    // C6: SRFI-230 Weak-Memory Lowering & Dual-Epoch QSBR Reclamation
+    // C6: Atomic Weak-Memory Lowering & Dual-Epoch QSBR Reclamation
     // =========================================================================
 
-    part def Srfi230DualEpochQsbrContract {
+    part def DualEpochQsbrContract {
         attribute epochFieldBits : Integer;        // MUST be >= 48 (16-bit wraps at 65536 -> ABA!)
         attribute publishHasReleaseFence : Boolean;
         attribute gpuFenceHasReleaseFence : Boolean;
@@ -190,8 +190,8 @@ package EscapeVelocityFormalContracts {
         attribute reclaimPermitted : Boolean;
     }
 
-    calc def Srfi230DualEpochQsbrAdmitted {
-        in r : Srfi230DualEpochQsbrContract;
+    calc def DualEpochQsbrAdmitted {
+        in r : DualEpochQsbrContract;
         return : Boolean =
             (r.epochFieldBits >= 48) and
             r.publishHasReleaseFence and
@@ -363,5 +363,39 @@ package EscapeVelocityFormalContracts {
             ((not g.usesIncrementalDred) or
              (2 * g.dredAffectedEdges + g.dredTrackCost < g.totalGraphEdges)) and
             (g.doubleBufSramBytes <= g.twoTgOccupancyCapBytes);
+    }
+
+    // Unified 60-bit continuation header & C5 x C6 Tri-Domain QSBR contract
+    part def ContinuationEpochReclamationContract {
+        attribute stateBits : Integer;
+        attribute modeBits : Integer;
+        attribute dirtyBits : Integer;
+        attribute genBits : Integer;
+        attribute epochBits : Integer;
+        attribute maxFixnumPosBits : Integer;
+        attribute dirtyCheckedInSameCas : Boolean;
+        attribute cloneBeforePromote : Boolean;
+        attribute delimitedFastAbort : Boolean;
+        attribute retireEpoch : Integer;
+        attribute cpuSafeEpoch : Integer;
+        attribute gpuFenceEpoch : Integer;
+        attribute hasLiveParkedCont : Boolean;
+        attribute minParkedEpoch : Integer;
+        attribute reclaimsNow : Boolean;
+    }
+
+    calc def ContinuationEpochReclamationAdmitted {
+        in u : ContinuationEpochReclamationContract;
+        return : Boolean =
+            ((u.stateBits + u.modeBits + u.dirtyBits + u.genBits + u.epochBits) <= u.maxFixnumPosBits) and
+            (u.epochBits >= 44) and
+            (u.genBits >= 12) and
+            u.dirtyCheckedInSameCas and
+            u.cloneBeforePromote and
+            u.delimitedFastAbort and
+            ((not u.reclaimsNow) or
+             ((u.cpuSafeEpoch > u.retireEpoch) and
+              (u.gpuFenceEpoch > u.retireEpoch) and
+              ((not u.hasLiveParkedCont) or (u.minParkedEpoch > u.retireEpoch))));
     }
 }

@@ -6,7 +6,7 @@
 ;;; continuation marks, continuation barriers, and unbypassable commit barriers
 ;;; backed directly by Gerbil `:std/control` (`runtime/concurrency/control.ss`).
 ;;;
-;;; Formal grounding: `Srfi226CompilerFrameSafety.lean` (C5 Thms 1-4) &
+;;; Formal grounding: `ContinuationFrameSafety.lean` (C5 Thms 1-4) &
 ;;; `EscapeVelocityComposition.lean` (C5 x C8 Thm 4).
 
 (export control-runtime-kind
@@ -28,7 +28,7 @@
         find-crossed-commit-barrier)
 
 (def %non-tail-guard (list 'kont-non-tail-guard))
-(def %commit-barrier-mark-key 'kontinuum/srfi226/commit-barrier)
+(def %commit-barrier-mark-key 'kontinuum/control/commit-barrier)
 (def %commit-barrier-depth (make-parameter 0))
 
 ;; Structured error raised whenever `shift`, `abort`, or `clone` attempts to
@@ -95,7 +95,7 @@
                 (receiver delimited-k)))))
         tag)))
 
-  ;; Native SRFI-226 atomic one-shot composable capture:
+  ;; Native atomic one-shot composable capture:
   ;; invokes `(receiver delimited-k promote-fn)` where `raw-k` automatically
   ;; clears captured marks/stops/prefix boxes on single-shot consumption, and
   ;; `(promote-fn)` atomically upgrades `raw-k` to COW multi-shot on demand.

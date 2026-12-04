@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Certified SRFI-226 Delimited Continuation Core Verification Suite
-;;; (`t/integration/server/srfi226-continuation-core-test.ss`).
+;;; Certified Delimited Continuation Frame Core Verification Suite
+;;; (`t/integration/server/continuation-frame-core-test.ss`).
 ;;;
-;;; Exercises every theorem mechanized in `Srfi226CompilerFrameSafety.lean` (C5)
+;;; Exercises every theorem mechanized in `ContinuationFrameSafety.lean` (C5)
 ;;; and `EscapeVelocityComposition.lean` (C5 x C8 Thm 4, C7 x C5 Thm 5):
 ;;;   1. Native `:std/control` atomic one-shot capture + 0-clone move + GC box drop.
 ;;;   2. 4-mode specialization (`tail`, `abort`, `one-shot`, `multi-shot` COW) equiv.
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/server/effect-handlers)
 
-(export srfi226-continuation-core-test)
+(export continuation-frame-core-test)
 
 (def (%make-tracked-slab (init : :fixnum := 1))
   (vector (make-atomic-fxbox init)   ;; 0: live refcnt
@@ -47,8 +47,8 @@
   (atomic-fxbox-fetch-add! (vector-ref s 0) -1 (memory-order acquire-release))
   (atomic-fxbox-fetch-add! (vector-ref s 2) 1 (memory-order relaxed)))
 
-(def srfi226-continuation-core-test
-  (test-suite "SRFI-226 Delimited Continuation Core (C5 + C5xC8 + C7xC5)"
+(def continuation-frame-core-test
+  (test-suite "Delimited Continuation Frame Core (C5 + C5xC8 + C7xC5)"
 
     (test-case "1. Native control runtime, 4-mode specialization & zero-clone one-shot move"
       (reset-effect-handler-metrics!)
@@ -76,9 +76,9 @@
           (check (%slab-clones slab) => 0)
           (check (%slab-drops  slab) => 1)
           (check (%slab-refcnt slab) => 0)
-          ;; GC root boxes cleared on settlement:
-          (check (unbox (effect-continuation-cont-box parked)) => #f)
-          (check (unbox (effect-continuation-promote-box parked)) => #f)
+          ;; Inline GC root slots cleared on settlement (zero extra box allocs):
+          (check (effect-continuation-live-cont parked) => #f)
+          (check (effect-continuation-live-promote parked) => #f)
           (check (resume-effect-k! parked 1) => 'already-settled)
           (check (try-clone-effect-k! parked) => 'already-settled))
         ;; Abort specialization drops affine resource exactly once during unwind:

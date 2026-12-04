@@ -82,7 +82,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> buildTimeCodegenWired = true;
     }
 
-    part admittedC5MultiShotClonedSafe : Srfi226FrameContract {
+    part admittedC5MultiShotClonedSafe : ContinuationFrameContract {
         attribute :>> promptMode = 3;              // multiShot
         attribute :>> capturesHeapFrame = true;
         attribute :>> ownedHandleCount = 2;
@@ -96,7 +96,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part admittedC5BarrierFailClosed : Srfi226FrameContract {
+    part admittedC5BarrierFailClosed : ContinuationFrameContract {
         attribute :>> promptMode = 1;              // abortOnly, zero capture
         attribute :>> capturesHeapFrame = false;
         attribute :>> ownedHandleCount = 1;
@@ -110,7 +110,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part admittedC6DualEpoch48BitSafe : Srfi230DualEpochQsbrContract {
+    part admittedC6DualEpoch48BitSafe : DualEpochQsbrContract {
         attribute :>> epochFieldBits = 48;         // tier:2 | pins:14 | epoch:48 in 64-bit word
         attribute :>> publishHasReleaseFence = true;
         attribute :>> gpuFenceHasReleaseFence = true;
@@ -298,7 +298,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> buildTimeCodegenWired = false;
     }
 
-    part rejectedC5MultiShotNoCloneHook : Srfi226FrameContract {
+    part rejectedC5MultiShotNoCloneHook : ContinuationFrameContract {
         attribute :>> promptMode = 3; attribute :>> capturesHeapFrame = true;
         attribute :>> ownedHandleCount = 1; attribute :>> cloneHookEmitted = false;
         attribute :>> crossesCommitBarrier = false; attribute :>> shiftOrCloneAllowed = true;
@@ -307,7 +307,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part rejectedC5CrossBarrierReplay : Srfi226FrameContract {
+    part rejectedC5CrossBarrierReplay : ContinuationFrameContract {
         attribute :>> promptMode = 3; attribute :>> capturesHeapFrame = true;
         attribute :>> ownedHandleCount = 0; attribute :>> cloneHookEmitted = true;
         attribute :>> crossesCommitBarrier = true; attribute :>> shiftOrCloneAllowed = true;
@@ -316,7 +316,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part rejectedC5OpaqueCallUnwidened : Srfi226FrameContract {
+    part rejectedC5OpaqueCallUnwidened : ContinuationFrameContract {
         attribute :>> promptMode = 2; attribute :>> capturesHeapFrame = false;
         attribute :>> ownedHandleCount = 1; attribute :>> cloneHookEmitted = false;
         attribute :>> crossesCommitBarrier = false; attribute :>> shiftOrCloneAllowed = true;
@@ -325,7 +325,7 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part rejectedC5StaleMigrationEpoch : Srfi226FrameContract {
+    part rejectedC5StaleMigrationEpoch : ContinuationFrameContract {
         attribute :>> promptMode = 2; attribute :>> capturesHeapFrame = false;
         attribute :>> ownedHandleCount = 0; attribute :>> cloneHookEmitted = false;
         attribute :>> crossesCommitBarrier = false; attribute :>> shiftOrCloneAllowed = true;
@@ -334,28 +334,28 @@ package EscapeVelocityFormalChallenges {
         attribute :>> targetMinEpoch = 5;
     }
 
-    part rejectedC6Legacy16BitEpochWrap : Srfi230DualEpochQsbrContract {
+    part rejectedC6Legacy16BitEpochWrap : DualEpochQsbrContract {
         attribute :>> epochFieldBits = 16; attribute :>> publishHasReleaseFence = true;
         attribute :>> gpuFenceHasReleaseFence = true; attribute :>> slotRetireEpoch = 1;
         attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 2;
         attribute :>> reclaimPermitted = true;
     }
 
-    part rejectedC6OffByOneGeReclaim : Srfi230DualEpochQsbrContract {
+    part rejectedC6OffByOneGeReclaim : DualEpochQsbrContract {
         attribute :>> epochFieldBits = 48; attribute :>> publishHasReleaseFence = true;
         attribute :>> gpuFenceHasReleaseFence = true; attribute :>> slotRetireEpoch = 1;
         attribute :>> cpuSafeEpoch = 1; attribute :>> gpuFenceEpoch = 1;
         attribute :>> reclaimPermitted = true;
     }
 
-    part rejectedC6SkipGpuFence : Srfi230DualEpochQsbrContract {
+    part rejectedC6SkipGpuFence : DualEpochQsbrContract {
         attribute :>> epochFieldBits = 48; attribute :>> publishHasReleaseFence = true;
         attribute :>> gpuFenceHasReleaseFence = true; attribute :>> slotRetireEpoch = 1;
         attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 0;
         attribute :>> reclaimPermitted = true;
     }
 
-    part rejectedC6RelaxedGpuFence : Srfi230DualEpochQsbrContract {
+    part rejectedC6RelaxedGpuFence : DualEpochQsbrContract {
         attribute :>> epochFieldBits = 48; attribute :>> publishHasReleaseFence = true;
         attribute :>> gpuFenceHasReleaseFence = false; attribute :>> slotRetireEpoch = 1;
         attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 2;
@@ -504,6 +504,44 @@ package EscapeVelocityFormalChallenges {
         attribute :>> doubleBufSramBytes = 18432; attribute :>> twoTgOccupancyCapBytes = 16384; // 2x9216B spills to 1 TG!
     }
 
+    part admittedC5C6UnifiedTriDomainSafe : ContinuationEpochReclamationContract {
+        attribute :>> stateBits = 2; attribute :>> modeBits = 1; attribute :>> dirtyBits = 1;
+        attribute :>> genBits = 12; attribute :>> epochBits = 44; attribute :>> maxFixnumPosBits = 60;
+        attribute :>> dirtyCheckedInSameCas = true; attribute :>> cloneBeforePromote = true;
+        attribute :>> delimitedFastAbort = true;
+        attribute :>> retireEpoch = 65536; attribute :>> cpuSafeEpoch = 65537; attribute :>> gpuFenceEpoch = 65537;
+        attribute :>> hasLiveParkedCont = true; attribute :>> minParkedEpoch = 65537;
+        attribute :>> reclaimsNow = true;
+    }
+
+    part rejectedC5C6DualEpochParkedUaf : ContinuationEpochReclamationContract {
+        attribute :>> stateBits = 2; attribute :>> modeBits = 1; attribute :>> dirtyBits = 1;
+        attribute :>> genBits = 12; attribute :>> epochBits = 44; attribute :>> maxFixnumPosBits = 60;
+        attribute :>> dirtyCheckedInSameCas = true; attribute :>> cloneBeforePromote = true;
+        attribute :>> delimitedFastAbort = true;
+        attribute :>> retireEpoch = 1; attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 2;
+        attribute :>> hasLiveParkedCont = true; attribute :>> minParkedEpoch = 1;
+        attribute :>> reclaimsNow = true; // BUG: parked continuation still pins epoch 1!
+    }
+
+    part rejectedC5C6SplitDirtyToctou : ContinuationEpochReclamationContract {
+        attribute :>> stateBits = 2; attribute :>> modeBits = 1; attribute :>> dirtyBits = 1;
+        attribute :>> genBits = 12; attribute :>> epochBits = 44; attribute :>> maxFixnumPosBits = 60;
+        attribute :>> dirtyCheckedInSameCas = false; // BUG: split checkDirty(); casState() TOCTOU!
+        attribute :>> cloneBeforePromote = true; attribute :>> delimitedFastAbort = true;
+        attribute :>> retireEpoch = 1; attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 2;
+        attribute :>> hasLiveParkedCont = false; attribute :>> minParkedEpoch = 0; attribute :>> reclaimsNow = false;
+    }
+
+    part rejectedC5NestedWithCatchTimeTravel : ContinuationEpochReclamationContract {
+        attribute :>> stateBits = 2; attribute :>> modeBits = 1; attribute :>> dirtyBits = 1;
+        attribute :>> genBits = 12; attribute :>> epochBits = 44; attribute :>> maxFixnumPosBits = 60;
+        attribute :>> dirtyCheckedInSameCas = true; attribute :>> cloneBeforePromote = true;
+        attribute :>> delimitedFastAbort = false; // BUG: undelimited with-catch time-travel on multi-shot clone!
+        attribute :>> retireEpoch = 1; attribute :>> cpuSafeEpoch = 2; attribute :>> gpuFenceEpoch = 2;
+        attribute :>> hasLiveParkedCont = false; attribute :>> minParkedEpoch = 0; attribute :>> reclaimsNow = false;
+    }
+
     calc def Audit {
         return : Boolean =
             MoeSpecWaveAdmitted(admittedC1ClusteredMoeW6) and
@@ -511,15 +549,16 @@ package EscapeVelocityFormalChallenges {
             QsaSelectionAdmitted(admittedC3QsaPos5Versioned) and
             QsaSelectionAdmitted(admittedC3Qsa1MBounded) and
             CertifyingTileSynthAdmitted(admittedC4DoubleBufSwizzleAudit) and
-            Srfi226FrameAdmitted(admittedC5MultiShotClonedSafe) and
-            Srfi226FrameAdmitted(admittedC5BarrierFailClosed) and
-            Srfi230DualEpochQsbrAdmitted(admittedC6DualEpoch48BitSafe) and
+            ContinuationFrameAdmitted(admittedC5MultiShotClonedSafe) and
+            ContinuationFrameAdmitted(admittedC5BarrierFailClosed) and
+            DualEpochQsbrAdmitted(admittedC6DualEpoch48BitSafe) and
             BiTemporalAscentAdmitted(admittedC7CalmMonotoneQuorumWake) and
             BiTemporalAscentAdmitted(admittedC7ClosedFrontierNegClose) and
             RewindAndSagaAdmitted(admittedC8SurgicalRewindAndUnresolvedEsc) and
             CrossLayerSeamAdmitted(admittedC9FullStackSeamAligned) and
             FiveTermLatencyAdmitted(admittedC9DualDominanceBudget) and
             AdaptiveGainCrossoverAdmitted(admittedC9AdaptiveGainCrossovers) and
+            ContinuationEpochReclamationAdmitted(admittedC5C6UnifiedTriDomainSafe) and
             not MoeSpecWaveAdmitted(rejectedC1IndependentW63Explosion) and
             not MoeSpecWaveAdmitted(rejectedC1CountOnlyEviction) and
             not JumpForwardSyncAdmitted(rejectedC2ByteUniqueBpeSplit) and
@@ -531,14 +570,14 @@ package EscapeVelocityFormalChallenges {
             not CertifyingTileSynthAdmitted(rejectedC4SingleBufOverlap) and
             not CertifyingTileSynthAdmitted(rejectedC4InterleavedMisaligned) and
             not CertifyingTileSynthAdmitted(rejectedC4OrphanUnwiredAlgebra) and
-            not Srfi226FrameAdmitted(rejectedC5MultiShotNoCloneHook) and
-            not Srfi226FrameAdmitted(rejectedC5CrossBarrierReplay) and
-            not Srfi226FrameAdmitted(rejectedC5OpaqueCallUnwidened) and
-            not Srfi226FrameAdmitted(rejectedC5StaleMigrationEpoch) and
-            not Srfi230DualEpochQsbrAdmitted(rejectedC6Legacy16BitEpochWrap) and
-            not Srfi230DualEpochQsbrAdmitted(rejectedC6OffByOneGeReclaim) and
-            not Srfi230DualEpochQsbrAdmitted(rejectedC6SkipGpuFence) and
-            not Srfi230DualEpochQsbrAdmitted(rejectedC6RelaxedGpuFence) and
+            not ContinuationFrameAdmitted(rejectedC5MultiShotNoCloneHook) and
+            not ContinuationFrameAdmitted(rejectedC5CrossBarrierReplay) and
+            not ContinuationFrameAdmitted(rejectedC5OpaqueCallUnwidened) and
+            not ContinuationFrameAdmitted(rejectedC5StaleMigrationEpoch) and
+            not DualEpochQsbrAdmitted(rejectedC6Legacy16BitEpochWrap) and
+            not DualEpochQsbrAdmitted(rejectedC6OffByOneGeReclaim) and
+            not DualEpochQsbrAdmitted(rejectedC6SkipGpuFence) and
+            not DualEpochQsbrAdmitted(rejectedC6RelaxedGpuFence) and
             not BiTemporalAscentAdmitted(rejectedC7NaiveRefcountCycle) and
             not BiTemporalAscentAdmitted(rejectedC7PrematureNegThinkClose) and
             not BiTemporalAscentAdmitted(rejectedC7DuplicateIssuerReplay) and
@@ -554,6 +593,9 @@ package EscapeVelocityFormalChallenges {
             not FiveTermLatencyAdmitted(rejectedC9MetricConflationSlowRaw) and
             not AdaptiveGainCrossoverAdmitted(rejectedC9ShortCtxQsaLoss) and
             not AdaptiveGainCrossoverAdmitted(rejectedC9HighChurnDredNoFallback) and
-            not AdaptiveGainCrossoverAdmitted(rejectedC9PaddedSramOccupancyCliff);
+            not AdaptiveGainCrossoverAdmitted(rejectedC9PaddedSramOccupancyCliff) and
+            not ContinuationEpochReclamationAdmitted(rejectedC5C6DualEpochParkedUaf) and
+            not ContinuationEpochReclamationAdmitted(rejectedC5C6SplitDirtyToctou) and
+            not ContinuationEpochReclamationAdmitted(rejectedC5NestedWithCatchTimeTravel);
     }
 }

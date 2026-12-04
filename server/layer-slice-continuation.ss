@@ -21,6 +21,7 @@
 
 (import :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/effect-handlers
@@ -43,6 +44,7 @@
         active-layer-slice-cuts
         submit-cold-layer-prefetch!
         submit-cold-layer-evict!
+        with-affine-kv-slab
         make-sliced-step-fiber-thunk
         run-sliced-fiber-step!
         execute-live-sliced-wave!
@@ -77,6 +79,7 @@
 (def %slice-live-spec-rows      (make-fx-counter 0))
 (def %slice-lookahead-overlaps  (make-fx-counter 0))
 (def %slice-gpu-resident-skips  (make-fx-counter 0))
+(def %slice-aborted-cleanups    (make-fx-counter 0))
 
 ;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
 ;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
@@ -97,6 +100,7 @@
   (fx-counter-set! %slice-live-spec-rows 0)
   (fx-counter-set! %slice-lookahead-overlaps 0)
   (fx-counter-set! %slice-gpu-resident-skips 0)
+  (fx-counter-set! %slice-aborted-cleanups 0)
   (set! %live-slice-fiber-sched (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
   (void))
 
@@ -110,6 +114,7 @@
         ("slice_preempt_resumes"     (fx-counter-ref %slice-preempt-resumes))
         ("slice_lookahead_overlaps"  (fx-counter-ref %slice-lookahead-overlaps))
         ("slice_gpu_resident_skips"  (fx-counter-ref %slice-gpu-resident-skips))
+        ("slice_aborted_cleanups"    (fx-counter-ref %slice-aborted-cleanups))
         ("live_sliced_waves"         (fx-counter-ref %slice-live-waves))
         ("live_sliced_prefill_waves" (fx-counter-ref %slice-live-prefill-waves))
         ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
@@ -368,6 +373,18 @@
 ;;;      prefetch on Lane B and yields via `smp-exec-fiber-yield!` (`'layer-slice`)
 ;;;      so hot fibers immediately interleave on Metal GPU!
 ;;; Returns `(list ran-count evict-completions)` when all segments complete.
+;;; Suspension-transparent affine/COW KV slab bracket across SRFI-226 slice yields:
+;;;   - `clone-fn = #f` (default) enforces strict linear ownership (attempting multi-shot
+;;;     clone fails closed with `continuation-clone-error`, refuting C5 Thm 2 double-free).
+;;;   - Providing `clone-fn` enables COW refcount conservation across `fork-effect-k!`.
+;;;   - On normal return, exception, OR parked abort, `(release-fn slab)` runs EXACTLY ONCE.
+(def (with-affine-kv-slab (id : :symbol)
+                          slab
+                          (release-fn : :procedure)
+                          (thunk : :procedure)
+                          (clone-fn #f))
+  (with-continuation-resource id slab clone-fn release-fn thunk))
+
 (def (make-sliced-step-fiber-thunk (sched : kont-fiber-scheduler)
                                    eng
                                    bctx
@@ -381,62 +398,80 @@
   => :procedure
   (let ((plan (compile-multi-layer-slice-plan n-layers cuts want-logits keep-gpu-x?)))
     (lambda ()
-      (let lp ((segs plan) (last-ran 0) (ev-comps '()))
-        (if (null? segs)
-          (begin
+      ;; Strictly affine (`clone-fn = #f`) bracket owning `bctx` slice-plan reset and
+      ;; in-flight Lane-B prefetch/evict completions (`#(completed? pf-comp ev-comps)`).
+      ;; Guarantees deterministic reset & drain even if the fiber is ABORTED while parked!
+      (let ((inflight (vector #f #f '())))
+        (with-continuation-resource
+          'layer-slice-bctx
+          inflight
+          #f
+          (lambda (st-vec)
             (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
-            (list last-ran (reverse ev-comps)))
-          (let ((seg (car segs)))
-            (using (s seg :- layer-slice-segment)
-              ;; 1. 92% hard-watermark cooperative preemption BEFORE touching GPU
-              (let ((gate (smp-exec-maybe-preempt-on-pressure!
-                            sched
-                            (:- (pressure-probe-fn) :fixnum)
-                            priority)))
-                (when (eq? gate 'pressure-cleared)
-                  (fx-counter-add! %slice-preempt-resumes 1)))
-              ;; 2. Stage XV-1 Lookahead Prefetch (strictly disjoint next cold segment!):
-              ;;    Submit Lane B `F_RDADVISE` BEFORE running current segment `s` on GPU so
-              ;;    OS page-cache / NVMe read-ahead overlaps concurrently with GPU execution
-              ;;    (e.g., ~60 ms hot slice `[0..42)` hides cold prefetch completely!).
-              (let* ((has-pf? (pair? s.prefetch-next))
-                     (pls     (if has-pf? (:- (car s.prefetch-next) :fixnum) 0))
-                     (ple     (if has-pf? (:- (cadr s.prefetch-next) :fixnum) 0))
-                     (pf-comp (if has-pf?
-                                (begin
-                                  (fx-counter-add! %slice-lookahead-overlaps 1)
-                                  (submit-cold-layer-prefetch! eng pls ple))
-                                #f)))
-                ;; 3. Stateless declarative C11/Metal slice execution (overlapped with Lane B IO!)
-                (c-kont-batch-set-layer-slice-plan bctx s.layer-start s.layer-end s.flags)
-                (let ((ran (c-kont-engine-batch-exec eng bctx det-gemm s.compute-logits)))
-                  (when (fx< ran 0)
-                    (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
-                    (when (Completion? pf-comp)
-                      (with-catch void (lambda () (completion-wait! pf-comp))))
-                    (error "Sliced Metal/C11 batch execution failed" s.layer-start s.layer-end ran))
-                  (fx-counter-add! %slice-segments-executed 1)
-                  (when (and keep-gpu-x? (fx> (fxand s.flags +KONT-SLICE-KEEP-GPU-X+) 0))
-                    (fx-counter-add! %slice-gpu-resident-skips 1))
-                  ;; 4. Post-retirement cold-layer eviction strictly AFTER GPU ticket finishes
-                  ;;    (disjoint from `s.prefetch-next` [pls..ple): s.layer-end <= pls!).
-                  (let ((ev-comps2
-                         (if (pair? s.evict-after)
-                           (cons (submit-cold-layer-evict!
-                                   eng
-                                   (:- (car s.evict-after) :fixnum)
-                                   (:- (cadr s.evict-after) :fixnum))
-                                 ev-comps)
-                           ev-comps)))
-                    ;; 5. SRFI-226 algebraic effect / cooperative yield to interleave hot fibers
-                    ;;    and collect the already-overlapped Lane B prefetch completion!
-                    (when has-pf?
-                      (let ((pay (vector pf-comp pls ple)))
-                        (fx-counter-add! %slice-yields-total 1)
-                        (if (effect-handler-installed? 'layer-slice)
-                          (smp-exec-perform-effect! 'layer-slice pay)
-                          (smp-exec-fiber-yield! sched 'layer-slice pay))))
-                    (lp (cdr segs) ran ev-comps2)))))))))))
+            (unless (vector-ref st-vec 0)
+              (fx-counter-add! %slice-aborted-cleanups 1)
+              (let ((pf (vector-ref st-vec 1))
+                    (evs (:- (vector-ref st-vec 2) :list)))
+                (vector-set! st-vec 1 #f)
+                (vector-set! st-vec 2 '())
+                (when (Completion? pf)
+                  (with-catch void (lambda () (completion-wait! pf))))
+                (when (pair? evs)
+                  (with-catch void (lambda () (drain-cold-evict-completions! evs)))))))
+          (lambda ()
+            (let lp ((segs plan) (last-ran 0) (ev-comps '()))
+              (if (null? segs)
+                (begin
+                  (vector-set! inflight 0 #t)
+                  (vector-set! inflight 1 #f)
+                  (vector-set! inflight 2 '())
+                  (list last-ran (reverse ev-comps)))
+                (let ((seg (car segs)))
+                  (using (s seg :- layer-slice-segment)
+                    ;; 1. 92% hard-watermark cooperative preemption BEFORE touching GPU
+                    (let ((gate (smp-exec-maybe-preempt-on-pressure!
+                                  sched
+                                  (:- (pressure-probe-fn) :fixnum)
+                                  priority)))
+                      (when (eq? gate 'pressure-cleared)
+                        (fx-counter-add! %slice-preempt-resumes 1)))
+                    ;; 2. Stage XV-1 Lookahead Prefetch (strictly disjoint next cold segment!):
+                    (let* ((has-pf? (pair? s.prefetch-next))
+                           (pls     (if has-pf? (:- (car s.prefetch-next) :fixnum) 0))
+                           (ple     (if has-pf? (:- (cadr s.prefetch-next) :fixnum) 0))
+                           (pf-comp (if has-pf?
+                                      (begin
+                                        (fx-counter-add! %slice-lookahead-overlaps 1)
+                                        (submit-cold-layer-prefetch! eng pls ple))
+                                      #f)))
+                      (vector-set! inflight 1 pf-comp)
+                      ;; 3. Stateless declarative C11/Metal slice execution (overlapped with Lane B IO!)
+                      (c-kont-batch-set-layer-slice-plan bctx s.layer-start s.layer-end s.flags)
+                      (let ((ran (c-kont-engine-batch-exec eng bctx det-gemm s.compute-logits)))
+                        (when (fx< ran 0)
+                          (error "Sliced Metal/C11 batch execution failed" s.layer-start s.layer-end ran))
+                        (fx-counter-add! %slice-segments-executed 1)
+                        (when (and keep-gpu-x? (fx> (fxand s.flags +KONT-SLICE-KEEP-GPU-X+) 0))
+                          (fx-counter-add! %slice-gpu-resident-skips 1))
+                        ;; 4. Post-retirement cold-layer eviction strictly AFTER GPU ticket finishes
+                        (let ((ev-comps2
+                               (if (pair? s.evict-after)
+                                 (cons (submit-cold-layer-evict!
+                                         eng
+                                         (:- (car s.evict-after) :fixnum)
+                                         (:- (cadr s.evict-after) :fixnum))
+                                       ev-comps)
+                                 ev-comps)))
+                          (vector-set! inflight 2 ev-comps2)
+                          ;; 5. SRFI-226 algebraic effect / cooperative one-shot yield
+                          (when has-pf?
+                            (let ((pay (vector pf-comp pls ple)))
+                              (fx-counter-add! %slice-yields-total 1)
+                              (if (effect-handler-installed? 'layer-slice)
+                                (smp-exec-perform-effect! 'layer-slice pay)
+                                (smp-exec-fiber-yield! sched 'layer-slice pay))))
+                          (vector-set! inflight 1 #f)
+                          (lp (cdr segs) ran ev-comps2))))))))))))))
 
 ;;; Declarative O(1) wave-kind telemetry dispatch table (zero `cond eq? wave-kind`).
 (def %wave-kind-counters
@@ -493,16 +528,21 @@
   (fx-counter-add! %slice-live-waves 1)
   (let ((ctr (or (hash-get %wave-kind-counters wave-kind) %slice-live-decode-waves)))
     (fx-counter-add! ctr 1))
-  (let ((ran
-         (with-catch
-           (lambda (_e)
-             (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
-             -1)
-           (lambda ()
-             (:- (run-sliced-fiber-step!
-                   %live-slice-fiber-sched eng bctx n-layers cuts
-                   1 det-gemm want-logits (lambda () 0) void #t)
-                 :fixnum)))))
+  (let* ((err-tok (make-prompt-token 'kont-live-sliced-wave-err))
+         (ran
+          (:- (call-with-control-prompt
+                err-tok
+                (lambda ()
+                  (with-exception-handler
+                    (lambda (_e)
+                      (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
+                      (abort-to-control-prompt err-tok -1))
+                    (lambda ()
+                      (run-sliced-fiber-step!
+                        %live-slice-fiber-sched eng bctx n-layers cuts
+                        1 det-gemm want-logits (lambda () 0) void #t))))
+                (lambda (v) v))
+              :fixnum)))
     (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
     (when (and (eq? wave-kind 'spec-verify) (fx> ran 0))
       (fx-counter-add! %slice-live-spec-rows ran))

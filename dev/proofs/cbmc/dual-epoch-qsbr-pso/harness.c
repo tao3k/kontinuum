@@ -4,7 +4,7 @@
  * CBMC_FLAGS: --mm pso --bounds-check --signed-overflow-check --unsigned-overflow-check --unwind 8 --unwinding-assertions
  * CBMC_MUTANTS: MUTANT_RELAXED_DESC_PUBLISH MUTANT_SKIP_GPU_FENCE_EPOCH MUTANT_SKIP_CPU_SAFEPOINT MUTANT_UINT16_EPOCH_WRAP_ABA MUTANT_RELAXED_GPU_FENCE_SIGNAL
  *
- * Formal Challenge C6 (SRFI-230 Weak-Memory Lowering & Dual-Epoch QSBR Reclamation):
+ * Formal Challenge C6 (Atomic Weak-Memory Lowering & Dual-Epoch QSBR Reclamation):
  *   Verifies lock-free 3-domain coordination across:
  *     1. Coordinator / Reclaimer (publishes slot 0 gen=1 payload=0x1111, retires at epoch=1,
  *        reclaims and overwrites with gen=2 payload=0x2222 ONLY after BOTH CPU safepoint
@@ -14,7 +14,7 @@
  *   Also directly checks the C0-discovered `MoeStrataLookaheadSafety.lean` Thm 6 gap:
  *     `MUTANT_UINT16_EPOCH_WRAP_ABA` packs `epoch` into 16 bits (`tier:2|pins:14|epoch:16`
  *     in `uint32_t`), wrapping `65535 -> 0` and triggering an ABA generation collision!
- *     The repaired 64-bit SRFI-230 atomic word (`tier:2|pins:14|epoch:48`) preserves strict
+ *     The repaired 64-bit atomic residency word (`tier:2|pins:14|epoch:48`) preserves strict
  *     monotonicity across the `65535 -> 65536` boundary without wrapping.
  */
 
@@ -50,7 +50,7 @@ static inline uint64_t unpack_epoch(uint32_t w) {
     return (uint64_t)(w >> 16u);
 }
 #else
-/* Repaired C6 64-bit SRFI-230 unboxed atomic word (`tier:2 | pins:14 | epoch:48`). */
+/* Repaired C6 64-bit unboxed atomic residency word (`tier:2 | pins:14 | epoch:48`). */
 static inline uint64_t pack_residency(uint32_t tier, uint32_t pins, uint64_t epoch) {
     return ((uint64_t)(tier & 3u)) |
            (((uint64_t)(pins & 16383u)) << 2u) |

@@ -14,6 +14,8 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax
+        :tao3k/kontinuum/server/continuation-demand-ascent
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/checkpoint-protocol
@@ -30,6 +32,8 @@
         %vm-cow-blocks-saved
         %vm-loop-escalations
         %vm-linear-effects
+        %vm-buffered-tool-commits
+        %vm-barrier-blocked-rewinds
         %vm-c11-custody-checks
         %sum-branches
         %take-up-to
@@ -43,7 +47,11 @@
         vm-fork-k!
         vm-set-loop-depth!
         vm-with-linear-effect!
-        vm-rewind-with-constraint!)
+        vm-commit-buffered-tool-effect!
+        vm-branch-unified-barrier-floor
+        vm-plan-qsa-rewind
+        vm-rewind-with-constraint!
+        vm-invalidate-branches-by-facts!)
 
 ;; ============================================================================
 ;; 1. Atomic Telemetry & SRFI-226 Prompt Tag
@@ -58,8 +66,10 @@
 (def %vm-losers-pruned       (make-atomic-fxbox 0))
 (def %vm-cow-blocks-saved    (make-atomic-fxbox 0))
 (def %vm-loop-escalations    (make-atomic-fxbox 0))
-(def %vm-linear-effects      (make-atomic-fxbox 0))
-(def %vm-c11-custody-checks  (make-atomic-fxbox 0))
+(def %vm-linear-effects          (make-atomic-fxbox 0))
+(def %vm-buffered-tool-commits   (make-atomic-fxbox 0))
+(def %vm-barrier-blocked-rewinds (make-atomic-fxbox 0))
+(def %vm-c11-custody-checks      (make-atomic-fxbox 0))
 
 (def (%sum-branches (xs : :list) (fn : :procedure))
   => :fixnum
@@ -80,7 +90,7 @@
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list %vm-programs-run %vm-rlvr-groups-run %vm-branches-forked %vm-rewinds-total
           %vm-losers-pruned %vm-cow-blocks-saved %vm-loop-escalations %vm-linear-effects
-          %vm-c11-custody-checks))
+          %vm-buffered-tool-commits %vm-barrier-blocked-rewinds %vm-c11-custody-checks))
   (reset-continuation-vm-prefill-metrics!)
   (reset-continuation-vm-spec-metrics!)
   (void))
@@ -94,6 +104,8 @@
         ("cow_prefix_blocks_saved" (atomic-fxbox-ref %vm-cow-blocks-saved (memory-order acquire)))
         ("loop_escalations" (atomic-fxbox-ref %vm-loop-escalations (memory-order acquire)))
         ("linear_effects_committed" (atomic-fxbox-ref %vm-linear-effects (memory-order acquire)))
+        ("buffered_tool_commits" (atomic-fxbox-ref %vm-buffered-tool-commits (memory-order acquire)))
+        ("barrier_blocked_rewinds" (atomic-fxbox-ref %vm-barrier-blocked-rewinds (memory-order acquire)))
         ("c11_custody_checks" (atomic-fxbox-ref %vm-c11-custody-checks (memory-order acquire)))
         ("c11_custody_verified" #t)
         ("prefill" (continuation-vm-prefill-metrics))
@@ -126,7 +138,7 @@
    (rewinds-used         :- :fixnum)
    (loop-depth           :- :fixnum)
    (loop-escalations     :- :fixnum)
-   (committed-out-pos    :- :fixnum)
+   (committed-out-pos    :- :fixnum)     ;; SSE flushed output watermark
    (ext-effect-count     :- :fixnum)
    (linear-effect-box    :  AtomicFxBox)
    (verified?            :- :boolean)
@@ -135,7 +147,11 @@
    (hint-ban             :? :string)
    (rewind-us            :- :flonum)
    (turns-done           :- :fixnum)
-   (hist                 :- :vector))
+   (hist                 :- :vector)
+   ;; C5 x C8 buffered `<think>` external tool commit floor & C3 x C8 QSA block cursors:
+   (tool-commit-floor    :- :fixnum)
+   (qsa-complete-blocks  :- :fixnum)
+   (qsa-tail-tokens      :- :fixnum))
   final: #t)
 
 (def (%release-branch-seq! (br : vm-branch))
@@ -205,16 +221,20 @@
           (c-kont-bitset-set-all bbs)
           (when has-b? (%ban-substr-on-bitset! s.tok bbs iban))
           (lp (fx+ i 1) (if (pair? bans) (cdr bans) '())
-              (cons (make-vm-branch
-                      i bseed bseq bbs sbs has-b? 'active 'length
-                      (checkpoint-restore-view-materialized-kv-pos rv)
-                      (checkpoint-restore-view-pending-input-tok rv)
-                      (checkpoint-restore-view-dfa-state rv)
-                      (checkpoint-restore-view-sampler-step rv)
-                      0 -1 '() '() "" 14695981039346656037
-                      0 init-loop-depth 0 0 ext-cnt (make-atomic-fxbox 0)
-                      #f 0.0 "" #f 0.0 0 (vm-make-branch-hist pvec-safe 64))
-                    acc)))))))
+              (let ((init-pos (checkpoint-restore-view-materialized-kv-pos rv)))
+                (cons (make-vm-branch
+                        i bseed bseq bbs sbs has-b? 'active 'length
+                        init-pos
+                        (checkpoint-restore-view-pending-input-tok rv)
+                        (checkpoint-restore-view-dfa-state rv)
+                        (checkpoint-restore-view-sampler-step rv)
+                        0 -1 '() '() "" 14695981039346656037
+                        0 init-loop-depth 0 0 ext-cnt (make-atomic-fxbox 0)
+                        #f 0.0 "" #f 0.0 0 (vm-make-branch-hist pvec-safe 64)
+                        0
+                        (qsa-rewind-complete-blocks init-pos)
+                        (qsa-rewind-tail-tokens init-pos))
+                      acc))))))))
 
 ;; Primitive 5 (`set-loop-depth!`): zero-refold dynamic Looped-Depth escalation
 ;; when top-2 logit margin drops below `margin-threshold` (scoped per wave quantum).
@@ -243,13 +263,48 @@
         (with-commit-barrier 'vm-linear-effect effect-thunk)
         (set! b.ext-effect-count (fx+ b.ext-effect-count 1))
         (set! b.committed-out-pos (fxmax b.committed-out-pos b.pos))
+        (set! b.tool-commit-floor (fxmax b.tool-commit-floor b.pos))
         (atomic-fxbox-fetch-add! %vm-linear-effects 1 (memory-order relaxed))
         #t)
       #f)))
 
+;; `C5 x C8` (`EscapeVelocityComposition.lean` Thm 4): commit a buffered external
+;; tool write inside `<think>` where SSE output has NOT flushed yet (`committed-out-pos`
+;; stays untouched, e.g. `0`!). Wraps `effect-thunk` in an unbypassable `with-commit-barrier`
+;; and monotonically advances `b.tool-commit-floor = max(b.tool-commit-floor, commit-pos)`.
+(def (vm-commit-buffered-tool-effect! (br : vm-branch)
+                                      (effect-thunk : :procedure)
+                                      (commit-pos : :fixnum := -1))
+  => :fixnum
+  (using (b br :- vm-branch)
+    (let ((eff-pos (if (fx>= commit-pos 0) commit-pos b.pos)))
+      (with-commit-barrier 'vm-buffered-tool effect-thunk)
+      (set! b.ext-effect-count (fx+ b.ext-effect-count 1))
+      (set! b.tool-commit-floor (fxmax b.tool-commit-floor (fxmax 0 eff-pos)))
+      (atomic-fxbox-fetch-add! %vm-buffered-tool-commits 1 (memory-order relaxed))
+      b.tool-commit-floor)))
+
+(def (vm-branch-unified-barrier-floor (br : vm-branch)) => :fixnum
+  (using (b br :- vm-branch)
+    (unified-barrier-floor b.committed-out-pos b.tool-commit-floor)))
+
+;; `C3 x C8` + `C9b` QSA rewind & dense-bypass plan matching `kont_qwen4_moe.h:244-254`.
+(def (vm-plan-qsa-rewind (p-min : :fixnum)
+                         (token-budget : :fixnum := 2048)
+                         (indexer-cost-toks : :fixnum := 0))
+  => :list
+  (let ((pm (fxmax 0 p-min)))
+    (:- `((p_min . ,pm)
+          (complete_blocks . ,(qsa-rewind-complete-blocks pm))
+          (tail_tokens . ,(qsa-rewind-tail-tokens pm))
+          (use_sparse . ,(qsa-should-use-sparse? pm token-budget indexer-cost-toks)))
+        :list)))
+
 ;; Primitive 3 (`rewind-with-constraint`): SRFI-226 atomic 6-tuple rollback
-;; restoring `(kvPos, ssmPos, dfaState, rngStep)` in lockstep while preserving
-;; monotonic `committedOutPos` & `extEffectCount` and adding counterfactual bans.
+;; compiled via static `with-certified-effects` (`'abort-only` zero-capture mode!).
+;; Restores `(kvPos, ssmPos, dfaState, rngStep)` AND demotes any straddling 4-token
+;; QSA compressed block (`b < p_min / 4`, tail `p_min % 4`), enforcing unified
+;; `max(committed-out-pos, tool-commit-floor)` BEFORE releasing `b.seq`.
 (def (vm-rewind-with-constraint! (s : server-state) (br : vm-branch)
                                  (root-ckpt : unified-checkpoint) (max-rewinds : :fixnum)
                                  (state-kind : :symbol) (producer-key : :string)
@@ -258,84 +313,126 @@
   => :boolean
   (using (b br :- vm-branch)
     (let ((rewound? #f))
-      (with-effect-handlers
-        (make-effect-handler-table
-          (cons 'vm-rewind
-                (make-abort-effect-handler
-                  (lambda (info)
-                    (let ((t-rw0 (now-s))
-                        (r-sym (list-ref info 0))
-                        (r-tok (list-ref info 1))
-                        (r-diag (list-ref info 2))
-                        (r-hint (list-ref info 3)))
-                    (cond
-                     ;; C5 x C8 unified barrier floor: NEVER drop live seq or rewind behind
-                     ;; already-committed SSE / external tool output — escalate to 'unresolved.
-                     ((not (rewind-cut-admitted?
-                             (unified-checkpoint-materialized-kv-pos root-ckpt)
-                             b.committed-out-pos
-                             0))
-                      (set! b.status 'unresolved)
-                      (set! b.diagnostic (string-append "barrier_floor_blocked:" r-diag))
-                      (set! rewound? #f))
-                     ((fx>= b.rewinds-used max-rewinds)
-                      (%release-branch-seq! b)
-                      (set! b.status 'exhausted)
-                      (set! b.diagnostic r-diag)
-                      (set! rewound? #f))
-                     (else
-                      (%release-branch-seq! b)
-                      (let* ((next-rew (fx+ b.rewinds-used 1))
-                             (prev-ext b.ext-effect-count)
-                             (rv (restore-unified-checkpoint!
-                                   root-ckpt
-                                   expected-state-kind: state-kind
-                                   current-producer-digest: producer-key
-                                   current-committed-pos: b.committed-out-pos
-                                   current-external-receipts: b.ext-effect-count
-                                   current-fact-revision: 0
-                                   next-generation: next-rew)))
-                        (when (and b.ban-bs (fx>= r-tok 0))
-                          (c-kont-bitset-ban b.ban-bs r-tok)
-                          (set! b.has-bans? #t))
-                        (when (and b.ban-bs r-hint (fx> (string-length r-hint) 0))
-                          (%ban-substr-on-bitset! s.tok b.ban-bs r-hint)
-                          (set! b.has-bans? #t))
-                        (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
-                              (rdfa (checkpoint-restore-view-dfa-state rv))
-                              (rrng (checkpoint-restore-view-sampler-step rv)))
-                          ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
-                          (let ((c11-rb-ok?
-                                 (fx= (c-kont-branch-rollback-check
-                                        b.committed-out-pos
-                                        (unified-checkpoint-materialized-kv-pos root-ckpt)
-                                        (fxmax 0 rdfa)
-                                        (fxmax 0 rrng))
-                                      1)))
-                            (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
-                            (unless (and c11-rb-ok?
-                                         (program-branch-rollback-coherent?
-                                           rpos rpos rdfa rrng
-                                           (unified-checkpoint-materialized-kv-pos root-ckpt)
-                                           (unified-checkpoint-dfa-state root-ckpt)
-                                           (unified-checkpoint-sampler-step root-ckpt)
-                                           b.committed-out-pos prev-ext b.ext-effect-count))
-                              (error "Atomic 6-tuple branch rollback coherence violated" b.idx)))
-                          (set! b.seq (checkpoint-restore-view-seq rv))
-                          (set! b.pos rpos) (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
-                          (set! b.dfa-state rdfa) (set! b.step rrng) (set! b.turn-step 0) (set! b.first-tok -1)
-                          (set! b.rev-ids '()) (set! b.rev-lps '()) (set! b.text "")
-                          (set! b.logits-chain 14695981039346656037)
-                          (vm-branch-hist-reset! b.hist (fx+ rpos 1))
-                          (set! b.rewinds-used next-rew)
-                          (when (> temperature 0.0)
-                            (set! b.seed (bitwise-and (+ b.seed 1000003) #xffffffffffffffff)))
-                          (set! b.status 'active)
-                          (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
-                          (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
-                          (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
-                          (set! rewound? #t))))))))))
-        (lambda ()
-          (perform! 'vm-rewind (list reason off-tok diag hint-ban)))
-        'kont-continuation-vm-rewind)
+      (with-certified-effects
+        ((vm-rewind (info _k)
+           (let ((t-rw0 (now-s))
+                 (r-sym (list-ref info 0))
+                 (r-tok (list-ref info 1))
+                 (r-diag (list-ref info 2))
+                 (r-hint (list-ref info 3))
+                 (target-pos (unified-checkpoint-materialized-kv-pos root-ckpt))
+                 (eff-floor (unified-barrier-floor b.committed-out-pos b.tool-commit-floor)))
+             (cond
+              ;; C5 x C8 unified barrier floor: NEVER drop live seq or rewind behind
+              ;; flushed SSE OR buffered `<think>` external tool commit — escalate to 'unresolved.
+              ((not (rewind-cut-admitted? target-pos b.committed-out-pos b.tool-commit-floor))
+               (atomic-fxbox-fetch-add! %vm-barrier-blocked-rewinds 1 (memory-order relaxed))
+               (set! b.status 'unresolved)
+               (set! b.diagnostic (string-append "barrier_floor_blocked:" r-diag))
+               (set! rewound? #f))
+              ((fx>= b.rewinds-used max-rewinds)
+               (%release-branch-seq! b)
+               (set! b.status 'exhausted)
+               (set! b.diagnostic r-diag)
+               (set! rewound? #f))
+              (else
+               (%release-branch-seq! b)
+               (let* ((next-rew (fx+ b.rewinds-used 1))
+                      (prev-ext b.ext-effect-count)
+                      (rv (restore-unified-checkpoint!
+                            root-ckpt
+                            expected-state-kind: state-kind
+                            current-producer-digest: producer-key
+                            current-committed-pos: eff-floor
+                            current-external-receipts: b.ext-effect-count
+                            current-fact-revision: 0
+                            next-generation: next-rew)))
+                 (when (and b.ban-bs (fx>= r-tok 0))
+                   (c-kont-bitset-ban b.ban-bs r-tok)
+                   (set! b.has-bans? #t))
+                 (when (and b.ban-bs r-hint (fx> (string-length r-hint) 0))
+                   (%ban-substr-on-bitset! s.tok b.ban-bs r-hint)
+                   (set! b.has-bans? #t))
+                 (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
+                       (rdfa (checkpoint-restore-view-dfa-state rv))
+                       (rrng (checkpoint-restore-view-sampler-step rv)))
+                   ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
+                   (let ((c11-rb-ok?
+                          (fx= (c-kont-branch-rollback-check
+                                 eff-floor
+                                 target-pos
+                                 (fxmax 0 rdfa)
+                                 (fxmax 0 rrng))
+                               1)))
+                     (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
+                     (unless (and c11-rb-ok?
+                                  (program-branch-rollback-coherent?
+                                    rpos rpos rdfa rrng
+                                    target-pos
+                                    (unified-checkpoint-dfa-state root-ckpt)
+                                    (unified-checkpoint-sampler-step root-ckpt)
+                                    eff-floor prev-ext b.ext-effect-count))
+                       (error "Atomic 6-tuple branch rollback coherence violated" b.idx)))
+                   (set! b.seq (checkpoint-restore-view-seq rv))
+                   (set! b.pos rpos) (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
+                   (set! b.dfa-state rdfa) (set! b.step rrng) (set! b.turn-step 0) (set! b.first-tok -1)
+                   (set! b.rev-ids '()) (set! b.rev-lps '()) (set! b.text "")
+                   (set! b.logits-chain 14695981039346656037)
+                   (set! b.qsa-complete-blocks (qsa-rewind-complete-blocks rpos))
+                   (set! b.qsa-tail-tokens (qsa-rewind-tail-tokens rpos))
+                   (vm-branch-hist-reset! b.hist (fx+ rpos 1))
+                   (set! b.rewinds-used next-rew)
+                   (when (> temperature 0.0)
+                     (set! b.seed (bitwise-and (+ b.seed 1000003) #xffffffffffffffff)))
+                   (set! b.status 'active)
+                   (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
+                   (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
+                   (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
+                   (set! rewound? #t))))))))
+        (perform! 'vm-rewind (list reason off-tok diag hint-ban)))
       rewound?)))
+
+;; Surgical multi-branch `p_min` invalidation over `(branch . frame-demand-descriptor)` pairs:
+;;   - Immune siblings outside `cone(retracted)` are NEVER disturbed (status untouched).
+;;   - Affected branches with `p_min < max(committed-out-pos, tool-commit-floor)` escalate to `'unresolved`.
+;;   - Affected branches exceeding `max-rewinds` report `'rewind-budget-exhausted`.
+;;   - Eligible affected branches report `'rewind-to` with exact `p_min` & QSA `(blocks, tail)`.
+(def (vm-invalidate-branches-by-facts! (branch-demand-pairs : :list)
+                                       (retracted-facts : :list)
+                                       (max-rewinds : :fixnum))
+  (let ((decisions '())
+        (immune-idxs '()))
+    (for-each
+      (lambda (pr)
+        (let* ((br (:- (car pr) vm-branch))
+               (dm (:- (cdr pr) frame-demand-descriptor))
+               (pm (frame-demand-pmin dm retracted-facts)))
+          (using (b br :- vm-branch)
+            (if (not pm)
+              (set! immune-idxs (cons b.idx immune-idxs))
+              (let* ((p  (:- pm :fixnum))
+                     (fl (unified-barrier-floor
+                           (fxmax b.committed-out-pos (frame-demand-descriptor-sse-flushed dm))
+                           (fxmax b.tool-commit-floor (frame-demand-descriptor-tool-commit-floor dm))))
+                     (act (cond
+                           ((fx< p fl)
+                            (atomic-fxbox-fetch-add! %vm-barrier-blocked-rewinds 1 (memory-order relaxed))
+                            (set! b.status 'unresolved)
+                            (set! b.diagnostic "barrier_floor_blocked:fact_retraction")
+                            'escalate-unresolved)
+                           ((fx>= b.rewinds-used max-rewinds)
+                            (set! b.status 'exhausted)
+                            'rewind-budget-exhausted)
+                           (else
+                            (set! b.qsa-complete-blocks (qsa-rewind-complete-blocks p))
+                            (set! b.qsa-tail-tokens (qsa-rewind-tail-tokens p))
+                            'rewind-to))))
+                (set! decisions
+                      (cons (make-invalidation-decision
+                              b.idx b.idx act p fl
+                              (qsa-rewind-complete-blocks p)
+                              (qsa-rewind-tail-tokens p)
+                              #t #f (frame-demand-descriptor-opaque-top? dm))
+                            decisions)))))))
+      branch-demand-pairs)
+    (values (reverse decisions) (reverse immune-idxs))))

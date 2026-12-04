@@ -3,14 +3,18 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Clean object-layer facade for `Runtime.concurrency`.
-;;; Re-exports atomic counters, delimited control, certified SRFI-226 frame
-;;; descriptors & affine resources, and structured thread nurseries.
+;;; Re-exports atomic headers/counters, delimited control, continuation frame
+;;; descriptors, parked epoch registry, static prompt compiler, and nurseries.
 
 (import "./atomic.ss"
         "./control.ss"
         "./continuation-core.ss"
+        "./continuation-registry.ss"
+        "./prompt-compiler.ss"
         "./nursery.ss")
 (export (import: "./atomic.ss")
         (import: "./control.ss")
         (import: "./continuation-core.ss")
+        (import: "./continuation-registry.ss")
+        (import: "./prompt-compiler.ss")
         (import: "./nursery.ss"))

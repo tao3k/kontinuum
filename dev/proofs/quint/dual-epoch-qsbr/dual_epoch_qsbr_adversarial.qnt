@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Adversarial transition-rule mutants for `srfi230_dual_epoch_qsbr.qnt`
+// Adversarial transition-rule mutants for `dual_epoch_qsbr.qnt`
 // (Red-Line B compliant: EVERY mutant weakens an actual transition guard).
 
-module srfi230_dual_epoch_qsbr_adversarial {
-  import srfi230_dual_epoch_qsbr.* from "./srfi230_dual_epoch_qsbr"
+module dual_epoch_qsbr_adversarial {
+  import dual_epoch_qsbr.* from "./dual_epoch_qsbr"
 
   // Mutant M1: Reclaim checks ONLY CPU safepoint (ignores in-flight GPU command buffer!).
   action buggyReclaimSkipGpuFence(s: int): bool = all {

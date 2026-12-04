@@ -44,8 +44,8 @@ Formal foundation integrated in this architecture:
   - *C2* ([[file:../proofs/lean/ByteDfaBpeJumpRefinement.lean][ByteDfaBpeJumpRefinement.lean]], 7 theorems, aligns Plane A with [[file:../proofs/lean/ForcedDecodeSpan.lean][ForcedDecodeSpan.lean]])
   - *C3* ([[file:../proofs/lean/QsaSparseTreeAttentionSafety.lean][QsaSparseTreeAttentionSafety.lean]], 5 theorems)
   - *C4* ([[file:../proofs/lean/CertifyingTileAlgebra.lean][CertifyingTileAlgebra.lean]], 7 theorems + [[file:../proofs/quint/tile-pipeline-barriers/tile_pipeline_barriers.qnt][tile-pipeline-barriers]], 6/6 transition-rule mutants, exhaustive 17-step Apalache =NoError=)
-  - *C5* ([[file:../proofs/lean/Srfi226CompilerFrameSafety.lean][Srfi226CompilerFrameSafety.lean]], 6 theorems: 4-mode specialization, affine/COW clone hooks, commit-barrier, Frame Demand Descriptor, migration check)
-  - *C6* ([[file:../proofs/cbmc/srfi230-dual-epoch-qsbr-pso/harness.c][srfi230-dual-epoch-qsbr-pso]], CBMC =--mm pso= 5/5 mutants + [[file:../proofs/quint/srfi230-dual-epoch-qsbr/srfi230_dual_epoch_qsbr.qnt][srfi230-dual-epoch-qsbr]], 5/5 transition-rule mutants, Apalache =NoError=)
+  - *C5* ([[file:../proofs/lean/ContinuationFrameSafety.lean][ContinuationFrameSafety.lean]], 6 theorems: 4-mode specialization, affine/COW clone hooks, commit-barrier, Frame Demand Descriptor, migration check)
+  - *C6* ([[file:../proofs/cbmc/dual-epoch-qsbr-pso/harness.c][dual-epoch-qsbr-pso]], CBMC =--mm pso= 5/5 mutants + [[file:../proofs/quint/dual-epoch-qsbr/dual_epoch_qsbr.qnt][dual-epoch-qsbr]], 5/5 transition-rule mutants, Apalache =NoError=)
   - *C7* ([[file:../proofs/lean/BiTemporalIncrementalLatticeAscent.lean][BiTemporalIncrementalLatticeAscent.lean]], 6 unbounded theorems: bi-temporal audit immutability, Kleene LFP convergence, 3-node cycle DRed squeeze, Demand/Receipt lattice ACI, CALM early-wake iff)
   - *C8* ([[file:../proofs/quint/bitemporal-rewind-saga/bitemporal_rewind_saga.qnt][bitemporal-rewind-saga]], scaled 4-branch x 6-pos x 4-fact x 3-issuer model, 8/8 transition-rule mutants, 10,000x50-step sim + Apalache =NoError=)
   - Executable SysML v2 gate: [[file:../sysml/compiler/structural-context/escape-velocity-formal-challenges.sysml][escape-velocity-formal-challenges.sysml]] (=EscapeVelocityFormalChallenges::Audit() = true=, 11 admitted + 26 rejected = 37 witnesses)
@@ -335,7 +335,7 @@ Because Kontinuum owns the Gambit/Gerbil SRFI-226 (delimited control) and
 SRFI-230 (atomic memory operations) compiler layers directly, two binding
 contracts lock down compiler extensions before any =gsc= modification:
 
-1. *SRFI-226 Compiler Continuation Frames (=C5=, =Srfi226CompilerFrameSafety.lean=)*:
+1. *SRFI-226 Compiler Continuation Frames (=C5=, =ContinuationFrameSafety.lean=)*:
    - *4-Mode Static Prompt Specialization*: =tailResumptive= and =abortOnly=
      compile to direct calls / stack unwinds with *zero heap frame capture*
      (=Thm 1=); =oneShot= swaps stack segments linearly (*zero refcount delta*);
@@ -353,7 +353,7 @@ contracts lock down compiler extensions before any =gsc= modification:
    - *Relocatable Cross-Node Migration*: Resuming a serialized frame on a remote
      hot-KV node requires exact =(codeDigest, schemaVer, kvDigest, ssmDigest)=
      equality and =pkt.epoch >= target.minEpoch= (=Thm 6=).
-2. *SRFI-230 Weak-Memory Lowering & Dual-Epoch QSBR (=C6=, CBMC =--mm pso= + =srfi230-dual-epoch-qsbr=)*:
+2. *Atomic Weak-Memory Lowering & Dual-Epoch QSBR (=C6=, CBMC =--mm pso= + =dual-epoch-qsbr=)*:
    - *64-bit C11 / 60-bit Unboxed Gambit Fixnum Atomic Residency Word*:
      Retires the legacy 32-bit / 16-bit-epoch word (=MoeStrataLookaheadSafety.lean=
      Thm 6), whose silent wrap at =65535 -> 0= causes ABA generation collisions
@@ -362,7 +362,9 @@ contracts lock down compiler extensions before any =gsc= modification:
      =atomic-fxbox= tables (=server/moe-strata-cache.ss=) pack
      =tier:2 | pins:14 | epoch:44= (60 bits total, zero fixnum boxing inside
      61-bit signed fixnums, =1.75 x 10^13= monotonic epochs, proved in
-     =EscapeVelocityComposition.lean= Thm 8).
+     =EscapeVelocityComposition.lean= Thm 8; aligned at bit 16 with
+     =ContinuationEpochHeaderSafety.lean= Thm 1 and extended to tri-domain QSBR
+     with parked continuations in =continuation-epoch-reclamation=).
    - *Strict Dual-Quiescent Reclamation (=cpuSafeEpoch > retireEp AND gpuFenceEpoch > retireEp=)*:
      Reclaiming a retired KV/SSM/PLE slot requires *strict inequality* (=>=)
      against *both* the Gambit-SMP CPU safepoint *and* the GPU command-buffer

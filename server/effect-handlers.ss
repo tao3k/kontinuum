@@ -2,29 +2,35 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Certified SRFI-226 Delimited-Continuation Algebraic Effect Handler Core
-;;; (`server/effect-handlers.ss`, ADR-0066 + ADR-0073 §3.6 C5 Hardened).
+;;; Certified Delimited-Continuation Algebraic
+;;; Effect Handler Core (`server/effect-handlers.ss`, ADR-0066 + ADR-0073 §3.6).
 ;;;
-;;; Implements all 4 formally verified prompt specialization modes
-;;; (`Srfi226CompilerFrameSafety.lean` Thms 1-6):
-;;;   0. `tail-effect-handler`  — zero-capture direct call (allowed inside commit barrier)
-;;;   1. `abort-effect-handler` — zero-capture token-scoped unwind (commit-barrier guarded)
-;;;   2. `one-shot` `effect-continuation` — native `:std/control` one-shot capture,
-;;;      0 `clone-fn` overhead, immediate GC root clearing on resume/abort
-;;;   3. `multi-shot` COW (`clone-effect-k!` / `fork-effect-k!`) — linearizable
-;;;      4-state CAS (`PENDING -> CLONING -> PENDING`), native COW promotion,
-;;;      and exact per-handle affine `clone/drop` refcount conservation
+;;; Integrated continuation & atomic epoch design (`ContinuationEpochHeaderSafety.lean`):
+;;;   - Single inline 60-bit atomic header slot via compile-time MOP
+;;;     `struct-atomic-cas!` / `struct-atomic-ref` / `struct-atomic-fx-set!`
+;;;     (ZERO extra `AtomicFxBox` / `box` heap allocations per capture!):
+;;;       `state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`
+;;;     with bit-16 epoch parity to `C6` `moe-strata-cache.ss` (`#xFFFFFFFFFFF`).
+;;;   - ABA-free `PENDING -> CLONING -> PENDING(gen+1)` and zero-TOCTOU atomic
+;;;     async invalidation (`invalidate-effect-k!` sets `dirty=1, gen+1`;
+;;;     `resume-effect-k!` & `clone-effect-k!` refuse `dirty=1` inside the SAME CAS).
+;;;   - Clone-before-promote (`clone-continuation-resources!` runs BEFORE
+;;;     `promote-one-shot-continuation!`, preserving `'one-shot` on failure).
+;;;   - All 4 formally verified prompt specialization modes (`tail / abort /
+;;;     one-shot / multi-shot COW`); `'fast-abort` uses delimited
+;;;     `call-with-control-prompt` + `with-exception-handler` (NOT `with-catch`),
+;;;     eliminating nested multi-shot `call/cc` time-travel (`Lean Thm 8`).
+;;;   - Tri-domain QSBR epoch pinning (`with-continuation-epoch`) and automatic
+;;;     sharded registry attachment (`with-continuation-registry`, `park-effect-k!`).
 ;;;
-;;; Every suspended `effect-continuation` snapshots its delimited-segment
-;;; `frame-demand-descriptor` (`read-set`, `opaque-top?`, `barrier-floor`,
-;;; `code-digest`, `schema-epoch`) and owned `continuation-resource` list
-;;; directly from SRFI-226 continuation marks (inspectable without resuming `k`).
-;;;
-;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/concurrency/continuation-core)
+        :tao3k/kontinuum/runtime/concurrency/continuation-core
+        :tao3k/kontinuum/runtime/concurrency/continuation-registry
+        :tao3k/kontinuum/runtime/concurrency/prompt-compiler)
 
 (export +EFFECT-K-PENDING+
         +EFFECT-K-RESUMED+
@@ -33,8 +39,20 @@
         (struct-out effect-continuation)
         (struct-out tail-effect-handler)
         (struct-out abort-effect-handler)
+        effect-continuation-header-word
         effect-continuation-state
         effect-continuation-mode
+        effect-continuation-dirty?
+        effect-continuation-gen
+        effect-continuation-epoch
+        effect-continuation-live-cont
+        effect-continuation-live-promote
+        current-continuation-epoch
+        with-continuation-epoch
+        current-continuation-registry
+        with-continuation-registry
+        park-effect-k!
+        invalidate-effect-k!
         resume-effect-k!
         abort-effect-k!
         clone-effect-k!
@@ -44,42 +62,31 @@
         extend-effect-handler-table
         effect-handler-installed?
         with-effect-handlers
+        with-effect-handlers/kind
         perform!
         try-perform!
         reset-effect-handler-metrics!
         effect-handler-metrics
-        ;; Re-export certified commit-barrier, affine-resource & demand-descriptor core:
+        ;; Re-export unified atomic/barrier/resource/demand/registry/compiler core:
+        (import: :tao3k/kontinuum/runtime/concurrency/atomic)
         (struct-out commit-barrier-error)
         with-commit-barrier
         current-commit-barrier-depth
-        (struct-out continuation-resource)
-        (struct-out continuation-clone-error)
-        (struct-out frame-demand-descriptor)
-        with-continuation-resource
-        resources-cloneable?
-        with-demand-reads
-        with-opaque-foreign-effect
-        with-frame-watermarks
-        with-frame-code-stamp
-        unified-barrier-floor
-        rewind-cut-admitted?
-        frame-demand-frontier-closed?
-        frame-demand-in-cone?
-        frame-demand->ascent-rows
-        frame-migration-admitted?)
+        (import: :tao3k/kontinuum/runtime/concurrency/continuation-core)
+        (import: :tao3k/kontinuum/runtime/concurrency/continuation-registry)
+        (import: :tao3k/kontinuum/runtime/concurrency/prompt-compiler))
 
-;; Lock-free 4-state linearizable continuation guard:
-;;   0 = pending, 1 = resumed, 2 = aborted, 3 = cloning (transient exclusive lock).
-(def +EFFECT-K-PENDING+ 0)
-(def +EFFECT-K-RESUMED+ 1)
-(def +EFFECT-K-ABORTED+ 2)
-(def +EFFECT-K-CLONING+ 3)
+;; Lock-free 4-state linearizable continuation states (bits [0..1] of 60-bit header):
+(def +EFFECT-K-PENDING+ +CONT-STATE-PENDING+)
+(def +EFFECT-K-RESUMED+ +CONT-STATE-RESUMED+)
+(def +EFFECT-K-ABORTED+ +CONT-STATE-ABORTED+)
+(def +EFFECT-K-CLONING+ +CONT-STATE-CLONING+)
 
-(def +MODE-ONE-SHOT+   0)
-(def +MODE-MULTI-SHOT+ 1)
-
-;; Dynamic stack of active effect handler frames: each entry is `#(prompt-token handler-table)`.
-(def %active-effect-stack (make-parameter '()))
+;; Dynamic parameters for active effect stack, 44-bit QSBR epoch, and optional parked registry.
+(def %active-effect-stack         (make-parameter '()))
+(def %current-continuation-epoch  (make-parameter 0))
+(def %current-continuation-reg    (make-parameter #f))
+(def %current-branch-id           (make-parameter #f))
 
 ;; Lock-free telemetry counters.
 (def %effect-prompts-installed      (make-fx-counter 0))
@@ -93,6 +100,10 @@
 (def %effect-resource-drops         (make-fx-counter 0))
 (def %effect-opaque-captures        (make-fx-counter 0))
 (def %effect-uncloneable-rejections (make-fx-counter 0))
+(def %effect-invalidations          (make-fx-counter 0))
+(def %effect-stale-resume-rejected  (make-fx-counter 0))
+(def %effect-fast-abort-prompts     (make-fx-counter 0))
+(def %effect-static-prompts         (make-fx-counter 0))
 
 (def (reset-effect-handler-metrics!) => :void
   (fx-counter-set! %effect-prompts-installed 0)
@@ -106,6 +117,10 @@
   (fx-counter-set! %effect-resource-drops 0)
   (fx-counter-set! %effect-opaque-captures 0)
   (fx-counter-set! %effect-uncloneable-rejections 0)
+  (fx-counter-set! %effect-invalidations 0)
+  (fx-counter-set! %effect-stale-resume-rejected 0)
+  (fx-counter-set! %effect-fast-abort-prompts 0)
+  (fx-counter-set! %effect-static-prompts 0)
   (void))
 
 (def (effect-handler-metrics)
@@ -119,15 +134,24 @@
         ("resource_clones"        (fx-counter-ref %effect-resource-clones))
         ("resource_drops"         (fx-counter-ref %effect-resource-drops))
         ("opaque_captures"        (fx-counter-ref %effect-opaque-captures))
-        ("uncloneable_rejections" (fx-counter-ref %effect-uncloneable-rejections))))
+        ("uncloneable_rejections" (fx-counter-ref %effect-uncloneable-rejections))
+        ("invalidations"          (fx-counter-ref %effect-invalidations))
+        ("stale_resume_rejected"  (fx-counter-ref %effect-stale-resume-rejected))
+        ("fast_abort_prompts"     (fx-counter-ref %effect-fast-abort-prompts))
+        ("static_prompts"         (fx-counter-ref %effect-static-prompts))))
 
+;; Single-allocation atomic continuation record:
+;;   `header`  : inline 60-bit atomic fixnum (`state:2|mode:1|dirty:1|gen:12|epoch:44`)
+;;   `cont`    : inline GC-barriered atomic slot (procedure or `#f` once settled)
+;;   `promote` : inline GC-barriered atomic slot (promote thunk or `#f`)
+;;   `reg-entry`: optional `parked-cont-entry` / `(cons reg id)` for instant unpin on settle
 (defstruct effect-continuation
-  (guard
-   cont-box
-   promote-box
-   mode-box
+  (header
+   cont
+   promote
    (resources : :list)
-   (demand    : frame-demand-descriptor))
+   (demand    : frame-demand-descriptor)
+   reg-link)
   final: #t
   id: tao3k/kontinuum#effect-continuation)
 
@@ -154,103 +178,239 @@
   (exn)
   final: #t)
 
+(def (current-continuation-epoch) => :fixnum
+  (:- (%current-continuation-epoch) :fixnum))
+
+(def (with-continuation-epoch (epoch : :fixnum) (thunk : :procedure))
+  (parameterize ((%current-continuation-epoch (fxand (fxmax 0 epoch) +CONT-EPOCH-MASK+)))
+    (thunk)))
+
+(def (current-continuation-registry)
+  (%current-continuation-reg))
+
+(def (with-continuation-registry (reg : continuation-registry)
+                                 (thunk : :procedure)
+                                 (branch-id #f))
+  (parameterize ((%current-continuation-reg reg)
+                 (%current-branch-id branch-id))
+    (thunk)))
+
+(def (effect-continuation-header-word (ek : effect-continuation)) => :fixnum
+  (:- (struct-atomic-ref effect-continuation ek header acquire) :fixnum))
+
 (def (effect-continuation-state (ek : effect-continuation)) => :fixnum
-  (using (k ek :- effect-continuation)
-    (fx-counter-ref k.guard)))
+  (cont-word-state (effect-continuation-header-word ek)))
 
 (def (effect-continuation-mode (ek : effect-continuation)) => :symbol
-  (using (k ek :- effect-continuation)
-    (if (fx= (fx-counter-ref k.mode-box) +MODE-MULTI-SHOT+)
-      'multi-shot
-      'one-shot)))
+  (if (fx= (cont-word-mode (effect-continuation-header-word ek)) +CONT-MODE-MULTI-SHOT+)
+    'multi-shot
+    'one-shot))
 
-;; Claim `PENDING -> target-state`, spinning briefly only while another thread
-;; finishes a nanosecond `CLONING` transition so concurrent clone + resume/abort
-;; stays strictly linearizable.
-(def (%claim-pending! guard (target : :fixnum)) => :fixnum
+(def (effect-continuation-dirty? (ek : effect-continuation)) => :boolean
+  (cont-word-dirty? (effect-continuation-header-word ek)))
+
+(def (effect-continuation-gen (ek : effect-continuation)) => :fixnum
+  (cont-word-gen (effect-continuation-header-word ek)))
+
+(def (effect-continuation-epoch (ek : effect-continuation)) => :fixnum
+  (cont-word-epoch (effect-continuation-header-word ek)))
+
+(def (effect-continuation-live-cont (ek : effect-continuation))
+  (struct-atomic-ref effect-continuation ek cont acquire))
+
+(def (effect-continuation-live-promote (ek : effect-continuation))
+  (struct-atomic-ref effect-continuation ek promote acquire))
+
+(def (%detach-reg-link! (ek : effect-continuation)) => :void
+  (let ((lnk (struct-atomic-swap! effect-continuation ek reg-link #f acquire-release)))
+    (when (pair? lnk)
+      (registry-unregister! (:- (car lnk) continuation-registry) (:- (cdr lnk) :fixnum))))
+  (void))
+
+;;; Register `ek` explicitly into `reg` for tri-domain QSBR epoch pinning &
+;;; zero-resume bi-temporal demand invalidation. Automatically unregisters on
+;;; `resume-effect-k!` or `abort-effect-k!`.
+(def (park-effect-k! (reg : continuation-registry)
+                     (ek : effect-continuation)
+                     (branch-id #f)
+                     (rewinds-used : :fixnum := 0)
+                     (max-rewinds : :fixnum := 3)
+                     (capture-kt : :fixnum := -1))
+  => parked-cont-entry
+  (let ((entry (registry-register!
+                 reg
+                 branch-id
+                 (effect-continuation-epoch ek)
+                 (effect-continuation-demand ek)
+                 (lambda () (effect-continuation-state ek))
+                 (lambda () (invalidate-effect-k! ek))
+                 (lambda () (abort-effect-k! ek))
+                 rewinds-used
+                 max-rewinds
+                 capture-kt)))
+    (struct-atomic-set! effect-continuation ek reg-link
+                        (cons reg (parked-cont-entry-id entry))
+                        release)
+    ;; If settled concurrently during registration, detach immediately so pin never lingers.
+    (let ((st (effect-continuation-state ek)))
+      (unless (or (fx= st +EFFECT-K-PENDING+) (fx= st +EFFECT-K-CLONING+))
+        (%detach-reg-link! ek)))
+    entry))
+
+;;; Lock-free async invalidation (`dirty = 1, gen + 1` in ONE 60-bit CAS!).
+;;; Spins briefly if `ek` is mid-`CLONING`. Returns `#t` iff marked dirty while `PENDING`.
+(def (invalidate-effect-k! (ek : effect-continuation)) => :boolean
   (let lp ()
-    => :fixnum
-    (let ((prev (fx-counter-cas! guard +EFFECT-K-PENDING+ target)))
-      (if (fx= prev +EFFECT-K-CLONING+)
-        (begin (thread-yield!) (lp))
-        prev))))
+    => :boolean
+    (let* ((cur (effect-continuation-header-word ek))
+           (st  (cont-word-state cur)))
+      (cond
+       ((fx= st +EFFECT-K-CLONING+)
+        (thread-yield!)
+        (lp))
+       ((not (fx= st +EFFECT-K-PENDING+))
+        #f)
+       ((cont-word-dirty? cur)
+        #t) ;; already invalidated while PENDING
+       (else
+        (let* ((des  (cont-word-mark-dirty cur))
+               (prev (:- (struct-atomic-cas! effect-continuation ek header cur des acquire-release)
+                         :fixnum)))
+          (if (fx= prev cur)
+            (begin
+              (fx-counter-add! %effect-invalidations 1)
+              #t)
+            (lp))))))))
 
-;;; Atomically claim `ek` (`PENDING -> RESUMED`), clear GC boxes, and resume
-;;; with `val`. Zero `clone-fn` overhead (`C5` Thm 3 one-shot ownership move).
-;;; Fail-closed: returns `'already-settled` if already resumed or aborted.
+;; Atomically claim `PENDING -> target-state` on the single 60-bit header word.
+;; When `require-clean?` is `#t`, rejects `dirty = 1` INSIDE THE SAME CAS (`'invalidated`),
+;; eliminating split check-then-CAS TOCTOU (`ContinuationEpochHeaderSafety.lean` Thm 2).
+;; Returns `(values status-sym claimed-word)` where `status-sym` is
+;; `'ok | 'invalidated | 'already-settled`.
+(def (%claim-header! (ek : effect-continuation) (target : :fixnum) (require-clean? : :boolean))
+  (let lp ()
+    (let* ((cur (effect-continuation-header-word ek))
+           (st  (cont-word-state cur)))
+      (cond
+       ((fx= st +EFFECT-K-CLONING+)
+        (thread-yield!)
+        (lp))
+       ((not (fx= st +EFFECT-K-PENDING+))
+        (values 'already-settled cur))
+       ((and require-clean? (cont-word-dirty? cur))
+        (values 'invalidated cur))
+       (else
+        (let* ((des  (cont-word-with-state cur target))
+               (prev (:- (struct-atomic-cas! effect-continuation ek header cur des acquire-release)
+                         :fixnum)))
+          (if (fx= prev cur)
+            (values 'ok des)
+            (lp))))))))
+
+;;; Atomically claim clean `ek` (`PENDING & dirty=0 -> RESUMED`), clear inline GC
+;;; slots, release parked QSBR pin, and resume with `val` (0 `clone-fn` calls!).
+;;; Returns `'invalidated` if asynchronously retracted, or `'already-settled`.
 (def (resume-effect-k! (ek : effect-continuation) val)
-  (using (k ek :- effect-continuation)
-    (let ((prev (%claim-pending! k.guard +EFFECT-K-RESUMED+)))
-      (if (fx= prev +EFFECT-K-PENDING+)
-        (let ((proc (:- (unbox k.cont-box) :procedure)))
-          (set-box! k.cont-box #f)
-          (set-box! k.promote-box #f)
-          (fx-counter-add! %effect-resumes 1)
-          (proc val))
-        (begin
-          (fx-counter-add! %effect-double-rejected 1)
-          'already-settled)))))
+  (let-values (((status _w) (%claim-header! ek +EFFECT-K-RESUMED+ #t)))
+    (cond
+     ((eq? status 'ok)
+      (let ((proc (:- (struct-atomic-swap! effect-continuation ek cont #f acquire-release)
+                      :procedure)))
+        (struct-atomic-set! effect-continuation ek promote #f release)
+        (%detach-reg-link! ek)
+        (fx-counter-add! %effect-resumes 1)
+        (proc val)))
+     ((eq? status 'invalidated)
+      (fx-counter-add! %effect-stale-resume-rejected 1)
+      'invalidated)
+     (else
+      (fx-counter-add! %effect-double-rejected 1)
+      'already-settled))))
 
-;;; Atomically abort a pending continuation (`PENDING -> ABORTED`), clear GC
-;;; boxes, and drop every owned affine resource in LIFO order EXACTLY ONCE.
+;;; Atomically abort a pending continuation (clean OR invalidated: `PENDING -> ABORTED`),
+;;; clear inline GC slots, release parked QSBR epoch pin, and drop every owned affine
+;;; resource in LIFO order EXACTLY ONCE.
 (def (abort-effect-k! (ek : effect-continuation)) => :boolean
-  (using (k ek :- effect-continuation)
-    (let ((prev (%claim-pending! k.guard +EFFECT-K-ABORTED+)))
-      (if (fx= prev +EFFECT-K-PENDING+)
-        (begin
-          (set-box! k.cont-box #f)
-          (set-box! k.promote-box #f)
-          (fx-counter-add! %effect-aborts 1)
-          (when (pair? k.resources)
-            (let ((nd (drop-continuation-resources! k.resources)))
-              (fx-counter-add! %effect-resource-drops nd)))
-          #t)
-        #f))))
+  (let-values (((status _w) (%claim-header! ek +EFFECT-K-ABORTED+ #f)))
+    (if (eq? status 'ok)
+      (begin
+        (struct-atomic-set! effect-continuation ek cont #f release)
+        (struct-atomic-set! effect-continuation ek promote #f release)
+        (%detach-reg-link! ek)
+        (fx-counter-add! %effect-aborts 1)
+        (let ((rs (effect-continuation-resources ek)))
+          (when (pair? rs)
+            (let ((nd (drop-continuation-resources! rs)))
+              (fx-counter-add! %effect-resource-drops nd))))
+        #t)
+      #f)))
 
-;;; Linearizable COW `multi-shot` clone (`C5` Thms 2-3):
-;;;   - Promotes the underlying native `:std/control` continuation to COW.
-;;;   - Invokes `clone-fn` on every owned affine resource (`+1` refcnt each),
-;;;     failing closed if any handle lacks `clone-fn` (raises `continuation-clone-error`).
-;;;   - Returns a fresh independent `effect-continuation` (`PENDING`), or
-;;;     `'already-settled` if `ek` was already resumed or aborted.
+;;; Linearizable COW `multi-shot` clone (`ContinuationEpochHeaderSafety.lean` Thms 2 & 4):
+;;;   - Rejects `dirty = 1` atomically (`'invalidated`) so stale continuations cannot multiply.
+;;;   - Clones affine resources FIRST (with LIFO rollback on partial error!) and promotes
+;;;     `:std/control` one-shot continuation ONLY AFTER resource cloning succeeds —
+;;;     preserving `'one-shot` mode on failure!
+;;;   - Unlocks `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` with `release` ordering.
+;;;   - If `ek` is attached to a registry, automatically parks the clone in the same
+;;;     registry with the same pinned 44-bit QSBR epoch (`C5 x C6` safety!).
 (def (clone-effect-k! (ek : effect-continuation))
-  (using (k ek :- effect-continuation)
-    (let ((prev (%claim-pending! k.guard +EFFECT-K-CLONING+)))
-      (if (not (fx= prev +EFFECT-K-PENDING+))
-        (begin
-          (fx-counter-add! %effect-double-rejected 1)
-          'already-settled)
-        (with-catch
+  (let-values (((status locked-w) (%claim-header! ek +EFFECT-K-CLONING+ #t)))
+    (cond
+     ((eq? status 'invalidated)
+      (fx-counter-add! %effect-stale-resume-rejected 1)
+      'invalidated)
+     ((not (eq? status 'ok))
+      (fx-counter-add! %effect-double-rejected 1)
+      'already-settled)
+     (else
+      (let* ((lw (:- locked-w :fixnum))
+             (orig-mode (cont-word-mode lw))
+             (orig-ep   (cont-word-epoch lw))
+             (rs        (effect-continuation-resources ek))
+             (dem       (effect-continuation-demand ek))
+             (cloned-rs? #f)
+             (prev-eh    (current-exception-handler)))
+        (with-exception-handler
           (lambda (e)
-            (fx-counter-set! k.guard +EFFECT-K-PENDING+)
-            (when (continuation-clone-error? e)
-              (fx-counter-add! %effect-uncloneable-rejections 1))
-            (raise e))
+            (with-exception-handler prev-eh
+              (lambda ()
+                (when cloned-rs?
+                  (with-catch void (lambda () (drop-continuation-resources! rs))))
+                ;; Restore `PENDING` keeping `orig-mode` (clone-before-promote!) and bumping `gen`.
+                (struct-atomic-fx-set! effect-continuation ek header
+                                       (cont-word-promote-pending lw orig-mode)
+                                       release)
+                (when (continuation-clone-error? e)
+                  (fx-counter-add! %effect-uncloneable-rejections 1))))
+            (prev-eh e))
           (lambda ()
-            (unless (resources-cloneable? k.resources)
-              ;; Delegate to `clone-continuation-resources!` for exact resource id.
-              (clone-continuation-resources! k.resources))
-            (let ((promote (unbox k.promote-box))
-                  (proc    (:- (unbox k.cont-box) :procedure)))
-              (when (procedure? promote)
-                (promote)
-                (fx-counter-set! k.mode-box +MODE-MULTI-SHOT+))
-              (when (pair? k.resources)
-                (let ((nc (clone-continuation-resources! k.resources)))
-                  (fx-counter-add! %effect-resource-clones nc)))
-              (let ((dup (make-effect-continuation
-                           (make-fx-counter +EFFECT-K-PENDING+)
-                           (box proc)
-                           (box #f) ;; already promoted to COW multi-shot
-                           (make-fx-counter +MODE-MULTI-SHOT+)
-                           k.resources
-                           k.demand)))
+            ;; 1. Fail-closed linear check + clone resources BEFORE promoting continuation!
+            (when (pair? rs)
+              (let ((nc (clone-continuation-resources! rs)))
+                (set! cloned-rs? #t)
+                (fx-counter-add! %effect-resource-clones nc)))
+            ;; 2. Promote native `:std/control` continuation to COW multi-shot.
+            (let ((promote-fn (struct-atomic-ref effect-continuation ek promote acquire))
+                  (proc       (:- (struct-atomic-ref effect-continuation ek cont acquire)
+                                  :procedure)))
+              (when (procedure? promote-fn)
+                (promote-fn)
+                (struct-atomic-set! effect-continuation ek promote #f release))
+              ;; 3. Materialize independent clone with identical pinned 44-bit QSBR epoch.
+              (let* ((dup-hdr (cont-word-pack +EFFECT-K-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
+                     (dup     (make-effect-continuation dup-hdr proc #f rs dem #f))
+                     (lnk     (struct-atomic-ref effect-continuation ek reg-link acquire)))
+                (when (pair? lnk)
+                  (park-effect-k! (:- (car lnk) continuation-registry) dup (%current-branch-id)))
                 (fx-counter-add! %effect-multishot-clones 1)
-                (fx-counter-set! k.guard +EFFECT-K-PENDING+)
-                dup))))))))
+                ;; 4. Release `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` (`release` fence!).
+                (struct-atomic-fx-set! effect-continuation ek header
+                                       (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
+                                       release)
+                dup)))))))))
 
 ;;; Non-throwing variant of `clone-effect-k!`: returns fresh `effect-continuation`,
-;;; `'already-settled`, or `'uncloneable-resource`.
+;;; `'already-settled`, `'invalidated`, or `'uncloneable-resource`.
 (def (try-clone-effect-k! (ek : effect-continuation))
   (with-catch
     (lambda (e)
@@ -281,7 +441,7 @@
             (lp (fx+ i 1) (cons d dups))
             (begin
               (for-each abort-effect-k! dups)
-              (error "Cannot fork already-settled effect continuation" d)
+              (error "Cannot fork non-live or invalidated effect continuation" d)
               '()))))))))
 
 (def (%valid-handler-entry x)
@@ -355,103 +515,124 @@
 
 (def (%invoke-shift-handler tok (tag : :symbol) handler payload)
   (%assert-no-commit-barrier-crossed! tok 'shift tag)
-  (let* ((resources (capture-continuation-resources tok))
+  (let* ((reg       (%current-continuation-reg))
+         (cap-kt    (if (continuation-registry? reg) (registry-kt-epoch reg) -1))
+         (cap-ep    (current-continuation-epoch))
+         (cap-br    (%current-branch-id))
+         (resources (capture-continuation-resources tok))
          (demand    (capture-frame-demand-descriptor tok resources)))
     (when (frame-demand-descriptor-opaque-top? demand)
       (fx-counter-add! %effect-opaque-captures 1))
     (shift-one-shot-to-control-prompt
       tok
       (lambda (k promote-fn)
-        (vector tag payload k handler promote-fn resources demand)))))
+        (vector tag payload k handler promote-fn resources demand cap-ep reg cap-kt cap-br)))))
 
 (def (effect-handler-installed? (tag : :symbol)) => :boolean
   (let-values (((_tok fn _outer) (%lookup-effect-frame tag)))
     (and fn #t)))
 
-;;; Install a deep algebraic effect handler boundary backed by SRFI-226
-;;; `call-with-control-prompt` (with commit-barrier, affine-resource & demand
-;;; sentinels), or zero-capture `parameterize` / token-scoped escape for `tail`/`abort`.
+;;; Install a deep algebraic effect handler boundary with a PRE-COMPUTED
+;;; static dispatch `kind` (`'tail | 'fast-abort | 'full`), skipping runtime
+;;; hash-table classification (target of compile-time `with-certified-effects`!).
+(def (with-effect-handlers/kind (kind : :symbol)
+                                (handler-table :~ hash-table?)
+                                (thunk : :procedure)
+                                (prompt-name : :symbol := 'kont-effect-prompt)
+                                (from-static? : :boolean := #f))
+  (fx-counter-add! %effect-prompts-installed 1)
+  (when from-static?
+    (fx-counter-add! %effect-static-prompts 1))
+  (cond
+   ((eq? kind 'tail)
+    (parameterize ((%active-effect-stack
+                     (cons (vector #f handler-table) (%active-effect-stack))))
+      (thunk)))
+   ((eq? kind 'fast-abort)
+    ;; Delimited `call-with-control-prompt` (NOT `with-catch`!) so a `'fast-abort`
+    ;; nested inside a resumed multi-shot outer continuation NEVER time-travels
+    ;; back to the dead original call site (`ContinuationEpochHeaderSafety.lean` Thm 8).
+    (fx-counter-add! %effect-fast-abort-prompts 1)
+    (let ((abort-tok (make-prompt-token prompt-name)))
+      (call-with-control-prompt
+        abort-tok
+        (lambda ()
+          (with-exception-handler
+            (lambda (ex)
+              (if (and (%abort-effect-escape? ex)
+                       (eq? (%abort-effect-escape-token ex) abort-tok))
+                (abort-to-control-prompt abort-tok ex)
+                (abort-to-control-prompt abort-tok (make-%rethrow-effect-escape ex))))
+            (lambda ()
+              (with-commit-barrier-sentinel
+                abort-tok
+                (lambda ()
+                  (parameterize ((%active-effect-stack
+                                   (cons (vector abort-tok handler-table) (%active-effect-stack))))
+                    (thunk)))))))
+        (lambda (msg)
+          (cond
+           ((%abort-effect-escape? msg)
+            (fx-counter-add! %effect-aborts 1)
+            ((abort-effect-handler-fn (%abort-effect-escape-handler msg))
+             (%abort-effect-escape-payload msg)))
+           ((%rethrow-effect-escape? msg)
+            (raise (%rethrow-effect-escape-exn msg)))
+           (else msg))))))
+   (else
+    (let ((token (make-prompt-token prompt-name)))
+      (call-with-control-prompt
+        token
+        (lambda ()
+          (with-exception-handler
+            (lambda (ex)
+              (if (and (%abort-effect-escape? ex)
+                       (eq? (%abort-effect-escape-token ex) token))
+                (abort-to-control-prompt token ex)
+                (abort-to-control-prompt token (make-%rethrow-effect-escape ex))))
+            (lambda ()
+              (with-commit-barrier-sentinel
+                token
+                (lambda ()
+                  (with-resource-sentinel
+                    token
+                    (lambda ()
+                      (with-demand-sentinel
+                        token
+                        (lambda ()
+                          (parameterize ((%active-effect-stack
+                                           (cons (vector token handler-table) (%active-effect-stack))))
+                            (thunk)))))))))))
+        (lambda (msg)
+          (cond
+           ((%abort-effect-escape? msg)
+            (fx-counter-add! %effect-aborts 1)
+            ((abort-effect-handler-fn (%abort-effect-escape-handler msg))
+             (%abort-effect-escape-payload msg)))
+           ((%rethrow-effect-escape? msg)
+            (raise (%rethrow-effect-escape-exn msg)))
+           (else
+            (let* ((payload    (vector-ref msg 1))
+                   (k          (:- (vector-ref msg 2) :procedure))
+                   (handler    (:- (vector-ref msg 3) :procedure))
+                   (promote-fn (vector-ref msg 4))
+                   (resources  (:- (vector-ref msg 5) :list))
+                   (demand     (:- (vector-ref msg 6) frame-demand-descriptor))
+                   (cap-ep     (:- (vector-ref msg 7) :fixnum))
+                   (cap-reg    (vector-ref msg 8))
+                   (cap-kt     (:- (vector-ref msg 9) :fixnum))
+                   (cap-br     (vector-ref msg 10))
+                   (hdr        (cont-word-pack +EFFECT-K-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 cap-ep))
+                   (ek         (make-effect-continuation hdr k promote-fn resources demand #f)))
+              (when (continuation-registry? cap-reg)
+                (park-effect-k! cap-reg ek cap-br 0 3 cap-kt))
+              (fx-counter-add! %effect-dispatches 1)
+              (handler payload ek))))))))))
+
 (def (with-effect-handlers (handler-table :~ hash-table?)
                            (thunk : :procedure)
                            (prompt-name : :symbol := 'kont-effect-prompt))
-  (fx-counter-add! %effect-prompts-installed 1)
-  (let ((kind (%table-dispatch-kind handler-table)))
-    (cond
-     ((eq? kind 'tail)
-      (parameterize ((%active-effect-stack
-                       (cons (vector #f handler-table) (%active-effect-stack))))
-        (thunk)))
-     ((eq? kind 'fast-abort)
-      (let ((abort-tok (cons 'abort-prompt prompt-name)))
-        (with-catch
-          (lambda (ex)
-            (if (and (%abort-effect-escape? ex)
-                     (eq? (%abort-effect-escape-token ex) abort-tok))
-              (begin
-                (fx-counter-add! %effect-aborts 1)
-                ((abort-effect-handler-fn (%abort-effect-escape-handler ex))
-                 (%abort-effect-escape-payload ex)))
-              (raise ex)))
-          (lambda ()
-            (with-commit-barrier-sentinel
-              abort-tok
-              (lambda ()
-                (parameterize ((%active-effect-stack
-                                 (cons (vector abort-tok handler-table) (%active-effect-stack))))
-                  (thunk))))))))
-     (else
-      (let ((token (make-prompt-token prompt-name)))
-        ;; Never wrap `call-with-control-prompt` in an outer `with-catch`:
-        ;; `with-catch` captures an undelimited `call/cc` that time-travels
-        ;; back to the original call site when a resumed continuation aborts!
-        ;; Instead route exceptions via `with-exception-handler` +
-        ;; `abort-to-control-prompt` to the CURRENT live prompt instantiation.
-        (call-with-control-prompt
-          token
-          (lambda ()
-            (with-exception-handler
-              (lambda (ex)
-                (if (and (%abort-effect-escape? ex)
-                         (eq? (%abort-effect-escape-token ex) token))
-                  (abort-to-control-prompt token ex)
-                  (abort-to-control-prompt token (make-%rethrow-effect-escape ex))))
-              (lambda ()
-                (with-commit-barrier-sentinel
-                  token
-                  (lambda ()
-                    (with-resource-sentinel
-                      token
-                      (lambda ()
-                        (with-demand-sentinel
-                          token
-                          (lambda ()
-                            (parameterize ((%active-effect-stack
-                                             (cons (vector token handler-table) (%active-effect-stack))))
-                              (thunk)))))))))))
-          (lambda (msg)
-            (cond
-             ((%abort-effect-escape? msg)
-              (fx-counter-add! %effect-aborts 1)
-              ((abort-effect-handler-fn (%abort-effect-escape-handler msg))
-               (%abort-effect-escape-payload msg)))
-             ((%rethrow-effect-escape? msg)
-              (raise (%rethrow-effect-escape-exn msg)))
-             (else
-              (let ((payload    (vector-ref msg 1))
-                    (k          (:- (vector-ref msg 2) :procedure))
-                    (handler    (:- (vector-ref msg 3) :procedure))
-                    (promote-fn (vector-ref msg 4))
-                    (resources  (:- (vector-ref msg 5) :list))
-                    (demand     (:- (vector-ref msg 6) frame-demand-descriptor)))
-                (fx-counter-add! %effect-dispatches 1)
-                (handler payload
-                         (make-effect-continuation
-                           (make-fx-counter +EFFECT-K-PENDING+)
-                           (box k)
-                           (box promote-fn)
-                           (make-fx-counter +MODE-ONE-SHOT+)
-                           resources
-                           demand))))))))))))
+  (with-effect-handlers/kind (%table-dispatch-kind handler-table) handler-table thunk prompt-name #f))
 
 (def (perform! (tag : :symbol) payload)
   (let-values (((tok handler outer) (%lookup-effect-frame tag)))

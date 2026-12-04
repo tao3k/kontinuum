@@ -50,6 +50,10 @@
         vm-race-verified!
         vm-set-loop-depth!
         vm-with-linear-effect!
+        vm-commit-buffered-tool-effect!
+        vm-branch-unified-barrier-floor
+        vm-plan-qsa-rewind
+        vm-invalidate-branches-by-facts!
         execute-continuation-program!
         serve-continuation-program!
         continuation-vm-metrics
@@ -94,6 +98,8 @@
                      br.dfa-state))
              (ntot (fx+ cur-total-toks 1)))
         (set! br.pos (fx+ br.pos 1)) (set! br.in-tok nt)
+        (set! br.qsa-complete-blocks (fxquotient br.pos 4))
+        (set! br.qsa-tail-tokens (fxremainder br.pos 4))
         (set! br.dfa-state ndfa) (set! br.step (fx+ br.step 1))
         (set! br.turn-step (fx+ br.turn-step 1))
         (when (fx< br.first-tok 0) (set! br.first-tok nt))
@@ -129,7 +135,8 @@
             t.rev-ids t.rev-lps t.text t.logits-chain
             t.rewinds-used t.loop-depth t.loop-escalations
             t.committed-out-pos t.ext-effect-count (make-atomic-fxbox 0)
-            #f 0.0 "" #f 0.0 t.turns-done (vm-branch-hist-clone t.hist)))))))
+            #f 0.0 "" #f 0.0 t.turns-done (vm-branch-hist-clone t.hist)
+            t.tool-commit-floor t.qsa-complete-blocks t.qsa-tail-tokens))))))
 
 ;; Primitive 2 (`gen-until`): steps all currently `'active` branches together in
 ;; ONE cooperative GPU/CPU wave quantum (supporting Lineage Attention, exact FP64

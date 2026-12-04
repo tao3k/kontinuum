@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Formal Challenge C6: Multi-Step SRFI-230 Dual-Epoch QSBR Reclamation Protocol
+// Formal Challenge C6: Multi-Step Dual-Epoch QSBR Reclamation Protocol
 // (CPU Gambit-SMP Safepoint x GPU Fence x Monotonic 48-bit Generation Counters)
-// (`srfi230_dual_epoch_qsbr.qnt`).
+// (`dual_epoch_qsbr.qnt`).
 //
 // Slot states: 0 = FREE, 1 = LIVE, 2 = RETIRED (awaiting dual quiescent epoch).
 
-module srfi230_dual_epoch_qsbr {
+module dual_epoch_qsbr {
   pure val SLOTS: Set[int] = Set(0, 1)
 
   var slotState: int -> int        // 0=FREE, 1=LIVE, 2=RETIRED

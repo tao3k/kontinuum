@@ -34,7 +34,7 @@ typedef enum {
     KONT_STRATA_HOT_VRAM  = 2u
 } kont_strata_tier_t;
 
-/* Packed 64-bit C11 atomic residency word (C6 `srfi230-dual-epoch-qsbr-pso` &
+/* Packed 64-bit C11 atomic residency word (C6 `dual-epoch-qsbr-pso` &
  * `EscapeVelocityComposition.lean` Thm 3 — eliminates 16-bit epoch wrap ABA):
  *   bits [0..1]   : tier  (0..2)
  *   bits [2..15]  : pins  (0..16383)

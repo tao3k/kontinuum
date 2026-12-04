@@ -2,11 +2,11 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Formal Challenge C5 (SRFI-226 Compiler Sovereignty Adversarial Red-Team):
+  Formal Challenge C5 (Continuation Compiler Sovereignty Adversarial Red-Team):
   Four-Mode Static Prompt Specialization (`tail / abort / one-shot / multi-shot`),
   Compiler-Emitted Frame Demand Descriptors, Affine KV/SSM Resource Ownership
   (`clone/drop` Refcount Conservation), Commit-Barrier Side-Effect Isolation,
-  and Relocatable Cross-Node Frame Migration (`Srfi226CompilerFrameSafety.lean`).
+  and Relocatable Cross-Node Frame Migration (`ContinuationFrameSafety.lean`).
 
   Zero-import standalone Lean 4 suite (auto-discovered by FunFlow DAG,
   verified with `-DwarningAsError=true`, zero `sorry`, zero custom axioms).
@@ -16,10 +16,10 @@
       omitting multi-shot frame cloning, per-handle COW refcounts, commit-barriers
       (flushed SSE / external tool writes), static demand descriptors, and migration.
     - Bridges `ContinuationDemandSummary.lean` from hand-authored Graph IR directly
-      to compiler-emitted SRFI-226 continuation return-address descriptor tables.
+      to compiler-emitted continuation return-address descriptor tables.
 -/
 
-namespace Kontinuum.Challenge.C5Srfi226Frames
+namespace Kontinuum.Continuation.Frames
 
 /-! ### 1. Four-Mode Static Prompt Specialization & Zero-Capture Equivalence -/
 
@@ -343,4 +343,4 @@ theorem relocatable_frame_migration_safety :
   intro pkt env
   simp [admitMigratedFrame, Bool.and_eq_true, and_assoc]
 
-end Kontinuum.Challenge.C5Srfi226Frames
+end Kontinuum.Continuation.Frames
