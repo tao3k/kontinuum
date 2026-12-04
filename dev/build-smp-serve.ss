@@ -176,6 +176,7 @@
     "server/prompt-prefix-cache"
     "server/spec-pipeline"
     "server/spec-tree-actors"
+    "server/draft-provider"
     "server/self-spec"
     "server/dfa-tools"
     "server/multi-choice"

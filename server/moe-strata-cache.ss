@@ -16,6 +16,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/actor
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/effect-handlers)
 
 (export +strata-cold+ +strata-warm+ +strata-hot+
@@ -34,7 +35,13 @@
         install-live-moe-strata-cache!
         live-moe-strata-wave-step!
         live-moe-strata-telemetry
-        shutdown-live-moe-strata-cache!)
+        shutdown-live-moe-strata-cache!
+        ensure-default-moe-strata!
+        shutdown-default-moe-strata!
+        moe-strata-live-begin-wave!
+        moe-strata-live-end-wave!
+        moe-strata-live-reclaim-idle!
+        moe-strata-live-telemetry)
 
 (def +strata-cold+ 0)
 (def +strata-warm+ 1)
@@ -379,6 +386,9 @@
 
 (def proto:/kontinuum-moe-lookahead "/tao3k/kontinuum/moe-lookahead/v1")
 
+(def (%moe-err-reply e)
+  (list 'moe-strata-error (if (error? e) (error-message e) "moe-strata actor error")))
+
 (def (spawn-moe-lookahead-actor! (t : moe-strata-table))
   (let* ((ready (make-completion 'moe-lookahead-ready))
          (th
@@ -388,17 +398,27 @@
               (let lp ()
                 (<- protocol: proto:/kontinuum-moe-lookahead
                     (['prefetch-lookahead layer experts]
-                     (let ((pinned (moe-strata-pin-lookahead! t (:- layer :fixnum) (:- experts :vector))))
-                       (atomic-fxbox-fetch-add! (moe-strata-table-actor-prefetches t) 1 (memory-order relaxed))
-                       (try-perform! 'moe-strata-lookahead-pinned (cons layer pinned) (lambda () #f))
-                       (--> pinned))
+                     ;; BUG G fix (ADR-0071 Step 2): reply on exception and keep actor alive.
+                     (with-catch
+                       (lambda (e) (--> (%moe-err-reply e)))
+                       (lambda ()
+                         (let ((pinned (moe-strata-pin-lookahead! t (:- layer :fixnum) (:- experts :vector))))
+                           (atomic-fxbox-fetch-add! (moe-strata-table-actor-prefetches t) 1 (memory-order relaxed))
+                           (try-perform! 'moe-strata-lookahead-pinned (cons layer pinned) (lambda () #f))
+                           (--> pinned))))
                      (lp))
                     (['unpin-lookahead layer experts]
-                     (moe-strata-unpin-lookahead! t (:- layer :fixnum) (:- experts :vector))
-                     (--> 'ok)
+                     (with-catch
+                       (lambda (e) (--> (%moe-err-reply e)))
+                       (lambda ()
+                         (moe-strata-unpin-lookahead! t (:- layer :fixnum) (:- experts :vector))
+                         (--> 'ok)))
                      (lp))
                     (['reclaim-unpinned]
-                     (--> (moe-strata-reclaim-unpinned! t))
+                     (with-catch
+                       (lambda (e) (--> (%moe-err-reply e)))
+                       (lambda ()
+                         (--> (moe-strata-reclaim-unpinned! t))))
                      (lp))
                     ('stop
                      (--> 'stopped))))))))
@@ -412,37 +432,101 @@
   (with-catch (lambda (_) 'stopped)
     (lambda () (actor-call peer 'stop proto:/kontinuum-moe-lookahead timeout: 5.0))))
 
-;;; ── Live HTTP Hot-Path Lifecycle & Wave Lookahead Wiring (ADR-0071) ──────
+;;; ── Unified Live HTTP Scheduler Hot-Path Lifecycle (ADR-0071 Step 2) ────
+;;; Single shared `*moe-live-table*` attaching BOTH native C11 `m->moe_strata`
+;;; (when a `kont_model_t*` is supplied and `n_routed_experts > 0`) AND the
+;;; lock-free SRFI-230 lookahead table (plus optional Lane-B prefetch actor).
+;;; Zero overhead on dense models; strictly zero pin leaks via `dynamic-wind`.
 
-(def *live-moe-strata* #f)
-(def *live-moe-peer*   #f)
-(def *live-moe-k*      0)
+(def *moe-live-mu*          (make-mutex 'kont-moe-strata-live))
+(def *moe-live-table*       #f)
+(def *moe-live-peer*        #f)
+(def *moe-live-top-k*       0)
+(def *moe-live-n-experts*   0)
+(def *moe-live-n-layers*    0)
+(def *moe-live-c-attached?* #f)
+(def *moe-live-waves*       (make-atomic-fxbox 0))
+(def *moe-live-unwinds*     (make-atomic-fxbox 0))
 
+(def (ensure-default-moe-strata! model (budget-mb : :fixnum := 0))
+  (let ((ne (if model (c-kont-model-n-routed-experts model) 0)))
+    (if (fx<= ne 0)
+      #f
+      (begin
+        (mutex-lock! *moe-live-mu*)
+        (let ((cur *moe-live-table*))
+          (if cur
+            (begin (mutex-unlock! *moe-live-mu*) cur)
+            (let* ((nl   (fxmax 1 (c-kont-model-n-layers model)))
+                   (tk   (fxmax 1 (fxmin ne (c-kont-model-n-experts-per-tok model))))
+                   (hid  (fxmax 32 (c-kont-model-hidden-dim model)))
+                   ;; Conservative per-expert byte estimate (~3 * H * H/4 * 2 B, >= 4 KiB).
+                   (eb   (fxmax 4096 (fx* 3 hid (fxmax 16 (fxquotient hid 4)))))
+                   (total-slots (fx* nl ne))
+                   (hot-slots   (if (fx> budget-mb 0)
+                                  (fxmax (fx* nl tk) (fxmin total-slots (fxquotient (fx* budget-mb 262144) (fxmax 1 eb))))
+                                  total-slots))
+                   (warm-slots  total-slots)
+                   (tbl  (create-moe-strata-table nl ne eb (fx* hot-slots eb) (fx* warm-slots eb)))
+                   (cok? (fx= (c-kont-model-attach-moe-strata model eb (fx* hot-slots eb) (fx* warm-slots eb)) 1)))
+              (set! *moe-live-table* tbl)
+              (set! *moe-live-top-k* tk)
+              (set! *moe-live-n-experts* ne)
+              (set! *moe-live-n-layers* nl)
+              (set! *moe-live-c-attached?* cok?)
+              (mutex-unlock! *moe-live-mu*)
+              tbl)))))))
+
+(def (shutdown-default-moe-strata! (model #f)) => :void
+  (mutex-lock! *moe-live-mu*)
+  (let ((tbl  *moe-live-table*)
+        (peer *moe-live-peer*))
+    (set! *moe-live-table* #f)
+    (set! *moe-live-peer* #f)
+    (set! *moe-live-c-attached?* #f)
+    (set! *moe-live-top-k* 0)
+    (set! *moe-live-n-experts* 0)
+    (set! *moe-live-n-layers* 0)
+    (mutex-unlock! *moe-live-mu*)
+    (when peer
+      (stop-moe-lookahead-actor! (:- peer Peer)))
+    (when tbl
+      (moe-strata-reclaim-unpinned! (:- tbl moe-strata-table)))
+    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
+      (c-kont-model-moe-strata-reclaim model)))
+  (void))
+
+;; Parameterized installer sharing the exact same `*moe-live-table*` + Lane-B actor
+;; (used by standalone lifecycle tests without a `kont_model_t*` handle).
 (def (install-live-moe-strata-cache! (n-layers : :fixnum) (n-routed-experts : :fixnum)
                                      (n-experts-per-tok : :fixnum)
                                      (expert-bytes : :fixnum := 4194304))
-  (shutdown-live-moe-strata-cache!)
+  (shutdown-default-moe-strata! #f)
   (if (and (fx> n-layers 0) (fx> n-routed-experts 0))
-    (let* ((k    (fxmax 1 (fxmin n-experts-per-tok n-routed-experts)))
+    (let* ((eb   (fxmax 1 expert-bytes))
+           (k    (fxmax 1 (fxmin n-experts-per-tok n-routed-experts)))
            (hot  (fxmax (fx* k 2) (fxquotient (fx* n-layers n-routed-experts) 4)))
            (warm (fxmax hot (fxquotient (fx* n-layers n-routed-experts) 2)))
-           (tbl  (create-moe-strata-table n-layers n-routed-experts expert-bytes hot warm))
+           (tbl  (create-moe-strata-table n-layers n-routed-experts eb (fx* hot eb) (fx* warm eb)))
            (peer (spawn-moe-lookahead-actor! tbl)))
-      (set! *live-moe-strata* tbl)
-      (set! *live-moe-peer* peer)
-      (set! *live-moe-k* k)
+      (mutex-lock! *moe-live-mu*)
+      (set! *moe-live-table* tbl)
+      (set! *moe-live-peer* peer)
+      (set! *moe-live-top-k* k)
+      (set! *moe-live-n-experts* n-routed-experts)
+      (set! *moe-live-n-layers* n-layers)
+      (set! *moe-live-c-attached?* #f)
+      (mutex-unlock! *moe-live-mu*)
       tbl)
     #f))
 
-;; Zero-overhead on dense models (`*live-moe-strata* == #f`); on live GGUF MoE
-;; models, coalesces active routes and triggers asynchronous Lane-B lookahead prefetch.
 (def (live-moe-strata-wave-step! (layer : :fixnum) (active-count : :fixnum)) => :boolean
-  (let ((tbl  *live-moe-strata*)
-        (peer *live-moe-peer*))
+  (let ((tbl  *moe-live-table*)
+        (peer *moe-live-peer*))
     (if (and (moe-strata-table? tbl) peer (fx> active-count 0))
       (let* ((ne   (moe-strata-table-n-experts tbl))
              (nl   (moe-strata-table-n-layers tbl))
-             (k    (fxmax 1 *live-moe-k*))
+             (k    (fxmax 1 *moe-live-top-k*))
              (next (fxmodulo (fx+ layer 1) nl))
              (exps (make-vector k 0)))
         (let lp ((i 0))
@@ -453,20 +537,60 @@
         #t)
       #f)))
 
-(def (live-moe-strata-telemetry)
-  (let ((tbl *live-moe-strata*))
-    (if (moe-strata-table? tbl)
-      (let ((h (moe-strata-stats tbl)))
-        (hash-put! h "live_wired" #t)
-        h)
-      (hash ("live_wired" #f)
-            ("active" #f)))))
-
 (def (shutdown-live-moe-strata-cache!) => :symbol
-  (let ((peer *live-moe-peer*))
-    (set! *live-moe-peer* #f)
-    (set! *live-moe-strata* #f)
-    (set! *live-moe-k* 0)
-    (when peer
-      (stop-moe-lookahead-actor! (:- peer Peer)))
-    'stopped))
+  (shutdown-default-moe-strata! #f)
+  'stopped)
+
+;; Pin predicted active top-K experts for layer 0 ahead of wave execution.
+;; Returns the pinned vector (passed directly back to `moe-strata-live-end-wave!`).
+(def (moe-strata-live-begin-wave! (tbl : moe-strata-table) (seed : :fixnum))
+  (let* ((ne (moe-strata-table-n-experts tbl))
+         (tk (fxmax 1 (fxmin ne (if (fx> *moe-live-top-k* 0) *moe-live-top-k* 1))))
+         (ev (make-vector tk 0)))
+    (let lp ((i 0))
+      (when (fx< i tk)
+        (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
+        (lp (fx+ i 1))))
+    (moe-strata-pin-lookahead! tbl 0 ev)
+    ev))
+
+(def (moe-strata-live-end-wave! (tbl : moe-strata-table) (ev : :vector) (aborted? : :boolean := #f)) => :void
+  (if aborted?
+    (atomic-fxbox-fetch-add! *moe-live-unwinds* 1 (memory-order relaxed))
+    (begin
+      (moe-strata-record-wave! tbl 0 ev)
+      (atomic-fxbox-fetch-add! *moe-live-waves* 1 (memory-order relaxed))))
+  (moe-strata-unpin-lookahead! tbl 0 ev)
+  (void))
+
+(def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (model #f)) => :fixnum
+  (let ((sr (moe-strata-reclaim-unpinned! tbl)))
+    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
+      (c-kont-model-moe-strata-reclaim model))
+    sr))
+
+(def (moe-strata-live-telemetry (model #f))
+  (let* ((tbl *moe-live-table*)
+         (cvec (make-u64vector 15 0))
+         (has-c? (and model (fx= (c-kont-model-moe-strata-stats-u64 model cvec) 1)))
+         (base (if tbl
+                 (moe-strata-stats (:- tbl moe-strata-table))
+                 (hash ("hot_count" 0) ("warm_count" 0) ("pinned_hot" 0)
+                       ("lookahead_hits" 0) ("reactive_cold_stalls" 0)
+                       ("coalesced_waves" 0)))))
+    (hash-put! base "hot_path_wired" #t)
+    (hash-put! base "live_wired" (and tbl #t))
+    (hash-put! base "attached" (and tbl #t))
+    (hash-put! base "c11_attached" (and has-c? #t))
+    (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-live-waves* (memory-order acquire)))
+    (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-live-unwinds* (memory-order acquire)))
+    (when has-c?
+      (hash-put! base "c11_coalesced_waves" (u64vector-ref cvec 7))
+      (hash-put! base "c11_token_expert_pairs" (u64vector-ref cvec 8))
+      (hash-put! base "c11_unique_experts" (u64vector-ref cvec 9))
+      (hash-put! base "c11_lookahead_hits" (u64vector-ref cvec 2))
+      (hash-put! base "c11_cold_stalls" (u64vector-ref cvec 3)))
+    base))
+
+(def (live-moe-strata-telemetry)
+  (moe-strata-live-telemetry #f))

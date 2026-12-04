@@ -398,18 +398,121 @@
                                 (finish-fn st r res)
                                 (cm (fx+ i 1) (remove-req-eq r act))))))))))))))))))
 
-;;; Public Stage XVII-1 entry point: coalesces `R >= 2` concurrent `Looped T=3`
-;;; requests into budget-aware `B = sum(1 + dlen_i)` waves; cleanly delegates
-;;; non-looped (`dynamic`) or single-request waves to `run-multi-actor-spec-batch!`.
+;;; Stage XXI-2 (ADR-0071 Step 2): Coalesced Mixed-Depth `T=1 <-> T=target` wave
+;;; for `R >= 2` concurrent requests in `mode="dynamic"`. Easy tokens exit at `T=1`
+;;; (`-33.3%` layers); only low-confidence hard tokens restore Coda SSM and run ONE
+;;; coalesced `RESUME_CORE1` pass (`-41.7%` skip). Fail-closed `-2` terminates chunk.
+(def (%run-coalesced-mixed-depth-chunk! (st : server-state)
+                                        (chunk : :list)
+                                        (active : :list)
+                                        (eos : :fixnum)
+                                        (finish-fn : :procedure))
+  (using (s st :- server-state)
+    (let* ((k        (length chunk))
+           (reqs     (list->vector chunk))
+           (out-toks (make-s32vector k -1))
+           (out-used (make-u32vector k 0))
+           (out-mgs  (make-f32vector k 0.0))
+           (tp       (self-spec-target-passes))
+           (push-ok? #t))
+      (c-kont-batch-reset s.bctx)
+      (let plp ((i 0))
+        (when (and push-ok? (fx< i k))
+          (using (rq (:- (vector-ref reqs i) gen-req) :- gen-req)
+            (let ((cpos (fx+ rq.plen rq.decode-step -1)))
+              (if (or (not rq.seq) (fx>= cpos s.max-seq-len)
+                      (fx< (c-kont-batch-push-unmasked s.bctx rq.seq cpos rq.last-tok) 0))
+                (set! push-ok? #f))))
+          (plp (fx+ i 1))))
+      (if (not push-ok?)
+        (values active #f)
+        (let* ((t0 (now-s))
+               (rc (c-kont-engine-mixed-depth-batch-s32
+                     s.engine s.bctx #f tp
+                     (self-spec-margin) (self-spec-prob)
+                     s.deterministic-gemm out-toks out-used out-mgs))
+               (ms (* (- (now-s) t0) 1000.0)))
+          (cond
+           ((fx= rc -2)
+            ;; BUG F fail-closed custody: in-place SSM mutated before fault -> terminate 'oom.
+            (let olp ((i 0 :- :fixnum) (act active :- :list))
+              (if (fx>= i k)
+                (values act #t)
+                (let ((r (:- (vector-ref reqs i) gen-req)))
+                  (finish-fn st r 'oom)
+                  (olp (fx+ i 1) (remove-req-eq r act))))))
+           ((not (fx= rc k))
+            (values active #f))
+           (else
+            (record-coalesced-self-spec-wave! k)
+            (let ((n-t1 0) (n-t3 0) (n-esc 0))
+              (let clp ((i 0 :- :fixnum) (act active :- :list))
+                (if (fx>= i k)
+                  (begin
+                    (record-dynamic-depth-stats! n-t1 n-t3 n-esc)
+                    (values act #t))
+                  (let* ((r  (:- (vector-ref reqs i) gen-req))
+                         (nt (s32vector-ref out-toks i))
+                         (up (u32vector-ref out-used i)))
+                    (if (fx> up 1)
+                      (begin (set! n-t3 (fx+ n-t3 1)) (set! n-esc (fx+ n-esc 1)))
+                      (set! n-t1 (fx+ n-t1 1)))
+                    (using (rq r :- gen-req)
+                      (set! rq.decode-ms (+ rq.decode-ms ms))
+                      (cond
+                       ((fx< nt 0)
+                        (finish-fn st r 'oom)
+                        (clp (fx+ i 1) (remove-req-eq r act)))
+                       ((fx= nt eos)
+                        (finish-fn st r 'stop)
+                        (clp (fx+ i 1) (remove-req-eq r act)))
+                       (else
+                        (set! rq.gen-ids (cons nt rq.gen-ids))
+                        (set! rq.last-tok nt)
+                        (set! rq.decode-step (fx+ rq.decode-step 1))
+                        (when rq.stream? (smp-post-emit-token! s r nt))
+                        (if (fx>= rq.decode-step rq.max-tokens)
+                          (begin
+                            (finish-fn st r 'length)
+                            (clp (fx+ i 1) (remove-req-eq r act)))
+                          (begin
+                            (maybe-publish-stream-chunk! r)
+                            (clp (fx+ i 1) act)))))))))))))))))
+
+;;; Public Stage XVII-1 / XXI-2 entry point: coalesces `R >= 2` concurrent `Looped T=3`
+;;; (`mode="looped"`) AND mixed-depth `T=1 <-> T=3` (`mode="dynamic"`) waves; delegates
+;;; single-request or `mode="tree"` waves to `run-multi-actor-spec-batch!`.
 (def (run-coalesced-multi-actor-spec-batch! (st : server-state)
                                             (elig : :list)
                                             (active : :list)
                                             (eos : :fixnum)
                                             (finish-fn : :procedure))
   => :list
-  (let ((n (length elig)))
-    (if (or (fx< n 2) (not (string=? (self-spec-mode) "looped")))
-      (run-multi-actor-spec-batch! st elig active eos finish-fn)
+  (let ((n (length elig))
+        (md (self-spec-mode)))
+    (cond
+     ((and (fx>= n 2) (string=? md "dynamic"))
+      (using (s st :- server-state)
+        (let ((lim (fxmax 2 (fxmin 32 s.max-batch))))
+          (let dlp ((rem elig :- :list) (act active :- :list))
+            => :list
+            (if (null? rem)
+              act
+              (let take-d ((xs rem :- :list) (c lim :- :fixnum) (acc '() :- :list))
+                => :list
+                (if (or (null? xs) (fx<= c 0))
+                  (let ((ch (reverse acc)))
+                    (if (fx< (length ch) 2)
+                      (dlp xs (run-multi-actor-spec-batch! st ch act eos finish-fn))
+                      (let-values (((act2 ok?) (%run-coalesced-mixed-depth-chunk! st ch act eos finish-fn)))
+                        (let ((act2-list (:- act2 :list)))
+                          (if ok?
+                            (dlp xs act2-list)
+                            (dlp xs (run-multi-actor-spec-batch! st ch act2-list eos finish-fn)))))))
+                  (take-d (cdr xs) (fx- c 1) (cons (car xs) acc)))))))))
+     ((or (fx< n 2) (not (string=? md "looped")))
+      (run-multi-actor-spec-batch! st elig active eos finish-fn))
+     (else
       (using (s st :- server-state)
         (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
                (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
@@ -460,4 +563,4 @@
                                   (lp xs (run-multi-actor-spec-batch! st chunk act2-list eos finish-fn)))))))
                         (take-c (cdr xs) (fx- cnt 1)
                                 (if head-shared? (fx- sh-left 1) sh-left)
-                                (cons (car xs) acc))))))))))))))
+                                (cons (car xs) acc)))))))))))))))

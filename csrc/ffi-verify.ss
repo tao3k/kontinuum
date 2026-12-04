@@ -170,6 +170,7 @@
     (c-kont-verify-speculative-cow-parity   (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity")
     (c-kont-verify-speculative-tree-cow-parity (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity")
     (c-kont-verify-spec-frontier-0ulp       (nonnull-char-string) int32 "kont_verify_spec_frontier_0ulp")
+    (c-kont-verify-spec-frontier-step2-0ulp (nonnull-char-string) int32 "kont_verify_spec_frontier_step2_0ulp")
     (c-kont-verify-fused-swiglu-0ulp        (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp")
     (c-kont-verify-fused-qkv-0ulp           (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp")
     (c-kont-verify-q4-lm-head-vec4-0ulp     (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp")

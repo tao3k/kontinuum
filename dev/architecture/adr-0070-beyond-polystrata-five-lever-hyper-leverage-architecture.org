@@ -7,18 +7,17 @@
 While all five tracks below are implemented and verified by unit, C11, Metal,
 and formal suites, agents MUST NOT assume they are all executing on the live
 HTTP request hot path yet:
-- =LIVE_HTTP_WIRED= (wired in *ADR-0071 Step 1 / Stage XXI-1*): =server/dual-slot-pipeline.ss=
-  (zero-hop SRFI-230 atomic CAS hooks driven on Prefill Slot 0 & Decode Slot 1 in
-  =server/scheduler-core.ss= with =dynamic-wind= unwind & BUG D state-guard fixes).
+- =LIVE_HTTP_WIRED= (wired in *ADR-0071 Steps 1--2 / Stages XXI-1 & XXI-2*):
+  =server/dual-slot-pipeline.ss= (Prefill Slot 0 / Decode Slot 1 SRFI-230 atomic CAS
+  in =server/scheduler-core.ss=, BUG D/D2 closed) and =server/moe-strata-cache.ss=
+  (live C11 =m->moe_strata= + SRFI-230 pin/unpin/idle-reclaim in =server/scheduler-core.ss=
+  for =n_routed_experts > 0=, exposed in =/metrics=, BUG G actor survival closed).
 - =METRICS_ONLY_WIRED= (imported only by =server/metrics-routes.ss= and unit tests;
   NOT called by =server/scheduler-core.ss=): =server/pareto-kdt-governor.ss=
   (live wiring scheduled in *ADR-0071 Step 3*).
-- =ORPHAN_FROM_SERVER_BIN= (0 imports from =server/= or =bin/=; C11 =mla_moe.c=
-  wired for C-level verification): =server/moe-strata-cache.ss= (live Metal/CUDA
-  GGUF MoE HTTP wiring scheduled in *ADR-0071 Step 2*).
-- =mode="tree"= in =server/self-spec.ss=: currently invokes only
-  =c-kont-lineage-pool-propose-tree-s32= (returns empty on cold prompts); cold
-  multi-branch drafting is scheduled via pluggable =DraftProvider= (*ADR-0071 Step 2*).
+- =mode="tree"= in =server/self-spec.ss=: upgraded in *ADR-0071 Step 2 / Stage XXI-2*
+  to pluggable =server/draft-provider.ss= (=LineageSuffix= -> =ExternalTinyDraft=/=MTPHead=
+  -> cold zero-extra-RAM =SelfSpecTopKTree= from =T=1= logits; exact draft count, BUG E closed).
   Legacy =spec_tree.c= / =spec_tree_verify.c= (along with =speculative.c=, =spec_batch.c=,
   =looped_self_spec.c=, =looped_self_spec_batch.c=) were physically deleted and consolidated
   into unified =csrc/core/spec_frontier*.c= (*ADR-0071 Step 1 / Stage XXI-1*).

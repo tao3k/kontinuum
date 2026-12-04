@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
+smp_build_max_heap := env_var_or_default("KONTINUUM_BUILD_MAX_HEAP", "6G")
 
 # Incrementally compile True-SMP FFI + server library bundle without relinking
 # the full `kontinuum-serve` executable (used by `test-server-unit`).
@@ -12,7 +13,7 @@ build-serve-libs: build-native-lib build-smp-upstream
     @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec sh -c 'for f; do if grep -q -- "-rpath" "$f" 2>/dev/null; then rm -f "$f"; fi; done' _ {} +; fi
     KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-serve-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ gerbil_max_heap }}" dev/build-smp-serve.ss --libs-only
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" dev/build-smp-serve.ss --libs-only
 
 # Compile the OpenAI HTTP/SSE True-SMP inference server binary incrementally via official
 # Gerbil v0.19 `:std/make` (ADR-0014 & ADR-0021 Stage 21C), linking directly against
@@ -27,7 +28,7 @@ build-serve: build-native-lib build-smp-upstream
     @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec sh -c 'for f; do if grep -q -- "-rpath" "$f" 2>/dev/null; then rm -f "$f"; fi; done' _ {} +; fi
     KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-serve-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ gerbil_max_heap }}" dev/build-smp-serve.ss
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" dev/build-smp-serve.ss
 
 # Diagnostic parallel debug build for inspecting `link-executable` / compiler steps
 # WITHOUT ever disabling parallel separate-object compilation (`parallelize: #t`).

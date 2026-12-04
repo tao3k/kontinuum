@@ -463,6 +463,7 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
         }
         kont_batch_reset(bc);
         if (kont_batch_push(bc, seq, cur_pos, cur_tok, mask) < 0) {
+            (void)kont_batch_advise_looped_coda_idle(bc);
             (void)kont_model_set_loop_passes(m, orig_passes);
             return -1;
         }
@@ -470,8 +471,10 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
         int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 3);
         bc->looped_stage_mode = 0u;
         if (ran != 1) {
+            /* BUG F fix (ADR-0071 Step 2): in-place seq already mutated -> fatal -2 + advise! */
+            (void)kont_batch_advise_looped_coda_idle(bc);
             (void)kont_model_set_loop_passes(m, orig_passes);
-            return -1;
+            return -2;
         }
         int32_t top1 = kont_batch_result_token(bc, 0u);
         float p1 = 1.0f, margin = 64.0f, ent = 0.0f;
@@ -486,22 +489,23 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
             if (out_escalated)   *out_escalated   = 0u;
             return 1;
         }
-        /* Escalate in-place: restore ONLY Coda SSM, run 56L RESUME_CORE1 (-41.7% compute)! */
-        if (!kont_hybrid_ssm_restore_coda_slots(m, seq, cur_pos, bc) ||
-            !kont_model_set_loop_passes(m, target_passes)) {
+        /* Escalate in-place: restore ONLY Coda SSM, advise backup idle, run 56L RESUME_CORE1! */
+        int rest_ok = kont_hybrid_ssm_restore_coda_slots(m, seq, cur_pos, bc);
+        (void)kont_batch_advise_looped_coda_idle(bc);
+        if (!rest_ok || !kont_model_set_loop_passes(m, target_passes)) {
             (void)kont_model_set_loop_passes(m, orig_passes);
-            return -1;
+            return -2;
         }
         kont_batch_reset(bc);
         if (kont_batch_push(bc, seq, cur_pos, cur_tok, mask) < 0) {
             (void)kont_model_set_loop_passes(m, orig_passes);
-            return -1;
+            return -2;
         }
         bc->looped_stage_mode = 2u; /* RESUME_CORE1 directly from bc->looped_{anchor,core0}_buf */
         ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
         bc->looped_stage_mode = 0u;
         (void)kont_model_set_loop_passes(m, orig_passes);
-        if (ran != 1) return -1;
+        if (ran != 1) return -2;
         out_tokens[0] = kont_batch_result_token(bc, 0u);
         if (out_used_passes) *out_used_passes = target_passes;
         if (out_escalated)   *out_escalated   = 1u;
@@ -626,4 +630,54 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
     if (out_used_passes) *out_used_passes = target_passes;
     if (out_escalated)   *out_escalated   = 1u;
     return acc;
+}
+
+int32_t kont_engine_row_topk_tokens(const kont_engine_t *eng, uint32_t row, uint32_t k,
+                                    int32_t *out_ids, float *out_probs) {
+    if (!eng || !out_ids || k == 0u) return 0;
+    const kont_model_t *m = kont_engine_model(eng);
+    const float *logits = kont_engine_batch_logits_ptr(eng, row);
+    if (!m || !logits || m->vocab_size == 0u) return 0;
+    const uint32_t V = m->vocab_size;
+    uint32_t want = k;
+    if (want > 16u) want = 16u;
+    if (want > V)   want = V;
+    int32_t ids[16];
+    float   vals[16];
+    uint32_t have = 0u;
+    float max_v = -FLT_MAX;
+    for (uint32_t v = 0u; v < V; ++v) {
+        float lv = logits[v];
+        if (lv != lv) continue; /* skip NaN deterministically */
+        if (lv > max_v) max_v = lv;
+        /* Strict `>` keeps smaller token ID first on exact FP32 ties (0-ULP deterministic). */
+        if (have < want || lv > vals[have - 1u]) {
+            uint32_t pos = have;
+            if (pos < want) {
+                have++;
+            } else {
+                pos = want - 1u;
+            }
+            while (pos > 0u && lv > vals[pos - 1u]) {
+                vals[pos] = vals[pos - 1u];
+                ids[pos]  = ids[pos - 1u];
+                pos--;
+            }
+            vals[pos] = lv;
+            ids[pos]  = (int32_t)v;
+        }
+    }
+    double denom = 0.0;
+    if (out_probs && have > 0u) {
+        for (uint32_t v = 0u; v < V; ++v) {
+            float lv = logits[v];
+            if (lv == lv) denom += exp((double)(lv - max_v));
+        }
+        if (denom <= 0.0) denom = 1.0;
+    }
+    for (uint32_t i = 0u; i < have; ++i) {
+        out_ids[i] = ids[i];
+        if (out_probs) out_probs[i] = (float)(exp((double)(vals[i] - max_v)) / denom);
+    }
+    return (int32_t)have;
 }

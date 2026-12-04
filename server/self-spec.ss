@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-tree-actors
+        :tao3k/kontinuum/server/draft-provider
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation)
@@ -42,6 +43,9 @@
         configure-self-spec!
         self-spec-mode
         self-spec-window
+        self-spec-margin
+        self-spec-prob
+        record-dynamic-depth-stats!
         compute-solo-lineage-cap
         remove-req-eq
         self-spec-target-passes
@@ -169,7 +173,23 @@
   (void))
 
 (def (self-spec-window) => :fixnum %self-spec-window)
+(def (self-spec-margin) => :flonum %self-spec-margin)
+(def (self-spec-prob)   => :flonum %self-spec-prob)
 (def (self-spec-target-passes) => :fixnum %self-spec-target-passes)
+
+(def (record-dynamic-depth-stats! (n-t1 : :fixnum) (n-t3 : :fixnum) (n-esc : :fixnum)) => :void
+  (let ((tot (fx+ n-t1 n-t3)))
+    (when (fx> tot 0)
+      (atomic-fxbox-fetch-add! %ss-waves 1 (memory-order relaxed))
+      (atomic-fxbox-fetch-add! %ss-actor-waves 1 (memory-order relaxed))
+      (atomic-fxbox-fetch-add! %ss-emitted tot (memory-order relaxed)))
+    (when (fx> n-t1 0)
+      (atomic-fxbox-fetch-add! %dd-t1-toks n-t1 (memory-order relaxed)))
+    (when (fx> n-t3 0)
+      (atomic-fxbox-fetch-add! %dd-t3-toks n-t3 (memory-order relaxed)))
+    (when (fx> n-esc 0)
+      (atomic-fxbox-fetch-add! %dd-escalations n-esc (memory-order relaxed))))
+  (void))
 
 (def (record-coalesced-self-spec-wave! (rows : :fixnum)) => :void
   (atomic-fxbox-fetch-add! %ss-coalesced-waves 1 (memory-order relaxed))
@@ -339,57 +359,44 @@
        ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
        ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
        ((string=? %self-spec-mode "tree")
-        ;; Stage XIX-1B (ADR-0070): Zero-Clone Depth-Parallel Parent-Indexed Spec-Tree
-        ;; over multi-branch 0-ms Lineage proposals + SRFI-230 frontier + SRFI-226 effects.
-        (let* ((max-w (fxmin 7 (fxmax 1 (fxmin %self-spec-window rem-cap))))
-               (btoks (make-s32vector (fx* 3 8) 0))
-               (blens (make-u32vector 3 0))
-               (nb (let-values (((hbuf hlen) (get-req-history-s32! req)))
-                     (if (fx> hlen 1)
-                       (c-kont-lineage-pool-propose-tree-s32
-                         (ensure-lineage-pool!) (req-lineage-key req)
-                         hbuf hlen max-w 2 3 btoks blens)
-                       0)))
-               (f (create-spec-tree-frontier r.last-tok 24)))
-          (let blp ((b 0))
-            (when (fx< b nb)
-              (let ((bl (fxmin max-w (u32vector-ref blens b))))
-                (let dlp ((d 0) (par 0))
-                  (when (and (fx< d bl) (fx>= par 0))
-                    (let ((nid (spec-tree-atomic-append! f par (s32vector-ref btoks (fx+ (fx* b max-w) d)))))
-                      (dlp (fx+ d 1) nid)))))
-              (blp (fx+ b 1))))
-          (let* ((max-d (spec-tree-finalize! f))
-                 (_ (try-perform! 'spec-tree-ready (cons nb max-d) (lambda () #f)))
-                 (pf-comp (if has-coda?
-                            (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
-                                          (lambda () (submit-cold-layer-prefetch! s.engine coda-lo n-layers)))
-                            #f))
-                 (_ (begin
-                      (fx-counter-add! c.yields 1)
-                      (try-perform! 'spec-slice-yield
-                                    (vector c.actor-id 'tree-pre-verify cur-pos max-w pf-comp)
-                                    (lambda () 'inline))))
-                 (t0 (now-s)))
-            (let-values (((acc _win _lin)
-                          (spec-tree-verify-frontier! s.engine s.bctx r.seq cur-pos f det c.acc-buf)))
-              (let ((ms (* (- (now-s) t0) 1000.0)))
-                (when (Completion? pf-comp) (completion-wait! pf-comp))
-                (when has-coda?
-                  (try-perform! 'spec-coda-evict (vector s.engine coda-lo n-layers)
-                                (lambda ()
-                                  (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
-                                    (when (Completion? ev) (completion-wait! ev))
-                                    'evicted))))
-                (set! r.spec-verify-ms (+ r.spec-verify-ms ms))
-                (if (fx< acc 1)
-                  'oom
-                  (let ((hits (fxmax 0 (fx- acc 1))))
-                    (record-self-spec-req-stats! st (fxmax hits max-w) hits acc)
-                    (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
-                      (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
-                      (when (eq? res 'continue) (maybe-publish-stream-chunk! r))
-                      res))))))))
+        ;; Stage XXI-2 (ADR-0071 Step 2): Pluggable `DraftProvider` chain
+        ;; (`LineageSuffix` -> `ExternalTinyDraft`/`MTPHead` -> cold `SelfSpecTopKTree`)
+        ;; replacing the legacy Lineage-only cold stub, with exact draft count (BUG E fix).
+        (let ((max-w (fxmin 7 (fxmax 0 (fxmin %self-spec-window rem-cap)))))
+          (let-values (((f nb exact-dr _prov-id)
+                        (draft-provider-propose-frontier! st req cur-pos max-w eos det 3)))
+            (let* ((max-d (spec-tree-finalize! f))
+                   (_ (try-perform! 'spec-tree-ready (cons nb max-d) (lambda () #f)))
+                   (pf-comp (if has-coda?
+                              (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
+                                            (lambda () (submit-cold-layer-prefetch! s.engine coda-lo n-layers)))
+                              #f))
+                   (_ (begin
+                        (fx-counter-add! c.yields 1)
+                        (try-perform! 'spec-slice-yield
+                                      (vector c.actor-id 'tree-pre-verify cur-pos exact-dr pf-comp)
+                                      (lambda () 'inline))))
+                   (t0 (now-s)))
+              (let-values (((acc _win _lin)
+                            (spec-tree-verify-frontier! s.engine s.bctx r.seq cur-pos f det c.acc-buf)))
+                (let ((ms (* (- (now-s) t0) 1000.0)))
+                  (when (Completion? pf-comp) (completion-wait! pf-comp))
+                  (when has-coda?
+                    (try-perform! 'spec-coda-evict (vector s.engine coda-lo n-layers)
+                                  (lambda ()
+                                    (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
+                                      (when (Completion? ev) (completion-wait! ev))
+                                      'evicted))))
+                  (set! r.spec-verify-ms (+ r.spec-verify-ms ms))
+                  (if (fx< acc 1)
+                    'oom
+                    (let ((hits (fxmax 0 (fx- acc 1))))
+                      ;; BUG E fix: record exact proposed draft node count (`0` on root-only).
+                      (record-self-spec-req-stats! st exact-dr hits acc)
+                      (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
+                        (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
+                        (when (eq? res 'continue) (maybe-publish-stream-chunk! r))
+                        res)))))))))
        ((string=? %self-spec-mode "dynamic")
         (let* ((win (fxmin %self-spec-window (fxmax 1 (fx+ rem-cap 1))))
                (pf-comp

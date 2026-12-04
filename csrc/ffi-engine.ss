@@ -123,6 +123,10 @@
     }"
     "static int32_t kont_lineage_pool_propose_tree_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32) {
       return kont_lineage_pool_propose_tree(p, key, ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)), hlen, max_w, min_n, max_b, ___CAST(int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR)), NULL);
+    }"
+    "static int32_t kont_model_moe_strata_stats_u64_shim(const kont_model_t *m, ___SCMOBJ out_u64) {
+      if (___U64VECTORSIZE(out_u64) < 15) return 0;
+      return kont_model_moe_strata_stats_flat(m, ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR)));
     }")
   (internal
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
@@ -154,6 +158,9 @@
     (c-kont-model-create-gqa-moe   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_gqa_moe")
     (c-kont-model-set-mla-sparse-topk-blocks (kont_model_t* unsigned-int32) int32 "kont_model_set_mla_sparse_topk_blocks")
     (c-kont-model-set-moe-routing-kind       (kont_model_t* unsigned-int32) int32 "kont_model_set_moe_routing_kind")
+    (c-kont-model-attach-moe-strata          (kont_model_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_attach_moe_strata")
+    (c-kont-model-moe-strata-reclaim         (kont_model_t*) unsigned-int32 "kont_model_moe_strata_reclaim")
+    (c-kont-model-moe-strata-stats-u64       (kont_model_t* scheme-object) int32 "kont_model_moe_strata_stats_u64_shim")
     (c-kont-model-prefix-align-pos           (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_prefix_align_pos")
     (c-kont-model-prefix-keep-blocks         (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_keep_blocks")
     (c-kont-model-prefix-publish-tokens      (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_publish_tokens")

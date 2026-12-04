@@ -425,3 +425,25 @@ int32_t kont_model_moe_strata_get_stats(const struct kont_model *m, kont_moe_str
     kont_moe_strata_get_stats(m->moe_strata, out);
     return 1;
 }
+
+int32_t kont_model_moe_strata_stats_flat(const struct kont_model *m, uint64_t *out_u64_15) {
+    if (!m || !m->moe_strata || !out_u64_15) return 0;
+    kont_moe_strata_stats_t st;
+    kont_moe_strata_get_stats(m->moe_strata, &st);
+    out_u64_15[0]  = st.lookahead_pins;
+    out_u64_15[1]  = st.lookahead_cold_prefetched;
+    out_u64_15[2]  = st.lookahead_hits;
+    out_u64_15[3]  = st.reactive_cold_stalls;
+    out_u64_15[4]  = st.evictions_hot_to_warm;
+    out_u64_15[5]  = st.evictions_to_cold;
+    out_u64_15[6]  = st.cas_retries;
+    out_u64_15[7]  = st.coalesced_waves;
+    out_u64_15[8]  = st.coalesced_token_expert_pairs;
+    out_u64_15[9]  = st.coalesced_unique_experts;
+    out_u64_15[10] = (uint64_t)st.hot_count;
+    out_u64_15[11] = (uint64_t)st.warm_count;
+    out_u64_15[12] = (uint64_t)st.pinned_hot;
+    out_u64_15[13] = st.hot_bytes;
+    out_u64_15[14] = st.warm_bytes;
+    return 1;
+}

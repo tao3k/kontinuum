@@ -740,7 +740,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
                                     (H % m->hadamard_block) == 0u);
     id<MTLBuffer> spec_tree_kv_buf = nil;
     if (bc->spec_tree_active) {
-        if (!ring_capture) return 0;
+        if (!ring_capture || m->ssm_state_mode != 0u || (m->ssm_head_k_dim == 128u && (kont_dag_metal_gdn_state_q8_allowed(&mc->active_dag, deterministic_gemm) || kont_dag_metal_gdn_state_f16_allowed(&mc->active_dag, deterministic_gemm)))) return 0;
         spec_tree_kv_buf = kont_metal_ensure_spec_tree_kv_buf(rt->device, ext, bc);
         if (!spec_tree_kv_buf) return 0;
     }

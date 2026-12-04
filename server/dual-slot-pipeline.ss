@@ -20,9 +20,8 @@
 
 (export +SLOT-IDLE+ +SLOT-PREP+ +SLOT-READY+ +SLOT-GPU-EXEC+ +SLOT-RETIRE+
         pipe-pack-word pipe-word-state pipe-word-slot pipe-word-epoch
-        dual-slot-pipeline create-dual-slot-pipeline
-        dual-slot-pipeline-lane-a-peer
-        dual-slot-pipeline-lane-b-peer
+        (struct-out dual-slot-pipeline)
+        create-dual-slot-pipeline
         dual-slot-pipeline-slot-state
         dual-slot-pipeline-epoch
         dual-slot-pipeline-telemetry

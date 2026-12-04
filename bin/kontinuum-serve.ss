@@ -356,7 +356,9 @@
                          (n (and s (string->number s))))
                     (if (real? n) (exact->inexact n) 0.70)))
          (self-spec-win (env-int "KONTINUUM_SELF_SPEC_WINDOW"
-                                 (if (string=? self-spec-req "looped") 4 1)))
+                                 (if (or (string=? self-spec-req "looped")
+                                         (string=? self-spec-req "tree"))
+                                   4 1)))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
          (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
@@ -397,8 +399,11 @@
            (_ (cond
                ((or (string=? self-spec-req "off") (string=? self-spec-req "auto"))
                 (configure-self-spec! "off" dd-margin dd-prob self-spec-win 1))
-               ((or (string=? self-spec-req "looped") (string=? self-spec-req "dynamic"))
-                (unless (fx> (c-kont-model-loop-max-passes model) 1)
+               ((or (string=? self-spec-req "looped")
+                    (string=? self-spec-req "dynamic")
+                    (string=? self-spec-req "tree"))
+                (when (and (not (string=? self-spec-req "tree"))
+                           (not (fx> (c-kont-model-loop-max-passes model) 1)))
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Fail-closed KONTINUUM_SELF_SPEC requires KONTINUUM_LOOP_OVERLAY with max_passes > 1"
@@ -408,7 +413,7 @@
                (else
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
-                (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic)"
+                (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic|tree)"
                        self-spec-req))))
            (model-name (resolve-model-identity model))
            (w-dtype (c-kont-model-weight-dtype model))
@@ -598,10 +603,7 @@
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
            (_ (ensure-default-dual-slot-pipeline!))
-           (_ (install-live-moe-strata-cache!
-                (c-kont-model-n-layers model)
-                (c-kont-model-n-routed-experts model)
-                (c-kont-model-n-experts-per-tok model)))
+           (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -661,7 +663,7 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
-      (shutdown-live-moe-strata-cache!)
+      (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)

@@ -19,6 +19,7 @@
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/spec-tree-actors
+        :tao3k/kontinuum/server/draft-provider
         :tao3k/kontinuum/server/dual-slot-pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)
@@ -253,4 +254,50 @@
     (test-case "Stage XXI-1 (ADR-0071 Step 1) Unified SpecFrontier Sparse S=4 + BUG A/B/C 0-ULP"
       (check (c-kont-verify-spec-frontier-0ulp "cpu") => 1)
       (when (fx> (c-kont-metal-available) 0)
-        (check (c-kont-verify-spec-frontier-0ulp "metal") => 1)))))
+        (check (c-kont-verify-spec-frontier-0ulp "metal") => 1)))
+
+    (test-case "Stage XXI-2 (ADR-0071 Step 2) DraftProvider, Mixed-Depth T=1<->T=3 & Live MoE Strata"
+      (check (c-kont-verify-spec-frontier-step2-0ulp "cpu") => 1)
+      (when (fx> (c-kont-metal-available) 0)
+        (check (c-kont-verify-spec-frontier-step2-0ulp "metal") => 1))
+      ;; Cold SelfSpecTopKTree produces non-trivial multi-branch SpecFrontier (zero extra RAM)
+      (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 16 16 4 "SSSA" 0 0 64 32 64 4 20261206))
+             (_ (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 4 3 4 4 4 8.0 1 0.5 0 8822) => 1))
+             (ar (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (eng (c-kont-engine-create (if (fx> (c-kont-metal-available) 0) "metal" "cpu") m ar 16 32))
+             (bc (c-kont-batch-ctx-create m 16 32))
+             (seq (c-kont-seq-create ar 16))
+             (f (create-spec-tree-frontier 7 16)))
+        (c-kont-batch-reset bc)
+        (c-kont-batch-push-unmasked bc seq 0 5)
+        (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
+        (let-values (((nb added) (propose-self-spec-topk-tree-frontier! eng m bc seq 1 7 3 3 -1 1 f)))
+          (check nb => 3)
+          (check added => 9) ;; 3 branches x depth 3 = 9 drafted nodes on a COLD prompt!
+          (check (spec-tree-finalize! f) => 3)
+          (check (c-kont-model-loop-passes m) => 3))
+        (c-kont-seq-release-all seq)
+        (check (c-kont-arena-live-blocks ar) => 0)
+        (c-kont-batch-ctx-destroy bc)
+        (c-kont-engine-destroy eng)
+        (c-kont-arena-destroy ar)
+        (c-kont-model-destroy m))
+      ;; BUG G: MoE lookahead actor handles bad message with error reply & stays alive!
+      (let* ((tbl (create-moe-strata-table 2 8 4096 (* 8 4096) (* 8 4096)))
+             (act (spawn-moe-lookahead-actor! tbl)))
+        (let ((bad (actor-call act ['prefetch-lookahead 'not-a-fixnum '#(0)]
+                               proto:/kontinuum-moe-lookahead timeout: 5.0)))
+          (check (and (pair? bad) (eq? (car bad) 'moe-strata-error)) => #t))
+        ;; Actor survived and serves next prefetch cleanly!
+        (check (actor-call act ['prefetch-lookahead 0 '#(1 2)]
+                           proto:/kontinuum-moe-lookahead timeout: 5.0) => 2)
+        (check (actor-call act ['unpin-lookahead 0 '#(1 2)]
+                           proto:/kontinuum-moe-lookahead timeout: 5.0) => 'ok)
+        (check (stop-moe-lookahead-actor! act) => 'stopped))
+      ;; External DraftProvider registration round-trip & live MoE telemetry flag
+      (let ((p (make-draft-provider 'tiny-ext 'external (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
+        (register-external-draft-provider! p)
+        (check (hash-ref (draft-provider-telemetry) "external_registered") => "tiny-ext")
+        (unregister-external-draft-provider!)
+        (check (hash-ref (draft-provider-telemetry) "external_registered") => #f))
+      (check (hash-ref (moe-strata-live-telemetry #f) "hot_path_wired") => #t))))

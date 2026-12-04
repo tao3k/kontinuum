@@ -101,6 +101,51 @@ int32_t kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
  * heterogeneous L=5/L=8 ckpt_base disjointness, live-engine pass escalation fail-closed). */
 int32_t kont_verify_spec_frontier_0ulp(const char *backend_name);
 
+/* ── ADR-0071 Step 2 (Stage XXI-2): DraftProvider Top-K, Mixed-Depth T=1<->T=3 & MoE Strata ── */
+
+/* Deterministic top-K token + softmax probability extraction from batch row `row` FP32 logits
+ * (tie-break by smallest token ID; returns count written in `[0..min(k,16,V)]`). */
+int32_t kont_engine_row_topk_tokens(const kont_engine_t *eng, uint32_t row, uint32_t k,
+                                    int32_t *out_ids, float *out_probs);
+
+/* Coalesced Mixed-Depth T=1 <-> T=target batch decode step:
+ *   1. Executes ONE coalesced B=n_reqs T=1 CAPTURE_CORE0 forward pass (Coda-only backup on SSM).
+ *   2. Easy rows (margin >= margin_thresh && p1 >= prob_thresh, or pinned target_pass==1) exit
+ *      immediately at T=1 (-33.3% layers, keeping fresh T=1 Coda state).
+ *   3. Hard rows restore pre-step Coda SSM and execute ONE coalesced B=n_hard RESUME_CORE1 pass
+ *      (-41.7% skip, 0-ULP exact vs serial T=target). Skips T=target entirely when n_hard == 0!
+ * Fail-closed return codes: n_reqs on success, -1 pre-mutation, -2 post-mutation (BUG F). */
+int32_t kont_engine_mixed_depth_batch_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                           uint32_t n_reqs, kont_seq_t *const *seqs,
+                                           const uint32_t *cur_pos, const int32_t *cur_tok,
+                                           const uint32_t *pinned_target_passes,
+                                           uint32_t default_target_passes,
+                                           float margin_thresh, float prob_thresh,
+                                           int32_t deterministic_gemm,
+                                           int32_t *out_tokens,
+                                           uint32_t *out_used_passes,
+                                           float *out_margins);
+
+/* Convenience wrapper reading (seqs, positions, in_tokens) staged in `bc`. */
+int32_t kont_engine_mixed_depth_batch_from_bc(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                              const uint32_t *pinned_target_passes,
+                                              uint32_t default_target_passes,
+                                              float margin_thresh, float prob_thresh,
+                                              int32_t deterministic_gemm,
+                                              int32_t *out_tokens,
+                                              uint32_t *out_used_passes,
+                                              float *out_margins);
+
+/* Live Sparse MoE 3-Tier Strata Cache model attachment & flat stats FFI (15 uint64 words). */
+int32_t  kont_model_attach_moe_strata(kont_model_t *m, uint64_t expert_bytes,
+                                      uint64_t hot_cap_bytes, uint64_t warm_cap_bytes);
+uint32_t kont_model_moe_strata_reclaim(kont_model_t *m);
+int32_t  kont_model_moe_strata_stats_flat(const kont_model_t *m, uint64_t *out_u64_15);
+
+/* Step 2 0-ULP conformance & regression oracle (top-K tie-break, mixed-depth [easy,hard,easy]
+ * & all-easy parity vs serial T=1/T=3, BUG F -2 custody, live MoE strata attach/record). */
+int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name);
+
 #ifdef __cplusplus
 }
 #endif

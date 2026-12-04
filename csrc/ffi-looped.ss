@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-looped#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_profile_bundle.h" "kont_weight_binding.h" "<stdint.h>")
+  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_profile_bundle.h" "kont_weight_binding.h" "<stdint.h>")
   (ptr-types kont_seq_t kont_model_t kont_batch_ctx_t kont_engine_t)
   (decls
     "static int32_t kont_engine_row_confidence_f32_shim(const kont_engine_t *eng, uint32_t row, ___SCMOBJ out_f32) {
@@ -37,6 +37,17 @@
       mu[0] = used; mu[1] = esc;
       ___CAST(float *, ___BODY_AS(mg_f32, ___tF32VECTOR))[0] = min_m;
       return n;
+    }"
+    "static int32_t kont_engine_row_topk_s32_shim(const kont_engine_t *eng, uint32_t row, uint32_t k, ___SCMOBJ ids_s32, ___SCMOBJ probs_f32) {
+      int32_t *ip = ___CAST(int32_t *, ___BODY_AS(ids_s32, ___tS32VECTOR));
+      float *pp = (probs_f32 == ___FAL) ? NULL : ___CAST(float *, ___BODY_AS(probs_f32, ___tF32VECTOR));
+      return kont_engine_row_topk_tokens(eng, row, k, ip, pp);
+    }"
+    "static int32_t kont_engine_mixed_depth_batch_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, ___SCMOBJ pins_u32, uint32_t def_tp, float mg_th, float pr_th, int32_t det, ___SCMOBJ out_s32, ___SCMOBJ used_u32, ___SCMOBJ mg_f32) {
+      const uint32_t *pins = (pins_u32 == ___FAL) ? NULL : ___CAST(const uint32_t *, ___BODY_AS(pins_u32, ___tU32VECTOR));
+      uint32_t *used = (used_u32 == ___FAL) ? NULL : ___CAST(uint32_t *, ___BODY_AS(used_u32, ___tU32VECTOR));
+      float *mg = (mg_f32 == ___FAL) ? NULL : ___CAST(float *, ___BODY_AS(mg_f32, ___tF32VECTOR));
+      return kont_engine_mixed_depth_batch_from_bc(eng, bc, pins, def_tp, mg_th, pr_th, det, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)), used, mg);
     }"
     "static int32_t kont_engine_install_plan_bytecode_u32_shim(kont_engine_t *eng, int32_t regime, int32_t req0, ___SCMOBJ words_u32, uint32_t op_count, uint32_t n_layers, uint32_t gen, uint32_t saved_ops, uint64_t expected_digest) {
       const uint32_t *w = ___CAST(const uint32_t *, ___BODY_AS(words_u32, ___tU32VECTOR));
@@ -74,6 +85,8 @@
     (c-kont-engine-looped-self-spec-batch-s32 (kont_engine_t* kont_batch_ctx_t* scheme-object unsigned-int32 int32 int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_looped_self_spec_batch_s32_shim")
     (c-kont-verify-looped-self-spec-batch-0ulp (nonnull-char-string) int32 "kont_verify_looped_self_spec_batch_0ulp")
     (c-kont-engine-dynamic-depth-s32    (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim")
+    (c-kont-engine-row-topk-s32         (kont_engine_t* unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_engine_row_topk_s32_shim")
+    (c-kont-engine-mixed-depth-batch-s32 (kont_engine_t* kont_batch_ctx_t* scheme-object unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_mixed_depth_batch_s32_shim")
     (c-kont-engine-q2t-mmap-bytes       (kont_engine_t*) unsigned-int64 "kont_engine_q2t_mmap_bytes")
     (c-kont-engine-mmap-resident-kb     (kont_engine_t*) unsigned-int64 "kont_engine_mmap_resident_kb")
     (c-kont-engine-mmap-extent-kb       (kont_engine_t*) unsigned-int64 "kont_engine_mmap_extent_kb")

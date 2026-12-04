@@ -274,3 +274,172 @@ int32_t kont_verify_spec_frontier_0ulp(const char *backend_name) {
     if (!check_sparse_s4_replay_and_live_pass_guard(bk)) return 0;
     return 1;
 }
+
+/* ── Step 2 (ADR-0071 Pillar II) 0-ULP Regression Oracle ────────────────── */
+int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name) {
+    const char *bk = (backend_name && backend_name[0]) ? backend_name : "cpu";
+    const uint32_t V = 64u, tpb = 4u;
+    int ok = 1;
+
+    /* 1. Build compact Looped Hybrid-SSM model (4L "SSAS" so Coda layer 3 IS an SSM layer!). */
+    kont_model_t *m_mix = kont_model_create_hybrid_ssm(
+        4u, 64u, 4u, 2u, 1u, 4u, 16u, 16u, 4u, "SSAS", 0u, 0u, 64u, 32u, V, tpb, 20261205ULL);
+    kont_model_t *m_ref = kont_model_create_hybrid_ssm(
+        4u, 64u, 4u, 2u, 1u, 4u, 16u, 16u, 4u, "SSAS", 0u, 0u, 64u, 32u, V, tpb, 20261205ULL);
+    if (!m_mix || !m_ref) {
+        if (m_mix) kont_model_destroy(m_mix);
+        if (m_ref) kont_model_destroy(m_ref);
+        return 0;
+    }
+    if (!kont_model_attach_synthetic_looped_adapter(m_mix, 1u, 3u, 4u, 3u, 4u, 4u, 4u, 8.0f, 1u, 0.5f, 0, 7711ULL) ||
+        !kont_model_attach_synthetic_looped_adapter(m_ref, 1u, 3u, 4u, 3u, 4u, 4u, 4u, 8.0f, 1u, 0.5f, 0, 7711ULL) ||
+        kont_model_set_ssm_pool_config(m_mix, 0u, 1u) != 0 ||
+        kont_model_set_ssm_pool_config(m_ref, 0u, 1u) != 0) {
+        kont_model_destroy(m_mix); kont_model_destroy(m_ref);
+        return 0;
+    }
+    kont_arena_t *a_mix = kont_arena_create(128u, kont_model_kv_block_bytes(m_mix));
+    kont_arena_t *a_ref = kont_arena_create(128u, kont_model_kv_block_bytes(m_ref));
+    if (!a_mix || !a_ref ||
+        kont_arena_attach_ssm_pool(a_mix, 32u, kont_model_ssm_pool_slot_bytes(m_mix)) != 0 ||
+        kont_arena_attach_ssm_pool(a_ref, 32u, kont_model_ssm_pool_slot_bytes(m_ref)) != 0) {
+        if (a_mix) kont_arena_destroy(a_mix);
+        if (a_ref) kont_arena_destroy(a_ref);
+        kont_model_destroy(m_mix); kont_model_destroy(m_ref);
+        return 0;
+    }
+    kont_engine_t *e_mix = kont_engine_create(bk, m_mix, a_mix, 16u, 32u);
+    kont_engine_t *e_ref = kont_engine_create(bk, m_ref, a_ref, 16u, 32u);
+    kont_batch_ctx_t *bc_m = kont_batch_ctx_create(m_mix, 16u, 32u);
+    kont_batch_ctx_t *bc_r = kont_batch_ctx_create(m_ref, 16u, 32u);
+    if (!e_mix || !e_ref || !bc_m || !bc_r) {
+        if (bc_m) kont_batch_ctx_destroy(bc_m);
+        if (bc_r) kont_batch_ctx_destroy(bc_r);
+        if (e_mix) kont_engine_destroy(e_mix);
+        if (e_ref) kont_engine_destroy(e_ref);
+        kont_arena_destroy(a_mix); kont_arena_destroy(a_ref);
+        kont_model_destroy(m_mix); kont_model_destroy(m_ref);
+        return 0;
+    }
+
+    /* 2. Coalesced Mixed-Depth [easy=T1, hard=T3, easy=T1] across tpb=4 boundary (cur_pos=3). */
+    kont_seq_t *sm[3] = { kont_seq_create(a_mix, 16u), kont_seq_create(a_mix, 16u), kont_seq_create(a_mix, 16u) };
+    kont_seq_t *sr[3] = { kont_seq_create(a_ref, 16u), kont_seq_create(a_ref, 16u), kont_seq_create(a_ref, 16u) };
+    const int32_t t0[3] = { 13, 27, 41 };
+    const uint32_t pos3[3] = { 3u, 3u, 3u };
+    const uint32_t pins[3] = { 1u, 3u, 1u };
+    for (uint32_t r = 0u; r < 3u && ok; ++r) {
+        if (!sm[r] || !sr[r]) { ok = 0; break; }
+        for (uint32_t p = 0u; p < 3u; ++p) {
+            int32_t tok = (int32_t)((r * 7u + p * 5u + 2u) % V);
+            kont_batch_reset(bc_m); kont_batch_push(bc_m, sm[r], p, tok, NULL);
+            kont_batch_reset(bc_r); kont_batch_push(bc_r, sr[r], p, tok, NULL);
+            if (kont_engine_batch_exec(e_mix, bc_m, 1, 1) != 1 ||
+                kont_engine_batch_exec(e_ref, bc_r, 1, 1) != 1) ok = 0;
+        }
+    }
+
+    /* Ground truth: sr[0], sr[2] run at T=1; sr[1] runs at T=3. Also validate row_topk_tokens! */
+    int32_t ref_tok[3] = { -1, -1, -1 };
+    for (uint32_t r = 0u; r < 3u && ok; ++r) {
+        if (!kont_model_set_loop_passes(m_ref, pins[r])) { ok = 0; break; }
+        kont_batch_reset(bc_r); kont_batch_push(bc_r, sr[r], 3u, t0[r], NULL);
+        if (kont_engine_batch_exec(e_ref, bc_r, 1, 3) != 1) { ok = 0; break; }
+        ref_tok[r] = kont_batch_result_token(bc_r, 0u);
+        if (r == 0u) {
+            int32_t top_ids[4] = { -1, -1, -1, -1 };
+            float   top_pr[4]  = { 0, 0, 0, 0 };
+            int32_t nk = kont_engine_row_topk_tokens(e_ref, 0u, 4u, top_ids, top_pr);
+            if (nk != 4 || top_ids[0] != ref_tok[0] ||
+                top_pr[0] < top_pr[1] || top_pr[1] < top_pr[2] || top_pr[2] < top_pr[3] ||
+                top_pr[0] <= 0.0f || top_pr[0] > 1.0001f) ok = 0;
+            for (int a = 0; a < 4; ++a)
+                for (int b = a + 1; b < 4; ++b)
+                    if (top_ids[a] == top_ids[b]) ok = 0;
+        }
+    }
+    (void)kont_model_set_loop_passes(m_ref, 3u);
+
+    int32_t mix_tok[3] = { -1, -1, -1 };
+    uint32_t mix_used[3] = { 0u, 0u, 0u };
+    float mix_mg[3] = { 0.0f, 0.0f, 0.0f };
+    if (ok) {
+        int32_t rc = kont_engine_mixed_depth_batch_step(
+            e_mix, bc_m, 3u, sm, pos3, t0, pins, 3u, 0.0f, 0.0f, 1, mix_tok, mix_used, mix_mg);
+        if (rc != 3 || mix_used[0] != 1u || mix_used[1] != 3u || mix_used[2] != 1u ||
+            mix_tok[0] != ref_tok[0] || mix_tok[1] != ref_tok[1] || mix_tok[2] != ref_tok[2]) ok = 0;
+    }
+    /* Follow-up decode parity at pos=4: easy rows kept post-T1 Coda AND hard row got exact T=3 Coda! */
+    for (uint32_t r = 0u; r < 3u && ok; ++r) {
+        if (!kont_model_set_loop_passes(m_mix, pins[r]) || !kont_model_set_loop_passes(m_ref, pins[r])) {
+            ok = 0; break;
+        }
+        kont_batch_reset(bc_m); kont_batch_push(bc_m, sm[r], 4u, mix_tok[r], NULL);
+        kont_batch_reset(bc_r); kont_batch_push(bc_r, sr[r], 4u, ref_tok[r], NULL);
+        if (kont_engine_batch_exec(e_mix, bc_m, 1, 3) != 1 ||
+            kont_engine_batch_exec(e_ref, bc_r, 1, 3) != 1 ||
+            kont_batch_result_token(bc_m, 0u) != kont_batch_result_token(bc_r, 0u) ||
+            kont_engine_batch_logits_fnv64(e_mix, 0u) != kont_engine_batch_logits_fnv64(e_ref, 0u)) {
+            ok = 0;
+        }
+    }
+    (void)kont_model_set_loop_passes(m_mix, 3u);
+    (void)kont_model_set_loop_passes(m_ref, 3u);
+
+    /* 3. All-easy fast exit (n_hard == 0, skips T=3 pass completely!) + pre-mutation invalid reject (-1). */
+    if (ok) {
+        const uint32_t all_easy[3] = { 1u, 1u, 1u };
+        const uint32_t pos5[3] = { 5u, 5u, 5u };
+        const int32_t t5[3] = { 3, 4, 5 };
+        if (kont_engine_mixed_depth_batch_step(
+                e_mix, bc_m, 3u, sm, pos5, t5, all_easy, 3u, 0.0f, 0.0f, 1, mix_tok, mix_used, mix_mg) != 3 ||
+            mix_used[0] != 1u || mix_used[1] != 1u || mix_used[2] != 1u) ok = 0;
+        kont_seq_t *dup[2] = { sm[0], sm[0] };
+        if (kont_engine_mixed_depth_batch_step(
+                e_mix, bc_m, 2u, dup, pos5, t5, NULL, 3u, 0.0f, 0.0f, 1, mix_tok, mix_used, NULL) != -1) ok = 0;
+        if (kont_engine_mixed_depth_batch_step(
+                e_mix, bc_m, 2u, sm, pos5, t5, NULL, 9u, 0.0f, 0.0f, 1, mix_tok, mix_used, NULL) != -1) ok = 0;
+    }
+
+    for (uint32_t r = 0u; r < 3u; ++r) {
+        if (sm[r]) kont_seq_release_all(sm[r]);
+        if (sr[r]) kont_seq_release_all(sr[r]);
+    }
+    if (ok && (kont_arena_live_blocks(a_mix) != 0u || kont_arena_ssm_live_slots(a_mix) != 0u)) ok = 0;
+    kont_batch_ctx_destroy(bc_m); kont_batch_ctx_destroy(bc_r);
+    kont_engine_destroy(e_mix); kont_engine_destroy(e_ref);
+    kont_arena_destroy(a_mix); kont_arena_destroy(a_ref);
+    kont_model_destroy(m_mix); kont_model_destroy(m_ref);
+
+    /* 4. Live MoE strata flat stats FFI check on synthetic GQA-MoE model. */
+    if (ok) {
+        kont_model_t *mm = kont_model_create_gqa_moe(2u, 32u, 4u, 2u, 0u, 4u, 2u, 32u, 16u, 32u, 4u, 12345ULL);
+        if (!mm) {
+            ok = 0;
+        } else {
+            uint64_t flat[15] = { 0 };
+            if (kont_model_moe_strata_stats_flat(mm, flat) != 0) ok = 0;
+            if (kont_model_attach_moe_strata(mm, 4096ULL, 4096ULL * 8ULL, 4096ULL * 8ULL) != 1 ||
+                kont_model_moe_strata_stats_flat(mm, flat) != 1) ok = 0;
+            kont_arena_t *am = kont_arena_create(16u, kont_model_kv_block_bytes(mm));
+            kont_engine_t *em = am ? kont_engine_create("cpu", mm, am, 4u, 16u) : NULL;
+            kont_batch_ctx_t *bcm = kont_batch_ctx_create(mm, 4u, 16u);
+            kont_seq_t *sqm = am ? kont_seq_create(am, 8u) : NULL;
+            if (!am || !em || !bcm || !sqm) {
+                ok = 0;
+            } else {
+                kont_batch_reset(bcm); kont_batch_push(bcm, sqm, 0u, 1, NULL);
+                if (kont_engine_batch_exec(em, bcm, 1, 1) != 1 ||
+                    kont_model_moe_strata_stats_flat(mm, flat) != 1 ||
+                    flat[7] < 2ULL) ok = 0;
+                (void)kont_model_moe_strata_reclaim(mm);
+                kont_seq_release_all(sqm);
+            }
+            if (bcm) kont_batch_ctx_destroy(bcm);
+            if (em) kont_engine_destroy(em);
+            if (am) kont_arena_destroy(am);
+            kont_model_destroy(mm);
+        }
+    }
+    return ok;
+}

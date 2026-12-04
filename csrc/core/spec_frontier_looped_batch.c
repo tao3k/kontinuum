@@ -346,6 +346,7 @@ fail:
             draft_seqs[r] = NULL;
         }
     }
+    if (backed_up_any) (void)kont_batch_advise_looped_coda_idle(bc);
     (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
     return (any_borrowed_mutated || any_committed) ? -2 : -1;
 }
@@ -370,4 +371,199 @@ int32_t kont_engine_looped_self_spec_batch_from_bc(kont_engine_t *eng, kont_batc
     return kont_engine_looped_self_spec_batch_step(
         eng, bc, n, seqs, cur_pos, cur_tok, max_w, draft_passes, eos_id,
         deterministic_gemm, out_stride, out_tokens, out_counts, out_drafted);
+}
+
+/* =========================================================================
+ * ADR-0071 Step 2 (Stage XXI-2): Coalesced Mixed-Depth T=1 <-> T=target Wave
+ *   - Lean 4: `Step2DraftProviderMixedDepthMoe.lean` (Thms 3, 4, 5, 6)
+ *   - Quint + Apalache: `step2-draft-provider-mixed-depth-moe` (NoError, 8 mutants)
+ * ========================================================================= */
+int32_t kont_engine_mixed_depth_batch_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                           uint32_t n_reqs, kont_seq_t *const *seqs,
+                                           const uint32_t *cur_pos, const int32_t *cur_tok,
+                                           const uint32_t *pinned_target_passes,
+                                           uint32_t default_target_passes,
+                                           float margin_thresh, float prob_thresh,
+                                           int32_t deterministic_gemm,
+                                           int32_t *out_tokens,
+                                           uint32_t *out_used_passes,
+                                           float *out_margins) {
+    if (!eng || !bc || !seqs || !cur_pos || !cur_tok || !out_tokens) return -1;
+    if (n_reqs == 0u || n_reqs > KONT_LOOPED_BATCH_MAX_REQS || n_reqs > bc->max_batch) return -1;
+    const kont_model_t *cm = kont_engine_model(eng);
+    if (!cm || !cm->loop_adapter || cm->hidden_dim == 0u || cm->tokens_per_block == 0u) return -1;
+
+    kont_model_t *m = (kont_model_t *)cm;
+    const uint32_t orig_passes = m->loop_adapter->active_passes;
+    const uint32_t target_p = (default_target_passes > 1u) ? default_target_passes : orig_passes;
+    if (target_p <= 1u || target_p > m->loop_adapter->alloc_passes) return -1;
+
+    for (uint32_t r = 0u; r < n_reqs; ++r) {
+        if (!seqs[r] || !seqs[r]->arena || cur_pos[r] >= bc->max_seq_len) return -1;
+        for (uint32_t p = 0u; p < r; ++p) {
+            if (seqs[p] == seqs[r]) return -1;
+        }
+        out_tokens[r] = -1;
+        if (out_used_passes) out_used_passes[r] = 0u;
+        if (out_margins)     out_margins[r]     = 0.0f;
+    }
+
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    const int use_skip = (is_ssm && m->loop_adapter->core_end > 0u);
+    const uint32_t H = m->hidden_dim;
+    int backed_up = 0;
+    int switched  = 0;
+    int mutated   = 0;
+    float *saved_anchor = NULL;
+    float *saved_core0  = NULL;
+    kont_seq_t *pre_forks[KONT_LOOPED_BATCH_MAX_REQS];
+    memset(pre_forks, 0, sizeof(pre_forks));
+
+    if (use_skip) {
+        if (!kont_batch_ensure_looped_stage_bufs(bc, m, n_reqs)) goto fail;
+        for (uint32_t r = 0u; r < n_reqs; ++r) {
+            if (!kont_hybrid_ssm_backup_coda_slot_at(m, seqs[r], cur_pos[r], bc, r, n_reqs)) {
+                goto fail;
+            }
+            backed_up = 1;
+        }
+        saved_anchor = (float *)malloc((size_t)2u * (size_t)n_reqs * (size_t)H * sizeof(float));
+        if (!saved_anchor) goto fail;
+        saved_core0 = saved_anchor + (size_t)n_reqs * (size_t)H;
+    } else {
+        for (uint32_t r = 0u; r < n_reqs; ++r) {
+            pre_forks[r] = kont_seq_fork(seqs[r]);
+            if (!pre_forks[r]) goto fail;
+        }
+    }
+
+    if (!kont_model_set_loop_passes(m, 1u)) goto fail;
+    switched = 1;
+
+    kont_batch_reset(bc);
+    for (uint32_t r = 0u; r < n_reqs; ++r) {
+        if (kont_batch_push(bc, seqs[r], cur_pos[r], cur_tok[r], NULL) < 0) goto fail;
+    }
+    bc->looped_stage_mode = use_skip ? 1u : 0u;
+    mutated = 1;
+    int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 3);
+    bc->looped_stage_mode = 0u;
+    if (ran != (int32_t)n_reqs) goto fail;
+
+    uint32_t hard_idx[KONT_LOOPED_BATCH_MAX_REQS];
+    uint32_t n_hard = 0u;
+    for (uint32_t r = 0u; r < n_reqs; ++r) {
+        int32_t top1 = kont_batch_result_token(bc, r);
+        if (top1 < 0) goto fail;
+        float p1 = 1.0f, margin = 64.0f, ent = 0.0f;
+        (void)kont_engine_row_confidence_f32(eng, r, NULL, &p1, &margin, &ent);
+        out_tokens[r] = top1;
+        if (out_margins) out_margins[r] = margin;
+        uint32_t pin = pinned_target_passes ? pinned_target_passes[r] : 0u;
+        int is_hard = 0;
+        if (pin == 1u) {
+            is_hard = 0;
+        } else if (pin > 1u) {
+            is_hard = 1;
+        } else {
+            is_hard = ((margin_thresh > 0.0f && margin < margin_thresh) ||
+                       (prob_thresh > 0.0f && p1 < prob_thresh)) ? 1 : 0;
+        }
+        if (is_hard) {
+            if (use_skip) {
+                memcpy(saved_anchor + (size_t)n_hard * H,
+                       bc->looped_anchor_buf + (size_t)r * H, (size_t)H * sizeof(float));
+                memcpy(saved_core0 + (size_t)n_hard * H,
+                       bc->looped_core0_buf + (size_t)r * H, (size_t)H * sizeof(float));
+            }
+            hard_idx[n_hard++] = r;
+        } else {
+            if (out_used_passes) out_used_passes[r] = 1u;
+            if (pre_forks[r]) { kont_seq_release_all(pre_forks[r]); pre_forks[r] = NULL; }
+        }
+    }
+
+    if (n_hard == 0u) {
+        /* All requests satisfied confidence at T=1 -> skip T=target entirely (-33.3% layers)! */
+        if (backed_up) { (void)kont_batch_advise_looped_coda_idle(bc); backed_up = 0; }
+        free(saved_anchor);
+        (void)kont_model_set_loop_passes(m, orig_passes);
+        return (int32_t)n_reqs;
+    }
+
+    /* Restore pre-step Coda SSM STRICTLY for hard rows; leave easy rows at post-T1 state. */
+    if (use_skip) {
+        for (uint32_t hi = 0u; hi < n_hard; ++hi) {
+            uint32_t r = hard_idx[hi];
+            if (!kont_hybrid_ssm_restore_coda_slot_at(m, seqs[r], cur_pos[r], bc, r)) goto fail;
+        }
+        (void)kont_batch_advise_looped_coda_idle(bc);
+        backed_up = 0;
+        memcpy(bc->looped_anchor_buf, saved_anchor, (size_t)n_hard * (size_t)H * sizeof(float));
+        memcpy(bc->looped_core0_buf,  saved_core0,  (size_t)n_hard * (size_t)H * sizeof(float));
+    }
+
+    if (!kont_model_set_loop_passes(m, target_p)) goto fail;
+    kont_batch_reset(bc);
+    for (uint32_t hi = 0u; hi < n_hard; ++hi) {
+        uint32_t r = hard_idx[hi];
+        kont_seq_t *target_seq = use_skip ? seqs[r] : pre_forks[r];
+        if (kont_batch_push(bc, target_seq, cur_pos[r], cur_tok[r], NULL) < 0) goto fail;
+    }
+    bc->looped_stage_mode = use_skip ? 2u : 0u; /* RESUME_CORE1 (-41.7% compute) */
+    int32_t hran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
+    bc->looped_stage_mode = 0u;
+    if (hran != (int32_t)n_hard) goto fail;
+
+    for (uint32_t hi = 0u; hi < n_hard; ++hi) {
+        uint32_t r = hard_idx[hi];
+        int32_t htok = kont_batch_result_token(bc, hi);
+        if (htok < 0) goto fail;
+        if (!use_skip && pre_forks[r]) {
+            if (!kont_seq_adopt(seqs[r], pre_forks[r])) goto fail;
+            pre_forks[r] = NULL;
+        }
+        out_tokens[r] = htok;
+        if (out_used_passes) out_used_passes[r] = target_p;
+    }
+
+    free(saved_anchor);
+    (void)kont_model_set_loop_passes(m, orig_passes);
+    return (int32_t)n_reqs;
+
+fail:
+    bc->looped_stage_mode = 0u;
+    if (backed_up) (void)kont_batch_advise_looped_coda_idle(bc);
+    free(saved_anchor);
+    for (uint32_t r = 0u; r < n_reqs; ++r) {
+        if (pre_forks[r]) { kont_seq_release_all(pre_forks[r]); pre_forks[r] = NULL; }
+    }
+    if (switched) (void)kont_model_set_loop_passes(m, orig_passes);
+    return mutated ? -2 : -1;
+}
+
+int32_t kont_engine_mixed_depth_batch_from_bc(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                              const uint32_t *pinned_target_passes,
+                                              uint32_t default_target_passes,
+                                              float margin_thresh, float prob_thresh,
+                                              int32_t deterministic_gemm,
+                                              int32_t *out_tokens,
+                                              uint32_t *out_used_passes,
+                                              float *out_margins) {
+    if (!eng || !bc || bc->cur_batch == 0u || bc->cur_batch > KONT_LOOPED_BATCH_MAX_REQS) {
+        return -1;
+    }
+    const uint32_t n = bc->cur_batch;
+    kont_seq_t *seqs[KONT_LOOPED_BATCH_MAX_REQS];
+    uint32_t cur_pos[KONT_LOOPED_BATCH_MAX_REQS];
+    int32_t cur_tok[KONT_LOOPED_BATCH_MAX_REQS];
+    for (uint32_t r = 0u; r < n; ++r) {
+        seqs[r]    = bc->seqs[r];
+        cur_pos[r] = bc->positions[r];
+        cur_tok[r] = bc->in_tokens[r];
+    }
+    return kont_engine_mixed_depth_batch_step(
+        eng, bc, n, seqs, cur_pos, cur_tok, pinned_target_passes,
+        default_target_passes, margin_thresh, prob_thresh,
+        deterministic_gemm, out_tokens, out_used_passes, out_margins);
 }

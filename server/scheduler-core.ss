@@ -80,6 +80,8 @@
           (reclaimed-since-active? #t)
           (coalesced-this-idle? #f)
           (ds-pipe (ensure-default-dual-slot-pipeline!))
+          (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
+          (moe-tick 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (dynamic-wind
         void
@@ -92,11 +94,13 @@
           (begin
             (set! reclaimed-since-active? #f)
             (set! coalesced-this-idle? #f))
-          (when (and (not reclaimed-since-active?)
-                     (fx= (c-kont-model-ssm-decoupled s.model) 1))
-            (c-kont-engine-reclaim-idle-gpu-mem s.engine)
-            (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
-            (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0))
+          (when (not reclaimed-since-active?)
+            (when (fx= (c-kont-model-ssm-decoupled s.model) 1)
+              (c-kont-engine-reclaim-idle-gpu-mem s.engine)
+              (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
+              (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0)))
+            (when moe-tbl
+              (moe-strata-live-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
             (set! reclaimed-since-active? #t)))
         (when (fx> (memory-governor-budget-mb) 0)
           ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
@@ -354,7 +358,13 @@
         (let ((pf-slot-active? #f)
               (dec-slot-active? #f)
               (dec-slot-exec? #f)
-              (stage-decode-called? #f))
+              (stage-decode-called? #f)
+              (moe-pinned-ev (if (and moe-tbl (pair? active))
+                               (begin
+                                 (set! moe-tick (fx+ moe-tick 1))
+                                 (moe-strata-live-begin-wave! (:- moe-tbl moe-strata-table) moe-tick))
+                               #f))
+              (moe-completed? #f))
           (dynamic-wind
             void
             (lambda ()
@@ -587,7 +597,6 @@
 
               ;; Step 4b: Retire Decode Slot 1 via uniform continuation thunk (zero sentinel flags!)
               (when dec-retire-thunk
-                (live-moe-strata-wave-step! 0 wlen)
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran   (:- (dec-retire-thunk) :fixnum))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
@@ -787,8 +796,12 @@
                                        (hit-len?
                                         (set! active (remove-eq r active))
                                         (finish-req! s r 'length))))))))))
-                          (res-loop (fx+ idx 1) (cdr ws)))))))))))))
+                          (res-loop (fx+ idx 1) (cdr ws))))))))))))
+              (set! moe-completed? #t))
             (lambda ()
+              (when (and moe-tbl moe-pinned-ev)
+                (moe-strata-live-end-wave! (:- moe-tbl moe-strata-table) (:- moe-pinned-ev :vector) (not moe-completed?))
+                (set! moe-pinned-ev #f))
               (when pf-slot-active?
                 (dual-slot-live-abort! ds-pipe 0)
                 (set! pf-slot-active? #f))
@@ -800,4 +813,5 @@
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop))))))
         (lambda ()
+          (shutdown-default-moe-strata! s.model)
           (shutdown-default-dual-slot-pipeline!))))))
