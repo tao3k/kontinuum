@@ -1,0 +1,635 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Compile-Time Hygienic GPU-DSL Zero-Spill 2-SG Cooperative All-FP32 AMX
+;;; Flash-GQA d=256 Metal Kernels (`kernel/tile-pipeline/flash-gqa-d256-ast.ss`):
+;;;   Replaces the MSL shader source in `csrc/backends/metal/shaders_flash_gqa_d256.h`
+;;;   (lines 29-607) with parametric Scheme `gpu-dsl-unit` emitters covering all 10
+;;;   standalone `MTLLibrary` kernels (zero C++ templates):
+;;;     1-3. `kont_msl_flash_gqa_{f32,f16,q8}_s8_1row_d256` (B<=2 decode, 64t)
+;;;     4-6. `kont_msl_flash_gqa_{f32,f16,q8}_s8_cow4_d256` (B>=3 COW4, 256t)
+;;;     7-9. `kont_msl_flash_gqa_{f32,f16,q8}_fa2_d256`     (BM=32 FA2 prefill, 256t)
+;;;      10. `kont_msl_flash_gqa_s8_merge_d256`             (Split-8 d=256 merge)
+;;;
+;;; Also exports shared d=256 CST helpers reused by `lineage-gqa-d256-ast.ss`.
+;;; Strictly zero `:clan/poo/*` imports (AOT True-SMP & standalone `gxi` ready).
+
+(import :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c-ast
+        :tao3k/kontinuum/compiler/abi/gpu-dsl
+        "./msl-staging-core.ss"
+        "./attn-core-ast.ss"
+        "./flash-gqa-ast.ss")
+
+(export d256-kv-tag
+        d256-slab-ty
+        d256-per-slot-expr
+        d256-load-kv-sym
+        make-d256-load-kv-inline
+        +d256-qk-part-cst+
+        +d256-softmax-rescale-cst+
+        +d256-pv-part-cst+
+        d256-shared-helpers
+        d256-sc-exchange-stmts
+        stage-msl-flash-gqa-d256-1row
+        stage-msl-flash-gqa-d256-cow4
+        stage-msl-flash-gqa-d256-fa2
+        stage-msl-flash-gqa-s8-merge-d256)
+
+(def (%d256-finalize (op : :string) (fn-name : :string) helpers params body)
+  => staged-msl-kernel
+  (let ((cst (gpu-dsl-unit msl #f
+               (include <metal_stdlib>)
+               (include <metal_simdgroup_matrix>)
+               (using metal)
+               ,@helpers
+               (kernel ,fn-name ,params ,@body))))
+    (c-tree-validate! cst)
+    (let* ((sram (c-tree-static-sram-bytes cst))
+           (src  (c-tree->string cst))
+           (dig  (number->string (msl-string-fnv64 src) 16)))
+      (when (fx> sram 32768)
+        (error "MSL kernel exceeds 32 KiB static threadgroup SRAM" fn-name sram))
+      (make-staged-msl-kernel
+        op fn-name 256 sram dig
+        (string-append fn-name "-" dig)
+        src (list 'c-unit cst) #t))))
+
+(def (d256-kv-tag (kv-mode : :fixnum)) => :string
+  (case kv-mode ((0) "f32") ((1) "f16") (else "q8")))
+
+(def (d256-slab-ty (kv-mode : :fixnum))
+  (case kv-mode
+    ((0) '(device const float*))
+    ((1) '(device const half*))
+    (else '(device const uchar*))))
+
+(def (d256-per-slot-expr (kv-mode : :fixnum)) => c-node
+  (if (fx= kv-mode 2)
+    (gpu-dsl-expr #f (call ulong (+ (* 2 (field p KV)) (* 4 (shr (field p KV) 5)))))
+    (gpu-dsl-expr #f (* (ul 2) (call ulong (field p KV))))))
+
+(def (d256-load-kv-sym (kv-mode : :fixnum) (is-v? : :boolean) (nt : :fixnum)) => :symbol
+  (string->symbol
+    (string-append "kont_d256_load_" (if is-v? "v" "k") "_"
+                   (d256-kv-tag kv-mode) "_nt" (number->string nt))))
+
+(def (make-d256-load-kv-inline (kv-mode : :fixnum) (is-v? : :boolean) (nt : :fixnum)) => c-node
+  (let* ((fn (d256-load-kv-sym kv-mode is-v? nt))
+         (body
+           (case kv-mode
+             ((2)
+              (if is-v?
+                (gpu-dsl-stmts #f
+                  (decl ulong slot_b (+ tile_base (* (call ulong j) per_slot)))
+                  (decl uint elem (+ (* kvh 256) c))
+                  (decl uint g_idx (shr elem 5))
+                  (decl float sv (call float (deref-cast (device const half*)
+                                               (+ slab_bytes slot_b (call ulong (* 2 kv_dim)) (* (call ulong (+ kv_groups g_idx)) (ul 2))))))
+                  (decl char4 vq (deref-cast (device const char4*) (+ slab_bytes slot_b (call ulong kv_dim) (call ulong elem))))
+                  (set! (deref-cast (threadgroup float4*) (+ sKV (* j 260) c)) (* (call float4 vq) sv)))
+                (gpu-dsl-stmts #f
+                  (decl ulong slot_b (+ tile_base (* (call ulong j) per_slot)))
+                  (decl uint elem (+ (* kvh 256) c))
+                  (decl uint g_idx (shr elem 5))
+                  (decl float sk (call float (deref-cast (device const half*)
+                                               (+ slab_bytes slot_b (call ulong (* 2 kv_dim)) (* (call ulong g_idx) (ul 2))))))
+                  (decl char4 kq (deref-cast (device const char4*) (+ slab_bytes slot_b (call ulong elem))))
+                  (set! (deref-cast (threadgroup float4*) (+ sKV (* j 260) c)) (* (call float4 kq) sk)))))
+             ((1)
+              (let ((v-off (if is-v? (gpu-dsl-expr #f (call ulong kv_dim)) (gpu-dsl-expr #f (ul 0)))))
+                (gpu-dsl-stmts #f
+                  (decl (device const half*) slab_h (cast (device const half*) slab_bytes))
+                  (decl ulong kv_slot (+ tile_base (* (call ulong j) per_slot) (* (call ulong kvh) (ul 256)) (call ulong c) ,v-off))
+                  (set! (deref-cast (threadgroup float4*) (+ sKV (* j 260) c))
+                        (call float4 (deref-cast (device const half4*) (+ slab_h kv_slot)))))))
+             (else
+              (let ((v-off (if is-v? (gpu-dsl-expr #f (call ulong kv_dim)) (gpu-dsl-expr #f (ul 0)))))
+                (gpu-dsl-stmts #f
+                  (decl (device const float*) slab_f (cast (device const float*) slab_bytes))
+                  (decl ulong kv_slot (+ tile_base (* (call ulong j) per_slot) (* (call ulong kvh) (ul 256)) (call ulong c) ,v-off))
+                  (set! (deref-cast (threadgroup float4*) (+ sKV (* j 260) c))
+                        (deref-cast (device const float4*) (+ slab_f kv_slot)))))))))
+    (gpu-dsl-inline #f void ,fn
+      (((device const uchar*) slab_bytes) (ulong tile_base) (ulong per_slot)
+       (uint kv_dim) (uint kvh) (uint tid) ((threadgroup float*) sKV))
+      ,@(if (and (fx= kv-mode 2) is-v?) (gpu-dsl-stmts #f (const-decl uint kv_groups (shr kv_dim 5))) '())
+      (for (decl uint idx tid) (< idx 1024) (+= idx (u ,nt))
+        (decl uint j (shr idx 6))
+        (decl uint c (shl (bit-and idx 63) 2))
+        ,@body))))
+
+(def +d256-qk-part-cst+
+  (gpu-dsl-inline #f void kont_d256_qk_part
+    (((thread simdgroup_float8x8*) q_reg) ((threadgroup float*) sK) (uint d_off)
+     ((thread simdgroup_float8x8&) s0) ((thread simdgroup_float8x8&) s1))
+    (set! s0 (call-t make_filled_simdgroup_matrix (float 8 8) 0.0))
+    (set! s1 (call-t make_filled_simdgroup_matrix (float 8 8) 0.0))
+    (unroll-for di 16
+      (decl simdgroup_float8x8 k0)
+      (decl simdgroup_float8x8 k1)
+      (call-stmt simdgroup_load k0 (+ sK d_off (shl di 3)) 260 (call ulong2 (int 0) (int 0)) true)
+      (call-stmt simdgroup_load k1 (+ sK 2080 d_off (shl di 3)) 260 (call ulong2 (int 0) (int 0)) true)
+      (call-stmt simdgroup_multiply_accumulate s0 (ref q_reg di) k0 s0)
+      (call-stmt simdgroup_multiply_accumulate s1 (ref q_reg di) k1 s1))))
+
+(def (%d256-softmax-body)
+  (let ((s0-0 (flash-te 's0 0)) (s0-1 (flash-te 's0 1))
+        (s1-0 (flash-te 's1 0)) (s1-1 (flash-te 's1 1))
+        (o-0  (flash-te-arr 'o_reg 'di 0))
+        (o-1  (flash-te-arr 'o_reg 'di 1)))
+    (gpu-dsl-stmts #f
+      (decl bool valid_row (< my_row valid_rows))
+      (decl bool full_tile (<= (+ t_base 15) pos))
+      (decl float sc0) (decl float sc1) (decl float sc2) (decl float sc3)
+      (if full_tile
+        ((set! sc0 (* ,s0-0 score_scale)) (set! sc1 (* ,s0-1 score_scale))
+         (set! sc2 (* ,s1-0 score_scale)) (set! sc3 (* ,s1-1 score_scale)))
+        ((decl uint c0 (+ t_base col0))
+         (set! sc0 (?: (<= c0 pos) (* ,s0-0 score_scale) (neg FLT_MAX)))
+         (set! sc1 (?: (<= (+ c0 1) pos) (* ,s0-1 score_scale) (neg FLT_MAX)))
+         (set! sc2 (?: (<= (+ c0 8) pos) (* ,s1-0 score_scale) (neg FLT_MAX)))
+         (set! sc3 (?: (<= (+ c0 9) pos) (* ,s1-1 score_scale) (neg FLT_MAX)))))
+      (decl float m_blk (call max (call max sc0 sc1) (call max sc2 sc3)))
+      (set! m_blk (call max m_blk (call simd_shuffle_xor m_blk 1)))
+      (set! m_blk (call max m_blk (call simd_shuffle_xor m_blk 8)))
+      (decl bool had_prev (> rsum 0.0))
+      (decl float new_max (?: (> m_blk rmax) m_blk rmax))
+      (decl float scale_old (?: had_prev (call exp2 (- rmax new_max)) 0.0))
+      (decl float w0) (decl float w1) (decl float w2) (decl float w3)
+      (if (== valid_row false)
+        ((set! w0 0.0) (set! w1 0.0) (set! w2 0.0) (set! w3 0.0))
+        ((if full_tile
+           ((set! w0 (call exp2 (- sc0 new_max))) (set! w1 (call exp2 (- sc1 new_max)))
+            (set! w2 (call exp2 (- sc2 new_max))) (set! w3 (call exp2 (- sc3 new_max))))
+           ((decl uint c0 (+ t_base col0))
+            (set! w0 (?: (<= c0 pos) (call exp2 (- sc0 new_max)) 0.0))
+            (set! w1 (?: (<= (+ c0 1) pos) (call exp2 (- sc1 new_max)) 0.0))
+            (set! w2 (?: (<= (+ c0 8) pos) (call exp2 (- sc2 new_max)) 0.0))
+            (set! w3 (?: (<= (+ c0 9) pos) (call exp2 (- sc3 new_max)) 0.0))))))
+      (decl float sum_lo (+ w0 w1))
+      (set! sum_lo (+ sum_lo (call simd_shuffle_xor sum_lo 1)))
+      (set! sum_lo (+ sum_lo (call simd_shuffle_xor sum_lo 8)))
+      (decl float sum_hi (+ w2 w3))
+      (set! sum_hi (+ sum_hi (call simd_shuffle_xor sum_hi 1)))
+      (set! sum_hi (+ sum_hi (call simd_shuffle_xor sum_hi 8)))
+      (set! rmax new_max)
+      (set! rsum (+ (* rsum scale_old) (+ sum_lo sum_hi)))
+      (set! ,s0-0 w0) (set! ,s0-1 w1) (set! ,s1-0 w2) (set! ,s1-1 w3)
+      (when (call simd_any (and had_prev (!= scale_old 1.0)))
+        (unroll-for di 16
+          (set! ,o-0 (* ,o-0 scale_old))
+          (set! ,o-1 (* ,o-1 scale_old)))))))
+
+(def +d256-softmax-rescale-cst+
+  (gpu-dsl-inline #f void kont_d256_softmax_rescale
+    (((thread simdgroup_float8x8*) o_reg) ((thread float&) rmax) ((thread float&) rsum)
+     ((thread simdgroup_float8x8&) s0) ((thread simdgroup_float8x8&) s1)
+     (uint my_row) (uint col0) (uint valid_rows) (uint pos) (uint t_base) (float score_scale))
+    ,@(%d256-softmax-body)))
+
+(def +d256-pv-part-cst+
+  (gpu-dsl-inline #f void kont_d256_pv_part
+    (((thread simdgroup_float8x8*) o_reg) (simdgroup_float8x8 s0) (simdgroup_float8x8 s1)
+     ((threadgroup float*) sV) (uint d_off))
+    (unroll-for di 16
+      (decl simdgroup_float8x8 v0)
+      (decl simdgroup_float8x8 v1)
+      (call-stmt simdgroup_load v0 (+ sV d_off (shl di 3)) 260)
+      (call-stmt simdgroup_load v1 (+ sV 2080 d_off (shl di 3)) 260)
+      (call-stmt simdgroup_multiply_accumulate (ref o_reg di) s0 v0 (ref o_reg di))
+      (call-stmt simdgroup_multiply_accumulate (ref o_reg di) s1 v1 (ref o_reg di)))))
+
+(def (d256-shared-helpers (kv-mode : :fixnum) (nt : :fixnum)) => :list
+  (list +rope-scatter-params-cst+
+        (make-d256-load-kv-inline kv-mode #f nt)
+        (make-d256-load-kv-inline kv-mode #t nt)
+        +d256-qk-part-cst+
+        +d256-softmax-rescale-cst+
+        +d256-pv-part-cst+))
+
+;; Reusable 2-SG partial score exchange helper (either unconditional or guarded by `pred-sym`)
+(def (d256-sc-exchange-stmts pred-sym)
+  (let* ((s0-0 (flash-te 's0 0)) (s0-1 (flash-te 's0 1))
+         (s1-0 (flash-te 's1 0)) (s1-1 (flash-te 's1 1))
+         (xor1 (c-binary "^" (c-ident 'sg) (c-number "1u")))
+         (write-stmts
+           (gpu-dsl-stmts #f
+             (call-stmt kont_d256_qk_part q_reg (addr (ref2 sKV 0 0)) d_off s0 s1)
+             (set! (ref2 sSc sg (+ (* lane 4) 0)) ,s0-0)
+             (set! (ref2 sSc sg (+ (* lane 4) 1)) ,s0-1)
+             (set! (ref2 sSc sg (+ (* lane 4) 2)) ,s1-0)
+             (set! (ref2 sSc sg (+ (* lane 4) 3)) ,s1-1)))
+         (add-stmts
+           (gpu-dsl-stmts #f
+             (decl uint other ,xor1)
+             (+= ,s0-0 (ref2 sSc other (+ (* lane 4) 0)))
+             (+= ,s0-1 (ref2 sSc other (+ (* lane 4) 1)))
+             (+= ,s1-0 (ref2 sSc other (+ (* lane 4) 2)))
+             (+= ,s1-1 (ref2 sSc other (+ (* lane 4) 3))))))
+    (values write-stmts add-stmts)))
+
+;;; 1-3. 1-Row 2-SG Zero-Spill Split-8 Flash-GQA d=256 (64 threads)
+(def (stage-msl-flash-gqa-d256-1row (kv-mode : :fixnum)) => staged-msl-kernel
+  (let* ((op     (string-append "flash_gqa_" (d256-kv-tag kv-mode) "_s8_1row_d256"))
+         (fn     (string-append "kont_msl_" op))
+         (ld-k   (d256-load-kv-sym kv-mode #f 64))
+         (ld-v   (d256-load-kv-sym kv-mode #t 64))
+         (pslot  (d256-per-slot-expr kv-mode)))
+    (let-values (((sc-wr sc-add) (d256-sc-exchange-stmts #f)))
+      (%d256-finalize op fn (d256-shared-helpers kv-mode 64)
+        `(((device const float*) Q (buffer 0))
+          (,(d256-slab-ty kv-mode) slab (buffer 1))
+          ((device const int*) page_table (buffer 2))
+          ((device const uint*) positions (buffer 3))
+          ((device float*) split_O (buffer 4))
+          ((device float2*) split_MS (buffer 5))
+          ((constant RopeScatterParams&) p (buffer 6))
+          (uint3 tgid threadgroup_position_in_grid)
+          (uint tid thread_index_in_threadgroup)
+          (uint sg simdgroup_index_in_threadgroup)
+          (uint lane thread_index_in_simdgroup))
+        (gpu-dsl-stmts #f
+          (tg-array2 float sKV 16 260)
+          (tg-array2 float sSc 2 128)
+          (decl (device const uchar*) slab_bytes (cast (device const uchar*) slab))
+          (decl uint kvh (field tgid x))
+          (decl uint b (field tgid y))
+          (decl uint split (field tgid z))
+          (when (or (>= b (field p B)) (>= kvh (field p n_kv_heads))) (return))
+          (decl uint kv_mul (/ (field p n_heads) (field p n_kv_heads)))
+          (decl uint h0 (* kvh kv_mul))
+          (decl uint d_off (* sg 128))
+          (decl float score_scale (/ 1.4426950408889634 (sqrtf 256.0)))
+          (decl ulong per_slot ,pslot)
+          (decl ulong per_layer (* (call ulong (field p tokens_per_block)) per_slot))
+          (decl uint pos (ref positions b))
+          (decl uint max_tile (shr pos 4))
+          (when (> split max_tile)
+            (when (and (== sg 0) (< lane kv_mul))
+              (set! (ref split_MS (+ (* (+ (* (call ulong b) (ul 8)) (call ulong split)) (call ulong (field p n_heads))) (call ulong (+ h0 lane))))
+                    (call float2 (neg FLT_MAX) 0.0)))
+            (return))
+          (decl uint my_row (bit-or (shr (bit-and lane 16) 2) (shr (bit-and lane 6) 1)))
+          (decl uint col0   (bit-or (shr (bit-and lane 8) 1) (shl (bit-and lane 1) 1)))
+          (decl float rmax (neg FLT_MAX))
+          (decl float rsum 0.0)
+          (array-decl simdgroup_float8x8 q_reg 16)
+          (array-decl simdgroup_float8x8 o_reg 16)
+          (for (decl uint di 0) (< di 16) (++ di)
+            (set! (ref o_reg di) (call-t make_filled_simdgroup_matrix (float 8 8) 0.0)))
+          (for (decl uint idx tid) (< idx 512) (+= idx 64)
+            (decl uint r (shr idx 6))
+            (decl uint c (shl (bit-and idx 63) 2))
+            (set! (deref-cast (threadgroup float4*) (addr (ref2 sKV r c)))
+                  (?: (< r kv_mul)
+                      (deref-cast (device const float4*) (+ Q (* (call ulong b) (call ulong (field p H)))
+                                                            (* (call ulong (+ h0 r)) (ul 256)) (call ulong c)))
+                      (call float4 0.0))))
+          (tg-barrier)
+          (unroll-for di 16
+            (call-stmt simdgroup_load (ref q_reg di) (addr (ref2 sKV 0 (+ d_off (shl di 3)))) 260))
+          (tg-barrier)
+          (for (decl uint tile_idx split) (<= tile_idx max_tile) (+= tile_idx 8)
+            (decl uint t_base (shl tile_idx 4))
+            (decl uint blk_idx (/ t_base (field p tokens_per_block)))
+            (decl uint blk_slot (% t_base (field p tokens_per_block)))
+            (decl int bid (ref page_table (+ (* b (field p max_blocks_per_seq)) blk_idx)))
+            (decl ulong tile_base (+ (* (call ulong bid) (call ulong (field p block_stride_elems)))
+                                     (* (call ulong (field p layer)) per_layer)
+                                     (* (call ulong blk_slot) per_slot)))
+            (call-stmt ,ld-k slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (decl simdgroup_float8x8 s0) (decl simdgroup_float8x8 s1)
+            ,@sc-wr
+            (tg-barrier)
+            ,@sc-add
+            (call-stmt kont_d256_softmax_rescale o_reg rmax rsum s0 s1 my_row col0 kv_mul pos t_base score_scale)
+            (call-stmt ,ld-v slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (call-stmt kont_d256_pv_part o_reg s0 s1 (addr (ref2 sKV 0 0)) d_off)
+            (tg-barrier))
+          (when (and (== sg 0) (== col0 0) (< my_row kv_mul))
+            (set! (ref split_MS (+ (* (+ (* (call ulong b) (ul 8)) (call ulong split)) (call ulong (field p n_heads))) (call ulong (+ h0 my_row))))
+                  (call float2 rmax rsum)))
+          (unroll-for di 16
+            (call-stmt simdgroup_store (ref o_reg di) (addr (ref2 sKV 0 (+ d_off (shl di 3)))) 260))
+          (tg-barrier)
+          (decl ulong o_base (+ (* (+ (* (call ulong b) (ul 8)) (call ulong split)) (call ulong (field p H)))
+                                (* (call ulong h0) (ul 256))))
+          (for (decl uint idx tid) (< idx (* kv_mul 64)) (+= idx 64)
+            (decl uint r (shr idx 6))
+            (decl uint c (shl (bit-and idx 63) 2))
+            (set! (deref-cast (device float4*) (+ split_O o_base (* (call ulong r) (ul 256)) (call ulong c)))
+                  (deref-cast (threadgroup float4*) (addr (ref2 sKV r c))))))))))
+
+;;; 4-6. 4-Row 8-SG Zero-Spill COW-Coalesced Split-8 Flash-GQA d=256 (256 threads)
+(def (%d256-cow4-q-load-stmts)
+  (gpu-dsl-stmts #f
+    (for (decl uint pass 0) (< pass 2) (++ pass)
+      (decl uint pA (* pass 2))
+      (decl uint pB (+ (* pass 2) 1))
+      (when (or (== pair_id pA) (== pair_id pB))
+        (decl uint row_off (?: (== pair_id pB) 8 0))
+        (decl uint local_tid (+ (* sg_d 32) lane))
+        (for (decl uint idx local_tid) (< idx 512) (+= idx 64)
+          (decl uint r (shr idx 6))
+          (decl uint c (shl (bit-and idx 63) 2))
+          (set! (deref-cast (threadgroup float4*) (addr (ref2 sKV (+ row_off r) c)))
+                (?: (and valid_b (< r kv_mul))
+                    (deref-cast (device const float4*) (+ Q (* (call ulong b_row) (call ulong (field p H)))
+                                                          (* (call ulong (+ h0 r)) (ul 256)) (call ulong c)))
+                    (call float4 0.0)))))
+      (tg-barrier)
+      (when (or (== pair_id pA) (== pair_id pB))
+        (decl uint row_off (?: (== pair_id pB) 8 0))
+        (unroll-for di 16
+          (call-stmt simdgroup_load (ref q_reg di) (addr (ref2 sKV row_off (+ d_off (shl di 3)))) 260)))
+      (tg-barrier))))
+
+(def (%d256-cow4-loop-stmts (kv-mode : :fixnum))
+  (let ((ld-k (d256-load-kv-sym kv-mode #f 256))
+        (ld-v (d256-load-kv-sym kv-mode #t 256)))
+    (let-values (((sc-wr sc-add) (d256-sc-exchange-stmts #f)))
+      (gpu-dsl-stmts #f
+        (for (decl uint tile_idx split) (<= tile_idx max_tile) (+= tile_idx 8)
+          (decl uint t_base (shl tile_idx 4))
+          (decl uint blk_idx (/ t_base (field p tokens_per_block)))
+          (decl uint blk_slot (% t_base (field p tokens_per_block)))
+          (decl bool active (and valid_b (<= tile_idx my_max_tile)))
+          (decl int my_bid (?: active (ref page_table (+ (* b_row (field p max_blocks_per_seq)) blk_idx)) (int -1)))
+          (when (and (== sg_d 0) (== lane 0)) (set! (ref sBids pair_id) my_bid))
+          (tg-barrier)
+          (decl uint mask_done 0)
+          (for (decl uint leader 0) (< leader 4) (++ leader)
+            (when (!= (bit-and mask_done (shl 1 leader)) 0) (continue))
+            (decl int bid (ref sBids leader))
+            (when (< bid (int 0)) (continue))
+            (decl uint group_mask 0)
+            (for (decl uint s leader) (< s 4) (++ s)
+              (when (== (ref sBids s) bid) (set! group_mask (bit-or group_mask (shl 1 s)))))
+            (set! mask_done (bit-or mask_done group_mask))
+            (decl ulong tile_base (+ (* (call ulong bid) (call ulong (field p block_stride_elems)))
+                                     (* (call ulong (field p layer)) per_layer)
+                                     (* (call ulong blk_slot) per_slot)))
+            (call-stmt ,ld-k slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (decl simdgroup_float8x8 s0) (decl simdgroup_float8x8 s1)
+            (decl bool mine (!= (bit-and group_mask (shl 1 pair_id)) 0))
+            (when mine ,@sc-wr)
+            (tg-barrier)
+            (when mine
+              ,@sc-add
+              (call-stmt kont_d256_softmax_rescale o_reg rmax rsum s0 s1 my_row col0 kv_mul pos t_base score_scale))
+            (call-stmt ,ld-v slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (when mine (call-stmt kont_d256_pv_part o_reg s0 s1 (addr (ref2 sKV 0 0)) d_off))
+            (tg-barrier)))))))
+
+(def (%d256-cow4-store-stmts)
+  (gpu-dsl-stmts #f
+    (when (and valid_b (== sg_d 0) (== col0 0) (< my_row kv_mul))
+      (set! (ref split_MS (+ (* (+ (* (call ulong b_row) (ul 8)) (call ulong split)) (call ulong (field p n_heads))) (call ulong (+ h0 my_row))))
+            (call float2 rmax rsum)))
+    (for (decl uint pass 0) (< pass 2) (++ pass)
+      (decl uint pA (* pass 2))
+      (decl uint pB (+ (* pass 2) 1))
+      (when (or (== pair_id pA) (== pair_id pB))
+        (decl uint row_off (?: (== pair_id pB) 8 0))
+        (unroll-for di 16
+          (call-stmt simdgroup_store (ref o_reg di) (addr (ref2 sKV row_off (+ d_off (shl di 3)))) 260)))
+      (tg-barrier)
+      (when (and (or (== pair_id pA) (== pair_id pB)) valid_b)
+        (decl uint row_off (?: (== pair_id pB) 8 0))
+        (decl uint local_tid (+ (* sg_d 32) lane))
+        (decl ulong o_base (+ (* (+ (* (call ulong b_row) (ul 8)) (call ulong split)) (call ulong (field p H)))
+                              (* (call ulong h0) (ul 256))))
+        (for (decl uint idx local_tid) (< idx (* kv_mul 64)) (+= idx 64)
+          (decl uint r (shr idx 6))
+          (decl uint c (shl (bit-and idx 63) 2))
+          (set! (deref-cast (device float4*) (+ split_O o_base (* (call ulong r) (ul 256)) (call ulong c)))
+                (deref-cast (threadgroup float4*) (addr (ref2 sKV (+ row_off r) c))))))
+      (tg-barrier))))
+
+(def (stage-msl-flash-gqa-d256-cow4 (kv-mode : :fixnum)) => staged-msl-kernel
+  (let* ((op    (string-append "flash_gqa_" (d256-kv-tag kv-mode) "_s8_cow4_d256"))
+         (fn    (string-append "kont_msl_" op))
+         (pslot (d256-per-slot-expr kv-mode)))
+    (%d256-finalize op fn (d256-shared-helpers kv-mode 256)
+      `(((device const float*) Q (buffer 0))
+        (,(d256-slab-ty kv-mode) slab (buffer 1))
+        ((device const int*) page_table (buffer 2))
+        ((device const uint*) positions (buffer 3))
+        ((device float*) split_O (buffer 4))
+        ((device float2*) split_MS (buffer 5))
+        ((constant RopeScatterParams&) p (buffer 6))
+        (uint3 tgid threadgroup_position_in_grid)
+        (uint tid thread_index_in_threadgroup)
+        (uint sg simdgroup_index_in_threadgroup)
+        (uint lane thread_index_in_simdgroup))
+      (gpu-dsl-stmts #f
+        (tg-array2 float sKV 16 260)
+        (tg-array2 float sSc 8 128)
+        (tg-array int sBids 4)
+        (decl (threadgroup uint) sMaxTile)
+        (decl (device const uchar*) slab_bytes (cast (device const uchar*) slab))
+        (decl uint kvh (field tgid x))
+        (decl uint b_base (shl (field tgid y) 2))
+        (decl uint split (field tgid z))
+        (when (or (>= b_base (field p B)) (>= kvh (field p n_kv_heads))) (return))
+        (decl uint kv_mul (/ (field p n_heads) (field p n_kv_heads)))
+        (decl uint h0 (* kvh kv_mul))
+        (decl uint pair_id (shr sg 1))
+        (decl uint sg_d (bit-and sg 1))
+        (decl uint d_off (* sg_d 128))
+        (decl float score_scale (/ 1.4426950408889634 (sqrtf 256.0)))
+        (decl ulong per_slot ,pslot)
+        (decl ulong per_layer (* (call ulong (field p tokens_per_block)) per_slot))
+        (decl uint b_row (+ b_base pair_id))
+        (decl bool valid_b (< b_row (field p B)))
+        (decl uint pos (?: valid_b (ref positions b_row) 0))
+        (decl uint my_max_tile (?: valid_b (shr pos 4) 0))
+        (when (and (== sg_d 0) (== lane 0))
+          (set! (ref sBids pair_id) (?: valid_b (call int my_max_tile) (int -1))))
+        (tg-barrier)
+        (when (== tid 0)
+          (decl uint mt 0)
+          (for (decl uint s 0) (< s 4) (++ s)
+            (when (and (>= (ref sBids s) (int 0)) (> (call uint (ref sBids s)) mt))
+              (set! mt (call uint (ref sBids s)))))
+          (set! sMaxTile mt))
+        (tg-barrier)
+        (decl uint max_tile sMaxTile)
+        (when (> split max_tile)
+          (when (and valid_b (== sg_d 0) (< lane kv_mul))
+            (set! (ref split_MS (+ (* (+ (* (call ulong b_row) (ul 8)) (call ulong split)) (call ulong (field p n_heads))) (call ulong (+ h0 lane))))
+                  (call float2 (neg FLT_MAX) 0.0)))
+          (return))
+        (decl uint my_row (bit-or (shr (bit-and lane 16) 2) (shr (bit-and lane 6) 1)))
+        (decl uint col0   (bit-or (shr (bit-and lane 8) 1) (shl (bit-and lane 1) 1)))
+        (decl float rmax (neg FLT_MAX))
+        (decl float rsum 0.0)
+        (array-decl simdgroup_float8x8 q_reg 16)
+        (array-decl simdgroup_float8x8 o_reg 16)
+        (for (decl uint di 0) (< di 16) (++ di)
+          (set! (ref o_reg di) (call-t make_filled_simdgroup_matrix (float 8 8) 0.0)))
+        ,@(%d256-cow4-q-load-stmts)
+        ,@(%d256-cow4-loop-stmts kv-mode)
+        ,@(%d256-cow4-store-stmts)))))
+
+;;; 7-9. FastCommodity All-FP32 BM=32 Q-Tiled FA2 Prefill d=256 (256 threads)
+(def (%d256-fa2-q-load-stmts)
+  (gpu-dsl-stmts #f
+    (for (decl uint pass 0) (< pass 2) (++ pass)
+      (decl uint pA (* pass 2))
+      (decl uint pB (+ (* pass 2) 1))
+      (decl uint b_pass (+ b0 (* pass 16)))
+      (for (decl uint idx tid) (< idx 1024) (+= idx 256)
+        (decl uint r (shr idx 6))
+        (decl uint c (shl (bit-and idx 63) 2))
+        (decl uint br (+ b_pass r))
+        (set! (deref-cast (threadgroup float4*) (addr (ref2 sKV r c)))
+              (?: (< br (field p B))
+                  (deref-cast (device const float4*) (+ Q (* (call ulong br) (call ulong (field p H)))
+                                                        (* (call ulong h) (ul 256)) (call ulong c)))
+                  (call float4 0.0))))
+      (tg-barrier)
+      (when (or (== pair_id pA) (== pair_id pB))
+        (decl uint row_off (?: (== pair_id pB) 8 0))
+        (unroll-for di 16
+          (call-stmt simdgroup_load (ref q_reg di) (addr (ref2 sKV row_off (+ d_off (shl di 3)))) 260)))
+      (tg-barrier))))
+
+(def (%d256-fa2-store-stmts)
+  (let ((o-0 (flash-te-arr 'o_reg 'di 0))
+        (o-1 (flash-te-arr 'o_reg 'di 1)))
+    (gpu-dsl-stmts #f
+      (decl float inv_sum (?: (> rsum 0.0) (/ 1.0 rsum) 0.0))
+      (unroll-for di 16
+        (set! ,o-0 (* ,o-0 inv_sum))
+        (set! ,o-1 (* ,o-1 inv_sum)))
+      (for (decl uint pass 0) (< pass 2) (++ pass)
+        (decl uint pA (* pass 2))
+        (decl uint pB (+ (* pass 2) 1))
+        (when (or (== pair_id pA) (== pair_id pB))
+          (decl uint row_off (?: (== pair_id pB) 8 0))
+          (unroll-for di 16
+            (call-stmt simdgroup_store (ref o_reg di) (addr (ref2 sKV row_off (+ d_off (shl di 3)))) 260)))
+        (tg-barrier)
+        (decl uint b_pass (+ b0 (* pass 16)))
+        (for (decl uint idx tid) (< idx 1024) (+= idx 256)
+          (decl uint r (shr idx 6))
+          (decl uint c (shl (bit-and idx 63) 2))
+          (decl uint br (+ b_pass r))
+          (when (< br (field p B))
+            (set! (deref-cast (device float4*) (+ OUT (* (call ulong br) (call ulong (field p H)))
+                                                  (* (call ulong h) (ul 256)) (call ulong c)))
+                  (deref-cast (threadgroup float4*) (addr (ref2 sKV r c))))))
+        (tg-barrier)))))
+
+(def (stage-msl-flash-gqa-d256-fa2 (kv-mode : :fixnum)) => staged-msl-kernel
+  (let* ((op    (string-append "flash_gqa_" (d256-kv-tag kv-mode) "_fa2_d256"))
+         (fn    (string-append "kont_msl_" op))
+         (ld-k  (d256-load-kv-sym kv-mode #f 256))
+         (ld-v  (d256-load-kv-sym kv-mode #t 256))
+         (pslot (d256-per-slot-expr kv-mode)))
+    (let-values (((sc-wr sc-add) (d256-sc-exchange-stmts #f)))
+      (%d256-finalize op fn (d256-shared-helpers kv-mode 256)
+        `(((device const float*) Q (buffer 0))
+          (,(d256-slab-ty kv-mode) slab (buffer 1))
+          ((device const int*) page_table (buffer 2))
+          ((device const uint*) positions (buffer 3))
+          ((device float*) OUT (buffer 4))
+          ((constant RopeScatterParams&) p (buffer 5))
+          (uint2 tgid threadgroup_position_in_grid)
+          (uint tid thread_index_in_threadgroup)
+          (uint sg simdgroup_index_in_threadgroup)
+          (uint lane thread_index_in_simdgroup))
+        (gpu-dsl-stmts #f
+          (tg-array2 float sKV 16 260)
+          (tg-array2 float sSc 8 128)
+          (decl (device const uchar*) slab_bytes (cast (device const uchar*) slab))
+          (decl uint h (field tgid x))
+          (decl uint b0 (* (field tgid y) 32))
+          (when (or (>= h (field p n_heads)) (>= b0 (field p B))) (return))
+          (decl uint kv_mul (/ (field p n_heads) (field p n_kv_heads)))
+          (decl uint kvh (/ h kv_mul))
+          (decl uint pair_id (shr sg 1))
+          (decl uint sg_d (bit-and sg 1))
+          (decl uint d_off (* sg_d 128))
+          (decl uint pb0 (+ b0 (* pair_id 8)))
+          (decl uint valid_rows (?: (< pb0 (field p B)) (call min 8 (- (field p B) pb0)) 0))
+          (decl uint my_row (bit-or (shr (bit-and lane 16) 2) (shr (bit-and lane 6) 1)))
+          (decl uint col0   (bit-or (shr (bit-and lane 8) 1) (shl (bit-and lane 1) 1)))
+          (decl uint my_b (+ pb0 my_row))
+          (decl uint pos (?: (< my_row valid_rows) (ref positions my_b) 0))
+          (decl uint b_max (call min (- (field p B) 1) (+ b0 31)))
+          (decl uint max_tile (shr (ref positions b_max) 4))
+          (decl float score_scale (/ 1.4426950408889634 (sqrtf 256.0)))
+          (decl ulong per_slot ,pslot)
+          (decl ulong per_layer (* (call ulong (field p tokens_per_block)) per_slot))
+          (decl float rmax (neg FLT_MAX))
+          (decl float rsum 0.0)
+          (array-decl simdgroup_float8x8 q_reg 16)
+          (array-decl simdgroup_float8x8 o_reg 16)
+          (for (decl uint di 0) (< di 16) (++ di)
+            (set! (ref o_reg di) (call-t make_filled_simdgroup_matrix (float 8 8) 0.0)))
+          ,@(%d256-fa2-q-load-stmts)
+          (for (decl uint tile_idx 0) (<= tile_idx max_tile) (++ tile_idx)
+            (decl uint t_base (shl tile_idx 4))
+            (decl uint blk_idx (/ t_base (field p tokens_per_block)))
+            (decl uint blk_slot (% t_base (field p tokens_per_block)))
+            (decl int bid (ref page_table (+ (* b_max (field p max_blocks_per_seq)) blk_idx)))
+            (decl ulong tile_base (+ (* (call ulong bid) (call ulong (field p block_stride_elems)))
+                                     (* (call ulong (field p layer)) per_layer)
+                                     (* (call ulong blk_slot) per_slot)))
+            (call-stmt ,ld-k slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (decl simdgroup_float8x8 s0) (decl simdgroup_float8x8 s1)
+            ,@sc-wr
+            (tg-barrier)
+            ,@sc-add
+            (call-stmt kont_d256_softmax_rescale o_reg rmax rsum s0 s1 my_row col0 valid_rows pos t_base score_scale)
+            (call-stmt ,ld-v slab_bytes tile_base per_slot (field p KV) kvh tid (addr (ref2 sKV 0 0)))
+            (tg-barrier)
+            (call-stmt kont_d256_pv_part o_reg s0 s1 (addr (ref2 sKV 0 0)) d_off)
+            (tg-barrier))
+          ,@(%d256-fa2-store-stmts))))))
+
+;;; 10. Split-8 Merge for head_dim = 256
+(def (stage-msl-flash-gqa-s8-merge-d256) => staged-msl-kernel
+  (%d256-finalize "flash_gqa_s8_merge_d256" "kont_msl_flash_gqa_s8_merge_d256"
+    (list +rope-scatter-params-cst+)
+    '(((device const float*) split_O (buffer 0))
+      ((device const float2*) split_MS (buffer 1))
+      ((device float*) OUT (buffer 2))
+      ((constant RopeScatterParams&) p (buffer 3))
+      (uint2 tgid threadgroup_position_in_grid)
+      (uint lane thread_index_in_simdgroup))
+    (gpu-dsl-stmts #f
+      (decl uint h (field tgid x))
+      (decl uint b (field tgid y))
+      (when (or (>= b (field p B)) (>= h (field p n_heads))) (return))
+      (decl float g_max (neg FLT_MAX))
+      (array-decl float2 ms 8)
+      (unroll-for s 8
+        (set! (ref ms s) (ref split_MS (+ (* (+ (* (call ulong b) (ul 8)) (call ulong s)) (call ulong (field p n_heads))) (call ulong h))))
+        (when (and (> (field (ref ms s) y) 0.0) (> (field (ref ms s) x) g_max))
+          (set! g_max (field (ref ms s) x))))
+      (decl float g_sum 0.0)
+      (array-decl float scs 8)
+      (unroll-for s 8
+        (set! (ref scs s) (?: (> (field (ref ms s) y) 0.0) (call exp2 (- (field (ref ms s) x) g_max)) 0.0))
+        (+= g_sum (* (field (ref ms s) y) (ref scs s))))
+      (for (decl uint d0 (shl lane 2)) (< d0 (field p head_dim)) (+= d0 128)
+        (decl float4 g_out (call float4 0.0))
+        (unroll-for s 8
+          (when (> (field (ref ms s) y) 0.0)
+            (decl ulong off (+ (* (+ (* (call ulong b) (ul 8)) (call ulong s)) (call ulong (field p H)))
+                               (* (call ulong h) (call ulong (field p head_dim))) (call ulong d0)))
+            (set! g_out (+ g_out (* (deref-cast (device const float4*) (+ split_O off)) (ref scs s))))))
+        (set! (deref-cast (device float4*) (+ OUT (* (call ulong b) (call ulong (field p H)))
+                                              (* (call ulong h) (call ulong (field p head_dim))) (call ulong d0)))
+              (/ g_out g_sum))))))

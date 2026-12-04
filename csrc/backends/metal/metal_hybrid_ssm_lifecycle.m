@@ -10,7 +10,7 @@
 #include "metal_hybrid_ssm_internal.h"
 #include "shaders_hybrid_ssm.gen.h"
 #include "shaders_hybrid_ssm_27b.gen.h"
-#include "shaders_spec_tree.h"
+#include "shaders_spec_tree.gen.h"
 
 uint64_t kont_metal_hybrid_ssm_shader_digest(void) {
     return kKontinuumAstDigestHybridSsm;
@@ -18,6 +18,10 @@ uint64_t kont_metal_hybrid_ssm_shader_digest(void) {
 
 uint64_t kont_metal_hybrid_ssm_27b_shader_digest(void) {
     return kKontinuumAstDigestHybridSsm27b;
+}
+
+uint64_t kont_metal_spec_tree_shader_digest(void) {
+    return kKontinuumAstDigestSpecTree;
 }
 
 #include <stdio.h>

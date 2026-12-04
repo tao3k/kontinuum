@@ -8,7 +8,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
-#include "shaders_lineage_gqa_d256.h"
+#include "metal_gqa_d256_dispatch.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>

@@ -11,22 +11,22 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
-#include "shaders_gemm.h"
-#include "shaders_f16_gemm.h"
-#include "shaders_attn.h"
-#include "shaders_flash_gqa.h"
-#include "shaders_dequant_traits.h"
-#include "shaders_quant_ext.h"
-#include "shaders_fused_ext.h"
-#include "shaders_decode_fast.h"
+#include "shaders_gemm.gen.h"
+#include "shaders_f16_gemm.gen.h"
+#include "shaders_attn.gen.h"
+#include "shaders_flash_gqa.gen.h"
+#include "shaders_dequant_traits.gen.h"
+#include "shaders_quant_ext.gen.h"
+#include "shaders_fused_ext.gen.h"
+#include "shaders_decode_fast.gen.h"
 #include "shaders_ptq1_fast.gen.h"
 #include "shaders_ptq1_amx.gen.h"
-#include "shaders_q2t.h"
+#include "shaders_q2t.gen.h"
 #include "shaders_ptq1_b1_fast.gen.h"
-#include "shaders_fused_p3.h"
-#include "shaders_p3b_decode.h"
-#include "shaders_lineage_gqa.h"
-#include "shaders_p3c_decode_bw.h"
+#include "shaders_fused_p3.gen.h"
+#include "shaders_p3b_decode.gen.h"
+#include "shaders_lineage_gqa.gen.h"
+#include "shaders_p3c_decode_bw.gen.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -40,6 +40,24 @@ static dispatch_once_t      g_metal_once;
 uint64_t kont_metal_ptq1_b1_fast_shader_digest(void) { return kKontinuumAstDigestPtq1B1Fast; }
 uint64_t kont_metal_ptq1_fast_shader_digest(void)    { return kKontinuumAstDigestPtq1Fast; }
 uint64_t kont_metal_ptq1_amx_shader_digest(void)     { return kKontinuumAstDigestPtq1Amx; }
+
+uint64_t kont_metal_runtime_shader_digest(const char *family_name) {
+    if (!family_name) return 0ULL;
+    if (strcmp(family_name, "gemm") == 0)           return kKontinuumAstDigestGemm;
+    if (strcmp(family_name, "f16_gemm") == 0)       return kKontinuumAstDigestF16Gemm;
+    if (strcmp(family_name, "attn") == 0)           return kKontinuumAstDigestAttn;
+    if (strcmp(family_name, "flash_gqa") == 0)      return kKontinuumAstDigestFlashGqa;
+    if (strcmp(family_name, "dequant_traits") == 0) return kKontinuumAstDigestDequantTraits;
+    if (strcmp(family_name, "quant_ext") == 0)      return kKontinuumAstDigestQuantExt;
+    if (strcmp(family_name, "fused_ext") == 0)      return kKontinuumAstDigestFusedExt;
+    if (strcmp(family_name, "decode_fast") == 0)    return kKontinuumAstDigestDecodeFast;
+    if (strcmp(family_name, "q2t") == 0)            return kKontinuumAstDigestQ2t;
+    if (strcmp(family_name, "fused_p3") == 0)       return kKontinuumAstDigestFusedP3;
+    if (strcmp(family_name, "p3b_decode") == 0)     return kKontinuumAstDigestP3bDecode;
+    if (strcmp(family_name, "lineage_gqa") == 0)    return kKontinuumAstDigestLineageGqa;
+    if (strcmp(family_name, "p3c_decode_bw") == 0)  return kKontinuumAstDigestP3cDecodeBw;
+    return 0ULL;
+}
 
 @implementation KontMetalFence
 - (instancetype)initWithTicket:(kont_exec_ticket_t)ticket wakeFd:(int32_t)wakeFd {

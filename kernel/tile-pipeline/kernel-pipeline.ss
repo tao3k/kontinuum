@@ -228,7 +228,7 @@
       (make-staged-msl-kernel
         g.op g.fn-name g.dim g.sram-bytes
         g.digest-hex (string-append g.fn-name "-" g.digest-hex)
-        g.source '(typed-gpu-ast kernel-pipeline) (.@ kernel promotable?)))))
+        g.source (list 'c-unit g.ast) (.@ kernel promotable?)))))
 
 ;; Protocol-guarded `.defmethod-bundle` demonstrating composable MOP extension bundles
 (def +gpu-pipeline-protocol+ (clos-generic-protocol 'kontinuum.gpu-pipeline))

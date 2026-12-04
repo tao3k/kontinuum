@@ -57,7 +57,7 @@
       g.op g.fn-name g.dim g.sram-bytes
       g.digest-hex
       (string-append g.fn-name "-" g.digest-hex)
-      g.source '(typed-gpu-ast) #t)))
+      g.source (list 'c-unit g.ast) #t)))
 
 ;;; =========================================================================
 ;;; 1. Shared Struct, Load Helpers & TG-LUT Pipeline Stages

@@ -113,16 +113,15 @@
                 (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1))))
           suite)
         (check (hash-length digs) => 12)
-        ;; Repo-wide static 0-ULP custody audit over core Metal & CUDA shader headers
+        ;; Repo-wide static 0-ULP custody audit over core CUDA & generated single-source Metal headers
         (for-each
           (lambda (path)
             (let ((rep (audit-shader-file path)))
               (check (> (cdr (assq 'kernel-entries rep)) 0) => #t)
               (check (cdr (assq 'audit-0ulp-clean? rep)) => #t)))
-          '("csrc/backends/metal/shaders_q2t.h"
-            "csrc/backends/cuda/cuda_q2t_fast.cuh"
+          '("csrc/backends/cuda/cuda_q2t_fast.cuh"
             "csrc/backends/cuda/cuda_hybrid_ssm.cuh"))
-        ;; Generated single-source 0-ULP Metal headers (ADR-0071 Pillar III Waves 2 & 3)
+        ;; Generated single-source 0-ULP Metal headers (ADR-0071 Pillar III — 100% ZERO hand-written MSL!)
         (for-each
           (lambda (path)
             (when (file-exists? path)
@@ -132,7 +131,12 @@
           '(".gerbil/runtime/generated/shaders_ptq1_x3_strict.gen.h"
             ".gerbil/runtime/generated/shaders_looped_depth.gen.h"
             ".gerbil/runtime/generated/shaders_hybrid_ssm.gen.h"
-            ".gerbil/runtime/generated/shaders_q2t_bm8_audit.gen.h"))))
+            ".gerbil/runtime/generated/shaders_q2t_bm8_audit.gen.h"
+            ".gerbil/runtime/generated/shaders_q2t.gen.h"
+            ".gerbil/runtime/generated/shaders_spec_tree.gen.h"
+            ".gerbil/runtime/generated/shaders_attn.gen.h"
+            ".gerbil/runtime/generated/shaders_flash_gqa.gen.h"
+            ".gerbil/runtime/generated/shaders_lineage_gqa.gen.h"))))
 
     (test-case "Contract-First Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
       (check +c-language-version+ => "c11-msl-cuda-v1")

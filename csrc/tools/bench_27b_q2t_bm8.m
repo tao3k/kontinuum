@@ -23,7 +23,7 @@
 #include <time.h>
 
 #include "shaders_ptq1_b1_fast.gen.h"
-#include "../backends/metal/shaders_q2t.h"
+#include "shaders_q2t.gen.h"
 #include "shaders_q2t_bm8_fast.gen.h"
 #include "shaders_q2t_bm8_audit.gen.h"
 

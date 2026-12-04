@@ -9,7 +9,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
-#include "shaders_flash_gqa_d256.h"
+#include "metal_gqa_d256_dispatch.h"
 
 extern int kont_metal_try_encode_d256_lineage_or_cascade(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                          kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,

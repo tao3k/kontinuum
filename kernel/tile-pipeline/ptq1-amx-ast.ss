@@ -47,7 +47,7 @@
       g.op g.fn-name g.dim g.sram-bytes
       g.digest-hex
       (string-append g.fn-name "-" g.digest-hex)
-      g.source '(typed-gpu-ast) promotable?)))
+      g.source (list 'c-unit g.ast) promotable?)))
 
 ;;; =========================================================================
 ;;; 1. Composable Compile-Time `gpu-dsl` CST Slot Emitters (Dequant & Epilogue)

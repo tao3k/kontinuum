@@ -7,9 +7,11 @@
 ;;; `kernel/tile-pipeline/msl-staging-fwht.ss`.
 ;;; Strictly zero `:clan/poo/*` imports so this compiles directly into AOT True-SMP.
 
-(import :tao3k/kontinuum/compiler/abi/c-ast)
+(import :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c-ast)
 
 (export (struct-out staged-msl-kernel)
+        staged-msl-kernel->c-unit
         msl-string-fnv64
         emit-msl-sexpr
         finalize-staged-kernel
@@ -40,6 +42,18 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum#staged-msl-kernel)
+
+(def (staged-msl-kernel->c-unit (k : staged-msl-kernel)) => c-node
+  (let ((ir (staged-msl-kernel-sexpr-ir k)))
+    (cond
+     ((and (pair? ir) (eq? (car ir) 'c-unit) (pair? (cdr ir)) (c-node? (cadr ir)))
+      (cadr ir))
+     ((c-node? ir) ir)
+     ((and (pair? ir) (memq (car ir) '(gpu-unit msl-unit cuda-unit)))
+      (sexpr->c-tree ir #f))
+     (else
+      (error "staged-msl-kernel missing canonical c-node TranslationUnit CST"
+             (staged-msl-kernel-fn-name k) ir)))))
 
 (def (msl-string-fnv64 (s : :string)) => :integer
   (let ((n (string-length s)))

@@ -32,7 +32,7 @@
       g.op g.fn-name g.dim g.sram-bytes
       g.digest-hex
       (string-append g.fn-name "-" g.digest-hex)
-      g.source '(typed-gpu-ast) #t)))
+      g.source (list 'c-unit g.ast) #t)))
 
 (def (stage-gpu-qwen35-split-qg-0ulp (target : :symbol) (head-dim : :fixnum := 256))
   => staged-gpu-kernel

@@ -9,15 +9,25 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_mla_moe_internal.h"
-#include "shaders_dequant_traits.h"
-#include "shaders_mla_moe.h"
-#include "shaders_mla_amx.h"
-#include "shaders_moe_fused.h"
+#include "shaders_dequant_traits.gen.h"
+#include "shaders_mla_moe.gen.h"
+#include "shaders_moe_router.gen.h"
+#include "shaders_mla_amx.gen.h"
+#include "shaders_moe_fused.gen.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+uint64_t kont_metal_mla_moe_shader_digest(const char *family_name) {
+    if (!family_name) return 0ULL;
+    if (strcmp(family_name, "mla_moe") == 0)    return kKontinuumAstDigestMlaMoe;
+    if (strcmp(family_name, "moe_router") == 0) return kKontinuumAstDigestMoeRouter;
+    if (strcmp(family_name, "mla_amx") == 0)    return kKontinuumAstDigestMlaAmx;
+    if (strcmp(family_name, "moe_fused") == 0)  return kKontinuumAstDigestMoeFused;
+    return 0ULL;
+}
 
 static id<MTLBuffer> mla_wrap_or_copy(id<MTLDevice> dev, const void *ptr, size_t nbytes) {
     if (!ptr || nbytes == 0u) return nil;

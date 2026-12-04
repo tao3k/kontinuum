@@ -30,7 +30,7 @@
       g.op g.fn-name g.dim g.sram-bytes
       g.digest-hex
       (string-append g.fn-name "-" g.digest-hex)
-      g.source '(typed-gpu-ast) #t)))
+      g.source (list 'c-unit g.ast) #t)))
 
 (def +ssm-conv1d-d4-flush-at-cst+
   (gpu-dsl-inline #f void ssm_conv1d_d4_flush_at

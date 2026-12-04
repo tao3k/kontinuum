@@ -22,51 +22,58 @@ deps:
 
 # Single-source build-time Metal shader header codegen (ADR-0071 Pillar III,
 # `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`, `shadow_handwritten_count == 0`):
-# Emits `.gerbil/runtime/generated/shaders_{ptq1_s18_roofline,ptq1_x3_fast,
-# ptq1_x3_strict,looped_depth,hybrid_ssm,hybrid_ssm_27b,q2t_bm8_fast,
-# q2t_bm8_audit}.gen.h` directly from `kernel/tile-pipeline/*.ss` ASTs when missing or stale.
+# Emits ALL 31 `.gerbil/runtime/generated/shaders_*.gen.h` headers directly from
+# `kernel/tile-pipeline/*-ast.ss` CSTs across 5 parallel domain groups when missing or stale.
 [group('build')]
 generate-metal-shaders: prepare-store
     @set -euo pipefail; \
     if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
     root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
-    outs="$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h $gen_dir/shaders_ptq1_b1_fast.gen.h $gen_dir/shaders_ptq1_fast.gen.h $gen_dir/shaders_ptq1_amx.gen.h"; \
-    stale=0; \
-    for out in $outs; do if [ ! -f "$out" ]; then stale=1; break; fi; done; \
-    if [ "$stale" -eq 0 ]; then \
-      for dep in \
-        "$root/dev/codegen/metal-shader-gen.ss" \
-        "$root/kernel/tile-pipeline/shader-bundles.ss" \
-        "$root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-amx-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-fast-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-strict-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-b1-fast-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-alg-ast.ss" \
-        "$root/kernel/tile-pipeline/ptq1-amx-bk128-ast.ss" \
-        "$root/kernel/tile-pipeline/looped-depth-ast.ss" \
-        "$root/kernel/tile-pipeline/ssm-ast.ss" \
-        "$root/kernel/tile-pipeline/hybrid-ssm-ast.ss" \
-        "$root/kernel/tile-pipeline/hybrid-ssm-27b-ast.ss" \
-        "$root/kernel/tile-pipeline/q2t-bm8-ast.ss" \
-        "$root/kernel/tile-pipeline/msl-staging.ss" \
-        "$root/kernel/tile-pipeline/msl-staging-fwht.ss" \
-        "$root/kernel/tile-pipeline/qwen35-ops-ast.ss" \
-        "$root/compiler/abi/gpu-dsl.ss" \
-        "$root/compiler/abi/c-ast.ss"; do \
+    mkdir -p "$gen_dir"; \
+    common_deps="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
+    group_stale() { \
+      local outs="$1" deps="$2"; \
+      for out in $outs; do if [ ! -f "$out" ]; then return 0; fi; done; \
+      for dep in $common_deps $deps; do \
         for out in $outs; do \
-          if [ "$dep" -nt "$out" ]; then stale=1; break 2; fi; \
+          if [ "$dep" -nt "$out" ]; then return 0; fi; \
         done; \
       done; \
+      return 1; \
+    }; \
+    need_groups=""; \
+    if group_stale \
+      "$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h $gen_dir/shaders_ptq1_b1_fast.gen.h $gen_dir/shaders_ptq1_fast.gen.h $gen_dir/shaders_ptq1_amx.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-ptq1.ss $root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss $root/kernel/tile-pipeline/ptq1-amx-ast.ss $root/kernel/tile-pipeline/ptq1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-strict-ast.ss $root/kernel/tile-pipeline/ptq1-b1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-alg-ast.ss $root/kernel/tile-pipeline/ptq1-amx-bk128-ast.ss $root/kernel/tile-pipeline/looped-depth-ast.ss $root/kernel/tile-pipeline/ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-27b-ast.ss $root/kernel/tile-pipeline/q2t-bm8-ast.ss $root/kernel/tile-pipeline/msl-staging.ss $root/kernel/tile-pipeline/msl-staging-fwht.ss $root/kernel/tile-pipeline/qwen35-ops-ast.ss"; then \
+      need_groups="${need_groups}ptq1"$'\n'; \
     fi; \
-    if [ "$stale" -eq 1 ]; then \
-      mkdir -p "$gen_dir"; \
+    if group_stale \
+      "$gen_dir/shaders_gemm.gen.h $gen_dir/shaders_f16_gemm.gen.h $gen_dir/shaders_decode_fast.gen.h $gen_dir/shaders_p3b_decode.gen.h $gen_dir/shaders_q2t.gen.h $gen_dir/shaders_spec_tree.gen.h $gen_dir/shaders_p3c_decode_bw.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-core.ss $root/kernel/tile-pipeline/gemm-core-ast.ss $root/kernel/tile-pipeline/f16-gemm-ast.ss $root/kernel/tile-pipeline/decode-fast-ast.ss $root/kernel/tile-pipeline/p3b-decode-ast.ss $root/kernel/tile-pipeline/q2t-core-ast.ss $root/kernel/tile-pipeline/q2t-core-amx-ast.ss $root/kernel/tile-pipeline/spec-tree-ast.ss $root/kernel/tile-pipeline/p3c-decode-bw-ast.ss"; then \
+      need_groups="${need_groups}core"$'\n'; \
+    fi; \
+    if group_stale \
+      "$gen_dir/shaders_attn.gen.h $gen_dir/shaders_flash_gqa.gen.h $gen_dir/shaders_lineage_gqa.gen.h $gen_dir/shaders_flash_gqa_d256.gen.h $gen_dir/shaders_lineage_gqa_d256.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-attn.ss $root/kernel/tile-pipeline/attn-core-ast.ss $root/kernel/tile-pipeline/flash-gqa-ast.ss $root/kernel/tile-pipeline/lineage-gqa-ast.ss $root/kernel/tile-pipeline/flash-gqa-d256-ast.ss $root/kernel/tile-pipeline/lineage-gqa-d256-ast.ss"; then \
+      need_groups="${need_groups}attn"$'\n'; \
+    fi; \
+    if group_stale \
+      "$gen_dir/shaders_dequant_traits.gen.h $gen_dir/shaders_quant_ext.gen.h $gen_dir/shaders_fused_ext.gen.h $gen_dir/shaders_fused_p3.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-quant.ss $root/kernel/tile-pipeline/dequant-traits-ast.ss $root/kernel/tile-pipeline/quant-ext-ast.ss $root/kernel/tile-pipeline/fused-ext-ast.ss $root/kernel/tile-pipeline/fused-p3-ast.ss"; then \
+      need_groups="${need_groups}quant"$'\n'; \
+    fi; \
+    if group_stale \
+      "$gen_dir/shaders_mla_moe.gen.h $gen_dir/shaders_moe_router.gen.h $gen_dir/shaders_mla_amx.gen.h $gen_dir/shaders_moe_fused.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss"; then \
+      need_groups="${need_groups}mla"$'\n'; \
+    fi; \
+    if [ -n "$(printf '%s' "$need_groups" | sed '/^$/d')" ]; then \
       if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
-        GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$root:{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib" {{ darwin_env }} \
-          "{{ smp_gerbil_bin }}/gxi" "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
+        printf '%s' "$need_groups" | sed '/^$/d' | xargs -P 5 -n 1 bash -c \
+          'GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="'"$root"':{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen_dir"'"' _; \
       else \
-        GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="$root:{{ kontinuum_loadpath }}" {{ darwin_env }} \
-          gxi "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
+        printf '%s' "$need_groups" | sed '/^$/d' | xargs -P 5 -n 1 bash -c \
+          'GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="'"$root"':{{ kontinuum_loadpath }}" {{ darwin_env }} gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen_dir"'"' _; \
       fi; \
     fi
 

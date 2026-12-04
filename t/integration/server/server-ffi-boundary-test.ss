@@ -105,51 +105,61 @@
             (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))
           abi-files)))
 
-    (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: shadow_handwritten_count == 0 & live AST digest parity"
-      ;; Legacy hand-written shadow headers MUST stay physically deleted (Waves 1..4, -5,841 LOC, ZERO shaders_ptq1_*.h):
-      (for-each
-        (lambda (retired) (check (file-exists? retired) => #f))
-        '("csrc/backends/metal/shaders_ptq1_s18_roofline.h"
-          "csrc/backends/metal/shaders_ptq1_x3_fast.h"
-          "csrc/backends/metal/shaders_ptq1_x3_strict.h"
-          "csrc/backends/metal/shaders_looped_depth.h"
-          "csrc/backends/metal/shaders_hybrid_ssm.h"
-          "csrc/backends/metal/shaders_hybrid_ssm_27b.h"
-          "csrc/backends/metal/shaders_q2t_bm8.h"
-          "csrc/backends/metal/shaders_ptq1_b1_fast.h"
-          "csrc/backends/metal/shaders_ptq1_fast.h"
-          "csrc/backends/metal/shaders_ptq1_amx.h"))
-      ;; Single-source Scheme AST bundles emit exact 80 kernels across 11 generated headers and match C11 compiled digests:
-      (let-values (((_m18 d18 _h18 n18) (emit-ptq1-s18-roofline-bundle))
-                   ((_mxf dxf _hxf nxf) (emit-ptq1-x3-fast-bundle))
-                   ((_mxs dxs _hxs nxs) (emit-ptq1-x3-strict-bundle))
-                   ((_mld dld _hld nld) (emit-looped-depth-bundle))
-                   ((_mhs dhs _hhs nhs) (emit-hybrid-ssm-bundle))
-                   ((_mh2 dh2 _hh2 nh2) (emit-hybrid-ssm-27b-bundle))
-                   ((_mqf dqf _hqf nqf) (emit-q2t-bm8-fast-bundle))
-                   ((_mqa dqa _hqa nqa) (emit-q2t-bm8-audit-bundle))
-                   ((_mb1 db1 _hb1 nb1) (emit-ptq1-b1-fast-bundle))
-                   ((_mpf dpf _hpf npf) (emit-ptq1-fast-bundle))
-                   ((_mpa dpa _hpa npa) (emit-ptq1-amx-bundle)))
-        (check (list n18 nxf nxs nld nhs nh2 nqf nqa nb1 npf npa) => '(7 12 10 18 4 5 1 1 9 9 4))
-        (for-each (lambda (d) (check (> d 0) => #t))
-                  (list d18 dxf dxs dld dhs dh2 dqf dqa db1 dpf dpa))
-        (let ((c18 (c-kont-metal-generated-shader-digest "ptq1_s18_roofline"))
-              (cxf (c-kont-metal-generated-shader-digest "ptq1_x3_fast"))
-              (cxs (c-kont-metal-generated-shader-digest "ptq1_x3_strict"))
-              (cld (c-kont-metal-generated-shader-digest "looped_depth"))
-              (chs (c-kont-metal-generated-shader-digest "hybrid_ssm"))
-              (ch2 (c-kont-metal-generated-shader-digest "hybrid_ssm_27b"))
-              (cqf (c-kont-metal-generated-shader-digest "q2t_bm8_fast"))
-              (cqa (c-kont-metal-generated-shader-digest "q2t_bm8_audit"))
-              (cb1 (c-kont-metal-generated-shader-digest "ptq1_b1_fast"))
-              (cpf (c-kont-metal-generated-shader-digest "ptq1_fast"))
-              (cpa (c-kont-metal-generated-shader-digest "ptq1_amx")))
-          ;; On Apple Silicon Metal builds, every compiled shader digest MUST equal Scheme AST digest bit-for-bit:
-          (when (> c18 0)
-            (check (list c18 cxf cxs cld chs ch2 cqf cqa cb1 cpf cpa)
-                   => (list d18 dxf dxs dld dhs dh2 dqf dqa db1 dpf dpa)))
-          (check (c-kont-metal-generated-shader-digest "unknown_family") => 0))))
+    (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: LITERAL ZERO hand-written Metal MSL & live 31-family AST digest parity"
+      ;; PERMANENT FAIL-CLOSED INVARIANT: `csrc/backends/metal/` MUST contain ZERO hand-written `shaders_*.h` files!
+      (let ((handwritten
+              (filter (lambda (f)
+                        (and (>= (string-length f) 10)
+                             (string=? (substring f 0 8) "shaders_")
+                             (string=? (substring f (- (string-length f) 2) (string-length f)) ".h")))
+                      (directory-files "csrc/backends/metal"))))
+        (check handwritten => '()))
+      ;; All 31 single-source Scheme CST bundles emit exact kernel counts and match C11 compiled digests bit-for-bit:
+      (let ((families
+              (list
+                (list "ptq1_s18_roofline" emit-ptq1-s18-roofline-bundle 7)
+                (list "ptq1_x3_fast"      emit-ptq1-x3-fast-bundle      12)
+                (list "ptq1_x3_strict"    emit-ptq1-x3-strict-bundle    10)
+                (list "looped_depth"      emit-looped-depth-bundle      18)
+                (list "hybrid_ssm"        emit-hybrid-ssm-bundle        4)
+                (list "hybrid_ssm_27b"    emit-hybrid-ssm-27b-bundle    5)
+                (list "q2t_bm8_fast"      emit-q2t-bm8-fast-bundle      1)
+                (list "q2t_bm8_audit"     emit-q2t-bm8-audit-bundle     1)
+                (list "ptq1_b1_fast"      emit-ptq1-b1-fast-bundle      9)
+                (list "ptq1_fast"         emit-ptq1-fast-bundle         9)
+                (list "ptq1_amx"          emit-ptq1-amx-bundle          4)
+                (list "gemm"              emit-gemm-bundle              15)
+                (list "f16_gemm"          emit-f16-gemm-bundle          10)
+                (list "decode_fast"       emit-decode-fast-bundle       21)
+                (list "p3b_decode"        emit-p3b-decode-bundle        8)
+                (list "q2t"               emit-q2t-bundle               13)
+                (list "spec_tree"         emit-spec-tree-bundle         4)
+                (list "p3c_decode_bw"     emit-p3c-decode-bw-bundle     1)
+                (list "attn"              emit-attn-bundle              11)
+                (list "flash_gqa"         emit-flash-gqa-bundle         9)
+                (list "lineage_gqa"       emit-lineage-gqa-bundle       8)
+                (list "flash_gqa_d256"    emit-flash-gqa-d256-bundle    10)
+                (list "lineage_gqa_d256"  emit-lineage-gqa-d256-bundle  9)
+                (list "dequant_traits"    emit-dequant-traits-bundle    0)
+                (list "quant_ext"         emit-quant-ext-bundle         50)
+                (list "fused_ext"         emit-fused-ext-bundle         35)
+                (list "fused_p3"          emit-fused-p3-bundle          4)
+                (list "mla_moe"           emit-mla-moe-bundle           7)
+                (list "moe_router"        emit-moe-router-bundle        13)
+                (list "mla_amx"           emit-mla-amx-bundle           20)
+                (list "moe_fused"         emit-moe-fused-bundle         31)))
+            (metal-live? (> (c-kont-metal-generated-shader-digest "gemm") 0)))
+        (check (length families) => 31)
+        (for-each
+          (lambda (spec)
+            (let ((name (car spec)) (thunk (cadr spec)) (want-n (caddr spec)))
+              (let-values (((_msl dig _hex n) (thunk)))
+                (check n => want-n)
+                (check (> dig 0) => #t)
+                (when metal-live?
+                  (check (c-kont-metal-generated-shader-digest name) => dig)))))
+          families)
+        (check (c-kont-metal-generated-shader-digest "unknown_family") => 0)))
 
     (test-case "REQ-NO-UNWIRED-HOTPATH-SILOS: governor, dual-slot & moe-strata wired in live HTTP server & scheduler"
       (for-each

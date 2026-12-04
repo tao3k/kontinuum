@@ -30,7 +30,7 @@
       g.op g.fn-name g.dim g.sram-bytes
       g.digest-hex
       (string-append g.fn-name "-" g.digest-hex)
-      g.source '(typed-gpu-ast) #t)))
+      g.source (list 'c-unit g.ast) #t)))
 
 (def (%palg-finalize op fn-name dim helpers params body)
   (%palg-gpu->msl
