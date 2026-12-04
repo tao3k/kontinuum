@@ -489,16 +489,17 @@
   (let ((ht (make-hash-table-eq)))
     (hash-put! ht 'scheme-effect
       (lambda (s wave smp-items eos need-hash? out-stride)
-        (smp-exec-coalesced-spec-wave!
-          s smp-items eos 1 need-hash? out-stride
-          *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
-          *shared-out-hashes* *shared-out-chosen-lps*
-          *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps* 4)))
+        (using (st s :- server-state)
+          (smp-exec-coalesced-spec-wave!
+            s smp-items eos st.deterministic-gemm need-hash? out-stride
+            *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+            *shared-out-hashes* *shared-out-chosen-lps*
+            *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps* 4))))
     (hash-put! ht 'c11-fast
       (lambda (s wave smp-items eos need-hash? out-stride)
         (using (st s :- server-state)
           (c-kont-spec-wave-exec-ex-s32
-            wave st.engine st.bctx 1 (if need-hash? 1 0)
+            wave st.engine st.bctx st.deterministic-gemm (if need-hash? 1 0)
             *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
             *shared-out-hashes* *shared-out-chosen-lps*
             *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*))))

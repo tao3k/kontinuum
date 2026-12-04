@@ -383,6 +383,12 @@ int           kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_
                                                  id<MTLBuffer> bufW, uint64_t w_off,
                                                  id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K,
                                                  int32_t deterministic_gemm);
+int           kont_metal_ptq1_x3_encode_multi3_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                   id<MTLComputeCommandEncoder> enc,
+                                                   id<MTLBuffer> bufA, uint32_t n_outs,
+                                                   id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                                   id<MTLBuffer> const *bufCs, const uint32_t *Ns,
+                                                   uint32_t B, uint32_t K, int32_t deterministic_gemm);
 int           kont_metal_ptq1_x3_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                          id<MTLComputeCommandEncoder> enc,
                                                          id<MTLBuffer> bufA,

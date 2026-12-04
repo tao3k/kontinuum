@@ -17,6 +17,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#endif
 
 static uint64_t ssm_splitmix64(uint64_t *state) {
     uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
@@ -430,6 +433,17 @@ uint32_t kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
  * BUG A fix (Step1SpecFrontierLayoutAndSparseRing Thm 6): zero-copy `is_tail` fast path
  * is ONLY sound when `allow_tail_fastpath && bc->spec_ssm_seq_mutated != 0u` (read-only
  * Spec-Tree leaves `seq->ssm_slot_id` untouched and MUST copy from `spec_ssm_ring`). */
+#if defined(__APPLE__)
+typedef struct {
+    uint8_t *dst_slab; const uint8_t *src_row;
+    const size_t *dst_offs; const uint32_t *src_slots; size_t ssm_layer_b;
+} kont_ssm_copy_ctx_t;
+static void kont_ssm_commit_layer_worker(void *vctx, size_t idx) {
+    const kont_ssm_copy_ctx_t *c = (const kont_ssm_copy_ctx_t *)vctx;
+    memcpy(c->dst_slab + c->dst_offs[idx], c->src_row + (size_t)c->src_slots[idx] * c->ssm_layer_b, c->ssm_layer_b);
+}
+#endif
+
 int32_t kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
                                          uint32_t win_blk, const kont_batch_ctx_t *bc,
                                          uint32_t ring_slot, int allow_tail_fastpath,
@@ -485,6 +499,26 @@ int32_t kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
         ? (m->n_layers + (ad->active_passes - 1u) * ad->n_core) : total_slots;
     const uint32_t limit = (active_slots < total_slots) ? active_slots : total_slots;
     uint32_t ssm_slot = 0u;
+#if defined(__APPLE__)
+    size_t par_dst_offs[256]; uint32_t par_src_slots[256]; uint32_t n_par = 0u;
+    if (limit <= 256u) {
+        for (uint32_t s = 0u; s < limit; ++s) {
+            if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+                par_dst_offs[n_par] = ssm_offs[s]; par_src_slots[n_par++] = ssm_slot++;
+            }
+        }
+        if (n_par >= 8u && (size_t)n_par * ssm_layer_b >= (4u << 20u)) {
+            kont_ssm_copy_ctx_t cctx = { dst_slab, src_row, par_dst_offs, par_src_slots, ssm_layer_b };
+            dispatch_apply_f((size_t)n_par, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0),
+                             &cctx, kont_ssm_commit_layer_worker);
+            return 1;
+        }
+        for (uint32_t i = 0u; i < n_par; ++i) {
+            memcpy(dst_slab + par_dst_offs[i], src_row + (size_t)par_src_slots[i] * ssm_layer_b, ssm_layer_b);
+        }
+        return 1;
+    }
+#endif
     for (uint32_t s = 0u; s < limit; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             memcpy(dst_slab + ssm_offs[s], src_row + (size_t)ssm_slot * ssm_layer_b, ssm_layer_b);

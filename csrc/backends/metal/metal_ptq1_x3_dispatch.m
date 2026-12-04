@@ -16,6 +16,7 @@
 #include "kont_dag_desc.h"
 #include "shaders_ptq1_x3_fast.gen.h"
 #include "shaders_ptq1_s18_roofline.gen.h"
+#include "shaders_ptq1_s20_pretrans.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
@@ -33,6 +34,10 @@ typedef struct {
     id<MTLComputePipelineState> amx_gemm_16x32_clut, amx_gemm_32x32_clut;
     id<MTLComputePipelineState> amx_swiglu_16x32_clut, amx_swiglu_32x32_clut;
     id<MTLComputePipelineState> b1_gemv_nr4, b1_swiglu_nr4, b1_multi_nr4;
+    /* Stage XX/XXII (ADR-0072): K64-Split Pre-Transposed Fused-F32 TG-LUT AMX (2x occ, 0 f32->f16) */
+    id<MTLComputePipelineState> amx_gemm_8x64_k64, amx_gemm_16x64_k64, amx_gemm_32x64_k64;
+    id<MTLComputePipelineState> amx_gemm_8x64_k64_multi3;
+    id<MTLComputePipelineState> amx_swiglu_16x64_k64, amx_swiglu_32x64_k64;
     id<MTLBuffer>               buf_clut4, buf_clut1;
 } kont_ptq1_x3_psos_t;
 
@@ -106,6 +111,16 @@ static const kont_ptq1_x3_psos_t *kont_get_ptq1_x3_psos(id<MTLDevice> dev) {
                 psos.b1_swiglu_nr4         = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_fused_swiglu_b1_tglut_4sg_nr4");
                 psos.b1_multi_nr4          = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_fused_multi_b1_tglut_4sg_nr4");
             }
+            NSError *err20 = nil;
+            id<MTLLibrary> lib20 = [dev newLibraryWithSource:kKontinuumMslPtq1S20PretransPart options:opts error:&err20];
+            if (lib20) {
+                psos.amx_gemm_8x64_k64        = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_8x64_k64_f32");
+                psos.amx_gemm_8x64_k64_multi3 = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_8x64_k64_multi3_f32");
+                psos.amx_gemm_16x64_k64       = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_16x64_k64_f32");
+                psos.amx_gemm_32x64_k64       = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_32x64_k64_f32");
+                psos.amx_swiglu_16x64_k64     = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_swiglu_16x64_k64_f32");
+                psos.amx_swiglu_32x64_k64     = kont_metal_compile_pso(dev, lib20, @"kont_msl_ptq1_amx_swiglu_32x64_k64_f32");
+            }
             psos.buf_clut4 = [dev newBufferWithLength:256u * 4u * sizeof(uint16_t) options:MTLResourceStorageModeShared];
             psos.buf_clut1 = [dev newBufferWithLength:256u * sizeof(uint16_t)      options:MTLResourceStorageModeShared];
             if (psos.buf_clut4 && psos.buf_clut1) {
@@ -148,19 +163,17 @@ static inline int kont_ptq1_x3_f32_to_f16_rows(kont_metal_runtime_t *rt, kont_me
 
 static inline uint32_t x3_default_fast_gemm_slot(uint32_t B) {
     if (B <= 4u)  return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4;
-    if (B <= 8u)  return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8;
-    if (B <= 10u) return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4;
-    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT;
-    if (B <= 48u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X32_CLUT;
+    if (B <= 8u)  return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_K64;
+    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X64_K64;
+    if (B <= 64u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X64_K64;
     return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64;
 }
 
 static inline uint32_t x3_default_fast_swiglu_slot(uint32_t B) {
     if (B <= 4u)  return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4;
     if (B <= 8u)  return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8;
-    if (B <= 10u) return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4;
-    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X32_CLUT;
-    if (B <= 48u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X32_CLUT;
+    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X64_K64;
+    if (B <= 64u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X64_K64;
     return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32;
 }
 
@@ -204,6 +217,26 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
         (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_FAST, B, N, 0u, x3_default_fast_gemm_slot(B));
 
+    /* Stage XX/XXII (slots 147..149): K64-Split Pre-Transposed Fused-F32 TG-LUT AMX (2x occ, ZERO f32->f16!). */
+    if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_K64 ||
+         sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X64_K64 ||
+         sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X64_K64) &&
+        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        const uint32_t tm = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X64_K64) ? 32u
+                          : ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X64_K64) ? 16u : 8u);
+        id<MTLComputePipelineState> pso = (tm == 32u) ? x3->amx_gemm_32x64_k64
+                                        : ((tm == 16u) ? x3->amx_gemm_16x64_k64 : x3->amx_gemm_8x64_k64);
+        if (pso) {
+            [enc setComputePipelineState:pso];
+            [enc setBuffer:bufA offset:0                 atIndex:0];
+            [enc setBuffer:rawW offset:(NSUInteger)w_off atIndex:1];
+            [enc setBuffer:bufC offset:0                 atIndex:2];
+            [enc setBytes:&p    length:sizeof(p)         atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + tm - 1u) / tm, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
     /* Stage XVIII-1 (slots 143..144): 2x-Occupancy CLUT + Staged-sA AMX (16x32 / 32x32, zero A-padding). */
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT ||
          sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X32_CLUT) &&
@@ -286,6 +319,44 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
     return 0;
 }
 
+int kont_metal_ptq1_x3_encode_multi3_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                         id<MTLComputeCommandEncoder> enc,
+                                         id<MTLBuffer> bufA, uint32_t n_outs,
+                                         id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                         id<MTLBuffer> const *bufCs, const uint32_t *Ns,
+                                         uint32_t B, uint32_t K, int32_t deterministic_gemm) {
+    if (deterministic_gemm || B < 5u || B > 8u || (K & 127u) != 0u ||
+        n_outs < 2u || n_outs > 3u || !bufA || !bufWs || !bufCs || !Ns) return 0;
+    if (!kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) return 0;
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_FAST, B, Ns[0], 0u, x3_default_fast_gemm_slot(B));
+    if (sel != (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_K64) return 0;
+    const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(rt->device);
+    if (!x3 || !x3->amx_gemm_8x64_k64_multi3) return 0;
+    id<MTLBuffer> w[3]; uint64_t wo[3]; id<MTLBuffer> c[3]; uint32_t n[3] = {0u, 0u, 0u};
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        uint32_t j = (i < n_outs) ? i : 0u;
+        wo[i] = w_offs ? w_offs[j] : 0ULL;
+        w[i]  = (wo[i] == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWs[j], Ns[j], K) : bufWs[j];
+        c[i]  = bufCs[j];
+        if (i < n_outs) n[i] = Ns[i];
+    }
+    const uint32_t tg_tot = ((n[0] + 63u) >> 6u) + ((n[1] + 63u) >> 6u) + (n_outs >= 3u ? ((n[2] + 63u) >> 6u) : 0u);
+    struct { uint32_t B, K, nb, N0, N1, N2, n_outs, pad; } mp = { B, K, K >> 7u, n[0], n[1], n[2], n_outs, 0u };
+    [enc setComputePipelineState:x3->amx_gemm_8x64_k64_multi3];
+    [enc setBuffer:bufA offset:0                 atIndex:0];
+    [enc setBuffer:w[0] offset:(NSUInteger)wo[0] atIndex:1];
+    [enc setBuffer:w[1] offset:(NSUInteger)wo[1] atIndex:2];
+    [enc setBuffer:w[2] offset:(NSUInteger)wo[2] atIndex:3];
+    [enc setBuffer:c[0] offset:0                 atIndex:4];
+    [enc setBuffer:c[1] offset:0                 atIndex:5];
+    [enc setBuffer:c[2] offset:0                 atIndex:6];
+    [enc setBytes:&mp   length:sizeof(mp)        atIndex:7];
+    [enc dispatchThreadgroups:MTLSizeMake(tg_tot, 1u, 1u) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    return 1;
+}
+
 int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                       id<MTLComputeCommandEncoder> enc,
                                                       id<MTLBuffer> bufA,
@@ -330,6 +401,26 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
         (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_FAST, B, F, 0u, x3_default_fast_swiglu_slot(B));
 
+    /* Stage XX/XXII (slots 150..151): K64-Split Pre-Transposed Fused-F32 TG-LUT AMX Fused SwiGLU (16x64 / 32x64, ZERO f32->f16!). */
+    if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X64_K64 ||
+         sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X64_K64) &&
+        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        const int is_32 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X64_K64);
+        id<MTLComputePipelineState> pso = is_32 ? x3->amx_swiglu_32x64_k64 : x3->amx_swiglu_16x64_k64;
+        const uint32_t tm = is_32 ? 32u : 16u;
+        if (pso) {
+            [enc setComputePipelineState:pso];
+            [enc setBuffer:bufA   offset:0                  atIndex:0];
+            [enc setBuffer:rg     offset:(NSUInteger)wg_off atIndex:1];
+            [enc setBuffer:ru     offset:(NSUInteger)wu_off atIndex:2];
+            [enc setBuffer:bufC   offset:0                  atIndex:3];
+            [enc setBytes:&p      length:sizeof(p)          atIndex:4];
+            [enc setBuffer:ub_buf offset:0                  atIndex:5];
+            [enc dispatchThreadgroups:MTLSizeMake((F + 63u) / 64u, (B + tm - 1u) / tm, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
     /* Stage XVIII-1 (slots 145..146): 2x-Occupancy 16.0 KiB Direct-A CLUT AMX Fused SwiGLU (16x32 / 32x32). */
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X32_CLUT ||
          sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X32_CLUT) &&

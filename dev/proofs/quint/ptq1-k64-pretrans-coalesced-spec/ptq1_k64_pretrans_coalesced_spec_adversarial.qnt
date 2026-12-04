@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Adversarial mutation suite for `ptq1_k64_pretrans_coalesced_spec.qnt` (6 mutants).
+
+module ptq1_k64_pretrans_coalesced_spec_adversarial {
+  import ptq1_k64_pretrans_coalesced_spec.* from "./ptq1_k64_pretrans_coalesced_spec"
+
+  // Mutant 1: K64-Split drops tail bytes 24..25 (only 56 trits in Half 1 -> missing 8 trits!)
+  run mutantK64MissingTailTritsTest = {
+    init.then(all {
+      req_audit' = req_audit, active_slot' = 147, active_sram' = 11776, active_0ulp' = 0,
+      active_lat_us' = 9500, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 56,
+      live_ssm_slots' = live_ssm_slots, borrowed_slots' = borrowed_slots,
+      ring_rows_used' = ring_rows_used, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(invK64ExactCoverage))
+  }
+
+  // Mutant 2: Tile SRAM exceeds 16 KiB 2x-occupancy ceiling (18432 B drops to 1x occupancy!)
+  run mutantSramOccupancyDropTest = {
+    init.then(all {
+      req_audit' = req_audit, active_slot' = 149, active_sram' = 18432, active_0ulp' = 0,
+      active_lat_us' = 12000, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = live_ssm_slots, borrowed_slots' = borrowed_slots,
+      ring_rows_used' = ring_rows_used, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(invSramOccupancySafe))
+  }
+
+  // Mutant 3: Audit0ULP custody bypassed onto fast-math PT8x64 slot
+  run mutantAuditCustodyBypassTest = {
+    init.then(enterAudit0Ulp).then(all {
+      req_audit' = 1, active_slot' = 147, active_sram' = 11776, active_0ulp' = 0,
+      active_lat_us' = 9500, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = live_ssm_slots, borrowed_slots' = borrowed_slots,
+      ring_rows_used' = ring_rows_used, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(invAuditCustodySafe))
+  }
+
+  // Mutant 4: Coalesced spec wave leaks/duplicates SSM slots (`live_ssm_slots = 12 != R_MAX`)
+  run mutantSsmBorrowLeakTest = {
+    init.then(beginCoalescedSpecWave(24)).then(all {
+      req_audit' = req_audit, active_slot' = active_slot, active_sram' = active_sram,
+      active_0ulp' = active_0ulp, active_lat_us' = active_lat_us, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = 12, borrowed_slots' = 0,
+      ring_rows_used' = 0, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(invSsmBorrowConserved))
+  }
+
+  // Mutant 5: Cross-stream heterogeneous SSM ring rollback collision
+  run mutantCrossStreamRingCollisionTest = {
+    init.then(beginCoalescedSpecWave(24)).then(all {
+      req_audit' = req_audit, active_slot' = active_slot, active_sram' = active_sram,
+      active_0ulp' = active_0ulp, active_lat_us' = active_lat_us, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = R_MAX, borrowed_slots' = R_MAX,
+      ring_rows_used' = 24, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 1, ssm_spec_total_us' = 395000, ssm_spec_budget_us' = 440000,
+    }).expect(not(invSpecRingDisjointAndBounded))
+  }
+
+  // Mutant 6 (Stage C.2): Admits M3 ignoring 44.8 MiB/row SSM ring + rollback copy overhead
+  // (tSpec+tRing+tRollback = 408 ms >= tPlain*sumTau/R = 390 ms -> net throughput regression!)
+  run mutantIgnoreSsmRingCostTest = {
+    init.then(all {
+      req_audit' = req_audit, active_slot' = active_slot, active_sram' = active_sram,
+      active_0ulp' = active_0ulp, active_lat_us' = active_lat_us, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = R_MAX, borrowed_slots' = R_MAX,
+      ring_rows_used' = 18, ring_cap_rows' = ring_cap_rows,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 408000, ssm_spec_budget_us' = 390000,
+    }).expect(not(invSsmRingCostAdmitted))
+  }
+}

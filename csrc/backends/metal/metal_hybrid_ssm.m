@@ -149,9 +149,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             uint32_t     ns4[4]  = { D_qkv, D_v, n_h, n_h };
             int ab_done = 0;
             if (ptq1_pf) {
-                int f16_att = encode_hybrid_f32_to_f16(e, x_att, B, H);
-                encode_hybrid_gemm_f16a(e, x_att, f16_att, sl->w_qkv, sl->off_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
-                encode_hybrid_gemm_f16a(e, x_att, f16_att, sl->w_z,   sl->off_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
+                int f16_att = (B >= 5u && B <= 64u && kont_metal_q2t_lookup_off(mc, sl->w_qkv, sl->off_qkv, D_qkv, H, NULL) == nil) ? 0 : encode_hybrid_f32_to_f16(e, x_att, B, H);
+                if (f16_att != 0 || sl->dt_z != KONT_DTYPE_PTQ1_0 ||
+                    !kont_metal_ptq1_x3_encode_multi3_off(rt, mc, enc, x_att, 2u, ws4, wo4, cs4, ns4, B, H, e->deterministic_gemm)) {
+                    encode_hybrid_gemm_f16a(e, x_att, f16_att, sl->w_qkv, sl->off_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
+                    encode_hybrid_gemm_f16a(e, x_att, f16_att, sl->w_z,   sl->off_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
+                }
             } else if (q2t_ssm) {
                 if (!m->hadamard_skip_ssm_ab &&
                     kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, x_att, 4u, ws4, wo4, cs4, dts4, ns4, B, H, e->deterministic_gemm)) {
@@ -372,10 +375,13 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 /* B=1 Q2T / FastCommodity PTQ1_0 Fused Q_gate+K+V */
             } else if (gqa_ptq1_pf || gqa_q2t || bl->wq_dt == KONT_DTYPE_PTQ1_0 ||
                 !kont_metal_encode_ext_fused_multi_proj_off(rt, enc, x_att, 3u, ws3, wo3, cs3, dts3, sos3, ns3, B, H)) {
-                int f16_att = gqa_ptq1_pf ? encode_hybrid_f32_to_f16(e, x_att, B, H) : 0;
-                encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wq, bl->wq_off, buf_q_full, bl->wq_dt, bl->wq_scale_off, B, 2u * q_dim, H);
-                encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wk, bl->wk_off, mc->buf_K,  bl->wk_dt, bl->wk_scale_off, B, KV, H);
-                encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wv, bl->wv_off, mc->buf_V,  bl->wv_dt, bl->wv_scale_off, B, KV, H);
+                int f16_att = (gqa_ptq1_pf && !(B >= 5u && B <= 64u && kont_metal_q2t_lookup_off(mc, bl->wq, bl->wq_off, 2u * q_dim, H, NULL) == nil)) ? encode_hybrid_f32_to_f16(e, x_att, B, H) : 0;
+                if (!gqa_ptq1_pf || f16_att != 0 || bl->wk_dt != KONT_DTYPE_PTQ1_0 || bl->wv_dt != KONT_DTYPE_PTQ1_0 ||
+                    !kont_metal_ptq1_x3_encode_multi3_off(rt, mc, enc, x_att, 3u, ws3, wo3, cs3, ns3, B, H, e->deterministic_gemm)) {
+                    encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wq, bl->wq_off, buf_q_full, bl->wq_dt, bl->wq_scale_off, B, 2u * q_dim, H);
+                    encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wk, bl->wk_off, mc->buf_K,  bl->wk_dt, bl->wk_scale_off, B, KV, H);
+                    encode_hybrid_gemm_f16a(e, x_att, f16_att, bl->wv, bl->wv_off, mc->buf_V,  bl->wv_dt, bl->wv_scale_off, B, KV, H);
+                }
             }
             if (lora_mode >= 0) {
                 kont_metal_looped_encode_lora_add(mc, enc, lora_mode, lora_idx, lora_p_idx, 4, mc->buf_XB, buf_q_full, B);
@@ -497,14 +503,9 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                    kont_metal_q2t_lookup_off(mc, bl->w_gate, bl->w_gate_off, F, H, NULL) == nil &&
                    kont_metal_q2t_lookup_off(mc, bl->w_up,   bl->w_up_off,   F, H, NULL) == nil &&
                    kont_metal_looped_encode_lora_write(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B)) {
-            /* Stage XVI / XVII-2: Fused Raw PTQ1_0 Gate+Up+SwiGLU with exact up-LoRA cut
-             * across BOTH Audit0ULP (`strict_swiglu_upbias`) AND FastCommodity (`amx_swiglu_8x32` /
-             * `amx_swiglu_64x32` / `swiglu_bm4_nr2` / `swiglu_bm8_nr1`) — closes all 60/96 Looped T=3 layers! */
-            if (!kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(rt, mc, enc, x_ffn,
-                                                                   bl->w_gate, bl->w_gate_off,
-                                                                   bl->w_up,   bl->w_up_off,
-                                                                   mc->buf_HB, mc->buf_HB2,
-                                                                   B, F, H, e->deterministic_gemm)) {
+            /* Stage XVI / XVII-2 / XX: Fused Raw PTQ1_0 Gate+Up+SwiGLU with up-LoRA cut. */
+            if (!kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(rt, mc, enc, x_ffn, bl->w_gate, bl->w_gate_off,
+                                                                   bl->w_up, bl->w_up_off, mc->buf_HB, mc->buf_HB2, B, F, H, e->deterministic_gemm)) {
                 int f16_ffn = ffn_ptq1_pf ? encode_hybrid_f32_to_f16(e, x_ffn, B, H) : 0;
                 encode_hybrid_gemm_f16a(e, x_ffn, f16_ffn, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
                 encode_hybrid_gemm_f16a(e, x_ffn, f16_ffn, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
@@ -513,11 +514,8 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             }
         } else if (!has_up_lora && !ffn_ptq1_pf && !ffn_q2t && bl->w_gate_off == 0ULL && bl->w_up_off == 0ULL &&
             bl->w_gate_dt != KONT_DTYPE_PTQ1_0 && bl->w_gate_dt == bl->w_up_dt &&
-            kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, x_ffn, bl->w_gate, bl->w_up,
-                                                      mc->buf_HB,
-                                                      bl->w_gate_dt, bl->w_gate_scale_off,
-                                                      bl->w_up_dt,   bl->w_up_scale_off,
-                                                      B, F, H)) {
+            kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, x_ffn, bl->w_gate, bl->w_up, mc->buf_HB,
+                                                      bl->w_gate_dt, bl->w_gate_scale_off, bl->w_up_dt, bl->w_up_scale_off, B, F, H)) {
             /* P3 & ADR-0035 0-ULP Fused Gate+Up+SwiGLU */
         } else {
             int f16_ffn = ffn_ptq1_pf ? encode_hybrid_f32_to_f16(e, x_ffn, B, H) : 0;

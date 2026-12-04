@@ -210,11 +210,40 @@
             (when (fx< idx n)
               (let ((b-raw (:- (vector-ref *hw-b-anchors* idx) :fixnum)))
                 (if (and (fx> idx 0) (fx> b-raw b-probe-cap))
-                  ;; Extrapolate anchors beyond `b-probe-cap` linearly from measured anchors.
-                  (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
-                         (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
-                         (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
-                    (f64vector-set! *hw-t-anchors* idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio)))))
+                  ;; Stage XX (ADR-0072): On large-slab decoupled-SSM models (27B), probe
+                  ;; B in (b-probe-cap .. pf-probe-cap] using ONE single-sequence causal fork
+                  ;; (only 1 SSM slot!) so `T_wave(16)` & `T_wave(32)` measure real AMX cost
+                  ;; instead of linearly extrapolating from `B=8`!
+                  (if (and (fx<= b-raw pf-probe-cap)
+                           (fx<= (fx+ ctx-len b-raw) (fx- s.max-seq-len 8)))
+                    (let ((best-ms 999999.0))
+                      (let rlp-c ((rep 0 :- :fixnum))
+                        (when (fx< rep b-reps)
+                          (let ((fk (c-kont-seq-fork base-seq)))
+                            (when fk
+                              (c-kont-batch-reset s.bctx)
+                              (let push-c ((j 0 :- :fixnum))
+                                (when (fx< j b-raw)
+                                  (c-kont-batch-push-unmasked s.bctx fk (fx+ ctx-len j) (fx+ 42 (fxmodulo j 32)))
+                                  (push-c (fx+ j 1))))
+                              (let* ((t0 (now-s))
+                                     (ran (c-kont-engine-batch-exec s.engine s.bctx det-flag 0))
+                                     (dt (* (- (now-s) t0) 1000.0)))
+                                (when (and (fx= ran b-raw) (fx> rep 0) (fl< dt best-ms))
+                                  (set! best-ms dt)))
+                              (c-kont-seq-release-all fk)))
+                          (rlp-c (fx+ rep 1))))
+                      (if (fl< best-ms 99999.0)
+                        (f64vector-set! *hw-t-anchors* idx best-ms)
+                        (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
+                               (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
+                               (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
+                          (f64vector-set! *hw-t-anchors* idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio)))))))
+                    ;; Extrapolate anchors beyond `pf-probe-cap` linearly from measured anchors.
+                    (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
+                           (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
+                           (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
+                      (f64vector-set! *hw-t-anchors* idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio))))))
                   (let ((b (fxmin gpu-batch b-raw))
                         (best-ms 999999.0))
                     ;; 1 warmup + measured runs per anchor; take minimum to reject OS jitter.

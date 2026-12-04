@@ -17,6 +17,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
@@ -189,7 +190,7 @@
             ((fx> from-pool 0)
              (cond ((fx>= mlen 5) 0.92) ((fx= mlen 4) 0.85) ((fx= mlen 3) 0.74) (else 0.55)))
             (else
-             (cond ((fx>= mlen 5) 0.85) ((fx= mlen 4) 0.76) ((fx= mlen 3) 0.64) (else 0.40))))))
+             (cond ((fx>= mlen 5) 0.86) ((fx= mlen 4) 0.72) ((fx= mlen 3) 0.45) (else 0.26))))))
       (if (fx< m.probes 2)
         prior
         (let ((obs (flmax 0.05 (flmin 0.96 (fl/ (fixnum->flonum m.accept-milli) 1000.0)))))
@@ -280,10 +281,31 @@
                               (f64vector-set! prob-vec i (match-accept-prob ml fp ms)))))))))))))
           (p1 (fx+ i 1))))
 
-      ;; Pass 2: Context-Aware Hardware-Calibrated Joint Wave Cost Minimization over `w_r in [0..cap_r]`.
+      ;; Pass 2: Context-Aware & Stride-4 SSM-Ring-Aware Hardware-Calibrated Joint Wave Cost Minimization
+      ;; over `w_r in [0..cap_r]` (ADR-0072 Lean Thm 7 `ssm_ring_aware_spec_net_gain`).
       (when auto-any?
         (let* ((mean-ctx (fxquotient ctx-sum (fxmax 1 r-cnt)))
                (extra-kv (estimate-kv-extra-ms r-cnt mean-ctx))
+               (ssm-slot-mb
+                (if (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                  (fl/ (fixnum->flonum (c-kont-model-ssm-pool-slot-bytes s.model)) 1048576.0)
+                  0.0))
+               (replay-wave-ms (flmax 0.0 (estimate-wave-ms 2)))
+               ;; Exact Stride-4 sparse Hybrid-SSM ring write + 4-core parallel rollback +
+               ;; coalesced mismatch replay wave overhead (0.0 on pure GQA/MLA & tiny test models).
+               (ssm-overhead-ms
+                (lambda ((ckpts : :fixnum) (exp-rejects : :flonum) (p-any-replay : :flonum))
+                  => :flonum
+                  (if (or (fl<= ssm-slot-mb 1.0) (fx<= ckpts 0))
+                    0.0
+                    (fl+ (fl* (fixnum->flonum ckpts) (fl* 0.024 ssm-slot-mb))
+                         (fl+ (fl* exp-rejects (fl* 0.080 ssm-slot-mb))
+                              (fl+ (fl* p-any-replay replay-wave-ms)
+                                   (if (fx>= r-cnt 2) 10.0 0.0)))))))
+               (req-replay-prob
+                (lambda ((wi : :fixnum) (pi : :flonum))
+                  => :flonum
+                  (if (fx<= wi 1) 0.0 (fl* pi (fl- 1.0 (expt pi (fx- wi 1)))))))
                ;; ADR-0013 Stage 3A (Lean Thm 77): when an active SSE victim shares a >=4K wave,
                ;; cap speculative draft expansion so multi-tenant speculation never blows victim ITL.
                (row-cap (cond
@@ -302,7 +324,7 @@
               (init-lp (fx+ i 1))))
 
           (cond
-           ;; Exact global optimum for R == 1 (evaluates every w in [0..cap] against (T_gemm(1+w)+extra_kv)/E[tau(w)]).
+           ;; Exact global optimum for R == 1 (evaluates every w in [0..cap] against (T_gemm(1+w)+extra_kv+ssm)/E[tau(w)]).
            ((and (fx= r-cnt 1) (vector-ref ms-vec 0))
             (let ((cap0 (fxmin (:- (vector-ref cap-vec 0) :fixnum) (fxmax 0 (fx- row-cap 1))))
                   (p0 (f64vector-ref prob-vec 0)))
@@ -312,7 +334,12 @@
                   (let wlp ((w 1 :- :fixnum))
                     (when (fx<= w cap0)
                       (let* ((ew (geom-expected-tau w p0))
-                             (jw (fl/ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv) (flmax 0.1 ew))))
+                             (ck0 (fxquotient (fx+ w 3) 4))
+                             (rej0 (fl- 1.0 (expt p0 w)))
+                             (rep0 (req-replay-prob w p0))
+                             (jw (fl/ (fl+ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv)
+                                           (ssm-overhead-ms ck0 rej0 rep0))
+                                      (flmax 0.1 ew))))
                         (when (fl< jw (fl* 0.995 best-j))
                           (set! best-j jw)
                           (set! best-w w)))
@@ -348,26 +375,55 @@
                                       (cons idx ys)
                                       (cons (car ys) (ins (cdr ys)))))))))))
                   ;; Step 2a: Evaluate collective candidate window caps W_cap in {0, 2, 4, 6, 10, 15}.
-                  (let* ((j0 (fl/ (fl+ (estimate-wave-ms base-rows) extra-kv) (flmax 0.1 base-toks)))
+                  (let* ((eval-j
+                          (lambda ((rows : :fixnum) (toks : :flonum) (ov-idx : :fixnum) (ov-w : :fixnum))
+                            => :flonum
+                            (let ((ckpts 0) (erej 0.0) (no-rep 1.0))
+                              (for-each
+                                (lambda ((k :- :fixnum))
+                                  (let ((wk (if (fx= k ov-idx) ov-w (:- (vector-ref w-vec k) :fixnum))))
+                                    (when (fx> wk 0)
+                                      (let ((pk (f64vector-ref prob-vec k)))
+                                        (set! ckpts (fx+ ckpts (fxquotient (fx+ wk 3) 4)))
+                                        (set! erej (fl+ erej (fl- 1.0 (expt pk wk))))
+                                        (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wk pk))))))))
+                                sorted)
+                              (fl/ (fl+ (fl+ (estimate-wave-ms rows) extra-kv)
+                                        (ssm-overhead-ms ckpts erej (fl- 1.0 no-rep)))
+                                   (flmax 0.1 toks)))))
+                         (j0 (fl/ (fl+ (estimate-wave-ms base-rows) extra-kv) (flmax 0.1 base-toks)))
                          (best-j j0)
                          (best-wcap 0))
                     (for-each
                       (lambda ((wcap :- :fixnum))
                         (let ((rows base-rows)
-                              (toks base-toks))
+                              (toks base-toks)
+                              (ckpts 0)
+                              (erej 0.0)
+                              (no-rep 1.0)
+                              (n-hi 0))
                           (for-each
                             (lambda ((idx :- :fixnum))
                               (let* ((cap (:- (vector-ref cap-vec idx) :fixnum))
                                      (rem-room (fxmax 0 (fx- row-cap rows)))
                                      (wi (fxmin wcap (fxmin cap rem-room))))
                                 (when (fx> wi 0)
-                                  (set! rows (fx+ rows wi))
-                                  (set! toks (fl+ toks (fl- (geom-expected-tau wi (f64vector-ref prob-vec idx)) 1.0))))))
+                                  (let ((pi (f64vector-ref prob-vec idx)))
+                                    (set! rows (fx+ rows wi))
+                                    (set! toks (fl+ toks (fl- (geom-expected-tau wi pi) 1.0)))
+                                    (set! ckpts (fx+ ckpts (fxquotient (fx+ wi 3) 4)))
+                                    (set! erej (fl+ erej (fl- 1.0 (expt pi wi))))
+                                    (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wi pi))))
+                                    (when (fl>= pi 0.70) (set! n-hi (fx+ n-hi 1)))))))
                             sorted)
-                          (let ((jw (fl/ (fl+ (estimate-wave-ms rows) extra-kv) (flmax 0.1 toks))))
-                            (when (fl< jw (if (fx= best-wcap 0) (fl* 0.992 best-j) best-j))
-                              (set! best-j jw)
-                              (set! best-wcap wcap)))))
+                          (when (or (fl<= ssm-slot-mb 1.0)
+                                    (fx>= (fx* n-hi 2) r-cnt))
+                            (let ((jw (fl/ (fl+ (fl+ (estimate-wave-ms rows) extra-kv)
+                                                (ssm-overhead-ms ckpts erej (fl- 1.0 no-rep)))
+                                           (flmax 0.1 toks))))
+                              (when (fl< jw (if (fx= best-wcap 0) (fl* 0.992 best-j) best-j))
+                                (set! best-j jw)
+                                (set! best-wcap wcap))))))
                       '(2 4 6 10 15))
 
                     ;; Commit winning collective cap.
@@ -388,41 +444,44 @@
                           sorted))
 
                       ;; Step 2b: Heterogeneous refinement (trim weak low-confidence tail, boost strong head).
-                      (for-each
-                        (lambda ((idx :- :fixnum))
-                          (let ((wi (:- (vector-ref w-vec idx) :fixnum)))
-                            (when (fx> wi 0)
-                              (let* ((ti (f64vector-ref tau-vec idx))
-                                     (n-rows (fx- cur-rows wi))
-                                     (n-toks (fl+ (fl- cur-toks ti) 1.0))
-                                     (j-cur (fl/ (fl+ (estimate-wave-ms cur-rows) extra-kv) (flmax 0.1 cur-toks)))
-                                     (j-trim (fl/ (fl+ (estimate-wave-ms n-rows) extra-kv) (flmax 0.1 n-toks))))
-                                (when (fl< j-trim j-cur)
-                                  (vector-set! w-vec idx 0)
-                                  (f64vector-set! tau-vec idx 1.0)
-                                  (set! cur-rows n-rows)
-                                  (set! cur-toks n-toks))))))
-                        (reverse sorted))
-                      (for-each
-                        (lambda ((idx :- :fixnum))
-                          (let* ((cur-w (:- (vector-ref w-vec idx) :fixnum))
-                                 (cap (:- (vector-ref cap-vec idx) :fixnum))
-                                 (rem-room (fxmax 0 (fx- row-cap cur-rows)))
-                                 (dw (fxmin 2 (fxmin (fx- cap cur-w) rem-room))))
-                            (when (fx> dw 0)
-                              (let* ((new-w (fx+ cur-w dw))
-                                     (old-t (f64vector-ref tau-vec idx))
-                                     (new-t (geom-expected-tau new-w (f64vector-ref prob-vec idx)))
-                                     (n-rows (fx+ cur-rows dw))
-                                     (n-toks (fl+ (fl- cur-toks old-t) new-t))
-                                     (j-cur (fl/ (fl+ (estimate-wave-ms cur-rows) extra-kv) (flmax 0.1 cur-toks)))
-                                     (j-new (fl/ (fl+ (estimate-wave-ms n-rows) extra-kv) (flmax 0.1 n-toks))))
-                                (when (fl< j-new j-cur)
-                                  (vector-set! w-vec idx new-w)
-                                  (f64vector-set! tau-vec idx new-t)
-                                  (set! cur-rows n-rows)
-                                  (set! cur-toks n-toks))))))
-                        sorted))))))))))
+                      ;; On large-slab decoupled SSM (e.g. 27B), never hijack a rejected collective wave
+                      ;; (`best-wcap == 0`) into a 1-stream hetero M3 wave (cannot save straggler waves!).
+                      (when (or (fl<= ssm-slot-mb 1.0) (fx> best-wcap 0))
+                        (for-each
+                          (lambda ((idx :- :fixnum))
+                            (let ((wi (:- (vector-ref w-vec idx) :fixnum)))
+                              (when (fx> wi 0)
+                                (let* ((ti (f64vector-ref tau-vec idx))
+                                       (n-rows (fx- cur-rows wi))
+                                       (n-toks (fl+ (fl- cur-toks ti) 1.0))
+                                       (j-cur (eval-j cur-rows cur-toks -1 0))
+                                       (j-trim (eval-j n-rows n-toks idx 0)))
+                                  (when (fl< j-trim j-cur)
+                                    (vector-set! w-vec idx 0)
+                                    (f64vector-set! tau-vec idx 1.0)
+                                    (set! cur-rows n-rows)
+                                    (set! cur-toks n-toks))))))
+                          (reverse sorted))
+                        (for-each
+                          (lambda ((idx :- :fixnum))
+                            (let* ((cur-w (:- (vector-ref w-vec idx) :fixnum))
+                                   (cap (:- (vector-ref cap-vec idx) :fixnum))
+                                   (rem-room (fxmax 0 (fx- row-cap cur-rows)))
+                                   (dw (fxmin 2 (fxmin (fx- cap cur-w) rem-room))))
+                              (when (fx> dw 0)
+                                (let* ((new-w (fx+ cur-w dw))
+                                       (old-t (f64vector-ref tau-vec idx))
+                                       (new-t (geom-expected-tau new-w (f64vector-ref prob-vec idx)))
+                                       (n-rows (fx+ cur-rows dw))
+                                       (n-toks (fl+ (fl- cur-toks old-t) new-t))
+                                       (j-cur (eval-j cur-rows cur-toks -1 0))
+                                       (j-new (eval-j n-rows n-toks idx new-w)))
+                                  (when (fl< j-new j-cur)
+                                    (vector-set! w-vec idx new-w)
+                                    (f64vector-set! tau-vec idx new-t)
+                                    (set! cur-rows n-rows)
+                                    (set! cur-toks n-toks))))))
+                          sorted)))))))))))
 
       ;; Finalize plan classification & counters.
       (let ((any-spec? #f)

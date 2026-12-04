@@ -59,6 +59,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
     const int dec = (m->ssm_decoupled_pool != 0u);
 
     kont_seq_t *scratches[KONT_MAX_COALESCED_SPEC_REQS];
+    uint8_t  borrowed_ssm[KONT_MAX_COALESCED_SPEC_REQS];
     uint32_t eff_w[KONT_MAX_COALESCED_SPEC_REQS];
     uint32_t row_off[KONT_MAX_COALESCED_SPEC_REQS];
     uint32_t ckpt_base[KONT_MAX_COALESCED_SPEC_REQS];
@@ -70,6 +71,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
     int any_committed = 0, any_ssm_drafts = 0;
 
     memset(scratches, 0, sizeof(scratches));
+    memset(borrowed_ssm, 0, sizeof(borrowed_ssm));
     memset(eff_w, 0, sizeof(eff_w));
     memset(row_off, 0, sizeof(row_off));
     memset(ckpt_base, 0, sizeof(ckpt_base));
@@ -162,6 +164,9 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
         if (req_unsat[r]) continue;
         scratches[r] = kont_seq_fork(seqs[r]);
         if (!scratches[r]) goto fail;
+        if (is_ssm && dec && kont_seq_take_sole_ssm_slot(scratches[r], seqs[r])) {
+            borrowed_ssm[r] = 1u;
+        }
         ckpt_base[r] = total_ckpts;
         if (stride >= 2u) total_ckpts += kont_ssm_chain_n_ckpt(1u + eff_w[r], stride, tail_skip);
         if (kont_batch_push(bc, scratches[r], cur_positions[r], cur_tokens[r], row_masks[r][0]) < 0) goto fail;
@@ -248,7 +253,8 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
                     m, scratches[r], cur_positions[r], bc, row_off[r], 1u + eff_w[r],
                     accepted, ckpt_base[r], stride, tail_skip, dr, &rep)) goto fail;
         }
-        if (!kont_spec_frontier_adopt_fork(seqs[r], scratches[r], keep_blks, 0)) goto fail;
+        if (!kont_spec_frontier_adopt_fork(seqs[r], scratches[r], keep_blks, (int)borrowed_ssm[r])) goto fail;
+        borrowed_ssm[r] = 0u;
         any_committed = 1;
         kont_seq_release_all(scratches[r]);
         scratches[r] = NULL;
@@ -270,7 +276,13 @@ fail:
     bc->spec_ssm_capture = 0;
     if (any_ssm_drafts) (void)kont_batch_advise_spec_ssm_ring_idle(bc, m, 0u);
     for (uint32_t r = 0u; r < num_reqs; ++r) {
-        if (scratches[r]) { kont_seq_release_all(scratches[r]); scratches[r] = NULL; }
+        if (scratches[r]) {
+            if (borrowed_ssm[r]) {
+                (void)kont_seq_restore_ssm_slot(seqs[r], scratches[r]);
+                borrowed_ssm[r] = 0u;
+            }
+            kont_seq_release_all(scratches[r]); scratches[r] = NULL;
+        }
     }
     for (uint32_t t = 0u; t < n_tmp_masks; ++t) kont_bitset_destroy(tmp_masks[t]);
     return any_committed ? -2 : -1;

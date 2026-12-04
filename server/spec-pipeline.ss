@@ -554,11 +554,11 @@
                (acc (if r.bitset
                       (c-kont-engine-spec-tree-verify-masked-s32
                         s.engine s.bctx r.seq cur-pos r.last-tok
-                        btoks blens num-b stride r.bitset 1 collect-h
+                        btoks blens num-b stride r.bitset s.deterministic-gemm collect-h
                         out-acc win-box out-hashes)
                       (c-kont-engine-spec-tree-verify-s32
                         s.engine s.bctx r.seq cur-pos r.last-tok
-                        btoks blens num-b stride 1 collect-h
+                        btoks blens num-b stride s.deterministic-gemm collect-h
                         out-acc win-box out-hashes)))
                (t-gpu1 (now-s))
                (v-ms (* (- t-gpu1 t-gpu0) 1000.0)))

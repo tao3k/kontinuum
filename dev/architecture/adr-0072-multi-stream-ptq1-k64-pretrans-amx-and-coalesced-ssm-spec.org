@@ -1,0 +1,118 @@
+#+TITLE: ADR-0072 (Stage XX / Rebased onto ADR-0071): Multi-Stream PTQ1_0 K64-Split Pre-Transposed TG-LUT AMX, Fused Multi3 & Zero-Copy Coalesced Hybrid-SSM Speculative Batching
+#+DATE: 2026-12-04
+#+STATUS: Implemented & Verified (Rebased onto 7b060392)
+
+* 1. Context & Controlled 27B Baseline (Apple M2 Pro 19-Core GPU)
+
+Before optimizing multi-stream throughput, we executed a 100% live, anti-cheat
+HTTP/SSE concurrency benchmark on the real 27B model
+(~Ternary-Bonsai-2.5-27B-PTQ1_0.gguf~, 5.6 GiB raw ~PTQ1_0~ 1.75 bpw,
+~KONTINUUM_WEIGHT_MEM=mmap~, zero ~.q2t~ sidecars, ~KV=q8_0~, ~DecoupledSSM=q8_0x16~):
+
+- Workload: *6 concurrent streams × 512 output tokens = 3,072 output tokens/round × 5 rounds*
+  (15,360 real 27B output tokens, unique per-round & per-slot salt at token 3, 30/30 ~finish_reason=length~).
+- *Baseline MEDIAN (Round 3)*: ~165.13 s~ | *18.60 tok/s aggregate* (~3.10 tok/s/stream~) | GPU busy ~97.9%~.
+- *Baseline SLOWEST (Round 1)*: ~168.74 s~ | *18.21 tok/s aggregate* (~3.03 tok/s/stream~) | GPU busy ~95.7%~.
+- Clean teardown: ~SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0~.
+
+** 1.1 Real 5.7 GiB ~mmap~ Apple M2 Pro Hardware Findings
+
+Direct Metal isolation probes on the real 5.7 GiB ~mmap~ 27B model established
+the exact Apple8 (M2 Pro 19-core GPU) silicon physics:
+
+1. *TG-LUT in on-core SRAM beats Constant-Cache CLUT*:
+   - On ~PT8x64~ across 27B linear projections: ~54.09 ms -> 51.90 ms~ (*1.042x*), and
+     on ~BM8~ Fused SwiGLU: ~109.8 ms -> 94.7 ms~ (*1.159x*). Apple8 constant-cache
+     divergent byte lookups serialize and contend with L1 weight streaming.
+2. *Fused Multi3 ~PT8x64~ eliminates 80 GPU barriers/wave*:
+   - Fusing 48L SSM (~w_qkv + w_z~) and 16L GQA (~w_q + w_k + w_v~) into one
+     ~kont_msl_ptq1_amx_8x64_k64_multi3_f32~ dispatch at ~B in [5..8]~ cuts
+     projection time from ~46.22 ms -> 43.27 ms~ (*1.068x*).
+3. *Pre-Transposed Fused-F32 K64-Split AMX eliminates standalone ~f32_to_f16~*:
+   - ~PT8x64~ (slot 147, 11.5 KiB), ~PT16x64~ (slot 148, 12.5 KiB), ~PT32x64~ (slot 149, 14.5 KiB),
+     plus Fused SwiGLU ~PT16x64~ (slot 151, 12.5 KiB) and ~PT32x64~ (slot 150, 14.5 KiB)
+     all stay ~<= 14.5 KiB~ (2x occupancy on Apple8 32 KiB TG SRAM) with zero standalone
+     ~f32_to_f16~ passes. (For ~B in [5..8]~, ~BM8~ TG-LUT SwiGLU remains Pareto-optimal.)
+4. *Root-Cause Calibration Cliff Fixed*:
+   - ~server/hw-calibration.ss~ previously capped ~large-slab?~ probing at ~B=8~ and
+     linearly extrapolated fake ~B=16/32~ costs (~708/1303 ms~). Single-sequence
+     multi-row causal probing (1 SSM slot instead of 32) measures the true 27B curve:
+     ~B1=77.2 ms~, ~B4=192.5 ms~, ~B8=310.0 ms~, ~B16=418.0 ms~, ~B32=613.9 ms~, ~B60=1134.9 ms~.
+5. *Hybrid-SSM Speculative Ring, Rollback & Stride-4 Replay Physics*:
+   - On 27B ~q8_0~ decoupled SSM (~44.8 MiB/slot~), unmodeled single-stream hetero ~M3~
+     speculation wastes ~R~ straggler waves (1 stream racing ahead cannot shrink the
+     other 5 streams' wave count), triggers Stride-4 partial-hit replay waves, and
+     causes ~madvise~ page-fault churn.
+   - Modeling Stride-4 sparse ring writes, 4-core GCD parallel rollback (~dispatch_apply_f~),
+     coalesced mismatch replay probability ~P(partial_hit) = p(1 - p^{w-1})~, and a
+     *collective cohort gate* (~2 * n_hi >= R~, never hijacking rejected ~best-wcap == 0~
+     waves into 1-stream hetero ~M3~) achieves net speedup on *both* cold prose and
+     structured/repetitive concurrent workloads.
+
+* 2. Formal Verification Grounding (Lean 4 + Quint + Apalache)
+
+- *Lean 4* (~dev/proofs/lean/Ptq1K64PreTransAndCoalescedSpecSafety.lean~, *8/8 theorems*, 0 ~sorry~, ~-DwarningAsError=true~ -> ~LEAN_8_OF_8_OK~):
+  1. ~ptq1_k64_split_exact_coverage_and_occupancy~: exact 128-trit partition (~64 + 64 = 128~)
+     with zero byte re-read and strict 2x+ Apple8 SRAM occupancy bounds.
+  2. ~ptq1_swiglu_k64_sep_sram_occupancy~: separate ~sBg/sBu~ staging halves barriers at 2x+ occupancy.
+  3. ~kdt_anti_cliff_selection_safe~: ~Audit0ULP~ non-downgrade + Pareto monotonicity.
+  4. ~coalesced_spec_ssm_borrow_conservation~: sole-owner in-place decoupled-SSM slot
+     borrowing in ~csrc/core/spec_frontier_wave.c~ conserves ~live_ssm_slots == R~ (0 pre-wave COW copies).
+  5. ~heterogeneous_spec_ring_disjoint~: per-stream heterogeneous rollback indices are
+     strictly contained and pairwise disjoint.
+  6. ~stage_a_c_super_leverage_gain~: Stage A wave compression × Stage C token expansion.
+  7. ~ssm_ring_aware_spec_net_gain~: strict net-gain gate incorporating SSM ring write,
+     rollback copy, and replay overhead.
+  8. ~fused_multi3_tile_routing_bijection~: exact threadgroup-to-output projection bijection
+     for 2-way (~w_qkv + w_z~) and 3-way (~w_q + w_k + w_v~) fused Multi3 dispatch.
+- *Quint + Apalache* (~dev/proofs/quint/ptq1-k64-pretrans-coalesced-spec/~):
+  *6/6 adversarial mutants killed* (incl. ~mutantIgnoreSsmRingCostTest~), 2,000-sample
+  ~invAll~ simulation ~QUINT_INV_ALL_OK~, and symbolic Apalache ~The outcome is: NoError~.
+- *Portable C11 Substrate*: ~just verify-portable-c11~ (NEON + scalar + ~kont_verify_spec_frontier_0ulp~) green;
+  all modified ~csrc/~ files strictly ~< 800L~ (~shaders_ptq1_s20_pretrans.h=696L~,
+  ~metal_ptq1_x3_dispatch.m=692L~, ~metal_hybrid_ssm.m=793L~, ~hybrid_ssm.c=792L~,
+  ~spec_frontier_wave.c=422L~).
+
+* 3. Implementation Summary (Rebased onto ~7b060392~)
+
+- *Stage A.2 (Metal K64-Split TG-LUT AMX + Fused Multi3 + True 27B Calibration)*:
+  - ~csrc/backends/metal/shaders_ptq1_s20_pretrans.h~, ~csrc/include/kont_profile_dispatch.h~ (slots ~147..152~),
+    ~csrc/backends/metal/metal_ops_decl.h~, ~csrc/backends/metal/metal_ptq1_x3_dispatch.m~,
+    ~csrc/backends/metal/metal_hybrid_ssm.m~, ~profiles/platforms/macos-apple-silicon.ss~.
+  - ~server/hw-calibration.ss~: single-SSM-slot causal fork probing for ~B=16, 32, 60~.
+- *Stage C.2 (Zero-Copy Sole-Owner Borrow + 4-Core Parallel Rollback + Stride-4 Collective Gate)*:
+  - ~csrc/core/spec_frontier_wave.c~: sole-owner in-place decoupled-SSM borrowing (~borrowed_ssm[r]~ +
+    fail-closed ~kont_seq_restore_ssm_slot~) stacked atop ~7b060392~'s Stride-4 sparse SSM ring.
+  - ~csrc/core/hybrid_ssm.c~: 4-core macOS GCD ~dispatch_apply_f~ parallel layer ~memcpy~ inside
+    ~kont_hybrid_ssm_commit_ring_slot~.
+  - ~server/spec-batch.ss~ & ~server/spec-pipeline.ss~: fixed hardcoded ~deterministic_gemm=1~ bug
+    that tripped ~Audit0ULP~ guards on ~q8_0~ SSM.
+  - ~server/lineage-pool.ss~: ~KONTINUUM_DEFAULT_SPEC_MODE~ (~off | auto | ridge_cap~).
+  - ~server/mode-selector.ss~: calibrated cold self-N-gram priors, exact Stride-4 SSM-ring +
+    parallel-rollback + coalesced-replay cost model, and collective cohort gate for large-slab SSM.
+
+* 4. Controlled Real-27B Benchmark Ladder (Zero ~.q2t~, ~mmap~, Apple M2 Pro)
+
+** 4.1 Cold Creative Prose: 6 Concurrent Streams × 512 Tokens × 5 Rounds (15,360 Output Tokens Each)
+
+| Experiment / Stage | Spec Mode | All 5 Rounds (tok/s) | Median Wall (s) | Median Agg (tok/s) | Slowest Wall (s) | Slowest Agg (tok/s) | Median Speedup | Slowest Speedup | Shutdown Leak |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Baseline (~9c4870e5~) | ~off~ | 18.21, 19.06, 18.60, 18.88, 18.45 | 165.13 | 18.60 | 168.74 | 18.21 | 1.000x | 1.000x | 0/0/0 |
+| Exp #1: Stage A (CLUT + Calib) | ~off~ | 19.63, 19.89, 19.90, 19.79, 19.57 | 155.23 | 19.79 | 156.95 | 19.57 | +6.4% | +7.5% | 0/0/0 |
+| Exp #2: Stage A+C v1 (unmodeled ring) | ~auto~ | 18.33, 16.26, 17.91, 19.52, 19.26 | 167.58 | 18.33 | 188.88 | 16.26 | -1.5% | -10.7% | 0/0/0 |
+| Exp #3: Rebased ~7b060392~ A.2+C.2 (no gate) | ~auto~ | 17.96, 17.52, 16.19, 19.57, 19.62 | 171.03 | 17.96 | 189.76 | 16.19 | -3.4% | -11.1% | 0/0/0 |
+| Probe: Rebased ~7b060392~ Stage A.2 only (1R) | ~off~ | 19.87 (~154.59s~, ~gpu_uni=148.9s~) | 154.59 | 19.87 | 154.59 | 19.87 | +6.8% | +9.1% | 0/0/0 |
+| *Exp #4 (FINAL): Rebased ~7b060392~ A.2+C.2 + Gate* | *~auto~* | *19.60, 20.45, 20.42, 20.13, 20.35* | *150.93* | *20.35* | *156.74* | *19.60* | *+9.4%* | *+7.6%* | *0/0/0* |
+
+- Exp #4 telemetry: ~q2t_mmap_bytes=0~, ~gpu_util=97.5%~, ~coalesced_spec_waves=55~,
+  ~spec_acc=407/707 (57.6%)~, ~dual_slot_pipeline.waves_completed=2646~ (-82 waves vs Baseline),
+  ~pareto_kdt_governor.live_waves_observed=2506~, ~SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0~.
+
+** 4.2 Structured / Repetitive YAML Workload: 6 Concurrent Streams × 256 Tokens (1,536 Output Tokens, Same Final Binary)
+
+| Mode | Wall (s) | Aggregate (tok/s) | Per-Stream (tok/s) | GPU Waves | GPU Active Union (ms) | M3 Waves | Spec Acceptance | Bit-Exact Greedy Match |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| ~execution_mode="off"~ | 95.02 | 16.17 | 2.69 | 330 | 93,626 | 0 | 0/0 | Reference |
+| *~execution_mode="auto"~* | *71.14* | *21.59* | *3.60* | *130* | *70,376* | *49* | *1,133/1,229 (92.2%)* | *~True~ (100% exact)* |
+
+- End-to-end structured concurrency speedup: *1.336x (+33.6%)* with *2.54x* fewer GPU waves and 100% bit-exact output parity.
