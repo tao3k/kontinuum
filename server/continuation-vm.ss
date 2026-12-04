@@ -30,6 +30,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/kv-scope
@@ -54,6 +55,10 @@
         vm-branch-unified-barrier-floor
         vm-plan-qsa-rewind
         vm-invalidate-branches-by-facts!
+        vm-branch-record-fact-read!
+        vm-branch-mark-opaque!
+        vm-branch-set-demand!
+        vm-drain-registry-retractions!
         execute-continuation-program!
         serve-continuation-program!
         continuation-vm-metrics
@@ -136,7 +141,7 @@
             t.rewinds-used t.loop-depth t.loop-escalations
             t.committed-out-pos t.ext-effect-count (make-atomic-fxbox 0)
             #f 0.0 "" #f 0.0 t.turns-done (vm-branch-hist-clone t.hist)
-            t.tool-commit-floor t.qsa-complete-blocks t.qsa-tail-tokens))))))
+            t.tool-commit-floor t.qsa-complete-blocks t.qsa-tail-tokens t.demand))))))
 
 ;; Primitive 2 (`gen-until`): steps all currently `'active` branches together in
 ;; ONE cooperative GPU/CPU wave quantum (supporting Lineage Attention, exact FP64
@@ -502,6 +507,9 @@
                                 (set! branches brs)
                                 pb))))
                         :fixnum))
+                   (vm-reg (or (current-continuation-registry) (default-continuation-registry)))
+                   (seen-kt (registry-kt-epoch (:- vm-reg continuation-registry)))
+                   (fact-rw-total 0) (fact-esc-total 0)
                    (pref-blks stage2)
                    (winner-box (make-atomic-fxbox -1))
                    (total-toks 0) (total-waves 0) (total-fb-waves 0)
@@ -519,10 +527,22 @@
                    (max-waves (fx* (fx+ (program-budget-max-tokens bud) 4)
                                    (fx+ (program-budget-max-rewinds bud) 2))))
               ;; Stage 3: Bounded Cooperative Multi-Turn / Speculative / Uncertainty-Fork Loop.
+              (with-continuation-registry
+                (:- vm-reg continuation-registry)
+                (lambda ()
               (let turn-lp ((turn 1 :- :fixnum))
                 (let wave-lp ((w-iter 0 :- :fixnum))
                   (when (and (not direct?) (fx> (atomic-fxbox-ref s.active-reqs (memory-order acquire)) 0))
                     (set! had-concurrent-sse? #t))
+                  ;; Inter-wave O(1) lock-free retraction drain (`kt-clock` acquire check).
+                  (let-values (((nkt frw fesc _fimm _fdecs)
+                                (vm-drain-registry-retractions!
+                                  s branches root-ckpt (program-budget-max-rewinds bud)
+                                  state-kind producer-key sp.temperature
+                                  (:- vm-reg continuation-registry) seen-kt direct?)))
+                    (set! seen-kt nkt)
+                    (set! fact-rw-total (fx+ fact-rw-total frw))
+                    (set! fact-esc-total (fx+ fact-esc-total fesc)))
                   (let* ((elapsed-ms (* (- (now-s) t0) 1000.0))
                          (tot-rew (%sum-branches branches vm-branch-rewinds-used))
                          (any-active? (pair? (filter (lambda ((b :- vm-branch)) (eq? b.status 'active)) branches)))
@@ -615,7 +635,7 @@
                                   (set! b.turn-step 0)
                                   (set! b.status 'active))))
                             fb-updates)
-                          (turn-lp (fx+ turn 1))))))))
+                          (turn-lp (fx+ turn 1))))))))))
               ;; Publish final verified tails to lineage pool for subsequent rollouts!
               (when (and sp.use-lineage-pool? (fx> sp.speculative-w 0))
                 (for-each (lambda ((b :- vm-branch))
@@ -669,6 +689,7 @@
                       ("verified" (or (fx>= w-idx 0) (fx> verified-cnt 0))) ("verified_count" verified-cnt) ("prompt_prefills" 1)
                       ("reprefilled_prompt_tokens" 0) ("prefix_blocks" pref-blks) ("cow_prefix_blocks_saved" saved-blks)
                       ("branches_spawned" spawned) ("losers_pruned" total-pruned) ("rewinds_executed" tot-rew)
+                      ("fact_retraction_rewinds" fact-rw-total) ("fact_retraction_escalations" fact-esc-total)
                       ("loop_escalations" tot-esc) ("linear_effects_committed" tot-eff) ("batched_waves" total-waves)
                       ("coalesced_feedback_waves" total-fb-waves) ("speculative_w" sp.speculative-w) ("spec_waves" total-spec-waves)
                       ("spec_drafted_tokens" total-spec-drafted) ("spec_accepted_tokens" total-spec-acc)

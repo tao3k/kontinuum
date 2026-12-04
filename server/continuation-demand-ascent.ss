@@ -202,17 +202,18 @@
       (set! raw (reverse raw)))
     (%dedup-strings (reverse raw))))
 
-;;; Serialize `registry-invalidate-facts!` results into a wire-clean JSON hash
-;;; suitable for HTTP `/v1/chat/completions` (`kontinuum.continuation_invalidations`)
-;;; and inline `fact_updates` receipts.
+;;; Serialize `registry-invalidate-facts!` or `registry-invalidate-facts-fast!`
+;;; results into a wire-clean JSON hash suitable for HTTP `/v1/chat/completions`
+;;; (`kontinuum.continuation_invalidations`) and inline `fact_updates` receipts.
+;;; `immune` may be an integer count (`O(1)` fast path) or a list of immune IDs.
 (def (invalidation-decisions->json-hash (roots : :list)
                                        (decisions : :list)
-                                       (immune : :list)
+                                       immune
                                        (mode : :symbol))
   (hash ("mode" (symbol->string mode))
         ("roots" roots)
         ("affected_count" (length decisions))
-        ("immune_count" (length immune))
+        ("immune_count" (if (fixnum? immune) immune (length (:- immune :list))))
         ("decisions"
          (map (lambda (item)
                 (using (d item :- invalidation-decision)
@@ -243,9 +244,9 @@
   (let ((roots (%extract-fact-invalidation-roots fact-id resp valid? supersedes)))
     (if (null? roots)
       #f
-      (let-values (((decisions immune mode)
-                    (registry-invalidate-facts! reg roots auto-abort?)))
-        (invalidation-decisions->json-hash roots decisions immune mode)))))
+      (let-values (((decisions immune-count mode)
+                    (registry-invalidate-facts-fast! reg roots auto-abort?)))
+        (invalidation-decisions->json-hash roots decisions immune-count mode)))))
 
 ;;; Bridge live bi-temporal `fact-store` retraction directly into `continuation-registry`:
 ;;; computes upstream TMS reverse-dependency closure, persists the retraction in `fs`,

@@ -708,4 +708,84 @@ theorem nested_fast_abort_delimited_vs_with_catch_refutation (cap live : Nat) :
     targetFrameDelimitedAbort cap live = live := by
   exact ⟨⟨rfl, by decide⟩, rfl⟩
 
+/-! ### 9. Linearizable Bounded Retraction Log & Fail-Closed Overflow Soundness (`C8`) -/
+
+inductive ConsecDesc : Nat → List (Nat × List Nat) → Prop where
+  | nil  (k : Nat) : ConsecDesc k []
+  | cons {k : Nat} {ks : List Nat} {rest : List (Nat × List Nat)} :
+      k > 0 → ConsecDesc (k - 1) rest → ConsecDesc k ((k, ks) :: rest)
+
+def publishRetractLog (cap curKt : Nat) (log : List (Nat × List Nat)) (ks : List Nat) :
+    List (Nat × List Nat) := ((curKt + 1, ks) :: log).take cap
+
+def scanRetractLogSince (sinceKt : Nat) : List (Nat × List Nat) → List Nat
+  | [] => []
+  | (ekt, ks) :: rest => if ekt ≤ sinceKt then [] else ks ++ scanRetractLogSince sinceKt rest
+
+def queryRetractLogSince (curKt sinceKt : Nat) (log : List (Nat × List Nat)) : Bool × List Nat :=
+  (curKt - sinceKt > log.length, scanRetractLogSince sinceKt log)
+
+private theorem consecDesc_take {k : Nat} {xs : List (Nat × List Nat)} (h : ConsecDesc k xs) :
+    ∀ n, ConsecDesc k (xs.take n) := by
+  induction h with
+  | nil k => intro n; simpa using ConsecDesc.nil k
+  | cons hk _ ih => intro n; cases n with | zero => exact ConsecDesc.nil _ | succ m => exact ConsecDesc.cons hk (ih m)
+
+private theorem consecDesc_kt_le {k ekt : Nat} {ks : List Nat} {xs : List (Nat × List Nat)}
+    (h : ConsecDesc k xs) (hm : (ekt, ks) ∈ xs) : ekt ≤ k := by
+  induction h with
+  | nil _ => cases hm
+  | cons _ _ ih =>
+      rcases List.mem_cons.mp hm with heq | ht
+      · cases heq; exact Nat.le_refl _
+      · have := ih ht; omega
+
+private theorem mem_scanRetractLogSince {k sinceKt ekt f : Nat} {ks : List Nat}
+    {xs : List (Nat × List Nat)} (h : ConsecDesc k xs)
+    (hm : (ekt, ks) ∈ xs) (hgt : sinceKt < ekt) (hf : f ∈ ks) :
+    f ∈ scanRetractLogSince sinceKt xs := by
+  induction h with
+  | nil _ => cases hm
+  | @cons k0 _ _ _ hr ih =>
+      rcases List.mem_cons.mp hm with heq | ht
+      · cases heq; simp [scanRetractLogSince, Nat.not_le.mpr hgt, hf]
+      · have hle := consecDesc_kt_le hr ht
+        simp [scanRetractLogSince, show ¬ (k0 ≤ sinceKt) by omega, ih ht]
+
+private theorem mem_take_of_consecDesc {k sinceKt ekt : Nat} {ks : List Nat}
+    {xs : List (Nat × List Nat)} (h : ConsecDesc k xs)
+    (hm : (ekt, ks) ∈ xs) (hgt : sinceKt < ekt) :
+    ∀ n, k - sinceKt ≤ n → (ekt, ks) ∈ xs.take n := by
+  induction h with
+  | nil _ => cases hm
+  | cons hk hr ih =>
+      intro n hn; cases n with
+      | zero => have := consecDesc_kt_le (ConsecDesc.cons hk hr) hm; omega
+      | succ m =>
+          rcases List.mem_cons.mp hm with heq | ht
+          · cases heq; simp
+          · have := consecDesc_kt_le hr ht; exact List.mem_cons_of_mem _ (ih ht m (by omega))
+
+/-- Theorem 9 (Bounded Linearizable Retraction Log Soundness & Out-of-Order Refutation):
+    Preserves `ConsecDesc (curKt+1)` & `length ≤ cap`; non-overflow returns 100% of retracted
+    facts in `(sinceKt, curKt]` from unbounded `hist`; refutes out-of-order early-stop skip. -/
+theorem bounded_retract_log_linearizable_overflow_sound
+    (cap curKt sinceKt : Nat) (hist : List (Nat × List Nat)) (ksNew : List Nat)
+    (hHist : ConsecDesc curKt hist) :
+    (ConsecDesc (curKt + 1) (publishRetractLog cap curKt (hist.take cap) ksNew) ∧
+     (publishRetractLog cap curKt (hist.take cap) ksNew).length ≤ cap) ∧
+    ((queryRetractLogSince curKt sinceKt (hist.take cap)).1 = false →
+      ∀ ekt ks f, (ekt, ks) ∈ hist → sinceKt < ekt → f ∈ ks →
+        f ∈ (queryRetractLogSince curKt sinceKt (hist.take cap)).2) ∧
+    (scanRetractLogSince 1 [(1, [10]), (2, [20])] = [] ∧
+     scanRetractLogSince 1 [(2, [20]), (1, [10])] = [20]) := by
+  refine ⟨⟨consecDesc_take (ConsecDesc.cons (by omega) (by simpa using consecDesc_take hHist cap)) cap,
+           by simp only [publishRetractLog, List.length_take]; omega⟩, ?_, by decide⟩
+  intro hNoOv ekt ks f hm hgt hf
+  simp only [queryRetractLogSince, decide_eq_false_iff_not, gt_iff_lt, Nat.not_lt] at hNoOv ⊢
+  have hleCap : curKt - sinceKt ≤ cap := by
+    have hlen : (hist.take cap).length ≤ cap := by simp only [List.length_take]; omega
+    omega
+  exact mem_scanRetractLogSince (consecDesc_take hHist cap) (mem_take_of_consecDesc hHist hm hgt cap hleCap) hgt hf
+
 end Kontinuum.Continuation.EpochHeader

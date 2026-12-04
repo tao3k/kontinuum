@@ -31,6 +31,17 @@ is the active binding root architecture:
    (7/7 mutants + Apalache =NoError=).
 4. *Permanent Structural Gates*: Single-source pure =c/tree= CST metal codegen
    (=HANDWRITTEN_METAL_SHADERS == 0=), =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=.
+5. *Six Actor-Native Inference Iron Laws & Tri-State QSBR Lease* (=ADR-0073 §3.9=):
+   Batched async micro-streaming (=LFQueue=/=WSDeque=), decentralized binary
+   =:std/actor= mesh, streaming first-winner =CANCEL= + CALM quorum,
+   =O(|lost| + |cone| + |opaque|)= inverted =ConcurrentTable= watch mesh +
+   =O(1)= shard epoch tracking, MoE hot-expert affinity routing, 4D =Stock=
+   credit backpressure, and long-wait epoch-pin detach (=WATCH-ONLY=),
+   mechanized in
+   [[file:../sysml/compiler/structural-context/actor-native-inference-protocols.sysml][actor-native-inference-protocols.sysml]]
+   (=REQ-ANIP-1..7=, 16 witnesses, =Audit() = true=) and
+   [[file:../proofs/lean/InvertedWatchIndexSafety.lean][InvertedWatchIndexSafety.lean]]
+   (4/4 theorems).
 #+end_important
 
 * 1. Core Substrate, Compute Backends & Language Foundation

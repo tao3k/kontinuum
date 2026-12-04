@@ -195,7 +195,7 @@
             ;; (A) Primitive 6 one-shot linear-effect guard directly verified
             (let ((dummy-br (make-vm-branch 0 1 #f #f #f #f 'active 'stop 4 1 -1 0 0 -1 '() '() "" 0
                                             0 1 0 0 0 (make-atomic-fxbox 0) #f 0.0 "" #f 0.0 0
-                                            (vector '#s32() 0 0) 0 1 0))
+                                            (vector '#s32() 0 0) 0 1 0 #f))
                   (calls 0))
               (check (vm-with-linear-effect! dummy-br (lambda () (set! calls (fx+ calls 1)))) => #t)
               (check (vm-with-linear-effect! dummy-br (lambda () (set! calls (fx+ calls 1)))) => #f)

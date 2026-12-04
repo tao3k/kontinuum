@@ -53,6 +53,8 @@
         default-continuation-registry
         with-continuation-registry
         park-effect-k!
+        detach-effect-k-epoch-pin!
+        reattach-effect-k-epoch-pin!
         invalidate-effect-k!
         resume-effect-k!
         abort-effect-k!
@@ -240,7 +242,9 @@
                      (branch-id #f)
                      (rewinds-used : :fixnum := 0)
                      (max-rewinds : :fixnum := 3)
-                     (capture-kt : :fixnum := -1))
+                     (capture-kt : :fixnum := -1)
+                     (wake-fn #f)
+                     (pin-epoch? : :boolean := #t))
   => parked-cont-entry
   (let ((entry (registry-register!
                  reg
@@ -252,7 +256,9 @@
                  (lambda () (abort-effect-k! ek))
                  rewinds-used
                  max-rewinds
-                 capture-kt)))
+                 capture-kt
+                 wake-fn
+                 pin-epoch?)))
     (struct-atomic-set! effect-continuation ek reg-link
                         (cons reg (parked-cont-entry-id entry))
                         release)
@@ -261,6 +267,29 @@
       (unless (or (fx= st +EFFECT-K-PENDING+) (fx= st +EFFECT-K-CLONING+))
         (%detach-reg-link! ek)))
     entry))
+
+;;; Detach `ek`'s 44-bit QSBR epoch pin (`HOT/WARM-PINNED -> WATCH-ONLY`) so a
+;;; long-wait actor (> 10 ms tool call / remote wait) stops blocking MoE slab
+;;; reclamation while keeping its inverted demand watch active (`REQ-ANIP-7`).
+(def (detach-effect-k-epoch-pin! (ek : effect-continuation)) => :boolean
+  (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire)))
+    (and (pair? lnk)
+         (registry-detach-epoch-pin!
+           (:- (car lnk) continuation-registry)
+           (:- (cdr lnk) :fixnum)))))
+
+;;; Re-attach a fresh 44-bit QSBR epoch pin (`WATCH-ONLY -> WARM-PINNED`) when
+;;; a long-wait actor wakes up before dereferencing MoE slabs (`REQ-ANIP-7`).
+(def (reattach-effect-k-epoch-pin! (ek : effect-continuation)
+                                   (new-epoch : :fixnum := -1))
+  => :boolean
+  (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire))
+        (ep  (if (fx>= new-epoch 0) new-epoch (current-continuation-epoch))))
+    (and (pair? lnk)
+         (registry-reattach-epoch-pin!
+           (:- (car lnk) continuation-registry)
+           (:- (cdr lnk) :fixnum)
+           ep))))
 
 ;;; Lock-free async invalidation (`dirty = 1, gen + 1` in ONE 60-bit CAS!).
 ;;; Spins briefly if `ek` is mid-`CLONING`. Returns `#t` iff marked dirty while `PENDING`.

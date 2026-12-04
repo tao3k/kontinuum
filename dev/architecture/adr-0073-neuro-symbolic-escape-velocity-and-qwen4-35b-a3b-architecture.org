@@ -470,6 +470,78 @@ SysML v2 split across =escape-velocity-formal-contracts.sysml= and
      decode when =T_bw_K >= T_raw_H0=. Real hardware parameters (=alpha, rho,
      GB/s, c_idx=) remain empirical gates measured via =sdk/python/chat_bench.py=.
 
+** 3.9 Calibrated Actor-Native Inference Protocols & Tri-State QSBR Lease (Six Iron Laws)
+
+Mechanized in =dev/sysml/compiler/structural-context/actor-native-inference-protocols.sysml=
+(=package KontinuumActorNativeInferenceProtocols=, 7 requirements =REQ-ANIP-1..7=,
+16 executable witnesses, =Audit() = true=), =dev/proofs/lean/InvertedWatchIndexSafety.lean=,
+and the 30-module engine bridge verified via =just verify-gambit-actor-handoff=
+(=GAMBIT_ACTOR_HANDOFF_30_OK=, reusing upstream =gambit-smp= + =gerbil-smp= =:std/sync/concurrent=
+without modifying upstream sources).
+
+Each law directly attacks specific terms of the 5-term latency law
+(=T_total = T_bw + T_amx + T_ipc + T_sync + T_redundant=) while respecting
+the physical ceiling that no actor protocol reduces single-token DRAM reads
+(=T_bw=) below active weight bytes divided by memory bandwidth:
+
+1. *=REQ-ANIP-1= (Law 1 — Batched Async Micro-Streaming, attacks =T_sync= + =T_amx=)*:
+   Control-plane token steps MUST use fire-and-forget batched lock-free queues
+   (=LFQueue= / =TwoQueueReceiptMerge=) and work-stealing CPU pools (=WSDeque=)
+   with zero-sleep wakeups (=ActorSmpZeroSleepWakeup=); synchronous per-token
+   =actor-call= round trips are forbidden. Target host scheduling overhead:
+   =<= 100 us/step=.
+2. *=REQ-ANIP-2= (Law 2 — Decentralized Binary Actor Mesh, attacks =T_ipc=)*:
+   Inter-node traffic MUST travel as binary framed =:std/actor= envelopes over
+   =:std/ensemble/network= (DID + UCAN + mTLS) with zero JSON/HTTP hops,
+   decentralized wait-free prefix affinity tables (=ConcurrentTable=), and
+   strict control/data plane separation (=PortableCheckpointDescriptor= <= 4 KiB
+   vs =Delta-KV= block stream).
+3. *=REQ-ANIP-3= (Law 3 — Streaming First-Winner Kill & CALM Quorum, attacks =T_redundant=)*:
+   Distributed speculative tree races arbitrate via monotonic coordinator epoch
+   single-winner CAS and broadcast immediate loser =CANCEL= (=<= 1= token lag,
+   zero leaked COW slabs). CALM =k-of-n= early wakeup is permitted strictly on
+   monotone stages; non-monotone / stratified-negation barriers MUST wait for
+   quorum closure.
+4. *=REQ-ANIP-4= (Law 4 — Partitioned Inverted Fact-Watch Mesh, attacks =T_sync= + =T_ipc=)*:
+   Fact retraction wakeups MUST use an =O(|lost| + |cone(lost)| + |opaque|)=
+   wait-free inverted =ConcurrentTable= watch index (=runtime/concurrency/continuation-watch-index.ss=)
+   with single-winner CAS push mailbox delivery (=thread-send= / =DirectReplyPeer=,
+   aligned with =CowWatchCancellation=), zero wakeup messages to immune sibling
+   actors, =O(1)= lock-free per-shard minimum pinned epoch tracking, and
+   partitioned remote topic routing (blind cluster-wide retraction broadcasts
+   are forbidden).
+5. *=REQ-ANIP-5= (Law 5 — Expert-Affinity Cluster Routing, attacks =T_bw=)*:
+   Sparse MoE decode workers advertise compact hot-expert residency bitmaps;
+   routers cluster co-routing requests onto shared nodes to shrink unique active
+   experts =U= below the =C1= DRAM break-even threshold.
+6. *=REQ-ANIP-6= (Law 6 — 4D Credit Backpressure & Failure Recovery, attacks =T_sync= tail)*:
+   Dispatch MUST debit conserved 4D =Stock = (hostMB, deviceMB, batchSlots, kvPages)=
+   before execution, demote excess waiters to =COLD-HIBERNATED= under overload,
+   forbid =thread-sleep!= in wake paths, and execute =TimeoutHomeTakeover= /
+   =TimerParkTransfer= on peer disconnect.
+7. *=REQ-ANIP-7= (Tri-State QSBR Lease Anti-Starvation Invariant, preserves =C1 x C6=)*:
+   Separate /epoch pinning/ from /demand watching/. Only short-lived micro-quantum
+   or layer-slice =HOT-ACTIVE= / =WARM-PINNED= actors hold a 44-bit QSBR =epoch=
+   pin; long-wait =WATCH-ONLY= / =COLD-HIBERNATED= actors (= > 10 ms=, e.g., tool
+   calls or remote waits) MUST call =registry-detach-epoch-pin!= to release MoE
+   slab reclamation immediately while retaining their inverted demand watch, and
+   re-attach a fresh epoch via =registry-reattach-epoch-pin!= on wakeup so sleeping
+   actors never stall =min_parked_epoch= or violate =poolSlots >= (D+1)*uWave=.
+
+*Rollout Waves (=D1 -> D5=)*:
+- *Wave D1*: =ConcurrentTable= inverted watch index, =O(1)= shard epoch tracker,
+  tri-state QSBR lease (=detach/reattach=), single-winner CAS zero-hop mailbox
+  push wakeups, and =O(|cone|+|opaque|)= =registry-invalidate-facts-fast!= on HTTP
+  =/v1/facts=.
+- *Wave D2*: =LFQueue= batched async micro-streaming + =WSDeque= CPU overlap pool.
+- *Wave D3*: Partitioned remote =fact-retract= topic directory, =with-actor-context=
+  propagation of =(reg, epoch, kt, demand)=, wait-free affinity map + hot-expert
+  bitmap, and =portable-checkpoint-actor.ss= demand + =kt= migration.
+- *Wave D4*: Streaming =dispatch-distributed-tree-race!= (=<= 1= token =CANCEL=) +
+  CALM =k-of-n= early wakeup.
+- *Wave D5*: P/D =PrefillActor -> DecodeActor= =Delta-KV= handoff + 4D =Stock=
+  credit backpressure + =TimeoutHomeTakeover= recovery.
+
 * 4. Execution Plan & Anti-Cheat Verification Gates
 
 Every phase enforces =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=,

@@ -467,7 +467,7 @@
         (make-vm-branch idx 1 #f #f #f #f 'active 'length pos 1 -1 0 0 -1 '() '() "" 0
                         rewinds 1 0 0 0 (make-atomic-fxbox 0) #f 0.0 "" #f 0.0 0
                         (vector '#s32() 0 0) 0 (qsa-rewind-complete-blocks pos)
-                        (qsa-rewind-tail-tokens pos)))
+                        (qsa-rewind-tail-tokens pos) #f))
       (let ((b0 (mk-br 0 10 0))   ;; rewind to p_min=5 -> qsa (1, 1)
             (b1 (mk-br 1 10 0))   ;; immune sibling
             (b2 (mk-br 2 10 0))   ;; buffered <think> tool at pos 4 (`sse = 0`!), p_min=2 -> escalate!
