@@ -28,7 +28,7 @@
                    "csrc/backends/metal/metal_q2t.m"
                    "csrc/backends/metal/metal_q2t_mmap.m"
                    "csrc/backends/metal/metal_exec.m"
-                   "csrc/backends/metal/shaders_hybrid_ssm.h"
+                   "kernel/tile-pipeline/hybrid-ssm-ast.ss"
                    "csrc/backends/metal/metal_hybrid_ssm.m"
                    "kernel/tile-pipeline/looped-depth-ast.ss")
     quint-spec: "dev/proofs/quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody.qnt"

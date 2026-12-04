@@ -118,6 +118,9 @@
     "kernel/tile-pipeline/ptq1-fast-ast"
     "kernel/tile-pipeline/ptq1-strict-ast"
     "kernel/tile-pipeline/looped-depth-ast"
+    "kernel/tile-pipeline/hybrid-ssm-ast"
+    "kernel/tile-pipeline/hybrid-ssm-27b-ast"
+    "kernel/tile-pipeline/q2t-bm8-ast"
     "kernel/tile-pipeline/shader-bundles"
     "compiler/c4-graph-kv/core"
     "compiler/c4-graph-kv/ascent-live"
@@ -525,8 +528,9 @@
             debug: (if debug? 'src #f)
             verbose: verbose?
             parallelize: parallel?)
-      (let-values (((dirty bundle-stale? max-ssi-t) (%compute-dirty-modules all-mods srcdir libdir)))
-        (let* ((dirty-ffi   (filter (lambda (m) (hash-get dirty m)) +ffi-modules+))
+      (let-values (((dirty raw-bundle-stale? max-ssi-t) (%compute-dirty-modules all-mods srcdir libdir)))
+        (let* ((bundle-stale? (and (not (eq? mode 'ffi)) raw-bundle-stale?))
+               (dirty-ffi   (filter (lambda (m) (hash-get dirty m)) +ffi-modules+))
                (dirty-libs  (if (eq? mode 'ffi)
                               '()
                               (filter (lambda (m) (hash-get dirty m)) +server-lib-modules+)))

@@ -23,17 +23,17 @@ deps:
 # Single-source build-time Metal shader header codegen (ADR-0071 Pillar III,
 # `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`, `shadow_handwritten_count == 0`):
 # Emits `.gerbil/runtime/generated/shaders_{ptq1_s18_roofline,ptq1_x3_fast,
-# ptq1_x3_strict,looped_depth}.gen.h` directly from `kernel/tile-pipeline/*.ss`
-# ASTs when missing or stale.
+# ptq1_x3_strict,looped_depth,hybrid_ssm,hybrid_ssm_27b,q2t_bm8_fast,
+# q2t_bm8_audit}.gen.h` directly from `kernel/tile-pipeline/*.ss` ASTs when missing or stale.
 [group('build')]
 generate-metal-shaders: prepare-store
     @set -euo pipefail; \
     if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
     root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
-    h18="$gen_dir/shaders_ptq1_s18_roofline.gen.h"; hxf="$gen_dir/shaders_ptq1_x3_fast.gen.h"; \
-    hxs="$gen_dir/shaders_ptq1_x3_strict.gen.h"; hld="$gen_dir/shaders_looped_depth.gen.h"; \
+    outs="$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h"; \
     stale=0; \
-    if [ ! -f "$h18" ] || [ ! -f "$hxf" ] || [ ! -f "$hxs" ] || [ ! -f "$hld" ]; then stale=1; else \
+    for out in $outs; do if [ ! -f "$out" ]; then stale=1; break; fi; done; \
+    if [ "$stale" -eq 0 ]; then \
       for dep in \
         "$root/dev/codegen/metal-shader-gen.ss" \
         "$root/kernel/tile-pipeline/shader-bundles.ss" \
@@ -42,12 +42,18 @@ generate-metal-shaders: prepare-store
         "$root/kernel/tile-pipeline/ptq1-fast-ast.ss" \
         "$root/kernel/tile-pipeline/ptq1-strict-ast.ss" \
         "$root/kernel/tile-pipeline/looped-depth-ast.ss" \
+        "$root/kernel/tile-pipeline/ssm-ast.ss" \
+        "$root/kernel/tile-pipeline/hybrid-ssm-ast.ss" \
+        "$root/kernel/tile-pipeline/hybrid-ssm-27b-ast.ss" \
+        "$root/kernel/tile-pipeline/q2t-bm8-ast.ss" \
         "$root/kernel/tile-pipeline/msl-staging.ss" \
         "$root/kernel/tile-pipeline/msl-staging-fwht.ss" \
         "$root/kernel/tile-pipeline/qwen35-ops-ast.ss" \
         "$root/compiler/abi/gpu-dsl.ss" \
         "$root/compiler/abi/c-ast.ss"; do \
-        if [ "$dep" -nt "$h18" ] || [ "$dep" -nt "$hxf" ] || [ "$dep" -nt "$hxs" ] || [ "$dep" -nt "$hld" ]; then stale=1; break; fi; \
+        for out in $outs; do \
+          if [ "$dep" -nt "$out" ]; then stale=1; break 2; fi; \
+        done; \
       done; \
     fi; \
     if [ "$stale" -eq 1 ]; then \

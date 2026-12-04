@@ -57,4 +57,24 @@
                    "KONTINUUM_SHADERS_LOOPED_DEPTH_GEN_H"
                    "kKontinuumMslLoopedDepthPart"
                    "kKontinuumAstDigestLoopedDepth"
-                   "looped_depth" emit-looped-depth-bundle)))
+                   "looped_depth" emit-looped-depth-bundle)
+    (%emit-family! out-dir "shaders_hybrid_ssm.gen.h"
+                   "KONTINUUM_SHADERS_HYBRID_SSM_GEN_H"
+                   "kKontinuumMslHybridSsmPart"
+                   "kKontinuumAstDigestHybridSsm"
+                   "hybrid_ssm" emit-hybrid-ssm-bundle)
+    (%emit-family! out-dir "shaders_hybrid_ssm_27b.gen.h"
+                   "KONTINUUM_SHADERS_HYBRID_SSM_27B_GEN_H"
+                   "kKontinuumMslHybridSsm27bPart"
+                   "kKontinuumAstDigestHybridSsm27b"
+                   "hybrid_ssm_27b" emit-hybrid-ssm-27b-bundle)
+    (%emit-family! out-dir "shaders_q2t_bm8_fast.gen.h"
+                   "KONTINUUM_SHADERS_Q2T_BM8_FAST_GEN_H"
+                   "kKontinuumMslQ2tBm8FastSrc"
+                   "kKontinuumAstDigestQ2tBm8Fast"
+                   "q2t_bm8_fast" emit-q2t-bm8-fast-bundle)
+    (%emit-family! out-dir "shaders_q2t_bm8_audit.gen.h"
+                   "KONTINUUM_SHADERS_Q2T_BM8_AUDIT_GEN_H"
+                   "kKontinuumMslQ2tBm8AuditSrc"
+                   "kKontinuumAstDigestQ2tBm8Audit"
+                   "q2t_bm8_audit" emit-q2t-bm8-audit-bundle)))

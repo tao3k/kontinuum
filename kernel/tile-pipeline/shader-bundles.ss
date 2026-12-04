@@ -18,6 +18,10 @@
         "./msl-staging.ss"
         "./qwen35-ops-ast.ss"
         "./looped-depth-ast.ss"
+        "./ssm-ast.ss"
+        "./hybrid-ssm-ast.ss"
+        "./hybrid-ssm-27b-ast.ss"
+        "./q2t-bm8-ast.ss"
         "./ptq1-amx-ast.ss"
         "./ptq1-fast-ast.ss"
         "./ptq1-strict-ast.ss"
@@ -30,6 +34,10 @@
         emit-ptq1-x3-fast-bundle
         emit-ptq1-x3-strict-bundle
         emit-looped-depth-bundle
+        emit-hybrid-ssm-bundle
+        emit-hybrid-ssm-27b-bundle
+        emit-q2t-bm8-fast-bundle
+        emit-q2t-bm8-audit-bundle
         render-metal-shader-header)
 
 (def +fnv64-offset+ 14695981039346656037)
@@ -127,11 +135,21 @@
       "kernel void " new-fn "("
       (substring body (fx+ idx (string-length needle)) (string-length body)))))
 
+(def (%matches-any-prefix? (s : :string) (prefixes : :list)) => :boolean
+  (let lp ((ps prefixes))
+    (cond
+     ((null? ps) #f)
+     ((%str-prefix? (car ps) s) #t)
+     (else (lp (cdr ps))))))
+
 ;; Assemble a single deduplicated `MTLLibrary` string from `(staged-msl-kernel . export-name)` pairs.
 ;; When `omit-std-header?` is `#t`, drops `#include <metal_stdlib>` and `using namespace metal;`
 ;; for callers that prepend the standard Metal header themselves.
+;; `exclude-prefixes` drops declarations already provided by an earlier concatenated part.
 ;; Returns (values msl-source digest-u64 digest-hex kernel-count).
-(def (assemble-metal-shader-bundle (entries : :list) (omit-std-header? : :boolean := #f))
+(def (assemble-metal-shader-bundle (entries : :list)
+                                   (omit-std-header? : :boolean := #f)
+                                   (exclude-prefixes : :list := '()))
   (let ((seen-inc  (make-hash-table))
         (seen-decl (make-hash-table))
         (includes  '())
@@ -163,7 +181,8 @@
                     (hash-put! seen-decl decl #t)
                     (set! usings (cons decl usings))))
                  ((not (string=? decl ""))
-                  (unless (hash-get seen-decl decl)
+                  (unless (or (%matches-any-prefix? decl exclude-prefixes)
+                              (hash-get seen-decl decl))
                     (hash-put! seen-decl decl #t)
                     (set! decls (cons decl decls))))))
               (%split-prelude-decls prelude))
@@ -250,6 +269,49 @@
       (cons (stage-msl-sigmoid-gate-fwht-fused 6144 0)    "kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp"))
     #t))
 
+;; Hybrid Gated-DeltaNet SSM Base Family (4/4 kernels + shared structs/helpers —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_hybrid_ssm.h`).
+(def (emit-hybrid-ssm-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ssm-conv1d-chain-0ulp)         "kont_msl_ssm_conv1d_chain_0ulp")
+      (cons (stage-msl-ssm-deltanet-chain-0ulp)       "kont_msl_ssm_deltanet_chain_0ulp")
+      (cons (stage-msl-ssm-deltanet-chain-d128-0ulp)  "kont_msl_ssm_deltanet_chain_d128_0ulp")
+      (cons (stage-msl-ssm-f32-ab-kpar-0ulp)          "kont_msl_ssm_f32_ab_kpar_0ulp"))
+    #t))
+
+;; Hybrid Gated-DeltaNet SSM 27B Main-Battlefield Family (5/5 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_hybrid_ssm_27b.h`).
+(def (emit-hybrid-ssm-27b-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-ssm-f32-ab-bm-0ulp 8 5120)     "kont_msl_ssm_f32_ab_bm8_0ulp")
+      (cons (stage-msl-ssm-f32-ab-amx32 48 5120)      "kont_msl_ssm_f32_ab_amx32")
+      (cons (stage-msl-ssm-conv1d-d4-par-0ulp 10240)  "kont_msl_ssm_conv1d_d4_par_0ulp")
+      (cons (stage-msl-ssm-conv1d-d4-flush-0ulp)      "kont_msl_ssm_conv1d_d4_flush_0ulp")
+      (cons (stage-msl-ssm-deltanet-chunk16-d128-amx) "kont_msl_ssm_deltanet_chunk16_d128_amx"))
+    #t
+    '("struct SsmLayerParams "
+      "struct SsmAbKparParams "
+      "static inline int ssm_resolve_src_bid("
+      "static inline int ssm_resolve_dst_bid("
+      "static inline int ssm_ring_target_slot("
+      "static inline void ssm_d128_load_state("
+      "static inline void ssm_d128_store_state("
+      "static inline float ssm_silu("
+      "static inline float ssm_sigmoid("
+      "static inline float ssm_softplus(")))
+
+;; Split-SoA Q2T BM=8 Fused SwiGLU Fast & Strict Audit0ULP Families (2/2 kernels —
+;; physically replaces legacy hand-written `csrc/backends/metal/shaders_q2t_bm8.h`).
+(def (emit-q2t-bm8-fast-bundle)
+  (assemble-metal-shader-bundle
+    (list (cons (stage-msl-q2t-swiglu-bm8-fast) "kont_msl_q2t_fused_swiglu_bm8_tglut_4sg_nr1"))))
+
+(def (emit-q2t-bm8-audit-bundle)
+  (assemble-metal-shader-bundle
+    (list (cons (stage-msl-q2t-swiglu-bm8-audit) "kont_msl_q2t_fused_swiglu_0ulp_b8"))))
+
 (def (render-metal-shader-header (guard-macro : :string)
                                  (ns-sym : :string)
                                  (digest-sym : :string)
@@ -259,7 +321,7 @@
                                  (kernel-count : :fixnum)) => :string
   (string-append
     "/* AUTO-GENERATED SINGLE-SOURCE METAL SHADER HEADER — DO NOT HAND-EDIT.\n"
-    " * Source of truth: kernel/tile-pipeline/{ptq1-s18-roofline-ast,ptq1-amx-ast,ptq1-fast-ast,ptq1-strict-ast,looped-depth-ast,shader-bundles}.ss\n"
+    " * Source of truth: kernel/tile-pipeline/{ptq1-*,looped-depth-ast,ssm-ast,hybrid-ssm*,q2t-bm8-ast,shader-bundles}.ss\n"
     " * Family: " family-label " (" (number->string kernel-count) " kernels)\n"
     " * AST FNV-1a 64-bit digest: 0x" digest-hex "\n"
     " */\n"

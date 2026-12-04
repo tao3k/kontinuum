@@ -411,6 +411,18 @@ int           kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *r
 int32_t       kont_metal_verify_ptq1_x3_amx_mx32(void);
 uint64_t      kont_metal_ptq1_strict_shader_digest(void);
 uint64_t      kont_metal_looped_depth_shader_digest(void);
+uint64_t      kont_metal_hybrid_ssm_shader_digest(void);
+uint64_t      kont_metal_hybrid_ssm_27b_shader_digest(void);
+uint64_t      kont_metal_q2t_bm8_fast_shader_digest(void);
+uint64_t      kont_metal_q2t_bm8_audit_shader_digest(void);
+
+typedef struct {
+    id<MTLComputePipelineState> pso_swiglu_bm8_fast;
+    id<MTLComputePipelineState> pso_swiglu_0ulp_b8;
+    int                         ready;
+} kont_q2t_bm8_psos_t;
+
+const kont_q2t_bm8_psos_t *kont_metal_q2t_bm8_psos(id<MTLDevice> dev);
 
 /* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,

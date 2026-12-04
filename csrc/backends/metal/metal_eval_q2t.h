@@ -17,8 +17,6 @@
 #ifndef KONTINUUM_METAL_EVAL_Q2T_H
 #define KONTINUUM_METAL_EVAL_Q2T_H
 
-#include "shaders_q2t_bm8.h"
-
 typedef struct {
     uint32_t B;
     uint32_t N_or_F;

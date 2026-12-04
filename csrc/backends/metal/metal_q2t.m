@@ -11,7 +11,6 @@
 
 #include "metal_q2t_internal.h"
 #include "kont_profile_dispatch.h"
-#include "shaders_q2t_bm8.h"
 #include "kont_dag_desc.h"
 #include "shaders_q2t.h"
 

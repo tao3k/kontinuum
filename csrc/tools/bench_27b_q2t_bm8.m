@@ -24,7 +24,8 @@
 
 #include "../backends/metal/shaders_ptq1_b1_fast.h"
 #include "../backends/metal/shaders_q2t.h"
-#include "../backends/metal/shaders_q2t_bm8.h"
+#include "shaders_q2t_bm8_fast.gen.h"
+#include "shaders_q2t_bm8_audit.gen.h"
 
 typedef struct {
     uint32_t B, N, K, nb;

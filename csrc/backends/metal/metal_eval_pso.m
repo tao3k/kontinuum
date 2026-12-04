@@ -10,8 +10,8 @@
 
 #include "metal_internal.h"
 #include "shaders_looped_depth.gen.h"
-#include "shaders_hybrid_ssm.h"
-#include "shaders_hybrid_ssm_27b.h"
+#include "shaders_hybrid_ssm.gen.h"
+#include "shaders_hybrid_ssm_27b.gen.h"
 #include "shaders_ptq1_x3_fast.gen.h"
 #include "shaders_ptq1_s18_roofline.gen.h"
 

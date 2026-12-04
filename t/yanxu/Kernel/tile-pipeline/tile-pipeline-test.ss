@@ -120,10 +120,9 @@
               (check (> (cdr (assq 'kernel-entries rep)) 0) => #t)
               (check (cdr (assq 'audit-0ulp-clean? rep)) => #t)))
           '("csrc/backends/metal/shaders_q2t.h"
-            "csrc/backends/metal/shaders_hybrid_ssm.h"
             "csrc/backends/cuda/cuda_q2t_fast.cuh"
             "csrc/backends/cuda/cuda_hybrid_ssm.cuh"))
-        ;; Generated single-source 0-ULP Metal headers (ADR-0071 Pillar III Wave 2)
+        ;; Generated single-source 0-ULP Metal headers (ADR-0071 Pillar III Waves 2 & 3)
         (for-each
           (lambda (path)
             (when (file-exists? path)
@@ -131,7 +130,9 @@
                 (check (> (cdr (assq 'kernel-entries rep)) 0) => #t)
                 (check (cdr (assq 'audit-0ulp-clean? rep)) => #t))))
           '(".gerbil/runtime/generated/shaders_ptq1_x3_strict.gen.h"
-            ".gerbil/runtime/generated/shaders_looped_depth.gen.h"))))
+            ".gerbil/runtime/generated/shaders_looped_depth.gen.h"
+            ".gerbil/runtime/generated/shaders_hybrid_ssm.gen.h"
+            ".gerbil/runtime/generated/shaders_q2t_bm8_audit.gen.h"))))
 
     (test-case "Contract-First Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
       (check +c-language-version+ => "c11-msl-cuda-v1")
