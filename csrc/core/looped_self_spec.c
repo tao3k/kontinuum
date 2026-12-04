@@ -145,6 +145,7 @@ static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *
                                           const float *saved_anchor, const float *saved_core0,
                                           const kont_bitset_t *mask,
                                           int32_t deterministic_gemm,
+                                          int coda_from_bc,
                                           int32_t *out_accepted_tokens) {
     const kont_model_t *m = kont_engine_model(eng);
     if (!m || !bc || !seq || !draft_seq || !saved_anchor || !saved_core0 || !out_accepted_tokens) return -1;
@@ -154,7 +155,12 @@ static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *
     const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     if (tpb == 0u) return -1;
 
-    if (is_ssm && !kont_hybrid_ssm_restore_coda_from_seq(m, draft_seq, seq, cur_pos)) return -1;
+    if (is_ssm) {
+        int rok = coda_from_bc
+            ? kont_hybrid_ssm_restore_coda_slots(m, draft_seq, cur_pos, bc)
+            : kont_hybrid_ssm_restore_coda_from_seq(m, draft_seq, seq, cur_pos);
+        if (!rok) return -1;
+    }
     if (!kont_batch_ensure_looped_stage_bufs(bc, m, total_b)) return -1;
     memcpy(bc->looped_anchor_buf, saved_anchor, (size_t)total_b * H * sizeof(float));
     memcpy(bc->looped_core0_buf,  saved_core0,  (size_t)total_b * H * sizeof(float));
@@ -187,7 +193,9 @@ static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *
     kont_seq_t *committed = kont_seq_fork_prefix(draft_seq, keep_blks);
     if (m->ssm_decoupled_pool && committed && committed->ssm_slot_id < 0 &&
         draft_seq->ssm_slot_id >= 0 && draft_seq->arena && draft_seq->arena->ssm_pool) {
-        if (kont_slab_retain(draft_seq->arena->ssm_pool, draft_seq->ssm_slot_id) > 0) {
+        if (coda_from_bc) {
+            (void)kont_seq_restore_ssm_slot(committed, draft_seq);
+        } else if (kont_slab_retain(draft_seq->arena->ssm_pool, draft_seq->ssm_slot_id) > 0) {
             committed->ssm_slot_id = draft_seq->ssm_slot_id;
         }
     }
@@ -242,8 +250,17 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
         const uint32_t tpb = m->tokens_per_block;
         const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
         const int use_skip = (draft_passes == 1u && is_ssm && m->loop_adapter->core_end > 0u);
+        /* Stage XIX: On sole-owner decoupled-SSM cold `T=1 -> T=target` waves, back up ONLY
+         * Coda SSM slots (18/84 layers = 16.0 MiB on 27B Q8_0) via the audited Wave B3-B
+         * helper and move-borrow `seq`'s SSM slot into `draft_seq` in O(1): 0 extra 74.8 MiB
+         * SSM slots allocated and -64.8% CPU memcpy (`90.8 -> 32.0 MiB/wave`), 0-ULP exact! */
+        const int can_borrow = (use_skip && m->ssm_decoupled_pool &&
+                                kont_seq_ssm_is_sole_owner(seq) &&
+                                kont_hybrid_ssm_backup_coda_slots(m, seq, cur_pos, bc));
         kont_seq_t *draft_seq = kont_seq_fork(seq);
         if (!draft_seq) return -1;
+        int borrowed_ssm = can_borrow ? kont_seq_take_sole_ssm_slot(draft_seq, seq) : 0;
+        int mutated_ssm = 0;
 
         float *saved_buf = NULL;
         float *saved_anchor = NULL;
@@ -251,11 +268,13 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
         if (use_skip) {
             if (!kont_batch_ensure_looped_stage_bufs(bc, m, max_w + 1u) ||
                 !kont_batch_ensure_spec_ssm_ring(bc, m, max_w + 1u)) {
+                if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
             saved_buf = (float *)malloc((size_t)2u * (size_t)(max_w + 1u) * (size_t)H * sizeof(float));
             if (!saved_buf) {
+                if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
                 kont_seq_release_all(draft_seq);
                 return -1;
             }
@@ -265,6 +284,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
 
         if (!kont_model_set_loop_passes(m, draft_passes)) {
             free(saved_buf);
+            if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
             kont_seq_release_all(draft_seq);
             return -1;
         }
@@ -276,6 +296,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
             kont_batch_reset(bc);
             if (kont_batch_push(bc, draft_seq, cur_pos + i, prev_tok, mask) < 0) { draft_ok = 0; break; }
             bc->looped_stage_mode = use_skip ? 1u : 0u;
+            mutated_ssm = 1;
             int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, want_conf ? 3 : 1);
             bc->looped_stage_mode = 0u;
             if (ran != 1) { draft_ok = 0; break; }
@@ -306,6 +327,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
             int bonus_ok = (kont_batch_push(bc, draft_seq, cur_pos + dlen, drafts[dlen - 1u], mask) >= 0);
             if (bonus_ok) {
                 bc->looped_stage_mode = 3u; /* CAPTURE_CORE0_ONLY */
+                mutated_ssm = 1;
                 int32_t bran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 0);
                 bc->looped_stage_mode = 0u;
                 if (bran == 1) {
@@ -329,20 +351,33 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
             if (bonus_ok) {
                 int32_t acc = looped_resume_core1_verify(
                     eng, bc, seq, draft_seq, cur_pos, cur_tok, drafts, dlen,
-                    saved_anchor, saved_core0, mask, deterministic_gemm, out_accepted_tokens);
+                    saved_anchor, saved_core0, mask, deterministic_gemm,
+                    borrowed_ssm, out_accepted_tokens);
                 free(saved_buf);
                 kont_seq_release_all(draft_seq);
                 return acc;
             }
             free(saved_buf);
+            if (borrowed_ssm) {
+                /* Fail-closed: `draft_seq` already mutated `seq`'s borrowed slot in-place. */
+                kont_seq_release_all(draft_seq);
+                return -1;
+            }
             kont_seq_release_all(draft_seq);
             return kont_engine_spec_verify_step(
                 eng, bc, seq, cur_pos, cur_tok, drafts, dlen, mask, deterministic_gemm, out_accepted_tokens);
         }
 
         free(saved_buf);
-        kont_seq_release_all(draft_seq);
-        if (!kont_model_set_loop_passes(m, target_passes)) return -1;
+        if (borrowed_ssm) {
+            if (!mutated_ssm) (void)kont_seq_restore_ssm_slot(seq, draft_seq);
+            kont_seq_release_all(draft_seq);
+            (void)kont_model_set_loop_passes(m, target_passes);
+            if (mutated_ssm) return -1;
+        } else {
+            kont_seq_release_all(draft_seq);
+            if (!kont_model_set_loop_passes(m, target_passes)) return -1;
+        }
     }
 
     if (out_drafted_count) *out_drafted_count = dlen;
@@ -554,7 +589,7 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
         acc = looped_resume_core1_verify(
             eng, bc, seq, fast_seq, cur_pos, cur_tok,
             (n_fast > 0u) ? fast_toks : NULL, n_fast,
-            saved_anchor, saved_core0, mask, deterministic_gemm, out_tokens);
+            saved_anchor, saved_core0, mask, deterministic_gemm, 0, out_tokens);
         free(saved_buf);
         kont_seq_release_all(fast_seq);
     } else {

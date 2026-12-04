@@ -29,6 +29,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation)
@@ -39,6 +40,8 @@
         configure-self-spec!
         self-spec-mode
         self-spec-window
+        compute-solo-lineage-cap
+        remove-req-eq
         self-spec-target-passes
         self-spec-active-for-req?
         make-default-spec-effect-handlers
@@ -130,6 +133,17 @@
 ;; Default main-scheduler isolated context (used only by single-threaded
 ;; `run-self-spec-step!` callers; parallel actors always own their own ctx).
 (def %default-spec-ctx (create-spec-actor-ctx 0))
+
+(def (compute-solo-lineage-cap (is-ssm? : :boolean)
+                               (budget-mb : :fixnum)
+                               (max-batch : :fixnum))
+  => :fixnum
+  (let* ((row-cap (cond
+                   ((not is-ssm?) 16)
+                   ((and (fx> budget-mb 0) (fx<= budget-mb 4700)) 12)
+                   (else 16)))
+         (eff-b (fxmax 2 (fxmin (fxmax 2 max-batch) row-cap))))
+    (fxmin 15 (fx- eff-b 1))))
 
 (def (reset-self-spec-metrics!) => :void
   (atomic-fxbox-set! %ss-waves 0 (memory-order release))
@@ -368,10 +382,13 @@
                 res)))))
        (else
         ;; Mode "looped": Hybrid Lineage n-gram + lossless T=1 -> T=target self-speculation
-        ;; with Stage XVIII-1 0-ms Lineage AMX tile-filling escalation (`W -> 7` for `B=8`
-        ;; in `8x64` AMX while cold `T=1` drafts remain at `%self-spec-window`).
+        ;; with Stage XVIII-1 / XIX 0-ms Lineage AMX tile-filling escalation (`W -> 11` for
+        ;; `B=12` under <=4.5 GB, `W -> 15` for `B=16` full `16x32` CLUT AMX on >=5.0 GB /
+        ;; unbounded; cold `T=1` drafts strictly remain at `%self-spec-window`).
         (let* ((max-w (fxmin (fxmax 1 %self-spec-window) rem-cap))
-               (lin-w (fxmin 7 (fxmax max-w rem-cap)))
+               (is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
+               (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch))
+               (lin-w (fxmin solo-cap rem-cap))
                (pf-len
                 (cond
                  ((fx>= pre-pf-len 0)
@@ -387,7 +404,9 @@
                                     (lambda () (%propose-lineage-into-ctx! req lin-w ctx)))
                       :fixnum))
                  (else 0)))
-               (eff-draft-w (if (fx> pf-len 0) (fxmin 7 (fxmax max-w pf-len)) (fxmin 7 max-w)))
+               (eff-draft-w (if (fx> pf-len 0)
+                              (fxmin solo-cap (fxmax max-w pf-len))
+                              (fxmin 7 max-w)))
                (_ (when (fx> pf-len 0)
                     (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-waves 1 (memory-order relaxed))
                     (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-drafts pf-len (memory-order relaxed))))
@@ -433,13 +452,17 @@
               (atomic-fxbox-fetch-add! s.spec-passes-t 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-drafted-t dr (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.spec-accepted-t hits (memory-order relaxed))
-              (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
-                (when (fx<= r.decode-step (fxmax 8 acc))
-                  (publish-prompt-gen-seam! r (fxmax 8 acc)))
-                (when (fx>= acc 2)
-                  (publish-recent-verified-slice! r (fx+ acc 2)))
-                (when (eq? res 'continue)
-                  (maybe-publish-stream-chunk! r))
+              (let ((res (commit-self-spec-tokens! st req ctx acc eos))
+                    (full-replay? (and (fx> pf-len 0) (fx= hits pf-len))))
+                ;; Avoid polluting the Lineage bigram ring with redundant short `-1`-delimited
+                ;; fragments on 100%-accepted warm replay waves (full trajectory already cached).
+                (unless full-replay?
+                  (when (fx<= r.decode-step (fxmax 8 acc))
+                    (publish-prompt-gen-seam! r (fxmax 8 acc)))
+                  (when (fx>= acc 2)
+                    (publish-recent-verified-slice! r (fx+ acc 2)))
+                  (when (eq? res 'continue)
+                    (maybe-publish-stream-chunk! r)))
                 res)))))))))
 
 (def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
@@ -573,7 +596,7 @@
           (lp (fx+ i 1))))))
   (void))
 
-(def (%remove-req-eq (target : gen-req) (xs : :list))
+(def (remove-req-eq (target : gen-req) (xs : :list))
   => :list
   (let lp ((cur xs) (acc '()))
     (cond
@@ -615,21 +638,23 @@
       (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
       ;; Phase 1: Fan out parallel True-SMP `:std/actor` async Lineage proposals!
       (when looped?
-        (let fan ((i 0))
-          (when (fx< i n)
-            (let* ((r (:- (vector-ref reqs i) gen-req))
-                   (cur-pos (using (rq r :- gen-req) (fx+ rq.plen rq.decode-step -1)))
-                   (rem-cap (using (rq r :- gen-req)
-                              (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
-                                     (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
-                   (max-w (fxmin (fxmax 1 %self-spec-window) rem-cap)))
-              (set! wave-rows (fx+ wave-rows (fx+ 1 (fxmin 7 max-w))))
-              (when (fx> max-w 0)
-                (atomic-fxbox-fetch-add! %ss-multi-actor-proposals 1 (memory-order relaxed))
-                (vector-set! comps i
-                  (spec-actor-call-lineage-propose-async!
-                    (:- (vector-ref peers (fxmodulo i psz)) Peer) r max-w))))
-            (fan (fx+ i 1)))))
+        (let* ((is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
+               (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch)))
+          (let fan ((i 0))
+            (when (fx< i n)
+              (let* ((r (:- (vector-ref reqs i) gen-req))
+                     (cur-pos (using (rq r :- gen-req) (fx+ rq.plen rq.decode-step -1)))
+                     (rem-cap (using (rq r :- gen-req)
+                                (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
+                                       (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
+                     (lin-w (fxmin solo-cap rem-cap)))
+                (set! wave-rows (fx+ wave-rows (fx+ 1 lin-w)))
+                (when (fx> lin-w 0)
+                  (atomic-fxbox-fetch-add! %ss-multi-actor-proposals 1 (memory-order relaxed))
+                  (vector-set! comps i
+                    (spec-actor-call-lineage-propose-async!
+                      (:- (vector-ref peers (fxmodulo i psz)) Peer) r lin-w))))
+              (fan (fx+ i 1))))))
       ;; Phase 2: Collect parallel actor completions & run cooperative SRFI-226 Spec-Slice
       ;; steps sharing ONE resident Coda window across all `R` concurrent requests!
       (try
@@ -656,7 +681,7 @@
                 (lp (fx+ i 1) act)
                 (begin
                   (finish-fn st r st-sym)
-                  (lp (fx+ i 1) (%remove-req-eq r act)))))))
+                  (lp (fx+ i 1) (remove-req-eq r act)))))))
         (finally
           (when (Completion? wave-pf-comp)
             (completion-wait! wave-pf-comp))

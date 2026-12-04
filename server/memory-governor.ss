@@ -45,6 +45,7 @@
         evaluate-memory-pressure-level
         memory-governor-budget-mb
         memory-governor-hard-headroom-mb
+        decoupled-ssm-admission-fits?
         memory-governor-pressure-code
         memory-governor-pressure-level
         memory-governor-preempt-on-hard?
@@ -391,6 +392,30 @@
              (hard-t (%watermark-threshold-mb budget hard-p))
              (uni    (atomic-fxbox-ref %gov-unified-mb (memory-order acquire))))
         (- hard-t uni)))))
+
+;;; Stage XIX: Tight-budget decoupled-SSM active-concurrency admission gate
+;;; (`Stage19LineageAdmissionAndColdBorrowSafety.lean` Theorems 4--5).
+;;;   - Strictly deadlock-free: when `n-active <= 0`, ALWAYS returns `#t`.
+;;;   - Preserves lockstep `R=2` coalescing (`16x32` CLUT AMX) while `hard-headroom-mb >= 36`.
+;;;   - Defers `R >= 3` overflow (and staggered `R=2` re-admission below 36 MiB headroom) into
+;;;     the pending queue (no HTTP 503 rejection, no preemption, preserves warm `%sb-cache`)
+;;;     when unmaterialized + incoming private SSM slots would breach the `hard` watermark.
+(def (decoupled-ssm-admission-fits? (n-active : :fixnum)
+                                    (unmat-active : :fixnum)
+                                    (slot-mb : :fixnum)
+                                    (hard-headroom-mb : :fixnum)
+                                    (sf-follower? : :boolean := #f))
+  => :boolean
+  (cond
+   ((fx<= n-active 0) #t)
+   (sf-follower? #t)
+   ((fx<= slot-mb 0) #t)
+   ((and (fx= n-active 1) (fx>= hard-headroom-mb 36)) #t)
+   (else
+    (let* ((eff-slot-mb (fxmax 1 (fxquotient (fx+ (fx* slot-mb 2) 2) 3)))
+           (need-slots  (fx+ (fxmax 0 unmat-active) 1))
+           (need-mb     (fx* need-slots eff-slot-mb)))
+      (fx>= hard-headroom-mb need-mb)))))
 
 (def (probe-unified-memory-mb! engine (exact? : :boolean := #f) (hard-only? : :boolean := #f))
   (let ((override (unbox %gov-test-probe-fn))

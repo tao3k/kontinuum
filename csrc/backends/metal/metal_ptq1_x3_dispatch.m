@@ -31,7 +31,7 @@ typedef struct {
     id<MTLComputePipelineState> amx_swiglu_8x32, amx_swiglu_16x32, amx_swiglu_24x32;
     id<MTLComputePipelineState> amx_swiglu_64x32, amx_gemm_64x64;
     /* Stage XVIII-1 (ADR-0069): 2x-Occupancy CLUT + Staged-sA AMX & B=1 NR=4 half2 */
-    id<MTLComputePipelineState> amx_gemm_8x64_clut, amx_gemm_16x32_clut, amx_gemm_32x32_clut;
+    id<MTLComputePipelineState> amx_gemm_16x32_clut, amx_gemm_32x32_clut;
     id<MTLComputePipelineState> amx_swiglu_16x32_clut, amx_swiglu_32x32_clut;
     id<MTLComputePipelineState> b1_gemv_nr4, b1_swiglu_nr4, b1_multi_nr4;
     id<MTLBuffer>               buf_clut4, buf_clut1;
@@ -71,7 +71,6 @@ static const kont_ptq1_x3_psos_t *kont_get_ptq1_x3_psos(id<MTLDevice> dev) {
             NSError *err18 = nil;
             id<MTLLibrary> lib18 = [dev newLibraryWithSource:kKontinuumMslPtq1S18RooflinePart options:opts error:&err18];
             if (lib18) {
-                psos.amx_gemm_8x64_clut    = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_amx_8x64_clut_s128");
                 psos.amx_gemm_16x32_clut   = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_amx_16x32_clut_s128");
                 psos.amx_gemm_32x32_clut   = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_amx_32x32_clut_s128");
                 psos.amx_swiglu_16x32_clut = kont_metal_compile_pso(dev, lib18, @"kont_msl_ptq1_amx_swiglu_16x32_clut_s128");
@@ -178,20 +177,16 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
         (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_FAST, B, N, 0u, x3_default_fast_gemm_slot(B));
 
-    /* Stage XVIII-1 (slots 142..144): 2x-Occupancy CLUT + Staged-sA AMX (8x64 / 16x32 / 32x32, zero A-padding). */
-    if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_CLUT ||
-         sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT ||
+    /* Stage XVIII-1 (slots 143..144): 2x-Occupancy CLUT + Staged-sA AMX (16x32 / 32x32, zero A-padding). */
+    if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT ||
          sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X32_CLUT) &&
         x3->buf_clut4 && x3->buf_clut1 &&
         kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm) &&
         (b_pad_f16 >= (int)B || kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
-        id<MTLComputePipelineState> pso = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_CLUT)  ? x3->amx_gemm_8x64_clut
-                                        : ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT) ? x3->amx_gemm_16x32_clut
-                                                                                                    : x3->amx_gemm_32x32_clut);
+        const int is_32 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X32_CLUT);
+        id<MTLComputePipelineState> pso = is_32 ? x3->amx_gemm_32x32_clut : x3->amx_gemm_16x32_clut;
         if (pso) {
-            const uint32_t tm = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_CLUT) ? 8u
-                              : ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32_CLUT) ? 16u : 32u);
-            const uint32_t tn = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X64_CLUT) ? 64u : 32u;
+            const uint32_t tm = is_32 ? 32u : 16u;
             [enc setComputePipelineState:pso];
             [enc setBuffer:mc->buf_A_f16 offset:0                 atIndex:0];
             [enc setBuffer:rawW          offset:(NSUInteger)w_off atIndex:1];
@@ -199,7 +194,7 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
             [enc setBytes:&p             length:sizeof(p)         atIndex:3];
             [enc setBuffer:x3->buf_clut4 offset:0                 atIndex:4];
             [enc setBuffer:x3->buf_clut1 offset:0                 atIndex:5];
-            [enc dispatchThreadgroups:MTLSizeMake((N + tn - 1u) / tn, (B + tm - 1u) / tm, 1)
+            [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + tm - 1u) / tm, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             return 1;
         }

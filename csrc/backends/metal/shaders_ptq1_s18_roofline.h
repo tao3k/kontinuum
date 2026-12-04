@@ -93,71 +93,7 @@ inline void s18_unpack_4w_clut(device const uchar* bp, threadgroup half* dst, ui
     }
 }
 
-/* 1A. Stage XVIII 8x64 CLUT + Staged-sA AMX GEMM (4SG=128t, 18.0 KiB, B in [5..8]). */
-kernel void kont_msl_ptq1_amx_8x64_clut_s128(
-    device const half*      Ah   [[buffer(0)]],
-    device const uchar*     W    [[buffer(1)]],
-    device float*           C    [[buffer(2)]],
-    constant Ptq1S18Params& p    [[buffer(3)]],
-    constant half4*         lut4 [[buffer(4)]],
-    constant half*          lut1 [[buffer(5)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint  tid  [[thread_index_in_threadgroup]],
-    uint  sg   [[simdgroup_index_in_threadgroup]])
-{
-    const uint b0 = tgid.y * 8u, n0 = tgid.x * 64u;
-    if (b0 >= p.B || n0 >= p.N) return;
-    threadgroup half sA[8][128];
-    threadgroup half sW[64][128];
-    const uint nb = p.nb;
-    const ulong row_bytes = ulong(nb) * 28ul;
-    const uint wn0 = tid >> 2u, wt = tid & 3u;
-    const uint ar = tid >> 4u, ac = (tid & 15u) * 8u;
-    const bool valid_a = (b0 + ar < p.B);
-    const bool valid_w0 = (n0 + wn0 < p.N);
-    const bool valid_w1 = (n0 + wn0 + 32u < p.N);
-    device const uchar* wr0 = W + ulong(min(n0 + wn0,       p.N - 1u)) * row_bytes;
-    device const uchar* wr1 = W + ulong(min(n0 + wn0 + 32u, p.N - 1u)) * row_bytes;
-    device const half* arow = Ah + ulong(min(b0 + ar, p.B - 1u)) * ulong(p.K);
-    simdgroup_float8x8 acc0 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    simdgroup_float8x8 acc1 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-
-    for (uint ib = 0u; ib < nb; ++ib) {
-        const uint k0 = ib << 7u;
-        *(threadgroup half4*)(&sA[ar][ac + 0u]) = valid_a ? *(device const half4*)(arow + k0 + ac + 0u) : half4(0.0h);
-        *(threadgroup half4*)(&sA[ar][ac + 4u]) = valid_a ? *(device const half4*)(arow + k0 + ac + 4u) : half4(0.0h);
-        if (valid_w0) s18_unpack_4w_clut(wr0 + ulong(ib) * 28ul, &sW[wn0][0], wt, lut4, lut1);
-        else for (uint c = wt * 32u; c < (wt + 1u) * 32u; ++c) sW[wn0][c] = 0.0h;
-        if (valid_w1) s18_unpack_4w_clut(wr1 + ulong(ib) * 28ul, &sW[wn0 + 32u][0], wt, lut4, lut1);
-        else for (uint c = wt * 32u; c < (wt + 1u) * 32u; ++c) sW[wn0 + 32u][c] = 0.0h;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        #pragma unroll
-        for (uint kk = 0u; kk < 128u; kk += 8u) {
-            simdgroup_half8x8 ma, mb0, mb1;
-            simdgroup_load(ma,  &sA[0][kk], 128ul);
-            simdgroup_load(mb0, &sW[sg * 16u + 0u][kk], 128ul, ulong2(0, 0), true);
-            simdgroup_load(mb1, &sW[sg * 16u + 8u][kk], 128ul, ulong2(0, 0), true);
-            simdgroup_multiply_accumulate(acc0, ma, mb0, acc0);
-            simdgroup_multiply_accumulate(acc1, ma, mb1, acc1);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    if (b0 + 8u <= p.B && n0 + 64u <= p.N) {
-        simdgroup_store(acc0, C + ulong(b0) * ulong(p.N) + ulong(n0 + sg * 16u + 0u), ulong(p.N));
-        simdgroup_store(acc1, C + ulong(b0) * ulong(p.N) + ulong(n0 + sg * 16u + 8u), ulong(p.N));
-    } else {
-        threadgroup float* sOut = (threadgroup float*)(&sW[0][0]);
-        simdgroup_store(acc0, sOut + sg * 16u + 0u, 64ul);
-        simdgroup_store(acc1, sOut + sg * 16u + 8u, 64ul);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint idx = tid; idx < 8u * 64u; idx += 128u) {
-            uint r = idx >> 6u, c = idx & 63u;
-            if (b0 + r < p.B && n0 + c < p.N) C[ulong(b0 + r) * ulong(p.N) + ulong(n0 + c)] = sOut[idx];
-        }
-    }
-}
-
-/* 1B. Stage XVIII 16x32 CLUT + Staged-sA AMX GEMM (4SG=128t, 12.0 KiB = 2x occ!, B in [9..16]). */
+/* 1. Stage XVIII 16x32 CLUT + Staged-sA AMX GEMM (4SG=128t, 12.0 KiB = 2x occ!, B in [11..16]). */
 kernel void kont_msl_ptq1_amx_16x32_clut_s128(
     device const half*      Ah   [[buffer(0)]],
     device const uchar*     W    [[buffer(1)]],

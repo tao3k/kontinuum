@@ -34,7 +34,9 @@
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/smp-spec-verify
+        :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/self-spec-coalesced
+        :tao3k/kontinuum/server/lineage-pool
         :tao3k/kontinuum/server/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)
@@ -618,4 +620,111 @@
             (check (c-kont-arena-ssm-live-slots a) => 0))
           (finally
             (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
-            (%destroy-env! tok m a eng bctx bctx-pf radix)))))))
+            (%destroy-env! tok m a eng bctx bctx-pf radix)))))
+
+    (test-case "6. Stage XIX admission gate, contiguous w=15 lineage & 0-free-slot cold T=1->T=3 Coda borrow"
+      ;; 6a. Tight-budget decoupled-SSM admission gate + budget-aware solo Lineage cap
+      (check (decoupled-ssm-admission-fits? 0 0 75 -500 #f) => #t) ;; strict deadlock-freedom
+      (check (decoupled-ssm-admission-fits? 1 1 75 57 #f)   => #t) ;; 4.5 GB lockstep R=2 allowed
+      (check (decoupled-ssm-admission-fits? 2 2 75 57 #f)   => #f) ;; 4.5 GB R=4 overflow deferred
+      (check (decoupled-ssm-admission-fits? 2 2 75 57 #t)   => #t) ;; Single-Flight follower allowed
+      (check (decoupled-ssm-admission-fits? 3 3 75 402 #f)  => #t) ;; 5.0 GB full R=4 admitted
+      (check (decoupled-ssm-admission-fits? 1 1 75 34 #f)   => #f) ;; under-36 MiB headroom defers staggered R=2
+      (check (decoupled-ssm-admission-fits? 1 1 75 10 #f)   => #f) ;; under-36 MiB headroom stays R=1
+      (check (compute-solo-lineage-cap #t 4608 16) => 11)          ;; B=12 fits 4.5 GB row cap
+      (check (compute-solo-lineage-cap #t 5120 16) => 15)          ;; B=16 fills 16x32 CLUT AMX
+      (check (compute-solo-lineage-cap #t 0 32)    => 15)          ;; unbounded clamped to KONT_LP_MAX_W
+      (check (compute-solo-lineage-cap #f 4608 16) => 15)          ;; non-SSM full B=16
+      ;; 6b. Contiguous full-trajectory publish unblocks w=15 despite fragmented stream chunks!
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 2 64)))
+        (try
+          (let-values (((r _pl) (build-gen-req st "lin19" "abcdef" 24 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f)))
+            (let* ((gen-fwd (let lp ((i 1) (acc '()))
+                              (if (> i 20) (reverse acc) (lp (+ i 1) (cons (+ 10 i) acc)))))
+                   (lp-pool (ensure-lineage-pool!))
+                   (lkey    (req-lineage-key r)))
+              (c-kont-lineage-pool-clear-all lp-pool)
+              ;; Simulate fragmented 5-token wave stream-chunk publishes (`-1` separators!)
+              (using (rq r :- gen-req)
+                (for-each
+                  (lambda (tok-id)
+                    (set! rq.gen-ids (cons tok-id rq.gen-ids))
+                    (set! rq.decode-step (+ rq.decode-step 1))
+                    (maybe-publish-stream-chunk! r))
+                  gen-fwd))
+              ;; Complete request -> publishes ONE unbroken `[prompt_tail(<=6), gen_fwd]` trajectory!
+              (publish-req-trajectory! r gen-fwd 'length)
+              ;; Query at prompt-tail + g0 (`[1,2,3,4,5,6,11]`) MUST propose all 15 contiguous drafts!
+              (let* ((qbuf (s32vector 1 2 3 4 5 6 11))
+                     (pbuf (make-s32vector 16 0))
+                     (got  (c-kont-lineage-pool-propose-ngram-s32 lp-pool lkey qbuf 7 15 2 pbuf)))
+                (check got => 15)
+                (check (s32vector-ref pbuf 0) => 12)
+                (check (s32vector-ref pbuf 14) => 26))
+              (c-kont-lineage-pool-clear-all lp-pool)))
+          (finally (%destroy-env! tok m a eng bctx bctx-pf radix))))
+      ;; 6c. Cold T=1->T=3 `kont_engine_looped_self_spec_step` with 0 FREE SSM SLOTS (`cap=1, live=1`)
+      ;;     on an `SSAS` model (Coda layer 3 IS DeltaNet SSM!), bit-exact vs unborrowed `cap=4`!
+      (let* ((mk-looped (lambda (ssm-cap)
+                          (let* ((m (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSAS" 0 0 0 64 32 4 9191))
+                                 (_ (check (c-kont-model-attach-synthetic-looped-adapter
+                                             m 1 3 3 3 8 8 8 16.0 1 0.5 0 9192) => 1))
+                                 (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
+                                 (a (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+                                 (_ (check (c-kont-arena-attach-ssm-pool a ssm-cap (c-kont-model-ssm-pool-slot-bytes m)) => 0))
+                                 (e (c-kont-engine-create "cpu" m a 32 64))
+                                 (bc (c-kont-batch-ctx-create m 32 64)))
+                            (values m a e bc)))))
+        (let-values (((m1 a1 e1 bc1) (mk-looped 1))
+                     ((m4 a4 e4 bc4) (mk-looped 4)))
+          (try
+            (let ((s1 (c-kont-seq-create a1 8))
+                  (s4 (c-kont-seq-create a4 8))
+                  (alias4 #f) ;; pins s4 refcount=2 to force unborrowed reference path!
+                  (pf-empty (make-s32vector 16 0))
+                  (acc1 (make-s32vector 18 0)) (dr1 (make-u32vector 1 0))
+                  (acc4 (make-s32vector 18 0)) (dr4 (make-u32vector 1 0)))
+              ;; Prefill 2 tokens (pos 0, 1) on both
+              (c-kont-batch-reset bc1) (c-kont-batch-push-unmasked bc1 s1 0 1) (c-kont-batch-push-unmasked bc1 s1 1 2)
+              (check (c-kont-engine-batch-exec e1 bc1 1 1) => 2)
+              (c-kont-batch-reset bc4) (c-kont-batch-push-unmasked bc4 s4 0 1) (c-kont-batch-push-unmasked bc4 s4 1 2)
+              (check (c-kont-engine-batch-exec e4 bc4 1 1) => 2)
+              (check (c-kont-arena-ssm-live-slots a1) => 1) ;; 1/1 FULL — 0 FREE SSM SLOTS!
+              (check (c-kont-seq-ssm-is-sole-owner s1) => 1)
+              (set! alias4 (c-kont-seq-fork s4))
+              (check (c-kont-seq-ssm-is-sole-owner s4) => 0)
+              ;; Run cold T=1->T=3 self-spec step crossing KV block boundary (`pos=2, w=3 -> 5` on `tpb=4`)!
+              (let* ((b-before (c-kont-arena-ssm-inplace-borrows))
+                     (n1 (c-kont-engine-looped-self-spec-s32 e1 bc1 s1 2 3 1 3 0.0 pf-empty 0 1 acc1 dr1))
+                     (b-after  (c-kont-arena-ssm-inplace-borrows))
+                     (n4 (c-kont-engine-looped-self-spec-s32 e4 bc4 s4 2 3 1 3 0.0 pf-empty 0 1 acc4 dr4)))
+                (check (>= n1 1) => #t)
+                (check n1 => n4)
+                (check (> b-after b-before) => #t)
+                (check (c-kont-arena-ssm-live-slots a1) => 1)
+                (check (c-kont-seq-ssm-is-sole-owner s1) => 1)
+                (let cmp ((i 0))
+                  (when (< i n1)
+                    (check (s32vector-ref acc1 i) => (s32vector-ref acc4 i))
+                    (cmp (+ i 1))))
+                ;; Second cold step verifies post-commit Coda & Prelude+Core0 SSM state stays bit-exact!
+                (let* ((pos2 (+ 2 n1))
+                       (tok2 (s32vector-ref acc1 (- n1 1)))
+                       (k1 (c-kont-engine-looped-self-spec-s32 e1 bc1 s1 pos2 tok2 1 3 0.0 pf-empty 0 1 acc1 dr1))
+                       (k4 (c-kont-engine-looped-self-spec-s32 e4 bc4 s4 pos2 tok2 1 3 0.0 pf-empty 0 1 acc4 dr4)))
+                  (check (>= k1 1) => #t)
+                  (check k1 => k4)
+                  (let cmp2 ((i 0))
+                    (when (< i k1)
+                      (check (s32vector-ref acc1 i) => (s32vector-ref acc4 i))
+                      (cmp2 (+ i 1))))))
+              (when alias4 (c-kont-seq-release-all alias4))
+              (c-kont-seq-release-all s1)
+              (c-kont-seq-release-all s4)
+              (check (c-kont-arena-live-blocks a1) => 0)
+              (check (c-kont-arena-ssm-live-slots a1) => 0)
+              (check (c-kont-arena-live-blocks a4) => 0)
+              (check (c-kont-arena-ssm-live-slots a4) => 0))
+            (finally
+              (c-kont-batch-ctx-destroy bc1) (c-kont-engine-destroy e1) (c-kont-arena-destroy a1) (c-kont-model-destroy m1)
+              (c-kont-batch-ctx-destroy bc4) (c-kont-engine-destroy e4) (c-kont-arena-destroy a4) (c-kont-model-destroy m4))))))))

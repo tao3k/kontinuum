@@ -38,14 +38,6 @@
         compute-adaptive-lineage-window
         run-coalesced-multi-actor-spec-batch!)
 
-(def (%remove-req-eq (target : gen-req) (xs : :list))
-  => :list
-  (let lp ((cur xs) (acc '()))
-    (cond
-      ((null? cur) (reverse acc))
-      ((eq? (car cur) target) (lp (cdr cur) acc))
-      (else (lp (cdr cur) (cons (car cur) acc))))))
-
 ;;; Analytic budget-aware & Decoupled-SSM-slot-aware coalesced chunk cap
 ;;; (Lean 4 `CoalescedMultiActorLoopedSafety.lean` Theorem 5):
 ;;;   - Guarantees `chunk_reqs <= max(1, ssm_free_slots)` so simultaneous COW
@@ -234,6 +226,7 @@
            (cur-poss   (make-s32vector k 0))
            (max-ws     (make-s32vector k 0))
            (lin-ws     (make-s32vector k 0))
+           (from-lin   (make-vector k #f))
            (draft-vecs (make-vector k #f))
            (draft-lens (make-s32vector k 0))
            (n-props    0))
@@ -277,6 +270,7 @@
                       (s32vector-set! dv j (s32vector-ref pbuf j))
                       (cp (fx+ j 1))))
                   (s32vector-set! draft-lens i plen)
+                  (vector-set! from-lin i #t)
                   (record-lineage-zero-ms-hit! plen))
                 (when (fx> mw 0)
                   (set! cold-list (cons i cold-list)))))
@@ -302,7 +296,6 @@
           (when (fx< i k)
             (let* ((r    (:- (vector-ref reqs i) gen-req))
                    (cpos (s32vector-ref cur-poss i))
-                   (mw   (s32vector-ref max-ws i))
                    (dv   (:- (vector-ref draft-vecs i) :s32vector))
                    (dl   (s32vector-ref draft-lens i)))
               (set! total-rows (fx+ total-rows (fx+ 1 dl)))
@@ -324,7 +317,7 @@
                   (values act #t)
                   (let ((r (:- (vector-ref reqs i) gen-req)))
                     (finish-fn st r 'oom)
-                    (oom-lp (fx+ i 1) (%remove-req-eq r act)))))
+                    (oom-lp (fx+ i 1) (remove-req-eq r act)))))
               (values active #f))
             (begin
               (record-coalesced-self-spec-wave! total-rows)
@@ -341,22 +334,26 @@
                       (if (fx< acc 1)
                         (begin
                           (finish-fn st r 'oom)
-                          (cm (fx+ i 1) (%remove-req-eq r act)))
+                          (cm (fx+ i 1) (remove-req-eq r act)))
                         (begin
                           (record-self-spec-req-stats! st dr hits acc)
                           (let ((res (%commit-coalesced-req-tokens!
-                                       st r out-toks (fx* i out-stride) acc eos)))
-                            (when (fx<= rq.decode-step (fxmax 8 acc))
-                              (publish-prompt-gen-seam! r (fxmax 8 acc)))
-                            (when (fx>= acc 2)
-                              (publish-recent-verified-slice! r (fx+ acc 2)))
+                                       st r out-toks (fx* i out-stride) acc eos))
+                                (full-replay? (and (vector-ref from-lin i)
+                                                   (fx> dr 0) (fx= hits dr))))
+                            (unless full-replay?
+                              (when (fx<= rq.decode-step (fxmax 8 acc))
+                                (publish-prompt-gen-seam! r (fxmax 8 acc)))
+                              (when (fx>= acc 2)
+                                (publish-recent-verified-slice! r (fx+ acc 2))))
                             (if (eq? res 'continue)
                               (begin
-                                (maybe-publish-stream-chunk! r)
+                                (unless full-replay?
+                                  (maybe-publish-stream-chunk! r))
                                 (cm (fx+ i 1) act))
                               (begin
                                 (finish-fn st r res)
-                                (cm (fx+ i 1) (%remove-req-eq r act))))))))))))))))))
+                                (cm (fx+ i 1) (remove-req-eq r act))))))))))))))))))
 
 ;;; Public Stage XVII-1 entry point: coalesces `R >= 2` concurrent `Looped T=3`
 ;;; requests into budget-aware `B = sum(1 + dlen_i)` waves; cleanly delegates

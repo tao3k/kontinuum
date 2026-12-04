@@ -41,14 +41,18 @@
   => :void
   (using (s st :- server-state)
     (let ((active '())
+          (reclaimed-since-active? #t)
           (eos (c-kont-tok-eos-id s.tok)))
       (let loop ()
-        ;; 0. Reclaim idle decoupled SSM GPU prefix mapping back to macOS when drained,
-        ;;    and enforce the 3-tier closed-loop 4G--5G unified memory governor.
-        (when (and (null? active)
-                   (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                   (fx= (c-kont-arena-ssm-live-slots s.arena) 0))
-          (c-kont-engine-reclaim-idle-gpu-mem s.engine))
+        ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)` and `spec_ssm_ring`
+        ;;    back to macOS once each burst drains to idle — EVEN when `%sb-cache` keeps
+        ;;    slot 0 warm (`ssm_live_slots >= 1`, `metal_mmap_pool.m` shrinks to `high`!).
+        (if (pair? active)
+          (set! reclaimed-since-active? #f)
+          (when (and (not reclaimed-since-active?)
+                     (fx= (c-kont-model-ssm-decoupled s.model) 1))
+            (c-kont-engine-reclaim-idle-gpu-mem s.engine)
+            (set! reclaimed-since-active? #t)))
         (when (fx> (memory-governor-budget-mb) 0)
           ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
           ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting
@@ -172,9 +176,31 @@
                     (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                     (finish-req! s r 'oom))
                    ((fx< (length active) s.max-batch)
-                    (let ((decision (admit-headroom-check! s r active now
-                                      (current-active-wave-ms (length active))
-                                      (current-itl-budget-ms))))
+                    (let* ((ssm-ok?
+                            (if (and (pair? active)
+                                     (fx= (c-kont-model-ssm-decoupled s.model) 1))
+                              (let ((hr (memory-governor-hard-headroom-mb)))
+                                (if (not hr)
+                                  #t
+                                  (let* ((slot-b (c-kont-model-ssm-pool-slot-bytes s.model))
+                                         (slot-mb (fxquotient slot-b 1048576))
+                                         (unmat
+                                          (let ulp ((xs active :- :list) (acc 0 :- :fixnum))
+                                            (if (null? xs)
+                                              acc
+                                              (let ((sq (using (ar (car xs) :- gen-req) ar.seq)))
+                                                (ulp (cdr xs)
+                                                     (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
+                                                       acc
+                                                       (fx+ acc 1))))))))
+                                    (decoupled-ssm-admission-fits?
+                                      (length active) unmat slot-mb hr #f))))
+                              #t))
+                           (decision (if ssm-ok?
+                                       (admit-headroom-check! s r active now
+                                         (current-active-wave-ms (length active))
+                                         (current-itl-budget-ms))
+                                       'defer)))
                       (cond
                        ((eq? decision 'admit)
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
