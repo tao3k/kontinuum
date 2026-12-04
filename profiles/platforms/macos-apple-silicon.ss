@@ -8,9 +8,9 @@
 ;;;   and pure immutable kernel profile overlays (zero mutable registries, zero
 ;;;   imperative loaders, POO-lowered AOT True-SMP ready).
 
-(import :tao3k/kontinuum/profiles/inference-profiles/profile-records
-        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)
+(import :tao3k/kontinuum/profiles/inference/profile-records
+        :tao3k/kontinuum/profiles/inference/concurrency-core
+        :tao3k/kontinuum/profiles/inference/kernel-profile)
 
 (export +apple8-m2pro-q2t-rules+
         +ref-hw-apple8-m2pro-32gb+

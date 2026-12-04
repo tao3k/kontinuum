@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; POO-lowered AOT Unified Concurrency & Memory-Envelope Profile Core
-;;; (`profiles/inference-profiles/concurrency-core.ss`, ADR-0059 Stage X-1):
+;;; (`profiles/inference/concurrency-core.ss`, ADR-0059 Stage X-1):
 ;;;
 ;;;   Pure typed Gerbil records, slot schemas, domain/watermark validators,
 ;;;   hot-swap patch appliers, and canonical FNV-64 digest mixers governing:
@@ -18,7 +18,7 @@
 ;;;   Strictly concrete v0.19 types (ZERO `Any`/`:t`) so this
 ;;;   module compiles directly into AOT True-SMP `kontinuum-serve` AND is
 ;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
-;;;   `profiles/inference-profiles/{types,configs}.ss`.
+;;;   `profiles/inference/{types,configs}.ss`.
 
 (export (struct-out concurrency-profile-desc)
         (struct-out memory-envelope-desc)

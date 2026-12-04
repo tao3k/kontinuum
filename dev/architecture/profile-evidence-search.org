@@ -57,7 +57,7 @@ input to the search.
    endpoint, horizon, fees and protected-stream budget belong to the
    comparison. An element name or source coordinate cannot identify a
    service outcome. [[file:marlin-retrieval-graph-kv.org][Structural projection contracts]] ·
-   [[file:../../profiles/inference-profiles/runtime-core.ss::(make-profile-slot-meta 'prefill-chunk-tokens][Hot schema]]
+   [[file:../../profiles/inference/runtime-core.ss::(make-profile-slot-meta 'prefill-chunk-tokens][Hot schema]]
 2. POO supplies resolved values and their lineage. ASCENT must certify all
    consumers and effects across the declared horizon, including conditions
    under which a previously silent consumer becomes active. Within region

@@ -335,7 +335,7 @@ package 'Kontinuum' {
 
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
-        part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
+        part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }
         part 'models' { doc /* models/{spec,qwen2,qwen3,llama,mla-moe,looped-depth,oracles}/ (Mount: Models — declarative POO C4 ModelSpecs, orthogonal MLA/DSA/Sparse-MoE mixins, and zero-POO pure Scheme reference oracles, zero Any types, zero hardcoded version presets) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler — includes zero-POO `graph-ir/dag-lowerer.ss` shared between Yuanxu and AOT True-SMP `kontinuum-serve`) */ }

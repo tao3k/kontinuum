@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/lineage-pool
         :tao3k/kontinuum/server/smp-executor

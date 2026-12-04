@@ -3,10 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Neutral POO-lowered AOT Profile Record Definitions, Genesis Portable Rules & KDT Digest
-;;; (`profiles/inference-profiles/profile-records.ss`):
+;;; (`profiles/inference/profile-records.ss`):
 ;;;   Contains ZERO platform-specific rules (macOS Apple Silicon & NVIDIA CUDA rules
 ;;;   live exclusively under `profiles/platforms/`). Re-exported transparently by
-;;;   `profiles/inference-profiles/runtime-core.ss`.
+;;;   `profiles/inference/runtime-core.ss`.
 
 (import "concurrency-core.ss")
 

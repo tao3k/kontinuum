@@ -672,6 +672,9 @@ static int32_t safetensors_probe(const char *path) {
 
 static kont_model_t *safetensors_load_model(const char *path, const kont_model_load_opts_t *opts) {
     if (!path || !opts) return NULL;
+    if (kont_hf_dir_is_qwen4_moe(path)) {
+        return kont_load_hf_dir_qwen4_moe(path, opts->target_dtype, opts->tokens_per_block);
+    }
     if (kont_hf_dir_is_mxfp4(path)) {
         return kont_load_hf_dir_mxfp4(path, opts->tokens_per_block);
     }

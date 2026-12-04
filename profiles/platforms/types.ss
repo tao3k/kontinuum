@@ -8,7 +8,7 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Record)
-        "../inference-profiles/types.ss")
+        "../inference/types.ss")
 
 (export PlatformKernelProfilesScopeType)
 

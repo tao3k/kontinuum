@@ -41,7 +41,7 @@ combinations):
   ([[file:../../../compiler/abi/spec-tables.ss][compiler/abi/spec-tables.ss]],
   [[file:../../../compiler/abi/c-ast.ss][compiler/abi/c-ast.ss]])
 - A 3-axis orthogonal profile namespace with Band-5 monotonic governance floor
-  ([[file:../../../profiles/inference-profiles/objects.ss][profiles/inference-profiles/objects.ss]])
+  ([[file:../../../profiles/inference/objects.ss][profiles/inference/objects.ss]])
 
 *Crucial Design Discipline*: We MUST NOT build a competing second kernel or
 model object system. Instead, this framework *extends and wires* the existing
@@ -54,7 +54,7 @@ C-to-Scheme boundary to close the *four remaining fractures*:
 | *1. Per-Model Format Loaders* | ~6,600 LOC across 6 separate =csrc/formats/safetensors*.c= files + =gguf.c= + =gguf_qwen35.h= | Hardcoded =strcmp(arch, "qwen35")=, hardcoded tensor name templates (=blk.%u.ssm_in.weight=, =model.layers.%u.self_attn.q_a_proj.weight=), and per-family weight permutation helpers duplicated across every loader; =models/*.ss= POO specs do not yet drive loading. |
 | *2. Parallel Forward Loops* | ~5,500+ LOC across =metal_exec.m=, =metal_mla_moe.m=, =metal_hybrid_ssm.m=, =metal_looped_depth.m= (and CPU/CUDA peers) | Even though =kont_plan_program_t= compiles S-expr model graphs to flat bytecode, C/Metal still dispatches 4 separate monolithic per-family forward loops, and =server/dag-compiler.ss= guesses architecture via magic integers (=sk=2, ne=0, wdt=11=). |
 | *3. Hardcoded Kernel Dispatch Thresholds & Missing Q2T/CUDA POO Axes* | =poo-tile-prototypes.ss= + =msl-staging.ss= already synthesize 60 MSL GEMM tiles + 8/8 live Hadamard/Norm PSOs, *but* dispatch gates (=if (B >= 5)=, =BM=4= vs =BM=8=) remain hardcoded in =metal_q2t.m= / =metal_quant_dispatch.m= / =cuda_q2t_fast.cuh=, and =Q2t=/=Ptq1= + CUDA AST lowering are not yet registered in =DequantProto.= / =BaseTileTarget.= | Retuning tile selection (=BM=4= vs =BM=8=, =NR=1= vs =NR=2=) per hardware target still forces hand-editing C/Obj-C/CUDA branches instead of extending the existing POO target/tile prototypes with a lowered flat dispatch table. |
-| *4. Passive Runtime/Memory Profiles* | =profiles/inference-profiles/objects.ss= defines the Band-5 lattice, *but* 7 =server/*.ss= modules still read scattered =getenv= knobs & =(decoupled-ssm?)= branches | 27B memory budgets (=KONTINUUM_SSM_RING_MAX_MB=), C4 spine boundary granularity, spine LRU headroom, Tier-3 =.kssm= cartridge rules, and speculative window =w= are not compiled from one active =(ModelProfile x HardwareProfile x ServingProfile)= record. |
+| *4. Passive Runtime/Memory Profiles* | =profiles/inference/objects.ss= defines the Band-5 lattice, *but* 7 =server/*.ss= modules still read scattered =getenv= knobs & =(decoupled-ssm?)= branches | 27B memory budgets (=KONTINUUM_SSM_RING_MAX_MB=), C4 spine boundary granularity, spine LRU headroom, Tier-3 =.kssm= cartridge rules, and speculative window =w= are not compiled from one active =(ModelProfile x HardwareProfile x ServingProfile)= record. |
 
 **Architectural Goal ("Profile-Once, Zero-Model-C")**:
 Adding a new model family or tuning an existing model (such as 27B across Apple
@@ -107,7 +107,7 @@ zero hardcoded tuning heuristics.
 │                └──────────────┐       ┌──────────────┘                       │
 │                               ▼       ▼                                      │
 │                     [3] Runtime / Hardware Profile DSL                       │
-│                         (profiles/inference-profiles/ + server/runtime-prof) │
+│                         (profiles/inference/ + server/runtime-prof) │
 │                         • Composes ModelProfile x SiliconProfile x Serving   │
 │                         • Enforces Band-5 Monotonic Governance Floor         │
 │                         • Derives SSM ring cap, spine cap, Tier-3, spec w    │
@@ -280,14 +280,14 @@ upstream POO kernel object system directly:
      or =rule.sram_bytes > target_max_sram=, guaranteeing by construction that
      =Audit0ULP= can NEVER dispatch an uncertified kernel.
 
-** 3.3 DSL 3: Runtime & Hardware Policy Profile DSL (=profiles/inference-profiles/=)
+** 3.3 DSL 3: Runtime & Hardware Policy Profile DSL (=profiles/inference/=)
 
 The [[file:../org-context-profile-pricing.org][Graph-KV price Profile study]] binds declarative tuning values to the
 existing Interface and proves when independent Profile updates can
 select a previously certified schedule.
 
 
-Upgrades [[file:../../../profiles/inference-profiles/objects.ss][profiles/inference-profiles/objects.ss]]
+Upgrades [[file:../../../profiles/inference/objects.ss][profiles/inference/objects.ss]]
 from passive metadata into the *single active configuration compiler* driving
 =bin/kontinuum-serve.ss= and all =server/*.ss= modules:
 

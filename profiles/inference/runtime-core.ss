@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; POO-lowered AOT Profile Framework Core (`profiles/inference-profiles/runtime-core.ss`):
+;;; POO-lowered AOT Profile Framework Core (`profiles/inference/runtime-core.ss`):
 ;;;   Pure typed Gerbil records, Band-5 monotonic governance floor, SSM memory
 ;;;   budget derivation, ordered fail-closed kernel dispatch selection, canonical
 ;;;   FNV-64 bundle digesting, and machine-introspectable tunable slot schemas.

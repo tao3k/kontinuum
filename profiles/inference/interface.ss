@@ -8,7 +8,7 @@
 (export InferenceProfiles)
 
 (.def InferenceProfiles
-  identity: 'inference-profiles
+  identity: 'inference
   tags: '(kontinuum
           kontinuum.layer.profile
           kontinuum.profile.registry
@@ -39,6 +39,10 @@
           GqaCodeEditSpecProfile.: impl.GqaCodeEditSpecProfile.
           HybridSsmSpecProfile.: impl.HybridSsmSpecProfile.
           TightMem4GBSpecProfile.: impl.TightMem4GBSpecProfile.
+          Qwen4MoeModelProfile.: impl.Qwen4MoeModelProfile.
+          Qwen4MoeMxfp4ModelProfile.: impl.Qwen4MoeMxfp4ModelProfile.
+          Qwen4MoePtq1ModelProfile.: impl.Qwen4MoePtq1ModelProfile.
+          Qwen4MoeSpecProfile.: impl.Qwen4MoeSpecProfile.
           ModelProfileClass: impl.ModelProfileClass
           HardwareProfileClass: impl.HardwareProfileClass
           KernelDispatchProfileClass: impl.KernelDispatchProfileClass

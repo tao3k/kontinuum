@@ -75,7 +75,7 @@ ticket. The current C4 engine has dependency and supersession invalidation.
 Extracting the proposed incidence and all legal cancellation exits from real
 programs remains an engine integration obligation.
 [[file:../../compiler/c4-graph-kv/ascent-live.ss::(rule (invalidated ?n)][Existing graph invalidation]] ·
-[[file:../../profiles/inference-profiles/interface.ss][Existing POO Interface]] ·
+[[file:../../profiles/inference/interface.ss][Existing POO Interface]] ·
 [[file:../sysml/compiler/ascent-scheduler/regional-repair.sysml][Proposed ASCENT contract]]
 
 Take any feasible complete portfolio without G. Keep all prepaid jobs and

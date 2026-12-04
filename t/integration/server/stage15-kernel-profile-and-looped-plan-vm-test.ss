@@ -25,9 +25,9 @@
         :std/misc/ports
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/inference/concurrency-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
+        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging

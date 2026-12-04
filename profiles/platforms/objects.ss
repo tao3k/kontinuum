@@ -9,7 +9,7 @@
 ;;;   POO-lowered AOT `kernel-profile-desc` via `lower-kernel-profile`.
 
 (import (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/profiles/inference-profiles/configs
+        :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/kernel/tile-pipeline/kernels
         "./macos-apple-silicon.ss"
         "./cuda-nvidia.ss")

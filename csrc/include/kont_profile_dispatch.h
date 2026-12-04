@@ -4,7 +4,7 @@
  * Model-Blind Flat Kernel Dispatch Policy Table & SSM Budget Guard ABI
  * (`csrc/include/kont_profile_dispatch.h`):
  *   Single stable C11 wire contract lowered from Kontinuum's Scheme POO
- *   Kernel & Runtime Profiles (`profiles/inference-profiles/runtime-core.ss`).
+ *   Kernel & Runtime Profiles (`profiles/inference/runtime-core.ss`).
  *
  *   Mirrors `dev/proofs/lean/ProfileDrivenModelKernelFramework.lean` Theorems 2, 4, 6:
  *     - Fail-closed `Audit0ULP` custody (`enforce_0ulp => rule.audit_0ulp_ok == 1`).

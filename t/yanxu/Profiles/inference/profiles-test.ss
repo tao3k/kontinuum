@@ -5,22 +5,23 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/inference/runtime-core
+        :tao3k/kontinuum/profiles/inference/kernel-profile
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export inference-profiles-test)
 
 (def inference-profiles-test
-  (test-suite "Profiles.inference-profiles"
+  (test-suite "Profiles.inference"
     (test-case "3-axis orthogonal profiles and Band-5 monotonic governance floor"
-      (let ((mod (.get Profiles inference-profiles)))
+      (let ((mod (.get Profiles inference)))
         (check (.@ (.get mod governance-floor) require-poo-contract?) => #t)
         (check (.@ (.get mod default-slots) backend-tier) => 'phase0-sim)
         (check (.@ (.get mod default-slots) kv-tiering-mode) => 'eta-predictive)
         (check (pair? (.get mod slot-specs)) => #t)))
 
     (test-case "Contract-driven POO Profile Configs: Qwen35Profile x M2Pro -> Band-5 & 27B budgets"
-      (let* ((mod        (.get Profiles inference-profiles))
+      (let* ((mod        (.get Profiles inference))
              (q35-mod    (.get Models qwen35))
              (m27b       (.get q35-mod Qwen35Profile.))
              (hw-base    (.get mod HardwareConfig.))
@@ -172,7 +173,7 @@
                         #t)) => #t)))))
 
     (test-case "Objectified KernelProfile. & Platform POO Delta Extensions (macOS Apple Silicon + CUDA)"
-      (let* ((mod        (.get Profiles inference-profiles))
+      (let* ((mod        (.get Profiles inference))
              (plat       (.get Profiles platforms))
              (q35-mod    (.get Models qwen35))
              (m27b       (.get q35-mod Qwen35Profile.))
@@ -224,4 +225,26 @@
             (check (.@ cu89-hw max-sram-bytes) => 49152)
             (check (.@ cu90-hw smp-workers) => 16)
             (check (compiled-runtime-profile-require-audit-0ulp? cp) => #t)
-            (check (> (compiled-runtime-profile-bundle-digest cp) 0) => #t)))))))
+            (check (> (compiled-runtime-profile-bundle-digest cp) 0) => #t)))))
+
+    (test-case "Modular single-file Qwen4-MoE POO ModelProfile & SpecProfile under Profiles.inference"
+      (let* ((mod   (.get Profiles inference))
+             (q4    (.get mod Qwen4MoeModelProfile.))
+             (q4mx  (.get mod Qwen4MoeMxfp4ModelProfile.))
+             (q4ptq (.get mod Qwen4MoePtq1ModelProfile.))
+             (q4sp  (.get mod Qwen4MoeSpecProfile.)))
+        (check (.@ q4 profile-id) => 'qwen4-35b-a3b-moe)
+        (check (.@ q4 n-layers) => 40)
+        (check (.@ q4 hc-count) => 4)
+        (check (.@ q4 n-routed-experts) => 256)
+        (check (.@ q4 has-mtp-head?) => #t)
+        (check (.@ q4mx weight-dtype) => 'mxfp4)
+        (check (.@ q4ptq weight-dtype) => 'ptq1_0)
+        (check (.@ q4sp max-window) => 6)
+        (check (.@ q4sp ple-prefetch-q-cap) => 16)
+        (check (eq? (.call q4 .validate) q4) => #t)
+        (check (eq? (.call q4mx .validate) q4mx) => #t)
+        (check (eq? (.call q4ptq .validate) q4ptq) => #t)
+        (check (eq? (.call q4sp .validate) q4sp) => #t)
+        (check (model-profile-desc-n-layers (.call q4 .lower)) => 40)
+        (check (spec-policy-desc-max-w (.call q4sp .lower)) => 6)))))

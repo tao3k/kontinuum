@@ -12,7 +12,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/csrc/ffi-verify
-        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation

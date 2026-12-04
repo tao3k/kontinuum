@@ -58,7 +58,7 @@ boilerplate and live hot-path overhead:
   (306 additional manual =name: impl.name= forwarders eliminated; cumulative
   *26 files / 397 forwarders* across all domain layers).
 - Deliberately preserved the 4 interfaces containing explicit semantic alias /
-  nested prototype maps (=profiles/inference-profiles=,
+  nested prototype maps (=profiles/inference=,
   =compiler/contract-decoder=, =kernel/tile-schedule=,
   =runtime/recurrent-state=) so non-1-to-1 mappings remain transparent.
 

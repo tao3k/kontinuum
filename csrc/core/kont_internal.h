@@ -277,6 +277,8 @@ struct kont_mtp_head {
     kont_weight_tensor_t wt_fc;           /* [H, 2*H] */
 };
 void kont_mtp_head_destroy(struct kont_mtp_head *mh);
+struct kont_qwen4_model;
+void kont_qwen4_model_destroy(struct kont_qwen4_model *model);
 
 struct kont_model {
     uint32_t n_layers;
@@ -360,6 +362,7 @@ struct kont_model {
     kont_weight_tensor_t wt_lm_head;
     struct kont_mtp_head *mtp_head; /* Optional generic Qwen3.5/Bonsai MTP head (NULL when absent) */
     struct kont_moe_strata_cache *moe_strata; /* Optional Stage XVIII-2 Lookahead 3-Tier MoE Strata Cache */
+    struct kont_qwen4_model *qwen4_model; /* Optional ADR-0073 Qwen4-MoE native engine handle */
     kont_layer_weights_t *layers;
 };
 
@@ -668,6 +671,9 @@ kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_blo
 kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
 int           kont_hf_dir_is_mla_or_moe(const char *model_dir);
 kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
+int32_t       kont_hf_dir_is_qwen4_moe(const char *path);
+kont_model_t *kont_load_hf_dir_qwen4_moe(const char *path, kont_dtype_t target_dtype, uint32_t tokens_per_block);
+kont_model_t *kont_gguf_load_qwen4_moe(const char *path, const kont_model_load_opts_t *opts);
 int32_t       kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t target_dtype,
                                       const char *const *vocab_tokens, const int32_t *token_types,
                                       uint32_t n_vocab, int32_t eos_id);

@@ -97,7 +97,7 @@ reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang
 
 1. *Declare the work.* A vertical application supplies its format or grammar, model profile and
    any host callbacks. =compiler/contract-decoder= exposes the allowed terminals.
-   =profiles/inference-profiles= and =compiler/extension-registry= identify eligible numerical
+   =profiles/inference= and =compiler/extension-registry= identify eligible numerical
    implementations. The registry runs its Ascent kernel-admission rules at regime changes.
    =compiler/ascent-scheduler= derives runnable and placement decisions. An arbitrary Scheme
    predicate or tool call ends the region before the next dependent

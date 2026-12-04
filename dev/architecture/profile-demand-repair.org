@@ -62,7 +62,7 @@ be tracked separately. Source publication must expose the fence atomically
 with the edit, or require an authoritative reread that also covers its gap.
 [[file:../proofs/lean/ProfileDemandRepair.lean::theorem current_generation_sound][Edit-chain theorem]] ·
 [[file:../../compiler/c4-graph-kv/ascent-live.ss::(def (%build-ascent-canonical-edb-key][Current graph-index baseline]] ·
-[[file:../../profiles/inference-profiles/interface.ss][Existing Profile Interface]] ·
+[[file:../../profiles/inference/interface.ss][Existing Profile Interface]] ·
 [[file:../../server/online-profile-tuner.ss][Current tuner]]
 
 * What the model is allowed to optimize

@@ -21,41 +21,8 @@
 #include <string.h>
 
 #include "kont_qwen4_moe.h"
+#include "metal_qwen4_internal.h"
 #include "shaders_qwen4_moe.gen.h"
-
-/* Public C ABI declarations (mirrored in `kont_qwen4_moe.h` on integration). */
-uint64_t kont_metal_qwen4_moe_active_digest(void);
-int32_t  kont_verify_qwen4_moe_metal_0ulp(void);
-int32_t  kont_verify_qwen4_moe_metal_fused_step_0ulp(void);
-int32_t  kont_metal_qwen4_rmsnorm_zc_f32(const float *x, const float *w, float *out, uint32_t n_streams, uint32_t H, float eps);
-int32_t  kont_metal_qwen4_hc_pre_mix_f32(const float *h_4H, const float *hc_norm_w, const float *w_down, const float *w_up,
-                                         const float *w_inject, uint32_t H, uint32_t lowrank, float eps, float *out_x_H, float *out_alpha_4);
-int32_t  kont_metal_qwen4_hc_post_inject_f32(float *h_4H, const float *y_H, const float *alpha_4, uint32_t H);
-int32_t  kont_metal_qwen4_qsa_compress_and_score_f32(const float *k_4GxD, const float *k_ln_w, const float *q_idx_HxD,
-                                                     uint32_t n_q_heads, uint32_t D, uint32_t rotary_dim, uint32_t G,
-                                                     float rope_theta, float eps, float *out_k_bars_GxD, float *out_scores_G);
-int32_t  kont_metal_qwen4_ple_gather_bf16_f32(const uint16_t *table_bf16, uint64_t n_rows, uint32_t head_dim,
-                                              const uint64_t *row_idx_16, float *out_f32);
-
-/* Exact ABI mirror of CST parameter structs in `qwen4-moe-ast.ss`. */
-typedef struct { uint32_t B, n_streams, H, has_w; float eps; uint32_t _p0, _p1, _p2; } kont_qwen4_rmsnorm_zc_params_t;
-typedef struct { uint32_t B, H, lowrank, has_inject; float eps; uint32_t _p0, _p1, _p2; } kont_qwen4_hc_pre_mix_params_t;
-typedef struct { uint32_t B, H, _p0, _p1; } kont_qwen4_hc_post_inject_params_t;
-typedef struct { uint32_t G, D, rotary_dim, base_block_idx, has_w; float rope_theta, eps; uint32_t _p0; } kont_qwen4_qsa_compress_params_t;
-typedef struct { uint32_t G, n_q_heads, D, _p0; } kont_qwen4_qsa_score_params_t;
-typedef struct { uint64_t n_rows; uint32_t B, n_heads, head_dim, _p0; } kont_qwen4_ple_gather_params_t;
-
-typedef struct {
-    id<MTLDevice>               device;
-    id<MTLCommandQueue>         queue;
-    id<MTLComputePipelineState> pso_rmsnorm_zc;
-    id<MTLComputePipelineState> pso_hc_pre_mix;
-    id<MTLComputePipelineState> pso_hc_post_inject;
-    id<MTLComputePipelineState> pso_qsa_compress;
-    id<MTLComputePipelineState> pso_qsa_score;
-    id<MTLComputePipelineState> pso_ple_gather;
-    int                         ready;
-} kont_qwen4_metal_ctx_t;
 
 static id<MTLComputePipelineState> qwen4_compile_pso(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *name) {
     id<MTLFunction> fn = [lib newFunctionWithName:name];
@@ -72,7 +39,7 @@ static id<MTLComputePipelineState> qwen4_compile_pso(id<MTLDevice> dev, id<MTLLi
     return pso;
 }
 
-static const kont_qwen4_metal_ctx_t *qwen4_metal_get_ctx(void) {
+const kont_qwen4_metal_ctx_t *kont_qwen4_metal_get_ctx(void) {
     static kont_qwen4_metal_ctx_t s_ctx;
     static dispatch_once_t s_once;
     dispatch_once(&s_once, ^{
@@ -113,56 +80,6 @@ static const kont_qwen4_metal_ctx_t *qwen4_metal_get_ctx(void) {
 
 uint64_t kont_metal_qwen4_moe_active_digest(void) { return kKontinuumAstDigestQwen4Moe; }
 
-static inline id<MTLBuffer> qwen4_buf_from(id<MTLDevice> dev, const void *src, size_t bytes) {
-    return [dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];
-}
-
-static inline id<MTLBuffer> qwen4_buf_empty(id<MTLDevice> dev, size_t bytes) {
-    return [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
-}
-
-static void qwen4_encode_3buf(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> pso,
-                              id<MTLBuffer> b0, id<MTLBuffer> b1, id<MTLBuffer> b2,
-                              const void *params, size_t params_len,
-                              MTLSize tg_grid, MTLSize tg_size) {
-    [enc setComputePipelineState:pso];
-    [enc setBuffer:b0 offset:0 atIndex:0];
-    [enc setBuffer:b1 offset:0 atIndex:1];
-    [enc setBuffer:b2 offset:0 atIndex:2];
-    [enc setBytes:params length:params_len atIndex:3];
-    [enc dispatchThreadgroups:tg_grid threadsPerThreadgroup:tg_size];
-}
-
-static void qwen4_encode_hc_pre_mix(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> pso,
-                                    id<MTLBuffer> bh, id<MTLBuffer> bnw, id<MTLBuffer> bwd,
-                                    id<MTLBuffer> bwu, id<MTLBuffer> bwi, id<MTLBuffer> bx,
-                                    id<MTLBuffer> ba, const kont_qwen4_hc_pre_mix_params_t *p) {
-    [enc setComputePipelineState:pso];
-    [enc setBuffer:bh  offset:0 atIndex:0];
-    [enc setBuffer:bnw offset:0 atIndex:1];
-    [enc setBuffer:bwd offset:0 atIndex:2];
-    [enc setBuffer:bwu offset:0 atIndex:3];
-    [enc setBuffer:bwi offset:0 atIndex:4];
-    [enc setBuffer:bx  offset:0 atIndex:5];
-    [enc setBuffer:ba  offset:0 atIndex:6];
-    [enc setBytes:p length:sizeof(*p) atIndex:7];
-    [enc dispatchThreadgroups:MTLSizeMake(p->B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-}
-
-static int qwen4_dispatch_3buf(const kont_qwen4_metal_ctx_t *ctx, id<MTLComputePipelineState> pso,
-                               id<MTLBuffer> b0, id<MTLBuffer> b1, id<MTLBuffer> b2,
-                               const void *params, size_t params_len,
-                               MTLSize tg_grid, MTLSize tg_size) {
-    id<MTLCommandBuffer> cb = [ctx->queue commandBuffer];
-    id<MTLComputeCommandEncoder> enc = cb ? [cb computeCommandEncoder] : nil;
-    if (!cb || !enc) return 0;
-    qwen4_encode_3buf(enc, pso, b0, b1, b2, params, params_len, tg_grid, tg_size);
-    [enc endEncoding];
-    [cb commit];
-    [cb waitUntilCompleted];
-    return cb.status == MTLCommandBufferStatusCompleted;
-}
-
 /* =========================================================================
  * Phase 3C: Reusable Live Apple Silicon Metal `qwen4_moe` Dispatchers
  * ========================================================================= */
@@ -171,7 +88,7 @@ int32_t kont_metal_qwen4_rmsnorm_zc_f32(const float *x, const float *w, float *o
                                         uint32_t n_streams, uint32_t H, float eps) {
     if (!x || !out || n_streams == 0u || H == 0u) return 0;
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         const size_t bytes = (size_t)n_streams * (size_t)H * sizeof(float);
         id<MTLBuffer> bx = qwen4_buf_from(ctx->device, x, bytes);
@@ -194,7 +111,7 @@ int32_t kont_metal_qwen4_hc_pre_mix_f32(const float *h_4H, const float *hc_norm_
     if (!h_4H || !hc_norm_w || !w_down || !w_up || !out_x_H || H == 0u || lowrank == 0u || lowrank > 512u)
         return 0;
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         const uint32_t has_inj = (w_inject && out_alpha_4) ? 1u : 0u;
         const size_t CH = 4u * (size_t)H;
@@ -227,7 +144,7 @@ int32_t kont_metal_qwen4_hc_post_inject_f32(float *h_4H, const float *y_H,
                                             const float *alpha_4, uint32_t H) {
     if (!h_4H || !y_H || !alpha_4 || H == 0u) return 0;
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         const uint32_t CH = 4u * H;
         const size_t h_bytes = (size_t)CH * sizeof(float);
@@ -251,7 +168,7 @@ int32_t kont_metal_qwen4_qsa_compress_and_score_f32(const float *k_4GxD, const f
     if (!k_4GxD || !q_idx_HxD || !out_k_bars_GxD || !out_scores_G || n_q_heads == 0u || D == 0u || G == 0u)
         return 0;
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         const size_t k_bytes = (size_t)G * 4u * D * sizeof(float), kb_bytes = (size_t)G * D * sizeof(float);
         const size_t q_bytes = (size_t)n_q_heads * D * sizeof(float), s_bytes = (size_t)G * sizeof(float);
@@ -289,7 +206,7 @@ int32_t kont_metal_qwen4_ple_gather_bf16_f32(const uint16_t *table_bf16, uint64_
     if (!table_bf16 || !row_idx_16 || !out_f32 || n_rows == 0ULL || head_dim == 0u) return 0;
     if (n_rows > (uint64_t)(SIZE_MAX / ((size_t)head_dim * sizeof(uint16_t)))) return 0;
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         const uint32_t nh = KONT_QWEN4_PLE_TOTAL_HEADS;
         const size_t out_bytes = (size_t)nh * head_dim * sizeof(float);
@@ -540,7 +457,7 @@ static int verify_k6_ple_gather_bf16(const kont_qwen4_metal_ctx_t *ctx) {
 
 int32_t kont_verify_qwen4_moe_metal_0ulp(void) {
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
         return (verify_k1_rmsnorm_zc(ctx) && verify_k2_hc_pre_mix(ctx) &&
                 verify_k3_hc_post_inject(ctx) && verify_k4_qsa_compress(ctx) &&
@@ -556,7 +473,7 @@ int32_t kont_verify_qwen4_moe_metal_0ulp(void) {
 
 int32_t kont_verify_qwen4_moe_metal_fused_step_0ulp(void) {
     @autoreleasepool {
-        const kont_qwen4_metal_ctx_t *ctx = qwen4_metal_get_ctx();
+        const kont_qwen4_metal_ctx_t *ctx = kont_qwen4_metal_get_ctx();
         if (!ctx) return 0;
 
         const uint32_t H = 2048u, LR = 64u, D = 128u, rdim = 64u, G = 16u, CH = 4u * H;

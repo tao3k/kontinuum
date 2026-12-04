@@ -18,7 +18,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types)

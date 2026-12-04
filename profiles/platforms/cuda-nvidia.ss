@@ -8,8 +8,8 @@
 ;;;   pure immutable kernel profile overlays (zero mutable registries, zero
 ;;;   imperative loaders, POO-lowered AOT True-SMP ready).
 
-(import :tao3k/kontinuum/profiles/inference-profiles/profile-records
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)
+(import :tao3k/kontinuum/profiles/inference/profile-records
+        :tao3k/kontinuum/profiles/inference/kernel-profile)
 
 (export +cuda-sm89-q2t-rules+
         +cuda-sm90-h100-rules+

@@ -26,7 +26,11 @@
     (test-case "Multi-Shard Safetensors Zero-Copy mmap Qwen4-MoE Loader + Security Fail-Closed 0-ULP"
       (let ((tmp-dir (string-append "/tmp/kont-qwen4-ffi-loader-" (number->string (getpid)))))
         (check (c-kont-verify-qwen4-moe-loader-0ulp tmp-dir) => 1)))
-    (test-case "Live Apple Silicon Metal Single-Source CST 6-Kernel & Single-CB Fused Qwen4-MoE 0-ULP Parity"
+    (test-case "Main Engine kont_model_load (Safetensors + Q4_0/MXFP4 GGUF) + Native 1L MTP + PLE Prefetch 0-ULP"
+      (let ((tmp-dir (string-append "/tmp/kont-qwen4-ffi-main-" (number->string (getpid)))))
+        (check (c-kont-verify-qwen4-moe-main-engine-0ulp tmp-dir) => 1)))
+    (test-case "Live Apple Silicon Metal Single-Source CST 6-Kernel, Single-CB Fused & Full Multi-Layer Qwen4-MoE 0-ULP Parity"
       (when (> (c-kont-metal-generated-shader-digest "qwen4_moe") 0)
         (check (c-kont-verify-qwen4-moe-metal-0ulp) => 1)
-        (check (c-kont-verify-qwen4-moe-metal-fused-step-0ulp) => 1)))))
+        (check (c-kont-verify-qwen4-moe-metal-fused-step-0ulp) => 1)
+        (check (c-kont-verify-qwen4-moe-full-metal-0ulp) => 1)))))

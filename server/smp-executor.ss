@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/continuation-core
-        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
+        :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/effect-handlers)
 

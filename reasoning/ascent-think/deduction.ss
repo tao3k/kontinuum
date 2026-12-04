@@ -10,7 +10,7 @@
 ;;; Strictly ZERO dependency on `server/` — algebraic effects are injected via
 ;;; dependency inversion (`set-ascent-think-effect-dispatcher!`).
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/concurrency/atomic
         :gerbil-ascent/program/api)
 
 (export (struct-out ascent-think-spec)
@@ -42,7 +42,8 @@
    (implications   : :list)
    (contradictions : :list)
    (goals          : :list))
-  final: #t)
+  final: #t
+  id: tao3k/kontinuum#ascent-think-spec)
 
 ;; Structured Lane-B deduction verdict:
 ;;   `action`: `'continue | 'short-circuit-think | 'early-rewind-contradiction
@@ -53,17 +54,18 @@
    (conflicts       : :list)
    (derived-count   : :fixnum)
    (conclusion-text : :string))
-  final: #t)
+  final: #t
+  id: tao3k/kontinuum#ascent-think-verdict)
 
-(def *at-probes*                  (make-atomic-fxbox 0))
-(def *at-short-circuits*          (make-atomic-fxbox 0))
-(def *at-early-rewinds*           (make-atomic-fxbox 0))
-(def *at-audit-blocks*            (make-atomic-fxbox 0))
-(def *at-frontier-blocks*         (make-atomic-fxbox 0))
-(def *at-rewind-budget-exhausted* (make-atomic-fxbox 0))
-(def *at-receipt-hits*            (make-atomic-fxbox 0))
-(def *at-receipt-misses*          (make-atomic-fxbox 0))
-(def *at-receipt-ambig*           (make-atomic-fxbox 0))
+(def *at-probes*                  (make-fx-counter 0))
+(def *at-short-circuits*          (make-fx-counter 0))
+(def *at-early-rewinds*           (make-fx-counter 0))
+(def *at-audit-blocks*            (make-fx-counter 0))
+(def *at-frontier-blocks*         (make-fx-counter 0))
+(def *at-rewind-budget-exhausted* (make-fx-counter 0))
+(def *at-receipt-hits*            (make-fx-counter 0))
+(def *at-receipt-misses*          (make-fx-counter 0))
+(def *at-receipt-ambig*           (make-fx-counter 0))
 
 ;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
 (def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
@@ -84,15 +86,15 @@
       (default-thunk))))
 
 (def (reset-ascent-think-deduction-metrics!) => :void
-  (atomic-fxbox-set! *at-probes* 0 (memory-order release))
-  (atomic-fxbox-set! *at-short-circuits* 0 (memory-order release))
-  (atomic-fxbox-set! *at-early-rewinds* 0 (memory-order release))
-  (atomic-fxbox-set! *at-audit-blocks* 0 (memory-order release))
-  (atomic-fxbox-set! *at-frontier-blocks* 0 (memory-order release))
-  (atomic-fxbox-set! *at-rewind-budget-exhausted* 0 (memory-order release))
-  (atomic-fxbox-set! *at-receipt-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *at-receipt-misses* 0 (memory-order release))
-  (atomic-fxbox-set! *at-receipt-ambig* 0 (memory-order release))
+  (fx-counter-set! *at-probes* 0)
+  (fx-counter-set! *at-short-circuits* 0)
+  (fx-counter-set! *at-early-rewinds* 0)
+  (fx-counter-set! *at-audit-blocks* 0)
+  (fx-counter-set! *at-frontier-blocks* 0)
+  (fx-counter-set! *at-rewind-budget-exhausted* 0)
+  (fx-counter-set! *at-receipt-hits* 0)
+  (fx-counter-set! *at-receipt-misses* 0)
+  (fx-counter-set! *at-receipt-ambig* 0)
   (void))
 
 ;;; =========================================================================
@@ -193,10 +195,10 @@
                                 (rewinds-used : :fixnum := 0)
                                 (max-rewinds : :fixnum := 3))
   => ascent-think-verdict
-  (atomic-fxbox-fetch-add! *at-probes* 1 (memory-order relaxed))
+  (fx-counter-add! *at-probes* 1)
   (if audit-0ulp?
     (begin
-      (atomic-fxbox-fetch-add! *at-audit-blocks* 1 (memory-order relaxed))
+      (fx-counter-add! *at-audit-blocks* 1)
       (make-ascent-think-verdict 'custody-audit-blocked '() '() 0 ""))
     (using (sp spec :- ascent-think-spec)
       (let* ((atom->id (make-hash-table))
@@ -263,18 +265,18 @@
              ((pair? conflicts)
               (if (fx>= rewinds-used max-rewinds)
                 (begin
-                  (atomic-fxbox-fetch-add! *at-rewind-budget-exhausted* 1 (memory-order relaxed))
+                  (fx-counter-add! *at-rewind-budget-exhausted* 1)
                   (make-ascent-think-verdict 'rewind-budget-exhausted solved conflicts dcnt ""))
                 (begin
-                  (atomic-fxbox-fetch-add! *at-early-rewinds* 1 (memory-order relaxed))
+                  (fx-counter-add! *at-early-rewinds* 1)
                   (make-ascent-think-verdict 'early-rewind-contradiction solved conflicts dcnt ""))))
              ((and (pair? sp.goals) (fx>= (length solved) (length sp.goals)))
               (if (and (pair? sp.contradictions) (or (not frontier-closed?) opaque-frame?))
                 (begin
-                  (atomic-fxbox-fetch-add! *at-frontier-blocks* 1 (memory-order relaxed))
+                  (fx-counter-add! *at-frontier-blocks* 1)
                   (make-ascent-think-verdict 'await-frontier-closed solved '() dcnt ""))
                 (begin
-                  (atomic-fxbox-fetch-add! *at-short-circuits* 1 (memory-order relaxed))
+                  (fx-counter-add! *at-short-circuits* 1)
                   (make-ascent-think-verdict 'short-circuit-think solved '() dcnt
                                              (%format-solved-conclusion solved)))))
              (else
@@ -337,16 +339,16 @@
     (cond
      (bad? 'contradictory)
      ((null? (%set-inter query-cells u))
-      (atomic-fxbox-fetch-add! *at-receipt-misses* 1 (memory-order relaxed))
+      (fx-counter-add! *at-receipt-misses* 1)
       'forced-no)
      ((let lp ((ps pos-u))
         (cond ((null? ps) #f)
               ((%set-subset? (car ps) query-cells) #t)
               (else (lp (cdr ps)))))
-      (atomic-fxbox-fetch-add! *at-receipt-hits* 1 (memory-order relaxed))
+      (fx-counter-add! *at-receipt-hits* 1)
       'forced-yes)
      (else
-      (atomic-fxbox-fetch-add! *at-receipt-ambig* 1 (memory-order relaxed))
+      (fx-counter-add! *at-receipt-ambig* 1)
       'ambiguous))))
 
 ;;; C9b Adaptive DRed vs Batch `lfp` Crossover (`ArchitecturalGainBounds.lean` Thm 5):

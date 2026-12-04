@@ -9,7 +9,7 @@
         (only-in :clan/poo/testing/property/test require-passed)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag PureCAS.)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export profile-driven-model-kernel-framework-test)
 
@@ -30,8 +30,8 @@
       (check (.get ff identity) => 'profile-driven-model-kernel-framework)
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check ((.get ff matches-paths?) '("dev/architecture/runtime/profile-driven-model-kernel-framework.org")) => #t)
-      (check ((.get ff matches-paths?) '("profiles/inference-profiles/runtime-core.ss")) => #t)
-      (check ((.get ff matches-paths?) '("profiles/inference-profiles/configs.ss")) => #t)
+      (check ((.get ff matches-paths?) '("profiles/inference/runtime-core.ss")) => #t)
+      (check ((.get ff matches-paths?) '("profiles/inference/configs.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/weight_binding.c")) => #t)
       (check ((.get ff matches-paths?) '("models/profile/objects.ss")) => #t)
       (check ((.get ff matches-paths?) '("server/runtime-profile.ss")) => #t)
@@ -39,7 +39,7 @@
       (check ((.get ff matches-paths?) '("README.org")) => #f))
 
     (test-case "PBT (Lean Thms 2 & 5): Kernel Dispatch Audit0ULP/SRAM custody & Band-5 governance floor (80 cases)"
-      (let* ((pmod    (.get Profiles inference-profiles))
+      (let* ((pmod    (.get Profiles inference))
              (q35mod  (.get Models qwen35))
              (lower   (.get pmod lower-bundle))
              (m27b    (.get q35mod Qwen35Profile.))
@@ -100,7 +100,7 @@
         (require-passed rep)))
 
     (test-case "PBT (Lean Thms 1 & 4): SSM memory budget conservation & arch-label invariance (80 cases)"
-      (let* ((pmod    (.get Profiles inference-profiles))
+      (let* ((pmod    (.get Profiles inference))
              (q35mod  (.get Models qwen35))
              (derive  (.get pmod derive-config))
              (lower   (.get pmod lower-bundle))

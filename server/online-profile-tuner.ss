@@ -27,7 +27,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/smp-executor

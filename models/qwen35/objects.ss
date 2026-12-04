@@ -6,7 +6,7 @@
 ;;; (`models/qwen35/objects.ss`). One single POO config object satisfies:
 ;;;   - `ModelSpecContract` (`Models.spec`)
 ;;;   - `ModelProfileContract` (`Models.profile` -> C11 `kont_weight_binding_table_t`)
-;;;   - `ModelRuntimeConfigContract` (`Profiles.inference-profiles` -> `ProfileBundle.`)
+;;;   - `ModelRuntimeConfigContract` (`Profiles.inference` -> `ProfileBundle.`)
 (import (only-in :clan/poo/object .def)
         "../hybrid-ssm/objects.ss"
         "../profile/binding-core.ss"

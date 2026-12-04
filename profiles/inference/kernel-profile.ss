@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Hardware-Agnostic Pure Immutable KernelProfile Core
-;;; (`profiles/inference-profiles/kernel-profile.ss`):
+;;; (`profiles/inference/kernel-profile.ss`):
 ;;;   Zero mutable registries, zero imperative loaders (POO-lowered AOT descriptor core).
 ;;;   Defines `staged-kernel-spec`, `kernel-profile-desc`, and functional delta
 ;;;   composition (`overlay-kernel-profile`), mirroring POO `(.def (... @ [KernelProfile.]))`

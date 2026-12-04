@@ -20,9 +20,9 @@ result. The server has a distinct live update entry and an existing
 tuner. These are the owners a price profile would extend. The three
 price fields below are formal proposals. The example supplies a value
 to the Interface and requires no edit to its source.
-[[file:../../profiles/inference-profiles/interface.ss][Public POO Interface]] ·
-[[file:../../profiles/inference-profiles/configs.ss::(def (patch-bundle][C4 bundle derivation]] ·
-[[file:../../profiles/inference-profiles/runtime-core.ss::(def +core-profile-slot-schema+][Existing slot domains]] ·
+[[file:../../profiles/inference/interface.ss][Public POO Interface]] ·
+[[file:../../profiles/inference/configs.ss::(def (patch-bundle][C4 bundle derivation]] ·
+[[file:../../profiles/inference/runtime-core.ss::(def +core-profile-slot-schema+][Existing slot domains]] ·
 [[file:../../server/online-profile-tuner.ss][Existing controller]]
 
 | Proposed policy field | Unit multiplied by the field | Source of the quantity |
@@ -232,7 +232,7 @@ partial lower bounds, unmodeled page contention and a stale native
 callback after slot reuse. SysML places proposed tuning fields with
 the existing Profile module and composes the compiler and runtime
 conditions in the cross-module clause.
-[[file:../sysml/profiles/inference-profiles/graph-kv-pricing.sysml::calc def MayPublishPrice][Interface contract]] ·
+[[file:../sysml/profiles/inference/graph-kv-pricing.sysml::calc def MayPublishPrice][Interface contract]] ·
 [[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::calc def CanReusePriceRegion][ASCENT reuse boundary]] ·
 [[file:../sysml/clause/c4-context.sysml::calc def ProfilePricedWindowBoundary][Composed acceptance]] ·
 [[file:../proofs/quint/check_shared_syntax_mutations.py::PROFILE_PRICING_FAULTS][Adversarial mutations]]

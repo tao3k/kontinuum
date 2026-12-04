@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live POO-lowered AOT Runtime Profile Controller (`server/runtime-profile.ss`):
-;;;   Bridges `profiles/inference-profiles/runtime-core.ss` with `kontinuum-serve`
+;;;   Bridges `profiles/inference/runtime-core.ss` with `kontinuum-serve`
 ;;;   startup, online hot-swap self-tuning, `/health`, and `/metrics`.
 ;;;
 ;;;   Derives structural Model/Hardware/Kernel/Serving profiles directly from
@@ -16,13 +16,15 @@
  :tao3k/kontinuum/csrc/ffi-engine
  :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
-        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/profiles/inference/runtime-core
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/memory-governor)
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/moe-strata-cache)
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!
@@ -133,6 +135,7 @@
   (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
   (fx-counter-set! *runtime-profile-hotswaps* 0)
   (fx-counter-set! *runtime-profile-rollbacks* 0)
+  (unregister-frontier-lookahead-hook!)
   (smp-exec-reset!)
   (void))
 
@@ -220,7 +223,10 @@
          (wdt       (dtype-code->symbol (c-kont-model-weight-dtype model)))
          (ne        (c-kont-model-n-routed-experts model))
          (base-fam  (vector-ref %state-kind-family-vec sk-idx))
-         (fam       (if (and (eq? base-fam 'gqa-dense) (fx> ne 0)) 'gqa-moe base-fam))
+         (fam       (cond
+                     ((and (eq? base-fam 'gqa-dense) (fx> ne 0)) 'gqa-moe)
+                     ((and (eq? base-fam 'hybrid-ssm) (fx> ne 0)) 'hybrid-ssm-moe)
+                     (else base-fam)))
          (pub-pol   (if dec? 'exact-boundary 'block-aligned))
          (cart-mode (if dec? 'kslab-plus-kssm 'kslab-only))
          (roles     (vector-ref %state-kind-weight-roles sk-idx)))
@@ -301,16 +307,23 @@
       (c-kont-spec-policy-reset)
       (unless (install-c11-kernel-dispatch-table! cp plan-dig)
         (error "Fail-closed C11 rejection installing unified profile bundle"))
-      (let* ((spec-p (using ((m mp :- model-profile-desc)
+      (let* ((ne     (c-kont-model-n-routed-experts s.model))
+             (spec-p (using ((m mp :- model-profile-desc)
                              (c cp :- compiled-runtime-profile))
                        (derive-spec-policy-from-geometry
-                         m.decoupled-ssm? m.ssm-slot-bytes c.ssm-ring-max-mib max-mem)))
+                         m.decoupled-ssm? m.ssm-slot-bytes c.ssm-ring-max-mib max-mem ne)))
              (ring-rows (compiled-runtime-profile-ssm-ring-max-rows cp)))
         (unless (install-c11-spec-policy! spec-p ring-rows 1)
           (error "Fail-closed C11 rejection installing compiled speculation policy"
                  (spec-policy-desc-id spec-p)))
         (set! *active-spec-policy* spec-p)
-        (set! *active-spec-policy-gen* 1))
+        (set! *active-spec-policy-gen* 1)
+        (if (fx> ne 0)
+          (register-frontier-lookahead-hook!
+            (lambda (_f drafted _pid)
+              (live-moe-strata-wave-step! 0 drafted)
+              (void)))
+          (unregister-frontier-lookahead-hook!)))
       (set! *active-model-desc* mp)
       (set! *active-hw-desc* hp)
       (set! *active-kernel-rules* rules)

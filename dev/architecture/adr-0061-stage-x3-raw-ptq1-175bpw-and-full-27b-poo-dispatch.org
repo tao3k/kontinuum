@@ -45,7 +45,7 @@ Scheme POO/AST:
      AMX across arbitrary unaligned =(B, N)= and non-pow2 scales.
    - Wired directly into =metal_q2t.m=, =metal_exec.m=, and =metal_hybrid_ssm.m=
      whenever raw =PTQ1_0= weights have no =.q2t= sidecar.
-2. *Full 7-Op 27B POO Kernel Dispatch Table (=kont_profile_dispatch.h=, =profile_dispatch.c=, =profiles/inference-profiles/runtime-core.ss=)*:
+2. *Full 7-Op 27B POO Kernel Dispatch Table (=kont_profile_dispatch.h=, =profile_dispatch.c=, =profiles/inference/runtime-core.ss=)*:
    - Expanded =kont_kernel_op_kind_t= to 7 canonical ops: =LINEAR (1)=,
      =FUSED_SWIGLU (2)=, =DELTANET_SSM (3)=, =CONV1D_SSM (4)=,
      =SSM_AB_PROJ (5)=, =FLASH_GQA (6)=, =LINEAGE_GQA (7)=, with certified slot

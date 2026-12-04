@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Strictly Typed Gerbil-POO Contracts for `Profiles.inference-profiles`
+;;; Strictly Typed Gerbil-POO Contracts for `Profiles.inference`
 ;;; (ZERO `Any` / `:t` types). Every profile axis is a declarative POO Config
 ;;; constrained by an explicit `ObjectContract.` and lowered to POO-lowered AOT.
 
@@ -468,6 +468,10 @@
                GqaCodeEditSpecProfile.: [SpeculationProfileConfigType]
                HybridSsmSpecProfile.: [SpeculationProfileConfigType]
                TightMem4GBSpecProfile.: [SpeculationProfileConfigType]
+               Qwen4MoeModelProfile.: [ModelRuntimeConfigType]
+               Qwen4MoeMxfp4ModelProfile.: [ModelRuntimeConfigType]
+               Qwen4MoePtq1ModelProfile.: [ModelRuntimeConfigType]
+               Qwen4MoeSpecProfile.: [SpeculationProfileConfigType]
                ModelProfileClass: [Object]
                HardwareProfileClass: [Object]
                KernelDispatchProfileClass: [Object]
@@ -533,5 +537,5 @@
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [CompiledRuntimeProfileType])]
                patch-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType SlotSpecList] outputs: [ProfileBundleConfigType])])
-       identity: 'inference-profiles/scope
+       identity: 'inference/scope
        sealed: #t))

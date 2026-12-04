@@ -418,6 +418,10 @@ void kont_model_destroy(kont_model_t *m) {
     m->mtp_head = NULL;
     kont_moe_strata_destroy(m->moe_strata);
     m->moe_strata = NULL;
+    if (m->qwen4_model) {
+        kont_qwen4_model_destroy(m->qwen4_model);
+        m->qwen4_model = NULL;
+    }
     free(m->hadamard_signs);
     m->hadamard_signs = NULL;
     free(m->hadamard_signs_qdim);

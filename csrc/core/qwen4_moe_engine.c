@@ -425,8 +425,61 @@ static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, float *S_a
     q4_gemv(L->o_proj, y, out_H, H, vd); free(tmp); return 1;
 }
 
-static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, float *kc, float *vc, float *kb, float *kt,
-                   uint32_t pos, const float *x, float *out_H) {
+typedef struct { float score; uint32_t idx; } q4_qc_t;
+static int q4_qbet(q4_qc_t a, q4_qc_t b) {
+    const int an = isnan(a.score), bn = isnan(b.score);
+    return (an || bn) ? ((!an && bn) || (an && bn && a.idx < b.idx)) : (a.score > b.score || (a.score == b.score && a.idx < b.idx));
+}
+static int q4_u32cmp(const void *a, const void *b) { const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b; return (x > y) - (x < y); }
+static uint32_t q4_eblk(uint32_t g, uint32_t vl, uint32_t *o, uint32_t n) {
+    for (uint32_t j = 0u, b = g * KONT_QWEN4_QSA_COMPRESS_RATIO; j < KONT_QWEN4_QSA_COMPRESS_RATIO; ++j) if (b + j < vl && n < vl) o[n++] = b + j;
+    return n;
+}
+static int q4_rmsnorm(const kont_qwen4_accel_ops_t *ac, const float *x, const float *w, float *o, uint32_t ns, uint32_t H, float eps) {
+    if (ac && ac->rmsnorm_zc) return ac->rmsnorm_zc(x, w, o, ns, H, eps) ? 1 : 0;
+    kont_qwen4_rmsnorm_zero_centered_f32(x, w, o, ns, H, eps); return 1;
+}
+static int q4_qsa_sel(const kont_qwen4_config_t *c, const kont_qwen4_accel_ops_t *ac,
+                      const float *iq, const float *kb, uint32_t vl, uint32_t *sel, uint32_t *out_n) {
+    const uint32_t G = vl / KONT_QWEN4_QSA_COMPRESS_RATIO, bb = c->qsa_budget / c->qsa_compress_ratio, tl = vl - G * KONT_QWEN4_QSA_COMPRESS_RATIO;
+    const uint32_t tb = tl ? (bb ? ((bb - 1u < 511u) ? (bb - 1u) : 511u) : 0u) : bb, eb = (tb < G) ? tb : G;
+    if (!ac || !ac->qsa_score_blocks || (uint64_t)vl <= (uint64_t)bb * KONT_QWEN4_QSA_COMPRESS_RATIO || !eb || G <= eb) {
+        *out_n = kont_qwen4_qsa_index_select(iq, kb, c->qsa_idx_heads, c->qsa_idx_dim, G, vl, c->qsa_sink, c->qsa_local, bb, sel, vl); return 1;
+    }
+    uint32_t se = (c->qsa_sink < eb) ? c->qsa_sink : eb; if (se > G) se = G;
+    uint32_t lc = (c->qsa_local < eb - se) ? c->qsa_local : (eb - se); if (lc > G - se) lc = G - se;
+    const uint32_t ls = G - lc, tk = eb - se - lc; uint32_t n = 0u;
+    for (uint32_t g = 0u; g < se; ++g) n = q4_eblk(g, vl, sel, n);
+    if (tk > 0u && ls > se) {
+        float *gs = (float *)malloc((size_t)G * sizeof(float)); q4_qc_t *hp = (q4_qc_t *)malloc((size_t)tk * sizeof(*hp)); uint32_t *bs = (uint32_t *)malloc((size_t)tk * sizeof(*bs));
+        if (!gs || !hp || !bs || !ac->qsa_score_blocks(iq, kb, c->qsa_idx_heads, c->qsa_idx_dim, G, gs)) { free(gs); free(hp); free(bs); return 0; }
+        uint32_t hs = 0u;
+        for (uint32_t g = se; g < ls; ++g) {
+            const q4_qc_t cd = { gs[g], g };
+            if (hs < tk) {
+                uint32_t p = hs++; hp[p] = cd;
+                while (p > 0u) { const uint32_t pa = (p - 1u) / 2u; if (!q4_qbet(hp[pa], hp[p])) break; const q4_qc_t t = hp[pa]; hp[pa] = hp[p]; hp[p] = t; p = pa; }
+            } else if (q4_qbet(cd, hp[0])) {
+                hp[0] = cd;
+                for (uint32_t p = 0u;;) {
+                    const uint32_t l = 2u * p + 1u, r = l + 1u; uint32_t w = p;
+                    if (l < hs && q4_qbet(hp[w], hp[l])) w = l; if (r < hs && q4_qbet(hp[w], hp[r])) w = r;
+                    if (w == p) break; const q4_qc_t t = hp[p]; hp[p] = hp[w]; hp[w] = t; p = w;
+                }
+            }
+        }
+        for (uint32_t i = 0u; i < hs; ++i) bs[i] = hp[i].idx;
+        qsort(bs, (size_t)hs, sizeof(uint32_t), q4_u32cmp);
+        for (uint32_t i = 0u; i < hs; ++i) n = q4_eblk(bs[i], vl, sel, n);
+        free(gs); free(hp); free(bs);
+    }
+    for (uint32_t g = ls; g < G; ++g) n = q4_eblk(g, vl, sel, n);
+    for (uint32_t tok = G * KONT_QWEN4_QSA_COMPRESS_RATIO; tok < vl && n < vl; ++tok) sel[n++] = tok;
+    *out_n = n; return 1;
+}
+
+static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac,
+                   float *kc, float *vc, float *kb, float *kt, uint32_t pos, const float *x, float *out_H) {
     const uint32_t H = c->hidden_dim, nq = c->n_q_heads, nkv = c->n_kv_heads, hd = c->head_dim, qd = nq * hd, kvd = nkv * hd;
     const uint32_t iqk = (c->qsa_idx_heads + 1u) * c->qsa_idx_dim, vlen = pos + 1u, grp = nq / nkv;
     float *tmp = (float *)malloc((3u * (size_t)qd + 2u * kvd + iqk + vlen) * sizeof(float));
@@ -434,31 +487,19 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, float *kc,
     if (!tmp || !sel) { free(tmp); free(sel); return 0; }
     float *qg = tmp, *acc = qg + 2u * qd, *kvc = acc + qd, *iq = kvc + 2u * kvd, *sc = iq + iqk;
     q4_gemv(L->q_proj, x, qg, 2u * qd, H); q4_gemv(L->k_proj, x, kvc, kvd, H); q4_gemv(L->v_proj, x, kvc + kvd, kvd, H);
-    for (uint32_t h = 0u; h < nq; ++h) {
-        float *qh = qg + (size_t)(2u * h) * hd;
-        kont_qwen4_rmsnorm_zero_centered_f32(qh, L->q_norm, qh, 1u, hd, c->rms_eps); q4_rope(qh, hd, c->rotary_dim, pos, c->rope_theta);
-    }
-    for (uint32_t kh = 0u; kh < nkv; ++kh) {
-        float *kp = kvc + (size_t)kh * hd;
-        kont_qwen4_rmsnorm_zero_centered_f32(kp, L->k_norm, kp, 1u, hd, c->rms_eps); q4_rope(kp, hd, c->rotary_dim, pos, c->rope_theta);
-    }
+    for (uint32_t h = 0u; h < nq; ++h) { float *qh = qg + (size_t)(2u * h) * hd; if (!q4_rmsnorm(ac, qh, L->q_norm, qh, 1u, hd, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(qh, hd, c->rotary_dim, pos, c->rope_theta); }
+    for (uint32_t kh = 0u; kh < nkv; ++kh) { float *kp = kvc + (size_t)kh * hd; if (!q4_rmsnorm(ac, kp, L->k_norm, kp, 1u, hd, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(kp, hd, c->rotary_dim, pos, c->rope_theta); }
     memcpy(kc + (size_t)pos * kvd, kvc, (size_t)kvd * sizeof(float)); memcpy(vc + (size_t)pos * kvd, kvc + kvd, (size_t)kvd * sizeof(float));
     q4_gemv(L->index_qk_proj, x, iq, iqk, H);
-    for (uint32_t h = 0u; h < c->qsa_idx_heads; ++h) {
-        float *qi = iq + (size_t)h * c->qsa_idx_dim;
-        kont_qwen4_rmsnorm_zero_centered_f32(qi, L->index_q_ln, qi, 1u, c->qsa_idx_dim, c->rms_eps);
-        q4_rope(qi, c->qsa_idx_dim, c->rotary_dim, pos, c->rope_theta);
-    }
-    memcpy(kt + (size_t)pos * c->qsa_idx_dim,
-           iq + (size_t)c->qsa_idx_heads * c->qsa_idx_dim, (size_t)c->qsa_idx_dim * sizeof(float));
+    for (uint32_t h = 0u; h < c->qsa_idx_heads; ++h) { float *qi = iq + (size_t)h * c->qsa_idx_dim; if (!q4_rmsnorm(ac, qi, L->index_q_ln, qi, 1u, c->qsa_idx_dim, c->rms_eps)) { free(sel); free(tmp); return 0; } q4_rope(qi, c->qsa_idx_dim, c->rotary_dim, pos, c->rope_theta); }
+    memcpy(kt + (size_t)pos * c->qsa_idx_dim, iq + (size_t)c->qsa_idx_heads * c->qsa_idx_dim, (size_t)c->qsa_idx_dim * sizeof(float));
     if ((pos % KONT_QWEN4_QSA_COMPRESS_RATIO) == KONT_QWEN4_QSA_COMPRESS_RATIO - 1u) {
-        const uint32_t blk = pos / KONT_QWEN4_QSA_COMPRESS_RATIO;
-        kont_qwen4_qsa_compress_block_f32(kt + (size_t)(blk * KONT_QWEN4_QSA_COMPRESS_RATIO) * c->qsa_idx_dim,
-            L->index_k_ln, c->qsa_idx_dim, c->rotary_dim,
-            blk * KONT_QWEN4_QSA_COMPRESS_RATIO, c->rope_theta, c->rms_eps, kb + (size_t)blk * c->qsa_idx_dim);
+        const uint32_t blk = pos / KONT_QWEN4_QSA_COMPRESS_RATIO, bpos = blk * KONT_QWEN4_QSA_COMPRESS_RATIO;
+        const float *k4 = kt + (size_t)bpos * c->qsa_idx_dim; float *kout = kb + (size_t)blk * c->qsa_idx_dim;
+        if (ac && ac->qsa_compress_block) { if (!ac->qsa_compress_block(k4, L->index_k_ln, c->qsa_idx_dim, c->rotary_dim, bpos, c->rope_theta, c->rms_eps, kout)) { free(sel); free(tmp); return 0; } }
+        else kont_qwen4_qsa_compress_block_f32(k4, L->index_k_ln, c->qsa_idx_dim, c->rotary_dim, bpos, c->rope_theta, c->rms_eps, kout);
     }
-    const uint32_t n_sel = kont_qwen4_qsa_index_select(iq, kb, c->qsa_idx_heads, c->qsa_idx_dim,
-        vlen / KONT_QWEN4_QSA_COMPRESS_RATIO, vlen, c->qsa_sink, c->qsa_local, c->qsa_budget / c->qsa_compress_ratio, sel, vlen);
+    uint32_t n_sel = 0u; if (!q4_qsa_sel(c, ac, iq, kb, vlen, sel, &n_sel)) { free(sel); free(tmp); return 0; }
     const float scale = 1.0f / sqrtf((float)hd);
     for (uint32_t h = 0u; h < nq; ++h) {
         const uint32_t kh = h / grp; const float *qh = qg + (size_t)(2u * h) * hd, *gh = qh + hd;
@@ -513,22 +554,27 @@ static int ple_rows(const kont_qwen4_model_t *m, int64_t x0, int64_t x1, int64_t
         for (uint32_t h = 0u; h < KONT_QWEN4_PLE_TOTAL_HEADS; ++h) rows[h] %= m->ple_backing_rows;
     return 1;
 }
-static int run_layer_hc(const kont_qwen4_config_t *c, const q4_layer_t *L, float *p0, float *p1, float *p2, float *p3,
-                        uint32_t pos, float *h4, float *xH, float *yH) {
+static int q4_hc_pre(const kont_qwen4_accel_ops_t *ac, const float *h4, const q4_hc_w_t *hc, const kont_qwen4_config_t *c, float *xH, float *a) {
+    return (ac && ac->hc_pre_mix) ? (ac->hc_pre_mix(h4, hc->hc_norm, hc->w_down, hc->w_up, hc->w_inject, c->hidden_dim, c->hc_lowrank, c->rms_eps, xH, a) ? 1 : 0)
+                                  : (kont_qwen4_hc_pre_mix_f32(h4, hc->hc_norm, hc->w_down, hc->w_up, hc->w_inject, c->hidden_dim, c->hc_lowrank, c->rms_eps, xH, a) ? 1 : 0);
+}
+static int q4_hc_post(const kont_qwen4_accel_ops_t *ac, float *h4, const float *yH, const float *a, uint32_t H) {
+    if (ac && ac->hc_post_inject) return ac->hc_post_inject(h4, yH, a, H) ? 1 : 0;
+    kont_qwen4_hc_post_inject_f32(h4, yH, a, H); return 1;
+}
+static int run_layer_hc(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac,
+                        float *p0, float *p1, float *p2, float *p3, uint32_t pos, float *h4, float *xH, float *yH) {
     float a[KONT_QWEN4_HC_COUNT];
-    if (!kont_qwen4_hc_pre_mix_f32(h4, L->attn_hc.hc_norm, L->attn_hc.w_down, L->attn_hc.w_up, L->attn_hc.w_inject,
-                                   c->hidden_dim, c->hc_lowrank, c->rms_eps, xH, a)) return 0;
-    if (!(L->is_qsa ? run_qsa(c, L, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, p0, p1, xH, yH))) return 0;
-    kont_qwen4_hc_post_inject_f32(h4, yH, a, c->hidden_dim);
-    if (!kont_qwen4_hc_pre_mix_f32(h4, L->mlp_hc.hc_norm, L->mlp_hc.w_down, L->mlp_hc.w_up, L->mlp_hc.w_inject,
-                                   c->hidden_dim, c->hc_lowrank, c->rms_eps, xH, a) || !run_moe(c, L, xH, yH)) return 0;
-    kont_qwen4_hc_post_inject_f32(h4, yH, a, c->hidden_dim); return 1;
+    if (!q4_hc_pre(ac, h4, &L->attn_hc, c, xH, a)) return 0;
+    if (!(L->is_qsa ? run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, p0, p1, xH, yH))) return 0;
+    if (!q4_hc_post(ac, h4, yH, a, c->hidden_dim) || !q4_hc_pre(ac, h4, &L->mlp_hc, c, xH, a) || !run_moe(c, L, xH, yH)) return 0;
+    return q4_hc_post(ac, h4, yH, a, c->hidden_dim);
 }
 
 /* ---- 5. Forward, Batched Decode, Native MTP + PLE Prefetch & Verify ---- */
 
-int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *sess,
-                                    int32_t token_id, float *out_hidden_H, float *out_logits_V) {
+int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *sess, int32_t token_id,
+                                          const kont_qwen4_accel_ops_t *accel, float *out_hidden_H, float *out_logits_V) {
     if (!m || !sess || sess->model != m || !sess->st || token_id < 0 || (uint32_t)token_id >= m->cfg.vocab_size ||
         sess->st->pos >= sess->st->max_seq_len || !sess_detach(sess)) return -1;
     const kont_qwen4_config_t *c = &m->cfg; q4_sess_state_t *st = sess->st;
@@ -541,8 +587,11 @@ int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t 
     int ok = 1;
     for (uint32_t l = 0u; l < c->n_layers && ok; ++l) {
         if ((int32_t)l == c->ple_layer_id && m->ple_strata) {
-            uint64_t rows[KONT_QWEN4_PLE_TOTAL_HEADS];
-            ok = ple_rows(m, (int64_t)token_id, st->x_tm1, st->x_tm2, rows) && kont_qwen4_ple_strata_gather_f32(m->ple_strata, rows, pbuf);
+            uint64_t rows[KONT_QWEN4_PLE_TOTAL_HEADS]; const uint16_t *pbf16 = NULL; uint64_t prows = 0ULL;
+            ok = ple_rows(m, (int64_t)token_id, st->x_tm1, st->x_tm2, rows) &&
+                 ((accel && accel->ple_gather_bf16 && kont_qwen4_model_ple_backing(m, &pbf16, &prows) && pbf16)
+                      ? accel->ple_gather_bf16(pbf16, prows, c->ple_head_dim, rows, pbuf)
+                      : kont_qwen4_ple_strata_gather_f32(m->ple_strata, rows, pbuf));
             if (!ok) break;
             q4_gemv(m->ple_proj, pbuf, yH, H, (uint32_t)ple_in);
             for (uint32_t s = 0u; s < KONT_QWEN4_HC_COUNT; ++s) for (uint32_t i = 0u; i < H; ++i) h4[(size_t)s * H + i] += yH[i];
@@ -550,16 +599,16 @@ int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t 
         const q4_layer_t *L = &m->layers[l]; const uint32_t si = m->layer_sub_idx[l];
         if (!L->is_qsa) {
             float *gb = st->buf + (size_t)si * (st->gdn_s_stride + st->gdn_c_stride);
-            ok = run_layer_hc(c, L, gb, gb + st->gdn_s_stride, NULL, NULL, st->pos, h4, xH, yH);
+            ok = run_layer_hc(c, L, accel, gb, gb + st->gdn_s_stride, NULL, NULL, st->pos, h4, xH, yH);
         } else {
             const size_t qo = 2u * st->qsa_kv_stride + st->qsa_kb_stride + st->qsa_kt_stride;
             float *qb = st->buf + st->gdn_total + (size_t)si * qo;
-            ok = run_layer_hc(c, L, qb, qb + st->qsa_kv_stride, qb + 2u * st->qsa_kv_stride,
+            ok = run_layer_hc(c, L, accel, qb, qb + st->qsa_kv_stride, qb + 2u * st->qsa_kv_stride,
                               qb + 2u * st->qsa_kv_stride + st->qsa_kb_stride, st->pos, h4, xH, yH);
         }
     }
     int32_t nt = -1;
-    if (ok && kont_qwen4_hc_final_collapse_f32(h4, m->final_hc.hc_norm, m->final_hc.w_down, m->final_hc.w_up, H, c->hc_lowrank, c->rms_eps, hid)) {
+    if (ok && q4_hc_pre(accel, h4, &m->final_hc, c, hid, NULL)) {
         if (out_hidden_H) memcpy(out_hidden_H, hid, (size_t)H * sizeof(float));
         q4_gemv(m->lm_head, hid, logits, V, H); nt = q4_argmax(logits, V);
         st->tok_hist[st->pos] = token_id;
@@ -567,6 +616,10 @@ int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t 
         st->qsa_n_blocks = st->pos / KONT_QWEN4_QSA_COMPRESS_RATIO;
     }
     free(work); return nt;
+}
+int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *sess, int32_t token_id,
+                                    float *out_hidden_H, float *out_logits_V) {
+    return kont_qwen4_forward_step_accel_f32(m, sess, token_id, NULL, out_hidden_H, out_logits_V);
 }
 
 int32_t kont_qwen4_forward_batch_f32(kont_qwen4_model_t *m, kont_qwen4_session_t **sessions, const int32_t *tokens,
@@ -598,7 +651,7 @@ int32_t kont_qwen4_mtp_draft_with_ple_prefetch(kont_qwen4_model_t *m, const kont
         kont_qwen4_rmsnorm_zero_centered_f32(cur_h, m->mtp_norm_hid, cat + H, 1u, H, c->rms_eps);
         q4_gemv(m->mtp_fc_proj, cat, yH, H, 2u * H);
         for (uint32_t s = 0u; s < KONT_QWEN4_HC_COUNT; ++s) memcpy(h4 + (size_t)s * H, yH, (size_t)H * sizeof(float));
-        ok = run_layer_hc(c, &m->mtp_layer, kc, vc, kb, kt, k, h4, xH, yH) &&
+        ok = run_layer_hc(c, &m->mtp_layer, NULL, kc, vc, kb, kt, k, h4, xH, yH) &&
              kont_qwen4_hc_final_collapse_f32(h4, m->mtp_final_hc.hc_norm, m->mtp_final_hc.w_down, m->mtp_final_hc.w_up, H, c->hc_lowrank, c->rms_eps, cur_h);
         if (!ok) break;
         q4_gemv(m->lm_head, cur_h, logits, V, H); const int32_t dt = q4_argmax(logits, V); if (dt < 0) { ok = 0; break; }

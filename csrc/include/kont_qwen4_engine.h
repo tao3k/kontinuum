@@ -143,6 +143,48 @@ uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *sess);
  * 4. End-to-End Forward, Batched Decode, Native MTP + PLE Prefetch & Verify
  * ========================================================================= */
 
+/* Portable C11 accelerator hook table (zero GPU/platform types). Any non-NULL
+ * callback overrides the corresponding primitive in `forward_step_accel_f32`. */
+typedef struct {
+    int32_t (*rmsnorm_zc)(const float *x, const float *w, float *out,
+                          uint32_t n_streams, uint32_t H, float eps);
+    int32_t (*hc_pre_mix)(const float *h_4H, const float *hc_norm_w,
+                          const float *w_down, const float *w_up,
+                          const float *w_inject, uint32_t H,
+                          uint32_t lowrank, float eps,
+                          float *out_x_H, float *out_alpha_4);
+    int32_t (*hc_post_inject)(float *h_4H, const float *y_H,
+                              const float *alpha_4, uint32_t H);
+    int32_t (*qsa_compress_block)(const float *k_4xD, const float *k_ln_w,
+                                  uint32_t D, uint32_t rotary_dim,
+                                  uint32_t block_start_pos, float rope_theta,
+                                  float eps, float *out_k_bar_D);
+    int32_t (*qsa_score_blocks)(const float *q_idx_HxD, const float *k_bars_GxD,
+                                uint32_t n_q_heads, uint32_t D, uint32_t G,
+                                float *out_scores_G);
+    int32_t (*ple_gather_bf16)(const uint16_t *table_bf16, uint64_t n_rows,
+                               uint32_t head_dim, const uint64_t *row_idx_16,
+                               float *out_f32);
+} kont_qwen4_accel_ops_t;
+
+/* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,
+ * dispatching non-NULL `accel` hooks (`accel == NULL` runs pure portable C11).
+ * Returns greedy argmax next token ID (>= 0), or -1 on error. */
+int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *model,
+                                          kont_qwen4_session_t *sess,
+                                          int32_t token_id,
+                                          const kont_qwen4_accel_ops_t *accel,
+                                          float *out_hidden_H,
+                                          float *out_logits_V);
+
+/* Execute one full `qwen4_moe` forward step with live Apple Silicon Metal GPU
+ * dispatch across all 6 C4-Tile kernels (returns -1 on non-Metal builds). */
+int32_t kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *model,
+                                          kont_qwen4_session_t *sess,
+                                          int32_t token_id,
+                                          float *out_hidden_H,
+                                          float *out_logits_V);
+
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`.
  * Optionally writes collapsed hidden state `out_hidden_H[H]` and `out_logits_V[V]`.
  * Returns greedy argmax next token ID (>= 0), or -1 on error. */
@@ -198,6 +240,11 @@ int32_t kont_qwen4_spec_verify_wave(kont_qwen4_model_t *model,
  * mismatch rollback, and post-rewind continuation 0-ULP parity).
  * Returns 1 iff all checks pass, else 0. */
 int32_t kont_verify_qwen4_moe_e2e_0ulp(void);
+
+/* Live Apple Silicon Metal full multi-layer `qwen4_moe` verifier (returns 0 on
+ * non-Metal builds). Verifies all 6 C4-Tile GPU kernels execute, C11 parity
+ * (< 1e-4f, 100% greedy argmax), 0-ULP repeatability, and O(1) COW rewind. */
+int32_t kont_verify_qwen4_moe_full_metal_0ulp(void);
 
 #ifdef __cplusplus
 }

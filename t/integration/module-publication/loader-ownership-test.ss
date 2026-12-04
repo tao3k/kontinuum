@@ -50,7 +50,7 @@
     (test-case "cold qualification discovery resolves exact t/yanxu/<Mount>/<owner>/ suites"
       (def qualification (.get tao3k/kontinuum.init.exports tests qualification))
       (def owners
-        '(tao3k/kontinuum/profiles/inference-profiles/interface
+        '(tao3k/kontinuum/profiles/inference/interface
           tao3k/kontinuum/profiles/platforms/interface
           tao3k/kontinuum/runtime/continuation/interface
           tao3k/kontinuum/runtime/fiber-scheduler/interface
@@ -80,6 +80,7 @@
           tao3k/kontinuum/scenarios/concurrency-verification/interface
           tao3k/kontinuum/dev/paper/interface
           tao3k/kontinuum/server/interface
+          tao3k/kontinuum/reasoning/ascent-think/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface

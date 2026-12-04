@@ -18,6 +18,8 @@
  */
 
 #include "kont_internal.h"
+#include "kont_qwen4_engine.h"
+#include "kont_qwen4_loader.h"
 #include "looped_depth.h"
 
 #include <float.h>
@@ -40,6 +42,10 @@ void kont_mtp_head_destroy(struct kont_mtp_head *mh) {
 }
 
 uint32_t kont_model_has_mtp_head(const kont_model_t *model) {
+    if (model && model->qwen4_model) {
+        const kont_qwen4_config_t *qc = kont_qwen4_model_config(model->qwen4_model);
+        return (qc && qc->has_mtp != 0u) ? 1u : 0u;
+    }
     return (model && model->mtp_head && model->mtp_head->wt_fc.data) ? 1u : 0u;
 }
 
@@ -105,6 +111,20 @@ int32_t kont_model_mtp_propose_tokens(const kont_model_t *m, const float *last_h
                                       int32_t eos_id, int32_t *out_tokens) {
     /* Fail-closed shape/vocab guard (Step4AdaptiveDraftLinearFastpathAndMtp.lean Thm 5). */
     if (!m || !out_tokens || max_steps == 0u) return 0;
+    if (m->qwen4_model) {
+        const uint32_t steps = (max_steps > 8u) ? 8u : max_steps;
+        int32_t tmp[8];
+        uint32_t prefetched = 0u;
+        int32_t got = kont_qwen4_mtp_propose_f32(m->qwen4_model, last_hidden, root_tok,
+                                                 -1, -1, steps, tmp, &prefetched);
+        if (got <= 0) return 0;
+        int32_t produced = 0;
+        for (int32_t i = 0; i < got; ++i) {
+            if (eos_id >= 0 && tmp[i] == eos_id) break;
+            out_tokens[produced++] = tmp[i];
+        }
+        return produced;
+    }
     const struct kont_mtp_head *mh = m->mtp_head;
     const uint32_t H = m->hidden_dim, V = m->vocab_size;
     if (!mh || !mh->wt_fc.data || H == 0u || V == 0u ||

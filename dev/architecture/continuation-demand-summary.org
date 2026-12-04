@@ -60,7 +60,7 @@ a fresh choice key. A held result used at two sites keeps its original key.
 The model can propose either Profile via =InferenceProfiles=. POO owns row
 resolution and ASCENT owns the coverage test. A proposed priority or price
 cannot change an observation or a grant.
-[[file:../../profiles/inference-profiles/interface.ss][InferenceProfiles interface]] ·
+[[file:../../profiles/inference/interface.ss][InferenceProfiles interface]] ·
 [[file:../proofs/quint/transactional-plan-rollback/continuation_demand_summary.qnt::run summaryCorrelationTest][Correlated-choice counterexample]]
 
 * What the compiler saves

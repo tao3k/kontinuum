@@ -25,7 +25,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
    (=vllm-metal=, =mlx-serve=, and bandwidth-normalized PrismML =llama.cpp PQ2_0=)
    across single-stream, concurrent (=K=8=), and looped (=T=3=) 27B workloads.
 3. *Control-Flow & Extensibility Mandate (=REQ-DELIMITED-CONTINUATION-CONTROL-FLOW= & =REQ-UNIFIED-SCHEME-SMP-CONCURRENCY=)*:
-   - *Gerbil-POO C4 Object System (=profiles/inference-profiles/=)* owns *all*
+   - *Gerbil-POO C4 Object System (=profiles/inference/=)* owns *all*
      declarative model, hardware, memory-envelope, kernel-dispatch, speculative,
      and concurrency policies, enabling dynamic model-driven self-modification
      and infinite extension with *zero policy hardcoding in C/csrc/*.
@@ -133,7 +133,7 @@ This is the *architectural multiplier* that prevents Levers 1--4 from decaying
 into unmaintainable C =if/else= spaghetti:
 
 *** A. Strict Three-Plane Sovereignty
-1. *Gerbil-POO C4 Object System (=profiles/inference-profiles/=)* -- *Sole Owner of Policy & Schema*:
+1. *Gerbil-POO C4 Object System (=profiles/inference/=)* -- *Sole Owner of Policy & Schema*:
    - Orthogonal open prototypes:
      - =ModelProfile.= (weight roles, table-driven GGUF/Safetensors bindings, architecture topology),
      - =HardwareProfile.= (SRAM cap, RAM budget, silicon target, worker topology),
@@ -174,7 +174,7 @@ into unmaintainable C =if/else= spaghetti:
 P2 landed directly on top of Stage IX, establishing
 the canonical contract-first POO pattern that Stage X extends:
 
-- *Contract-First POO Configs (=profiles/inference-profiles/{types,poo-profiles}.ss=)*:
+- *Contract-First POO Configs (=profiles/inference/{types,poo-profiles}.ss=)*:
   Every profile axis is a plain declarative POO prototype (=ModelConfig.=,
   =HardwareConfig.=, =KernelDispatchConfig.=, =ServingConfig.=, =ProfileBundle.=)
   validated by an explicit =:clan/poo/types/object-contract= =ObjectContract.=
@@ -207,7 +207,7 @@ the canonical contract-first POO pattern that Stage X extends:
 
 ** 5.1 Contract-First POO Axis (=ConcurrencyProfileContract= / =ConcurrencyConfig.=)
 
-Extends =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= using
+Extends =profiles/inference/{types,poo-profiles,runtime-core}.ss= using
 the exact =ObjectContract.= + POO-lowered AOT lowering pattern of P2:
 
 | Slot | Domain / Default | Hot-Swappable? | Governs |
@@ -325,7 +325,7 @@ To prevent merge churn across the three active work sessions on
 |---------------------------+------------------------------+-------------------------------|
 | =kontinuum-pr1= (Session A, landed ADR-0060) | 27B Metal silicon kernels (=csrc/backends/metal/shaders_*=, =metal_lineage_gqa.m=, =metal_q2t.m=, =metal_exec.m=) | Stage X-1 touches *zero* Metal kernel/shader files |
 | =kontinuum-p1-p2= (Session B, landed P2, now implementing *P3 + P4*) | *P3*: Unified Plan Bytecode VM (=csrc/core/plan_vm.*= + CPU/Metal/CUDA forward loop convergence); *P4*: Cross-Backend S-expr Kernel Emission (=kernel/tile-pipeline/*=, MSL + CUDA C++) | Stage X-1 touches *zero* C/Metal/CUDA forward loops and *zero* =kernel/tile-pipeline/*= emitters |
-| =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference-profiles/*=), unified Scheme 3-lane executor (=server/smp-executor.ss=), and migrating =server/{smp-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
+| =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference/*=), unified Scheme 3-lane executor (=server/smp-executor.ss=), and migrating =server/{smp-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
 
 ** 7.2 Phased Delivery Sequence
 
@@ -336,7 +336,7 @@ To prevent merge churn across the three active work sessions on
 - *Stage X-1 (Priority #1 -- Unified Scheme Concurrency Substrate & POO Contracts, 100% Zero-Conflict with P3/P4)*:
   1. Add =ConcurrencyProfileContract= (=ConcurrencyConfig.=) and
      =MemoryEnvelopeContract= (=MemoryEnvelopeConfig.=) to
-     =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= and
+     =profiles/inference/{types,poo-profiles,runtime-core}.ss= and
      =server/runtime-profile.ss=.
   2. Introduce unified POO-lowered AOT =server/smp-executor.ss= (Lanes A/B/C) and
      migrate all 6 fragmented SMP/IO modules + =server/memory-governor.ss= onto

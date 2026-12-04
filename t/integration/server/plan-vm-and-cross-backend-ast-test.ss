@@ -24,7 +24,7 @@
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/fact-store

@@ -10,6 +10,7 @@
         (only-in :tao3k/yuanxu/module-system/convergence/types
                  make-slot-spec make-global-profile by-tag)
         "configs.ss"
+        "qwen4-moe.ss"
         "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
         KontinuumDefaultSlots
@@ -27,6 +28,10 @@
         GqaCodeEditSpecProfile.
         HybridSsmSpecProfile.
         TightMem4GBSpecProfile.
+        Qwen4MoeModelProfile.
+        Qwen4MoeMxfp4ModelProfile.
+        Qwen4MoePtq1ModelProfile.
+        Qwen4MoeSpecProfile.
         ServingProfile.
         ConcurrencyProfile.
         MemoryEnvelopeProfile.

@@ -3,7 +3,7 @@
  *
  * Compiled Flat Active Speculation Policy ABI (`csrc/include/kont_spec_policy.h`):
  *   POO-lowered C11 execution plane for Scheme POO `SpeculationConfig.` /
- *   `SpeculationProfileContract` (`profiles/inference-profiles/spec-profile.ss`).
+ *   `SpeculationProfileContract` (`profiles/inference/spec-profile.ss`).
  *
  *   C11 runtime code (`lineage_pool.c`, `spec_frontier.c`, `spec_frontier_wave.c`)
  *   holds ONLY static buffer-safety ceilings from `kont_spec_limits_gen.h` and

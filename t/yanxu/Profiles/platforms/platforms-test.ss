@@ -7,7 +7,7 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export platforms-test)
 
@@ -21,7 +21,7 @@
 (def platforms-test
   (test-suite "Profiles.platforms"
     (test-case "macOS Apple Silicon platform POO KernelProfiles lower with bm=4 PTQ1_0 NR=4/2 geometry"
-      (let* ((mod       (.get Profiles inference-profiles))
+      (let* ((mod       (.get Profiles inference))
              (plat      (.get Profiles platforms))
              (lower-kp  (.get mod lower-kernel-profile))
              (d-hyb     (lower-kp (.get plat MacOSAppleSiliconHybridSsmKernelProfile.)))
@@ -48,7 +48,7 @@
           (check (staged-kernel-spec-promotable? s-multi) => #t))))
 
     (test-case "NVIDIA CUDA SM89/SM90 platform POO KernelProfiles lower with bm=4 PTQ1_0 geometry"
-      (let* ((mod      (.get Profiles inference-profiles))
+      (let* ((mod      (.get Profiles inference))
              (plat     (.get Profiles platforms))
              (lower-kp (.get mod lower-kernel-profile))
              (d-sm89   (lower-kp (.get plat CudaSm89KernelProfile.)))
@@ -66,7 +66,7 @@
           (check (staged-kernel-spec-bm s-multi) => 4)))
 
     (test-case "Stage XVIII/XIX POO MOP-projected profiles match POO-lowered AOT platform descriptors bit-for-bit"
-      (let* ((mod       (.get Profiles inference-profiles))
+      (let* ((mod       (.get Profiles inference))
              (plat      (.get Profiles platforms))
              (lower-kp  (.get mod lower-kernel-profile))
              (d-ssm     (lower-kp (.get plat MacOSAppleSiliconSsmGqaKernelProfile.)))

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
-        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config

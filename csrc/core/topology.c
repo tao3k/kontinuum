@@ -13,6 +13,7 @@
 #endif
 
 #include "kont_internal.h"
+#include "kont_qwen4_engine.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -362,4 +363,9 @@ uint64_t kont_metal_generated_shader_digest(const char *family_name) { (void)fam
 uint64_t kont_metal_qwen4_moe_active_digest(void) { return 0u; }
 int32_t  kont_verify_qwen4_moe_metal_0ulp(void) { return 0; }
 int32_t  kont_verify_qwen4_moe_metal_fused_step_0ulp(void) { return 0; }
+int32_t  kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *s,
+                                           int32_t tid, float *oh, float *ol) {
+    (void)m; (void)s; (void)tid; (void)oh; (void)ol; return -1;
+}
+int32_t  kont_verify_qwen4_moe_full_metal_0ulp(void) { return 0; }
 #endif

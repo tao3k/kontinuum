@@ -23,7 +23,7 @@
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
         (only-in :clan/poo/mop .defgeneric .defmethod)
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/inference/kernel-profile
         "./msl-staging-core.ss")
 
 (export DequantAxisContract

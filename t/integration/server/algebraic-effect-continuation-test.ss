@@ -16,7 +16,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
+        :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/memory-governor

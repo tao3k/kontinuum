@@ -91,7 +91,15 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
             return NULL;
         }
         if (strcmp(key, "general.architecture") == 0 && vtype == GGUF_TYPE_STRING) {
-            if (!rd_str(&cur, arch, sizeof(arch))) { munmap(mapped, file_size); return NULL; }
+            if (!rd_str(&cur, arch, sizeof(arch))) {
+                gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str);
+                munmap(mapped, file_size); return NULL;
+            }
+            if (strcmp(arch, "qwen4moe") == 0 || strcmp(arch, "qwen4_moe") == 0) {
+                gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str);
+                munmap(mapped, file_size);
+                return kont_gguf_load_qwen4_moe(path, opts);
+            }
             continue;
         }
         if (strcmp(key, "general.name") == 0 && vtype == GGUF_TYPE_STRING) {

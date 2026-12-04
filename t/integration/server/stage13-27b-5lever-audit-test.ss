@@ -19,7 +19,7 @@
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
+        :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Idiomatic Gerbil-POO + `:clan/poo/mop` 8-Axis Profile System
-;;; (`profiles/inference-profiles/configs.ss`):
+;;; (`profiles/inference/configs.ss`):
 ;;;
 ;;;   Follows `dev/architecture/poo-mop-coding-style.org`:
 ;;;     - Native `(.def (Name self [Parent.]) ...)` prototypes with open-recursive
@@ -15,7 +15,7 @@
 ;;;       on every axis (`*ProfileClass`).
 ;;;     - POO-lowered AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
 
-(import (only-in :clan/poo/object .def .o .@ .cc .call .mix object<-alist)
+(import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object<-alist)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
         (only-in :clan/poo/types/object-contract diagnose)
@@ -127,6 +127,24 @@
 ;;; 1. All 8 Self-Bound Declarative POO Profile Prototypes
 ;;; =========================================================================
 
+(def (%lower-model-runtime-config cfg) => model-profile-desc
+  (unless (element? ModelRuntimeConfigContract cfg)
+    (error "Profile contract violation" (diagnose ModelRuntimeConfigContract cfg)))
+  (model-profile-desc
+    (.@ cfg profile-id)
+    (.@ cfg family)
+    (state-kind-sym->code (.@ cfg state-kind))
+    (.@ cfg decoupled-ssm?)
+    (.@ cfg ssm-slot-bytes)
+    (.@ cfg kv-block-bytes)
+    (.@ cfg n-layers)
+    (.@ cfg weight-dtype)
+    (.@ cfg prefix-publish-policy)
+    (.@ cfg tier3-cartridge-mode)
+    (.@ cfg default-spec-window)
+    (.@ cfg default-prefill-chunk)
+    '(tok-embed rms-final)))
+
 (.def (ModelProfile. self [ProfileBase.])
   .contract: ModelRuntimeConfigContract
   profile-id: 'default
@@ -143,20 +161,7 @@
   default-prefill-chunk: 512
   .lower: (lambda ()
             (.call self .validate)
-            (model-profile-desc
-              (.@ self profile-id)
-              (.@ self family)
-              (state-kind-sym->code (.@ self state-kind))
-              (.@ self decoupled-ssm?)
-              (.@ self ssm-slot-bytes)
-              (.@ self kv-block-bytes)
-              (.@ self n-layers)
-              (.@ self weight-dtype)
-              (.@ self prefix-publish-policy)
-              (.@ self tier3-cartridge-mode)
-              (.@ self default-spec-window)
-              (.@ self default-prefill-chunk)
-              '(tok-embed rms-final))))
+            (%lower-model-runtime-config self)))
 
 (.def (HardwareProfile. self [ProfileBase.])
   .contract: HardwareProfileContract
@@ -423,7 +428,7 @@
                   (me (.@ self memory-envelope))
                   (fl (.@ self governance-floor)))
               (compose-runtime-profile
-                (.call mp .lower)
+                (if (.has? mp .lower) (.call mp .lower) (%lower-model-runtime-config mp))
                 (.call hp .lower)
                 (.@ kp dispatch-rules)
                 (.call sp .lower)

@@ -17,7 +17,7 @@
         "./cross-backend-ast.ss"
         "./tile-algebra.ss"
         "./kernels.ss"
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia)
 

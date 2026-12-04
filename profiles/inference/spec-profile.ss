@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Source POO-lowered AOT Speculation Policy Profile Core
-;;; (`profiles/inference-profiles/spec-profile.ss`, ADR-0072):
+;;; (`profiles/inference/spec-profile.ss`, ADR-0072):
 ;;;
 ;;;   1. Compile-time `defsyntax` expands `+spec-limit-specs+` directly from
 ;;;      `compiler/abi/spec-tables.ss` (matching `kont_spec_limits_gen.h` 1:1).
@@ -41,6 +41,7 @@
         validate-spec-policy!
         +spec-policy-gqa-code-edit+
         +spec-policy-hybrid-ssm-27b+
+        +spec-policy-hybrid-ssm-moe+
         +spec-policy-tight-4gb+
         derive-spec-policy-from-geometry)
 
@@ -294,6 +295,17 @@
     allow-hetero-hijack?: 'false
     max-verify-rows: +spec-verify-rows-ssm+))
 
+;; Composed Hybrid-SSM + Sparse MoE Profile (ADR-0073 C1: Qwen4-35B-A3B 256E + PLE,
+;; bounds W* <= 6 per unique-expert DRAM break-even & PLE prefetch queue cap).
+(def +spec-policy-hybrid-ssm-moe+
+  (overlay-spec-policy
+    +spec-policy-hybrid-ssm-27b+
+    'spec-hybrid-ssm-moe
+    max-w: 6
+    ssm-ring-max-mib: 256
+    w-candidates: '(2 4 6)
+    max-verify-rows: 64))
+
 ;; Composed Tight-Memory 4.5 GB Hybrid-SSM Profile (caps W<=15 & ring<=256 MiB).
 (def +spec-policy-tight-4gb+
   (overlay-spec-policy
@@ -308,17 +320,20 @@
 (def (derive-spec-policy-from-geometry (decoupled-ssm? : :boolean)
                                        (ssm-slot-bytes : :fixnum)
                                        (ssm-ring-max-mib : :fixnum)
-                                       (max-unified-mb : :fixnum := 0))
+                                       (max-unified-mb : :fixnum := 0)
+                                       (n-routed-experts : :fixnum := 0))
   => spec-policy-desc
   (let* ((large-ssm? (and decoupled-ssm? (fx>= ssm-slot-bytes 1048576)))
+         (ssm-moe?   (and decoupled-ssm? (fx>= n-routed-experts 64)))
          (base (cond
+                (ssm-moe? +spec-policy-hybrid-ssm-moe+)
                 ((not large-ssm?) +spec-policy-gqa-code-edit+)
                 ((and (fx> max-unified-mb 0) (fx<= max-unified-mb 5120))
                  +spec-policy-tight-4gb+)
                 (else +spec-policy-hybrid-ssm-27b+)))
          (ring-mb (fxmax 64 ssm-ring-max-mib))
-         (pol (if large-ssm?
+         (pol (if (or large-ssm? ssm-moe?)
                 (overlay-spec-policy base (spec-policy-desc-id base) ssm-ring-max-mib: ring-mb)
                 base)))
-    (validate-spec-policy! pol (if large-ssm? ssm-slot-bytes 0))
+    (validate-spec-policy! pol (if (or large-ssm? ssm-moe?) ssm-slot-bytes 0))
     pol))

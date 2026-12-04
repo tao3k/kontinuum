@@ -38,7 +38,7 @@ to the hardware batch, and its adaptive path also uses free slabs, active
 decode, a ladder of chunk sizes and estimated service time. Even a chosen
 row budget can exceed the available work. A receipt must identify the
 packed work and dispatch. A Profile write alone does not establish exposure.
-[[file:../../profiles/inference-profiles/runtime-core.ss::(make-profile-slot-meta 'prefill-chunk-tokens][Slot schema]] ·
+[[file:../../profiles/inference/runtime-core.ss::(make-profile-slot-meta 'prefill-chunk-tokens][Slot schema]] ·
 [[file:../../server/scheduler-core.ss::(online-profile-tuner-tick! s active][Scheduler tick]] ·
 [[file:../../server/hw-calibration.ss::(def (select-adaptive-prefill-chunk][Selector]] ·
 [[file:../../server/prefill-coalescer.ss::(select-adaptive-prefill-chunk s r-dec][Coalescer]]
@@ -221,7 +221,7 @@ The constructed verdicts and operation counts establish finite-model
 properties. Live goodput, future-load benefit, provider timing and the cost
 of qualifying a structural regime still require service evidence.
 [[file:../proofs/quint/transactional-plan-rollback/profile_service_feedback.qnt::run feedbackRollbackTest][Late receipts, expiry and provider refusal]] ·
-[[file:../sysml/profiles/inference-profiles/service-feedback.sysml::calc def Decision][Profile decision contract]] ·
+[[file:../sysml/profiles/inference/service-feedback.sysml::calc def Decision][Profile decision contract]] ·
 [[file:../sysml/clause/profile-service-feedback.sysml::calc def Acceptance][Composed acceptance]] ·
 [[file:org-context-profile-pricing.org][Preceding fixed-price planner result]]
 

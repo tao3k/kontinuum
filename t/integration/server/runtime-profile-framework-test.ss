@@ -10,7 +10,8 @@
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference/runtime-core
+        :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/http-json
@@ -207,4 +208,10 @@
         (check (c-kont-kernel-dispatch-active-select 2 1 1 5 17408 1 0) => 0)
         ;; C11 overflow-free 27B SSM ring budget guard matches Scheme (`512 MiB / 42.75 MiB == 11`)!
         (check (c-kont-ssm-ring-max-rows-checked 512 44826624) => 11)
+        ;; ADR-0073 C1: Hybrid-SSM + 256E MoE geometry auto-derives `spec-hybrid-ssm-moe` (max-w <= 6)!
+        (let ((q4-pol (derive-spec-policy-from-geometry #t 11534336 256 0 256)))
+          (check (spec-policy-desc-id q4-pol) => 'spec-hybrid-ssm-moe)
+          (check (spec-policy-desc-max-w q4-pol) => 6)
+          (check (spec-policy-desc-w-candidates q4-pol) => '(2 4 6))
+          (check (spec-policy-desc-max-verify-rows q4-pol) => 64))
         (c-kont-kernel-dispatch-reset)))))

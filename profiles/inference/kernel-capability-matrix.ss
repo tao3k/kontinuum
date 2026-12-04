@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Idiomatic POO + `:clan/poo/mop` Kernel Capability Matrix & Completeness Contract
-;;; (`profiles/inference-profiles/kernel-capability-matrix.ss`):
+;;; (`profiles/inference/kernel-capability-matrix.ss`):
 ;;;
 ;;;   Eliminates silent dtype/op/regime drift (such as `Q4_0` silently falling off
 ;;;   `FastCommodity B=1`, `FusedQKV`, and `FusedSwiGLU`) by governing EVERY frontier

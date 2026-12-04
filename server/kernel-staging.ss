@@ -5,7 +5,7 @@
 ;;; Profile-Driven Live GPU-DSL / MSL Staging, Isolated 0-ULP Qualification & PSO Promotion
 ;;; (`server/kernel-staging.ss`):
 ;;;   Zero hardcoded model-size functions and zero `if/else` architecture branching.
-;;;   Consumes any objectified `kernel-profile-desc` (`profiles/inference-profiles/kernel-profile.ss`,
+;;;   Consumes any objectified `kernel-profile-desc` (`profiles/inference/kernel-profile.ss`,
 ;;;   lowered from POO `KernelProfile.` or resolved via `resolve-kernel-profile-for-model`),
 ;;;   synthesizes its declared `staged-kernel-spec` list through an extensible O(1)
 ;;;   `op-key -> synthesizer` table, CAS-caches artifacts under `.cache/msl-staging/`,
@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/csrc/ffi-platform
  :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging

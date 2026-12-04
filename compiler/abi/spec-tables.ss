@@ -98,7 +98,7 @@
 
 ;; Single-source Speculation & CopySpec buffer-capacity ABI limits (ADR-0072).
 ;; Shared across C11 (`csrc/include/kont_spec_limits_gen.h` via `dev/codegen/spec-gen.ss`)
-;; and Gerbil Scheme compile-time macros (`profiles/inference-profiles/spec-profile.ss`)
+;; and Gerbil Scheme compile-time macros (`profiles/inference/spec-profile.ss`)
 ;; so C static buffers and Scheme s32vector strides can NEVER drift apart.
 ;; Format: `(c-macro scheme-const u32-val comment)`
 (def +spec-limit-specs+
@@ -115,7 +115,7 @@
 
 ;; Single-source Frontier / Quantized Weight Dtype Capability Matrix (ADR-0072 / POO-MOP).
 ;; Shared across THREE consumers with ZERO manual duplication:
-;;   1. Plane-2 POO/MOP `KernelCapabilityMatrix.` (`profiles/inference-profiles/kernel-capability-matrix.ss`)
+;;   1. Plane-2 POO/MOP `KernelCapabilityMatrix.` (`profiles/inference/kernel-capability-matrix.ss`)
 ;;      which enforces `KernelMatrixCompletenessContract` fail-closed.
 ;;   2. Plane-3 C11 / Obj-C / Metal codegen (`dev/codegen/spec-gen.ss` -> `csrc/include/kont_dtype_matrix_gen.h`),
 ;;      eliminating ALL hardcoded `[7]`, `ext_names[7]`, `dtypes[7]`, `switch (w_dt)`,
