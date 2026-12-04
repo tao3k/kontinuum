@@ -227,8 +227,42 @@ package PolicyPanel {
         return : Boolean;
         sameScope and sameRevision and qualifiedMath and ready and ownSlice and liveGrant
     }
+    requirement def RankedHistoryRead :> KontinuumInvariant {
+        doc /* At a sealed demand cut publish the writer's last value for each
+        public key. Reuse a ranking only within its current scope and arithmetic
+        when every demanded column agrees and either the kth score is positive
+        or the eligible ID set agrees. Qualify the reader incarnation again on
+        delivery. For patch edits preserve multiplicities of clipped maxima. */
+    }
+    calc def MayPublishRankHistory {
+        in sameScope : Boolean; in sameMath : Boolean; in closedCut : Boolean;
+        in columns : Boolean; in floor : Integer; in sameMembers : Boolean;
+        in liveGrant : Boolean; return : Boolean;
+        sameScope and sameMath and closedCut and columns and floor >= 0 and
+            (floor > 0 or sameMembers) and liveGrant
+    }
+    calc def MayStartRankTimer {
+        in sameGeneration : Boolean; in dirty : Boolean; in timerReady : Boolean;
+        in foregroundWaiting : Boolean; return : Boolean;
+        sameGeneration and dirty and timerReady and not foregroundWaiting
+    }
+    calc def AuditRankHistory {
+        return : Boolean;
+        MayStartRankTimer(true,true,true,false) and not MayStartRankTimer(false,true,true,false) and
+        not MayStartRankTimer(true,false,true,false) and not MayStartRankTimer(true,true,false,false) and
+        not MayStartRankTimer(true,true,true,true) and
+        MayPublishRankHistory(true,true,true,true,1,false,true) and
+        MayPublishRankHistory(true,true,true,true,0,true,true) and
+        not MayPublishRankHistory(true,true,true,true,0,false,true) and
+        not MayPublishRankHistory(false,true,true,true,1,true,true) and
+        not MayPublishRankHistory(true,false,true,true,1,true,true) and
+        not MayPublishRankHistory(true,true,false,true,1,true,true) and
+        not MayPublishRankHistory(true,true,true,false,1,true,true) and
+        not MayPublishRankHistory(true,true,true,true,1,true,false)
+    }
     calc def AuditPageRanking {
         return : Boolean;
+        AuditRankHistory() and
         MeetsOldFloor(true,true,8,8,1,2) and not MeetsOldFloor(true,true,8,8,3,2) and
         not MeetsOldFloor(false,true,9,8,1,2) and not MeetsOldFloor(true,false,9,8,1,2) and
         CanRepairPageRank(true,true,true,6,5,1) and not CanRepairPageRank(true,true,true,5,5,1) and
@@ -319,6 +353,7 @@ package PolicyPanel {
     dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
     dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
+    dependency verifiesRankHistory from kontinuumEngine::verificationPlane::rankHistoryProof to RankedHistoryRead;
     dependency verifiesRevisionReserve from kontinuumEngine::verificationPlane::pageMaxSimProof to RevisedImagePageAnswer;
     dependency verifiesSharedPageScan from kontinuumEngine::verificationPlane::pageMaxSimProof to SharedImagePageScan;
     dependency verifiesPageRefinement from kontinuumEngine::verificationPlane::pageMaxSimProof to ExactPageAndPatchRefinement;

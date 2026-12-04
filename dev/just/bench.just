@@ -97,3 +97,14 @@ bench-image-page-frontier data=".cache/page-maxsim":
 [group('benchmark')]
 bench-image-page-revision data=".cache/page-maxsim":
     uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-revision.py "{{data}}"
+
+[group('benchmark')]
+bench-rank-history repo=".data/PolyStrata" mode="main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    if [[ "{{mode}}" == idle ]]; then
+        exec python3.11 benchmarks/rank-history-idle.py "{{repo}}" dev/evidence/artifacts/rank-history-m2-pro.zip
+    fi
+    case "{{mode}}" in main) ;; fragments) args+=(--fragments);; *) exit 2;; esac
+    python3.11 benchmarks/rank-history.py "{{repo}}" dev/evidence/artifacts/rank-history-m2-pro.zip ${args[@]+"${args[@]}"}
