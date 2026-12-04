@@ -22,7 +22,8 @@
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
-        :tao3k/kontinuum/server/lineage-pool)
+        :tao3k/kontinuum/server/lineage-pool
+        :tao3k/kontinuum/server/prompt-prefix-cache)
 
 (export opt-hash-table?
         spec-phase-ctrl
@@ -63,6 +64,9 @@
         publish-req-trajectory!
         publish-recent-verified-slice!
         publish-prompt-gen-seam!
+        store-subblock-prompt-prefix!
+        sweep-subblock-prompt-cache!
+        subblock-prompt-cache-metrics
         run-speculative-decode-step!)
 
 (def (build-kont-response-meta (info : :list) (plen : :fixnum)
@@ -228,6 +232,7 @@
           (hash-remove! tbl (car pair)))
         to-del)
       (sweep-global-spines! s now force-all?)
+      (sweep-subblock-prompt-cache! force-all? now)
       (when force-all?
         (clear-lineage-pool!))
       (when (and (or force-all?
@@ -394,9 +399,23 @@
                   (begin
                     (set! r.seq (c-kont-seq-create s.arena max-blks))
                     (set! r.prefill-pos 0)))))
-            (begin
-              (set! r.seq (c-kont-seq-create s.arena max-blks))
-              (set! r.prefill-pos 0))))
+            (let-values (((sb-seq sb-tok) (lookup-subblock-prompt-prefix! s r now)))
+              (if (and sb-seq (fx>= sb-tok 0))
+                (begin
+                  (set! r.seq sb-seq)
+                  (set! r.prefill-pos r.plen)
+                  (set! r.gen-ids (list sb-tok))
+                  (set! r.last-tok sb-tok)
+                  (set! r.decode-step 1)
+                  (set! r.spec-passes 1)
+                  (set! r.ttl-hit? #t)
+                  (set! r.ttl-cached r.plen)
+                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                  (when r.stream?
+                    (smp-post-emit-token! s r sb-tok)))
+                (begin
+                  (set! r.seq (c-kont-seq-create s.arena max-blks))
+                  (set! r.prefill-pos 0))))))
         (bind-contract-watch-facts! s r)))))
 
 ;; ============================================================================

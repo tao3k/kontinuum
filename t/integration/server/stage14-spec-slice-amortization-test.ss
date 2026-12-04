@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
+        :tao3k/kontinuum/server/prompt-prefix-cache
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/self-spec-coalesced)
 
@@ -310,6 +311,14 @@
         (check (hash-get sm "coalesced_multi_actor_waves") => 1)
         (check (hash-get sm "coalesced_multi_actor_rows") => 10)
         (check (hash-get sm "coalesced_t1_draft_steps") => 1)))
+    (test-case "Stage XVII-2: Sub-Block Prompt Prefix Cache Telemetry & Zero-Leak Sweep"
+      (reset-subblock-prompt-cache-metrics!)
+      (sweep-subblock-prompt-cache! #t 0)
+      (let ((m (subblock-prompt-cache-metrics)))
+        (check (hash-get m "entries") => 0)
+        (check (hash-get m "hits") => 0)
+        (check (hash-get m "stores") => 0)
+        (check (hash-get m "saved_prefill_tokens") => 0)))
     (test-case "CPU SIMD GQA, Hybrid-SSM & MLA-MoE sliced spec == unsliced spec (0-ULP)"
       (%verify-spec-slice-parity! "cpu" 'gqa)
       (%verify-spec-slice-parity! "cpu" 'hybrid-ssm)

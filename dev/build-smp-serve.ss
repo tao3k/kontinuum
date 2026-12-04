@@ -90,6 +90,7 @@
     "server/memory-governor"
     "server/layer-slice-continuation"
     "server/lineage-pool"
+    "server/prompt-prefix-cache"
     "server/spec-pipeline"
     "server/self-spec"
     "server/dfa-tools"

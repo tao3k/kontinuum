@@ -572,6 +572,7 @@
                     (let ((nt (c-kont-batch-result-token s.bctx-pf fin-row)))
                       (set! rr.spec-passes (fx+ rr.spec-passes 1))
                       (pin-ttl-fn s rr)
+                      (store-subblock-prompt-prefix! s rr nt eos)
                       (cond
                        ((req-cancelled-now? rr)
                         (set! act (remove-eq rr act))

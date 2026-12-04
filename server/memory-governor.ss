@@ -211,11 +211,13 @@
 ;;; 27B budgets. Fail-closed: resets to 0 whenever `rolling-cold-layers <= 0`.
 (def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum))
   => :void
-  (let* ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
-         (mb (if (and (fx> rc 0) (fx> bytes 0))
-               (fxquotient bytes (* 1024 1024))
-               0)))
-    (atomic-fxbox-set! %gov-reclaim-cold mb (memory-order release)))
+  (let ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire))))
+    (if (or (fx<= rc 0) (fx<= bytes 0))
+      (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))
+      (let ((mb   (fxquotient bytes (* 1024 1024)))
+            (prev (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire))))
+        (when (fx> mb prev)
+          (atomic-fxbox-set! %gov-reclaim-cold mb (memory-order release))))))
   (void))
 
 (def (memory-governor-admit-allowed?)
@@ -488,8 +490,17 @@
                   (let* ((nl0     (c-kont-model-n-layers s.model))
                          (rc0     (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
                          (tot-mb0 (fxmax mmap-mb (quotient mmap-b0 (* 1024 1024))))
+                         ;; Stage XVII-3 + XVI exact-page index: On tight-budget (<= 5120 MiB)
+                         ;; Hybrid-SSM Looped models, reserve proactive startup headroom for
+                         ;; coalesced `spec_ssm_ring` (+240 MiB at <= 4.5 GB, +160 MiB at <= 5.0 GB)
+                         ;; so Wave 1 stays strictly in `soft` with 0 hard/crit triggers.
+                         (ring-rsv (if (and (fx<= budget 5120)
+                                            (fx= (c-kont-model-state-kind s.model) 2)
+                                            (fx> (c-kont-model-loop-passes s.model) 1))
+                                     (if (fx<= budget 4700) 240 160)
+                                     0))
                          (auto0   (compute-exact-rolling-cold-layers
-                                    s.model phys-mb tot-mb0 nl0 budget (fxmax 70 (fx- hard-p 2))))
+                                    s.model (fx+ phys-mb ring-rsv) tot-mb0 nl0 budget (fxmax 70 (fx- hard-p 2))))
                          (rc-eff  (if (fx> auto0 rc0)
                                     (begin
                                       (atomic-fxbox-set! %gov-analytic-floor auto0 (memory-order release))

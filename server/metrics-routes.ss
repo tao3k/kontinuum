@@ -250,6 +250,7 @@
             ("mode_selector" (mode-selector-metrics))
             ("self_spec" (self-spec-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))
+            ("subblock_prefix_cache" (subblock-prompt-cache-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))
             ("dfa" (dfa-cache-metrics))
             ("multi_choice" (multi-choice-metrics))
