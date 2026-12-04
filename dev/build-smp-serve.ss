@@ -107,6 +107,7 @@
     "server/smp-spec-verify"
     "server/moe-strata-cache"
     "server/spec-tree-actors"
+    "server/dual-slot-pipeline"
     "server/self-spec-coalesced"
     "server/spec-batch"
     "server/prefill-coalescer"

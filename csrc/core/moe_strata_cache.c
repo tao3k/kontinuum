@@ -6,6 +6,7 @@
  */
 
 #include "moe_strata_cache.h"
+#include "kont_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -391,4 +392,36 @@ void kont_moe_strata_get_stats(const kont_moe_strata_cache_t *c,
     out->pinned_hot                   = atomic_load_explicit(&c->pinned_hot, memory_order_acquire);
     out->hot_bytes                    = (uint64_t)out->hot_count  * c->expert_bytes;
     out->warm_bytes                   = (uint64_t)out->warm_count * c->expert_bytes;
+}
+
+int32_t kont_model_attach_moe_strata(struct kont_model *m, uint64_t expert_bytes,
+                                     uint64_t hot_cap_bytes, uint64_t warm_cap_bytes) {
+    if (!m || m->n_layers == 0u || m->n_routed_experts == 0u || expert_bytes == 0ULL) return 0;
+    kont_moe_strata_destroy(m->moe_strata);
+    m->moe_strata = kont_moe_strata_create(m->n_layers, m->n_routed_experts,
+                                           expert_bytes, hot_cap_bytes, warm_cap_bytes);
+    return m->moe_strata ? 1 : 0;
+}
+
+uint32_t kont_model_moe_strata_pin_lookahead(struct kont_model *m, uint32_t layer,
+                                             const uint32_t *expert_ids, uint32_t n_ids) {
+    if (!m || !m->moe_strata) return 0u;
+    return kont_moe_strata_pin_lookahead(m->moe_strata, layer, expert_ids, n_ids, -1, m->mmap_base, NULL);
+}
+
+void kont_model_moe_strata_unpin_lookahead(struct kont_model *m, uint32_t layer,
+                                           const uint32_t *expert_ids, uint32_t n_ids) {
+    if (!m || !m->moe_strata) return;
+    kont_moe_strata_unpin_lookahead(m->moe_strata, layer, expert_ids, n_ids);
+}
+
+uint32_t kont_model_moe_strata_reclaim(struct kont_model *m) {
+    if (!m || !m->moe_strata) return 0u;
+    return kont_moe_strata_reclaim_unpinned(m->moe_strata, m->mmap_base, NULL);
+}
+
+int32_t kont_model_moe_strata_get_stats(const struct kont_model *m, kont_moe_strata_stats_t *out) {
+    if (!m || !m->moe_strata || !out) return 0;
+    kont_moe_strata_get_stats(m->moe_strata, out);
+    return 1;
 }

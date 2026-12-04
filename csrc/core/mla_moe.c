@@ -24,6 +24,7 @@
 #include "kont_internal.h"
 #include "kont_model_spec.h"
 #include "mla_moe_scratch.h"
+#include "moe_strata_cache.h"
 
 #include <float.h>
 #include <math.h>
@@ -352,10 +353,24 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
 
     /* 3. Group routed (b, k) slots by active expert e -> batched 4-row L1-tiled SIMD */
     uint32_t off = 0u;
+    uint32_t unique_active = 0u;
     for (uint32_t e = 0u; e < E; ++e) {
         offsets[e] = off;
         cursors[e] = off;
         off += counts[e];
+        if (counts[e] > 0u) unique_active++;
+    }
+    if (m->moe_strata && unique_active > 0u && lw >= m->layers && lw < m->layers + m->n_layers) {
+        const uint32_t layer_idx = (uint32_t)(lw - m->layers);
+        uint32_t active_ids[256];
+        uint32_t na = 0u;
+        for (uint32_t e = 0u; e < E && na < 256u; ++e) {
+            if (counts[e] > 0u) active_ids[na++] = e;
+        }
+        kont_moe_strata_record_wave_access(m->moe_strata, layer_idx, active_ids, na, NULL, NULL);
+        atomic_fetch_add_explicit(&m->moe_strata->coalesced_waves, 1ULL, memory_order_relaxed);
+        atomic_fetch_add_explicit(&m->moe_strata->coalesced_token_expert_pairs, (uint64_t)slots, memory_order_relaxed);
+        atomic_fetch_add_explicit(&m->moe_strata->coalesced_unique_experts, (uint64_t)unique_active, memory_order_relaxed);
     }
     for (uint32_t s = 0u; s < slots; ++s) {
         uint32_t e = top_e[s];

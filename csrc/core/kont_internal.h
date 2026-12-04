@@ -358,6 +358,7 @@ struct kont_model {
     kont_weight_tensor_t wt_tok_embed;
     kont_weight_tensor_t wt_lm_head;
     struct kont_mtp_head *mtp_head; /* Optional generic Qwen3.5/Bonsai MTP head (NULL when absent) */
+    struct kont_moe_strata_cache *moe_strata; /* Optional Stage XVIII-2 Lookahead 3-Tier MoE Strata Cache */
     kont_layer_weights_t *layers;
 };
 

@@ -7,6 +7,7 @@
 
 #include "kont_internal.h"
 #include "looped_depth.h"
+#include "moe_strata_cache.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -415,6 +416,8 @@ void kont_model_destroy(kont_model_t *m) {
     m->loop_adapter = NULL;
     kont_mtp_head_destroy(m->mtp_head);
     m->mtp_head = NULL;
+    kont_moe_strata_destroy(m->moe_strata);
+    m->moe_strata = NULL;
     free(m->hadamard_signs);
     m->hadamard_signs = NULL;
     free(m->hadamard_signs_qdim);

@@ -147,6 +147,17 @@ uint32_t kont_moe_strata_coalesce_routes(kont_moe_strata_cache_t *c,
 void kont_moe_strata_get_stats(const kont_moe_strata_cache_t *c,
                                kont_moe_strata_stats_t *out);
 
+/* Live model-attached MoE Strata Cache lifecycle & telemetry API (csrc/core/mla_moe.c). */
+struct kont_model;
+int32_t  kont_model_attach_moe_strata(struct kont_model *m, uint64_t expert_bytes,
+                                      uint64_t hot_cap_bytes, uint64_t warm_cap_bytes);
+uint32_t kont_model_moe_strata_pin_lookahead(struct kont_model *m, uint32_t layer,
+                                             const uint32_t *expert_ids, uint32_t n_ids);
+void     kont_model_moe_strata_unpin_lookahead(struct kont_model *m, uint32_t layer,
+                                               const uint32_t *expert_ids, uint32_t n_ids);
+uint32_t kont_model_moe_strata_reclaim(struct kont_model *m);
+int32_t  kont_model_moe_strata_get_stats(const struct kont_model *m, kont_moe_strata_stats_t *out);
+
 #ifdef __cplusplus
 }
 #endif

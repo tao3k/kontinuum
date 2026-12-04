@@ -211,6 +211,67 @@ static int verify_beyond_polystrata_levers_c11(void) {
             return 1;
         }
     }
+
+    /* ── C. Live Model-Attached MLA-MoE + Lookahead Strata Cache E2E ────── */
+    {
+        kont_model_t *mm = kont_model_create_mla_moe(
+            2u, 32u, 2u, 8u, 8u, 8u, 8u, 2u, 16u, 16u, 64u, 8u, 777ULL);
+        if (!mm) return 1;
+        const uint64_t eb = 65536ULL;
+        if (!kont_model_attach_moe_strata(mm, eb, 16ULL * eb, 16ULL * eb)) {
+            kont_model_destroy(mm);
+            return 1;
+        }
+        /* Pre-pin all 8 experts on layer 0 & layer 1 via Lookahead -> 0 Cold stalls! */
+        const uint32_t all_e[8] = { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u };
+        if (kont_model_moe_strata_pin_lookahead(mm, 0u, all_e, 8u) != 8u ||
+            kont_model_moe_strata_pin_lookahead(mm, 1u, all_e, 8u) != 8u) {
+            kont_model_destroy(mm);
+            return 1;
+        }
+        kont_arena_t *ar = kont_arena_create(32u, kont_model_kv_block_bytes(mm));
+        kont_batch_ctx_t *bc = ar ? kont_batch_ctx_create(mm, 8u, 64u) : NULL;
+        kont_seq_t *seqs[8] = { NULL };
+        if (!ar || !bc) {
+            if (bc) kont_batch_ctx_destroy(bc);
+            if (ar) kont_arena_destroy(ar);
+            kont_model_destroy(mm);
+            return 1;
+        }
+        kont_batch_reset(bc);
+        for (uint32_t b = 0u; b < 8u; ++b) {
+            seqs[b] = kont_seq_create(ar, 8u);
+            if (!seqs[b] || kont_batch_push(bc, seqs[b], 0u, (int32_t)(b + 1u), NULL) < 0) {
+                for (uint32_t j = 0u; j <= b; ++j) if (seqs[j]) kont_seq_release_all(seqs[j]);
+                kont_batch_ctx_destroy(bc);
+                kont_arena_destroy(ar);
+                kont_model_destroy(mm);
+                return 1;
+            }
+        }
+        int ok = kont_batch_exec(mm, bc, 1);
+        kont_moe_strata_stats_t mst;
+        int has_st = kont_model_moe_strata_get_stats(mm, &mst);
+        for (uint32_t b = 0u; b < 8u; ++b) kont_seq_release_all(seqs[b]);
+        kont_model_moe_strata_unpin_lookahead(mm, 0u, all_e, 8u);
+        kont_model_moe_strata_unpin_lookahead(mm, 1u, all_e, 8u);
+        uint32_t rec = kont_model_moe_strata_reclaim(mm);
+        kont_moe_strata_stats_t mst_end;
+        kont_model_moe_strata_get_stats(mm, &mst_end);
+        kont_batch_ctx_destroy(bc);
+        kont_arena_destroy(ar);
+        kont_model_destroy(mm);
+        if (!ok || !has_st || mst.lookahead_hits == 0ULL || mst.reactive_cold_stalls != 0ULL ||
+            mst.coalesced_waves != 2ULL || mst.coalesced_token_expert_pairs != 32ULL ||
+            mst.coalesced_unique_experts == 0ULL || mst.coalesced_unique_experts > 16ULL ||
+            rec != 16u || mst_end.hot_count != 0u || mst_end.pinned_hot != 0u) {
+            fprintf(stderr, "FAIL: live MLA-MoE strata ok=%d hits=%llu stalls=%llu waves=%llu pairs=%llu uniq=%llu rec=%u\n",
+                    ok, (unsigned long long)mst.lookahead_hits, (unsigned long long)mst.reactive_cold_stalls,
+                    (unsigned long long)mst.coalesced_waves, (unsigned long long)mst.coalesced_token_expert_pairs,
+                    (unsigned long long)mst.coalesced_unique_experts, rec);
+            return 1;
+        }
+    }
     return 0;
 }
 
