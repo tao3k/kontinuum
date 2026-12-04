@@ -30,6 +30,7 @@
 
 (export store-subblock-prompt-prefix!
         lookup-subblock-prompt-prefix!
+        lookup-subblock-prefix-extension!
         sweep-subblock-prompt-cache!
         reset-subblock-prompt-cache-metrics!
         subblock-prompt-cache-metrics)
@@ -38,6 +39,7 @@
 
 (defstruct subblock-prefix-entry
   ((key         :  :string)
+   (scope-tag   :  :string)
    (pvec        :  :vector)
    (plen        :  :fixnum)
    (first-tok   :  :fixnum)
@@ -70,6 +72,15 @@
          (not r.verify-logits?)
          (fx>= r.plen 2))))
 
+(def (%subblock-scope-tag (st : server-state) (req : gen-req)) => :string
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (string-append
+      (kv-scope-composite-scope-key r.gov) "|"
+      r.producer-key "|"
+      (number->string (c-kont-model-loop-passes s.model)) "|"
+      (number->string s.deterministic-gemm))))
+
 (def (%subblock-cache-key (st : server-state) (req : gen-req)) => :string
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -80,6 +91,18 @@
       (number->string r.plen) "|"
       (number->string (c-kont-model-loop-passes s.model)) "|"
       (number->string s.deterministic-gemm))))
+
+(def (%pvec-prefix-equal? (prefix : :vector) (full : :vector) (n : :fixnum)) => :boolean
+  (if (or (fx< (vector-length prefix) n)
+          (fx< (vector-length full) n))
+    #f
+    (let lp ((i 0 :- :fixnum))
+      => :boolean
+      (cond
+       ((fx>= i n) #t)
+       ((fx= (:- (vector-ref prefix i) :fixnum) (:- (vector-ref full i) :fixnum))
+        (lp (fx+ i 1)))
+       (else #f)))))
 
 (def (%pvec-exact-equal? (a : :vector) (b : :vector) (n : :fixnum)) => :boolean
   (if (or (not (fx= (vector-length a) n))
@@ -153,9 +176,43 @@
                       (vector-set! pclone i (vector-ref r.pvec i))
                       (cp (fx+ i 1))))
                   (hash-put! %sb-cache key
-                    (subblock-prefix-entry key pclone r.plen first-tok forked (now-ms)))
+                    (subblock-prefix-entry key (%subblock-scope-tag s r) pclone r.plen first-tok forked (now-ms)))
                   (atomic-fxbox-fetch-add! %sb-stores 1 (memory-order relaxed))))))))))
     (void)))
+
+;;; Stage XVIII: Longest strict prefix extension lookup (`e.plen < r.plen`) inside
+;;; the bounded `%sb-cache` sharing the exact same single COW SSM slot, gated by
+;;; strict 4-tuple scope + producer + loop-passes + determinism tag AND token equality.
+;;; Returns `(values forked-seq matched-plen)` or `(values #f 0)`.
+(def (lookup-subblock-prefix-extension! (st : server-state) (req : gen-req) (now : :integer))
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (or r.disable-sharing? (fx= (hash-length %sb-cache) 0) (fx<= r.plen 2))
+      (values #f 0)
+      (let ((tag  (%subblock-scope-tag s r))
+            (best #f)
+            (blen 0))
+        (hash-for-each
+          (lambda (_k (e :- subblock-prefix-entry))
+            (when (and e.seq
+                       (fx> e.plen blen)
+                       (fx< e.plen r.plen)
+                       (string=? e.scope-tag tag)
+                       (%pvec-prefix-equal? e.pvec r.pvec e.plen))
+              (set! best e)
+              (set! blen e.plen)))
+          %sb-cache)
+        (if best
+          (using (be best :- subblock-prefix-entry)
+            (let ((forked (c-kont-seq-fork be.seq)))
+              (if forked
+                (begin
+                  (set! be.last-hit-ms now)
+                  (atomic-fxbox-fetch-add! %sb-hits 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! %sb-saved-toks blen (memory-order relaxed))
+                  (values forked blen))
+                (values #f 0))))
+          (values #f 0))))))
 
 ;;; Lookup an exact-token sub-block post-prefill COW snapshot.
 ;;; Returns `(values forked-seq first-tok)` on hit, or `(values #f -1)` on miss.

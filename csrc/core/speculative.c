@@ -147,23 +147,28 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
      * never pollute `seq` and can be reclaimed in O(1) (Quint Spec #7). */
     kont_seq_t *scratch = kont_seq_fork(seq);
     if (!scratch) return -1;
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    int borrowed_ssm = (is_ssm && m->ssm_decoupled_pool)
+        ? kont_seq_take_sole_ssm_slot(scratch, seq) : 0;
 
     kont_batch_reset(bc);
     if (kont_batch_push(bc, scratch, cur_pos, cur_tok, mask) < 0) {
+        if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
         kont_seq_release_all(scratch);
         return -1;
     }
     for (uint32_t i = 0u; i < draft_len; ++i) {
         if (kont_batch_push(bc, scratch, cur_pos + 1u + i, drafts[i], mask) < 0) {
+            if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
             kont_seq_release_all(scratch);
             return -1;
         }
     }
 
     uint32_t total_b = 1u + draft_len;
-    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     if (is_ssm) {
         if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_b)) {
+            if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
             kont_seq_release_all(scratch);
             return -1;
         }
@@ -172,6 +177,7 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
     bc->spec_ssm_capture = 0;
     if (ran != (int32_t)total_b) {
+        if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
         kont_seq_release_all(scratch);
         return -1;
     }
@@ -197,6 +203,7 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     if (is_ssm && accepted >= 1u && accepted < total_b) {
         uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
         if (!kont_hybrid_ssm_commit_spec_row(m, scratch, win_blk, bc, accepted - 1u)) {
+            if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
             kont_seq_release_all(scratch);
             return -1;
         }
@@ -206,12 +213,18 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
     if (m->ssm_decoupled_pool && committed && committed->ssm_slot_id < 0 &&
         scratch->ssm_slot_id >= 0 && scratch->arena && scratch->arena->ssm_pool) {
-        if (kont_slab_retain(scratch->arena->ssm_pool, scratch->ssm_slot_id) > 0) {
+        if (borrowed_ssm) {
+            (void)kont_seq_restore_ssm_slot(committed, scratch);
+        } else if (kont_slab_retain(scratch->arena->ssm_pool, scratch->ssm_slot_id) > 0) {
             committed->ssm_slot_id = scratch->ssm_slot_id;
         }
     }
+    if (!committed) {
+        if (borrowed_ssm) (void)kont_seq_restore_ssm_slot(seq, scratch);
+        kont_seq_release_all(scratch);
+        return -1;
+    }
     kont_seq_release_all(scratch);
-    if (!committed) return -1;
     if (!kont_seq_adopt(seq, committed)) {
         kont_seq_release_all(committed);
         return -1;

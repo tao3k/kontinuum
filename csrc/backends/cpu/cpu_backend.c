@@ -144,6 +144,18 @@ static kont_exec_ticket_t cpu_submit_ticket(void *ctx, kont_exec_plan_t *plan, k
 
     kont_cpu_slot_t *slot = &cc->slots[slot_id];
     slot->pinned_count = 0u;
+    bc->active_dag = plan->dag;
+    bc->active_plan_bytecode = plan->plan_bytecode;
+    int32_t ran = kont_cpu_batch_exec_ex(cc->model, bc, deterministic_gemm, compute_logits);
+    bc->active_plan_bytecode = NULL;
+    if (ran <= 0) {
+        cpu_release_slot_locked(slot);
+        pthread_mutex_unlock(&cc->lock);
+        return invalid;
+    }
+    /* Pin unique post-exec sequences until `cpu_await_ticket` (matching `metal_exec.m`
+     * Pass 1 write/COW-isolate -> Pass 1b `kont_seq_fork` pin) so sole-owner KV blocks
+     * and decoupled SSM slots update in-place with zero spurious COW copies. */
     for (uint32_t b = 0u; b < bc->cur_batch; ++b) {
         kont_seq_t *seq = bc->seqs[b];
         int seen = 0;
@@ -157,16 +169,6 @@ static kont_exec_ticket_t cpu_submit_ticket(void *ctx, kont_exec_plan_t *plan, k
             }
             slot->pinned_seqs[slot->pinned_count++] = pin;
         }
-    }
-
-    bc->active_dag = plan->dag;
-    bc->active_plan_bytecode = plan->plan_bytecode;
-    int32_t ran = kont_cpu_batch_exec_ex(cc->model, bc, deterministic_gemm, compute_logits);
-    bc->active_plan_bytecode = NULL;
-    if (ran <= 0) {
-        cpu_release_slot_locked(slot);
-        pthread_mutex_unlock(&cc->lock);
-        return invalid;
     }
     memcpy(slot->out_tokens, bc->out_tokens, (size_t)ran * sizeof(int32_t));
     if (compute_logits) {

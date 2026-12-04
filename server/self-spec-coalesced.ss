@@ -58,7 +58,8 @@
                                     (ssm-decoupled? : :boolean)
                                     (ssm-free-slots : :fixnum)
                                     (budget-mb : :fixnum)
-                                    (max-batch : :fixnum))
+                                    (max-batch : :fixnum)
+                                    (sole-owner-reqs : :fixnum := 0))
   (let* ((row-budget
           (cond
            ((not is-ssm?) max-batch)
@@ -68,10 +69,21 @@
          (eff-row-cap  (fxmax 2 (fxmin max-batch row-budget)))
          (per-req-rows (fx+ 1 (fxmax 0 max-w)))
          (by-rows      (fxmax 1 (fxquotient eff-row-cap per-req-rows)))
+         ;; Stage XVIII: sole-owner decoupled-SSM requests borrow their own slot in O(1)
+         ;; without allocating from `ssm-free-slots` (`InPlaceSsmSlotBorrowSafety.lean`).
+         (eff-ssm      (fx+ (fxmax 0 ssm-free-slots) (fxmax 0 sole-owner-reqs)))
          (by-ssm       (if (and is-ssm? ssm-decoupled?)
-                         (fxmax 1 ssm-free-slots)
+                         (fxmax 1 eff-ssm)
                          n-reqs))
-         (max-reqs     (fxmax 1 (fxmin n-reqs (fxmin by-rows by-ssm)))))
+         (raw-max      (fxmax 1 (fxmin n-reqs (fxmin by-rows by-ssm))))
+         ;; Balanced chunking: split `n=4, raw-max=3` into `2+2` (`2x B=10 = 1222 ms`)
+         ;; instead of unbalanced `3+1` (`B=15+B=5 = 1339 ms`, 33% smaller ring!).
+         (n-chunks     (if (and (fx> n-reqs raw-max) (fx>= raw-max 2))
+                         (fxquotient (fx+ n-reqs raw-max -1) raw-max)
+                         1))
+         (max-reqs     (if (fx> n-chunks 1)
+                         (fxmin raw-max (fxquotient (fx+ n-reqs n-chunks -1) n-chunks))
+                         raw-max)))
     (values max-reqs eff-row-cap)))
 
 ;;; Stage XVIII-1 (ADR-0069): Adaptive 0-ms Lineage Window Escalation
@@ -304,7 +316,16 @@
                       out-chosen-lps out-top-cnts out-top-ids out-top-lps 4))
                (ms  (* (- (now-s) t0) 1000.0)))
           (if (fx< ran 0)
-            (values active #f)
+            (if (fx= ran -2)
+              ;; Fail-closed: mid-exec failure after in-place sole-owner SSM mutation;
+              ;; terminate chunk requests with 'oom rather than retrying mutated state.
+              (let oom-lp ((i 0 :- :fixnum) (act active :- :list))
+                (if (fx>= i k)
+                  (values act #t)
+                  (let ((r (:- (vector-ref reqs i) gen-req)))
+                    (finish-fn st r 'oom)
+                    (oom-lp (fx+ i 1) (%remove-req-eq r act)))))
+              (values active #f))
             (begin
               (record-coalesced-self-spec-wave! total-rows)
               ;; Phase 3: Commit verified tokens & publish prompt-gen seam + slice.
@@ -356,25 +377,47 @@
                (ssm-live       (if ssm-decoupled? (c-kont-arena-ssm-live-slots s.arena) 0))
                (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
                (budget-mb      (memory-governor-budget-mb))
-               (max-w          (fxmax 1 (fxmin 7 (self-spec-window)))))
+               (max-w          (fxmax 1 (fxmin 7 (self-spec-window))))
+               (sole-cnt       (if (and is-ssm? ssm-decoupled?)
+                                 (let sc-lp ((xs elig) (acc 0))
+                                   (if (null? xs)
+                                     acc
+                                     (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
+                                       (sc-lp (cdr xs)
+                                              (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
+                                                (fx+ acc 1)
+                                                acc)))))
+                                 0)))
           (let-values (((chunk-lim row-cap)
                         (compute-coalesced-chunk-limit
                           n max-w is-ssm? ssm-decoupled? ssm-free budget-mb
-                          (fxmax s.max-batch s.prefill-chunk))))
+                          (fxmax s.max-batch s.prefill-chunk) sole-cnt)))
             (let lp ((rem elig :- :list) (act active :- :list))
               => :list
               (if (null? rem)
                 act
-                (let take-c ((xs rem :- :list) (cnt chunk-lim :- :fixnum) (acc '() :- :list))
-                  => :list
-                  (if (or (null? xs) (fx<= cnt 0))
-                    (let ((chunk (reverse acc)))
-                      (if (fx< (length chunk) 2)
-                        (lp xs (run-multi-actor-spec-batch! st chunk act eos finish-fn))
-                        (let-values (((act2 ok?) (%run-coalesced-chunk! st chunk act eos finish-fn row-cap)))
-                          (let ((act2-list (:- act2 :list)))
-                            (if ok?
-                              (lp xs act2-list)
-                              ;; Fail-closed fallback on transient OOM / slot exhaustion.
-                              (lp xs (run-multi-actor-spec-batch! st chunk act2-list eos finish-fn)))))))
-                    (take-c (cdr xs) (fx- cnt 1) (cons (car xs) acc))))))))))))
+                (let* ((live-now (if (and is-ssm? ssm-decoupled?) (c-kont-arena-ssm-live-slots s.arena) 0))
+                       (free-now (if (and is-ssm? ssm-decoupled?) (fxmax 0 (fx- ssm-cap live-now)) n)))
+                  (let take-c ((xs rem :- :list) (cnt chunk-lim :- :fixnum)
+                               (sh-left free-now :- :fixnum) (acc '() :- :list))
+                    => :list
+                    (let* ((head-shared?
+                            (and (pair? xs) is-ssm? ssm-decoupled?
+                                 (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
+                                   (not (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))))))
+                           (stop? (or (null? xs)
+                                      (fx<= cnt 0)
+                                      (and head-shared? (fx<= sh-left 0) (pair? acc)))))
+                      (if stop?
+                        (let ((chunk (reverse acc)))
+                          (if (fx< (length chunk) 2)
+                            (lp xs (run-multi-actor-spec-batch! st chunk act eos finish-fn))
+                            (let-values (((act2 ok?) (%run-coalesced-chunk! st chunk act eos finish-fn row-cap)))
+                              (let ((act2-list (:- act2 :list)))
+                                (if ok?
+                                  (lp xs act2-list)
+                                  ;; Fail-closed fallback on transient OOM / slot exhaustion.
+                                  (lp xs (run-multi-actor-spec-batch! st chunk act2-list eos finish-fn)))))))
+                        (take-c (cdr xs) (fx- cnt 1)
+                                (if head-shared? (fx- sh-left 1) sh-left)
+                                (cons (car xs) acc))))))))))))))

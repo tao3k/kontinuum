@@ -65,6 +65,7 @@
         publish-recent-verified-slice!
         publish-prompt-gen-seam!
         store-subblock-prompt-prefix!
+        lookup-subblock-prefix-extension!
         sweep-subblock-prompt-cache!
         subblock-prompt-cache-metrics
         run-speculative-decode-step!)
@@ -382,12 +383,13 @@
                 (when dseq
                   (c-kont-seq-release-all dseq))))))
         (unless disk-hydrated?
-          ;; Stage XVIII-1 (ADR-0069): Exact-prompt sub-block O(1) COW snapshot (`0` prefill waves)
-          ;; takes precedence over partial `plen - 1` sub-block Radix seeding while preserving
-          ;; multi-turn Radix prefix sharing whenever `plen_new > plen_old`.
+          ;; Stage XVIII-1/2 (ADR-0069): Exact-prompt sub-block O(1) COW snapshot (`0` prefill waves)
+          ;; takes precedence over partial `plen - 1` sub-block Radix seeding; on miss, checks
+          ;; `s.spine-seqs` and falls back to full-`plen` `lookup-subblock-prefix-extension!`.
           (let-values (((sb-seq sb-tok)
-                        (if (or (not (and (fx> start-pos 0) (fx> keep-blks 0)))
-                                (fx<= r.plen s.tokens-per-block))
+                        (if (and (= r.spine-hash 0)
+                                 (or (not (and (fx> start-pos 0) (fx> keep-blks 0)))
+                                     (fx<= r.plen s.tokens-per-block)))
                           (lookup-subblock-prompt-prefix! s r now)
                           (values #f -1))))
             (cond
@@ -423,8 +425,20 @@
                        (set! r.seq (c-kont-seq-create s.arena max-blks))
                        (set! r.prefill-pos 0))))))
               (else
-               (set! r.seq (c-kont-seq-create s.arena max-blks))
-               (set! r.prefill-pos 0)))))
+               (let-values (((ext-seq ext-len)
+                             (if (= r.spine-hash 0)
+                               (lookup-subblock-prefix-extension! s r now)
+                               (values #f 0))))
+                 (if (and ext-seq (fx> ext-len 0))
+                   (begin
+                     (set! r.seq ext-seq)
+                     (set! r.prefill-pos ext-len)
+                     (set! r.ttl-hit? #t)
+                     (set! r.ttl-cached ext-len)
+                     (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
+                   (begin
+                     (set! r.seq (c-kont-seq-create s.arena max-blks))
+                     (set! r.prefill-pos 0))))))))
         (bind-contract-watch-facts! s r)))))
 
 ;; ============================================================================

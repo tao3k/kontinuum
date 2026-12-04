@@ -176,6 +176,40 @@ int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq) {
     return new_sid;
 }
 
+static _Atomic uint64_t g_ssm_inplace_borrows = 0ULL;
+
+uint64_t kont_arena_ssm_inplace_borrows(void) {
+    return atomic_load_explicit(&g_ssm_inplace_borrows, memory_order_relaxed);
+}
+
+int32_t kont_seq_ssm_is_sole_owner(const kont_seq_t *seq) {
+    if (!seq || !seq->arena || !seq->arena->ssm_pool || seq->ssm_slot_id < 0) return 0;
+    return (kont_slab_refcount(seq->arena->ssm_pool, seq->ssm_slot_id) == 1u) ? 1 : 0;
+}
+
+/* Stage XVIII: Move a sole-owner (`refcount == 1` pre-fork, hence `== 2` right after
+ * `kont_seq_fork(parent)`) decoupled SSM slot from `parent` onto speculative scratch
+ * `child` in O(1) — zero extra SSM slab allocation and zero 74.8 MiB CPU memcpy! */
+int32_t kont_seq_take_sole_ssm_slot(kont_seq_t *child, kont_seq_t *parent) {
+    if (!child || !parent || child == parent || !parent->arena || child->arena != parent->arena) return 0;
+    kont_arena_t *sp = parent->arena->ssm_pool;
+    if (!sp || parent->ssm_slot_id < 0 || child->ssm_slot_id != parent->ssm_slot_id) return 0;
+    if (kont_slab_refcount(sp, parent->ssm_slot_id) != 2u) return 0;
+    (void)kont_slab_release(sp, parent->ssm_slot_id);
+    parent->ssm_slot_id = -1;
+    atomic_fetch_add_explicit(&g_ssm_inplace_borrows, 1ULL, memory_order_relaxed);
+    return 1;
+}
+
+/* Stage XVIII: O(1) ownership move of a decoupled SSM slot (`dst` must hold no slot). */
+int32_t kont_seq_restore_ssm_slot(kont_seq_t *dst, kont_seq_t *src) {
+    if (!dst || !src || dst == src || !src->arena || dst->arena != src->arena) return 0;
+    if (!src->arena->ssm_pool || dst->ssm_slot_id >= 0 || src->ssm_slot_id < 0) return 0;
+    dst->ssm_slot_id = src->ssm_slot_id;
+    src->ssm_slot_id = -1;
+    return 1;
+}
+
 kont_seq_t *kont_seq_fork(kont_seq_t *parent) {
     if (!parent) return NULL;
     return kont_seq_fork_prefix(parent, parent->num_blocks);

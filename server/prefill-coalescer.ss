@@ -629,6 +629,26 @@
                     (let ((nt (c-kont-batch-result-token s.bctx-pf fin-row)))
                       (set! rr.spec-passes (fx+ rr.spec-passes 1))
                       (pin-ttl-fn s rr)
+                      ;; Stage XVIII: On tight decoupled SSM pools (`cap <= 7`), release any
+                      ;; redundant auto-seeded `(plen - 1)` sub-block spine with no active
+                      ;; Single-Flight waiter right before storing the full `(plen + first-tok)`
+                      ;; snapshot in `%sb-cache` — 1 slot (74.8 MiB) instead of 2 (149.6 MiB)!
+                      (when (and (= rr.spine-hash 0)
+                                 (not rr.verify-logits?)
+                                 (fx<= rr.plen s.tokens-per-block)
+                                 (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                                 (fx<= (c-kont-arena-ssm-capacity s.arena) 7)
+                                 (pair? rr.prefix-entries))
+                        (let* ((e0 (car rr.prefix-entries))
+                               (ph (and (pair? e0) (car e0)))
+                               (tl (and (pair? e0) (cdr e0))))
+                          (when (and (integer? ph) (> ph 0) (fixnum? tl) (fx= tl (fx- rr.plen 1))
+                                     (not (%has-sf-waiter-for? ph)))
+                            (hash-remove! *sf-transient-spines* ph)
+                            (let ((sp-ent (hash-get s.spine-seqs ph)))
+                              (when sp-ent
+                                (release-pinned-entry! s sp-ent #t)
+                                (hash-remove! s.spine-seqs ph))))))
                       (store-subblock-prompt-prefix! s rr nt eos)
                       (cond
                        ((req-cancelled-now? rr)

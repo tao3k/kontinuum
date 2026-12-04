@@ -354,6 +354,9 @@
          (req-unsat (make-vector num-reqs #f))
          (tmp-masks-vec (make-vector num-reqs '()))
          (scratches (make-vector num-reqs #f))
+         (borrowed-ssm (make-vector num-reqs #f))
+         (gpu-started? #f)
+         (any-borrowed? #f)
          (any-dfa? #f)
          (n-host-smp 0))
     (if (fx= num-reqs 0)
@@ -406,7 +409,9 @@
               (begin
                 ;; ── Pass 2: COW scratch forks + Cooperative Async GPU/CPU forward ──
                 (c-kont-batch-reset bctx)
-                (let ((stage-ok? #t))
+                (let ((stage-ok? #t)
+                      (dec-pool? (and (fx= (c-kont-model-state-kind model) 2)
+                                      (fx= (c-kont-model-ssm-decoupled model) 1))))
                   (let stg ((r 0))
                     (when (and stage-ok? (fx< r num-reqs))
                       (unless (vector-ref req-unsat r)
@@ -423,6 +428,11 @@
                             (set! stage-ok? #f)
                             (begin
                               (vector-set! scratches r sc)
+                              ;; Stage XVIII: O(1) sole-owner decoupled-SSM slot move-borrow
+                              ;; eliminates extra 74.8 MiB SSM slot alloc + CPU memcpy per wave!
+                              (when (and dec-pool? (fx= (c-kont-seq-take-sole-ssm-slot sc seq) 1))
+                                (vector-set! borrowed-ssm r #t)
+                                (set! any-borrowed? #t))
                               (let* ((m0 (vector-ref rmasks 0))
                                      (rc0 (if m0
                                             (c-kont-batch-push bctx sc cur-pos last-tok m0)
@@ -470,6 +480,7 @@
                                                   (ok-lp (fx+ r 1))))))))
                             (c-kont-batch-set-spec-ssm-capture bctx (if skip-tail? 2 1)))))
                       (when exec-ok?
+                        (set! gpu-started? #t)
                         (let* ((logits-mode (if any-dense-logits? 3 1))
                                ;; Stage XV (ADR-0066): uniform `'exec-batch` algebraic effect dispatch
                                ;; (zero embedded `if sliced else if async else sync` branches).
@@ -480,7 +491,7 @@
                           (unless (fx= ran total-rows)
                             (set! exec-ok? #f)))))
                     (if (not exec-ok?)
-                      -1
+                      (if (and gpu-started? any-borrowed?) -2 -1)
                       (begin
                         ;; ── Pass 3: Parallel Persistent-Pool Verification & COW Commit ──
                         (let* ((sv-min (smp-exec-cutoff 'spec-verify))
@@ -529,18 +540,24 @@
                                        (win-row (fx+ (s32vector-ref row-off r) (fx- acc 1))))
                                   (if (and decoupled-ssm? partial-blks? need-ssm-rewind?)
                                     ;; Cross-block decoupled-SSM partial fork clears `ssm_slot_id` to -1.
-                                    ;; Fork KV prefix first, release `sc` to recycle its SSM slot immediately
-                                    ;; (zero peak-slot increase), write exact `win_row` SSM state onto
-                                    ;; `committed`, then adopt atomically into `seq`.
-                                    (let ((committed (c-kont-seq-fork-prefix sc keep-blks)))
-                                      (if (not committed)
-                                        (set! commit-ok? #f)
+                                    ;; Stage XVIII: rewind in-place onto sole-owner `sc` (when partial acc),
+                                    ;; fork KV prefix `committed`, move `sc`'s slot straight into `committed`
+                                    ;; in O(1) (0 extra slots even for borrowed or full-acc partial forks!).
+                                    (let ((rewind-ok?
+                                           (or (fx= acc (fx+ 1 ew))
+                                               (fx> (c-kont-hybrid-ssm-commit-spec-row
+                                                      model sc win-blk bctx win-row) 0)))
+                                          (committed (c-kont-seq-fork-prefix sc keep-blks)))
+                                      (if (not (and rewind-ok? committed))
                                         (begin
+                                          (when committed (c-kont-seq-release-all committed))
+                                          (set! commit-ok? #f))
+                                        (begin
+                                          (c-kont-seq-restore-ssm-slot committed sc)
                                           (c-kont-seq-release-all sc)
                                           (vector-set! scratches r #f)
-                                          (unless (and (fx> (c-kont-hybrid-ssm-commit-spec-row
-                                                              model committed win-blk bctx win-row) 0)
-                                                       (not (fx= (c-kont-seq-adopt seq committed) 0)))
+                                          (vector-set! borrowed-ssm r #f)
+                                          (unless (not (fx= (c-kont-seq-adopt seq committed) 0))
                                             (c-kont-seq-release-all committed)
                                             (set! commit-ok? #f)))))
                                     (begin
@@ -552,15 +569,20 @@
                                         (if (%adopt-committed-fork! seq sc keep-blks)
                                           (begin
                                             (c-kont-seq-release-all sc)
-                                            (vector-set! scratches r #f))
+                                            (vector-set! scratches r #f)
+                                            (vector-set! borrowed-ssm r #f))
                                           (set! commit-ok? #f)))))))
                               (cm (fx+ r 1))))
-                          (if commit-ok? num-reqs -1)))))))))))
+                          (if commit-ok? num-reqs (if any-borrowed? -2 -1))))))))))))
           (lambda ()
             (let cl ((r 0))
               (when (fx< r num-reqs)
                 (let ((sc (vector-ref scratches r)))
                   (when sc
+                    (when (vector-ref borrowed-ssm r)
+                      (let ((seq (vector-ref (vector-ref descs-vec r) 0)))
+                        (when seq (c-kont-seq-restore-ssm-slot seq sc)))
+                      (vector-set! borrowed-ssm r #f))
                     (c-kont-seq-release-all sc)
                     (vector-set! scratches r #f)))
                 (for-each c-kont-bitset-destroy (vector-ref tmp-masks-vec r))

@@ -298,10 +298,15 @@
       (let-values (((k1 r1) (compute-coalesced-chunk-limit 4 4 #t #t 5 4608 256)))
         (check k1 => 2)
         (check r1 => 12))
-      ;; Strict 5.0 GB (5120 MiB), W=4 -> row cap 16 -> 3 reqs (15 rows) coalesce in 1 pass!
-      (let-values (((k2 r2) (compute-coalesced-chunk-limit 4 4 #t #t 5 5120 256)))
-        (check k2 => 3)
-        (check r2 => 16))
+      ;; Strict 5.0 GB (5120 MiB), W=4 -> row cap 16 -> raw max 3 reqs (15 rows);
+      ;; Stage XVIII balanced splitting (Lean Thm 4b) splits n=4 symmetrically as 2+2 (2x B=10),
+      ;; while n=3 stays full 3 reqs (15 rows) in 1 pass!
+      (let-values (((k2 r2) (compute-coalesced-chunk-limit 4 4 #t #t 5 5120 256))
+                   ((k2b r2b) (compute-coalesced-chunk-limit 3 4 #t #t 5 5120 256)))
+        (check k2 => 2)
+        (check r2 => 16)
+        (check k2b => 3)
+        (check r2b => 16))
       ;; Decoupled SSM free-slot bottleneck (only 1 free slot) clamps chunk to 1 safely!
       (let-values (((k3 _r3) (compute-coalesced-chunk-limit 4 4 #t #t 1 5120 256)))
         (check k3 => 1))

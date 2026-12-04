@@ -34,6 +34,7 @@
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/smp-spec-verify
+        :tao3k/kontinuum/server/self-spec-coalesced
         :tao3k/kontinuum/server/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)
@@ -509,4 +510,112 @@
             (check (c-kont-arena-ssm-live-slots a) => 0))
           (finally
             (reset-memory-governor!)
+            (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
+            (%destroy-env! tok m a eng bctx bctx-pf radix)))))
+
+    (test-case "5. Stage XVIII O(1) sole-owner SSM slot move-borrow, unified subblock cache & balanced R=4 chunking"
+      ;; 5a. Balanced chunk splitting + sole-owner SSM supply
+      (let-values (((cl1 _rc1) (compute-coalesced-chunk-limit 4 4 #t #t 1 5120 16 4))
+                   ((cl2 _rc2) (compute-coalesced-chunk-limit 4 4 #t #t 1 5120 16 0))
+                   ((cl3 _rc3) (compute-coalesced-chunk-limit 3 4 #t #t 0 5120 16 3)))
+        (check cl1 => 2)  ;; 4 reqs, raw-max=3 -> balanced 2+2 (2x B=10)!
+        (check cl2 => 1)  ;; 0 sole-owners, 1 free -> serial 1 (backward-compat Lean Thm 5)
+        (check cl3 => 3)) ;; 3 sole-owners, 0 free -> full B=15 coalesced!
+      ;; 5b. Sole-owner take/restore C ABI + 0-free-slot in-place speculative verification!
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 1 4)))
+        (try
+          (let* ((s0 (c-kont-seq-create a 4))
+                 (pv (encode-to-vector tok "abcdefgh"))
+                 (b0 (c-kont-arena-ssm-inplace-borrows)))
+            (c-kont-batch-reset bctx)
+            (c-kont-batch-push-unmasked bctx s0 0 (vector-ref pv 0))
+            (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+            (check (c-kont-arena-ssm-live-slots a) => 1) ;; 1/1 FULL — 0 free SSM slots!
+            (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
+            ;; Take & restore round-trip on sole owner
+            (let ((sc (c-kont-seq-fork s0)))
+              (check (c-kont-seq-ssm-is-sole-owner s0) => 0)
+              (check (c-kont-seq-take-sole-ssm-slot sc s0) => 1)
+              (check (c-kont-seq-ssm-is-sole-owner sc) => 1)
+              (check (> (c-kont-arena-ssm-inplace-borrows) b0) => #t)
+              (check (c-kont-seq-restore-ssm-slot s0 sc) => 1)
+              (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
+              (c-kont-seq-release-all sc))
+            ;; Shared sequence (refcount == 2 pre-fork) MUST refuse `take-sole-ssm-slot`
+            (let* ((alias (c-kont-seq-fork s0))
+                   (sc2   (c-kont-seq-fork s0)))
+              (check (c-kont-seq-take-sole-ssm-slot sc2 s0) => 0)
+              (c-kont-seq-release-all sc2)
+              (c-kont-seq-release-all alias))
+            (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
+            ;; Live `smp-exec-spec-wave-core!` with 0 FREE SSM SLOTS (`live=1, cap=1`),
+            ;; crossing a KV block boundary (`pos=2, w=3 -> pos=5` on `tpb=4`)!
+            (c-kont-batch-reset bctx)
+            (c-kont-batch-push-unmasked bctx s0 1 (vector-ref pv 1))
+            (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+            (let* ((drafts (s32vector (vector-ref pv 3) 99 99))
+                   (desc   (vector s0 2 (vector-ref pv 2) drafts 0 3 #f #f -1 '() #f #f 0))
+                   (ot (make-s32vector 8 0)) (oc (make-u32vector 1 0)) (ow (make-u32vector 1 0))
+                   (oh (make-u64vector 8 0)) (ol (make-f64vector 8 0.0))
+                   (tc (make-s32vector 8 0)) (ti (make-s32vector 8 0)) (tl (make-f64vector 8 0.0))
+                   (bb (c-kont-arena-ssm-inplace-borrows)))
+              (check (smp-exec-spec-wave-core!
+                       eng m bctx tok 8 32 (lambda (_t _b) 0) (vector desc)
+                       0 1 #f 8 ot oc ow oh ol tc ti tl 1)
+                     => 1)
+              (check (>= (u32vector-ref oc 0) 1) => #t)
+              (check (> (c-kont-arena-ssm-inplace-borrows) bb) => #t)
+              (check (c-kont-arena-ssm-live-slots a) => 1)
+              (check (c-kont-seq-ssm-is-sole-owner s0) => 1))
+            (c-kont-seq-release-all s0)
+            (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0))
+          (finally (%destroy-env! tok m a eng bctx bctx-pf radix))))
+      ;; 5c. Unified `%sb-cache` + `s.spine-seqs` single-slot dedup on `ssm-cap = 6` + full `plen` extension!
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 6 64)))
+        (try
+          (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
+          (let* ((p1  "abcdefghijkl")      ;; 12 tokens < 64
+                 (ext "abcdefghijklmno")   ;; 15 tokens extending ALL 12 tokens of p1!
+                 (other-scope (make-kv-scope "t-x" "w-x" "s-x" "1:0:1:4" "t-x|w-x|s-x|1:0:1:4" #t)))
+            (let-values (((r1 _pl1) (build-gen-req st "u1" p1 4 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f)))
+              (admit-req-single-flight! st r1)
+              (let lp ((act (list r1)))
+                (when (and (pair? act) (< (gen-req-prefill-pos r1) (gen-req-plen r1)))
+                  (let-values (((ents rows _any tkt act2)
+                                (stage-coalesced-prefill-wave! st act (lambda (_s _r _why) (void)))))
+                    (if tkt
+                      (lp (retire-coalesced-prefill-wave!
+                            st ents rows tkt act2 9999
+                            (lambda (_s _r _why) (void))
+                            (lambda (_s _r) (void))))
+                      (lp act2)))))
+              (reclaim-req-resources! r1))
+            ;; Redundant `(plen - 1)` spine MUST have been dropped -> ONLY 1 SSM slot held (in `%sb-cache`)!
+            (check (hash-length (server-state-spine-seqs st)) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 1)
+            ;; Exact repeat hits `%sb-cache` FIRST -> 0 prefill tokens (`prefill-pos == 12`, `decode-step == 1`)!
+            (let-values (((r2 _pl2) (build-gen-req st "u2" p1 4 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f)))
+              (admit-req! st r2)
+              (check (gen-req-prefill-pos r2) => 12)
+              (check (gen-req-decode-step r2) => 1)
+              (check (gen-req-ttl-cached r2) => 12)
+              (reclaim-req-resources! r2))
+            ;; Multi-turn extension hits `lookup-subblock-prefix-extension!` -> reuses ALL 12 tokens!
+            (let-values (((r3 _pl3) (build-gen-req st "u3" ext 4 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f)))
+              (admit-req! st r3)
+              (check (gen-req-prefill-pos r3) => 12)
+              (check (gen-req-ttl-cached r3) => 12)
+              (reclaim-req-resources! r3))
+            ;; Cross-tenant request MUST NOT hit exact or extension entry
+            (let-values (((r4 _pl4) (build-gen-req st "u4" ext 4 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f
+                                                   #f #f '() #f 0 other-scope)))
+              (admit-req! st r4)
+              (check (gen-req-ttl-cached r4) => 0)
+              (reclaim-req-resources! r4))
+            (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
+            (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0))
+          (finally
+            (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
             (%destroy-env! tok m a eng bctx bctx-pf radix)))))))
