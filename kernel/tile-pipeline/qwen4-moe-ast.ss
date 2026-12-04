@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 3B + Phase 5 (Track 2): Single-Source Pure `compiler/abi/c/tree` CST
+;;; ADR-0073 Phase 3B + Phase 5 + Phase 6 (Track 2): Single-Source Pure `compiler/abi/c/tree` CST
 ;;; Apple Silicon Metal Kernel Family for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`):
-;;;   Zero hand-written MSL strings — all 9 kernels are authored purely via
-;;;   `compiler/abi/gpu-dsl` -> `compiler/abi/c/tree` CST, verified Audit0ULP-clean
-;;;   and strictly <= 16 KiB static threadgroup SRAM:
+;;;   Zero hand-written MSL strings — all 16 kernels (9 core + 7 layer-fusion from
+;;;   `qwen4-moe-layer-ast.ss`) are authored purely via `compiler/abi/gpu-dsl` ->
+;;;   `compiler/abi/c/tree` CST, verified Audit0ULP-clean and <= 16 KiB static TG SRAM:
 ;;;     1. `kont_msl_qwen4_rmsnorm_zc_f32`         (32 B SRAM, 256t zero-centered Group-RMSNorm)
 ;;;     2. `kont_msl_qwen4_hc_pre_mix_f32`         (2096 B SRAM, 256t 4-stream HC pre-mix + alpha)
 ;;;     3. `kont_msl_qwen4_hc_post_inject_f32`     (0 B SRAM, 1D 4-stream HC residual post-inject)
@@ -25,9 +25,11 @@
         "./msl-staging.ss"
         "./cross-backend-ast.ss"
         "./shader-bundle-core.ss"
-        "./c4-tile.ss")
+        "./c4-tile.ss"
+        "./qwen4-moe-layer-ast.ss")
 
-(export stage-msl-qwen4-rmsnorm-zc
+(export (import: "./qwen4-moe-layer-ast.ss")
+        stage-msl-qwen4-rmsnorm-zc
         stage-msl-qwen4-hc-pre-mix
         stage-msl-qwen4-hc-post-inject
         stage-msl-qwen4-qsa-compress-block
@@ -603,16 +605,18 @@
 ;;; =========================================================================
 
 (def (stage-msl-qwen4-moe-suite) => :list
-  (list
-    (stage-msl-qwen4-rmsnorm-zc)
-    (stage-msl-qwen4-hc-pre-mix)
-    (stage-msl-qwen4-hc-post-inject)
-    (stage-msl-qwen4-qsa-compress-block)
-    (stage-msl-qwen4-qsa-index-score)
-    (stage-msl-qwen4-ple-gather-bf16)
-    (stage-msl-qwen4-quant-matvec)
-    (stage-msl-qwen4-moe-gate-up-silu)
-    (stage-msl-qwen4-moe-down-accum)))
+  (append
+    (list
+      (stage-msl-qwen4-rmsnorm-zc)
+      (stage-msl-qwen4-hc-pre-mix)
+      (stage-msl-qwen4-hc-post-inject)
+      (stage-msl-qwen4-qsa-compress-block)
+      (stage-msl-qwen4-qsa-index-score)
+      (stage-msl-qwen4-ple-gather-bf16)
+      (stage-msl-qwen4-quant-matvec)
+      (stage-msl-qwen4-moe-gate-up-silu)
+      (stage-msl-qwen4-moe-down-accum))
+    (qwen4-moe-layer-tile-specs)))
 
 (def (emit-qwen4-moe-bundle)
   (let ((ks (stage-msl-qwen4-moe-suite)))

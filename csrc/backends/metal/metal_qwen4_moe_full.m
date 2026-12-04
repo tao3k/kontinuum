@@ -174,6 +174,7 @@ static int q4_name_is_gpu_resident_weight(const char *name) {
                     strstr(name, "hyper_connection_mixer.") || strstr(name, ".q_norm.weight") ||
                     strstr(name, ".k_norm.weight") || strstr(name, ".index_q_ln.weight") ||
                     strstr(name, ".index_k_ln.weight") || strstr(name, "mtp.norm_") ||
+                    strstr(name, ".linear_attn.") || strstr(name, ".shared_expert_gate.weight") ||
                     strstr(name, "_proj.weight") || strstr(name, ".proj.weight") ||
                     strstr(name, ".router.weight") || strstr(name, "lm_head.weight") ||
                     strstr(name, "mtp.fc.weight"));
@@ -244,7 +245,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
             kont_metal_qwen4_ext_destroy(ext);
             return NULL;
         }
-        kont_metal_qwen4_quant_init(ext, qm);
+        kont_metal_qwen4_quant_init(ext, qm); kont_metal_qwen4_layer_init(ext, qm);
         return ext;
     }
 }
@@ -252,7 +253,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
 void kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext) {
     if (!ext) return;
     @autoreleasepool {
-        kont_metal_qwen4_quant_destroy(ext);
+        kont_metal_qwen4_layer_destroy(ext); kont_metal_qwen4_quant_destroy(ext);
         if (ext->w_bufs) {
             for (uint32_t i = 0u; i < ext->w_buf_count; ++i) ext->w_bufs[i] = nil;
             free(ext->w_bufs);
@@ -493,6 +494,18 @@ static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *q_gate, c
                                             q_down, f_down, x_H, top_ids, top_w, E, top_k, H, F_e, out_H);
 }
 
+static int32_t qwen4_metal_gdn_layer_cb(const kont_qwen4_gdn_desc_t *d, float *S, float *c, const float *x, float *o) {
+    return kont_metal_qwen4_gdn_layer_exec(t_active_q4_ext, d, S, c, x, o);
+}
+static int32_t qwen4_metal_qsa_attn_cb(const float *qg, const float *kc, const float *vc, const uint32_t *sel,
+                                       uint32_t n_sel, uint32_t vlen, uint32_t nq, uint32_t nkv, uint32_t hd,
+                                       const kont_qwen4_quant_mat_t *q_o, const float *w_o, uint32_t H, float *o) {
+    return kont_metal_qwen4_qsa_sparse_attn_exec(t_active_q4_ext, qg, kc, vc, sel, n_sel, vlen, nq, nkv, hd, q_o, w_o, H, o);
+}
+static int32_t qwen4_metal_moe_full_cb(const kont_qwen4_moe_desc_t *d, const float *x, float *o) {
+    return kont_metal_qwen4_moe_full_exec(t_active_q4_ext, d, x, o);
+}
+
 static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .rmsnorm_zc         = qwen4_metal_rmsnorm_zc_cb,
     .hc_pre_mix         = qwen4_metal_hc_pre_mix_cb,
@@ -502,12 +515,21 @@ static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .ple_gather_bf16    = qwen4_metal_ple_gather_cb,
     .quant_matvec_slice = qwen4_metal_quant_matvec_cb,
     .moe_routed_experts = qwen4_metal_moe_routed_cb,
+    .gdn_layer_fused    = qwen4_metal_gdn_layer_cb,
+    .qsa_sparse_attn    = qwen4_metal_qsa_attn_cb,
+    .moe_full_fused     = qwen4_metal_moe_full_cb,
 };
 
 int32_t kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *model, kont_qwen4_session_t *sess,
                                           int32_t token_id, float *out_hidden_H, float *out_logits_V) {
     if (!kont_qwen4_metal_get_ctx()) return -1;
     return kont_qwen4_forward_step_accel_f32(model, sess, token_id, &k_q4_metal_ops, out_hidden_H, out_logits_V);
+}
+int32_t kont_metal_qwen4_forward_step_with_ext(kont_metal_qwen4_ext_t *ext, kont_qwen4_model_t *m,
+                                               kont_qwen4_session_t *s, int32_t tok, float *hid, float *logits) {
+    kont_metal_qwen4_ext_t *prev = t_active_q4_ext; t_active_q4_ext = ext;
+    const int32_t r = kont_qwen4_forward_step_metal_f32(m, s, tok, hid, logits);
+    t_active_q4_ext = prev; return r;
 }
 
 /* ---- Direct Main-Engine Metal Slot Submission for `qwen4_moe` ---- */
@@ -675,13 +697,14 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
         /* Prove resident GPU buffer hits > 0, quantized GEMV + fused MoE dispatches > 0,
          * and steady-state per-step allocs == 0. */
         if (ok) {
-            uint64_t hits = 0ULL, allocs = 0ULL, qmv = 0ULL, moe_f = 0ULL;
+            uint64_t hits = 0ULL, allocs = 0ULL, qmv = 0ULL, moe_f = 0ULL, gdn_f = 0ULL, qsa_f = 0ULL, moe_ff = 0ULL;
             kont_metal_qwen4_ext_stats(ext, &hits, &allocs, NULL);
             kont_metal_qwen4_ext_quant_stats(ext, &qmv, &moe_f, NULL);
-            if (hits == 0ULL || allocs != 0ULL || qmv == 0ULL || moe_f == 0ULL) {
-                fprintf(stderr, "[qwen4_metal_full] resident/quant cache fail: hits=%llu allocs=%llu qmv=%llu moe=%llu\n",
-                        (unsigned long long)hits, (unsigned long long)allocs,
-                        (unsigned long long)qmv, (unsigned long long)moe_f);
+            kont_metal_qwen4_ext_layer_stats(ext, &gdn_f, &qsa_f, &moe_ff);
+            if (hits == 0ULL || allocs != 0ULL || qmv == 0ULL || moe_f == 0ULL || !gdn_f || !qsa_f || !moe_ff) {
+                fprintf(stderr, "[qwen4_metal_full] cache/fuse fail: hits=%llu allocs=%llu qmv=%llu moe=%llu gdn=%llu qsa=%llu mff=%llu\n",
+                        (unsigned long long)hits, (unsigned long long)allocs, (unsigned long long)qmv,
+                        (unsigned long long)moe_f, (unsigned long long)gdn_f, (unsigned long long)qsa_f, (unsigned long long)moe_ff);
                 ok = 0;
             }
         }
@@ -762,6 +785,7 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
         kont_qwen4_session_destroy(sess_gpu1);
         kont_qwen4_session_destroy(sess_gpu2);
         kont_qwen4_model_destroy(m);
+        if (ok && !kont_metal_qwen4_verify_gguf_zerocopy_and_layer_fuse()) ok = 0;
         return ok ? 1 : 0;
     }
 }

@@ -64,7 +64,7 @@ generate-metal-shaders: prepare-store
     fi; \
     if group_stale mla \
       "$gen_dir/shaders_mla_moe.gen.h $gen_dir/shaders_moe_router.gen.h $gen_dir/shaders_mla_amx.gen.h $gen_dir/shaders_moe_fused.gen.h $gen_dir/shaders_qwen4_moe.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen4-moe-ast.ss $root/kernel/tile-pipeline/c4-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss"; then \
+      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen4-moe-ast.ss $root/kernel/tile-pipeline/qwen4-moe-layer-ast.ss $root/kernel/tile-pipeline/c4-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss"; then \
       need_groups="${need_groups}mla"$'\n'; \
     fi; \
     if [ -n "$(printf '%s' "$need_groups" | sed '/^$/d')" ]; then \

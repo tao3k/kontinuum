@@ -47,6 +47,13 @@ typedef struct {
     uint64_t down_byte_off;
     uint32_t H, F_e, top_k, down_dtype, down_row_stride, _p0;
 } kont_qwen4_moe_down_params_t;
+typedef struct { uint32_t qkv_d, ck, _p0, _p1; } kont_qwen4_gdn_conv_params_t;
+typedef struct { uint32_t nk, dk; float eps; uint32_t _p0; } kont_qwen4_gdn_l2_params_t;
+typedef struct { uint32_t nk, nv, dk; float eps; } kont_qwen4_gdn_rec_params_t;
+typedef struct { uint32_t nq, nkv, hd, n_sel; float scale; uint32_t _p0, _p1, _p2; } kont_qwen4_qsa_attn_params_t;
+typedef struct { uint32_t E, K, _p0, _p1; } kont_qwen4_moe_router_params_t;
+typedef struct { uint32_t N, _p0, _p1, _p2; } kont_qwen4_silu_mul_params_t;
+typedef struct { uint32_t H, _p0, _p1, _p2; } kont_qwen4_moe_shared_accum_params_t;
 
 typedef struct {
     id<MTLDevice>               device;
@@ -60,6 +67,13 @@ typedef struct {
     id<MTLComputePipelineState> pso_quant_matvec;
     id<MTLComputePipelineState> pso_moe_gate_up_silu;
     id<MTLComputePipelineState> pso_moe_down_accum;
+    id<MTLComputePipelineState> pso_gdn_conv_silu;
+    id<MTLComputePipelineState> pso_gdn_l2norm;
+    id<MTLComputePipelineState> pso_gdn_recurrence;
+    id<MTLComputePipelineState> pso_qsa_sparse_attn;
+    id<MTLComputePipelineState> pso_moe_router_topk;
+    id<MTLComputePipelineState> pso_silu_mul;
+    id<MTLComputePipelineState> pso_moe_shared_accum;
     int                         ready;
 } kont_qwen4_metal_ctx_t;
 
@@ -121,6 +135,15 @@ typedef struct kont_metal_qwen4_ext {
     uint64_t                 per_step_buf_allocs;
     uint64_t                 gpu_quant_matvec_dispatches;
     uint64_t                 gpu_moe_fused_dispatches;
+    id<MTLBuffer>            buf_gdn_qkv, buf_gdn_z, buf_gdn_a, buf_gdn_b, buf_gdn_S, buf_gdn_conv, buf_gdn_y;
+    size_t                   cap_gdn_qkv, cap_gdn_z, cap_gdn_a, cap_gdn_b, cap_gdn_S, cap_gdn_conv, cap_gdn_y;
+    id<MTLBuffer>            buf_qsa_qg, buf_qsa_kc, buf_qsa_vc, buf_qsa_sel, buf_qsa_acc;
+    size_t                   cap_qsa_qg, cap_qsa_kc, cap_qsa_vc, cap_qsa_sel, cap_qsa_acc;
+    id<MTLBuffer>            buf_moe_pr, buf_sh_g, buf_sh_u, buf_sh_ey;
+    size_t                   cap_moe_pr, cap_sh_g, cap_sh_u, cap_sh_ey;
+    uint64_t                 gpu_gdn_fused_dispatches;
+    uint64_t                 gpu_qsa_attn_fused_dispatches;
+    uint64_t                 gpu_moe_full_fused_dispatches;
 } kont_metal_qwen4_ext_t;
 
 kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, struct kont_qwen4_model *qm);
@@ -147,6 +170,52 @@ int32_t                 kont_metal_qwen4_moe_routed_exec(kont_metal_qwen4_ext_t 
 void                    kont_metal_qwen4_ext_quant_stats(const kont_metal_qwen4_ext_t *ext,
                                                          uint64_t *out_quant_mv, uint64_t *out_moe_fused,
                                                          uint8_t *out_gguf_zero_copy);
+int                     kont_metal_qwen4_resolve_weight(kont_metal_qwen4_ext_t *ext,
+                                                        const kont_qwen4_quant_mat_t *qmat,
+                                                        const float *f32_w, uint32_t total_rows, uint32_t K,
+                                                        id<MTLBuffer> __strong *out_buf, uint64_t *out_byte_off,
+                                                        uint32_t *out_dtype, uint32_t *out_row_stride);
+id<MTLBuffer>           kont_metal_qwen4_ensure_scratch(kont_metal_qwen4_ext_t *ext,
+                                                        id<MTLBuffer> __strong *slot, size_t *cap,
+                                                        size_t need_bytes, int count_alloc);
+void                    kont_metal_qwen4_encode_quant_matvec(id<MTLComputeCommandEncoder> enc,
+                                                             const kont_qwen4_metal_ctx_t *ctx,
+                                                             id<MTLBuffer> w_buf, uint64_t w_off, uint32_t row_off,
+                                                             uint32_t N, uint32_t K, uint32_t dtype, uint32_t row_stride,
+                                                             id<MTLBuffer> bx, id<MTLBuffer> bout);
+void                    kont_metal_qwen4_encode_moe_gate_up(id<MTLComputeCommandEncoder> enc,
+                                                            const kont_qwen4_metal_ctx_t *ctx,
+                                                            id<MTLBuffer> bg, uint64_t og, uint32_t dg, uint32_t sg,
+                                                            id<MTLBuffer> bu, uint64_t ou, uint32_t du, uint32_t su,
+                                                            id<MTLBuffer> bx, id<MTLBuffer> bids, id<MTLBuffer> bact,
+                                                            uint32_t H, uint32_t F_e, uint32_t top_k);
+void                    kont_metal_qwen4_encode_moe_down(id<MTLComputeCommandEncoder> enc,
+                                                         const kont_qwen4_metal_ctx_t *ctx,
+                                                         id<MTLBuffer> bd, uint64_t od, uint32_t dd, uint32_t sd,
+                                                         id<MTLBuffer> bact, id<MTLBuffer> bids, id<MTLBuffer> bw,
+                                                         id<MTLBuffer> bout, uint32_t H, uint32_t F_e, uint32_t top_k);
+void                    kont_metal_qwen4_layer_init(kont_metal_qwen4_ext_t *ext, kont_qwen4_model_t *qm);
+void                    kont_metal_qwen4_layer_destroy(kont_metal_qwen4_ext_t *ext);
+void                    kont_metal_qwen4_ext_layer_stats(const kont_metal_qwen4_ext_t *ext,
+                                                         uint64_t *out_gdn, uint64_t *out_qsa,
+                                                         uint64_t *out_moe_full);
+int32_t                 kont_metal_qwen4_gdn_layer_exec(kont_metal_qwen4_ext_t *ext,
+                                                        const kont_qwen4_gdn_desc_t *desc,
+                                                        float *S_all, float *conv_buf,
+                                                        const float *x_H, float *out_H);
+int32_t                 kont_metal_qwen4_qsa_sparse_attn_exec(kont_metal_qwen4_ext_t *ext,
+                                                              const float *qg_2qd, const float *kc, const float *vc,
+                                                              const uint32_t *sel, uint32_t n_sel, uint32_t vlen,
+                                                              uint32_t nq, uint32_t nkv, uint32_t hd,
+                                                              const kont_qwen4_quant_mat_t *q_o, const float *w_o,
+                                                              uint32_t H, float *out_H);
+int32_t                 kont_metal_qwen4_moe_full_exec(kont_metal_qwen4_ext_t *ext,
+                                                       const kont_qwen4_moe_desc_t *desc,
+                                                       const float *x_H, float *out_H);
+int32_t                 kont_metal_qwen4_verify_gguf_zerocopy_and_layer_fuse(void);
+int32_t                 kont_metal_qwen4_forward_step_with_ext(kont_metal_qwen4_ext_t *ext,
+                                                               kont_qwen4_model_t *m, kont_qwen4_session_t *s,
+                                                               int32_t tok, float *hid, float *logits);
 
 static inline id<MTLBuffer> qwen4_buf_from(id<MTLDevice> dev, const void *src, size_t bytes) {
     return [dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];

@@ -44,10 +44,10 @@ static uint32_t q4_row_stride_bytes(uint32_t dtype, uint32_t K) {
     }
 }
 
-static id<MTLBuffer> q4_quant_ensure_scratch(kont_metal_qwen4_ext_t *ext,
-                                             id<MTLBuffer> __strong *slot,
-                                             size_t *cap, size_t need_bytes,
-                                             int count_alloc) {
+id<MTLBuffer> kont_metal_qwen4_ensure_scratch(kont_metal_qwen4_ext_t *ext,
+                                              id<MTLBuffer> __strong *slot,
+                                              size_t *cap, size_t need_bytes,
+                                              int count_alloc) {
     if (!ext || !ext->device || !slot || !cap || need_bytes == 0u) return nil;
     if (*slot && *cap >= need_bytes) return *slot;
     size_t nc = (*cap > 0u) ? *cap : 256u;
@@ -126,11 +126,11 @@ void kont_metal_qwen4_quant_init(kont_metal_qwen4_ext_t *ext, kont_qwen4_model_t
         const size_t act_elems = q4_max_sz(top_k * mf, 16u);
         const size_t tk_elems  = q4_max_sz(top_k, 16u);
 
-        (void)q4_quant_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   max_k * sizeof(float), 0);
-        (void)q4_quant_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, max_n * sizeof(float), 0);
-        (void)q4_quant_ensure_scratch(ext, &ext->buf_moe_act, &ext->cap_moe_act, act_elems * sizeof(float), 0);
-        (void)q4_quant_ensure_scratch(ext, &ext->buf_moe_ids, &ext->cap_moe_ids, tk_elems * sizeof(uint32_t), 0);
-        (void)q4_quant_ensure_scratch(ext, &ext->buf_moe_w,   &ext->cap_moe_w,   tk_elems * sizeof(float), 0);
+        (void)kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   max_k * sizeof(float), 0);
+        (void)kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, max_n * sizeof(float), 0);
+        (void)kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_act, &ext->cap_moe_act, act_elems * sizeof(float), 0);
+        (void)kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_ids, &ext->cap_moe_ids, tk_elems * sizeof(uint32_t), 0);
+        (void)kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_w,   &ext->cap_moe_w,   tk_elems * sizeof(float), 0);
     }
 }
 
@@ -166,14 +166,14 @@ void kont_metal_qwen4_ext_quant_stats(const kont_metal_qwen4_ext_t *ext,
  * 3. O(1) Zero-Copy `mmap` / Resident Weight Buffer Resolution
  * ========================================================================= */
 
-static int q4_resolve_weight_buf(kont_metal_qwen4_ext_t *ext,
-                                 const kont_qwen4_quant_mat_t *qmat,
-                                 const float *f32_w,
-                                 uint32_t min_rows, uint32_t K,
-                                 id<MTLBuffer> __strong *out_buf,
-                                 uint64_t *out_byte_off,
-                                 uint32_t *out_dtype,
-                                 uint32_t *out_row_stride) {
+int kont_metal_qwen4_resolve_weight(kont_metal_qwen4_ext_t *ext,
+                                    const kont_qwen4_quant_mat_t *qmat,
+                                    const float *f32_w,
+                                    uint32_t min_rows, uint32_t K,
+                                    id<MTLBuffer> __strong *out_buf,
+                                    uint64_t *out_byte_off,
+                                    uint32_t *out_dtype,
+                                    uint32_t *out_row_stride) {
     if (!ext || min_rows == 0u || K == 0u || !out_buf || !out_byte_off || !out_dtype || !out_row_stride)
         return 0;
 
@@ -224,8 +224,53 @@ static int q4_resolve_weight_buf(kont_metal_qwen4_ext_t *ext,
 }
 
 /* =========================================================================
- * 4. GPU Quantized Linear GEMV & Single-CB Fused Top-K Routed MoE Dispatch
+ * 4. Reusable Compute-Encoder Helpers + Single-CB Dispatchers
  * ========================================================================= */
+
+void kont_metal_qwen4_encode_quant_matvec(id<MTLComputeCommandEncoder> enc,
+                                          const kont_qwen4_metal_ctx_t *ctx,
+                                          id<MTLBuffer> w_buf, uint64_t w_off, uint32_t row_off,
+                                          uint32_t N, uint32_t K, uint32_t dtype, uint32_t row_stride,
+                                          id<MTLBuffer> bx, id<MTLBuffer> bout) {
+    kont_qwen4_quant_matvec_params_t p = { w_off, row_off, N, K, dtype, row_stride, 0u };
+    qwen4_encode_3buf(enc, ctx->pso_quant_matvec, w_buf, bx, bout, &p, sizeof(p),
+                      MTLSizeMake((N + 3u) / 4u, 1, 1), MTLSizeMake(128, 1, 1));
+}
+
+void kont_metal_qwen4_encode_moe_gate_up(id<MTLComputeCommandEncoder> enc,
+                                         const kont_qwen4_metal_ctx_t *ctx,
+                                         id<MTLBuffer> bg, uint64_t og, uint32_t dg, uint32_t sg,
+                                         id<MTLBuffer> bu, uint64_t ou, uint32_t du, uint32_t su,
+                                         id<MTLBuffer> bx, id<MTLBuffer> bids, id<MTLBuffer> bact,
+                                         uint32_t H, uint32_t F_e, uint32_t top_k) {
+    kont_qwen4_moe_gate_up_params_t p_gu = { og, ou, H, F_e, top_k, dg, du, sg, su, 0u };
+    [enc setComputePipelineState:ctx->pso_moe_gate_up_silu];
+    [enc setBuffer:bg   offset:0 atIndex:0];
+    [enc setBuffer:bu   offset:0 atIndex:1];
+    [enc setBuffer:bx   offset:0 atIndex:2];
+    [enc setBuffer:bids offset:0 atIndex:3];
+    [enc setBuffer:bact offset:0 atIndex:4];
+    [enc setBytes:&p_gu length:sizeof(p_gu) atIndex:5];
+    [enc dispatchThreadgroups:MTLSizeMake((F_e + 3u) / 4u, top_k, 1)
+        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+}
+
+void kont_metal_qwen4_encode_moe_down(id<MTLComputeCommandEncoder> enc,
+                                      const kont_qwen4_metal_ctx_t *ctx,
+                                      id<MTLBuffer> bd, uint64_t od, uint32_t dd, uint32_t sd,
+                                      id<MTLBuffer> bact, id<MTLBuffer> bids, id<MTLBuffer> bw,
+                                      id<MTLBuffer> bout, uint32_t H, uint32_t F_e, uint32_t top_k) {
+    kont_qwen4_moe_down_params_t p_dn = { od, H, F_e, top_k, dd, sd, 0u };
+    [enc setComputePipelineState:ctx->pso_moe_down_accum];
+    [enc setBuffer:bd   offset:0 atIndex:0];
+    [enc setBuffer:bact offset:0 atIndex:1];
+    [enc setBuffer:bids offset:0 atIndex:2];
+    [enc setBuffer:bw   offset:0 atIndex:3];
+    [enc setBuffer:bout offset:0 atIndex:4];
+    [enc setBytes:&p_dn length:sizeof(p_dn) atIndex:5];
+    [enc dispatchThreadgroups:MTLSizeMake((H + 3u) / 4u, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+}
 
 int32_t kont_metal_qwen4_quant_matvec_exec(kont_metal_qwen4_ext_t *ext,
                                            const kont_qwen4_quant_mat_t *qmat,
@@ -243,25 +288,24 @@ int32_t kont_metal_qwen4_quant_matvec_exec(kont_metal_qwen4_ext_t *ext,
         id<MTLBuffer> bw = nil;
         uint64_t w_byte_off = 0ULL;
         uint32_t dtype = 0u, row_stride = 0u;
-        if (!q4_resolve_weight_buf(ext, qmat, f32_w, row_off + N, K,
-                                   &bw, &w_byte_off, &dtype, &row_stride)) {
+        if (!kont_metal_qwen4_resolve_weight(ext, qmat, f32_w, row_off + N, K,
+                                             &bw, &w_byte_off, &dtype, &row_stride)) {
             return 0;
         }
 
         const size_t x_bytes   = (size_t)K * sizeof(float);
         const size_t out_bytes = (size_t)N * sizeof(float);
-        id<MTLBuffer> bx = q4_quant_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   x_bytes,   1);
-        id<MTLBuffer> bo = q4_quant_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, out_bytes, 1);
+        id<MTLBuffer> bx = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   x_bytes,   1);
+        id<MTLBuffer> bo = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, out_bytes, 1);
         if (!bx || !bo) return 0;
 
         memcpy(bx.contents, x, x_bytes);
-        kont_qwen4_quant_matvec_params_t p = {
-            w_byte_off, row_off, N, K, dtype, row_stride, 0u
-        };
-        if (!qwen4_dispatch_3buf(ctx, ctx->pso_quant_matvec, bw, bx, bo, &p, sizeof(p),
-                                 MTLSizeMake((N + 3u) / 4u, 1, 1), MTLSizeMake(128, 1, 1))) {
-            return 0;
-        }
+        id<MTLCommandBuffer> cb = [ctx->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = cb ? [cb computeCommandEncoder] : nil;
+        if (!cb || !enc) return 0;
+        kont_metal_qwen4_encode_quant_matvec(enc, ctx, bw, w_byte_off, row_off, N, K, dtype, row_stride, bx, bo);
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return 0;
         memcpy(out, bo.contents, out_bytes);
         (void)__atomic_add_fetch(&ext->gpu_quant_matvec_dispatches, 1ULL, __ATOMIC_RELAXED);
         return 1;
@@ -296,12 +340,12 @@ int32_t kont_metal_qwen4_moe_routed_exec(kont_metal_qwen4_ext_t *ext,
         uint32_t gate_dt = 0u, up_dt = 0u, down_dt = 0u;
         uint32_t gate_rs = 0u, up_rs = 0u, down_rs = 0u;
 
-        if (!q4_resolve_weight_buf(ext, q_gate, f_gate, E * F_e, H,
-                                   &bgate, &gate_off, &gate_dt, &gate_rs) ||
-            !q4_resolve_weight_buf(ext, q_up, f_up, E * F_e, H,
-                                   &bup, &up_off, &up_dt, &up_rs) ||
-            !q4_resolve_weight_buf(ext, q_down, f_down, E * H, F_e,
-                                   &bdown, &down_off, &down_dt, &down_rs)) {
+        if (!kont_metal_qwen4_resolve_weight(ext, q_gate, f_gate, E * F_e, H,
+                                             &bgate, &gate_off, &gate_dt, &gate_rs) ||
+            !kont_metal_qwen4_resolve_weight(ext, q_up, f_up, E * F_e, H,
+                                             &bup, &up_off, &up_dt, &up_rs) ||
+            !kont_metal_qwen4_resolve_weight(ext, q_down, f_down, E * H, F_e,
+                                             &bdown, &down_off, &down_dt, &down_rs)) {
             return 0;
         }
 
@@ -310,55 +354,28 @@ int32_t kont_metal_qwen4_moe_routed_exec(kont_metal_qwen4_ext_t *ext,
         const size_t ids_bytes = (size_t)top_k * sizeof(uint32_t);
         const size_t w_bytes   = (size_t)top_k * sizeof(float);
 
-        id<MTLBuffer> bx     = q4_quant_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   h_bytes,   1);
-        id<MTLBuffer> bo     = q4_quant_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, h_bytes,   1);
-        id<MTLBuffer> bact   = q4_quant_ensure_scratch(ext, &ext->buf_moe_act, &ext->cap_moe_act, act_bytes, 1);
-        id<MTLBuffer> bids   = q4_quant_ensure_scratch(ext, &ext->buf_moe_ids, &ext->cap_moe_ids, ids_bytes, 1);
-        id<MTLBuffer> bw_top = q4_quant_ensure_scratch(ext, &ext->buf_moe_w,   &ext->cap_moe_w,   w_bytes,   1);
+        id<MTLBuffer> bx     = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_x,   &ext->cap_lin_x,   h_bytes,   1);
+        id<MTLBuffer> bo     = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_lin_out, &ext->cap_lin_out, h_bytes,   1);
+        id<MTLBuffer> bact   = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_act, &ext->cap_moe_act, act_bytes, 1);
+        id<MTLBuffer> bids   = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_ids, &ext->cap_moe_ids, ids_bytes, 1);
+        id<MTLBuffer> bw_top = kont_metal_qwen4_ensure_scratch(ext, &ext->buf_moe_w,   &ext->cap_moe_w,   w_bytes,   1);
         if (!bx || !bo || !bact || !bids || !bw_top) return 0;
 
         memcpy(bx.contents, x_H, h_bytes);
         memcpy(bids.contents, top_ids, ids_bytes);
         memcpy(bw_top.contents, top_w, w_bytes);
 
-        kont_qwen4_moe_gate_up_params_t p_gu = {
-            gate_off, up_off, H, F_e, top_k, gate_dt, up_dt, gate_rs, up_rs, 0u
-        };
-        kont_qwen4_moe_down_params_t p_dn = {
-            down_off, H, F_e, top_k, down_dt, down_rs, 0u
-        };
-
-        /* Execute ALL top_k routed experts (Gate*Up SiLU -> Down Weighted Accum)
-         * in ONE single Metal CommandBuffer with zero inter-expert CPU sync. */
         id<MTLCommandBuffer> cb = [ctx->queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = cb ? [cb computeCommandEncoder] : nil;
         if (!cb || !enc) return 0;
 
-        [enc setComputePipelineState:ctx->pso_moe_gate_up_silu];
-        [enc setBuffer:bgate offset:0 atIndex:0];
-        [enc setBuffer:bup   offset:0 atIndex:1];
-        [enc setBuffer:bx    offset:0 atIndex:2];
-        [enc setBuffer:bids  offset:0 atIndex:3];
-        [enc setBuffer:bact  offset:0 atIndex:4];
-        [enc setBytes:&p_gu length:sizeof(p_gu) atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake((F_e + 3u) / 4u, top_k, 1)
-            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-
+        kont_metal_qwen4_encode_moe_gate_up(enc, ctx, bgate, gate_off, gate_dt, gate_rs,
+                                            bup, up_off, up_dt, up_rs, bx, bids, bact, H, F_e, top_k);
         [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+        kont_metal_qwen4_encode_moe_down(enc, ctx, bdown, down_off, down_dt, down_rs,
+                                         bact, bids, bw_top, bo, H, F_e, top_k);
 
-        [enc setComputePipelineState:ctx->pso_moe_down_accum];
-        [enc setBuffer:bdown  offset:0 atIndex:0];
-        [enc setBuffer:bact   offset:0 atIndex:1];
-        [enc setBuffer:bids   offset:0 atIndex:2];
-        [enc setBuffer:bw_top offset:0 atIndex:3];
-        [enc setBuffer:bo     offset:0 atIndex:4];
-        [enc setBytes:&p_dn length:sizeof(p_dn) atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake((H + 3u) / 4u, 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-
-        [enc endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return 0;
 
         memcpy(out_H, bo.contents, h_bytes);

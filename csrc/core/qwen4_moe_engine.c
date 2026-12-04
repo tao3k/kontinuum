@@ -470,6 +470,11 @@ uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *s) { return (
 
 static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac, float *S_all, float *conv_buf, const float *x, float *out_H) {
     const uint32_t H = c->hidden_dim, nk = c->gdn_n_k_heads, nv = c->gdn_n_v_heads, dk = c->gdn_head_dim, ck = c->gdn_conv_kernel;
+    if (ac && ac->gdn_layer_fused) {
+        const kont_qwen4_gdn_desc_t gd = { &L->q_qkv_proj, &L->q_z_proj, &L->q_a_proj, &L->q_b_proj, &L->q_o_proj,
+            L->qkv_proj, L->z_proj, L->a_proj, L->b_proj, L->o_proj, L->conv_w, L->A_log, L->dt_bias, L->linear_norm_w, H, nk, nv, dk, ck, c->rms_eps };
+        if (ac->gdn_layer_fused(&gd, S_all, conv_buf, x, out_H) == 1) return 1;
+    }
     const uint32_t rep = nv / nk, qkv_d = (2u * nk + nv) * dk, vd = nv * dk;
     float *tmp = (float *)malloc(((size_t)qkv_d + 2u * vd + 2u * nv + dk) * sizeof(float)); if (!tmp) return 0;
     float *qkv = tmp, *z = qkv + qkv_d, *y = z + vd, *av = y + vd, *bv = av + nv, *pred = bv + nv;
@@ -491,8 +496,7 @@ static int run_gdn(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
     for (uint32_t hv = 0u; hv < nv; ++hv) {
         const float *qh = Q + (size_t)(hv / rep) * dk, *kh = K + (size_t)(hv / rep) * dk, *vh = V + (size_t)hv * dk, *zh = z + (size_t)hv * dk;
         float *S = S_all + (size_t)hv * dk * dk, *yh = y + (size_t)hv * dk;
-        const float g = expf(-expf(L->A_log[hv]) * q4_sp(av[hv] + L->dt_bias[hv]));
-        const float beta = q4_sig(bv[hv]);
+        const float g = expf(-expf(L->A_log[hv]) * q4_sp(av[hv] + L->dt_bias[hv])), beta = q4_sig(bv[hv]);
         for (uint32_t j = 0u; j < dk; ++j) { pred[j] = 0.0f; yh[j] = 0.0f; }
         for (uint32_t i = 0u; i < dk; ++i) {
             float *Si = S + (size_t)i * dk; const float ki = kh[i];
@@ -585,6 +589,7 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
         else kont_qwen4_qsa_compress_block_f32(k4, L->index_k_ln, c->qsa_idx_dim, c->rotary_dim, bpos, c->rope_theta, c->rms_eps, kout);
     }
     uint32_t n_sel = 0u; if (!q4_qsa_sel(c, ac, iq, kb, vlen, sel, &n_sel)) { free(sel); free(tmp); return 0; }
+    if (ac && ac->qsa_sparse_attn && ac->qsa_sparse_attn(qg, kc, vc, sel, n_sel, vlen, nq, nkv, hd, &L->q_o_proj, L->o_proj, H, out_H) == 1) { free(sel); free(tmp); return 1; }
     const float scale = 1.0f / sqrtf((float)hd);
     for (uint32_t h = 0u; h < nq; ++h) {
         const uint32_t kh = h / grp; const float *qh = qg + (size_t)(2u * h) * hd, *gh = qh + hd;
@@ -604,6 +609,11 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
 
 static int run_moe(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac, const float *x, float *out_H) {
     const uint32_t H = c->hidden_dim, E = c->n_routed_experts, K = c->n_experts_per_tok, mf = c->moe_ffn_dim, sf = c->shared_ffn_dim, maxf = (mf > sf) ? mf : sf;
+    if (ac && ac->moe_full_fused) {
+        const kont_qwen4_moe_desc_t md = { &L->q_router, &L->q_w_gate, &L->q_w_up, &L->q_w_down, &L->q_sh_gate, &L->q_sh_up, &L->q_sh_down,
+            L->router, L->w_gate, L->w_up, L->w_down, L->sh_gate_scalar, L->sh_gate, L->sh_up, L->sh_down, H, E, K, mf, sf };
+        if (ac->moe_full_fused(&md, x, out_H) == 1) return 1;
+    }
     float *tmp = (float *)malloc(((size_t)E + (size_t)K + 2u * maxf + H) * sizeof(float));
     uint32_t *top = (uint32_t *)malloc((size_t)K * sizeof(uint32_t)); uint8_t *used = (uint8_t *)calloc(E, 1u);
     if (!tmp || !top || !used) { free(tmp); free(top); free(used); return 0; }
@@ -618,21 +628,18 @@ static int run_moe(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
         used[b] = 1u; top[k] = b; ks += bv;
     }
     for (uint32_t k = 0u; k < K; ++k) top_w[k] = (ks > 0.0f) ? (pr[top[k]] / ks) : (1.0f / (float)K);
-    if (!(ac && ac->moe_routed_experts && ac->moe_routed_experts(&L->q_w_gate, L->w_gate, &L->q_w_up, L->w_up,
-                                                                 &L->q_w_down, L->w_down, x, top, top_w, E, K, H, mf, out_H) == 1)) {
+    if (!(ac && ac->moe_routed_experts && ac->moe_routed_experts(&L->q_w_gate, L->w_gate, &L->q_w_up, L->w_up, &L->q_w_down, L->w_down, x, top, top_w, E, K, H, mf, out_H) == 1)) {
         for (uint32_t i = 0u; i < H; ++i) out_H[i] = 0.0f;
         for (uint32_t k = 0u; k < K; ++k) {
             const uint32_t e = top[k]; const float w = top_w[k];
-            q4_matvec_slice(ac, L->w_gate, &L->q_w_gate, e * mf, x, gb, mf, H);
-            q4_matvec_slice(ac, L->w_up, &L->q_w_up, e * mf, x, ub, mf, H);
+            q4_matvec_slice(ac, L->w_gate, &L->q_w_gate, e * mf, x, gb, mf, H); q4_matvec_slice(ac, L->w_up, &L->q_w_up, e * mf, x, ub, mf, H);
             for (uint32_t j = 0u; j < mf; ++j) gb[j] = q4_silu(gb[j]) * ub[j];
             q4_matvec_slice(ac, L->w_down, &L->q_w_down, e * H, gb, ey, H, mf);
             for (uint32_t i = 0u; i < H; ++i) out_H[i] += w * ey[i];
         }
     }
     const float shg = q4_sig(q4_dot(L->sh_gate_scalar, x, H));
-    q4_matvec_slice(ac, L->sh_gate, &L->q_sh_gate, 0u, x, gb, sf, H);
-    q4_matvec_slice(ac, L->sh_up, &L->q_sh_up, 0u, x, ub, sf, H);
+    q4_matvec_slice(ac, L->sh_gate, &L->q_sh_gate, 0u, x, gb, sf, H); q4_matvec_slice(ac, L->sh_up, &L->q_sh_up, 0u, x, ub, sf, H);
     for (uint32_t j = 0u; j < sf; ++j) gb[j] = q4_silu(gb[j]) * ub[j];
     q4_matvec_slice(ac, L->sh_down, &L->q_sh_down, 0u, gb, ey, H, sf);
     for (uint32_t i = 0u; i < H; ++i) out_H[i] += shg * ey[i];

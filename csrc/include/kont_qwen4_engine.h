@@ -190,6 +190,24 @@ uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *sess);
  * 4. End-to-End Forward, Batched Decode, Native MTP + PLE Prefetch & Verify
  * ========================================================================= */
 
+/* Portable C11 layer descriptors for single-CommandBuffer fused GDN & MoE
+ * execution (zero GPU/platform types). */
+typedef struct {
+    const kont_qwen4_quant_mat_t *q_qkv, *q_z, *q_a, *q_b, *q_o;
+    const float *w_qkv, *w_z, *w_a, *w_b, *w_o;
+    const float *conv_w, *A_log, *dt_bias, *linear_norm_w;
+    uint32_t H, nk, nv, dk, ck;
+    float rms_eps;
+} kont_qwen4_gdn_desc_t;
+
+typedef struct {
+    const kont_qwen4_quant_mat_t *q_router, *q_w_gate, *q_w_up, *q_w_down;
+    const kont_qwen4_quant_mat_t *q_sh_gate, *q_sh_up, *q_sh_down;
+    const float *router, *w_gate, *w_up, *w_down;
+    const float *sh_gate_scalar, *sh_gate, *sh_up, *sh_down;
+    uint32_t H, E, K, mf, sf;
+} kont_qwen4_moe_desc_t;
+
 /* Portable C11 accelerator hook table (zero GPU/platform types). Any non-NULL
  * callback overrides the corresponding primitive in `forward_step_accel_f32`. */
 typedef struct {
@@ -229,6 +247,19 @@ typedef struct {
                                   uint32_t E, uint32_t top_k,
                                   uint32_t H, uint32_t F_e,
                                   float *out_H);
+    /* Optional Phase 6 full-layer single-CommandBuffer fused callbacks (return
+     * 1 if handled on accelerator, 0 to fall back to per-op dispatch/C11). */
+    int32_t (*gdn_layer_fused)(const kont_qwen4_gdn_desc_t *desc,
+                               float *S_all, float *conv_buf,
+                               const float *x_H, float *out_H);
+    int32_t (*qsa_sparse_attn)(const float *qg_2qd, const float *kc,
+                               const float *vc, const uint32_t *sel,
+                               uint32_t n_sel, uint32_t max_seq,
+                               uint32_t nq, uint32_t nkv, uint32_t hd,
+                               const kont_qwen4_quant_mat_t *q_o,
+                               const float *w_o, uint32_t H, float *out_H);
+    int32_t (*moe_full_fused)(const kont_qwen4_moe_desc_t *desc,
+                              const float *x_H, float *out_H);
 } kont_qwen4_accel_ops_t;
 
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,
