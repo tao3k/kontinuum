@@ -143,6 +143,7 @@ package 'Kontinuum' {
             part ascentWaveCutsProof : 'FormalArtifact';
             part policyPanelProof : 'FormalArtifact';
             part conditionalLabelProof : 'FormalArtifact';
+            part pageMaxSimProof : 'FormalArtifact';
             part entropyBranchGovernorProof : 'FormalArtifact';
             part structuralContextReadsProof : 'FormalArtifact';
             part sharedOrgEpochAmortizationProof : 'FormalArtifact';

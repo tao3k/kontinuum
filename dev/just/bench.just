@@ -81,3 +81,19 @@ bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" token
     args=()
     case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions|first-layout|first-layout-switch|layout-edits) args+=("{{mode}}") ;; *) exit 2 ;; esac
     "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}
+
+[group('benchmark')]
+bench-image-page-maxsim data=".cache/page-maxsim" mode="main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    case "{{mode}}" in main) ;; control|owner|smoke|replacement) args+=("--{{mode}}");; streams) args+=(--control --streams);; *) exit 2;; esac
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-maxsim.py "{{data}}" ${args[@]+"${args[@]}"}
+
+[group('benchmark')]
+bench-image-page-frontier data=".cache/page-maxsim":
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-frontier.py "{{data}}"
+
+[group('benchmark')]
+bench-image-page-revision data=".cache/page-maxsim":
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-revision.py "{{data}}"

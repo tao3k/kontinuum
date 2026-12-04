@@ -171,8 +171,84 @@ package PolicyPanel {
         in seedWidth : Integer; in totalWrites : Integer; return : Integer;
         seedWidth + totalWrites
     }
+    requirement def ExactPageAndPatchRefinement :> KontinuumInvariant {
+        doc /* A producer binds the corpus, page generation, query embedding,
+        active rows and arithmetic contract. A full inventory of upper and
+        lower page bounds supplies a kth lower bound. Keep equality until
+        the final page-ID tie break. Within surviving pages rescore every
+        possible patch maximum on original coordinates. Sum the exact row
+        maxima and return exact scores and ordered original page IDs. */
+    }
+    calc def DropPage {
+        in boundRevision : Integer; in requestRevision : Integer;
+        in completePages : Boolean; in upper : Integer; in kthLower : Integer;
+        return : Boolean;
+        boundRevision == requestRevision and completePages and upper < kthLower
+    }
+    calc def KeepPatch {
+        in approx : Integer; in bestApprox : Integer; in radius : Integer;
+        return : Boolean;
+        radius >= 0 and approx >= bestApprox - 2 * radius
+    }
+    requirement def SharedImagePageScan :> KontinuumInvariant {
+        doc /* Each ready request supplies its own ordered token interval, page
+        IDs and report grant. Share a numerical projection only within one
+        permitted scope, snapshot and arithmetic. A list upper bound below
+        the larger of the token witness and residual obligation omits that
+        list on winning pages. Revalidate the live lane before publication.
+        Price first and last completion independently. */
+    }
+    requirement def RevisedImagePageAnswer :> KontinuumInvariant {
+        doc /* Retain an exact ordered prefix for the parent corpus and the
+        same query, arithmetic, scope and public ID order. A writer supplies
+        the complete delta to the requested child. Remove old changed IDs,
+        score new versions or prove they lose, and merge. Recheck reserve
+        capacity before every revision and recheck the grant on delivery. */
+    }
+    calc def CanRepairPageRank {
+        in boundQueryAndScope : Boolean; in boundEdit : Boolean; in complete : Boolean;
+        in retained : Integer; in k : Integer; in changed : Integer; return : Boolean;
+        boundQueryAndScope and boundEdit and complete and k > 0 and changed >= 0 and retained >= k + changed
+    }
+    calc def MeetsOldFloor {
+        in readyK : Boolean; in boundDelta : Boolean; in score : Integer;
+        in oldTail : Integer; in publicId : Integer; in oldId : Integer; return : Boolean;
+        readyK and boundDelta and (score > oldTail or (score == oldTail and publicId <= oldId))
+    }
+    calc def DropPosting {
+        in current : Boolean; in complete : Boolean; in upper : Integer;
+        in witness : Integer; in kth : Integer; in otherCeilings : Integer;
+        return : Boolean;
+        current and complete and (upper < witness or upper < kth - otherCeilings)
+    }
+    calc def AdmitPageLane {
+        in sameScope : Boolean; in sameRevision : Boolean; in qualifiedMath : Boolean;
+        in ready : Boolean; in ownSlice : Boolean; in liveGrant : Boolean;
+        return : Boolean;
+        sameScope and sameRevision and qualifiedMath and ready and ownSlice and liveGrant
+    }
+    calc def AuditPageRanking {
+        return : Boolean;
+        MeetsOldFloor(true,true,8,8,1,2) and not MeetsOldFloor(true,true,8,8,3,2) and
+        not MeetsOldFloor(false,true,9,8,1,2) and not MeetsOldFloor(true,false,9,8,1,2) and
+        CanRepairPageRank(true,true,true,6,5,1) and not CanRepairPageRank(true,true,true,5,5,1) and
+        not CanRepairPageRank(false,true,true,6,5,1) and not CanRepairPageRank(true,false,true,6,5,1) and
+        not CanRepairPageRank(true,true,false,6,5,1) and not CanRepairPageRank(true,true,true,6,5,-1) and
+        DropPosting(true,true,3,2,10,6) and DropPosting(true,true,3,4,10,9) and
+        not DropPosting(true,true,4,2,10,6) and not DropPosting(false,true,3,2,10,6) and
+        not DropPosting(true,false,3,2,10,6) and
+        AdmitPageLane(true,true,true,true,true,true) and not AdmitPageLane(false,true,true,true,true,true) and
+        not AdmitPageLane(true,false,true,true,true,true) and not AdmitPageLane(true,true,false,true,true,true) and
+        not AdmitPageLane(true,true,true,false,true,true) and not AdmitPageLane(true,true,true,true,false,true) and
+        not AdmitPageLane(true,true,true,true,true,false) and
+        DropPage(3,3,true,7,8) and not DropPage(3,3,true,8,8) and
+        not DropPage(3,4,true,7,8) and not DropPage(3,3,false,7,8) and
+        KeepPatch(3,7,2) and KeepPatch(4,7,2) and not KeepPatch(2,7,2) and
+        not KeepPatch(7,7,-1)
+    }
     calc def Audit {
         return : Boolean;
+        AuditPageRanking() and
         WindowColumnBound(64,0)==64 and WindowColumnBound(64,7)==71 and
         WindowColumnBound(64,56)==120 and WindowColumnBound(64,448)==512 and
         MayApplyLayoutEdit(true,true,true,0,64,false) and MayApplyLayoutEdit(true,true,true,64,64,true) and
@@ -243,6 +319,9 @@ package PolicyPanel {
     dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
     dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
+    dependency verifiesRevisionReserve from kontinuumEngine::verificationPlane::pageMaxSimProof to RevisedImagePageAnswer;
+    dependency verifiesSharedPageScan from kontinuumEngine::verificationPlane::pageMaxSimProof to SharedImagePageScan;
+    dependency verifiesPageRefinement from kontinuumEngine::verificationPlane::pageMaxSimProof to ExactPageAndPatchRefinement;
     dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;
     dependency verifiesObservation from kontinuumEngine::verificationPlane::policyPanelProof to ScopedThresholdReport;
     dependency verifies from kontinuumEngine::verificationPlane::policyPanelProof to ExactPolicyPanel;
