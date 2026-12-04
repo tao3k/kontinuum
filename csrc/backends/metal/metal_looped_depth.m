@@ -104,7 +104,7 @@ void kont_metal_looped_encode_split_qg(kont_metal_ctx_t *mc, id<MTLComputeComman
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext || !ext->pso_split_qg) return;
     host_qwen35_split_qg_params_t sp = { B, n_heads, hd, 0u };
-    [enc setComputePipelineState:ext->pso_split_qg];
+    [enc setComputePipelineState:kont_metal_active_pso_qwen35_split_qg(kont_metal_rt_get(), ext->pso_split_qg)];
     [enc setBuffer:q_full   offset:0 atIndex:0];
     [enc setBuffer:q_out    offset:0 atIndex:1];
     [enc setBuffer:gate_out offset:0 atIndex:2];
@@ -119,7 +119,7 @@ void kont_metal_looped_encode_sigmoid_gate(kont_metal_ctx_t *mc, id<MTLComputeCo
                                            id<MTLBuffer> x_inout, id<MTLBuffer> gate, uint32_t count) {
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext || !ext->pso_sigmoid_gate || count == 0u) return;
-    [enc setComputePipelineState:ext->pso_sigmoid_gate];
+    [enc setComputePipelineState:kont_metal_active_pso_qwen35_sigmoid_gate(kont_metal_rt_get(), ext->pso_sigmoid_gate)];
     [enc setBuffer:x_inout offset:0 atIndex:0];
     [enc setBuffer:gate    offset:0 atIndex:1];
     [enc setBytes:&count length:sizeof(count) atIndex:2];
@@ -132,7 +132,7 @@ void kont_metal_looped_encode_gdn_v_perm(kont_metal_ctx_t *mc, id<MTLComputeComm
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext || !ext->pso_gdn_v_perm) return;
     host_qwen35_gdn_perm_params_t gp = { B, n_k, n_v, d_v };
-    [enc setComputePipelineState:ext->pso_gdn_v_perm];
+    [enc setComputePipelineState:kont_metal_active_pso_qwen35_gdn_v_perm(kont_metal_rt_get(), ext->pso_gdn_v_perm)];
     [enc setBuffer:src_tiled   offset:0 atIndex:0];
     [enc setBuffer:dst_grouped offset:0 atIndex:1];
     [enc setBytes:&gp length:sizeof(gp) atIndex:2];

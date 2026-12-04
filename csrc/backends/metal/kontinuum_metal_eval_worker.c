@@ -88,40 +88,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    int32_t rc = -1;
-    if (strcmp(op, "rmsnorm_f32") == 0) {
-        rc = kont_metal_eval_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "residual_rmsnorm_f32") == 0) {
-        rc = kont_metal_eval_residual_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "head_rmsnorm_f32") == 0) {
-        rc = kont_metal_eval_head_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "rmsnorm_fwht_f32") == 0) {
-        rc = kont_metal_eval_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) {
-        rc = kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0) {
-        rc = kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "sigmoid_gate_fwht_f32") == 0) {
-        rc = kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "fwht_f32") == 0) {
-        rc = kont_metal_eval_fwht_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "gemm_q4_0") == 0) {
-        rc = kont_metal_eval_q4_gemm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "flash_gqa_s8_merge") == 0) {
-        rc = kont_metal_eval_flash_gqa_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "q2t_gemm_bm_0ulp") == 0) {
-        rc = kont_metal_eval_q2t_gemm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0) {
-        rc = kont_metal_eval_q2t_swiglu_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "ptq1_gemm_bm_0ulp") == 0) {
-        rc = kont_metal_eval_ptq1_gemm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "ptq1_fused_swiglu_bm_0ulp") == 0) {
-        rc = kont_metal_eval_ptq1_swiglu_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "ptq1_fused_multi_bm_0ulp") == 0) {
-        rc = kont_metal_eval_ptq1_multi_candidate_0ulp(src, fn_name, dim, batch);
-    } else {
-        rc = -1;
-    }
+    int32_t rc = kont_metal_eval_candidate_0ulp(op, src, fn_name, dim, batch);
     free(src);
 
     int healthy = kont_metal_eval_is_healthy() ? 1 : 0;

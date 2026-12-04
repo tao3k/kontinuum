@@ -192,7 +192,8 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                     const int use_ab_amx = (!e->deterministic_gemm && ab_sel == (uint32_t)KONT_KSLOT_M_SSM_AB_AMX32 && ext->pso_ssm_f32_ab_amx32 != nil);
                     const int use_ab_bm8 = (!use_ab_amx && ab_sel == (uint32_t)KONT_KSLOT_M_SSM_AB_BM8_0ULP && ext->pso_ssm_f32_ab_bm8 != nil);
                     [enc setComputePipelineState:(use_ab_amx ? ext->pso_ssm_f32_ab_amx32
-                                                            : (use_ab_bm8 ? ext->pso_ssm_f32_ab_bm8 : ext->pso_ssm_f32_ab_kpar))];
+                                                            : (use_ab_bm8 ? kont_metal_active_pso_ssm_ab_bm8(rt, ext->pso_ssm_f32_ab_bm8)
+                                                                          : ext->pso_ssm_f32_ab_kpar))];
                     [enc setBuffer:x_ab           offset:0 atIndex:0];
                     [enc setBuffer:sl->w_a        offset:(NSUInteger)sl->off_a atIndex:1];
                     [enc setBuffer:sl->w_b        offset:(NSUInteger)sl->off_b atIndex:2];
@@ -230,7 +231,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST,
                 e->max_chain_len, D_qkv, e->deterministic_gemm ? 1u : 0u,
                 (e->max_chain_len >= 4u) ? (uint32_t)KONT_KSLOT_M_CONV1D_PAR_0ULP : 0u) == (uint32_t)KONT_KSLOT_M_CONV1D_PAR_0ULP) {
-            [enc setComputePipelineState:ext->pso_ssm_conv1d_d4_par];
+            [enc setComputePipelineState:kont_metal_active_pso_ssm_conv1d_par(rt, ext->pso_ssm_conv1d_d4_par)];
             [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
             [enc setBuffer:sl->conv_w                         offset:(NSUInteger)sl->off_conv_w atIndex:1];
             [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:2];

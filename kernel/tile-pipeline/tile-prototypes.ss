@@ -19,8 +19,11 @@
         :clan/poo/types/object-contract
         "./msl-staging.ss"
         "./cross-backend-ast.ss"
+        "./ptq1-amx-ast.ss"
         "./tile-algebra.ss"
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core)
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
+        :tao3k/kontinuum/profiles/platforms/cuda-nvidia)
 
 (export SiliconTargetContract
         DequantProto.
@@ -34,6 +37,8 @@
         AccumProto.
         Amx8x64AccumProto.
         Amx8x32AccumProto.
+        Amx16x32AccumProto.
+        Amx24x32AccumProto.
         Amx16x64AccumProto.
         TgLutBm4AccumProto.
         TgLutBm8AccumProto.
@@ -44,6 +49,7 @@
         ResidualAddEpilogueProto.
         ScaleBiasEpilogueProto.
         FusedSwiGLUEpilogueProto.
+        FusedSwiGLUUpBiasEpilogueProto.
         SiliconTargetProto.
         AppleM2ProTargetProto.
         AppleM3M4TargetProto.
@@ -51,6 +57,7 @@
         CudaSm90TargetProto.
         validate-msl-tile
         compose-msl-tile
+        compose-ptq1-amx-tile
         select-target-dispatch-rule
         stage-target-27b-suite)
 
@@ -87,30 +94,52 @@
 (.def (BF16DequantProto.  @ DequantProto.) dtype-id: 'bf16)
 (.def (MXFP4DequantProto. @ DequantProto.) dtype-id: 'mxfp4)
 (.def (Q2tDequantProto.   @ DequantProto.) dtype-id: 'q2t)
-(.def (Ptq1DequantProto.  @ DequantProto.) dtype-id: 'ptq1_0)
+(.def (Ptq1DequantProto.  @ DequantProto.)
+  dtype-id: 'ptq1_0
+  helpers-cst: +ptq1-tglut-helpers-cst+
+  init-lut-fn: emit-ptq1-tglut-init-cst
+  unpack-row-fn: emit-ptq1-tglut-unpack-cst)
 
 (.def AccumProto.
   axis: 'accum
   accum-id: 'amx-8x64
+  tile-m: 8
+  tile-n: 64
+  mt-tiles: 1
   audit-0ulp?: #t)
 
-(.def (Amx8x64AccumProto.  @ AccumProto.) accum-id: 'amx-8x64)
-(.def (Amx8x32AccumProto.  @ AccumProto.) accum-id: 'amx-8x32)
-(.def (Amx16x64AccumProto. @ AccumProto.) accum-id: 'amx-16x64)
-(.def (TgLutBm4AccumProto.    @ AccumProto.) accum-id: 'tglut-bm4)
-(.def (TgLutBm8AccumProto.    @ AccumProto.) accum-id: 'tglut-bm8)
-(.def (CudaSmemBm8AccumProto. @ AccumProto.) accum-id: 'cuda-smem-bm8)
+(.def (Amx8x64AccumProto.  @ AccumProto.) accum-id: 'amx-8x64  tile-m: 8  tile-n: 64 mt-tiles: 1)
+(.def (Amx8x32AccumProto.  @ AccumProto.) accum-id: 'amx-8x32  tile-m: 8  tile-n: 32 mt-tiles: 1)
+(.def (Amx16x32AccumProto. @ AccumProto.) accum-id: 'amx-16x32 tile-m: 16 tile-n: 32 mt-tiles: 2 audit-0ulp?: #f)
+(.def (Amx24x32AccumProto. @ AccumProto.) accum-id: 'amx-24x32 tile-m: 24 tile-n: 32 mt-tiles: 3 audit-0ulp?: #f)
+(.def (Amx16x64AccumProto. @ AccumProto.) accum-id: 'amx-16x64 tile-m: 16 tile-n: 64 mt-tiles: 2)
+(.def (TgLutBm4AccumProto.    @ AccumProto.) accum-id: 'tglut-bm4 tile-m: 4 tile-n: 16 mt-tiles: 1)
+(.def (TgLutBm8AccumProto.    @ AccumProto.) accum-id: 'tglut-bm8 tile-m: 8 tile-n: 8  mt-tiles: 1)
+(.def (CudaSmemBm8AccumProto. @ AccumProto.) accum-id: 'cuda-smem-bm8 tile-m: 8 tile-n: 8 mt-tiles: 1)
 
 (.def EpilogueProto.
   axis: 'epilogue
   epilogue-id: 'identity
-  audit-0ulp?: #t)
+  dual-weight?: #f
+  audit-0ulp?: #t
+  epilogue-fn: emit-amx-identity-epilogue-cst)
 
-(.def (IdentityEpilogueProto.    @ EpilogueProto.) epilogue-id: 'identity)
+(.def (IdentityEpilogueProto.    @ EpilogueProto.)
+  epilogue-id: 'identity
+  dual-weight?: #f
+  epilogue-fn: emit-amx-identity-epilogue-cst)
 (.def (SiLUEpilogueProto.        @ EpilogueProto.) epilogue-id: 'silu)
 (.def (ResidualAddEpilogueProto. @ EpilogueProto.) epilogue-id: 'residual-add)
 (.def (ScaleBiasEpilogueProto.   @ EpilogueProto.) epilogue-id: 'scale-bias)
-(.def (FusedSwiGLUEpilogueProto. @ EpilogueProto.) epilogue-id: 'fused-swiglu)
+(.def (FusedSwiGLUEpilogueProto. @ EpilogueProto.)
+  epilogue-id: 'fused-swiglu
+  dual-weight?: #t
+  epilogue-fn: emit-amx-swiglu-upbias-epilogue-cst)
+(.def (FusedSwiGLUUpBiasEpilogueProto. @ EpilogueProto.)
+  epilogue-id: 'fused-swiglu-upbias
+  dual-weight?: #t
+  audit-0ulp?: #f
+  epilogue-fn: emit-amx-swiglu-upbias-epilogue-cst)
 
 (.def SiliconTargetProto.
   axis: 'target
@@ -176,6 +205,38 @@
       (.@ epi-proto epilogue-id)
       (.@ tgt-proto target-id)
       dim req0)))
+
+;;; Compose Raw PTQ1_0 Direct-A `(8*MT)x32` AMX GEMM & Fused SwiGLU (+ UpBias)
+;;; 100% dynamically via POO slots (ZERO `case` dispatch on tile/epilogue IDs!).
+(def (compose-ptq1-amx-tile deq-proto acc-proto epi-proto tgt-proto
+                            dim: (dim : :fixnum := 5120))
+  => staged-msl-kernel
+  (unless (element? SiliconTargetContract tgt-proto)
+    (error "Target prototype violated SiliconTargetContract"
+           (diagnose SiliconTargetContract tgt-proto)))
+  (let* ((mt     (.@ acc-proto mt-tiles))
+         (tm     (.@ acc-proto tile-m))
+         (tn     (.@ acc-proto tile-n))
+         (dual?  (.@ epi-proto dual-weight?))
+         (budget (.@ tgt-proto max-tg-sram-bytes))
+         (op-str (string-append "ptq1_amx_" (if dual? "swiglu_" "gemm_")
+                                (number->string tm) "x" (number->string tn)))
+         (fn-str (string-append "kont_ast_ptq1_amx_" (if dual? "fused_swiglu_" "")
+                                (number->string tm) "x" (number->string tn)
+                                "_tglut_dirA_k" (number->string dim)))
+         (gk     (synthesize-ptq1-amx-mx32-kernel
+                   mt dim dual?
+                   (.@ deq-proto helpers-cst)
+                   (.@ deq-proto init-lut-fn)
+                   (.@ deq-proto unpack-row-fn)
+                   (.@ epi-proto epilogue-fn)
+                   op-str fn-str budget)))
+    (using (g gk :- staged-gpu-kernel)
+      (make-staged-msl-kernel
+        g.op g.fn-name g.dim g.sram-bytes
+        g.digest-hex
+        (string-append g.fn-name "-" g.digest-hex)
+        g.source '(typed-gpu-ast) #t))))
 
 ;;; Query the target prototype's declarative `dispatch-rules:` under SRAM & Audit0ULP custody.
 (def (select-target-dispatch-rule tgt-proto

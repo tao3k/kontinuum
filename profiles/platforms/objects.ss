@@ -22,6 +22,8 @@
         MacOSAppleSiliconHybridSsmKernelProfile.
         MacOSAppleSiliconPtq1RawKernelProfile.
         MacOSAppleSiliconQ2tKernelProfile.
+        MacOSAppleSiliconSsmGqaKernelProfile.
+        MacOSAppleSiliconPtq1AmxKernelProfile.
         CudaSm89KernelProfile.
         CudaSm90KernelProfile.)
 
@@ -88,7 +90,9 @@
   weight-dtype: 'ptq1_0
   staged-specs: (append +macos-apple-silicon-base-specs+
                         +macos-apple-silicon-ptq1-raw-specs+
-                        +macos-apple-silicon-q2t-specs+))
+                        +macos-apple-silicon-q2t-specs+
+                        +macos-apple-silicon-ssm-gqa-specs+
+                        +macos-apple-silicon-ptq1-amx-specs+))
 
 (.def (MacOSAppleSiliconPtq1RawKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
   profile-id: 'apple8-ptq1-raw
@@ -103,6 +107,20 @@
   weight-dtype: 'q2t
   staged-specs: +macos-apple-silicon-q2t-specs+
   require-audit-0ulp?: #t)
+
+(.def (MacOSAppleSiliconSsmGqaKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
+  profile-id: 'apple8-ssm-gqa
+  state-kind: 'ssm-snapshot
+  weight-dtype: 'any
+  staged-specs: +macos-apple-silicon-ssm-gqa-specs+
+  require-audit-0ulp?: #t)
+
+(.def (MacOSAppleSiliconPtq1AmxKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
+  profile-id: 'apple8-ptq1-amx
+  state-kind: 'ssm-snapshot
+  weight-dtype: 'ptq1_0
+  staged-specs: +macos-apple-silicon-ptq1-amx-specs+
+  require-audit-0ulp?: #f)
 
 (.def (CudaSm89KernelProfile. @ [KernelProfile.])
   profile-id: 'cuda-sm89

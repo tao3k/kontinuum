@@ -7,7 +7,8 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)
+        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export platforms-test)
 
 (def (find-spec specs op-key)
@@ -62,4 +63,18 @@
           (check (staged-kernel-spec? s-multi) => #t)
           (check (staged-kernel-spec-bm s-gemm) => 4)
           (check (staged-kernel-spec-bm s-swiglu) => 4)
-          (check (staged-kernel-spec-bm s-multi) => 4))))))
+          (check (staged-kernel-spec-bm s-multi) => 4)))
+
+    (test-case "Stage XVIII POO KernelSlot-derived profiles match zero-POO AOT platform descriptors bit-for-bit"
+      (let* ((mod       (.get Profiles inference-profiles))
+             (plat      (.get Profiles platforms))
+             (lower-kp  (.get mod lower-kernel-profile))
+             (d-ssm     (lower-kp (.get plat MacOSAppleSiliconSsmGqaKernelProfile.)))
+             (d-amx     (lower-kp (.get plat MacOSAppleSiliconPtq1AmxKernelProfile.)))
+             (d-hyb     (lower-kp (.get plat MacOSAppleSiliconHybridSsmKernelProfile.))))
+        (check (length (kernel-profile-desc-staged-specs d-ssm)) => 5)
+        (check (length (kernel-profile-desc-staged-specs d-amx)) => 6)
+        (check (length (kernel-profile-desc-staged-specs d-hyb)) => 25)
+        (check (kernel-profile-digest-fnv64 d-ssm) => (kernel-profile-digest-fnv64 +kernel-profile-apple8-ssm-gqa+))
+        (check (kernel-profile-digest-fnv64 d-amx) => (kernel-profile-digest-fnv64 +kernel-profile-apple8-ptq1-amx+))
+        (check (kernel-profile-digest-fnv64 d-hyb) => (kernel-profile-digest-fnv64 +kernel-profile-apple8-hybrid-ssm+)))))))

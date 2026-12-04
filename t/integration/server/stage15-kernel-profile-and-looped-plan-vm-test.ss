@@ -356,4 +356,56 @@
             (c-kont-arena-destroy arena)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)
-            (when (file-exists? tok-path) (delete-file tok-path))))))))
+            (when (file-exists? tok-path) (delete-file tok-path)))))
+
+    (test-case "5. Stage XVIII Live Isolated Metal Subprocess Promotion: 5 SSM/Qwen3.5 0-ULP + 6 Raw PTQ1_0 AMX PSOs"
+      (when (= (c-kont-backend-available "metal") 1)
+        (let* ((cache-dir (string-append "/tmp/kont-s18-stage-" (number->string (getpid))))
+               (evo       (make-live-evolution-engine 32 4)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (evolution-engine-reset-worker! evo)
+              (check (c-kont-metal-pso-generation) => 0)
+              ;; 1. Promote all 5 strict Audit0ULP 27B Hybrid-SSM / Qwen3.5 kernels
+              (let ((s-ssm (stage-and-promote-kernel-profile!
+                             +kernel-profile-apple8-ssm-gqa+
+                             evo
+                             '((hidden . 5120) (head . 256))
+                             #t
+                             cache-dir
+                             0
+                             "metal")))
+                (check (hash-get s-ssm "synthesized") => 5)
+                (check (hash-get s-ssm "promoted") => 5)
+                (check (hash-get s-ssm "rejected") => 0)
+                (check (c-kont-metal-pso-generation) => 5))
+              ;; 2. Promote all 6 FastCommodity Raw PTQ1_0 Direct-A (8/16/24)x32 AMX kernels
+              (let ((s-amx (stage-and-promote-kernel-profile!
+                             +kernel-profile-apple8-ptq1-amx+
+                             evo
+                             '((hidden . 5120))
+                             #t
+                             cache-dir
+                             0
+                             "metal")))
+                (check (hash-get s-amx "synthesized") => 6)
+                (check (hash-get s-amx "promoted") => 6)
+                (check (hash-get s-amx "rejected") => 0)
+                (check (c-kont-metal-pso-generation) => 11))
+              ;; 3. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
+              (let* ((bad-src
+                       (string-append
+                         "#include <metal_stdlib>\nusing namespace metal;\n"
+                         "kernel void bad_sig(device float* x [[buffer(0)]], device const float* g [[buffer(1)]],"
+                         " constant uint& c [[buffer(2)]], uint gid [[thread_position_in_grid]]) {"
+                         " if (gid < c) x[gid] = x[gid] * 2.0f + g[gid] * 0.0f; }\n"))
+                     (rc (c-kont-metal-eval-candidate-0ulp "qwen35_sigmoid_gate_0ulp" bad-src "bad_sig" 256 4)))
+                (check rc => 0)
+                (check (c-kont-metal-pso-generation) => 11))
+              ;; 4. Genesis rollback resets all 11 newly promoted slots cleanly
+              (c-kont-metal-rollback-psos)
+              (check (c-kont-metal-pso-generation) => 0))
+            (lambda ()
+              (evolution-engine-reset-worker! evo)
+              (%rm-tree! cache-dir)))))))))

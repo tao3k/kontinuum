@@ -10,6 +10,9 @@
 
 #include "metal_internal.h"
 #include "shaders_looped_depth.h"
+#include "shaders_hybrid_ssm.h"
+#include "shaders_hybrid_ssm_27b.h"
+#include "shaders_ptq1_x3_fast.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -479,38 +482,116 @@ static void swap_pso_slot(kont_metal_runtime_t *rt,
 
 #include "metal_eval_q2t.h"
 #include "metal_eval_ptq1.h"
+#include "metal_eval_ssm.h"
+#include "metal_eval_ptq1_amx.h"
+
+typedef int32_t (*kont_metal_eval_fn_t)(const char *, const char *, uint32_t, uint32_t,
+                                        id<MTLComputePipelineState> __strong *);
+
+static int32_t eval_rms_only_internal(const char *s, const char *f, uint32_t d, uint32_t b, id<MTLComputePipelineState> __strong *o) {
+    return eval_rms_common(s, f, d, b, 0, o);
+}
+static int32_t eval_res_rms_internal(const char *s, const char *f, uint32_t d, uint32_t b, id<MTLComputePipelineState> __strong *o) {
+    return eval_rms_common(s, f, d, b, 1, o);
+}
+static int32_t eval_rms_fwht_internal(const char *s, const char *f, uint32_t d, uint32_t b, id<MTLComputePipelineState> __strong *o) {
+    return eval_fwht_common(s, f, d, b, 0, o);
+}
+static int32_t eval_res_rms_fwht_internal(const char *s, const char *f, uint32_t d, uint32_t b, id<MTLComputePipelineState> __strong *o) {
+    return eval_fwht_common(s, f, d, b, 1, o);
+}
+
+/* Single-source-of-truth X-macro table for all 26 Metal eval/promotion ops (100% ARC-safe). */
+#define KONT_METAL_EVAL_OPS(X) \
+    X(RMSNORM,          "rmsnorm_f32",               eval_rms_only_internal,              pso_rmsnorm_0ulp,                     0) \
+    X(RES_RMSNORM,      "residual_rmsnorm_f32",      eval_res_rms_internal,               pso_residual_add_rmsnorm_0ulp,        0) \
+    X(HEAD_RMSNORM,     "head_rmsnorm_f32",          eval_head_rmsnorm_internal,          pso_head_rmsnorm_0ulp,                0) \
+    X(GEMM_Q4,          "gemm_q4_0",                 eval_q4_gemm_internal,               pso_gemm_q4_8x64,                     0) \
+    X(FLASH_GQA_MERGE,  "flash_gqa_s8_merge",        eval_flash_gqa_internal,             pso_flash_gqa_f16_s8_merge,           0) \
+    X(RMSNORM_FWHT,     "rmsnorm_fwht_f32",          eval_rms_fwht_internal,              pso_rmsnorm_fwht_0ulp,                0) \
+    X(RES_RMSNORM_FWHT, "residual_rmsnorm_fwht_f32", eval_res_rms_fwht_internal,          pso_residual_rmsnorm_fwht_0ulp,       0) \
+    X(GDN_V_PERM_FWHT,  "gdn_v_perm_fwht_f32",       eval_gdn_v_perm_fwht_internal,       pso_gdn_v_perm_fwht_0ulp,             0) \
+    X(SIG_GATE_FWHT,    "sigmoid_gate_fwht_f32",     eval_sigmoid_gate_fwht_internal,     pso_sigmoid_gate_fwht_0ulp,           0) \
+    X(FWHT,             "fwht_f32",                  eval_fwht_standalone_internal,       pso_fwht_0ulp,                        0) \
+    X(Q2T_GEMM,         "q2t_gemm_bm_0ulp",          eval_q2t_gemm_bm_internal,           pso_q2t_gemm_staged_0ulp,             1) \
+    X(Q2T_SWIGLU,       "q2t_fused_swiglu_bm_0ulp",  eval_q2t_swiglu_bm_internal,         pso_q2t_swiglu_staged_0ulp,           2) \
+    X(PTQ1_GEMM,        "ptq1_gemm_bm_0ulp",         eval_ptq1_gemm_bm_internal,          pso_ptq1_gemm_staged_0ulp,            3) \
+    X(PTQ1_SWIGLU,      "ptq1_fused_swiglu_bm_0ulp", eval_ptq1_swiglu_bm_internal,        pso_ptq1_swiglu_staged_0ulp,          4) \
+    X(PTQ1_MULTI,       "ptq1_fused_multi_bm_0ulp",  eval_ptq1_multi_bm_internal,         pso_ptq1_multi_staged_0ulp,           5) \
+    X(SSM_AB_BM8,       "ssm_f32_ab_bm_0ulp",        eval_ssm_ab_bm8_internal,            pso_ssm_f32_ab_bm8_staged_0ulp,       0) \
+    X(SSM_CONV1D_PAR,   "ssm_conv1d_d4_par_0ulp",    eval_ssm_conv1d_d4_par_internal,     pso_ssm_conv1d_d4_par_staged_0ulp,    0) \
+    X(Q35_SPLIT_QG,     "qwen35_split_qg_0ulp",      eval_qwen35_split_qg_internal,       pso_qwen35_split_qg_staged_0ulp,      0) \
+    X(Q35_SIG_GATE,     "qwen35_sigmoid_gate_0ulp",  eval_qwen35_sigmoid_gate_internal,   pso_qwen35_sigmoid_gate_staged_0ulp,  0) \
+    X(Q35_GDN_V_PERM,   "qwen35_gdn_v_perm_0ulp",    eval_qwen35_gdn_v_perm_internal,     pso_qwen35_gdn_v_perm_staged_0ulp,    0) \
+    X(PTQ1_AMX_G8,      "ptq1_amx_gemm_8x32",        eval_ptq1_amx_gemm_8x32_internal,    pso_ptq1_amx_gemm_staged[0],          0) \
+    X(PTQ1_AMX_G16,     "ptq1_amx_gemm_16x32",       eval_ptq1_amx_gemm_16x32_internal,   pso_ptq1_amx_gemm_staged[1],          0) \
+    X(PTQ1_AMX_G24,     "ptq1_amx_gemm_24x32",       eval_ptq1_amx_gemm_24x32_internal,   pso_ptq1_amx_gemm_staged[2],          0) \
+    X(PTQ1_AMX_S8,      "ptq1_amx_swiglu_8x32",      eval_ptq1_amx_swiglu_8x32_internal,  pso_ptq1_amx_swiglu_staged[0],        0) \
+    X(PTQ1_AMX_S16,     "ptq1_amx_swiglu_16x32",     eval_ptq1_amx_swiglu_16x32_internal, pso_ptq1_amx_swiglu_staged[1],        0) \
+    X(PTQ1_AMX_S24,     "ptq1_amx_swiglu_24x32",     eval_ptq1_amx_swiglu_24x32_internal, pso_ptq1_amx_swiglu_staged[2],        0)
+
+typedef enum {
+#define X_ENUM(ID, NAME, FN, FIELD, BM_KIND) KONT_EVAL_OP_##ID,
+    KONT_METAL_EVAL_OPS(X_ENUM)
+#undef X_ENUM
+    KONT_EVAL_OP_COUNT
+} kont_metal_eval_op_id_t;
+
+typedef struct {
+    kont_metal_eval_op_id_t id;
+    const char             *op;
+    kont_metal_eval_fn_t    eval_fn;
+    uint8_t                 bm_kind;
+} kont_metal_eval_op_desc_t;
+
+static const kont_metal_eval_op_desc_t g_metal_eval_ops[KONT_EVAL_OP_COUNT] = {
+#define X_DESC(ID, NAME, FN, FIELD, BM_KIND) { KONT_EVAL_OP_##ID, NAME, FN, BM_KIND },
+    KONT_METAL_EVAL_OPS(X_DESC)
+#undef X_DESC
+};
+
+static id<MTLComputePipelineState> __strong *eval_slot_ptr(kont_metal_runtime_t *rt, kont_metal_eval_op_id_t id) {
+    switch (id) {
+#define X_CASE(ID, NAME, FN, FIELD, BM_KIND) case KONT_EVAL_OP_##ID: return &rt->FIELD;
+        KONT_METAL_EVAL_OPS(X_CASE)
+#undef X_CASE
+        default: return NULL;
+    }
+}
+
+static const kont_metal_eval_op_desc_t *find_metal_eval_op(const char *op) {
+    if (!op) return NULL;
+    for (size_t i = 0; i < (size_t)KONT_EVAL_OP_COUNT; ++i) {
+        if (strcmp(g_metal_eval_ops[i].op, op) == 0) return &g_metal_eval_ops[i];
+    }
+    return NULL;
+}
+
+int32_t kont_metal_eval_candidate_0ulp(const char *op, const char *msl_source,
+                                       const char *fn_name, uint32_t dim, uint32_t batch_size) {
+    const kont_metal_eval_op_desc_t *desc = find_metal_eval_op(op);
+    if (!desc) return -1;
+    return desc->eval_fn(msl_source, fn_name, dim, batch_size, NULL);
+}
 
 int32_t kont_metal_promote_certified_pso(const char *op, const char *msl_source,
                                          const char *fn_name, uint32_t dim, uint32_t batch_size) {
     if (!op || !msl_source || !fn_name) return -1;
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return -2;
+    const kont_metal_eval_op_desc_t *desc = find_metal_eval_op(op);
+    if (!desc) return -1;
 
     @autoreleasepool {
         id<MTLComputePipelineState> promoted = nil;
-        id<MTLComputePipelineState> __strong *slot = NULL;
-        int32_t rc = -1;
-        if      (strcmp(op, "rmsnorm_f32") == 0)               { rc = eval_rms_common(msl_source, fn_name, dim, batch_size, 0, &promoted); slot = &rt->pso_rmsnorm_0ulp; }
-        else if (strcmp(op, "residual_rmsnorm_f32") == 0)      { rc = eval_rms_common(msl_source, fn_name, dim, batch_size, 1, &promoted); slot = &rt->pso_residual_add_rmsnorm_0ulp; }
-        else if (strcmp(op, "head_rmsnorm_f32") == 0)          { rc = eval_head_rmsnorm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_head_rmsnorm_0ulp; }
-        else if (strcmp(op, "gemm_q4_0") == 0)                 { rc = eval_q4_gemm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_gemm_q4_8x64; }
-        else if (strcmp(op, "flash_gqa_s8_merge") == 0)        { rc = eval_flash_gqa_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_flash_gqa_f16_s8_merge; }
-        else if (strcmp(op, "rmsnorm_fwht_f32") == 0)          { rc = eval_fwht_common(msl_source, fn_name, dim, batch_size, 0, &promoted); slot = &rt->pso_rmsnorm_fwht_0ulp; }
-        else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) { rc = eval_fwht_common(msl_source, fn_name, dim, batch_size, 1, &promoted); slot = &rt->pso_residual_rmsnorm_fwht_0ulp; }
-        else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0)       { rc = eval_gdn_v_perm_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_gdn_v_perm_fwht_0ulp; }
-        else if (strcmp(op, "sigmoid_gate_fwht_f32") == 0)     { rc = eval_sigmoid_gate_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_sigmoid_gate_fwht_0ulp; }
-        else if (strcmp(op, "fwht_f32") == 0)                  { rc = eval_fwht_standalone_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_fwht_0ulp; }
-        else if (strcmp(op, "q2t_gemm_bm_0ulp") == 0)          { rc = eval_q2t_gemm_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_gemm_staged_0ulp; }
-        else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0)  { rc = eval_q2t_swiglu_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_swiglu_staged_0ulp; }
-        else if (strcmp(op, "ptq1_gemm_bm_0ulp") == 0)         { rc = eval_ptq1_gemm_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_ptq1_gemm_staged_0ulp; }
-        else if (strcmp(op, "ptq1_fused_swiglu_bm_0ulp") == 0) { rc = eval_ptq1_swiglu_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_ptq1_swiglu_staged_0ulp; }
-        else if (strcmp(op, "ptq1_fused_multi_bm_0ulp") == 0)  { rc = eval_ptq1_multi_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_ptq1_multi_staged_0ulp; }
+        int32_t rc = desc->eval_fn(msl_source, fn_name, dim, batch_size, &promoted);
+        id<MTLComputePipelineState> __strong *slot = eval_slot_ptr(rt, desc->id);
         if (rc == 1 && promoted != nil && slot != NULL) {
-            if (strcmp(op, "q2t_gemm_bm_0ulp") == 0)               rt->staged_q2t_gemm_bm    = eval_q2t_parse_bm(fn_name);
-            else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0)  rt->staged_q2t_swiglu_bm  = eval_q2t_parse_bm(fn_name);
-            else if (strcmp(op, "ptq1_gemm_bm_0ulp") == 0)         rt->staged_ptq1_gemm_bm   = eval_q2t_parse_bm(fn_name);
-            else if (strcmp(op, "ptq1_fused_swiglu_bm_0ulp") == 0) rt->staged_ptq1_swiglu_bm = eval_q2t_parse_bm(fn_name);
-            else if (strcmp(op, "ptq1_fused_multi_bm_0ulp") == 0)  rt->staged_ptq1_multi_bm  = eval_q2t_parse_bm(fn_name);
+            if      (desc->bm_kind == 1u) rt->staged_q2t_gemm_bm    = eval_q2t_parse_bm(fn_name);
+            else if (desc->bm_kind == 2u) rt->staged_q2t_swiglu_bm  = eval_q2t_parse_bm(fn_name);
+            else if (desc->bm_kind == 3u) rt->staged_ptq1_gemm_bm   = eval_q2t_parse_bm(fn_name);
+            else if (desc->bm_kind == 4u) rt->staged_ptq1_swiglu_bm = eval_q2t_parse_bm(fn_name);
+            else if (desc->bm_kind == 5u) rt->staged_ptq1_multi_bm  = eval_q2t_parse_bm(fn_name);
             swap_pso_slot(rt, slot, promoted);
         }
         return rc;
@@ -521,26 +602,35 @@ void kont_metal_rollback_psos(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return;
     os_unfair_lock_lock(&rt->pso_swap_lock);
-    rt->pso_rmsnorm_0ulp               = rt->base_pso_rmsnorm_0ulp;
-    rt->pso_residual_add_rmsnorm_0ulp  = rt->base_pso_residual_add_rmsnorm_0ulp;
-    rt->pso_head_rmsnorm_0ulp          = rt->base_pso_head_rmsnorm_0ulp;
-    rt->pso_rmsnorm_fwht_0ulp          = nil;
-    rt->pso_residual_rmsnorm_fwht_0ulp = nil;
-    rt->pso_gdn_v_perm_fwht_0ulp       = nil;
-    rt->pso_sigmoid_gate_fwht_0ulp     = nil;
-    rt->pso_fwht_0ulp                  = nil;
-    rt->pso_gemm_q4_8x64               = rt->base_pso_gemm_q4_8x64;
-    rt->pso_flash_gqa_f16_s8_merge     = rt->base_pso_flash_gqa_f16_s8_merge;
-    rt->pso_q2t_gemm_staged_0ulp       = nil;
-    rt->pso_q2t_swiglu_staged_0ulp     = nil;
-    rt->staged_q2t_gemm_bm             = 0u;
-    rt->staged_q2t_swiglu_bm           = 0u;
-    rt->pso_ptq1_gemm_staged_0ulp      = nil;
-    rt->pso_ptq1_swiglu_staged_0ulp    = nil;
-    rt->pso_ptq1_multi_staged_0ulp     = nil;
-    rt->staged_ptq1_gemm_bm            = 0u;
-    rt->staged_ptq1_swiglu_bm          = 0u;
-    rt->staged_ptq1_multi_bm           = 0u;
+    rt->pso_rmsnorm_0ulp                   = rt->base_pso_rmsnorm_0ulp;
+    rt->pso_residual_add_rmsnorm_0ulp      = rt->base_pso_residual_add_rmsnorm_0ulp;
+    rt->pso_head_rmsnorm_0ulp              = rt->base_pso_head_rmsnorm_0ulp;
+    rt->pso_rmsnorm_fwht_0ulp              = nil;
+    rt->pso_residual_rmsnorm_fwht_0ulp     = nil;
+    rt->pso_gdn_v_perm_fwht_0ulp           = nil;
+    rt->pso_sigmoid_gate_fwht_0ulp         = nil;
+    rt->pso_fwht_0ulp                      = nil;
+    rt->pso_gemm_q4_8x64                   = rt->base_pso_gemm_q4_8x64;
+    rt->pso_flash_gqa_f16_s8_merge         = rt->base_pso_flash_gqa_f16_s8_merge;
+    rt->pso_q2t_gemm_staged_0ulp           = nil;
+    rt->pso_q2t_swiglu_staged_0ulp         = nil;
+    rt->staged_q2t_gemm_bm                 = 0u;
+    rt->staged_q2t_swiglu_bm               = 0u;
+    rt->pso_ptq1_gemm_staged_0ulp          = nil;
+    rt->pso_ptq1_swiglu_staged_0ulp        = nil;
+    rt->pso_ptq1_multi_staged_0ulp         = nil;
+    rt->staged_ptq1_gemm_bm                = 0u;
+    rt->staged_ptq1_swiglu_bm              = 0u;
+    rt->staged_ptq1_multi_bm               = 0u;
+    rt->pso_ssm_f32_ab_bm8_staged_0ulp     = nil;
+    rt->pso_ssm_conv1d_d4_par_staged_0ulp  = nil;
+    rt->pso_qwen35_split_qg_staged_0ulp    = nil;
+    rt->pso_qwen35_sigmoid_gate_staged_0ulp = nil;
+    rt->pso_qwen35_gdn_v_perm_staged_0ulp  = nil;
+    for (int i = 0; i < 3; ++i) {
+        rt->pso_ptq1_amx_gemm_staged[i]   = nil;
+        rt->pso_ptq1_amx_swiglu_staged[i] = nil;
+    }
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);
 }

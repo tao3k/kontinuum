@@ -20,11 +20,15 @@
         +macos-apple-silicon-gqa-specs+
         +macos-apple-silicon-ptq1-raw-specs+
         +macos-apple-silicon-q2t-specs+
+        +macos-apple-silicon-ssm-gqa-specs+
+        +macos-apple-silicon-ptq1-amx-specs+
         +kernel-profile-apple8-base+
         +kernel-profile-apple8-gqa+
         +kernel-profile-apple8-hybrid-ssm+
         +kernel-profile-apple8-ptq1-raw+
-        +kernel-profile-apple8-q2t+)
+        +kernel-profile-apple8-q2t+
+        +kernel-profile-apple8-ssm-gqa+
+        +kernel-profile-apple8-ptq1-amx+)
 
 ;; Empirically verified Apple M2 Pro (Apple8) Metal dispatch rules:
 ;;   - Fused Gate+Up+SwiGLU (2.89 GiB across 64L): NR=1 BM=8 wins in BOTH regimes.
@@ -87,32 +91,51 @@
     'm2pro-27b-smp-8
     8 128 4 4 4 64 2 2 128 2 2))
 
-(def +macos-apple-silicon-base-specs+
-  (list
-    (make-staged-kernel-spec 'rmsnorm-f32               'hidden 4   4   8 #t #t)
-    (make-staged-kernel-spec 'residual-rmsnorm-f32      'hidden 4   4   8 #t #t)
-    (make-staged-kernel-spec 'head-rmsnorm-f32          'head   32  32  8 #t #t)
-    (make-staged-kernel-spec 'rmsnorm-fwht-f32          'hidden 32  32  8 #t #t)
-    (make-staged-kernel-spec 'residual-rmsnorm-fwht-f32 'hidden 32  32  8 #t #t)
-    (make-staged-kernel-spec 'gdn-v-perm-fwht-f32       'hidden 32  32  8 #t #t)
-    (make-staged-kernel-spec 'sigmoid-gate-fwht-f32     'hidden 32  32  8 #t #t)
-    (make-staged-kernel-spec 'fwht-f32                  'hidden 32  32  8 #t #t)
-    (make-staged-kernel-spec 'q4-amx-8x64               'hidden 64  64  8 #t #t)))
+(defsyntax (def-staged-kernel-specs stx)
+  (syntax-case stx ()
+    ((_ name (op-key dim-role min-dim dim-align bm req0 prom?) ...)
+     #'(def name
+         (list (make-staged-kernel-spec 'op-key 'dim-role min-dim dim-align bm req0 prom?) ...)))))
 
-(def +macos-apple-silicon-gqa-specs+
-  (list
-    (make-staged-kernel-spec 'flash-gqa-s8-merge        'n-heads 2  2   8 #t #t)))
+(def-staged-kernel-specs +macos-apple-silicon-base-specs+
+  (rmsnorm-f32               hidden 4   4   8 #t #t)
+  (residual-rmsnorm-f32      hidden 4   4   8 #t #t)
+  (head-rmsnorm-f32          head   32  32  8 #t #t)
+  (rmsnorm-fwht-f32          hidden 32  32  8 #t #t)
+  (residual-rmsnorm-fwht-f32 hidden 32  32  8 #t #t)
+  (gdn-v-perm-fwht-f32       hidden 32  32  8 #t #t)
+  (sigmoid-gate-fwht-f32     hidden 32  32  8 #t #t)
+  (fwht-f32                  hidden 32  32  8 #t #t)
+  (q4-amx-8x64               hidden 64  64  8 #t #t))
 
-(def +macos-apple-silicon-ptq1-raw-specs+
-  (list
-    (make-staged-kernel-spec 'ptq1-gemm-bm-0ulp         'hidden 128 128 4 #t #t)
-    (make-staged-kernel-spec 'ptq1-fused-swiglu-bm-0ulp 'hidden 128 128 4 #t #t)
-    (make-staged-kernel-spec 'ptq1-fused-multi-bm-0ulp  'hidden 128 128 4 #t #t)))
+(def-staged-kernel-specs +macos-apple-silicon-gqa-specs+
+  (flash-gqa-s8-merge        n-heads 2  2   8 #t #t))
 
-(def +macos-apple-silicon-q2t-specs+
-  (list
-    (make-staged-kernel-spec 'q2t-gemm-bm-0ulp          'hidden 128 128 8 #t #t)
-    (make-staged-kernel-spec 'q2t-fused-swiglu-bm-0ulp  'hidden 128 128 8 #t #t)))
+(def-staged-kernel-specs +macos-apple-silicon-ptq1-raw-specs+
+  (ptq1-gemm-bm-0ulp         hidden 128 128 4 #t #t)
+  (ptq1-fused-swiglu-bm-0ulp hidden 128 128 4 #t #t)
+  (ptq1-fused-multi-bm-0ulp  hidden 128 128 4 #t #t))
+
+(def-staged-kernel-specs +macos-apple-silicon-q2t-specs+
+  (q2t-gemm-bm-0ulp          hidden 128 128 8 #t #t)
+  (q2t-fused-swiglu-bm-0ulp  hidden 128 128 8 #t #t))
+
+;; Stage XVIII: Declarative POO-slot-projected 27B Hybrid-SSM / Qwen3.5 0-ULP specs
+(def-staged-kernel-specs +macos-apple-silicon-ssm-gqa-specs+
+  (ssm-f32-ab-bm-0ulp        hidden 4   4   8 #t #t)
+  (ssm-conv1d-d4-par-0ulp    hidden 4   4   4 #t #t)
+  (qwen35-split-qg-0ulp      head   32  32  8 #t #t)
+  (qwen35-sigmoid-gate-0ulp  hidden 4   4   8 #t #t)
+  (qwen35-gdn-v-perm-0ulp    hidden 4   4   8 #t #t))
+
+;; Stage XVIII: Declarative POO-slot-projected Raw PTQ1_0 Direct-A (8*MT)x32 AMX specs
+(def-staged-kernel-specs +macos-apple-silicon-ptq1-amx-specs+
+  (ptq1-amx-gemm-8x32        hidden 128 128 8  #f #t)
+  (ptq1-amx-gemm-16x32       hidden 128 128 16 #f #t)
+  (ptq1-amx-gemm-24x32       hidden 128 128 24 #f #t)
+  (ptq1-amx-swiglu-8x32      hidden 128 128 8  #f #t)
+  (ptq1-amx-swiglu-16x32     hidden 128 128 16 #f #t)
+  (ptq1-amx-swiglu-24x32     hidden 128 128 24 #f #t))
 
 (def +kernel-profile-apple8-base+
   (make-kernel-profile-desc
@@ -128,7 +151,10 @@
 (def +kernel-profile-apple8-hybrid-ssm+
   (overlay-kernel-profile
     +kernel-profile-apple8-base+ 'apple8-hybrid-ssm
-    extra-specs: (append +macos-apple-silicon-ptq1-raw-specs+ +macos-apple-silicon-q2t-specs+)
+    extra-specs: (append +macos-apple-silicon-ptq1-raw-specs+
+                         +macos-apple-silicon-q2t-specs+
+                         +macos-apple-silicon-ssm-gqa-specs+
+                         +macos-apple-silicon-ptq1-amx-specs+)
     state-kind: 2
     weight-dtype: 'ptq1_0))
 
@@ -147,3 +173,19 @@
     state-kind: 2
     weight-dtype: 'q2t
     require-audit-0ulp?: #t))
+
+(def +kernel-profile-apple8-ssm-gqa+
+  (overlay-kernel-profile
+    +kernel-profile-apple8-base+ 'apple8-ssm-gqa
+    replace-specs: +macos-apple-silicon-ssm-gqa-specs+
+    state-kind: 2
+    weight-dtype: 'any
+    require-audit-0ulp?: #t))
+
+(def +kernel-profile-apple8-ptq1-amx+
+  (overlay-kernel-profile
+    +kernel-profile-apple8-base+ 'apple8-ptq1-amx
+    replace-specs: +macos-apple-silicon-ptq1-amx-specs+
+    state-kind: 2
+    weight-dtype: 'ptq1_0
+    require-audit-0ulp?: #f))

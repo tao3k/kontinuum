@@ -14,6 +14,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/tile-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/kernel-slots
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/csrc/ffi)
 (export tile-pipeline-test)
 
@@ -184,4 +186,54 @@
           (check (parse-artifact-success? broken) => #f))
         ;; Negative fast-math & FP16-accumulator mutants fail structural Audit0ULP audit!
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fastmath 'cuda-sm90)) => #f)
-        (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)))))
+        (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)))
+
+    (test-case "Stage XVIII Declarative Macro + Contract-First POO Kernel Slots (zero case dispatch, open extensibility, live Metal compile)"
+      (check (length +all-stage18-kernel-slots+) => 11)
+      ;; Verify 100% parity between POO KernelSlot lowering and AOT platform spec tables!
+      (check (map lower-kernel-slot->spec +ssm-gqa-kernel-slots+) => +macos-apple-silicon-ssm-gqa-specs+)
+      (check (map lower-kernel-slot->spec +ptq1-amx-kernel-slots+) => +macos-apple-silicon-ptq1-amx-specs+)
+      (check (element? DequantAxisContract Ptq1DequantProto.) => #t)
+      (check (element? AccumAxisContract Amx16x32AccumProto.) => #t)
+      (check (element? AccumAxisContract Amx24x32AccumProto.) => #t)
+      (check (element? EpilogueAxisContract IdentityEpilogueProto.) => #t)
+      (check (element? EpilogueAxisContract FusedSwiGLUUpBiasEpilogueProto.) => #t)
+      (let ((digs (make-hash-table)))
+        (for-each
+          (lambda (slot)
+            (check (validate-gpu-kernel-slot! slot) => #t)
+            (let* ((dim (if (eq? (.@ slot dim-role) 'head) 256 5120))
+                   (sk  (synthesize-kernel-slot slot AppleM2ProTargetProto. dim: dim)))
+              (using (s sk :- staged-msl-kernel)
+                (check (staged-msl-kernel? s) => #t)
+                (check (<= s.param1 +apple-max-tg-sram-bytes+) => #t)
+                (check (> (string-length s.msl-source) 150) => #t)
+                (hash-put! digs s.digest-hex #t)
+                (when (= (c-kont-backend-available "metal") 1)
+                  (check (c-kont-metal-verify-msl-compiles s.msl-source s.fn-name) => 1)))))
+          +all-stage18-kernel-slots+)
+        (check (hash-length digs) => 11))
+      ;; Open POO extensibility: adding a brand-new 32x32 AMX tile takes 4 lines of `.def` (ZERO `case` edits!)
+      (.def (Amx32x32CustomAccumProto. @ AccumProto.)
+        accum-id: 'amx-32x32-custom
+        tile-m: 32
+        tile-n: 32
+        mt-tiles: 4
+        audit-0ulp?: #f)
+      (check (element? AccumAxisContract Amx32x32CustomAccumProto.) => #t)
+      (let ((k32 (compose-tile-slot Ptq1DequantProto. Amx32x32CustomAccumProto.
+                                    IdentityEpilogueProto. AppleM2ProTargetProto. dim: 5120)))
+        (check (staged-msl-kernel? k32) => #t)
+        (check (<= (staged-msl-kernel-param1 k32) +apple-max-tg-sram-bytes+) => #t)
+        (when (= (c-kont-backend-available "metal") 1)
+          (check (c-kont-metal-verify-msl-compiles
+                   (staged-msl-kernel-msl-source k32)
+                   (staged-msl-kernel-fn-name k32))
+                 => 1)))
+      ;; Fail-closed contract enforcement: malformed slot violates GpuKernelSlotContract
+      (def-gpu-kernel-slot InvalidBadGeomSlot.
+        (@ GpuKernelSlot.)
+        op-key: 'bad-geom
+        eval-op: "bad_geom"
+        min-dim: -1)
+      (check (element? GpuKernelSlotContract InvalidBadGeomSlot.) => #f))))

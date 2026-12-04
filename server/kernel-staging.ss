@@ -19,6 +19,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/qwen35-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-amx-ast
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
@@ -56,46 +59,41 @@
   (hash-put! %kernel-spec-synthesizers op-key fn)
   (void))
 
-(begin
-  (register-kernel-spec-synthesizer! 'rmsnorm-f32
-    (lambda (tgt dim _bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-rmsnorm-f32 tgt dim) prom?)))
-  (register-kernel-spec-synthesizer! 'residual-rmsnorm-f32
-    (lambda (tgt dim _bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-residual-rmsnorm-f32 tgt dim) prom?)))
-  (register-kernel-spec-synthesizer! 'head-rmsnorm-f32
-    (lambda (tgt dim _bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-head-rmsnorm-f32 tgt dim) prom?)))
-  (register-kernel-spec-synthesizer! 'flash-gqa-s8-merge
-    (lambda (_tgt dim _bm _prom?) (stage-msl-flash-gqa-s8-merge dim 64)))
-  (register-kernel-spec-synthesizer! 'rmsnorm-fwht-f32
-    (lambda (_tgt dim _bm _prom?) (stage-msl-rmsnorm-fwht-fused dim 0)))
-  (register-kernel-spec-synthesizer! 'residual-rmsnorm-fwht-f32
-    (lambda (_tgt dim _bm _prom?) (stage-msl-residual-rmsnorm-fwht-fused dim 0)))
-  (register-kernel-spec-synthesizer! 'gdn-v-perm-fwht-f32
-    (lambda (_tgt dim _bm _prom?) (stage-msl-gdn-v-perm-fwht-fused dim 0)))
-  (register-kernel-spec-synthesizer! 'sigmoid-gate-fwht-f32
-    (lambda (_tgt dim _bm _prom?) (stage-msl-sigmoid-gate-fwht-fused dim 0)))
-  (register-kernel-spec-synthesizer! 'fwht-f32
-    (lambda (_tgt dim _bm _prom?) (stage-msl-fwht-f32 dim 0)))
-  (register-kernel-spec-synthesizer! 'q4-amx-8x64
-    (lambda (tgt dim _bm prom?)
-      (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity tgt dim prom?)))
-  (register-kernel-spec-synthesizer! 'q2t-gemm-bm-0ulp
-    (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-q2t-gemm-bm-0ulp tgt bm dim) prom?)))
-  (register-kernel-spec-synthesizer! 'q2t-fused-swiglu-bm-0ulp
-    (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-q2t-fused-swiglu-bm-0ulp tgt bm dim) prom?)))
-  (register-kernel-spec-synthesizer! 'ptq1-gemm-bm-0ulp
-    (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-ptq1-gemm-bm-0ulp tgt bm dim) prom?)))
-  (register-kernel-spec-synthesizer! 'ptq1-fused-swiglu-bm-0ulp
-    (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?)))
-  (register-kernel-spec-synthesizer! 'ptq1-fused-multi-bm-0ulp
-    (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-multi-bm-0ulp tgt bm dim) prom?))))
+(defsyntax (def-kernel-synthesizers stx)
+  (syntax-case stx ()
+    ((_ (op-key (tgt dim bm prom?) body ...) ...)
+     #'(begin
+         (register-kernel-spec-synthesizer! 'op-key
+           (lambda (tgt dim bm prom?) body ...)) ...))))
+
+(def-kernel-synthesizers
+  (rmsnorm-f32               (tgt dim _bm prom?) (gpu-kernel->staged-msl (stage-gpu-rmsnorm-f32 tgt dim) prom?))
+  (residual-rmsnorm-f32      (tgt dim _bm prom?) (gpu-kernel->staged-msl (stage-gpu-residual-rmsnorm-f32 tgt dim) prom?))
+  (head-rmsnorm-f32          (tgt dim _bm prom?) (gpu-kernel->staged-msl (stage-gpu-head-rmsnorm-f32 tgt dim) prom?))
+  (flash-gqa-s8-merge        (_tgt dim _bm _prom?) (stage-msl-flash-gqa-s8-merge dim 64))
+  (rmsnorm-fwht-f32          (_tgt dim _bm _prom?) (stage-msl-rmsnorm-fwht-fused dim 0))
+  (residual-rmsnorm-fwht-f32 (_tgt dim _bm _prom?) (stage-msl-residual-rmsnorm-fwht-fused dim 0))
+  (gdn-v-perm-fwht-f32       (_tgt dim _bm _prom?) (stage-msl-gdn-v-perm-fwht-fused dim 0))
+  (sigmoid-gate-fwht-f32     (_tgt dim _bm _prom?) (stage-msl-sigmoid-gate-fwht-fused dim 0))
+  (fwht-f32                  (_tgt dim _bm _prom?) (stage-msl-fwht-f32 dim 0))
+  (q4-amx-8x64               (tgt dim _bm prom?) (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity tgt dim prom?))
+  (q2t-gemm-bm-0ulp          (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-q2t-gemm-bm-0ulp tgt bm dim) prom?))
+  (q2t-fused-swiglu-bm-0ulp  (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-q2t-fused-swiglu-bm-0ulp tgt bm dim) prom?))
+  (ptq1-gemm-bm-0ulp         (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-gemm-bm-0ulp tgt bm dim) prom?))
+  (ptq1-fused-swiglu-bm-0ulp (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?))
+  (ptq1-fused-multi-bm-0ulp  (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-multi-bm-0ulp tgt bm dim) prom?))
+  ;; Stage XVIII: 5 Strict Audit0ULP 27B Hybrid-SSM / Qwen3.5 + 6 FastCommodity Raw PTQ1_0 AMX
+  (ssm-f32-ab-bm-0ulp        (_tgt dim _bm _prom?) (stage-msl-ssm-f32-ab-bm-0ulp 8 48 dim))
+  (ssm-conv1d-d4-par-0ulp    (_tgt dim _bm _prom?) (stage-msl-ssm-conv1d-d4-par-0ulp dim))
+  (qwen35-split-qg-0ulp      (_tgt dim _bm _prom?) (stage-msl-qwen35-split-qg-0ulp dim))
+  (qwen35-sigmoid-gate-0ulp  (_tgt dim _bm _prom?) (stage-msl-qwen35-sigmoid-gate-0ulp dim))
+  (qwen35-gdn-v-perm-0ulp    (_tgt dim _bm _prom?) (stage-msl-qwen35-gdn-v-perm-0ulp dim))
+  (ptq1-amx-gemm-8x32        (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 1 dim))
+  (ptq1-amx-gemm-16x32       (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 2 dim))
+  (ptq1-amx-gemm-24x32       (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 3 dim))
+  (ptq1-amx-swiglu-8x32      (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 1 dim))
+  (ptq1-amx-swiglu-16x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 2 dim))
+  (ptq1-amx-swiglu-24x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 3 dim)))
 
 (def (%resolve-spec-dim (role : :symbol) (geom : :list)) => :fixnum
   (let ((p (assq role geom)))

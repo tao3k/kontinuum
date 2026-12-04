@@ -61,6 +61,8 @@
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_swiglu_candidate_0ulp")
     (c-kont-metal-eval-ptq1-multi-candidate-0ulp
       (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_multi_candidate_0ulp")
+    (c-kont-metal-eval-candidate-0ulp
+      (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_candidate_0ulp")
     (c-kont-metal-promote-certified-pso
       (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso")
     (c-kont-metal-pso-generation         ()                  unsigned-int64      "kont_metal_pso_generation")
