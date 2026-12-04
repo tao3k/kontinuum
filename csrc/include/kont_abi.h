@@ -349,6 +349,12 @@ uint32_t      kont_arena_ssm_capacity(const kont_arena_t *arena);
 void          kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng);
 uint64_t      kont_engine_q2t_mmap_bytes(const kont_engine_t *eng);
 uint64_t      kont_engine_mmap_resident_kb(const kont_engine_t *eng);
+uint64_t      kont_engine_mmap_extent_kb(const kont_engine_t *eng);
+uint64_t      kont_engine_mmap_resident_bounded_kb(const kont_engine_t *eng, uint64_t other_kb,
+                                                   uint64_t reclaim_kb, uint64_t soft_kb,
+                                                   uint64_t hard_kb, uint64_t crit_kb);
+uint32_t      kont_mincore_last_chunks_probed(void);
+uint32_t      kont_mincore_last_chunks_total(void);
 uint64_t      kont_engine_advise_cold_weights(kont_engine_t *eng, int32_t level);
 uint64_t      kont_engine_looped_zero_copy_bytes(const kont_engine_t *eng);
 uint64_t      kont_batch_looped_prelude_skips(const kont_batch_ctx_t *bc);
@@ -466,6 +472,7 @@ void              kont_batch_ctx_destroy(kont_batch_ctx_t *bctx);
 void              kont_batch_reset(kont_batch_ctx_t *bctx);
 int32_t           kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bctx, const kont_model_t *model, uint32_t rows);
 void              kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bctx, int32_t enable);
+uint64_t          kont_batch_advise_spec_ssm_ring_idle(kont_batch_ctx_t *bctx, const kont_model_t *model, uint32_t keep_rows);
 int32_t           kont_hybrid_ssm_commit_spec_row(const kont_model_t *model, kont_seq_t *seq,
                                                   uint32_t blk_idx, const kont_batch_ctx_t *bctx,
                                                   uint32_t row_idx);

@@ -252,12 +252,42 @@
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
-    (test-case "5. Stage XIV-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
+    (test-case "5. Stage XIV-A / XVII-2 strict Audit0ULP Raw PTQ1_0 (B=1,4,8,16) & Looped 0-ULP Metal parity"
       (when (c-kont-backend-available "metal")
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 1) => 1)
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 4) => 1)
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 8) => 1)
-        (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)))))
+        (check (c-kont-backend-verify-0ulp "metal" 1 11 256 16) => 1)
+        (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)))
+
+    (test-case "6. Stage XVII-2 ActiveWeightProbe.lean safe_charge_iff counterexample, critical shortcut & ring idle advise"
+      ;; Exact `27b-weight-paths.org` / `ActiveWeightProbe.lean::safe_charge_iff` counterexample:
+      ;; U=5070, C=300, R=4350, other=220 -> sound charge is 4350 (total 4570 >= 4516 crit at 98% of 4608),
+      ;; NEVER the unsound `M-C = 4400-300 = 4100` (4320 < 4516)!
+      (let* ((chg (safe-active-weight-charge-mb 4350 5070 300))
+             (tot (+ 220 chg)))
+        (check chg => 4350)
+        (check tot => 4570)
+        (check (evaluate-memory-pressure-level tot 4608 80 92 98) => 3))
+      ;; When R > U - C, cap tightens to U - C (e.g. R=5070, U=5070, C=1300 -> 3770; +220 = 3990 < 4516)
+      (check (safe-active-weight-charge-mb 5070 5070 1300) => 3770)
+      ;; Zero-syscall critical-only shortcut (`27b-weight-paths.org` exact boundary: +525 safe, +526 unsafe!)
+      (check (critical-admission-settled-safe? 220 5070 1300 4608 98) => #t)
+      (check (critical-admission-settled-safe? (+ 220 525) 5070 1300 4608 98) => #t)
+      (check (critical-admission-settled-safe? (+ 220 526) 5070 1300 4608 98) => #f)
+      ;; `kont_batch_advise_spec_ssm_ring_idle` safe no-op on non-SSM / empty ring
+      (let* ((st (make-server-state-for-test 8 4096))
+             (m  (server-state-model st))
+             (e  (server-state-engine st))
+             (bc (server-state-bctx st)))
+        (check (c-kont-engine-mmap-extent-kb e) => 0)
+        (check (c-kont-engine-mmap-resident-bounded-kb e 0 0 1024 2048 4096) => 0)
+        (check (c-kont-batch-advise-spec-ssm-ring-idle bc m 0) => 0)
+        (c-kont-radix-destroy (server-state-radix st))
+        (c-kont-batch-ctx-destroy bc)
+        (c-kont-engine-destroy e)
+        (c-kont-arena-destroy (server-state-arena st))
+        (c-kont-model-destroy m)))))
 
 (def (make-server-state-for-test arena-blks bpb)
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 1313))

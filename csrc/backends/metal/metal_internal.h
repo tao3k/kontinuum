@@ -791,10 +791,14 @@ int           kont_metal_looped_encode_sigmoid_gate_fwht(kont_metal_ctx_t *mc, i
 void          kont_metal_hybrid_ssm_detach_spec_ring(void *ext_ptr, void **ptr_out, size_t *cap_out);
 int           kont_metal_q2t_mmap_range(const void *bctx, void **base_out, size_t *size_out);
 uint64_t      kont_metal_mmap_resident_bytes(const void *bctx);
+uint64_t      kont_metal_mmap_extent_bytes(const void *bctx);
+uint64_t      kont_metal_mmap_resident_bytes_bounded(const void *bctx, uint64_t other_bytes,
+                                                     uint64_t reclaim_bytes, uint64_t soft_bytes,
+                                                     uint64_t hard_bytes, uint64_t crit_bytes);
 uint64_t      kont_metal_advise_cold_weights(void *bctx, int32_t level);
 uint64_t      kont_metal_looped_zero_copy_bytes(const void *bctx);
 
-/* Stage XIII-A: Strict Audit0ULP (`fastMathEnabled = NO`) Raw PTQ1_0 TG-LUT BM=1/4/8 encoders (`metal_q2t.m`). */
+/* Stage XIII-A / XVII-2: Strict Audit0ULP & FastCommodity Raw PTQ1_0 encoders (`metal_q2t.m`). */
 int           kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                         id<MTLBuffer> bufA, id<MTLBuffer> rawW, uint64_t w_off,
                                                         id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K);
@@ -804,6 +808,14 @@ int           kont_metal_ptq1_x3_encode_strict_swiglu_upbias_raw(kont_metal_runt
                                                                  id<MTLBuffer> ru, uint64_t wu_off,
                                                                  id<MTLBuffer> bufC, id<MTLBuffer> up_bias,
                                                                  uint32_t B, uint32_t F, uint32_t H);
+int           kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                                id<MTLComputeCommandEncoder> enc,
+                                                                id<MTLBuffer> bufA,
+                                                                id<MTLBuffer> bufWg, uint64_t wg_off,
+                                                                id<MTLBuffer> bufWu, uint64_t wu_off,
+                                                                id<MTLBuffer> bufC, id<MTLBuffer> bufUpBias,
+                                                                uint32_t B, uint32_t F, uint32_t H,
+                                                                int32_t deterministic_gemm);
 int           kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                           id<MTLBuffer> bufA,
                                                           id<MTLBuffer> rg, uint64_t wg_off,

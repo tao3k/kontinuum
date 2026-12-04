@@ -504,18 +504,22 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, x_ffn, bl->w_gate, bl->w_gate_off,
                                                    bl->w_up, bl->w_up_off, mc->buf_HB, B, F, H, e->deterministic_gemm)) {
             /* 0-ULP Q2T / Raw PTQ1_0 Fused Gate+Up+SwiGLU */
-        } else if (has_up_lora && !ffn_ptq1_pf && (swiglu_sel != 0u) &&
+        } else if (has_up_lora && (swiglu_sel != 0u) &&
                    bl->w_gate_dt == KONT_DTYPE_PTQ1_0 && bl->w_up_dt == KONT_DTYPE_PTQ1_0 && (H & 127u) == 0u &&
                    kont_metal_q2t_lookup_off(mc, bl->w_gate, bl->w_gate_off, F, H, NULL) == nil &&
                    kont_metal_q2t_lookup_off(mc, bl->w_up,   bl->w_up_off,   F, H, NULL) == nil &&
                    kont_metal_looped_encode_lora_write(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B)) {
-            /* Stage XVI: 0-ULP Fused Raw PTQ1_0 Gate+Up+SwiGLU with exact up-LoRA cut (closes 60/96 Looped T=3 layers!) */
-            id<MTLBuffer> rg = (bl->w_gate_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bl->w_gate, F, H) : bl->w_gate;
-            id<MTLBuffer> ru = (bl->w_up_off   == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bl->w_up,   F, H) : bl->w_up;
-            if (!kont_metal_ptq1_x3_encode_strict_swiglu_upbias_raw(rt, enc, x_ffn, rg, bl->w_gate_off,
-                                                                     ru, bl->w_up_off, mc->buf_HB, mc->buf_HB2, B, F, H)) {
-                encode_hybrid_gemm(e, x_ffn, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
-                encode_hybrid_gemm(e, x_ffn, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
+            /* Stage XVI / XVII-2: Fused Raw PTQ1_0 Gate+Up+SwiGLU with exact up-LoRA cut
+             * across BOTH Audit0ULP (`strict_swiglu_upbias`) AND FastCommodity (`amx_swiglu_8x32` /
+             * `amx_swiglu_64x32` / `swiglu_bm4_nr2` / `swiglu_bm8_nr1`) — closes all 60/96 Looped T=3 layers! */
+            if (!kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(rt, mc, enc, x_ffn,
+                                                                   bl->w_gate, bl->w_gate_off,
+                                                                   bl->w_up,   bl->w_up_off,
+                                                                   mc->buf_HB, mc->buf_HB2,
+                                                                   B, F, H, e->deterministic_gemm)) {
+                int f16_ffn = ffn_ptq1_pf ? encode_hybrid_f32_to_f16(e, x_ffn, B, H) : 0;
+                encode_hybrid_gemm_f16a(e, x_ffn, f16_ffn, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
+                encode_hybrid_gemm_f16a(e, x_ffn, f16_ffn, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
                 kont_metal_looped_encode_lora_add(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B);
                 kont_metal_encode_elemwise_buf2(enc, rt->pso_swiglu, mc->buf_HB, mc->buf_HB2, B * F);
             }

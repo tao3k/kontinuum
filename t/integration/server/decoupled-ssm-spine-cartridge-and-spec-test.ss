@@ -385,4 +385,73 @@
                       (check (c-kont-arena-ssm-live-slots a) => 0))))))
             (finally
               (%destroy-env! tok m a eng bctx bctx-pf radix)
-              (%rm-rf! disk-dir))))))))
+              (%rm-rf! disk-dir))))))
+
+    (test-case "4. Stage XVII-2 auto sub-block (< tpb) Radix prefix sharing, extension reuse & 4-tuple tenant isolation"
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 12 64)))
+        (try
+          (let* ((short-p "abcdefghijkl") ;; 12 tokens < tpb=64, NO explicit C4 receipt!
+                 (ext-p   "abcdefghijkmnop") ;; extends first 11 tokens (12 - 1) of short-p!
+                 (other-scope (make-kv-scope "tenant-b" "ws-b" "sess-b" "1:0:1:4"
+                                             "tenant-b|ws-b|sess-b|1:0:1:4" #t)))
+            ;; Cold request with c4-receipt=#f MUST auto-seed (sub-hash . 11) and pin at prefill-pos=11
+            (let-values (((r1 _pl1) (build-gen-req st "sb1" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f)))
+              (check (pair? (gen-req-prefix-entries r1)) => #t)
+              (check (cdar (gen-req-prefix-entries r1)) => 11)
+              (admit-req-single-flight! st r1)
+              (let lp ((act (list r1)))
+                (when (and (pair? act) (< (gen-req-prefill-pos r1) (gen-req-plen r1)))
+                  (let-values (((ents rows _any tkt act2)
+                                (stage-coalesced-prefill-wave! st act (lambda (_s _r _why) (void)))))
+                    (if tkt
+                      (lp (retire-coalesced-prefill-wave!
+                            st ents rows tkt act2 0
+                            (lambda (_s _r _why) (void))
+                            (lambda (_s _r) (void))))
+                      (lp act2)))))
+              (check (>= (hash-length (server-state-spine-seqs st)) 1) => #t)
+              (reclaim-req-resources! r1))
+            ;; Warm identical short prompt -> O(1) sub-block COW hit (ttl_cached = 11), literal 0-ULP vs cold!
+            (let-values (((r2w _pl2w) (build-gen-req st "sb2w" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f))
+                         ((r2c _pl2c) (build-gen-req st "sb2c" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #t)))
+              (admit-req! st r2w)
+              (check (gen-req-global-spine-hit? r2w) => #t)
+              (check (gen-req-ttl-cached r2w) => 11)
+              (let ((pv (gen-req-pvec r2w)))
+                (c-kont-batch-reset bctx)
+                (c-kont-batch-push-unmasked bctx (gen-req-seq r2w) 11 (vector-ref pv 11))
+                (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
+                (let ((w-tok (c-kont-batch-result-token bctx 0))
+                      (w-fnv (c-kont-engine-batch-logits-fnv64 eng 0)))
+                  (admit-req! st r2c)
+                  (c-kont-batch-reset bctx)
+                  (let lp ((i 0))
+                    (when (< i 12)
+                      (c-kont-batch-push-unmasked bctx (gen-req-seq r2c) i (vector-ref pv i))
+                      (lp (+ i 1))))
+                  (check (c-kont-engine-batch-exec eng bctx 1 1) => 12)
+                  (check w-tok => (c-kont-batch-result-token bctx 11))
+                  (check w-fnv => (c-kont-engine-batch-logits-fnv64 eng 11))))
+              (reclaim-req-resources! r2w)
+              (reclaim-req-resources! r2c))
+            ;; Multi-turn prefix extension (15 tokens sharing first 11 tokens) -> hits via sub-block scan!
+            (let-values (((r3 _pl3) (build-gen-req st "sb3" ext-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f)))
+              (admit-req! st r3)
+              (check (gen-req-global-spine-hit? r3) => #t)
+              (check (gen-req-ttl-cached r3) => 11)
+              (reclaim-req-resources! r3))
+            ;; Cross-tenant request MUST NOT reuse tenant-default sub-block spine (strict 4-tuple isolation!)
+            (let-values (((r4 _pl4) (build-gen-req st "sb4" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f
+                                                   #f #f '() #f 0 other-scope)))
+              (admit-req! st r4)
+              (check (gen-req-global-spine-hit? r4) => #f)
+              (check (gen-req-ttl-cached r4) => 0)
+              (reclaim-req-resources! r4))
+            ;; Spec SSM ring allocation + idle `MADV_FREE_REUSABLE` reclamation + zero leak
+            (check (c-kont-batch-ensure-spec-ssm-ring bctx m 4) => 1)
+            (check (> (c-kont-batch-advise-spec-ssm-ring-idle bctx m 0) 0) => #t)
+            (sweep-global-spines! st (now-ms) #t)
+            (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0))
+          (finally
+            (%destroy-env! tok m a eng bctx bctx-pf radix)))))))

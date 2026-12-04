@@ -673,7 +673,26 @@
            (s-tlen (if (and (> s-hash 0) (fx> s-clen 0) (fx<= s-clen (string-length prompt-str)))
                      (vector-length (encode-to-vector s.tok (substring prompt-str 0 s-clen)))
                      0))
-           (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
+           (raw-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
+           ;; Stage XVII-2 (ADR-0068): Automatic sub-block (`4 <= plen <= tpb`) Radix prefix
+           ;; stratum seeding for decoupled-SSM models (`tpb=64` 27B `PTQ1_0`) when no explicit
+           ;; C4 spine/strata are supplied. Salted with 4-tuple tenant/producer `scope-key` so
+           ;; warm `< 64`-tok requests (and concurrent Single-Flight followers) fork `[0..plen-2]`
+           ;; in O(1) with strict 4-tuple isolation and literal 0-ULP parity.
+           (p-entries
+            (if (and (not disable-sharing?)
+                     (= s-hash 0)
+                     (null? raw-entries)
+                     (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                     (fx>= plen 4)
+                     (fx<= plen s.tokens-per-block))
+              (let* ((sub-tl   (fx- plen 1))
+                     (sub-pvec (subvector-prefix pvec-safe sub-tl))
+                     (sub-hash (hash-bytes-fnv1a-salted sub-pvec scope-key)))
+                (if (> sub-hash 0)
+                  (list (cons sub-hash sub-tl))
+                  raw-entries))
+              raw-entries))
            (tok-ms (* (- (now-s) t-tok0) 1000.0))
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))

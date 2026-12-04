@@ -198,6 +198,37 @@ uint64_t kont_engine_mmap_resident_kb(const kont_engine_t *eng) {
     return 0ULL;
 }
 
+uint64_t kont_engine_mmap_extent_kb(const kont_engine_t *eng) {
+    if (!eng) return 0ULL;
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    if (eng->backend_ctx && eng->info.backend_id == (int32_t)KONT_BACKEND_METAL) {
+        return kont_metal_mmap_extent_bytes(eng->backend_ctx) / 1024ULL;
+    }
+#endif
+    if (eng->model && eng->model->mmap_base && eng->model->mmap_size > 0u) {
+        return kont_mincore_page_aligned_extent(eng->model->mmap_base, eng->model->mmap_size) / 1024ULL;
+    }
+    return 0ULL;
+}
+
+uint64_t kont_engine_mmap_resident_bounded_kb(const kont_engine_t *eng, uint64_t other_kb,
+                                              uint64_t reclaim_kb, uint64_t soft_kb,
+                                              uint64_t hard_kb, uint64_t crit_kb) {
+    if (!eng) return 0ULL;
+    const uint64_t ob = other_kb * 1024ULL, rb = reclaim_kb * 1024ULL;
+    const uint64_t sb = soft_kb * 1024ULL, hb = hard_kb * 1024ULL, cb = crit_kb * 1024ULL;
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    if (eng->backend_ctx && eng->info.backend_id == (int32_t)KONT_BACKEND_METAL) {
+        return kont_metal_mmap_resident_bytes_bounded(eng->backend_ctx, ob, rb, sb, hb, cb) / 1024ULL;
+    }
+#endif
+    if (eng->model && eng->model->mmap_base && eng->model->mmap_size > 0u) {
+        return kont_mincore_resident_bytes_early_exit(
+            eng->model->mmap_base, eng->model->mmap_size, ob, rb, sb, hb, cb, NULL, NULL) / 1024ULL;
+    }
+    return 0ULL;
+}
+
 uint64_t kont_engine_advise_cold_weights(kont_engine_t *eng, int32_t level) {
     if (!eng || level <= 0) return 0ULL;
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)

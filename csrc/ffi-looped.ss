@@ -71,6 +71,12 @@
     (c-kont-engine-dynamic-depth-s32    (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim")
     (c-kont-engine-q2t-mmap-bytes       (kont_engine_t*) unsigned-int64 "kont_engine_q2t_mmap_bytes")
     (c-kont-engine-mmap-resident-kb     (kont_engine_t*) unsigned-int64 "kont_engine_mmap_resident_kb")
+    (c-kont-engine-mmap-extent-kb       (kont_engine_t*) unsigned-int64 "kont_engine_mmap_extent_kb")
+    (c-kont-engine-mmap-resident-bounded-kb
+      (kont_engine_t* unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64)
+      unsigned-int64 "kont_engine_mmap_resident_bounded_kb")
+    (c-kont-mincore-last-chunks-probed  () unsigned-int32 "kont_mincore_last_chunks_probed")
+    (c-kont-mincore-last-chunks-total   () unsigned-int32 "kont_mincore_last_chunks_total")
     (c-kont-engine-advise-cold-weights  (kont_engine_t* int32) unsigned-int64 "kont_engine_advise_cold_weights")
     (c-kont-engine-looped-zero-copy-bytes (kont_engine_t*) unsigned-int64 "kont_engine_looped_zero_copy_bytes")
     (c-kont-batch-looped-prelude-skips  (kont_batch_ctx_t*) unsigned-int64 "kont_batch_looped_prelude_skips")

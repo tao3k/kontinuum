@@ -39,6 +39,8 @@
         compute-budgeted-pool-caps
         compute-analytic-rolling-cold-layers
         compute-exact-rolling-cold-layers
+        safe-active-weight-charge-mb
+        critical-admission-settled-safe?
         evaluate-memory-pressure-level
         memory-governor-budget-mb
         memory-governor-pressure-code
@@ -75,9 +77,11 @@
 (def %gov-hard-triggers  (make-atomic-fxbox 0))
 (def %gov-crit-triggers  (make-atomic-fxbox 0))
 (def %gov-crit-rejects   (make-atomic-fxbox 0))
-(def %gov-idle-reclaims  (make-atomic-fxbox 0))
-(def %gov-advised-kb     (box 0))
-(def %gov-test-probe-fn  (box #f))
+(def %gov-idle-reclaims      (make-atomic-fxbox 0))
+(def %gov-probe-chunks-saved (make-atomic-fxbox 0))
+(def %gov-zero-syscall-skips (make-atomic-fxbox 0))
+(def %gov-advised-kb         (box 0))
+(def %gov-test-probe-fn      (box #f))
 
 (def (pressure-code->string (code : :fixnum))
   => :string
@@ -109,6 +113,8 @@
   (atomic-fxbox-set! %gov-crit-triggers 0 (memory-order release))
   (atomic-fxbox-set! %gov-crit-rejects 0 (memory-order release))
   (atomic-fxbox-set! %gov-idle-reclaims 0 (memory-order release))
+  (atomic-fxbox-set! %gov-probe-chunks-saved 0 (memory-order release))
+  (atomic-fxbox-set! %gov-zero-syscall-skips 0 (memory-order release))
   (set-box! %gov-advised-kb 0)
   (set-box! %gov-test-probe-fn #f)
   (void))
@@ -323,25 +329,85 @@
             exact-rc
             (compute-analytic-rolling-cold-layers phys-mb mmap-total-mb n-layers budget-mb target-pct)))))))
 
-(def (probe-unified-memory-mb! engine)
-  (let ((override (unbox %gov-test-probe-fn)))
-    (let-values (((phys-mb mmap-mb)
+;;; Stage XVII-2 (`ActiveWeightProbe.lean::safe_charge_iff` & `attainable`):
+;;; Tight sound upper endpoint of active (non-cold) resident weight pages:
+;;;   `min(R, max(0, U - C))` where `U` is the full page-rounded mapped extent
+;;; (NOT a potentially smaller sampled peak `M < U`!).
+(def (safe-active-weight-charge-mb (resident-mb : :fixnum)
+                                   (extent-mb : :fixnum)
+                                   (cold-mb : :fixnum))
+  => :fixnum
+  (let* ((u (fxmax 0 (fxmax extent-mb resident-mb)))
+         (c (fxmax 0 (fxmin u cold-mb))))
+    (fxmin (fxmax 0 resident-mb) (fxmax 0 (fx- u c)))))
+
+;;; Exact integer MiB watermark threshold `ceil(budget * pct / 100)` matching
+;;; `(quotient (* u 100) budget) >= pct`.
+(def (%watermark-threshold-mb (budget-mb : :fixnum) (pct : :fixnum))
+  => :fixnum
+  (if (or (fx<= budget-mb 0) (fx<= pct 0))
+    0
+    (quotient (+ (* budget-mb pct) 99) 100)))
+
+;;; Stage XVII-2 (`ActiveWeightProbe.lean::settled_band_iff`):
+;;; Zero-syscall critical admission shortcut: returns `#t` iff even assuming ALL
+;;; non-cold backing pages (`U - C`) are resident, `other + (U - C) < crit_mb`.
+(def (critical-admission-settled-safe? (other-mb : :fixnum)
+                                       (extent-mb : :fixnum)
+                                       (cold-mb : :fixnum)
+                                       (budget-mb : :fixnum)
+                                       (crit-pct : :fixnum := 98))
+  => :boolean
+  (if (fx<= budget-mb 0)
+    #t
+    (let* ((u      (fxmax 0 extent-mb))
+           (c      (fxmax 0 (fxmin u cold-mb)))
+           (hi-mb  (+ (fxmax 0 other-mb) (fxmax 0 (fx- u c))))
+           (crit-t (%watermark-threshold-mb budget-mb crit-pct)))
+      (< hi-mb crit-t))))
+
+(def (probe-unified-memory-mb! engine (exact? : :boolean := #f))
+  (let ((override (unbox %gov-test-probe-fn))
+        (rc       (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+        (cold-raw (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+        (budget   (atomic-fxbox-ref %gov-budget-mb (memory-order acquire))))
+    (let-values (((phys-mb mmap-mb extent-mb)
                   (if (procedure? override)
-                    (override)
-                    (values (quotient (c-kont-process-rss-kb) 1024)
-                            (quotient (c-kont-engine-mmap-resident-kb engine) 1024)))))
+                    (let-values (((p m) (override)))
+                      (values p m 0))
+                    (let* ((phys-kb (c-kont-process-rss-kb))
+                           (ext-kb  (c-kont-engine-mmap-extent-kb engine))
+                           (ext-mb  (quotient (+ ext-kb 1023) 1024))
+                           (rec-kb  (if (and (fx> rc 0) (fx> cold-raw 0))
+                                      (* cold-raw 1024)
+                                      0))
+                           (res-kb
+                            (if (and (not exact?) (fx> budget 0) (> ext-kb 0))
+                              (let* ((s-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-soft-pct (memory-order acquire))) 1024))
+                                     (h-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-hard-pct (memory-order acquire))) 1024))
+                                     (c-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-crit-pct (memory-order acquire))) 1024))
+                                     (rk   (c-kont-engine-mmap-resident-bounded-kb engine phys-kb rec-kb s-kb h-kb c-kb))
+                                     (pr   (c-kont-mincore-last-chunks-probed))
+                                     (tot  (c-kont-mincore-last-chunks-total)))
+                                (when (fx> tot pr)
+                                  (atomic-fxbox-fetch-add! %gov-probe-chunks-saved (fx- tot pr) (memory-order relaxed)))
+                                (when (and (fx> tot 0) (fx= pr 0))
+                                  (atomic-fxbox-fetch-add! %gov-zero-syscall-skips 1 (memory-order relaxed)))
+                                rk)
+                              (c-kont-engine-mmap-resident-kb engine))))
+                      (values (quotient phys-kb 1024)
+                              (quotient res-kb 1024)
+                              ext-mb)))))
       (let* ((prev-peak  (atomic-fxbox-ref %gov-mmap-peak-mb (memory-order acquire)))
              (mmap-peak  (fxmax prev-peak mmap-mb))
-             (rc         (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+             (mmap-u     (fxmax mmap-peak extent-mb))
              (reclaim-mb (if (fx> rc 0)
-                           (fxmin mmap-peak (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+                           (fxmin mmap-u (fxmax 0 cold-raw))
                            0))
-             ;; Exact XNU active-vs-reclaimable cap: `min(R, max(0, M_peak - C))`.
-             ;; Prevents false HTTP 503 on unpressured macOS hosts where `mincore()`
-             ;; retains `MADV_DONTNEED` clean pages, while NEVER double-subtracting
-             ;; on memory-pressured hosts where XNU has already reclaimed them!
+             ;; Exact sound XNU active-vs-reclaimable cap (`ActiveWeightProbe.lean::safe_charge_iff`):
+             ;; `min(R, max(0, U - C))` anchored on full mapped extent `U = max(M_peak, extent)`.
              (eff-mmap   (if (fx> reclaim-mb 0)
-                           (fxmin mmap-mb (fxmax 0 (fx- mmap-peak reclaim-mb)))
+                           (safe-active-weight-charge-mb mmap-mb mmap-u reclaim-mb)
                            mmap-mb))
              (raw-uni    (+ phys-mb mmap-mb))
              (unified-mb (+ phys-mb eff-mmap)))
@@ -496,6 +562,9 @@
                     (let ((ev-bytes (evict-rolling-cold-layers! s.engine s.model rc)))
                       (when (> ev-bytes 0)
                         (memory-governor-record-reclaimable-cold-bytes! ev-bytes)))))
+                (when (null? active)
+                  (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
+                  (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0)))
                 (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 2)))
                   (when (> adv-kb 0)
                     (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
@@ -507,7 +576,7 @@
 
 (def (memory-governor-metrics (st : server-state))
   (using (s st :- server-state)
-    (let-values (((phys-mb mmap-res-mb unified-mb) (probe-unified-memory-mb! s.engine)))
+    (let-values (((phys-mb mmap-res-mb unified-mb) (probe-unified-memory-mb! s.engine #t)))
       (let* ((budget   (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
              (soft-p   (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
              (hard-p   (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
@@ -534,4 +603,6 @@
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))
               ("critical_rejects" (atomic-fxbox-ref %gov-crit-rejects (memory-order acquire)))
               ("idle_reclaims" (atomic-fxbox-ref %gov-idle-reclaims (memory-order acquire)))
+              ("probe_chunks_saved" (atomic-fxbox-ref %gov-probe-chunks-saved (memory-order acquire)))
+              ("zero_syscall_skips" (atomic-fxbox-ref %gov-zero-syscall-skips (memory-order acquire)))
               ("cold_weight_advised_mb" (quotient (unbox %gov-advised-kb) 1024)))))))

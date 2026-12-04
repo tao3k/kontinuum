@@ -58,7 +58,13 @@
            ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
             (set! active (preempt-low-priority-reqs-on-pressure! active plvl)))
            ((and (fx< plvl 2) (fx> (online-tuner-preempted-count) 0))
-            (set! active (resume-preempted-reqs-if-headroom! active plvl)))))
+            (set! active (resume-preempted-reqs-if-headroom! active plvl)))
+           ((and (null? active) (fx< plvl 3) (fx> (online-tuner-preempted-count) 0)
+                 (not (server-shutting-down?)))
+            ;; Forward-progress anchor guarantee: once the active anchor finishes under
+            ;; sustained non-critical `hard` pressure (plvl=2), resume 1 suspended request
+            ;; so it completes and releases its pinned KV/SSM slabs (no |active|=0 deadlock).
+            (set! active (resume-preempted-reqs-if-headroom! active 1 1)))))
         ;; 1. Admit pending requests (wait on condvar if completely idle)
         (mutex-lock! s.q-mutex)
         (when (and (null? active)

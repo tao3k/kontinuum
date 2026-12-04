@@ -439,6 +439,26 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
     const size_t *ssm_offs = NULL;
     if (m->ssm_decoupled_pool) {
         if (!seq->arena->ssm_pool || !m->ssm_slot_offsets) return 0;
+        /* Stage XVII-3 (ADR-0068): Zero-copy tail-row fast path. On decoupled SSM pools,
+         * causal recurrence chains mutate `seq->ssm_slot_id` in-place in ascending position
+         * order; when `win_row` is the sole-owner terminal row (100% speculative acceptance),
+         * `seq->ssm_slot_id` already contains the bit-identical post-`win_row` state across
+         * all active layers — skip the redundant 72-layer `memcpy`! */
+        if (bc->seqs[win_row] == seq && seq->ssm_slot_id >= 0 &&
+            (uint32_t)seq->ssm_slot_id < seq->arena->ssm_pool->max_blocks &&
+            kont_slab_refcount(seq->arena->ssm_pool, seq->ssm_slot_id) <= 1u) {
+            const uint32_t win_pos = bc->positions[win_row];
+            const int32_t  win_sid = seq->ssm_slot_id;
+            int is_tail = 1;
+            for (uint32_t k = 0u; k < bc->cur_batch; ++k) {
+                if (k != win_row && bc->seqs[k] && bc->seqs[k]->ssm_slot_id == win_sid &&
+                    bc->positions[k] > win_pos) {
+                    is_tail = 0;
+                    break;
+                }
+            }
+            if (is_tail) return 1;
+        }
         int32_t dst_sid = kont_seq_ensure_writable_ssm_slot(seq);
         if (dst_sid < 0 || (uint32_t)dst_sid >= seq->arena->ssm_pool->max_blocks) return 0;
         dst_slab = seq->arena->ssm_pool->slab_mem +

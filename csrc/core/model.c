@@ -575,6 +575,33 @@ void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
     if (bc) bc->spec_ssm_capture = enable ? 1 : 0;
 }
 
+/* Stage XVII-3 (ADR-0068): Advise unused trailing `spec_ssm_ring` anonymous pages
+ * above `keep_rows` back to the OS (`MADV_FREE_REUSABLE` on Darwin / `MADV_DONTNEED`
+ * on Linux) without unmapping, immediately freeing burst ring footprint under 4.5 GB. */
+uint64_t kont_batch_advise_spec_ssm_ring_idle(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t keep_rows) {
+    if (!bc || !bc->spec_ssm_ring || bc->spec_ssm_ring_cap_bytes == 0u) return 0ULL;
+    size_t keep_b = 0u;
+    if (m && keep_rows > 0u && m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT && m->ssm_n_layers > 0u) {
+        size_t row_b = (size_t)m->ssm_n_layers * (size_t)kont_model_ssm_snapshot_bytes(m);
+        keep_b = (size_t)keep_rows * row_b;
+    }
+    if (keep_b >= bc->spec_ssm_ring_cap_bytes) return 0ULL;
+    long ps = sysconf(_SC_PAGESIZE);
+    size_t page_sz = (ps >= 4096L) ? (size_t)ps : 4096u;
+    uintptr_t lo = ((uintptr_t)(bc->spec_ssm_ring + keep_b) + (page_sz - 1u)) & ~(page_sz - 1u);
+    uintptr_t hi = ((uintptr_t)(bc->spec_ssm_ring + bc->spec_ssm_ring_cap_bytes)) & ~(page_sz - 1u);
+    if (hi <= lo) return 0ULL;
+    size_t len = (size_t)(hi - lo);
+#if defined(MADV_FREE_REUSABLE)
+    if (madvise((void *)lo, len, MADV_FREE_REUSABLE) == 0) return (uint64_t)len;
+#elif defined(MADV_FREE)
+    if (madvise((void *)lo, len, MADV_FREE) == 0) return (uint64_t)len;
+#elif defined(MADV_DONTNEED)
+    if (madvise((void *)lo, len, MADV_DONTNEED) == 0) return (uint64_t)len;
+#endif
+    return 0ULL;
+}
+
 int kont_batch_ensure_looped_stage_bufs(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows) {
     if (!bc || !m || rows == 0u || m->hidden_dim == 0u) return 0;
     if (bc->looped_anchor_buf && bc->looped_core0_buf && bc->looped_buf_cap_rows >= rows) return 1;

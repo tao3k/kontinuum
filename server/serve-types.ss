@@ -799,6 +799,14 @@
           (when (pair? entry) (consider! (car entry))))
         r.prefix-entries)
       (consider! r.spine-hash)
+      ;; Stage XVII-2 (ADR-0068): On decoupled-SSM models when no explicit C4 `spine-hash`
+      ;; is pinned, also scan the bounded `s.spine-seqs` table for exact sub-block/prompt
+      ;; prefix extensions (`len(ps.pvec) < r.plen`, gated by strict 4-tuple `kv-scope-admit-prefix`)
+      ;; so multi-turn follow-ups reuse cached short prompt prefixes in O(1).
+      (when (and decoupled-ssm? (= r.spine-hash 0) (not best))
+        (hash-for-each
+          (lambda (ph _ps) (consider! ph))
+          s.spine-seqs))
       best)))
 
 (def (sweep-global-spines! (st : server-state) (now : :integer) (force-all? : :boolean))

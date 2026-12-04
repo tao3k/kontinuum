@@ -340,7 +340,13 @@
                   (using ((b best :- gen-req)
                           (c cur  :- gen-req))
                     (lp (cdr xs)
-                        (if (fx> c.priority-boost b.priority-boost) cur best)))))))
+                        (cond
+                         ;; Never strand a zero-slab single-flight waiter (`seq == #f`)
+                         ;; as sole anchor while suspending its admitted leader (`seq != #f`).
+                         ((and (not b.seq) c.seq) cur)
+                         ((and b.seq (not c.seq)) best)
+                         ((fx> c.priority-boost b.priority-boost) cur)
+                         (else best))))))))
            (kept '()))
       (for-each
         (lambda ((r :- gen-req))

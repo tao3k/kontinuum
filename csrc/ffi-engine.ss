@@ -174,6 +174,7 @@
     (c-kont-batch-ctx-destroy      (kont_batch_ctx_t*) void "kont_batch_ctx_destroy")
     (c-kont-batch-reset            (kont_batch_ctx_t*) void "kont_batch_reset")
     (c-kont-batch-ensure-spec-ssm-ring (kont_batch_ctx_t* kont_model_t* unsigned-int32) int32 "kont_batch_ensure_spec_ssm_ring")
+    (c-kont-batch-advise-spec-ssm-ring-idle (kont_batch_ctx_t* kont_model_t* unsigned-int32) unsigned-int64 "kont_batch_advise_spec_ssm_ring_idle")
     (c-kont-batch-set-spec-ssm-capture (kont_batch_ctx_t* int32) void "kont_batch_set_spec_ssm_capture")
     (c-kont-hybrid-ssm-commit-spec-row (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32) int32 "kont_hybrid_ssm_commit_spec_row")
     (c-kont-batch-push             (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push")

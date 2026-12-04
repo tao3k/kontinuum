@@ -214,6 +214,43 @@ uint64_t kont_metal_mmap_resident_bytes(const void *bctx) {
     return total;
 }
 
+uint64_t kont_metal_mmap_extent_bytes(const void *bctx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)bctx;
+    if (!mc) return 0ULL;
+    uint64_t total = 0ULL;
+    if (mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u) {
+        total += kont_mincore_page_aligned_extent(mc->model->mmap_base, mc->model->mmap_size);
+    }
+    void *q2t_base = NULL;
+    size_t q2t_sz = 0u;
+    if (kont_metal_q2t_mmap_range(mc, &q2t_base, &q2t_sz)) {
+        total += kont_mincore_page_aligned_extent(q2t_base, q2t_sz);
+    }
+    return total;
+}
+
+uint64_t kont_metal_mmap_resident_bytes_bounded(const void *bctx, uint64_t other_bytes,
+                                                uint64_t reclaim_bytes, uint64_t soft_bytes,
+                                                uint64_t hard_bytes, uint64_t crit_bytes) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)bctx;
+    if (!mc) return 0ULL;
+    void *q2t_base = NULL;
+    size_t q2t_sz = 0u;
+    const int has_raw = (mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u);
+    const int has_q2t = kont_metal_q2t_mmap_range(mc, &q2t_base, &q2t_sz);
+    if (has_raw && !has_q2t) {
+        return kont_mincore_resident_bytes_early_exit(
+            mc->model->mmap_base, mc->model->mmap_size,
+            other_bytes, reclaim_bytes, soft_bytes, hard_bytes, crit_bytes, NULL, NULL);
+    }
+    if (!has_raw && has_q2t) {
+        return kont_mincore_resident_bytes_early_exit(
+            q2t_base, q2t_sz,
+            other_bytes, reclaim_bytes, soft_bytes, hard_bytes, crit_bytes, NULL, NULL);
+    }
+    return kont_metal_mmap_resident_bytes(bctx);
+}
+
 /* Advise OS page cache to drop cold read-only file-backed weight pages so total unified
  * RAM (`phys_footprint + mmap_resident`) stays strictly bounded inside a 4G-5G envelope.
  *   level 1 (soft): reclaim idle SSM/ring + drop raw `.gguf` pages if `.q2t` sidecar active.

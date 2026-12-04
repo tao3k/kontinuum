@@ -15,6 +15,7 @@
 #include "kont_internal.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,16 +173,73 @@ uint64_t kont_process_peak_rss_kb(void) {
     return 0ULL;
 }
 
-uint64_t kont_mincore_resident_bytes(const void *base, size_t size) {
+static _Atomic uint32_t g_mincore_last_probed = 0u;
+static _Atomic uint32_t g_mincore_last_total  = 0u;
+
+uint32_t kont_mincore_last_chunks_probed(void) {
+    return atomic_load_explicit(&g_mincore_last_probed, memory_order_relaxed);
+}
+
+uint32_t kont_mincore_last_chunks_total(void) {
+    return atomic_load_explicit(&g_mincore_last_total, memory_order_relaxed);
+}
+
+static inline uint32_t mincore_pressure_band(uint64_t total_b, uint64_t soft_b,
+                                             uint64_t hard_b, uint64_t crit_b) {
+    if (crit_b > 0ULL && total_b >= crit_b) return 3u;
+    if (hard_b > 0ULL && total_b >= hard_b) return 2u;
+    if (soft_b > 0ULL && total_b >= soft_b) return 1u;
+    return 0u;
+}
+
+uint64_t kont_mincore_page_aligned_extent(const void *base, size_t size) {
+    if (!base || size == 0u) return 0ULL;
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    uintptr_t p_lo = ((uintptr_t)base) & ~(psz - 1u);
+    uintptr_t p_hi = (((uintptr_t)base + size) + psz - 1u) & ~(psz - 1u);
+    return (p_hi > p_lo) ? (uint64_t)(p_hi - p_lo) : 0ULL;
+}
+
+/* Stage XVII-2 (`ActiveWeightProbe.lean::probe_exact` + `settled_band_iff`):
+ * Early-exit chunked `mincore()` residency probe with conservative failed-chunk charging.
+ * Maintains the exact interval `[obs_res, obs_res + rem + failed]` clamped by `eff_cap = max(0, U - reclaim)`
+ * and stops on the FIRST chunk where `band(other + lo) == band(other + hi)` (0 syscalls when
+ * `[other, other + eff_cap]` already lies inside a single watermark band!). Returns the
+ * conservative upper endpoint `hi_bytes` (`<= U`), strictly preserving the exact 4-way band. */
+uint64_t kont_mincore_resident_bytes_early_exit(const void *base, size_t size,
+                                                uint64_t other_bytes, uint64_t reclaim_bytes,
+                                                uint64_t soft_bytes, uint64_t hard_bytes,
+                                                uint64_t crit_bytes,
+                                                uint32_t *chunks_probed_out,
+                                                uint32_t *chunks_total_out) {
+    if (chunks_probed_out) *chunks_probed_out = 0u;
+    if (chunks_total_out)  *chunks_total_out  = 0u;
     if (!base || size == 0u) return 0ULL;
     long psz_l = sysconf(_SC_PAGESIZE);
     size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
     uintptr_t p_lo = ((uintptr_t)base) & ~(psz - 1u);
     uintptr_t p_hi = (((uintptr_t)base + size) + psz - 1u) & ~(psz - 1u);
     if (p_hi <= p_lo) return 0ULL;
-    size_t total_pages = (size_t)((p_hi - p_lo) / psz);
-    uint64_t resident_pages = 0ULL;
+    const size_t total_pages = (size_t)((p_hi - p_lo) / psz);
     enum { CHUNK_PAGES = 4096 };
+    const uint32_t total_chunks = (uint32_t)((total_pages + (size_t)CHUNK_PAGES - 1u) / (size_t)CHUNK_PAGES);
+    const uint64_t extent_b = (uint64_t)total_pages * (uint64_t)psz;
+    const uint64_t eff_cap = (extent_b > reclaim_bytes) ? (extent_b - reclaim_bytes) : 0ULL;
+    if (chunks_total_out) *chunks_total_out = total_chunks;
+    const int use_early = (soft_bytes > 0ULL || hard_bytes > 0ULL || crit_bytes > 0ULL);
+    if (use_early) {
+        uint32_t b_lo = mincore_pressure_band(other_bytes, soft_bytes, hard_bytes, crit_bytes);
+        uint32_t b_hi = mincore_pressure_band(other_bytes + eff_cap, soft_bytes, hard_bytes, crit_bytes);
+        if (b_lo == b_hi) {
+            atomic_store_explicit(&g_mincore_last_probed, 0u, memory_order_relaxed);
+            atomic_store_explicit(&g_mincore_last_total, total_chunks, memory_order_relaxed);
+            return extent_b;
+        }
+    }
+    uint64_t resident_pages = 0ULL;
+    uint64_t failed_pages   = 0ULL;
+    uint32_t probed_chunks  = 0u;
 #if defined(__APPLE__)
     char vec[CHUNK_PAGES];
 #else
@@ -190,13 +248,38 @@ uint64_t kont_mincore_resident_bytes(const void *base, size_t size) {
     for (size_t off_p = 0u; off_p < total_pages; off_p += (size_t)CHUNK_PAGES) {
         size_t n = total_pages - off_p;
         if (n > (size_t)CHUNK_PAGES) n = (size_t)CHUNK_PAGES;
+        probed_chunks++;
         if (mincore((void *)(p_lo + off_p * psz), n * psz, vec) == 0) {
             for (size_t i = 0u; i < n; ++i) {
                 if ((vec[i] & 1) != 0) resident_pages++;
             }
+        } else {
+            /* Conservative soundness: failed chunk pages may all be resident. */
+            failed_pages += (uint64_t)n;
+        }
+        if (use_early) {
+            uint64_t rem_pages = (uint64_t)(total_pages - (off_p + n));
+            uint64_t lo_b = resident_pages * (uint64_t)psz;
+            uint64_t hi_b = (resident_pages + rem_pages + failed_pages) * (uint64_t)psz;
+            uint64_t lo_eff = (lo_b < eff_cap) ? lo_b : eff_cap;
+            uint64_t hi_eff = (hi_b < eff_cap) ? hi_b : eff_cap;
+            if (mincore_pressure_band(other_bytes + lo_eff, soft_bytes, hard_bytes, crit_bytes) ==
+                mincore_pressure_band(other_bytes + hi_eff, soft_bytes, hard_bytes, crit_bytes)) {
+                if (chunks_probed_out) *chunks_probed_out = probed_chunks;
+                atomic_store_explicit(&g_mincore_last_probed, probed_chunks, memory_order_relaxed);
+                atomic_store_explicit(&g_mincore_last_total, total_chunks, memory_order_relaxed);
+                return hi_b;
+            }
         }
     }
-    return resident_pages * (uint64_t)psz;
+    if (chunks_probed_out) *chunks_probed_out = probed_chunks;
+    atomic_store_explicit(&g_mincore_last_probed, probed_chunks, memory_order_relaxed);
+    atomic_store_explicit(&g_mincore_last_total, total_chunks, memory_order_relaxed);
+    return (resident_pages + failed_pages) * (uint64_t)psz;
+}
+
+uint64_t kont_mincore_resident_bytes(const void *base, size_t size) {
+    return kont_mincore_resident_bytes_early_exit(base, size, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, NULL, NULL);
 }
 
 uint64_t kont_madvise_dontneed_range(const void *base, size_t size) {

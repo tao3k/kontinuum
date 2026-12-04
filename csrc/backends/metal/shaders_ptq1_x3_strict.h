@@ -475,6 +475,65 @@ KONT_STRICT_PTQ1_SWIGLU_KERNEL(kont_msl_ptq1_strict_swiglu_b1_tglut, 1u)
 KONT_STRICT_PTQ1_SWIGLU_KERNEL(kont_msl_ptq1_strict_swiglu_bm8_tglut, 8u)
 KONT_STRICT_PTQ1_MULTI_KERNEL(kont_msl_ptq1_strict_multi_b1_tglut, 1u)
 KONT_STRICT_PTQ1_MULTI_KERNEL(kont_msl_ptq1_strict_multi_bm8_tglut, 8u)
+
+/* Stage XVII-2: Zero-spill 8SG=256t cooperative TG-A BM=8 NR=2 strict 0-ULP GEMM
+ * (maxTG=768, 18.5 KiB SRAM, 1 weight sweep per 8 rows, literal memcmp==0 vs B=1;
+ *  +17% on 27B lm_head B=8, +6-9% on Up/Gate/Down B=8/16 on Apple M2 Pro). */
+kernel void kont_msl_ptq1_strict_gemm_tga_8sg_bm8_nr2(
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]],
+    device float* C [[buffer(2)]], constant Ptq1StrictParams& p [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup half4 lut4[256];
+    threadgroup half  lut1[256];
+    threadgroup float4 Atg[1024]; /* 4 blocks (ix) * 8 rows * 4 slots * 8 lanes = 16 KiB */
+    x3_strict_init_lut(tid, 256u, lut4, lut1);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const uint b0 = tgid.y * 8u, r0 = tgid.x * 16u + sgid * 2u;
+    const uint bn = (b0 < p.B) ? min(8u, p.B - b0) : 0u;
+    const bool active = (b0 < p.B && r0 < p.N);
+    const bool has1 = (r0 + 1u < p.N);
+    const ulong rb = ulong(p.nb) * 28ul;
+    const uint ix = lane >> 3u, it = lane & 7u, tk = it >> 1u;
+    float a0[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float a1[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    for (uint ib_base = 0u; ib_base < p.nb; ib_base += 4u) {
+        uint ib = ib_base + ix;
+        if (ib < p.nb && sgid < bn) {
+            float4 y0, y1, y2, y3;
+            x3_strict_load_yb(A + ulong(b0 + sgid) * ulong(p.K) + ulong(ib) * 128ul, it, y0, y1, y2, y3);
+            uint tb = (ix * 8u + sgid) * 32u + it;
+            Atg[tb] = y0; Atg[tb + 8u] = y1; Atg[tb + 16u] = y2; Atg[tb + 24u] = y3;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (active && ib < p.nb) {
+            ulong bo = ulong(ib) * 28ul;
+            half4 p0, p1, p2, p3, q0, q1, q2, q3; float d0, d1;
+            x3_strict_decode_blk(W + ulong(r0) * rb + bo, it, tk, lut4, lut1, p0, p1, p2, p3, d0);
+            x3_strict_decode_blk(W + ulong(has1 ? (r0 + 1u) : r0) * rb + bo, it, tk, lut4, lut1, q0, q1, q2, q3, d1);
+            #pragma unroll
+            for (uint b = 0u; b < 8u; ++b) {
+                if (b < bn) {
+                    uint tb = (ix * 8u + b) * 32u + it;
+                    float4 y0 = Atg[tb], y1 = Atg[tb + 8u], y2 = Atg[tb + 16u], y3 = Atg[tb + 24u];
+                    a0[b] = a0[b] + x3_strict_dot16(p0, p1, p2, p3, d0, y0, y1, y2, y3);
+                    if (has1) a1[b] = a1[b] + x3_strict_dot16(q0, q1, q2, q3, d1, y0, y1, y2, y3);
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (!active) return;
+    #pragma unroll
+    for (uint b = 0u; b < 8u; ++b) {
+        float t0 = x3_strict_simd_sum_0ulp(a0[b]), t1 = x3_strict_simd_sum_0ulp(a1[b]);
+        if (lane == 0u && b < bn) {
+            ulong co = ulong(b0 + b) * ulong(p.N) + ulong(r0);
+            C[co] = t0;
+            if (has1) C[co + 1ul] = t1;
+        }
+    }
+}
 )";
 
 #if defined(__OBJC__) && defined(KONT_METAL_INTERNAL_H)
@@ -488,7 +547,7 @@ typedef struct {
 } kont_ptq1_strict_multi_params_t;
 
 typedef struct {
-    id<MTLComputePipelineState> gemv_b1, gemm_bm4, gemm_bm8;
+    id<MTLComputePipelineState> gemv_b1, gemm_bm4, gemm_bm8, gemm_tga_8sg_bm8;
     id<MTLComputePipelineState> swiglu_b1, swiglu_bm4, swiglu_bm8;
     id<MTLComputePipelineState> multi_b1, multi_bm4, multi_bm8;
 } kont_ptq1_strict_psos_t;
@@ -510,6 +569,7 @@ static const kont_ptq1_strict_psos_t *kont_get_ptq1_strict_psos(id<MTLDevice> de
             psos.gemv_b1    = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_gemv_b1_tglut");
             psos.gemm_bm4   = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_gemm_bm4_tglut");
             psos.gemm_bm8   = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_gemm_bm8_tglut");
+            psos.gemm_tga_8sg_bm8 = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_gemm_tga_8sg_bm8_nr2");
             psos.swiglu_b1  = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_swiglu_b1_tglut");
             psos.swiglu_bm4 = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_swiglu_bm4_tglut");
             psos.swiglu_bm8 = kont_metal_compile_pso(dev, slib, @"kont_msl_ptq1_strict_swiglu_bm8_tglut");
@@ -546,19 +606,24 @@ int kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLCo
         (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_AUDIT, B, N, 1u, def_slot);
     const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B1);
-    /* Silicon-calibrated M2 Pro: BM=4 NR=4 (16 rows/TG) beats BM=8 NR=2 by 1.24x-1.51x at BOTH B=4 & B=8! */
-    const int use_bm4 = (!is_b1) && (sp->gemm_bm4 != nil);
-    id<MTLComputePipelineState> pso = is_b1 ? sp->gemv_b1 : (use_bm4 ? sp->gemm_bm4 : sp->gemm_bm8);
+    /* Stage XVII-2 silicon-calibrated M2 Pro routing (literal memcmp==0 across all variants):
+     * - B>=8 aligned to 8 (or B>=12): 8SG=256t cooperative TG-A BM=8 NR=2 (1 weight sweep/8 rows, +6-17%).
+     * - B in [2..7] and [9..11]: 4SG=128t BM=4 NR=4 (16 rows/TG, zero barriers in K-loop). */
+    const int use_tga8 = (!is_b1 && B >= 8u && ((B & 7u) == 0u || B >= 12u) && sp->gemm_tga_8sg_bm8 != nil);
+    const int use_bm4  = (!is_b1 && !use_tga8) && (sp->gemm_bm4 != nil);
+    id<MTLComputePipelineState> pso = is_b1 ? sp->gemv_b1
+        : (use_tga8 ? sp->gemm_tga_8sg_bm8 : (use_bm4 ? sp->gemm_bm4 : sp->gemm_bm8));
     if (!pso) return 0;
-    const uint32_t bm = is_b1 ? 1u : (use_bm4 ? 4u : 8u);
-    const uint32_t rn = (is_b1 || use_bm4) ? 16u : 8u;
+    const uint32_t bm  = is_b1 ? 1u : (use_bm4 ? 4u : 8u);
+    const uint32_t rn  = (is_b1 || use_bm4 || use_tga8) ? 16u : 8u;
+    const uint32_t tgs = use_tga8 ? 256u : 128u;
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0                 atIndex:0];
     [enc setBuffer:rawW offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:bufC offset:0                 atIndex:2];
     [enc setBytes:&p    length:sizeof(p)         atIndex:3];
     [enc dispatchThreadgroups:MTLSizeMake((N + rn - 1u) / rn, (B + bm - 1u) / bm, 1)
-        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        threadsPerThreadgroup:MTLSizeMake(tgs, 1, 1)];
     return 1;
 }
 
