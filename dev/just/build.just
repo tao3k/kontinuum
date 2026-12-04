@@ -292,7 +292,7 @@ sync-gerbil-smp branch="smp":
 
 # Compile only the True-SMP FFI modules incrementally via official `:std/make` into `smp_lib_dir`.
 [private]
-build-smp-ffi: build-native-lib
+build-smp-ffi: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     @if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ] && [ "{{ smp_gsc_bin }}" -nt "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ]; then \
       echo "[build-smp-ffi] Toolchain updated; refreshing {{ smp_lib_dir }} for ABI parity ..."; \

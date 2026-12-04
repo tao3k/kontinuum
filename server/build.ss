@@ -1,0 +1,15 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for the True-SMP Kontinuum Server module.
+;;; Yuanxu automatically traverses the exact Gerbil `(import ...)` closure from
+;;; these 5 root modules inside `server/` when projecting `(.get Server __std-make-spec)`.
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("scheduler-core"
+        "actor-protocol/serve-ensemble"
+        "actor-protocol/cluster-router"
+        "causal-dispatch"
+        "smp-quant")))

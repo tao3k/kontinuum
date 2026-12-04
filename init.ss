@@ -70,6 +70,14 @@
     :test-dir "./t"
     (paper)
 
+  ;; ── True-SMP Continuous-Batching HTTP/SSE Server Plane ──
+  :load-modules "."
+    mode: explicit
+    mount: Server
+    export: ServerSource
+    :test-dir "./t"
+    (server)
+
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"
     mode: auto

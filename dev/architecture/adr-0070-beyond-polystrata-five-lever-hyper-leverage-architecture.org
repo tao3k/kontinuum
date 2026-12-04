@@ -1,26 +1,30 @@
 #+TITLE: ADR-0070: Beyond PolyStrata — Formal-Driven Five-Lever Hyper-Leverage Architecture Powered by the True-SMP Trinity (SRFI-226 Delimited Continuations x SRFI-230 Lock-Free Atomics x Gerbil :std/actor)
 #+DATE: 2026-12-04
-#+STATUS: TRACKS VERIFIED AT C11/UNIT/METRICS LAYER — LIVE HTTP HOT-PATH WIRING PENDING ADR-0071 (Tracks XVIII-2, XVIII-3, XIX-1A, XIX-1B & XIX-2)
+#+STATUS: ALL 5 TRACKS LIVE-HTTP WIRED & VERIFIED — ADR-0071 STEPS 0--3 COMPLETE (Tracks XVIII-2, XVIII-3, XIX-1A, XIX-1B & XIX-2)
 
 #+begin_note
-*Live HTTP Wiring Clarification (Audited at =2620e2e0=, Governed by [[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
-While all five tracks below are implemented and verified by unit, C11, Metal,
-and formal suites, agents MUST NOT assume they are all executing on the live
-HTTP request hot path yet:
-- =LIVE_HTTP_WIRED= (wired in *ADR-0071 Steps 1--2 / Stages XXI-1 & XXI-2*):
-  =server/dual-slot-pipeline.ss= (Prefill Slot 0 / Decode Slot 1 SRFI-230 atomic CAS
-  in =server/scheduler-core.ss=, BUG D/D2 closed) and =server/moe-strata-cache.ss=
-  (live C11 =m->moe_strata= + SRFI-230 pin/unpin/idle-reclaim in =server/scheduler-core.ss=
-  for =n_routed_experts > 0=, exposed in =/metrics=, BUG G actor survival closed).
-- =METRICS_ONLY_WIRED= (imported only by =server/metrics-routes.ss= and unit tests;
-  NOT called by =server/scheduler-core.ss=): =server/pareto-kdt-governor.ss=
-  (live wiring scheduled in *ADR-0071 Step 3*).
-- =mode="tree"= in =server/self-spec.ss=: upgraded in *ADR-0071 Step 2 / Stage XXI-2*
-  to pluggable =server/draft-provider.ss= (=LineageSuffix= -> =ExternalTinyDraft=/=MTPHead=
-  -> cold zero-extra-RAM =SelfSpecTopKTree= from =T=1= logits; exact draft count, BUG E closed).
-  Legacy =spec_tree.c= / =spec_tree_verify.c= (along with =speculative.c=, =spec_batch.c=,
+*Live HTTP Wiring Status (Verified under [[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]] Steps 0--3 / Stage XXII)*:
+All five tracks below are implemented, formally proved, and wired on the live
+HTTP serving hot path (=bin/kontinuum-serve.ss= & =server/scheduler-core.ss=),
+continuously enforced by =REQ-NO-UNWIRED-HOTPATH-SILOS= in
+=t/integration/server/server-ffi-boundary-test.ss=:
+- =LIVE_HTTP_WIRED=:
+  - =server/dual-slot-pipeline.ss= (Prefill Slot 0 / Decode Slot 1 SRFI-230 atomic CAS
+    in =server/scheduler-core.ss=, BUG D/D2 closed).
+  - =server/moe-strata-cache.ss= (live C11 =m->moe_strata= + SRFI-230 pin/unpin/idle-reclaim
+    in =server/scheduler-core.ss= for =n_routed_experts > 0=, exposed in =/metrics=, BUG G closed).
+  - =server/pareto-kdt-governor.ss= (wired into =bin/kontinuum-serve.ss= lifecycle &
+    =server/scheduler-core.ss= wave observation, exposed in =/metrics=).
+- =mode="tree"= in =server/self-spec.ss=: upgraded to pluggable =server/draft-provider.ss=
+  (=LineageSuffix= -> =ExternalTinyDraft=/=MTPHead= -> cold zero-extra-RAM =SelfSpecTopKTree=
+  from =T=1= logits; BUG E closed) with native =d_k=d_v=128= quantized =F16=/=Q8_0= +
+  =Audit0ULP F32= depth-parallel zero-clone Metal Spec-Tree (BUG H closed natively in
+  single-source =kernel/tile-pipeline/spec-tree-ast.ss=).
+- Legacy =spec_tree.c= / =spec_tree_verify.c= (along with =speculative.c=, =spec_batch.c=,
   =looped_self_spec.c=, =looped_self_spec_batch.c=) were physically deleted and consolidated
-  into unified =csrc/core/spec_frontier*.c= (*ADR-0071 Step 1 / Stage XXI-1*).
+  into unified =csrc/core/spec_frontier*.c=, and ALL 30/30 hand-written Metal shader headers
+  (including =shaders_spec_tree.h=) were physically retired to single-source pure =c/tree= CST
+  codegen (=HANDWRITTEN_METAL_SHADERS=0=).
 - Note on slot =142= (=8x64_clut=): retired in Stage XIX (=35308851=); active
   Stage XVIII CLUT AMX slots are =143..146=.
 #+end_note

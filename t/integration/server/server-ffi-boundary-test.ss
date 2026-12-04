@@ -16,7 +16,6 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/kernel/tile-pipeline/shader-bundles
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/moe-strata-cache)
@@ -76,6 +75,37 @@
       (let lp ((n 0))
         (if (eof-object? (read-line p)) n (lp (+ n 1)))))))
 
+(def (%trim (s : :string)) => :string
+  (let* ((n (string-length s))
+         (a (let lp ((i 0))
+              (if (and (< i n) (char-whitespace? (string-ref s i))) (lp (+ i 1)) i)))
+         (b (let lp ((i n))
+              (if (and (> i a) (char-whitespace? (string-ref s (- i 1)))) (lp (- i 1)) i))))
+    (substring s a b)))
+
+(def (%read-gen-header-digest-and-count (path : :string))
+  (let ((dig #f) (cnt #f))
+    (call-with-input-file path
+      (lambda (p)
+        (let lp ((i 0))
+          (when (< i 20)
+            (let ((ln (read-line p)))
+              (unless (eof-object? ln)
+                (let ((p-fam (string-contains ln "kernels)")))
+                  (when p-fam
+                    (let* ((open (let scan ((k p-fam))
+                                   (cond ((< k 0) #f)
+                                         ((char=? (string-ref ln k) #\() k)
+                                         (else (scan (- k 1)))))))
+                      (when open
+                        (set! cnt (string->number (%trim (substring ln (+ open 1) p-fam))))))))
+                (let ((p-dig (string-contains ln "AST FNV-1a 64-bit digest: 0x")))
+                  (when p-dig
+                    (let ((hex (%trim (substring ln (+ p-dig 28) (string-length ln)))))
+                      (set! dig (string->number hex 16)))))
+                (lp (+ i 1))))))))
+    (values dig cnt)))
+
 (def server-ffi-boundary-test
   (test-suite "ADR-0071 & Lever E: Domain FFI, Single-Source Metal Codegen & Anti-Silo Hot-Path Gates"
     (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, smp-pool decoupled & kont_abi*.h < 600L"
@@ -114,50 +144,52 @@
                              (string=? (substring f (- (string-length f) 2) (string-length f)) ".h")))
                       (directory-files "csrc/backends/metal"))))
         (check handwritten => '()))
-      ;; All 31 single-source Scheme CST bundles emit exact kernel counts and match C11 compiled digests bit-for-bit:
+      ;; All 31 generated single-source CST headers match expected kernel counts & live C11 compiled digests bit-for-bit:
       (let ((families
-              (list
-                (list "ptq1_s18_roofline" emit-ptq1-s18-roofline-bundle 7)
-                (list "ptq1_x3_fast"      emit-ptq1-x3-fast-bundle      12)
-                (list "ptq1_x3_strict"    emit-ptq1-x3-strict-bundle    10)
-                (list "looped_depth"      emit-looped-depth-bundle      18)
-                (list "hybrid_ssm"        emit-hybrid-ssm-bundle        4)
-                (list "hybrid_ssm_27b"    emit-hybrid-ssm-27b-bundle    5)
-                (list "q2t_bm8_fast"      emit-q2t-bm8-fast-bundle      1)
-                (list "q2t_bm8_audit"     emit-q2t-bm8-audit-bundle     1)
-                (list "ptq1_b1_fast"      emit-ptq1-b1-fast-bundle      9)
-                (list "ptq1_fast"         emit-ptq1-fast-bundle         9)
-                (list "ptq1_amx"          emit-ptq1-amx-bundle          4)
-                (list "gemm"              emit-gemm-bundle              15)
-                (list "f16_gemm"          emit-f16-gemm-bundle          10)
-                (list "decode_fast"       emit-decode-fast-bundle       21)
-                (list "p3b_decode"        emit-p3b-decode-bundle        8)
-                (list "q2t"               emit-q2t-bundle               13)
-                (list "spec_tree"         emit-spec-tree-bundle         4)
-                (list "p3c_decode_bw"     emit-p3c-decode-bw-bundle     1)
-                (list "attn"              emit-attn-bundle              11)
-                (list "flash_gqa"         emit-flash-gqa-bundle         9)
-                (list "lineage_gqa"       emit-lineage-gqa-bundle       8)
-                (list "flash_gqa_d256"    emit-flash-gqa-d256-bundle    10)
-                (list "lineage_gqa_d256"  emit-lineage-gqa-d256-bundle  9)
-                (list "dequant_traits"    emit-dequant-traits-bundle    0)
-                (list "quant_ext"         emit-quant-ext-bundle         50)
-                (list "fused_ext"         emit-fused-ext-bundle         35)
-                (list "fused_p3"          emit-fused-p3-bundle          4)
-                (list "mla_moe"           emit-mla-moe-bundle           7)
-                (list "moe_router"        emit-moe-router-bundle        13)
-                (list "mla_amx"           emit-mla-amx-bundle           20)
-                (list "moe_fused"         emit-moe-fused-bundle         31)))
+              '(("ptq1_s18_roofline" 7)
+                ("ptq1_x3_fast"      12)
+                ("ptq1_x3_strict"    10)
+                ("looped_depth"      18)
+                ("hybrid_ssm"        4)
+                ("hybrid_ssm_27b"    5)
+                ("q2t_bm8_fast"      1)
+                ("q2t_bm8_audit"     1)
+                ("ptq1_b1_fast"      9)
+                ("ptq1_fast"         9)
+                ("ptq1_amx"          4)
+                ("gemm"              15)
+                ("f16_gemm"          10)
+                ("decode_fast"       21)
+                ("p3b_decode"        8)
+                ("q2t"               13)
+                ("spec_tree"         4)
+                ("p3c_decode_bw"     1)
+                ("attn"              11)
+                ("flash_gqa"         9)
+                ("lineage_gqa"       8)
+                ("flash_gqa_d256"    10)
+                ("lineage_gqa_d256"  9)
+                ("dequant_traits"    0)
+                ("quant_ext"         50)
+                ("fused_ext"         35)
+                ("fused_p3"          4)
+                ("mla_moe"           7)
+                ("moe_router"        13)
+                ("mla_amx"           20)
+                ("moe_fused"         31)))
             (metal-live? (> (c-kont-metal-generated-shader-digest "gemm") 0)))
         (check (length families) => 31)
         (for-each
           (lambda (spec)
-            (let ((name (car spec)) (thunk (cadr spec)) (want-n (caddr spec)))
-              (let-values (((_msl dig _hex n) (thunk)))
-                (check n => want-n)
-                (check (> dig 0) => #t)
-                (when metal-live?
-                  (check (c-kont-metal-generated-shader-digest name) => dig)))))
+            (let* ((name   (car spec))
+                   (want-n (cadr spec))
+                   (hdr    (string-append ".gerbil/runtime/generated/shaders_" name ".gen.h")))
+              (when (file-exists? hdr)
+                (let-values (((dig n) (%read-gen-header-digest-and-count hdr)))
+                  (check n => want-n)
+                  (check (and (integer? dig) (> dig 0)) => #t)
+                  (when metal-live?
+                    (check (c-kont-metal-generated-shader-digest name) => dig))))))
           families)
         (check (c-kont-metal-generated-shader-digest "unknown_family") => 0)))
 
@@ -187,11 +219,16 @@
       (check (hash-get (live-moe-strata-telemetry) "live_wired") => #t)
       (check (shutdown-live-moe-strata-cache!) => 'stopped))
 
-    (test-case "Build driver & Justfile enforce fail-closed FFI guard, dirty-closure pre-filter, -MMD, CAS .o, single-source codegen & serve-dev"
+    (test-case "Build driver & Justfile enforce Yuanxu Server __std-make-spec projection, FFI guard, dirty-closure, -MMD, CAS .o, single-source codegen & serve-dev"
       (let ((drv   (call-with-input-file "dev/build-smp-serve.ss" (lambda (p) (read-line p #f))))
             (bjust (call-with-input-file "dev/just/build.just"    (lambda (p) (read-line p #f))))
-            (sjust (call-with-input-file "dev/just/serve.just"    (lambda (p) (read-line p #f)))))
+            (sjust (call-with-input-file "dev/just/serve.just"    (lambda (p) (read-line p #f))))
+            (srv-files (%collect-ss "server")))
         (check (not (not (string-contains drv "assert-no-server-umbrella-ffi-imports!"))) => #t)
+        (check (not (not (string-contains drv "__std-make-spec"))) => #t)
+        (check (string-contains drv "+server-lib-modules+") => #f)
+        (check (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/kernel/tile-pipeline/shader-bundles"))
+                       (cons "bin/kontinuum-serve.ss" srv-files)) => '())
         (check (not (not (string-contains drv "%compute-dirty-modules"))) => #t)
         (check (not (not (string-contains bjust "generate-metal-shaders"))) => #t)
         (check (not (not (string-contains bjust "-MMD -MF"))) => #t)

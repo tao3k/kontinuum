@@ -267,10 +267,116 @@ static int check_sparse_s4_replay_and_live_pass_guard(const char *bk) {
     return ok;
 }
 
+/* BUG H closure verifier: native d_k=d_v=128 quantized F16 (mode=1), Q8_0 (mode=2),
+ * fast-DAG Q8_0 (mode=0, det=0), and strict Audit0ULP F32 (mode=0, det=1)
+ * depth-parallel zero-clone Metal Spec-Tree MUST match serial B=1 decode
+ * (exact FNV-64 in Audit0ULP det=1; <= 1e-6f / ~1-ULP in FastCommodity det=0). */
+static int check_bug_h_quantized_d128_spec_tree(const char *bk) {
+    if (strcmp(bk, "metal") != 0) return 1;
+    const uint32_t V = 64u, tpb = 4u;
+    const uint32_t modes[4] = { 1u, 2u, 0u, 0u };
+    const int      dets[4]  = { 0,  0,  0,  1  };
+    for (int mi = 0; mi < 4; ++mi) {
+        const uint32_t smode = modes[mi];
+        const int      det   = dets[mi];
+        kont_model_t *m_ref  = kont_model_create_hybrid_ssm(4u, 128u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, "SSSA", 0u, 0u, 0u, 0u, V, tpb, 5201ULL + (uint64_t)mi);
+        kont_model_t *m_tree = kont_model_create_hybrid_ssm(4u, 128u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, "SSSA", 0u, 0u, 0u, 0u, V, tpb, 5201ULL + (uint64_t)mi);
+        if (!m_ref || !m_tree) { kont_model_destroy(m_ref); kont_model_destroy(m_tree); return 0; }
+        int ok = (kont_model_set_ssm_pool_config(m_ref, smode, 1u) == 0 &&
+                  kont_model_set_ssm_pool_config(m_tree, smode, 1u) == 0);
+        kont_arena_t *a_ref  = ok ? kont_arena_create(16u, kont_model_kv_block_bytes(m_ref)) : NULL;
+        kont_arena_t *a_tree = ok ? kont_arena_create(16u, kont_model_kv_block_bytes(m_tree)) : NULL;
+        if (!a_ref || !a_tree ||
+            kont_arena_attach_ssm_pool(a_ref, 4u, kont_model_ssm_pool_slot_bytes(m_ref)) != 0 ||
+            kont_arena_attach_ssm_pool(a_tree, 4u, kont_model_ssm_pool_slot_bytes(m_tree)) != 0) ok = 0;
+        kont_engine_t *e_ref  = ok ? kont_engine_create(bk, m_ref, a_ref, 16u, 64u) : NULL;
+        kont_engine_t *e_tree = ok ? kont_engine_create(bk, m_tree, a_tree, 16u, 64u) : NULL;
+        kont_batch_ctx_t *bc_r = ok ? kont_batch_ctx_create(m_ref, 16u, 64u) : NULL;
+        kont_batch_ctx_t *bc_t = ok ? kont_batch_ctx_create(m_tree, 16u, 64u) : NULL;
+        if (!e_ref || !e_tree || !bc_r || !bc_t) ok = 0;
+
+        if (ok) {
+            kont_seq_t *sr = kont_seq_create(a_ref, 16u);
+            kont_seq_t *st = kont_seq_create(a_tree, 16u);
+            const int32_t prompt[3] = {5, 13, 29};
+            kont_batch_reset(bc_r); kont_batch_reset(bc_t);
+            for (uint32_t i = 0u; i < 3u; ++i) {
+                kont_batch_push(bc_r, sr, i, prompt[i], NULL);
+                kont_batch_push(bc_t, st, i, prompt[i], NULL);
+            }
+            if (kont_engine_batch_exec(e_ref, bc_r, det, 1) != 3 ||
+                kont_engine_batch_exec(e_tree, bc_t, det, 1) != 3) ok = 0;
+            int32_t root_tok = kont_batch_result_token(bc_r, 2u);
+            int32_t oracle[5] = {0};
+            int32_t cur = root_tok;
+            for (uint32_t s = 0u; ok && s < 4u; ++s) {
+                kont_batch_reset(bc_r);
+                kont_batch_push(bc_r, sr, 3u + s, cur, NULL);
+                if (kont_engine_batch_exec(e_ref, bc_r, det, 1) != 1) { ok = 0; break; }
+                cur = kont_batch_result_token(bc_r, 0u);
+                oracle[s] = cur;
+            }
+            int32_t wrong0 = (oracle[0] + 1) % (int32_t)V;
+            int32_t ntok[7] = { root_tok, wrong0, (wrong0 + 1) % (int32_t)V, (wrong0 + 2) % (int32_t)V,
+                                oracle[0], oracle[1], oracle[2] };
+            int32_t npar[7] = { -1, 0, 1, 2, 0, 4, 5 };
+            int32_t acc_toks[8] = {0};
+            int32_t win_node = -1;
+            uint32_t lin_acc = 0u;
+            if (ok) {
+                int32_t n_acc = kont_engine_spec_tree_parent_verify_step(
+                    e_tree, bc_t, st, 3u, ntok, npar, 7u, NULL, det, acc_toks, &win_node, &lin_acc);
+                if (n_acc != 4 || win_node != 6 || lin_acc != 1u ||
+                    memcmp(acc_toks, oracle, 4u * sizeof(int32_t)) != 0) {
+                    fprintf(stderr, "verify_spec_frontier: BUG H quantized d128 tree mismatch (mode=%u det=%d n_acc=%d win=%d lin=%u)\n",
+                            smode, det, n_acc, win_node, lin_acc);
+                    ok = 0;
+                }
+            }
+            if (ok) {
+                kont_batch_reset(bc_r); kont_batch_reset(bc_t);
+                kont_batch_push(bc_r, sr, 7u, oracle[3], NULL);
+                kont_batch_push(bc_t, st, 7u, oracle[3], NULL);
+                if (kont_engine_batch_exec(e_ref, bc_r, det, 1) != 1 ||
+                    kont_engine_batch_exec(e_tree, bc_t, det, 1) != 1) ok = 0;
+                const uint64_t hr = kont_engine_batch_logits_fnv64(e_ref, 0u);
+                const uint64_t ht = kont_engine_batch_logits_fnv64(e_tree, 0u);
+                const int32_t  tr = kont_batch_result_token(bc_r, 0u);
+                const int32_t  tt = kont_batch_result_token(bc_t, 0u);
+                float max_diff = 0.0f;
+                const float *lr = kont_engine_batch_logits_ptr(e_ref, 0u);
+                const float *lt = kont_engine_batch_logits_ptr(e_tree, 0u);
+                if (lr && lt) {
+                    for (uint32_t v = 0u; v < V; ++v) {
+                        float d = lr[v] - lt[v];
+                        if (d < 0.0f) d = -d;
+                        if (d > max_diff) max_diff = d;
+                    }
+                }
+                if (hr == 0ULL || tr != tt || (det ? (hr != ht) : (max_diff > 1e-6f))) {
+                    fprintf(stderr, "verify_spec_frontier: BUG H quantized d128 follow-up logits drift (mode=%u det=%d hr=%llx ht=%llx tr=%d tt=%d max_diff=%g)\n",
+                            smode, det, (unsigned long long)hr, (unsigned long long)ht, tr, tt, (double)max_diff);
+                    ok = 0;
+                }
+            }
+            kont_seq_release_all(sr); kont_seq_release_all(st);
+            if (ok && (kont_arena_live_blocks(a_ref) != 0u || kont_arena_ssm_live_slots(a_ref) != 0u ||
+                       kont_arena_live_blocks(a_tree) != 0u || kont_arena_ssm_live_slots(a_tree) != 0u)) ok = 0;
+        }
+        kont_batch_ctx_destroy(bc_r); kont_batch_ctx_destroy(bc_t);
+        kont_engine_destroy(e_ref); kont_engine_destroy(e_tree);
+        kont_arena_destroy(a_ref); kont_arena_destroy(a_tree);
+        kont_model_destroy(m_ref); kont_model_destroy(m_tree);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 int32_t kont_verify_spec_frontier_0ulp(const char *backend_name) {
     const char *bk = (backend_name && backend_name[0]) ? backend_name : "cpu";
     if (!check_frontier_topology()) return 0;
     if (!check_bug_a_decoupled_tree_max_depth_leaf(bk)) return 0;
+    if (!check_bug_h_quantized_d128_spec_tree(bk)) return 0;
     if (!check_sparse_s4_replay_and_live_pass_guard(bk)) return 0;
     return 1;
 }

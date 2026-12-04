@@ -8,8 +8,10 @@
 ;;; executable (ADR-0021 Stage 21C — zero hand-rolled incremental shell logic).
 
 (import :std/make
+        (only-in :clan/poo/object .get .call)
         (only-in :gerbil/expander current-expander-compiling?)
-        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!))
+        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!)
+        (only-in "../init.ss" Server))
 
 ;;; BUILD-SPEED ARCHITECTURAL GUARD (Lever E):
 ;;; Reject any `server/**/*.ss` or `bin/kontinuum-serve.ss` importing the
@@ -77,7 +79,7 @@
     (add-target! (string-append srcdir "/bin/kontinuum-serve.ss"))
     (let ((bad (filter %file-imports-umbrella-ffi? (reverse targets))))
       (unless (null? bad)
-        (error "BUILD CONTRACT VIOLATION (Lever E): server/bin and +server-lib-modules+ MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi — import minimal domain FFI modules (ffi-platform / ffi-arena / ffi-model-props / ffi-engine / ffi-looped / ffi-verify) instead"
+        (error "BUILD CONTRACT VIOLATION (Lever E): server/bin and Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi — import minimal domain FFI modules (ffi-platform / ffi-arena / ffi-model-props / ffi-engine / ffi-looped / ffi-verify) instead"
                bad))))
   (void))
 
@@ -91,157 +93,6 @@
     "csrc/ffi-looped"
     "csrc/ffi-verify"
     "csrc/ffi"))
-
-(def +server-lib-modules+
-  '("runtime/concurrency/atomic"
-    "runtime/concurrency/control"
-    "runtime/concurrency/nursery"
-    "runtime/evolution/atomic"
-    "runtime/temporal-causality/store"
-    "runtime/evidence/store"
-    "runtime/evolution/engine"
-    "kernel/tile-schedule/funcs"
-    "kernel/tile-schedule/online-solver"
-    "compiler/abi/c/tree"
-    "compiler/abi/c/audit"
-    "compiler/abi/c-ast"
-    "compiler/abi/gpu-dsl"
-    "kernel/tile-pipeline/msl-staging-core"
-    "kernel/tile-pipeline/msl-staging-fwht"
-    "kernel/tile-pipeline/msl-staging"
-    "kernel/tile-pipeline/cross-backend-ast"
-    "kernel/tile-pipeline/tile-algebra"
-    "kernel/tile-pipeline/ssm-ast"
-    "kernel/tile-pipeline/qwen35-ops-ast"
-    "kernel/tile-pipeline/ptq1-amx-ast"
-    "kernel/tile-pipeline/ptq1-s18-roofline-ast"
-    "kernel/tile-pipeline/ptq1-fast-ast"
-    "kernel/tile-pipeline/ptq1-strict-ast"
-    "kernel/tile-pipeline/ptq1-b1-fast-ast"
-    "kernel/tile-pipeline/ptq1-alg-ast"
-    "kernel/tile-pipeline/ptq1-amx-bk128-ast"
-    "kernel/tile-pipeline/looped-depth-ast"
-    "kernel/tile-pipeline/hybrid-ssm-ast"
-    "kernel/tile-pipeline/hybrid-ssm-27b-ast"
-    "kernel/tile-pipeline/q2t-bm8-ast"
-    "kernel/tile-pipeline/shader-bundle-core"
-    "kernel/tile-pipeline/shader-bundles-ptq1"
-    "kernel/tile-pipeline/gemm-core-ast"
-    "kernel/tile-pipeline/f16-gemm-ast"
-    "kernel/tile-pipeline/decode-fast-ast"
-    "kernel/tile-pipeline/p3b-decode-ast"
-    "kernel/tile-pipeline/q2t-core-ast"
-    "kernel/tile-pipeline/q2t-core-amx-ast"
-    "kernel/tile-pipeline/spec-tree-ast"
-    "kernel/tile-pipeline/p3c-decode-bw-ast"
-    "kernel/tile-pipeline/shader-bundles-core"
-    "kernel/tile-pipeline/attn-core-ast"
-    "kernel/tile-pipeline/flash-gqa-ast"
-    "kernel/tile-pipeline/lineage-gqa-ast"
-    "kernel/tile-pipeline/flash-gqa-d256-ast"
-    "kernel/tile-pipeline/lineage-gqa-d256-ast"
-    "kernel/tile-pipeline/shader-bundles-attn"
-    "kernel/tile-pipeline/dequant-traits-ast"
-    "kernel/tile-pipeline/quant-ext-ast"
-    "kernel/tile-pipeline/fused-ext-ast"
-    "kernel/tile-pipeline/fused-p3-ast"
-    "kernel/tile-pipeline/shader-bundles-quant"
-    "kernel/tile-pipeline/mla-moe-ast"
-    "kernel/tile-pipeline/moe-router-ast"
-    "kernel/tile-pipeline/mla-amx-ast"
-    "kernel/tile-pipeline/moe-fused-ast"
-    "kernel/tile-pipeline/shader-bundles-mla"
-    "kernel/tile-pipeline/shader-bundles"
-    "compiler/c4-graph-kv/core"
-    "compiler/c4-graph-kv/ascent-live"
-    "compiler/c4-graph-kv/agent-shield"
-    "compiler/graph-ir/dag-flags"
-    "compiler/graph-ir/dag-lowerer"
-    "compiler/graph-ir/plan-bytecode"
-    "compiler/contract-decoder/plan-validator"
-    "compiler/contract-decoder/regex-ast"
-    "compiler/contract-decoder/dfa-compiler"
-    "compiler/contract-decoder/tool-call-compiler"
-    "compiler/program-ir/core"
-    "compiler/ascent-scheduler/admission"
-    "profiles/inference-profiles/concurrency-core"
-    "profiles/inference-profiles/profile-records"
-    "profiles/inference-profiles/kernel-profile"
-    "profiles/platforms/macos-apple-silicon"
-    "profiles/platforms/cuda-nvidia"
-    "profiles/inference-profiles/runtime-core"
-    "models/profile/binding-core"
-    "models/looped-depth/oracles"
-    "models/oracles/core-spec-sampler-oracles"
-    "models/oracles/core-oracles"
-    "models/oracles/spec-and-looped-oracles"
-    "models/oracles/spec-batch-oracles"
-    "models/oracles/tokenizer-and-q2t-oracles"
-    "models/oracles/container-and-lineage-oracles"
-    "models/oracles/frontier-tier3-and-cuda-oracles"
-    "models/oracles/dfa-and-lineage-mla-oracles"
-    "server/smp-pool"
-    "server/effect-handlers"
-    "server/smp-executor"
-    "server/smp-prep-batch"
-    "server/smp-prep"
-    "server/smp-quant"
-    "server/route-contract"
-    "server/http-json"
-    "server/sampler-config"
-    "server/fact-store"
-    "server/plan-repair"
-    "server/kv-scope"
-    "server/graph-kv-serve"
-    "server/agent-context-shield"
-    "server/checkpoint-protocol"
-    "server/serve-types"
-    "server/kv-disk-store"
-    "server/kv-slice-worker"
-    "server/kv-offload"
-    "server/kv-tiering"
-    "server/memory-governor"
-    "server/layer-slice-continuation"
-    "server/lineage-pool"
-    "server/prompt-prefix-cache"
-    "server/spec-pipeline"
-    "server/spec-tree-actors"
-    "server/draft-provider"
-    "server/external-draft"
-    "server/self-spec"
-    "server/dfa-tools"
-    "server/multi-choice"
-    "server/hw-calibration"
-    "server/runtime-profile"
-    "server/online-profile-tuner"
-    "server/dag-compiler"
-    "server/kernel-staging"
-    "server/mode-selector"
-    "server/smp-spec-verify"
-    "server/moe-strata-cache"
-    "server/dual-slot-pipeline"
-    "server/pareto-kdt-governor"
-    "server/self-spec-coalesced"
-    "server/spec-batch"
-    "server/prefill-coalescer"
-    "server/causal-dispatch"
-    "server/online-cut-policy"
-    "server/rollback-engine"
-    "server/actor-protocol/semantic-repair-actor"
-    "server/program-verifiers"
-    "server/continuation-vm-spec"
-    "server/continuation-vm-prefill"
-    "server/continuation-vm-branches"
-    "server/continuation-vm"
-    "server/metrics-routes"
-    "server/actor-protocol/portable-checkpoint-actor"
-    "server/actor-protocol/tree-repair-actor"
-    "server/scheduler-core"
-    "server/actor-protocol/ensemble-host"
-    "server/actor-protocol/epoch-ledger"
-    "server/actor-protocol/engine-actor"
-    "server/actor-protocol/cluster-router"
-    "server/actor-protocol/serve-ensemble"))
 
 ;;; INCREMENTAL DIRTY-CLOSURE PRE-FILTER (Lever E):
 ;;; `:std/make` calls `(import/mx file)` serially on every module in `buildspec`
@@ -334,6 +185,62 @@
                          (lp))))))
                #t))))
       (values local-mods ext-mods includes ok?))))
+
+;;; YUANXU SERVER MODULE `__std-make-spec` PROJECTION:
+;;; Derive the exact True-SMP server library list directly from `init.ss`'s
+;;; `Server` mount (`(.get Server __std-make-spec)` on full scan, or topological
+;;; import closure from `(.get Server server __std-make-spec)` on fast incremental
+;;; builds) — zero manually maintained server module lists in `dev/`.
+(def (%spec-entry->mod entry)
+  (cond
+   ((string? entry) entry)
+   ((and (pair? entry) (pair? (cdr entry)) (string? (cadr entry))) (cadr entry))
+   (else #f)))
+
+(def (%resolve-server-lib-modules (srcdir : :string) (full-scan? : :boolean)) => :list
+  (let* ((ffi-set     (let ((h (make-hash-table)))
+                        (for-each (lambda (m) (hash-put! h m #t)) +ffi-modules+)
+                        h))
+         (norm-srcdir (path-normalize (path-expand srcdir)))
+         (mods
+          (if full-scan?
+            ;; Authoritative full Yuanxu expander-projected spec for the `Server` mount.
+            (let ((seen (make-hash-table))
+                  (out  '()))
+              (for-each
+                (lambda (entry)
+                  (let ((m (%spec-entry->mod entry)))
+                    (when (and m (not (hash-get ffi-set m)) (not (hash-get seen m)))
+                      (hash-put! seen m #t)
+                      (set! out (cons m out)))))
+                (.get Server __std-make-spec))
+              (reverse out))
+            ;; Fast incremental projection from Yuanxu's leaf `Server.server.__std-make-spec`.
+            (let* ((leaf-spec (.get Server server __std-make-spec))
+                   (roots     (append '("server/types" "server/objects" "server/interface")
+                                      (filter-map
+                                        (lambda (entry)
+                                          (let ((m (%spec-entry->mod entry)))
+                                            (and m (string-append "server/" m))))
+                                        leaf-spec)))
+                   (visited   (make-hash-table))
+                   (order     '()))
+              (def (visit! m)
+                (unless (or (hash-get visited m) (hash-get ffi-set m))
+                  (let ((src (string-append norm-srcdir "/" m ".ss")))
+                    (when (file-exists? src)
+                      (hash-put! visited m #t)
+                      (let-values (((loc-deps _ext _incs _ok?) (%read-module-deps src norm-srcdir)))
+                        (for-each visit! (reverse loc-deps)))
+                      (set! order (cons m order))))))
+              (for-each visit! roots)
+              (reverse order)))))
+    (let ((codegen-leaks
+           (filter (lambda (m) (%str-prefix? "kernel/tile-pipeline/shader-bundle" m)) mods)))
+      (unless (null? codegen-leaks)
+        (error "BUILD CONTRACT VIOLATION (Lever E): Yuanxu Server __std-make-spec closure MUST NOT pull in build-time shader-bundle codegen modules"
+               codegen-leaks)))
+    mods))
 
 (def (%latest-compiled-object-mtime (base : :string))
   (let lp ((n 1) (last-p #f))
@@ -521,8 +428,11 @@
          (_           (when (and (eq? mode 'serve) (not parallel?))
                         (error "BUILD CONTRACT VIOLATION: KONTINUUM_BUILD_PARALLEL=0 is forbidden for exe builds (`kontinuum-serve`) because serial monolithic `gsc -exe` stalls for 5+ minutes. Use `KONTINUUM_BUILD_DEBUG=1` or `just build-serve-debug` to inspect linker/compiler steps while keeping parallel separate-object compilation enabled.")))
          (srcdir      (or (getenv "KONTINUUM_SRCDIR" #f) "."))
+         (server-mods (if (eq? mode 'ffi)
+                        '()
+                        (%resolve-server-lib-modules srcdir full-scan?)))
          (_guard      (unless (eq? mode 'ffi)
-                        (assert-no-server-umbrella-ffi-imports! srcdir +server-lib-modules+)))
+                        (assert-no-server-umbrella-ffi-imports! srcdir server-mods)))
          (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
          (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
          (deps-file   (or (getenv "KONTINUUM_SMP_BUILD_DEPS" #f)
@@ -542,13 +452,13 @@
                              "-ld-options" ,exe-ld-opts))
          (all-mods    (if (eq? mode 'ffi)
                         +ffi-modules+
-                        (append +ffi-modules+ +server-lib-modules+)))
+                        (append +ffi-modules+ server-mods)))
          (full-spec   (case mode
                         ((ffi)  (map mk-ffi +ffi-modules+))
                         ((libs) (append (map mk-ffi +ffi-modules+)
-                                        (map mk-mod +server-lib-modules+)))
+                                        (map mk-mod server-mods)))
                         (else   (append (map mk-ffi +ffi-modules+)
-                                        (map mk-mod +server-lib-modules+)
+                                        (map mk-mod server-mods)
                                         (list exe-spec))))))
     (if full-scan?
       (make full-spec
@@ -565,7 +475,7 @@
                (dirty-ffi   (filter (lambda (m) (hash-get dirty m)) +ffi-modules+))
                (dirty-libs  (if (eq? mode 'ffi)
                               '()
-                              (filter (lambda (m) (hash-get dirty m)) +server-lib-modules+)))
+                              (filter (lambda (m) (hash-get dirty m)) server-mods)))
                (dirty-count (+ (length dirty-ffi) (length dirty-libs)))
                (rebundle?   (equal? (getenv "KONTINUUM_BUILD_REBUNDLE" "0") "1"))
                (bundle-ok?  (and (not bundle-stale?)
