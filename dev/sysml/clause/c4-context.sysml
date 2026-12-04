@@ -839,4 +839,25 @@ package C4ContextClause {
             CanResumeC4Prefix(warm,warm,4,true) and not CanResumeC4Prefix(warm,warm,5,true) and
             not CanResumeC4Prefix(warm,warm,4,false)
     }
+
+    calc def NonPrefixReplayBoundary {
+        attribute published : Boolean = GraphIrSnapshots::CoversAttentionEdit(10,12,10,12,true);
+        attribute granted : Boolean = GraphKv::BindAttentionEvidence(published,7,7,true,true);
+        attribute clean : Integer = GraphKvCachePolicy::EarliestSplitCut(8,2,1,3);
+        attribute dirty : Integer = GraphKvCachePolicy::EarliestSplitCut(8,1,1,3);
+        return : Boolean;
+        granted and clean == 8 and dirty == 3 and
+            not GraphIrSnapshots::CoversAttentionEdit(10,12,10,11,true) and
+            not GraphIrSnapshots::CoversAttentionEdit(10,12,10,12,false) and
+            not GraphKv::BindAttentionEvidence(published,7,8,true,true) and
+            not GraphKv::BindAttentionEvidence(published,7,7,false,true) and
+            not GraphKv::BindAttentionEvidence(published,7,7,true,false) and
+            FlashRowPacking::SplitReplayTileCalls(8,clean,8,granted) == 0 and
+            FlashRowPacking::SplitReplayTileCalls(8,dirty,8,granted) == 8 and
+            FlashRowPacking::SplitReplayTileCalls(8,dirty,3,granted) == 5 and
+            FlashRowPacking::SplitReplayTileCalls(8,dirty,3,false) == 8 and
+            HybridStateRecovery::CanApplyBlockTransition(true,true,true,true,true) and
+            not HybridStateRecovery::CanApplyBlockTransition(true,true,true,false,true) and
+            not HybridStateRecovery::CanApplyBlockTransition(true,true,true,true,false)
+    }
 }

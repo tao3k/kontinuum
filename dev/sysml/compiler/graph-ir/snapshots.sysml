@@ -76,4 +76,12 @@ package GraphIrSnapshots {
         ? false else (1..n)->ControlFunctions::forAll { in i : Integer;
             oldIds#(i) >= 0 and oldIds#(i) == resolvedIds#(i) }
     }
+
+    calc def CoversAttentionEdit {
+        doc /* Immutable handles include publisher incarnation and branch identity. The complete
+           edit journal and its destination tiles belong to the same publication. */
+        in donor : Integer; in live : Integer; in journalBase : Integer; in journalTip : Integer;
+        in sealed : Boolean; return : Boolean;
+        donor >= 0 and live >= 0 and donor == journalBase and live == journalTip and sealed
+    }
 }

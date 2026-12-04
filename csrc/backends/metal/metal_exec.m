@@ -269,7 +269,7 @@ typedef struct {
     const kont_lineage_plan_t *lineage_plan;
     int32_t deterministic_gemm, eff_logits;
     uint32_t slice_ls;
-    uint8_t  exit_logits;
+    uint8_t  exit_logits, exit_save_x;
 } metal_gqa_vm_ctx_t;
 
 static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *op, int32_t gop, int32_t is_last_layer) {
@@ -368,7 +368,8 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
     case KONT_GRAPH_OP_ROPE_SCATTER:
         kont_metal_encode_rope_scatter_at(rt, mc, vc->slot, ensure_enc(cb, vc->active_enc),
                                           ml, &rp, 0u, H, vc->use_f16_kv, vc->use_q8_kv);
-        if (!vc->eff_logits && l + 1u == spec->n_layers) return KONT_PLAN_VM_LAYER_DONE;
+        if (!vc->eff_logits && !vc->exit_save_x && l + 1u == spec->n_layers)
+            return KONT_PLAN_VM_LAYER_DONE;
         break;
     case KONT_GRAPH_OP_GQA_ATTN:
         kont_metal_encode_gqa_attention_at(rt, mc, vc->slot, ensure_enc(cb, vc->active_enc),
@@ -455,7 +456,7 @@ int kont_metal_encode_gqa_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
         rt, mc, spec, slot, cb, enc_ptr,
         B, H, KV, F, block_stride_elems, B * H, B * F,
         use_f16_kv, use_q8_kv, use_lineage_gqa, lineage_plan,
-        deterministic_gemm, eff_logits, sp->ls, sp->exit_logits
+        deterministic_gemm, eff_logits, sp->ls, sp->exit_logits, sp->exit_save_x
     };
     return kont_plan_vm_exec_spec_range(plan_bc, spec->layer_ops, spec->layer_op_count,
                                         sp->ls, sp->le, spec->n_layers, deterministic_gemm ? 1u : 0u,

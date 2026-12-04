@@ -37,3 +37,44 @@ bench-smp script workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype
 bench-suite scenario="all" model="3b" dtype="": build-serve
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxi {{ gerbil_runtime_opts }} benchmarks/kontinuum-suite.ss "{{ scenario }}" "{{ model }}" "{{ dtype }}"
+
+# The pinned PolyStrata checkout supplies the original Metal sampler and runtime.
+[group('benchmark')]
+bench-policy-panel-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" mode="panel":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    poly=.data/PolyStrata
+    test "$(git -C "$poly" rev-parse HEAD)" = 4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e
+    git -C "$poly" diff --quiet HEAD -- engine/metal
+    test -r "{{model}}"
+    build="$PWD/.cache/policy-panel"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    src="$poly/engine/metal/src"
+    sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -fobjc-arc -DSTRATA_GGML_COMMON_DEFAULT='""' -DSTRATA_METAL_KERNELS_DEFAULT='""' -c "$src/mtl_rt.mm" -o "$build/mtl_rt.o"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -I"$src" -Icsrc/include benchmarks/policy-panel-metal.cpp "$build/mtl_rt.o" "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -framework Foundation -framework Metal -o "$build/policy-panel"
+    if [[ "{{mode}}" == delivery ]]; then
+      export STRATA_METAL_KERNELS="$PWD/$poly/engine/metal/kernels"
+      export GERBIL_HOME="{{smp_gerbil_home}}"
+      export GERBIL_LOADPATH="{{smp_gerbil_path}}/lib:{{smp_lib_dir}}${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}"
+      exec "{{smp_gerbil_bin}}/gxi" -:p4 benchmarks/policy-panel-delivery.ss --delivery "$build/policy-panel" "{{model}}"
+    fi
+    args=("{{model}}")
+    case "{{mode}}" in thresholds) args+=(thresholds) ;; panel) ;; *) exit 2 ;; esac
+    STRATA_METAL_KERNELS="$PWD/$poly/engine/metal/kernels" "$build/policy-panel" "${args[@]}"
+
+[group('benchmark')]
+bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" tokenizer=".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json" mode="fixed" ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build="$PWD/.cache/policy-panel"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    /usr/bin/clang -isysroot "$sdk" -O3 -fobjc-arc -DKONT_ENABLE_METAL -Icsrc/core -Icsrc/include -Icsrc/backends/metal -c benchmarks/conditional-labels-replay.m -o "$build/label-replay.o"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp "$build/label-replay.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$build/conditional-labels.plan"
+    args=()
+    case "{{mode}}" in fixed) ;; adaptive) args+=(adaptive) ;; *) exit 2 ;; esac
+    "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}

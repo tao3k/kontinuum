@@ -139,6 +139,10 @@ package 'Kontinuum' {
             part graphCancelCustodyProof : 'FormalArtifact';
             part paper : 'YuanxuModule';
             part clauseSuffixRejoinProof : 'FormalArtifact';
+            part capabilitySharingProof : 'FormalArtifact';
+            part ascentWaveCutsProof : 'FormalArtifact';
+            part policyPanelProof : 'FormalArtifact';
+            part conditionalLabelProof : 'FormalArtifact';
             part entropyBranchGovernorProof : 'FormalArtifact';
             part structuralContextReadsProof : 'FormalArtifact';
             part sharedOrgEpochAmortizationProof : 'FormalArtifact';

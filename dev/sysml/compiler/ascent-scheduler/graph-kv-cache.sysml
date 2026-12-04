@@ -296,4 +296,13 @@ package GraphKvCachePolicy {
             picked.donorId == live.donorId and picked.backing == live.backing and
             picked.generation == live.generation and picked.tokenCount == live.tokenCount
     }
+
+    calc def EarliestSplitCut {
+        doc /* Fold over every certified physical tile edit, starting at the length of this
+           split. The plan has already converted the tile to its native split and ordinal. */
+        in cut : Integer; in splitId : Integer; in editSplit : Integer; in editOffset : Integer;
+        return : Integer;
+        if cut < 0 or splitId < 0 or editSplit < 0 or editOffset < 0 ? -1
+        else if splitId == editSplit and editOffset < cut ? editOffset else cut
+    }
 }

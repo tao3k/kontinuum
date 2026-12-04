@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+package PolicyPanel {
+    private import ScalarValues::*;
+    private import Kontinuum::*;
+    requirement def ExactPolicyPanel :> KontinuumInvariant {
+        doc /* Deliver one greedy token per authorized policy on one sealed
+        logit row. Two distinct ordered maxima certify the best untouched ID
+        for one edit. Gather the raw score for each edited ID. Bind arithmetic,
+        tie order, bias semantics and the observer before selecting a kernel.
+        Use the producer fence and a lease, copy or evaluated gathers before
+        the device slot is overwritten. Check publication at the branch owner.
+        Multi-token reuse requires the entire next producer state to agree. */
+    }
+    calc def Admits {
+        in finiteRow : Boolean; in vocab : Integer; in edits : Integer;
+        in exactPolicy : Boolean; in onlyGreedyId : Boolean;
+        in versionScopedAndRetained : Boolean; return : Boolean;
+        finiteRow and vocab >= 2 and edits == 1 and exactPolicy and
+            onlyGreedyId and versionScopedAndRetained
+    }
+    calc def Winner {
+        doc /* Integer priorities encode score order including the ID tie
+        break for eligible tokens. The banned ID ranks below any survivor. */
+        in leaderId : Integer; in backupId : Integer; in edit : Integer;
+        in firstRank : Integer; in secondRank : Integer; in changedRank : Integer;
+        return : Integer;
+        if edit == leaderId ?
+            (if changedRank > secondRank ? edit else backupId)
+        else (if changedRank > firstRank ? edit else leaderId)
+    }
+    calc def ReachesTen {
+        in common : Integer; in referenceCost : Integer; in sharedCost : Integer;
+        return : Boolean;
+        common >= 0 and referenceCost >= 0 and sharedCost >= 0 and
+        common+sharedCost > 0 and referenceCost >= 9*common+10*sharedCost
+    }
+    calc def MayPlanReport {
+        in oneAuthorizedVectorObserver : Boolean; in independentlyVisibleEffects : Boolean;
+        in descriptorQualified : Boolean; return : Boolean;
+        oneAuthorizedVectorObserver and not independentlyVisibleEffects and descriptorQualified
+    }
+    calc def ThresholdCertificate {
+        doc /* Index zero means bias -99. The upper limit denotes unreachable.
+        Boundary observations come from the dense oracle at the same row. */
+        in answer : Integer; in limit : Integer; in monotonePredicate : Boolean;
+        in winsAtAnswer : Boolean; in losesAtPrevious : Boolean; return : Boolean;
+        limit > 0 and answer >= 0 and answer <= limit and monotonePredicate and
+        (answer == limit or winsAtAnswer) and (answer == 0 or losesAtPrevious)
+    }
+    requirement def ScopedThresholdReport :> KontinuumInvariant {
+        doc /* Publish to the live single report owner at most once. A result
+        byte from 0 to 200 encodes the least winning integer bias plus 99,
+        including the unreachable sentinel. Its observer asks whether a
+        particular target wins. Bind target order, scope, row equivalence,
+        domain, rounding and tie order separately from the result bytes.
+        A caller observing the alternate winner needs additional information. */
+    }
+    calc def CanAnswerProbe {
+        in targetCovered : Boolean; in sameObserver : Boolean;
+        in authorizedAtRead : Boolean; in certifiedRowAndPolicy : Boolean;
+        in bias : Integer; in code : Integer; return : Boolean;
+        targetCovered and sameObserver and authorizedAtRead and certifiedRowAndPolicy and
+        bias >= -99 and bias <= 100 and code >= 0 and code <= 200
+    }
+    calc def WinsAtBias {
+        in code : Integer; in bias : Integer; return : Boolean;
+        CanAnswerProbe(true,true,true,true,bias,code) and code <= bias+99
+    }
+    requirement def ConditionalLabelReport :> KontinuumInvariant {
+        doc /* A report contains ordered conditional probabilities over nonempty
+        sets of distinct named token IDs at a fixed position. Co-membership
+        connects the sets. Within a component the observer reads score
+        differences. A bridge or global mass requires new evidence. A privately
+        retained residual for new IDs requires the complete requested layer
+        boundary, an owned copy after the fence, a qualified output head and
+        matching input, weights, adapter, positions and numerical revision.
+        The caller receives only the authorized results. */
+    }
+    calc def CanSkipFinalTail {
+        in wantsLogits : Boolean; in savesResidual : Boolean; return : Boolean;
+        not wantsLogits and not savesResidual
+    }
+    calc def CanUseResidual {
+        in completeAtFence : Boolean; in owned : Boolean; in sameProducer : Boolean;
+        in qualifiedHead : Boolean; in liveGrant : Boolean; return : Boolean;
+        completeAtFence and owned and sameProducer and qualifiedHead and liveGrant
+    }
+    calc def RetentionFits {
+        doc /* Depth 0 permits direct reads, depth 1 permits head replay and
+        depth 2 permits running the transformer again. Byte budgets cover the
+        persistent private value for one position between questions. */
+        in needsAnyId : Boolean; in coversAnyId : Boolean; in payload : Integer;
+        in budget : Integer; in depth : Integer; in maxDepth : Integer; return : Boolean;
+        (not needsAnyId or coversAnyId) and payload >= 0 and payload <= budget and
+            depth >= 0 and depth <= maxDepth
+    }
+    calc def ConditionalCoordinates {
+        in ids : Integer; in components : Integer; return : Integer;
+        ids - components
+    }
+    calc def Audit {
+        return : Boolean;
+        CanSkipFinalTail(false,false) and not CanSkipFinalTail(false,true) and
+        not CanSkipFinalTail(true,false) and not CanSkipFinalTail(true,true) and
+        CanUseResidual(true,true,true,true,true) and not CanUseResidual(false,true,true,true,true) and
+        not CanUseResidual(true,false,true,true,true) and not CanUseResidual(true,true,false,true,true) and
+        not CanUseResidual(true,true,true,false,true) and not CanUseResidual(true,true,true,true,false) and
+        RetentionFits(true,true,3584,4096,1,1) and not RetentionFits(true,true,3584,3583,1,1) and
+        not RetentionFits(true,false,36,4096,0,1) and not RetentionFits(true,true,607744,4096,0,1) and
+        RetentionFits(false,false,36,36,0,0) and not RetentionFits(true,true,0,4096,2,1) and
+        ConditionalCoordinates(7,2)==5 and ConditionalCoordinates(7,1)==6 and
+        Admits(true,2,1,true,true,true) and not Admits(true,2,2,true,true,true) and
+        not Admits(true,2,1,false,true,true) and not Admits(true,2,1,true,false,true) and
+        not Admits(true,2,1,true,true,false) and not Admits(false,2,1,true,true,true) and
+        Winner(0,1,0,9,8,0)==1 and Winner(0,1,2,9,8,12)==2 and Winner(0,1,2,9,8,7)==0 and
+        WinsAtBias(0,-99) and WinsAtBias(199,100) and not WinsAtBias(200,100) and
+        not WinsAtBias(107,7) and WinsAtBias(107,8) and
+        not CanAnswerProbe(true,true,true,true,-100,0) and not CanAnswerProbe(true,false,true,true,0,5) and
+        not CanAnswerProbe(true,true,false,true,0,5) and not CanAnswerProbe(true,true,true,false,0,5) and
+        MayPlanReport(true,false,true) and not MayPlanReport(true,true,true) and
+        not MayPlanReport(false,false,true) and not MayPlanReport(true,false,false) and
+        ThresholdCertificate(0,200,true,true,false) and ThresholdCertificate(200,200,true,false,true) and
+        not ThresholdCertificate(50,200,true,true,false) and not ThresholdCertificate(50,200,false,true,true) and
+        ReachesTen(100,910,1) and not ReachesTen(100,909,1) and not ReachesTen(0,0,0)
+    }
+    dependency derives from kontinuumEngine::compilerPlane::ascentScheduler to ExactPolicyPanel;
+    dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;
+    dependency verifiesObservation from kontinuumEngine::verificationPlane::policyPanelProof to ScopedThresholdReport;
+    dependency verifies from kontinuumEngine::verificationPlane::policyPanelProof to ExactPolicyPanel;
+}

@@ -232,12 +232,31 @@ WEIGHT_WINDOW_FAULTS = [
 ]
 
 
-def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS):
-    source = (MODELS / model_name).read_text()
+ATTENTION_REPLAY_FAULTS = [
+    ("sameRevisionForkTest", "and p.handle==r.handle", ""),
+    ("incompleteJournalTest", "and p.complete", ""),
+    ("staleRevisionTest", "and lease\n", "\n"),
+    ("changedQueryTest", "and p.key==demand", ""),
+    ("earliestEditTest", "and e.tile/4<n", ""),
+    ("lateCallbackTest", "expected.root==liveRoot", "true"),
+    ("ownerSchedulesTest", "not(consumed)", "true"),
+    ("orderedReplayTest", "if(first==4 or interior) first else 0",
+     "if(first==4 or interior) 4 else 0"),
+]
+
+TRANSITION_REUSE_FAULTS = [
+    ("freshInputTest", "bias:b.scale*a.bias+b.bias", "bias:a.scale*b.bias+a.bias"),
+    ("hiddenObservationTest", "not(r.demandIntermediate)", "true"),
+    ("providerCutTest", "and r.exactProvider", ""),
+]
+
+
+def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS, directory=MODELS):
+    source = (directory / model_name).read_text()
     command = ["quint", "test", "--backend=typescript", "--match"]
-    run([*command, pattern, MODELS / model_name], check=True)
+    run([*command, pattern, directory / model_name], check=True)
     with TemporaryDirectory() as temp:
-        model = copytree(MODELS, Path(temp) / "models") / model_name
+        model = copytree(directory, Path(temp) / "models") / model_name
         for case, original, mutant in faults:
             if source.count(original) != 1:
                 raise ValueError(f"Expected exactly one occurrence of {original!r}")
@@ -252,6 +271,7 @@ if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--graph-kv-reuse", action="store_true")
     suite.add_argument("--weight-window", action="store_true")
     suite.add_argument("--peer-prefix", action="store_true")
     suite.add_argument("--actor-calendar", action="store_true")
@@ -267,7 +287,11 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.fifo_head:
+    if options.graph_kv_reuse:
+        directory = MODELS.parent / "transactional-plan-rollback"
+        check_mutations("graph_kv_attention_replay.qnt", ".*Test$", ATTENTION_REPLAY_FAULTS, directory)
+        check_mutations("graph_kv_transition_reuse.qnt", ".*Test$", TRANSITION_REUSE_FAULTS, directory)
+    elif options.fifo_head:
         check_mutations("fifo_head_observation.qnt", "^fifo.*Test$", FIFO_HEAD_FAULTS)
     elif options.guarded_cells:
         check_mutations("guarded_head_cells.qnt", "^guard.*Test$", GUARD_CELL_FAULTS)

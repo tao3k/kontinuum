@@ -216,4 +216,13 @@ package GraphKv {
         in item receipt : IssuedPageLease; in rootLive : Boolean; in rootDone : Boolean; return : Boolean;
         RetireAfterRestart(currentPool,ready,ledger,receipt,rootLive,rootDone) == 2
     }
+
+    calc def BindAttentionEvidence {
+        doc /* The interned key binds the complete query group, positions, masks, bias,
+           model, layer, original dispatch, scope and word layout. The owner holds the
+           published donor through its native ticket and checks the current actor grant. */
+        in journalCurrent : Boolean; in savedKey : Integer; in demandedKey : Integer;
+        in retained : Boolean; in authorized : Boolean; return : Boolean;
+        journalCurrent and retained and authorized and savedKey >= 0 and savedKey == demandedKey
+    }
 }

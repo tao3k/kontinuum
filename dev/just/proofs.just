@@ -418,6 +418,31 @@ verify-weight-window-lean:
     lean -DwarningAsError=true dev/proofs/lean/StrictGateUpFusion.lean
 
 [group('proofs')]
+verify-capability-sharing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    sources=dev/proofs/lean
+    lean --root="$sources" -o "$artifacts/ClauseSuffixRejoin.olean" "$sources/ClauseSuffixRejoin.lean"
+    LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean -DwarningAsError=true "$sources/CapabilitySharing.lean"
+    for example in PublicationExamples SearchExamples VersionExamples RemoteExamples; do
+      sysml -strict -no-record-cache -validate -calc "CapabilitySharing::${example}()" project.sysml dev/sysml > "$artifacts/$example.log" || { cat "$artifacts/$example.log"; exit 1; }
+      grep -Eq '^  = true$' "$artifacts/$example.log" || { cat "$artifacts/$example.log"; exit 1; }
+      echo "CapabilitySharing::$example() = true"
+    done
+
+[group('proofs')]
+verify-ascent-wave-cuts ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lean -DwarningAsError=true dev/proofs/lean/AscentWaveCuts.lean
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/wave-cuts.ss
+    result="$(sysml -strict -no-record-cache -validate -calc 'AscentWaveCuts::Audit()' project.sysml dev/sysml)"
+    grep -Eq '^  = true$' <<< "$result" || { echo "$result"; exit 1; }
+    echo 'AscentWaveCuts::Audit() = true'
+
+[group('proofs')]
 verify-weight-window-quint:
     quint typecheck dev/proofs/quint/async-metal-pipeline/weight_window_decisions.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --weight-window
@@ -433,3 +458,17 @@ verify-27b-weight-paths: verify-weight-window-lean verify-weight-window-quint
 [group('proofs')]
 verify-engine-optimization-coverage:
     python3 dev/proofs/check_engine_optimization_coverage.py
+
+[group('proofs')]
+verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lean -DwarningAsError=true dev/proofs/lean/PolicyPanel.lean
+    lean -DwarningAsError=true dev/proofs/lean/ConditionalLabels.lean
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/policy-panel.ss
+    plan="$(mktemp)"
+    trap 'rm -f "$plan"' EXIT
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$plan"
+    result="$(sysml -strict -no-record-cache -validate -calc 'PolicyPanel::Audit()' project.sysml dev/sysml)"
+    grep -Eq '^  = true$' <<< "$result" || { echo "$result"; exit 1; }
+    echo 'PolicyPanel::Audit() = true'

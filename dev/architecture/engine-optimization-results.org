@@ -166,6 +166,8 @@ their stated external evidence requirements.
 
 ** Shared context and optimized prefix baselines
 
+The non-prefix study extends the row-level dependency result to the ordered work inside a demanded attention row. A fixed-width edit at tile 25 of a 64-tile split-8 command leaves seven split results reusable when the query binding and projected edit coverage hold. The dirty split requires eight tile visits, or five given a qualified interior checkpoint. An exact scalar recurrent block can also reuse a transform on a fresh incoming state. A binary32 witness prevents transferring that algebraic result directly to the strict Metal provider. [[file:c3-c4-context-order.org::Which computations survive loss of the token prefix?][Evidence, literature, costs and adversarial controls]]
+
 Both alternatives receive the same model, visible bytes, scope, donor residency, memory budget and output contract. vLLM groups hybrid cache states by attention type. SGLang HiCache extends radix reuse across GPU, host and external storage. [[file:code-edit-kv-backends.org][Pinned edit-00 source comparison]] · [[https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/][vLLM hybrid cache design]] · [[https://docs.sglang.io/docs/advanced_features/hicache_design][SGLang HiCache design]]
 
 Two upstream observations establish the comparison baseline.
