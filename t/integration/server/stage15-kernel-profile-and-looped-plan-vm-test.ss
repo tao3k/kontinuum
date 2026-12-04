@@ -76,7 +76,7 @@
                 "struct short4 { int16_t x, y, z, w; };\n"
                 "inline float4 make_float4(float x, float y, float z, float w) { return float4{x, y, z, w}; }\n"
                 "inline short4 make_short4(int16_t x, int16_t y, int16_t z, int16_t w) { return short4{x, y, z, w}; }\n"
-                "extern dim3 blockIdx, threadIdx;\n"
+                "extern dim3 blockIdx, threadIdx, blockDim;\n"
                 "inline void __syncthreads(void) {}\n"
                 "inline void __threadfence(void) {}\n"
                 "inline float __shfl_down_sync(uint32_t, float v, uint32_t) { return v; }\n"
@@ -161,13 +161,14 @@
         (let* ((geom '((hidden . 5120) (head . 256) (n-heads . 24)))
                (cu89 (synthesize-kernel-profile +kernel-profile-cuda-sm89+ geom))
                (cu90 (synthesize-kernel-profile +kernel-profile-cuda-sm90+ geom)))
-          (check (>= (length cu89) 8) => #t)
-          (check (>= (length cu90) 8) => #t)
+          (check (>= (length cu89) 11) => #t)
+          (check (>= (length cu90) 11) => #t)
           (for-each
             (lambda (entry)
               (let ((sk (car entry)))
                 (when (member (staged-msl-kernel-op sk)
-                              '("ptq1_gemm_bm_0ulp" "ptq1_fused_swiglu_bm_0ulp" "ptq1_fused_multi_bm_0ulp"))
+                              '("ptq1_gemm_bm_0ulp" "ptq1_fused_swiglu_bm_0ulp" "ptq1_fused_multi_bm_0ulp"
+                                "qwen35_split_qg_0ulp" "qwen35_sigmoid_gate_0ulp" "qwen35_gdn_v_perm_0ulp"))
                   (check (%cuda-syntax-check! (staged-msl-kernel-msl-source sk)
                                               (staged-msl-kernel-fn-name sk))
                          => #t))))
@@ -358,9 +359,9 @@
             (c-kont-tok-destroy tok)
             (when (file-exists? tok-path) (delete-file tok-path)))))
 
-    (test-case "5. Stage XVIII Live Isolated Metal Subprocess Promotion: 5 SSM/Qwen3.5 0-ULP + 6 Raw PTQ1_0 AMX PSOs"
+    (test-case "5. Stage XVIII/XIX Live Isolated Metal Subprocess Promotion: 5 SSM/Qwen3.5 + 6 Raw PTQ1_0 AMX + 8 Roofline CLUT/B1 PSOs"
       (when (= (c-kont-backend-available "metal") 1)
-        (let* ((cache-dir (string-append "/tmp/kont-s18-stage-" (number->string (getpid))))
+        (let* ((cache-dir (string-append "/tmp/kont-s19-stage-" (number->string (getpid))))
                (evo       (make-live-evolution-engine 32 4)))
           (dynamic-wind
             void
@@ -393,7 +394,20 @@
                 (check (hash-get s-amx "promoted") => 6)
                 (check (hash-get s-amx "rejected") => 0)
                 (check (c-kont-metal-pso-generation) => 11))
-              ;; 3. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
+              ;; 3. Promote all 7 active Stage XVIII-1 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline kernels
+              (let ((s-s18 (stage-and-promote-kernel-profile!
+                             +kernel-profile-apple8-ptq1-s18-roofline+
+                             evo
+                             '((hidden . 5120))
+                             #t
+                             cache-dir
+                             0
+                             "metal")))
+                (check (hash-get s-s18 "synthesized") => 7)
+                (check (hash-get s-s18 "promoted") => 7)
+                (check (hash-get s-s18 "rejected") => 0)
+                (check (c-kont-metal-pso-generation) => 18))
+              ;; 4. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
               (let* ((bad-src
                        (string-append
                          "#include <metal_stdlib>\nusing namespace metal;\n"
@@ -402,8 +416,8 @@
                          " if (gid < c) x[gid] = x[gid] * 2.0f + g[gid] * 0.0f; }\n"))
                      (rc (c-kont-metal-eval-candidate-0ulp "qwen35_sigmoid_gate_0ulp" bad-src "bad_sig" 256 4)))
                 (check rc => 0)
-                (check (c-kont-metal-pso-generation) => 11))
-              ;; 4. Genesis rollback resets all 11 newly promoted slots cleanly
+                (check (c-kont-metal-pso-generation) => 18))
+              ;; 5. Genesis rollback resets all 18 newly promoted PSOs cleanly
               (c-kont-metal-rollback-psos)
               (check (c-kont-metal-pso-generation) => 0))
             (lambda ()

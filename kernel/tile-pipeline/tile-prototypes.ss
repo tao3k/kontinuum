@@ -4,14 +4,10 @@
 ;;;
 ;;; Open C4 Prototype Algebra for Cross-Backend GPU Tile Staging
 ;;; (`kernel/tile-pipeline/tile-prototypes.ss`):
-;;;
-;;; Demonstrates algebraic compounding of Prototype-Oriented Objects (`:clan/poo/object`)
-;;; with Kontinuum's homoiconic S-expr MSL staging compiler (`tile-algebra.ss`):
-;;;   - Adding 1 new Dequant prototype (5 lines of `.def`) immediately unlocks
-;;;     all `AccumProto x EpilogueProto` fused Apple Silicon MSL kernels.
-;;;   - Adding 1 new Epilogue prototype immediately unlocks all `Dequant x Accum`
-;;;     quantized matmul kernels — turning `O(D * A * E)` shader maintenance into
-;;;     `O(D + A + E)` with static 32 KiB TG SRAM & Audit0ULP AST proofs.
+;;;   Re-exports the 3-axis POO tile prototypes (`DequantProto.`, `AccumProto.`,
+;;;   `EpilogueProto.`) from `kernels.ss` and pairs them with `SiliconTargetContract`
+;;;   prototypes (`AppleM2ProTargetProto.`, `AppleM3M4TargetProto.`,
+;;;   `CudaSm89TargetProto.`, `CudaSm90TargetProto.`) for full 4-axis composition.
 
 (import (only-in :clan/poo/object .def .@ .cc .o object?)
         (only-in :clan/poo/type define-type Type. Symbol List element?)
@@ -19,8 +15,8 @@
         :clan/poo/types/object-contract
         "./msl-staging.ss"
         "./cross-backend-ast.ss"
-        "./ptq1-amx-ast.ss"
         "./tile-algebra.ss"
+        "./kernels.ss"
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia)
@@ -34,12 +30,16 @@
         MXFP4DequantProto.
         Q2tDequantProto.
         Ptq1DequantProto.
+        Ptq1ClutDequantProto.
         AccumProto.
         Amx8x64AccumProto.
         Amx8x32AccumProto.
         Amx16x32AccumProto.
         Amx24x32AccumProto.
         Amx16x64AccumProto.
+        Amx8x64ClutAccumProto.
+        Amx16x32ClutAccumProto.
+        Amx32x32ClutAccumProto.
         TgLutBm4AccumProto.
         TgLutBm8AccumProto.
         CudaSmemBm8AccumProto.
@@ -67,7 +67,6 @@
 (define-type (PositiveSramConstraint @ Type.)
   .element?: (lambda (v) (and (object? v) (> (.@ v max-tg-sram-bytes) 0))))
 
-;; Strict Contract-First POO contract shared across Apple Silicon & NVIDIA CUDA targets.
 (def SiliconTargetContract
   (.cc ObjectContract.
        identity: 'kontinuum.silicon-target
@@ -78,68 +77,6 @@
            target-id: Symbol
            max-tg-sram-bytes: Integer
            dispatch-rules: KernelRuleListType)))
-
-;;; =========================================================================
-;;; Open 4-Axis POO Prototype Hierarchies (C4 Linearization)
-;;; =========================================================================
-
-(.def DequantProto.
-  axis: 'dequant
-  dtype-id: 'q4_0
-  audit-0ulp?: #t)
-
-(.def (Q4_0DequantProto.  @ DequantProto.) dtype-id: 'q4_0)
-(.def (Q8_0DequantProto.  @ DequantProto.) dtype-id: 'q8_0)
-(.def (F16DequantProto.   @ DequantProto.) dtype-id: 'f16)
-(.def (BF16DequantProto.  @ DequantProto.) dtype-id: 'bf16)
-(.def (MXFP4DequantProto. @ DequantProto.) dtype-id: 'mxfp4)
-(.def (Q2tDequantProto.   @ DequantProto.) dtype-id: 'q2t)
-(.def (Ptq1DequantProto.  @ DequantProto.)
-  dtype-id: 'ptq1_0
-  helpers-cst: +ptq1-tglut-helpers-cst+
-  init-lut-fn: emit-ptq1-tglut-init-cst
-  unpack-row-fn: emit-ptq1-tglut-unpack-cst)
-
-(.def AccumProto.
-  axis: 'accum
-  accum-id: 'amx-8x64
-  tile-m: 8
-  tile-n: 64
-  mt-tiles: 1
-  audit-0ulp?: #t)
-
-(.def (Amx8x64AccumProto.  @ AccumProto.) accum-id: 'amx-8x64  tile-m: 8  tile-n: 64 mt-tiles: 1)
-(.def (Amx8x32AccumProto.  @ AccumProto.) accum-id: 'amx-8x32  tile-m: 8  tile-n: 32 mt-tiles: 1)
-(.def (Amx16x32AccumProto. @ AccumProto.) accum-id: 'amx-16x32 tile-m: 16 tile-n: 32 mt-tiles: 2 audit-0ulp?: #f)
-(.def (Amx24x32AccumProto. @ AccumProto.) accum-id: 'amx-24x32 tile-m: 24 tile-n: 32 mt-tiles: 3 audit-0ulp?: #f)
-(.def (Amx16x64AccumProto. @ AccumProto.) accum-id: 'amx-16x64 tile-m: 16 tile-n: 64 mt-tiles: 2)
-(.def (TgLutBm4AccumProto.    @ AccumProto.) accum-id: 'tglut-bm4 tile-m: 4 tile-n: 16 mt-tiles: 1)
-(.def (TgLutBm8AccumProto.    @ AccumProto.) accum-id: 'tglut-bm8 tile-m: 8 tile-n: 8  mt-tiles: 1)
-(.def (CudaSmemBm8AccumProto. @ AccumProto.) accum-id: 'cuda-smem-bm8 tile-m: 8 tile-n: 8 mt-tiles: 1)
-
-(.def EpilogueProto.
-  axis: 'epilogue
-  epilogue-id: 'identity
-  dual-weight?: #f
-  audit-0ulp?: #t
-  epilogue-fn: emit-amx-identity-epilogue-cst)
-
-(.def (IdentityEpilogueProto.    @ EpilogueProto.)
-  epilogue-id: 'identity
-  dual-weight?: #f
-  epilogue-fn: emit-amx-identity-epilogue-cst)
-(.def (SiLUEpilogueProto.        @ EpilogueProto.) epilogue-id: 'silu)
-(.def (ResidualAddEpilogueProto. @ EpilogueProto.) epilogue-id: 'residual-add)
-(.def (ScaleBiasEpilogueProto.   @ EpilogueProto.) epilogue-id: 'scale-bias)
-(.def (FusedSwiGLUEpilogueProto. @ EpilogueProto.)
-  epilogue-id: 'fused-swiglu
-  dual-weight?: #t
-  epilogue-fn: emit-amx-swiglu-upbias-epilogue-cst)
-(.def (FusedSwiGLUUpBiasEpilogueProto. @ EpilogueProto.)
-  epilogue-id: 'fused-swiglu-upbias
-  dual-weight?: #t
-  audit-0ulp?: #f
-  epilogue-fn: emit-amx-swiglu-upbias-epilogue-cst)
 
 (.def SiliconTargetProto.
   axis: 'target
@@ -164,10 +101,6 @@
   target-id: 'cuda-sm90
   max-tg-sram-bytes: 49152
   dispatch-rules: +cuda-sm90-h100-rules+)
-
-;;; =========================================================================
-;;; POO -> Homoiconic S-Expr MSL Tile Composition Entrypoints
-;;; =========================================================================
 
 (def (validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
                         dim: (dim : :fixnum := 512)
@@ -206,39 +139,14 @@
       (.@ tgt-proto target-id)
       dim req0)))
 
-;;; Compose Raw PTQ1_0 Direct-A `(8*MT)x32` AMX GEMM & Fused SwiGLU (+ UpBias)
-;;; 100% dynamically via POO slots (ZERO `case` dispatch on tile/epilogue IDs!).
 (def (compose-ptq1-amx-tile deq-proto acc-proto epi-proto tgt-proto
                             dim: (dim : :fixnum := 5120))
   => staged-msl-kernel
   (unless (element? SiliconTargetContract tgt-proto)
     (error "Target prototype violated SiliconTargetContract"
            (diagnose SiliconTargetContract tgt-proto)))
-  (let* ((mt     (.@ acc-proto mt-tiles))
-         (tm     (.@ acc-proto tile-m))
-         (tn     (.@ acc-proto tile-n))
-         (dual?  (.@ epi-proto dual-weight?))
-         (budget (.@ tgt-proto max-tg-sram-bytes))
-         (op-str (string-append "ptq1_amx_" (if dual? "swiglu_" "gemm_")
-                                (number->string tm) "x" (number->string tn)))
-         (fn-str (string-append "kont_ast_ptq1_amx_" (if dual? "fused_swiglu_" "")
-                                (number->string tm) "x" (number->string tn)
-                                "_tglut_dirA_k" (number->string dim)))
-         (gk     (synthesize-ptq1-amx-mx32-kernel
-                   mt dim dual?
-                   (.@ deq-proto helpers-cst)
-                   (.@ deq-proto init-lut-fn)
-                   (.@ deq-proto unpack-row-fn)
-                   (.@ epi-proto epilogue-fn)
-                   op-str fn-str budget)))
-    (using (g gk :- staged-gpu-kernel)
-      (make-staged-msl-kernel
-        g.op g.fn-name g.dim g.sram-bytes
-        g.digest-hex
-        (string-append g.fn-name "-" g.digest-hex)
-        g.source '(typed-gpu-ast) #t))))
+  (compose-tile-kernel deq-proto acc-proto epi-proto tgt-proto dim: dim))
 
-;;; Query the target prototype's declarative `dispatch-rules:` under SRAM & Audit0ULP custody.
 (def (select-target-dispatch-rule tgt-proto
                                   (op : :symbol) (dtype : :symbol)
                                   (regime : :symbol) (b : :fixnum) (n : :fixnum)
@@ -252,9 +160,6 @@
     (.@ tgt-proto max-tg-sram-bytes)
     req0))
 
-;;; Synthesize the 5-kernel 27B cross-backend suite (Apple Metal MSL or NVIDIA CUDA C++)
-;;; directly from any `SiliconTargetContract`-conforming target config, verifying
-;;; each typed AST's derived SRAM bytes against the target's `max-tg-sram-bytes` ceiling.
 (def (stage-target-27b-suite tgt-proto
                              hidden-dim: (h : :fixnum := 5120)
                              head-dim: (d : :fixnum := 256)

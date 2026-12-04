@@ -22,6 +22,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/qwen35-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/ptq1-amx-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-s18-roofline-ast
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
@@ -82,18 +83,27 @@
   (ptq1-gemm-bm-0ulp         (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-gemm-bm-0ulp tgt bm dim) prom?))
   (ptq1-fused-swiglu-bm-0ulp (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?))
   (ptq1-fused-multi-bm-0ulp  (tgt dim bm prom?) (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-multi-bm-0ulp tgt bm dim) prom?))
-  ;; Stage XVIII: 5 Strict Audit0ULP 27B Hybrid-SSM / Qwen3.5 + 6 FastCommodity Raw PTQ1_0 AMX
+  ;; Stage XVIII/XIX: 5 Strict Audit0ULP Hybrid-SSM / Cross-Backend Qwen3.5 (Metal + CUDA)
   (ssm-f32-ab-bm-0ulp        (_tgt dim _bm _prom?) (stage-msl-ssm-f32-ab-bm-0ulp 8 48 dim))
   (ssm-conv1d-d4-par-0ulp    (_tgt dim _bm _prom?) (stage-msl-ssm-conv1d-d4-par-0ulp dim))
-  (qwen35-split-qg-0ulp      (_tgt dim _bm _prom?) (stage-msl-qwen35-split-qg-0ulp dim))
-  (qwen35-sigmoid-gate-0ulp  (_tgt dim _bm _prom?) (stage-msl-qwen35-sigmoid-gate-0ulp dim))
-  (qwen35-gdn-v-perm-0ulp    (_tgt dim _bm _prom?) (stage-msl-qwen35-gdn-v-perm-0ulp dim))
+  (qwen35-split-qg-0ulp      (tgt dim _bm prom?)   (gpu-kernel->staged-msl (stage-gpu-qwen35-split-qg-0ulp tgt dim) prom?))
+  (qwen35-sigmoid-gate-0ulp  (tgt dim _bm prom?)   (gpu-kernel->staged-msl (stage-gpu-qwen35-sigmoid-gate-0ulp tgt dim) prom?))
+  (qwen35-gdn-v-perm-0ulp    (tgt dim _bm prom?)   (gpu-kernel->staged-msl (stage-gpu-qwen35-gdn-v-perm-0ulp tgt dim) prom?))
+  ;; Stage XVIII: 6 FastCommodity Raw PTQ1_0 Direct-A (8/16/24)x32 AMX
   (ptq1-amx-gemm-8x32        (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 1 dim))
   (ptq1-amx-gemm-16x32       (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 2 dim))
   (ptq1-amx-gemm-24x32       (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-gemm 3 dim))
   (ptq1-amx-swiglu-8x32      (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 1 dim))
   (ptq1-amx-swiglu-16x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 2 dim))
-  (ptq1-amx-swiglu-24x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 3 dim)))
+  (ptq1-amx-swiglu-24x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 3 dim))
+  ;; Stage XIX (ADR-0069): 7 active FastCommodity 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline
+  (ptq1-amx-gemm-16x32-clut  (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-gemm 16 32 dim))
+  (ptq1-amx-gemm-32x32-clut  (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-gemm 32 32 dim))
+  (ptq1-amx-swiglu-16x32-clut (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-swiglu 16 dim))
+  (ptq1-amx-swiglu-32x32-clut (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-swiglu 32 dim))
+  (ptq1-b1-gemv-nr4          (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-gemv dim))
+  (ptq1-b1-swiglu-nr4        (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-swiglu dim))
+  (ptq1-b1-multi-nr4         (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-multi dim)))
 
 (def (%resolve-spec-dim (role : :symbol) (geom : :list)) => :fixnum
   (let ((p (assq role geom)))

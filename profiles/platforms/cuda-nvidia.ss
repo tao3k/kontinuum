@@ -67,7 +67,10 @@
     (make-staged-kernel-spec 'ptq1-fused-swiglu-bm-0ulp 'hidden 128 128 4 #f #t)
     (make-staged-kernel-spec 'ptq1-fused-multi-bm-0ulp  'hidden 128 128 4 #f #t)
     (make-staged-kernel-spec 'q2t-gemm-bm-0ulp          'hidden 128 128 8 #f #t)
-    (make-staged-kernel-spec 'q2t-fused-swiglu-bm-0ulp  'hidden 128 128 8 #f #t)))
+    (make-staged-kernel-spec 'q2t-fused-swiglu-bm-0ulp  'hidden 128 128 8 #f #t)
+    (make-staged-kernel-spec 'qwen35-split-qg-0ulp      'head   32  32  8 #t #t)
+    (make-staged-kernel-spec 'qwen35-sigmoid-gate-0ulp  'hidden 4   4   8 #t #t)
+    (make-staged-kernel-spec 'qwen35-gdn-v-perm-0ulp    'hidden 4   4   8 #t #t)))
 
 (def +kernel-profile-cuda-sm89+
   (make-kernel-profile-desc

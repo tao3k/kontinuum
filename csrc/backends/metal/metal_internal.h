@@ -91,6 +91,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_qwen35_gdn_v_perm_staged_0ulp;
     id<MTLComputePipelineState> pso_ptq1_amx_gemm_staged[3];
     id<MTLComputePipelineState> pso_ptq1_amx_swiglu_staged[3];
+    /* Stage XIX: POO-promoted Stage XVIII-1 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline PSOs */
+    id<MTLComputePipelineState> pso_ptq1_s18_amx_gemm_clut_staged[3];
+    id<MTLComputePipelineState> pso_ptq1_s18_amx_swiglu_clut_staged[2];
+    id<MTLComputePipelineState> pso_ptq1_s18_b1_nr4_staged[3];
     id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
     id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
     id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
@@ -180,6 +184,9 @@ typedef struct {
     id<MTLComputePipelineState> base_pso_qwen35_gdn_v_perm_0ulp;
     id<MTLComputePipelineState> base_pso_ptq1_amx_gemm_8x32;
     id<MTLComputePipelineState> base_pso_ptq1_amx_swiglu_8x32;
+    id<MTLComputePipelineState> base_pso_ptq1_s18_amx_gemm_clut[3];
+    id<MTLComputePipelineState> base_pso_ptq1_s18_amx_swiglu_clut[2];
+    id<MTLComputePipelineState> base_pso_ptq1_s18_b1_nr4[3];
     os_unfair_lock              pso_swap_lock;
     char                        dev_name[128];
     int32_t                     unified_memory;
@@ -261,6 +268,21 @@ static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_amx_swiglu(
                                                                                 uint32_t idx,
                                                                                 id<MTLComputePipelineState> fallback) {
     return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_amx_swiglu_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_gemm_clut(kont_metal_runtime_t *rt,
+                                                                                   uint32_t idx,
+                                                                                   id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_amx_gemm_clut_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_swiglu_clut(kont_metal_runtime_t *rt,
+                                                                                     uint32_t idx,
+                                                                                     id<MTLComputePipelineState> fallback) {
+    return (idx < 2u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_amx_swiglu_clut_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_b1_nr4(kont_metal_runtime_t *rt,
+                                                                                uint32_t idx,
+                                                                                id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_b1_nr4_staged[idx], fallback) : fallback;
 }
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;

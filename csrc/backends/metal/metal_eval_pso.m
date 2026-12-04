@@ -13,6 +13,7 @@
 #include "shaders_hybrid_ssm.h"
 #include "shaders_hybrid_ssm_27b.h"
 #include "shaders_ptq1_x3_fast.h"
+#include "shaders_ptq1_s18_roofline.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -484,6 +485,7 @@ static void swap_pso_slot(kont_metal_runtime_t *rt,
 #include "metal_eval_ptq1.h"
 #include "metal_eval_ssm.h"
 #include "metal_eval_ptq1_amx.h"
+#include "metal_eval_ptq1_s18.h"
 
 typedef int32_t (*kont_metal_eval_fn_t)(const char *, const char *, uint32_t, uint32_t,
                                         id<MTLComputePipelineState> __strong *);
@@ -528,7 +530,14 @@ static int32_t eval_res_rms_fwht_internal(const char *s, const char *f, uint32_t
     X(PTQ1_AMX_G24,     "ptq1_amx_gemm_24x32",       eval_ptq1_amx_gemm_24x32_internal,   pso_ptq1_amx_gemm_staged[2],          0) \
     X(PTQ1_AMX_S8,      "ptq1_amx_swiglu_8x32",      eval_ptq1_amx_swiglu_8x32_internal,  pso_ptq1_amx_swiglu_staged[0],        0) \
     X(PTQ1_AMX_S16,     "ptq1_amx_swiglu_16x32",     eval_ptq1_amx_swiglu_16x32_internal, pso_ptq1_amx_swiglu_staged[1],        0) \
-    X(PTQ1_AMX_S24,     "ptq1_amx_swiglu_24x32",     eval_ptq1_amx_swiglu_24x32_internal, pso_ptq1_amx_swiglu_staged[2],        0)
+    X(PTQ1_AMX_S24,     "ptq1_amx_swiglu_24x32",     eval_ptq1_amx_swiglu_24x32_internal, pso_ptq1_amx_swiglu_staged[2],        0) \
+    X(S18_CLUT_G16X32,  "ptq1_amx_gemm_16x32_clut",  eval_ptq1_s18_gemm_16x32_internal,   pso_ptq1_s18_amx_gemm_clut_staged[1],   0) \
+    X(S18_CLUT_G32X32,  "ptq1_amx_gemm_32x32_clut",  eval_ptq1_s18_gemm_32x32_internal,   pso_ptq1_s18_amx_gemm_clut_staged[2],   0) \
+    X(S18_CLUT_S16X32,  "ptq1_amx_swiglu_16x32_clut",eval_ptq1_s18_swiglu_16x32_internal, pso_ptq1_s18_amx_swiglu_clut_staged[0], 0) \
+    X(S18_CLUT_S32X32,  "ptq1_amx_swiglu_32x32_clut",eval_ptq1_s18_swiglu_32x32_internal, pso_ptq1_s18_amx_swiglu_clut_staged[1], 0) \
+    X(S18_B1_GEMV,      "ptq1_b1_gemv_nr4",          eval_ptq1_s18_b1_gemv_internal,      pso_ptq1_s18_b1_nr4_staged[0],          0) \
+    X(S18_B1_SWIGLU,    "ptq1_b1_swiglu_nr4",        eval_ptq1_s18_b1_swiglu_internal,    pso_ptq1_s18_b1_nr4_staged[1],          0) \
+    X(S18_B1_MULTI,     "ptq1_b1_multi_nr4",         eval_ptq1_s18_b1_multi_internal,     pso_ptq1_s18_b1_nr4_staged[2],          0)
 
 typedef enum {
 #define X_ENUM(ID, NAME, FN, FIELD, BM_KIND) KONT_EVAL_OP_##ID,
@@ -628,9 +637,12 @@ void kont_metal_rollback_psos(void) {
     rt->pso_qwen35_sigmoid_gate_staged_0ulp = nil;
     rt->pso_qwen35_gdn_v_perm_staged_0ulp  = nil;
     for (int i = 0; i < 3; ++i) {
-        rt->pso_ptq1_amx_gemm_staged[i]   = nil;
-        rt->pso_ptq1_amx_swiglu_staged[i] = nil;
+        rt->pso_ptq1_amx_gemm_staged[i]          = nil;
+        rt->pso_ptq1_amx_swiglu_staged[i]        = nil;
+        rt->pso_ptq1_s18_amx_gemm_clut_staged[i] = nil;
+        rt->pso_ptq1_s18_b1_nr4_staged[i]        = nil;
     }
+    for (int i = 0; i < 2; ++i) rt->pso_ptq1_s18_amx_swiglu_clut_staged[i] = nil;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);
 }

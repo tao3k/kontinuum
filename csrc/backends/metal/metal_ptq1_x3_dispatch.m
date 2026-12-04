@@ -99,15 +99,15 @@ static const kont_ptq1_x3_psos_t *kont_get_ptq1_x3_psos(id<MTLDevice> dev) {
 
 id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_gemv_pso(id<MTLDevice> dev) {
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(dev);
-    return x3 ? x3->b1_gemv_nr4 : nil;
+    return x3 ? kont_metal_active_pso_ptq1_s18_b1_nr4(kont_metal_rt_get(), 0u, x3->b1_gemv_nr4) : nil;
 }
 id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_swiglu_pso(id<MTLDevice> dev) {
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(dev);
-    return x3 ? x3->b1_swiglu_nr4 : nil;
+    return x3 ? kont_metal_active_pso_ptq1_s18_b1_nr4(kont_metal_rt_get(), 1u, x3->b1_swiglu_nr4) : nil;
 }
 id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_multi_pso(id<MTLDevice> dev) {
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(dev);
-    return x3 ? x3->b1_multi_nr4 : nil;
+    return x3 ? kont_metal_active_pso_ptq1_s18_b1_nr4(kont_metal_rt_get(), 2u, x3->b1_multi_nr4) : nil;
 }
 
 static inline int kont_ptq1_x3_f32_to_f16_rows(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
@@ -184,7 +184,9 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
         kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm) &&
         (b_pad_f16 >= (int)B || kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
         const int is_32 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_32X32_CLUT);
-        id<MTLComputePipelineState> pso = is_32 ? x3->amx_gemm_32x32_clut : x3->amx_gemm_16x32_clut;
+        id<MTLComputePipelineState> pso = is_32
+            ? kont_metal_active_pso_ptq1_s18_gemm_clut(rt, 2u, x3->amx_gemm_32x32_clut)
+            : kont_metal_active_pso_ptq1_s18_gemm_clut(rt, 1u, x3->amx_gemm_16x32_clut);
         if (pso) {
             const uint32_t tm = is_32 ? 32u : 16u;
             [enc setComputePipelineState:pso];
@@ -275,9 +277,10 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
     }
     if (B < 2u) {
         /* Stage XVIII-1: Fast B=1 NR=4 half2 Fused SwiGLU+UpBias (2.16x faster on all 60 Looped T=3 layers!). */
-        if (x3->b1_swiglu_nr4 && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
+        id<MTLComputePipelineState> b1_sw = kont_metal_active_pso_ptq1_s18_b1_nr4(rt, 1u, x3->b1_swiglu_nr4);
+        if (b1_sw && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
             kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, 1u, H)) {
-            [enc setComputePipelineState:x3->b1_swiglu_nr4];
+            [enc setComputePipelineState:b1_sw];
             [enc setBuffer:mc->buf_A_f16 offset:0                  atIndex:0];
             [enc setBuffer:rg            offset:(NSUInteger)wg_off atIndex:1];
             [enc setBuffer:ru            offset:(NSUInteger)wu_off atIndex:2];
@@ -304,7 +307,9 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
         x3->buf_clut4 && x3->buf_clut1 &&
         kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
         const int is_32 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_32X32_CLUT);
-        id<MTLComputePipelineState> pso = is_32 ? x3->amx_swiglu_32x32_clut : x3->amx_swiglu_16x32_clut;
+        id<MTLComputePipelineState> pso = is_32
+            ? kont_metal_active_pso_ptq1_s18_swiglu_clut(rt, 1u, x3->amx_swiglu_32x32_clut)
+            : kont_metal_active_pso_ptq1_s18_swiglu_clut(rt, 0u, x3->amx_swiglu_16x32_clut);
         const uint32_t tm = is_32 ? 32u : 16u;
         const uint32_t need_pad = (B + tm - 1u) & ~(tm - 1u);
         int pad_ready = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm);

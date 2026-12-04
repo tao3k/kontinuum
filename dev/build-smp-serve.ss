@@ -42,6 +42,7 @@
     "kernel/tile-pipeline/ssm-ast"
     "kernel/tile-pipeline/qwen35-ops-ast"
     "kernel/tile-pipeline/ptq1-amx-ast"
+    "kernel/tile-pipeline/ptq1-s18-roofline-ast"
     "compiler/c4-graph-kv/core"
     "compiler/c4-graph-kv/ascent-live"
     "compiler/c4-graph-kv/agent-shield"

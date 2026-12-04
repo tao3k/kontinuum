@@ -8,7 +8,7 @@
 ;;;   `gpu-dsl-stmts` macros (`compiler/abi/gpu-dsl.ss`), lowering straight into
 ;;;   validated `compiler/abi/c/tree.ss` CST nodes (`finalize-staged-gpu-kernel`).
 ;;;
-;;;   Composable by POO tile axis slots (`kernel/tile-pipeline/kernel-slots.ss` &
+;;;   Composable by POO tile axis prototypes (`kernel/tile-pipeline/kernels.ss` &
 ;;;   `tile-prototypes.ss`): callers plug in `mt-tiles`, `dual-weight?`, `emit-helpers`,
 ;;;   `emit-init-lut`, `emit-unpack-row`, and `emit-epilogue` CST closures directly
 ;;;   from POO slots — zero `case` dispatch on tile or epilogue symbols!

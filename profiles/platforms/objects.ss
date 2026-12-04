@@ -10,6 +10,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/profiles/inference-profiles/configs
+        :tao3k/kontinuum/kernel/tile-pipeline/kernels
         "./macos-apple-silicon.ss"
         "./cuda-nvidia.ss")
 
@@ -24,6 +25,7 @@
         MacOSAppleSiliconQ2tKernelProfile.
         MacOSAppleSiliconSsmGqaKernelProfile.
         MacOSAppleSiliconPtq1AmxKernelProfile.
+        MacOSAppleSiliconPtq1RooflineKernelProfile.
         CudaSm89KernelProfile.
         CudaSm90KernelProfile.)
 
@@ -81,18 +83,17 @@
 (.def (MacOSAppleSiliconGqaKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
   profile-id: 'apple8-gqa
   state-kind: 'paged-kv
-  staged-specs: (append +macos-apple-silicon-base-specs+
-                        +macos-apple-silicon-gqa-specs+))
+  staged-specs: => (lambda (base) (append base +macos-apple-silicon-gqa-specs+)))
 
 (.def (MacOSAppleSiliconHybridSsmKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
   profile-id: 'apple8-hybrid-ssm
   state-kind: 'ssm-snapshot
   weight-dtype: 'ptq1_0
-  staged-specs: (append +macos-apple-silicon-base-specs+
-                        +macos-apple-silicon-ptq1-raw-specs+
-                        +macos-apple-silicon-q2t-specs+
-                        +macos-apple-silicon-ssm-gqa-specs+
-                        +macos-apple-silicon-ptq1-amx-specs+))
+  staged-specs: => (lambda (base)
+                     (append base
+                             +macos-apple-silicon-ptq1-raw-specs+
+                             +macos-apple-silicon-q2t-specs+
+                             (map lower-gpu-kernel->spec +all-gpu-kernels+))))
 
 (.def (MacOSAppleSiliconPtq1RawKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
   profile-id: 'apple8-ptq1-raw
@@ -112,14 +113,21 @@
   profile-id: 'apple8-ssm-gqa
   state-kind: 'ssm-snapshot
   weight-dtype: 'any
-  staged-specs: +macos-apple-silicon-ssm-gqa-specs+
+  staged-specs: (map lower-gpu-kernel->spec +ssm-gqa-kernels+)
   require-audit-0ulp?: #t)
 
 (.def (MacOSAppleSiliconPtq1AmxKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
   profile-id: 'apple8-ptq1-amx
   state-kind: 'ssm-snapshot
   weight-dtype: 'ptq1_0
-  staged-specs: +macos-apple-silicon-ptq1-amx-specs+
+  staged-specs: (map lower-gpu-kernel->spec +ptq1-amx-kernels+)
+  require-audit-0ulp?: #f)
+
+(.def (MacOSAppleSiliconPtq1RooflineKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
+  profile-id: 'apple8-ptq1-s18-roofline
+  state-kind: 'ssm-snapshot
+  weight-dtype: 'ptq1_0
+  staged-specs: (map lower-gpu-kernel->spec +ptq1-s18-roofline-kernels+)
   require-audit-0ulp?: #f)
 
 (.def (CudaSm89KernelProfile. @ [KernelProfile.])

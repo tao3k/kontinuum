@@ -31,6 +31,7 @@
         MacOSAppleSiliconQ2tKernelProfile.
         MacOSAppleSiliconSsmGqaKernelProfile.
         MacOSAppleSiliconPtq1AmxKernelProfile.
+        MacOSAppleSiliconPtq1RooflineKernelProfile.
         CudaSm89KernelProfile.
         CudaSm90KernelProfile.))
   features: (.o))
