@@ -150,8 +150,9 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_ssm_conv_work); cudaFree(cc->d_ssm_S_work);
     cudaFree(cc->d_ssm_qn_work); cudaFree(cc->d_ssm_kn_work); cudaFree(cc->d_ssm_ro_work);
     cudaFree(cc->d_ssm_chain_offsets); cudaFree(cc->d_ssm_chain_rows);
+    cudaFree(cc->d_ssm_slots);
     cudaFree(cc->d_ssm_spec_ring);
-    free(cc->h_ssm_chain_offsets); free(cc->h_ssm_chain_rows);
+    free(cc->h_ssm_chain_offsets); free(cc->h_ssm_chain_rows); free(cc->h_ssm_slots);
     cuda_looped_ext_destroy(cc->looped_ext);
     cc->looped_ext = NULL;
     cudaFree(cc->d_page_table); cudaFree(cc->d_positions); cudaFree(cc->d_tokens);
@@ -179,6 +180,8 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     pthread_mutex_init(&cc->lock, NULL);
 
     const uint32_t B = max_batch, H = cc->spec.hidden_dim, KV = m->kv_dim, F = cc->spec.ffn_dim;
+    const uint32_t qdim = kont_model_q_dim(m);
+    const uint32_t xb_dim = (qdim > H) ? qdim : H;
     const int is_mla = (cc->spec.attn_kind == KONT_ATTN_MLA_LATENT ||
                         cc->spec.attn_kind == KONT_ATTN_MLA_SPARSE_DSA);
     const int is_ssm = (cc->spec.attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM);
@@ -205,9 +208,9 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                cudaEventRecord(cc->timeline_origin, cc->slots[0].stream) != cudaSuccess)) ok = 0;
 
     ok = ok && (cudaMalloc((void **)&cc->d_X,   (size_t)B * H * sizeof(float)) == cudaSuccess)
-            && (cudaMalloc((void **)&cc->d_XB,  (size_t)B * H * sizeof(float)) == cudaSuccess)
+            && (cudaMalloc((void **)&cc->d_XB,  (size_t)B * xb_dim * sizeof(float)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_XB2, (size_t)B * H * sizeof(float)) == cudaSuccess)
-            && (cudaMalloc((void **)&cc->d_Q,   (size_t)B * H * sizeof(float)) == cudaSuccess)
+            && (cudaMalloc((void **)&cc->d_Q,   (size_t)B * xb_dim * sizeof(float)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_K,   (size_t)B * (KV ? KV : H) * sizeof(float)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_V,   (size_t)B * (KV ? KV : H) * sizeof(float)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_HB,  (size_t)B * (F ? F : H) * sizeof(float)) == cudaSuccess)
@@ -224,7 +227,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_lin_sh_blks,  64u * sizeof(uint32_t)) == cudaSuccess);
     }
     if (ok && !is_mla) {
-        ok = (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
+        ok = (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * xb_dim * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess);
     }
     if (ok && is_mla) {
@@ -242,15 +245,17 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     }
     if (ok && is_ssm) {
         const uint32_t n_h   = m->ssm_n_heads;
+        const uint32_t n_k   = kont_model_ssm_n_k_heads(m);
         const uint32_t d_k   = m->ssm_head_k_dim;
         const uint32_t d_v   = m->ssm_head_v_dim;
-        const uint32_t D_k   = n_h * d_k;
+        const uint32_t D_k   = n_k * d_k;
         const uint32_t D_v   = n_h * d_v;
         const uint32_t D_qkv = 2u * D_k + D_v;
         const uint32_t htaps = (m->ssm_conv_kernel > 1u) ? (m->ssm_conv_kernel - 1u) : 1u;
         cc->h_ssm_chain_offsets = (uint32_t *)calloc((size_t)B + 1u, sizeof(uint32_t));
         cc->h_ssm_chain_rows    = (uint32_t *)calloc((size_t)B, sizeof(uint32_t));
-        ok = (cc->h_ssm_chain_offsets != NULL && cc->h_ssm_chain_rows != NULL) &&
+        cc->h_ssm_slots         = (int32_t *)calloc((size_t)B, sizeof(int32_t));
+        ok = (cc->h_ssm_chain_offsets != NULL && cc->h_ssm_chain_rows != NULL && cc->h_ssm_slots != NULL) &&
              (cudaMalloc((void **)&cc->d_ssm_qkv,           (size_t)B * D_qkv * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_ssm_qkv_act,       (size_t)B * D_qkv * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_ssm_z,             (size_t)B * D_v * sizeof(float)) == cudaSuccess) &&
@@ -263,7 +268,8 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_ssm_kn_work,       (size_t)B * n_h * d_k * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_ssm_ro_work,       (size_t)B * n_h * d_v * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_ssm_chain_offsets, ((size_t)B + 1u) * sizeof(uint32_t)) == cudaSuccess) &&
-             (cudaMalloc((void **)&cc->d_ssm_chain_rows,    (size_t)B * sizeof(uint32_t)) == cudaSuccess);
+             (cudaMalloc((void **)&cc->d_ssm_chain_rows,    (size_t)B * sizeof(uint32_t)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_slots,         (size_t)B * sizeof(int32_t)) == cudaSuccess);
     }
     if (ok && E > 0u) {
         ok = (cudaMalloc((void **)&cc->d_moe_top_idx,  (size_t)B * K * sizeof(uint32_t)) == cudaSuccess) &&
@@ -281,7 +287,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_sh_hb,        (m->shared_ffn_dim > 0u ? (size_t)B * m->shared_ffn_dim * sizeof(float) : 16u)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_sh_out,       (m->shared_ffn_dim > 0u ? (size_t)B * H * sizeof(float) : 16u)) == cudaSuccess);
     }
-    if (ok && (m->loop_adapter || (m->hadamard_block > 0u && m->hadamard_signs))) {
+    if (ok && cuda_looped_needs_ext(m)) {
         ok = cuda_looped_sync_state(cc, m);
     }
     if (!ok) { cuda_ctx_destroy(cc); return NULL; }

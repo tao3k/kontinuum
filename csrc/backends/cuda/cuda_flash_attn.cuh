@@ -85,7 +85,8 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
                                               uint32_t layer, uint32_t tpb, uint32_t block_bytes,
                                               uint32_t slot_bytes, uint32_t max_blks,
                                               uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
-                                              uint32_t rope_neox, float rope_theta, float rms_eps) {
+                                              uint32_t rope_neox, float rope_theta, float rms_eps,
+                                              uint32_t rope_dim = 0u) {
     const uint32_t b = blockIdx.x;
     if (b >= B) return;
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
@@ -96,7 +97,8 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
     const uint32_t step = KONT_CU_CORE_TG;
 #endif
     const uint32_t pos = positions[b];
-    const uint32_t half_d = hd >> 1u;
+    const uint32_t rdim = (rope_dim > 0u && rope_dim < hd) ? rope_dim : hd;
+    const uint32_t half_d = rdim >> 1u;
     float *qb = Q + (size_t)b * H;
     float *kb = K + (size_t)b * KV;
     float *vb = V + (size_t)b * KV;
@@ -130,7 +132,7 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
         uint32_t h = p / half_d;
         uint32_t j = p % half_d;
         float *qh = qb + (size_t)h * hd;
-        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
+        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)rdim);
         float cs = cosf(ang), sn = sinf(ang);
         uint32_t d0 = rope_neox ? j : (2u * j);
         uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
@@ -143,7 +145,7 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
         uint32_t kh = p / half_d;
         uint32_t j = p % half_d;
         float *kvec = kb + (size_t)kh * hd;
-        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
+        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)rdim);
         float cs = cosf(ang), sn = sinf(ang);
         uint32_t d0 = rope_neox ? j : (2u * j);
         uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
@@ -657,20 +659,20 @@ static void cu_launch_gqa_rope_scatter_0ulp(
     uint32_t B, uint32_t H, uint32_t KV, uint32_t n_heads, uint32_t n_kv_heads, uint32_t hd,
     uint32_t layer, uint32_t tpb, uint32_t block_bytes, uint32_t slot_bytes, uint32_t max_blks,
     uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
-    uint32_t rope_neox, float rope_theta, float rms_eps) {
+    uint32_t rope_neox, float rope_theta, float rms_eps, uint32_t rope_dim = 0u) {
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
     (void)stream;
     for (uint32_t b = 0u; b < B; ++b) {
         blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
         kont_cu_gqa_rope_scatter_0ulp(Q, K, V, slab, page_table, positions, bq, bk, bv, q_norm, k_norm,
                                       B, H, KV, n_heads, n_kv_heads, hd, layer, tpb, block_bytes, slot_bytes,
-                                      max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps);
+                                      max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps, rope_dim);
     }
 #else
     kont_cu_gqa_rope_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
         Q, K, V, slab, page_table, positions, bq, bk, bv, q_norm, k_norm,
         B, H, KV, n_heads, n_kv_heads, hd, layer, tpb, block_bytes, slot_bytes,
-        max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps);
+        max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps, rope_dim);
 #endif
 }
 

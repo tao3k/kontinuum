@@ -33,7 +33,7 @@
 #define KONT_CU_SSM_DELTANET_SMEM_BYTES \
     ((2u * KONT_CU_SSM_QK_SMEM_CAP + 2u * KONT_CU_SSM_MAX_WARPS + 4u) * 4u)
 
-typedef struct {
+typedef struct kont_cu_ssm_params_t {
     uint32_t n_chains;
     uint32_t n_heads;
     uint32_t d_k;
@@ -48,6 +48,9 @@ typedef struct {
     uint64_t ring_row_stride_f32;
     float    rms_eps;
     uint32_t state_f16; /* 0 = FP32 Audit0ULP, 1 = FP16 FastCommodity (2x BW), 2 = Split-SoA Q8_0 FastCommodity (3.76x BW) */
+    uint32_t n_k_heads = 0u;        /* 0 -> n_heads; < n_heads -> grouped GDN (Qwen3.5/3.8) */
+    uint32_t q_scale_inv_sqrt = 0u; /* 1 -> q_scale = 1/sqrt(d_k) before L2 norm */
+    uint32_t decoupled_pool = 0u;   /* 1 -> per-seq O(1) SSM pool slot via ssm_slots[row] */
 } kont_cu_ssm_params_t;
 
 __device__ __forceinline__ uint16_t cu_ssm_f32_to_f16_bits(float x) {
@@ -135,6 +138,18 @@ __device__ __forceinline__ float cu_ssm_sigmoid(float x) {
     return 1.0f / __fadd_rn(1.0f, expf(-x));
 }
 
+__device__ __forceinline__ float cu_ssm_softplus(float x) {
+    return (x > 20.0f) ? x : log1pf(expf(x));
+}
+
+__device__ __forceinline__ int32_t cu_ssm_slab_bid(const int32_t *page_table,
+                                                   const int32_t *ssm_slots,
+                                                   uint32_t row, uint32_t blk,
+                                                   uint32_t max_blks, uint32_t decoupled_pool) {
+    return (decoupled_pool && ssm_slots) ? ssm_slots[row]
+                                         : page_table[(size_t)row * max_blks + blk];
+}
+
 #if !defined(KONT_CUDA_CI_HOST_HARNESS)
 __device__ __forceinline__ float cu_ssm_warp_reduce_sum(float v) {
     v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 16u));
@@ -177,7 +192,8 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
                                              const uint32_t *__restrict__ positions,
                                              const uint32_t *__restrict__ chain_offsets,
                                              const uint32_t *__restrict__ chain_rows,
-                                             kont_cu_ssm_params_t p) {
+                                             kont_cu_ssm_params_t p,
+                                             const int32_t *__restrict__ ssm_slots = NULL) {
     uint32_t c = blockIdx.x * KONT_CU_SSM_CONV_TG + threadIdx.x;
     uint32_t g = blockIdx.y;
     if (c >= p.d_qkv || g >= p.n_chains) return;
@@ -198,7 +214,7 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
         if (idx == c_start || pos != prev_pos + 1u) {
             if (idx > c_start && hist_taps > 0u) {
                 uint32_t prev_row = chain_rows[idx - 1u];
-                int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
+                int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, prev_row, prev_pos / p.tpb, p.max_blks, p.decoupled_pool);
                 float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) +
                              (size_t)c * hist_taps;
                 for (uint32_t t = 0u; t < hist_taps; ++t) dst[t] = ring[t];
@@ -207,7 +223,7 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
                 for (uint32_t t = 0u; t < hist_taps; ++t) ring[t] = 0.0f;
             } else if (hist_taps > 0u) {
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
-                int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
+                int32_t src_bid  = cu_ssm_slab_bid(page_table, ssm_slots, row, src_blk, p.max_blks, p.decoupled_pool);
                 const float *src = (const float *)(slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset) +
                                    (size_t)c * hist_taps;
                 for (uint32_t t = 0u; t < hist_taps; ++t) ring[t] = src[t];
@@ -231,7 +247,7 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
         }
 
         if (hist_taps > 0u && (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end))) {
-            int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
+            int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, row, pos / p.tpb, p.max_blks, p.decoupled_pool);
             float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) +
                          (size_t)c * hist_taps;
             for (uint32_t t = 0u; t < hist_taps; ++t) dst[t] = ring[t];
@@ -260,7 +276,9 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                                           const uint32_t *__restrict__ positions,
                                           const uint32_t *__restrict__ chain_offsets,
                                           const uint32_t *__restrict__ chain_rows,
-                                          kont_cu_ssm_params_t p) {
+                                          kont_cu_ssm_params_t p,
+                                          const int32_t *__restrict__ ssm_slots = NULL,
+                                          const float *__restrict__ a_scale = NULL) {
     uint32_t h = blockIdx.x;
     uint32_t g = blockIdx.y;
     if (h >= p.n_heads || g >= p.n_chains) return;
@@ -269,8 +287,11 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
     uint32_t c_end   = chain_offsets[g + 1u];
     if (c_start >= c_end) return;
 
-    const uint32_t D_k = p.n_heads * p.d_k;
+    const uint32_t n_k = (p.n_k_heads > 0u) ? p.n_k_heads : p.n_heads;
+    const uint32_t k_h = h % n_k;
+    const uint32_t D_k = n_k * p.d_k;
     const uint32_t D_v = p.n_heads * p.d_v;
+    const float q_scale = p.q_scale_inv_sqrt ? (1.0f / sqrtf((float)p.d_k)) : 1.0f;
     const size_t conv_elems = (p.d_c > 1u) ? (size_t)(p.d_c - 1u) * p.d_qkv : 0u;
     const size_t head_elems = (size_t)p.d_k * p.d_v;
     const size_t head_off   = conv_elems + (size_t)h * head_elems;
@@ -299,7 +320,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         if (idx == c_start || pos != prev_pos + 1u) {
             if (idx > c_start) {
                 uint32_t prev_row = chain_rows[idx - 1u];
-                int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
+                int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, prev_row, prev_pos / p.tpb, p.max_blks, p.decoupled_pool);
                 uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
                 if (use_q8_state) {
                     uint8_t *dst_q8 = dst_base + head_byte_off_q8;
@@ -316,7 +337,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 for (size_t e = 0u; e < head_elems; ++e) Sh[e] = 0.0f;
             } else {
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
-                int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
+                int32_t src_bid  = cu_ssm_slab_bid(page_table, ssm_slots, row, src_blk, p.max_blks, p.decoupled_pool);
                 const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
                 if (use_q8_state) {
                     const uint8_t *src_q8 = src_base + head_byte_off_q8;
@@ -331,8 +352,8 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             }
         }
 
-        const float *q_src = qkv_act + (size_t)row * p.d_qkv + (size_t)h * p.d_k;
-        const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)h * p.d_k;
+        const float *q_src = qkv_act + (size_t)row * p.d_qkv + (size_t)k_h * p.d_k;
+        const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)k_h * p.d_k;
         const float *v_src = qkv_act + (size_t)row * p.d_qkv + (size_t)(2u * D_k) + (size_t)h * p.d_v;
 
         float lq_arr[256], lk_arr[256];
@@ -347,14 +368,15 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
         float q_ss  = cu_ssm_host_tree_reduce_sum(lq_arr, tg_size);
         float k_ss  = cu_ssm_host_tree_reduce_sum(lk_arr, tg_size);
-        float inv_q = 1.0f / sqrtf(__fadd_rn(q_ss, p.rms_eps));
+        float inv_q = q_scale / sqrtf(__fadd_rn(q_ss, p.rms_eps));
         float inv_k = 1.0f / sqrtf(__fadd_rn(k_ss, p.rms_eps));
         for (uint32_t i = 0u; i < p.d_k; ++i) {
             qhn[i] = __fmul_rn(q_src[i], inv_q);
             khn[i] = __fmul_rn(k_src[i], inv_k);
         }
 
-        float alpha = cu_ssm_sigmoid(__fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f));
+        float a_in  = __fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f);
+        float alpha = a_scale ? expf(__fmul_rn(a_scale[h], cu_ssm_softplus(a_in))) : cu_ssm_sigmoid(a_in);
         float beta  = cu_ssm_sigmoid(b_all[(size_t)row * p.n_heads + h]);
 
         float lo_arr[256];
@@ -393,7 +415,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             for (size_t e = 0u; e < head_elems; ++e) rdst[e] = Sh[e];
         }
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
-            int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
+            int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, row, pos / p.tpb, p.max_blks, p.decoupled_pool);
             uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
             if (use_q8_state) {
                 uint8_t *dst_q8 = dst_base + head_byte_off_q8;
@@ -430,7 +452,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         if (idx == c_start || pos != prev_pos + 1u) {
             if (idx > c_start) {
                 uint32_t prev_row = chain_rows[idx - 1u];
-                int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
+                int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, prev_row, prev_pos / p.tpb, p.max_blks, p.decoupled_pool);
                 uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
                 if (use_q8_state) {
                     uint8_t *dst_q8 = dst_base + head_byte_off_q8;
@@ -459,7 +481,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 }
             } else {
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
-                int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
+                int32_t src_bid  = cu_ssm_slab_bid(page_table, ssm_slots, row, src_blk, p.max_blks, p.decoupled_pool);
                 const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
                 if (use_q8_state) {
                     const uint8_t *src_q8 = src_base + head_byte_off_q8;
@@ -485,8 +507,8 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             __syncthreads();
         }
 
-        const float *q_src = qkv_act + (size_t)row * p.d_qkv + (size_t)h * p.d_k;
-        const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)h * p.d_k;
+        const float *q_src = qkv_act + (size_t)row * p.d_qkv + (size_t)k_h * p.d_k;
+        const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)k_h * p.d_k;
         const float *v_src = qkv_act + (size_t)row * p.d_qkv + (size_t)(2u * D_k) + (size_t)h * p.d_v;
 
         float lq = 0.0f, lk = 0.0f;
@@ -504,9 +526,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 q_ss = __fadd_rn(q_ss, s_red_q[w]);
                 k_ss = __fadd_rn(k_ss, s_red_k[w]);
             }
-            s_scalars[0] = 1.0f / sqrtf(__fadd_rn(q_ss, p.rms_eps));
+            float a_in = __fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f);
+            s_scalars[0] = q_scale / sqrtf(__fadd_rn(q_ss, p.rms_eps));
             s_scalars[1] = 1.0f / sqrtf(__fadd_rn(k_ss, p.rms_eps));
-            s_scalars[2] = cu_ssm_sigmoid(__fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f));
+            s_scalars[2] = a_scale ? expf(__fmul_rn(a_scale[h], cu_ssm_softplus(a_in))) : cu_ssm_sigmoid(a_in);
             s_scalars[3] = cu_ssm_sigmoid(b_all[(size_t)row * p.n_heads + h]);
         }
         __syncthreads();
@@ -565,7 +588,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             }
         }
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
-            int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
+            int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, row, pos / p.tpb, p.max_blks, p.decoupled_pool);
             uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
             if (use_q8_state) {
                 uint8_t *dst_q8 = dst_base + head_byte_off_q8;
@@ -604,7 +627,9 @@ static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
                                             float *d_qn_work, float *d_kn_work, float *d_ro_work,
                                             const int32_t *d_page_table, const uint32_t *d_positions,
                                             const uint32_t *d_chain_offsets, const uint32_t *d_chain_rows,
-                                            kont_cu_ssm_params_t p) {
+                                            kont_cu_ssm_params_t p,
+                                            const int32_t *d_ssm_slots = NULL,
+                                            const float *a_scale = NULL) {
     const uint32_t conv_gx = (p.d_qkv + KONT_CU_SSM_CONV_TG - 1u) / KONT_CU_SSM_CONV_TG;
     const uint32_t dn_tg   = cu_ssm_deltanet_tg(p.d_v);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
@@ -616,7 +641,7 @@ static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
                 blockIdx = dim3(bx, g, 0u); threadIdx = dim3(tx, 0u, 0u);
                 kont_cu_ssm_conv1d_silu_0ulp(d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring,
                                              d_conv_work, d_page_table, d_positions,
-                                             d_chain_offsets, d_chain_rows, p);
+                                             d_chain_offsets, d_chain_rows, p, d_ssm_slots);
             }
         }
         blockDim = dim3(dn_tg, 1u, 1u);
@@ -625,17 +650,17 @@ static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
             kont_cu_ssm_deltanet_0ulp(d_qkv_act, d_z, d_a, d_b, a_bias, norm_w, d_o,
                                       slab_mem, d_spec_ring, d_S_work, d_qn_work, d_kn_work,
                                       d_ro_work, d_page_table, d_positions,
-                                      d_chain_offsets, d_chain_rows, p);
+                                      d_chain_offsets, d_chain_rows, p, d_ssm_slots, a_scale);
         }
     }
 #else
     kont_cu_ssm_conv1d_silu_0ulp<<<dim3(conv_gx, p.n_chains, 1u), dim3(KONT_CU_SSM_CONV_TG, 1u, 1u), 0, stream>>>(
         d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring, d_conv_work,
-        d_page_table, d_positions, d_chain_offsets, d_chain_rows, p);
+        d_page_table, d_positions, d_chain_offsets, d_chain_rows, p, d_ssm_slots);
     kont_cu_ssm_deltanet_0ulp<<<dim3(p.n_heads, p.n_chains, 1u), dim3(dn_tg, 1u, 1u), 0, stream>>>(
         d_qkv_act, d_z, d_a, d_b, a_bias, norm_w, d_o, slab_mem, d_spec_ring,
         d_S_work, d_qn_work, d_kn_work, d_ro_work, d_page_table, d_positions,
-        d_chain_offsets, d_chain_rows, p);
+        d_chain_offsets, d_chain_rows, p, d_ssm_slots, a_scale);
 #endif
 }
 

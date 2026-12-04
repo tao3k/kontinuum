@@ -594,6 +594,8 @@ int main(void) {
     /* Route 2 & Stage XIII-1/XVI: Scheme Plan Bytecode + Cross-Backend 0-ULP Slicing + CUDA Looped T=3 Plan-VM + Layer-4 Providers */
     CHECK(verify_cuda_plan_bytecode_and_layer4_providers() == 0);
     CHECK(verify_cuda_looped_plan_vm_and_3stage_slicing() == 0);
+    CHECK(kont_verify_looped_ptq1_0ulp("cuda") == 1);
+    CHECK(kont_verify_looped_self_spec_0ulp("cuda") == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 0u) == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 1u) == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 2u) == 1);
@@ -646,7 +648,7 @@ int main(void) {
         kont_kernel_dispatch_reset();
     }
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_kdt=ok)\n",
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_qwen35_ptq1_self_spec=ok cuda_kdt=ok)\n",
                 info.device_name);
     return 0;
 }

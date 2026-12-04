@@ -118,38 +118,46 @@ static inline void cu_exec_gqa_attention_layer(
     kont_cuda_looped_ext_t *lp_ext, const kont_cuda_layer_lora_t *ll, int32_t lora_p_idx) {
     uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[cache_slot]) : cc->arena->slab_mem;
     uint32_t gqa_layer = is_ssm ? 0u : cache_slot;
+    const uint32_t qdim = kont_model_q_dim(m);
+    const int use_q_gate = (m->has_attn_q_gate != 0u && lp_ext != NULL && lp_ext->d_q_full != NULL && lp_ext->d_q_gate != NULL);
+    const uint32_t q_out_dim = use_q_gate ? (2u * qdim) : qdim;
+    float *q_dst = use_q_gate ? lp_ext->d_q_full : cc->d_Q;
     (void)l;
     uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
-    const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
-    const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
-    const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_v, &off_v);
+    const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, q_out_dim, H, &dt_q, &off_q);
+    const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV,        H, &dt_k, &off_k);
+    const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV,        H, &dt_v, &off_v);
     const uint8_t *qkv_Ws[3] = { wq, wk, wv };
-    float         *qkv_Cs[3] = { cc->d_Q, cc->d_K, cc->d_V };
-    const uint32_t qkv_Ns[3] = { H, KV, KV };
+    float         *qkv_Cs[3] = { q_dst, cc->d_K, cc->d_V };
+    const uint32_t qkv_Ns[3] = { q_out_dim, KV, KV };
     const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
     const uint64_t qkv_os[3] = { off_q, off_k, off_v };
     cu_launch_multi_proj_9dt(stream, x_in ? x_in : cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
     if (ll && lp_ext) {
-        cuda_looped_encode_lora_add(lp_ext, stream, &ll->q, lora_p_idx, cc->d_XB, cc->d_Q, B);
+        cuda_looped_encode_lora_add(lp_ext, stream, &ll->q, lora_p_idx, cc->d_XB, q_dst,   B);
         cuda_looped_encode_lora_add(lp_ext, stream, &ll->k, lora_p_idx, cc->d_XB, cc->d_K, B);
         cuda_looped_encode_lora_add(lp_ext, stream, &ll->v, lora_p_idx, cc->d_XB, cc->d_V, B);
+    }
+    if (use_q_gate) {
+        cu_launch_split_qg_0ulp(stream, lp_ext->d_q_full, cc->d_Q, lp_ext->d_q_gate, B, m->n_heads, m->head_dim);
     }
     cu_launch_gqa_rope_scatter_0ulp(stream, cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
                                     cc->d_page_table, cc->d_positions,
                                     lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm,
-                                    B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                    B, qdim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                     cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
-                                    m->rope_neox, m->rope_theta, m->rms_eps);
+                                    m->rope_neox, m->rope_theta, m->rms_eps, m->rope_dim);
     /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA),
      * governed by POO KDT (`KONT_KSLOT_CU_EXT_ATTN_PROV` / `LINEAGE_GQA` / `FLASH_GQA_SPLIT8`). */
     const uint32_t gqa_kdt_slot = cu_kdt_select_attn(
         use_lineage_gqa ? (uint16_t)KONT_KOP_LINEAGE_GQA : (uint16_t)KONT_KOP_FLASH_GQA,
-        B, H, deterministic_gemm,
+        B, qdim, deterministic_gemm,
         use_lineage_gqa ? (uint32_t)KONT_KSLOT_CU_LINEAGE_GQA_0ULP
                         : (use_splitk_gqa ? (uint32_t)KONT_KSLOT_CU_FLASH_GQA_SPLIT8
                                           : (uint32_t)KONT_KSLOT_CU_EXT_ATTN_PROV));
     const kont_attn_provider_ops_t *ext_attn = kont_attn_get_external();
+    int handled_ext = 0;
     if (ext_attn && ext_attn->encode_attn && ext_attn->device_backend == KONT_BACKEND_CUDA &&
         ext_attn->available && ext_attn->available() == 1 &&
         (ext_attn->attn_kind_mask & KONT_ATTN_KIND_BIT_GQA) != 0u &&
@@ -165,24 +173,29 @@ static inline void cu_exec_gqa_attention_layer(
             KONT_ATTN_KIND_BIT_GQA, kv_dt,
             deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP : KONT_LINEAR_MODE_FAST_COMMODITY
         };
-        if (ext_attn->encode_attn(&adesc) == 1) return;
+        handled_ext = (ext_attn->encode_attn(&adesc) == 1);
     }
-    if (use_lineage_gqa) {
-        cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                         cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,
-                                         B, lin_tg_rows, lin_n_groups, H, KV,
-                                         m->n_heads, m->n_kv_heads, m->head_dim,
-                                         gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block,
-                                         slot_b, cc->max_blks, kv_dt);
-    } else if (use_splitk_gqa) {
-        cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                        cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
-                                        B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                        gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
-    } else {
-        cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                 cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                 gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+    if (!handled_ext) {
+        if (use_lineage_gqa) {
+            cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                             cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,
+                                             B, lin_tg_rows, lin_n_groups, qdim, KV,
+                                             m->n_heads, m->n_kv_heads, m->head_dim,
+                                             gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block,
+                                             slot_b, cc->max_blks, kv_dt);
+        } else if (use_splitk_gqa) {
+            cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                            cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
+                                            B, qdim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                            gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+        } else {
+            cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                     cc->d_XB, B, qdim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+        }
+    }
+    if (use_q_gate) {
+        cu_launch_sigmoid_gate_0ulp(stream, cc->d_XB, lp_ext->d_q_gate, B * qdim);
     }
 }
 

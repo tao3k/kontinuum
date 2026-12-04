@@ -387,6 +387,115 @@ static void cu_launch_scale_rows_0ulp(cudaStream_t stream, float *x_inout,
 #endif
 }
 
+/* =========================================================================
+ * 4. Qwen3.5 (`qwen35`) Leaf Operators: Split-QG, Sigmoid Gate & GDN V-Perm
+ * ========================================================================= */
+
+__global__ void kont_cu_split_qg_0ulp(const float *__restrict__ q_full,
+                                      float *__restrict__ q_out,
+                                      float *__restrict__ gate_out,
+                                      uint32_t total_heads, uint32_t hd) {
+    uint32_t d  = blockIdx.x * 256u + threadIdx.x;
+    uint32_t bh = blockIdx.y;
+    if (bh >= total_heads || d >= hd) return;
+    const float *src = q_full + (size_t)bh * (size_t)(2u * hd);
+    q_out[(size_t)bh * hd + d]    = src[d];
+    gate_out[(size_t)bh * hd + d] = src[hd + d];
+}
+
+static void cu_launch_split_qg_0ulp(cudaStream_t stream, const float *q_full,
+                                    float *q_out, float *gate_out,
+                                    uint32_t B, uint32_t n_heads, uint32_t hd) {
+    const uint32_t total_heads = B * n_heads;
+    if (!q_full || !q_out || !gate_out || total_heads == 0u || hd == 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t bh = 0u; bh < total_heads; ++bh) {
+        const float *src = q_full + (size_t)bh * (size_t)(2u * hd);
+        memcpy(q_out    + (size_t)bh * hd, src,      (size_t)hd * sizeof(float));
+        memcpy(gate_out + (size_t)bh * hd, src + hd, (size_t)hd * sizeof(float));
+    }
+#else
+    uint32_t gx = (hd + 255u) / 256u;
+    kont_cu_split_qg_0ulp<<<dim3(gx, total_heads, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
+        q_full, q_out, gate_out, total_heads, hd);
+#endif
+}
+
+__global__ void kont_cu_sigmoid_gate_0ulp(float *__restrict__ x_inout,
+                                          const float *__restrict__ gate,
+                                          uint32_t count) {
+    uint32_t i = blockIdx.x * 256u + threadIdx.x;
+    if (i >= count) return;
+    float sig = 1.0f / __fadd_rn(1.0f, expf(-gate[i]));
+    x_inout[i] = __fmul_rn(x_inout[i], sig);
+}
+
+static void cu_launch_sigmoid_gate_0ulp(cudaStream_t stream, float *x_inout,
+                                        const float *gate, uint32_t count) {
+    if (!x_inout || !gate || count == 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t i = 0u; i < count; ++i) {
+        float sig = 1.0f / __fadd_rn(1.0f, expf(-gate[i]));
+        x_inout[i] = __fmul_rn(x_inout[i], sig);
+    }
+#else
+    uint32_t gx = (count + 255u) / 256u;
+    kont_cu_sigmoid_gate_0ulp<<<dim3(gx, 1u, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
+        x_inout, gate, count);
+#endif
+}
+
+__global__ void kont_cu_gdn_v_perm_0ulp(const float *__restrict__ src_tiled,
+                                        float *__restrict__ dst_grouped,
+                                        uint32_t B, uint32_t n_k, uint32_t n_v, uint32_t d_v) {
+    uint32_t d  = blockIdx.x * 256u + threadIdx.x;
+    uint32_t bv = blockIdx.y;
+    if (d >= d_v || bv >= B * n_v) return;
+    uint32_t b = bv / n_v;
+    uint32_t dst_h = bv % n_v;
+    uint32_t rep = n_v / n_k;
+    uint32_t k = dst_h / rep;
+    uint32_t r = dst_h % rep;
+    uint32_t src_h = r * n_k + k;
+    size_t D_v = (size_t)n_v * d_v;
+    dst_grouped[(size_t)b * D_v + (size_t)dst_h * d_v + d] =
+        src_tiled[(size_t)b * D_v + (size_t)src_h * d_v + d];
+}
+
+static void cu_launch_gdn_v_perm_0ulp(cudaStream_t stream, const float *src_tiled,
+                                      float *dst_grouped, uint32_t B,
+                                      uint32_t n_k, uint32_t n_v, uint32_t d_v) {
+    if (!src_tiled || !dst_grouped || B == 0u || n_v == 0u || d_v == 0u) return;
+    const size_t D_v = (size_t)n_v * d_v;
+    if (n_k == 0u || n_k >= n_v || (n_v % n_k) != 0u) {
+        if (dst_grouped != src_tiled) {
+            (void)cudaMemcpy(dst_grouped, src_tiled, (size_t)B * D_v * sizeof(float), cudaMemcpyDeviceToDevice);
+        }
+        return;
+    }
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    const uint32_t rep = n_v / n_k;
+    for (uint32_t b = 0u; b < B; ++b) {
+        const float *sb = src_tiled   + (size_t)b * D_v;
+        float       *db = dst_grouped + (size_t)b * D_v;
+        for (uint32_t k = 0u; k < n_k; ++k) {
+            for (uint32_t r = 0u; r < rep; ++r) {
+                uint32_t src_h = r * n_k + k;
+                uint32_t dst_h = k * rep + r;
+                memcpy(db + (size_t)dst_h * d_v, sb + (size_t)src_h * d_v, (size_t)d_v * sizeof(float));
+            }
+        }
+    }
+#else
+    uint32_t gx = (d_v + 255u) / 256u;
+    kont_cu_gdn_v_perm_0ulp<<<dim3(gx, B * n_v, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
+        src_tiled, dst_grouped, B, n_k, n_v, d_v);
+#endif
+}
+
 static void cu_launch_looped_mixer_combine_0ulp(cudaStream_t stream,
                                                 float *x_inout, const float *delta,
                                                 const float *one_plus_dk, const float *g_eff,

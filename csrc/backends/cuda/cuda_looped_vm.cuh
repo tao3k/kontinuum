@@ -67,6 +67,8 @@ typedef struct {
     kont_cuda_layer_lora_t  *coda_lora;
 
     /* Device scratch & Hadamard buffers */
+    uint32_t  qdim_cap;
+    uint32_t  ffn_cap;
     float    *d_anchor;
     float    *d_m_prev;
     float    *d_s_ref;
@@ -76,12 +78,20 @@ typedef struct {
     float    *d_delta_h;
     float    *d_lora_out;
     float    *d_x_rot;
+    float    *d_x_rot_qdim;
+    float    *d_x_rot_ffn;
+    float    *d_q_full;
+    float    *d_q_gate;
     float    *d_hadamard_signs;
+    float    *d_hadamard_signs_qdim;
+    float    *d_hadamard_signs_ffn;
 
     const struct kont_looped_adapter *synced_adapter;
     uint64_t                          synced_epoch;
     uint32_t                          synced_hadamard_block;
     const float                      *synced_hadamard_signs;
+    const float                      *synced_hadamard_signs_qdim;
+    const float                      *synced_hadamard_signs_ffn;
 } kont_cuda_looped_ext_t;
 
 static float *cu_lp_upload_f32(const float *src, size_t count) {
@@ -248,7 +258,13 @@ static void cuda_looped_ext_destroy(void *vext) {
     cudaFree(ext->d_delta_h);
     cudaFree(ext->d_lora_out);
     cudaFree(ext->d_x_rot);
+    cudaFree(ext->d_x_rot_qdim);
+    cudaFree(ext->d_x_rot_ffn);
+    cudaFree(ext->d_q_full);
+    cudaFree(ext->d_q_gate);
     cudaFree(ext->d_hadamard_signs);
+    cudaFree(ext->d_hadamard_signs_qdim);
+    cudaFree(ext->d_hadamard_signs_ffn);
     free(ext);
 }
 
@@ -256,14 +272,18 @@ static int cuda_looped_ensure_scratch(kont_cuda_looped_ext_t *ext, const kont_mo
     const uint32_t H = m->hidden_dim;
     const uint32_t F = m->ffn_dim;
     const uint32_t KV = m->kv_dim;
+    const uint32_t qdim = kont_model_q_dim(m);
     const uint32_t D_k = kont_model_ssm_n_k_heads(m) * m->ssm_head_k_dim;
     const uint32_t D_v = m->ssm_n_heads * m->ssm_head_v_dim;
     const uint32_t D_qkv = 2u * D_k + D_v;
+    const uint32_t qrot_dim = (qdim > D_v) ? qdim : ((D_v > H) ? D_v : H);
     uint32_t want_out = H;
     if (F > want_out) want_out = F;
     if (KV > want_out) want_out = KV;
     if (D_qkv > want_out) want_out = D_qkv;
     if (D_v > want_out) want_out = D_v;
+    if (qdim > want_out) want_out = qdim;
+    if (m->has_attn_q_gate && 2u * qdim > want_out) want_out = 2u * qdim;
 
     uint32_t want_rank = 64u;
     if (m->loop_adapter) {
@@ -285,6 +305,22 @@ static int cuda_looped_ensure_scratch(kont_cuda_looped_ext_t *ext, const kont_mo
             return 0;
         }
     }
+    if (qrot_dim > ext->qdim_cap) {
+        cudaFree(ext->d_x_rot_qdim); ext->d_x_rot_qdim = NULL;
+        cudaFree(ext->d_q_full);     ext->d_q_full     = NULL;
+        cudaFree(ext->d_q_gate);     ext->d_q_gate     = NULL;
+        if (cudaMalloc((void **)&ext->d_x_rot_qdim, (size_t)max_batch * qrot_dim * sizeof(float)) != cudaSuccess ||
+            cudaMalloc((void **)&ext->d_q_full,     (size_t)max_batch * 2u * qrot_dim * sizeof(float)) != cudaSuccess ||
+            cudaMalloc((void **)&ext->d_q_gate,     (size_t)max_batch * qrot_dim * sizeof(float)) != cudaSuccess) {
+            return 0;
+        }
+        ext->qdim_cap = qrot_dim;
+    }
+    if (F > ext->ffn_cap) {
+        cudaFree(ext->d_x_rot_ffn); ext->d_x_rot_ffn = NULL;
+        if (cudaMalloc((void **)&ext->d_x_rot_ffn, (size_t)max_batch * F * sizeof(float)) != cudaSuccess) return 0;
+        ext->ffn_cap = F;
+    }
     if (want_rank > ext->max_rank) {
         cudaFree(ext->d_tmp_r);
         ext->d_tmp_r = NULL;
@@ -300,10 +336,20 @@ static int cuda_looped_ensure_scratch(kont_cuda_looped_ext_t *ext, const kont_mo
     return 1;
 }
 
+static inline int cuda_looped_needs_ext(const kont_model_t *m) {
+    return (m && (m->loop_adapter != NULL || m->has_attn_q_gate != 0u ||
+                  m->hadamard_gdn_v_grouped != 0u ||
+                  (m->hadamard_block > 0u &&
+                   (m->hadamard_signs != NULL || m->hadamard_signs_qdim != NULL ||
+                    m->hadamard_signs_ffn != NULL)))) ? 1 : 0;
+}
+
 static int cuda_looped_sync_state(kont_cuda_ctx_t *cc, const kont_model_t *m) {
     const struct kont_looped_adapter *ad = m->loop_adapter;
     const int need_fwht = (m->hadamard_block > 0u && m->hadamard_signs != NULL);
-    if (!ad && !need_fwht) return 1;
+    const int need_fwht_q = (m->hadamard_block > 0u && m->hadamard_signs_qdim != NULL);
+    const int need_fwht_f = (m->hadamard_block > 0u && m->hadamard_signs_ffn != NULL);
+    if (!cuda_looped_needs_ext(m)) return 1;
 
     kont_cuda_looped_ext_t *ext = (kont_cuda_looped_ext_t *)cc->looped_ext;
     if (!ext) {
@@ -318,6 +364,17 @@ static int cuda_looped_sync_state(kont_cuda_ctx_t *cc, const kont_model_t *m) {
         if (!cu_lp_sync_f32(m->hadamard_signs, m->hidden_dim, &ext->d_hadamard_signs)) return 0;
         ext->synced_hadamard_block = m->hadamard_block;
         ext->synced_hadamard_signs = m->hadamard_signs;
+    }
+    if (need_fwht_q && (ext->synced_hadamard_signs_qdim != m->hadamard_signs_qdim || !ext->d_hadamard_signs_qdim)) {
+        const uint32_t qdim = kont_model_q_dim(m);
+        const uint32_t D_v  = m->ssm_n_heads * m->ssm_head_v_dim;
+        const uint32_t qn   = (qdim > D_v) ? qdim : D_v;
+        if (qn > 0u && !cu_lp_sync_f32(m->hadamard_signs_qdim, qn, &ext->d_hadamard_signs_qdim)) return 0;
+        ext->synced_hadamard_signs_qdim = m->hadamard_signs_qdim;
+    }
+    if (need_fwht_f && (ext->synced_hadamard_signs_ffn != m->hadamard_signs_ffn || !ext->d_hadamard_signs_ffn)) {
+        if (m->ffn_dim > 0u && !cu_lp_sync_f32(m->hadamard_signs_ffn, m->ffn_dim, &ext->d_hadamard_signs_ffn)) return 0;
+        ext->synced_hadamard_signs_ffn = m->hadamard_signs_ffn;
     }
 
     if (!ad) return 1;
