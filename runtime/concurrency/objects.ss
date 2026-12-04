@@ -13,6 +13,7 @@
         "./continuation-registry.ss"
         "./micro-stream.ss"
         "./topic-directory.ss"
+        "./race-coordinator.ss"
         "./prompt-compiler.ss"
         "./nursery.ss")
 (export (import: "./atomic.ss")
@@ -22,5 +23,6 @@
         (import: "./continuation-registry.ss")
         (import: "./micro-stream.ss")
         (import: "./topic-directory.ss")
+        (import: "./race-coordinator.ss")
         (import: "./prompt-compiler.ss")
         (import: "./nursery.ss"))

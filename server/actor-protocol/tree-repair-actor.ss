@@ -32,6 +32,7 @@
 (import :std/control
         :std/sync/atomic
         :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
@@ -44,41 +45,36 @@
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export run-batched-tree-continuation-repair!
-        cancel-tree-race!)
+        cancel-tree-race!
+        tree-race-cancelled-at-epoch?
+        default-race-cancel-fence)
 
 (def %tree-branch-repair-tag (make-continuation-prompt-tag 'kont-tree-branch-repair))
 
-;; Lock-safe race cancellation registry (`race-id -> AtomicFxBox`).
-;; Supports pre-cancel arrival (cancel arrives before worker enters wave 0) with zero race.
-(def %race-cancel-mu (make-mutex 'kont-race-cancel))
-(def %race-cancel-map (make-hash-table))
+;; Monotonic epoch-fenced wait-free cancellation registry (`StreamingRaceCalmSafety.lean` Thm 1).
+;; Supports pre-cancel arrival AND refuses stale old-epoch cancels against newer-epoch runs!
+(def %default-race-fence (new-race-cancel-fence 256))
+
+(def (default-race-cancel-fence) => race-cancel-fence
+  %default-race-fence)
 
 (def (acquire-race-cancel-box! (race-id : :string))
-  => AtomicFxBox
-  (do-with-lock %race-cancel-mu
-    (let ((existing (hash-get %race-cancel-map race-id)))
-      (if existing
-        existing
-        (let ((b (make-atomic-fxbox 0)))
-          (hash-put! %race-cancel-map race-id b)
-          b)))))
+  (race-acquire-fence-box! %default-race-fence race-id))
 
-(def (cancel-tree-race! (race-id : :string))
+;; `cancel-epoch <= 0` uses legacy unversioned `+RACE-CANCEL-ANY-EPOCH+` for compatibility;
+;; positive `cancel-epoch` monotonically fences `active-epoch <= cancel-epoch` only!
+(def (cancel-tree-race! (race-id : :string) (cancel-epoch : :fixnum := 0))
   => :boolean
-  (let ((b (do-with-lock %race-cancel-mu
-             (let ((existing (hash-get %race-cancel-map race-id)))
-               (if existing
-                 existing
-                 (let ((fresh (make-atomic-fxbox 1)))
-                   (hash-put! %race-cancel-map race-id fresh)
-                   fresh))))))
-    (atomic-fxbox-set! b 1 (memory-order release))
-    #t))
+  (race-cancel-with-epoch! %default-race-fence race-id cancel-epoch))
 
-(def (release-race-cancel-box! (race-id : :string))
+(def (tree-race-cancelled-at-epoch? (race-id : :string) (active-epoch : :fixnum := 1))
+  => :boolean
+  (race-cancelled-at-epoch? %default-race-fence race-id active-epoch))
+
+(def (release-race-cancel-box! (race-id : :string)
+                               (cleared-epoch : :fixnum := +RACE-CANCEL-ANY-EPOCH+))
   => :void
-  (do-with-lock %race-cancel-mu
-    (hash-remove! %race-cancel-map race-id))
+  (race-clear-fence! %default-race-fence race-id cleared-epoch)
   (void))
 
 (defstruct tree-branch
@@ -263,7 +259,8 @@
                                           (branch-specs : :list)
                                           (race-mode : :symbol)
                                           (max-repairs : :fixnum)
-                                          (race-id :? :string := #f))
+                                          (race-id :? :string := #f)
+                                          (race-epoch : :fixnum := 1))
   => :list
   (using (s st :- server-state)
     (let* ((V (c-kont-model-vocab-size s.model))
@@ -293,7 +290,8 @@
                            (step 0 :- :fixnum)
                            (rev-ids '() :- :list)
                            (txt "" :- :string))
-                    (if (fx>= step p-lim)
+                    (if (or (fx>= step p-lim)
+                            (and cancel-box (race-box-cancelled-at-epoch? cancel-box race-epoch)))
                       (vector pos in-tok dstate (reverse rev-ids) txt)
                       (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
                              (out-tok (tree-decode-one! s work-seq pos in-tok dfa-bs)))
@@ -389,7 +387,7 @@
                     (max-iters (fx* (fx+ suf-budget 4) (fx+ max-repairs 2))))
                 (let wave-lp ((iter 0 :- :fixnum))
                   (let ((actives (filter (lambda ((b :- tree-branch)) (eq? b.status 'active)) branches)))
-                    (if (and cancel-box (fx> (atomic-fxbox-ref cancel-box (memory-order acquire)) 0))
+                    (if (and cancel-box (race-box-cancelled-at-epoch? cancel-box race-epoch))
                       (begin
                         (set! cancelled-by-coord? #t)
                         (for-each
@@ -532,6 +530,7 @@
                       (winner-idx . ,win-idx)
                       (losers-pruned . ,losers-pruned)
                       (cancelled-by-coordinator . ,cancelled-by-coord?)
+                      (race-epoch . ,race-epoch)
                       (total-repairs . ,tot-repairs)
                       (total-continuation-aborts . ,tot-aborts)
                       (cow-copy-blocks . ,cow-delta)
@@ -539,7 +538,7 @@
                       (cow-slabs-after . ,slabs-after)
                       (branches . ,br-summaries))))))))
         (begin
-          (when race-id (release-race-cancel-box! race-id))
+          (when race-id (release-race-cancel-box! race-id race-epoch))
           (for-each destroy-branch-resources! branches)
           (when root-ckpt (release-unified-checkpoint! root-ckpt))
           (when work-seq (c-kont-seq-release-all work-seq))
@@ -556,13 +555,14 @@
                                        (race-mode : :symbol)
                                        (max-repairs : :fixnum)
                                        direct?: (direct? : :boolean := #f)
-                                       race-id: (race-id :? :string := #f))
+                                       race-id: (race-id :? :string := #f)
+                                       race-epoch: (race-epoch : :fixnum := 1))
   => :list
   (let ((run-it
          (lambda ()
            (execute-batched-tree-repair-direct!
              st req-id prompt-str max-toks dfa-regex ckpt-delim
-             prefix-max-steps branch-specs race-mode max-repairs race-id))))
+             prefix-max-steps branch-specs race-mode max-repairs race-id race-epoch))))
     (if direct?
       (run-it)
       (enqueue-scheduler-exclusive! st run-it))))

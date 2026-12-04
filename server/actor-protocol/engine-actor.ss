@@ -337,10 +337,47 @@
                                              (parameterize ((current-actor-host eff-host)) (exec-sh))
                                              (exec-sh))))))
                                    (serve))
+                                  (['tree-repair-race-shard-epoch race-id race-epoch req-id prompt-str
+                                    max-toks dfa-regex ckpt-delim prefix-max-steps branch-specs race-mode max-repairs]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name (list 'kont-tree-shard race-id req-id)
+                                       (lambda ()
+                                         (let ((exec-sh
+                                                (lambda ()
+                                                  (with-actor-context
+                                                    (enrich-continuation-actor-context
+                                                      `((race-id . ,race-id)
+                                                        (race-epoch . ,race-epoch)
+                                                        (req-id . ,req-id)
+                                                        (linear-mode . ,s.linear-mode)))
+                                                    (lambda ()
+                                                      (let ((info
+                                                             (with-catch
+                                                               (lambda (e) `((error . ,(error-message e))))
+                                                               (lambda ()
+                                                                 (run-batched-tree-continuation-repair!
+                                                                   s req-id prompt-str max-toks dfa-regex
+                                                                   ckpt-delim prefix-max-steps
+                                                                   branch-specs race-mode max-repairs
+                                                                   race-id: race-id
+                                                                   race-epoch: (if (fixnum? race-epoch) race-epoch 1))))))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-sh))
+                                             (exec-sh))))))
+                                   (serve))
                                   (['cancel-tree-race race-id]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (cancel-tree-race! race-id)
+                                   (cancel-tree-race! race-id 0)
                                    (--> 'cancelled)
+                                   (serve))
+                                  (['cancel-tree-race-epoch race-id cancel-epoch]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((applied? (cancel-tree-race!
+                                                     race-id
+                                                     (if (fixnum? cancel-epoch) cancel-epoch 0))))
+                                     (--> `((status . cancelled) (applied . ,applied?) (epoch . ,cancel-epoch))))
                                    (serve))
                                   ;; Wave D3 binary `:std/actor` partitioned fact-retraction & probe verbs
                                   ;; (zero JSON/HTTP hops, `REQ-ANIP-2` & `REQ-ANIP-4`).
