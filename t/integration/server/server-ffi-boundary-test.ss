@@ -133,7 +133,9 @@
         (for-each
           (lambda (h)
             (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))
-          abi-files)))
+          abi-files)
+        ;; Stage XXIII permanent server modularity guard: ZERO `server/**/*.ss` files >= 800 lines:
+        (check (filter (lambda (f) (>= (%count-file-lines f) 800)) srv-files) => '())))
 
     (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: LITERAL ZERO hand-written Metal MSL & live 31-family AST digest parity"
       ;; PERMANENT FAIL-CLOSED INVARIANT: `csrc/backends/metal/` MUST contain ZERO hand-written `shaders_*.h` files!

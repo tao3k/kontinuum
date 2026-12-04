@@ -8,10 +8,8 @@
 ;;; executable (ADR-0021 Stage 21C — zero hand-rolled incremental shell logic).
 
 (import :std/make
-        (only-in :clan/poo/object .get .call)
         (only-in :gerbil/expander current-expander-compiling?)
-        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!)
-        (only-in "../init.ss" Server))
+        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!))
 
 ;;; BUILD-SPEED ARCHITECTURAL GUARD (Lever E):
 ;;; Reject any `server/**/*.ss` or `bin/kontinuum-serve.ss` importing the
@@ -133,58 +131,64 @@
          (%str-prefix? pfx full)
          (%strip-ss-ext (substring full (string-length pfx) (string-length full))))))
 
+(def +module-deps-memo+ (make-hash-table))
+
 (def (%read-module-deps (src-path : :string) (norm-srcdir : :string))
   ;; Returns (values local-mods external-mods include-files parse-ok?)
-  (let ((local-mods '())
-        (ext-mods   '())
-        (includes   '())
-        (src-dir    (path-directory src-path))
-        (pkg-pfx    ":tao3k/kontinuum/"))
-    (def (record-import! datum)
-      (cond
-       ((symbol? datum)
-        (let ((txt (symbol->string datum)))
+  (let ((hit (hash-get +module-deps-memo+ src-path)))
+    (if hit
+      (values (vector-ref hit 0) (vector-ref hit 1) (vector-ref hit 2) (vector-ref hit 3))
+      (let ((local-mods '())
+            (ext-mods   '())
+            (includes   '())
+            (src-dir    (path-directory src-path))
+            (pkg-pfx    ":tao3k/kontinuum/"))
+        (def (record-import! datum)
           (cond
-           ((%str-prefix? pkg-pfx txt)
-            (set! local-mods (cons (%strip-ss-ext (substring txt (string-length pkg-pfx) (string-length txt)))
-                                   local-mods)))
-           ((and (> (string-length txt) 1)
-                 (char=? (string-ref txt 0) #\:))
-            (set! ext-mods (cons (substring txt 1 (string-length txt)) ext-mods))))))
-       ((string? datum)
-        (let ((loc (%normalize-local-dep datum src-dir norm-srcdir)))
-          (when loc
-            (set! local-mods (cons loc local-mods)))))
-       ((pair? datum)
-        (for-each record-import! datum))))
-    (def (walk-form! form)
-      (when (pair? form)
-        (case (car form)
-          ((import)
-           (for-each record-import! (cdr form)))
-          ((include)
-           (when (and (pair? (cdr form)) (string? (cadr form)))
-             (set! includes (cons (path-expand (cadr form) src-dir) includes))))
-          ((begin)
-           (for-each walk-form! (cdr form)))
-          ((cond-expand)
-           (for-each (lambda (branch)
-                       (when (pair? branch)
-                         (for-each walk-form! (cdr branch))))
-                     (cdr form))))))
-    (let ((ok?
-           (with-catch
-             (lambda (_) #f)
-             (lambda ()
-               (call-with-input-file src-path
-                 (lambda (p)
-                   (let lp ()
-                     (let ((form (read p)))
-                       (unless (eof-object? form)
-                         (walk-form! form)
-                         (lp))))))
-               #t))))
-      (values local-mods ext-mods includes ok?))))
+           ((symbol? datum)
+            (let ((txt (symbol->string datum)))
+              (cond
+               ((%str-prefix? pkg-pfx txt)
+                (set! local-mods (cons (%strip-ss-ext (substring txt (string-length pkg-pfx) (string-length txt)))
+                                       local-mods)))
+               ((and (> (string-length txt) 1)
+                     (char=? (string-ref txt 0) #\:))
+                (set! ext-mods (cons (substring txt 1 (string-length txt)) ext-mods))))))
+           ((string? datum)
+            (let ((loc (%normalize-local-dep datum src-dir norm-srcdir)))
+              (when loc
+                (set! local-mods (cons loc local-mods)))))
+           ((pair? datum)
+            (for-each record-import! datum))))
+        (def (walk-form! form)
+          (when (pair? form)
+            (case (car form)
+              ((import)
+               (for-each record-import! (cdr form)))
+              ((include)
+               (when (and (pair? (cdr form)) (string? (cadr form)))
+                 (set! includes (cons (path-expand (cadr form) src-dir) includes))))
+              ((begin)
+               (for-each walk-form! (cdr form)))
+              ((cond-expand)
+               (for-each (lambda (branch)
+                           (when (pair? branch)
+                             (for-each walk-form! (cdr branch))))
+                         (cdr form))))))
+        (let ((ok?
+               (with-catch
+                 (lambda (_) #f)
+                 (lambda ()
+                   (call-with-input-file src-path
+                     (lambda (p)
+                       (let lp ()
+                         (let ((form (read p)))
+                           (unless (eof-object? form)
+                             (walk-form! form)
+                             (lp))))))
+                   #t))))
+          (hash-put! +module-deps-memo+ src-path (vector local-mods ext-mods includes ok?))
+          (values local-mods ext-mods includes ok?))))))
 
 ;;; YUANXU SERVER MODULE `__std-make-spec` PROJECTION:
 ;;; Derive the exact True-SMP server library list directly from `init.ss`'s
@@ -197,7 +201,62 @@
    ((and (pair? entry) (pair? (cdr entry)) (string? (cadr entry))) (cadr entry))
    (else #f)))
 
-(def (%resolve-server-lib-modules (srcdir : :string) (full-scan? : :boolean)) => :list
+(def (%query-yuanxu-server-spec (norm-srcdir : :string) (full-scan? : :boolean)) => :list
+  (let ((init-path (path-expand "init.ss" norm-srcdir)))
+    (eval `(begin
+             (import (only-in :clan/poo/object .get)
+                     (only-in ,init-path Server))
+             ,(if full-scan?
+                '(.get Server __std-make-spec)
+                '(.get Server server __std-make-spec))))))
+
+(def (%read-cached-server-roots (norm-srcdir : :string) (libdir : :string)) => :list
+  (let* ((cache-path (string-append libdir "/.yuanxu-server-roots.cache"))
+         (cache-t    (%file-mtime cache-path))
+         (init-t     (%file-mtime (string-append norm-srcdir "/init.ss")))
+         (build-t    (%file-mtime (string-append norm-srcdir "/server/build.ss"))))
+    (or (and cache-t init-t build-t
+             (>= cache-t init-t) (>= cache-t build-t)
+             (with-catch (lambda (_) #f)
+               (lambda ()
+                 (let ((v (call-with-input-file cache-path read)))
+                   (and (list? v) (pair? v) v)))))
+        (let ((spec (%query-yuanxu-server-spec norm-srcdir #f)))
+          (create-directory* libdir)
+          (call-with-output-file (list path: cache-path truncate: #t)
+            (lambda (p) (write spec p) (newline p)))
+          spec))))
+
+(def (%prune-stale-kernel-codegen-artifacts! (libdir : :string) (keep-mods : :list)) => :void
+  (let ((keep (make-hash-table))
+        (kdir (string-append libdir "/tao3k/kontinuum/kernel/tile-pipeline"))
+        (bdir (string-append libdir "/.bundle-obj/tao3k/kontinuum/kernel/tile-pipeline")))
+    (for-each (lambda (m)
+                (when (%str-prefix? "kernel/tile-pipeline/" m)
+                  (hash-put! keep (substring m 21 (string-length m)) #t)))
+              keep-mods)
+    (def (stem-of fname)
+      (let ((n (string-length fname)))
+        (let lp ((i 0))
+          (cond
+           ((>= i n) fname)
+           ((or (char=? (string-ref fname i) #\.)
+                (char=? (string-ref fname i) #\~))
+            (substring fname 0 i))
+           (else (lp (+ i 1)))))))
+    (for-each
+      (lambda (d)
+        (when (and (file-exists? d) (eq? (file-type d) 'directory))
+          (for-each
+            (lambda (f)
+              (let ((st (stem-of f)))
+                (when (and (> (string-length st) 0) (not (hash-get keep st)))
+                  (with-catch void (lambda () (delete-file (string-append d "/" f)))))))
+            (directory-files d))))
+      (list kdir bdir)))
+  (void))
+
+(def (%resolve-server-lib-modules (srcdir : :string) (libdir : :string) (full-scan? : :boolean)) => :list
   (let* ((ffi-set     (let ((h (make-hash-table)))
                         (for-each (lambda (m) (hash-put! h m #t)) +ffi-modules+)
                         h))
@@ -213,10 +272,10 @@
                     (when (and m (not (hash-get ffi-set m)) (not (hash-get seen m)))
                       (hash-put! seen m #t)
                       (set! out (cons m out)))))
-                (.get Server __std-make-spec))
+                (%query-yuanxu-server-spec norm-srcdir #t))
               (reverse out))
             ;; Fast incremental projection from Yuanxu's leaf `Server.server.__std-make-spec`.
-            (let* ((leaf-spec (.get Server server __std-make-spec))
+            (let* ((leaf-spec (%read-cached-server-roots norm-srcdir libdir))
                    (roots     (append '("server/types" "server/objects" "server/interface")
                                       (filter-map
                                         (lambda (entry)
@@ -428,12 +487,13 @@
          (_           (when (and (eq? mode 'serve) (not parallel?))
                         (error "BUILD CONTRACT VIOLATION: KONTINUUM_BUILD_PARALLEL=0 is forbidden for exe builds (`kontinuum-serve`) because serial monolithic `gsc -exe` stalls for 5+ minutes. Use `KONTINUUM_BUILD_DEBUG=1` or `just build-serve-debug` to inspect linker/compiler steps while keeping parallel separate-object compilation enabled.")))
          (srcdir      (or (getenv "KONTINUUM_SRCDIR" #f) "."))
+         (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
          (server-mods (if (eq? mode 'ffi)
                         '()
-                        (%resolve-server-lib-modules srcdir full-scan?)))
+                        (%resolve-server-lib-modules srcdir libdir full-scan?)))
          (_guard      (unless (eq? mode 'ffi)
-                        (assert-no-server-umbrella-ffi-imports! srcdir server-mods)))
-         (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
+                        (assert-no-server-umbrella-ffi-imports! srcdir server-mods)
+                        (%prune-stale-kernel-codegen-artifacts! libdir server-mods)))
          (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
          (deps-file   (or (getenv "KONTINUUM_SMP_BUILD_DEPS" #f)
                           (string-append libdir "/smp-serve-build-deps")))

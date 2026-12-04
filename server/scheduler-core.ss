@@ -37,41 +37,12 @@
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/rollback-engine
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
-        :tao3k/kontinuum/compiler/ascent-scheduler/admission)
+        :tao3k/kontinuum/server/scheduler-admission
+        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export compute-idle-coalesce-target
         compute-idle-coalesce-wait-s
         scheduler-loop!)
-
-;;; Stage XX: Target burst size for bounded idle-wakeup micro-coalescing.
-;;; Tight decoupled-SSM envelopes (`<= 4700 MiB`, e.g. 4.5 GB) match the `R=2`
-;;; admission gate so `R=2` bursts exit the instant request #2 arrives; wider
-;;; envelopes wait for up to `4` concurrent requests (`16x32` CLUT AMX).
-(def (compute-idle-coalesce-target (budget-mb : :fixnum) (max-batch : :fixnum))
-  => :fixnum
-  (let ((cap (if (and (fx> budget-mb 0) (fx<= budget-mb 4700)) 2 4)))
-    (fxmax 1 (fxmin max-batch cap))))
-
-;;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalesce wait (seconds).
-;;; Returns `0.0` unless a decoupled-SSM scheduler is idle (`n-active == 0`) with
-;;; `1 <= n-pending < target-batch`, not shutting down, and `remaining-s > 0.0`.
-;;; Strictly clamped to `[0.0, 0.008]` (8 ms max, zero `thread-sleep!`, deadlock-free).
-(def (compute-idle-coalesce-wait-s (ssm-decoupled? : :boolean)
-                                   (n-active : :fixnum)
-                                   (n-pending : :fixnum)
-                                   (target-batch : :fixnum)
-                                   (shutting-down? : :boolean)
-                                   (remaining-s : :flonum))
-  => :flonum
-  (if (and ssm-decoupled?
-           (fx= n-active 0)
-           (fx>= n-pending 1)
-           (fx< n-pending target-batch)
-           (not shutting-down?)
-           (> remaining-s 0.0))
-    (if (> remaining-s 0.008) 0.008 remaining-s)
-    0.0))
 
 (def (scheduler-loop! (st : server-state))
   => :void
@@ -102,26 +73,7 @@
             (when moe-tbl
               (moe-strata-live-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
             (set! reclaimed-since-active? #t)))
-        (when (fx> (memory-governor-budget-mb) 0)
-          ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
-          ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting
-          ;; under tight 4.5 GB caps (explicit /v1/sessions/clear & shutdown still clear it).
-          (memory-governor-tick! s active (now-ms)
-            (lambda (st force?) (sweep-expired-sessions! st force? #f))))
-        ;; Stage XI-A: Closed-loop POO Online Self-Tuning + Live SRFI-226 Hard-Watermark Preemption.
-        (let ((plvl (memory-governor-pressure-code)))
-          (online-profile-tuner-tick! s active (now-ms) (has-active-vm-programs? s))
-          (cond
-           ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
-            (set! active (preempt-low-priority-reqs-on-pressure! active plvl)))
-           ((and (fx< plvl 2) (fx> (online-tuner-preempted-count) 0))
-            (set! active (resume-preempted-reqs-if-headroom! active plvl)))
-           ((and (null? active) (fx< plvl 3) (fx> (online-tuner-preempted-count) 0)
-                 (not (server-shutting-down?)))
-            ;; Forward-progress anchor guarantee: once the active anchor finishes under
-            ;; sustained non-critical `hard` pressure (plvl=2), resume 1 suspended request
-            ;; so it completes and releases its pinned KV/SSM slabs (no |active|=0 deadlock).
-            (set! active (resume-preempted-reqs-if-headroom! active 1 1)))))
+        (set! active (scheduler-governor-and-preemption-tick! s active))
         ;; 1. Admit pending requests (wait on condvar if completely idle)
         (mutex-lock! s.q-mutex)
         (when (and (null? active)
@@ -211,33 +163,7 @@
               s.pending-reqs)
             (set! s.pending-reqs '()))
           (let* ((now (now-ms))
-                 (pending-ordered
-                  (if (and (pair? s.pending-reqs) (pair? (cdr s.pending-reqs)))
-                    (let* ((pvec-reqs (list->vector s.pending-reqs))
-                           (n-p (vector-length pvec-reqs))
-                           (cands
-                            (let lp ((i 0 :- :fixnum) (acc '() :- :list))
-                              (if (fx>= i n-p)
-                                (reverse acc)
-                                (using (rr (vector-ref pvec-reqs i) :- gen-req)
-                                  (let* ((warm-p
-                                          (cond
-                                           ((fx> rr.spine-tok-len 0) rr.spine-tok-len)
-                                           ((and rr.session-id (hash-get s.session-seqs rr.session-id))
-                                            (fxquotient rr.plen 2))
-                                           (else 0)))
-                                         (enq-ms (inexact->exact (floor (* rr.t-enqueue-s 1000.0)))))
-                                    (lp (fx+ i 1)
-                                        (cons (make-admission-candidate
-                                                i rr.enqueue-seq enq-ms rr.deadline-ms
-                                                (fx+ rr.plen rr.max-tokens) warm-p rr.priority-boost)
-                                              acc))))))))
-                      (let-values (((ord reord urg) (ascent-order-pending-candidates cands now)))
-                        (record-ascent-admission-stats! reord urg)
-                        (map (lambda ((c :- admission-candidate))
-                               (vector-ref pvec-reqs (admission-candidate-req-idx c)))
-                             ord)))
-                    s.pending-reqs))
+                 (pending-ordered (scheduler-order-pending-requests s now))
                  (still-pending '()))
             (for-each
               (lambda ((r :- gen-req))
@@ -658,7 +584,6 @@
                             (using (r (vector-ref wv 0) :- gen-req)
                               (let* ((first-step? (vector-ref wv 1))
                                      (step-bs (vector-ref wv 2))
-                                     (contract r.contract)
                                      (pslot (if use-smp-sample? (s32vector-ref smp-row-slot idx) -1)))
                                 (let-values (((nt lp-entry)
                                               (cond
@@ -678,124 +603,9 @@
                                                    s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step))
                                                 (else
                                                  (values (c-kont-batch-result-token s.bctx idx) #f)))))
-                                  (set! r.decode-ms (+ r.decode-ms dc-ms))
-                                  (set! r.spec-passes (fx+ r.spec-passes 1))
-                                  (when first-step?
-                                    (set! r.prefill-pos r.plen)
-                                    (maybe-pin-radix-ttl! s r))
-                                  (when r.in-repair?
-                                    (set! r.recompute-toks (fx+ r.recompute-toks 1)))
-                                  (cond
-                                   ((req-cancelled-now? r)
-                                    (set! active (remove-eq r active))
-                                    (finish-req! s r 'cancelled))
-                                   ((fx< nt 0)
-                                    ;; Unsatisfiable constraint intersection (empty bitset -> argmax -1):
-                                    ;; fail closed immediately without pushing -1 or feeding OOB token to GPU.
-                                    (when contract
-                                      (discard-sse-buf! s r)
-                                      (set! r.accepted? #f))
-                                    (set! active (remove-eq r active))
-                                    (finish-req! s r 'constraint_unsat))
-                                   ((fx= nt eos)
-                                    (if contract
-                                      (let* ((t-c0 (now-s))
-                                             (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                             (vres (validate-clause-full! s r txt)))
-                                        (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
-                                        (if (car vres)
-                                          (begin
-                                            (flush-sse-buf! r)
-                                            (set! r.accepted? #t)
-                                            (set! active (remove-eq r active))
-                                            (finish-req! s r 'stop))
-                                          (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                            (unless (trigger-plan-rollback! s r (cdr vres))
-                                              (set! active (remove-eq r active))
-                                              (finish-req! s r 'oom))
-                                            (begin
-                                              (discard-sse-buf! s r)
-                                              (set! r.accepted? #f)
-                                              (set! active (remove-eq r active))
-                                              (finish-req! s r 'stop)))))
-                                      (begin
-                                        (set! active (remove-eq r active))
-                                        (finish-req! s r 'stop))))
-                                   (else
-                                    (when r.verify-logits?
-                                      (set! r.logits-chain
-                                            (fnv64-chain r.logits-chain
-                                                         (c-kont-engine-batch-logits-fnv64 s.engine idx))))
-                                    (set! r.gen-ids (cons nt r.gen-ids))
-                                    (when lp-entry
-                                      (set! r.logprob-entries (cons lp-entry r.logprob-entries)))
-                                    (set! r.last-tok nt)
-                                    (set! r.decode-step (fx+ r.decode-step 1))
-                                    (advance-req-dfa! s r nt)
-                                    (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                           (hit-stop? (and (pair? r.stop-seqs)
-                                                           (find-earliest-stop-index
-                                                             (decode-token-list s.tok (reverse r.gen-ids))
-                                                             r.stop-seqs)
-                                                           #t))
-                                           (piece (and contract
-                                                       (c-kont-tok-decode-piece s.tok nt))))
-                                      (unless (or contract hit-len? hit-stop?)
-                                        (maybe-publish-stream-chunk! r))
-                                      (when r.stream?
-                                        (if contract
-                                          ;; Transactional SSE: buffer tentative piece until commit boundary!
-                                          (when piece (set! r.sse-buf (cons piece r.sse-buf)))
-                                          ;; P4 True-SMP Zero-Bubble offload: decode & dispatch on worker core!
-                                          (smp-post-emit-token! s r nt)))
-                                      ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
-                                      (when (and contract piece (plan-contract-use-live-facts? contract)
-                                                 (or (string-contains? piece "\"")
-                                                     (string-contains? piece ",")
-                                                     (string-contains? piece "}")
-                                                     (string-contains? piece "\n")))
-                                        (let ((recent-txt (decode-token-list s.tok (take-recent-ids r.gen-ids 12))))
-                                          (for-each
-                                            (lambda ((qid :- :string))
-                                              (when (fact-store-get s.facts qid)
-                                                (bind-req-fact-dep! s r qid)))
-                                            (extract-quote-ids recent-txt))))
-                                      (cond
-                                       ((and contract (or hit-len? hit-stop?
-                                                          (and (fx>= r.decode-step 4)
-                                                               piece
-                                                               (clause-boundary-piece? piece))))
-                                        (let* ((t-c0 (now-s))
-                                               (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                               (vres (validate-clause-full! s r txt)))
-                                          (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
-                                          (cond
-                                           ((not (car vres))
-                                            (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                              (unless (trigger-plan-rollback! s r (cdr vres))
-                                                (set! active (remove-eq r active))
-                                                (finish-req! s r 'oom))
-                                              (when (or hit-len? hit-stop?)
-                                                (discard-sse-buf! s r)
-                                                (set! r.accepted? #f)
-                                                (set! active (remove-eq r active))
-                                                (finish-req! s r (if hit-stop? 'stop 'length)))))
-                                           (else
-                                            (flush-sse-buf! r)
-                                            (fact-store-unbind-req! s.facts r.id)
-                                            (bind-contract-watch-facts! s r)
-                                            (save-clause-checkpoint!
-                                              s r (fx+ r.plen r.decode-step -1) nt (length active))
-                                            (when (or hit-len? hit-stop?)
-                                              (set! r.accepted? #t)
-                                              (set! active (remove-eq r active))
-                                              (finish-req! s r (if hit-stop? 'stop 'length)))))))
-                                       (hit-stop?
-                                        (set! active (remove-eq r active))
-                                        (finish-req! s r 'stop))
-                                       (hit-len?
-                                        (set! active (remove-eq r active))
-                                        (finish-req! s r 'length))))))))))
+                                  (set! active
+                                        (scheduler-apply-decode-result!
+                                          s r idx nt lp-entry dc-ms first-step? eos active))))))
                           (res-loop (fx+ idx 1) (cdr ws))))))))))))
               (set! moe-completed? #t))
             (lambda ()
