@@ -95,6 +95,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_ptq1_s18_amx_gemm_clut_staged[3];
     id<MTLComputePipelineState> pso_ptq1_s18_amx_swiglu_clut_staged[2];
     id<MTLComputePipelineState> pso_ptq1_s18_b1_nr4_staged[3];
+    /* Stage XX: POO/MOP Method-Combination Fast PTQ1_0 Pareto KDT PSOs (slots 109..114) */
+    id<MTLComputePipelineState> pso_ptq1_x3_fast_staged[6];
     id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
     id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
     id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
@@ -187,6 +189,7 @@ typedef struct {
     id<MTLComputePipelineState> base_pso_ptq1_s18_amx_gemm_clut[3];
     id<MTLComputePipelineState> base_pso_ptq1_s18_amx_swiglu_clut[2];
     id<MTLComputePipelineState> base_pso_ptq1_s18_b1_nr4[3];
+    id<MTLComputePipelineState> base_pso_ptq1_x3_fast[6];
     os_unfair_lock              pso_swap_lock;
     char                        dev_name[128];
     int32_t                     unified_memory;
@@ -283,6 +286,11 @@ static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_b1_nr4(
                                                                                 uint32_t idx,
                                                                                 id<MTLComputePipelineState> fallback) {
     return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_b1_nr4_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_x3_fast(kont_metal_runtime_t *rt,
+                                                                             uint32_t idx,
+                                                                             id<MTLComputePipelineState> fallback) {
+    return (idx < 6u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_x3_fast_staged[idx], fallback) : fallback;
 }
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;

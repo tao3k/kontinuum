@@ -24,7 +24,8 @@
 (import :std/control
         :std/sync/atomic
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler

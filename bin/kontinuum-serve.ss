@@ -16,7 +16,10 @@
         :std/os/signal-handler
         :std/net/http/server
         :std/time/timeout
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store

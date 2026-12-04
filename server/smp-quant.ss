@@ -15,7 +15,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-verify)
 
 (export smp-parallel-quant-mxfp4-rows!
         smp-parallel-dequant-rows-f32!

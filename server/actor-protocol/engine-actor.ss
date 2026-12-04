@@ -21,7 +21,8 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair

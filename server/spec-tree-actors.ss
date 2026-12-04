@@ -16,7 +16,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/actor
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/effect-handlers)
 
 (export +spec-tree-max-nodes+ +spec-tree-max-depth+

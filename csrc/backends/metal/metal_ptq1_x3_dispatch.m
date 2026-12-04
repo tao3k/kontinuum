@@ -224,7 +224,9 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         (b_pad_f16 >= (int)B || kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
         const int is_bm8 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8 && x3->gemm_bm8 != nil);
-        id<MTLComputePipelineState> pso = is_bm8 ? x3->gemm_bm8 : x3->gemm_bm4;
+        id<MTLComputePipelineState> pso = is_bm8
+            ? kont_metal_active_pso_ptq1_x3_fast(rt, 1u, x3->gemm_bm8)
+            : kont_metal_active_pso_ptq1_x3_fast(rt, 0u, x3->gemm_bm4);
         if (pso) {
             const uint32_t bm = is_bm8 ? 8u : 4u;
             const uint32_t rn = is_bm8 ? 8u : 16u;
@@ -244,7 +246,7 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
         int pad_ready = (b_pad_f16 >= (int)need_pad && ((uint32_t)b_pad_f16 & 63u) == 0u)
                       ? b_pad_f16 : kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, K, deterministic_gemm);
         if (pad_ready >= (int)need_pad) {
-            [enc setComputePipelineState:x3->amx_gemm_64x64];
+            [enc setComputePipelineState:kont_metal_active_pso_ptq1_x3_fast(rt, 5u, x3->amx_gemm_64x64)];
             [enc setBuffer:mc->buf_A_f16 offset:0                 atIndex:0];
             [enc setBuffer:rawW          offset:(NSUInteger)w_off atIndex:1];
             [enc setBuffer:bufC          offset:0                 atIndex:2];
@@ -352,7 +354,9 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, H)) {
         const int is_bm8 = (sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8 && x3->swiglu_bm8 != nil);
-        id<MTLComputePipelineState> pso = is_bm8 ? x3->swiglu_bm8 : x3->swiglu_bm4;
+        id<MTLComputePipelineState> pso = is_bm8
+            ? kont_metal_active_pso_ptq1_x3_fast(rt, 3u, x3->swiglu_bm8)
+            : kont_metal_active_pso_ptq1_x3_fast(rt, 2u, x3->swiglu_bm4);
         if (pso) {
             const uint32_t bm = is_bm8 ? 8u : 4u;
             const uint32_t rn = is_bm8 ? 4u : 8u;
@@ -373,7 +377,7 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
         const uint32_t need_pad = (B + 63u) & ~63u;
         int pad_ready = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm);
         if (pad_ready >= (int)need_pad) {
-            [enc setComputePipelineState:x3->amx_swiglu_64x32];
+            [enc setComputePipelineState:kont_metal_active_pso_ptq1_x3_fast(rt, 4u, x3->amx_swiglu_64x32)];
             [enc setBuffer:mc->buf_A_f16 offset:0                  atIndex:0];
             [enc setBuffer:rg            offset:(NSUInteger)wg_off atIndex:1];
             [enc setBuffer:ru            offset:(NSUInteger)wu_off atIndex:2];

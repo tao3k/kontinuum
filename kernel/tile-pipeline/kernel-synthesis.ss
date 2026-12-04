@@ -16,7 +16,8 @@
         "./qwen35-ops-ast.ss"
         "./ptq1-amx-ast.ss"
         "./ptq1-s18-roofline-ast.ss"
-        "./kernels.ss")
+        "./kernels.ss"
+        "./kernel-pipeline.ss")
 
 (export +kernel-synthesis-methods-loaded+)
 
@@ -121,6 +122,10 @@
 (.defmethod (synthesize-gpu-kernel
               (kernel (prototype Qwen35SigmoidGate.)) target &key ((dim: dim) 5120) ((bm: _bm) 0))
   (%gpu-kernel->staged-msl (stage-gpu-qwen35-sigmoid-gate-0ulp (.@ target target-id) dim)))
+
+(.defmethod (synthesize-gpu-kernel
+              (kernel (prototype AssembledGpuKernel.)) target &key ((dim: dim) 5120) ((bm: _bm) 0))
+  (assemble-gpu-kernel kernel target dim))
 
 (.defmethod (synthesize-gpu-kernel
               (kernel (prototype Qwen35GdnVPerm.)) target &key ((dim: dim) 5120) ((bm: _bm) 0))

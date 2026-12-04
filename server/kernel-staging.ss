@@ -12,7 +12,8 @@
 ;;;   qualifies promotable kernels in isolated OS subprocess `kontinuum-metal-eval-worker`,
 ;;;   and atomically promotes certified 0-ULP PSOs.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/csrc/ffi-platform
+ :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
@@ -23,6 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/qwen35-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/ptq1-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/ptq1-s18-roofline-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-fast-ast
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
@@ -103,7 +105,14 @@
   (ptq1-amx-swiglu-32x32-clut (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-swiglu 32 dim))
   (ptq1-b1-gemv-nr4          (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-gemv dim))
   (ptq1-b1-swiglu-nr4        (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-swiglu dim))
-  (ptq1-b1-multi-nr4         (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-multi dim)))
+  (ptq1-b1-multi-nr4         (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-multi dim))
+  ;; Stage XX: 6 Fast Raw PTQ1_0 Pareto KDT kernels (slots 109..114, 100% shaders_ptq1_x3_fast.h closure)
+  (ptq1-gemm-bm4-tglut-nr4   (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-gemm-bm 4 4 #t dim))
+  (ptq1-gemm-bm8-tglut-nr2   (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-gemm-bm 8 2 #f dim))
+  (ptq1-swiglu-bm4-tglut-nr2 (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-swiglu-bm 4 2 #t dim))
+  (ptq1-swiglu-bm8-tglut-nr1 (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-swiglu-bm 8 1 #f dim))
+  (ptq1-amx-swiglu-64x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-64x32-swiglu dim))
+  (ptq1-amx-gemm-64x64       (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-64x64-gemm dim)))
 
 (def (%resolve-spec-dim (role : :symbol) (geom : :list)) => :fixnum
   (let ((p (assq role geom)))

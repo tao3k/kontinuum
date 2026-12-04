@@ -22,7 +22,10 @@
 ;;; Strictly ZERO `:clan/poo/*` and ZERO `Any`/`:t` types.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/csrc/ffi-verify
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
         :tao3k/kontinuum/server/smp-executor

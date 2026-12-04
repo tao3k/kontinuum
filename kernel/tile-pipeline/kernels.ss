@@ -69,9 +69,19 @@
         lower-gpu-kernel->spec lower-gpu-kernel->spec$clos-generic
         synthesize-gpu-kernel synthesize-gpu-kernel$clos-generic
         compose-tile-kernel
-        ;; Kernel Prototype Hierarchy
+        ;; Kernel Prototype Hierarchy & C4 Mixins
         GpuKernel.
         TileComposedKernel.
+        AssembledGpuKernel.
+        Ptq1TgLutMixin.
+        SingleWeightMixin.
+        DualWeightSwiGLUMixin.
+        SimdLaneMixin.
+        AmxWarpMixin.
+        Ptq1SimdBmKernel.
+        Ptq1SimdBmGemmKernel.
+        Ptq1SimdBmSwiGLUKernel.
+        Ptq1Amx64Kernel.
         DirectMslKernel.
         CrossBackendGpuKernel.
         Ptq1AmxKernel.
@@ -80,7 +90,7 @@
         Ptq1ClutSwiGLU.
         Ptq1B1Nr4Kernel.
         SsmGqa0UlpKernel.
-        ;; Concrete Kernels (19 promoted POO kernels)
+        ;; Concrete Kernels (24 promoted POO kernels)
         Ptq1Amx8x32Gemm.
         Ptq1Amx16x32Gemm.
         Ptq1Amx24x32Gemm.
@@ -95,6 +105,12 @@
         Ptq1B1GemvNr4.
         Ptq1B1SwiGLUNr4.
         Ptq1B1MultiNr4.
+        Ptq1FastGemmBm4Nr4.
+        Ptq1FastGemmBm8Nr2.
+        Ptq1FastSwiGLUBm4Nr2.
+        Ptq1FastSwiGLUBm8Nr1.
+        Ptq1Amx64x32SwiGLU.
+        Ptq1Amx64x64Gemm.
         SsmF32AbBm8.
         SsmConv1dD4Par.
         Qwen35SplitQg.
@@ -102,6 +118,7 @@
         Qwen35GdnVPerm.
         +ptq1-amx-kernels+
         +ptq1-s18-roofline-kernels+
+        +ptq1-x3-fast-kernels+
         +ssm-gqa-kernels+
         +all-gpu-kernels+)
 
@@ -359,6 +376,33 @@
 (def-gpu-kernel DirectMslKernel.       (@ GpuKernel.))
 (def-gpu-kernel CrossBackendGpuKernel. (@ GpuKernel.))
 
+;; ── C4 Mixins for Composable Method-Combination GPU Kernel Pipeline ──
+(def-gpu-kernel AssembledGpuKernel. (@ GpuKernel.)
+  min-dim: 128 dim-align: 128 require-0ulp?: #f threads-per-tg: 128 fn-prefix: "")
+
+(def-gpu-kernel Ptq1TgLutMixin.        (@ AssembledGpuKernel.))
+(def-gpu-kernel SingleWeightMixin.     (@ AssembledGpuKernel.) dual-weight?: #f)
+(def-gpu-kernel DualWeightSwiGLUMixin. (@ AssembledGpuKernel.) dual-weight?: #t)
+(def-gpu-kernel SimdLaneMixin.         (@ AssembledGpuKernel.))
+(def-gpu-kernel AmxWarpMixin.          (@ AssembledGpuKernel.))
+
+(def-gpu-kernel Ptq1SimdBmKernel. (@ Ptq1TgLutMixin.)
+  default-bm: 4
+  nr-rows: 4
+  use-h2?: #t
+  dual-weight?: #f
+  op-key: (string->symbol
+            (string-append "ptq1-" (if dual-weight? "swiglu" "gemm")
+                           "-bm" (number->string default-bm)
+                           "-tglut-nr" (number->string nr-rows)))
+  fn-prefix: (string-append "kont_ast_ptq1_" (if dual-weight? "fused_swiglu" "gemm")
+                            "_bm" (number->string default-bm)
+                            "_tglut_4sg_nr" (number->string nr-rows)))
+
+(def-gpu-kernel Ptq1SimdBmGemmKernel.   (@ SimdLaneMixin. SingleWeightMixin. Ptq1SimdBmKernel.))
+(def-gpu-kernel Ptq1SimdBmSwiGLUKernel. (@ SimdLaneMixin. DualWeightSwiGLUMixin. Ptq1SimdBmKernel.))
+(def-gpu-kernel Ptq1Amx64Kernel.        (@ Ptq1TgLutMixin.) default-bm: 64)
+
 ;; Open Single-Dispatch Generics on `GpuKernel.` Hierarchy
 (.defgeneric validate-gpu-kernel! (kernel))
 (.defgeneric lower-gpu-kernel->spec (kernel))
@@ -437,6 +481,16 @@
 (def-gpu-kernel Ptq1B1SwiGLUNr4. (@ Ptq1B1Nr4Kernel.) op-key: 'ptq1-b1-swiglu-nr4)
 (def-gpu-kernel Ptq1B1MultiNr4.  (@ Ptq1B1Nr4Kernel.) op-key: 'ptq1-b1-multi-nr4)
 
+;; ── Family B3: Stage XX MOP-Pipeline Fast PTQ1_0 Pareto KDT (slots 109..114) ──
+(def-gpu-kernel Ptq1FastGemmBm4Nr4.   (@ Ptq1SimdBmGemmKernel.)   default-bm: 4 nr-rows: 4 use-h2?: #t)
+(def-gpu-kernel Ptq1FastGemmBm8Nr2.   (@ Ptq1SimdBmGemmKernel.)   default-bm: 8 nr-rows: 2 use-h2?: #f)
+(def-gpu-kernel Ptq1FastSwiGLUBm4Nr2. (@ Ptq1SimdBmSwiGLUKernel.) default-bm: 4 nr-rows: 2 use-h2?: #t)
+(def-gpu-kernel Ptq1FastSwiGLUBm8Nr1. (@ Ptq1SimdBmSwiGLUKernel.) default-bm: 8 nr-rows: 1 use-h2?: #f)
+(def-gpu-kernel Ptq1Amx64x32SwiGLU.   (@ AmxWarpMixin. DualWeightSwiGLUMixin. Ptq1Amx64Kernel.)
+  op-key: 'ptq1-amx-swiglu-64x32 fn-prefix: "kont_ast_ptq1_amx_fused_swiglu_64x32_tglut_dirA")
+(def-gpu-kernel Ptq1Amx64x64Gemm.     (@ AmxWarpMixin. SingleWeightMixin. Ptq1Amx64Kernel.)
+  op-key: 'ptq1-amx-gemm-64x64 threads-per-tg: 256 fn-prefix: "kont_ast_ptq1_amx_64x64_tglut_dirA")
+
 ;; ── Family C: Strict Audit0ULP Hybrid-SSM & Cross-Backend Qwen3.5 (Metal + CUDA) ──
 (def-gpu-kernel SsmGqa0UlpKernel. (@ GpuKernel.) require-0ulp?: #t promotable?: #t)
 
@@ -457,9 +511,15 @@
         Ptq1Amx16x32ClutSwiGLU. Ptq1Amx32x32ClutSwiGLU.
         Ptq1B1GemvNr4. Ptq1B1SwiGLUNr4. Ptq1B1MultiNr4.))
 
+(def +ptq1-x3-fast-kernels+
+  (list Ptq1FastGemmBm4Nr4. Ptq1FastGemmBm8Nr2.
+        Ptq1FastSwiGLUBm4Nr2. Ptq1FastSwiGLUBm8Nr1.
+        Ptq1Amx64x32SwiGLU. Ptq1Amx64x64Gemm.))
+
 (def +ssm-gqa-kernels+
   (list SsmF32AbBm8. SsmConv1dD4Par.
         Qwen35SplitQg. Qwen35SigmoidGate. Qwen35GdnVPerm.))
 
 (def +all-gpu-kernels+
-  (append +ssm-gqa-kernels+ +ptq1-amx-kernels+ +ptq1-s18-roofline-kernels+))
+  (append +ssm-gqa-kernels+ +ptq1-amx-kernels+
+          +ptq1-s18-roofline-kernels+ +ptq1-x3-fast-kernels+))

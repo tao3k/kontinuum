@@ -26,7 +26,9 @@
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/smp-prep-batch
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-verify)
 
 (export smp-prep-runtime-kind
         smp-adaptive-worker-count

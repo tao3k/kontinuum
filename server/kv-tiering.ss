@@ -26,7 +26,7 @@
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types

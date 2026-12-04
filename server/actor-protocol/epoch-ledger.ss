@@ -15,7 +15,7 @@
 ;;;      `write + fsync + atomic rename + parent-dir fsync` in `arena_disk.c`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-arena)
 
 (export (struct-out coordinator-epoch-ledger)
         epoch-ledger-open-and-advance!

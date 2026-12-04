@@ -23,7 +23,9 @@
 ;;; Strictly ZERO `:clan/poo/*`, ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types)

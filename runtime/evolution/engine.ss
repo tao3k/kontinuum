@@ -24,7 +24,8 @@
                  agentic-ai-lab-evidence-calibrate)
         "./atomic.ss"
         "../evidence/store.ss"
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-platform
+        (only-in :tao3k/kontinuum/csrc/ffi-engine c-kont-metal-available))
 
 (export (struct-out evolution-epoch-handle)
         (struct-out evolution-engine)

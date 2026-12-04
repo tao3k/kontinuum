@@ -23,7 +23,8 @@
 ;;;        semantic suffix repair with exact `live_cow_slabs == slabs_before`.
 
 (import :std/control
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/kv-scope

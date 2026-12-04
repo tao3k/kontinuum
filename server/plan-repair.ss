@@ -9,7 +9,8 @@
 ;;;   C11 FFI vocab-bitset masking and OpenAI repair receipt builder.
 ;;;   Strictly ZERO `Any` types.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/csrc/ffi-arena
+ :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator)
 
 (export (struct-out plan-contract)

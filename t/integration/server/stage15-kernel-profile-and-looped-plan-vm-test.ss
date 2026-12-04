@@ -407,7 +407,20 @@
                 (check (hash-get s-s18 "promoted") => 7)
                 (check (hash-get s-s18 "rejected") => 0)
                 (check (c-kont-metal-pso-generation) => 18))
-              ;; 4. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
+              ;; 4. Promote all 6 Stage XX Fast PTQ1_0 Pareto KDT kernels (slots 109..114, 100% shaders_ptq1_x3_fast.h!)
+              (let ((s-fast (stage-and-promote-kernel-profile!
+                              +kernel-profile-apple8-ptq1-x3-fast+
+                              evo
+                              '((hidden . 5120))
+                              #t
+                              cache-dir
+                              0
+                              "metal")))
+                (check (hash-get s-fast "synthesized") => 6)
+                (check (hash-get s-fast "promoted") => 6)
+                (check (hash-get s-fast "rejected") => 0)
+                (check (c-kont-metal-pso-generation) => 24))
+              ;; 5. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
               (let* ((bad-src
                        (string-append
                          "#include <metal_stdlib>\nusing namespace metal;\n"
@@ -416,8 +429,8 @@
                          " if (gid < c) x[gid] = x[gid] * 2.0f + g[gid] * 0.0f; }\n"))
                      (rc (c-kont-metal-eval-candidate-0ulp "qwen35_sigmoid_gate_0ulp" bad-src "bad_sig" 256 4)))
                 (check rc => 0)
-                (check (c-kont-metal-pso-generation) => 18))
-              ;; 5. Genesis rollback resets all 18 newly promoted PSOs cleanly
+                (check (c-kont-metal-pso-generation) => 24))
+              ;; 6. Genesis rollback resets all 24 newly promoted PSOs cleanly
               (c-kont-metal-rollback-psos)
               (check (c-kont-metal-pso-generation) => 0))
             (lambda ()

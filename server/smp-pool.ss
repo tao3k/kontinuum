@@ -21,7 +21,8 @@
 ;;; AOT True-SMP `dev/build-smp-serve.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-verify)
 
 (export (struct-out smp-worker-pool)
         create-smp-worker-pool

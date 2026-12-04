@@ -32,7 +32,8 @@
 (import :std/control
         :std/sync/atomic
         :std/sync/mutex-guard
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/fact-store

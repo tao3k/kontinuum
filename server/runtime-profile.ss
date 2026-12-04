@@ -12,7 +12,9 @@
 ;;;   governance floor, validates fail-closed, and exposes zero-alloc getters
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/csrc/ffi-arena
+ :tao3k/kontinuum/csrc/ffi-engine
+ :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon

@@ -12,7 +12,7 @@
         :std/log
         :std/encoding/json
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/route-contract)
 
 (export now-s

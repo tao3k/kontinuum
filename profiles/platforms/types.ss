@@ -25,6 +25,7 @@
                MacOSAppleSiliconSsmGqaKernelProfile.: [KernelProfileConfigType]
                MacOSAppleSiliconPtq1AmxKernelProfile.: [KernelProfileConfigType]
                MacOSAppleSiliconPtq1RooflineKernelProfile.: [KernelProfileConfigType]
+               MacOSAppleSiliconPtq1FastKernelProfile.: [KernelProfileConfigType]
                CudaSm89KernelProfile.: [KernelProfileConfigType]
                CudaSm90KernelProfile.: [KernelProfileConfigType])
        identity: 'profiles-platforms/scope

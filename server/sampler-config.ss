@@ -12,7 +12,7 @@
 ;;;   OpenAI `choices[k].logprobs` payloads.
 ;;; Strictly ZERO `Any` / `:t` types and ZERO Metal coupling.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json)
 
 (export (struct-out sampling-params)

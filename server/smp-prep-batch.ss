@@ -8,7 +8,7 @@
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/c4-graph-kv/core
         :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-verify)
 
 (export smp-parallel-hash-tensor-spans!
         smp-parallel-span-hash-waves-count

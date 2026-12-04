@@ -23,6 +23,7 @@
         +macos-apple-silicon-ssm-gqa-specs+
         +macos-apple-silicon-ptq1-amx-specs+
         +macos-apple-silicon-ptq1-s18-roofline-specs+
+        +macos-apple-silicon-ptq1-x3-fast-specs+
         +kernel-profile-apple8-base+
         +kernel-profile-apple8-gqa+
         +kernel-profile-apple8-hybrid-ssm+
@@ -30,7 +31,8 @@
         +kernel-profile-apple8-q2t+
         +kernel-profile-apple8-ssm-gqa+
         +kernel-profile-apple8-ptq1-amx+
-        +kernel-profile-apple8-ptq1-s18-roofline+)
+        +kernel-profile-apple8-ptq1-s18-roofline+
+        +kernel-profile-apple8-ptq1-x3-fast+)
 
 ;; Empirically verified Apple M2 Pro (Apple8) Metal dispatch rules:
 ;;   - Fused Gate+Up+SwiGLU (2.89 GiB across 64L): NR=1 BM=8 wins in BOTH regimes.
@@ -149,6 +151,15 @@
   (ptq1-b1-swiglu-nr4        hidden 128 128 1  #f #t)
   (ptq1-b1-multi-nr4         hidden 128 128 1  #f #t))
 
+;; Stage XX: Declarative POO-projected Fast Raw PTQ1_0 Pareto KDT specs (slots 109..114)
+(def-staged-kernel-specs +macos-apple-silicon-ptq1-x3-fast-specs+
+  (ptq1-gemm-bm4-tglut-nr4   hidden 128 128 4  #f #t)
+  (ptq1-gemm-bm8-tglut-nr2   hidden 128 128 8  #f #t)
+  (ptq1-swiglu-bm4-tglut-nr2 hidden 128 128 4  #f #t)
+  (ptq1-swiglu-bm8-tglut-nr1 hidden 128 128 8  #f #t)
+  (ptq1-amx-swiglu-64x32     hidden 128 128 64 #f #t)
+  (ptq1-amx-gemm-64x64       hidden 128 128 64 #f #t))
+
 (def +kernel-profile-apple8-base+
   (make-kernel-profile-desc
     'apple8-base 'apple-metal 'apple8-m2pro -1 'any
@@ -167,7 +178,8 @@
                          +macos-apple-silicon-q2t-specs+
                          +macos-apple-silicon-ssm-gqa-specs+
                          +macos-apple-silicon-ptq1-amx-specs+
-                         +macos-apple-silicon-ptq1-s18-roofline-specs+)
+                         +macos-apple-silicon-ptq1-s18-roofline-specs+
+                         +macos-apple-silicon-ptq1-x3-fast-specs+)
     state-kind: 2
     weight-dtype: 'ptq1_0))
 
@@ -207,6 +219,14 @@
   (overlay-kernel-profile
     +kernel-profile-apple8-base+ 'apple8-ptq1-s18-roofline
     replace-specs: +macos-apple-silicon-ptq1-s18-roofline-specs+
+    state-kind: 2
+    weight-dtype: 'ptq1_0
+    require-audit-0ulp?: #f))
+
+(def +kernel-profile-apple8-ptq1-x3-fast+
+  (overlay-kernel-profile
+    +kernel-profile-apple8-base+ 'apple8-ptq1-x3-fast
+    replace-specs: +macos-apple-silicon-ptq1-x3-fast-specs+
     state-kind: 2
     weight-dtype: 'ptq1_0
     require-audit-0ulp?: #f))

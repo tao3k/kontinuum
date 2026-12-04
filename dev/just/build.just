@@ -21,45 +21,72 @@ deps:
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
 # Build the modular audited C11 + pluggable backend native shared library
-# (per-file incremental + parallel across GERBIL_BUILD_CORES).
+# (per-file `-MMD -MF` header dependency tracking + content-addressed `.o` cache
+# under `.cache/cc-obj/` + transparent `ccache` + parallel across GERBIL_BUILD_CORES).
 [private]
 build-native-lib: prepare-store
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; rt="{{ native_runtime_dir }}"; lib="{{ native_lib_path }}"; jobs="{{ GERBIL_BUILD_CORES }}"; \
-    newest_hdr=""; \
-    for h in $(find "$root/csrc" -type f -name '*.h'); do \
-      if [ -z "$newest_hdr" ] || [ "$h" -nt "$newest_hdr" ]; then newest_hdr="$h"; fi; \
-    done; \
+    obj_cache="$root/.cache/cc-obj"; mkdir -p "$obj_cache"; \
+    cc_prefix=""; if command -v ccache >/dev/null 2>&1; then cc_prefix="ccache "; fi; \
     c_srcs=$(find {{ c_portable_dirs }} -name '*.c' | sort); \
     m_srcs=""; \
     if [ "$(uname -s)" = "Darwin" ]; then m_srcs=$(find csrc/backends/metal csrc/backends/linear -name '*.m' | sort); fi; \
+    dep_stale() { \
+      local src="$1" obj="$2" dep="$2.d"; \
+      if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ] || [ ! -f "$dep" ]; then return 0; fi; \
+      local hdrs; hdrs=$(tr '\n' ' ' < "$dep" | sed 's/\\ / /g; s/^[^:]*://'); \
+      for h in $hdrs; do \
+        if [ ! -f "$h" ] || [ "$h" -nt "$obj" ]; then return 0; fi; \
+      done; \
+      return 1; \
+    }; \
     need_c=""; need_m=""; objs=""; need_link=0; \
     for src in $c_srcs; do \
       rel="${src#csrc/}"; obj="$rt/$(echo "${rel%.c}" | tr '/' '_').o"; objs="${objs} ${obj}"; \
-      if [ ! -f "$obj" ] || [ "$root/$src" -nt "$obj" ] || { [ -n "$newest_hdr" ] && [ "$newest_hdr" -nt "$obj" ]; }; then \
+      if dep_stale "$root/$src" "$obj"; then \
         need_c="${need_c}${src}"$'\n'; need_link=1; \
       elif [ ! -f "$lib" ] || [ "$obj" -nt "$lib" ]; then need_link=1; fi; \
     done; \
     for msrc in $m_srcs; do \
       rel="${msrc#csrc/}"; mobj="$rt/$(echo "${rel%.m}" | tr '/' '_').o"; objs="${objs} ${mobj}"; \
-      if [ ! -f "$mobj" ] || [ "$root/$msrc" -nt "$mobj" ] || { [ -n "$newest_hdr" ] && [ "$newest_hdr" -nt "$mobj" ]; }; then \
+      if dep_stale "$root/$msrc" "$mobj"; then \
         need_m="${need_m}${msrc}"$'\n'; need_link=1; \
       elif [ ! -f "$lib" ] || [ "$mobj" -nt "$lib" ]; then need_link=1; fi; \
     done; \
     if [ "$(uname -s)" = "Darwin" ]; then \
       if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
         printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
-          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; \
-          cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
-            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
-            -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "${obj}"' _; \
+          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; dep="${obj}.d"; cache="'"$obj_cache"'"; \
+          flags="-O3 -std=c11 -Wall -Wextra -fPIC -I\"'"$root"'/csrc/include\" -I\"'"$root"'/csrc/core\" -I\"'"$root"'/csrc/tokenizers\" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL"; \
+          if [ -n "'"$cc_prefix"'" ]; then \
+            ccache cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
+          else \
+            key=$( (printf "c:%s\n" "$flags"; cc -E -P -std=c11 -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}") | shasum -a 256 | awk "{print \$1}" ); \
+            if [ -f "$cache/$key.o" ] && [ -f "$cache/$key.d" ]; then \
+              cp -f "$cache/$key.o" "$obj"; cp -f "$cache/$key.d" "$dep"; touch "$obj" "$dep"; \
+            else \
+              cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
+              cp -f "$obj" "$cache/$key.o.tmp.$$" && mv -f "$cache/$key.o.tmp.$$" "$cache/$key.o"; \
+              cp -f "$dep" "$cache/$key.d.tmp.$$" && mv -f "$cache/$key.d.tmp.$$" "$cache/$key.d"; \
+            fi; \
+          fi' _; \
       fi; \
       if [ -n "$(printf '%s' "$need_m" | sed '/^$/d')" ]; then \
         printf '%s' "$need_m" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
-          set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; \
-          cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
-            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" \
-            -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "${mobj}"' _; \
+          set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; dep="${mobj}.d"; cache="'"$obj_cache"'"; \
+          if [ -n "'"$cc_prefix"'" ]; then \
+            ccache cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+          else \
+            key=$( (printf "m:arc:O3\n"; cc -E -P -fobjc-arc -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}") | shasum -a 256 | awk "{print \$1}" ); \
+            if [ -f "$cache/$key.o" ] && [ -f "$cache/$key.d" ]; then \
+              cp -f "$cache/$key.o" "$mobj"; cp -f "$cache/$key.d" "$dep"; touch "$mobj" "$dep"; \
+            else \
+              cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+              cp -f "$mobj" "$cache/$key.o.tmp.$$" && mv -f "$cache/$key.o.tmp.$$" "$cache/$key.o"; \
+              cp -f "$dep" "$cache/$key.d.tmp.$$" && mv -f "$cache/$key.d.tmp.$$" "$cache/$key.d"; \
+            fi; \
+          fi' _; \
       fi; \
       if [ "$need_link" -eq 1 ] || [ ! -f "$lib" ]; then \
         {{ darwin_env }} cc -shared ${objs} \
@@ -74,8 +101,8 @@ build-native-lib: prepare-store
     else \
       if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
         printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
-          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; \
-          cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
+          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; dep="${obj}.d"; \
+          '"$cc_prefix"'cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -MMD -MF "$dep" -c \
             -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
             "'"$root"'/${src}" -o "${obj}"' _; \
       fi; \
