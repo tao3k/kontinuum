@@ -78,4 +78,18 @@ module ptq1_k64_pretrans_coalesced_spec_adversarial {
       cross_stream_overlap' = 0, ssm_spec_total_us' = 408000, ssm_spec_budget_us' = 390000,
     }).expect(not(invSsmRingCostAdmitted))
   }
+
+  // Mutant 7 (Stage XXI-2 High-W CopySpec): Fixed Stride-4 at W=63 (`L=64`) allocates
+  // 16 SSM ring slots (717 MiB > 512 MiB cap = 11 slots), overflowing `ring_cap_rows`!
+  // Adaptive Stride-8 reduces checkpoints to 8 slots (358.6 MiB <= 512 MiB).
+  run mutantFixedStride4OverflowAtW63Test = {
+    init.then(all {
+      req_audit' = req_audit, active_slot' = active_slot, active_sram' = active_sram,
+      active_0ulp' = active_0ulp, active_lat_us' = active_lat_us, baseline_lat_us' = baseline_lat_us,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = R_MAX, borrowed_slots' = 1,
+      ring_rows_used' = 16, ring_cap_rows' = 11,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 395000, ssm_spec_budget_us' = 440000,
+    }).expect(not(invSpecRingDisjointAndBounded))
+  }
 }

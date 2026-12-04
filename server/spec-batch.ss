@@ -16,6 +16,8 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
@@ -35,23 +37,24 @@
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
-(def *wave-max-reqs* 64)
-(def *wave-max-w* 15)
+(def *wave-max-reqs* +spec-alloc-max-reqs+)
+(def *wave-max-w* +spec-alloc-max-w+)
+(def *wave-max-stride* +spec-alloc-stride+)
 (def *shared-spec-wave* #f)
-(def *shared-draft-buf* (make-s32vector 16 0))
-(def *smp-wave-drafts* (make-s32vector (* 64 16) 0))
-(def *smp-wave-draft-lens* (make-s32vector 64 0))
-(def *shared-out-toks* (make-s32vector (* 64 16) 0))
-(def *shared-out-cnts* (make-u32vector 64 0))
-(def *shared-out-eff-w* (make-u32vector 64 0))
-(def *shared-out-hashes* (make-u64vector (* 64 16) 0))
-(def *shared-out-chosen-lps* (make-f64vector (* 64 16) 0.0))
-(def *shared-out-top-cnts* (make-s32vector (* 64 16) 0))
-(def *shared-out-top-ids* (make-s32vector (* 64 16 20) 0))
-(def *shared-out-top-lps* (make-f64vector (* 64 16 20) 0.0))
+(def *shared-draft-buf* (make-s32vector *wave-max-stride* 0))
+(def *smp-wave-drafts* (make-s32vector (* *wave-max-reqs* *wave-max-stride*) 0))
+(def *smp-wave-draft-lens* (make-s32vector *wave-max-reqs* 0))
+(def *shared-out-toks* (make-s32vector (* *wave-max-reqs* *wave-max-stride*) 0))
+(def *shared-out-cnts* (make-u32vector *wave-max-reqs* 0))
+(def *shared-out-eff-w* (make-u32vector *wave-max-reqs* 0))
+(def *shared-out-hashes* (make-u64vector (* *wave-max-reqs* *wave-max-stride*) 0))
+(def *shared-out-chosen-lps* (make-f64vector (* *wave-max-reqs* *wave-max-stride*) 0.0))
+(def *shared-out-top-cnts* (make-s32vector (* *wave-max-reqs* *wave-max-stride*) 0))
+(def *shared-out-top-ids* (make-s32vector (* *wave-max-reqs* *wave-max-stride* 20) 0))
+(def *shared-out-top-lps* (make-f64vector (* *wave-max-reqs* *wave-max-stride* 20) 0.0))
 (def *spec-coexec-cfg* (make-s32vector 9 0))
 (def *spec-coexec-f64* (make-f64vector 6 0.0))
-(def *spec-coexec-hist* (make-s32vector 512 0))
+(def *spec-coexec-hist* (make-s32vector +spec-alloc-hist-cap+ 0))
 (def *spec-empty-bias-ids*  (make-s32vector 0 0))
 (def *spec-empty-bias-vals* (make-f64vector 0 0.0))
 
@@ -238,7 +241,7 @@
           ;; on tiny O(1) bigram-hit waves that already finish in < 40 us inline).
           (let ((max-w-threads (if (fx>= total-hist-toks 8192) 4 1)))
             (smp-parallel-stage-spec-drafts!
-              jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 max-w-threads))))
+              jobs *smp-wave-drafts* *smp-wave-draft-lens* *wave-max-stride* 4 max-w-threads))))
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme True-SMP
@@ -319,13 +322,13 @@
                            (drafts-buf (cond (use-pre? staged-drafts)
                                              (use-smp? *smp-wave-drafts*)
                                              (else *shared-draft-buf*)))
-                           (drafts-off (cond (use-pre? (fx* staged-idx 16))
-                                             (use-smp? (fx* item-idx 16))
+                           (drafts-off (cond (use-pre? (fx* staged-idx *wave-max-stride*))
+                                             (use-smp? (fx* item-idx *wave-max-stride*))
                                              (else 0)))
                            ;; Copy non-pre-staged drafts into disjoint per-item slot in `*smp-wave-drafts*`
                            ;; so Scheme-owned Pass 1..3 verification reads strictly disjoint slices.
                            (smp-dbuf (if use-pre? staged-drafts *smp-wave-drafts*))
-                           (smp-doff (if use-pre? (fx* staged-idx 16) (fx* item-idx 16)))
+                           (smp-doff (if use-pre? (fx* staged-idx *wave-max-stride*) (fx* item-idx *wave-max-stride*)))
                            (_ (when (and (not use-pre?) (not use-smp?) (fx> dlen 0))
                                 (let cp ((k 0))
                                   (when (fx< k dlen)

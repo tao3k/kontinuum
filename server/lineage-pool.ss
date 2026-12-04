@@ -18,6 +18,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types)
@@ -395,7 +396,7 @@
                   ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)
                   ((and (string? em-raw) (string=? em-raw "off")) 0)
                   ((and (string? sw-raw) (string=? sw-raw "auto")) -1)
-                  ((and (real? sw-raw) (>= sw-raw 0)) (fxmin 15 (inexact->exact (floor sw-raw))))
+                  ((and (real? sw-raw) (>= sw-raw 0)) (fxmin +spec-alloc-max-w+ (inexact->exact (floor sw-raw))))
                   ((string=? def-em "auto") -1)
                   ((string=? def-em "ridge_cap") -2)
                   (else 0)))

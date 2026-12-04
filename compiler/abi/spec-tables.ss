@@ -15,7 +15,8 @@
 
 (export +dag-flag-specs+
         +model-prop-ffi-specs+
-        +program-custody-ffi-specs+)
+        +program-custody-ffi-specs+
+        +spec-limit-specs+)
 
 ;; Format: `(c-macro scheme-const bit-pos category comment)`
 ;; category ∈ '(default fast-only custody ownership)
@@ -93,3 +94,18 @@
      "kont_rollout_receipt_check"
      (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
      int32)))
+
+;; Single-source Speculation & CopySpec buffer-capacity ABI limits (ADR-0072).
+;; Shared across C11 (`csrc/include/kont_spec_limits_gen.h` via `dev/codegen/spec-gen.ss`)
+;; and Gerbil Scheme compile-time macros (`profiles/inference-profiles/spec-profile.ss`)
+;; so C static buffers and Scheme s32vector strides can NEVER drift apart.
+;; Format: `(c-macro scheme-const u32-val comment)`
+(def +spec-limit-specs+
+  '(("KONT_SPEC_ALLOC_MAX_W"       "+spec-alloc-max-w+"       63  "Max draft window W per request (64-row AMX tile = 1 + 63)")
+    ("KONT_SPEC_ALLOC_STRIDE"      "+spec-alloc-stride+"      64  "Flat per-request output/draft stride (MAX_W + 1)")
+    ("KONT_SPEC_ALLOC_MAX_REQS"    "+spec-alloc-max-reqs+"    64  "Max coalesced requests in one speculative wave")
+    ("KONT_SPEC_ALLOC_MAX_NGRAM"   "+spec-alloc-max-ngram+"   16  "Max deep suffix anchor length for CopySpec/Lineage lookup")
+    ("KONT_SPEC_ALLOC_TMP_MASKS"   "+spec-alloc-tmp-masks+"   256 "Bounded stack DFA mask intersection capacity per wave")
+    ("KONT_SPEC_ALLOC_HIST_CAP"    "+spec-alloc-hist-cap+"    512 "Sampler penalty history window capacity")
+    ("KONT_SPEC_ALLOC_HASH_PROBES" "+spec-alloc-hash-probes+" 128 "Max lineage bigram hash chain probes per lookup")
+    ("KONT_SPEC_ALLOC_OWN_SCANS"   "+spec-alloc-own-scans+"   256 "Max own-history suffix scan hits per lookup")))

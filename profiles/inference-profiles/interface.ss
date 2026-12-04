@@ -29,6 +29,20 @@
           HardwareConfig.: impl.HardwareConfig.
           KernelDispatchConfig.: impl.KernelDispatchConfig.
           KernelProfile.: impl.KernelProfile.
+          SpeculationProfile.: impl.SpeculationProfile.
+          GqaCodeEditSpecProfile.: impl.GqaCodeEditSpecProfile.
+          HybridSsmSpecProfile.: impl.HybridSsmSpecProfile.
+          TightMem4GBSpecProfile.: impl.TightMem4GBSpecProfile.
+          SpeculationProfileClass: impl.SpeculationProfileClass
+          HybridSsmSpecProfileClass: impl.HybridSsmSpecProfileClass
+          spec-profile-lowered: impl.spec-profile-lowered
+          spec-profile-admit: impl.spec-profile-admit
+          select-spec-profile-for-arch: impl.select-spec-profile-for-arch
+          admit-spec-profile-for-regime: impl.admit-spec-profile-for-regime
+          SpeculationConfig.: impl.SpeculationConfig.
+          GqaCodeEditSpecConfig.: impl.GqaCodeEditSpecConfig.
+          HybridSsmSpecConfig.: impl.HybridSsmSpecConfig.
+          TightMem4GBSpecConfig.: impl.TightMem4GBSpecConfig.
           ServingConfig.: impl.ServingConfig.
           ConcurrencyConfig.: impl.ConcurrencyConfig.
           MemoryEnvelopeConfig.: impl.MemoryEnvelopeConfig.
@@ -39,6 +53,7 @@
           validate-bundle: impl.validate-bundle
           explain-bundle: impl.explain-bundle
           lower-kernel-profile: impl.lower-kernel-profile
+          lower-spec-profile: impl.lower-spec-profile
           lower-bundle: impl.lower-bundle
           patch-bundle: impl.patch-bundle))
   features: (.o))

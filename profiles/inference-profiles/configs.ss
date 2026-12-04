@@ -11,17 +11,33 @@
 ;;;   slots that differ via `.mix` or `derive-config`, satisfy the contract,
 ;;;   and lower straight into zero-POO AOT `compiled-runtime-profile`.
 
-(import (only-in :clan/poo/object .def .o .@ .mix object<-alist)
-        (only-in :clan/poo/type element?)
+(import (only-in :clan/poo/object .def .o .@ .call .mix object<-alist)
+        (only-in :clan/poo/type define-type Type. element?)
+        (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
         (only-in :clan/poo/types/object-contract diagnose)
         "runtime-core.ss"
         "kernel-profile.ss"
+        "spec-profile.ss"
         "types.ss")
 
 (export ModelConfig.
         HardwareConfig.
         KernelDispatchConfig.
         KernelProfile.
+        SpeculationProfile.
+        GqaCodeEditSpecProfile.
+        HybridSsmSpecProfile.
+        TightMem4GBSpecProfile.
+        SpeculationProfileClass
+        HybridSsmSpecProfileClass
+        spec-profile-lowered
+        spec-profile-admit
+        select-spec-profile-for-arch
+        admit-spec-profile-for-regime
+        SpeculationConfig.
+        GqaCodeEditSpecConfig.
+        HybridSsmSpecConfig.
+        TightMem4GBSpecConfig.
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
@@ -32,6 +48,7 @@
         validate-bundle
         explain-bundle
         lower-kernel-profile
+        lower-spec-profile
         lower-bundle
         patch-bundle)
 
@@ -79,6 +96,142 @@
   staged-specs: '()
   require-audit-0ulp?: #t
   max-sram-bytes: 32768)
+
+;; Helper lowering validated SpeculationProfile. slots into zero-POO AOT `spec-policy-desc`.
+(def (lower-spec-profile-slots sp) => spec-policy-desc
+  (overlay-spec-policy
+    +spec-policy-gqa-code-edit+
+    (.@ sp profile-id)
+    max-w: (.@ sp max-w)
+    max-ngram: (.@ sp max-ngram)
+    min-ngram: (.@ sp min-ngram)
+    hash-probes: (.@ sp hash-probes)
+    own-scans: (.@ sp own-scans)
+    ssm-stride-low: (.@ sp ssm-stride-low)
+    ssm-stride-high: (.@ sp ssm-stride-high)
+    ssm-stride-thresh: (.@ sp ssm-stride-thresh)
+    ssm-ring-max-mib: (.@ sp ssm-ring-max-mib)
+    ssm-ring-write-ms-per-mb: (with-catch (lambda (_) 0.0) (lambda () (.@ sp ssm-ring-write-ms-per-mb)))
+    ssm-rollback-ms-per-mb: (with-catch (lambda (_) 0.0) (lambda () (.@ sp ssm-rollback-ms-per-mb)))
+    ssm-sync-ms: (with-catch (lambda (_) 0.0) (lambda () (.@ sp ssm-sync-ms)))
+    cohort-gate-pct: (.@ sp cohort-gate-pct)
+    cohort-hi-prob: (with-catch (lambda (_) 0.70) (lambda () (.@ sp cohort-hi-prob)))
+    allow-hetero-hijack?: (if (.@ sp allow-hetero-hijack?) 'true 'false)
+    w-candidates: (with-catch (lambda (_) '()) (lambda () (.@ sp w-candidates)))
+    deep-mlen-thresh: (with-catch (lambda (_) 8) (lambda () (.@ sp deep-mlen-thresh)))
+    deep-prior-weight: (with-catch (lambda (_) 0.85) (lambda () (.@ sp deep-prior-weight)))
+    normal-prior-weight: (with-catch (lambda (_) 0.60) (lambda () (.@ sp normal-prior-weight)))))
+
+;; Idiomatic POO Speculation Profile Prototype Hierarchy (ADR-0072 + poo-mop-coding-style.org):
+;;   - Native `(.def (Name @ Parent.) ...)` with self-bound method slots (`.validate`, `.lower`, `.admit`).
+;;   - Zero redundant wrapper macros; `=>` slot refinement preserves open recursion.
+;;   - `:clan/poo/mop` `.defgeneric`/`.defmethod` for single- and multi-arg dispatch + `.new/checked` admission.
+(.def (SpeculationProfile. self [])
+  profile-id: 'spec-gqa-code-edit
+  max-w: +spec-alloc-max-w+
+  max-ngram: +spec-alloc-max-ngram+
+  min-ngram: 2
+  hash-probes: +spec-alloc-hash-probes+
+  own-scans: +spec-alloc-own-scans+
+  ssm-stride-low: 1
+  ssm-stride-high: 1
+  ssm-stride-thresh: 32
+  ssm-ring-max-mib: 512
+  ssm-ring-write-ms-per-mb: 0.0
+  ssm-rollback-ms-per-mb: 0.0
+  ssm-sync-ms: 0.0
+  cohort-gate-pct: 0
+  cohort-hi-prob: 0.70
+  allow-hetero-hijack?: #t
+  w-candidates: '(2 4 6 10 15 24 32 48 63)
+  deep-mlen-thresh: 8
+  deep-prior-weight: 0.85
+  normal-prior-weight: 0.60
+  .validate: (lambda ()
+               (unless (element? SpeculationProfileContract self)
+                 (error "SpeculationProfileContract violation"
+                        (diagnose SpeculationProfileContract self)))
+               self)
+  .lower: (lambda ()
+            (.call self .validate)
+            (let ((pol (lower-spec-profile-slots self)))
+              (validate-spec-policy! pol 0)
+              pol))
+  .lowered: (.call self .lower)
+  .admit: (lambda (ssm-slot-bytes)
+            (.call self .validate)
+            (let ((pol (lower-spec-profile-slots self)))
+              (validate-spec-policy! pol ssm-slot-bytes)
+              pol)))
+
+(.def (GqaCodeEditSpecProfile. @ SpeculationProfile.)
+  profile-id: 'spec-gqa-code-edit)
+
+(.def (HybridSsmSpecProfile. @ SpeculationProfile.)
+  profile-id: 'spec-hybrid-ssm-27b
+  ssm-stride-low: 4
+  ssm-stride-high: 8
+  ssm-stride-thresh: 32
+  ssm-ring-max-mib: 512
+  ssm-ring-write-ms-per-mb: 0.024
+  ssm-rollback-ms-per-mb: 0.080
+  ssm-sync-ms: 10.0
+  cohort-gate-pct: 50
+  cohort-hi-prob: 0.70
+  allow-hetero-hijack?: #f)
+
+(.def (TightMem4GBSpecProfile. @ HybridSsmSpecProfile.)
+  profile-id: 'spec-tight-4gb
+  max-w: 15
+  ssm-ring-max-mib: 256
+  ;; Native POO `=>` slot refinement over inherited `w-candidates` using sibling `max-w`.
+  w-candidates: => (lambda (ws) (filter (lambda (w) (<= w max-w)) ws)))
+
+;; Construction-time contract-checked classes for `.new/checked` / `make-instance`.
+(define-type (SpeculationProfileClass @ Type.)
+  proto: SpeculationProfile.
+  .element?: (lambda (x) (element? SpeculationProfileContract x))
+  .validate: (lambda (x)
+               (if (element? SpeculationProfileContract x)
+                 x
+                 (error "SpeculationProfileContract violation"
+                        (diagnose SpeculationProfileContract x)))))
+
+(define-type (HybridSsmSpecProfileClass @ SpeculationProfileClass)
+  proto: HybridSsmSpecProfile.)
+
+;; Single-receiver `:clan/poo/mop` slot generics.
+(.defgeneric (spec-profile-lowered profile) slot: .lowered)
+(.defgeneric (spec-profile-admit profile ssm-slot-bytes) slot: .admit)
+
+;; Multi-argument CLOS `:clan/poo/mop` generics across `(arch-kind, profile)` and `(regime, profile, ssm-slot-bytes)`.
+(.defgeneric select-spec-profile-for-arch (arch-kind profile))
+(.defmethod (select-spec-profile-for-arch (arch-kind (eql 'gqa-dense))
+                                          (profile (prototype SpeculationProfile.)))
+  (.call profile .admit 0))
+(.defmethod (select-spec-profile-for-arch (arch-kind (eql 'hybrid-ssm))
+                                          (profile (prototype HybridSsmSpecProfile.)))
+  (.call profile .admit 44826624))
+(.defmethod (select-spec-profile-for-arch (arch-kind (eql 'hybrid-ssm))
+                                          (profile (prototype SpeculationProfile.)))
+  ;; Fail-closed check: non-hybrid profile with stride-high < 8 on W > 32 is rejected by Lean Thm 9.
+  (.call profile .admit 44826624))
+
+(.defgeneric admit-spec-profile-for-regime (regime profile ssm-slot-bytes))
+(.defmethod (admit-spec-profile-for-regime (regime (eql 'audit-0ulp))
+                                           (profile (prototype SpeculationProfile.))
+                                           ssm-slot-bytes)
+  (.call profile .admit ssm-slot-bytes))
+(.defmethod (admit-spec-profile-for-regime (regime (eql 'fast-commodity))
+                                           (profile (prototype SpeculationProfile.))
+                                           ssm-slot-bytes)
+  (.call profile .admit ssm-slot-bytes))
+
+;; Backwards-compatible aliases for callers referencing `*SpecConfig.`.
+(def SpeculationConfig. SpeculationProfile.)
+(def GqaCodeEditSpecConfig. GqaCodeEditSpecProfile.)
+(def HybridSsmSpecConfig. HybridSsmSpecProfile.)
+(def TightMem4GBSpecConfig. TightMem4GBSpecProfile.)
 
 (.def ServingConfig.
   profile-id: 'serving-audit-0ulp
@@ -173,6 +326,9 @@
      ((element? KernelDispatchProfileContract base-cfg)
       (unless (element? KernelDispatchProfileContract derived)
         (error "Derived KernelDispatchConfig violated contract" (diagnose KernelDispatchProfileContract derived))))
+     ((element? SpeculationProfileContract base-cfg)
+      (unless (element? SpeculationProfileContract derived)
+        (error "Derived SpeculationProfile violated contract" (diagnose SpeculationProfileContract derived))))
      ((element? ServingProfileContract base-cfg)
       (unless (element? ServingProfileContract derived)
         (error "Derived ServingConfig violated contract" (diagnose ServingProfileContract derived))))
@@ -203,6 +359,17 @@
          (req0?  (with-catch (lambda (_e) #f)   (lambda () (.@ kp require-audit-0ulp?))))
          (sram   (with-catch (lambda (_e) 32768) (lambda () (.@ kp max-sram-bytes)))))
     (make-kernel-profile-desc pid bk stgt sk wd rules specs req0? sram)))
+
+;; Lower any `SpeculationProfileContract`-conforming POO prototype to zero-POO AOT `spec-policy-desc`.
+(def (lower-spec-profile sp) => spec-policy-desc
+  (if (prototype-instance? SpeculationProfile. sp)
+    (.call sp .lower)
+    (begin
+      (unless (element? SpeculationProfileContract sp)
+        (error "Invalid SpeculationProfile config" (diagnose SpeculationProfileContract sp)))
+      (let ((pol (lower-spec-profile-slots sp)))
+        (validate-spec-policy! pol 0)
+        pol))))
 
 ;; Lower any `ProfileBundleContract`-conforming config to zero-POO AOT `compiled-runtime-profile`.
 (def (lower-bundle bundle) => compiled-runtime-profile

@@ -12,15 +12,17 @@
 
 #include "kont_internal.h"
 #include "kont_abi_spec_frontier.h"
+#include "kont_spec_policy.h"
 #include "kont_dfa.h"
 #include "kont_sampler.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-#define KONT_MAX_COALESCED_SPEC_REQS 64u
-#define KONT_SPEC_WAVE_MAX_W         15u
-#define KONT_SPEC_HIST_CAP           512u
+#define KONT_MAX_COALESCED_SPEC_REQS KONT_SPEC_ALLOC_MAX_REQS
+#define KONT_SPEC_WAVE_MAX_W         KONT_SPEC_ALLOC_MAX_W
+#define KONT_SPEC_TMP_MASK_CAP       KONT_SPEC_ALLOC_TMP_MASKS
+#define KONT_SPEC_HIST_CAP           KONT_SPEC_ALLOC_HIST_CAP
 
 static inline int bitset_allows_tok(const kont_bitset_t *bs, int32_t tid) {
     if (!bs) return 1;
@@ -54,7 +56,10 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
     if (!m || m->tokens_per_block == 0u) return -1;
     const uint32_t tpb = m->tokens_per_block, V = m->vocab_size;
     const uint32_t out_stride = draft_stride + 1u;
-    const uint32_t row_cap = (draft_stride < KONT_SPEC_WAVE_MAX_W) ? draft_stride : KONT_SPEC_WAVE_MAX_W;
+    kont_spec_policy_t sp;
+    kont_spec_policy_active(&sp);
+    const uint32_t eff_cap = (sp.max_w < KONT_SPEC_WAVE_MAX_W) ? sp.max_w : KONT_SPEC_WAVE_MAX_W;
+    const uint32_t row_cap = (draft_stride < eff_cap) ? draft_stride : eff_cap;
     const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     const int dec = (m->ssm_decoupled_pool != 0u);
 
@@ -65,7 +70,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
     uint32_t ckpt_base[KONT_MAX_COALESCED_SPEC_REQS];
     uint8_t  req_unsat[KONT_MAX_COALESCED_SPEC_REQS];
     const kont_bitset_t *row_masks[KONT_MAX_COALESCED_SPEC_REQS][KONT_SPEC_WAVE_MAX_W + 1u];
-    kont_bitset_t *tmp_masks[KONT_MAX_COALESCED_SPEC_REQS * (KONT_SPEC_WAVE_MAX_W + 1u)];
+    kont_bitset_t *tmp_masks[KONT_SPEC_TMP_MASK_CAP];
     kont_spec_frontier_replay_t replays[KONT_MAX_COALESCED_SPEC_REQS];
     uint32_t n_tmp_masks = 0u, n_replays = 0u;
     int any_committed = 0, any_ssm_drafts = 0;
@@ -102,7 +107,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
             if (!dfa_bs) goto fail;
             if (base_m) {
                 kont_bitset_t *inter = kont_bitset_create(V);
-                if (!inter) goto fail;
+                if (!inter || n_tmp_masks >= KONT_SPEC_TMP_MASK_CAP) { if (inter) kont_bitset_destroy(inter); goto fail; }
                 kont_bitset_intersect(inter, dfa_bs, base_m);
                 tmp_masks[n_tmp_masks++] = inter;
                 m0 = inter;
@@ -135,7 +140,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
                 if (!dfa_bs) break;
                 if (base_m) {
                     kont_bitset_t *inter = kont_bitset_create(V);
-                    if (!inter) goto fail;
+                    if (!inter || n_tmp_masks >= KONT_SPEC_TMP_MASK_CAP) { if (inter) kont_bitset_destroy(inter); goto fail; }
                     kont_bitset_intersect(inter, dfa_bs, base_m);
                     tmp_masks[n_tmp_masks++] = inter;
                     mj1 = inter;
@@ -155,8 +160,14 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
         if (is_ssm && pruned_w > 0u) any_ssm_drafts = 1;
     }
 
-    /* Pass 2: Stage O(1) COW forks & Stride-S sparse SSM checkpoints. */
-    const uint32_t stride = (any_ssm_drafts && dec) ? KONT_SPEC_FRONTIER_SPARSE_DEF : 1u;
+    /* Pass 2: Stage O(1) COW forks & Profile-Driven Adaptive Stride-S sparse SSM checkpoints
+     * (ADR-0072 Lean Thm 9: reads stride_low / stride_high / stride_thresh from `kont_spec_policy_t`). */
+    uint32_t max_chain_len = 0u;
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        if (!req_unsat[r] && (1u + eff_w[r]) > max_chain_len) max_chain_len = 1u + eff_w[r];
+    }
+    const uint32_t stride = (any_ssm_drafts && dec)
+        ? ((max_chain_len > sp.ssm_stride_thresh) ? sp.ssm_stride_high : sp.ssm_stride_low) : 1u;
     const int tail_skip = (any_ssm_drafts && dec) ? 1 : 0;
     uint32_t total_ckpts = 0u;
     kont_batch_reset(bc);

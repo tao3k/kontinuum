@@ -54,6 +54,25 @@
          ((!= (bit-and KONT_DAG_SCHEME_OWNED KONT_DAG_KNOWN_FLAGS_MASK) 0)
           "KONT_DAG_SCHEME_OWNED must belong to KONT_DAG_KNOWN_FLAGS_MASK")))))
 
+(def (spec-limits-c-ast)
+  (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(caddr sp) ,(cadddr sp)))
+                   +spec-limit-specs+)))
+    `(c-header KONT_SPEC_LIMITS_GEN_H
+       ("AUTO-GENERATED via S-expr C-AST (`dev/codegen/spec-gen.ss`) — DO NOT HAND-EDIT."
+        "Single-source Speculation & CopySpec buffer-capacity ABI limits (ADR-0072).")
+       (c-comment "Static allocation upper bounds (runtime policy is governed by `kont_spec_policy_t`).")
+       ,@defs
+       (c-blank)
+       (c-static-assert-block
+         ((== KONT_SPEC_ALLOC_STRIDE (+ KONT_SPEC_ALLOC_MAX_W 1))
+          "KONT_SPEC_ALLOC_STRIDE must equal KONT_SPEC_ALLOC_MAX_W + 1")
+         ((>= KONT_SPEC_ALLOC_MAX_W 15)
+          "KONT_SPEC_ALLOC_MAX_W must cover at least W=15")
+         ((>= KONT_SPEC_ALLOC_MAX_NGRAM 2)
+          "KONT_SPEC_ALLOC_MAX_NGRAM must cover at least bigram lookup")
+         ((>= KONT_SPEC_ALLOC_MAX_REQS 1)
+          "KONT_SPEC_ALLOC_MAX_REQS must be positive")))))
+
 (def (read-file-string path)
   (if (file-exists? path)
     (call-with-input-file path (lambda (p) (read-line p #f)))
@@ -65,7 +84,8 @@
 (def (main . args)
   (let* ((mode (if (and (pair? args) (string=? (car args) "--write")) 'write 'check))
          (targets
-          (list (cons "csrc/include/kont_dag_flags_gen.h" (render-c-ast (dag-flags-c-ast))))))
+          (list (cons "csrc/include/kont_dag_flags_gen.h"    (render-c-ast (dag-flags-c-ast)))
+                (cons "csrc/include/kont_spec_limits_gen.h"  (render-c-ast (spec-limits-c-ast))))))
     (if (eq? mode 'write)
       (begin
         (for-each (lambda (kv)

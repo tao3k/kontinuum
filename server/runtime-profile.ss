@@ -17,6 +17,7 @@
  :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/serve-types
@@ -25,9 +26,11 @@
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!
+        hotswap-server-spec-policy!
         rollback-server-runtime-profile!
         reset-server-runtime-profile!
         active-runtime-profile
+        active-spec-policy
         active-concurrency-policy
         active-memory-envelope
         active-ssm-ring-max-mb
@@ -40,6 +43,8 @@
         runtime-profile-metrics-payload)
 
 (def *active-runtime-profile* #f)
+(def *active-spec-policy* +spec-policy-gqa-code-edit+)
+(def *active-spec-policy-gen* 0)
 (def *active-model-desc* #f)
 (def *active-hw-desc* #f)
 (def *active-kernel-rules* '())
@@ -59,6 +64,31 @@
 (def (active-runtime-profile)
   *active-runtime-profile*)
 
+(def (active-spec-policy) => spec-policy-desc
+  *active-spec-policy*)
+
+(def (install-c11-spec-policy! (pol : spec-policy-desc) (ring-rows : :fixnum) (gen : :fixnum)) => :boolean
+  (let* ((words (spec-policy->u32vector pol ring-rows gen))
+         (dig   (spec-policy-digest-fnv64 pol ring-rows gen)))
+    (fx= (c-kont-spec-policy-install-u32 words (u32vector-length words) dig) 1)))
+
+(def (hotswap-server-spec-policy! (pol : spec-policy-desc))
+  (let* ((cp *active-runtime-profile*)
+         (ring-rows (if (compiled-runtime-profile? cp)
+                      (compiled-runtime-profile-ssm-ring-max-rows cp)
+                      0))
+         (ssm-sb (if (model-profile-desc? *active-model-desc*)
+                   (model-profile-desc-ssm-slot-bytes *active-model-desc*)
+                   0))
+         (next-gen (fx+ *active-spec-policy-gen* 1)))
+    (validate-spec-policy! pol ssm-sb)
+    (if (install-c11-spec-policy! pol ring-rows next-gen)
+      (begin
+        (set! *active-spec-policy* pol)
+        (set! *active-spec-policy-gen* next-gen)
+        (values #t pol))
+      (values #f '(invalid c11-spec-policy-rejected "C11 spec policy validator rejected install")))))
+
 (def (active-concurrency-policy) => concurrency-profile-desc
   *active-concurrency-desc*)
 
@@ -74,7 +104,10 @@
 (def (reset-server-runtime-profile!) => :void
   (c-kont-profile-bundle-reset)
   (c-kont-kernel-dispatch-reset)
+  (c-kont-spec-policy-reset)
   (set! *active-runtime-profile* #f)
+  (set! *active-spec-policy* +spec-policy-gqa-code-edit+)
+  (set! *active-spec-policy-gen* 0)
   (set! *active-model-desc* #f)
   (set! *active-hw-desc* #f)
   (set! *active-kernel-rules* '())
@@ -255,8 +288,19 @@
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
       (c-kont-profile-bundle-reset)
+      (c-kont-spec-policy-reset)
       (unless (install-c11-kernel-dispatch-table! cp plan-dig)
         (error "Fail-closed C11 rejection installing unified profile bundle"))
+      (let* ((spec-p (using ((m mp :- model-profile-desc)
+                             (c cp :- compiled-runtime-profile))
+                       (derive-spec-policy-from-geometry
+                         m.decoupled-ssm? m.ssm-slot-bytes c.ssm-ring-max-mib max-mem)))
+             (ring-rows (compiled-runtime-profile-ssm-ring-max-rows cp)))
+        (unless (install-c11-spec-policy! spec-p ring-rows 1)
+          (error "Fail-closed C11 rejection installing compiled speculation policy"
+                 (spec-policy-desc-id spec-p)))
+        (set! *active-spec-policy* spec-p)
+        (set! *active-spec-policy-gen* 1))
       (set! *active-model-desc* mp)
       (set! *active-hw-desc* hp)
       (set! *active-kernel-rules* rules)
@@ -416,6 +460,18 @@
               ("rollbacks" (server-runtime-profile-rollback-count))
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))
+              ("spec_policy"
+               (using (sp *active-spec-policy* :- spec-policy-desc)
+                 (hash ("id" (symbol->string sp.id))
+                       ("max_w" sp.max-w)
+                       ("max_ngram" sp.max-ngram)
+                       ("ssm_stride_low" sp.ssm-stride-low)
+                       ("ssm_stride_high" sp.ssm-stride-high)
+                       ("ssm_stride_thresh" sp.ssm-stride-thresh)
+                       ("cohort_gate_pct" sp.cohort-gate-pct)
+                       ("allow_hetero_hijack" sp.allow-hetero-hijack?)
+                       ("c11_digest" (number->string (c-kont-spec-policy-active-digest) 16))
+                       ("c11_generation" (c-kont-spec-policy-active-generation)))))
               ("concurrency_policy" (smp-exec-metrics))
               ("memory_envelope"
                (using (e c.memory-envelope :- memory-envelope-desc)

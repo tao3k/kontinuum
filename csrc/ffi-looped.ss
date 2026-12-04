@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-looped#"
-  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_profile_bundle.h" "kont_weight_binding.h" "<stdint.h>")
+  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_profile_bundle.h" "kont_spec_policy.h" "kont_weight_binding.h" "<stdint.h>")
   (ptr-types kont_seq_t kont_model_t kont_batch_ctx_t kont_engine_t)
   (decls
     "static int32_t kont_engine_row_confidence_f32_shim(const kont_engine_t *eng, uint32_t row, ___SCMOBJ out_f32) {
@@ -65,6 +65,10 @@
       const uint32_t *kw = ___CAST(const uint32_t *, ___BODY_AS(kdt_u32, ___tU32VECTOR));
       const uint32_t *pw = ___CAST(const uint32_t *, ___BODY_AS(pol_u32, ___tU32VECTOR));
       return kont_profile_bundle_install_atomic_u32(kw, kdt_n, max_sram, pw, pol_n, (uint8_t)(req0 ? 1u : 0u), gen, wbt_d, plan_d, kdt_d, pol_d, bun_d);
+    }"
+    "static int32_t kont_spec_policy_install_u32_shim(___SCMOBJ words_u32, uint32_t word_count, uint64_t expected_digest) {
+      const uint32_t *w = ___CAST(const uint32_t *, ___BODY_AS(words_u32, ___tU32VECTOR));
+      return kont_spec_policy_install_u32(w, word_count, expected_digest);
     }")
   (fns
     ;; Wave B1: Zero-Copy mmap Metal Weights, Decoupled SSM Pool & Idle GPU Reclaim
@@ -135,6 +139,11 @@
     (c-kont-profile-bundle-active-generation () unsigned-int32 "kont_profile_bundle_active_generation")
     (c-kont-profile-bundle-rollback-count    () unsigned-int32 "kont_profile_bundle_rollback_count")
     (c-kont-profile-bundle-reset             () void "kont_profile_bundle_reset")
+    ;; Compiled Flat Speculation Policy (ADR-0072: zero-POO C11 execution plane)
+    (c-kont-spec-policy-install-u32          (scheme-object unsigned-int32 unsigned-int64) int32 "kont_spec_policy_install_u32_shim")
+    (c-kont-spec-policy-active-digest        () unsigned-int64 "kont_spec_policy_active_digest")
+    (c-kont-spec-policy-active-generation    () unsigned-int32 "kont_spec_policy_active_generation")
+    (c-kont-spec-policy-reset                () void "kont_spec_policy_reset")
     ;; Profile-Driven Model-Blind Weight Binding Table (P2)
     (c-kont-weight-binding-install-u8        (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_weight_binding_install_u8_shim")
     (c-kont-weight-binding-active-digest     () unsigned-int64 "kont_weight_binding_active_digest")

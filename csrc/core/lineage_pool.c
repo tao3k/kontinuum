@@ -19,6 +19,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_spec_policy.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -28,7 +29,6 @@
 #define KONT_LP_HASH_SIZE  4096u
 #define KONT_LP_HASH_MASK  (KONT_LP_HASH_SIZE - 1u)
 #define KONT_LP_SEP        (-1)
-#define KONT_LP_MAX_PROBES 64u
 
 typedef struct {
     uint64_t         lineage_key;
@@ -259,20 +259,18 @@ int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
     return (int32_t)written;
 }
 
-#define KONT_LP_MAX_W      15u
-
 typedef struct {
     uint32_t match_len;
     uint32_t draft_len;
     int32_t  from_pool;
-    int32_t  tokens[16];
+    int32_t  tokens[KONT_SPEC_ALLOC_STRIDE];
 } lp_cand_t;
 
 static void insert_cand(lp_cand_t *cands, uint32_t *count, uint32_t max_b,
                         uint32_t match_len, uint32_t draft_len, int32_t from_pool,
                         const int32_t *src_toks) {
     if (draft_len == 0u || max_b == 0u) return;
-    if (draft_len > KONT_LP_MAX_W) draft_len = KONT_LP_MAX_W;
+    if (draft_len > KONT_SPEC_ALLOC_MAX_W) draft_len = KONT_SPEC_ALLOC_MAX_W;
     int32_t lead = src_toks[0];
 
     /* Deduplicate by leading token (`invUniqueOracleWinner`), keeping higher match_len
@@ -331,9 +329,10 @@ static void sort_cands(lp_cand_t *cands, uint32_t count) {
 
 static void collect_own_history_cands(const int32_t *history, uint32_t hist_len,
                                       uint32_t max_w, uint32_t min_ngram,
+                                      uint32_t max_ngram_cfg, uint32_t max_own_scans,
                                       uint32_t max_b, lp_cand_t *cands, uint32_t *count) {
     if (!history || hist_len < 4u) return;
-    uint32_t max_n = (hist_len > 7u) ? 6u : (hist_len - 2u);
+    uint32_t max_n = (hist_len > max_ngram_cfg + 1u) ? max_ngram_cfg : (hist_len - 2u);
     if (max_n < min_ngram) return;
 
     int32_t last0 = history[hist_len - 2u];
@@ -354,7 +353,7 @@ static void collect_own_history_cands(const int32_t *history, uint32_t hist_len,
         insert_cand(cands, count, max_b, mlen, take, 0, history + start);
         found_own++;
         if (max_b == 1u && mlen == max_n && take == max_w) break;
-        if (found_own >= 32u) break;
+        if (found_own >= max_own_scans) break;
     }
 }
 
@@ -374,13 +373,15 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
     if (!history || !out_branch_tokens || !out_branch_lens || max_w == 0u || max_branches == 0u || hist_len < 2u) {
         return 0;
     }
+    kont_spec_policy_t sp;
+    kont_spec_policy_active(&sp);
     if (max_branches > 4u) max_branches = 4u;
-    if (max_w > KONT_LP_MAX_W) max_w = KONT_LP_MAX_W;
-    if (min_ngram < 2u) min_ngram = 2u;
+    if (max_w > sp.max_w) max_w = sp.max_w;
+    if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
 
     lp_cand_t cands[4];
     uint32_t count = 0u;
-    uint32_t max_n = (hist_len >= 6u) ? 6u : hist_len;
+    uint32_t max_n = (hist_len >= sp.max_ngram) ? sp.max_ngram : hist_len;
 
     /* 1. O(1) bounded trailing-bigram hash probe inside scoped lineage slot. */
     if (pool && lineage_key != 0ULL && max_n >= min_ngram) {
@@ -395,7 +396,7 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
         if (sl && sl->len >= 3u) {
             int32_t cur = sl->head[h];
             uint32_t probes = 0u;
-            while (cur >= 0 && probes < KONT_LP_MAX_PROBES) {
+            while (cur >= 0 && probes < sp.hash_probes) {
                 uint32_t p = (uint32_t)cur;
                 cur = sl->prev[p];
                 probes++;
@@ -425,7 +426,7 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
     }
 
     /* 2. Merge with own prompt/output history (strictly longer own match wins!). */
-    collect_own_history_cands(history, hist_len, max_w, min_ngram, max_branches, cands, &count);
+    collect_own_history_cands(history, hist_len, max_w, min_ngram, sp.max_ngram, sp.own_scans, max_branches, cands, &count);
     if (count == 0u) return 0;
 
     sort_cands(cands, count);

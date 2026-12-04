@@ -21,6 +21,20 @@
         HardwareConfig.
         KernelDispatchConfig.
         KernelProfile.
+        SpeculationProfile.
+        GqaCodeEditSpecProfile.
+        HybridSsmSpecProfile.
+        TightMem4GBSpecProfile.
+        SpeculationProfileClass
+        HybridSsmSpecProfileClass
+        spec-profile-lowered
+        spec-profile-admit
+        select-spec-profile-for-arch
+        admit-spec-profile-for-regime
+        SpeculationConfig.
+        GqaCodeEditSpecConfig.
+        HybridSsmSpecConfig.
+        TightMem4GBSpecConfig.
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
@@ -31,6 +45,7 @@
         validate-bundle
         explain-bundle
         lower-kernel-profile
+        lower-spec-profile
         lower-bundle
         patch-bundle)
 

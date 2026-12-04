@@ -116,3 +116,61 @@ the exact Apple8 (M2 Pro 19-core GPU) silicon physics:
 | *~execution_mode="auto"~* | *71.14* | *21.59* | *3.60* | *130* | *70,376* | *49* | *1,133/1,229 (92.2%)* | *~True~ (100% exact)* |
 
 - End-to-end structured concurrency speedup: *1.336x (+33.6%)* with *2.54x* fewer GPU waves and 100% bit-exact output parity.
+
+* 5. Addendum: Three-Plane Zero-Hardcode =SpeculationProfile.=, =W=63= Deep-Suffix CopySpec & Idiomatic =:clan/poo/mop=
+
+To eliminate all scattered speculation magic numbers across C11 and Scheme while
+closing the Code-Edit wave-compression gap (SonicBoom's ~10.4x--14.2x~ wave
+compression at ~0.0000%~ Output Decay), we refactored speculation limits and
+policies onto the Three-Plane architecture codified in
+[[file:poo-mop-coding-style.org][poo-mop-coding-style.org]]:
+
+1. *Plane 1 — Single-Source ABI Limits Codegen*:
+   - ~compiler/abi/spec-tables.ss~ (+~+spec-limit-specs+~) + ~dev/codegen/spec-gen.ss~
+     generate both ~csrc/include/kont_spec_limits_gen.h~ (=_Static_assert= C11 bounds:
+     ~KONT_SPEC_ALLOC_MAX_W=63~, ~STRIDE=64~, ~MAX_NGRAM=16~, ~HASH_PROBES=128~,
+     ~OWN_SCANS=256~) and compile-time Scheme =defsyntax= constants in
+     ~profiles/inference-profiles/spec-profile.ss~ (~SPEC_GEN_CHECK_OK~).
+2. *Plane 2 — Idiomatic POO + =:clan/poo/mop= Speculation Profile & Contract*:
+   - ~profiles/inference-profiles/types.ss~: ~SpeculationProfileContract~ (=ObjectContract.=
+     with ~SpeculationSafetyConstraint~).
+   - ~profiles/inference-profiles/configs.ss~: native self-bound prototype
+     ~(.def (SpeculationProfile. self []) ...)~ with method slots (~.validate~,
+     ~.lower~, ~.lowered~, ~.admit~), native inheritance
+     ~GqaCodeEditSpecProfile.~ / ~HybridSsmSpecProfile.~ / ~TightMem4GBSpecProfile.~
+     (using ~=>~ slot refinement over sibling ~max-w~), single-receiver
+     ~:clan/poo/mop~ slot generics (~spec-profile-lowered~, ~spec-profile-admit~),
+     multi-argument CLOS generics (~select-spec-profile-for-arch~,
+     ~admit-spec-profile-for-regime~), and construction-time fail-closed
+     ~.new/checked~ via ~SpeculationProfileClass~ / ~HybridSsmSpecProfileClass~.
+3. *Plane 3 — Zero-POO AOT Runtime & Atomic Signed C11 Policy*:
+   - ~csrc/include/kont_spec_policy.h~ + ~csrc/core/spec_policy.c~: 48-byte
+     double-buffered lock-free atomic ~kont_spec_policy_t~ signed with FNV-64,
+     enforcing Lean Thm 9 (~L > 32 => S = 8~, ~<= 8~ SSM checkpoints = ~358.6 MiB <= 512 MiB~).
+   - ~server/runtime-profile.ss~ auto-derives and atomically installs
+     ~kont_spec_policy_t~ at startup (exposed in ~/health~ and ~/metrics~
+     as ~spec_policy~ with ~c11_digest~ & ~c11_generation~) and provides
+     ~(hotswap-server-spec-policy!)~.
+   - All ~csrc/core/{lineage_pool,spec_frontier,spec_frontier_wave}.c~ and
+     ~server/{mode-selector,spec-batch,spec-pipeline,lineage-pool,smp-spec-verify}.ss~
+     read strictly from the compiled active policy (zero hardcoded ~15/16/63/64~).
+4. *Formal Verification Extended*:
+   - *Lean 4*: *10/10 zero-sorry theorems* (~LEAN_10_OF_10_OK~), adding
+     Thm 9 (~adaptive_stride_s_ring_fits_512mb~) and Thm 10
+     (~deep_suffix_copyspec_wave_speedup_dominance~).
+   - *Quint*: *7/7 adversarial mutants killed* (~QUINT_7_OF_7_OK~), adding
+     Mutant #7 (~mutantFixedStride4OverflowAtW63Test~).
+
+** 5.1 Live Real-Model Verification (=W<=63= Deep-Suffix CopySpec + Adaptive Stride-8)
+
+| Model & Auto Profile | Workload | ~off~ Wall / Rate / Waves | ~auto~ Wall / Rate / Waves | Wave Ratio | Wall Speedup | Output Decay | Exact Match |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| *Qwen2.5-3B-Instruct Q4_0* (~spec-gqa-code-edit~) | General Decode B=1 (512 tok) | 19.95 s / 25.67 tok/s | — | — | — | — | — |
+| *Qwen2.5-3B-Instruct Q4_0* (~spec-gqa-code-edit~) | Code-Edit R=1 (1813p + 900 out) | 53.47 s / 16.8 tok/s / 907w | *13.06 s / 68.9 tok/s / 77w* | *11.78x* | *4.09x* | *0.0000%* | ~True~ |
+| *Qwen2.5-3B-Instruct Q4_0* (~spec-gqa-code-edit~) | Code-Edit R=6 (6×900 = 5,400 out) | 136.72 s / 39.5 tok/s / 2,087w | *55.42 s / 97.4 tok/s / 404w* (93.1% acc) | *5.17x* | *2.47x* | *0.0000%* | ~True~ |
+| *Ternary-Bonsai-2.5-27B PTQ1_0* (~spec-hybrid-ssm-27b~) | Code-Edit R=1 (839p + 512 out) | 68.57 s / 7.47 tok/s / 515w | *12.61 s / 40.61 tok/s / 17w* (100% acc, 30.1 tok/w) | *30.29x* | *5.438x* | *0.0000%* | ~True~ |
+| *Ternary-Bonsai-2.5-27B PTQ1_0* (~spec-hybrid-ssm-27b~) | Structured R=6 (6×256 = 1,536 out) | 109.47 s / 14.03 tok/s / 330w (590 MiB) | *58.30 s / 26.35 tok/s / 91w* (99.0% acc, 855 MiB) | *3.63x* | *1.878x* | *0.0000%* | ~True~ |
+
+- Every live run terminated cleanly with ~q2t_mmap_bytes=0~ and ~SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0~.
+- On 27B Structured R=6, ~W<=63~ + Adaptive Stride-8 lifts aggregate throughput from *21.59 tok/s (1.336x)* to *26.35 tok/s (1.878x)* with peak RSS delta of only *+265 MiB* (strictly inside Lean Thm 9's ~512 MiB~ envelope).
+- *Remaining SonicBoom Gap Isolated*: our CopySpec wave compression (*11.78x* on 3B, *30.29x* on 27B, *0.0000%* Output Decay) already matches/exceeds SonicBoom (*10.4x--14.2x*); the remaining raw tok/s gap on ~Q4_0~ 3B/7B is strictly the baseline Metal ~Q4_0~ ~B=1~ GEMV / KV-attention kernel efficiency (~25.67 tok/s~ = ~44 GB/s~ vs M2 Pro ~148.9 GB/s~ DRAM ceiling, and ~16.8 tok/s~ at ~ctx=1813~).

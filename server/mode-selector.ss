@@ -18,10 +18,12 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/hw-calibration)
+        :tao3k/kontinuum/server/hw-calibration
+        :tao3k/kontinuum/server/runtime-profile)
 
 (export +mode-auto+
         +mode-ridge-cap+
@@ -65,9 +67,9 @@
    (staged-drafts :? :s32vector)) ;; flat `[r * 16 + j]` zero-waste pre-staged drafts
   final: #t)
 
-;; Shared reusable pre-staging buffers for Phase I2 single-pass proposal (zero per-wave alloc!).
-(def *stage-stride* 16)
-(def *staged-drafts-buf* (make-s32vector (* 64 16) 0))
+;; Shared reusable pre-staging buffers sized strictly from single-source ABI table (`spec-tables.ss`).
+(def *stage-stride* +spec-alloc-stride+)
+(def *staged-drafts-buf* (make-s32vector (* +spec-alloc-max-reqs+ +spec-alloc-stride+) 0))
 (def *stage-meta-buf* (make-s32vector 2 0))
 
 (def *mode-mu* (make-mutex 'mode-selector))
@@ -170,31 +172,25 @@
   (when hetero?
     (atomic-fxbox-fetch-add! *sel-hetero-waves* 1 (memory-order relaxed))))
 
-;; Phase I2 Confidence Cap by N-Gram Match Depth (Quint Spec #13 `invMatchConfidenceCapped`).
-(def (match-confidence-cap (mlen : :fixnum))
+;; Profile-driven confidence cap & continuation prior lookup (ADR-0072: zero scattered hardcodes).
+(def (match-confidence-cap (pol : spec-policy-desc) (mlen : :fixnum))
   => :fixnum
-  (cond
-   ((fx<= mlen 1) 0)
-   ((fx= mlen 2) 4)
-   ((fx= mlen 3) 7)
-   ((fx= mlen 4) 11)
-   (else 15)))
+  (spec-policy-conf-cap pol mlen))
 
-;; Confidence-calibrated per-token continuation probability blended with online geometric MLE EWMA.
-(def (match-accept-prob (mlen : :fixnum) (from-pool : :fixnum) (ms : req-mode-state))
+(def (match-accept-prob (pol : spec-policy-desc) (mlen : :fixnum)
+                        (from-pool : :fixnum) (ms : req-mode-state))
   => :flonum
-  (using (m ms :- req-mode-state)
+  (using ((p pol :- spec-policy-desc)
+          (m ms  :- req-mode-state))
     (let ((prior
-           (cond
-            ((and (fx<= mlen 2) (fx>= m.miss-streak 2)) 0.25)
-            ((fx> from-pool 0)
-             (cond ((fx>= mlen 5) 0.92) ((fx= mlen 4) 0.85) ((fx= mlen 3) 0.74) (else 0.55)))
-            (else
-             (cond ((fx>= mlen 5) 0.86) ((fx= mlen 4) 0.72) ((fx= mlen 3) 0.45) (else 0.26))))))
+           (if (and (fx<= mlen 2) (fx>= m.miss-streak 2))
+             (flmin 0.25 (spec-policy-prior p mlen from-pool))
+             (spec-policy-prior p mlen from-pool))))
       (if (fx< m.probes 2)
         prior
-        (let ((obs (flmax 0.05 (flmin 0.96 (fl/ (fixnum->flonum m.accept-milli) 1000.0)))))
-          (fl+ (fl* 0.60 prior) (fl* 0.40 obs)))))))
+        (let* ((obs (flmax 0.05 (flmin 0.99 (fl/ (fixnum->flonum m.accept-milli) 1000.0))))
+               (wp  (if (fx>= mlen p.deep-mlen-thresh) p.deep-prior-weight p.normal-prior-weight)))
+          (fl+ (fl* wp prior) (fl* (fl- 1.0 wp) obs)))))))
 
 ;; Exact geometric expected committed tokens `1 + p + p^2 + ... + p^w`.
 (def (geom-expected-tau (w : :fixnum) (p : :flonum))
@@ -213,11 +209,14 @@
 ;; enforces `invZeroWasteOnZeroMatch`, `invMatchConfidenceCapped`, and `invSlaRooflineProtected`.
 (def (select-wave-plan! (st : server-state) (ready-reqs : :list))
   => wave-plan
-  (using (s st :- server-state)
+  (using ((s st :- server-state)
+          (pol (active-spec-policy) :- spec-policy-desc))
     (let* ((t0 (now-s))
            (r-cnt (length ready-reqs))
            (gpu-batch (fxmax s.max-batch s.prefill-chunk))
            (b-ridge (hw-b-ridge))
+           (pol-max-w pol.max-w)
+           (pol-min-n pol.min-ngram)
            (req-vec (list->vector ready-reqs))
            (w-vec (make-vector r-cnt 0))
            (tau-vec (make-f64vector r-cnt 1.0))
@@ -244,28 +243,28 @@
               (when urg? (set! urgent-any? #t))
               (cond
                ((fx>= r.speculative-w 0)
-                (vector-set! w-vec i (fxmin 15 r.speculative-w)))
+                (vector-set! w-vec i (fxmin pol-max-w r.speculative-w)))
                ((fx= r.speculative-w +mode-ridge-cap+)
                 (let ((w-rc (cond
                              ((fx<= (fx* r-cnt 5) b-ridge) 4)
                              ((fx<= (fx* r-cnt 3) b-ridge) 2)
                              (else 0))))
-                  (vector-set! w-vec i w-rc)))
+                  (vector-set! w-vec i (fxmin pol-max-w w-rc))))
                (else
-                ;; +mode-auto+: Zero-Waste Single-Pass Pre-Staging (Quint Spec #13)!
+                ;; +mode-auto+: Zero-Waste Single-Pass Pre-Staging governed by `active-spec-policy`.
                 (set! auto-any? #t)
                 (let* ((ms (get-req-mode-state! r.id))
                        (cur-pos (fx+ r.plen r.decode-step -1))
                        (rem-room (fx- s.max-seq-len cur-pos 1))
                        (rem-gen (fx- r.max-tokens r.decode-step 1))
-                       (rem-cap (fxmin 15 (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))))
+                       (rem-cap (fxmin pol-max-w (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))))
                   (vector-set! ms-vec i ms)
-                  (when (and (not urg?) (fx> rem-cap 0) (fx< i 64))
+                  (when (and (not urg?) (fx> rem-cap 0) (fx< i +spec-alloc-max-reqs+))
                     (let ((t-p0 (now-s))
                           (lkey (req-lineage-key r)))
                       (let-values (((hist hlen) (get-req-history-s32! r)))
                         (let* ((avail (c-kont-lineage-pool-propose-ex-s32
-                                        (ensure-lineage-pool!) lkey hist hlen rem-cap 2
+                                        (ensure-lineage-pool!) lkey hist hlen rem-cap pol-min-n
                                         *staged-drafts-buf* (fx* i *stage-stride*) *stage-meta-buf*))
                                (ml (s32vector-ref *stage-meta-buf* 0))
                                (fp (s32vector-ref *stage-meta-buf* 1))
@@ -274,11 +273,11 @@
                           (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
                           (set! pre-staged? #t)
                           (when (fx> avail 0)
-                            (let ((cap (fxmin avail (match-confidence-cap ml))))
+                            (let ((cap (fxmin avail (match-confidence-cap pol ml))))
                               (vector-set! cap-vec i cap)
                               (vector-set! mlen-vec i ml)
                               (vector-set! fp-vec i fp)
-                              (f64vector-set! prob-vec i (match-accept-prob ml fp ms)))))))))))))
+                              (f64vector-set! prob-vec i (match-accept-prob pol ml fp ms)))))))))))))
           (p1 (fx+ i 1))))
 
       ;; Pass 2: Context-Aware & Stride-4 SSM-Ring-Aware Hardware-Calibrated Joint Wave Cost Minimization
@@ -291,21 +290,29 @@
                   (fl/ (fixnum->flonum (c-kont-model-ssm-pool-slot-bytes s.model)) 1048576.0)
                   0.0))
                (replay-wave-ms (flmax 0.0 (estimate-wave-ms 2)))
-               ;; Exact Stride-4 sparse Hybrid-SSM ring write + 4-core parallel rollback +
-               ;; coalesced mismatch replay wave overhead (0.0 on pure GQA/MLA & tiny test models).
+               ;; Profile-driven sparse Hybrid-SSM ring write + parallel rollback +
+               ;; coalesced mismatch replay wave overhead (0.0 on pure GQA/MLA profiles).
                (ssm-overhead-ms
                 (lambda ((ckpts : :fixnum) (exp-rejects : :flonum) (p-any-replay : :flonum))
                   => :flonum
-                  (if (or (fl<= ssm-slot-mb 1.0) (fx<= ckpts 0))
+                  (if (or (fl<= ssm-slot-mb 1.0) (fx<= ckpts 0)
+                          (and (fl<= pol.ssm-ring-write-ms-per-mb 0.0)
+                               (fl<= pol.ssm-rollback-ms-per-mb 0.0)))
                     0.0
-                    (fl+ (fl* (fixnum->flonum ckpts) (fl* 0.024 ssm-slot-mb))
-                         (fl+ (fl* exp-rejects (fl* 0.080 ssm-slot-mb))
+                    (fl+ (fl* (fixnum->flonum ckpts) (fl* pol.ssm-ring-write-ms-per-mb ssm-slot-mb))
+                         (fl+ (fl* exp-rejects (fl* pol.ssm-rollback-ms-per-mb ssm-slot-mb))
                               (fl+ (fl* p-any-replay replay-wave-ms)
-                                   (if (fx>= r-cnt 2) 10.0 0.0)))))))
+                                   (if (fx>= r-cnt 2) pol.ssm-sync-ms 0.0)))))))
+               (req-ckpts
+                (lambda ((wi : :fixnum))
+                  => :fixnum
+                  (spec-policy-ckpts-for-w pol wi)))
                (req-replay-prob
                 (lambda ((wi : :fixnum) (pi : :flonum))
                   => :flonum
-                  (if (fx<= wi 1) 0.0 (fl* pi (fl- 1.0 (expt pi (fx- wi 1)))))))
+                  (if (or (fx<= wi 1) (fx<= (spec-policy-stride-for-w pol wi) 1))
+                    0.0
+                    (fl* pi (fl- 1.0 (expt pi (fx- wi 1)))))))
                ;; ADR-0013 Stage 3A (Lean Thm 77): when an active SSE victim shares a >=4K wave,
                ;; cap speculative draft expansion so multi-tenant speculation never blows victim ITL.
                (row-cap (cond
@@ -334,7 +341,7 @@
                   (let wlp ((w 1 :- :fixnum))
                     (when (fx<= w cap0)
                       (let* ((ew (geom-expected-tau w p0))
-                             (ck0 (fxquotient (fx+ w 3) 4))
+                             (ck0 (req-ckpts w))
                              (rej0 (fl- 1.0 (expt p0 w)))
                              (rep0 (req-replay-prob w p0))
                              (jw (fl/ (fl+ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv)
@@ -384,7 +391,7 @@
                                   (let ((wk (if (fx= k ov-idx) ov-w (:- (vector-ref w-vec k) :fixnum))))
                                     (when (fx> wk 0)
                                       (let ((pk (f64vector-ref prob-vec k)))
-                                        (set! ckpts (fx+ ckpts (fxquotient (fx+ wk 3) 4)))
+                                        (set! ckpts (fx+ ckpts (req-ckpts wk)))
                                         (set! erej (fl+ erej (fl- 1.0 (expt pk wk))))
                                         (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wk pk))))))))
                                 sorted)
@@ -411,20 +418,21 @@
                                   (let ((pi (f64vector-ref prob-vec idx)))
                                     (set! rows (fx+ rows wi))
                                     (set! toks (fl+ toks (fl- (geom-expected-tau wi pi) 1.0)))
-                                    (set! ckpts (fx+ ckpts (fxquotient (fx+ wi 3) 4)))
+                                    (set! ckpts (fx+ ckpts (req-ckpts wi)))
                                     (set! erej (fl+ erej (fl- 1.0 (expt pi wi))))
                                     (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wi pi))))
-                                    (when (fl>= pi 0.70) (set! n-hi (fx+ n-hi 1)))))))
+                                    (when (fl>= pi pol.cohort-hi-prob) (set! n-hi (fx+ n-hi 1)))))))
                             sorted)
-                          (when (or (fl<= ssm-slot-mb 1.0)
-                                    (fx>= (fx* n-hi 2) r-cnt))
+                          (when (or (fx<= pol.cohort-gate-pct 0)
+                                    (fl<= ssm-slot-mb 1.0)
+                                    (fx>= (fx* n-hi 100) (fx* r-cnt pol.cohort-gate-pct)))
                             (let ((jw (fl/ (fl+ (fl+ (estimate-wave-ms rows) extra-kv)
                                                 (ssm-overhead-ms ckpts erej (fl- 1.0 no-rep)))
                                            (flmax 0.1 toks))))
                               (when (fl< jw (if (fx= best-wcap 0) (fl* 0.992 best-j) best-j))
                                 (set! best-j jw)
                                 (set! best-wcap wcap))))))
-                      '(2 4 6 10 15))
+                      pol.w-candidates)
 
                     ;; Commit winning collective cap.
                     (let ((cur-rows base-rows)
@@ -443,10 +451,8 @@
                                   (set! cur-toks (fl+ cur-toks (fl- ti 1.0)))))))
                           sorted))
 
-                      ;; Step 2b: Heterogeneous refinement (trim weak low-confidence tail, boost strong head).
-                      ;; On large-slab decoupled SSM (e.g. 27B), never hijack a rejected collective wave
-                      ;; (`best-wcap == 0`) into a 1-stream hetero M3 wave (cannot save straggler waves!).
-                      (when (or (fl<= ssm-slot-mb 1.0) (fx> best-wcap 0))
+                      ;; Step 2b: Heterogeneous refinement governed by `pol.allow-hetero-hijack?`.
+                      (when (or pol.allow-hetero-hijack? (fl<= ssm-slot-mb 1.0) (fx> best-wcap 0))
                         (for-each
                           (lambda ((idx :- :fixnum))
                             (let ((wi (:- (vector-ref w-vec idx) :fixnum)))

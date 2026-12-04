@@ -26,6 +26,8 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/csrc/ffi-verify
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
+        :tao3k/kontinuum/server/runtime-profile
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
         :tao3k/kontinuum/server/smp-executor
@@ -349,7 +351,8 @@
   (let* ((num-reqs (vector-length descs-vec))
          (V (c-kont-model-vocab-size model))
          (tpb (c-kont-model-tokens-per-block model))
-         (max-w-cap (fxmin 15 (fxmax 0 (fx- out-stride 1))))
+         (max-w-cap (fxmin (spec-policy-desc-max-w (active-spec-policy))
+                           (fxmax 0 (fx- out-stride 1))))
          (row-masks-vec (make-vector num-reqs #f))
          (raw-eff-w (make-s32vector num-reqs 0))
          (eff-w (make-s32vector num-reqs 0))

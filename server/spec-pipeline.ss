@@ -17,6 +17,7 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
@@ -509,7 +510,7 @@
                (target-w (if ctrl
                            (using (c ctrl :- spec-phase-ctrl) c.eff-w)
                            r.speculative-w))
-               (max-w (fxmin (fxmin target-w 15) rem-cap))
+               (max-w (fxmin (fxmin target-w +spec-alloc-max-w+) rem-cap))
                (max-b (fxmax 1 (fxmin 4 r.spec-branches)))
                (stride (fxmax 1 max-w))
                (btoks (make-s32vector (fx* max-b stride) 0))

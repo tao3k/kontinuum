@@ -11,13 +11,15 @@
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
         "runtime-core.ss"
-        "kernel-profile.ss")
+        "kernel-profile.ss"
+        "spec-profile.ss")
 
 (export SlotSpecList
         ProfileCatalogObject
         CompiledRuntimeProfileType
         StagedKernelSpecType
         KernelProfileDescType
+        SpeculationPolicyDescType
         ModelRuntimeConfigContract
         ModelRuntimeConfigType
         HardwareProfileContract
@@ -26,6 +28,8 @@
         KernelDispatchProfileConfigType
         KernelProfileContract
         KernelProfileConfigType
+        SpeculationProfileContract
+        SpeculationProfileConfigType
         ServingProfileContract
         ServingProfileConfigType
         ConcurrencyProfileContract
@@ -55,6 +59,46 @@
 
 (define-type (KernelProfileDescType @ Type.)
   .element?: kernel-profile-desc?)
+
+(define-type (SpeculationPolicyDescType @ Type.)
+  .element?: spec-policy-desc?)
+
+(define-type (SpeculationSafetyConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (let ((mw (.@ v max-w))
+                          (mn (.@ v min-ngram))
+                          (mx (.@ v max-ngram))
+                          (sl (.@ v ssm-stride-low))
+                          (sh (.@ v ssm-stride-high))
+                          (st (.@ v ssm-stride-thresh))
+                          (cg (.@ v cohort-gate-pct)))
+                      (and (>= mw 1) (<= mw +spec-alloc-max-w+)
+                           (>= mn 2) (<= mn mx) (<= mx +spec-alloc-max-ngram+)
+                           (>= sl 1) (>= sh sl) (>= st 1)
+                           (>= cg 0) (<= cg 100))))))
+
+(def SpeculationProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.speculation-profile-config
+       extra-fields: 'delegate
+       constraints: (list SpeculationSafetyConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           max-w: Integer
+           max-ngram: Integer
+           min-ngram: Integer
+           hash-probes: Integer
+           own-scans: Integer
+           ssm-stride-low: Integer
+           ssm-stride-high: Integer
+           ssm-stride-thresh: Integer
+           ssm-ring-max-mib: Integer
+           cohort-gate-pct: Integer
+           allow-hetero-hijack?: Bool)))
+
+(define-type (SpeculationProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? SpeculationProfileContract x)))
 
 (define-type StateKindSym
   (Or (Exactly 'paged-kv) (Exactly 'mla-latent) (Exactly 'ssm-snapshot)))
@@ -265,6 +309,24 @@
                HardwareConfig.: [HardwareProfileConfigType]
                KernelDispatchConfig.: [KernelDispatchProfileConfigType]
                KernelProfile.: [KernelProfileConfigType]
+               SpeculationProfile.: [SpeculationProfileConfigType]
+               GqaCodeEditSpecProfile.: [SpeculationProfileConfigType]
+               HybridSsmSpecProfile.: [SpeculationProfileConfigType]
+               TightMem4GBSpecProfile.: [SpeculationProfileConfigType]
+               SpeculationProfileClass: [Object]
+               HybridSsmSpecProfileClass: [Object]
+               spec-profile-lowered:
+                 [(.cc Function. inputs: [SpeculationProfileConfigType] outputs: [SpeculationPolicyDescType])]
+               spec-profile-admit:
+                 [(.cc Function. inputs: [SpeculationProfileConfigType Integer] outputs: [SpeculationPolicyDescType])]
+               select-spec-profile-for-arch:
+                 [(.cc Function. inputs: [Symbol SpeculationProfileConfigType] outputs: [SpeculationPolicyDescType])]
+               admit-spec-profile-for-regime:
+                 [(.cc Function. inputs: [Symbol SpeculationProfileConfigType Integer] outputs: [SpeculationPolicyDescType])]
+               SpeculationConfig.: [SpeculationProfileConfigType]
+               GqaCodeEditSpecConfig.: [SpeculationProfileConfigType]
+               HybridSsmSpecConfig.: [SpeculationProfileConfigType]
+               TightMem4GBSpecConfig.: [SpeculationProfileConfigType]
                ServingConfig.: [ServingProfileConfigType]
                ConcurrencyConfig.: [ConcurrencyProfileConfigType]
                MemoryEnvelopeConfig.: [MemoryEnvelopeConfigType]
@@ -282,6 +344,8 @@
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [SlotSpecList])]
                lower-kernel-profile:
                  [(.cc Function. inputs: [KernelProfileConfigType] outputs: [KernelProfileDescType])]
+               lower-spec-profile:
+                 [(.cc Function. inputs: [SpeculationProfileConfigType] outputs: [SpeculationPolicyDescType])]
                lower-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [CompiledRuntimeProfileType])]
                patch-bundle:

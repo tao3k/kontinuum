@@ -14,6 +14,7 @@
 
 #include "kont_internal.h"
 #include "kont_abi_spec_frontier.h"
+#include "kont_spec_policy.h"
 #include "looped_depth.h"
 #include "spec_tree.h"
 #include "qwen35_ops.h"
@@ -342,8 +343,10 @@ int kont_spec_tree_extract_winning_path(const kont_spec_tree_t *t, const int32_t
 int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
                                 uint32_t max_w, uint32_t min_ngram, int32_t *out_drafts) {
     if (!history || !out_drafts || max_w == 0u || hist_len < 4u) return 0;
-    if (min_ngram < 2u) min_ngram = 2u;
-    uint32_t max_n = (hist_len > 7u) ? 6u : (hist_len - 2u);
+    kont_spec_policy_t sp;
+    kont_spec_policy_active(&sp);
+    if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
+    uint32_t max_n = (hist_len > sp.max_ngram + 1u) ? sp.max_ngram : (hist_len - 2u);
     if (max_n < min_ngram) return 0;
     for (uint32_t n = max_n; n >= min_ngram; --n) {
         const int32_t *pat = history + (hist_len - n);
@@ -369,8 +372,10 @@ int32_t kont_spec_propose_tree_branches(const int32_t *history, uint32_t hist_le
     if (!history || !out_branch_tokens || !out_branch_lens ||
         max_w == 0u || max_branches == 0u || hist_len < 4u) return 0;
     if (max_branches > 4u) max_branches = 4u;
-    if (min_ngram < 2u) min_ngram = 2u;
-    uint32_t max_n = (hist_len > 7u) ? 6u : (hist_len - 2u);
+    kont_spec_policy_t sp;
+    kont_spec_policy_active(&sp);
+    if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
+    uint32_t max_n = (hist_len > sp.max_ngram + 1u) ? sp.max_ngram : (hist_len - 2u);
     if (max_n < min_ngram) return 0;
     uint32_t found = 0u;
     int32_t seen[4];
@@ -438,8 +443,10 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng, kont_batch_ctx_t *bc, k
     }
 
     const uint32_t total_b = 1u + draft_len;
-    const uint32_t stride = (is_ssm && dec && total_b >= KONT_SPEC_FRONTIER_SPARSE_DEF)
-        ? KONT_SPEC_FRONTIER_SPARSE_DEF : 1u;
+    kont_spec_policy_t sp;
+    kont_spec_policy_active(&sp);
+    const uint32_t stride = (is_ssm && dec && total_b >= sp.ssm_stride_low)
+        ? ((total_b > sp.ssm_stride_thresh) ? sp.ssm_stride_high : sp.ssm_stride_low) : 1u;
     const int tail_skip = (is_ssm && dec) ? 1 : 0;
     if (is_ssm) {
         uint32_t need_slots = (stride >= 2u)
