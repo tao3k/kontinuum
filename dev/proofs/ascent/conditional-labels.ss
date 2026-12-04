@@ -82,6 +82,46 @@
     (expect 'planned '((3 1 10 42)))
     (expect 'partition-demand '())))
 
+(def (write-position-layout line)
+  (let* ((session (relational-open-program-session (report-program)))
+         (lanes '(0 1 2 3 4 5 6 7))
+         (owner (lambda (i) (modulo (+ 1 (* 3 i)) 8)))
+         (row (lambda (i) (+ 100 (owner i))))
+         (source (lambda (name data) (relational-program-replace-source! session name data)))
+         (members (lambda () (relational-program-query (relational-program-session-run session) 'cohort-member)))
+         (expected (map (lambda (i) (list 7 9 i 1 (row i) 42)) lanes))
+         (live (map (lambda (i) (list i 1)) lanes))
+         (families (map (lambda (i) (list (row i) 7 3 9)) lanes)))
+    (check-rows (relational-program-session-run session) 'cohort-member '())
+    (source 'sealed (map (lambda (i) (list (row i) 7 3)) lanes))
+    (source 'report (map (lambda (i) (list i 1 (row i) 7 3 42)) lanes))
+    (source 'live live)
+    (source 'projection-family families)
+    (check-rows (relational-program-session-run session) 'cohort-member expected)
+    ;; Marshal only positions in the admitted group, in the caller's lane order.
+    (let (owners (map (lambda (fact) (cons (caddr fact) (list-ref fact 4))) (members)))
+      (line (map (lambda (i) (- (cdr (assoc i owners)) 100)) lanes)))
+    ;; Index is the current number of ready requests. Zero idles, one dispatches
+    ;; the ready subset, two selects the qualified full rectangle.
+    (line (map (lambda (n) (cond ((zero? n) 0) ((= n 8) 2) (else 1))) '(0 1 2 3 4 5 6 7 8)))
+    (for-each
+     (lambda (common)
+       (for-each (lambda (i)
+         (line (map (lambda (j)
+             (let (k (if (< j common) j (+ j (* i (- 8 common)))))
+               (modulo (+ 421 (* k 7669)) 151936))) lanes))) lanes))
+     '(8 4 0))
+    ;; A changed family can execute separately. Revoked, stale or differently
+    ;; scoped bindings no longer publish into the original group.
+    (source 'projection-family (cons (list (row 0) 7 3 10) (cdr families)))
+    (check-rows (relational-program-session-run session) 'cohort-member
+      (cons (list 7 10 0 1 (row 0) 42) (cdr expected)))
+    (source 'projection-family (cons (list (row 0) 8 3 9)
+      (cons (list (row 1) 7 4 9) (cddr families))))
+    (check-rows (relational-program-session-run session) 'cohort-member (cddr expected))
+    (source 'live (append '((0 1) (1 1) (2 2)) (cdddr live)))
+    (check-rows (relational-program-session-run session) 'cohort-member (cdddr expected))))
+
 (def (emit-label-plan path)
   (check-partition-sharing!)
   ;; Reuse the same sealed row and scoped report rules as the bias threshold fixture.
@@ -117,6 +157,7 @@
           (relational-program-replace-source! session 'request '((77 1 3584 1)))
           (check-rows (relational-program-session-run session) 'chosen '((77 3)))
           (let (choices (relational-program-query result 'chosen))
-            (line (map (lambda (id) (cadr (assoc id choices))) '(11 42 98 77)))))))))
+            (line (map (lambda (id) (cadr (assoc id choices))) '(11 42 98 77)))))
+        (when (member "--positions" (command-line)) (write-position-layout line))))))
 (let (args (member "--write-plan" (command-line)))
   (when args (emit-label-plan (cadr args)) (displayln "Conditional label and retention checks passed.")))

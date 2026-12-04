@@ -169,3 +169,46 @@ theorem editedRead (before after : List Nat) (old replacement target : Nat)
   rw [replaceOneMass before after old replacement]
 
 end ConditionalLabels
+
+namespace CrossPosition
+
+/-- A prepared rectangle can compute extra columns privately. The observable
+answer selects only the original owner's requested columns in order and uses
+that owner's partition. Lane and column maps need only invert on requests. -/
+theorem orderedDelivery {Owner Lane Token Column : Type}
+    (owner : Lane → Owner) (lane : Owner → Lane) (id : Column → Token)
+    (locate : Token → Column) (score : Owner → Token → Int) (partition : Owner → Int)
+    (matrix : Lane → Column → Int) (who : Owner) (wanted : List Token)
+    (bound : owner (lane who) = who)
+    (covered : ∀ t ∈ wanted, id (locate t) = t)
+    (qualified : ∀ l c, matrix l c = score (owner l) (id c)) :
+    wanted.map (fun t => matrix (lane who) (locate t) - partition (owner (lane who))) =
+      wanted.map (fun t => score who t - partition who) := by
+  apply List.map_congr_left
+  intro t ht
+  rw [qualified, bound, covered t ht]
+
+/-- Revocation after submission cannot be compensated by a valid physical
+result. Both the request incarnation and the current authority must hold at read. -/
+def publish (captured current : Nat) (live : Bool) (v : α) : Option α :=
+  if captured == current && live then some v else none
+
+theorem deliversIff (captured current : Nat) (live : Bool) (v : α) :
+    publish captured current live v = some v ↔ captured = current ∧ live = true := by
+  cases live <;> by_cases h : captured = current <;> simp [publish, h]
+
+/-- Even instantaneous compute cannot remove the time spent waiting for
+the last arrival under a wait-for-all policy. Times share one monotone clock. -/
+theorem firstWaitLowerBound (first last done : Nat) (joined : last ≤ done) :
+    last - first ≤ done - first := by omega
+
+/-- With n+1 owners, s common columns and p owner-private columns, the
+union rectangle adds (n+1)*n*p cells to the independent projections. -/
+theorem extraCells (n s p : Nat) :
+    (n+1)*(s+(n+1)*p) = (n+1)*(s+p) + (n+1)*n*p := by
+  simp only [Nat.add_mul, Nat.mul_add, Nat.one_mul, Nat.mul_assoc]
+  omega
+
+example : (11 : Int) - 19 ≠ 11 - 23 := by decide
+
+end CrossPosition

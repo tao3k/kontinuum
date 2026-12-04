@@ -225,4 +225,14 @@ package GraphKv {
         in retained : Boolean; in authorized : Boolean; return : Boolean;
         journalCurrent and retained and authorized and savedKey >= 0 and savedKey == demandedKey
     }
+
+    calc def KeepIdleRegion {
+        doc /* One optional materialized result in a stable sharing domain. Mandatory
+           ticket holds survive cache eviction. When no hold exists, the state owner
+           can keep the entry only if it has room and the next rent stays below refill. */
+        in mandatoryHolds : Integer; in room : Boolean; in paid : Integer;
+        in nextRent : Integer; in refill : Integer; return : Boolean;
+        mandatoryHolds > 0 or (mandatoryHolds == 0 and room and paid >= 0 and
+            nextRent >= 0 and refill > 0 and paid + nextRent < refill)
+    }
 }

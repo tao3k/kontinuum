@@ -128,6 +128,11 @@ package PolicyPanel {
     }
     calc def Audit {
         return : Boolean;
+        MayDeliverPosition(true,true,true,true,true) and not MayDeliverPosition(false,true,true,true,true) and
+        not MayDeliverPosition(true,false,true,true,true) and not MayDeliverPosition(true,true,false,true,true) and
+        not MayDeliverPosition(true,true,true,false,true) and not MayDeliverPosition(true,true,true,true,false) and
+        ReadyProjection(0,8,true)==0 and ReadyProjection(3,8,true)==1 and
+        ReadyProjection(8,8,true)==2 and ReadyProjection(8,8,false)==1 and
         MayReadSingleEdit(true,2,1,true,true) and not MayReadSingleEdit(true,1,1,true,true) and
         not MayReadSingleEdit(true,2,2,true,true) and not MayReadSingleEdit(true,2,1,false,true) and
         not MayReadSingleEdit(false,2,1,true,true) and not MayReadSingleEdit(true,2,1,true,false) and
@@ -159,6 +164,26 @@ package PolicyPanel {
     }
     dependency derives from kontinuumEngine::compilerPlane::ascentScheduler to ExactPolicyPanel;
     dependency verifiesGlobal from kontinuumEngine::verificationPlane::conditionalLabelProof to GlobalLabelReport;
+    requirement def CrossPositionGlobalReport :> KontinuumInvariant {
+        doc /* Group positions within one trusted scratch scope and qualified
+        output-head family. Bind the owned residual and log partition per
+        position. Scatter only requested IDs in their declared order. Check
+        the current grant and incarnation at publication. A prebound rectangle
+        may run when every lane is ready. A partial cohort can submit its
+        ready lanes independently in the same command. */
+    }
+    calc def MayDeliverPosition {
+        in sameScopeAndFamily : Boolean; in laneAndColumns : Boolean;
+        in ownPartition : Boolean; in liveEpoch : Boolean; in qualifiedMath : Boolean;
+        return : Boolean;
+        sameScopeAndFamily and laneAndColumns and ownPartition and liveEpoch and qualifiedMath
+    }
+    calc def ReadyProjection {
+        in ready : Integer; in width : Integer; in qualifiedRectangle : Boolean; return : Integer;
+        if ready <= 0 or ready > width ? 0 else
+            (if ready == width and qualifiedRectangle ? 2 else 1)
+    }
+    dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
     dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
     dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;
     dependency verifiesObservation from kontinuumEngine::verificationPlane::policyPanelProof to ScopedThresholdReport;

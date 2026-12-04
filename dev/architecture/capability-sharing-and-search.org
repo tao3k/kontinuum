@@ -934,3 +934,61 @@ full-row host client, charge queue delay to the first answer, and vary ID
 overlap down to zero. Measure actual p95 read latency and total workspace.
 The current experiment measures a batch of policy questions at a single
 position and supplies no cross-position speed estimate.
+
+** Cross-position output-head replay
+:PROPERTIES:
+:CUSTOM_ID: cross-position-output-head
+:END:
+
+Freeze this comparison over PR #2 at =285ca973= before collecting timings.
+Capture eight distinct prefixes of two token sequences on Qwen2.5-0.5B Q8_0.
+Each grants an ordered vector of eight original-token global log probabilities
+at its own retired position and fixed arithmetic. Prepare the ID layouts and
+weight buffers before serving and report their setup and storage separately.
+Use 8, 4, or 0 shared IDs out of 8 per reader. Compare a full-row host read,
+immediate one-position submission, one submission with independent per-position
+dispatches, one rectangular union projection, and independent dispatches of
+only the readers already ready. Use an actual client thread with simultaneous
+arrivals or a target spacing of 250 microseconds. Take service latency from
+actual enqueue until the returned vector is written. Measure the first arrival's
+p95, p95 over all readers, eight readers per cohort divided by elapsed time,
+physical output cells, packed weights, and explicit Metal buffer bytes.
+Retain transport-free and setup exclusions. Run 31 rotated measured cohorts
+per cell after warm-up in each of two fresh processes. Keep every measured
+trial including slow ones. Match raw F32 bits and normalized values to the
+individual dense rows. A new arithmetic mismatch disqualifies the corresponding
+lowering for the exact observer, with its diagnostic retained. Cover ownership,
+lane permutation, separate partitions, revocation and stale revision separately.
+
+The five-arm pilot kept all trials. Its full-batch policies delayed the
+first staggered reader. Freeze a sixth arm before retiming. ASCENT admits
+positions within one compatible scope and head family. Scheme emits their
+owner permutation, ID layouts and readiness choices. If all eight readers
+are already ready at dispatch, select the rectangle. Otherwise submit exactly
+the available positions independently in one command without waiting for
+more. Keep both prepared plans resident and charge both sets of buffers to
+this policy. Repeat all six arms with the same arrivals, oracle and trial
+counts in two new processes. Record the actual number of rectangle executions.
+
+*** Result and adoption boundary
+
+At PR base =52f8bf2f= the Q8_0 rectangle reproduced every requested raw F32
+score and global log probability at eight distinct positions. Even at zero
+ID overlap, it completed a simultaneous cohort 2.80-3.16x faster than a
+single command with independent projections. Both packed 60928 weight bytes.
+The rectangle computed 512 cells instead of 64 but required only one pair
+of RMSNorm/GEMM dispatches. At full overlap its paired advantage against
+the same control was 1.58-1.66x. These ratios measure the retired-position
+read service. Token generation and model capture are outside this interval.
+
+With full overlap and staggered arrivals, first-reader p95 was 3.17-5.31 ms
+when waiting for the rectangle and 0.64-1.45 ms with the Scheme readiness
+plan. The latter selected zero rectangles in those staggered strata. Prefer
+an already-ready rectangle when its head profile and scope qualify. Protect
+the first reader with immediate ready-subset service. Keep a dense host row
+when its memory is affordable, or a selected-score table when the future
+alphabet is closed. The next decision is whether transient, previously unseen
+ID layouts are worth packing. Compare the first-use packing and indexing cost
+against an indexed read from the original Q8_0 head, including first-reader
+p95 and cold plan lifetime. The prepared measurements cannot price that path.
+[[file:../evidence/cross-position-m2-pro.org][Full matrix, memory costs and raw traces]].

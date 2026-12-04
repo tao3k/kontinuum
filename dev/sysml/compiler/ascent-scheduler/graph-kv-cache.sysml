@@ -315,4 +315,16 @@ package GraphKvCachePolicy {
         firstCost >= 0 and secondCost >= 0 and failFirst >= 0 and failSecond >= 0 and
             firstCost * failSecond <= secondCost * failFirst
     }
+
+    calc def ContextReadAction {
+        doc /* One exact operator projection in one shared Org Context. Count current
+           authorized reads at the observation boundary. The branch owner retries a
+           blocked read after retirement. Codes denote dormant, reuse, join, wait,
+           cold issue and authoritative re-resolution, respectively. */
+        in authorizedReads : Integer; in qualifiedKey : Boolean; in resident : Boolean;
+        in occupied : Boolean; in matchingFlight : Boolean; return : Integer;
+        if authorizedReads < 0 ? -1 else if authorizedReads == 0 ? 0
+        else if not qualifiedKey ? 5 else if resident ? 1
+        else if occupied ? (if matchingFlight ? 2 else 3) else 4
+    }
 }

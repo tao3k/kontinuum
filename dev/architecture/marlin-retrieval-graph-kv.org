@@ -4,8 +4,11 @@
 
 * Research question and result
 
-When peers read the same project through ASP, Context Org and ISO GQL, which
-work survives a source edit? The experiment fixes each requested prompt, its
+A Marlin project has one logical, Org-authoritative shared Context. A
+single agent returning from a tool and many agents reading concurrently
+use the same Context. ASP contributes source-derived code facts. Org
+Elements and ISO GQL project governed views at a particular cut. Which
+work survives an edit or a gap between reads? The experiment fixes each requested prompt, its
 order, its visibility and the model contract. It compares an exact resident
 prefix trie with the same trie plus certified interior producers. A third
 control gives the incumbent every independently memoized producer it already
@@ -17,6 +20,131 @@ its source, a resident path can serve consecutive input positions, and a
 particular operator can reuse a value after the path diverges. Each has a
 different denominator. A project with many shared documents can exhibit all
 three. The source corpus alone puts no positive lower bound on prompt hits.
+
+* Shared Context triggers and buffered regional values
+
+The unit of reuse is a qualified producer in the shared Context. Agent
+identity belongs to authorization, cancellation and delivery. A logical
+Context can span many Org files and offer different projections to its
+readers. Code remains authoritative in its source repository. Its ASP
+evidence reaches a Context view through a source-bound projection. Marlin's
+Context ownership RFC assigns durable representation to Org and semantic
+projection and lifecycle to Lab. A repeated local Element ID needs resolution
+in the owning source cut.
+[[https://github.com/tao3k/marlin-agent-core/blob/sync/agentic-ai-lab-rust/docs/40-rfcs/40.181-context-org-ownership.org][Marlin Context ownership and implemented boundaries]]
+
+** An Org publication and a model evaluation have separate triggers
+
+Consider this constructed Org input. The selector reads the unique
+=MODE= property on the element with explicit ID =decision=. A second
+matching element or property makes the fast path ineligible. The text
+under the heading belongs to a different projection.
+
+#+begin_example
+* Reviewed design
+:PROPERTIES:
+:ID: decision
+:MODE: A
+:END:
+Review notes can change independently.
+#+end_example
+
+POO publishes an immutable cut. ASCENT updates or invalidates derived
+relations against that cut, charging index and evidence work even when
+there are zero model reads. The compiler certifies a pure regional
+producer's complete inputs. A current, authorized observation triggers
+Gerbil's directory lookup. A qualified live value serves the read, an
+identical in-flight operation takes another waiter, and a cold value
+with capacity takes one supplier. A read behind a different in-flight
+key remains pending for service after retirement. Uncertain dependency
+coverage goes through authoritative resolution. Committing a result
+rechecks the current-use grant, exact read instance, cut and lease.
+[[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::calc def ContextReadAction][ASCENT and owner decisions]] ·
+[[file:../proofs/lean/ContinuationRegionDemand.lean::theorem launch_once][Existing single-supplier directory]] ·
+[[file:../sysml/compiler/structural-context/shared-context.sysml::calc def MayDeliver][Current peer adoption]]
+
+One completed buffer initially holds the qualified A value. The model
+also reserves separate storage for at most one in-flight command. The
+following counts exclude the initial A build. Assume that positions,
+operator, numeric contract, sharing domain and grants remain compatible.
+
+| Observed history across three Org cuts | Additional regional builds | Reason |
+|---------------------------------------+----------------------------+--------|
+| Publish B, publish A, read A | 0 | The current structural projection resolves to the still-live A value. |
+| Publish B, read B, publish A, read A | 2 | B replaces A in the single completed buffer. Both observations must be honored. |
+| Publish B, evict A for pressure, publish A, read A | 1 | The structural proof still holds. Its old backing has gone. |
+| Give the same 64 cold reads to one through 64 authorized agents | 1 in each case | All 64 observations demand the same producer, with their own deliveries. |
+
+A's return at a later cut can reuse *data*. An earlier callback carries
+its original ticket. It cannot retire a newer flight even if both have
+the same regional key. A revoked reader cannot take delivery. A pinned
+historical read or a subscription promising every distinct version counts
+as an observation of its own cut and must be served there. A subscriber
+waiting for an unrelated tool creates no implicit demand for every edit.
+[[file:../proofs/lean/OrgContextDemandBuffer.lean::theorem restored_region][Structural projection through two publications]] ·
+[[file:../proofs/lean/OrgContextDemandBuffer.lean::theorem shared_trace][Grant-preserving reassignment over arbitrary traces]] ·
+[[file:../proofs/quint/transactional-plan-rollback/org_context_demand_buffer.qnt::run sameKeyOldTicketTest][Original-ticket race]]
+
+** An online retention decision with an explicit price
+
+The state owner distinguishes mandatory native holds from optional warm
+residency. For one freely evictable regional value, let B be the known
+positive refill price. Before each idle interval, quote its nonnegative
+retention or opportunity cost q in the same units. Keep the entry while
+the rent already paid plus q is strictly below B. Otherwise evict before
+incurring q. The policy needs no estimate of which agent will read next.
+For a return to the same eligible key, the hindsight minimum over every
+eviction boundary is =min(B, sum of quotes)=. Lean bounds the online cost
+by twice this minimum and connects eviction to the build charged by the
+actual modeled read. With B equal to 8 and quotes 2, 2, 1 and 4, the
+owner pays 5, evicts before 4, and pays 8 on return. The offline cost is
+8 and the online cost is 13.
+
+If the entry never returns, hindsight can evict immediately for zero.
+The online terminal waste is strictly below B. Over independent eligible
+intervals the total is at most twice their offline cost plus the sum of
+=B-1= over terminal intervals in integer units. Compulsory builds, index
+maintenance, validating evidence, scheduling, ticket holds and transfer
+costs outside the quoted refill stay in the full-task ledger. An occupied
+slot or forced eviction couples different regions. With one slot, serving
+B between two reads of A forces a refill on return even if quoted rent for
+A was zero. This excludes a pool-wide ratio obtained by summing isolated
+gap guarantees. Deadline-bound reads need an admissible refill latency.
+[[file:../proofs/lean/OrgContextDemandBuffer.lean::theorem priced_return][Retention decision and actual serve charge]] ·
+[[file:../proofs/lean/OrgContextDemandBuffer.lean::theorem trace_cost][Multi-interval bound]] ·
+[[file:../sysml/runtime/recurrent-state/graph-kv.sysml::calc def KeepIdleRegion][State-owner decision]]
+
+On the quiet A/B/A trace an eager refresh of every changed observed field
+would issue two extra builds for a standing watch. A demand-driven cache
+with the same canonical key, buffer and coalescing already attains zero.
+Equal-input comparisons must give that baseline the same residency, cost
+and first-use constraints. An eager producer can reduce first-read latency
+if another request needs B immediately. Report regional builds, evidence
+work, buffer occupancy and wait time separately. Adapton provides the
+demand-driven invalidation precedent. Work on elastic caching relates
+rent to refill. This study binds those choices to the shared Org cut,
+the inference producer's read law and Gerbil's original-ticket custody.
+[[https://matthewhammer.org/adapton/][Adapton, PLDI 2014]] ·
+[[https://research.google/pubs/linear-elastic-caching-via-ski-rental/][Linear Elastic Caching via Ski Rental, CIDR 2025]]
+
+*** Formal replay
+
+The Lean model quantifies over arbitrary publication and read traces
+with preserved per-cut authorization, and variable rent sequences. Quint
+compares each agent assignment from 1 through 64 and checks 1,000
+returning and terminal quote combinations against a finite eviction
+oracle. Nine named cases and nine independent mutations cover lost
+buffering, premature refresh, scope and grant drift, cancellation, ticket
+reuse and rent boundaries. The clause composes the owner decisions.
+[[file:../sysml/clause/c4-context.sysml::calc def SharedContextDemandBuffer][SysML acceptance]] ·
+[[file:../proofs/quint/check_shared_syntax_mutations.py::ORG_BUFFER_FAULTS][Mutation checks]]
+
+#+begin_src sh
+just verify-lean-suite OrgContextDemandBuffer --no-cache
+just verify-quint-spec org_context_demand_buffer --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --org-buffer
+sysml -strict -no-record-cache -validate -calc 'C4ContextClause::SharedContextDemandBuffer()' project.sysml dev/sysml
+#+end_src
 
 * Follow a Marlin read to a frozen model input
 

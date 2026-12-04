@@ -286,10 +286,25 @@ MARLIN_RETRIEVAL_FAULTS = [
 ]
 
 
+ORG_BUFFER_FAULTS = [
+    ("quietBurstTest", 's.with("c",c)', '{...s,c:c,ready:[]}'),
+    ("quietBurstTest", "eligible(s).size()==0 or ", ""),
+    ("revokedAtUseTest", "and allowed(s.c,r) and readyFor", "and readyFor"),
+    ("distinctViewTest", "domain:c.domain,mode:c.mode", "domain:0,mode:c.mode"),
+    ("distinctViewTest", "and c.rev==r.rev ", " "),
+    ("retiringTicketTest", 's.with("wait",s.wait.exclude(Set(r)))',
+     '{...s,wait:s.wait.exclude(Set(r)),flight:[]}'),
+    ("sameKeyOldTicketTest", "s.flight!=[t]", "s.flight==[] or s.flight[0].key!=t.key"),
+    ("gapBoundaryTest", "s.paid+q < build", "s.paid+q <= build"),
+    ("gapBoundaryTest", "returns and not(end.held)", "not(end.held)"),
+]
+
+
 if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--org-buffer", action="store_true")
     suite.add_argument("--marlin-retrieval", action="store_true")
     suite.add_argument("--graph-kv-reuse", action="store_true")
     suite.add_argument("--weight-window", action="store_true")
@@ -307,7 +322,10 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.marlin_retrieval:
+    if options.org_buffer:
+        check_mutations("org_context_demand_buffer.qnt", ".*Test$", ORG_BUFFER_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.marlin_retrieval:
         check_mutations("marlin_retrieval_reuse.qnt", ".*Test$", MARLIN_RETRIEVAL_FAULTS,
                         MODELS.parent / "transactional-plan-rollback")
     elif options.graph_kv_reuse:

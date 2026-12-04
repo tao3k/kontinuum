@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 // A prepared, borrowed view for a closed-domain Q8_0 experiment.
 #include "kont_internal.h"
+#include "position-panel.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -30,8 +31,9 @@ static int index_of(const Ids& ids, int id) {
 struct Plan {
     Ids ids, anchors;
     std::array<int,4> retention{};
+    PositionLayout positions{};
     std::vector<Ids> panels;  // indices into gathered values, original order
-    explicit Plan(const char *path) {
+    explicit Plan(const char *path, bool with_positions) {
         std::ifstream in(path);
         int n, count;
         require(bool(in >> n >> count) && n == 7 && count == 3, "unexpected fixture plan");
@@ -61,6 +63,22 @@ struct Plan {
         for (int& arm : retention) {
             require(bool(in >> arm) && arm >= 0 && arm < 4 && !seen[arm], "invalid retention plan");
             seen[arm] = true;
+        }
+        if (with_positions) {
+            std::array<bool,POSITION_COUNT> assigned{};
+            for (int& owner : positions.owners) {
+                require(bool(in >> owner) && owner >= 0 && owner < POSITION_COUNT && !assigned[owner],
+                        "invalid owner permutation");
+                assigned[owner] = true;
+            }
+            for (int nready=0; nready<=POSITION_COUNT; ++nready) {
+                int& action = positions.readiness[nready];
+                require(bool(in >> action) && (action == 0 ? nready == 0 :
+                    (action == 1 ? nready > 0 : action == 2 && nready == POSITION_COUNT)),
+                    "unsafe readiness plan");
+            }
+            for (auto& layout : positions.ids) for (int& id : layout)
+                require(bool(in >> id) && id >= 0 && id < 151936, "invalid position label");
         }
         in >> std::ws;
         require(in.eof(), "trailing plan");
@@ -517,7 +535,7 @@ static void global_edit_panel(const kont_model_t& m, const std::array<Ids,2>& in
     }
 }
 static void run(const char *model_path, const char *tokenizer, const char *plan_path, const std::string& mode) {
-    Plan plan(plan_path);
+    Plan plan(plan_path, mode=="positions");
     std::unique_ptr<kont_tokenizer_t, decltype(&kont_tok_destroy)> tok(kont_tok_load(tokenizer), kont_tok_destroy);
     require(bool(tok), "no tokenizer");
     std::vector<std::vector<const char*>> words{{" blue"," green"," white"},{" white"," gray"," black"},{" yes"," no"}};
@@ -555,6 +573,33 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     start = Clock::now();
     Runner dense(*model);
     auto dense_ms = elapsed(start);
+    if (mode == "positions") {
+        std::vector<std::vector<float>> rows;
+        std::vector<float> residuals;
+        Values partitions;
+        for (int lane = 0; lane < POSITION_COUNT; ++lane) {
+            int position = plan.positions.owners[lane];
+            auto prefix = inputs[position / 4];
+            prefix.push_back(plan.ids[position / 4]);
+            prefix.resize(1 + position % 4);
+            double step;
+            auto *oracle = dense.score(prefix,step);
+            rows.emplace_back(oracle,oracle+model->vocab_size);
+            partitions.push_back(log_partition(oracle,model->vocab_size));
+            std::vector<float> retained;
+            auto *captured = dense.score(prefix,step,&retained,true);
+            require(std::memcmp(captured,rows.back().data(),model->vocab_size*sizeof(float))==0,
+                    "capture changed position row");
+            residuals.insert(residuals.end(),retained.begin(),retained.end());
+            for (int earlier=0; earlier<lane; ++earlier)
+                require(partitions[earlier]!=partitions.back(),"indistinguishable position normalizers");
+        }
+        // Retire the final device slot as well. Worker plans consume only owned values.
+        double step;
+        dense.score(inputs[0],step);
+        measure_position_panels(*model,rows,residuals,partitions,plan.positions);
+        return;
+    }
     if (mode == "global-edits") {
         global_edit_panel(*model, inputs, plan.ids, dense);
         return;
@@ -620,7 +665,8 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
 int main(int argc, char **argv) {
     if (argc != 4 && !(argc == 5 && (std::strcmp(argv[4],"adaptive") == 0 ||
                                       std::strcmp(argv[4],"global") == 0 ||
-                                      std::strcmp(argv[4],"global-edits") == 0))) return 2;
+                                      std::strcmp(argv[4],"global-edits") == 0 ||
+                                      std::strcmp(argv[4],"positions") == 0))) return 2;
     try { run(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "fixed"); }
     catch (const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }
 }

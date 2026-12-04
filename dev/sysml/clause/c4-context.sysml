@@ -900,4 +900,22 @@ package C4ContextClause {
             GraphKvCachePolicy::PreferFirstRetrievalProbe(2,1,6,1) and
             not GraphKvCachePolicy::PreferFirstRetrievalProbe(1,2,1,6)
     }
+
+    calc def SharedContextDemandBuffer {
+        doc /* A -> B -> A are three publications of one structural Org cut.
+           POO binds projection and visibility, ASCENT qualifies its complete inputs.
+           A remains in one completed buffer while B has no observing continuation. */
+        return : Boolean;
+        attribute sameAtReturn : Boolean = GraphKv::BindAttentionEvidence(true,10,10,true,true);
+        attribute liveAfterCheapGap : Boolean = GraphKv::KeepIdleRegion(0,true,2,2,8);
+        GraphKvCachePolicy::ContextReadAction(0,true,false,false,false) == 0 and
+            GraphKvCachePolicy::ContextReadAction(1,true,false,false,false) == 4 and
+            GraphKvCachePolicy::ContextReadAction(64,true,false,true,true) == 2 and
+            GraphKvCachePolicy::ContextReadAction(1,true,false,true,false) == 3 and
+            GraphKvCachePolicy::ContextReadAction(64,true,sameAtReturn and liveAfterCheapGap,false,false) == 1 and
+            GraphKvCachePolicy::ContextReadAction(1,false,true,false,false) == 5 and
+            not GraphKv::KeepIdleRegion(0,true,5,4,8) and
+            not GraphKv::KeepIdleRegion(0,false,0,0,8) and
+            GraphKv::KeepIdleRegion(1,false,5,4,8)
+    }
 }
