@@ -191,6 +191,18 @@
         (check (c-kont-kernel-dispatch-active-select 8 2 2 8 5120 1 0) => 132)
         (check (c-kont-kernel-dispatch-active-select 1 1 1 16 5120 0 0) => 133)
         (check (c-kont-kernel-dispatch-active-select 1 1 1 32 5120 0 0) => 134)
+        ;; Stage XVII-4 Raw PTQ1_0 Pareto KDT (B=8 -> 8x32, B=10 -> BM4, B=14 -> 16x32, B=20 -> 24x32):
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 8  5120  0 0) => 136)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 10 5120  0 0) => 109)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 14 5120  0 0) => 137)
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 20 5120  0 0) => 138)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 8  17408 0 0) => 139)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 10 17408 0 0) => 111)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 14 17408 0 0) => 140)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 20 17408 0 0) => 141)
+        ;; Fail-closed Audit0ULP custody MUST reject FastCommodity 16x32/24x32 AMX!
+        (check (c-kont-kernel-dispatch-active-select 1 2 1 16 5120  1 0) => 0)
+        (check (c-kont-kernel-dispatch-active-select 2 2 1 20 17408 1 0) => 0)
         ;; Requesting FastCommodity (regime=1) while enforcing Audit0ULP (req0=1) MUST NOT return 101!
         (check (c-kont-kernel-dispatch-active-select 2 1 1 5 17408 1 0) => 0)
         ;; C11 overflow-free 27B SSM ring budget guard matches Scheme (`512 MiB / 42.75 MiB == 11`)!

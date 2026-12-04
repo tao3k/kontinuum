@@ -710,6 +710,7 @@ int32_t kont_metal_verify_q2t_0ulp(void) {
         kont_metal_q2t_destroy(cache);
         free(mc);
         if (ok && !kont_metal_q2t_mmap_verify_sidecar()) ok = 0;
+        if (ok && !kont_metal_verify_ptq1_x3_amx_mx32()) ok = 0;
         return ok ? 1 : 0;
     }
 }

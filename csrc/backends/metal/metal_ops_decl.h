@@ -404,10 +404,11 @@ int           kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *
                                                           id<MTLBuffer> ru, uint64_t wu_off,
                                                           id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H);
 int           kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                                         id<MTLBuffer> bufA, uint32_t n_projs,
+                                                         id<MTLBuffer> bufA, uint32_t n_outs,
                                                          id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
                                                          id<MTLBuffer> const *bufCs, const uint32_t *Ns,
                                                          uint32_t B, uint32_t K);
+int32_t       kont_metal_verify_ptq1_x3_amx_mx32(void);
 
 /* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,

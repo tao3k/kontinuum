@@ -1,10 +1,12 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Raw PTQ1_0 (1.75 bpw, ZERO `.q2t` sidecar) Metal PSO Lifecycle & Dispatch:
+ * Raw PTQ1_0 (1.75 bpw, ZERO `.q2t` sidecar) Metal PSO Lifecycle, POO-KDT
+ * Dispatch & Hardware Conformance Verifier (`metal_ptq1_x3_dispatch.m`):
  *   - Strict Audit0ULP (`fastMathEnabled = NO`, `shaders_ptq1_x3_strict.h`)
  *   - FastCommodity TG-LUT (`BM=4/8`) + Direct-A AMX (`8x32`, `16x32`, `24x32`,
- *     `64x32`, `64x64`, `shaders_ptq1_x3_fast.h`), single-weight-sweep up to B=24!
+ *     `64x32`, `64x64`, `shaders_ptq1_x3_fast.h`) 100% governed by POO KDT
+ *     (`kont_kernel_dispatch_active_select`, slots 109..114 & 136..141).
  */
 
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
@@ -15,6 +17,9 @@
 #include "shaders_ptq1_x3_fast.h"
 #include "shaders_ptq1_x3_strict.h"
 #include <dispatch/dispatch.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef struct { uint32_t B, N, K, nb; uint64_t sc_off_h; } kont_ptq1_x3_params_t;
 
@@ -66,20 +71,40 @@ static inline int kont_ptq1_x3_f32_to_f16_rows(kont_metal_runtime_t *rt, kont_me
     return 1;
 }
 
-static inline id<MTLComputePipelineState> x3_select_amx_mx32_gemm(const kont_ptq1_x3_psos_t *x3,
-                                                                  uint32_t B, uint32_t *out_bm) {
-    if (B >= 17u && B <= 24u && x3->amx_gemm_24x32) { *out_bm = 24u; return x3->amx_gemm_24x32; }
-    if (B >= 13u && B <= 16u && x3->amx_gemm_16x32) { *out_bm = 16u; return x3->amx_gemm_16x32; }
-    if (B == 8u              && x3->amx_gemm_8x32)  { *out_bm = 8u;  return x3->amx_gemm_8x32; }
+static inline uint32_t x3_default_fast_gemm_slot(uint32_t B) {
+    if (B <= 4u) return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4;
+    if (B <= 7u) return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8;
+    if (B == 8u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X32;
+    if (B <= 12u) return (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4;
+    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32;
+    if (B <= 24u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_24X32;
+    return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64;
+}
+
+static inline uint32_t x3_default_fast_swiglu_slot(uint32_t B) {
+    if (B <= 4u) return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4;
+    if (B <= 7u) return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8;
+    if (B == 8u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_8X32;
+    if (B <= 12u) return (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4;
+    if (B <= 16u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X32;
+    if (B <= 24u) return (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_24X32;
+    return (B <= 96u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32 : 0u;
+}
+
+static inline id<MTLComputePipelineState> x3_amx_gemm_pso_for_slot(const kont_ptq1_x3_psos_t *x3,
+                                                                   uint32_t sel, uint32_t *out_bm) {
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_8X32  && x3->amx_gemm_8x32)  { *out_bm = 8u;  return x3->amx_gemm_8x32; }
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_16X32 && x3->amx_gemm_16x32) { *out_bm = 16u; return x3->amx_gemm_16x32; }
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_24X32 && x3->amx_gemm_24x32) { *out_bm = 24u; return x3->amx_gemm_24x32; }
     *out_bm = 0u;
     return nil;
 }
 
-static inline id<MTLComputePipelineState> x3_select_amx_mx32_swiglu(const kont_ptq1_x3_psos_t *x3,
-                                                                    uint32_t B, uint32_t *out_bm) {
-    if (B >= 17u && B <= 24u && x3->amx_swiglu_24x32) { *out_bm = 24u; return x3->amx_swiglu_24x32; }
-    if (B >= 13u && B <= 16u && x3->amx_swiglu_16x32) { *out_bm = 16u; return x3->amx_swiglu_16x32; }
-    if (B == 8u              && x3->amx_swiglu_8x32)  { *out_bm = 8u;  return x3->amx_swiglu_8x32; }
+static inline id<MTLComputePipelineState> x3_amx_swiglu_pso_for_slot(const kont_ptq1_x3_psos_t *x3,
+                                                                     uint32_t sel, uint32_t *out_bm) {
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_8X32  && x3->amx_swiglu_8x32)  { *out_bm = 8u;  return x3->amx_swiglu_8x32; }
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_16X32 && x3->amx_swiglu_16x32) { *out_bm = 16u; return x3->amx_swiglu_16x32; }
+    if (sel == (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_24X32 && x3->amx_swiglu_24x32) { *out_bm = 24u; return x3->amx_swiglu_24x32; }
     *out_bm = 0u;
     return nil;
 }
@@ -100,13 +125,14 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
     }
     if (B < 2u) return 0;
 
-    /* Single-weight-sweep Direct-A (8*MT)x32 TG-LUT AMX (11.0 KiB SRAM, ZERO .q2t):
-     *   - B=8:      8x32 AMX (1 sweep)
-     *   - B=9..16: 16x32 AMX (1 sweep — eliminates 3x BM4 & 2x 8x32 sweeps on coalesced R=2/3!)
-     *   - B=17..24: 24x32 AMX (1 sweep — eliminates 3x 8x32 sweeps on coalesced R=4 B=20!) */
+    /* 100% POO-KDT-governed Raw PTQ1_0 GEMM selection (zero C bypasses ahead of KDT). */
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_FAST, B, N, 0u, x3_default_fast_gemm_slot(B));
+
     uint32_t amx_bm = 0u;
     id<MTLComputePipelineState> amx_pso = kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)
-        ? x3_select_amx_mx32_gemm(x3, B, &amx_bm) : nil;
+        ? x3_amx_gemm_pso_for_slot(x3, sel, &amx_bm) : nil;
     if (amx_pso && amx_bm > 0u) {
         const uint32_t need_pad = ((B + amx_bm - 1u) / amx_bm) * amx_bm;
         int pad_ready = (b_pad_f16 >= (int)need_pad && ((uint32_t)b_pad_f16 & 7u) == 0u)
@@ -122,14 +148,6 @@ int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, kont_metal_ctx_
             return 1;
         }
     }
-
-    const uint32_t def_slot = (B <= 4u || (B >= 9u && B <= 12u)) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4
-                            : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8
-                            : ((B >= 25u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64 : 0u));
-    const uint32_t sel = kont_kernel_dispatch_active_select(
-        (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
-        (uint8_t)KONT_KREGIME_FAST, B, N, 0u, def_slot);
-
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4 || sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8) &&
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         (b_pad_f16 >= (int)B || kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
@@ -191,9 +209,14 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
             : 0;
     }
 
+    /* 100% POO-KDT-governed Raw PTQ1_0 Fused SwiGLU (+ UpBias) selection. */
+    const uint32_t sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
+        (uint8_t)KONT_KREGIME_FAST, B, F, 0u, x3_default_fast_swiglu_slot(B));
+
     uint32_t amx_bm = 0u;
     id<MTLComputePipelineState> amx_pso = kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)
-        ? x3_select_amx_mx32_swiglu(x3, B, &amx_bm) : nil;
+        ? x3_amx_swiglu_pso_for_slot(x3, sel, &amx_bm) : nil;
     if (amx_pso && amx_bm > 0u) {
         const uint32_t need_pad = ((B + amx_bm - 1u) / amx_bm) * amx_bm;
         int pad_ready = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm);
@@ -210,14 +233,6 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(kont_metal_runtime_t *rt, 
             return 1;
         }
     }
-
-    const uint32_t def_slot = (B <= 4u || (B >= 9u && B <= 12u)) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4
-                            : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8
-                            : ((B >= 25u && B <= 96u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32 : 0u));
-    const uint32_t sel = kont_kernel_dispatch_active_select(
-        (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
-        (uint8_t)KONT_KREGIME_FAST, B, F, 0u, def_slot);
-
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4 || sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8) &&
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         kont_ptq1_x3_f32_to_f16_rows(rt, mc, enc, bufA, B, H)) {
@@ -267,6 +282,119 @@ int kont_metal_ptq1_x3_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_me
                                                int32_t deterministic_gemm) {
     return kont_metal_ptq1_x3_encode_fused_swiglu_upbias_off(
         rt, mc, enc, bufA, bufWg, wg_off, bufWu, wu_off, bufC, nil, B, F, H, deterministic_gemm);
+}
+
+/* Hardware Conformance Proof: verifies `16x32` (B=13, 16) and `24x32` (B=19, 24)
+ * Raw PTQ1_0 Direct-A AMX GEMM & Fused SwiGLU (+ UpBias) on unaligned N=273:
+ *   1. Literal `memcmp == 0` bit-exactness against `8x32` AMX across all B*N elements.
+ *   2. Zero OOB writes verified via 16x `0xDEADBEEF` tail sentinels. */
+int32_t kont_metal_verify_ptq1_x3_amx_mx32(void) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt || !rt->ready) return 0;
+    const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(rt->device);
+    if (!x3->amx_gemm_8x32 || !x3->amx_gemm_16x32 || !x3->amx_gemm_24x32 ||
+        !x3->amx_swiglu_8x32 || !x3->amx_swiglu_16x32 || !x3->amx_swiglu_24x32) return 0;
+    @autoreleasepool {
+        const uint32_t N = 273u, K = 256u, nb = 2u, B_max = 24u, B_pad_cap = 32u, sent = 16u;
+        const size_t w_bytes = (size_t)N * nb * 28u;
+        id<MTLBuffer> bufA    = [rt->device newBufferWithLength:(size_t)B_max * K * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufAf16 = [rt->device newBufferWithLength:(size_t)B_pad_cap * K * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufWg   = [rt->device newBufferWithLength:w_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufWu   = [rt->device newBufferWithLength:w_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufUb   = [rt->device newBufferWithLength:(size_t)B_max * N * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufRef  = [rt->device newBufferWithLength:(size_t)(B_max * N + sent) * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufCand = [rt->device newBufferWithLength:(size_t)(B_max * N + sent) * sizeof(float) options:MTLResourceStorageModeShared];
+        if (!bufA || !bufAf16 || !bufWg || !bufWu || !bufUb || !bufRef || !bufCand) return 0;
+
+        float *ap = (float *)bufA.contents, *ub = (float *)bufUb.contents;
+        for (uint32_t i = 0u; i < B_max * K; ++i) ap[i] = sinf((float)i * 0.13f + 0.2f) * 0.5f;
+        for (uint32_t i = 0u; i < B_max * N; ++i) ub[i] = cosf((float)i * 0.09f - 0.1f) * 0.25f;
+        uint8_t *wg = (uint8_t *)bufWg.contents, *wu = (uint8_t *)bufWu.contents;
+        for (uint32_t blk = 0u; blk < N * nb; ++blk) {
+            for (uint32_t j = 0u; j < 26u; ++j) {
+                wg[blk * 28u + j] = (uint8_t)((blk * 31u + j * 13u) & 0xFFu);
+                wu[blk * 28u + j] = (uint8_t)((blk * 43u + j * 7u + 5u) & 0xFFu);
+            }
+            __fp16 s1 = (__fp16)(0.019f + 0.005f * (float)(blk % 7u));
+            __fp16 s2 = (__fp16)(0.021f + 0.004f * (float)(blk % 5u));
+            memcpy(wg + blk * 28u + 26u, &s1, 2u);
+            memcpy(wu + blk * 28u + 26u, &s2, 2u);
+        }
+
+        kont_metal_ctx_t *mc = (kont_metal_ctx_t *)calloc(1u, sizeof(kont_metal_ctx_t));
+        if (!mc) return 0;
+        mc->buf_A_f16 = bufAf16;
+        kont_dag_desc_init_default(&mc->active_dag, 0u);
+
+        int ok = 1;
+        const uint32_t bs[4] = { 13u, 16u, 19u, 24u };
+        for (int bi = 0; ok && bi < 4; ++bi) {
+            const uint32_t B = bs[bi];
+            const uint32_t cand_bm = (B <= 16u) ? 16u : 24u;
+            id<MTLComputePipelineState> g_cand = (B <= 16u) ? x3->amx_gemm_16x32 : x3->amx_gemm_24x32;
+            id<MTLComputePipelineState> s_cand = (B <= 16u) ? x3->amx_swiglu_16x32 : x3->amx_swiglu_24x32;
+            for (int mode = 0; ok && mode < 3; ++mode) {
+                /* mode 0: GEMM; mode 1: SwiGLU (no UpBias); mode 2: SwiGLU + UpBias */
+                kont_ptq1_x3_params_t prm = { B, N, K, nb, (mode == 2) ? 1ULL : 0ULL };
+                uint32_t *cu = (uint32_t *)bufCand.contents;
+                for (uint32_t s = 0u; s < sent; ++s) cu[B * N + s] = 0xDEADBEEFu;
+
+                id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                int pad_ok = kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, K, 0);
+                if (pad_ok < (int)cand_bm) { ok = 0; }
+                if (ok) {
+                    if (mode == 0) {
+                        [enc setComputePipelineState:x3->amx_gemm_8x32];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufRef  offset:0 atIndex:2];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+
+                        [enc setComputePipelineState:g_cand];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufCand offset:0 atIndex:2];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + cand_bm - 1u) / cand_bm, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    } else {
+                        id<MTLBuffer> ub_arg = (mode == 2) ? bufUb : bufRef;
+                        [enc setComputePipelineState:x3->amx_swiglu_8x32];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufWu   offset:0 atIndex:2];
+                        [enc setBuffer:bufRef  offset:0 atIndex:3];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:4];
+                        [enc setBuffer:ub_arg  offset:0 atIndex:5];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+
+                        [enc setComputePipelineState:s_cand];
+                        [enc setBuffer:bufAf16 offset:0 atIndex:0];
+                        [enc setBuffer:bufWg   offset:0 atIndex:1];
+                        [enc setBuffer:bufWu   offset:0 atIndex:2];
+                        [enc setBuffer:bufCand offset:0 atIndex:3];
+                        [enc setBytes:&prm     length:sizeof(prm) atIndex:4];
+                        [enc setBuffer:ub_arg  offset:0 atIndex:5];
+                        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + cand_bm - 1u) / cand_bm, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    }
+                }
+                [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                if (cb.status == MTLCommandBufferStatusError) ok = 0;
+                for (uint32_t s = 0u; ok && s < sent; ++s) {
+                    if (cu[B * N + s] != 0xDEADBEEFu) ok = 0;
+                }
+                if (ok && memcmp(bufRef.contents, bufCand.contents, (size_t)B * N * sizeof(float)) != 0) ok = 0;
+            }
+        }
+        mc->buf_A_f16 = nil;
+        free(mc);
+        return ok ? 1 : 0;
+    }
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
