@@ -20,11 +20,45 @@ deps:
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
+# Single-source build-time Metal shader header codegen (ADR-0071 Pillar III,
+# `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`, `shadow_handwritten_count == 0`):
+# Emits `.gerbil/runtime/generated/shaders_ptq1_{s18_roofline,x3_fast}.gen.h`
+# directly from `kernel/tile-pipeline/*.ss` ASTs when missing or stale.
+[group('build')]
+generate-metal-shaders: prepare-store
+    @set -euo pipefail; \
+    if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
+    root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
+    h18="$gen_dir/shaders_ptq1_s18_roofline.gen.h"; hxf="$gen_dir/shaders_ptq1_x3_fast.gen.h"; \
+    stale=0; \
+    if [ ! -f "$h18" ] || [ ! -f "$hxf" ]; then stale=1; else \
+      for dep in \
+        "$root/dev/codegen/metal-shader-gen.ss" \
+        "$root/kernel/tile-pipeline/shader-bundles.ss" \
+        "$root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-amx-ast.ss" \
+        "$root/kernel/tile-pipeline/ptq1-fast-ast.ss" \
+        "$root/compiler/abi/gpu-dsl.ss" \
+        "$root/compiler/abi/c-ast.ss"; do \
+        if [ "$dep" -nt "$h18" ] || [ "$dep" -nt "$hxf" ]; then stale=1; break; fi; \
+      done; \
+    fi; \
+    if [ "$stale" -eq 1 ]; then \
+      mkdir -p "$gen_dir"; \
+      if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
+        GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:$root" {{ darwin_env }} \
+          "{{ smp_gerbil_bin }}/gxi" "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
+      else \
+        GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}:$root" {{ darwin_env }} \
+          gxi "$root/dev/codegen/metal-shader-gen.ss" "$gen_dir"; \
+      fi; \
+    fi
+
 # Build the modular audited C11 + pluggable backend native shared library
 # (per-file `-MMD -MF` header dependency tracking + content-addressed `.o` cache
 # under `.cache/cc-obj/` + transparent `ccache` + parallel across GERBIL_BUILD_CORES).
 [private]
-build-native-lib: prepare-store
+build-native-lib: generate-metal-shaders
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; rt="{{ native_runtime_dir }}"; lib="{{ native_lib_path }}"; jobs="{{ GERBIL_BUILD_CORES }}"; \
     obj_cache="$root/.cache/cc-obj"; mkdir -p "$obj_cache"; \
@@ -74,15 +108,15 @@ build-native-lib: prepare-store
       fi; \
       if [ -n "$(printf '%s' "$need_m" | sed '/^$/d')" ]; then \
         printf '%s' "$need_m" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
-          set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; dep="${mobj}.d"; cache="'"$obj_cache"'"; \
+          set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; dep="${mobj}.d"; cache="'"$obj_cache"'"; gen="'"$rt"'/generated"; \
           if [ -n "'"$cc_prefix"'" ]; then \
-            ccache cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+            ccache cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
           else \
-            key=$( (printf "m:arc:O3\n"; cc -E -P -fobjc-arc -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}") | shasum -a 256 | awk "{print \$1}" ); \
+            key=$( (printf "m:arc:O3\n"; cc -E -P -fobjc-arc -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}") | shasum -a 256 | awk "{print \$1}" ); \
             if [ -f "$cache/$key.o" ] && [ -f "$cache/$key.d" ]; then \
               cp -f "$cache/$key.o" "$mobj"; cp -f "$cache/$key.d" "$dep"; touch "$mobj" "$dep"; \
             else \
-              cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+              cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
               cp -f "$mobj" "$cache/$key.o.tmp.$$" && mv -f "$cache/$key.o.tmp.$$" "$cache/$key.o"; \
               cp -f "$dep" "$cache/$key.d.tmp.$$" && mv -f "$cache/$key.d.tmp.$$" "$cache/$key.d"; \
             fi; \

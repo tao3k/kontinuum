@@ -116,6 +116,7 @@
     "kernel/tile-pipeline/ptq1-amx-ast"
     "kernel/tile-pipeline/ptq1-s18-roofline-ast"
     "kernel/tile-pipeline/ptq1-fast-ast"
+    "kernel/tile-pipeline/shader-bundles"
     "compiler/c4-graph-kv/core"
     "compiler/c4-graph-kv/ascent-live"
     "compiler/c4-graph-kv/agent-shield"

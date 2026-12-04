@@ -12,8 +12,8 @@
 #include "shaders_looped_depth.h"
 #include "shaders_hybrid_ssm.h"
 #include "shaders_hybrid_ssm_27b.h"
-#include "shaders_ptq1_x3_fast.h"
-#include "shaders_ptq1_s18_roofline.h"
+#include "shaders_ptq1_x3_fast.gen.h"
+#include "shaders_ptq1_s18_roofline.gen.h"
 
 #include <math.h>
 #include <stdatomic.h>

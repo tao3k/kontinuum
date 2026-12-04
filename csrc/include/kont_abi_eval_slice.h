@@ -87,6 +87,9 @@ int32_t  kont_metal_promote_certified_pso(const char *op,
                                           uint32_t batch_size);
 uint64_t kont_metal_pso_generation(void);
 void     kont_metal_rollback_psos(void);
+/* ADR-0071 Pillar III: Exact FNV-64 AST source digest of single-source build-time
+ * generated Metal shader headers (`ptq1_s18_roofline`, `ptq1_x3_fast`). */
+uint64_t kont_metal_generated_shader_digest(const char *family_name);
 
 /* Stage X-2 (ADR-0059 §6 / ADR-0062): Pure Declarative Layer-Slice Plan & OS Prefetch/Evict ABI. */
 #define KONT_SLICE_ENTRY_EMBED   (1u << 0) /* Run tok_embed into persistent buf_X */

@@ -41,6 +41,7 @@
         smp-parallel-sample-batch!
         smp-parallel-sample-logits-f32!
         smp-parallel-sample-waves-count
+        smp-pool-hash-prefix-blocks!
         smp-parallel-hash-prefix-batch!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
@@ -632,6 +633,35 @@
 ;; Writes chained 64-bit FNV-1a block hashes directly into caller-supplied flat
 ;; `out-hashes-u64` (stride `blk-stride`) and per-request block counts into
 ;; `out-counts-s32`. Uses persistent `ensure-default-smp-pool!` when `R >= 2`
+;; Zero-allocation multi-request chained FNV-64 prefix-block Merkle hashing
+;; over a persistent Gambit-SMP worker pool (ADR-0045; housed in `smp-prep.ss`
+;; so `smp-pool.ss` stays decoupled from `:tao3k/kontinuum/csrc/ffi-verify`).
+(def (smp-pool-hash-prefix-blocks! (pool : smp-worker-pool)
+                                   (jobs : :vector)
+                                   (tpb : :fixnum)
+                                   (out-hashes : :u64vector)
+                                   (out-counts : :s32vector)
+                                   (blk-stride : :fixnum))
+  => :fixnum
+  (let ((n (vector-length jobs)))
+    (smp-pool-for-each-range!
+     pool n
+     (lambda (_tid _sbuf lo hi)
+       (let lp ((idx lo))
+         (when (fx< idx hi)
+           (let ((job (vector-ref jobs idx)))
+             (if (not job)
+               (s32vector-set! out-counts idx 0)
+               (let* ((toks (vector-ref job 0))
+                      (ntoks (vector-ref job 1))
+                      (salt (vector-ref job 2))
+                      (max-toks (fx* blk-stride tpb))
+                      (eff-toks (if (fx> ntoks max-toks) max-toks ntoks))
+                      (nb (c-kont-prefix-block-hashes-s32
+                            toks eff-toks tpb salt out-hashes (fx* idx blk-stride))))
+                 (s32vector-set! out-counts idx (if (fx< nb 0) 0 nb)))))
+           (lp (fx+ idx 1))))))))
+
 ;; and total prompt tokens >= 2048; runs inline C11 leaf for tiny bursts.
 (def (smp-parallel-hash-prefix-batch! (jobs : :vector)
                                       (tpb : :fixnum)

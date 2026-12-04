@@ -21,8 +21,7 @@
 ;;; AOT True-SMP `dev/build-smp-serve.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-verify)
+        :tao3k/kontinuum/csrc/ffi-engine)
 
 (export (struct-out smp-worker-pool)
         create-smp-worker-pool
@@ -30,7 +29,6 @@
         smp-pool-for-each-range!
         smp-pool-map-vector!
         smp-pool-stage-spec-drafts!
-        smp-pool-hash-prefix-blocks!
         ensure-default-smp-pool!
         shutdown-default-smp-pool!)
 
@@ -263,37 +261,6 @@
                            (cp (fx+ k 1))))
                        (s32vector-set! out-lens idx clamped))))))
              (lp (fx+ idx 1)))))))))
-
-;; Zero-allocation multi-request chained FNV-64 prefix-block Merkle hashing
-;; over a persistent Gambit-SMP worker pool (ADR-0045).
-;; Each entry in `jobs` is `#(tok-s32vec n-toks scope-salt)` or `#f`; hashes
-;; are written directly into caller-supplied flat `out-hashes` (`u64vector`,
-;; stride `blk-stride`) and per-request block counts into `out-counts`.
-(def (smp-pool-hash-prefix-blocks! (pool : smp-worker-pool)
-                                   (jobs : :vector)
-                                   (tpb : :fixnum)
-                                   (out-hashes : :u64vector)
-                                   (out-counts : :s32vector)
-                                   (blk-stride : :fixnum))
-  => :fixnum
-  (let ((n (vector-length jobs)))
-    (smp-pool-for-each-range!
-     pool n
-     (lambda (_tid _sbuf lo hi)
-       (let lp ((idx lo))
-         (when (fx< idx hi)
-           (let ((job (vector-ref jobs idx)))
-             (if (not job)
-               (s32vector-set! out-counts idx 0)
-               (let* ((toks (vector-ref job 0))
-                      (ntoks (vector-ref job 1))
-                      (salt (vector-ref job 2))
-                      (max-toks (fx* blk-stride tpb))
-                      (eff-toks (if (fx> ntoks max-toks) max-toks ntoks))
-                      (nb (c-kont-prefix-block-hashes-s32
-                            toks eff-toks tpb salt out-hashes (fx* idx blk-stride))))
-                 (s32vector-set! out-counts idx (if (fx< nb 0) 0 nb)))))
-           (lp (fx+ idx 1))))))))
 
 ;; Process-global lazy default 4-P-core persistent worker pool for live serving.
 (def *default-smp-pool-mu* (make-mutex 'kont-default-smp-pool))

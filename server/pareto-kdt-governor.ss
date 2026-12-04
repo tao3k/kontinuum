@@ -39,7 +39,10 @@
         governor-run-pareto-sweep!
         governor-switch-custody!
         governor-snapshot
-        pareto-kdt-governor-telemetry)
+        pareto-kdt-governor-telemetry
+        install-live-pareto-kdt-governor!
+        live-pareto-kdt-observe-wave!
+        shutdown-live-pareto-kdt-governor!)
 
 (def +KDT-MAX-SRAM-BYTES+ 32768)
 
@@ -278,9 +281,53 @@
               ['snapshot]
               proto:/kontinuum-pareto-kdt-governor timeout: 5.0))
 
+(def *live-kdt-governor* #f)
+(def *pkdt-live-waves* (make-atomic-fxbox 0))
+
+;; ADR-0071 (`REQ-NO-UNWIRED-HOTPATH-SILOS`): install live Governor-Actor on server startup.
+(def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
+  (let ((prev *live-kdt-governor*))
+    (when (pareto-kdt-table? prev)
+      (stop-pareto-kdt-governor! prev)))
+  (let* ((segs (vector (create-kdt-segment 143 12288 (not audit-0ulp?) 1570)
+                       (create-kdt-segment 144 16384 (not audit-0ulp?) 2950)
+                       (create-kdt-segment 145 16384 (not audit-0ulp?) 1610)
+                       (create-kdt-segment 146 16384 (not audit-0ulp?) 3020)))
+         (tbl  (start-pareto-kdt-governor!
+                 (create-pareto-kdt-table backend segs (not audit-0ulp?)))))
+    (set! *live-kdt-governor* tbl)
+    tbl))
+
+;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).
+(def (live-pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
+  (let ((tbl *live-kdt-governor*))
+    (if (and (pareto-kdt-table? tbl) (fx> batch-size 0) (fx>= wave-us 0))
+      (begin
+        (atomic-fxbox-fetch-add! *pkdt-live-waves* 1 (memory-order relaxed))
+        (let* ((seg-idx (cond ((fx<= batch-size 1) 0)
+                              ((fx<= batch-size 16) 1)
+                              ((fx<= batch-size 32) 2)
+                              (else 3)))
+               (seg (pareto-kdt-table-active-segment tbl seg-idx)))
+          (kdt-segment-slot-id seg)))
+      0)))
+
+(def (shutdown-live-pareto-kdt-governor!) => :symbol
+  (let ((tbl *live-kdt-governor*))
+    (set! *live-kdt-governor* #f)
+    (if (pareto-kdt-table? tbl)
+      (stop-pareto-kdt-governor! tbl)
+      'stopped)))
+
 (def (pareto-kdt-governor-telemetry)
-  (hash ("calibrations_accepted" (atomic-fxbox-ref *pkdt-accepted* (memory-order acquire)))
-        ("calibrations_rejected" (atomic-fxbox-ref *pkdt-rejected* (memory-order acquire)))
-        ("cas_generation_flips"  (atomic-fxbox-ref *pkdt-cas-flips* (memory-order acquire)))
-        ("pareto_sweeps"         (atomic-fxbox-ref *pkdt-sweeps* (memory-order acquire)))
-        ("profile_io_ops"        (atomic-fxbox-ref *pkdt-profile-io* (memory-order acquire)))))
+  (let ((tbl *live-kdt-governor*))
+    (hash ("live_wired"            (pareto-kdt-table? tbl))
+          ("live_waves_observed"   (atomic-fxbox-ref *pkdt-live-waves* (memory-order acquire)))
+          ("active_generation"     (if (pareto-kdt-table? tbl)
+                                     (kdt-word-gen (pareto-kdt-table-gen-word tbl))
+                                     0))
+          ("calibrations_accepted" (atomic-fxbox-ref *pkdt-accepted* (memory-order acquire)))
+          ("calibrations_rejected" (atomic-fxbox-ref *pkdt-rejected* (memory-order acquire)))
+          ("cas_generation_flips"  (atomic-fxbox-ref *pkdt-cas-flips* (memory-order acquire)))
+          ("pareto_sweeps"         (atomic-fxbox-ref *pkdt-sweeps* (memory-order acquire)))
+          ("profile_io_ops"        (atomic-fxbox-ref *pkdt-profile-io* (memory-order acquire))))))

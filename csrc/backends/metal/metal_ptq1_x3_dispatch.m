@@ -14,9 +14,9 @@
 #include "metal_q2t_internal.h"
 #include "kont_profile_dispatch.h"
 #include "kont_dag_desc.h"
-#include "shaders_ptq1_x3_fast.h"
+#include "shaders_ptq1_x3_fast.gen.h"
 #include "shaders_ptq1_x3_strict.h"
-#include "shaders_ptq1_s18_roofline.h"
+#include "shaders_ptq1_s18_roofline.gen.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
@@ -39,6 +39,16 @@ typedef struct {
 
 static inline uint16_t kont_s18_trit_to_f16(int t) {
     return (t < 0) ? 0xBC00u : ((t > 0) ? 0x3C00u : 0x0000u);
+}
+
+/* ADR-0071 Pillar III (`REQ-SINGLE-SOURCE-KERNEL-CODEGEN`): expose exact FNV-1a
+ * 64-bit AST source digests stamped into the single-source build-time generated
+ * Metal shader headers so runtime verification asserts `activeShaderDigest == generatedAstDigest`. */
+uint64_t kont_metal_generated_shader_digest(const char *family_name) {
+    if (!family_name) return 0ULL;
+    if (strcmp(family_name, "ptq1_s18_roofline") == 0) return kKontinuumAstDigestPtq1S18Roofline;
+    if (strcmp(family_name, "ptq1_x3_fast") == 0)      return kKontinuumAstDigestPtq1X3Fast;
+    return 0ULL;
 }
 
 static const kont_ptq1_x3_psos_t *kont_get_ptq1_x3_psos(id<MTLDevice> dev) {

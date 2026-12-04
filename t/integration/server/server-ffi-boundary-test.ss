@@ -2,13 +2,24 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Lever E Architectural Regression Guard (`server-ffi-boundary-test.ss`):
-;;;   Fail-closed enforcement preventing any `server/**/*.ss` or
-;;;   `bin/kontinuum-serve.ss` module from re-introducing the umbrella
-;;;   `:tao3k/kontinuum/csrc/ffi` import fanout, capping per-domain FFI fanout,
-;;;   and verifying `-MMD` header dependency tracking + `serve-dev` build gates.
+;;; ADR-0071 & Lever E Permanent Architectural Regression Gate (`server-ffi-boundary-test.ss`):
+;;;   1. `REQ-DOMAIN-DECOUPLED-FFI`: 0 umbrella `:tao3k/kontinuum/csrc/ffi` imports
+;;;      in `server/`, `bin/kontinuum-serve.ss`, or transitive server-lib core files;
+;;;      `smp-pool.ss` decoupled from `ffi-verify`; every `csrc/include/kont_abi*.h`
+;;;      strictly `< 600` lines (`< 800` ADR-0071 ceiling).
+;;;   2. `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`: `shadow_handwritten_count == 0` for
+;;;      retired `shaders_ptq1_s18_roofline.h` & `shaders_ptq1_x3_fast.h`, plus live
+;;;      C11 <-> Scheme `activeShaderDigest == generatedAstDigest` bit-exact parity.
+;;;   3. `REQ-NO-UNWIRED-HOTPATH-SILOS`: `pareto-kdt-governor`, `dual-slot-pipeline`,
+;;;      and `moe-strata-cache` are wired into BOTH `bin/kontinuum-serve.ss` AND
+;;;      `server/scheduler-core.ss` and pass live lifecycle/wave smoke verification.
 
-(import :std/test)
+(import :std/test
+        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/kernel/tile-pipeline/shader-bundles
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/dual-slot-pipeline
+        :tao3k/kontinuum/server/moe-strata-cache)
 (export server-ffi-boundary-test)
 
 (def (%strip-comment (line : :string)) => :string
@@ -59,29 +70,93 @@
 (def (%count-importers (files : :list) (mod : :string)) => :fixnum
   (length (filter (lambda (f) (%file-has-exact-import? f mod)) files)))
 
+(def (%count-file-lines (path : :string)) => :fixnum
+  (call-with-input-file path
+    (lambda (p)
+      (let lp ((n 0))
+        (if (eof-object? (read-line p)) n (lp (+ n 1)))))))
+
 (def server-ffi-boundary-test
-  (test-suite "Lever E: Server Domain-Scoped FFI Boundary & Fast Build Infrastructure"
-    (test-case "Zero server/**/*.ss, bin/kontinuum-serve.ss, or transitive server-lib core files import umbrella :tao3k/kontinuum/csrc/ffi"
+  (test-suite "ADR-0071 & Lever E: Domain FFI, Single-Source Metal Codegen & Anti-Silo Hot-Path Gates"
+    (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, smp-pool decoupled & kont_abi*.h < 600L"
       (let* ((srv-files (%collect-ss "server"))
              (all-files (append '("bin/kontinuum-serve.ss"
                                   "runtime/evolution/engine.ss"
                                   "compiler/contract-decoder/dfa-compiler.ss")
                                 srv-files))
              (offenders (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/csrc/ffi"))
-                                all-files)))
+                                all-files))
+             (abi-files (filter (lambda (f)
+                                  (and (>= (string-length f) 10)
+                                       (string=? (substring f 0 8) "kont_abi")
+                                       (string=? (substring f (- (string-length f) 2) (string-length f)) ".h")))
+                                (directory-files "csrc/include"))))
         (check (> (length srv-files) 40) => #t)
         (check offenders => '())
+        (check (%file-has-exact-import? "server/smp-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
         ;; Domain FFI fanout budgets (preventing future umbrella re-coupling):
         (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
-        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-verify") 6) => #t)
-        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t)))
+        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-verify") 5) => #t)
+        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t)
+        ;; ADR-0071 Step 0 (`maxAbiHeaderLines < 800`, strict `< 600` budget):
+        (check (>= (length abi-files) 4) => #t)
+        (for-each
+          (lambda (h)
+            (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))
+          abi-files)))
 
-    (test-case "Build driver & Justfile enforce fail-closed umbrella FFI guard, dirty-closure pre-filter, -MMD per-file deps, CAS .o cache & serve-dev"
+    (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: shadow_handwritten_count == 0 & live AST digest parity"
+      ;; Legacy hand-written shadow headers MUST stay physically deleted:
+      (check (file-exists? "csrc/backends/metal/shaders_ptq1_s18_roofline.h") => #f)
+      (check (file-exists? "csrc/backends/metal/shaders_ptq1_x3_fast.h") => #f)
+      ;; Single-source Scheme AST bundles emit exact 7 + 12 kernels and match C11 compiled digests:
+      (let-values (((_m18 d18 _h18 n18) (emit-ptq1-s18-roofline-bundle))
+                   ((_mxf dxf _hxf nxf) (emit-ptq1-x3-fast-bundle)))
+        (check n18 => 7)
+        (check nxf => 12)
+        (check (> d18 0) => #t)
+        (check (> dxf 0) => #t)
+        (let ((c18 (c-kont-metal-generated-shader-digest "ptq1_s18_roofline"))
+              (cxf (c-kont-metal-generated-shader-digest "ptq1_x3_fast")))
+          ;; On Apple Silicon Metal builds, compiled shader digest MUST equal Scheme AST digest bit-for-bit:
+          (when (> c18 0)
+            (check c18 => d18)
+            (check cxf => dxf))
+          (check (c-kont-metal-generated-shader-digest "unknown_family") => 0))))
+
+    (test-case "REQ-NO-UNWIRED-HOTPATH-SILOS: governor, dual-slot & moe-strata wired in live HTTP server & scheduler"
+      (for-each
+        (lambda (mod)
+          (check (%file-has-exact-import? "bin/kontinuum-serve.ss" mod) => #t)
+          (check (%file-has-exact-import? "server/scheduler-core.ss" mod) => #t))
+        '(":tao3k/kontinuum/server/pareto-kdt-governor"
+          ":tao3k/kontinuum/server/dual-slot-pipeline"
+          ":tao3k/kontinuum/server/moe-strata-cache"))
+      ;; Live lifecycle & wave execution smoke test for all 3 controllers:
+      (install-live-pareto-kdt-governor! "metal" #f)
+      (check (> (live-pareto-kdt-observe-wave! 16 1570) 0) => #t)
+      (check (hash-get (pareto-kdt-governor-telemetry) "live_wired") => #t)
+      (check (shutdown-live-pareto-kdt-governor!) => 'stopped)
+
+      (let ((p (ensure-default-dual-slot-pipeline!)))
+        (check (dual-slot-live-begin! p 0) => #t)
+        (check (dual-slot-live-exec! p 0 #f) => #t)
+        (check (dual-slot-live-retire! p 0) => #t)
+        (check (hash-get (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
+        (shutdown-default-dual-slot-pipeline!))
+
+      (install-live-moe-strata-cache! 4 8 2)
+      (check (live-moe-strata-wave-step! 0 2) => #t)
+      (check (hash-get (live-moe-strata-telemetry) "live_wired") => #t)
+      (check (shutdown-live-moe-strata-cache!) => 'stopped))
+
+    (test-case "Build driver & Justfile enforce fail-closed FFI guard, dirty-closure pre-filter, -MMD, CAS .o, single-source codegen & serve-dev"
       (let ((drv   (call-with-input-file "dev/build-smp-serve.ss" (lambda (p) (read-line p #f))))
             (bjust (call-with-input-file "dev/just/build.just"    (lambda (p) (read-line p #f))))
             (sjust (call-with-input-file "dev/just/serve.just"    (lambda (p) (read-line p #f)))))
         (check (not (not (string-contains drv "assert-no-server-umbrella-ffi-imports!"))) => #t)
         (check (not (not (string-contains drv "%compute-dirty-modules"))) => #t)
+        (check (not (not (string-contains bjust "generate-metal-shaders"))) => #t)
         (check (not (not (string-contains bjust "-MMD -MF"))) => #t)
         (check (not (not (string-contains bjust ".cache/cc-obj"))) => #t)
         (check (not (not (string-contains sjust "serve-dev"))) => #t)))))

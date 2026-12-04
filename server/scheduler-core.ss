@@ -28,6 +28,8 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/online-profile-tuner
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-executor
@@ -585,6 +587,7 @@
 
               ;; Step 4b: Retire Decode Slot 1 via uniform continuation thunk (zero sentinel flags!)
               (when dec-retire-thunk
+                (live-moe-strata-wave-step! 0 wlen)
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran   (:- (dec-retire-thunk) :fixnum))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
@@ -592,6 +595,7 @@
                     (dual-slot-live-retire! ds-pipe 1)
                     (set! dec-slot-active? #f)
                     (set! dec-slot-exec? #f))
+                  (live-pareto-kdt-observe-wave! wlen (inexact->exact (round (* dc-ms 1000.0))))
                   (if (not (fx= ran wlen))
                     (for-each
                       (lambda (wv)

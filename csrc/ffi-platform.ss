@@ -66,4 +66,5 @@
     (c-kont-metal-promote-certified-pso
       (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso")
     (c-kont-metal-pso-generation         ()                  unsigned-int64      "kont_metal_pso_generation")
-    (c-kont-metal-rollback-psos          ()                  void                "kont_metal_rollback_psos")))
+    (c-kont-metal-rollback-psos          ()                  void                "kont_metal_rollback_psos")
+    (c-kont-metal-generated-shader-digest (nonnull-char-string) unsigned-int64   "kont_metal_generated_shader_digest")))

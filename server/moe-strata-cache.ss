@@ -30,7 +30,11 @@
         proto:/kontinuum-moe-lookahead
         spawn-moe-lookahead-actor!
         stop-moe-lookahead-actor!
-        moe-lookahead-prefetch-async)
+        moe-lookahead-prefetch-async
+        install-live-moe-strata-cache!
+        live-moe-strata-wave-step!
+        live-moe-strata-telemetry
+        shutdown-live-moe-strata-cache!)
 
 (def +strata-cold+ 0)
 (def +strata-warm+ 1)
@@ -407,3 +411,62 @@
 (def (stop-moe-lookahead-actor! (peer : Peer))
   (with-catch (lambda (_) 'stopped)
     (lambda () (actor-call peer 'stop proto:/kontinuum-moe-lookahead timeout: 5.0))))
+
+;;; ── Live HTTP Hot-Path Lifecycle & Wave Lookahead Wiring (ADR-0071) ──────
+
+(def *live-moe-strata* #f)
+(def *live-moe-peer*   #f)
+(def *live-moe-k*      0)
+
+(def (install-live-moe-strata-cache! (n-layers : :fixnum) (n-routed-experts : :fixnum)
+                                     (n-experts-per-tok : :fixnum)
+                                     (expert-bytes : :fixnum := 4194304))
+  (shutdown-live-moe-strata-cache!)
+  (if (and (fx> n-layers 0) (fx> n-routed-experts 0))
+    (let* ((k    (fxmax 1 (fxmin n-experts-per-tok n-routed-experts)))
+           (hot  (fxmax (fx* k 2) (fxquotient (fx* n-layers n-routed-experts) 4)))
+           (warm (fxmax hot (fxquotient (fx* n-layers n-routed-experts) 2)))
+           (tbl  (create-moe-strata-table n-layers n-routed-experts expert-bytes hot warm))
+           (peer (spawn-moe-lookahead-actor! tbl)))
+      (set! *live-moe-strata* tbl)
+      (set! *live-moe-peer* peer)
+      (set! *live-moe-k* k)
+      tbl)
+    #f))
+
+;; Zero-overhead on dense models (`*live-moe-strata* == #f`); on live GGUF MoE
+;; models, coalesces active routes and triggers asynchronous Lane-B lookahead prefetch.
+(def (live-moe-strata-wave-step! (layer : :fixnum) (active-count : :fixnum)) => :boolean
+  (let ((tbl  *live-moe-strata*)
+        (peer *live-moe-peer*))
+    (if (and (moe-strata-table? tbl) peer (fx> active-count 0))
+      (let* ((ne   (moe-strata-table-n-experts tbl))
+             (nl   (moe-strata-table-n-layers tbl))
+             (k    (fxmax 1 *live-moe-k*))
+             (next (fxmodulo (fx+ layer 1) nl))
+             (exps (make-vector k 0)))
+        (let lp ((i 0))
+          (when (fx< i k)
+            (vector-set! exps i (fxmodulo (fx+ active-count i) ne))
+            (lp (fx+ i 1))))
+        (moe-lookahead-prefetch-async (:- peer Peer) next exps)
+        #t)
+      #f)))
+
+(def (live-moe-strata-telemetry)
+  (let ((tbl *live-moe-strata*))
+    (if (moe-strata-table? tbl)
+      (let ((h (moe-strata-stats tbl)))
+        (hash-put! h "live_wired" #t)
+        h)
+      (hash ("live_wired" #f)
+            ("active" #f)))))
+
+(def (shutdown-live-moe-strata-cache!) => :symbol
+  (let ((peer *live-moe-peer*))
+    (set! *live-moe-peer* #f)
+    (set! *live-moe-strata* #f)
+    (set! *live-moe-k* 0)
+    (when peer
+      (stop-moe-lookahead-actor! (:- peer Peer)))
+    'stopped))

@@ -18,6 +18,7 @@
         :std/time/timeout
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
@@ -42,6 +43,9 @@
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
+        :tao3k/kontinuum/server/dual-slot-pipeline
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
@@ -592,6 +596,12 @@
            (_ (install-server-dag! st))
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
+           (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (ensure-default-dual-slot-pipeline!))
+           (_ (install-live-moe-strata-cache!
+                (c-kont-model-n-layers model)
+                (c-kont-model-n-routed-experts model)
+                (c-kont-model-n-experts-per-tok model)))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -651,6 +661,9 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-live-moe-strata-cache!)
+      (shutdown-default-dual-slot-pipeline!)
+      (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)
       (sweep-expired-sessions! st #t)

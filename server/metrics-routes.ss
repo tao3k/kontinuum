@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/spec-tree-actors
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch
         :tao3k/kontinuum/server/prefill-coalescer
@@ -258,6 +259,7 @@
             ("spec_tree" (spec-tree-telemetry))
             ("dual_slot_pipeline" (dual-slot-pipeline-telemetry))
             ("pareto_kdt_governor" (pareto-kdt-governor-telemetry))
+            ("moe_strata_cache" (live-moe-strata-telemetry))
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("subblock_prefix_cache" (subblock-prompt-cache-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))
