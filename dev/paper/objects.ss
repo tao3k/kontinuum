@@ -50,6 +50,164 @@
 
 (def ideas
   (list
+   (study 'graph-kv-structural-wake
+     "Which structural changes wake a continuation on a cross-repository Org read?"
+     "https://arxiv.org/abs/2303.08583"
+     "For the Marlin related-to-binding query, when does a private stage have its operands, which observers must be refreshed, and what can an equally informed native scheduler do?"
+     "See dev/paper/graph-kv-structural-wake.org. A directory contradiction fixes the private Boolean projection. A native predicate sees it at the same cut. Stable scoped Boolean subscriptions change only in the old and new key buckets. In the priced sparse cohort a dedicated index first beats flat words at wave 25, occupied-word directories at 95 or 2073, and loses to existing subscriber postings."
+     "At the owner, price first usable service opportunities, declared observations, live IDs per occupied word, rekeys, missed cursors and resident native indices on whole tasks."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def StructuralObserverDelta"
+               "calc def MayPrepareCrossRepoRejection" "calc def UseChangedKeySubscriptions" "calc def BuySubscriberPostings")
+     (proof "GraphKvStructuralWake" "early_negative" "complete_match" "alias_counterexample" "split_slots"
+            "useful_lead" "native_tie" "least_wakes" "changed_buckets" "membership_lower"
+            "receipt_counterexample" "delivery_cut" "sparse_threshold" "directory_thresholds" "repair_threshold"
+            "existing_postings" "dense_control")
+     (rollback "graph_kv_structural_wake" "pairTest" "subscribersTest" "scopeTest" "serviceTest" "custodyTest"
+               "gapTest" "priceTest" "directoryTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::MayPrepareCrossRepoRejection(true,true,true,true)"
+                    " and not GraphKvCachePolicy::MayPrepareCrossRepoRejection(true,false,true,true)"
+                    " and not GraphKvCachePolicy::MayPrepareCrossRepoRejection(true,true,true,false)"
+                    " and GraphKvCachePolicy::UseChangedKeySubscriptions(true,true,true,true)"
+                    " and not GraphKvCachePolicy::UseChangedKeySubscriptions(false,true,true,true)"
+                    " and not GraphKvCachePolicy::UseChangedKeySubscriptions(true,true,false,true)"
+                    " and GraphKvCachePolicy::BuySubscriberPostings(2172,250,2500,2500)"
+                    " and not GraphKvCachePolicy::BuySubscriberPostings(2172,250,2500,250)")
+     "GraphKvStructuralWake")
+   (study 'graph-kv-conditional-resume
+     "Preparing a pure continuation before its tool selects an address"
+     "https://simonmar.github.io/bib/nofork-2014_abstract.html"
+     "Which pure prefix is necessary across unresolved tool outcomes, and when is it worth learning early that several outcomes select the same work?"
+     "See dev/paper/graph-kv-conditional-resume.org. Lean proves the least required union of prefixes, the late-certificate hedging bound and distinct maintenance states. In the 12-wave constructed ledger blind preparation costs 630, a dedicated count 628, and an existing packed classification 564. Native dataflow with the same certified facts ties."
+     "Identify bound pure stages shared across different tool outcomes, their legal checkpoints, the earliest qualified family snapshot and the best native future or table on paired traces."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def ConditionalResumePreparation"
+               "calc def MayUseUniformStage" "calc def MayAwaitClass" "calc def UniformInterval" "calc def BuyConditionalIndex")
+     (proof "GraphKvConditionalResume" "early_value" "least_preparation" "minimax_hedge" "clear_prefix"
+            "maintenance_lower" "count_update" "mixed_bit_insufficient" "changing_family_lower"
+            "interval_uniform" "unaffected_edge" "interval_price"
+            "resume_same" "buy_iff" "index_beats_both" "witness" "wire_accounts")
+     (rollback "graph_kv_conditional_resume" "cutTest" "hedgeTest" "editsTest" "replyTest" "intervalTest" "versionTest"
+               "observationTest" "ledgerTest" "wireTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::MayUseUniformStage(true,true,true,64,0)"
+                    " and not GraphKvCachePolicy::MayUseUniformStage(true,true,true,64,1)"
+                    " and not GraphKvCachePolicy::MayUseUniformStage(true,false,true,64,64)"
+                    " and GraphKvCachePolicy::MayAwaitClass(3,2,2,2)"
+                    " and not GraphKvCachePolicy::MayAwaitClass(3,2,1,2)"
+                    " and GraphKvCachePolicy::UniformInterval(true,1,3,3)"
+                    " and not GraphKvCachePolicy::UniformInterval(true,1,3,2)"
+                    " and not GraphKvCachePolicy::UniformInterval(false,1,3,-1)"
+                    " and GraphKvCachePolicy::BuyConditionalIndex(12,5,6,8)"
+                    " and not GraphKvCachePolicy::BuyConditionalIndex(12,5,6,2)"
+                    " and not GraphKvCachePolicy::BuyConditionalIndex(12,4,6,8)")
+     "GraphKvConditionalResume")
+   (study 'graph-kv-coded-delivery
+     "Index coding with side information at a continuation boundary"
+     "https://research.ibm.com/publications/index-coding-with-side-information"
+     "When can distinct exact pages share one physical transfer, and when can a continuation observe a smaller reply at the page owner?"
+     "See dev/paper/graph-kv-coded-delivery.org. Complementary leases attain one shared payload. Losing one reverse lease requires two independent pages. A directed k-cycle attains k-1 payloads. A known pure projection may travel to the owner. A premature reply supporting all bit reads must distinguish the full page."
+     "Establish directed demand/holding overlap, multicast topology, observer mobility, actual lease windows and net marginal cost against native directory and peer routes on the same episodes."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def CodedContinuationDelivery"
+               "calc def AdmitCodedDelivery" "calc def BuyDeliveryIndex")
+     (proof "GraphKvCodedDelivery" "recover" "wrong_side" "payload_lower" "broken_edge_lower"
+            "cycle_lower" "cycle_delivery" "reply_iff" "late_projection_lower" "early_projection" "observer_threshold"
+            "trunk_threshold" "duplicate_trunk" "placement_threshold" "index_threshold"
+            "index_vs_lookup" "lookup_vs_raw" "deadlines" "invoices")
+     (rollback "graph_kv_coded_delivery" "pairTest" "cycleTest" "priorCutTest" "observerTest"
+               "custodyTest" "priceTest" "timeTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::AdmitCodedDelivery(true,true,true,true,44,50)"
+                    " and not GraphKvCachePolicy::AdmitCodedDelivery(true,true,true,true,44,34)"
+                    " and not GraphKvCachePolicy::AdmitCodedDelivery(false,true,true,true,44,50)"
+                    " and not GraphKvCachePolicy::AdmitCodedDelivery(true,false,true,true,44,50)"
+                    " and not GraphKvCachePolicy::AdmitCodedDelivery(true,true,false,true,44,50)"
+                    " and not GraphKvCachePolicy::AdmitCodedDelivery(true,true,true,false,44,50)"
+                    " and GraphKvCachePolicy::BuyDeliveryIndex(12,6,4)"
+                    " and not GraphKvCachePolicy::BuyDeliveryIndex(12,5,4)"
+                    " and not GraphKvCachePolicy::BuyDeliveryIndex(12,6,3)")
+     "GraphKvCodedDelivery")
+   (study 'graph-kv-early-signal
+     "Early information for continuation-dependent reads"
+     "https://github.com/vllm-project/vllm/issues/57103"
+     "Which obtainable fact allows exact, timely recovery before the tool returns, and who can reuse that fact?"
+     "See dev/paper/graph-kv-early-signal.org. An early message selects a row of reader actions. In a three-future example, one route bit suffices even across many subscribers with the same sealed mode. Zero waste with a possible abort requires advance knowledge of cancellation or another feasible schedule. At the stated prices the 12-resume ledger is 300 blind, 294 dedicated and 264 with an existing router event."
+     "Determine the earliest authoritative projection and current grants on real traces, give native routing the same signal and measure marginal publication, queue, lifetime and opportunity costs."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def EarlyContinuationSignal"
+               "calc def FitsEarlySignalOutcome" "calc def PreferEarlySignal")
+     (proof "GraphKvEarlySignal" "menu_iff" "impossible_from_view" "matching_certificate" "matching_bit_bound" "higher_order_conflict"
+            "one_bit" "dispatch_source" "skip_needs_three" "unresolved_abort" "local_receipt_bit"
+            "unknown_abort_one_waste" "shared_class" "independent_classes" "blind_actions"
+            "boundary_controls" "time_and_pins" "buy_threshold" "accounts" "rent_threshold"
+            "fanout_threshold" "blind_conditional_bound")
+     (rollback "graph_kv_early_signal" "matchingTest" "menuTest" "cancellationTest" "fanoutTest" "schedulingTest"
+               "residencyTest" "invoiceTest" "custodyTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::FitsEarlySignalOutcome(1,2,1,0,1,2,3,1,0,2)"
+                    " and not GraphKvCachePolicy::FitsEarlySignalOutcome(1,2,1,0,2,2,3,1,0,2)"
+                    " and not GraphKvCachePolicy::FitsEarlySignalOutcome(1,2,1,0,1,2,3,1,1,2)"
+                    " and not GraphKvCachePolicy::FitsEarlySignalOutcome(1,0,0,0,1,2,3,1,0,2)"
+                    " and GraphKvCachePolicy::FitsEarlySignalOutcome(1,0,0,1,1,2,3,1,0,2)"
+                    " and GraphKvCachePolicy::PreferEarlySignal(12,6,3,6,8,24,0)"
+                    " and not GraphKvCachePolicy::PreferEarlySignal(12,6,4,6,8,24,0)"
+                    " and GraphKvCachePolicy::PreferEarlySignal(12,6,4,6,8,24,1)")
+     "GraphKvEarlySignal")
+   (study 'graph-kv-lookahead
+     "MiniMax M4: model-native block selection and storage lookahead"
+     "https://github.com/MiniMax-AI/MiniMax-M4/blob/8ec83a291b93a335f62850d78fb46895af75c4b7/docs/MiniMax_M4_Technical_Report.pdf"
+     "Which exact physical reads can begin before a continuation resolves, and when can they meet the consumer deadline with zero wasted transfers?"
+     "See dev/paper/graph-kv-lookahead.org. Across a closed nonempty future, the common missing physical pages are the largest universally useful early read set. A single-lane two-window slot bound is necessary and sufficient under the stated capacity and residency assumptions. An equally informed native planner ties."
+     "Obtain actual selector-ready times, a complete successor family, generation-bound page identities, reserved HBM space and I/O completion tails. Figure 6 in the M4 report measures attention kernels."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def EarlyPhysicalReadSet" "calc def MeetsReadDeadline")
+     (proof "GraphKvLookahead" "largest_safe_prefetch" "deadline_iff" "ordered_reads" "empty_world" "witness")
+     (rollback "graph_kv_lookahead" "deadlineTest" "skipAndVersionTest" "bindingTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::MeetsReadDeadline(2,4,2,2)"
+                    " and not GraphKvCachePolicy::MeetsReadDeadline(0,4,2,2)"
+                    " and not GraphKvCachePolicy::MeetsReadDeadline(2,4,1,2)")
+     "GraphKvLookahead")
+   (study 'graph-kv-residual-dispatch
+     "Set reconciliation before numerical dispatch"
+     "https://ecommons.cornell.edu/entities/publication/082e1fef-66c7-48a3-b03e-8b950d1a3842"
+     "Which addressed results still need a model after tool and guard receipts arrive, and who should maintain that difference?"
+     "See dev/paper/graph-kv-residual-dispatch.org. Two exact moments and cardinality recover up to two missing IDs under a sealed subset contract. Delta replay and a native residual index tie the numerical work. The 64-cut invoice is 9210 for full bitmaps, 8746 for moments, 3666 for intact deltas and 3802 for a fresh owner handoff. Waiting for the first irreparable gap attains worst regret 134 in the one-handoff decision class."
+     "Identify eligible addressed discharges, actual journal continuity and index costs on independently sampled traces. Qualify the owner CAS, effect recovery and numeric bindings."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def ResidualDispatch"
+               "calc def ResidualEvidenceRoute" "calc def InstallResidual" "calc def ResidualOwnerCheaper")
+     (proof "GraphKvResidualDispatch" "merge" "order_independent" "residual_summary" "two_ids" "unique_short"
+            "square_gap" "word_roundtrip" "short_boundary" "false_subset" "dispatch_exact" "advance_seed"
+            "zero_message_impossible" "seed_threshold" "moment_threshold" "overflow_threshold" "accounts" "worst_exact" "online_minimax")
+     (rollback "graph_kv_residual_dispatch" "exactSetsTest" "corruptedBasisTest" "capacityTest" "ownerUpdateTest"
+               "lostLineageTest" "effectTest" "pricedTest" "onlineTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::ResidualEvidenceRoute(true,true,true,true,2)==1"
+                    " and GraphKvCachePolicy::ResidualEvidenceRoute(true,true,true,true,3)==2"
+                    " and GraphKvCachePolicy::ResidualEvidenceRoute(true,false,true,true,1)==0"
+                    " and GraphKvCachePolicy::InstallResidual(true,true,true,7,7)"
+                    " and not GraphKvCachePolicy::InstallResidual(true,true,true,7,8)"
+                    " and GraphKvCachePolicy::ResidualOwnerCheaper(63,2)"
+                    " and not GraphKvCachePolicy::ResidualOwnerCheaper(63,1)")
+     "GraphKvResidualDispatch")
+   (study 'graph-kv-recovery-demand
+     "Revision, outstanding device reads and agent tool pauses"
+     "https://github.com/vllm-project/vllm/issues/57103"
+     "For a demanded observer, which primitives, physical holds and prospective cache purchases survive a revision and a tool wait?"
+     "Issue evidence and tariffs are recorded in dev/paper/graph-kv-recovery-demand.org. Lean proves the least mandatory primitive slice and the investment thresholds. Quint enumerates all cuts of a diamond and all twelve event orders. On twelve synthetic episodes, eager cold costs 348, demand-only cold 222, on-read reuse 192, advance pin 194, and last-reader handoff 190. A native reverse lookup at the same price also costs 190."
+     "Measure effective observer discharges, actual dependency provenance, atomic transfer of authorized reads, scratch capacity, paid callback/index costs and the joint timing distribution on a real trajectory."
+     (contract "compiler/ascent-scheduler/graph-kv-cache" "requirement def RevisionRecoveryCut"
+               "calc def MayAdoptRecoveryMaterial" "calc def MayDropRecoveryPages" "calc def KeepAtLastRead")
+     (proof "GraphKvRecoveryDemand" "least_work" "observed_exact" "release_cut" "recovery_capacity"
+            "eliminated_work" "beats_independent" "pin_pending" "best_in_menu" "competing_hook" "public_shape_insufficient" "fixture_accounts")
+     (rollback "graph_kv_recovery_demand" "leastCutTest" "editOrHoleTest" "interleavingsTest" "physicalCutTest"
+               "lateTicketTest" "outstandingWriteTest" "handoffTest" "recipeCutTest" "observationTest" "commonBudgetTest")
+     "GraphKvCachePolicy"
+     (string-append "GraphKvCachePolicy::MayAdoptRecoveryMaterial(true,true,true,true,true)"
+                    " and not GraphKvCachePolicy::MayAdoptRecoveryMaterial(true,true,true,true,false)"
+                    " and GraphKvCachePolicy::MayDropRecoveryPages(false,true,3,2,5)"
+                    " and not GraphKvCachePolicy::MayDropRecoveryPages(true,true,3,2,5)"
+                    " and not GraphKvCachePolicy::MayDropRecoveryPages(false,true,5,2,5)"
+                    " and GraphKvCachePolicy::KeepAtLastRead(3,4,12,2,4)"
+                    " and not GraphKvCachePolicy::KeepAtLastRead(2,5,12,2,4)")
+     "GraphKvRecoveryDemand")
    (study 'continuation-decision-demand
      "Coalgebraic logic and synthesis of Mealy machines"
      "https://ir.cwi.nl/pub/11925"

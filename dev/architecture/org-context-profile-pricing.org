@@ -243,3 +243,6 @@ just verify-quint-spec org_context_profile_pricing --no-cache
 python3 dev/proofs/quint/check_shared_syntax_mutations.py --org-profile-pricing
 sysml -strict -no-record-cache -validate -calc 'C4ContextClause::ProfilePricedWindowBoundary()' project.sysml dev/sysml
 #+end_src
+
+The [[file:profile-service-feedback.org][service feedback study]] follows a proposed Profile from its effective
+dispatch through a protected-stream trial and a generation-scoped decision.

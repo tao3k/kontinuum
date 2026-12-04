@@ -171,6 +171,47 @@ package PolicyPanel {
         in seedWidth : Integer; in totalWrites : Integer; return : Integer;
         seedWidth + totalWrites
     }
+    requirement def TeacherPositionReport :> KontinuumInvariant {
+        doc /* A score-only request supplies tokenized input and an ordered
+        list of candidate IDs at each target position. Position zero has no
+        predecessor. An empty entry returns no scores. Preserve duplicates
+        and bind the output to the document, media, producer and report
+        incarnation. A named global probability uses the partition from
+        the same causal row and numerical contract. A two-label relative
+        score needs only the difference of its two logits. Complete or
+        withhold the requested report without appending a generated token. */
+    }
+    calc def MayReturnTeacherRow {
+        in target : Integer; in inputLength : Integer; in producer : Integer;
+        in candidates : Integer; in boundAndOrdered : Boolean;
+        in wantsGlobal : Boolean; in hasRowPartition : Boolean;
+        in generatedTokens : Integer; return : Boolean;
+        target >= 0 and target < inputLength and candidates >= 0 and
+            boundAndOrdered and generatedTokens == 0 and
+            (candidates == 0 or (target > 0 and producer == target-1 and
+             (not wantsGlobal or hasRowPartition)))
+    }
+    requirement def StableJointChoice :> KontinuumInvariant {
+        doc /* Only the winning input index is observable. Bind a common
+        producer, the actual scored token paths including termination policy,
+        a nonincreasing extension score and caller-order ties. An earlier
+        retained prefix covers a later candidate. A sole survivor decides
+        the index before allocating a sequence. Recheck the grant on return. */
+    }
+    calc def MayOmitChoice {
+        in winnerOnly : Boolean; in sameProducer : Boolean; in jointScore : Boolean;
+        in qualifiedMath : Boolean; in scoredPrefix : Boolean; in earlier : Boolean;
+        return : Boolean;
+        winnerOnly and sameProducer and jointScore and qualifiedMath and scoredPrefix and earlier
+    }
+    requirement def BoundedImagePageRank :> KontinuumInvariant {
+        doc /* In a fixed-point late-interaction scorer, each box contains
+        every patch coordinate of the bound page revision. Sum per-query-token
+        box ceilings to bound the page score. Skip a page only against an
+        exact kth incumbent with the requested tie order and a live report
+        scope. Bind encoder, preprocessing, scales, accumulator and mask.
+        A changed box or an unqualified floating bound requires exact scoring. */
+    }
     requirement def ExactPageAndPatchRefinement :> KontinuumInvariant {
         doc /* A producer binds the corpus, page generation, query embedding,
         active rows and arithmetic contract. A full inventory of upper and
@@ -311,9 +352,32 @@ package PolicyPanel {
         KeepPatch(3,7,2) and KeepPatch(4,7,2) and not KeepPatch(2,7,2) and
         not KeepPatch(7,7,-1)
     }
+    calc def LosesAtFrontier {
+        doc /* Costs increase with extension. Use one as the denominator for
+        a sum, or the final scored token count for a mean. Both scores must
+        refer to the same qualified comparison and a completed incumbent. */
+        in incumbentCost : Integer; in prefixCost : Integer;
+        in incumbentLength : Integer; in finalLength : Integer;
+        in earlierIncumbent : Boolean; return : Boolean;
+        incumbentCost >= 0 and prefixCost >= 0 and incumbentLength > 0 and finalLength > 0 and
+            (incumbentCost * finalLength < prefixCost * incumbentLength or
+            (incumbentCost * finalLength == prefixCost * incumbentLength and earlierIncumbent))
+    }
     calc def Audit {
         return : Boolean;
         AuditPageRanking() and
+        LosesAtFrontier(3,4,1,1,true) and not LosesAtFrontier(3,4,1,2,true) and
+        LosesAtFrontier(3,3,1,1,true) and not LosesAtFrontier(3,3,1,1,false) and
+        not LosesAtFrontier(3,4,1,0,true) and not LosesAtFrontier(3,4,0,1,true) and
+        MayOmitChoice(true,true,true,true,true,true) and
+        not MayOmitChoice(false,true,true,true,true,true) and not MayOmitChoice(true,false,true,true,true,true) and
+        not MayOmitChoice(true,true,false,true,true,true) and not MayOmitChoice(true,true,true,false,true,true) and
+        not MayOmitChoice(true,true,true,true,false,true) and not MayOmitChoice(true,true,true,true,true,false) and
+        MayReturnTeacherRow(0,9,-1,0,true,true,false,0) and MayReturnTeacherRow(3,9,2,3,true,true,true,0) and
+        MayReturnTeacherRow(3,9,2,2,true,false,false,0) and not MayReturnTeacherRow(0,9,-1,1,true,true,true,0) and
+        not MayReturnTeacherRow(3,9,3,3,true,true,true,0) and not MayReturnTeacherRow(3,9,2,3,true,true,false,0) and
+        not MayReturnTeacherRow(3,9,2,3,false,true,true,0) and not MayReturnTeacherRow(3,9,2,3,true,true,true,1) and
+        not MayReturnTeacherRow(9,9,8,0,true,false,false,0) and not MayReturnTeacherRow(3,9,2,-1,true,false,false,0) and
         WindowColumnBound(64,0)==64 and WindowColumnBound(64,7)==71 and
         WindowColumnBound(64,56)==120 and WindowColumnBound(64,448)==512 and
         MayApplyLayoutEdit(true,true,true,0,64,false) and MayApplyLayoutEdit(true,true,true,64,64,true) and
@@ -380,15 +444,18 @@ package PolicyPanel {
         if ready <= 0 or ready > width ? 0 else
             (if ready == width and qualifiedRectangle ? 2 else 1)
     }
-    dependency verifiesLayoutEdits from kontinuumEngine::verificationPlane::conditionalLabelProof to IncrementalOutputLayout;
-    dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
-    dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
-    dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
     dependency verifiesVisualRead from kontinuumEngine::verificationPlane::visionEditionsProof to ScopedVisualReport;
     dependency verifiesRankHistory from kontinuumEngine::verificationPlane::rankHistoryProof to RankedHistoryRead;
     dependency verifiesRevisionReserve from kontinuumEngine::verificationPlane::pageMaxSimProof to RevisedImagePageAnswer;
     dependency verifiesSharedPageScan from kontinuumEngine::verificationPlane::pageMaxSimProof to SharedImagePageScan;
     dependency verifiesPageRefinement from kontinuumEngine::verificationPlane::pageMaxSimProof to ExactPageAndPatchRefinement;
+    dependency verifiesPageBound from kontinuumEngine::verificationPlane::choicePrefixProof to BoundedImagePageRank;
+    dependency verifiesChoice from kontinuumEngine::verificationPlane::choicePrefixProof to StableJointChoice;
+    dependency verifiesTeacherRow from kontinuumEngine::verificationPlane::conditionalLabelProof to TeacherPositionReport;
+    dependency verifiesLayoutEdits from kontinuumEngine::verificationPlane::conditionalLabelProof to IncrementalOutputLayout;
+    dependency verifiesFirstLayout from kontinuumEngine::verificationPlane::conditionalLabelProof to FirstLayoutRead;
+    dependency verifiesPositions from kontinuumEngine::verificationPlane::conditionalLabelProof to CrossPositionGlobalReport;
+    dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
     dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;
     dependency verifiesObservation from kontinuumEngine::verificationPlane::policyPanelProof to ScopedThresholdReport;
     dependency verifies from kontinuumEngine::verificationPlane::policyPanelProof to ExactPolicyPanel;

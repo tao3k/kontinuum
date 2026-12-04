@@ -333,6 +333,130 @@ READ_WINDOW_FAULTS = [
 ]
 
 
+CHOICE_ELIMINATION_FAULTS = [
+    ("choiceOracleTest", "incident(fs,k,false).append", "[].append"),
+    ("choiceOracleTest", "accepts(use,w+2^k)", "accepts(use,w)"),
+    ("choiceMultiplicityTest", "accepts(use,w) or accepts(use,w+2^k)",
+     "accepts(use,w)!=accepts(use,w+2^k)"),
+    ("choiceSeparatorTest", "not(local.keys.subseteq(f.keys))", "false"),
+    ("choiceSeparatorTest", "order.indices().exists(i=>bound.contains(order[i]))", "false"),
+    ("choiceSeparatorTest", "not(residual.subseteq(bound))", "false"),
+    ("choiceSeparatorTest", "| Unknown => NeedCheck", "| Unknown => Impossible"),
+    ("choiceOrderTest", "p.peak>cap or ", ""),
+    ("choiceChainTest", "bound.size()>cap or ", ""),
+    ("choiceChainTest", "s.visits+2^width", "s.visits+width"),
+    ("choiceDeliveryTest", "r.pub.key==want", 'r.pub.key.with("law",want.law)==want'),
+    ("choiceDeliveryTest", "r.pub.key==want", 'r.pub.key.with("outsideCoverage",want.outsideCoverage)==want'),
+    ("choiceDeliveryTest", "r.registration==generation and", ""),
+    ("choiceDeltaTest", "fresh.exclude(old).intersect(local)", "old.exclude(fresh).intersect(local)"),
+    ("choiceEvictedOracleTest", "universe.exclude(no.flatten())", "universe"),
+    ("choiceEvictedWitnessTest", "p.intersect(permitted).subseteq(query)", "p.subseteq(query)"),
+    ("choiceEvictedWitnessTest", "p.intersect(permitted).subseteq(query)", "p.intersect(query)!=Set()"),
+    ("choiceEvictedWitnessTest", "if(yes.exists(p=>p.intersect(permitted)==Set()))", "if(false)"),
+    ("choiceEvictedScopeTest", "o.key!=k or o.cut!=rev or", "o.key!=k or"),
+    ("choiceEvictedScopeTest", "not(supported(o)) or", ""),
+]
+
+SUMMARY_FAULTS = [
+    ("summaryCorrelationTest", "limit(b.get(e),live.exclude(yes))", "b.get(e)"),
+    ("summaryOracleTest", "a.escape.intersect(b.clean.union(b.escape))", "a.escape"),
+    ("summaryResumeTest", "times(a.get(n.key),b.get(e))", "times(a.get(0),b.get(e))"),
+    ("summaryResumeTest", "if(e==n.key) zero else a.get(e)", "a.get(e)"),
+    ("summaryOpaqueTest", 'n.op=="opaque") {clean:live,escape:live}', 'n.op=="opaque") {clean:live,escape:Set()}'),
+    ("summaryPackingTest", "n.rows.fold(live", "n.rows.fold(0.to(89)"),
+    ("summaryGapTest", 'or n.key==0) and (n.op!="attach"', 'or true) and (n.op!="attach"'),
+    ("summaryAllExitsTest", "ports.fold(live,(s,e)=>s.exclude", "Set(0).fold(live,(s,e)=>s.exclude"),
+    ("summaryCustodyTest", "r.who==s.lane", "r.who.key.owner==s.lane.key.owner"),
+    ("summaryCustodyTest", "r.who==s.lane", 'r.who.with("cover",s.lane.cover)==s.lane'),
+    ("summaryCustodyTest", "r.who==s.lane", 'r.who.with("valuation",s.lane.valuation)==s.lane'),
+    ("summaryCustodyTest", "r.at==s.at", "r.at.shape==s.at.shape"),
+    ("summaryParkedHomeTest", "r.origin!=t or ", ""),
+    ("summaryParkedHomeTest", "r.at.index==h.head\n", "true\n"),
+    ("summaryParkedHomeTest", "r.at.index==h.head and lane.lane.live", "lane.lane.live"),
+    ("summarySharedFlightTest", "e.who==lane.lane", "e.who.profile==lane.lane.profile"),
+    ("summarySharedFlightTest", "lane.lane.key.owner==w.id and", ""),
+    ("summaryEightStagesTest", "columns.get(2*k).union(columns.get(2*k+1))",
+     "columns.get(2*k).intersect(columns.get(2*k+1))"),
+]
+
+REGIONAL_COMMIT_FAULTS = [
+    ("regionalPremiumTest", "if(g>floor) g-floor else 0", "0"),
+    ("regionalGlobalOracleTest", "pure val bridges=boundary(0.to(9),region,Set(8))", "pure val bridges=Set()"),
+    ("regionalScopeTest", "if(abort) Set(Set()) else Set()", "Set()"),
+    ("regionalScopeTest", "bill(p,g)<g", "bill(p,g)<=g"),
+    ("regionalPairProofTest", "support.subseteq(rows) and ", ""),
+    ("regionalPairProofTest", "2*effects(j).intersect(support).size()<=price(j,g)",
+     "effects(j).intersect(support)==Set() or 2<=price(j,g)"),
+    ("regionalTwinTest", " and currentFloor(s,q)", ""),
+    ("regionalConcurrentCarryTest", "served(extra).intersect(region).subseteq(given)", "extra==Set()"),
+    ("regionalFundsAndSlotTest", " or s.funds<units", ""),
+    ("regionalFundsAndSlotTest", " or s.pending.size()>=s.capacity", ""),
+    ("regionalFenceTest", "q.at==s.scope", "q.at.head==s.scope.head"),
+    ("regionalFenceTest", "not(s.canAbort) and", "true and"),
+    ("regionalFenceTest", "s.pending.contains(t)", "s.pending.exists(x=>x.plan==t.plan)"),
+    ("regionalPublishRaceTest", "a.expected==s.root and ", ""),
+]
+
+PROFILE_DEMAND_FAULTS = [
+    ("quietEpochTest", " or s.seen!=s.head", ""),
+    ("quietEpochTest", "not(eligible(i,p)) or ", ""),
+    ("peerSurvivesCancelTest", "s.waits.get(w.id)==w", "true"),
+    ("receiptAfterEditTest", "s.pending.contains(t)", "s.pending.exists(r=>r.epoch==t.epoch)"),
+    ("checkedCarryTest", " and s.seen==s.head and", " and"),
+    ("changeBeforeUseTest", "s.epoch==w.job.epoch and s.seen==s.head", "s.seen==w.job.epoch"),
+    ("grantAndNegativeReceiptTest", "s.grants.get(w.id)==w.grant and ", ""),
+    ("grantAndNegativeReceiptTest", "s.terminal.contains({job:w.job,ok:true})\n  //", "finished(s,w.job)\n  //"),
+    ("parkRaceTest", 'e=="check" and finished', 'e=="never" and finished'),
+    ("adviceAndFirmControlTest", "if(high) i>v else i<v", "i<v"),
+]
+
+PROFILE_WITNESS_FAULTS = [
+    ("witnessOracleTest", "not(crosses(e,c)) or c.watch.contains(e.key)", "true"),
+    ("witnessPackingTest", "eligible.forall(k => packed.filter", "chosen.forall(k => packed.filter"),
+    ("witnessPackingTest", "paths.contains(q.path) and ", ""),
+    ("witnessHandoffTest", " or e!=s.journal[s.seen]", ""),
+    ("witnessHandoffTest", "s.seen==s.head and s.gen.get(i)==g", "s.gen.get(i)==g"),
+    ("witnessHandoffTest", "s.head!=p.at or ", ""),
+    ("witnessRepairTest", "s.seen!=s.head or ", ""),
+    ("witnessRepairTest", " or s.gen.get(p.id)!=p.expected", ""),
+    ("witnessRepairTest", "owners(index,k).union(Set(id))", "owners(index,k)"),
+    ("witnessRepairTest", "owners(index,k).exclude(Set(id))", "owners(index,k)"),
+    ("witnessScopeTest", "if (e.newScope) ids else ", ""),
+    ("witnessInsertionTest", ".union(byTopology)", ""),
+    ("witnessBoundaryIndexTest", ".exclude(owners(s.sidePosts,e.dst))", ""),
+    ("witnessBoundaryIndexTest", "rebind(s.sidePosts,p.id,old.side,p.c.side)", "s.sidePosts"),
+    ("witnessBillTest", "shared+2+build+1+64+66", "shared+2+build+1+64"),
+]
+
+PROFILE_SEARCH_FAULTS = [
+    ("searchOracleTest", "price(p)+children.fold", "children.fold"),
+    ("searchBudgetTest", "children.exists(s => prev.get(s)<0)", "false"),
+    ("searchTieTest", "xs.intersect(wins.get(w))", "xs.union(wins.get(w))"),
+    ("searchTieTest", "if (ws==Set()) Set() else ws.fold", "if (ws==Set()) moves else ws.fold"),
+    ("searchEvidenceTest", "r.stamp!=s.stamp or ", ""),
+    ("searchEvidenceTest", "not(r.passive) or ", ""),
+    ("searchEvidenceTest", 's.with("bad",true)', "s"),
+    ("searchEvidenceTest", "not(s.observed.keys().subseteq(allowed))", "false"),
+    ("searchEvidenceTest", "s.stamp!=live or ", ""),
+    ("searchEconomicsTest", "r+c+lookups", "r+c"),
+]
+
+PROFILE_FEEDBACK_FAULTS = [
+    ("feedbackOracleTest", "row[room-x.misses]", "row[room]"),
+    ("feedbackStoppingTest", "high<=cap", "true"),
+    ("feedbackCouplingTest", "if (g<=fee)", "if (g<fee)"),
+    ("feedbackReceiptTest", 'r.endpoint!="client-terminal"', "false"),
+    ("feedbackReceiptTest", "r.scope!=p.scope or ", ""),
+    ("feedbackReceiptTest", "not(r.issued)", "false"),
+    ("feedbackStoppingTest", "book.conflict or previous.exists(x => x!=r)", "book.conflict"),
+    ("feedbackDeadlineTest", "now+queue+prefill+finish", "now+prefill+finish"),
+    ("feedbackRollbackTest", "t.p.trialPub==s.root.pub and ", ""),
+    ("feedbackRollbackTest", "and t.cut==s.root.cut", ""),
+    ("feedbackRollbackTest", "s.active==[t] and ", ""),
+    ("feedbackRollbackTest", 'if (now>=t.p.scope.cutoff) s.with("stopping",true) else', 'if (false) s.with("stopping",true) else'),
+    ("feedbackRollbackTest", " or not(providerOk)", ""),
+]
+
 PROFILE_PRICING_FAULTS = [
     ("weightedOracleTest", "rows[q.lo].value+q.fee", "q.fee"),
     ("weightedOracleTest", "s.v+q.fee", "q.fee"),
@@ -362,6 +486,13 @@ if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--continuation-summary", action="store_true")
+    suite.add_argument("--choice-elimination", action="store_true")
+    suite.add_argument("--regional-commit", action="store_true")
+    suite.add_argument("--profile-demand-repair", action="store_true")
+    suite.add_argument("--profile-witness-maintenance", action="store_true")
+    suite.add_argument("--profile-evidence-search", action="store_true")
+    suite.add_argument("--profile-service-feedback", action="store_true")
     suite.add_argument("--org-profile-pricing", action="store_true")
     suite.add_argument("--org-windows", action="store_true")
     suite.add_argument("--org-placement", action="store_true")
@@ -383,7 +514,28 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.org_profile_pricing:
+    if options.choice_elimination:
+        check_mutations("continuation_choice_elimination.qnt", "^choice.*Test$", CHOICE_ELIMINATION_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.continuation_summary:
+        check_mutations("transactional-plan-rollback/continuation_demand_summary.qnt",
+                        "^summary.*Test$", SUMMARY_FAULTS, MODELS.parent)
+    elif options.regional_commit:
+        check_mutations("profile_regional_commit.qnt", "^regional.*Test$", REGIONAL_COMMIT_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_demand_repair:
+        check_mutations("transactional-plan-rollback/profile_demand_repair.qnt", ".*Test$",
+                        PROFILE_DEMAND_FAULTS, MODELS.parent)
+    elif options.profile_witness_maintenance:
+        check_mutations("profile_witness_maintenance.qnt", "^witness.*Test$", PROFILE_WITNESS_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_evidence_search:
+        check_mutations("profile_evidence_search.qnt", "^search.*Test$", PROFILE_SEARCH_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_service_feedback:
+        check_mutations("profile_service_feedback.qnt", "^feedback.*Test$", PROFILE_FEEDBACK_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_profile_pricing:
         check_mutations("org_context_profile_pricing.qnt", "^(weightedOracle|containment|priceFrontier|certificate|"
                         "overlapDual|profileCone|warm|peakConflict|binding|publicationRace|physicalCustody|commonObjective|interfacePath)Test$",
                         PROFILE_PRICING_FAULTS, MODELS.parent / "transactional-plan-rollback")

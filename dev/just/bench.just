@@ -77,10 +77,21 @@ bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" token
     /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp benchmarks/position-panel.cpp benchmarks/first-layout.cpp benchmarks/layout-edits.cpp "$build/label-replay.o" "$build/position-panel.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
     plan_args=()
     if [[ "{{mode}}" == positions || "{{mode}}" == first-layout || "{{mode}}" == first-layout-switch || "{{mode}}" == layout-edits ]]; then plan_args+=(--positions); fi
+    if [[ "{{mode}}" == teacher-rows ]]; then plan_args+=(--teacher-rows); fi
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$build/conditional-labels.plan" ${plan_args[@]+"${plan_args[@]}"}
     args=()
-    case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions|first-layout|first-layout-switch|layout-edits) args+=("{{mode}}") ;; *) exit 2 ;; esac
+    case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions|first-layout|first-layout-switch|layout-edits|teacher-rows) args+=("{{mode}}") ;; *) exit 2 ;; esac
     "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}
+
+[group('benchmark')]
+bench-choice-prefix-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" tokenizer=".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build="$PWD/.cache/choice-prefix"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    /usr/bin/clang++ -isysroot "$(/usr/bin/xcrun --sdk macosx --show-sdk-path)" -std=c++20 -O3 -Icsrc/include benchmarks/choice-prefix-metal.cpp "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/worker"
+    gxi benchmarks/choice-prefix.ss --measure "$build/worker" "{{model}}" "{{tokenizer}}"
 
 [group('benchmark')]
 bench-image-page-maxsim data=".cache/page-maxsim" mode="main":

@@ -1,0 +1,255 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme True-SMP x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro
+#+DATE: 2026-12-04
+#+STATUS: AUTHORITATIVE BINDING ROOT ARCHITECTURE — Formally Verified (Lean 4 8/8 + Quint 7/7 Mutants + Apalache NoError + Continuation/Graph-KV Corpus)
+#+OPTIONS: toc:3
+
+* 1. Architectural Thesis & Measured Apple M2 Pro Silicon Bounds
+
+**Kontinuum is a Neuro-Symbolic Continuation Runtime, not a token-by-token
+GEMV loop.** Treating a 30B+ reasoning model as a black-box matrix multiplier
+forces every deterministic syntax byte, known symbol, provable graph relation,
+and redundant =<think>= deduction through billions of neural weights per token.
+
+Direct hardware measurements on our reference workstation (*Apple M2 Pro,
+19-core GPU, 32 GiB Unified RAM*) establish the exact physical silicon bounds:
+
+- *Sustained streaming DRAM read (bypassing SLC)*: *=148.9 GB/s=*
+- *Sustained zero-unpack FP16 AMX (=simdgroup_matrix=)*: *=3.56--5.08 TFLOPS=*
+- *Usable Unified RAM budget*: *=28 GiB=* (=28,672 MiB= leaving OS headroom)
+
+Breaking through *=100--200+ tok/s=* on single-workstation Apple Silicon
+requires two multiplicative architectural levers working together:
+
+1. *Cognitive & Symbolic Compute Bypass (Scheme True-SMP x SRFI-226/230 x
+   Ascent Datalog x Byte-DFA)*: Move deterministic syntax, relational
+   deduction, receipt-based choice elimination, and redundant =<think>= search
+   off the GPU and onto the 8-core True-SMP Gambit/Gerbil CPU runtime (=0 ms=
+   GPU cost).
+2. *Sole Canonical Real-Model Target — =Qwen/Qwen4-35B-A3B= (=qwen4_moe=)*:
+   Standardize all real-model benchmarks and live E2E verification exclusively
+   on *=Qwen/Qwen4-35B-A3B=* (=~3.0--3.8B= active params, =30L GDN + 10L QSA=,
+   =256E Top-8 + 1 shared=, native =2B MTP=, =20.5B PLE= streamed via
+   Bucket-Major Cold-Strata =mmap=). Synthetic =< 1 MB= in-memory unit fixtures
+   remain file-free for CI and are extended to cover =qwen4_moe=.
+
+Formal foundation integrated in this architecture:
+- [[file:../proofs/lean/Qwen4EscapeVelocitySafety.lean][Qwen4EscapeVelocitySafety.lean]] (*8/8* zero-sorry theorems, =-DwarningAsError=true=)
+- [[file:../proofs/quint/qwen4-escape-velocity/qwen4_escape_velocity.qnt][qwen4-escape-velocity]] (*7/7* adversarial mutants killed, 2,000-sample =invAll=, Apalache =NoError=)
+- Integrated Continuation & Graph-KV formal corpus:
+  [[file:continuation-choice-elimination.org][ContinuationChoiceElimination.lean]],
+  [[file:continuation-demand-summary.org][ContinuationDemandSummary.lean]],
+  [[file:../evidence/choice-prefix-m2-pro.org][ChoicePrefix.lean]],
+  [[file:inference-design-space.org][inference-design-space.org]], and
+  =GraphKv{Lookahead,EarlySignal,ConditionalResume,StructuralWake,ResidualDispatch,CodedDelivery}.lean=.
+
+* 2. The Four-Plane Neuro-Symbolic Escape-Velocity Architecture
+
+#+begin_example
+Effective Task Speed =
+    Raw Silicon TPS (Qwen4-35B-A3B MoE + Grouped AMX)
+  x Plane A: Active Byte-DFA & Symbol-Table Jump-Forward (2x--4x, 0-ULP exact)
+  x Plane B: In-Flight Ascent Datalog <think> Compression (3x--6x task speed)
+  x Plane C: Symbolic + Native-MTP SpecFrontier Forest (3x--10x wave compression)
+  x Plane D: Dual-Custody Selective Escalation (CognitiveFast 2x--3x; Audit0ULP isolated)
+#+end_example
+
+#+begin_example
+  +------------------------------------------------------------------------+
+  |  Gerbil Scheme True-SMP Control Plane (8 P-Cores, SRFI-226 / SRFI-230) |
+  |  [Ascent Live Datalog]   [Byte-DFA / AST Engine]   [Entropy Governor]  |
+  +----------+-------------------------+------------------------+----------+
+             | (SRFI-230 lock-free atomic handoff / SRFI-226 effects)
+     +-------+-------+         +-------+-------+        +-------+-------+
+     v               v         v               v        v               v
+  [Plane B]      [Plane A]  [Plane C]       [Plane D]  [C11 / Metal / CUDA]
+  In-Flight      DFA Out=1  AST/Ascent +    Selective  Unified SpecFrontier
+  Ascent Think   Zero-GPU   Native MTP ->   Fast-Lane  + PLE Cold-Strata
+  Short-Circuit  Jump-Fwd   W=16..63 Tree   Escalation + QSA + GDN + MoE
+#+end_example
+
+** Plane A — Active Deterministic Jump-Forward Decoding (0-ULP Exact)
+
+1. Whenever the active Byte-DFA / CFG / Ascent symbol state has
+   =out_degree == 1= across a deterministic chain =t_1, ..., t_L= (=L <= 63=,
+   covering JSON keys, delimiters, closing syntax, tool-call envelopes,
+   verified identifiers, and schema boilerplate), the SMP CPU advances and
+   emits =t_1 .. t_L= immediately over SSE at *>100,000 tok/s* with *zero GPU
+   forward passes*.
+2. At the next branching decision point (=out_degree > 1=), the accumulated
+   forced span =t_1 .. t_L= is pushed as one coalesced =SpecFrontier= wave
+   (=B = L=, AMX batch sync; *=0 ms=* for terminal closing spans).
+3. *Soundness (Lean Thm 4)*: Under a contract mask where non-legal tokens have
+   probability =0=, forced-span emission followed by =B=L= KV/SSM sync is
+   *100% bit-exact (=0-ULP=)* with serial masked decoding.
+
+** Plane B — In-Flight Ascent Datalog Co-Processor & SRFI-226 =<think>= Compression
+
+1. *Pre-Think Minimal Causal Cone*: Before token 0, SMP CPU runs Ascent
+   fixed-point closure (=< 1 ms=) over the request's bi-temporal fact store
+   (=runtime/temporal-causality/store.ss=) and compiles *only the minimal
+   causal cone* into the C4 COW KV spine.
+2. *In-Flight Lane-B Clause Deduction*: Concurrently with Lane-A GPU wave
+   execution (=server/dual-slot-pipeline.ss=), a supervised SMP Ascent Actor
+   evaluates emitted assertions and retained choice receipts
+   ([[file:continuation-choice-elimination.org][ContinuationChoiceElimination.lean]]:
+   =forced_yes= / =forced_no=):
+   - *Subgoal Proved (='ascent-subgoal-solved= SRFI-226 effect)*: Injects the
+     proved deterministic conclusion and closes =</think>= early, compressing
+     600--1,000-token neural chains into 60--150 tokens (*3x--6x* task speedup
+     + permanent elimination of downstream KV growth; Lean Thm 5).
+   - *Contradiction Detected (='ascent-contradiction= SRFI-226 effect)*:
+     Immediately triggers =vm-rewind-with-constraint!=
+     (=server/continuation-vm.ss=) at the first contradictory clause with zero
+     leaked COW/SSM slots (Lean Thm 8).
+3. *Deterministic Span Materialization*: Verified symbolic transforms, query
+   results, and unmodified C4 Graph-KV spans materialize directly on SMP CPU
+   without token-by-token neural copy-pasting.
+
+** Plane C — Symbolic + Native-MTP Hybrid =SpecFrontier= Forest (=W=16..63=)
+
+Every prompt (cold or warm) feeds a high-acceptance =SpecFrontier= forest into
+AMX verification through =server/draft-provider.ss=:
+- *Tier 1 (=LineageSuffix= / =W<=63 CopySpec=)*: 0-ms host n-gram suffix tree
+  for edits, RAG, and multi-turn repeats (=0.0000%= Output Decay).
+- *Tier 1.5 (=SymbolicAscentDfaDraft=)*: SMP 8-core parallel synthesis of
+  =W=16..63= multi-branch candidate trees directly from codebase ASTs, Ascent
+  symbol/type tables, and DFA legal continuations (=0 ms= GPU cost).
+- *Tier 2 (=NativeMTPHead= / =ExternalTinyDraft=)*: =Qwen4-35B-A3B='s native
+  =2B= MTP module (=V=248,320=) supplying cold semantic drafts pruned by
+  Pass-1 Byte-DFA masks.
+
+** Plane D — Dual-Custody Selective Escalation (=CognitiveFast= vs =Audit0ULP=)
+
+- *=Audit0ULP= custody* (CLOS =:around= non-downgrade, Lean Thm 8): Permits
+  *only* bit-exact Planes A + C (DFA Jump-Forward + full target-model AMX
+  verification of Symbolic/MTP/CopySpec drafts).
+- *=CognitiveFast= custody (explicit opt-in)*: Adds Planes B + D. Low-entropy
+  spans where native MTP exhibits high top1-top2 margin (=p_1 - p_2 > tau=)
+  *and* SMP Byte-DFA + Ascent prove full syntactic/factual validity advance on
+  the fast lane; the target model wakes at high-entropy forks, Ascent
+  contradictions, or periodic AMX semantic checkpoints (=vm-rewind-with-constraint!=
+  on divergence).
+
+* 3. Sole Canonical Verification Architecture: =Qwen/Qwen4-35B-A3B= (=qwen4_moe=)
+
+** 3.1 Verified Architecture & Kontinuum Substrate Fit
+
+| Property | Verified =Qwen/Qwen4-35B-A3B= Spec | Kontinuum Native Substrate |
+|----------+------------------------------------+----------------------------|
+| Base / Active Params | =~35B= base, *=~3.0--3.8B= active/tok* | Fits M2 Pro DRAM & AMX ceilings for =100--400+ tok/s= |
+| Total Footprint | =~56--57.5B= (=35B= MoE + *=20.5B= PLE* + *=2B= MTP*) | Solved by Bucket-Major *PLE Cold-Strata =mmap=* (§3.2) |
+| Layer Schedule (=40L=) | =10 x (3 x Gated DeltaNet [GDN] + 1 x Qwen Sparse Attention [QSA])= (=30L= GDN + =10L= QSA) | Reuses =KONT_STATE_SSM_SNAPSHOT=2= + Adaptive Stride-S SSM Ring |
+| Dimensions | =H=2048=, =head_dim=256=, =V=248,320=, native =1,048,576= (1M) context | Reuses =flash_gqa_d256= / =lineage_gqa_d256=; GDN SSM slot =~11 MiB= |
+| Sparse MoE | =256= routed experts (=d_exp=512=, *Top-8*) + =1= shared expert | Reuses =server/moe-strata-cache.ss= (SRFI-230 CAS) & Grouped AMX MoE |
+| QSA Sparse Attention | =indexer_budget=2048=, =indexer_compress_ratio=4= (512 top 4-token blocks), =indexer_n_heads=4=, =indexer_kv_heads=1= | Generalizes DSA Top-K Sparse Block Attention to 4-tok compressed-key GQA |
+| Per-Layer N-gram Embedding (PLE) | =~20.5B= table, =heads_per_ngram=8=, sparse lookup (=K=16= rows / ~32--64 KB per token, zero dense matmul) | Bucket-Major Tier-2/3 =mmap= + Zipf Hot-Set (*<= 256 MiB*) + Lane-B =F_RDADVISE= |
+| Native MTP Module | Built-in *=~2B= Multi-Token Prediction* head (=V=248,320=) | Plugs directly into =server/draft-provider.ss= Tier-2 -> =SpecFrontier= |
+| Residual Routing | Hyper-Connections (=hc_count=4=, =hc_lowrank=256=) | Fused 4-stream mixing kernel (=< 0.5%= compute) |
+
+** 3.2 Hard-Risk Resolutions (Proved in Lean 4 + Quint + Apalache)
+
+*** Hard Risk #1 — =20.5B= PLE Memory Envelope & Random NVMe Page-Fault Tail Latency
+
+A flat =Q4_0= load of =57.5B= (=33,120 MiB=) strictly overflows 32 GiB M2 Pro's
+=28,672 MiB= usable RAM, and a naive layer-major =[layer][ngram_bucket]= layout
+hits =L * K = 40 * 16 = 640= disjoint disk pages per token.
+
+Kontinuum eliminates *both* walls via three formally proved layers
+(=Qwen4EscapeVelocitySafety.lean= Thms 1--3 + =qwen4_escape_velocity.qnt=):
+1. *Bucket-Major Striped Page Packing (=40x= IOPS Collapse — Lean Thm 1)*:
+   Pack PLE in *Bucket-Major =[ngram_bucket][layer=0..39]=* order aligned to
+   *16 KiB Apple Silicon VM pages*. Every n-gram bucket's 40-layer slices live
+   in contiguous pages, collapsing worst-case page reads per token from
+   =640 -> <= 16= (*exact 40x IOPS reduction*).
+2. *Zipf Hot-Set Pinning (=<= 256 MiB= Hot RAM — Lean Thm 2)*:
+   Pin the top =0.5%--1%= hottest n-gram buckets in Unified RAM (=<= 256 MiB=).
+   At =75%+= Zipf hit rate (=h >= 12= of =16=), cold NVMe pages drop to
+   *=<= 4= pages (=<= 64 KiB=)* per token. Total 32 GiB M2 Pro Hot RAM stays
+   strictly inside =28 GiB=:
+   - =Q4_0/MXFP4=: =256 MiB= Hot PLE + =21,299 MiB= (=37B= core) + =2,560 MiB=
+     (30L GDN + 10L QSA KV) = *=24,115 MiB <= 28,672 MiB=* (*> 4.5 GiB* headroom).
+   - =PTQ1_0= (=1.75 bpw=): =256 + 8,320 + 2,560 = 11,136 MiB <= 28,672 MiB=.
+3. *Token-ID-Only Lookahead Pipelining (=0.00 ms= Critical Path — Lean Thm 3)*:
+   Unlike MoE routers (which depend on layer-=L= hidden states), *all 40 layers'
+   PLE addresses depend exclusively on input token IDs =(t_{i-k}, ..., t_i)=*.
+   Before Layer 0 starts, SMP Lane-B hashes all n-gram IDs for the current
+   token *and all =W=4..6= MTP / SpecFrontier draft tokens*, issuing one
+   parallel vectorized =F_RDADVISE= / =preadv= batch for the =<= 4= cold pages.
+   Because parallel NVMe prefetch (=~0.2--0.4 ms=) completes strictly within
+   the GPU wave (=6--15 ms=), **critical-path PLE stall is identically =0 ms=**.
+
+*** Hard Risk #2 — QSA (=indexer_budget=2048=) Causality & Attention-Sink Safety at 1M Context
+
+Unconditionally pin the first =S_sink >= 4= blocks (attention sinks) and
+trailing =S_local >= 32= blocks (local sliding window, =144= tokens minimum)
+alongside Top-K indexed 4-token compressed blocks, enforcing strict causality
+=bEnd <= pos < 1,048,576= and exact budget =(S_sink + S_local + S_topk) * 4 <=
+2048= (*512x* attention collapse at 1M context; Lean Thm 6).
+
+*** Hard Risk #3 — DFA 0-ULP Sync, Ascent Choice Elimination & Custody Isolation
+
+- Byte-DFA Jump-Forward fires *exclusively* when =out_degree == 1= and
+  =L <= 63=, preserving bit-exact =0-ULP= parity while collapsing =L= waves
+  into =1= AMX batch sync (Lean Thm 4).
+- Lane-B Ascent receipt deduction (=ContinuationChoiceElimination.lean=) and
+  early contradiction rewind (=vm-rewind-with-constraint!=) are strictly gated
+  to =CognitiveFast= (CLOS =:around= forbids Planes B/D under =Audit0ULP=) with
+  exact COW/SSM slot conservation (Lean Thms 5 & 8).
+
+** 3.3 Apple M2 Pro Roofline & Escape-Velocity Budget (=P_active = 3.5B=, Lean Thm 7)
+
+| Quantization & Mode | Active Weight Traffic / Tok | Physical Ceiling | Target Live M2 Pro Rate | Custody |
+|---------------------+-----------------------------+------------------+-------------------------+---------|
+| =Q4_0= / =MXFP4= — Cold =B=1= (no spec) | =1.97 GB/tok= | =75.6 tok/s= DRAM | *52--62 tok/s* | =0-ULP= / =Fast= |
+| =Q4_0= / =MXFP4= — + Native =2B MTP= (=W=4..6=) + Grouped AMX | Amortized AMX | =725 tok/s= AMX | *110--160 tok/s* | *100% 0-ULP* |
+| =Q4_0= / =MXFP4= — + Plane A (DFA Jump-Forward) + =W<=63= CopySpec | Amortized + 0-GPU Spans | =725+ tok/s= AMX | *220--400+ tok/s* | *100% 0-ULP* |
+| =Q4_0= / =MXFP4= — + Plane B (Ascent =<think>= Compression) | Eliminates 60--85% think tokens | Unbounded by raw tok/s | *500--1,200+ effective task-tok/s* | =CognitiveFast= |
+| =PTQ1_0= (=1.75 bpw=) — Cold =B=1= / Full Stack | =0.766 GB/tok= | =194 / 725 tok/s= | *115--145* cold / *250--450+* full | =0-ULP= / =Fast= |
+
+** 3.4 Surgical =qwen4_moe= Implementation Delta
+
+1. *=qwen4_moe= Loader & Dialect* (=safetensors= + =GGUF=): parse =hc_count=4=,
+   =hc_lowrank=256=, =indexer_*=, =ple.*=, and =mtp.*= metadata/tensors.
+2. *Hyper-Connections Kernel* (single-source =c/tree= CST): fused 4-stream
+   low-rank-256 residual mixing.
+3. *Bucket-Major PLE Cold-Strata Engine*: SMP CPU n-gram hash + Zipf =<= 256 MiB=
+   Hot-Set + Lane-B =F_RDADVISE= lookahead gather.
+4. *QSA Indexer + Native MTP Provider*: 4-token compressed-key Sink+Window+Top-K
+   indexer driving =flash_gqa_d256=, plus =NativeMTPDraft= in
+   =server/draft-provider.ss= Tier-2.
+
+* 4. Execution Plan & Anti-Cheat Verification Gates
+
+Every phase enforces =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=,
+=HANDWRITTEN_METAL_SHADERS == 0=, =ZERO_GETENV_OK=, =SHUTDOWN_OK 0/0/0=, and
+mechanized Lean 4 + Quint + Apalache gates:
+
+1. *Phase 0 — Clean Single-Source & Test Gate Restoration*:
+   - Migrate =shaders_ptq1_s20_pretrans.h= into pure =c/tree= CST
+     (=kernel/tile-pipeline/ptq1-s20-pretrans-ast.ss=), physically delete the
+     hand-written header, and restore *43/43* server unit green.
+   - Physically remove obsolete small-model real-weight test presets/recipes
+     so =Qwen/Qwen4-35B-A3B= is the sole real-model verification target.
+2. *Phase 1 — Plane A (Active Byte-DFA Jump-Forward) + Plane C (Symbolic Ascent/DFA Draft)*:
+   - Implement zero-GPU =out_degree == 1= DFA forced-span emission + batched
+     =B=L= AMX KV/SSM sync in =server/continuation-vm.ss= & =server/scheduler-core.ss=.
+   - Wire Tier-1.5 =SymbolicAscentDfaDraft= in =server/draft-provider.ss=.
+3. *Phase 2 — Plane B (In-Flight Ascent Lane-B Co-Processor & SRFI-226 =<think>= Compression)*:
+   - Promote =ascent-live.ss= + =fact-store.ss= + =ContinuationChoiceElimination=
+     into a live Lane-B Actor emitting ='ascent-subgoal-solved= and
+     ='ascent-contradiction= SRFI-226 effects.
+4. *Phase 3 — =Qwen/Qwen4-35B-A3B= Full M2 Pro Substrate & 100--200+ tok/s Validation*:
+   - Land the 4 surgical =qwen4_moe= deltas + wide zero-SRAM =B=1= MoE GEMV
+     (=KontFastQ40= / =MXFP4= / =PTQ1_0=).
+   - Run the 3-workload anti-cheat M2 Pro matrix (Cold Prose, Code/JSON
+     Structured, Multi-Step Ascent Reasoning), reporting raw emitted tok/s,
+     effective task-tok/s, accuracy parity, peak RSS =<= 28 GiB=, and
+     =SHUTDOWN_OK 0/0/0=.
+5. *Phase 4 — Plane D (Dual-Custody Selective Escalation & Optional ANE Draft Offload)*:
+   - Enable entropy/margin + Ascent/DFA gated fast-lane escalation under
+     =CognitiveFast= (strictly forbidden under =Audit0ULP=), plus optional
+     Apple Neural Engine (=15.8 TOPS=) offload for zero-bubble parallel drafting.

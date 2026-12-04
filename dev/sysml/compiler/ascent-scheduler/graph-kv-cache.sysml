@@ -15,6 +15,208 @@ package GraphKvCachePolicy {
         a.scope == b.scope and a.ruleId == b.ruleId and a.revision == b.revision and
             a.temporalCut == b.temporalCut and a.ownerEpoch == b.ownerEpoch
     }
+    requirement def RevisionRecoveryCut {
+        doc /* Bind each demanded observation to the actual primitive operand closure.
+           A donated value needs a complete numerical binding and a readable sealed
+           incarnation. A resume also needs the correct addressed receipts, commit
+           cursor, replay inputs and rights, with room for its temporary state.
+           Acquire the new reference while the old holder still protects the page.
+           Only the matching terminal ticket or a proven writer fence retires its hold.
+           The outcome at a later tool return is unavailable at this cut. */
+    }
+    calc def MayAdoptRecoveryMaterial {
+        in exactValue : Boolean; in currentGrant : Boolean; in sameGeneration : Boolean;
+        in immutableReady : Boolean; in atomicAcquire : Boolean; return : Boolean;
+        exactValue and currentGrant and sameGeneration and immutableReady and atomicAcquire
+    }
+    calc def MayDropRecoveryPages {
+        doc /* For one proposed set and one complete surviving recipe. Held includes
+           all other branch and device references. Resident counts the physical union. */
+        in anyHeld : Boolean; in recipeSurvives : Boolean; in resident : Integer;
+        in scratch : Integer; in capacity : Integer; return : Boolean;
+        not anyHeld and recipeSurvives and resident >= 0 and scratch >= 0 and resident + scratch <= capacity
+    }
+    calc def KeepAtLastRead {
+        doc /* Compare future work after the hook has fired. A conservative admission
+           can substitute a supported lower bound on late reads for the cohort. */
+        in reads : Integer; in pending : Integer; in rebuild : Integer; in qualifiedRead : Integer;
+        in claimAndRent : Integer; return : Boolean;
+        pending > 0 and reads >= 0 and reads <= pending and rebuild >= qualifiedRead
+            and qualifiedRead >= 0 and claimAndRent >= 0 and
+            reads * (rebuild - qualifiedRead) > pending * claimAndRent
+    }
+    requirement def ResidualDispatch {
+        doc /* The immutable plan resolves IDs to original numerical bindings and
+           addressed effects. Coverage certifies the promised observation within
+           that plan at one atomic cut. Each settled ID belongs to the demand set
+           exactly once. A summary identifies outstanding work only. Uncertain
+           external effects return to the owner for reconciliation. Handoff
+           installs the exact residual against the current authoritative epoch. */
+    }
+    calc def ResidualEvidenceRoute {
+        doc /* 0 refresh authority without submitting, 1 decode and validate
+           up to two IDs, 2 use an authoritative full difference. A failed
+           short decode also requires the full difference and its budget. */
+        in sameSeal : Boolean; in closedSubset : Boolean; in distinctIds : Boolean;
+        in completeCut : Boolean; in remaining : Integer; return : Integer;
+        if not sameSeal or not closedSubset or not distinctIds or not completeCut or remaining < 0 ? 0
+        else if remaining <= 2 ? 1 else 2
+    }
+    calc def InstallResidual {
+        in samePlan : Boolean; in ownerGrant : Boolean; in atomic : Boolean;
+        in seedEpoch : Integer; in ownerEpoch : Integer; return : Boolean;
+        samePlan and ownerGrant and atomic and seedEpoch >= 0 and seedEpoch == ownerEpoch
+    }
+    calc def ResidualOwnerCheaper {
+        doc /* Supply a supported lower bound on irreparable gaps to use this
+           as a prospective decision. The fixture prices are work units. */
+        in subsequentCuts : Integer; in gaps : Integer; return : Boolean;
+        subsequentCuts >= 0 and gaps >= 0 and gaps <= subsequentCuts
+            and 10 + 2*subsequentCuts < 88*gaps
+    }
+    requirement def StructuralObserverDelta {
+        doc /* Source and target are a protected pair. A task-local pure observer
+           can consume an authorized, versioned contradiction. An addressed
+           publication requires the original current capture and receipt.
+           A changed-key notification index has a complete subscription cut.
+           A missed owner or subscription update requires reconciliation. */
+    }
+    calc def MayPrepareCrossRepoRejection {
+        in scopedMetadata : Boolean; in currentGrants : Boolean; in sameCommonDir : Boolean;
+        in privatePureCheckpoint : Boolean; return : Boolean;
+        scopedMetadata and currentGrants and sameCommonDir and privatePureCheckpoint
+    }
+    calc def UseChangedKeySubscriptions {
+        in completeCut : Boolean; in sameScope : Boolean; in booleansOnly : Boolean;
+        in guardsStable : Boolean; return : Boolean;
+        completeCut and sameScope and booleansOnly and guardsStable
+    }
+    calc def BuySubscriberPostings {
+        doc /* Costs cover the same horizon, visits, output and deadline. */
+        in buildAndUpkeep : Integer; in visits : Integer; in packedCost : Integer;
+        in nativeBest : Integer; return : Boolean;
+        buildAndUpkeep >= 0 and visits >= 0 and buildAndUpkeep + visits < packedCost
+            and buildAndUpkeep + visits < nativeBest
+    }
+    requirement def ConditionalResumePreparation {
+        doc /* Bind a nonempty possible address family, observation, grant,
+           source revision and arithmetic plan. Pure checkpoints may be
+           prepared for every still possible numerical branch. The final
+           addressed receipt, including cancellation, controls publication.
+           Count one copy of each actually shared producer. Validate
+           update lineage before admitting a shape for a newer cut. */
+    }
+    calc def MayUseUniformStage {
+        in completeFamily : Boolean; in currentCut : Boolean; in pureBinding : Boolean;
+        in members : Integer; in ones : Integer; return : Boolean;
+        completeFamily and currentCut and pureBinding and members > 0 and
+            (ones == 0 or ones == members)
+    }
+    calc def MayAwaitClass {
+        doc /* Two disjoint tails behind a completed common prefix. Earlier
+           advances are per-tail, after the fork and at legal checkpoints. */
+        in requiredPerTail : Integer; in leftDone : Integer; in rightDone : Integer;
+        in slotsLeft : Integer; return : Boolean;
+        requiredPerTail >= 0 and leftDone >= 0 and leftDone <= requiredPerTail and
+            rightDone >= 0 and rightDone <= requiredPerTail and slotsLeft >= 0 and
+            2*requiredPerTail <= leftDone + rightDone + slotsLeft
+    }
+    calc def UniformInterval {
+        doc /* Ordinals and complete qualified stage bindings belong to a
+           single sealed cut. edge is the first change at or after lo;
+           -1 denotes an authoritative end of the index. */
+        in certified : Boolean; in lo : Integer; in hi : Integer;
+        in edge : Integer; return : Boolean;
+        certified and lo >= 0 and hi >= lo and (edge == -1 or edge >= hi)
+    }
+    calc def BuyConditionalIndex {
+        doc /* Fixture tariff. Use guaranteed uniform waves, upper bounds on
+           maintenance cost and a lower bound for an equally timely native check. */
+        in waves : Integer; in uniformFloor : Integer; in edits : Integer;
+        in nativeFee : Integer; return : Boolean;
+        waves >= 0 and uniformFloor >= 0 and uniformFloor <= waves and edits >= 0 and nativeFee >= 0 and
+            64 + 2*edits + waves < 18*uniformFloor and 64 + 2*edits + waves < nativeFee*waves
+    }
+    requirement def CodedContinuationDelivery {
+        doc /* A candidate edge binds one receiver's surviving authorized
+           side-page incarnation to a demand at a sealed plan cut. Hold
+           those pages and destinations until the appropriate fences.
+           Admit disclosure of every value derivable at each recipient.
+           Charge every traversed edge and certify individual deadlines.
+           Ordered numerical operands and addressed effect receipts remain
+           with the original observer. A remote projection requires a pure
+           binding to every observation still possible after its reply. */
+    }
+    calc def AdmitCodedDelivery {
+        doc /* A whole-group certificate includes current immutable side
+           reads, staging space, per-leg deadlines and grants on derivable
+           values. Compare complete costs with the cheapest feasible route. */
+        in pinnedBasis : Boolean; in readableClosure : Boolean;
+        in feasibleSchedule : Boolean; in boundObservers : Boolean;
+        in candidateWork : Integer; in bestAlternative : Integer; return : Boolean;
+        pinnedBasis and readableClosure and feasibleSchedule and boundObservers
+            and candidateWork >= 0 and candidateWork < bestAlternative
+    }
+    calc def BuyDeliveryIndex {
+        doc /* Compare raw delivery and qualified on-demand discovery on the
+           same waves. lookupFee is a supported cost floor for the alternative. */
+        in waves : Integer; in guaranteedPairs : Integer; in lookupFee : Integer; return : Boolean;
+        waves >= 0 and guaranteedPairs >= 0 and guaranteedPairs <= waves and lookupFee >= 0
+            and 18 + 2*waves < 8*guaranteedPairs and 18 + 2*waves < lookupFee*waves
+    }
+    requirement def EarlyContinuationSignal {
+        doc /* Bind an immutable producer observation to its plan cut, grant,
+           generation and validity interval. The message and the receiver's
+           own information select one early action valid for every remaining
+           outcome, including cancellation. A signal only permits staging
+           authorized reads. The original ordered consumer and addressed
+           effect require independent readiness and current custody.
+           For a single required early read, derive legal page choices from
+           the complete observation cell. A two-choice table certificate
+           binds the disjoint matched edges and coverage of every cell.
+           Fanout shares a source observation. Each subscriber must resolve
+           its own page incarnation, grant, destination and service slot. */
+    }
+    calc def FitsEarlySignalOutcome {
+        doc /* Apply to every outcome compatible with the two visible views.
+           All early reads finish before reveal and wrong pages are then
+           evictable. Pins count other non-evictable destinations. */
+        in issued : Integer; in needed : Integer; in hits : Integer;
+        in wasteCap : Integer; in ready : Integer; in reveal : Integer;
+        in due : Integer; in ioTime : Integer; in pins : Integer; in slots : Integer;
+        return : Boolean;
+        hits >= 0 and hits <= issued and hits <= needed and issued - hits <= wasteCap
+            and ioTime > 0 and ready >= 0 and ready + issued * ioTime <= reveal
+            and reveal + (needed - hits) * ioTime <= due and pins >= 0
+            and pins + issued <= slots and pins + needed <= slots
+    }
+    calc def PreferEarlySignal {
+        doc /* Conservative prospective decision with incremental all-in prices.
+           extraReads and savedPageTicks are lower bounds against the best
+           feasible incumbent. Equality leaves the incumbent in place. */
+        in totalSignals : Integer; in setup : Integer; in perSignal : Integer;
+        in extraReads : Integer; in pagePrice : Integer; in savedPageTicks : Integer;
+        in rent : Integer; return : Boolean;
+        totalSignals >= 0 and setup >= 0 and perSignal >= 0 and extraReads >= 0
+            and pagePrice >= 0 and savedPageTicks >= 0 and rent >= 0
+            and setup + totalSignals * perSignal < extraReads * pagePrice + savedPageTicks * rent
+    }
+    requirement def EarlyPhysicalReadSet {
+        doc /* Bound physical identities include producer, generation, block and
+           read authority. Model-native selection fixes the ordered numerical
+           operands. Before a continuation resolves, an early read is guaranteed
+           useful only if every feasible successor needs the missing page.
+           Preserve visibility, reference lifetime and the original numerical order. */
+    }
+    calc def MeetsReadDeadline {
+        doc /* Equal-sized missing pages on a single lane. Each slot represents
+           one completed read into a reserved destination. Peak and overlap use
+           the same complete family of possible outcomes. */
+        in overlap : Integer; in peak : Integer; in earlySlots : Integer; in lateSlots : Integer;
+        return : Boolean;
+        overlap >= 0 and overlap <= peak and earlySlots >= 0 and lateSlots >= 0
+            and peak <= lateSlots + (if overlap < earlySlots ? overlap else earlySlots)
+    }
     item def RenderJournal {
         doc /* Authoritative complete writes to the renderer's immutable input cells.
            A legend scoped to binding gives 0 for ordered ancestors, 1 for N's

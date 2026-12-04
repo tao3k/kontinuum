@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: What must survive a fact revision and a tool wait?
+#+language: en
+#+date: 2026-12-04
+
+* Problems reported by users
+
+| Source and evidence | What happened | Acceptance question for Kontinuum |
+|---------------------+---------------+------------------------------------|
+| [[https://github.com/verl-project/verl/issues/6523][verl #6523]], [[https://github.com/vllm-project/vllm/issues/44910][vLLM #44910]], [[https://github.com/vllm-project/vllm/pull/45093][merged correction]] | A multimodal rollout updated its weights while retaining encoder results. The vLLM reporter observed that the same image still hit old features. Resetting the encoder changed log probabilities even when the displayed color word stayed the same. | vLLM added encoder-cache invalidation after weight synchronization. Give the baseline this safe reset. Selective retention must identify the actual producers and versions that each consumer reads. |
+| [[https://github.com/vllm-project/vllm/issues/49449][vLLM #49449]], reporter's AsyncLLM reproduction on 0.25.1 | A streaming token replacement left a stale reusable block hash. The first token was 28 on the affected hit and 198 on isolated recomputation. An ordinary healthy hit also returned 198. | Test missing storage on unchanged history separately from changed history at the same positions. Compare with the same deterministic full computation. |
+| [[https://github.com/sgl-project/sglang/issues/44369][SGLang #44369]], controlled handle reproduction and proposed fixes | After a PD request was aborted, an outstanding NIXL handle could remain in PROC. A fake device agent could keep all four default transfer workers waiting. | Worker exit, device write quiescence and page reuse need distinct evidence. The reporter explicitly left real network failure and page corruption outside the reproduced result. |
+| [[https://rocm.blogs.amd.com/software-tools-optimization/agentx-atom-serving/README.html][AMD's two recorded AgentX sessions]], [[https://inferencex.semianalysis.com/infx/agentx/methodology][collection methodology]] | In one session three children forked after call 48. Siblings had similar first inputs even where a child shared no history with its parent. In another session four subagents made 18 requests in 63 seconds. The parent waited 118 seconds. | Give the baseline cross-sibling prefix sharing and tiered recovery. The second timeline was recorded against the original API. Public timestamps, branch IDs and token blocks reveal gaps. Tool arguments, results and the numerical values an observer actually needs are missing. |
+| [[https://github.com/vllm-project/vllm/issues/57103][vLLM #57103]], [[https://github.com/sgl-project/sglang/issues/27574][SGLang #27574]], design proposals | A tool wait can leave a valuable session with no active request. A sibling can still hold its parent pages. Both proposals discuss retention intent and local resource admission. | Include programmable retention, demotion and prefetch in the architectural comparator. The RFCs describe design directions. A remaining question is what additional decisions qualified numerical dependencies and continuation observations enable, at what cost. |
+
+These cases were selected for coverage of failure mechanisms. Their frequency, the incidence of removable reads and device costs are unknown. The [[file:graph-kv-cache-literature.org][literature matrix]] indexes the related algorithms.
+
+* One trace and one contract
+
+Q changes from 1 to 2. Branch B pauses with the durable input and the addressed receipt of an already executed tool. A later event either requires both numerical outputs L and R or discharges that computation and delivers the existing receipt. Both futures are possible before the event arrives. A and C are outside the demanded subgraph. The host retains the original input and receipt at a common charge. Every policy has the same replay rights, events, seven physical device pages, 29 work units per clean episode and 348 units across twelve sequential episodes. The material's producer and access grant are fixed during an episode. Actual expiry or revocation before handoff invalidates the offer.
+
+** Which numerical nodes must run?
+
+U reads unchanged input. H reads U and Q. L and R both read H. Starting from the requested outputs, follow mandatory operands backwards, stopping at qualified readable material. Take the union over all demanded outputs. Lean proves this set is feasible and is contained in every feasible plan in the same primitive language. Evaluating that cut with the original operators and exact donor values gives the same observed result as full execution. Shared ancestors have one identity even when two walks reach them.
+
+In the paired physical control only L is missing. On unchanged history the work set is {L}. With Q edited the set is {H,L,R}. Separate repairs for L and R visit H twice. If U is inaccessible too, all four nodes must run. In both worlds the current display may agree while a later numerical read or an addressed receipt differs. Dense causal dependencies can propagate a change across the entire suffix. Algebraic replacement, approximate kernels and a weaker observer each change the feasible-plan language and require their own lower bound.
+
+** Which physical pages can be released?
+
+Old ticket T0 reads immutable page a (the value of U) and writes x. T1 writes y. At the checkpoint the full representation holds a,b,c. The sealed consumer can omit b and c. Anchor recovery keeps a. Cold replay uses the host input and receipt. New reads acquire their own reference before a standing hold drops. A duplicate completion retires only the named ticket incarnation.
+
+| Retired old tickets | Full snapshot pages | Anchor pages | Cold replay pages |
+|---------------------+---------------------+--------------+-------------------|
+| Neither | 5 | 3 | 3 |
+| Only T0 | 4 | 2 | 1 |
+| Only T1 | 4 | 2 | 2 |
+| Both | 3 | 1 | 0 |
+
+These counts are the physical union before a new read starts. Full and anchor recovery also need two distinct workspace pages. Independently rebuilding U requires one more temporary page. Five pages can store the first full snapshot but cannot also execute its restore while holding all five. Seven pages suffice throughout the comparison. Dropping b and c initially frees two pages. Surrendering a as well frees zero additional pages while T0 reads it. The new reader can still hold a after T0 retires. Writes to x and y exclude them from the immutable donor set.
+
+For an entire proposed release set, check that every external branch and device hold misses it and that one complete authorized recovery recipe survives the whole release. Reserve enough space for that recipe's peak. If the alternatives use a and the raw input respectively, each can be discarded alone but discarding both defeats recovery. A permanently outstanding write can pin a page indefinitely. Timeouts may release scheduler workers, while storage reclamation requires terminal completion or a separately proved device fence. The formal scope covers safe custody and feasible replay given service progress.
+
+** When is it worth paying to hold a?
+
+While T0 still holds a, a qualified reader may acquire a directly. At T0 retirement the owner can transfer a reference to B if B is still unresolved. This is the last legal acquisition in the fixture. Earlier grant expiry, producer invalidation or loss of the atomic handoff changes the boundary. A directory observation from before physical reuse cannot authorize a later acquisition.
+
+The common charge of eight comprises two units for revision and checkpoint registration, one each for input and receipt custody, one for each of the two ticket settlements, one for resolving the demand and checking the local ticket state, and one for consuming the addressed receipt and committing once. The baseline can use the paid ticket state to recognize a miss. Additional duplicate notices cost one unit each for lookup and deduplication. The clean event trace contains no duplicates. The eagerly computed output scalars fit in the paid host frame. An additional physical retention charge starts only when B extends the lifetime beyond T0.
+
+| Additional operation | Assumed work units |
+|----------------------+--------------------|
+| Rebuild U with the original primitive | 12 |
+| Evaluate H, L and R | 4, 2 and 3. Charge the common H once. |
+| Qualify a and acquire the current numerical read | 2 |
+| Establish and later release a standing hold | 2 in total |
+| Keep a for the interval solely attributable to B | 2 |
+| Register, deliver and clean up a retirement subscription | 1 per eligible episode, including early discharge |
+| Look up B in an equally capable native reverse holder table | 1 per eligible retirement in the priced control |
+
+The twelve episodes comprise three early reads, five early discharges, three late reads and one late discharge. Early and late refer to the demand event relative to T0 retirement. Both late outcomes have an identical visible history at the retirement decision. The following cells charge complete episodes, including registration, checks and settlement.
+
+| Policy | Early read | Early discharge | Late read | Late discharge | Batch |
+|--------+------------+-----------------+-----------+----------------+-------|
+| Compute the full numerical result at pause | 29 | 29 | 29 | 29 | 348 |
+| Cold compute on actual numerical demand | 29 | 8 | 29 | 8 | 222 |
+| At demand use a live donor or cold compute | 19 | 8 | 29 | 8 | 192 |
+| Pin a at pause | 21 | 10 | 23 | 12 | 194 |
+| Subscribe and transfer at retirement if unresolved | 20 | 9 | 24 | 13 | 190 |
+| Reverse-lookup the unresolved branch at retirement | 20 | 9 | 24 | 13 | 190 |
+
+Six discharged computations save 6 × 21 = 126. Using an already available U on early reads saves a further 30. Handoff saves two over the cheaper independent policy, and ties the equal-information native controller. If every continuation reads the scores, demand elimination saves zero. Any additional cost of certifying the six discharges has to be charged against 126 in the cold comparison. An extra two units across the batch erase the handoff advantage over 192. Four duplicate notices add four units to the affected episode. The per-episode cap then has to be checked again.
+
+Let N count episodes, E early decisions, P episodes still pending at retirement and L actual reads among those P. Let f price a subscription, c the standing claim, r the extension rent, u a rebuild and v a qualified read. Handoff strictly beats both independent policies exactly when both inequalities hold.
+
+- fN < cE
+- fN + (c+r)P + vL < uL
+
+At a pending retirement with the subscription already paid, hold if (u−v) × Pr(late read | pending, observed history) > c+r. The fixture threshold is 40%, with equality a tie. A calibrated lower bound above the threshold supports holding, an upper bound below supports releasing. An interval crossing the threshold requires an explicit objective under uncertainty or additional paid information. The constructed ex-post fraction 3/4 supplies no prospective calibration.
+
+Here E=8, P=4 and L=3. The subscription must cost less than 7/6 per episode to beat both independent arms. A fee of two raises its cost to 202. An already-paid native reverse lookup with zero marginal fee lowers the native bill to 178. Both cases change the choice. A standing reference already paid for by another owner likewise needs a revised marginal claim price. Lean's finite-menu minimum covers the named alternatives plus paying for the subscription and declining the subsequent claim.
+
+* Architecture and evidence to acquire
+
+The [[file:../../server/graph-kv-serve.ss::(ascent-rep (c4-ascent-analyze-table][current serving path]] already feeds emitted nodes, mutations, parents, dependencies and supersessions into [[file:../../compiler/c4-graph-kv/ascent-live.ss::(relation invalidated (nid))][ASCENT's invalidation relation]]. Its segment comparison walks the common beginning of the old and new renderings and counts nodes and characters. These are useful sources for a revision. A claim about numerical work saved also needs the mapping from the affected context to actual primitive reads, and a device owner that can witness a page acquisition. Counting preserved segment characters cannot supply either quantity.
+
+| Relation or owner-supplied evidence | Decision it enables and consequence of losing it |
+|-------------------------------------+------------------------------------------------|
+| Output observer, bound primitive and mandatory operand edges, producer version and read fact revisions | ASCENT derives the least authorized numerical work. An absent page and obsolete but resident H can require different repairs. |
+| Checkpoint, original inputs, state roots, addressed tool receipts and committed output position | A recovery recipe can reproduce the promised observation without reissuing a tool. Text equality alone misses changes to state or receipt. |
+| Physical generation, read/write mode, readiness, active holds by ticket, read grant and atomic claim | A reference can outlive an old read safely. A lingering device writer or a recycled address rules out adoption. |
+| Reachable continuation observations and the arrival of the first distinguishing event | POO can provide evidence for suppressing a numerical demand. Identical time and token-block observations can require opposite purchases. |
+| Actual check, registration, empty lookup and maintenance charges, marginal rent and physical peak | The Governor can compare feasible choices. Logical branch sizes double-count shared pages. An apparently affordable paused snapshot can exceed capacity at restore. |
+
+These relations describe distinctions a decision must recover. They can be factored, compressed or queried from the authoritative owner. The proof does not select a storage format or establish a minimum byte count. The proposed division is for POO to retain provenance and custody, ASCENT to derive admissible work and recovery alternatives, and the Governor to price the remaining alternatives. A native controller with equivalent observations is owed the same opportunities.
+
+The most valuable missing evidence is a set of independently sampled authorized sessions that links the original observer and tool disposition to the actual last-acquisition event, its grant and the charged costs. AgentX can supply traffic shapes and fair ordering controls. Two hidden worlds can share its public fields while one consumes the numerical score and the other commits only a receipt. The next falsifiable question is whether proving that distinction saves more work than collecting the evidence and preserving the correct receipt. Low discharge rates, dense invalidation, or an already-paid native signal can remove the incremental advantage.
+
+* Evidence and reproduction
+
+- [[file:../proofs/lean/GraphKvRecoveryDemand.lean][Lean]] proves the least primitive set, observation equality, release-set and capacity conditions, purchase thresholds, the finite-menu result and the public-observation counterexample. Bitwise fidelity of a particular kernel remains a premise at its numerical binding.
+- [[file:../proofs/quint/transactional-plan-rollback/graph_kv_recovery_demand.qnt][Quint]] checks the four-node graph across 16 demand sets × 16 donor sets × 16 candidate plans. It checks all 12 event orders consistent with demand preceding finish, across six policies, two demands and two material qualifications (288 complete scenarios). Further cases check duplicate events, stalled prefixes, premature page reuse, stale incarnations, loss of a receipt and cold versus warm restore peaks.
+- [[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::requirement def RevisionRecoveryCut][SysML v2]] binds the evidence to named adoption, release and investment decisions. Run =just paper graph-kv-recovery-demand= through the [[file:objects.ss::(study 'graph-kv-recovery-demand][Dev.paper registry]] to exercise the contracts, Lean and Quint.
+- All prices and event frequencies are prospective. The result gives no measured GPU time, avoided tokens, end-to-end backend proof or production advantage.

@@ -143,6 +143,7 @@ package 'Kontinuum' {
             part ascentWaveCutsProof : 'FormalArtifact';
             part policyPanelProof : 'FormalArtifact';
             part conditionalLabelProof : 'FormalArtifact';
+            part choicePrefixProof : 'FormalArtifact';
             part pageMaxSimProof : 'FormalArtifact';
             part visionEditionsProof : 'FormalArtifact';
             part rankHistoryProof : 'FormalArtifact';

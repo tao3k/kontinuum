@@ -323,3 +323,46 @@ example : [1,0].map (fun i : Nat => if i = 0 then 3 else 7) ≠
           [0,1].map (fun i : Nat => if i = 0 then 3 else 7) := by decide
 
 end LayoutEdits
+
+namespace TeacherRead
+
+/-- Outer rows start at the first scored target's causal predecessor. An empty
+row advances the position. Inner order and multiplicity are observable. -/
+def render (score : Nat → Nat → α) (start : Nat) : List (List Nat) → List (List α)
+  | [] => []
+  | ids :: rows => ids.map (score start) :: render score (start+1) rows
+
+/-- This exactly characterizes the information a ragged report needs from
+a teacher. It applies after the row's requested normalization is fixed. -/
+theorem sameReportIff (a b : Nat → Nat → α) (start : Nat) (rows : List (List Nat)) :
+    render a start rows = render b start rows ↔
+    ∀ (i : Fin rows.length) (id : Nat), id ∈ rows[i] → a (start+i.val) id = b (start+i.val) id := by
+  induction rows generalizing start with
+  | nil => simp [render]
+  | cons ids rest ih =>
+    simp only [render, List.cons.injEq]
+    constructor
+    · rintro ⟨first, tail⟩ i id h
+      cases i using Fin.cases with
+      | zero =>
+        simpa using (List.map_inj_left.mp first id h)
+      | succ j =>
+        have e := (ih (start+1)).mp tail j id h
+        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using e
+    · intro h
+      constructor
+      · apply List.map_congr_left
+        intro id hi
+        simpa using h 0 id hi
+      · apply (ih (start+1)).mpr
+        intro j id hj
+        have e := h j.succ id hj
+        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using e
+
+/-- Weights with the same leading class and total mass can assign different
+probability to a named lower-ranked ID. -/
+example : (8+2+1 : Nat) = 8+1+2 ∧ 8 > 2 ∧ 2 > 1 ∧
+    render (fun _ id => [8,2,1][id]?.getD 0) 0 [[1]] ≠
+    render (fun _ id => [8,1,2][id]?.getD 0) 0 [[1]] := by decide
+
+end TeacherRead

@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Repairing a shared scheduling witness when its readers return
+
+* Question and acceptance
+
+An edit invalidates a scheduling conclusion shared by 64 Marlin continuations.
+Which work can wait until a reader returns? Can the model propose a repair
+that benefits future readers without making a bad forecast expensive? The
+unit of work here is checking evidence that a Profile change can affect a
+specific execution path. A positive reuse decision for physical KV still
+requires the numerical producer, input state, position, layout, domain and
+live lease to qualify at issue.
+
+| Obligation | Acceptance |
+|------------+------------|
+| Semantic reuse across edits | Every carry preserves the certified conclusion. Missing coverage advances the authoritative family generation. |
+| Unknown future requests | Serve every admitted row and compare the actual algorithm with every offline purchase serving the same requests. |
+| Model proposals | Exhibit beneficial and misleading rankings on the same trace, an unbounded failure without a price gate, and a condition under which early shared repair is optimal. |
+| Actor custody | Admit only current qualified rows. Retire the original ticket once. On wake, check the specific reader and the current authority at use. |
+| Engine comparison | Charge index, proposal, repair and delivery work in both arms. Keep service latency, capacity and physical KV effects separate. |
+
+[[file:profile-witness-maintenance.org][Existing cut, reverse index and eager fan-out example]] ·
+[[file:../proofs/lean/ProfileDemandRepair.lean][Parametric cost and edit proofs]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_demand_repair.qnt][Executable actor and price models]] ·
+[[file:../sysml/clause/profile-demand-repair.sysml][Cross-module acceptance]]
+
+* How a structural read reaches the scheduler
+
+Use the existing Marlin example of an Org element identified as =decision=.
+One caller can ask for its governed Org property, a second for the ASP binding
+of the code that reads it, and a third for a GQL projection over those readers.
+They may produce different prompts. They can still need the same scheduling
+fact, for example whether a prefill setting can reach the speculative subwave
+used by the caller. The common repair checks a complete governed dependency
+cut. A private repair establishes the conclusion for one protected consumer.
+A region repair can cover a proper subset. Several region repairs may overlap.
+The formal menus are fixtures for such certified alternatives. Deriving this
+particular menu from a live Marlin project remains a compiler obligation.
+[[file:marlin-retrieval-graph-kv.org][Org, ASP and GQL identities]] ·
+[[file:org-context-profile-pricing.org][The decision element and the POO Interface]] ·
+[[file:../../server/continuation-vm-spec.ss::(def (vm-exec-spec-subwaves!][Concrete subwave consumer]]
+
+| Owner | Data and handoff |
+|-------+------------------|
+| Context / POO | Publish the structural source head with a conservative invalidation fence. Use Org identity, the scoped ASP syntax path and the governed GQL result or range. Query membership includes newly inserted rows and negative reads. Line numbers are display metadata. |
+| C4 / ASCENT | Resolve inherited slots and their defining Interface. Certify complete repair-to-reader coverage, including rule semantics and domain. Reuse the previous cut checker on retained observations. Group identical dependencies under a family epoch. A gap fences the family or blocks use until a complete snapshot is checked. |
+| InferenceProfiles | Accept a model-generated ordering of known repair ids as a proposed declarative Interface value. Freeze costs, admissible alternatives and semantics for an epoch. Treat ordering here as a proposed slot. The existing hot-slot tuner and C4 bundle derive/validate operations provide the integration points. |
+| Gerbil scheduler and home | Serialize the purchase ledger for one governed family, join compatible in-flight work, and retain separate one-shot waits. The source owner fences old evidence even if ASCENT has yet to process the edit. Each home checks the grant at consumption. |
+| Runtime / backend | Preserve the original job's custody until retirement. Physical KV reads and provider tickets retain their own gates. A completed scheduling proof can inform the next action. |
+
+The source head, family generation and waiter registration have different
+lifetimes. A harmless edit can advance the head while preserving a family
+generation. A complete carry must preserve every previously usable conclusion
+for that family. Lean composes such carries over an arbitrary history. A
+single intervening invalidation permanently breaks equality with the old
+generation, even if an edit restores the text. The Quint carry case admits
+the old receipt after the index catches up to the new head. A change to price
+or the feasible menu can start a new pricing epoch even when the semantic
+conclusion survives. Use a fresh epoch conservatively if these changes cannot
+be tracked separately. Source publication must expose the fence atomically
+with the edit, or require an authoritative reread that also covers its gap.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem current_generation_sound][Edit-chain theorem]] ·
+[[file:../../compiler/c4-graph-kv/ascent-live.ss::(def (%build-ascent-canonical-edb-key][Current graph-index baseline]] ·
+[[file:../../profiles/inference-profiles/interface.ss][Existing Profile Interface]] ·
+[[file:../../server/online-profile-tuner.ss][Current tuner]]
+
+* What the model is allowed to optimize
+
+The arriving reader supplies one row of eligible repair ids. Any one member
+fully establishes the requested conclusion. A purchased repair remains
+available to every eligible member of its coverage until this epoch ends.
+The model ranks the ids using a governed forecast of which Org elements,
+ASP bindings or GQL projections will next be demanded. The owner charges
+the following online rule. It can start with no future demand forecast.
+
+1. If a selected repair covers this row, join it or use its current receipt.
+2. Otherwise find the minimum remaining price d among the row's alternatives.
+   Subtract d from each of their remaining prices. Select one that reached
+   zero, following the proposed ranking on ties. Pay its *original* repair
+   cost once. Each update visits only this row in the incidence index.
+3. Record original costs, eligible row widths, selected ids, changed head,
+   waiter count, proposal cost and abandoned work. Compare trials using the
+   existing Profile feedback contract before adopting another Interface value.
+
+For a fixed nonnegative price catalog and any finite arrival sequence, let f
+be the maximum number of alternatives in an admitted row. Starting empty, the
+algorithm covers all rows and pays at most f times the minimum offline repair
+bill. A previously purchased id is never purchased twice. At one uncovered
+row the offline solution must cover at least d in price reduction. Our final
+purchases can absorb that reduction at most f times because the row contains
+at most f distinct purchases. Applying the argument to residual prices proves
+the bound for the executable online choice. The proof uses list length as
+the width, so the catalog should deduplicate a row's repair identities.
+Sequential arrivals may include repetitions. There is no subscriber-count
+parameter in the competitive factor.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem serves][Coverage and unique purchase]] ·
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem online_bound][Online bound against any feasible competitor]]
+
+ASCENT can improve the bound before a model makes a prediction. It may remove
+a repair if one *fixed* surviving repair serves every possible governed row
+that it serves and costs no more. Map each purchase of an offline solution to
+that representative. Coverage survives and the bill can only decrease. The
+online guarantee now uses the smaller menu width against the *original*
+catalog's optimum. The qualification must hold across the advertised future
+domain. Substituting a different private repair for a shared repair in every
+row can double even a two-row bill. Computing global containment and keeping
+its evidence current have a price.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem dominated_menu_bound][Reduction with an offline comparator]] ·
+[[file:../sysml/compiler/ascent-scheduler/profile-demand-repair.sysml][Coverage, residual prices and firm demand]]
+
+For three unit-price repair ids, take successive rows ={0,1,2}=, ={1,2}= and
+={2}=. A forecast favoring id 2 buys it once. A forecast favoring 0 then 1
+buys all three. These alternatives can still be incomparable in the possible
+domain if a different next request could require only 0 or only 1. The same
+actual requests realize both the optimum and the width-three worst case.
+If the model can choose an arbitrarily expensive repair ahead of a cheaper
+eligible one, the loss is unbounded even with two alternatives and one reader.
+These are certificate-work bounds. Eviction, failed repairs, new prices and
+mandatory cross-epoch retention need separate charges.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem blind_advice][Unbounded unchecked advice]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_demand_repair.qnt::run menuOracleTest][Independent portfolio enumeration]]
+
+A second continuation of the identical first row needs only id 0. The broad-first
+ranking then pays 2 and the narrow-first ranking pays 1. Across H episodes of
+the three-row shared trace and L episodes of this private trace, charge P units
+for the extra model calls, Interface validation and delivery of the ranking.
+The broad-first Profile wins exactly when 2H > L + P. At H = L = 3, a fee of
+two leaves one unit of gain and a fee of three consumes it. The trial owner
+can use paired service observations and a protected-stream budget from the
+existing feedback contract. Unknown traffic composition, differential
+interference or an unresolved observation prevents projecting this price
+advantage onto the next deployment.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem ranking_pays][Prediction fee threshold]] ·
+[[file:profile-service-feedback.org][Profile trial owner and adoption evidence]]
+
+* When an immediate shared purchase is justified
+
+Return to 64 subscriptions with a private repair costing 2 per distinct reader
+and one complete shared repair costing 10. Each reader's row contains both
+options. A tie favors the shared repair. The table starts just after an
+invalidation with no paid repair. A returned reader needs its result once.
+
+| Distinct readers needing service | Eager private repair for every subscription | Demand-only private | Buy shared on first demand | Online price rule | Best bill knowing the trace |
+|----------------------------------+--------------------------------------------+---------------------+-----------------------------+-------------------+-----------------------------|
+| 0 | 128 | 0 | 0 | 0 | 0 |
+| 2 | 128 | 4 | 10 | 4 | 4 |
+| 64 | 128 | 128 | 10 | 18 | 10 |
+
+On the dense serial trace four private purchases cost 8, then the fifth row
+makes the shared repair tight. There is a stronger decision at a batch
+boundary. If *before any purchase* five distinct, compatible private
+obligations are already firm, every feasible cover pays at least 10. Either
+it buys the shared repair or it pays for all five private ones. The shared
+repair serves all possible later eligible rows in this family. Buying it
+immediately is optimal for every such extension. The owner can recognize a
+firm cohort that is already present without introducing a batching delay.
+Five outstanding subscriptions or five predicted arrivals do not establish
+this floor. If four cancel before becoming firm, the realized optimum is 2.
+Firm means that the compared executions must both discharge the work even
+if a client disconnects. An ordinary cancellable request stays on the online path.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem family_floor][Offline lower bound from distinct obligations]] ·
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem five_firm_optimal][Optimal early purchase for all covered extensions]]
+
+Let H include differential source fencing, C4/ASCENT index maintenance,
+candidate checks, inference for the forecast, governance, queueing, retention
+and home delivery converted to the chosen cost units. With two active readers
+the online bill wins against eager-private precisely when its extra H is less
+than 124. Against an equally lazy private baseline the raw bills tie at 4.
+With all 64 active, a common-first policy already costs 10. A correct ranking
+of tied residual prices cannot erase the 8 units spent before the tie.
+An edit can fence one common family cell without touching any dormant
+registration. Discovering the affected families still costs index work. A
+dense dependency cut or a series of edits during in-flight repairs can make
+the selective policy lose.
+[[file:../proofs/lean/ProfileDemandRepair.lean::theorem sparse_break_even][Differential cost condition]]
+
+The [[file:regional-profile-commit.org][regional repair study]] derives an early purchase from correlated future needs, accounts for competing outside work, and checks two simultaneous proposals against the actual paid ledger.
+
+* Receipt and continuation schedules
+
+In the protocol fixture, jobs are keyed by family generation, sharing domain
+and plan. One immutable issuance is allowed per key. A waiter additionally
+binds reader, registration and grant revision. Cancelling one waiter leaves
+its peer and original ticket intact. One home can reuse a reader id under a
+fresh registration. An old wake cannot claim the replacement. Old and new
+jobs can be pending together. Retirement consumes only its original pending
+entry. A negative validation wakes a waiter for fallback. Dispatch checks
+the index watermark, current family generation, positive receipt, live wait
+and the reader's current grant revision. A subsequent backend issue must
+revalidate at its own linearization point if separated from this dispatch.
+
+The model calls the existing Gerbil join projections for arm, claim, park and
+FIFO link. The publisher can win the claim, or a receiver can see a retained
+terminal after arming. Either path leaves one link obligation. The home or
+eligible helper still needs execution time. Publication before registration
+followed by a missing post-arm recheck leaves a parked waiter even when the
+terminal is available. An edit or a revoke/regrant after linking also prevents
+adoption. A retained demand can retry against a fresh head. Progress requires
+a retrievable terminal or qualified fallback, index catch-up, service of the
+link and home, and a long enough stable authorized interval. Admission during
+index lag returns to the requesting owner. This model supplies no eventual
+service theorem for unbounded edits or a permanently starved carrier.
+[[file:../proofs/quint/transactional-plan-rollback/profile_demand_repair.qnt::run parkRaceTest][Every order of park and terminal publication]] ·
+[[file:../proofs/quint/async-metal-pipeline/cow_join_park.qnt::pure def claim][Executable waiter transitions]] ·
+[[file:../proofs/quint/async-metal-pipeline/cow_wake_help.qnt::run independentTakeoverTest][Existing helper protocol]] ·
+[[file:../../../../dev/refactoring/modern-c/models/lean4/FiberUnifiedWaiterKernelRefinement.lean::theorem early_claim_blocks_timeout_and_resumes_park][Gambit/SMP early and parked claims]] ·
+[[file:../../server/prefill-coalescer.ss::(def (resolve-single-flight-waiters!][Existing prefill leader and waiter owner]]
+
+Terminal records persist in this fixture. Eviction, retry after failure, or
+owner reincarnation within one key would require an independent issuance
+identity, durable custody, and a safe reclamation rule. The cost theorem
+covers successful stable epochs. Wasted original tickets and fallback work
+across edits belong in the whole-trace bill.
+
+* Problem evidence and comparison
+
+SGLang issue 30160 describes a structured-output workload whose approximately
+4,655 prompt tokens already include approximately 4,608 cached tokens. The
+reporter observed requests waiting at a profiled live-request cap. That case
+motivates measuring admission and continuation work even at high prefix hit
+rates. The proposed repair algorithm does not raise that cap. Credit vLLM
+with automatic prefix block reuse and SGLang with hierarchical prefix reuse.
+A controlled comparison gives each engine the same model, visible inputs,
+eligible numerical hits, grants, edit trace and latency obligations. Compare
+eager validation, demand-only private checks, shared-on-first-demand and the
+strongest available shared-proof index before attributing any difference
+to Kontinuum. No upstream timing enters the price proof.
+[[https://github.com/sgl-project/sglang/issues/30160][SGLang user report]] ·
+[[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM automatic prefix caching]] ·
+[[https://docs.sglang.io/docs/advanced_features/hicache_design][SGLang HiCache design]]
+
+Learning-augmented online covering provides the relevant theoretical
+comparison. Bamas, Maggiori and Svensson analyze predictive advice with a
+worst-case guarantee. Ameli, Sanità and Venzin study how request-prediction
+error can enter the competitive ratio. Our narrower guarantee charges
+overlapping, indivisible repairs against a fixed scoped catalog and permits
+an arbitrary ranking on ties. The engine-specific opportunity is to derive
+the eligible rows and firm demand from Marlin's structural relations and
+Gerbil's actual continuation obligations. Which forecasts and coverage
+certificates repay their construction in production remains open.
+[[https://arxiv.org/abs/2010.11632][NeurIPS 2020, learning-augmented primal-dual algorithms]] ·
+[[https://proceedings.mlr.press/v306/ameli26a.html][ICML 2026, learning-augmented online covering]]
+
+* Reproduction and evidence limits
+
+Lean checks an arbitrary finite demand stream and edit history. Quint checks
+all 343 ordered triples of nonempty rows over three plans, both rankings and
+every covering portfolio for its fixed price vector. Its separate handoff
+tests cover ten interleavings of the local arm/check/sleep and retire/signal
+orders, all six cut positions, a stale index after a semantic carry, cancelled
+and re-registered waiters, an intervening invalidation, and revoked grants.
+These bounds apply to the stated fixtures. Engine throughput, TTFT, model
+quality, realized physical KV hits, and profile-generation prices remain
+unmeasured.
+
+The focused cold Lean and Quint suites passed. All ten repair cases and the
+six imported park cases passed. Each of ten single-fault mutations failed its
+designated assertion. The strict SysML calculation returned true with zero
+errors and fourteen duplicate-import warnings in the existing tree-pruning package.
+
+#+begin_src sh
+just verify-lean-suite ProfileDemandRepair --no-cache
+just verify-quint-spec profile_demand_repair --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --profile-demand-repair
+sysml -strict -no-record-cache -validate -calc 'ProfileDemandRepairClause::Acceptance()' project.sysml dev/sysml
+#+end_src

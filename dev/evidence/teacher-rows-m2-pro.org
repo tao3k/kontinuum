@@ -1,0 +1,148 @@
+#+title: What inference users need when they ask for token scores
+#+language: en
+#+date: 2026-12-04
+
+* Problems before execution plans
+
+We inspected the Kontinuum issue listing, PolyStrata reports and the
+upstream scoring cases below. The Kontinuum listing returned no issues
+after filtering pull requests. These are upstream accounts and a targeted
+sample. They establish concrete requirements. They provide no estimate
+of request volume, label overlap or the prevalence of a failure.
+
+| User and source | Observation that must survive | Evidence and disposition |
+|-----------------+-------------------------------+--------------------------|
+| Multilabel postprocessor, [[https://github.com/vllm-project/vllm/issues/43466][vLLM 43466]] | A client explicitly requests ID 5000 over HTTP. Its score must appear even when the model ranks five other IDs higher. | The reporter supplied a client and server example. The standard route dropped the field at the reported revision. The upstream [[https://github.com/vllm-project/vllm/pull/43463][HTTP fix]] merged July 13. This is an acceptance case for Kontinuum. |
+| Student/teacher training, [[https://github.com/vllm-project/vllm/issues/56860][vLLM 56860]] | Score the student's chosen IDs at each response position from the preceding prefix. Return each row in caller order with the specified logits or log probabilities. | An RFC gives the data shape and an example of changing ID sets. The [[https://github.com/vllm-project/vllm/pull/56984][per-row scoring change]] merged October 3. A follow-up distinguishes the zero-generation request lifecycle. The RFC supplies no measured distribution of row overlap. |
+| Qwen3-VL document reranking, [[https://github.com/sgl-project/sglang/issues/49569][SGLang 49569]] | Recover exact yes/no scores for each document and its own image. A missing top-50 label had been treated as zero. The consumer reads the difference between the two label log probabilities. | On an H800, the reporter measured eight image-text candidates at 567.53 ms and 254.49 ms median before and after a bundle of changes with radix caching disabled. The bundle changed concurrency, which positions were scored, label selection and output length. Video was untested. The [[https://github.com/sgl-project/sglang/pull/47706][first related PR]] and [[https://github.com/sgl-project/sglang/pull/47708][second related PR]] were open at inspection. |
+| Apple client requesting probabilities, [[https://github.com/sgl-project/sglang/issues/41211][SGLang 41211]] | A request needs a complete result or a specific unsupported-mode response. A successful empty vector for a nonempty request changes the caller's interpretation. | The reporter used Qwen2.5-0.5B on an M2. Enabling MLX sampling changed the outcome. The reporter checked an explicit 400 response on the [[https://github.com/sgl-project/sglang/pull/41230][proposed fix]], which remained open. |
+| M2 Max operator, [[https://github.com/simplexai-labs/PolyStrata/issues/378][PolyStrata 378]] | A faster combined command must agree with a reference on the actual model and device. The user needs to see when a fallback is active. | The operator confirmed that the eight embedding probes agreed after the poly.8 fix. The pinned [[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/engine/window.cpp#L2634-L2659][Metal parity check]] compares device rows with host dequantization before enabling chained draft steps. This concerns embedding qualification, not teacher scoring. |
+| Long-context operator, [[https://github.com/simplexai-labs/PolyStrata/issues/365][PolyStrata 365]] | Keep routed experts in VRAM while fitting 252,000 tokens on one 24 GB RTX 3090 by moving part of the KV to host RAM. | The maintainer described a model-family restriction. Closure was administrative. This is a separate residency and latency problem requiring a long-context workload. The short M2 score fixture cannot rank its importance for deployments. |
+
+* Architectural choice
+
+Make scoring an explicit observation in the existing Scheme inference
+program. For a distillation request, an individual candidate's global log
+probability requires its row's full partition (or a separately qualified
+partition for precisely that row). For two-label relevance, the partition
+cancels in the log odds because ~(yes - Z) - (no - Z) = yes - no~
+in exact arithmetic. A reranker can specify the two labels and their relative score.
+A fused floating-point implementation still needs qualification at the
+precision observed by the client. Using a two-label softmax to answer a global-probability
+request changes the result. On a fresh row, gathering ten requested scores
+saves response volume while computing ten globally normalized values can
+still require a full-vocabulary reduction per nonempty row.
+
+Model the producer as a position in a specific tokenized input. A teacher
+scoring an existing token at position p needs the row after p-1. A
+reranker asking what would follow an entire document needs the row after
+its final input token. A document's original index and media binding
+must follow its fiber across asynchronous completion. ASCENT can share
+the private numerical work under the existing scope and head-family
+constraints. The public report retains caller order, duplicates and empty
+rows. The gateway must know whether a backend supports the requested
+score mode before reporting success.
+
+At revision =9205fb8e= Kontinuum's public server admits two generation
+routes. Its sampling parameters identify chosen and top-N logprobs.
+The coalescer can already select the rows that need logits. The canonical
+handler uses a default of 32 when a supplied maximum fails its positive
+test. A source-loaded Gerbil probe returned =(#f #f)= for admission of
+=/v1/score= and validation of an ordinary prompt containing ~max_tokens=0~
+and ~logprob_token_ids=[5000]~. The second false value means the validator
+reported no error. This probe covered the validator; the 32-token behavior
+was established by inspecting the handler. The new native mode below is
+a research entry point. An HTTP scoring lifecycle is still required.
+[[file:../../server/route-contract.ss][Canonical route and validator]] ·
+[[file:../../bin/kontinuum-serve.ss][Generation handler]] ·
+[[file:../../server/sampler-config.ss][Sampler parameters]] ·
+[[file:../../server/prefill-coalescer.ss][Selective prefill owner]].
+
+* Native qualification on M2 Pro
+
+Both processes used Qwen2.5-0.5B-Instruct Q8_0, vocabulary 151936 and
+hidden size 896. Each of two text inputs provided nine tokenizer IDs.
+Positions are zero-based. Entry zero is empty, and the row after input
+position seven predicts the token at position eight. The native wave consumed exactly the first eight
+input IDs and released its sequence. The ninth ID supplied the final
+target position and no state after it was requested. No sampled token
+was appended. Each reference row was recomputed independently using a fresh
+sequence and only its preceding input prefix, one token per execution.
+
+Gerbil validates the outer shape, causal origin and ID domain. It keeps
+duplicate entries and empty positions. Its negative controls reject a
+nonempty initial position, a row-count mismatch and an invalid ID. The
+native client consumes that plan, prepares one eight-row batch, completes
+the Metal work and normalizes each requested row in binary64 over the
+whole vocabulary. The full-head control projects all eight rows and
+gathers only named results. The selective control projects only nonempty
+rows. A third control uses those same selective logits, gathers the
+union in host scratch and scatters it back to the requested positions.
+The third arm tests the cost of materializing the union during readout.
+A GPU kernel that projects only union columns was outside this run.
+
+| Request rows | Outputs | Full / selective head rows | Direct / host-union gathers | Dense episode median ms A / B | Selective / dense paired time A / B | Union read / dense paired time A / B |
+|--------------+---------+----------------------------+-----------------------------+-------------------------------+-------------------------------------+--------------------------------------|
+| Same three IDs at every position | 24 | 8 / 8 | 24 / 24 | 23.61 / 30.21 | 1.103 / 0.957 | 1.041 / 1.005 |
+| Four nonempty lists of lengths 3, 1, 2 and 4, including a duplicate | 10 | 8 / 4 | 10 / 24 | 20.94 / 23.61 | 1.035 / 0.968 | 0.988 / 0.957 |
+| Eight disjoint lists of four | 32 | 8 / 8 | 32 / 256 | 27.57 / 31.80 | 0.988 / 1.037 | 1.023 / 1.065 |
+
+Head rows count requested dense-head outputs in the native plan. Gather
+counts cover host readout cells and exclude the full partition scans.
+Each process ran 15 rotated trials after warm-up for each input and shape.
+Ratios pair arms within the same input and trial before taking the median.
+The timed interval covers sequence acquisition, batch construction,
+forward execution, wait, full normalization of each nonempty row, ordered
+delivery to host vectors and sequence release. Model and tokenizer loading,
+building the common Scheme plan, the independent oracle, validation against
+the oracle and HTTP are outside that interval. On ragged rows the selective
+p95 was 27.71 / 29.51 ms, compared with 27.69 / 31.47 ms for dense.
+Cutting the number of head rows in half gave opposite median time effects
+in the two processes. Counting scores strictly above the score of ID 5000 placed it at
+ranks 1327 and 3084 in the two control rows. All 11,880 named outputs in the measured pair matched the independent
+prefix oracle for both raw F32 bits and binary64 global log probability.
+A third process confirmed the final failing-on-mismatch executable.
+
+* Adoption and next user-visible milestone
+
+Admit the ragged report semantics in the design. Keep direct gathers over
+qualified dense rows as the strong baseline. Enable row selection when
+geometry and prices justify it. The trials do not support a default union
+or establish cross-engine speed. They cover short text, constructed label
+sets and prefill-through-readout under one model. They do not model media
+encoding, student-generated candidate distributions, multi-tenant traffic
+or serialization latency.
+
+The next milestone is a score-only operation through an existing canonical
+request path. Give it an explicit output contract and termination after
+the last demanded row, independent of the ordinary generation token budget.
+Replay the low-ranked-label case through a real client and require the ID
+and its value. Compare per-position teacher answers against independent
+prefixes. For reranking, test reordered image/document completion and a
+missing top-50 label against a dense two-label reference. Check cancellation,
+unsupported backend modes, no generated tokens and first/last authorized
+return. Optimize a union kernel only if measured candidate overlap and the
+cost of the required partition leave enough work to remove.
+[[file:../sysml/clause/policy-panel.sysml::requirement def TeacherPositionReport][System contract]] ·
+[[file:../proofs/lean/ConditionalLabels.lean::theorem sameReportIff][Exact observation theorem]].
+
+* Reproduction
+
+#+begin_src sh
+model=.cache/models/qwen25-0.5b-q8_0.gguf
+tok=.cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json
+build=.cache/policy-panel
+just bench-conditional-labels-metal "$model" "$tok" teacher-rows
+"$build/conditional-labels" "$model" "$tok" "$build/conditional-labels.plan" teacher-rows
+ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0 just verify-policy-panel
+#+end_src
+
+The [[file:artifacts/teacher-rows-m2-pro.zip][evidence archive]] contains all
+three raw receipts and the executable summary. Extract it and run
+=python3 summarize.py=. CSV fields in a teacher record are input's first
+token, shape, trial, arm, elapsed milliseconds, head rows, gathered cells,
+named results, raw and probability mismatch counts and maximum absolute
+errors. The archive SHA-256 is
+=9e6f1ff73503b0405e34a2703c49cefce0426082a0e43a6300baf9667246a351=.
+The model and tokenizer digests match the preceding
+[[file:layout-edits-m2-pro.org][layout-edit experiment]].

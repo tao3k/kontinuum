@@ -1133,3 +1133,44 @@ epoch and deadline. ASCENT can group compatible ready reads. Metal
 executes the chosen geometry. An answer-dependent future request cannot
 join early. The next native test must price time to first authorized
 delivery, tails, submission count and additional private memory.
+
+** Teacher scores for caller-named tokens at causal prompt positions
+:PROPERTIES:
+:CUSTOM_ID: teacher-causal-rows
+:END:
+
+A distillation caller knows the student candidates before the teacher runs.
+For each requested token position p, it needs the teacher's global log
+probability for each supplied ID in the supplied order, from the prefix
+ending immediately before p. A classification client also needs a named
+label that falls outside the teacher's own top five. These are concrete
+requirements for the identity and completeness of an answer. The sources
+give no distribution for overlap between adjacent positions.
+[[https://github.com/vllm-project/vllm/issues/56860][Distillation RFC and lifecycle follow-up]] ·
+[[https://github.com/vllm-project/vllm/issues/43466][Multilabel HTTP report]].
+
+Freeze the M2 Pro trial on =9205fb8e= with the existing Qwen2.5-0.5B
+Q8_0 fixture. Use one nine-token trajectory per request and eight possible
+causal producer rows. Include empty positions, low-ranked IDs, reordered
+duplicates, and high-overlap and disjoint controls. Compare one dense
+prefill batch with direct ordered gathering, selective output rows with
+direct gathering, and selective rows with a private union gather and
+ordered scatter. Each nonempty position pays its full-vocabulary
+normalization. Independently run each prefix at batch one. Require exact
+raw F32 and binary64 answers for a route to qualify, preserve failed
+comparisons, and report prefill-through-readout wall time including
+normalization. Use two processes and 15 rotated matched trials after
+warm-up. Count separately the output-head rows, named results and private
+union cells. No decode token is appended. Measure no network transport.
+
+The measured pair returned 11,880 named outputs with exact raw bits and
+global probabilities against independent prefix forwards. ID 5000 ranked
+1327 and 3084 at the two probe positions. For four nonempty rows the
+selective head requested four full rows in place of eight. Its paired
+episode time was 1.035 / 0.968 times the dense control. On disjoint rows
+the private host union gathered 256 cells to deliver 32. The stronger
+product priority is an explicit score-only lifecycle on a canonical
+request, with a choice of global probabilities or two-label relative
+scores, correct position and media association, and visible backend
+capability. Keep physical union projection conditional on workload data.
+[[file:../evidence/teacher-rows-m2-pro.org][Issue matrix, source audit, native evidence and next acceptance case]].

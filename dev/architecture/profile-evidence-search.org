@@ -1,0 +1,216 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Finding the next service observation for a family of inference Profiles
+
+* A tool return competes with an existing decode
+
+A Marlin agent reads a named Org element, a GQL query returns new tool context,
+and the inference service still owes another stream its next delivery. Three
+possible Profiles keep the current settings, raise a prefill budget, or change
+the speculative window. Which observation could change the choice between
+them? A certificate shared by the agents is valuable only if its service
+meaning survives the patch and each consumer can still use the evidence.
+
+The workload is motivated by a vLLM user who appends tool results, sub-agent
+output and summaries. The reporter saw active streams slow down with roughly
+83–86% prefix hits, on a locally modified scheduler with possible client
+retries. A separate SGLang report described long decode gaps under sustained
+prefill arrivals and speculative decoding. These reports establish a service
+problem. Neither provides outcomes for the competing Kontinuum Profiles.
+[[https://github.com/vllm-project/vllm/issues/54919][Tool-session report]] ·
+[[https://github.com/sgl-project/sglang/issues/32549][Decode-gap report]]
+
+The [[file:profile-service-feedback.org][single-patch study]] already distinguishes certified benefit, rejection and
+incomplete feedback on a sealed workload. The [[file:adr-0007-graph-kv-and-graphar.org][Graph-KV recovery study]] already
+shows how to choose an informative bit in a recovery layout. This study
+takes a whole menu of admissible Profile values, searches over observations
+and proves the lowest worst-case cost of identifying a safe best member.
+The incumbent participates in every comparison. The ranking is relative
+to that menu, service objective and horizon.
+
+* Prior results and the architectural opportunity
+
+| Primary work | Mechanism available to a strong comparison | Question for Kontinuum |
+|--------------+--------------------------------------------+------------------------|
+| [[https://www.usenix.org/conference/osdi25/presentation/jeong][Bayesian Code Diffusion, OSDI 2025]] | A learned cost model and iterative program search reduce tuning work. | Can the model generate alternative declarations, observation trees and counterexamples while the engine checks their claims? |
+| [[https://www.microsoft.com/en-us/research/wp-content/uploads/2024/05/vidur_mlsys24.pdf][Vidur, MLSys 2024]] and its [[https://github.com/microsoft/vidur][implementation]] | Profiling and simulation support search over inference configurations. | Which predicted branch can be eliminated with an execution-equivalence or service-bound proof? Which still needs observation? |
+| [[https://proceedings.mlr.press/v33/javdani14.html][Javdani et al., AISTATS 2014]] | Decision regions can overlap. Evidence collection may stop once one decision works across the remaining hypotheses. | Can several observationally different Context states safely choose the same Profile, including ties? |
+| [[https://proceedings.mlr.press/v32/cicalese14.html][Cicalese et al., ICML 2014]] | Costed, adaptive tests can identify a function value under worst-case and expected-cost objectives. | What exact worst-case price follows from shared structure without a prior on the workload? |
+
+The decision-tree principle is established. The proposed contribution here
+is a source of inexpensive, scoped observations and short lower-bound
+witnesses from the Scheme execution graph. A simulator, a hand-written
+conditional policy, or another engine with the same evidence and routing
+ability can attain the same bound.
+
+* How a region earns the right to eliminate candidates
+
+The model can use shared Context to propose many alternatives at once. It
+gets no authority to declare service outcomes. Three checks construct the
+input to the search.
+
+1. InferenceProfiles resolves each proposed Interface value through POO,
+   retains the incumbent assurance floor, and seals the legal candidate
+   menu. Use a governed Org element or ASP syntax selector, GQL relation
+   revision and execution cut to identify the offered work. The grant,
+   effective model configuration, initial cache state, co-tenants,
+   endpoint, horizon, fees and protected-stream budget belong to the
+   comparison. An element name or source coordinate cannot identify a
+   service outcome. [[file:marlin-retrieval-graph-kv.org][Structural projection contracts]] ·
+   [[file:../../profiles/inference-profiles/runtime-core.ss::(make-profile-slot-meta 'prefill-chunk-tokens][Hot schema]]
+2. POO supplies resolved values and their lineage. ASCENT must certify all
+   consumers and effects across the declared horizon, including conditions
+   under which a previously silent consumer becomes active. Within region
+   i, every safe off-route candidate needs a net utility upper bound at
+   most the incumbent's. Equivalence of all issued actions, successors
+   and receipts can supply one such bound after charging the switch.
+   The incumbent is safe with normalized utility zero. Candidate i wins
+   on a qualified pass with strictly positive net utility. On failure it
+   is unsafe or has net utility at most zero. Under these conditions the
+   two-candidate reduction preserves an optimum. [[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem certified_pair][Service-bound theorem]] ·
+   [[file:../proofs/lean/ProfileServiceFeedback.lean::theorem dispatch_equivalence][Execution equivalence]]
+3. The evaluation owner supplies a permitted, priced observer for every
+   test in the catalogue. A route can be a maintained read of the current
+   execution graph. A service pass can come from existing qualified paired
+   evidence, deterministic bounds, or an isolated comparison with known
+   cost and interference. Ordinary traffic generally supplies only the
+   outcome of the Profile that actually ran. Preserve both possibilities
+   when the other outcome remains unobserved. Charge acquiring, maintaining
+   and checking the evidence. A missing observer is removed from the catalogue.
+
+There is a concrete challenge in the current code. The speculative VM forms
+its subwave cap using =max(max-batch, prefill-chunk)= before additional
+clamps. Classifying a request as decode does not establish that the prefill
+slot is irrelevant. A candidate could also evict a page used by the
+protected stream. In the latter fixture equal structural routes and identical
+prior receipts admit both a safe win and a violation. Keep both worlds until
+a service certificate separates them. [[file:../../server/continuation-vm-spec.ss::(def (vm-exec-spec-subwaves!][Subwave consumer]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_evidence_search.qnt::run searchExposureTest][Interference challenger]]
+
+* Search for a decision that survives every possible reply
+
+A world is one complete assignment of the joint outcomes on the frozen
+manifest. Keep the set S of worlds still consistent with the receipts.
+Write W(s) for all safe Profiles with maximal net utility in world s.
+Stop when S is nonempty and the intersection of W(s) across S contains
+a candidate. For instance, three worlds with winner sets {A,B}, {B,C}
+and {A,C} have pairwise agreement and no common answer. Empty evidence
+after a contradiction is invalid. If the catalogue gives identical replies
+in these worlds, spending more on the same observers cannot resolve them.
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem indistinguishable_class][Impossibility for arbitrary budgets]]
+
+For each probe p and reachable reply r, restrict S to its reply cell.
+A nonterminal cell has optimal worst cost equal to the minimum, over
+admissible useful probes, of the probe price plus the maximum remaining
+cost across its reachable replies. A reachable undecidable child makes
+that probe insufficient. The Lean budget decision proves both directions:
+a positive-integer budget test succeeds exactly when an observation tree
+exists that returns a safe winner within budget in every world. Zero budget
+also admits settled states. An already qualified free read can refine S
+before search. Query prices here are positive, fixed, sequential and
+additive. Randomized expected-cost optimization and invasive probes that
+change the state need different semantics.
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem budget_exact][Budget feasibility and optimality]]
+
+The explicit table can have exponentially many world subsets. It is a
+small-instance reference. For a large factored family the model can instead
+propose a compact decision tree, the compiler can check its upper bound,
+and an adversarial pair of worlds can certify which test is indispensable.
+Verification of the dependency partition has its own cost.
+
+* A factored family with a matching lower bound
+
+There are m regions, with m at least two. Exactly one region i matters in
+the current scoped comparison. For each region a qualified Boolean service
+outcome can vary independently. In region i only the incumbent and
+challenger i can win under the certificate above. The route costs R and
+local observation j costs C(j). The observer catalogue contains the route
+and the local tests. The service outcomes remain fixed while they are read.
+
+| Correct strategy | Lowest worst-case observation cost | Reason |
+|------------------+------------------------------------+--------|
+| Choose the next observation after seeing the route | R + max C(j) | Read i and its service outcome. On the all-pass world with address i, flipping only outcome i changes the winner. Moving only the address to j changes the winner too. Any correct strategy must acquire both observations on that same path. |
+| Commit to one probe order and allow early stopping | R + sum C(j) | Each region has a world that requires its own local observation. All possible stopping paths are prefixes of one order. The longest required prefix contains the route and every local observation, even if that order repeats a probe. Reading each once attains the bound. |
+
+This lower bound allows the fixed-order planner to use the same initial
+knowledge, cached observers and early exits as the adaptive planner.
+If the route is already known before either planner chooses its order,
+both pay only the local fee on that region. A delegated indexed lookup
+that internally reads the route and chooses the local receipt already
+implements the adaptive strategy. Price its internal work.
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem routed_trace][Constructive policy]] ·
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem adaptive_lower][Adaptive lower bound]] ·
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem fixed_order_lower][Fixed order with early stopping]]
+
+In a two-region fixture the route costs 1. A tool-prefill comparison costs
+2 and a speculative-decode comparison costs 3. The gated adaptive strategy
+costs 3 or 4. Every fixed ordering has an allowed path costing 6. If the
+decode comparison is unavailable, a known prefill route can still be
+decided for 2. A known decode route can remain undecidable for any budget.
+The fixture uses the prior service-fee and protected-miss evaluator to
+derive its winners. Qualification of the actual two serving paths remains
+an engineering obligation.
+
+For 64 regions with R = 1 and uniform C = 3 the bounds are 4 and 193,
+or 48.25 times in worst-case acquisition cost. Charging six units to
+resolve the route gives 9 and 198, or 22 times. These units price a
+qualified observation, not a GPU operation. Constructing the index by
+scanning all 64 regions on every request changes R and can erase the
+advantage. If maintaining a complete effects certificate costs H once
+and scoped validation costs L extra per use, the adaptive worst-case
+budget is lower over U uses exactly when H + U L < U (m - 1) C, with
+equal route costs. At H = 189 and L = 0 the budgets tie for one use.
+Expected costs need a distribution of routes and outcomes. Charge warm
+caches, already-known routes and reusable service results on both sides.
+[[file:../proofs/lean/ProfileEvidenceSearch.lean::theorem acquisition_pays][Accounting boundary]] ·
+[[file:../sysml/compiler/ascent-scheduler/profile-evidence-search.sysml::calc def Pays][Priced example]]
+
+* The Gerbil handoff and the limits of sharing
+
+The model may return candidate values, a proposed next probe and two worlds
+where omitting it changes the answer. The formal checker can reject a tree
+or validate a short certificate using that pair. A suspended Gerbil
+continuation needs the outstanding observer and comparison identity. Upon
+delivery the evaluator narrows the same sealed set of worlds. Two agents
+with the same authorized projection can reuse the same receipt. Recheck
+the live scope, semantics and grants when consuming a saved decision.
+Repeated delivery is idempotent. Conflicting replies invalidate the book.
+When the conclusion is unresolved, the proposer can see exactly which
+alternative still changes the winner. When it is settled, the active trial
+owner still controls admission, expiry and publication.
+[[file:../proofs/quint/transactional-plan-rollback/profile_evidence_search.qnt::run searchEvidenceTest][Scope, revocation and conflicting replies]] ·
+[[file:../sysml/clause/profile-evidence-search.sysml::calc def Acceptance][Cross-module acceptance]] ·
+[[file:../sysml/clause/profile-service-feedback.sysml::calc def MayProbe][Existing probe deadline]]
+
+The modeled saving concerns observation work for policy selection. The
+model establishes no native service-time improvement and gives no
+data-driven estimate of how often a real Marlin workload satisfies the
+region certificate. A deployable advantage depends on identifying complete
+consumer sets cheaply enough, and on having an authorized observer whose
+reply can actually discriminate the remaining candidates.
+
+* Reproduce
+
+Quint compares the table with independent enumeration of twelve depth-three
+strategies with answer-dependent second probes on each of 255 nonempty
+subsets of eight worlds. Separate controls check
+all six fixed orders, missing observers, overlapping ties, empty evidence,
+scope changes, provider interference and the cost threshold. The model
+checks agreement of immutable observations and an original publication
+boundary. Native acquisition, wakeup and physical issue are outside this
+suite.
+
+The cold Lean and Quint suite runs passed. Seven Quint cases passed and
+all ten targeted mutations failed their designated assertion. The composed
+SysML calculation returned true. Strict validation reported zero errors
+and fourteen duplicate-import warnings in the existing tree-pruning module.
+
+#+begin_src sh
+just verify-lean-suite ProfileEvidenceSearch --no-cache
+just verify-quint-spec profile_evidence_search --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --profile-evidence-search
+sysml -strict -no-record-cache -validate -calc 'ProfileEvidenceSearchClause::Acceptance()' project.sysml dev/sysml
+#+end_src
+
+The [[file:profile-witness-maintenance.org][witness maintenance study]] prices the evidence for excluding off-route
+candidates, including repairs after graph insertions and shared guard changes.

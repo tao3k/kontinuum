@@ -5,6 +5,7 @@
 #include "first-layout.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 using Clock = std::chrono::steady_clock;
@@ -29,12 +31,15 @@ static int index_of(const Ids& ids, int id) {
     require(it != ids.end(), "ID outside prepared domain");
     return static_cast<int>(it - ids.begin());
 }
+struct TeacherRow { int producer; Ids ids; };
+using TeacherRows = std::array<TeacherRow,9>;
 struct Plan {
+    std::array<TeacherRows,3> teacher{};
     Ids ids, anchors;
     std::array<int,4> retention{};
     PositionLayout positions{};
     std::vector<Ids> panels;  // indices into gathered values, original order
-    explicit Plan(const char *path, bool with_positions) {
+    explicit Plan(const char *path, bool with_positions, bool teacher_rows) {
         std::ifstream in(path);
         int n, count;
         require(bool(in >> n >> count) && n == 7 && count == 3, "unexpected fixture plan");
@@ -81,6 +86,17 @@ struct Plan {
             for (auto& layout : positions.ids) for (int& id : layout)
                 require(bool(in >> id) && id >= 0 && id < 151936, "invalid position label");
         }
+        if (teacher_rows) {
+            for (auto& shape : teacher) for (int p=0; p<int(shape.size()); ++p) {
+                auto& row = shape[p];
+                int count;
+                require(bool(in >> row.producer >> count) && row.producer==p-1 &&
+                        count>=0 && count<=64 && (p>0 || count==0),"invalid causal teacher row");
+                row.ids.resize(count);
+                for (int& id : row.ids)
+                    require(bool(in >> id) && id>=0 && id<151936,"invalid teacher ID");
+            }
+        }
         in >> std::ws;
         require(in.eof(), "trailing plan");
     }
@@ -115,10 +131,10 @@ struct Runner {
     std::unique_ptr<kont_engine_t, decltype(&kont_engine_destroy)> engine;
     std::unique_ptr<kont_batch_ctx_t, decltype(&kont_batch_ctx_destroy)> batch;
     const kont_model_t& model;
-    explicit Runner(const kont_model_t& m) :
+    explicit Runner(const kont_model_t& m, unsigned width = 1) :
         arena(kont_arena_create(16, kont_model_kv_block_bytes(&m)), kont_arena_destroy),
-        engine(arena ? kont_engine_create("metal", &m, arena.get(), 1, 16) : nullptr, kont_engine_destroy),
-        batch(kont_batch_ctx_create(&m, 1, 16), kont_batch_ctx_destroy), model(m) {
+        engine(arena ? kont_engine_create("metal", &m, arena.get(), width, 16) : nullptr, kont_engine_destroy),
+        batch(kont_batch_ctx_create(&m, width, 16), kont_batch_ctx_destroy), model(m) {
         require(engine && batch && std::strcmp(kont_engine_backend_name(engine.get()), "metal") == 0,
             "Metal producer unavailable");
     }
@@ -296,6 +312,121 @@ static double log_partition(const float *row, size_t n) {
     require(std::isfinite(z), "invalid full-vocabulary normalizer");
     return z;
 }
+enum class TeacherArm { dense, selective, unionRead };
+using TeacherAnswers = std::array<Values,9>;
+struct TeacherResult {
+    TeacherAnswers raw, global;
+    unsigned headRows = 0, gathered = 0;
+    double ms = 0;
+};
+
+static TeacherResult score_teacher(Runner& runner, const Ids& input, const TeacherRows& wanted,
+                                   TeacherArm arm) {
+    TeacherResult result;
+    auto start = Clock::now();
+    std::unique_ptr<kont_seq_t, decltype(&kont_seq_release_all)> seq(
+        kont_seq_create(runner.arena.get(),1),kont_seq_release_all);
+    require(bool(seq),"teacher sequence unavailable");
+    Ids unique;
+    std::unordered_map<int,size_t> slots;
+    std::array<std::vector<size_t>,9> columns;
+    kont_batch_reset(runner.batch.get());
+    for (size_t target=1; target<input.size(); ++target) {
+        int producer = wanted[target].producer;
+        const auto& ids = wanted[target].ids;
+        require(kont_batch_push_ex(runner.batch.get(),seq.get(),producer,input[producer],nullptr,
+                                   !ids.empty())==producer,"teacher batch row rejected");
+        if (arm==TeacherArm::dense || !ids.empty()) ++result.headRows;
+        if (arm==TeacherArm::unionRead) {
+            for (int id : ids) {
+                auto [it,added] = slots.emplace(id,unique.size());
+                if (added) unique.push_back(id);
+                columns[target].push_back(it->second);
+            }
+        }
+    }
+    int count = int(input.size())-1;
+    require(kont_engine_batch_exec(runner.engine.get(),runner.batch.get(),1,
+                                   arm==TeacherArm::dense ? 1 : 2)==count,"teacher prefill failed");
+    for (size_t target=1; target<input.size(); ++target) {
+        const auto& ids = wanted[target].ids;
+        if (ids.empty()) continue;
+        const float* row = kont_engine_batch_logits_ptr(runner.engine.get(),wanted[target].producer);
+        require(row!=nullptr,"missing teacher row");
+        double z = log_partition(row,runner.model.vocab_size);
+        auto& raw = result.raw[target];
+        if (arm==TeacherArm::unionRead) {
+            auto rectangle = gather(row,unique);
+            for (auto col : columns[target]) raw.push_back(rectangle[col]);
+            result.gathered += unique.size();
+        } else {
+            raw = gather(row,ids);
+            result.gathered += ids.size();
+        }
+        for (double value : raw) result.global[target].push_back(value-z);
+    }
+    seq.reset();
+    result.ms = elapsed(start);
+    return result;
+}
+
+static void teacher_study(const kont_model_t& model, const kont_tokenizer_t* tok,
+                          const Plan& plan, Runner& scalar) {
+    Runner wave(model,8);
+    const char* shapes[] = {"fixed","ragged","disjoint"};
+    const char* arms[] = {"dense","selective","union-read"};
+    bool qualified = true;
+    std::cout << std::setprecision(10);
+    for (auto text : {"The capital of France is Paris and the river flows nearby.",
+                      "One small boat crossed the lake as the morning light changed."}) {
+        auto input = encode(tok,text);
+        require(input.size()>=9,"teacher trajectory too short");
+        input.resize(9);
+        std::array<std::vector<float>,9> oracle;
+        std::array<double,9> partitions{};
+        for (size_t target=1; target<input.size(); ++target) {
+            double ms;
+            auto row = scalar.score(Ids(input.begin(),input.begin()+target),ms);
+            oracle[target].assign(row,row+model.vocab_size);
+            partitions[target]=log_partition(row,model.vocab_size);
+        }
+        const auto& witness=oracle[3];
+        auto rank=1+std::count_if(witness.begin(),witness.end(),[&](float v) { return v>witness[5000]; });
+        require(rank>5 && witness[5000]!=oracle[4][5000] && partitions[3]!=partitions[4],
+                "vacuous rank, causal offset or partition control");
+        std::cout << "teacher-control," << input.front() << "," << rank << "\n";
+        for (size_t shape=0; shape<plan.teacher.size(); ++shape) {
+            const auto& wanted = plan.teacher[shape];
+            for (int trial=-1; trial<15; ++trial) for (int turn=0; turn<3; ++turn) {
+                int arm = (trial+turn+3)%3;
+                auto result=score_teacher(wave,input,wanted,TeacherArm(arm));
+                unsigned n=0, rawMismatch=0, probMismatch=0;
+                double maxRaw=0, maxProb=0;
+                for (size_t p=0; p<wanted.size(); ++p) {
+                    const auto& ids=wanted[p].ids;
+                    require(result.raw[p].size()==ids.size() && result.global[p].size()==ids.size(),
+                            "ragged answer has wrong shape");
+                    for (size_t j=0; j<ids.size(); ++j) {
+                        double ref=oracle[p][ids[j]], lp=ref-partitions[p];
+                        double actual=result.raw[p][j], actualLp=result.global[p][j];
+                        ++n;
+                        rawMismatch += std::bit_cast<uint32_t>(float(actual))!=std::bit_cast<uint32_t>(float(ref));
+                        probMismatch += std::bit_cast<uint64_t>(actualLp)!=std::bit_cast<uint64_t>(lp);
+                        maxRaw=std::max(maxRaw,std::abs(actual-ref));
+                        maxProb=std::max(maxProb,std::abs(actualLp-lp));
+                    }
+                }
+                qualified = qualified && rawMismatch==0 && probMismatch==0;
+                if (trial>=0) std::cout << "teacher," << input.front() << "," << shapes[shape] << ","
+                    << trial << "," << arms[arm] << "," << result.ms << "," << result.headRows << ","
+                    << result.gathered << "," << n << "," << rawMismatch << "," << probMismatch << ","
+                    << maxRaw << "," << maxProb << "\n";
+            }
+        }
+    }
+    require(qualified,"one or more teacher plans failed the independent prefix oracle");
+}
+
 enum class GlobalArm { row, known, eager, lazy };
 static const std::array<const char*,4> global_names{"row","known","eager","lazy"};
 
@@ -539,7 +670,7 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     bool promotionStudy = mode=="first-layout-switch";
     bool editStudy = mode=="layout-edits";
     bool firstLayout = mode=="first-layout" || promotionStudy || editStudy;
-    Plan plan(plan_path, mode=="positions" || firstLayout);
+    Plan plan(plan_path, mode=="positions" || firstLayout, mode=="teacher-rows");
     std::unique_ptr<kont_tokenizer_t, decltype(&kont_tok_destroy)> tok(kont_tok_load(tokenizer), kont_tok_destroy);
     require(bool(tok), "no tokenizer");
     std::vector<std::vector<const char*>> words{{" blue"," green"," white"},{" white"," gray"," black"},{" yes"," no"}};
@@ -577,6 +708,10 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     start = Clock::now();
     Runner dense(*model);
     auto dense_ms = elapsed(start);
+    if (mode == "teacher-rows") {
+        teacher_study(*model,tok.get(),plan,dense);
+        return;
+    }
     if (mode == "positions" || firstLayout) {
         std::vector<std::vector<float>> rows;
         std::vector<float> residuals;
@@ -677,7 +812,8 @@ int main(int argc, char **argv) {
                                       std::strcmp(argv[4],"positions") == 0 ||
                                       std::strcmp(argv[4],"first-layout") == 0 ||
                                       std::strcmp(argv[4],"first-layout-switch") == 0 ||
-                                      std::strcmp(argv[4],"layout-edits") == 0))) return 2;
+                                      std::strcmp(argv[4],"layout-edits") == 0 ||
+                                      std::strcmp(argv[4],"teacher-rows") == 0))) return 2;
     try { run(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "fixed"); }
     catch (const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }
 }

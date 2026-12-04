@@ -129,15 +129,67 @@ theorem pin_pending (p : Prices) (a b : Nat) :
   simp only [Nat.add_mul]
   omega
 
+/-- Price of forcing every numerical output at suspension. Its immutable
+    scalar result fits in the already retained host frame. No tool is issued. -/
+def eagerCold (p : Prices) (m : Mix) := (p.common + p.residual + p.rebuild) * m.n
+
+theorem eliminated_work (p : Prices) (m : Mix) :
+    eagerCold p m = cold p m + (p.residual + p.rebuild) * (m.earlyDone + m.lateDone) := by
+  simp only [eagerCold, cold, commonWork, Mix.n, Mix.reads, Nat.add_mul, Nat.mul_add]
+  omega
+
+inductive Policy where
+  | cold | onRead | pin | subscribeThenDrop | subscribeThenPin | reverseLookup
+
+/-- One unresolved history at the fence. The decision chosen there must apply
+    to both late outcomes. A native reverse index may have a different fee. -/
+def invoice (p : Prices) (m : Mix) (reverseFee : Nat) : Policy → Nat
+  | .cold => cold p m
+  | .onRead => onRead p m
+  | .pin => pin p m
+  | .subscribeThenDrop => onRead p m + p.notifyFee * m.n
+  | .subscribeThenPin => atFence p m
+  | .reverseLookup => atFence {p with notifyFee := reverseFee} m
+
 def fixture : Mix := ⟨3,5,3,1⟩
 def tariff : Prices := ⟨8,9,12,2,2,2,1⟩
 
+/-- An exact action depending only on a published projection must be constant
+    on its fibers. Applies also to provenance, read grants and receipt identity. -/
+theorem hidden_outcome {World View Answer : Type} (view : World → View)
+    (answer : World → Answer) {a b : World} (same : view a = view b)
+    (diff : answer a ≠ answer b) : ¬ ∃ act : View → Answer, ∀ w, act (view w) = answer w := by
+  rintro ⟨act, h⟩
+  exact diff ((h a).symm.trans ((congrArg act same).trans (h b)))
+
+/-- Same advertised timing, same public token blocks, different need for the
+    original score. At this fence, keeping costs 4 on discharge and 6 on a
+    read (including validation), dropping costs 0 and 12 respectively. -/
+theorem public_shape_insufficient :
+    ¬ ∃ act : Nat × Nat → Bool, ∀ need : Bool, act (64, 3) =
+        decide (4 + (if need then 2 else 0) < (if need then 12 else 0 : Nat)) := by
+  apply hidden_outcome (fun _ : Bool => ((64,3) : Nat × Nat))
+    _ (a := false) (b := true) rfl
+  decide
+
 theorem fixture_accounts :
-    8*12 + (9+12)*12 = 348 ∧ cold tariff fixture = 222 ∧
+    eagerCold tariff fixture = 348 ∧ cold tariff fixture = 222 ∧
     onRead tariff fixture = 192 ∧ pin tariff fixture = 194 ∧
     atFence tariff fixture = 190 ∧ atFence {tariff with notifyFee := 2} fixture = 202 ∧
     atFence {tariff with notifyFee := 0} fixture = 178 := by decide
 
+theorem best_in_menu (policy : Policy) :
+    invoice tariff fixture 1 .subscribeThenPin ≤ invoice tariff fixture 1 policy := by
+  cases policy <;> decide
+
+theorem competing_hook :
+    invoice tariff fixture 1 .reverseLookup = invoice tariff fixture 1 .subscribeThenPin ∧
+    invoice tariff fixture 0 .reverseLookup < invoice tariff fixture 0 .subscribeThenPin := by decide
+
+#print axioms eliminated_work
+#print axioms best_in_menu
+#print axioms competing_hook
+#print axioms public_shape_insufficient
 #print axioms least_work
 #print axioms observed_exact
 #print axioms release_cut

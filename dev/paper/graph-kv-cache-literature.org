@@ -49,6 +49,12 @@ The families classify the saved object, its invalidation conditions and its use.
 
 * Three questions that distinguish Graph KV designs
 
+The [[file:graph-kv-recovery-demand.org][revision and recovery study]] checks these questions on one trace against a shared budget and a native holder-table comparator.
+The [[file:graph-kv-residual-dispatch.org][receipt reconciliation study]] derives the remaining numerical submissions across owners. The [[file:graph-kv-lookahead.org][M4 follow-up]] considers which of their physical reads may start before a tool or selector resolves.
+The [[file:graph-kv-early-signal.org][early-signal study]] prices the least information that makes a read feasible when there is no common page. It compares a dedicated message with existing router facts and bounded speculation, including cancellation and multi-reader use.
+The [[file:graph-kv-coded-delivery.org][coded delivery study]] checks whether different physical demands can share a bottleneck payload and when a pure observer can execute at the data owner. Its baselines include direct alias, peer routing and a native transport with the same coding rights.
+The [[file:graph-kv-conditional-resume.org][conditional resume study]] gives a preparation deadline for an unresolved address, prices learning the family of possible pure stages and tests what a versioned summary must retain across edits.
+
 Start with the existing weights, attention mask and strict arithmetic contract. Rows 2, 5, 11 and 13 admit candidates for exact hole filling, ordered repair, bitwise storage and unchanged transfer. Qualify each at its producer boundary. Block independence, delayed adapter activation, MLA and cross-layer sharing in rows 3, 9 and 18 require model support. Budgeted repair, importance pruning, low-bit encoding and patch matching in rows 4, 10, 12 and 14 need quality contracts. Rows 15–17 can establish discrete equivalence for a consumer or delegate acceptance to a verifier. A mechanism may have both exact and approximate variants.
 
 ** A missing suffix page and an invalid suffix value require different recovery

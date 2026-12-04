@@ -58,6 +58,11 @@ verify-lean-suite suite *args:
     just --justfile "{{ justfile() }}" run-formal-funflow lean --filter "lean/${stem}" {{ args }}; \
     echo "LEAN_SUITE_OK (suite=${stem} warning_as_error=true)"
 
+# Check the dependent Lean modules and compare their projections with the Scheme VM cut.
+[group('proofs')]
+verify-continuation-choice-source:
+    @python3 dev/proofs/check_continuation_choice_source.py
+
 # Atomic: run a single CBMC C11 harness (baseline + all negative mutants in parallel) via FunFlow + SMP.
 [group('proofs')]
 verify-cbmc-harness harness *args:
@@ -465,6 +470,8 @@ verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     set -euo pipefail
     lean -DwarningAsError=true dev/proofs/lean/PolicyPanel.lean
     lean -DwarningAsError=true dev/proofs/lean/ConditionalLabels.lean
+    lean -DwarningAsError=true dev/proofs/lean/ChoicePrefix.lean
+    gxi benchmarks/choice-prefix.ss
     lean -DwarningAsError=true dev/proofs/lean/RankHistory.lean
     lean -DwarningAsError=true dev/proofs/lean/VisionEditions.lean
     lean -DwarningAsError=true dev/proofs/lean/PageMaxSim.lean

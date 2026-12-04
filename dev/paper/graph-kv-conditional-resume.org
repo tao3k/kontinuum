@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: What can a continuation prepare before a tool selects its address?
+#+language: en
+#+date: 2026-12-04
+
+* Question and controls
+
+An outstanding tool will return an address q and an independent payload z. The sealed plan computes stage(label(q)) on a fixed request input and then calls finish with the prepared state, q and z. The [[file:graph-kv-coded-delivery.org][preceding study]] priced a known query at the page owner. Here the query arrives late. The objective is to preserve the original observation and commit deadline while minimizing early work, transfers and parked state. Native futures, handwritten subgraphs, ordinary packed tables and incremental snapshots have the same information, rights and prices.
+
+LangGraph issue 6320 reports independent downstream work waiting at a superstep. The maintainer's subgraph gives the fast branch its actual dependency. Haxl batches independent remote fetches. Cap’n Proto promise pipelining lets a caller send a dependent invocation before obtaining the capability it references. These mechanisms establish serious alternatives for expressing concurrency and removing a control round trip. They also distinguish submitting a dependent operation from already having enough information to evaluate it. The reported user case supplies the dependency pattern. It supplies no Kontinuum timing or workload prevalence. [[https://github.com/langchain-ai/langgraph/issues/6320][User report and subgraph solution]] · [[https://simonmar.github.io/bib/nofork-2014_abstract.html][Marlow et al., ICFP 2014]] · [[https://capnproto.org/rpc.html][Promise pipelining]]
+
+* The least work that must finish early
+
+At a nonempty sealed cut an observation can be decided precisely when it has the same value in every possible future. Apply this to the complete input binding of each deterministic stage. Different addresses can select one stage while finish still observes q and z. Equal output strings alone do not establish stage equivalence. Relevant model state, input, precision, device arithmetic, RNG and current authority belong in the binding. Only authorized pure work may be staged speculatively.
+
+For a small constructed Marlin example, extend the repository's Org property selector to two candidate elements. The tool will identify one element and return a receipt. At an immutable source cut both properties are already visible.
+
+#+begin_example
+,* Definition
+:PROPERTIES:
+:ID: def-a
+:MODE: A
+:END:
+,* Definition
+:PROPERTIES:
+:ID: def-b
+:MODE: A
+:END:
+#+end_example
+
+If the first pure stage reads only MODE and the same request input, it can prepare mode A immediately. Delivery still attaches the selected element ID and the original receipt. A stage that embeds the selected definition's body has a different dependency; checking these two MODE values provides no evidence that its embeddings coincide. Duplicate IDs, a changed grant or an unresolved source revision require re-resolution. [[file:../architecture/marlin-retrieval-graph-kv.org::*An Org publication and a model evaluation have separate triggers][Existing Marlin projection and custody example]]
+
+Model the live successors as a finite tree of strictly dependent, unit-time steps with legal suspension points. Shared nodes have identical inputs and ordered numerical semantics. With L steps available after reveal, drop the final min(L,length) steps from every possible path and take the union of the remaining prefixes. This is the least set that must be prepared. A missing node leaves some path too long. Conversely the union can be executed in ancestor order and its frontier checkpoints retained if the single lane, early slots and physical capacity permit it. Lean proves the prefix coverage equivalence. Quint checks all live-leaf subsets, all prepared subsets and five late budgets on a three-leaf tree. Nonuniform kernels, unavailable inputs, intermediate states that cannot be retained, and alternative computation recipes require a different scheduling problem. [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem least_preparation][Prefix theorem]]
+
+The invoice uses 64 possible addresses with two possible stage bindings. There are four common stages, three private stages per selected binding and one final step needing the actual receipt payload. The final step cannot run before reveal under this contract. Request-specific inputs make the numerical stages cold across waves. The label table has its own revision and can survive across waves. Reveal is at tick 12 and completion is due at 13. A uniform label requires seven early steps. A mixed family requires ten. Waiting to start everything finishes at 20. Running the common prefix and waiting to start a tail finishes at 16. A native subgraph or preinstalled future preparing the same certified frontier also finishes at 13.
+
+* A certificate that arrives late
+
+After the common prefix, each of two disjoint tails requires r early steps. When the source identifies the family as all zero, all one or mixed, there will still be s slots before reveal. Covering a possible mixed result requires at least H=max(0,2r−s) tail steps before this information arrives. Allocate floor(H/2) and ceil(H/2) to the two tails. If the result is uniform, the worse of the two labels discards exactly ceil(H/2) steps. Every deadline-preserving schedule can lose at least that many in one of the two uniform worlds. This is a worst-outcome bound on pure work, assuming enough earlier slots. Expected-cost optimization under a supported distribution is a different objective.
+
+With r=3 and six future slots, it is safe to await the class without advancing either tail. With two future slots, advance each tail twice. A uniform result then needs one further step on its chosen tail, with two already spent on the other. A mixed result uses both remaining slots. If fewer than four tail steps fit before the class arrives, this deadline cannot be guaranteed for mixed outcomes. A cancellation at reveal can waste *all* prepared steps. This lower bound does not turn a likely resume into an irrevocable one. [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem minimax_hedge][Tight hedge bound]]
+
+* What POO must retain
+
+For a fixed, nonempty, authorized family with two bindings, three publications suffice to select among the three least preparation sets: prepare only zero, only one, or both. A receiver willing to prepare both needs no class message to protect the deadline. A mixed publication does not answer the eventual address. The selected label must still be available from the actual event, the authoritative owner or a locally decodable reply.
+
+Number the m addresses and consider histories j with ones in [0,j). Clearing addresses [0,i) is the same legal suffix in histories i and j for i<j. The first becomes all zero and the second retains a one. A maintainer answering exactly from retained state and future deltas, without rereading a source, must distinguish at least m+1 histories. An exact count meets the bound for this part of the state if membership is fixed and each qualified old-to-new change is applied once. Thus 64 members need at least 65 distinguishable states, representable in seven bits, even though only three answers are published. Epoch, scope, grants and update custody have separate costs. If only the new bit is delivered, clearing address zero in two different singleton masks produces different counts. The maintainer needs the old bit, per-address state or a qualified read.
+
+If a future grant or query can choose any singleton family, precisely answering every such classification recovers the full bitmap. This stronger contract requires distinguishing all 64 bits in the example unless the owner may reread. A packed authoritative word already provides that information cheaply. A stale cut can answer for its own revision. A gap needs a complete chain or a fresh snapshot before serving a later cut. Duplicate receipts cannot be counted as independent edits. [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem maintenance_lower][Fixed-family lower bound]] · [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem changing_family_lower][Changing-family counterexample]]
+
+* One change index for overlapping structural intervals
+
+There is a cheaper representation for a particular changing-family contract. Suppose a parser or GQL projection can certify that *all* candidate addresses of a query are the inclusive interval [lo,hi] in an immutable ordering, and that every ordinal resolves to its complete stage binding. Index edge i exactly when binding(i) differs from binding(i+1). Read the label at lo and find the first change at or after lo. The interval is uniform precisely when no change exists before hi. A change at hi is outside the interval. Equal endpoint labels alone fail on A,B,A. Conversely the noncontiguous family containing just the two A endpoints is uniform even though the hull is mixed. A general GQL query has no presumed interval property.
+
+Updating one ordinal j changes at most two logical edge memberships, j−1 and j, even if a thousand queried ranges contain j. An ordered set can answer a successor query and update each changed key in logarithmic time in the number of stored boundaries with a balanced tree. Physical index writes, version publication, invalidating previously issued certificates, retaining the labels and acquiring an authorized endpoint still cost work. A reordered source, an edit that changes many derived stage bindings, or a grant with holes needs fresh evidence. Complementary binary labelings have identical boundaries, so the endpoint label or an equivalent anchor is essential.
+
+For a bounded price example, suppose initial construction costs 48, six edits cost 4 each including both checks and version publication, and a complete successful query costs 3. If the best native check costs 5 on each of the very same ranges, the index first pays at query 37; at 40 queries it costs 192 against 200. If a packed scan or a memo costs two, the index loses at every query count. More generally charge the *actual* sum of native check costs, including early mixed witnesses. These tariffs are a sensitivity calculation for an already admitted ordered representation, separate from the 64-address invoice. The approach changes the cost of serving overlapping families. The earlier worst-case full-information bound for arbitrary singletons still applies. [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem interval_uniform][Interval certificate]] · [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem unaffected_edge][Local edit proof]]
+
+* Work and residency under one deadline
+
+Twelve waves share a ceiling of 800 synthetic work units. Nine resume and three cancel at reveal. There is one lane, space for two live branch states and one optional metadata word. The uniform-wave count h includes waves that later cancel. Initial construction precedes the first cut but is fully charged. Edits occur between waves. Early classifications in this invoice are ready by tick 2, the latest start of the ten-step blind schedule. Later certificates need the hedging calculation above and their own rent.
+
+- Each step costs four, including its active slot. A parked independent slot costs one per tick. During the six private steps of a two-tail preparation, either the fork root or the other tail checkpoint stays parked. The early bill is 10×4+6=46. A single tail starts just in time and costs 7×4=28. Rebuilding the four-step root to save parking costs 16 and can save at most six. Extra writers, shared COW storage or existing prepaid leases can change the rent. A compact final result cannot displace the checkpoint until the real z is available.
+- Each wave pays two common units for checkpoint registration and release, including cancelled waves. Each active wave also pays two for addressed selection/receipt and commit checks and four for its final step. In this first topology a qualified selected label and payload are available at the execution site at tick 12. Any control latency needed to achieve that binding precedes this cut. A remote lookup that would arrive later cannot claim the local schedule.
+- Initializing a new count from 64 independent source labels costs 64. Maintaining the six edits costs two each. Each local count query costs one. The native control reads and classifies an already available qualified packed word for two per wave. These are different incremental prices. If the initial scan can also use that word, credit the cheaper setup to the count. A native maintained count at the same price ties.
+
+| Twelve waves with five uniform cuts | Work | Active waves on time |
+|-------------------------------------+------+----------------------|
+| Native subgraph prepares both tails | 630 | 9/9 |
+| Dedicated count including 64 setup, 12 edit work and 12 queries | 628 | 9/9 |
+| Direct classification of an existing packed word | 564 | 9/9 |
+
+Each timely uniform cut saves 18. Building the index beats both controls precisely when 64+2u+n is below both 18h and gn, for n waves, u edits and native class price g. With only four uniform waves the dedicated invoice grows to 646. With six edits and g=2, at least 77 waves are needed merely to beat the native classification cost. A prospective decision needs bounds attainable before the purchase. A packed control may do still better if a version comparison allows reuse of a previous result. [[file:../proofs/lean/GraphKvConditionalResume.lean::theorem index_beats_both][Pricing theorem]]
+
+* When the address reaches a different process
+
+Keep the tasks and deadline but locate execution and the original tool receipt at W, the authoritative labels at O. Each one-way small control message takes one tick. A 32-byte application envelope references already-bound scope, address order, plan and validity, and identifies operation type and base/target cut. Each endpoint has one metadata word. Building these bindings, retransmitting on a gap and larger real frames would carry additional charges. No reader can disclose an entire table unless its grant covers that table.
+
+An on-demand read only bills the nine active waves, at 66 bytes each: a one-byte address plus a one-byte answer and two envelopes. Starting from W at 12 gives the label at 14 and completion no earlier than 15. Giving O an equally early native subscription to the tool result removes the request leg. With the event at O at 12, the label reaches W at 13 and completion is at 14. If the tool already attaches the current selected label to W's receipt at 12, native pipelining also meets 13. Moving execution to O must include state and the required output delivery. These are topology conditions and control latencies, not device measurements.
+
+Pre-sending the conditional answers at a known cut allows local selection at reveal. A mixed tag alone cannot identify the value at q. With arbitrary mixed 64-bit masks a fixed-width reply supporting all addresses without further information must distinguish 2^64−2 possibilities and thus needs 64 bits. A retained earlier table changes that information requirement. To compare on the same trace, take the following sets of one-valued addresses.
+
+#+begin_example
+{0}, {}, {}, {0}, {0}, {0,1}, {0}, {}, {}, {}, {0}, {0}
+#+end_example
+
+The first request to subscribe costs 32 bytes and all twelve waves receive a sealed 32-byte envelope, even for an unchanged table. There are six point edits, each fitting in one addressed byte, and five uniform cuts. The first mixed cut has a single one. A uniform literal is one payload byte and the envelope distinguishes it from a patch or sparse address.
+
+| Policy delivering the selector to W by reveal | Total application bytes | Work upper bound |
+|----------------------------------------------+-------------------------+------------------|
+| Push the eight-byte word at every cut | 512 | 612 |
+| Push a one-byte uniform value or the eight-byte mixed word | 477 | 612 |
+| Initial word and version-checked point patches | 430 | 613 |
+| Initial sparse address and version-checked point patches | 423 | 615 |
+
+The common budgets are 512 application bytes and 800 work units. All four timely policies incur 540 work units before metadata in this trace. For each publication charge two for packet assembly/validation, one metadata slot lease per wave and up to two for classifying/binding at one endpoint. Full and uniform-aware snapshots add one load per wave. Patches add one initial load and two units per edit for capture/application. Sparse initialization adds two for encoding and decoding. These are feasible upper bounds, with separate work and byte ledgers. The full-page 4 KiB control already exceeds the link budget in one fetch. Existing event fields, a cheaper native encoding, delayed delivery, untrusted snapshots and charges for deriving a distributed label family can change the choice. A code path that reruns candidate tools or reads ungranted addresses fails the original contract.
+
+* Architectural disposition
+
+The logical plan can describe three different dependencies: the address that will eventually be selected, the input actually needed by a shared pure stage, and the receipt required for publication. POO must bind those facts to the authorized family and version and retain usable checkpoints until their tickets retire. ASCENT can derive the union of required prefixes and the last time a class certificate remains useful. The Governor can compare the best native future, table or incremental snapshot with speculative preparation on actual lanes. Waiting for the whole tool answer is appropriate when the pure stage itself consumes that answer.
+
+The field evidence that could change the ordering is the number of legal execution slots between the earliest authoritative classification and the best native observation on the *same* task. Record first runnable pure stage and final commit separately, together with unfinished tools, changed cuts, parked byte-time and cancellations. Hardware arithmetic identity, scheduling tails and production frequency remain unmeasured. Run =just paper graph-kv-conditional-resume= for the registered contract and proof checks. [[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::requirement def ConditionalResumePreparation][SysML v2]] · [[file:../proofs/lean/GraphKvConditionalResume.lean][Lean]] · [[file:../proofs/quint/transactional-plan-rollback/graph_kv_conditional_resume.qnt][Quint]]
