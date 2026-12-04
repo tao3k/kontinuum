@@ -18,9 +18,11 @@
 
 #include "kont_internal.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* =========================================================================
  * 1. Zero-Allocation Graph/Prompt N-Gram Suffix Matcher (< 5 us CPU)
@@ -479,7 +481,11 @@ kont_model_t *kont_build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size, u
         if (!ok) { kont_model_destroy(qm); return NULL; }
         return qm;
     }
-    const char *tmp = "/tmp/kont-spec-parity.gguf";
+    static _Atomic uint64_t s_spec_tmp_seq = 0u;
+    uint64_t seq = atomic_fetch_add_explicit(&s_spec_tmp_seq, 1u, memory_order_relaxed);
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "/tmp/kont-spec-parity-%ld-%llu.gguf",
+             (long)getpid(), (unsigned long long)seq);
     int saved = kont_model_save_gguf(base, tmp, dt);
     kont_model_destroy(base);
     if (!saved) return NULL;

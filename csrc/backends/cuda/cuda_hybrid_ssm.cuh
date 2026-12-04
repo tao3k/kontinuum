@@ -193,7 +193,7 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
                                              const uint32_t *__restrict__ chain_offsets,
                                              const uint32_t *__restrict__ chain_rows,
                                              kont_cu_ssm_params_t p,
-                                             const int32_t *__restrict__ ssm_slots = NULL) {
+                                             const int32_t *__restrict__ ssm_slots) {
     uint32_t c = blockIdx.x * KONT_CU_SSM_CONV_TG + threadIdx.x;
     uint32_t g = blockIdx.y;
     if (c >= p.d_qkv || g >= p.n_chains) return;
@@ -277,8 +277,8 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                                           const uint32_t *__restrict__ chain_offsets,
                                           const uint32_t *__restrict__ chain_rows,
                                           kont_cu_ssm_params_t p,
-                                          const int32_t *__restrict__ ssm_slots = NULL,
-                                          const float *__restrict__ a_scale = NULL) {
+                                          const int32_t *__restrict__ ssm_slots,
+                                          const float *__restrict__ a_scale) {
     uint32_t h = blockIdx.x;
     uint32_t g = blockIdx.y;
     if (h >= p.n_heads || g >= p.n_chains) return;

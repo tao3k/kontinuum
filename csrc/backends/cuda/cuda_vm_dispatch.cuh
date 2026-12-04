@@ -163,7 +163,7 @@ static int32_t cuda_vm_exec_layer_op(cuda_vm_ctx_t *vc, uint32_t l, uint32_t cac
             o_wo = lp_ext->d_x_rot_qdim;
         }
         uint32_t dt_o; uint64_t off_o;
-        const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
+        const uint8_t *wo = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, H, o_k, &dt_o, &off_o);
         cu_launch_linear_dag(stream, &cc->active_dag, o_wo, wo, cc->d_XB2, B, H, o_k, dt_o, off_o, vc->deterministic_gemm);
         if (ll && lp_ext) {
             cuda_looped_encode_lora_add(lp_ext, stream, is_ssm_layer ? &ll->ssm_o : &ll->o,
@@ -228,9 +228,9 @@ static int32_t cuda_vm_exec_layer_op(cuda_vm_ctx_t *vc, uint32_t l, uint32_t cac
     } else if (op == KONT_GRAPH_OP_DENSE_SWIGLU_FFN) {
         const float *x_ffn = (vc->use_fwht && lp_ext && lp_ext->d_hadamard_signs) ? lp_ext->d_x_rot : cc->d_XB;
         uint32_t dt_g, dt_u, dt_d; uint64_t off_g, off_u, off_d;
-        const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
-        const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_u, &off_u);
-        const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
+        const uint8_t *wg = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, F, H, &dt_g, &off_g);
+        const uint8_t *wu = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   F, H, &dt_u, &off_u);
+        const uint8_t *wd = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, H, F, &dt_d, &off_d);
         if (ll && lp_ext && ll->mlp_up.present) {
             cu_launch_matvec(stream, x_ffn, wg, cc->d_HB,  B, F, H, dt_g, off_g);
             cu_launch_matvec(stream, x_ffn, wu, cc->d_HB2, B, F, H, dt_u, off_u);

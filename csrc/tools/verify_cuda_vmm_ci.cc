@@ -596,6 +596,17 @@ int main(void) {
     CHECK(verify_cuda_looped_plan_vm_and_3stage_slicing() == 0);
     CHECK(kont_verify_looped_ptq1_0ulp("cuda") == 1);
     CHECK(kont_verify_looped_self_spec_0ulp("cuda") == 1);
+    CHECK(kont_verify_spec_coexec_dfa_sampling_0ulp("cuda", KONT_DTYPE_F32) == 1);
+    CHECK(kont_verify_spec_coexec_dfa_sampling_0ulp("cuda", KONT_DTYPE_Q4_0) == 1);
+    CHECK(kont_verify_qwen3_qk_norm_parity("cuda") == 1);
+    CHECK(kont_verify_kv_quant_0ulp("cuda") == 1);
+    CHECK(kont_verify_multiarch_qwen3_llama3_0ulp("cuda") == 1);
+    CHECK(kont_verify_hybrid_ssm_gguf_0ulp("cuda") == 1);
+    CHECK(kont_verify_hybrid_ssm_safetensors_0ulp("cuda") == 1);
+    CHECK(kont_verify_mla_moe_0ulp("cuda") == 1);
+    CHECK(kont_verify_fp8_block_scale_0ulp("cuda") == 1);
+    CHECK(kont_verify_dual_slot_logits_overlap_0ulp("cuda") == 1);
+    CHECK(kont_verify_selective_logits_0ulp("cuda") == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 0u) == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 1u) == 1);
     CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 2u) == 1);
@@ -648,7 +659,7 @@ int main(void) {
         kont_kernel_dispatch_reset();
     }
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_qwen35_ptq1_self_spec=ok cuda_kdt=ok)\n",
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_qwen35_ptq1_self_spec=ok cuda_full_oracle_matrix=ok cuda_kdt=ok)\n",
                 info.device_name);
     return 0;
 }

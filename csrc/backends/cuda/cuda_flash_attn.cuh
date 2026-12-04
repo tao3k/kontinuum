@@ -86,7 +86,7 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
                                               uint32_t slot_bytes, uint32_t max_blks,
                                               uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
                                               uint32_t rope_neox, float rope_theta, float rms_eps,
-                                              uint32_t rope_dim = 0u) {
+                                              uint32_t rope_dim) {
     const uint32_t b = blockIdx.x;
     if (b >= B) return;
 #if defined(KONT_CUDA_CI_HOST_HARNESS)

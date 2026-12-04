@@ -57,6 +57,28 @@ static const uint8_t *cu_wt_ptr_and_meta(kont_cuda_ctx_t *cc, const kont_weight_
     return (const uint8_t *)f32_ptr;
 }
 
+static const uint8_t *cu_wt_ptr_and_meta_legacy(kont_cuda_ctx_t *cc, const kont_weight_tensor_t *wt,
+                                                const float *f32_ptr, const uint16_t *f16_ptr,
+                                                const uint8_t *q4_ptr, uint32_t rows, uint32_t cols,
+                                                uint32_t *dt_out, uint64_t *q4_off_out) {
+    if (wt && wt->data && wt->byte_len > 0u) {
+        return cu_wt_ptr_and_meta(cc, wt, f32_ptr, rows, cols, dt_out, q4_off_out);
+    }
+    if (q4_ptr) {
+        *dt_out = (uint32_t)KONT_DTYPE_Q4_0;
+        *q4_off_out = (uint64_t)kont_q4_qs_bytes(rows, cols);
+        return q4_ptr;
+    }
+    if (f16_ptr) {
+        *dt_out = (uint32_t)KONT_DTYPE_F16;
+        *q4_off_out = 0ULL;
+        return (const uint8_t *)f16_ptr;
+    }
+    *dt_out = (uint32_t)KONT_DTYPE_F32;
+    *q4_off_out = 0ULL;
+    return (const uint8_t *)f32_ptr;
+}
+
 static inline void cu_launch_linear_dag(cudaStream_t stream,
                                         const kont_dag_desc_t *dag,
                                         const float *A, const uint8_t *W, float *C,

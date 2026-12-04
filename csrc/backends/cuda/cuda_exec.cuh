@@ -260,8 +260,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     } else if (can_graph) {
         /* Pre-warm any lazy 2D FP8 packs BEFORE `cudaStreamBeginCapture` (no cudaMalloc in capture). */
         uint32_t dt_tmp = 0u; uint64_t off_tmp = 0ULL;
-        (void)cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_tmp, &off_tmp);
-        if (compute_logits) (void)cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_tmp, &off_tmp);
+        (void)cu_wt_ptr_and_meta_legacy(cc, &m->wt_tok_embed, m->tok_embed, m->tok_embed_f16, m->tok_embed_q4, m->vocab_size, H, &dt_tmp, &off_tmp);
+        if (compute_logits) (void)cu_wt_ptr_and_meta_legacy(cc, &m->wt_lm_head, m->lm_head, m->lm_head_f16, m->lm_head_q4, m->vocab_size, H, &dt_tmp, &off_tmp);
         for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
             const kont_layer_weights_t *lw = &m->layers[l];
             if (is_mla) {
@@ -272,11 +272,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uk,  lw->mla_w_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
                 (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uv,  lw->mla_w_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
             } else {
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_tmp, &off_tmp);
+                const uint32_t qdim = kont_model_q_dim(m);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, qdim, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, KV,   H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, KV,   H, &dt_tmp, &off_tmp);
             }
-            (void)cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, H, &dt_tmp, &off_tmp);
+            (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, H, kont_model_q_dim(m), &dt_tmp, &off_tmp);
             if (mspec->n_routed_experts > 0u) {
                 (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_router, lw->moe_router, m->n_routed_experts, H, &dt_tmp, &off_tmp);
                 (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_gate,   lw->moe_w_gate, m->n_routed_experts * m->moe_ffn_dim, H, &dt_tmp, &off_tmp);
@@ -288,9 +289,9 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                     (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_down, lw->moe_sh_down, H, m->shared_ffn_dim, &dt_tmp, &off_tmp);
                 }
             } else {
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, F, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   F, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, H, F, &dt_tmp, &off_tmp);
             }
         }
         if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess) {
@@ -341,6 +342,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         if (bc->positions[b] > max_pos) max_pos = bc->positions[b];
     }
     const int use_splitk_gqa = (!is_mla && cc->d_gqa_split_O && cc->d_gqa_split_MS &&
+                                !(deterministic_gemm && m->tokens_per_block == 16u &&
+                                  (cc->active_dag.flags & KONT_DAG_CUDA_LINEAGE_GQA) != 0u) &&
                                 kont_dag_cuda_splitk_gqa(&cc->active_dag, max_pos)) ? 1 : 0;
 
     if (lstage == 2u) {
@@ -359,7 +362,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     } else {
         cc->d_x_resident = 0u;
         uint32_t dt_emb = 0u; uint64_t off_emb = 0ULL;
-        const uint8_t *w_emb = cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_emb, &off_emb);
+        const uint8_t *w_emb = cu_wt_ptr_and_meta_legacy(cc, &m->wt_tok_embed, m->tok_embed, m->tok_embed_f16, m->tok_embed_q4, m->vocab_size, H, &dt_emb, &off_emb);
         cu_launch_embed_8dt_0ulp(stream, w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
         if (use_fwht && lp_ext && lp_ext->d_hadamard_signs && m->hadamard_inv_embed) {
             cu_launch_fwht_signed_0ulp(stream, cc->d_X, lp_ext->d_hadamard_signs, cc->d_X,
@@ -440,7 +443,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             x_lm = lp_ext->d_x_rot;
         }
         uint32_t dt_lm; uint64_t off_lm;
-        const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
+        const uint8_t *w_lm = cu_wt_ptr_and_meta_legacy(cc, &m->wt_lm_head, m->lm_head, m->lm_head_f16, m->lm_head_q4, m->vocab_size, H, &dt_lm, &off_lm);
         if (kont_dag_cuda_selective_logits(&cc->active_dag, compute_logits) && bc->want_logits) {
             uint32_t sel_k = 0u;
             for (uint32_t b = 0u; b < B; ++b) {

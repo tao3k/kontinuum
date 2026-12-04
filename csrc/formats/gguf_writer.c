@@ -13,6 +13,7 @@
 #include "gguf_internal.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -523,7 +524,11 @@ int32_t kont_verify_qwen3_qk_norm_parity(const char *backend_name) {
             m->layers[l].k_norm[d] = 1.15f - 0.01f * (float)(d % 11u);
         }
     }
-    const char *tmp = "/tmp/kontinuum_qwen3_qknorm_verify.gguf";
+    static _Atomic uint64_t s_qknorm_tmp_seq = 0u;
+    uint64_t seq = atomic_fetch_add_explicit(&s_qknorm_tmp_seq, 1u, memory_order_relaxed);
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "/tmp/kontinuum_qwen3_qknorm_verify_%ld_%llu.gguf",
+             (long)getpid(), (unsigned long long)seq);
     if (!kont_model_save_gguf(m, tmp, (int32_t)KONT_DTYPE_BF16)) { kont_model_destroy(m); return 0; }
     kont_model_t *mg = kont_model_load(tmp, "gguf", "auto", 16);
     unlink(tmp);

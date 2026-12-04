@@ -63,7 +63,7 @@ int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext) {
     NSString *src = [@[
         @"#include <metal_stdlib>\nusing namespace metal;\n",
         kKontinuumMslDequantTraitsPart, kKontinuumMslMlaMoePart,
-        kKontinuumMslMlaAmxPart, kKontinuumMslMoeFusedPart
+        kKontinuumMslMoeRouterPart, kKontinuumMslMlaAmxPart, kKontinuumMslMoeFusedPart
     ] componentsJoinedByString:@""];
     MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
 #pragma clang diagnostic push

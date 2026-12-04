@@ -98,6 +98,8 @@ static inline void cu_exec_mla_attention_layer(
                                          cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
                                          lin_tg_rows, lin_n_groups, mp);
     } else if (cc->d_gqa_split_O && cc->d_gqa_split_MS &&
+               !(deterministic_gemm && m->tokens_per_block == 16u &&
+                 (cc->active_dag.flags & KONT_DAG_CUDA_LINEAGE_MLA) != 0u) &&
                kont_dag_cuda_splitk_mla(&cc->active_dag, max_pos, m->mla_sparse_topk_blocks)) {
         cu_launch_flash_mla_split8_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
                                         cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
@@ -124,9 +126,9 @@ static inline void cu_exec_gqa_attention_layer(
     float *q_dst = use_q_gate ? lp_ext->d_q_full : cc->d_Q;
     (void)l;
     uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
-    const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, q_out_dim, H, &dt_q, &off_q);
-    const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV,        H, &dt_k, &off_k);
-    const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV,        H, &dt_v, &off_v);
+    const uint8_t *wq = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, q_out_dim, H, &dt_q, &off_q);
+    const uint8_t *wk = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, KV,        H, &dt_k, &off_k);
+    const uint8_t *wv = cu_wt_ptr_and_meta_legacy(cc, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, KV,        H, &dt_v, &off_v);
     const uint8_t *qkv_Ws[3] = { wq, wk, wv };
     float         *qkv_Cs[3] = { q_dst, cc->d_K, cc->d_V };
     const uint32_t qkv_Ns[3] = { q_out_dim, KV, KV };
