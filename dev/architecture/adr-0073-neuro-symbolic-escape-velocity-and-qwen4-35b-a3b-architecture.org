@@ -286,8 +286,11 @@ debt preventing full multiplicative leverage today:
   the redundant =poo-= prefix since POO is the ambient object model), physically
   deleting =poo-fast-decode.ss=, removing its reverse import into =profiles/=,
   and wiring =c4-tile-emit-decode-fast-kernels= directly into
-  =shader-bundles-core.ss= / =metal-shader-gen.ss=. Remaining debt: collapsing
-  the 35 literal =*-ast.ss= modules (=17,224 LOC=) onto =C4-Tile=.
+  =shader-bundles-core.ss= / =metal-shader-gen.ss=. Forward-only red line: all
+  new =qwen4_moe= kernels (starting with =qwen4-moe-ast.ss='s 6 Metal kernels)
+  *MUST* certify through =C4-Tile= (static SRAM =<= 16 KiB= + structural
+  =Audit0ULP=), avoiding speculative mass-rewrites of the older 35 =*-ast.ss=
+  modules until retired or touched on the critical path.
 
 *C4 Binding Synthesis Consolidation (=CertifyingTileAlgebra.lean= + =tile-pipeline-barriers.qnt=)*:
 Unify =tile-algebra.ss= and =poo-fast-decode.ss= into *one build-time + runtime*
@@ -351,10 +354,15 @@ contracts lock down compiler extensions before any =gsc= modification:
      hot-KV node requires exact =(codeDigest, schemaVer, kvDigest, ssmDigest)=
      equality and =pkt.epoch >= target.minEpoch= (=Thm 6=).
 2. *SRFI-230 Weak-Memory Lowering & Dual-Epoch QSBR (=C6=, CBMC =--mm pso= + =srfi230-dual-epoch-qsbr=)*:
-   - *64-bit Atomic Residency Word (=tier:2 | pins:14 | epoch:48=)*: Retires the
-     legacy 32-bit / 16-bit-epoch word (=MoeStrataLookaheadSafety.lean= Thm 6),
-     whose silent wrap at =65535 -> 0= causes ABA generation collisions (caught
-     by CBMC =MUTANT_UINT16_EPOCH_WRAP_ABA=).
+   - *64-bit C11 / 60-bit Unboxed Gambit Fixnum Atomic Residency Word*:
+     Retires the legacy 32-bit / 16-bit-epoch word (=MoeStrataLookaheadSafety.lean=
+     Thm 6), whose silent wrap at =65535 -> 0= causes ABA generation collisions
+     (caught by CBMC =MUTANT_UINT16_EPOCH_WRAP_ABA=). C11 substrate pools pack
+     =tier:2 | pins:14 | epoch:48= in =uint64_t=; 64-bit Gambit Scheme
+     =atomic-fxbox= tables (=server/moe-strata-cache.ss=) pack
+     =tier:2 | pins:14 | epoch:44= (60 bits total, zero fixnum boxing inside
+     61-bit signed fixnums, =1.75 x 10^13= monotonic epochs, proved in
+     =EscapeVelocityComposition.lean= Thm 8).
    - *Strict Dual-Quiescent Reclamation (=cpuSafeEpoch > retireEp AND gpuFenceEpoch > retireEp=)*:
      Reclaiming a retired KV/SSM/PLE slot requires *strict inequality* (=>=)
      against *both* the Gambit-SMP CPU safepoint *and* the GPU command-buffer
@@ -367,8 +375,15 @@ contracts lock down compiler extensions before any =gsc= modification:
 ** 3.7 Bi-Temporal Truth Maintenance, Incremental Lattice ASCENT & Saga Contracts (C7 & C8 Hardened)
 
 Scaling the paused =runtime/temporal-causality/store.ss= into a full reactive
-control plane unified with =compiler/c4-graph-kv/ascent-live.ss= obeys four
-mechanically verified laws (=C7= + =C8=):
+control plane unified with =compiler/c4-graph-kv/ascent-live.ss= and the
+top-level Yuanxu =Reasoning= domain (=reasoning/ascent-think/= — decoupled from
+=server/= with dependency-inverted SRFI-226 effects) obeys four mechanically
+verified laws (=C7= + =C8=):
+  - *Domain Separation*: =Reasoning= owns pure declarative neuro-symbolic
+    subdomains (=ascent-think=, future =choice-prefix= / =symbolic-dfa=);
+    =Runtime.temporal-causality= owns the bi-temporal =(vt, kt)= event ledger
+    and Saga immutable floor; =Server= remains a pure HTTP/SSE/continuous-batching
+    adapter importing =Reasoning= strictly as a consumer.
 
 1. *Dual-Clock Audit Immutability (=C7= Thm 1)*: Appending retroactive facts or
    retractions with =knownAt > kt_audit= leaves historical =(vt, kt_audit)=

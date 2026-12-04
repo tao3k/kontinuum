@@ -70,6 +70,7 @@
         synthesize-fast-decode-kernel$clos-generic
         c4-tile-emit-decode-fast-kernels
         c4-tile-certify-contracts!
+        c4-tile-certify-kernel-suite!
         verify-fast-decode-matrix-schedules!)
 
 ;;; =========================================================================
@@ -375,6 +376,34 @@
                (not (c4-tile-pipeline-contract-ok? 1 #t 4 4 4))
                (not (c4-tile-pipeline-contract-ok? 2 #t 4 3 4)))
     (error "C4-Tile build-time certifying self-check failed"))
+  #t)
+
+;;; Fail-closed build-time C4-Tile suite certification gate:
+;;; Verifies `c4-tile-certify-contracts!` plus every `staged-msl-kernel` in
+;;; `kernels` against:
+;;;   1. C9b Apple Silicon static threadgroup SRAM ceiling (`<= max-sram-bytes`)
+;;;      computed directly on the canonical `compiler/abi/c/tree` CST.
+;;;   2. Audit0ULP custody compliance (`staged-msl-kernel-promotable? == #t`).
+(def (c4-tile-certify-kernel-suite! (suite-label : :string)
+                                    (kernels : :list)
+                                    (max-sram-bytes : :fixnum := 16384))
+  => :boolean
+  (c4-tile-certify-contracts!)
+  (when (or (null? kernels) (fx< max-sram-bytes 0))
+    (error "C4-Tile suite certification invalid input" suite-label max-sram-bytes))
+  (for-each
+    (lambda (k)
+      (unless (staged-msl-kernel? k)
+        (error "C4-Tile suite certification expected staged-msl-kernel" suite-label k))
+      (let* ((fn-name (staged-msl-kernel-fn-name k))
+             (sram    (c-tree-static-sram-bytes (staged-msl-kernel->c-unit k))))
+        (unless (fx<= sram max-sram-bytes)
+          (error "C4-Tile kernel violated static TG SRAM ceiling (C9b 2-TG cliff)"
+                 suite-label fn-name sram max-sram-bytes))
+        (unless (staged-msl-kernel-promotable? k)
+          (error "C4-Tile kernel failed Audit0ULP promotable custody gate"
+                 suite-label fn-name))))
+    kernels)
   #t)
 
 ;;; Single-source build-time emitter for `shaders_decode_fast.gen.h`:

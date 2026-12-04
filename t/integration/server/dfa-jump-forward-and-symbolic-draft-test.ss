@@ -77,6 +77,18 @@
           (check (s32vector-ref buf 1) => 17)  ;; "o"
           (check (s32vector-ref buf 2) => 13)  ;; "k"
           (check (s32vector-ref buf 3) => 29)) ;; ":"
+        ;; 1b. Seam C2 x C1: forced-decode PLE burst chunking (`qCap=8, coldPerTok=4 -> L_c=2`):
+        (let-values (((chunks end-s hit-eos?) (dfa-jump-forward-subwaves! dfa tok V 0 16 8 4)))
+          (check (length chunks) => 2)
+          (check end-s => 4)
+          (check hit-eos? => #f)
+          (check (s32vector-length (car chunks)) => 2)
+          (check (s32vector-ref (car chunks) 0) => 1)
+          (check (s32vector-ref (car chunks) 1) => 17)
+          (check (s32vector-length (cadr chunks)) => 2)
+          (check (s32vector-ref (cadr chunks) 0) => 13)
+          (check (s32vector-ref (cadr chunks) 1) => 29))
+        (check (dfa-jump-forward-spec-drafts! dfa tok V 0 16 buf 8 4) => 2)
         ;; 2. State 4 is ambiguous (out_degree == 2: "a"=3, "b"=4) -> fail-closed k=0:
         (let-values (((k end-s hit-eos?) (dfa-jump-forward-span! dfa tok V 4 16 buf)))
           (check k => 0)

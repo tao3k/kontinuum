@@ -26,6 +26,10 @@
         attach-req-ascent-think-stream!
         detach-req-ascent-think-stream!
         lookup-req-ascent-think-stream
+        ascent-think-set-frontier!
+        ascent-think-advance-floors!
+        ascent-think-unified-rewind-floor
+        ascent-think-request-rewind!
         ascent-think-observe-live-piece!
         ascent-think-observe-live-token!
         ascent-think-stage-forced-drafts!
@@ -56,7 +60,14 @@
    (pending-comp        :- :object)
    (forced-inject-toks  :- :list)
    (rewind-requested?   :- :boolean)
-   (last-verdict        :- :object))
+   (last-verdict        :- :object)
+   ;; C5 x C7 x C8 formal invariants (CALM frontier, opaque frame, immutable floor, rewind rank):
+   (frontier-closed?    :- :boolean)
+   (opaque-frame?       :- :boolean)
+   (sse-flushed-pos     :- :fixnum)
+   (committed-tool-pos  :- :fixnum)
+   (rewinds-used        :- :fixnum)
+   (max-rewinds         :- :fixnum))
   final: #t)
 
 (def (reset-ascent-think-coprocessor-metrics!) => :void
@@ -221,17 +232,74 @@
 
 (def (attach-req-ascent-think-stream! (req-id : :string)
                                       (spec : ascent-think-spec)
-                                      (audit-0ulp? : :boolean := #f))
+                                      (audit-0ulp? : :boolean := #f)
+                                      (max-rewinds : :fixnum := 4))
   => ascent-think-stream
   (let ((st (make-ascent-think-stream
               spec audit-0ulp? #f #f "" '()
-              (make-atomic-fxbox 0) #f #f '() #f #f)))
+              (make-atomic-fxbox 0) #f #f '() #f #f
+              #t #f 0 0 0 (fxmax 0 max-rewinds))))
     (mutex-lock! *at-streams-mu*)
     (unless (hash-get *at-streams* req-id)
       (atomic-fxbox-fetch-add! *at-streams-count* 1 (memory-order release)))
     (hash-put! *at-streams* req-id st)
     (mutex-unlock! *at-streams-mu*)
     st))
+
+;; C7 x C5 CALM & opaque-frame (`desc.isTop`) control:
+;; Plane B non-monotone early `</think>` closure fires ONLY when `frontier-closed? == #t`
+;; and `opaque-frame? == #f` (`EscapeVelocityComposition.lean` Seam C7 x C5).
+(def (ascent-think-set-frontier! (req-id : :string)
+                                 (frontier-closed? : :boolean)
+                                 (opaque-frame? : :boolean := #f)) => :boolean
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      #f
+      (using (s st :- ascent-think-stream)
+        (set! s.frontier-closed? frontier-closed?)
+        (set! s.opaque-frame? opaque-frame?)
+        #t))))
+
+;; C5 x C8 Unified Immutable Rewind Floor (`max(sseFlushed, maxCommittedToolPos)`):
+;; monotonically advances both floors so external tool writes buffered inside `<think>`
+;; prior to SSE flush are NEVER replayed on rewind.
+(def (ascent-think-advance-floors! (req-id : :string)
+                                   (sse-pos : :fixnum)
+                                   (tool-pos : :fixnum)) => :fixnum
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      0
+      (using (s st :- ascent-think-stream)
+        (when (fx> sse-pos s.sse-flushed-pos)
+          (set! s.sse-flushed-pos sse-pos))
+        (when (fx> tool-pos s.committed-tool-pos)
+          (set! s.committed-tool-pos tool-pos))
+        (fxmax s.sse-flushed-pos s.committed-tool-pos)))))
+
+(def (ascent-think-unified-rewind-floor (req-id : :string)) => :fixnum
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      0
+      (using (s st :- ascent-think-stream)
+        (fxmax s.sse-flushed-pos s.committed-tool-pos)))))
+
+;; C5 x C8 Checked Surgical Rewind Request:
+;; Enforces `p_min >= max(sseFlushed, maxCommittedToolPos)` AND C8 ranking function
+;; `maxRewinds - bRewinds > 0`. Fails closed to `'unresolved` if violated.
+(def (ascent-think-request-rewind! (req-id : :string) (target-pos : :fixnum)) => :symbol
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      'none
+      (using (s st :- ascent-think-stream)
+        (let ((floor (fxmax s.sse-flushed-pos s.committed-tool-pos)))
+          (cond
+           ((fx< target-pos floor) 'unresolved)
+           ((fx>= s.rewinds-used s.max-rewinds) 'unresolved)
+           (else
+            (set! s.rewinds-used (fx+ s.rewinds-used 1))
+            (set! s.rewind-requested? #t)
+            (atomic-fxbox-fetch-add! *at-live-rewinds* 1 (memory-order relaxed))
+            'rewind-admitted)))))))
 
 (def (detach-req-ascent-think-stream! (req-id : :string)) => :void
   (when (fx> (atomic-fxbox-ref *at-streams-count* (memory-order acquire)) 0)
@@ -258,20 +326,28 @@
     (set! s.last-verdict vd)
     (cond
      ((eq? v.action 'short-circuit-think)
-      (set! s.closed? #t)
-      (set! s.in-think? #f)
-      (atomic-fxbox-fetch-add! *at-live-injects* 1 (memory-order relaxed))
-      (when (and (procedure? encode-fn) (fx> (string-length v.conclusion-text) 0))
-        (let ((tvec (encode-fn v.conclusion-text)))
-          (when (and (vector? tvec) (fx> (vector-length tvec) 0))
-            (set! s.forced-inject-toks (vector->list tvec)))))
-      (ascent-think-dispatch-effect! 'ascent-subgoal-solved vd (lambda () vd))
-      'short-circuit-think)
+      ;; CALM + C7 x C5 guard: never close non-monotone `<think>` early while frontier is open or frame is opaque (`isTop`).
+      (if (or (not s.frontier-closed?) s.opaque-frame?)
+        'frontier-open-deferred
+        (begin
+          (set! s.closed? #t)
+          (set! s.in-think? #f)
+          (atomic-fxbox-fetch-add! *at-live-injects* 1 (memory-order relaxed))
+          (when (and (procedure? encode-fn) (fx> (string-length v.conclusion-text) 0))
+            (let ((tvec (encode-fn v.conclusion-text)))
+              (when (and (vector? tvec) (fx> (vector-length tvec) 0))
+                (set! s.forced-inject-toks (vector->list tvec)))))
+          (ascent-think-dispatch-effect! 'ascent-subgoal-solved vd (lambda () vd))
+          'short-circuit-think)))
      ((eq? v.action 'early-rewind-contradiction)
-      (set! s.rewind-requested? #t)
-      (atomic-fxbox-fetch-add! *at-live-rewinds* 1 (memory-order relaxed))
-      (ascent-think-dispatch-effect! 'ascent-contradiction vd (lambda () vd))
-      'early-rewind-contradiction)
+      (if (fx>= s.rewinds-used s.max-rewinds)
+        'unresolved
+        (begin
+          (set! s.rewinds-used (fx+ s.rewinds-used 1))
+          (set! s.rewind-requested? #t)
+          (atomic-fxbox-fetch-add! *at-live-rewinds* 1 (memory-order relaxed))
+          (ascent-think-dispatch-effect! 'ascent-contradiction vd (lambda () vd))
+          'early-rewind-contradiction)))
      (else v.action))))
 
 (def (%harvest-ready-stream-verdict! (st : ascent-think-stream) encode-fn) => :symbol

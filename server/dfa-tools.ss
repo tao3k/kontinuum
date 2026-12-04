@@ -30,7 +30,9 @@
         apply-dfa-to-step-bitset!
         advance-req-dfa!
         dfa-state-allowed-tokens
+        dfa-ple-safe-max-span
         dfa-jump-forward-span!
+        dfa-jump-forward-subwaves!
         dfa-jump-forward-spec-drafts!
         req-dfa-meta-alist
         attach-dfa-meta!
@@ -72,6 +74,18 @@
     -1
     (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size state max-k out-s32)))
 
+;;; C2 x C1 Forced-Decode PLE Burst Chunking (`EscapeVelocityComposition.lean` Seam C2 x C1):
+;;; Bounds forced-span chunk length `L_c <= floor(PREFETCH_Q_CAP / coldPerTok)` so cold PLE
+;;; bursts remain within the Lane-B prefetch queue while keeping `L_c >= 1`.
+(def (dfa-ple-safe-max-span (req-max-len : :fixnum)
+                            (prefetch-q-cap : :fixnum)
+                            (cold-per-tok : :fixnum))
+  => :fixnum
+  (let* ((base (fxmin 63 (fxmax 0 req-max-len))))
+    (if (or (fx<= base 0) (fx<= prefetch-q-cap 0) (fx<= cold-per-tok 0))
+      base
+      (fxmin base (fxmax 1 (fxquotient prefetch-q-cap cold-per-tok))))))
+
 ;;; ADR-0073 Plane A: Active Byte-DFA Deterministic Jump-Forward (0-ULP exact).
 ;;; Greedily collects up to `max-len` (<= 63) consecutive uniquely-forced tokens
 ;;; (`out_degree == 1`), returning `(values count end-state hit-eos?)`.
@@ -87,20 +101,51 @@
                    0)))
       (values k (s32vector-ref meta 0) (not (fx= (s32vector-ref meta 1) 0))))))
 
+;;; C2 x C1 Forced-Decode Sub-Wave Chunker (`EscapeVelocityComposition.lean` Seam C2 x C1):
+;;; Splits a uniquely-forced DFA span (total length <= `max-total`) into bounded sub-wave
+;;; vectors each of length `L_c <= floor(prefetch-q-cap / cold-per-tok)` so cold PLE bursts
+;;; never overflow the Lane-B prefetch queue. Returns `(values chunks end-state hit-eos?)`.
+(def (dfa-jump-forward-subwaves! dfa tok (vocab-size : :fixnum)
+                                 (state : :fixnum) (max-total : :fixnum)
+                                 (prefetch-q-cap : :fixnum)
+                                 (cold-per-tok : :fixnum))
+  (let* ((lim (fxmin 63 (fxmax 0 max-total)))
+         (chunk-cap (dfa-ple-safe-max-span lim prefetch-q-cap cold-per-tok)))
+    (if (or (fx<= lim 0) (fx<= chunk-cap 0))
+      (values '() state #f)
+      (let ((tmp (make-s32vector lim 0)))
+        (let-values (((k end-s hit-eos?)
+                      (dfa-jump-forward-span! dfa tok vocab-size state lim tmp)))
+          (let ((non-eos (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+            (let lp ((off 0) (acc '()))
+              (if (fx>= off non-eos)
+                (values (reverse acc) end-s hit-eos?)
+                (let* ((take (fxmin chunk-cap (fx- non-eos off)))
+                       (sub  (make-s32vector take 0)))
+                  (let cp ((i 0))
+                    (when (fx< i take)
+                      (s32vector-set! sub i (s32vector-ref tmp (fx+ off i)))
+                      (cp (fx+ i 1))))
+                  (lp (fx+ off take) (cons sub acc)))))))))))
+
 ;;; ADR-0073 Plane A: Return exact count `dlen` of non-EOS forced draft tokens
 ;;; (`100%` guaranteed acceptance under Byte-DFA contract) for `SpecFrontier` /
-;;; `spec-batch` coalesced AMX verification.
+;;; `spec-batch` coalesced AMX verification, optionally bounded by C2 x C1 PLE
+;;; burst chunking (`L_c <= floor(prefetch-q-cap / cold-per-tok)`).
 (def (dfa-jump-forward-spec-drafts! dfa tok (vocab-size : :fixnum)
                                     (state : :fixnum) (max-w : :fixnum)
-                                    (out-s32 : :s32vector))
+                                    (out-s32 : :s32vector)
+                                    (prefetch-q-cap : :fixnum := 0)
+                                    (cold-per-tok : :fixnum := 0))
   => :fixnum
-  (let-values (((k _end-s hit-eos?)
-                (dfa-jump-forward-span! dfa tok vocab-size state max-w out-s32)))
-    (let ((dlen (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
-      (when (fx> dlen 0)
-        (atomic-fxbox-fetch-add! %dfa-jump-forward-waves-cnt 1 (memory-order relaxed))
-        (atomic-fxbox-fetch-add! %dfa-jump-forward-tokens-cnt dlen (memory-order relaxed)))
-      dlen)))
+  (let ((eff-w (dfa-ple-safe-max-span max-w prefetch-q-cap cold-per-tok)))
+    (let-values (((k _end-s hit-eos?)
+                  (dfa-jump-forward-span! dfa tok vocab-size state eff-w out-s32)))
+      (let ((dlen (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+        (when (fx> dlen 0)
+          (atomic-fxbox-fetch-add! %dfa-jump-forward-waves-cnt 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! %dfa-jump-forward-tokens-cnt dlen (memory-order relaxed)))
+        dlen))))
 
 ;;; Persistent-pool True-SMP lock-free shared-DFA multi-state pre-compilation.
 ;;; Compiles all cold states listed in `states-vec` on ONE shared `kont_dfa_t*`

@@ -79,6 +79,25 @@ typedef struct kont_qwen4_model kont_qwen4_model_t;
 kont_qwen4_model_t *kont_qwen4_model_create_synthetic(const kont_qwen4_config_t *cfg,
                                                       uint64_t seed);
 
+typedef int32_t (*kont_qwen4_weight_visit_fn)(void *ctx, const char *name,
+                                              float *data, uint32_t rank,
+                                              const uint32_t shape[3]);
+
+/* Construct a `qwen4_moe` model by populating weights via `fill_fn` and
+ * attaching an external zero-copy mmap PLE table + cleanup hook (invoked on
+ * `kont_qwen4_model_destroy`; not invoked on creation failure). */
+kont_qwen4_model_t *kont_qwen4_model_create_from_loader(
+    const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn, void *ctx,
+    const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows,
+    uint64_t ple_hot_cap_bytes, int ple_mmap_fd,
+    void *loader_owned, void (*loader_cleanup)(void *));
+
+int32_t kont_qwen4_model_visit_weights(kont_qwen4_model_t *model,
+                                       kont_qwen4_weight_visit_fn visit_fn, void *ctx);
+
+int32_t kont_qwen4_model_ple_backing(const kont_qwen4_model_t *model,
+                                     const uint16_t **out_bf16, uint64_t *out_rows);
+
 void kont_qwen4_model_destroy(kont_qwen4_model_t *model);
 
 const kont_qwen4_config_t *kont_qwen4_model_config(const kont_qwen4_model_t *model);
@@ -112,7 +131,13 @@ int32_t kont_qwen4_session_rewind(kont_qwen4_session_t *sess,
 int32_t kont_qwen4_session_rewind_to(kont_qwen4_session_t *sess,
                                      const kont_qwen4_session_t *snap);
 
+/* C3 x C8 straddling-block rewind demotion: validates `p_min <= pos`, sets
+ * `pos = p_min`, and retains QSA compressed blocks strictly for `blockId < p_min / 4`
+ * (dropping any straddling block so `p_min % 4` tokens stay uncompressed tail). */
+int32_t kont_qwen4_session_rewind_pos(kont_qwen4_session_t *sess, uint32_t p_min);
+
 uint32_t kont_qwen4_session_pos(const kont_qwen4_session_t *sess);
+uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *sess);
 
 /* =========================================================================
  * 4. End-to-End Forward, Batched Decode, Native MTP + PLE Prefetch & Verify

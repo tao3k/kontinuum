@@ -447,6 +447,21 @@
     (let ((compile-one
            (lambda (m extra-gsc)
              (displayln "... compile " m)
+             ;; Invalidate any stale `.bundle-obj` for `m` so a subsequent rebundle
+             ;; never links an older `.o` ahead of the updated disk override!
+             (let* ((bdir (path-expand (string-append ".bundle-obj/tao3k/kontinuum/" (path-directory m)) libdir))
+                    (stem (path-strip-directory m))
+                    (slen (string-length stem)))
+               (when (and (file-exists? bdir) (eq? (file-type bdir) 'directory))
+                 (for-each
+                   (lambda (f)
+                     (let ((flen (string-length f)))
+                       (when (and (>= flen (+ slen 1))
+                                  (string=? (substring f 0 slen) stem)
+                                  (let ((ch (string-ref f slen)))
+                                    (or (char=? ch #\.) (char=? ch #\~))))
+                         (with-catch void (lambda () (delete-file (string-append bdir "/" f)))))))
+                   (directory-files bdir))))
              (let ((srcpath (path-expand (string-append m ".ss") srcdir)))
                (compile-module
                 srcpath

@@ -19,6 +19,7 @@
         ascent-think-dispatch-effect!
         ascent-deduce-think-state
         ascent-decide-from-receipts
+        ascent-use-dred-incremental?
         ascent-think-step-with-effects!
         *at-probes*
         *at-short-circuits*
@@ -347,6 +348,18 @@
      (else
       (atomic-fxbox-fetch-add! *at-receipt-ambig* 1 (memory-order relaxed))
       'ambiguous))))
+
+;;; C9b Adaptive DRed vs Batch `lfp` Crossover (`ArchitecturalGainBounds.lean` Thm 5):
+;;; Use incremental DRed over-deletion + re-derivation iff `2 * |A| + c_track < |E|`;
+;;; fall back to fresh batch `lfp` on high-churn retractions (`2 * |A| >= |E|`).
+(def (ascent-use-dred-incremental? (affected : :fixnum)
+                                   (c-track : :fixnum)
+                                   (total-edges : :fixnum))
+  => :boolean
+  (and (fx>= affected 0)
+       (fx>= c-track 0)
+       (fx> total-edges 0)
+       (fx< (fx+ (fx* 2 affected) c-track) total-edges)))
 
 ;;; Execute one Lane-B Ascent probe and dispatch algebraic effects
 ;;; (`'ascent-subgoal-solved` or `'ascent-contradiction`) via the injected handler.

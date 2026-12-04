@@ -21,7 +21,8 @@
         :tao3k/kontinuum/compiler/abi/gpu-dsl
         "./msl-staging.ss"
         "./cross-backend-ast.ss"
-        "./shader-bundle-core.ss")
+        "./shader-bundle-core.ss"
+        "./c4-tile.ss")
 
 (export stage-msl-qwen4-rmsnorm-zc
         stage-msl-qwen4-hc-pre-mix
@@ -410,11 +411,7 @@
     (stage-msl-qwen4-ple-gather-bf16)))
 
 (def (emit-qwen4-moe-bundle)
-  (assemble-metal-shader-bundle
-    (list
-      (cons (stage-msl-qwen4-rmsnorm-zc)         "kont_msl_qwen4_rmsnorm_zc_f32")
-      (cons (stage-msl-qwen4-hc-pre-mix)         "kont_msl_qwen4_hc_pre_mix_f32")
-      (cons (stage-msl-qwen4-hc-post-inject)     "kont_msl_qwen4_hc_post_inject_f32")
-      (cons (stage-msl-qwen4-qsa-compress-block) "kont_msl_qwen4_qsa_compress_block_f32")
-      (cons (stage-msl-qwen4-qsa-index-score)    "kont_msl_qwen4_qsa_index_score_f32")
-      (cons (stage-msl-qwen4-ple-gather-bf16)    "kont_msl_qwen4_ple_gather_bf16_f32"))))
+  (let ((ks (stage-msl-qwen4-moe-suite)))
+    (c4-tile-certify-kernel-suite! "qwen4_moe" ks +qwen4-max-sram-bytes+)
+    (assemble-metal-shader-bundle
+      (map (lambda (k) (cons k (staged-msl-kernel-fn-name k))) ks))))

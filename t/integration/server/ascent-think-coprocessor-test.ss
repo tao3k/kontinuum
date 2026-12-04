@@ -18,7 +18,9 @@
         :std/sync/completion
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/reasoning/ascent-think/objects
-        :tao3k/kontinuum/server/draft-provider)
+        :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/moe-strata-cache
+        :tao3k/kontinuum/server/dfa-tools)
 
 (export ascent-think-coprocessor-test)
 
@@ -233,4 +235,48 @@
           (check fired? => #f))
         (let ((tel (ascent-think-coprocessor-telemetry)))
           (check (hash-get tel "frontier_blocks") => 2)
-          (check (hash-get tel "rewind_budget_exhausted") => 1))))))
+          (check (hash-get tel "rewind_budget_exhausted") => 1))))
+
+    (test-case "C1/C2/C5/C6/C7/C8/C9b formal contract enforcement across Reasoning & Strata"
+      ;; C6: 60-bit unboxed fixnum residency word (no 16-bit ABA wrap across 65535 -> 65536 -> 1000000)
+      (let ((w0 (strata-pack-word 1 3 0))
+            (wh (strata-pack-word 1 3 65535))
+            (wn (strata-pack-word 1 3 65536))
+            (w1m (strata-pack-word 2 16383 1000000)))
+        (check (strata-word-epoch wh) => 65535)
+        (check (strata-word-epoch wn) => 65536)
+        (check (fx> wn wh) => #t)
+        (check (not (fx= wn w0)) => #t)
+        (check (strata-word-tier w1m) => 2)
+        (check (strata-word-pins w1m) => 16383)
+        (check (strata-word-epoch w1m) => 1000000))
+      ;; C6 strict '>' dual-epoch reclamation (rejects == off-by-one!)
+      (check (moe-strata-dual-epoch-reclaim-ok? 2 2 1) => #t)
+      (check (moe-strata-dual-epoch-reclaim-ok? 1 2 1) => #f)
+      (check (moe-strata-dual-epoch-reclaim-ok? 2 1 1) => #f)
+      ;; C1 MoE DRAM break-even & C2xC1 PLE burst chunking
+      (check (moe-spec-window-admissible? 16 4 8 1000 100 0) => #t)
+      (check (moe-spec-window-admissible? 221 8 8 1000 100 0) => #f)
+      (check (dfa-ple-safe-max-span 63 16 4) => 4)
+      (check (dfa-ple-safe-max-span 2 16 4) => 2)
+      ;; C9b adaptive DRed vs batch crossover
+      (check (ascent-use-dred-incremental? 10 5 100) => #t)
+      (check (ascent-use-dred-incremental? 50 0 100) => #f)
+      ;; C5 x C7 x C8 CALM frontier deferral, opaque-frame guard, unified rewind floor & rank cap
+      (let ((rid "req-c5-c7-c8")
+            (spec (make-ascent-think-spec
+                    '() '((a b)) '() '((x b ok)))))
+        (attach-req-ascent-think-stream! rid spec #f 2)
+        (ascent-think-set-frontier! rid #f #f)
+        (check (ascent-think-observe-live-piece! rid "<think> fact(x, a, ok)" #f)
+               => 'frontier-open-deferred)
+        (ascent-think-set-frontier! rid #t #t)
+        (check (ascent-think-observe-live-piece! rid " fact(x, a, ok)" #f)
+               => 'frontier-open-deferred)
+        (ascent-think-advance-floors! rid 12 20)
+        (check (ascent-think-unified-rewind-floor rid) => 20)
+        (check (ascent-think-request-rewind! rid 15) => 'unresolved)
+        (check (ascent-think-request-rewind! rid 20) => 'rewind-admitted)
+        (check (ascent-think-request-rewind! rid 25) => 'rewind-admitted)
+        (check (ascent-think-request-rewind! rid 25) => 'unresolved)
+        (detach-req-ascent-think-stream! rid)))))

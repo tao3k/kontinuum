@@ -20,7 +20,10 @@
         :tao3k/kontinuum/server/effect-handlers)
 
 (export +strata-cold+ +strata-warm+ +strata-hot+
+        +strata-max-pins+ +strata-epoch-mask+
         strata-pack-word strata-word-tier strata-word-pins strata-word-epoch
+        moe-strata-dual-epoch-reclaim-ok?
+        moe-spec-window-admissible?
         moe-strata-table create-moe-strata-table
         moe-strata-pin-lookahead!
         moe-strata-unpin-lookahead!
@@ -46,27 +49,46 @@
 (def +strata-cold+ 0)
 (def +strata-warm+ 1)
 (def +strata-hot+  2)
+(def +strata-max-pins+   #x3FFF)       ;; 16383 (14-bit pin width, C1 x C6)
+(def +strata-epoch-mask+ #xFFFFFFFFFFF) ;; 44-bit unboxed Gambit fixnum epoch (60-bit word total)
 
-;; Exact SRFI-230 unboxed atomic fixnum residency word (C6 ABA-hardened):
-;; Fits tightly in Gambit 64-bit non-negative tagged fixnum (60 value bits):
+;; C6 Repaired 60-bit unboxed SRFI-230 atomic fixnum residency word
+;; (eliminates CBMC `MUTANT_UINT16_EPOCH_WRAP_ABA` at 65535 -> 0 while
+;; staying strictly unboxed inside 64-bit Gambit fixnums):
 ;;   bits [0..1]   : tier  (0..2)
 ;;   bits [2..15]  : pins  (0..16383)
-;;   bits [16..59] : epoch (0..2^44 - 1 = #xFFFFFFFFFFF; eliminates 16-bit 65536 ABA wrap!)
-(def +strata-epoch-mask+ #xFFFFFFFFFFF)
-
+;;   bits [16..59] : epoch (0..17,592,186,044,415)
 (def (strata-pack-word (tier : :fixnum) (pins : :fixnum) (epoch : :fixnum)) => :fixnum
   (fxior (fxand tier 3)
-         (fxarithmetic-shift-left (fxand pins #x3FFF) 2)
+         (fxarithmetic-shift-left (fxand pins +strata-max-pins+) 2)
          (fxarithmetic-shift-left (fxand epoch +strata-epoch-mask+) 16)))
 
 (def (strata-word-tier (w : :fixnum)) => :fixnum
   (fxand w 3))
 
 (def (strata-word-pins (w : :fixnum)) => :fixnum
-  (fxand (fxarithmetic-shift-right w 2) #x3FFF))
+  (fxand (fxarithmetic-shift-right w 2) +strata-max-pins+))
 
 (def (strata-word-epoch (w : :fixnum)) => :fixnum
   (fxand (fxarithmetic-shift-right w 16) +strata-epoch-mask+))
+;; C6 Strict Dual-Quiescent Reclamation predicate (`srfi230-dual-epoch-qsbr` M3):
+;; reclamation requires strict `>` against BOTH CPU Gambit-SMP safepoint AND GPU fence.
+(def (moe-strata-dual-epoch-reclaim-ok? (cpu-safe-ep : :fixnum)
+                                        (gpu-fence-ep : :fixnum)
+                                        (retire-ep : :fixnum))
+  => :boolean
+  (and (fx> cpu-safe-ep retire-ep)
+       (fx> gpu-fence-ep retire-ep)))
+
+;; C1 MoE Speculative Window DRAM Break-Even Gate (`MoeSpecWindowPhaseTransition.lean` Thm 4):
+;; admissible iff `bS + U * bE + bDraft < A * (bS + k * bE)` with `A > 0`.
+(def (moe-spec-window-admissible? (u-uniq : :integer) (accepted : :integer)
+                                  (k-active : :integer) (b-shared : :integer)
+                                  (b-expert : :integer) (b-draft : :integer))
+  => :boolean
+  (and (> accepted 0)
+       (< (+ b-shared (* u-uniq b-expert) b-draft)
+          (* accepted (+ b-shared (* k-active b-expert))))))
 
 (def (strata-cas-ok? box (exp : :fixnum) (des : :fixnum)) => :boolean
   (fx= (atomic-fxbox-compare-and-swap! box exp des (memory-order acquire-release)) exp))
@@ -121,7 +143,7 @@
   (let* ((ents  (moe-strata-table-entries t))
          (total (vector-length ents))
          (best-idx -1)
-         (best-ep  0)
+         (best-ep  +strata-epoch-mask+)
          (best-w   0))
     (let lp ((i 0))
       (when (fx< i total)

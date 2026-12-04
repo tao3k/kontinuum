@@ -30,7 +30,7 @@ generate-metal-shaders: prepare-store
     if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
     root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
     mkdir -p "$gen_dir"; \
-    common_deps="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
+    common_deps="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
     group_stale() { \
       local grp="$1" outs="$2" deps="$3"; \
       local stamp="$gen_dir/.group-${grp}.stamp"; \
@@ -44,7 +44,7 @@ generate-metal-shaders: prepare-store
     need_groups=""; \
     if group_stale ptq1 \
       "$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_s20_pretrans.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h $gen_dir/shaders_ptq1_b1_fast.gen.h $gen_dir/shaders_ptq1_fast.gen.h $gen_dir/shaders_ptq1_amx.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-ptq1.ss $root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss $root/kernel/tile-pipeline/ptq1-s20-pretrans-ast.ss $root/kernel/tile-pipeline/ptq1-amx-ast.ss $root/kernel/tile-pipeline/ptq1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-strict-ast.ss $root/kernel/tile-pipeline/ptq1-b1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-alg-ast.ss $root/kernel/tile-pipeline/ptq1-amx-bk128-ast.ss $root/kernel/tile-pipeline/looped-depth-ast.ss $root/kernel/tile-pipeline/ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-27b-ast.ss $root/kernel/tile-pipeline/q2t-bm8-ast.ss $root/kernel/tile-pipeline/msl-staging.ss $root/kernel/tile-pipeline/msl-staging-fwht.ss $root/kernel/tile-pipeline/qwen35-ops-ast.ss"; then \
+      "$root/kernel/tile-pipeline/shader-bundles-ptq1.ss $root/kernel/tile-pipeline/ptq1-s18-roofline-ast.ss $root/kernel/tile-pipeline/ptq1-s20-pretrans-ast.ss $root/kernel/tile-pipeline/ptq1-amx-ast.ss $root/kernel/tile-pipeline/ptq1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-strict-ast.ss $root/kernel/tile-pipeline/ptq1-b1-fast-ast.ss $root/kernel/tile-pipeline/ptq1-alg-ast.ss $root/kernel/tile-pipeline/ptq1-amx-bk128-ast.ss $root/kernel/tile-pipeline/looped-depth-ast.ss $root/kernel/tile-pipeline/ssm-ast.ss $root/kernel/tile-pipeline/ssm-ast-ops.ss $root/kernel/tile-pipeline/hybrid-ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-27b-ast.ss $root/kernel/tile-pipeline/q2t-bm8-ast.ss $root/kernel/tile-pipeline/msl-staging.ss $root/kernel/tile-pipeline/msl-staging-fwht.ss $root/kernel/tile-pipeline/qwen35-ops-ast.ss"; then \
       need_groups="${need_groups}ptq1"$'\n'; \
     fi; \
     if group_stale core \
@@ -64,7 +64,7 @@ generate-metal-shaders: prepare-store
     fi; \
     if group_stale mla \
       "$gen_dir/shaders_mla_moe.gen.h $gen_dir/shaders_moe_router.gen.h $gen_dir/shaders_mla_amx.gen.h $gen_dir/shaders_moe_fused.gen.h $gen_dir/shaders_qwen4_moe.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen4-moe-ast.ss"; then \
+      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen4-moe-ast.ss $root/kernel/tile-pipeline/c4-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss"; then \
       need_groups="${need_groups}mla"$'\n'; \
     fi; \
     if [ -n "$(printf '%s' "$need_groups" | sed '/^$/d')" ]; then \

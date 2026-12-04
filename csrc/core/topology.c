@@ -361,4 +361,5 @@ void kont_metal_rollback_psos(void) {}
 uint64_t kont_metal_generated_shader_digest(const char *family_name) { (void)family_name; return 0u; }
 uint64_t kont_metal_qwen4_moe_active_digest(void) { return 0u; }
 int32_t  kont_verify_qwen4_moe_metal_0ulp(void) { return 0; }
+int32_t  kont_verify_qwen4_moe_metal_fused_step_0ulp(void) { return 0; }
 #endif

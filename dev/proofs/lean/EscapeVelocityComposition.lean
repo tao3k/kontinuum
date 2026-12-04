@@ -427,4 +427,35 @@ theorem seam_leanpoo_c4_prefix_vs_bpe_boundary :
     refine ⟨tail.flatMap tokReg, ?_⟩
     rw [hroot, List.flatMap_append]
 
+/-! ### 8. Seam `C6 x Gambit-SMP`: 60-Bit Unboxed Fixnum Residency Word (`tier:2 | pins:14 | epoch:44`)
+
+    CBMC (`srfi230-dual-epoch-qsbr-pso/harness.c`) proves C11 `uint64_t` `tier:2 | pins:14 | epoch:48`.
+    In 64-bit Gambit-SMP Scheme, signed unboxed fixnums hold 61 non-negative value bits (`< 2^61`),
+    so packing `epoch` into 44 bits (`2 + 14 + 44 = 60` bits total) guarantees zero heap boxing
+    AND exact field roundtrip bijection across `65535 -> 65536` (zero 16-bit ABA wrap). -/
+
+def packFixnum60 (tier pins epoch : Nat) : Nat :=
+  tier + 4 * pins + 65536 * epoch
+
+/-- Theorem 8 (Seam `C6 x Gambit-SMP` 60-Bit Unboxed Fixnum Packing & Zero-ABA Wrap):
+      1. Exact bijection for all `tier < 4`, `pins < 16384`, `epoch < 2^44`, with packed word
+         strictly `< 2^60` (fits inside a 61-bit signed Gambit fixnum with zero boxing).
+      2. Strict monotonicity across the legacy 16-bit wrap boundary `65535 -> 65536`
+         (no ABA collision with `epoch = 0`). -/
+theorem gambit_fixnum60_epoch44_no_u16_wrap :
+    (∀ tier pins epoch : Nat,
+        tier < 4 → pins < 16384 → epoch < 2 ^ 44 →
+        packFixnum60 tier pins epoch < 2 ^ 60 ∧
+        packFixnum60 tier pins epoch % 4 = tier ∧
+        (packFixnum60 tier pins epoch / 4) % 16384 = pins ∧
+        packFixnum60 tier pins epoch / 65536 = epoch) ∧
+    (packFixnum60 1 3 65536 / 65536 = 65536 ∧
+     packFixnum60 1 3 65536 > packFixnum60 1 3 65535 ∧
+     packFixnum60 1 3 65536 ≠ packFixnum60 1 3 0) := by
+  constructor
+  · intro tier pins epoch ht hp he
+    unfold packFixnum60
+    omega
+  · decide
+
 end Kontinuum.Challenge.C9Composition

@@ -8,7 +8,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-verify#"
-  (headers "<string.h>" "kont_abi.h" "kont_abi_spec_frontier.h" "kont_qwen4_moe.h" "kont_qwen4_engine.h" "kont_sampler.h" "kont_linear_backend.h" "kont_model_spec.h")
+  (headers "<string.h>" "kont_abi.h" "kont_abi_spec_frontier.h" "kont_qwen4_moe.h" "kont_qwen4_engine.h" "kont_qwen4_loader.h" "kont_sampler.h" "kont_linear_backend.h" "kont_model_spec.h")
   (ptr-types kont_model_t kont_bitset_t kont_tokenizer_t)
   (decls
     "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }"
@@ -178,5 +178,7 @@
     (c-kont-verify-ext-quant-tiled-0ulp     () int32 "kont_verify_ext_quant_tiled_0ulp")
     (c-kont-verify-qwen4-moe-primitives-0ulp () int32 "kont_verify_qwen4_moe_primitives_0ulp")
     (c-kont-verify-qwen4-moe-e2e-0ulp       () int32 "kont_verify_qwen4_moe_e2e_0ulp")
+    (c-kont-verify-qwen4-moe-loader-0ulp    (nonnull-char-string) int32 "kont_verify_qwen4_moe_loader_0ulp")
     (c-kont-verify-qwen4-moe-metal-0ulp     () int32 "kont_verify_qwen4_moe_metal_0ulp")
+    (c-kont-verify-qwen4-moe-metal-fused-step-0ulp () int32 "kont_verify_qwen4_moe_metal_fused_step_0ulp")
     (c-kont-verify-lineage-pool-isolation-and-0ulp (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp")))

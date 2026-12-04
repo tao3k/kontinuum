@@ -315,12 +315,14 @@
                                 (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
                                        ;; Plane B (ADR-0073): Forced `</think>` / verified-conclusion injection span.
                                        (pb-nw (ascent-think-stage-forced-drafts! r.id max-w *shared-draft-buf*))
-                                       ;; Plane A (ADR-0073): 0-ms Byte-DFA Jump-Forward uniquely-forced chain.
+                                       ;; Plane A (ADR-0073 + Seam C2 x C1): 0-ms Byte-DFA Jump-Forward uniquely-forced chain,
+                                       ;; chunked to `L_c <= floor(qCap / coldPerTok)` on hybrid-SSM/PLE models.
+                                       (ple-qcap (if (and s.model (fx= (c-kont-model-state-kind s.model) 2)) 16 0))
                                        (dfa-nw (if (fx> pb-nw 0)
                                                  pb-nw
                                                  (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
                                                    (dfa-jump-forward-spec-drafts!
-                                                     r.dfa s.tok V r.dfa-state max-w *shared-draft-buf*)
+                                                     r.dfa s.tok V r.dfa-state max-w *shared-draft-buf* ple-qcap 4)
                                                    0)))
                                        ;; Plane D (ADR-0073): Native 1-layer `MTPHead` draft projector (`mtp.*`).
                                        (mtp-nw (if (fx> dfa-nw 0)

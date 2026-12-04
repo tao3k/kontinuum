@@ -141,6 +141,26 @@ uint32_t kont_qwen4_ple_strata_prefetch(kont_qwen4_ple_strata_t *s,
                                         const uint64_t *row_idx,
                                         uint32_t n);
 
+/* C1 wave prefetch: deduplicates `row_idx[0..n-1]`, skips already-pinned hot
+ * rows, enforces `issued <= prefetch_q_cap` (setting `*out_throttled = 1`
+ * when cold burst exceeds `prefetch_q_cap`), and issues OS read-ahead only
+ * for admitted deduplicated cold rows. */
+uint32_t kont_qwen4_ple_strata_prefetch_wave(kont_qwen4_ple_strata_t *s,
+                                             const uint64_t *row_idx,
+                                             uint32_t n,
+                                             uint32_t prefetch_q_cap,
+                                             int32_t *out_throttled);
+
+/* C1 (`MoeSpecWindowPhaseTransition.lean`): overflow-safe speculative window
+ * admissibility predicate. Returns 1 iff `A > 0` and
+ * `bS + U * bE + bDraft < A * (bS + k * bE)`, else 0. */
+int32_t kont_qwen4_moe_spec_admissible(uint32_t U,
+                                       uint32_t A,
+                                       uint32_t k,
+                                       uint64_t bS,
+                                       uint64_t bE,
+                                       uint64_t bDraft);
+
 /* Gather 16 PLE rows into `out_f32[16 * head_dim]`, reading from the Zipf hot
  * cache first and otherwise zero-copy decoding BF16->F32 directly from
  * `mmap_base`. Returns 1 on success, 0 on fail-closed bounds/backing error. */
@@ -216,15 +236,16 @@ void kont_qwen4_qsa_compress_block_f32(const float *k_4xD,
                                        float *out_k_bar_D);
 
 /* Select causal KV token indices for QSA sparse attention:
- *   - Scores each candidate complete block g via sum_h ReLU(q_h . k_g) / sqrt(D).
- *   - Pins first `s_sink` + trailing `s_local` complete blocks + top-K remaining
- *     blocks within `block_budget` (sorted strictly ascending for 0-ULP determinism).
- *   - Reserves room inside `max_out` for the incomplete tail
- *     `[4 * G .. valid_len - 1]` so full blocks cap at `(max_out - tail) / 4`
- *     (e.g. `<= 511` full blocks + `<= 3` tail when `max_out = 2048`, per C3
- *     `QsaSparseTreeAttentionSafety.lean`, never dropping the query token).
- *   - Expands each selected block to 4 KV indices and appends the incomplete tail.
- *     Guarantees strict causality (`idx < valid_len`).
+ *   - C9b Dense Bypass: when `valid_len <= block_budget * 4`, bypasses scoring
+ *     and emits `[0 .. valid_len - 1]` (clamped to `max_out`).
+ *   - C3 Thm 3 Tail-Slot Budget Reservation (`QsaSparseTreeAttentionSafety.lean`):
+ *     reserves room inside `max_out` and caps full blocks to `min(block_budget - 1, 511)`
+ *     whenever an incomplete tail `[4 * G .. valid_len - 1]` is present, guaranteeing
+ *     `<= 511` full blocks + `<= 3` tail tokens `<= 2047 < 2048` and never evicting
+ *     the current query token.
+ *   - Scores candidate blocks via sum_h ReLU(q_h . k_g) / sqrt(D), pins
+ *     `s_sink` + `s_local` + top-K (sorted ascending for 0-ULP determinism),
+ *     and appends the uncompressed tail. Guarantees strict causality (`idx < valid_len`).
  * Returns exact count of selected token indices written into `out_tok_indices`. */
 uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD,
                                      const float *k_bars_GxD,
@@ -266,6 +287,7 @@ int32_t kont_verify_qwen4_moe_primitives_0ulp(void);
  * (returns 0 on non-Metal/portable CPU builds). */
 uint64_t kont_metal_qwen4_moe_active_digest(void);
 int32_t  kont_verify_qwen4_moe_metal_0ulp(void);
+int32_t  kont_verify_qwen4_moe_metal_fused_step_0ulp(void);
 
 #ifdef __cplusplus
 }
