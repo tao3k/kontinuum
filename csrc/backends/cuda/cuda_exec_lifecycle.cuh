@@ -88,7 +88,10 @@ static inline void cu_launch_linear_dag(cudaStream_t stream,
     /* POO Kernel Dispatch Table (KDT) + Layer-4 External Linear Provider hook (cuBLASLt / CUTLASS),
      * strictly fail-closed under Audit0ULP when provider lacks 0-ULP certification. */
     const uint32_t fb_lin = kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)
-        ? (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP : (uint32_t)KONT_KSLOT_CU_EXT_LINEAR_PROV;
+        ? ((B >= 17u) ? (uint32_t)KONT_KSLOT_CU_PTQ1_TC_GEMM_32X32
+                      : ((B >= 11u) ? (uint32_t)KONT_KSLOT_CU_PTQ1_TC_GEMM_16X32
+                                    : (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP))
+        : (uint32_t)KONT_KSLOT_CU_EXT_LINEAR_PROV;
     const uint32_t kslot = cu_kdt_select_linear(dt, B, N, deterministic_gemm, fb_lin);
     const kont_linear_ops_t *ext = kont_linear_get_external();
     if (ext && ext->encode_gemm && ext->device_backend == KONT_BACKEND_CUDA &&
@@ -105,12 +108,21 @@ static inline void cu_launch_linear_dag(cudaStream_t stream,
         };
         if (ext->encode_gemm(&desc) == 1) return;
     }
-    if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K) &&
-        (kslot == (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP || kslot == (uint32_t)KONT_KSLOT_GENESIS_0ULP)) {
-        cu_launch_gemm_ptq1_alg_0ulp(stream, A, W, C, B, N, K);
-    } else {
-        cu_launch_matvec(stream, A, W, C, B, N, K, dt, q4_off);
+    if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)) {
+        if (kslot == (uint32_t)KONT_KSLOT_CU_PTQ1_TC_GEMM_32X32) {
+            cu_launch_gemm_ptq1_tc_32x32_0ulp(stream, A, W, C, B, N, K);
+            return;
+        }
+        if (kslot == (uint32_t)KONT_KSLOT_CU_PTQ1_TC_GEMM_16X32) {
+            cu_launch_gemm_ptq1_tc_16x32_0ulp(stream, A, W, C, B, N, K);
+            return;
+        }
+        if (kslot == (uint32_t)KONT_KSLOT_CU_PTQ1_ALG_0ULP || kslot == (uint32_t)KONT_KSLOT_GENESIS_0ULP) {
+            cu_launch_gemm_ptq1_alg_0ulp(stream, A, W, C, B, N, K);
+            return;
+        }
     }
+    cu_launch_matvec(stream, A, W, C, B, N, K, dt, q4_off);
 }
 
 static void cuda_release_slot_locked(kont_cuda_slot_t *slot) {

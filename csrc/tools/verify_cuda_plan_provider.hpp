@@ -157,7 +157,7 @@ static int verify_cuda_plan_bytecode_and_layer4_providers(void) {
      *    proves live dynamic symbol resolution, FastCommodity dispatch, Audit0ULP
      *    fail-closed isolation, and zero-leak unload with CUDA kernel count still 93u. */
     CHECK(kont_provider_plugin_self_test(std::getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);
-    CHECK(kont_registry_kernel_count(KONT_BACKEND_CUDA) == 93u);
+    CHECK(kont_registry_kernel_count(KONT_BACKEND_CUDA) == 95u);
 
     (void)kont_seq_release_all(s_base);
     (void)kont_seq_release_all(s_plan);

@@ -121,6 +121,9 @@ typedef enum {
     KONT_KSLOT_CU_SSM_GDN_Q8_FAST   = 210u,
     KONT_KSLOT_CU_SSM_GDN_F16_FAST  = 211u,
     KONT_KSLOT_CU_SSM_GDN_F32_0ULP  = 212u,
+    /* Stage XIX-2 (ADR-0070): CUDA Ampere/Hopper Raw PTQ1_0 16x32 & 32x32 CLUT Tensor-Core KDT Slots */
+    KONT_KSLOT_CU_PTQ1_TC_GEMM_16X32 = 213u,
+    KONT_KSLOT_CU_PTQ1_TC_GEMM_32X32 = 214u,
     KONT_KSLOT_CPU_SIMD_4BX4N_0ULP  = 301u
 } kont_kernel_slot_id_t;
 

@@ -249,8 +249,8 @@ static int verify_cuda_looped_plan_vm_and_3stage_slicing(void) {
         bc->looped_stage_mode = 0u;
         bc->looped_anchor_buf = NULL; bc->looped_core0_buf = NULL; bc->looped_buf_cap_rows = 0u;
 
-        /* 6e. Stop-Loss #2: CUDA kernel registry count strictly frozen at 93u! */
-        CHECK(kont_registry_kernel_count(KONT_BACKEND_CUDA) == 93u);
+        /* 6e. Stop-Loss #2: CUDA kernel registry count strictly pinned (95u incl. Stage XIX-2 PTQ1 TC 16x32/32x32)! */
+        CHECK(kont_registry_kernel_count(KONT_BACKEND_CUDA) == 95u);
 
         for (uint32_t b = 0u; b < 4u; ++b) (void)kont_seq_release_all(s_b4[b]);
         (void)kont_seq_release_all(s_st2);

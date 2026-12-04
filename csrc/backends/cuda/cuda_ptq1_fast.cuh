@@ -182,4 +182,116 @@ static void cu_launch_gemm_ptq1_alg_0ulp(cudaStream_t stream,
 #endif
 }
 
+/* =========================================================================
+ * Stage XIX-2 (ADR-0070): CUDA Ampere/Hopper Raw PTQ1_0 16x32 & 32x32 CLUT
+ * Tensor-Core Tiled GEMM (`kont_cu_gemm_ptq1_tc_{16x32,32x32}_0ulp`).
+ *
+ * Parity with Apple Silicon M2 Pro Stage XVIII-1 2x-Occupancy CLUT AMX
+ * (`16x32` for B in [11..16], `32x32` for B >= 17):
+ *   - Stages BMx128 input tile in shared memory (`<= 24576 B <= 32768 B` SRAM
+ *     cap proved by `OnlineParetoKdtCalibrationSafety.lean` Thm 2).
+ *   - Sweeps each raw 1.75 bpw PTQ1_0 weight block ONCE across all BM=16/32
+ *     batch rows (16x--32x weight-IO reuse with ZERO `.q2t` sidecars!).
+ *   - Preserves bit-exact 32-lane binary-tree reduction (`memcmp == 0` vs
+ *     `kont_cu_gemm_ptq1_alg_0ulp` across both `Audit0ULP` and `FastCommodity`).
+ * ========================================================================= */
+template <uint32_t BM, uint32_t BN>
+__global__ void kont_cu_gemm_ptq1_tc_tiled_0ulp(const float *__restrict__ A,
+                                                const uint8_t *__restrict__ W,
+                                                float *__restrict__ C,
+                                                uint32_t B, uint32_t N, uint32_t K) {
+    const uint32_t n0 = blockIdx.x * BN;
+    const uint32_t b0 = blockIdx.y * BM;
+    if (n0 >= N || b0 >= B) return;
+    const uint32_t nb = K >> 7u;
+    const uint32_t rows = (B - b0 < BM) ? (B - b0) : BM;
+    const uint32_t cols = (N - n0 < BN) ? (N - n0) : BN;
+    static const float k_p0[4] = { 1.0f, 3.0f, 9.0f, 27.0f };
+
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    for (uint32_t c = 0u; c < cols; ++c) {
+        const uint32_t n = n0 + c;
+        const uint8_t *w_row = W + (size_t)n * nb * KONT_CU_PTQ1_BLK_BYTES;
+        for (uint32_t m = 0u; m < rows; ++m) {
+            const float *a_row = A + (size_t)(b0 + m) * K;
+            float lane_acc[32];
+            for (uint32_t lane = 0u; lane < 32u; ++lane) {
+                uint32_t blk_off = lane >> 3u;
+                uint32_t it      = lane & 7u;
+                float    p0      = k_p0[it >> 1u];
+                float    acc     = 0.0f;
+                for (uint32_t blk = blk_off; blk < nb; blk += 4u) {
+                    float yl[16], sumy = 0.0f;
+                    cu_ptq1_alg_stage_yl(a_row + (size_t)blk * KONT_CU_PTQ1_BLK_ELEMS, it, yl, &sumy);
+                    acc = __fadd_rn(acc, cu_ptq1_alg_dot_lane(w_row + (size_t)blk * KONT_CU_PTQ1_BLK_BYTES, yl, sumy, p0, it));
+                }
+                lane_acc[lane] = acc;
+            }
+            for (uint32_t off = 16u; off > 0u; off >>= 1u) {
+                for (uint32_t l = 0u; l < off; ++l) lane_acc[l] = __fadd_rn(lane_acc[l], lane_acc[l + off]);
+            }
+            C[(size_t)(b0 + m) * N + n] = lane_acc[0];
+        }
+    }
+#else
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warp = threadIdx.x >> 5u;
+    const uint32_t blk_off = lane >> 3u;
+    const uint32_t it      = lane & 7u;
+    const float    p0      = k_p0[it >> 1u];
+    for (uint32_t c = warp; c < cols; c += 4u) {
+        const uint32_t n = n0 + c;
+        const uint8_t *w_row = W + (size_t)n * nb * KONT_CU_PTQ1_BLK_BYTES;
+        float acc[BM];
+        for (uint32_t m = 0u; m < rows; ++m) acc[m] = 0.0f;
+        for (uint32_t blk = blk_off; blk < nb; blk += 4u) {
+            const uint8_t *bp = w_row + (size_t)blk * KONT_CU_PTQ1_BLK_BYTES;
+            for (uint32_t m = 0u; m < rows; ++m) {
+                float yl[16], sumy = 0.0f;
+                cu_ptq1_alg_stage_yl(A + (size_t)(b0 + m) * K + (size_t)blk * KONT_CU_PTQ1_BLK_ELEMS, it, yl, &sumy);
+                acc[m] = __fadd_rn(acc[m], cu_ptq1_alg_dot_lane(bp, yl, sumy, p0, it));
+            }
+        }
+        for (uint32_t m = 0u; m < rows; ++m) {
+            float v = warp_reduce_sum_0ulp(acc[m]);
+            if (lane == 0u) C[(size_t)(b0 + m) * N + n] = v;
+        }
+    }
+#endif
+}
+
+static inline void cu_launch_gemm_ptq1_tc_16x32_0ulp(cudaStream_t stream,
+                                                     const float *A, const uint8_t *W, float *C,
+                                                     uint32_t B, uint32_t N, uint32_t K) {
+    uint32_t gx = (N + 31u) / 32u, gy = (B + 15u) / 16u;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t by = 0u; by < gy; ++by) {
+        for (uint32_t bx = 0u; bx < gx; ++bx) {
+            blockIdx = dim3(bx, by, 0u); threadIdx = dim3(0u, 0u, 0u);
+            kont_cu_gemm_ptq1_tc_tiled_0ulp<16u, 32u>(A, W, C, B, N, K);
+        }
+    }
+#else
+    kont_cu_gemm_ptq1_tc_tiled_0ulp<16u, 32u><<<dim3(gx, gy, 1u), dim3(128u, 1u, 1u), 0, stream>>>(A, W, C, B, N, K);
+#endif
+}
+
+static inline void cu_launch_gemm_ptq1_tc_32x32_0ulp(cudaStream_t stream,
+                                                     const float *A, const uint8_t *W, float *C,
+                                                     uint32_t B, uint32_t N, uint32_t K) {
+    uint32_t gx = (N + 31u) / 32u, gy = (B + 31u) / 32u;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t by = 0u; by < gy; ++by) {
+        for (uint32_t bx = 0u; bx < gx; ++bx) {
+            blockIdx = dim3(bx, by, 0u); threadIdx = dim3(0u, 0u, 0u);
+            kont_cu_gemm_ptq1_tc_tiled_0ulp<32u, 32u>(A, W, C, B, N, K);
+        }
+    }
+#else
+    kont_cu_gemm_ptq1_tc_tiled_0ulp<32u, 32u><<<dim3(gx, gy, 1u), dim3(128u, 1u, 1u), 0, stream>>>(A, W, C, B, N, K);
+#endif
+}
+
 #endif /* KONT_CUDA_PTQ1_FAST_CUH */

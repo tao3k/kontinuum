@@ -450,7 +450,7 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 93u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 95u);
     const char *k_fwht = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
     const char *k_cdh  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
     const char *k_sel  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
@@ -483,6 +483,10 @@ int main(void) {
     const char *k_lmla8 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_MXFP4,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 8);
     CHECK(k_lmla4 && std::strcmp(k_lmla4, "kont_cu_flash_mla_lineage_cow4_0ulp") == 0);
     CHECK(k_lmla8 && std::strcmp(k_lmla8, "kont_cu_flash_mla_lineage_cow8_0ulp") == 0);
+    const char *k_ptq16 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_PTQ1_0, KONT_DTYPE_F16, KONT_DTYPE_F16, 1, 16);
+    const char *k_ptq32 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_PTQ1_0, KONT_DTYPE_F16, KONT_DTYPE_F32, 1, 32);
+    CHECK(k_ptq16 && std::strcmp(k_ptq16, "kont_cu_gemm_ptq1_tc_16x32_0ulp") == 0);
+    CHECK(k_ptq32 && std::strcmp(k_ptq32, "kont_cu_gemm_ptq1_tc_32x32_0ulp") == 0);
     static const kont_dtype_t k_fa_kv[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
     for (int k = 0; k < 3; ++k) {
         const char *k_fg = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_F16,  KONT_DTYPE_F32, k_fa_kv[k], 1, 1);
@@ -654,12 +658,25 @@ int main(void) {
         dummy_dag.flags = KONT_DAG_CUDA_GDN_STATE_Q8;
         CHECK(cu_kdt_select_ssm_state_mode(4u, 4096u, &dummy_dag, 0) == KONT_CU_SSM_STATE_Q8);
         CHECK(cu_kdt_select_ssm_state_mode(4u, 4096u, &dummy_dag, 1) == KONT_CU_SSM_STATE_F32);
+        /* Stage XIX-2: Verify CUDA Raw PTQ1_0 16x32 & 32x32 CLUT Tensor-Core 0-ULP parity vs algebraic baseline */
+        {
+            const uint32_t B32 = 32u, N64 = 64u, K256 = 256u;
+            std::vector<float> A(B32 * K256), C_ref(B32 * N64, 0.0f), C_16(16u * N64, 0.0f), C_32(B32 * N64, 0.0f);
+            std::vector<uint8_t> W((size_t)N64 * (K256 >> 7u) * KONT_CU_PTQ1_BLK_BYTES);
+            for (size_t i = 0u; i < A.size(); ++i) A[i] = ((float)((i * 37u) % 29u) - 14.0f) * 0.05f;
+            for (size_t i = 0u; i < W.size(); ++i) W[i] = (uint8_t)((i * 73u + 19u) & 0xFFu);
+            cu_launch_gemm_ptq1_alg_0ulp(0, A.data(), W.data(), C_ref.data(), B32, N64, K256);
+            cu_launch_gemm_ptq1_tc_16x32_0ulp(0, A.data(), W.data(), C_16.data(), 16u, N64, K256);
+            cu_launch_gemm_ptq1_tc_32x32_0ulp(0, A.data(), W.data(), C_32.data(), B32, N64, K256);
+            CHECK(std::memcmp(C_16.data(), C_ref.data(), 16u * N64 * sizeof(float)) == 0);
+            CHECK(std::memcmp(C_32.data(), C_ref.data(), B32 * N64 * sizeof(float)) == 0);
+        }
         /* Run full CUDA E2E vs CPU with live POO KDT installed (bit-exact parity!) */
         CHECK(verify_cuda_full_engine_e2e_vs_cpu() == 0);
         kont_kernel_dispatch_reset();
     }
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_qwen35_ptq1_self_spec=ok cuda_full_oracle_matrix=ok cuda_kdt=ok)\n",
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=95 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_ptq1_tc_16x32_32x32=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok cuda_looped_plan_vm_3stage=ok cuda_qwen35_ptq1_self_spec=ok cuda_full_oracle_matrix=ok cuda_kdt=ok)\n",
                 info.device_name);
     return 0;
 }

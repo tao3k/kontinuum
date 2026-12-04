@@ -108,6 +108,7 @@
     "server/smp-spec-verify"
     "server/moe-strata-cache"
     "server/dual-slot-pipeline"
+    "server/pareto-kdt-governor"
     "server/self-spec-coalesced"
     "server/spec-batch"
     "server/prefill-coalescer"
