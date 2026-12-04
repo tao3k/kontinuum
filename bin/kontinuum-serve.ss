@@ -45,6 +45,7 @@
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/ascent-think-coprocessor
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/continuation-vm
@@ -319,7 +320,7 @@
 
 (def (main . _args)
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
-         (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+         (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen4-35B-A3B"))
          (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
          (linear-mode-req (or (getenv "KONTINUUM_LINEAR_MODE" #f) "audit"))
          (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
@@ -619,6 +620,7 @@
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (install-live-ascent-think-coprocessor!))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
            (_ (when has-draft-dir?
@@ -631,6 +633,7 @@
                           (fxmax 64 prefill-chunk) draft-k det-flag)
                   (shutdown-default-moe-strata! model)
                   (shutdown-default-dual-slot-pipeline!)
+                  (shutdown-live-ascent-think-coprocessor!)
                   (shutdown-live-pareto-kdt-governor!)
                   (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
                          draft-model-dir))))
@@ -696,6 +699,7 @@
       (shutdown-external-draft!)
       (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
+      (shutdown-live-ascent-think-coprocessor!)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)

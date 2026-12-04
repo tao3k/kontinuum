@@ -1,0 +1,21 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; ADR-0073 Phase 3A Integration Test:
+;;; Verifies live FFI invocation of `Qwen/Qwen4-35B-A3B` (`qwen4_moe`) portable
+;;; C11 primitives: SplitMix64 16-prime PLE n-gram hashing (`seed=1234`, exact
+;;; checkpoint multipliers), stratified cold-strata PLE cache (`hot_bytes <= cap`
+;;; + prefetch + bit-exact BF16->F32 gather), 4-stream Hyper-Connections with
+;;; zero-centered `(1 + w)` Group-RMSNorm, and QSA 4-token compressed-key
+;;; block-average Top-K causal indexer.
+
+(import :std/test
+        :tao3k/kontinuum/csrc/ffi-verify)
+
+(export qwen4-moe-primitives-test)
+
+(def qwen4-moe-primitives-test
+  (test-suite "ADR-0073 Phase 3A: Qwen4-35B-A3B Portable C11 Primitives 0-ULP"
+    (test-case "PLE SplitMix64 + Cold-Strata + 4-Stream Hyper-Connections + QSA Indexer 0-ULP"
+      (check (c-kont-verify-qwen4-moe-primitives-0ulp) => 1))))

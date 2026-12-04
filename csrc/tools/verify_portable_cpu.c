@@ -23,6 +23,7 @@
 #include "kont_linear_backend.h"
 #include "kont_plan_bytecode.h"
 #include "kont_provider_plugin.h"
+#include "kont_qwen4_moe.h"
 #include "kont_sampler.h"
 #include "verify_beyond_polystrata_c11.h"
 
@@ -758,7 +759,8 @@ int main(void) {
     CHECK(kont_verify_spec_frontier_0ulp("cpu") == 1);
     CHECK(kont_verify_spec_frontier_step2_0ulp("cpu") == 1);
     CHECK(kont_verify_spec_frontier_step3_q8_tree_0ulp("cpu") == 1);
+    CHECK(kont_verify_qwen4_moe_primitives_0ulp() == 1);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok moe_strata_lookahead=ok spec_tree_0ulp=ok spec_frontier_s4_0ulp=ok spec_frontier_step2_0ulp=ok spec_frontier_step3_q8_tree_0ulp=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok plan_bytecode=ok layer4_attn_prov=ok provider_plugins=ok moe_strata_lookahead=ok spec_tree_0ulp=ok spec_frontier_s4_0ulp=ok spec_frontier_step2_0ulp=ok spec_frontier_step3_q8_tree_0ulp=ok qwen4_moe_primitives=ok)\n", isa, threads);
     return 0;
 }

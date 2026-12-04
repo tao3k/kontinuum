@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/ascent-think-coprocessor
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch
@@ -273,6 +274,7 @@
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("ascent_scheduler" (ascent-scheduler-metrics))
+            ("ascent_think_coprocessor" (ascent-think-coprocessor-telemetry))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)
             ("gpu_active_union_ms_total" gpu-uni)

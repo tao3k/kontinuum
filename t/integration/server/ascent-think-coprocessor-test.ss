@@ -1,0 +1,140 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; ADR-0073 Phase 2 (Plane B) Integration Test:
+;;;   1. Embedded `:gerbil-ascent` transitive Datalog subgoal closure ->
+;;;      `'short-circuit-think` + SRFI-226 `'ascent-subgoal-solved` effect.
+;;;   2. Contradiction detection -> `'early-rewind-contradiction` + SRFI-226
+;;;      `'ascent-contradiction` abort-effect unwind.
+;;;   3. Fail-closed `Audit0ULP` custody guard (`'custody-audit-blocked`,
+;;;      `Qwen4EscapeVelocitySafety.lean` Thm 8).
+;;;   4. Exact `ContinuationChoiceElimination.lean` 4-cell receipt decision rule
+;;;      across ALL 16 subsets (`8 forced-yes`, `4 forced-no`, `4 ambiguous`) +
+;;;      contradictory receipt detection.
+;;;   5. Supervised True-SMP `:std/actor` Lane-B async probe & clean zero-leak teardown.
+
+(import :std/test
+        :std/sync/completion
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/ascent-think-coprocessor)
+
+(export ascent-think-coprocessor-test)
+
+(def ascent-think-coprocessor-test
+  (test-suite "ADR-0073 Phase 2: Ascent Think Co-Processor & Receipt Choice Elimination"
+
+    (test-case "Transitive Datalog subgoal closure short-circuits <think> and fires SRFI-226 effect"
+      (reset-ascent-think-coprocessor-metrics!)
+      (let* ((spec (make-ascent-think-spec
+                     '((x is_prime true))
+                     '((is_prime is_integer)
+                       (is_integer is_rational)
+                       (is_rational satisfies_contract))
+                     '((is_prime is_composite))
+                     '((x satisfies_contract true))))
+             (fired #f)
+             (ht (make-effect-handler-table
+                   (cons 'ascent-subgoal-solved
+                         (make-tail-effect-handler
+                           (lambda (vd)
+                             (set! fired (ascent-think-verdict-conclusion-text vd))
+                             vd)))))
+             (v (with-effect-handlers ht
+                  (lambda ()
+                    (ascent-think-step-with-effects! spec '() #f)))))
+        (check (ascent-think-verdict-action v) => 'short-circuit-think)
+        (check (length (ascent-think-verdict-solved-goals v)) => 1)
+        (check (fx>= (ascent-think-verdict-derived-count v) 4) => #t)
+        (check (string? fired) => #t)
+        (let* ((suf "</think>")
+               (n (string-length fired))
+               (m (string-length suf)))
+          (check (and (fx>= n m) (string=? (substring fired (fx- n m) n) suf)) => #t))))
+
+    (test-case "Contradiction triggers immediate early-rewind via SRFI-226 abort-effect-handler"
+      (let* ((spec (make-ascent-think-spec
+                     '((x is_prime true))
+                     '((divisible_by_4 is_composite))
+                     '((is_prime is_composite))
+                     '((x satisfies_contract true))))
+             (ht (make-effect-handler-table
+                   (cons 'ascent-contradiction
+                         (make-abort-effect-handler
+                           (lambda (vd)
+                             (list 'aborted-for-rewind
+                                   (ascent-think-verdict-action vd)
+                                   (length (ascent-think-verdict-conflicts vd))))))))
+             (res (with-effect-handlers ht
+                    (lambda ()
+                      ;; Live streamed clause introduces contradiction via implication
+                      (ascent-think-step-with-effects! spec '((x divisible_by_4 true)) #f)
+                      'must-not-reach))))
+        (check (car res) => 'aborted-for-rewind)
+        (check (cadr res) => 'early-rewind-contradiction)
+        (check (fx>= (caddr res) 1) => #t)))
+
+    (test-case "Audit0ULP custody strictly fail-closes Plane B (Qwen4EscapeVelocitySafety Thm 8)"
+      (let* ((spec (make-ascent-think-spec
+                     '((x is_prime true))
+                     '((is_prime satisfies_contract))
+                     '()
+                     '((x satisfies_contract true))))
+             (v (ascent-deduce-think-state spec '() #t)))
+        (check (ascent-think-verdict-action v) => 'custody-audit-blocked)
+        (check (ascent-think-verdict-derived-count v) => 0)
+        (check (ascent-think-verdict-conclusion-text v) => "")))
+
+    (test-case "Exact ContinuationChoiceElimination.lean 4-cell receipt decision across all 16 subsets"
+      ;; Matches `ContinuationChoiceElimination.lean` worked example:
+      ;; Universe = {0, 1, 2, 3}, pos = {{0, 1}}, neg = {{1, 2}}.
+      ;; Effective U = {0, 3}, P_U = {{0}}.
+      ;; Across all 16 subsets Q of {0,1,2,3}:
+      ;;   - Q contains 0               -> 8 forced-yes
+      ;;   - Q disjoint from {0, 3}     -> 4 forced-no ({}, {1}, {2}, {1,2})
+      ;;   - Q has 3 but not 0          -> 4 ambiguous ({3}, {1,3}, {2,3}, {1,2,3})
+      (let ((univ '(0 1 2 3))
+            (pos  '((0 1)))
+            (neg  '((1 2)))
+            (n-yes 0) (n-no 0) (n-amb 0))
+        (let lp ((mask 0))
+          (when (fx< mask 16)
+            (let* ((q (let build ((b 0) (acc '()))
+                        (if (fx>= b 4)
+                          (reverse acc)
+                          (build (fx+ b 1)
+                                 (if (not (fx= (fxand mask (fxarithmetic-shift-left 1 b)) 0))
+                                   (cons b acc)
+                                   acc)))))
+                   (verdict (ascent-decide-from-receipts univ pos neg q)))
+              (cond
+               ((eq? verdict 'forced-yes) (set! n-yes (fx+ n-yes 1)))
+               ((eq? verdict 'forced-no)  (set! n-no  (fx+ n-no  1)))
+               ((eq? verdict 'ambiguous)  (set! n-amb (fx+ n-amb 1)))
+               (else (error "unexpected verdict" verdict))))
+            (lp (fx+ mask 1))))
+        (check n-yes => 8)
+        (check n-no  => 4)
+        (check n-amb => 4)
+        ;; Contradictory receipt: pos={0,1} completely covered by neg={0,1}
+        (check (ascent-decide-from-receipts '(0 1 2) '((0 1)) '((0 1)) '(0))
+               => 'contradictory)))
+
+    (test-case "Supervised Lane-B :std/actor async probe, live lifecycle & zero-leak teardown"
+      (install-live-ascent-think-coprocessor!)
+      (let* ((actor (spawn-ascent-think-coprocessor!))
+             (spec  (make-ascent-think-spec
+                      '((doc_a verified true))
+                      '((verified ready_to_answer))
+                      '()
+                      '((doc_a ready_to_answer true))))
+             (fut   (ascent-think-probe-async actor spec '() #f))
+             (v     (completion-wait! fut))
+             (tel   (ascent-think-coprocessor-telemetry)))
+        (check (ascent-think-verdict-action v) => 'short-circuit-think)
+        (check (hash-get tel "hot_path_wired") => #t)
+        (check (hash-get tel "live_actor") => #t)
+        (check (fx> (hash-get tel "probes") 0) => #t)
+        (check (stop-ascent-think-coprocessor! actor) => 'stopped)
+        (check (shutdown-live-ascent-think-coprocessor!) => 'stopped)
+        (check (hash-get (ascent-think-coprocessor-telemetry) "live_actor") => #f)))))
