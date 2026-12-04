@@ -9,7 +9,7 @@
   model-id: 'hybrid-ssm-simd-lineage-rollback
   spec-file: "dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt"
   adversarial-file: "dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback_adversarial.qnt"
-  invariants: '(invSrfi226PreTailExact
+  invariants: '(invContinuationPreTailExact
                 invSimdLaneOrderMatchesScalar
                 invParallelHeadDisjointNoRace
                 invLineageLayerOffsetExact

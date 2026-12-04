@@ -183,7 +183,7 @@ module continuation_bytedfa_cow_repair {
     stutter,
   }
 
-  run srfi226RepairLifecycleTest = {
+  run continuationRepairLifecycleTest = {
     init
       .then(prefillAndCheckpoint)
       .then(decodeSpeculativeToken(4, 1))

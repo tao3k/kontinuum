@@ -28,6 +28,7 @@
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/continuation-demand-ascent
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch
@@ -49,6 +50,7 @@
 (export build-health-payload
         build-models-payload
         build-metrics-payload
+        apply-fact-update-one!
         apply-server-fact-updates!
         epoch->producer-key
         record-ascent-admission-stats!
@@ -358,9 +360,16 @@
            (mod-raw (json-get obj "modality")) (mod (and (string? mod-raw) mod-raw))
            (sup-raw (json-get obj "supersedes")) (sup (and (string? sup-raw) sup-raw))
            (derivs-raw (json-get obj "derivations")) (derivs (and (list? derivs-raw) derivs-raw))
-           (dfrom-raw (json-get obj "derived_from")) (dfrom (and (list? dfrom-raw) dfrom-raw)))
+           (dfrom-raw (json-get obj "derived_from")) (dfrom (and (list? dfrom-raw) dfrom-raw))
+           (auto-ab? (eq? (json-get obj "auto_abort_continuations") #t)))
       (and (string? fid) (fx> (string-length fid) 0)
-           (fact-store-upsert! s.facts fid valid? price label vt kt vdom kdom mod sup derivs dfrom)))))
+           (let ((resp (fact-store-upsert! s.facts fid valid? price label vt kt vdom kdom mod sup derivs dfrom)))
+             (when (hash-table? resp)
+               (let ((ci (invalidate-continuations-from-fact-response!
+                           (default-continuation-registry) fid resp valid? sup auto-ab?)))
+                 (when ci
+                   (hash-put! resp "continuation_invalidation" ci))))
+             resp)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))
   => :list

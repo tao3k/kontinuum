@@ -17,7 +17,7 @@
      3. `decoupled_ssm_cross_block_spec_rewind_preservation`: retaining `scratch.ssmSlot`
         onto `committed.ssmSlot` after cross-block `fork_prefix` keeps `ssmSlot >= 0`
         and conserves exact refcount (`liveSsmAfter = liveSsmBefore`).
-     4. `srfi226_dynamic_depth_escalation_and_watermark`: any low-margin token
+     4. `continuation_dynamic_depth_escalation_and_watermark`: any low-margin token
         in a `T=1` window rolls back the COW fork with `0` leaked slabs and
         replays at `T=target`, advancing `passWatermark = targetPasses`.
      5. `zero_extra_weight_ram_and_optional_mtp`: draft-free self-speculation and
@@ -133,7 +133,7 @@ theorem decoupled_ssm_cross_block_spec_rewind_preservation
 def dynamicDepthEscalates (minMarginMilli marginThreshMilli : Nat) : Bool :=
   (marginThreshMilli > 0) && (minMarginMilli < marginThreshMilli)
 
-theorem srfi226_dynamic_depth_escalation_and_watermark
+theorem continuation_dynamic_depth_escalation_and_watermark
     (minMarginMilli marginThreshMilli targetPasses : Nat)
     (hTarget : targetPasses = 3)
     (hThresh : marginThreshMilli > 0)

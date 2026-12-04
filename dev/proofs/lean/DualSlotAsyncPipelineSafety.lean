@@ -54,7 +54,7 @@ def unpackPipeEpoch (w : Nat) : Nat := w / 16
     Packing `(st < 8, slot < 2, epoch)` into ONE atomic fixnum word recovers
     every field losslessly, guaranteeing linearizable single-CAS handoffs between
     `Wave-Dispatch-Actor` (Lane-A) and `Prep/Lookahead-Actor` (Lane-B). -/
-theorem srfi230_pipe_word_bijection
+theorem atomic_pipe_word_bijection
     (st slot epoch : Nat) (hs : st < 8) (hl : slot < 2) :
     unpackPipeState (packPipeWord st slot epoch) = st ∧
     unpackPipeSlot  (packPipeWord st slot epoch) = slot ∧

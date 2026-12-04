@@ -174,7 +174,7 @@ module hybrid_ssm_simd_lineage_rollback_adversarial {
     init
       .then(srfiCapturePreTailAndRunFirstStep)
       .then(mutant1PostTailDoubleApply)
-      .expect(not(invSrfi226PreTailExact) and not(invAll))
+      .expect(not(invContinuationPreTailExact) and not(invAll))
 
   run mutant2HorizontalSimdDriftCaughtTest =
     init

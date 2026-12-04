@@ -153,7 +153,7 @@ def unpackEpoch (w : Nat) : Nat := w / 65536
     Packing `(tier < 4, pins < 16384, epoch < 65536)` into a single 32-bit SRFI-230
     atomic fixnum word recovers each field losslessly, enabling wait-free single-CAS
     transitions across Gerbil True-SMP Actors with zero mutex locks. -/
-theorem srfi230_packed_word_bijection
+theorem atomic_packed_word_bijection
     (tier pins epoch : Nat)
     (ht : tier < 4) (hp : pins < 16384) :
     unpackTier (packResidencyWord tier pins epoch) = tier ∧

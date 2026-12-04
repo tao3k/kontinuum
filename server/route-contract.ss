@@ -105,6 +105,7 @@
              (and (integer? fid) (exact? fid))))
        (%opt-bool? it "valid")
        (%opt-bool? it "retract")
+       (%opt-bool? it "auto_abort_continuations")
        (%opt-exact-int? it "valid_time")
        (%opt-exact-int? it "knowledge_time")
        (%opt-str? it "valid_time_domain")

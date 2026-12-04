@@ -14,7 +14,7 @@
        `0 < sram_bytes <= 32768`.
     3. `pareto_latency_monotonicity`: Admitting a calibrated candidate never
        regresses measured latency (`us' <= us`).
-    4. `srfi230_kdt_gen_word_bijection`: Packing `(custody:1 | segs:7 | gen:24)`
+    4. `atomic_kdt_gen_word_bijection`: Packing `(custody:1 | segs:7 | gen:24)`
        into ONE SRFI-230 atomic fixnum word is an exact bijection.
     5. `atomic_generation_flip_safe`: Validated shadow swap increments `gen`
        atomically while preserving all invariants; invalid candidates fail closed.
@@ -93,7 +93,7 @@ def unpackSegs    (w : Nat) : Nat := (w / 2) % 128
 def unpackGen     (w : Nat) : Nat := w / 256
 
 /-- Theorem 4: Exact bijection of the SRFI-230 lock-free KDT generation word. -/
-theorem srfi230_kdt_gen_word_bijection (custody segs gen : Nat)
+theorem atomic_kdt_gen_word_bijection (custody segs gen : Nat)
     (hc : custody < 2) (hs : segs < 128) :
     unpackCustody (packKdtGenWord custody segs gen) = custody ∧
     unpackSegs    (packKdtGenWord custody segs gen) = segs ∧

@@ -30,7 +30,7 @@
     r))
 
 ;;; Baseline A: Kontinuum SRFI-226 Multi-Shot COW Fork (O(1) atomic slab retain, 0 B copied)
-(def (run-srfi226-cow-trees! my-root trees)
+(def (run-continuation-cow-trees! my-root trees)
   (let tloop ((ti 0) (leaves 0))
     (if (fx< ti trees)
       (let ((sum
@@ -119,7 +119,7 @@
     ;; 1. Hardware-adaptive calibration probe (single core, ~15 ms)
     (let* ((probe-root (vector-ref roots 0))
            (rate-trees-1c (calibrate-workload-rate
-                           (lambda (n) (run-srfi226-cow-trees! probe-root n))
+                           (lambda (n) (run-continuation-cow-trees! probe-root n))
                            256 65536))
            (plan (plan-adaptive-units hw workers (* rate-trees-1c 4.0) 256
                                       budget-ms 4 (* workers 4000) 2000000 (* workers 4)))
@@ -145,7 +145,7 @@
                (nursery-spawn n
                  (lambda ()
                    (atomic-fxbox-fetch-add! (vector-ref hist (current-proc-slot max-p)) 1 (memory-order relaxed))
-                   (let ((l (run-srfi226-cow-trees! my-root trees-per-worker)))
+                   (let ((l (run-continuation-cow-trees! my-root trees-per-worker)))
                      (atomic-fxbox-fetch-add! leaf-counter l (memory-order relaxed))))))
              (wloop (fx+ wi 1))))))
       (let* ((t1 (now-s))

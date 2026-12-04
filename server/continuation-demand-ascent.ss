@@ -21,6 +21,8 @@
 
 (export (struct-out cont-ascent-demand-report)
         ascent-analyze-parked-continuations
+        invalidation-decisions->json-hash
+        invalidate-continuations-from-fact-response!
         fact-store-retract-and-invalidate-continuations!)
 
 (defstruct cont-ascent-demand-report
@@ -171,6 +173,80 @@
         (%sort-fixnums (map (lambda (r) (:- (car r) :fixnum)) opaq-rows))
         edb-cnt))))
 
+(def (%dedup-strings (xs : :list)) => :list
+  (let lp ((rest xs) (acc '() :- :list))
+    => :list
+    (cond
+     ((null? rest) (reverse acc))
+     ((and (string? (car rest)) (not (member (car rest) acc)))
+      (lp (cdr rest) (cons (car rest) acc)))
+     (else (lp (cdr rest) acc)))))
+
+(def (%extract-fact-invalidation-roots (fact-id : :string)
+                                       (resp :~ hash-table?)
+                                       (valid? : :boolean)
+                                       supersedes)
+  => :list
+  (let* ((plan    (hash-get resp "invalidation_plan"))
+         (derived (if (and (hash-table? plan)
+                           (list? (hash-get plan "affected_conclusion_identities")))
+                    (:- (hash-get plan "affected_conclusion_identities") :list)
+                    '()))
+         (raw '()))
+    (when (not valid?)
+      (set! raw (cons (canon-fact-id fact-id) raw)))
+    (when (and (string? supersedes) (fx> (string-length supersedes) 0))
+      (set! raw (cons (canon-fact-id supersedes) raw)))
+    (when (pair? derived)
+      (set! raw (append (reverse raw) derived))
+      (set! raw (reverse raw)))
+    (%dedup-strings (reverse raw))))
+
+;;; Serialize `registry-invalidate-facts!` results into a wire-clean JSON hash
+;;; suitable for HTTP `/v1/chat/completions` (`kontinuum.continuation_invalidations`)
+;;; and inline `fact_updates` receipts.
+(def (invalidation-decisions->json-hash (roots : :list)
+                                       (decisions : :list)
+                                       (immune : :list)
+                                       (mode : :symbol))
+  (hash ("mode" (symbol->string mode))
+        ("roots" roots)
+        ("affected_count" (length decisions))
+        ("immune_count" (length immune))
+        ("decisions"
+         (map (lambda (item)
+                (using (d item :- invalidation-decision)
+                  (hash ("cont_id" d.cont-id)
+                        ("branch_id" (cond ((or (string? d.branch-id) (integer? d.branch-id)) d.branch-id)
+                                           ((symbol? d.branch-id) (symbol->string d.branch-id))
+                                           (else #f)))
+                        ("action" (symbol->string d.action))
+                        ("p_min" d.p-min)
+                        ("barrier_floor" d.barrier-floor)
+                        ("qsa_complete_blocks" d.qsa-complete-blocks)
+                        ("qsa_tail_tokens" d.qsa-tail-tokens)
+                        ("marked_dirty" d.marked-dirty?)
+                        ("aborted" d.aborted?)
+                        ("opaque_top" d.opaque-top?))))
+              decisions))))
+
+;;; Propagate an already-persisted `fact-store-upsert!` response into `reg`
+;;; whenever the update retracts (`valid? = #f`), supersedes an older fact, or
+;;; produces non-empty TMS `affected_conclusion_identities`. Returns `#f` for
+;;; pure additive inserts with no invalidated roots.
+(def (invalidate-continuations-from-fact-response! (reg : continuation-registry)
+                                                   (fact-id : :string)
+                                                   (resp :~ hash-table?)
+                                                   (valid? : :boolean := #f)
+                                                   (supersedes #f)
+                                                   (auto-abort? : :boolean := #f))
+  (let ((roots (%extract-fact-invalidation-roots fact-id resp valid? supersedes)))
+    (if (null? roots)
+      #f
+      (let-values (((decisions immune mode)
+                    (registry-invalidate-facts! reg roots auto-abort?)))
+        (invalidation-decisions->json-hash roots decisions immune mode)))))
+
 ;;; Bridge live bi-temporal `fact-store` retraction directly into `continuation-registry`:
 ;;; computes upstream TMS reverse-dependency closure, persists the retraction in `fs`,
 ;;; and atomically flips `dirty = 1` on affected parked continuations via 60-bit CAS!
@@ -181,13 +257,9 @@
                                                        (auto-abort? : :boolean := #f)
                                                        (valid-time #f)
                                                        (knowledge-time #f))
-  (let* ((canon   (canon-fact-id fact-id))
-         (resp    (fact-store-upsert! fs canon #f #f #f valid-time knowledge-time))
-         (plan    (hash-get resp "invalidation_plan"))
-         (derived (if (and (hash-table? plan) (list? (hash-get plan "affected_conclusion_identities")))
-                    (:- (hash-get plan "affected_conclusion_identities") :list)
-                    '()))
-         (roots   (cons canon derived)))
+  (let* ((canon (canon-fact-id fact-id))
+         (resp  (fact-store-upsert! fs canon #f #f #f valid-time knowledge-time))
+         (roots (%extract-fact-invalidation-roots canon resp #f #f)))
     (let-values (((decisions immune mode)
                   (registry-invalidate-facts! reg roots auto-abort?)))
       (values resp decisions immune mode))))

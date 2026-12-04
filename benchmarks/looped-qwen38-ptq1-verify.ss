@@ -111,7 +111,7 @@
                  (< (qwen35-hybrid-cow-budget-mb 'ptq1_0 3 8 64) 9000))
       (error "Scheme Oracle vs C11 parity failed"))))
 
-(def (verify-smp-srfi226-adaptive-depth-escalation!)
+(def (verify-smp-continuation-adaptive-depth-escalation!)
   ;; 4 concurrent True-SMP worker threads running SRFI-226 delimited continuations
   ;; with dynamic per-clause depth escalation (T=1 -> T=3 + LoopCD-Hidden) and
   ;; atomic Pass-Indexed O(1) persistent prefix-segment COW rollback!
@@ -253,7 +253,7 @@
     (unless (and (= r-cpu 1) (= r-mtl 1))
       (error "Looped PTQ1_0 0-ULP oracle failed" r-cpu r-mtl)))
   ;; 3. True-SMP SRFI-226 Adaptive Depth Escalation + Pass-Watermark Fail-Closed Custody
-  (verify-smp-srfi226-adaptive-depth-escalation!)
+  (verify-smp-continuation-adaptive-depth-escalation!)
   ;; 4. Live Apple M2 Pro 4096-wide Hybrid DeltaNet Benchmark + 27B Memory Budget
   (let* ((dts '((11 "PTQ1_0(1.75b)" ptq1_0)
                 (10 "MXFP4(4.25b)"  mxfp4)

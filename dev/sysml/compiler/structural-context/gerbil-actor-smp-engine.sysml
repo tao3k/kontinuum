@@ -15,7 +15,7 @@ package KontinuumGerbilActorSmpEngine {
     part def ActorSmpContract {
         attribute typedGerbilActorProtocol : Boolean;
         attribute directReplyCompletionFastPath : Boolean;
-        attribute srfi226ActorContextMarks : Boolean;
+        attribute continuationActorContextMarks : Boolean;
         attribute actorNurseryZeroOrphans : Boolean;
         attribute zeroSleepSessionReclaimReceipt : Boolean;
         attribute singleWriterSessionTableOnly : Boolean;
@@ -30,7 +30,7 @@ package KontinuumGerbilActorSmpEngine {
         return : Boolean =
             c.typedGerbilActorProtocol and
             c.directReplyCompletionFastPath and
-            c.srfi226ActorContextMarks and
+            c.continuationActorContextMarks and
             c.actorNurseryZeroOrphans and
             c.zeroSleepSessionReclaimReceipt and
             c.singleWriterSessionTableOnly and
@@ -43,7 +43,7 @@ package KontinuumGerbilActorSmpEngine {
     part admittedActorSmpEngine : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
-        attribute :>> srfi226ActorContextMarks = true;
+        attribute :>> continuationActorContextMarks = true;
         attribute :>> actorNurseryZeroOrphans = true;
         attribute :>> zeroSleepSessionReclaimReceipt = true;
         attribute :>> singleWriterSessionTableOnly = true;
@@ -56,7 +56,7 @@ package KontinuumGerbilActorSmpEngine {
     part rejectedCrossThreadHashPoll : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
-        attribute :>> srfi226ActorContextMarks = true;
+        attribute :>> continuationActorContextMarks = true;
         attribute :>> actorNurseryZeroOrphans = true;
         attribute :>> zeroSleepSessionReclaimReceipt = false;
         attribute :>> singleWriterSessionTableOnly = false;
@@ -69,7 +69,7 @@ package KontinuumGerbilActorSmpEngine {
     part rejectedLostWakeupOrdering : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
-        attribute :>> srfi226ActorContextMarks = true;
+        attribute :>> continuationActorContextMarks = true;
         attribute :>> actorNurseryZeroOrphans = true;
         attribute :>> zeroSleepSessionReclaimReceipt = true;
         attribute :>> singleWriterSessionTableOnly = true;
@@ -82,7 +82,7 @@ package KontinuumGerbilActorSmpEngine {
     part rejectedLegacyGpuSleepPoll : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = false;
         attribute :>> directReplyCompletionFastPath = false;
-        attribute :>> srfi226ActorContextMarks = false;
+        attribute :>> continuationActorContextMarks = false;
         attribute :>> actorNurseryZeroOrphans = false;
         attribute :>> zeroSleepSessionReclaimReceipt = false;
         attribute :>> singleWriterSessionTableOnly = true;

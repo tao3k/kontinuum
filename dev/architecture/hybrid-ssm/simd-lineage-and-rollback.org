@@ -102,7 +102,7 @@ four interlocking gaps:
 - =lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds= -> [[file:../../../csrc/core/model.c][model.c]], [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]]
 
 ** Quint Module (=hybrid_ssm_simd_lineage_rollback=)
-- 7 invariants (=invAll=): =invSrfi226PreTailExact=,
+- 7 invariants (=invAll=): =invContinuationPreTailExact=,
   =invSimdLaneOrderMatchesScalar=, =invParallelHeadDisjointNoRace=,
   =invLineageLayerOffsetExact=, =invLineageSharedBlocksHomogeneous=,
   =invLazyScratchZeroOnGpu=, =invZeroLeakOnDrain=.

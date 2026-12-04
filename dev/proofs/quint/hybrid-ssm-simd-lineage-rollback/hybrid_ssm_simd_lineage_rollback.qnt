@@ -170,7 +170,7 @@ module hybrid_ssm_simd_lineage_rollback {
   }
 
   // --- 7 Formal Safety & Conservation Invariants ---
-  val invSrfi226PreTailExact =
+  val invContinuationPreTailExact =
     srfiCkptCapturedPreTail and srfiTailAppliedCount <= 1
 
   val invSimdLaneOrderMatchesScalar =
@@ -192,7 +192,7 @@ module hybrid_ssm_simd_lineage_rollback {
     (not(drained)) or (srfiLiveSeqSlabs == 0 and scratchCapBytes == 0)
 
   val invAll = all {
-    invSrfi226PreTailExact,
+    invContinuationPreTailExact,
     invSimdLaneOrderMatchesScalar,
     invParallelHeadDisjointNoRace,
     invLineageLayerOffsetExact,

@@ -67,7 +67,7 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     part geometry : LoopedRecurrentDepthGeometry;
     attribute schemeOwnsReferenceOracles : Boolean = true;
     attribute schemeOwnsCowSlotAlgebra : Boolean = true;
-    attribute schemeOwnsSmpSrfi226Escalation : Boolean = true;
+    attribute schemeOwnsSmpContinuationEscalation : Boolean = true;
     attribute nativeLeafCpuMetalCuda : Boolean = true;
   }
 
