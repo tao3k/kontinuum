@@ -36,13 +36,14 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
-(export run-batched-tree-srfi226-repair!
+(export run-batched-tree-continuation-repair!
         cancel-tree-race!)
 
 (def %tree-branch-repair-tag (make-continuation-prompt-tag 'kont-tree-branch-repair))
@@ -429,14 +430,10 @@
                                   (using (b (car bs) :- tree-branch)
                                     (when (eq? b.status 'active)
                                       (let ((out-tok (c-kont-batch-result-token s.bctx slot)))
-                                        (with-effect-handlers
-                                          (make-effect-handler-table
-                                            (cons 'tree-branch-repair
-                                                  (make-abort-effect-handler
-                                                    (lambda (abort-info)
-                                                      (rewind-branch-isolated! s b root-ckpt max-repairs abort-info)))))
-                                          (lambda ()
-                                            (cond
+                                        (with-certified-effects
+                                          ((tree-branch-repair (abort-info _k)
+                                             (rewind-branch-isolated! s b root-ckpt max-repairs abort-info)))
+                                          (cond
                                              ((fx< out-tok 0)
                                               (perform! 'tree-branch-repair
                                                 (list 'engine-error b.first-tok b.suf-txt b.step b.dfa-state)))
@@ -487,8 +484,7 @@
                                                         (release-branch-seq! b)))
                                                     (begin
                                                       (set! b.status 'accepted)
-                                                      (release-branch-seq! b))))))))
-                                          'kont-tree-branch-repair))))
+                                                      (release-branch-seq! b)))))))))))
                                   (eval-lp (cdr bs) (fx+ slot 1)))))))
                       (wave-lp (fx+ iter 1)))))))
 
@@ -501,7 +497,7 @@
                                    (label . ,b.label)
                                    (status . ,b.status)
                                    (repairs-used . ,b.repairs-used)
-                                   (srfi226-aborts . ,b.aborts)
+                                   (continuation-aborts . ,b.aborts)
                                    (full-text . ,ftxt)
                                    (dfa-valid-utf8 . ,dok?)
                                    (rewind-us . ,b.rewind-us)
@@ -537,7 +533,7 @@
                       (losers-pruned . ,losers-pruned)
                       (cancelled-by-coordinator . ,cancelled-by-coord?)
                       (total-repairs . ,tot-repairs)
-                      (total-srfi226-aborts . ,tot-aborts)
+                      (total-continuation-aborts . ,tot-aborts)
                       (cow-copy-blocks . ,cow-delta)
                       (cow-slabs-before . ,slabs-before)
                       (cow-slabs-after . ,slabs-after)
@@ -549,7 +545,7 @@
           (when work-seq (c-kont-seq-release-all work-seq))
           (when dfa (c-kont-dfa-destroy dfa)))))))
 
-(def (run-batched-tree-srfi226-repair! (st : server-state)
+(def (run-batched-tree-continuation-repair! (st : server-state)
                                        (req-id : :string)
                                        (prompt-str : :string)
                                        (max-toks : :fixnum)

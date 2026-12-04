@@ -54,11 +54,15 @@
           (ds-pipe (ensure-default-dual-slot-pipeline!))
           (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
           (_attach-reg (moe-strata-attach-continuation-registry! (default-continuation-registry)))
+          (_attach-fib (moe-strata-attach-fiber-min-epoch-probe! live-slice-fiber-min-parked-epoch))
           (moe-tick 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (dynamic-wind
         void
         (lambda ()
+          (with-continuation-registry
+            (default-continuation-registry)
+            (lambda ()
           (let loop ()
         ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)`, `spec_ssm_ring`,
         ;;    and zero-retention `looped_coda_ssm_buf` once each burst drains to idle —
@@ -296,6 +300,9 @@
           (dynamic-wind
             void
             (lambda ()
+              (with-continuation-epoch
+                (if moe-tbl (moe-strata-current-epoch (:- moe-tbl moe-strata-table)) 0)
+                (lambda ()
               (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
                             (stage-coalesced-prefill-wave! s active finish-req!)))
                 (set! active act-pf)
@@ -609,7 +616,7 @@
                                         (scheduler-apply-decode-result!
                                           s r idx nt lp-entry dc-ms first-step? eos active))))))
                           (res-loop (fx+ idx 1) (cdr ws))))))))))))
-              (set! moe-completed? #t))
+              (set! moe-completed? #t))))
             (lambda ()
               (when (and moe-tbl moe-pinned-ev)
                 (moe-strata-live-end-wave! (:- moe-tbl moe-strata-table) (:- moe-pinned-ev :vector) (not moe-completed?))
@@ -623,7 +630,8 @@
                 (set! dec-slot-exec? #f)))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop))))))
+        (loop))))))))
         (lambda ()
+          (moe-strata-attach-fiber-min-epoch-probe! #f)
           (shutdown-default-moe-strata! s.model)
           (shutdown-default-dual-slot-pipeline!))))))

@@ -45,14 +45,21 @@ static int verify_beyond_polystrata_levers_c11(void) {
                         return 1;
                     }
                 }
-        /* C6 strict '>' dual-epoch QSBR & C1xC6 (D+1)*uWave pool headroom checks: */
+        /* C6 strict '>' dual-epoch QSBR, C5xC6 tri-domain QSBR, & C1xC6 (D+1)*uWave pool headroom checks: */
         if (kont_strata_qsbr_reclaimable(1ULL, 1ULL, 1ULL) != 0 ||
             kont_strata_qsbr_reclaimable(1ULL, 2ULL, 1ULL) != 0 ||
             kont_strata_qsbr_reclaimable(1ULL, 1ULL, 2ULL) != 0 ||
             kont_strata_qsbr_reclaimable(1ULL, 2ULL, 2ULL) != 1 ||
+            kont_strata_tri_domain_qsbr_reclaimable(1ULL, 2ULL, 2ULL, 1ULL) != 0 ||
+            kont_strata_tri_domain_qsbr_reclaimable(1ULL, 2ULL, 2ULL, 0ULL) != 0 ||
+            kont_strata_tri_domain_qsbr_reclaimable(1ULL, 2ULL, 2ULL, 2ULL) != 1 ||
+            kont_strata_tri_domain_qsbr_reclaimable(KONT_STRATA_EPOCH_MASK,
+                                                    KONT_STRATA_EPOCH_MASK + 1ULL,
+                                                    KONT_STRATA_EPOCH_MASK + 1ULL,
+                                                    KONT_STRATA_NO_PARKED_EPOCH) != 1 ||
             kont_strata_pool_headroom_ok(16u, 1u, 16u) != 0 ||
             kont_strata_pool_headroom_ok(32u, 1u, 16u) != 1) {
-            fprintf(stderr, "FAIL: C6/C1xC6 QSBR guard mismatch\n");
+            fprintf(stderr, "FAIL: C6/C5xC6/C1xC6 QSBR guard mismatch\n");
             return 1;
         }
 
@@ -114,18 +121,55 @@ static int verify_beyond_polystrata_levers_c11(void) {
             }
         }
 
-        /* 4. Zero-Leak Epoch Teardown (Lean Theorem 5) */
+        /* 4. Selective C5xC6 Tri-Domain QSBR & Zero-Leak Epoch Teardown */
         kont_moe_strata_unpin_lookahead(c, 0u, pred + 2u, 2u);
         kont_moe_strata_unpin_lookahead(c, 0u, extra, 2u);
+        /* `pred[0..3]` were pinned at ep=1, `extra[0..1]` at ep=3 (overflow call bumped clock 2->3):
+         * tight boundary `min_parked=3` reclaims ONLY ep=1 (`1 < 3`), sparing ep=3 (`3 == 3`)! */
+        uint32_t rec_old = kont_moe_strata_reclaim_unpinned_tri(c, NULL, NULL, 3ULL);
+        if (rec_old != 4u || kont_moe_strata_reclaim_skipped_parked(c) < 2ULL) {
+            fprintf(stderr, "FAIL: selective tri-domain reclaim rec_old=%u skipped=%llu\n",
+                    rec_old, (unsigned long long)kont_moe_strata_reclaim_skipped_parked(c));
+            kont_moe_strata_destroy(c);
+            return 1;
+        }
+        kont_moe_strata_set_min_parked_epoch(c, 3ULL);
+        if (kont_moe_strata_reclaim_unpinned(c, NULL, NULL) != 0u) {
+            fprintf(stderr, "FAIL: reclaimed ep=3 expert while min_parked_epoch=3\n");
+            kont_moe_strata_destroy(c);
+            return 1;
+        }
+        kont_moe_strata_set_min_parked_epoch(c, KONT_STRATA_NO_PARKED_EPOCH);
         uint32_t rec = kont_moe_strata_reclaim_unpinned(c, NULL, NULL);
         kont_moe_strata_get_stats(c, &st);
-        if (rec != 6u || st.hot_count != 0u || st.warm_count != 0u || st.pinned_hot != 0u) {
+        if (rec != 2u || st.hot_count != 0u || st.warm_count != 0u || st.pinned_hot != 0u) {
             fprintf(stderr, "FAIL: zero-leak strata teardown rec=%u hot=%u warm=%u pin=%u\n",
                     rec, st.hot_count, st.warm_count, st.pinned_hot);
             kont_moe_strata_destroy(c);
             return 1;
         }
         kont_moe_strata_destroy(c);
+
+        /* 4b. Hot-path eviction guard via `kont_moe_strata_set_min_parked_epoch` */
+        kont_moe_strata_cache_t *c1 = kont_moe_strata_create(1u, 4u, eb, 1ULL * eb, 0ULL);
+        if (!c1) return 1;
+        const uint32_t e0[1] = { 0u }, e1[1] = { 1u };
+        if (kont_moe_strata_pin_lookahead(c1, 0u, e0, 1u, -1, NULL, NULL) != 1u) {
+            kont_moe_strata_destroy(c1); return 1;
+        }
+        kont_moe_strata_unpin_lookahead(c1, 0u, e0, 1u);
+        kont_moe_strata_set_min_parked_epoch(c1, 1ULL);
+        if (kont_moe_strata_pin_lookahead(c1, 0u, e1, 1u, -1, NULL, NULL) != 0u ||
+            kont_moe_strata_reclaim_skipped_parked(c1) == 0ULL) {
+            fprintf(stderr, "FAIL: hot-path evicted ep=1 slab while min_parked=1\n");
+            kont_moe_strata_destroy(c1); return 1;
+        }
+        kont_moe_strata_set_min_parked_epoch(c1, 2ULL);
+        if (kont_moe_strata_pin_lookahead(c1, 0u, e1, 1u, -1, NULL, NULL) != 1u) {
+            fprintf(stderr, "FAIL: hot-path failed to evict ep=1 slab after min_parked raised to 2\n");
+            kont_moe_strata_destroy(c1); return 1;
+        }
+        kont_moe_strata_destroy(c1);
     }
 
     /* ── B. Track XVIII-3: Depth-Parallel Zero-Clone Hybrid-SSM Spec Tree ─ */

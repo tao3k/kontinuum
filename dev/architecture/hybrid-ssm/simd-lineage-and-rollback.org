@@ -98,7 +98,7 @@ four interlocking gaps:
 ** Lean 4 Module (=Kontinuum.HybridSsm.SimdLineageRollback=)
 - =simd_column_tiled_deltanet_exact_scalar_equivalence= -> [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]]
 - =hybrid_lineage_gqa_layer_offset_address_equivalence= -> [[file:../../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]]
-- =srfi226_pre_tail_initial_checkpoint_ssm_rollback_exact= -> [[file:../../../server/scheduler-core.ss][scheduler-core.ss]], [[file:../../../server/rollback-engine.ss][rollback-engine.ss]]
+- =continuation_pre_tail_initial_checkpoint_ssm_rollback_exact= -> [[file:../../../server/scheduler-core.ss][scheduler-core.ss]], [[file:../../../server/rollback-engine.ss][rollback-engine.ss]]
 - =lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds= -> [[file:../../../csrc/core/model.c][model.c]], [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]]
 
 ** Quint Module (=hybrid_ssm_simd_lineage_rollback=)

@@ -41,7 +41,8 @@
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/effect-handlers)
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax)
 
 (export (struct-out unified-checkpoint)
         (struct-out checkpoint-restore-view)
@@ -356,15 +357,13 @@
         (set! c.released? #t)
         (values n rel-us)))))
 
-(def (with-unified-checkpoint-prompt (ckpt : unified-checkpoint)
+(def (with-unified-checkpoint-prompt (_ckpt : unified-checkpoint)
                                      (thunk : :procedure)
                                      (abort-handler : :procedure))
-  (with-effect-handlers
-    (make-effect-handler-table
-      (cons 'checkpoint-abort
-            (make-abort-effect-handler abort-handler)))
-    thunk
-    'kont-unified-checkpoint))
+  (with-certified-effects
+    ((checkpoint-abort (payload _k)
+       (abort-handler payload)))
+    (thunk)))
 
 (def (abort-unified-checkpoint-prompt (_ckpt : unified-checkpoint) payload)
   (perform! 'checkpoint-abort payload))

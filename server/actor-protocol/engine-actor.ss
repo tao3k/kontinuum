@@ -203,7 +203,7 @@
                                                              (with-catch
                                                                (lambda (e) `((accepted . #f) (error . ,(error-message e))))
                                                                (lambda ()
-                                                                 (run-srfi226-dfa-cow-repair!
+                                                                 (run-continuation-dfa-cow-repair!
                                                                    s req-id prompt-str max-toks dfa-regex
                                                                    ckpt-delim prefix-max-steps
                                                                    forbidden-substr (and retract-first? #t)
@@ -274,7 +274,7 @@
                                                              (with-catch
                                                                (lambda (e) `((error . ,(error-message e))))
                                                                (lambda ()
-                                                                 (run-batched-tree-srfi226-repair!
+                                                                 (run-batched-tree-continuation-repair!
                                                                    s req-id prompt-str max-toks dfa-regex
                                                                    ckpt-delim prefix-max-steps
                                                                    branch-specs race-mode max-repairs)))))
@@ -299,7 +299,7 @@
                                                              (with-catch
                                                                (lambda (e) `((error . ,(error-message e))))
                                                                (lambda ()
-                                                                 (run-batched-tree-srfi226-repair!
+                                                                 (run-batched-tree-continuation-repair!
                                                                    s req-id prompt-str max-toks dfa-regex
                                                                    ckpt-delim prefix-max-steps
                                                                    branch-specs race-mode max-repairs

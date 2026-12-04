@@ -675,4 +675,74 @@
                         (if (not rv) (k #f) (let ((s rv)) (if s (k s) (k #f)))))
                       (k #f)))))))
         (check (cdr (assq 'dispatch-kind m)) => 'tail)
-        (check (cdr (assq 'modes m)) => '((serve-rollback . tail-resumptive)))))))
+        (check (cdr (assq 'modes m)) => '((serve-rollback . tail-resumptive)))))
+
+    ;; ------------------------------------------------------------------------
+    ;; Case 10: Dual-source Effect + Lane-C Fiber min-parked-epoch, epoch sync,
+    ;;          and static prompt dispatch across specialized hot-path handlers
+    ;; ------------------------------------------------------------------------
+    (test-case "Dual-source Effect + Fiber min-parked-epoch & static prompt specialization"
+      (let* ((eb    (* 16 1024 1024))
+             (tbl   (create-moe-strata-table 1 8 eb (* 4 eb) (* 4 eb)))
+             (reg   (make-parked-continuation-registry))
+             (sched (create-kont-fiber-scheduler 'kont-test-dual-pin))
+             (saved-reg (moe-strata-attached-continuation-registry))
+             (ep0   (moe-strata-current-epoch tbl)))
+        (check (live-slice-fiber-min-parked-epoch) => #f)
+        ;; Pin expert 0 at ep=1, unpin; pin expert 1 at ep=2, unpin.
+        (check (moe-strata-pin-lookahead! tbl 0 '#(0)) => 1)
+        (moe-strata-unpin-lookahead! tbl 0 '#(0))
+        (let ((ep1 (moe-strata-current-epoch tbl)))
+          (check (fx> ep1 ep0) => #t)
+          (check (moe-strata-pin-lookahead! tbl 0 '#(1)) => 1)
+          (moe-strata-unpin-lookahead! tbl 0 '#(1))
+          (check (fx> (moe-strata-current-epoch tbl) ep1) => #t)
+          (dynamic-wind
+            (lambda ()
+              (moe-strata-attach-continuation-registry! reg)
+              (moe-strata-attach-fiber-min-epoch-probe!
+                (lambda () (smp-exec-fiber-min-parked-epoch sched))))
+            (lambda ()
+              ;; Park a Lane-C fiber at `ep1` (=2) and an effect continuation at `ep1+1` (=3).
+              (let-values (((fst fb)
+                            (with-continuation-epoch ep1
+                              (lambda ()
+                                (smp-exec-run-fiber! sched 0
+                                  (lambda ()
+                                    (smp-exec-fiber-yield! sched 'mem-pressure 2)))))))
+                (check fst => 'suspended)
+                (let ((parked-ek #f))
+                  (with-continuation-registry reg
+                    (lambda ()
+                      (with-continuation-epoch (fx+ ep1 1)
+                        (lambda ()
+                          (with-effect-handlers
+                            (make-effect-handler-table
+                              (cons 'park-me (lambda (_p k) (set! parked-ek k) 'parked)))
+                            (lambda () (perform! 'park-me #t))
+                            'kont-test-dual-reg)))))
+                  ;; Exact min across fiber(2) and effect(3) is 2!
+                  (check (hash-ref (moe-strata-stats tbl) "min_parked_continuation_epoch") => ep1)
+                  ;; Reclaims ONLY expert 0 (ep=1 < 2), sparing expert 1 (ep=2 == 2)!
+                  (check (moe-strata-reclaim-unpinned! tbl) => 1)
+                  (check (fx>= (hash-ref (moe-strata-stats tbl) "reclaim_skipped_parked_pin") 1) => #t)
+                  ;; Abort fiber -> min rises to effect(3) -> expert 1 (ep=2 < 3) now reclaims!
+                  (smp-exec-abort-fiber! sched fb)
+                  (check (hash-ref (moe-strata-stats tbl) "min_parked_continuation_epoch") => (fx+ ep1 1))
+                  (check (moe-strata-reclaim-unpinned! tbl) => 1)
+                  (abort-effect-k! parked-ek))))
+            (lambda ()
+              (moe-strata-attach-fiber-min-epoch-probe! #f)
+              (moe-strata-attach-continuation-registry! saved-reg)))))
+      ;; Confirm `smp-exec-with-tail-effect-handlers` & static `with-certified-effects` count `static_prompts`.
+      (let* ((before (hash-ref (effect-handler-metrics) "static_prompts"))
+             (ht (make-effect-handler-table
+                   (cons 'ping (smp-exec-tail-handler (lambda (x) (fx+ (:- x :fixnum) 1))))))
+             (v1 (smp-exec-with-tail-effect-handlers ht (lambda () (perform! 'ping 41)) 'kont-test-tail))
+             (v2 (with-certified-effects
+                   ((bail (x _k) (fx* (:- x :fixnum) 2)))
+                   (perform! 'bail 21)))
+             (after (hash-ref (effect-handler-metrics) "static_prompts")))
+        (check v1 => 42)
+        (check v2 => 42)
+        (check (fx>= (fx- after before) 2) => #t)))))

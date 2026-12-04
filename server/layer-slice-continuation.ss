@@ -25,6 +25,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/memory-governor)
 
@@ -51,6 +52,7 @@
         make-wave-exec-handler-table
         perform-wave-exec!
         run-cooperative-hot-cold-wave!
+        live-slice-fiber-min-parked-epoch
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics)
 
@@ -84,6 +86,9 @@
 ;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
 ;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
 (def %live-slice-fiber-sched    (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
+
+(def (live-slice-fiber-min-parked-epoch)
+  (smp-exec-fiber-min-parked-epoch %live-slice-fiber-sched))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
   (fx-counter-set! %slice-segments-executed 0)
@@ -496,22 +501,19 @@
                              (keep-gpu-x? : :boolean := #f))
   (let* ((thunk (make-sliced-step-fiber-thunk
                   sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn keep-gpu-x?))
-         (handlers
-          (make-effect-handler-table
-            (cons 'layer-slice
-                  (smp-exec-tail-handler
-                    (lambda (payload)
-                      (on-yield-fn payload)
-                      (let ((comp (vector-ref payload 0)))
-                        (when (Completion? comp)
-                          (completion-wait! comp)))
-                      'cold-ready)))
-            (cons 'mem-pressure
-                  (smp-exec-tail-handler
-                    (lambda (payload)
-                      (on-yield-fn payload)
-                      'pressure-cleared)))))
-         (res (smp-exec-with-effect-handlers handlers thunk 'kont-slice-step-effect)))
+         (res (with-certified-effects
+                ((layer-slice (payload k)
+                   (on-yield-fn payload)
+                   (let ((comp (vector-ref payload 0)))
+                     (when (Completion? comp)
+                       (completion-wait! comp)))
+                   (smp-exec-record-lane-c-resume!)
+                   (k 'cold-ready))
+                 (mem-pressure (payload k)
+                   (on-yield-fn payload)
+                   (smp-exec-record-lane-c-resume!)
+                   (k 'pressure-cleared)))
+                (thunk))))
     (drain-cold-evict-completions! (cadr res))
     (car res)))
 
@@ -599,7 +601,7 @@
   (let ((pay (vector eng bctx det-gemm logits-mode wave-kind)))
     (:- (if (effect-handler-installed? 'exec-batch)
           (perform! 'exec-batch pay)
-          (smp-exec-with-effect-handlers
+          (smp-exec-with-tail-effect-handlers
             (make-wave-exec-handler-table model eng await-fn)
             (lambda () (perform! 'exec-batch pay))
             'kont-wave-exec-effect))
@@ -640,27 +642,24 @@
               (when (pair? pending-hot)
                 (run-one-hot!)
                 (hlp)))))
-         (coop-handlers
-          (make-effect-handler-table
-            (cons 'layer-slice
-                  (smp-exec-tail-handler
-                    (lambda (payload)
-                      ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
-                      (run-one-hot!)
-                      (let ((comp (vector-ref payload 0)))
-                        (when (Completion? comp)
-                          (completion-wait! comp)))
-                      'cold-ready)))
-            (cons 'mem-pressure
-                  (smp-exec-tail-handler
-                    (lambda (_payload)
-                      (set! preempts (fx+ preempts 1))
-                      ;; Drain high-priority hot fibers while low-priority cold continuation is parked
-                      (drain-all-hot!)
-                      ;; Drop pressure below hard 92% watermark and resume immediately
-                      (set-box! pressure-box 0)
-                      'pressure-cleared)))))
-         (res (smp-exec-with-effect-handlers coop-handlers cold-thunk 'kont-coop-wave-effect)))
+         (res (with-certified-effects
+                ((layer-slice (payload k)
+                   ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
+                   (run-one-hot!)
+                   (let ((comp (vector-ref payload 0)))
+                     (when (Completion? comp)
+                       (completion-wait! comp)))
+                   (smp-exec-record-lane-c-resume!)
+                   (k 'cold-ready))
+                 (mem-pressure (_payload k)
+                   (set! preempts (fx+ preempts 1))
+                   ;; Drain high-priority hot fibers while low-priority cold continuation is parked
+                   (drain-all-hot!)
+                   ;; Drop pressure below hard 92% watermark and resume immediately
+                   (set-box! pressure-box 0)
+                   (smp-exec-record-lane-c-resume!)
+                   (k 'pressure-cleared)))
+                (cold-thunk))))
     (drain-all-hot!)
     (drain-cold-evict-completions! (cadr res))
     (values (:- (car res) :fixnum) (reverse hot-results) interleaves preempts)))

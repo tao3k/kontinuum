@@ -64,7 +64,7 @@ def speculativeDecodeStep (s : RepairState) (tok : Nat)
     dfaState     := nextDfaState
     branchSlabs  := s.branchSlabs + deltaSlabs }
 
-def srfi226AbortAndRewind (s : RepairState) (offendingTok : Nat) : RepairState :=
+def continuationAbortAndRewind (s : RepairState) (offendingTok : Nat) : RepairState :=
   match s.ckpt with
   | none => s
   | some c =>
@@ -91,13 +91,13 @@ def finalizeAndRelease (s : RepairState) : RepairState :=
 
 /-- Theorem 1: SRFI-226 abort + O(1) COW KV rewind NEVER re-prefills prompt
     tokens and NEVER triggers a client resubmit. -/
-theorem srfi226_abort_zero_reprefill_and_resubmit
+theorem continuation_abort_zero_reprefill_and_resubmit
     (s : RepairState) (offendingTok : Nat)
     (hRep : s.reprefilledPromptTokens = 0)
     (hRes : s.clientResubmits = 0) :
-    (srfi226AbortAndRewind s offendingTok).reprefilledPromptTokens = 0 ∧
-    (srfi226AbortAndRewind s offendingTok).clientResubmits = 0 := by
-  unfold srfi226AbortAndRewind
+    (continuationAbortAndRewind s offendingTok).reprefilledPromptTokens = 0 ∧
+    (continuationAbortAndRewind s offendingTok).clientResubmits = 0 := by
+  unfold continuationAbortAndRewind
   cases hC : s.ckpt with
   | none => exact ⟨hRep, hRes⟩
   | some c =>
@@ -107,12 +107,12 @@ theorem srfi226_abort_zero_reprefill_and_resubmit
 
 /-- Theorem 2: SRFI-226 abort + O(1) COW rewind preserves the verified prefix
     tokens identically (`prefixTokens = c.prefixTokens`). -/
-theorem srfi226_abort_preserves_verified_prefix
+theorem continuation_abort_preserves_verified_prefix
     (s : RepairState) (c : RepairCheckpoint) (offendingTok : Nat)
     (hCkpt : s.ckpt = some c)
     (hPref : s.prefixTokens = c.prefixTokens) :
-    (srfi226AbortAndRewind s offendingTok).prefixTokens = c.prefixTokens := by
-  unfold srfi226AbortAndRewind
+    (continuationAbortAndRewind s offendingTok).prefixTokens = c.prefixTokens := by
+  unfold continuationAbortAndRewind
   rw [hCkpt]
   by_cases hR : s.repairsUsed < s.maxRepairs
   · simp [hR]
@@ -120,36 +120,36 @@ theorem srfi226_abort_preserves_verified_prefix
 
 /-- Theorem 3: When repair budget permits, SRFI-226 abort restores the exact
     checkpoint Byte-DFA state and discards the speculative suffix. -/
-theorem srfi226_abort_restores_exact_dfa_state
+theorem continuation_abort_restores_exact_dfa_state
     (s : RepairState) (c : RepairCheckpoint) (offendingTok : Nat)
     (hCkpt : s.ckpt = some c)
     (hBud : s.repairsUsed < s.maxRepairs) :
-    (srfi226AbortAndRewind s offendingTok).dfaState = c.dfaState ∧
-    (srfi226AbortAndRewind s offendingTok).suffixTokens = [] := by
-  unfold srfi226AbortAndRewind
+    (continuationAbortAndRewind s offendingTok).dfaState = c.dfaState ∧
+    (continuationAbortAndRewind s offendingTok).suffixTokens = [] := by
+  unfold continuationAbortAndRewind
   simp [hCkpt, hBud]
 
 /-- Theorem 4: On every SRFI-226 abort, divergent speculative COW branch slabs
     are deterministically freed (`branchSlabs = 0`) while checkpoint slabs stay pinned. -/
-theorem srfi226_abort_frees_divergent_branch_slabs
+theorem continuation_abort_frees_divergent_branch_slabs
     (s : RepairState) (c : RepairCheckpoint) (offendingTok : Nat)
     (hCkpt : s.ckpt = some c)
     (hBud : s.repairsUsed < s.maxRepairs) :
-    (srfi226AbortAndRewind s offendingTok).branchSlabs = 0 ∧
-    (srfi226AbortAndRewind s offendingTok).ckptSlabs = s.ckptSlabs := by
-  unfold srfi226AbortAndRewind
+    (continuationAbortAndRewind s offendingTok).branchSlabs = 0 ∧
+    (continuationAbortAndRewind s offendingTok).ckptSlabs = s.ckptSlabs := by
+  unfold continuationAbortAndRewind
   simp [hCkpt, hBud]
 
 /-- Theorem 5: Banning a newly offending token strictly grows the checkpoint
     exclusion set and keeps `repairsUsed ≤ maxRepairs` (guaranteed termination). -/
-theorem srfi226_abort_monotone_ban_and_bounded_repairs
+theorem continuation_abort_monotone_ban_and_bounded_repairs
     (s : RepairState) (c : RepairCheckpoint) (offendingTok : Nat)
     (hCkpt : s.ckpt = some c)
     (hBud : s.repairsUsed < s.maxRepairs)
     (hFresh : offendingTok ∉ s.bannedAtCkpt) :
-    (srfi226AbortAndRewind s offendingTok).bannedAtCkpt.length = s.bannedAtCkpt.length + 1 ∧
-    (srfi226AbortAndRewind s offendingTok).repairsUsed ≤ s.maxRepairs := by
-  unfold srfi226AbortAndRewind
+    (continuationAbortAndRewind s offendingTok).bannedAtCkpt.length = s.bannedAtCkpt.length + 1 ∧
+    (continuationAbortAndRewind s offendingTok).repairsUsed ≤ s.maxRepairs := by
+  unfold continuationAbortAndRewind
   simp [hCkpt, hBud, hFresh]
   omega
 

@@ -527,7 +527,7 @@
   => :symbol
   (if (effect-handler-installed? 'spec-slice-yield)
     (run-self-spec-step-with-ctx! st req eos %default-spec-ctx)
-    (:- (smp-exec-with-effect-handlers
+    (:- (smp-exec-with-tail-effect-handlers
           (make-default-spec-effect-handlers)
           (lambda () (run-self-spec-step-with-ctx! st req eos %default-spec-ctx))
           'kont-self-spec-effect)

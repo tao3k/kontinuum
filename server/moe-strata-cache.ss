@@ -26,6 +26,8 @@
         moe-strata-tri-domain-reclaim-ok?
         moe-strata-attach-continuation-registry!
         moe-strata-attached-continuation-registry
+        moe-strata-attach-fiber-min-epoch-probe!
+        moe-strata-current-epoch
         moe-spec-window-admissible?
         moe-strata-table create-moe-strata-table
         moe-strata-pin-lookahead!
@@ -93,7 +95,9 @@
   => :boolean
   (qsbr-tri-domain-reclaimable? retire-ep cpu-safe-ep gpu-fence-ep min-parked-ep))
 
+(def +c11-no-parked-epoch+ #xFFFFFFFFFFFFFFFF)
 (def *moe-parked-cont-reg* (box #f))
+(def *moe-fiber-min-epoch-probe* (box #f))
 
 (def (moe-strata-attach-continuation-registry! reg) => :void
   (set-box! *moe-parked-cont-reg* (if (continuation-registry? reg) reg #f))
@@ -102,10 +106,23 @@
 (def (moe-strata-attached-continuation-registry)
   (unbox *moe-parked-cont-reg*))
 
+(def (moe-strata-attach-fiber-min-epoch-probe! probe) => :void
+  (set-box! *moe-fiber-min-epoch-probe* (if (procedure? probe) probe #f))
+  (void))
+
+(def (%combine-min-epoch a b)
+  (cond
+    ((and (fixnum? a) (fixnum? b)) (fxmin (:- a :fixnum) (:- b :fixnum)))
+    ((fixnum? a) a)
+    ((fixnum? b) b)
+    (else #f)))
+
 (def (%resolve-min-parked-epoch reg-override)
-  (let ((r (or reg-override (current-continuation-registry) (unbox *moe-parked-cont-reg*))))
-    (and (continuation-registry? r)
-         (registry-min-parked-epoch r))))
+  (let* ((r (or reg-override (current-continuation-registry) (unbox *moe-parked-cont-reg*)))
+         (reg-min (and (continuation-registry? r) (registry-min-parked-epoch r)))
+         (fib-probe (and (not reg-override) (unbox *moe-fiber-min-epoch-probe*)))
+         (fib-min (and (procedure? fib-probe) ((:- fib-probe :procedure)))))
+    (%combine-min-epoch reg-min fib-min)))
 
 ;; C1 MoE Speculative Window DRAM Break-Even Gate (`MoeSpecWindowPhaseTransition.lean` Thm 4):
 ;; admissible iff `bS + U * bE + bDraft < A * (bS + k * bE)` with `A > 0`.
@@ -169,6 +186,10 @@
 
 ;; Wait-free CAS eviction of ONE strictly unpinned (pins == 0) HOT expert
 ;; whose 44-bit epoch is strictly below `min-parked-ep` (C5 x C6 tri-domain QSBR).
+(def (moe-strata-current-epoch (t : moe-strata-table)) => :fixnum
+  (fxand (atomic-fxbox-ref (moe-strata-table-epoch-clock t) (memory-order acquire))
+         +strata-epoch-mask+))
+
 (def (strata-evict-one-unpinned-hot! (t : moe-strata-table) (skip-idx : :fixnum)) => :boolean
   (let* ((ents  (moe-strata-table-entries t))
          (total (vector-length ents))
@@ -640,9 +661,12 @@
 (def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (model #f) (reg #f)) => :fixnum
   (let* ((min-pk (%resolve-min-parked-epoch reg))
          (sr (moe-strata-reclaim-unpinned! tbl reg)))
-    ;; Defer C11 blanket strata reclaim while any parked continuation holds an active epoch pin.
-    (when (and (not min-pk) model (fx> (c-kont-model-n-routed-experts model) 0))
-      (c-kont-model-moe-strata-reclaim model))
+    ;; Exact per-slab C11 tri-domain QSBR reclamation (`epoch < min_parked_epoch`),
+    ;; syncing `min_parked_epoch` onto C11 hot-path eviction as well (UINT64_MAX = none).
+    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
+      (let ((c-min (if (fixnum? min-pk) (:- min-pk :fixnum) +c11-no-parked-epoch+)))
+        (c-kont-model-moe-strata-set-min-parked-epoch model c-min)
+        (c-kont-model-moe-strata-reclaim-tri model c-min)))
     sr))
 
 (def (moe-strata-live-telemetry (model #f))
@@ -665,7 +689,9 @@
       (hash-put! base "c11_token_expert_pairs" (u64vector-ref cvec 8))
       (hash-put! base "c11_unique_experts" (u64vector-ref cvec 9))
       (hash-put! base "c11_lookahead_hits" (u64vector-ref cvec 2))
-      (hash-put! base "c11_cold_stalls" (u64vector-ref cvec 3)))
+      (hash-put! base "c11_cold_stalls" (u64vector-ref cvec 3))
+      (hash-put! base "c11_reclaim_skipped_parked"
+                 (c-kont-model-moe-strata-reclaim-skipped-parked model)))
     base))
 
 (def (live-moe-strata-telemetry)

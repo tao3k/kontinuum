@@ -11,7 +11,7 @@
   Proven theorems:
     - `simd_column_tiled_deltanet_exact_scalar_equivalence`
     - `hybrid_lineage_gqa_layer_offset_address_equivalence`
-    - `srfi226_pre_tail_initial_checkpoint_ssm_rollback_exact`
+    - `continuation_pre_tail_initial_checkpoint_ssm_rollback_exact`
     - `lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds`
 -/
 
@@ -185,7 +185,7 @@ theorem runRecurrence_append {S Tok : Type} (step : S → Tok → S)
       simp only [List.cons_append, runRecurrence]
       exact ih (step s0 t)
 
-/-- **`srfi226_pre_tail_initial_checkpoint_ssm_rollback_exact`**:
+/-- **`continuation_pre_tail_initial_checkpoint_ssm_rollback_exact`**:
     1. Pre-tail checkpoint soundness: saving `ckptPre = runRecurrence step s0 prefix`
        BEFORE evaluating `lastTok` means re-evaluating `lastTok` after rollback
        yields `runRecurrence step s0 (prefix ++ [lastTok])` identically to a cold
@@ -195,7 +195,7 @@ theorem runRecurrence_append {S Tok : Type} (step : S → Tok → S)
        produces `runRecurrence step s0 (prefix ++ [lastTok, lastTok])` (double application!),
        which strictly differs from the cold oracle whenever `step` is non-idempotent
        at that state. -/
-theorem srfi226_pre_tail_initial_checkpoint_ssm_rollback_exact
+theorem continuation_pre_tail_initial_checkpoint_ssm_rollback_exact
     {S Tok : Type} (step : S → Tok → S) (s0 : S) (prefixToks : List Tok) (lastTok : Tok) :
     let prompt := prefixToks ++ [lastTok]
     let ckptPre := runRecurrence step s0 prefixToks

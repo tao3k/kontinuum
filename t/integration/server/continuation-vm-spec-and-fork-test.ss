@@ -86,9 +86,9 @@
     (test-case "SRFI-226 counterfactual fork plan deduplicates primary token and respects K"
       (let ((tids '#s32(7 12 7 3 9 15))
             (tlps '#f64(-0.4 -0.5 -0.4 -1.2 -2.0 -3.1)))
-        (let ((pl (vm-srfi226-fork-plan 4 7 -0.4 tids tlps 6 0)))
+        (let ((pl (vm-continuation-fork-plan 4 7 -0.4 tids tlps 6 0)))
           (check (map car pl) => '(7 12 3 9)))
-        (let ((pl2 (vm-srfi226-fork-plan 3 12 -0.5 tids tlps 6 0)))
+        (let ((pl2 (vm-continuation-fork-plan 3 12 -0.5 tids tlps 6 0)))
           (check (map car pl2) => '(12 7 3)))))
 
     (test-case "0-ULP speculative RLVR (T=0.7 & T=0.0) + fork_on_uncertainty + live scheduler interleaving on Hybrid-SSM"

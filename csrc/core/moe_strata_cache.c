@@ -99,6 +99,8 @@ kont_moe_strata_cache_t *kont_moe_strata_create(uint32_t n_layers, uint32_t n_ex
     atomic_init(&c->coalesced_waves, 0ULL);
     atomic_init(&c->coalesced_token_expert_pairs, 0ULL);
     atomic_init(&c->coalesced_unique_experts, 0ULL);
+    atomic_init(&c->min_parked_epoch, KONT_STRATA_NO_PARKED_EPOCH);
+    atomic_init(&c->reclaim_skipped_parked, 0ULL);
     return c;
 }
 
@@ -112,6 +114,7 @@ void kont_moe_strata_destroy(kont_moe_strata_cache_t *c) {
  * Upholds Lean Theorem 2 (Use-After-Evict Impossibility): NEVER touches `pins > 0`. */
 static int strata_evict_one_unpinned_hot(kont_moe_strata_cache_t *c, uint64_t skip_idx) {
     const uint64_t total = (uint64_t)c->n_layers * (uint64_t)c->n_experts;
+    const uint64_t min_pk = atomic_load_explicit(&c->min_parked_epoch, memory_order_acquire);
     uint64_t victim = total;
     uint64_t best_ep = UINT64_MAX;
     uint64_t victim_word = 0ULL;
@@ -121,6 +124,10 @@ static int strata_evict_one_unpinned_hot(kont_moe_strata_cache_t *c, uint64_t sk
         uint64_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
         if (kont_strata_tier(w) == KONT_STRATA_HOT_VRAM && kont_strata_pins(w) == 0u) {
             uint64_t ep = kont_strata_epoch(w);
+            if (ep >= min_pk) {
+                atomic_fetch_add_explicit(&c->reclaim_skipped_parked, 1ULL, memory_order_relaxed);
+                continue;
+            }
             if (victim >= total || ep < best_ep) {
                 best_ep = ep;
                 victim = i;
@@ -281,9 +288,21 @@ void kont_moe_strata_unpin_lookahead(kont_moe_strata_cache_t *c,
     }
 }
 
-uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
-                                          void *mmap_base,
-                                          const uint64_t *layer_expert_offsets) {
+void kont_moe_strata_set_min_parked_epoch(kont_moe_strata_cache_t *c,
+                                          uint64_t min_parked_epoch) {
+    if (!c) return;
+    atomic_store_explicit(&c->min_parked_epoch, min_parked_epoch, memory_order_release);
+}
+
+uint64_t kont_moe_strata_reclaim_skipped_parked(const kont_moe_strata_cache_t *c) {
+    if (!c) return 0ULL;
+    return atomic_load_explicit(&c->reclaim_skipped_parked, memory_order_acquire);
+}
+
+uint32_t kont_moe_strata_reclaim_unpinned_tri(kont_moe_strata_cache_t *c,
+                                              void *mmap_base,
+                                              const uint64_t *layer_expert_offsets,
+                                              uint64_t min_parked_epoch) {
     if (!c) return 0u;
     const uint64_t total = (uint64_t)c->n_layers * (uint64_t)c->n_experts;
     uint32_t reclaimed = 0u;
@@ -291,7 +310,12 @@ uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
         uint64_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
         const uint32_t tier = kont_strata_tier(w);
         if (tier == KONT_STRATA_COLD_NVME || kont_strata_pins(w) > 0u) continue;
-        const uint64_t nw = kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, kont_strata_epoch(w));
+        const uint64_t ep = kont_strata_epoch(w);
+        if (!(min_parked_epoch > ep)) {
+            atomic_fetch_add_explicit(&c->reclaim_skipped_parked, 1ULL, memory_order_relaxed);
+            continue;
+        }
+        const uint64_t nw = kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, ep);
         if (atomic_compare_exchange_strong_explicit(&c->entries[i], &w, nw,
                                                     memory_order_acq_rel, memory_order_acquire)) {
             if (tier == KONT_STRATA_HOT_VRAM) atomic_fetch_sub_explicit(&c->hot_count, 1u, memory_order_acq_rel);
@@ -304,6 +328,14 @@ uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
         }
     }
     return reclaimed;
+}
+
+uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
+                                          void *mmap_base,
+                                          const uint64_t *layer_expert_offsets) {
+    if (!c) return 0u;
+    const uint64_t min_pk = atomic_load_explicit(&c->min_parked_epoch, memory_order_acquire);
+    return kont_moe_strata_reclaim_unpinned_tri(c, mmap_base, layer_expert_offsets, min_pk);
 }
 
 uint32_t kont_moe_strata_coalesce_routes(kont_moe_strata_cache_t *c,
@@ -418,6 +450,21 @@ void kont_model_moe_strata_unpin_lookahead(struct kont_model *m, uint32_t layer,
 uint32_t kont_model_moe_strata_reclaim(struct kont_model *m) {
     if (!m || !m->moe_strata) return 0u;
     return kont_moe_strata_reclaim_unpinned(m->moe_strata, m->mmap_base, NULL);
+}
+
+uint32_t kont_model_moe_strata_reclaim_tri(struct kont_model *m, uint64_t min_parked_epoch) {
+    if (!m || !m->moe_strata) return 0u;
+    return kont_moe_strata_reclaim_unpinned_tri(m->moe_strata, m->mmap_base, NULL, min_parked_epoch);
+}
+
+void kont_model_moe_strata_set_min_parked_epoch(struct kont_model *m, uint64_t min_parked_epoch) {
+    if (!m || !m->moe_strata) return;
+    kont_moe_strata_set_min_parked_epoch(m->moe_strata, min_parked_epoch);
+}
+
+uint64_t kont_model_moe_strata_reclaim_skipped_parked(const struct kont_model *m) {
+    if (!m || !m->moe_strata) return 0ULL;
+    return kont_moe_strata_reclaim_skipped_parked(m->moe_strata);
 }
 
 int32_t kont_model_moe_strata_get_stats(const struct kont_model *m, kont_moe_strata_stats_t *out) {

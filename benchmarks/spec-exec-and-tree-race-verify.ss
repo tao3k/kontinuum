@@ -156,7 +156,7 @@
                    (fx= (alist-get coll-res 'client-resubmits -1) 0)
                    (fx= (alist-get coll-res 'max-wave-batch 0) 4)
                    (fx>= (alist-get coll-res 'total-repairs 0) 3)
-                   (fx>= (alist-get coll-res 'total-srfi226-aborts 0) 3)
+                   (fx>= (alist-get coll-res 'total-continuation-aborts 0) 3)
                    (fx= (alist-get b1 'repairs-used -1) 0)
                    (fx= (alist-get coll-res 'cow-slabs-before -1) 0)
                    (fx= (alist-get coll-res 'cow-slabs-after -1) 0)

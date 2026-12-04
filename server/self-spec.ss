@@ -91,7 +91,7 @@
                      (serve))
                     (['step st req eos]
                      (let ((res
-                            (smp-exec-with-effect-handlers
+                            (smp-exec-with-tail-effect-handlers
                               (make-default-spec-effect-handlers)
                               (lambda ()
                                 (run-self-spec-step-with-ctx!
@@ -257,7 +257,7 @@
                    (plen (if (and (pair? pr) (fixnum? (car pr))) (:- (car pr) :fixnum) -1))
                    (pbuf (if (pair? pr) (cdr pr) #f))
                    (st-sym
-                    (:- (smp-exec-with-effect-handlers
+                    (:- (smp-exec-with-tail-effect-handlers
                           (make-default-spec-effect-handlers)
                           (lambda ()
                             (run-self-spec-step-with-ctx!
@@ -299,7 +299,7 @@
                   (set! hot-results (cons hval hot-results))
                   (set! interleaves (fx+ interleaves 1)))))))
          (handlers (make-default-spec-effect-handlers (lambda (_pay) (run-one-hot!))))
-         (spec-res (smp-exec-with-effect-handlers handlers spec-thunk 'kont-coop-spec-actor)))
+         (spec-res (smp-exec-with-tail-effect-handlers handlers spec-thunk 'kont-coop-spec-actor)))
     (let drain ()
       (when (pair? pending-hot)
         (run-one-hot!)

@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/reasoning/ascent-think/objects
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/spec-batch
@@ -265,6 +266,15 @@
             ("dual_slot_pipeline" (dual-slot-pipeline-telemetry))
             ("pareto_kdt_governor" (pareto-kdt-governor-telemetry))
             ("moe_strata_cache" (moe-strata-live-telemetry s.model))
+            ("continuation_registry"
+             (let ((h (make-hash-table)))
+               (for-each
+                 (lambda (kv)
+                   (let ((k (symbol->string (car kv)))
+                         (v (cdr kv)))
+                     (hash-put! h k (if (eq? v #f) -1 v))))
+                 (registry-stats (default-continuation-registry)))
+               h))
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("subblock_prefix_cache" (subblock-prompt-cache-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))

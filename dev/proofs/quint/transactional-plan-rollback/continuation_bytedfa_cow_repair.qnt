@@ -85,7 +85,7 @@ module continuation_bytedfa_cow_repair {
   }
 
   // Real SRFI-226 delimited abort -> O(1) COW KV rewind -> exact Byte-DFA restore -> monotone ban.
-  action srfi226AbortAndRewind(offendingTok: int): bool = all {
+  action continuationAbortAndRewind(offendingTok: int): bool = all {
     phase == "decoding",
     suffixLen > 0,
     repairsUsed < MAX_REPAIRS,
@@ -178,7 +178,7 @@ module continuation_bytedfa_cow_repair {
     nondet a = oneOf(Set(0, 1))
     decodeSpeculativeToken(d, a),
     nondet tok = oneOf(Set(101, 202, 303, 404))
-    srfi226AbortAndRewind(tok),
+    continuationAbortAndRewind(tok),
     finishAndRelease,
     stutter,
   }
@@ -188,7 +188,7 @@ module continuation_bytedfa_cow_repair {
       .then(prefillAndCheckpoint)
       .then(decodeSpeculativeToken(4, 1))
       .then(decodeSpeculativeToken(5, 1))
-      .then(srfi226AbortAndRewind(101))
+      .then(continuationAbortAndRewind(101))
       .expect(repairSafetyInv and dfaState == CKPT_DFA_STATE and branchSlabs == 0 and repairsUsed == 1)
       .then(decodeSpeculativeToken(3, 1))
       .then(finishAndRelease)

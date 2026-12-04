@@ -97,7 +97,7 @@ module batched_tree_continuation_repair {
   }
 
   // Isolated per-branch SRFI-226 abort + O(1) COW rewind: siblings untouched!
-  action srfi226AbortSingleBranch(target: int): bool = all {
+  action continuationAbortSingleBranch(target: int): bool = all {
     phase == "racing",
     winner == -1,
     BRANCH_IDS.contains(target),
@@ -225,7 +225,7 @@ module batched_tree_continuation_repair {
     nondet a = oneOf(Set(0, 1))
     batchedDecodeWave(d, a),
     nondet t = oneOf(BRANCH_IDS)
-    srfi226AbortSingleBranch(t),
+    continuationAbortSingleBranch(t),
     nondet w = oneOf(BRANCH_IDS)
     atomicCasClaimWinner(w),
     finishAndReleaseRoot,
@@ -238,7 +238,7 @@ module batched_tree_continuation_repair {
       .then(batchedDecodeWave(12, 1))
       .then(batchedDecodeWave(13, 1))
       // Branch 0 aborts via SRFI-226; siblings 1 & 2 stay untouched at suffixLen=2, dfa=13!
-      .then(srfi226AbortSingleBranch(0))
+      .then(continuationAbortSingleBranch(0))
       .expect(and {
         treeRepairSafetyInv,
         bDfa.get(0) == CKPT_DFA,

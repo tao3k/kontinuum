@@ -77,8 +77,10 @@
         smp-exec-drain-mem-preempted!
         smp-exec-fiber-scheduler-suspended-count
         smp-exec-with-effect-handlers
+        smp-exec-with-tail-effect-handlers
         smp-exec-perform-effect!
         smp-exec-resume-effect!
+        smp-exec-record-lane-c-resume!
         smp-exec-tail-handler
         ;; Unified shutdown & telemetry
         smp-exec-shutdown!
@@ -455,6 +457,17 @@
                                     (thunk : :procedure)
                                     (prompt-name : :symbol := 'kont-lane-c-effect))
   (with-effect-handlers handler-table thunk prompt-name))
+
+;;; Zero-scan static `'tail` Lane C algebraic effect boundary for pre-certified
+;;; all-tail handler tables (skips runtime `%table-dispatch-kind` hash iteration).
+(def (smp-exec-with-tail-effect-handlers (handler-table :~ hash-table?)
+                                         (thunk : :procedure)
+                                         (prompt-name : :symbol := 'kont-lane-c-effect))
+  (with-effect-handlers/kind 'tail handler-table thunk prompt-name #t))
+
+(def (smp-exec-record-lane-c-resume!) => :void
+  (fx-counter-add! %exec-lane-c-resumes 1)
+  (void))
 
 (def (smp-exec-perform-effect! (tag : :symbol) payload)
   (fx-counter-add! %exec-lane-c-yields 1)

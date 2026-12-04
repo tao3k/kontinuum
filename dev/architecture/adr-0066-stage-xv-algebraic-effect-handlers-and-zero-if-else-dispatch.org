@@ -94,7 +94,7 @@ converging all four remaining modules onto =server/effect-handlers.ss=:
    =vm-rewind-with-constraint!= onto =with-effect-handlers= (='vm-rewind=) +
    =(perform! 'vm-rewind ...)= with atomic one-shot =abort-effect-k!=.
 3. =server/continuation-vm-spec.ss= (=608L=): Removed raw =:std/control= prompt
-   handling and converted =vm-srfi226-fork-plan= onto =with-effect-handlers=
+   handling and converted =vm-continuation-fork-plan= onto =with-effect-handlers=
    (='vm-uncertainty-fork=) + =(perform! 'vm-uncertainty-fork ...)=.
 4. =server/actor-protocol/tree-repair-actor.ss= (=571L=): Converted per-branch
    isolated evaluation and all 4 abort triggers (='engine-error=, ='dfa-dead=,

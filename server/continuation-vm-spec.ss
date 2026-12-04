@@ -17,7 +17,7 @@
 ;;;      verified cross-sibling streaming publication — guaranteeing exact 0-ULP
 ;;;      parity (`speculative_w > 0 == speculative_w == 0`) across greedy,
 ;;;      seeded SplitMix64 stochastic RLVR/GRPO, Byte-DFA, and Hybrid-GDN SSM.
-;;;   3. `vm-srfi226-fork-plan`: delimited-continuation (`%vm-fork-prompt-tag`)
+;;;   3. `vm-continuation-fork-plan`: delimited-continuation counterfactual fork plan
 ;;;      zero-recompute counterfactual top-K selection on top-2 logprob margin drop.
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
@@ -29,6 +29,7 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
@@ -53,7 +54,7 @@
         vm-sample-wave-logits!
         vm-exec-spec-subwaves!
         vm-run-spec-rows!
-        vm-srfi226-fork-plan
+        vm-continuation-fork-plan
         vm-format-branch-receipt
         vm-write-program-http-response!
         vm-record-spec-stats!
@@ -431,40 +432,35 @@
       (vector all-ok? waves-run out-toks out-cnts out-eff-w out-hashes
               out-chosen-lps out-top-cnts out-top-ids out-top-lps))))
 
-;; SRFI-226 algebraic-effect counterfactual top-K candidate selector for
-;; zero-recompute mid-generation uncertainty forking.
+;; Certified algebraic-effect counterfactual top-K candidate selector for
+;; zero-recompute mid-generation uncertainty forking (`'abort-only` -> `'fast-abort`).
 ;; Returns a list of `(tok-id . logprob)` pairs of length `<= target-k`, placing
 ;; `primary-tok` first and deduplicating distinct alternative tokens from `tids`.
-(def (vm-srfi226-fork-plan (target-k : :fixnum) (primary-tok : :fixnum) (primary-lp : :flonum)
-                           (tids : :s32vector) (tlps : :f64vector) (tcnt : :fixnum)
-                           (base-off : :fixnum := 0))
+(def (vm-continuation-fork-plan (target-k : :fixnum) (primary-tok : :fixnum) (primary-lp : :flonum)
+                                (tids : :s32vector) (tlps : :f64vector) (tcnt : :fixnum)
+                                (base-off : :fixnum := 0))
   => :list
-  (:- (with-effect-handlers
-        (make-effect-handler-table
-          (cons 'vm-uncertainty-fork
-                (make-abort-effect-handler
-                  (lambda (req)
-                    (let* ((k    (:- (vector-ref req 0) :fixnum))
-                         (ptok (:- (vector-ref req 1) :fixnum))
-                         (plp  (:- (vector-ref req 2) :flonum))
-                         (tv   (:- (vector-ref req 3) :s32vector))
-                         (lv   (:- (vector-ref req 4) :f64vector))
-                         (cnt  (:- (vector-ref req 5) :fixnum))
-                         (boff (:- (vector-ref req 6) :fixnum))
-                         (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
-                    (let lp ((i 0 :- :fixnum) (acc init :- :list))
-                      => :list
-                      (if (or (fx>= i cnt) (fx>= (length acc) k))
-                        (reverse acc)
-                        (let ((tid (s32vector-ref tv (fx+ boff i)))
-                              (tlp (f64vector-ref lv (fx+ boff i))))
-                          (if (or (fx< tid 0) (assv tid acc))
-                            (lp (fx+ i 1) acc)
-                            (lp (fx+ i 1) (cons (cons tid tlp) acc)))))))))))
-        (lambda ()
-          (perform! 'vm-uncertainty-fork
-            (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))
-        'kont-vm-uncertainty-fork)
+  (:- (with-certified-effects
+        ((vm-uncertainty-fork (req _k)
+           (let* ((k    (:- (vector-ref req 0) :fixnum))
+                  (ptok (:- (vector-ref req 1) :fixnum))
+                  (plp  (:- (vector-ref req 2) :flonum))
+                  (tv   (:- (vector-ref req 3) :s32vector))
+                  (lv   (:- (vector-ref req 4) :f64vector))
+                  (cnt  (:- (vector-ref req 5) :fixnum))
+                  (boff (:- (vector-ref req 6) :fixnum))
+                  (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
+             (let lp ((i 0 :- :fixnum) (acc init :- :list))
+               => :list
+               (if (or (fx>= i cnt) (fx>= (length acc) k))
+                 (reverse acc)
+                 (let ((tid (s32vector-ref tv (fx+ boff i)))
+                       (tlp (f64vector-ref lv (fx+ boff i))))
+                   (if (or (fx< tid 0) (assv tid acc))
+                     (lp (fx+ i 1) acc)
+                     (lp (fx+ i 1) (cons (cons tid tlp) acc)))))))))
+        (perform! 'vm-uncertainty-fork
+          (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))
       :list))
 
 ;; End-to-end 0-ULP speculative wave driver over plain per-branch info vectors:

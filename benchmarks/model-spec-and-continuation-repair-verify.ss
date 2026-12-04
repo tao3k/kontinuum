@@ -121,7 +121,7 @@
 (def (verify-repair-result! label res)
   (let ((acc (alist-get res 'accepted #f))
         (rep (alist-get res 'repairs-used 0))
-        (abr (alist-get res 'srfi226-aborts 0))
+        (abr (alist-get res 'continuation-aborts 0))
         (rpf (alist-get res 'reprefilled-prompt-tokens -1))
         (crs (alist-get res 'client-resubmits -1))
         (pp  (alist-get res 'verified-prefix-preserved #f))

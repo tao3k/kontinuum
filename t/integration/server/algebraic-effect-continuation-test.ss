@@ -191,10 +191,10 @@
                      (lambda (payload)
                        (cons 'caught payload)))))
               (check abort-res => '(caught dfa-dead 7)))
-            ;; 4b. `vm-srfi226-fork-plan` uses `'vm-uncertainty-fork` algebraic effect
-            (let ((pl-no-fork (vm-srfi226-fork-plan
+            ;; 4b. `vm-continuation-fork-plan` uses `'vm-uncertainty-fork` algebraic effect
+            (let ((pl-no-fork (vm-continuation-fork-plan
                                 1 5 -0.1 (s32vector 10 11 12) (f64vector -0.1 -0.5 -0.9) 3 0))
-                  (pl-fork    (vm-srfi226-fork-plan
+                  (pl-fork    (vm-continuation-fork-plan
                                 4 7 -0.4 (s32vector 7 10 11 12) (f64vector -0.4 -0.2 -0.3 -0.5) 4 0)))
               (check (map car pl-no-fork) => '(5))
               (check (map car pl-fork) => '(7 10 11 12))

@@ -39,7 +39,13 @@ typedef enum {
  *   bits [0..1]   : tier  (0..2)
  *   bits [2..15]  : pins  (0..16383)
  *   bits [16..63] : epoch (0..2^48 - 1 = 281,474,976,710,655) */
-#define KONT_STRATA_EPOCH_MASK 0xFFFFFFFFFFFFULL
+#define KONT_STRATA_EPOCH_MASK      0xFFFFFFFFFFFFULL
+#define KONT_STRATA_NO_PARKED_EPOCH UINT64_MAX
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__cplusplus)
+_Static_assert(KONT_STRATA_EPOCH_MASK < KONT_STRATA_NO_PARKED_EPOCH,
+               "48-bit strata epoch must sit strictly below UINT64_MAX no-parked sentinel");
+#endif
 
 static inline uint64_t kont_strata_pack(uint32_t tier, uint32_t pins, uint64_t epoch) {
     return ((uint64_t)(tier & 3u)) |
@@ -55,6 +61,19 @@ static inline int32_t kont_strata_qsbr_reclaimable(uint64_t retire_epoch,
                                                    uint64_t cpu_safe_epoch,
                                                    uint64_t gpu_fence_epoch) {
     return (cpu_safe_epoch > retire_epoch && gpu_fence_epoch > retire_epoch) ? 1 : 0;
+}
+
+/* C5 x C6 strict `>` tri-domain QSBR reclaim guard (`ContinuationEpochHeaderSafety.lean` Thm 3):
+ * Pass `KONT_STRATA_NO_PARKED_EPOCH` (`UINT64_MAX`) when no continuation/fiber is parked;
+ * since every 48-bit `retire_epoch <= KONT_STRATA_EPOCH_MASK < UINT64_MAX`, the sentinel
+ * reduces branchlessly to dual-epoch QSBR while pinning all slabs `retire_epoch >= min_parked`. */
+static inline int32_t kont_strata_tri_domain_qsbr_reclaimable(uint64_t retire_epoch,
+                                                              uint64_t cpu_safe_epoch,
+                                                              uint64_t gpu_fence_epoch,
+                                                              uint64_t min_parked_epoch) {
+    return (cpu_safe_epoch > retire_epoch &&
+            gpu_fence_epoch > retire_epoch &&
+            min_parked_epoch > retire_epoch) ? 1 : 0;
 }
 
 /* C1 x C6 pool headroom guard (`pool_slots >= (in_flight_waves + 1) * wave_slots`). */
@@ -105,6 +124,8 @@ typedef struct kont_moe_strata_cache {
     _Atomic uint64_t coalesced_waves;
     _Atomic uint64_t coalesced_token_expert_pairs;
     _Atomic uint64_t coalesced_unique_experts;
+    _Atomic uint64_t min_parked_epoch;       /* C5 x C6 parked continuation/fiber pin (`UINT64_MAX` = none) */
+    _Atomic uint64_t reclaim_skipped_parked; /* Slabs spared because `epoch >= min_parked_epoch` */
 } kont_moe_strata_cache_t;
 
 kont_moe_strata_cache_t *kont_moe_strata_create(uint32_t n_layers, uint32_t n_experts,
@@ -144,12 +165,19 @@ void kont_moe_strata_unpin_lookahead(kont_moe_strata_cache_t *c,
                                      uint32_t n_ids);
 
 /* Deterministic Tier-2 Governor Reclamation:
- * Drops all strictly unpinned (`pins == 0`) Hot/Warm experts back to Cold-NVMe
- * (issuing `MADV_DONTNEED` if `mmap_base != NULL`). NEVER touches `pins > 0` entries!
- * Returns number of reclaimed experts. */
+ * Drops unpinned (`pins == 0`) Hot/Warm experts strictly older than `min_parked_epoch`
+ * back to Cold-NVMe (issuing `MADV_DONTNEED` if `mmap_base != NULL`). NEVER touches
+ * `pins > 0` or `epoch >= min_parked_epoch` entries! Returns reclaimed count. */
+uint32_t kont_moe_strata_reclaim_unpinned_tri(kont_moe_strata_cache_t *c,
+                                              void *mmap_base,
+                                              const uint64_t *layer_expert_offsets,
+                                              uint64_t min_parked_epoch);
 uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
                                           void *mmap_base,
                                           const uint64_t *layer_expert_offsets);
+void     kont_moe_strata_set_min_parked_epoch(kont_moe_strata_cache_t *c,
+                                              uint64_t min_parked_epoch);
+uint64_t kont_moe_strata_reclaim_skipped_parked(const kont_moe_strata_cache_t *c);
 
 /* Expert-Centric Route Coalescing (O(B*K + E), canonical ascending token_idx order):
  * Groups `(b, k) -> top_ids[b * top_k + k]` across `B` concurrent/speculative tokens
@@ -175,6 +203,9 @@ uint32_t kont_model_moe_strata_pin_lookahead(struct kont_model *m, uint32_t laye
 void     kont_model_moe_strata_unpin_lookahead(struct kont_model *m, uint32_t layer,
                                                const uint32_t *expert_ids, uint32_t n_ids);
 uint32_t kont_model_moe_strata_reclaim(struct kont_model *m);
+uint32_t kont_model_moe_strata_reclaim_tri(struct kont_model *m, uint64_t min_parked_epoch);
+void     kont_model_moe_strata_set_min_parked_epoch(struct kont_model *m, uint64_t min_parked_epoch);
+uint64_t kont_model_moe_strata_reclaim_skipped_parked(const struct kont_model *m);
 int32_t  kont_model_moe_strata_get_stats(const struct kont_model *m, kont_moe_strata_stats_t *out);
 
 #ifdef __cplusplus

@@ -52,7 +52,7 @@ def initTreeRace (ckptDfa : Nat) (rootSlabs : Nat) (maxRep : Nat) : TreeRaceStat
 /-- Single-branch SRFI-226 delimited abort + O(1) COW rewind + exact Byte-DFA
     restoration inside a batched multi-branch wave. Only branch `target` is
     updated; every sibling `j ≠ target` is strictly untouched. -/
-def srfi226AbortBranch (st : TreeRaceState) (target : Nat) : TreeRaceState :=
+def continuationAbortBranch (st : TreeRaceState) (target : Nat) : TreeRaceState :=
   let b := st.branches target
   if b.status = .active ∧ b.repairsUsed < b.maxRepairs then
     { st with
@@ -100,12 +100,12 @@ theorem single_prefill_for_all_branches (ckptDfa rootSlabs maxRep j : Nat) :
 /-- Theorem 2: Per-branch SRFI-226 abort + COW rewind strictly isolates all
     siblings `j ≠ target` (zero sibling stall, zero sibling KV/DFA corruption)
     and never re-prefills prompt tokens. -/
-theorem branch_srfi226_abort_isolates_siblings
+theorem branch_continuation_abort_isolates_siblings
     (st : TreeRaceState) (target j : Nat) (hne : j ≠ target) :
-    (srfi226AbortBranch st target).branches j = st.branches j ∧
-    (srfi226AbortBranch st target).promptPrefills = st.promptPrefills ∧
-    (srfi226AbortBranch st target).reprefilledPromptTokens = st.reprefilledPromptTokens := by
-  unfold srfi226AbortBranch
+    (continuationAbortBranch st target).branches j = st.branches j ∧
+    (continuationAbortBranch st target).promptPrefills = st.promptPrefills ∧
+    (continuationAbortBranch st target).reprefilledPromptTokens = st.reprefilledPromptTokens := by
+  unfold continuationAbortBranch
   by_cases h : (st.branches target).status = .active ∧
                (st.branches target).repairsUsed < (st.branches target).maxRepairs
   · simp [h, hne]
@@ -114,17 +114,17 @@ theorem branch_srfi226_abort_isolates_siblings
 /-- Theorem 3: On eligible branch SRFI-226 abort, the target branch deterministically
     restores `ckptDfaState`, frees its divergent COW slabs (`branchSlabs = 0`),
     monotonically grows its ban set, and preserves `repairsUsed ≤ maxRepairs`. -/
-theorem branch_srfi226_abort_exact_rewind
+theorem branch_continuation_abort_exact_rewind
     (st : TreeRaceState) (target : Nat)
     (hAct : (st.branches target).status = .active)
     (hBud : (st.branches target).repairsUsed < (st.branches target).maxRepairs) :
-    let b' := (srfi226AbortBranch st target).branches target
+    let b' := (continuationAbortBranch st target).branches target
     b'.dfaState = st.ckptDfaState ∧
     b'.suffixLen = 0 ∧
     b'.branchSlabs = 0 ∧
     b'.bannedCount = (st.branches target).bannedCount + 1 ∧
     b'.repairsUsed ≤ b'.maxRepairs := by
-  unfold srfi226AbortBranch
+  unfold continuationAbortBranch
   simp [hAct, hBud]
   omega
 

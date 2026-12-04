@@ -337,14 +337,14 @@
           (lambda ()
             (let* ((specs (list (list "br-retract" #f #f #t)
                                 (list "br-clean"   #f #f #f)))
-                   (res (run-batched-tree-srfi226-repair!
+                   (res (run-batched-tree-continuation-repair!
                           st "s15-tree-req-1" "abc" 12 "[a-z0-9 ]{6,}" #f 2
                           specs 'race-first-valid 2 direct?: #t)))
               (check (cdr (assq 'prompt-prefills res)) => 1)
               (check (cdr (assq 'reprefilled-prompt-tokens res)) => 0)
               (check (cdr (assq 'kv-data-copied-bytes res)) => 0)
               (check (cdr (assq 'branch-count res)) => 2)
-              (check (>= (cdr (assq 'total-srfi226-aborts res)) 1) => #t)
+              (check (>= (cdr (assq 'total-continuation-aborts res)) 1) => #t)
               (check (>= (cdr (assq 'total-repairs res)) 1) => #t)
               (check (>= (cdr (assq 'winner-idx res)) 0) => #t)
               (check (cdr (assq 'cow-slabs-after res)) => 0)

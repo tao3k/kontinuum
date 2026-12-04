@@ -140,6 +140,9 @@ int32_t kont_engine_mixed_depth_batch_from_bc(kont_engine_t *eng, kont_batch_ctx
 int32_t  kont_model_attach_moe_strata(kont_model_t *m, uint64_t expert_bytes,
                                       uint64_t hot_cap_bytes, uint64_t warm_cap_bytes);
 uint32_t kont_model_moe_strata_reclaim(kont_model_t *m);
+uint32_t kont_model_moe_strata_reclaim_tri(kont_model_t *m, uint64_t min_parked_epoch);
+void     kont_model_moe_strata_set_min_parked_epoch(kont_model_t *m, uint64_t min_parked_epoch);
+uint64_t kont_model_moe_strata_reclaim_skipped_parked(const kont_model_t *m);
 int32_t  kont_model_moe_strata_stats_flat(const kont_model_t *m, uint64_t *out_u64_15);
 
 /* Step 2 0-ULP conformance & regression oracle (top-K tie-break, mixed-depth [easy,hard,easy]

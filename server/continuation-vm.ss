@@ -244,7 +244,7 @@
                                                  (plan (and try-fork? (fx= slot 0)
                                                             (program-uncertainty-fork-admit?
                                                               #f sp.branches tc mg sp.fork-margin-threshold)
-                                                            (let ((pl (vm-srfi226-fork-plan sp.branches nt clp tids tlps tc tb)))
+                                                            (let ((pl (vm-continuation-fork-plan sp.branches nt clp tids tlps tc tb)))
                                                               (and (fx>= (length pl) 2) pl)))))
                                             (when (> sp.margin-threshold 0.0)
                                               (vm-set-loop-depth! s b sp.loop-target-passes mg sp.margin-threshold))

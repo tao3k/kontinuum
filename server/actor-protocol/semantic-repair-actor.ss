@@ -47,9 +47,9 @@
         vm-register-active!
         vm-unregister-active!
         has-active-vm-programs?
-        run-srfi226-dfa-cow-repair!)
+        run-continuation-dfa-cow-repair!)
 
-(def %srfi226-repair-tag (make-continuation-prompt-tag 'kont-srfi226-repair))
+(def %continuation-repair-tag (make-continuation-prompt-tag 'kont-continuation-repair))
 
 ;; Single-writer scheduler exclusive op queue (keyed by `server-state` identity),
 ;; guaranteeing zero concurrent GPU/engine access when `scheduler-loop!` is active.
@@ -245,7 +245,7 @@
       (fx+ n (c-kont-tok-filter-bitset-ban-substr tok bs (substring sub 0 3)))
       n)))
 
-(def (execute-srfi226-repair-direct! (st : server-state)
+(def (execute-continuation-repair-direct! (st : server-state)
                                      (req-id : :string)
                                      (prompt-str : :string)
                                      (max-toks : :fixnum)
@@ -318,8 +318,8 @@
                          branch-id: req-id
                          incarnation: 1
                          generation: 0
-                         prompt-tag-name: 'kont-srfi226-repair
-                         prompt-tag: %srfi226-repair-tag
+                         prompt-tag-name: 'kont-continuation-repair
+                         prompt-tag: %continuation-repair-tag
                          source-seq: work-seq
                          state-kind: state-kind
                          cut-policy: 'keep
@@ -440,7 +440,7 @@
                             (accepted . ,admitted?)
                             (commit-verdict-reason . ,(checkpoint-commit-verdict-reason verdict))
                             (repairs-used . ,repairs)
-                            (srfi226-aborts . ,aborts)
+                            (continuation-aborts . ,aborts)
                             (reprefilled-prompt-tokens . 0)
                             (client-resubmits . 0)
                             (plen . ,plen)
@@ -486,7 +486,7 @@
                                 (accepted . #f)
                                 (reason . max-repairs-exhausted)
                                 (repairs-used . ,repairs)
-                                (srfi226-aborts . ,aborts1)
+                                (continuation-aborts . ,aborts1)
                                 (reprefilled-prompt-tokens . 0)
                                 (client-resubmits . 0)
                                 (cow-slabs-before . ,slabs-before)
@@ -520,7 +520,7 @@
           (when ban-bs (c-kont-bitset-destroy ban-bs))
           (when dfa (c-kont-dfa-destroy dfa)))))))
 
-(def (run-srfi226-dfa-cow-repair! (st : server-state)
+(def (run-continuation-dfa-cow-repair! (st : server-state)
                                   (req-id : :string)
                                   (prompt-str : :string)
                                   (max-toks : :fixnum)
@@ -534,7 +534,7 @@
   => :list
   (let ((run-it
          (lambda ()
-           (execute-srfi226-repair-direct!
+           (execute-continuation-repair-direct!
              st req-id prompt-str max-toks dfa-regex ckpt-delim
              prefix-max-steps forbidden-substr retract-first? max-repairs))))
     (if direct?
