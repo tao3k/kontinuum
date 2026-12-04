@@ -206,7 +206,7 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
         free_scratch_arrays(sc);
     }
 
-    sc->chain_offsets = (uint32_t *)calloc((size_t)want_B + 1u, sizeof(uint32_t));
+    sc->chain_offsets = (uint32_t *)calloc((size_t)want_B * 2u + 1u, sizeof(uint32_t));
     sc->chain_rows    = (uint32_t *)calloc(want_B, sizeof(uint32_t));
     sc->qkv_all       = kont_alloc_aligned_f32((size_t)want_B * D_qkv);
     sc->qkv_act_all   = kont_alloc_aligned_f32((size_t)want_B * D_qkv);
@@ -285,7 +285,7 @@ typedef struct {
     uint32_t                            n_ch_tiles;
     size_t                              ssm_layer_b;
     size_t                              ring_row_stride_f32;
-    int                                 capture_ring;
+    uint32_t                            capture_ring;
     int                                 compute_logits;
     uint32_t                            max_threads;
     int                                 force_par;
@@ -326,7 +326,6 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
         float *ring_layer_base = e->capture_ring
             ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * e->ssm_layer_b) : NULL;
 
-        const int skip_tail = (e->capture_ring == 2);
         if (bc->spec_tree_active) {
             if (!ring_layer_base) return 0;
             uint32_t depth_nodes[64];
@@ -350,13 +349,13 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
                                                     dn_par ? e->max_threads : 1u, dn_par);
             }
         } else {
-            ssm_conv_task_ctx_t cctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32, skip_tail };
+            ssm_conv_task_ctx_t cctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32, e->capture_ring };
             uint64_t conv_ops = (uint64_t)B * D_qkv * m->ssm_conv_kernel * 4ULL;
             int conv_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, conv_ops));
             kont_cpu_pool_parallel_for_tasks_ex(ssm_conv_worker, &cctx, e->n_chains * e->n_ch_tiles,
                                                 conv_ops, (uint64_t)bc->active_dag.cpu_ssm_min_ops,
                                                 conv_par ? e->max_threads : 1u, conv_par);
-            ssm_deltanet_task_ctx_t dctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32, skip_tail };
+            ssm_deltanet_task_ctx_t dctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32, e->capture_ring };
             uint64_t dn_ops = (uint64_t)B * n_h * d_k * d_v * 6ULL;
             int dn_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, dn_ops));
             kont_cpu_pool_parallel_for_tasks_ex(ssm_deltanet_worker, &dctx, e->n_chains * n_h,
@@ -634,11 +633,11 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         : kont_hybrid_build_causal_chains(bc, sc->chain_offsets, sc->chain_rows);
     int ok = (n_chains > 0u) ? 1 : 0;
     const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
-    const size_t ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
-    const int capture_ring = (bc->spec_ssm_capture && bc->spec_ssm_ring &&
-                              ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes))
-                           ? ((bc->spec_ssm_capture == 2 && m->ssm_decoupled_pool != 0u) ? 2 : 1)
-                           : 0;
+    const size_t ring_row_b  = (size_t)m->ssm_n_layers * ssm_layer_b;
+    const size_t ring_row_stride_f32 = ring_row_b / sizeof(float);
+    const uint32_t capture_ring = kont_ssm_resolve_ring_capture(
+        bc, m, sc->chain_offsets, n_chains, B, ring_row_b, NULL);
+    bc->spec_ssm_seq_mutated = bc->spec_tree_active ? 0u : 1u;
     if (bc->spec_tree_active && (!capture_ring || !bc->spec_tree_kv_buf)) ok = 0;
     const hybrid_layer_exec_env_t env = {
         m, bc, sc, n_chains, (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W,

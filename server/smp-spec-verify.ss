@@ -453,6 +453,7 @@
                                       (dp (fx+ i 1))))))))))
                       (stg (fx+ r 1))))
                   (let* ((is-ssm? (fx= (c-kont-model-state-kind model) 2))
+                         (dec? (and is-ssm? (fx= (c-kont-model-ssm-decoupled model) 1)))
                          (any-ssm-drafts?
                           (and is-ssm?
                                (let chk ((r 0))
@@ -460,28 +461,51 @@
                                       (or (and (not (vector-ref req-unsat r))
                                                (fx> (s32vector-ref eff-w r) 0))
                                           (chk (fx+ r 1)))))))
+                         ;; ADR-0071 Step 1 (Stage XXI-1): Stride-S=4 sparse per-chain SSM
+                         ;; checkpointing on decoupled pools (-78.6% ring RAM, 0-ULP replay).
+                         (sparse-stride (if (and any-ssm-drafts? dec?) 4 1))
+                         (ckpt-base (make-s32vector num-reqs 0))
+                         (skip-tail?
+                          (and any-ssm-drafts? dec?
+                               (let ((tpb0 (fxmax 1 (c-kont-model-tokens-per-block model))))
+                                 (let ok-lp ((r 0))
+                                   (or (fx>= r num-reqs)
+                                       (and (or (vector-ref req-unsat r)
+                                                (let* ((sc   (vector-ref scratches r))
+                                                       (cpos (:- (vector-ref (vector-ref descs-vec r) 1) :fixnum))
+                                                       (ew   (s32vector-ref eff-w r))
+                                                       (need (fxquotient (fx+ cpos ew tpb0) tpb0)))
+                                                  (and sc (fx<= (c-kont-seq-block-count sc) need))))
+                                            (ok-lp (fx+ r 1))))))))
+                         (total-ckpts
+                          (if (and any-ssm-drafts? (fx>= sparse-stride 2))
+                            (let cp ((r 0) (acc 0))
+                              (if (fx>= r num-reqs)
+                                acc
+                                (if (vector-ref req-unsat r)
+                                  (cp (fx+ r 1) acc)
+                                  (let* ((clen (fx+ 1 (s32vector-ref eff-w r)))
+                                         (eff  (if skip-tail? (fx- clen 1) clen))
+                                         (nc   (if (fx<= eff 0)
+                                                 0
+                                                 (fxquotient (fx+ eff sparse-stride -1) sparse-stride))))
+                                    (s32vector-set! ckpt-base r acc)
+                                    (cp (fx+ r 1) (fx+ acc nc))))))
+                            total-rows))
                          (exec-ok? stage-ok?))
                     (when (and exec-ok? (fx> total-rows 0))
                       (when any-ssm-drafts?
-                        (if (fx= (c-kont-batch-ensure-spec-ssm-ring bctx model total-rows) 0)
+                        (if (and (fx> total-ckpts 0)
+                                 (fx= (c-kont-batch-ensure-spec-ssm-ring bctx model total-ckpts) 0))
                           (set! exec-ok? #f)
-                          ;; Stage XVII-3: mode 2 skips redundant terminal-row ring writes
-                          ;; on decoupled SSM when no scratch carries trailing excess KV blocks
-                          ;; (so 100% acceptance never triggers partial-block rewind).
-                          (let* ((dec? (fx= (c-kont-model-ssm-decoupled model) 1))
-                                 (tpb0 (fxmax 1 (c-kont-model-tokens-per-block model)))
-                                 (skip-tail?
-                                  (and dec?
-                                       (let ok-lp ((r 0))
-                                         (or (fx>= r num-reqs)
-                                             (and (or (vector-ref req-unsat r)
-                                                      (let* ((sc   (vector-ref scratches r))
-                                                             (cpos (:- (vector-ref (vector-ref descs-vec r) 1) :fixnum))
-                                                             (ew   (s32vector-ref eff-w r))
-                                                             (need (fxquotient (fx+ cpos ew tpb0) tpb0)))
-                                                        (and sc (fx<= (c-kont-seq-block-count sc) need))))
-                                                  (ok-lp (fx+ r 1))))))))
-                            (c-kont-batch-set-spec-ssm-capture bctx (if skip-tail? 2 1)))))
+                          (c-kont-batch-set-spec-ssm-capture
+                            bctx
+                            (if (fx> total-ckpts 0)
+                              (fxior (if skip-tail? 2 1)
+                                     (if (fx>= sparse-stride 2)
+                                       (fxarithmetic-shift-left sparse-stride 8)
+                                       0))
+                              0))))
                       (when exec-ok?
                         (set! gpu-started? #t)
                         (let* ((logits-mode (if any-dense-logits? 3 1))
@@ -520,36 +544,60 @@
                                   sv-min w3)))
                           (when ran-p3?
                             (fx-counter-add! *smp-spec-verify-waves* 1)))
-                        ;; Commit each request's accepted COW prefix + optional SSM snapshot.
+                        ;; Commit each request's accepted COW prefix + sparse/dense SSM snapshot.
                         (let ((commit-ok? #t)
-                              (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled model) 1)))
+                              (any-committed? #f)
+                              (replay-items '())
+                              (decoupled-ssm? dec?))
                           (let cm ((r 0))
                             (when (and commit-ok? (fx< r num-reqs))
                               (unless (vector-ref req-unsat r)
-                                (let* ((desc    (vector-ref descs-vec r))
-                                       (seq     (vector-ref desc 0))
-                                       (cur-pos (:- (vector-ref desc 1) :fixnum))
-                                       (acc     (u32vector-ref out-cnts r))
-                                       (ew      (s32vector-ref eff-w r))
-                                       (sc      (vector-ref scratches r))
-                                       (sc-blks (c-kont-seq-block-count sc))
-                                       (keep-blks (fxmin sc-blks (fxquotient (fx+ cur-pos acc tpb -1) tpb)))
+                                (let* ((desc       (vector-ref descs-vec r))
+                                       (seq        (vector-ref desc 0))
+                                       (cur-pos    (:- (vector-ref desc 1) :fixnum))
+                                       (drafts     (:- (vector-ref desc 3) :s32vector))
+                                       (drafts-off (:- (vector-ref desc 4) :fixnum))
+                                       (acc        (u32vector-ref out-cnts r))
+                                       (ew         (s32vector-ref eff-w r))
+                                       (sc         (vector-ref scratches r))
+                                       (sc-blks    (c-kont-seq-block-count sc))
+                                       (keep-blks  (fxmin sc-blks (fxquotient (fx+ cur-pos acc tpb -1) tpb)))
                                        (partial-blks? (fx< keep-blks sc-blks))
                                        (need-ssm-rewind?
                                         (and any-ssm-drafts? (fx> ew 0) (fx>= acc 1)
                                              (or (fx< acc (fx+ 1 ew))
                                                  (and decoupled-ssm? partial-blks?))))
-                                       (win-blk (fxquotient (fx+ cur-pos acc -1) tpb))
-                                       (win-row (fx+ (s32vector-ref row-off r) (fx- acc 1))))
+                                       (k          (fx- acc 1))
+                                       (win-blk    (fxquotient (fx+ cur-pos k) tpb))
+                                       (win-row    (fx+ (s32vector-ref row-off r) k))
+                                       (pending-replay #f)
+                                       (do-rewind!
+                                        (lambda ()
+                                          (if (fx>= sparse-stride 2)
+                                            (let* ((q      (fxquotient k sparse-stride))
+                                                   (anchor (fx* q sparse-stride))
+                                                   (rslot  (fx+ (s32vector-ref ckpt-base r) q))
+                                                   (ablk   (fxquotient (fx+ cur-pos anchor) tpb))
+                                                   (arow   (fx+ (s32vector-ref row-off r) anchor))
+                                                   (rc     (c-kont-hybrid-ssm-commit-ring-slot
+                                                             model sc ablk bctx rslot 0 arow)))
+                                              (when (and (fx> rc 0) (fx> k anchor))
+                                                (set! pending-replay
+                                                      (vector seq
+                                                              (fx+ cur-pos anchor 1)
+                                                              drafts
+                                                              (fx+ drafts-off anchor)
+                                                              (fx- k anchor))))
+                                              (fx> rc 0))
+                                            (fx> (c-kont-hybrid-ssm-commit-spec-row
+                                                   model sc win-blk bctx win-row) 0)))))
                                   (if (and decoupled-ssm? partial-blks? need-ssm-rewind?)
                                     ;; Cross-block decoupled-SSM partial fork clears `ssm_slot_id` to -1.
                                     ;; Stage XVIII: rewind in-place onto sole-owner `sc` (when partial acc),
                                     ;; fork KV prefix `committed`, move `sc`'s slot straight into `committed`
                                     ;; in O(1) (0 extra slots even for borrowed or full-acc partial forks!).
                                     (let ((rewind-ok?
-                                           (or (fx= acc (fx+ 1 ew))
-                                               (fx> (c-kont-hybrid-ssm-commit-spec-row
-                                                      model sc win-blk bctx win-row) 0)))
+                                           (or (fx= acc (fx+ 1 ew)) (do-rewind!)))
                                           (committed (c-kont-seq-fork-prefix sc keep-blks)))
                                       (if (not (and rewind-ok? committed))
                                         (begin
@@ -560,24 +608,79 @@
                                           (c-kont-seq-release-all sc)
                                           (vector-set! scratches r #f)
                                           (vector-set! borrowed-ssm r #f)
-                                          (unless (not (fx= (c-kont-seq-adopt seq committed) 0))
-                                            (c-kont-seq-release-all committed)
-                                            (set! commit-ok? #f)))))
+                                          (if (not (fx= (c-kont-seq-adopt seq committed) 0))
+                                            (begin
+                                              (set! any-committed? #t)
+                                              (when pending-replay
+                                                (set! replay-items (cons pending-replay replay-items))))
+                                            (begin
+                                              (c-kont-seq-release-all committed)
+                                              (set! commit-ok? #f))))))
                                     (begin
-                                      (when need-ssm-rewind?
-                                        (when (fx= (c-kont-hybrid-ssm-commit-spec-row
-                                                     model sc win-blk bctx win-row) 0)
-                                          (set! commit-ok? #f)))
+                                      (when (and need-ssm-rewind? (not (do-rewind!)))
+                                        (set! commit-ok? #f))
                                       (when commit-ok?
                                         (if (%adopt-committed-fork! seq sc keep-blks)
                                           (begin
+                                            (set! any-committed? #t)
                                             (c-kont-seq-release-all sc)
                                             (vector-set! scratches r #f)
-                                            (vector-set! borrowed-ssm r #f))
+                                            (vector-set! borrowed-ssm r #f)
+                                            (when pending-replay
+                                              (set! replay-items (cons pending-replay replay-items))))
                                           (set! commit-ok? #f)))))))
                               (cm (fx+ r 1))))
-                          (if commit-ok? num-reqs (if any-borrowed? -2 -1))))))))))))
+                          ;; BUG B fix (ADR-0071 Step 1): advise dirty ring idle immediately post-commit.
+                          (when any-ssm-drafts?
+                            (c-kont-batch-advise-spec-ssm-ring-idle bctx model 0))
+                          ;; Coalesced 0-ULP bounded replay (`r < S`) for off-stride mismatches.
+                          (when (and commit-ok? (pair? replay-items))
+                            (c-kont-batch-set-spec-ssm-capture bctx 0)
+                            (let rbatch ((rem (reverse replay-items)))
+                              (when (and commit-ok? (pair? rem))
+                                (c-kont-batch-reset bctx)
+                                (let fill ((xs rem) (pushed 0))
+                                  (if (null? xs)
+                                    (when (fx> pushed 0)
+                                      (let ((ran (perform-wave-exec!
+                                                   model eng bctx deterministic-gemm 0
+                                                   'spec-verify await-fn)))
+                                        (unless (fx= ran pushed) (set! commit-ok? #f))))
+                                    (let* ((it   (car xs))
+                                           (rseq (vector-ref it 0))
+                                           (spos (:- (vector-ref it 1) :fixnum))
+                                           (dvec (:- (vector-ref it 2) :s32vector))
+                                           (doff (:- (vector-ref it 3) :fixnum))
+                                           (cnt  (:- (vector-ref it 4) :fixnum)))
+                                      (cond
+                                       ((fx> cnt max-batch)
+                                        (set! commit-ok? #f))
+                                       ((and (fx> pushed 0) (fx> (fx+ pushed cnt) max-batch))
+                                        (let ((ran (perform-wave-exec!
+                                                     model eng bctx deterministic-gemm 0
+                                                     'spec-verify await-fn)))
+                                          (if (fx= ran pushed)
+                                            (rbatch xs)
+                                            (set! commit-ok? #f))))
+                                       (else
+                                        (let rp ((j 0))
+                                          (when (and commit-ok? (fx< j cnt))
+                                            (when (fx< (c-kont-batch-push-unmasked
+                                                         bctx rseq (fx+ spos j)
+                                                         (s32vector-ref dvec (fx+ doff j))) 0)
+                                              (set! commit-ok? #f))
+                                            (rp (fx+ j 1))))
+                                        (when commit-ok?
+                                          (fill (cdr xs) (fx+ pushed cnt)))))))))))
+                          ;; BUG C fix (ADR-0071 Step 1): never return retryable -1 after partial commit!
+                          (if commit-ok?
+                            num-reqs
+                            (if (or any-borrowed? any-committed?) -2 -1))))))))))))
           (lambda ()
+            (c-kont-batch-set-spec-ssm-capture bctx 0)
+            ;; BUG B fix: unconditional ring idle advise on error/unwind paths too.
+            (when (and gpu-started? (fx= (c-kont-model-state-kind model) 2))
+              (c-kont-batch-advise-spec-ssm-ring-idle bctx model 0))
             (let cl ((r 0))
               (when (fx< r num-reqs)
                 (let ((sc (vector-ref scratches r)))

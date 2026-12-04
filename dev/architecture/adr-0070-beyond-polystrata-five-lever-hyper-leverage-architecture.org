@@ -7,18 +7,21 @@
 While all five tracks below are implemented and verified by unit, C11, Metal,
 and formal suites, agents MUST NOT assume they are all executing on the live
 HTTP request hot path yet:
+- =LIVE_HTTP_WIRED= (wired in *ADR-0071 Step 1 / Stage XXI-1*): =server/dual-slot-pipeline.ss=
+  (zero-hop SRFI-230 atomic CAS hooks driven on Prefill Slot 0 & Decode Slot 1 in
+  =server/scheduler-core.ss= with =dynamic-wind= unwind & BUG D state-guard fixes).
 - =METRICS_ONLY_WIRED= (imported only by =server/metrics-routes.ss= and unit tests;
-  NOT called by =server/scheduler-core.ss=): =server/dual-slot-pipeline.ss=
-  (live wiring scheduled in *ADR-0071 Step 1*) and =server/pareto-kdt-governor.ss=
+  NOT called by =server/scheduler-core.ss=): =server/pareto-kdt-governor.ss=
   (live wiring scheduled in *ADR-0071 Step 3*).
 - =ORPHAN_FROM_SERVER_BIN= (0 imports from =server/= or =bin/=; C11 =mla_moe.c=
   wired for C-level verification): =server/moe-strata-cache.ss= (live Metal/CUDA
   GGUF MoE HTTP wiring scheduled in *ADR-0071 Step 2*).
 - =mode="tree"= in =server/self-spec.ss=: currently invokes only
   =c-kont-lineage-pool-propose-tree-s32= (returns empty on cold prompts); cold
-  multi-branch drafting is scheduled via pluggable =DraftProvider= (*ADR-0071 Step 2*),
-  and =spec_tree.c= / =spec_tree_verify.c= consolidate into unified =SpecFrontier=
-  (*ADR-0071 Step 1*).
+  multi-branch drafting is scheduled via pluggable =DraftProvider= (*ADR-0071 Step 2*).
+  Legacy =spec_tree.c= / =spec_tree_verify.c= (along with =speculative.c=, =spec_batch.c=,
+  =looped_self_spec.c=, =looped_self_spec_batch.c=) were physically deleted and consolidated
+  into unified =csrc/core/spec_frontier*.c= (*ADR-0071 Step 1 / Stage XXI-1*).
 - Note on slot =142= (=8x64_clut=): retired in Stage XIX (=35308851=); active
   Stage XVIII CLUT AMX slots are =143..146=.
 #+end_note

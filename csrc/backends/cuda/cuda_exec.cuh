@@ -301,7 +301,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
 
     uint32_t n_ssm_chains = 0u;
     size_t ssm_layer_b = 0u, ssm_ring_row_stride_f32 = 0u;
-    int ssm_ring_on = 0;
+    uint32_t ssm_ring_on = 0u, ssm_ring_slots = 0u;
     if (is_ssm) {
         if (m->ssm_decoupled_pool) {
             if (!cc->arena->ssm_pool || !m->ssm_slot_offsets || !cc->h_ssm_slots || !cc->d_ssm_slots) return 0;
@@ -313,26 +313,28 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             cudaMemcpy(cc->d_ssm_slots, cc->h_ssm_slots, (size_t)B * sizeof(int32_t), cudaMemcpyHostToDevice);
         }
         n_ssm_chains = kont_hybrid_build_causal_chains(bc, cc->h_ssm_chain_offsets, cc->h_ssm_chain_rows);
+        ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+        size_t ssm_row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
+        ssm_ring_on = kont_ssm_resolve_ring_capture(bc, m, cc->h_ssm_chain_offsets, n_ssm_chains,
+                                                    B, ssm_row_b, &ssm_ring_slots);
+        bc->spec_ssm_seq_mutated = bc->spec_tree_active ? 0u : 1u;
+        size_t coff_cnt = ((ssm_ring_on >> 8u) >= 2u) ? ((size_t)n_ssm_chains * 2u + 1u) : ((size_t)n_ssm_chains + 1u);
         cudaMemcpy(cc->d_ssm_chain_offsets, cc->h_ssm_chain_offsets,
-                   ((size_t)n_ssm_chains + 1u) * sizeof(uint32_t), cudaMemcpyHostToDevice);
+                   coff_cnt * sizeof(uint32_t), cudaMemcpyHostToDevice);
         cudaMemcpy(cc->d_ssm_chain_rows, cc->h_ssm_chain_rows,
                    (size_t)B * sizeof(uint32_t), cudaMemcpyHostToDevice);
-        ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
-        if (bc->spec_ssm_capture && bc->spec_ssm_ring && m->ssm_n_layers > 0u && ssm_layer_b > 0u) {
-            size_t need_ring = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;
-            if (need_ring <= bc->spec_ssm_ring_cap_bytes) {
-                if (cc->d_ssm_spec_ring_cap < need_ring) {
-                    cudaFree(cc->d_ssm_spec_ring);
-                    cc->d_ssm_spec_ring = NULL;
-                    cc->d_ssm_spec_ring_cap = 0u;
-                    if (cudaMalloc((void **)&cc->d_ssm_spec_ring, need_ring) != cudaSuccess) return 0;
-                    cc->d_ssm_spec_ring_cap = need_ring;
-                }
-                ssm_ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
-                if (sp.entry_load_x || lstage == 2u) {
-                    cudaMemcpy(cc->d_ssm_spec_ring, bc->spec_ssm_ring, need_ring, cudaMemcpyHostToDevice);
-                }
-                ssm_ring_on = 1;
+        if (ssm_ring_on && ssm_ring_slots > 0u) {
+            size_t need_ring = (size_t)ssm_ring_slots * ssm_row_b;
+            if (cc->d_ssm_spec_ring_cap < need_ring) {
+                cudaFree(cc->d_ssm_spec_ring);
+                cc->d_ssm_spec_ring = NULL;
+                cc->d_ssm_spec_ring_cap = 0u;
+                if (cudaMalloc((void **)&cc->d_ssm_spec_ring, need_ring) != cudaSuccess) return 0;
+                cc->d_ssm_spec_ring_cap = need_ring;
+            }
+            ssm_ring_row_stride_f32 = ssm_row_b / sizeof(float);
+            if (sp.entry_load_x || lstage == 2u) {
+                cudaMemcpy(cc->d_ssm_spec_ring, bc->spec_ssm_ring, need_ring, cudaMemcpyHostToDevice);
             }
         }
     }
@@ -421,8 +423,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         }
     }
 
-    if (ssm_ring_on && cc->d_ssm_spec_ring && bc->spec_ssm_ring) {
-        size_t copy_b = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;
+    if (ssm_ring_on && ssm_ring_slots > 0u && cc->d_ssm_spec_ring && bc->spec_ssm_ring) {
+        size_t copy_b = (size_t)ssm_ring_slots * (size_t)m->ssm_n_layers * ssm_layer_b;
         cudaMemcpy(bc->spec_ssm_ring, cc->d_ssm_spec_ring, copy_b, cudaMemcpyDeviceToHost);
     }
 

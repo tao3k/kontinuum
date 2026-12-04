@@ -4,11 +4,11 @@
  * Stage XX: Coalesced Multi-Actor Cold `T=1 -> T=target` Looped Self-Speculation
  * with 0-ULP Prelude+Core0 Skip (`-41.7%` verify layers: `56L` vs `96L`) and
  * Per-Request Coda-Only Backup + O(1) Sole-Owner Decoupled-SSM Move-Borrow
- * (`csrc/core/looped_self_spec_batch.c`).
+ * (`csrc/core/spec_frontier_looped_batch.c`, consolidated under ADR-0071 Step 1).
  *
  * Guarantees:
  *   1. ZERO extra `74.8 MiB` decoupled SSM slots for every sole-owner request
- *      (backs up ONLY Coda SSM layers `s >= core_start + max_passes * n_core`
+ *      (backs up ONLY Coda SSM layers `s in [core_end .. n_layers)`
  *      into zero-retention `mmap` `bc->looped_coda_ssm_buf` and advises it
  *      `MADV_FREE_REUSABLE` immediately after restore before GPU verify exits).
  *   2. Shared/non-sole-owner requests in the same batch transparently fall back
@@ -21,6 +21,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_abi_spec_frontier.h"
 #include "looped_depth.h"
 
 #include <stdlib.h>
@@ -315,22 +316,7 @@ int32_t kont_engine_looped_self_spec_batch_step(kont_engine_t *eng, kont_batch_c
                 goto fail;
             }
         }
-        kont_seq_t *committed = kont_seq_fork_prefix(draft_seqs[r], keep_blks);
-        if (decoupled && committed && committed->ssm_slot_id < 0 &&
-            draft_seqs[r]->ssm_slot_id >= 0 && draft_seqs[r]->arena &&
-            draft_seqs[r]->arena->ssm_pool) {
-            if (borrowed[r]) {
-                (void)kont_seq_restore_ssm_slot(committed, draft_seqs[r]);
-            } else if (kont_slab_retain(draft_seqs[r]->arena->ssm_pool,
-                                        draft_seqs[r]->ssm_slot_id) > 0) {
-                committed->ssm_slot_id = draft_seqs[r]->ssm_slot_id;
-            }
-        }
-        if (!committed) goto fail;
-        if (!kont_seq_adopt(seqs[r], committed)) {
-            kont_seq_release_all(committed);
-            goto fail;
-        }
+        if (!kont_spec_frontier_adopt_fork(seqs[r], draft_seqs[r], keep_blks, borrowed[r])) goto fail;
         borrowed[r] = 0;
         any_committed = 1;
         kont_seq_release_all(draft_seqs[r]);
@@ -384,139 +370,4 @@ int32_t kont_engine_looped_self_spec_batch_from_bc(kont_engine_t *eng, kont_batc
     return kont_engine_looped_self_spec_batch_step(
         eng, bc, n, seqs, cur_pos, cur_tok, max_w, draft_passes, eos_id,
         deterministic_gemm, out_stride, out_tokens, out_counts, out_drafted);
-}
-
-/* =========================================================================
- * Bit-Accurate Multi-Actor Conformance Self-Test (0-Free-Slot Decoupled + Coupled)
- * ========================================================================= */
-
-static int32_t verify_batch_mode(const char *bk, uint32_t decoupled) {
-    const char *sched = "SSSA";
-    kont_model_t *m_ref = kont_model_create_hybrid_ssm(
-        4u, 256u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, sched, 0u, 0u, 0u, 0u, 128u, 4u, 7721ULL);
-    kont_model_t *m_bat = kont_model_create_hybrid_ssm(
-        4u, 256u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, sched, 0u, 0u, 0u, 0u, 128u, 4u, 7721ULL);
-    if (!m_ref || !m_bat) {
-        kont_model_destroy(m_ref); kont_model_destroy(m_bat);
-        return 0;
-    }
-    int ok = 1;
-    if (!kont_model_attach_synthetic_looped_adapter(m_ref, 1u, 3u, 3u, 3u, 16u, 16u, 4u, 8.0f, 1u, 0.25f, 1, 9011ULL) ||
-        !kont_model_attach_synthetic_looped_adapter(m_bat, 1u, 3u, 3u, 3u, 16u, 16u, 4u, 8.0f, 1u, 0.25f, 1, 9011ULL) ||
-        kont_model_set_ssm_pool_config(m_ref, 0u, decoupled) != 0 ||
-        kont_model_set_ssm_pool_config(m_bat, 0u, decoupled) != 0) {
-        ok = 0;
-    }
-    kont_arena_t *a_ref = ok ? kont_arena_create(32u, kont_model_kv_block_bytes(m_ref)) : NULL;
-    kont_arena_t *a_bat = ok ? kont_arena_create(32u, kont_model_kv_block_bytes(m_bat)) : NULL;
-    if (ok && (!a_ref || !a_bat)) ok = 0;
-    /* Tight decoupled SSM cap=2 for K=2 distinct sequences -> ZERO free SSM slots! */
-    if (ok && decoupled &&
-        (kont_arena_attach_ssm_pool(a_ref, 2u, kont_model_ssm_pool_slot_bytes(m_ref)) != 0 ||
-         kont_arena_attach_ssm_pool(a_bat, 2u, kont_model_ssm_pool_slot_bytes(m_bat)) != 0)) {
-        ok = 0;
-    }
-    kont_engine_t *e_ref = ok ? kont_engine_create(bk, m_ref, a_ref, 16u, 64u) : NULL;
-    kont_engine_t *e_bat = ok ? kont_engine_create(bk, m_bat, a_bat, 16u, 64u) : NULL;
-    kont_batch_ctx_t *bc_ref = ok ? kont_batch_ctx_create(m_ref, 16u, 64u) : NULL;
-    kont_batch_ctx_t *bc_bat = ok ? kont_batch_ctx_create(m_bat, 16u, 64u) : NULL;
-    if (!e_ref || !e_bat || !bc_ref || !bc_bat) ok = 0;
-
-    if (ok) {
-        const int32_t p0[3] = { 5, 17, 29 };
-        const int32_t p1[3] = { 11, 23, 41 };
-        kont_seq_t *sr[2] = { kont_seq_create(a_ref, 16u), kont_seq_create(a_ref, 16u) };
-        kont_seq_t *sb[2] = { kont_seq_create(a_bat, 16u), kont_seq_create(a_bat, 16u) };
-        int32_t tr[2] = { 0, 0 }, tb[2] = { 0, 0 };
-        uint32_t pos_b[2] = { 3u, 3u };
-        int32_t ref_out[2][10], bat_out[2][10];
-        uint32_t prod[2] = { 0u, 0u };
-
-        for (uint32_t r = 0u; ok && r < 2u; ++r) {
-            const int32_t *pr = (r == 0u) ? p0 : p1;
-            kont_batch_reset(bc_ref); kont_batch_reset(bc_bat);
-            for (uint32_t j = 0u; j < 3u; ++j) {
-                kont_batch_push(bc_ref, sr[r], j, pr[j], NULL);
-                kont_batch_push(bc_bat, sb[r], j, pr[j], NULL);
-            }
-            if (kont_engine_batch_exec(e_ref, bc_ref, 1, 1) != 3 ||
-                kont_engine_batch_exec(e_bat, bc_bat, 1, 1) != 3) {
-                ok = 0; break;
-            }
-            tr[r] = kont_batch_result_token(bc_ref, 2u);
-            tb[r] = kont_batch_result_token(bc_bat, 2u);
-            if (tr[r] != tb[r]) ok = 0;
-            for (uint32_t k = 0u; ok && k < 10u; ++k) {
-                kont_batch_reset(bc_ref);
-                kont_batch_push(bc_ref, sr[r], 3u + k, tr[r], NULL);
-                if (kont_engine_batch_exec(e_ref, bc_ref, 1, 1) != 1) { ok = 0; break; }
-                tr[r] = kont_batch_result_token(bc_ref, 0u);
-                ref_out[r][k] = tr[r];
-            }
-        }
-
-        uint64_t borrows0 = decoupled ? kont_arena_ssm_inplace_borrows() : 0ULL;
-        int32_t forced_eos = ref_out[0][1]; /* Exercise early-EOS Prelude+Core0 ring compaction! */
-        uint32_t wave = 0u;
-        while (ok && (prod[0] < 8u || prod[1] < 8u) && wave < 16u) {
-            kont_batch_reset(bc_bat);
-            int32_t mw[2] = { 3, 3 };
-            uint32_t idxs[2];
-            uint32_t n_act = 0u;
-            for (uint32_t r = 0u; r < 2u; ++r) {
-                if (prod[r] < 8u) {
-                    uint32_t rem = 8u - prod[r];
-                    mw[n_act] = (rem > 3u) ? 3 : (int32_t)((rem > 1u) ? (rem - 1u) : 1u);
-                    kont_batch_push(bc_bat, sb[r], pos_b[r], tb[r], NULL);
-                    idxs[n_act++] = r;
-                }
-            }
-            int32_t out_t[16];
-            uint32_t out_c[2] = { 0u, 0u }, out_d[2] = { 0u, 0u };
-            int32_t use_eos = (wave == 0u) ? forced_eos : -1;
-            int32_t ran = kont_engine_looped_self_spec_batch_from_bc(
-                e_bat, bc_bat, mw, 1u, use_eos, 1, 8u, out_t, out_c, out_d);
-            if (ran <= 0) { ok = 0; break; }
-            for (uint32_t a = 0u; a < n_act; ++a) {
-                uint32_t r = idxs[a];
-                if (out_c[a] == 0u) { ok = 0; break; }
-                for (uint32_t j = 0u; j < out_c[a] && prod[r] < 10u; ++j) {
-                    bat_out[r][prod[r]++] = out_t[a * 8u + j];
-                    tb[r] = out_t[a * 8u + j];
-                    pos_b[r]++;
-                }
-            }
-            wave++;
-        }
-
-        if (ok && kont_batch_looped_prelude_skips(bc_bat) == 0ULL) ok = 0;
-        if (ok && decoupled && kont_arena_ssm_inplace_borrows() <= borrows0) ok = 0;
-        for (uint32_t r = 0u; ok && r < 2u; ++r) {
-            if (prod[r] < 8u || memcmp(ref_out[r], bat_out[r], 8u * sizeof(int32_t)) != 0) ok = 0;
-        }
-        (void)kont_batch_advise_spec_ssm_ring_idle(bc_bat, m_bat, 0u);
-        for (uint32_t r = 0u; r < 2u; ++r) {
-            kont_seq_release_all(sr[r]);
-            kont_seq_release_all(sb[r]);
-        }
-        kont_engine_reclaim_idle_gpu_mem(e_ref);
-        kont_engine_reclaim_idle_gpu_mem(e_bat);
-        if (ok && (kont_arena_live_blocks(a_ref) != 0u || kont_arena_ssm_live_slots(a_ref) != 0u ||
-                   kont_arena_live_blocks(a_bat) != 0u || kont_arena_ssm_live_slots(a_bat) != 0u)) {
-            ok = 0;
-        }
-    }
-
-    kont_batch_ctx_destroy(bc_ref); kont_batch_ctx_destroy(bc_bat);
-    kont_engine_destroy(e_ref); kont_engine_destroy(e_bat);
-    kont_arena_destroy(a_ref); kont_arena_destroy(a_bat);
-    kont_model_destroy(m_ref); kont_model_destroy(m_bat);
-    return ok ? 1 : 0;
-}
-
-int32_t kont_verify_looped_self_spec_batch_0ulp(const char *backend_name) {
-    const char *bk = (backend_name && backend_name[0]) ? backend_name : "cpu";
-    if (!verify_batch_mode(bk, 1u)) return 0; /* 0-free-slot decoupled O(1) move-borrow */
-    if (!verify_batch_mode(bk, 0u)) return 0; /* coupled KV+SSM cross-block rewind */
-    return 1;
 }

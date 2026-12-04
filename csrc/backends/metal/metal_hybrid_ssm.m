@@ -690,9 +690,10 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     const uint32_t ssm_stride_f32 = ssm_stride_bytes / (uint32_t)sizeof(float);
     const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m), ring_row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
     const uint32_t ring_row_f32 = (uint32_t)(ring_row_b / sizeof(float));
-    uint32_t ring_capture = 0u; id<MTLBuffer> spec_ring_buf = mc->dummy_bias;
-    if (bc->spec_ssm_capture && bc->spec_ssm_ring && ring_row_b > 0u &&
-        ((size_t)B * ring_row_b <= bc->spec_ssm_ring_cap_bytes)) {
+    uint32_t ring_capture = kont_ssm_resolve_ring_capture(bc, m, chain_offsets, n_chains, B, ring_row_b, NULL);
+    id<MTLBuffer> spec_ring_buf = mc->dummy_bias;
+    bc->spec_ssm_seq_mutated = bc->spec_tree_active ? 0u : 1u;
+    if (ring_capture) {
         if (ext->cached_spec_ring_ptr != bc->spec_ssm_ring ||
             ext->cached_spec_ring_bytes != bc->spec_ssm_ring_cap_bytes || !ext->buf_spec_ring) {
             ext->buf_spec_ring = [rt->device newBufferWithBytesNoCopy:bc->spec_ssm_ring length:bc->spec_ssm_ring_cap_bytes
@@ -701,7 +702,6 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             ext->cached_spec_ring_ptr = bc->spec_ssm_ring; ext->cached_spec_ring_bytes = bc->spec_ssm_ring_cap_bytes;
         }
         spec_ring_buf = ext->buf_spec_ring;
-        ring_capture = (bc->spec_ssm_capture == 2 && m->ssm_decoupled_pool != 0u) ? 2u : 1u;
     }
 
     host_ssm_layer_params_t sp = {

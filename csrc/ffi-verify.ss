@@ -8,7 +8,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-verify#"
-  (headers "<string.h>" "kont_abi.h" "kont_sampler.h" "kont_linear_backend.h" "kont_model_spec.h")
+  (headers "<string.h>" "kont_abi.h" "kont_abi_spec_frontier.h" "kont_sampler.h" "kont_linear_backend.h" "kont_model_spec.h")
   (ptr-types kont_model_t kont_bitset_t kont_tokenizer_t)
   (decls
     "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }"
@@ -169,6 +169,7 @@
     (c-kont-verify-spec-coexec-dfa-sampling-0ulp (nonnull-char-string int32) int32 "kont_verify_spec_coexec_dfa_sampling_0ulp")
     (c-kont-verify-speculative-cow-parity   (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity")
     (c-kont-verify-speculative-tree-cow-parity (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity")
+    (c-kont-verify-spec-frontier-0ulp       (nonnull-char-string) int32 "kont_verify_spec_frontier_0ulp")
     (c-kont-verify-fused-swiglu-0ulp        (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp")
     (c-kont-verify-fused-qkv-0ulp           (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp")
     (c-kont-verify-q4-lm-head-vec4-0ulp     (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp")

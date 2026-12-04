@@ -26,8 +26,20 @@ typedef struct {
     uint32_t                            n_ch_tiles;
     float                              *ring_layer_base;
     size_t                              ring_row_stride_f32;
-    int                                 ring_skip_tail;
+    uint32_t                            ring_capture;
 } ssm_conv_task_ctx_t;
+
+static inline int32_t cpu_ssm_ring_target_slot(uint32_t rc, uint32_t n_chains, uint32_t g,
+                                               uint32_t idx, uint32_t c_start, uint32_t c_end,
+                                               uint32_t b, const uint32_t *chain_offsets) {
+    uint32_t mode = rc & 0xFFu;
+    if (mode == 0u || (mode == 2u && (idx + 1u >= c_end))) return -1;
+    uint32_t stride = rc >> 8u;
+    if (stride <= 1u) return (int32_t)b;
+    uint32_t step = idx - c_start;
+    if ((step % stride) != 0u) return -1;
+    return (int32_t)(chain_offsets[n_chains + 1u + g] + (step / stride));
+}
 
 static inline float *cpu_ssm_slot_ptr(const kont_model_t *m, const kont_seq_t *seq,
                                       uint32_t pos, int is_src, uint32_t layer) {
@@ -122,11 +134,14 @@ static void ssm_conv_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32
                 qkv_act[c] = ssm_det_silu_f32(acc);
             }
 
-            if (ctx->ring_layer_base && hist_taps > 0u &&
-                (!ctx->ring_skip_tail || (idx + 1u < c_end))) {
-                float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 +
-                              (size_t)c0 * hist_taps;
-                memcpy(rdst, local_conv, (size_t)len * hist_taps * sizeof(float));
+            if (ctx->ring_layer_base && hist_taps > 0u) {
+                int32_t rslot = cpu_ssm_ring_target_slot(ctx->ring_capture, ctx->n_chains, g,
+                                                         idx, c_start, c_end, b, sc->chain_offsets);
+                if (rslot >= 0) {
+                    float *rdst = ctx->ring_layer_base + (size_t)rslot * ctx->ring_row_stride_f32 +
+                                  (size_t)c0 * hist_taps;
+                    memcpy(rdst, local_conv, (size_t)len * hist_taps * sizeof(float));
+                }
             }
             if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
                 store_conv_slice(m, seq, ctx->layer, pos, c0, len, hist_taps, local_conv);
@@ -230,7 +245,7 @@ typedef struct {
     int                                 force_scalar;
     float                              *ring_layer_base;
     size_t                              ring_row_stride_f32;
-    int                                 ring_skip_tail;
+    uint32_t                            ring_capture;
 } ssm_deltanet_task_ctx_t;
 
 static void load_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
@@ -334,9 +349,13 @@ static void ssm_deltanet_worker(void *raw, uint32_t worker_id, uint32_t t_lo, ui
                 oh[j] = raw_o[j] * inv_rms * lw->ssm_norm_w[j] * ssm_det_silu_f32(zh[j]);
             }
 
-            if (ctx->ring_layer_base && (!ctx->ring_skip_tail || (idx + 1u < c_end))) {
-                float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 + head_off_f32;
-                memcpy(rdst, Sh, head_elems * sizeof(float));
+            if (ctx->ring_layer_base) {
+                int32_t rslot = cpu_ssm_ring_target_slot(ctx->ring_capture, ctx->n_chains, g,
+                                                         idx, c_start, c_end, b, sc->chain_offsets);
+                if (rslot >= 0) {
+                    float *rdst = ctx->ring_layer_base + (size_t)rslot * ctx->ring_row_stride_f32 + head_off_f32;
+                    memcpy(rdst, Sh, head_elems * sizeof(float));
+                }
             }
             if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
                 store_head_state(m, seq, ctx->layer, pos, head_off_f32, head_elems, Sh);

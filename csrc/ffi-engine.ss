@@ -18,7 +18,7 @@
         c-kont-tok-encode-vector)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-engine#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "<string.h>")
+  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "<string.h>")
   (ptr-types kont_arena_t kont_seq_t kont_model_t kont_decode_ctx_t
              kont_bitset_t kont_dfa_t kont_batch_ctx_t kont_engine_t
              kont_tokenizer_t kont_spec_wave_t kont_lineage_pool_t)
@@ -184,6 +184,7 @@
     (c-kont-batch-advise-spec-ssm-ring-idle (kont_batch_ctx_t* kont_model_t* unsigned-int32) unsigned-int64 "kont_batch_advise_spec_ssm_ring_idle")
     (c-kont-batch-set-spec-ssm-capture (kont_batch_ctx_t* int32) void "kont_batch_set_spec_ssm_capture")
     (c-kont-hybrid-ssm-commit-spec-row (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32) int32 "kont_hybrid_ssm_commit_spec_row")
+    (c-kont-hybrid-ssm-commit-ring-slot (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32 int32 unsigned-int32) int32 "kont_hybrid_ssm_commit_ring_slot")
     (c-kont-batch-push             (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push")
     (c-kont-batch-push-unmasked    (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "___return(kont_batch_push(___arg1, ___arg2, ___arg3, ___arg4, NULL));")
     (c-kont-batch-push-ex          (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t* int32) int32 "kont_batch_push_ex")

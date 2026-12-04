@@ -67,6 +67,16 @@ inline int ssm_resolve_dst_bid(device const int* page_table, device const int* s
     return page_table[b * p.max_blocks_per_seq + (pos / p.tokens_per_block)];
 }
 
+inline int ssm_ring_target_slot(uint rc, uint n_chains, uint g, uint idx, uint c_start,
+                                uint c_end, uint b, device const uint* chain_offsets) {
+    uint mode = rc & 0xFFu;
+    if (mode == 0u || (mode == 2u && (idx + 1u >= c_end))) return -1;
+    uint stride = rc >> 8u;
+    if (stride <= 1u) return int(b);
+    uint step = idx - c_start;
+    return ((step % stride) == 0u) ? int(chain_offsets[n_chains + 1u + g] + (step / stride)) : -1;
+}
+
 inline void ssm_d128_load_state(device const uchar* s_region, uint h, uint n_heads,
                                 uint q, uint j, uint state_mode, thread float* col_s) {
     const uint i0 = q * 64u;
@@ -222,8 +232,9 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
         /* Capture exact per-step conv state in speculative ring (ADR-0026, Lean Thm 120).
          * Mode 2 (Stage XVII-3): skip redundant terminal chain row (`idx + 1 == c_end`)
          * on decoupled sole-owner SSM slots since live slot already holds post-tail state. */
-        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
-            device float* rdst = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)
+        int rslot_c = ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, b, chain_offsets);
+        if (rslot_c >= 0) {
+            device float* rdst = spec_ring + ulong(rslot_c) * ulong(p.ring_row_stride_f32)
                                + ulong(c) * ulong(hist_taps);
             for (uint t = 0u; t < hist_taps; ++t) {
                 rdst[t] = use_regs ? ring[t] : ring_spill[t];
@@ -511,8 +522,9 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
 
         /* E. Capture exact per-step S[h] in speculative ring (ADR-0026, Lean Thm 120;
          * mode 2 skips redundant terminal chain row on decoupled SSM pools). */
-        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
-            device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
+        int rslot_s = ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, b, chain_offsets);
+        if (rslot_s >= 0) {
+            device float* rdst_h = spec_ring + ulong(rslot_s) * ulong(p.ring_row_stride_f32) + head_s_off;
             if (fast_s) {
                 if (tid < d_v) {
                     for (uint i = 0u; i < d_k; ++i) rdst_h[ulong(i) * ulong(d_v) + ulong(tid)] = col_s[i];
@@ -705,8 +717,9 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
             oh[j] = my_ro * s_scalars[0] * norm_w[j] * ssm_silu(zh[j]);
         }
 
-        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
-            device uchar* rdst_reg = (device uchar*)(spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)) + conv_bytes;
+        int rslot_r = ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, b, chain_offsets);
+        if (rslot_r >= 0) {
+            device uchar* rdst_reg = (device uchar*)(spec_ring + ulong(rslot_r) * ulong(p.ring_row_stride_f32)) + conv_bytes;
             ssm_d128_store_state(rdst_reg, h, p.n_heads, q, j, p.state_mode, col_s);
         }
         if (((p.decoupled_ssm == 0u) && ((pos % p.tokens_per_block) == (p.tokens_per_block - 1u))) ||

@@ -22,7 +22,8 @@
 (def SpecBatchCoexecPackingFunflow
   (make-formal-proof-funflow
     identity: 'spec-batch-coexec-packing
-    scope-paths: '("csrc/core/spec_batch.c"
+    scope-paths: '("csrc/core/spec_frontier_wave.c"
+                   "csrc/core/spec_batch.c"
                    "models/oracles/spec-batch-oracles.ss"
                    "server/smp-prep.ss")
     quint-spec: "dev/proofs/quint/spec-batch-coexec-packing/spec_batch_coexec_packing.qnt"

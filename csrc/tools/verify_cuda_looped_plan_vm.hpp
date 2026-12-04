@@ -81,15 +81,17 @@ static int verify_cuda_looped_plan_vm_and_3stage_slicing(void) {
     /* 3. Zero-init Looped Adapter: T=1, T=2, T=3 MUST be bit-exact (memcmp == 0) vs unlooped */
     CHECK(kont_model_attach_synthetic_looped_adapter(
         m_loop, 1u, 4u, 3u, 1u, 16u, 16u, 8u, 16.0f, 2u, 0.0f, 1, 0x1001ULL) == 1);
-    CHECK(kont_model_logical_cache_slots(m_loop) == 12u);
+    CHECK(kont_model_logical_cache_slots(m_loop) == 6u);
     CHECK(ci_run_looped_seq("cuda", m_loop, prompt, 7u, l_t1, &tok_t1) == 1);
     CHECK(tok_t1 == tok_base && std::memcmp(l_t1.data(), l_base.data(), (size_t)V * sizeof(float)) == 0);
 
     CHECK(kont_model_set_loop_passes(m_loop, 2u) == 1);
+    CHECK(kont_model_logical_cache_slots(m_loop) == 9u);
     CHECK(ci_run_looped_seq("cuda", m_loop, prompt, 7u, l_z2, &tok_z2) == 1);
     CHECK(tok_z2 == tok_base && std::memcmp(l_z2.data(), l_base.data(), (size_t)V * sizeof(float)) == 0);
 
     CHECK(kont_model_set_loop_passes(m_loop, 3u) == 1);
+    CHECK(kont_model_logical_cache_slots(m_loop) == 12u);
     CHECK(ci_run_looped_seq("cuda", m_loop, prompt, 7u, l_z3, &tok_z3) == 1);
     CHECK(tok_z3 == tok_base && std::memcmp(l_z3.data(), l_base.data(), (size_t)V * sizeof(float)) == 0);
 

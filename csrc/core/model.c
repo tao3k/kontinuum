@@ -578,7 +578,12 @@ int32_t kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t
 }
 
 void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
-    if (bc) bc->spec_ssm_capture = (enable == 2) ? 2 : (enable ? 1 : 0);
+    if (!bc) return;
+    if (enable <= 0) { bc->spec_ssm_capture = 0; return; }
+    uint32_t mode = ((uint32_t)enable) & 0xFFu;
+    uint32_t stride = ((uint32_t)enable) >> 8u;
+    uint32_t norm_mode = (mode == 2u) ? 2u : 1u;
+    bc->spec_ssm_capture = (int32_t)(norm_mode | (stride << 8u));
 }
 
 /* Stage XVII-3 (ADR-0068): Advise unused trailing `spec_ssm_ring` anonymous pages

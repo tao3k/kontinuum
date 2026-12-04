@@ -305,7 +305,8 @@ struct kont_model {
     uint32_t ssm_conv_kernel;
     uint32_t ssm_n_layers;
     uint32_t attn_n_layers;
-    uint32_t logical_cache_slots;     /* n_layers + (max_passes - 1) * n_core when looped */
+    uint32_t logical_cache_slots;     /* n_layers + (alloc_passes - 1) * n_core: [Prelude|Core0|Coda|Core1..] */
+    uint32_t live_engines;            /* Active engines bound to this model (fail-closed pass escalation guard) */
     uint8_t *layer_kinds;             /* [n_layers]: KONT_LAYER_ATTN_GQA(0) or KONT_LAYER_DELTANET_SSM(1) */
     uint8_t *slot_kinds;              /* [logical_cache_slots]: layer kind per logical cache slot */
     size_t  *layer_slab_offsets;      /* [logical_cache_slots]: 64B-aligned byte offset per logical slot */
@@ -400,7 +401,8 @@ struct kont_batch_ctx {
      * (0 bytes on PAGED_KV / MLA_LATENT or non-speculative waves; Lean Thm 122). */
     uint8_t *spec_ssm_ring;
     size_t   spec_ssm_ring_cap_bytes;
-    int32_t  spec_ssm_capture;
+    int32_t  spec_ssm_capture;        /* low 8 bits: 0=off,1=full,2=tail-skip; high bits: stride S (0/1=dense,>=2=sparse) */
+    uint8_t  spec_ssm_seq_mutated;    /* 1 iff last wave mutated live seq SSM slots in place (0 for read-only Spec-Tree) */
     /* Wave B3-B: 0-ULP Looped Prelude+Core0 Skip staging (0 bytes unless looped self-spec/dynamic).
      * looped_stage_mode: 0=full, 1=capture_core0, 2=resume_core1, 3=capture_core0_only. */
     uint8_t  looped_stage_mode;
@@ -537,9 +539,54 @@ uint32_t      kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
                                               uint32_t *chain_offsets,
                                               uint32_t *chain_rows);
 int32_t       kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows);
+int32_t       kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
+                                               uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                               uint32_t ring_slot, int allow_tail_fastpath,
+                                               uint32_t win_row);
 int32_t       kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
                                               uint32_t win_blk, const kont_batch_ctx_t *bc,
                                               uint32_t win_row);
+/* ADR-0071 Step 1 sparse SSM checkpoint helpers (Lean Step1SpecFrontierLayoutAndSparseRing Thms 2--5). */
+static inline uint32_t kont_ssm_chain_n_ckpt(uint32_t len, uint32_t stride, int tail_skip) {
+    uint32_t eff = (tail_skip && len > 0u) ? (len - 1u) : len;
+    if (eff == 0u) return 0u;
+    if (stride <= 1u) return eff;
+    return (eff + stride - 1u) / stride;
+}
+static inline int32_t kont_ssm_pack_capture(int mode, uint32_t stride) {
+    if (mode <= 0) return 0;
+    uint32_t m = (mode == 2) ? 2u : 1u;
+    return (int32_t)(m | ((stride >= 2u ? stride : 0u) << 8u));
+}
+static inline uint32_t kont_ssm_resolve_ring_capture(const kont_batch_ctx_t *bc,
+                                                     const kont_model_t *m,
+                                                     uint32_t *chain_offsets,
+                                                     uint32_t n_chains,
+                                                     uint32_t B,
+                                                     size_t ring_row_b,
+                                                     uint32_t *out_need_slots) {
+    if (out_need_slots) *out_need_slots = 0u;
+    if (!bc || !m || !bc->spec_ssm_capture || !bc->spec_ssm_ring || ring_row_b == 0u) return 0u;
+    uint32_t raw = (uint32_t)bc->spec_ssm_capture;
+    uint32_t mode = ((raw & 0xFFu) == 2u && m->ssm_decoupled_pool != 0u && !bc->spec_tree_active) ? 2u : 1u;
+    uint32_t stride = bc->spec_tree_active ? 0u : (raw >> 8u);
+    uint32_t need = B;
+    if (stride >= 2u && chain_offsets) {
+        uint32_t acc = 0u;
+        const int tail_skip = (mode == 2u);
+        for (uint32_t g = 0u; g < n_chains; ++g) {
+            chain_offsets[n_chains + 1u + g] = acc;
+            uint32_t len = (chain_offsets[g + 1u] > chain_offsets[g])
+                ? (chain_offsets[g + 1u] - chain_offsets[g]) : 0u;
+            acc += kont_ssm_chain_n_ckpt(len, stride, tail_skip);
+        }
+        need = acc;
+        if (need == 0u) return 0u;
+    }
+    if ((size_t)need * ring_row_b > bc->spec_ssm_ring_cap_bytes) return 0u;
+    if (out_need_slots) *out_need_slots = need;
+    return (stride >= 2u) ? (mode | (stride << 8u)) : mode;
+}
 void          kont_hybrid_ssm_cpu_scratch_destroy(struct kont_hybrid_ssm_cpu_scratch *sc);
 size_t        kont_batch_ctx_ssm_cpu_scratch_bytes(const kont_batch_ctx_t *bc);
 uint32_t      kont_batch_ctx_ssm_cpu_scratch_reallocs(const kont_batch_ctx_t *bc);

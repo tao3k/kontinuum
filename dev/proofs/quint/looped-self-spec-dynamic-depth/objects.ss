@@ -22,7 +22,11 @@
 (def LoopedSelfSpecDynamicDepthFunflow
   (make-formal-proof-funflow
     identity: 'looped-self-spec-dynamic-depth
-    scope-paths: '("csrc/core/looped_self_spec.c"
+    scope-paths: '("csrc/core/spec_frontier.c"
+                   "csrc/core/spec_frontier_wave.c"
+                   "csrc/core/spec_frontier_looped.c"
+                   "csrc/core/spec_frontier_looped_batch.c"
+                   "csrc/core/looped_self_spec.c"
                    "csrc/core/looped_depth.c"
                    "csrc/core/speculative.c"
                    "csrc/core/spec_batch.c"

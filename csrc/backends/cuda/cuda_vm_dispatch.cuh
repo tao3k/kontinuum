@@ -28,7 +28,7 @@ typedef struct {
     int is_mla, is_ssm, use_lineage_mla, use_lineage_gqa, use_splitk_gqa, use_fwht;
     uint32_t lin_tg_rows, lin_n_groups;
     uint32_t n_ssm_chains;
-    int ssm_ring_on;
+    uint32_t ssm_ring_on;
     size_t ssm_layer_b, ssm_ring_row_stride_f32;
     int32_t deterministic_gemm, compute_logits;
     uint8_t lstage;
@@ -108,7 +108,7 @@ static int32_t cuda_vm_exec_layer_op(cuda_vm_ctx_t *vc, uint32_t l, uint32_t cac
                 cuda_looped_encode_lora_add(lp_ext, stream, &ll->ssm_b,   lora_p_idx, cc->d_XB, cc->d_ssm_b,   B);
             }
             const uint32_t ssm_slot = vc->ssm_ring_on ? cu_ssm_slot_for_cache_slot(m, cache_slot) : 0u;
-            const int capture_this_ring = (vc->ssm_ring_on && ssm_slot < m->ssm_n_layers) ? 1 : 0;
+            const uint32_t capture_this_ring = (vc->ssm_ring_on && ssm_slot < m->ssm_n_layers) ? vc->ssm_ring_on : 0u;
             float *ring_layer = capture_this_ring
                 ? (float *)(cc->d_ssm_spec_ring + (size_t)ssm_slot * vc->ssm_layer_b) : NULL;
             const uint32_t ssm_state_mode = (m->ssm_state_mode > 0u)

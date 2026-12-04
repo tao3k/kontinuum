@@ -110,10 +110,15 @@ uint32_t kont_model_ssm_snapshot_bytes(const kont_model_t *m) {
 
 int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
     if (!m || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || !m->layer_kinds) return 0;
-    uint32_t total_slots = m->n_layers;
+    uint32_t alloc_p = 1u;
     if (m->loop_adapter && m->loop_adapter->max_passes > 1u) {
-        total_slots = m->n_layers + (m->loop_adapter->max_passes - 1u) * m->loop_adapter->n_core;
+        const struct kont_looped_adapter *ad = m->loop_adapter;
+        alloc_p = (ad->alloc_passes >= 1u) ? ad->alloc_passes : ad->active_passes;
+        if (alloc_p < 1u) alloc_p = 1u;
+        if (alloc_p > ad->max_passes) alloc_p = ad->max_passes;
     }
+    uint32_t total_slots = m->n_layers + ((alloc_p > 1u && m->loop_adapter)
+        ? (alloc_p - 1u) * m->loop_adapter->n_core : 0u);
     size_t  *new_offs     = (size_t *)calloc(total_slots, sizeof(size_t));
     size_t  *new_ssm_offs = (size_t *)calloc(total_slots, sizeof(size_t));
     uint8_t *new_kinds    = (uint8_t *)calloc(total_slots, sizeof(uint8_t));
@@ -123,16 +128,16 @@ int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
         free(new_kinds);
         return 0;
     }
-    if (m->loop_adapter && m->loop_adapter->max_passes > 1u) {
+    /* ADR-0071 Step 1 identity-prefix layout: [Prelude | Core0 | Coda | Core1..Core(alloc_p-1)].
+     * Pass-0 matches unlooped layer indexing (slot = l), Coda [core_end..n_layers) never shifts,
+     * and zero dead pass slots are allocated above alloc_passes (72 vs 84 SSM on 27B T=3 = -14.3%). */
+    memcpy(new_kinds, m->layer_kinds, (size_t)m->n_layers);
+    if (m->loop_adapter && alloc_p > 1u) {
         const struct kont_looped_adapter *ad = m->loop_adapter;
-        uint32_t slot = 0u;
-        for (uint32_t l = 0u; l < ad->core_start; ++l) new_kinds[slot++] = m->layer_kinds[l];
-        for (uint32_t p = 0u; p < ad->max_passes; ++p) {
+        uint32_t slot = m->n_layers;
+        for (uint32_t p = 1u; p < alloc_p; ++p) {
             for (uint32_t j = 0u; j < ad->n_core; ++j) new_kinds[slot++] = m->layer_kinds[ad->core_start + j];
         }
-        for (uint32_t l = ad->core_end; l < m->n_layers; ++l) new_kinds[slot++] = m->layer_kinds[l];
-    } else {
-        memcpy(new_kinds, m->layer_kinds, (size_t)m->n_layers);
     }
 
     uint32_t kv_dt = kont_model_kv_dtype(m);
@@ -421,46 +426,46 @@ uint32_t kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
     return n_chains;
 }
 
-/* Commit ONLY the SSM layer snapshots for winning speculative row `win_row`
- * into `seq->block_ids[win_blk]`, enforcing defense-in-depth COW isolation
- * and leaving all GQA KV layer slots untouched. */
-int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
-                                        uint32_t win_blk, const kont_batch_ctx_t *bc,
-                                        uint32_t win_row) {
+/* Commit SSM snapshots from `spec_ssm_ring[ring_slot]` into `seq` with COW isolation.
+ * BUG A fix (Step1SpecFrontierLayoutAndSparseRing Thm 6): zero-copy `is_tail` fast path
+ * is ONLY sound when `allow_tail_fastpath && bc->spec_ssm_seq_mutated != 0u` (read-only
+ * Spec-Tree leaves `seq->ssm_slot_id` untouched and MUST copy from `spec_ssm_ring`). */
+int32_t kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
+                                         uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                         uint32_t ring_slot, int allow_tail_fastpath,
+                                         uint32_t win_row) {
     if (!m || !seq || !seq->arena || !bc) return 0;
     if (m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
     if (!m->layer_kinds || !m->layer_slab_offsets || !bc->spec_ssm_ring) return 0;
-    if (win_row >= bc->cur_batch || win_blk >= seq->num_blocks) return 0;
+    if (win_blk >= seq->num_blocks) return 0;
+
+    if (m->ssm_decoupled_pool && allow_tail_fastpath && bc->spec_ssm_seq_mutated != 0u &&
+        win_row < bc->cur_batch && seq->arena->ssm_pool && m->ssm_slot_offsets &&
+        bc->seqs[win_row] == seq && seq->ssm_slot_id >= 0 &&
+        (uint32_t)seq->ssm_slot_id < seq->arena->ssm_pool->max_blocks &&
+        kont_slab_refcount(seq->arena->ssm_pool, seq->ssm_slot_id) <= 1u) {
+        const uint32_t win_pos = bc->positions[win_row];
+        const int32_t  win_sid = seq->ssm_slot_id;
+        int is_tail = 1;
+        for (uint32_t k = 0u; k < bc->cur_batch; ++k) {
+            if (k != win_row && bc->seqs[k] && bc->seqs[k]->ssm_slot_id == win_sid &&
+                bc->positions[k] > win_pos) {
+                is_tail = 0;
+                break;
+            }
+        }
+        if (is_tail) return 1;
+    }
 
     size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
     size_t row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
-    if (ssm_layer_b == 0u || ((size_t)(win_row + 1u) * row_b) > bc->spec_ssm_ring_cap_bytes) return 0;
+    if (ssm_layer_b == 0u || ((size_t)(ring_slot + 1u) * row_b) > bc->spec_ssm_ring_cap_bytes) return 0;
 
-    const uint8_t *src_row = bc->spec_ssm_ring + (size_t)win_row * row_b;
+    const uint8_t *src_row = bc->spec_ssm_ring + (size_t)ring_slot * row_b;
     uint8_t *dst_slab = NULL;
     const size_t *ssm_offs = NULL;
     if (m->ssm_decoupled_pool) {
         if (!seq->arena->ssm_pool || !m->ssm_slot_offsets) return 0;
-        /* Stage XVII-3 (ADR-0068): Zero-copy tail-row fast path. On decoupled SSM pools,
-         * causal recurrence chains mutate `seq->ssm_slot_id` in-place in ascending position
-         * order; when `win_row` is the sole-owner terminal row (100% speculative acceptance),
-         * `seq->ssm_slot_id` already contains the bit-identical post-`win_row` state across
-         * all active layers — skip the redundant 72-layer `memcpy`! */
-        if (bc->seqs[win_row] == seq && seq->ssm_slot_id >= 0 &&
-            (uint32_t)seq->ssm_slot_id < seq->arena->ssm_pool->max_blocks &&
-            kont_slab_refcount(seq->arena->ssm_pool, seq->ssm_slot_id) <= 1u) {
-            const uint32_t win_pos = bc->positions[win_row];
-            const int32_t  win_sid = seq->ssm_slot_id;
-            int is_tail = 1;
-            for (uint32_t k = 0u; k < bc->cur_batch; ++k) {
-                if (k != win_row && bc->seqs[k] && bc->seqs[k]->ssm_slot_id == win_sid &&
-                    bc->positions[k] > win_pos) {
-                    is_tail = 0;
-                    break;
-                }
-            }
-            if (is_tail) return 1;
-        }
         int32_t dst_sid = kont_seq_ensure_writable_ssm_slot(seq);
         if (dst_sid < 0 || (uint32_t)dst_sid >= seq->arena->ssm_pool->max_blocks) return 0;
         dst_slab = seq->arena->ssm_pool->slab_mem +
@@ -476,22 +481,24 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
     const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
     const struct kont_looped_adapter *ad = m->loop_adapter;
-    const uint32_t skip_lo = (ad && ad->active_passes < ad->max_passes)
-        ? (ad->core_start + ad->active_passes * ad->n_core) : total_slots;
-    const uint32_t skip_hi = (ad && ad->active_passes < ad->max_passes)
-        ? (ad->core_start + ad->max_passes * ad->n_core) : total_slots;
+    const uint32_t active_slots = (ad && ad->active_passes >= 1u)
+        ? (m->n_layers + (ad->active_passes - 1u) * ad->n_core) : total_slots;
+    const uint32_t limit = (active_slots < total_slots) ? active_slots : total_slots;
     uint32_t ssm_slot = 0u;
-    for (uint32_t s = 0u; s < total_slots; ++s) {
+    for (uint32_t s = 0u; s < limit; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
-            if (s < skip_lo || s >= skip_hi) {
-                memcpy(dst_slab + ssm_offs[s],
-                       src_row + (size_t)ssm_slot * ssm_layer_b,
-                       ssm_layer_b);
-            }
+            memcpy(dst_slab + ssm_offs[s], src_row + (size_t)ssm_slot * ssm_layer_b, ssm_layer_b);
             ssm_slot++;
         }
     }
     return 1;
+}
+
+int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
+                                        uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                        uint32_t win_row) {
+    if (!bc || win_row >= bc->cur_batch) return 0;
+    return kont_hybrid_ssm_commit_ring_slot(m, seq, win_blk, bc, win_row, 1, win_row);
 }
 
 /* Wave B3-B: Snapshot ONLY Prelude + Core Pass 0 SSM slots (`s < ad->core_end`)
@@ -583,11 +590,10 @@ int32_t kont_hybrid_ssm_restore_coda_from_seq(const kont_model_t *m, kont_seq_t 
         ssm_offs = m->layer_slab_offsets;
     }
 
-    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
-    const uint32_t coda_start = m->loop_adapter->core_start +
-                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
-    for (uint32_t s = coda_start; s < total_slots; ++s) {
+    const uint32_t coda_start = m->loop_adapter->core_end;
+    const uint32_t coda_end   = m->n_layers;
+    for (uint32_t s = coda_start; s < coda_end; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             memcpy(dst_slab + ssm_offs[s], src_slab + ssm_offs[s], ssm_layer_b);
         }
@@ -645,12 +651,11 @@ int32_t kont_hybrid_ssm_backup_coda_slot_at(const kont_model_t *m, const kont_se
     }
 
     const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
-    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
-    const uint32_t coda_start = m->loop_adapter->core_start +
-                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
+    const uint32_t coda_start = m->loop_adapter->core_end;
+    const uint32_t coda_end   = m->n_layers;
     uint32_t n_coda_ssm = 0u;
-    for (uint32_t s = coda_start; s < total_slots; ++s) {
+    for (uint32_t s = coda_start; s < coda_end; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) n_coda_ssm++;
     }
     if (n_coda_ssm == 0u) return 1;
@@ -680,7 +685,7 @@ int32_t kont_hybrid_ssm_backup_coda_slot_at(const kont_model_t *m, const kont_se
     }
     uint8_t *dst_base = bc->looped_coda_ssm_buf + (size_t)slot_idx * per_seq_b;
     uint32_t idx = 0u;
-    for (uint32_t s = coda_start; s < total_slots; ++s) {
+    for (uint32_t s = coda_start; s < coda_end; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             memcpy(dst_base + (size_t)idx * ssm_layer_b,
                    src_slab + ssm_offs[s], ssm_layer_b);
@@ -718,12 +723,11 @@ int32_t kont_hybrid_ssm_restore_coda_slot_at(const kont_model_t *m, kont_seq_t *
     }
 
     const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
-    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
-    const uint32_t coda_start = m->loop_adapter->core_start +
-                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
+    const uint32_t coda_start = m->loop_adapter->core_end;
+    const uint32_t coda_end   = m->n_layers;
     uint32_t n_coda_ssm = 0u;
-    for (uint32_t s = coda_start; s < total_slots; ++s) {
+    for (uint32_t s = coda_start; s < coda_end; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) n_coda_ssm++;
     }
     if (n_coda_ssm == 0u) return 1;
@@ -731,7 +735,7 @@ int32_t kont_hybrid_ssm_restore_coda_slot_at(const kont_model_t *m, kont_seq_t *
     if (!bc->looped_coda_ssm_buf || ((size_t)(slot_idx + 1u) * per_seq_b) > bc->looped_coda_ssm_cap) return 0;
     const uint8_t *src_base = bc->looped_coda_ssm_buf + (size_t)slot_idx * per_seq_b;
     uint32_t idx = 0u;
-    for (uint32_t s = coda_start; s < total_slots; ++s) {
+    for (uint32_t s = coda_start; s < coda_end; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             memcpy(dst_slab + ssm_offs[s],
                    src_base + (size_t)idx * ssm_layer_b, ssm_layer_b);

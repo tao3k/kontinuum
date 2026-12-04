@@ -144,11 +144,15 @@ kont_engine_t *kont_engine_create(const char *backend_name, const kont_model_t *
     eng->info        = info;
     eng->active_plan = plan;
     pthread_mutex_init(&eng->plan_lock, NULL);
+    __atomic_fetch_add(&((kont_model_t *)model)->live_engines, 1u, __ATOMIC_ACQ_REL);
     return eng;
 }
 
 void kont_engine_destroy(kont_engine_t *eng) {
     if (!eng) return;
+    if (eng->model) {
+        __atomic_fetch_sub(&((kont_model_t *)eng->model)->live_engines, 1u, __ATOMIC_ACQ_REL);
+    }
     /* Drain all backend slots BEFORE releasing the active plan ownership ref
      * so every slot pin drops cleanly (`invExactPlanRefcountConservation`). */
     if (eng->ops && eng->ops->ctx_destroy && eng->backend_ctx) {

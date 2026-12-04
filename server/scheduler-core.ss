@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/rollback-engine
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
@@ -76,8 +77,12 @@
     (let ((active '())
           (reclaimed-since-active? #t)
           (coalesced-this-idle? #f)
+          (ds-pipe (ensure-default-dual-slot-pipeline!))
           (eos (c-kont-tok-eos-id s.tok)))
-      (let loop ()
+      (dynamic-wind
+        void
+        (lambda ()
+          (let loop ()
         ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)`, `spec_ssm_ring`,
         ;;    and zero-retention `looped_coda_ssm_buf` once each burst drains to idle —
         ;;    EVEN when `%sb-cache` keeps slot 0 warm (`ssm_live_slots >= 1`).
@@ -342,32 +347,48 @@
         ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
         ;; On dual-slot async backends (Metal/CUDA), Slot 0 (`compute_logits=2`) overlaps
         ;; directly with Decode Slot 1 (`compute_logits=1`) with zero `buf_logits` race
-        ;; (Quint Spec #15 & Lean Thm 51). Single-slot synchronous CPU retires Slot 0 first.
-        (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
-                      (stage-coalesced-prefill-wave! s active finish-req!)))
-          (set! active act-pf)
-          (when (and pf-ticket
-                     (or (fixnum? pf-ticket)
-                         (and pf-fin-logits?
-                              (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))))
-            (set! active
-                  (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
-                                                  finish-req! maybe-pin-radix-ttl!))
-            (resolve-single-flight-waiters! s active)
-            (let ((nf (fanout-check-leaders! s active finish-req!)))
-              (when (pair? nf) (set! just-fanned (append nf just-fanned))))
-            (set! pf-entries '())
-            (set! pf-ticket #f))
+        ;; (Quint Spec #15 & Lean Thm 51). Tracked live via zero-hop SRFI-230 atomic CAS
+        ;; (`server/dual-slot-pipeline.ss`, ADR-0071 Step 1) with `dynamic-wind` unwind.
+        (let ((pf-slot-active? #f)
+              (dec-slot-active? #f)
+              (dec-slot-exec? #f)
+              (stage-decode-called? #f))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
+                            (stage-coalesced-prefill-wave! s active finish-req!)))
+                (set! active act-pf)
+                (when pf-ticket
+                  (dual-slot-live-begin! ds-pipe 0)
+                  (dual-slot-live-exec! ds-pipe 0 #f)
+                  (set! pf-slot-active? #t))
+                (when (and pf-ticket
+                           (or (fixnum? pf-ticket)
+                               (and pf-fin-logits?
+                                    (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))))
+                  (set! active
+                        (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                        finish-req! maybe-pin-radix-ttl!))
+                  (when pf-slot-active?
+                    (dual-slot-live-retire! ds-pipe 0)
+                    (set! pf-slot-active? #f))
+                  (resolve-single-flight-waiters! s active)
+                  (let ((nf (fanout-check-leaders! s active finish-req!)))
+                    (when (pair? nf) (set! just-fanned (append nf just-fanned))))
+                  (set! pf-entries '())
+                  (set! pf-ticket #f))
 
-          (let ((ordered-wave '())
-                (wlen 0)
-                (dec-retire-thunk #f)
-                (dec-async-overlap? #f)
-                (dec-submit-s 0.0))
-            ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
-            (let ((stage-decode!
-                   (lambda ((cands :- :list))
-                     (when (pair? cands)
+                (let ((ordered-wave '())
+                      (wlen 0)
+                      (dec-retire-thunk #f)
+                      (dec-async-overlap? #f)
+                      (dec-submit-s 0.0))
+                  ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
+                  (let ((stage-decode!
+                         (lambda ((cands :- :list))
+                           (set! stage-decode-called? #t)
+                           (when (pair? cands)
                        (c-kont-batch-reset s.bctx)
                        (let* ((cand-vec (list->vector cands))
                               (n-cands (vector-length cand-vec))
@@ -458,6 +479,11 @@
                                (set! ordered-wave ow)
                                (set! wlen wl)
                                (set! dec-submit-s (now-s))
+                               (unless dec-slot-active?
+                                 (dual-slot-live-begin! ds-pipe 1)
+                                 (set! dec-slot-active? #t))
+                               (dual-slot-live-exec! ds-pipe 1 (and pf-ticket #t))
+                               (set! dec-slot-exec? #t)
                                (let* ((need-dense?
                                        (let lp ((ws ow :- :list))
                                          => :boolean
@@ -514,7 +540,18 @@
                                      (else                          #f))))
                   (when wave-regime
                     (sync-server-dag-regime! s wave-regime)))
+                (when (pair? ready)
+                  (dual-slot-live-begin! ds-pipe 1)
+                  (set! dec-slot-active? #t))
                 (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!))
+                (when (and dec-slot-active? (not dec-slot-exec?))
+                  (if stage-decode-called?
+                    (dual-slot-live-abort! ds-pipe 1)
+                    (begin
+                      ;; Synchronous speculative / self-spec wave ran inside `dispatch-decode-wave!`.
+                      (dual-slot-live-exec! ds-pipe 1 (and pf-ticket #t))
+                      (dual-slot-live-retire! ds-pipe 1)))
+                  (set! dec-slot-active? #f))
                 (when (and pf-ticket pf-fin-logits? dec-async-overlap?)
                   (record-dual-slot-logits-overlap!)))
 
@@ -523,6 +560,9 @@
                 (set! active
                       (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
                                                       finish-req! maybe-pin-radix-ttl!))
+                (when pf-slot-active?
+                  (dual-slot-live-retire! ds-pipe 0)
+                  (set! pf-slot-active? #f))
                 (resolve-single-flight-waiters! s active)
                 (let ((nf (fanout-check-leaders! s active finish-req!)))
                   (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
@@ -548,6 +588,10 @@
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran   (:- (dec-retire-thunk) :fixnum))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
+                  (when dec-slot-active?
+                    (dual-slot-live-retire! ds-pipe 1)
+                    (set! dec-slot-active? #f)
+                    (set! dec-slot-exec? #f))
                   (if (not (fx= ran wlen))
                     (for-each
                       (lambda (wv)
@@ -739,7 +783,17 @@
                                        (hit-len?
                                         (set! active (remove-eq r active))
                                         (finish-req! s r 'length))))))))))
-                          (res-loop (fx+ idx 1) (cdr ws))))))))))))
+                          (res-loop (fx+ idx 1) (cdr ws)))))))))))))
+            (lambda ()
+              (when pf-slot-active?
+                (dual-slot-live-abort! ds-pipe 0)
+                (set! pf-slot-active? #f))
+              (when dec-slot-active?
+                (dual-slot-live-abort! ds-pipe 1)
+                (set! dec-slot-active? #f)
+                (set! dec-slot-exec? #f)))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop))))))))
+        (loop))))))
+        (lambda ()
+          (shutdown-default-dual-slot-pipeline!))))))

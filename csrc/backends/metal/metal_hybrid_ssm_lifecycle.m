@@ -132,7 +132,7 @@ int kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const ko
     }
 
     for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
-        ext->buf_chain_offsets[s] = [dev newBufferWithLength:((size_t)mc->max_batch + 1u) * sizeof(uint32_t)
+        ext->buf_chain_offsets[s] = [dev newBufferWithLength:((size_t)mc->max_batch * 2u + 1u) * sizeof(uint32_t)
                                                      options:MTLResourceStorageModeShared];
         ext->buf_chain_rows[s]    = [dev newBufferWithLength:(size_t)mc->max_batch * sizeof(uint32_t)
                                                      options:MTLResourceStorageModeShared];

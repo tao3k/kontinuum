@@ -491,21 +491,24 @@ int32_t kont_verify_looped_ptq1_0ulp(const char *backend_name) {
     ok = ok && run_seq_and_collect_logits(backend_name, m_base, prompt, 11u, l_base, &tok_base, 1);
     if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S3 (%s)\n", backend_name);
 
-    /* 4. Zero-init Looped Adapter (core=1..4, max_passes=3 -> 6 + 2*3 = 12 logical cache slots):
+    /* 4. Zero-init Looped Adapter (compact identity-prefix ADR-0071 Step 1:
+     *    T=1 -> 6 slots, T=2 -> 9 slots, T=3 -> 12 slots, invariant Coda [4..6)):
      *    T=1, T=2, T=3 MUST ALL be bit-identical (`memcmp == 0`) to stock unlooped `m_base`! */
     ok = ok && kont_model_attach_synthetic_looped_adapter(
         m_loop, 1u, 4u, 3u, 1u, 16u, 16u, 8u, 16.0f, 2u, 0.0f, 1, 0x1001ULL);
-    ok = ok && (kont_model_logical_cache_slots(m_loop) == 12u);
+    ok = ok && (kont_model_logical_cache_slots(m_loop) == 6u);
     ok = ok && run_seq_and_collect_logits(backend_name, m_loop, prompt, 11u, l_t1, &tok_t1, 1);
     ok = ok && (tok_t1 == tok_base) && (memcmp(l_t1, l_base, (size_t)V * sizeof(float)) == 0);
     if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S4a (%s)\n", backend_name);
 
     ok = ok && kont_model_set_loop_passes(m_loop, 2u);
+    ok = ok && (kont_model_logical_cache_slots(m_loop) == 9u);
     ok = ok && run_seq_and_collect_logits(backend_name, m_loop, prompt, 11u, l_zero2, &tok_z2, 0);
     ok = ok && (tok_z2 == tok_base) && (memcmp(l_zero2, l_base, (size_t)V * sizeof(float)) == 0);
     if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S4b (%s)\n", backend_name);
 
     ok = ok && kont_model_set_loop_passes(m_loop, 3u);
+    ok = ok && (kont_model_logical_cache_slots(m_loop) == 12u);
     ok = ok && run_seq_and_collect_logits(backend_name, m_loop, prompt, 11u, l_zero3, &tok_z3, 0);
     ok = ok && (tok_z3 == tok_base) && (memcmp(l_zero3, l_base, (size_t)V * sizeof(float)) == 0);
     if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S4c (%s)\n", backend_name);

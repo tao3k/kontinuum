@@ -84,7 +84,7 @@ real-world contention regimes:
     excess concurrent arrivals in =still-pending= (=admission_defers=) instead of
     crashing mid-prefill with =OOM 503=.
 - *C11 + Metal 0-ULP Conformance Oracle* (=kont_verify_two_tier_offload_0ulp= in
-  [[file:../../csrc/core/spec_batch.c][csrc/core/spec_batch.c]], verified on CPU and Metal in
+  [[file:../../csrc/core/spec_frontier_wave.c][csrc/core/spec_frontier_wave.c]], verified on CPU and Metal in
   [[file:../../t/yanxu/Kernel/substrate/substrate-test.ss][substrate-test.ss]]):
   offloads Session A in an 8-slab arena, overwrites all 8/8 physical HBM slabs
   with Session C, restores Session A, and asserts bit-exact output token + FP32
@@ -207,7 +207,7 @@ DRAM->HBM copy stalls on active GPU waves.
   =kont_seq_copy_dram_into_reserved= (Stage-2 pure =memcpy= into reserved slots,
   safe on a background OS thread concurrently with active Metal/CPU waves).
 - *C11 + Metal Concurrent-Pthread 0-ULP Oracle* (=kont_verify_async_prefetch_0ulp=
-  in [[file:../../csrc/core/spec_batch.c][csrc/core/spec_batch.c]], verified on
+  in [[file:../../csrc/core/spec_frontier_wave.c][csrc/core/spec_frontier_wave.c]], verified on
   both CPU and Metal in [[file:../../t/yanxu/Kernel/substrate/substrate-test.ss][substrate-test.ss]]):
   spawns a real POSIX =pthread= copying offloaded Session A's DRAM->HBM while
   the main thread concurrently executes Session B on CPU/Metal, checks

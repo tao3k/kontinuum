@@ -490,7 +490,8 @@ int32_t kont_plan_vm_exec_looped_range(const kont_plan_program_t *prog,
                                             exec_op, ctx, &dispatches);
                 if (rc == KONT_PLAN_VM_ERR) return 0;
                 if (rc == KONT_PLAN_VM_STOP) goto done;
-                const uint32_t cslot = cs + p * n_core + j;
+                /* ADR-0071 Step 1 identity-prefix layout: [Prelude|Core0|Coda|Core1..Core(T-1)] */
+                const uint32_t cslot = total_layers + (p - 1u) * n_core + j;
                 const int32_t is_fin = (ce == total_layers && p + 1u == T && j + 1u == n_core) ? 1 : 0;
                 const kont_plan_loop_step_t step = {
                     cs + j, cslot, 0, j, (int32_t)p_idx, 0, 0, 0u, is_fin
@@ -519,7 +520,8 @@ int32_t kont_plan_vm_exec_looped_range(const kont_plan_program_t *prog,
         const uint32_t coda_e = (layer_end < total_layers) ? layer_end : total_layers;
         for (uint32_t l = coda_s; l < coda_e; ++l) {
             const uint32_t k = l - ce;
-            const uint32_t cslot = cs + loop->max_passes * n_core + k;
+            /* ADR-0071 Step 1 identity-prefix layout: Coda stays strictly invariant at slot = l */
+            const uint32_t cslot = l;
             const int32_t lmode = (T > 1u && k < loop->coda_lora_layers) ? 1 : -1;
             const kont_plan_loop_step_t step = {
                 l, cslot, lmode, k, -1, (l > coda_s) ? 1 : 0, (l + 1u < coda_e) ? 1 : 0, l + 1u,

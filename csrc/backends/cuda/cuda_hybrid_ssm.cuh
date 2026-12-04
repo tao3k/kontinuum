@@ -53,6 +53,17 @@ typedef struct kont_cu_ssm_params_t {
     uint32_t decoupled_pool = 0u;   /* 1 -> per-seq O(1) SSM pool slot via ssm_slots[row] */
 } kont_cu_ssm_params_t;
 
+__device__ __forceinline__ int32_t cu_ssm_ring_target_slot(
+    uint32_t rc, uint32_t n_chains, uint32_t g, uint32_t idx,
+    uint32_t c_start, uint32_t c_end, uint32_t row, const uint32_t *chain_offsets) {
+    uint32_t mode = rc & 0xFFu;
+    if (mode == 0u || (mode == 2u && (idx + 1u >= c_end))) return -1;
+    uint32_t stride = rc >> 8u;
+    if (stride <= 1u) return (int32_t)row;
+    uint32_t step = idx - c_start;
+    return ((step % stride) == 0u) ? (int32_t)(chain_offsets[n_chains + 1u + g] + (step / stride)) : -1;
+}
+
 __device__ __forceinline__ uint16_t cu_ssm_f32_to_f16_bits(float x) {
     uint32_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
@@ -242,8 +253,11 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
         qkv_act[(size_t)row * p.d_qkv + c] = cu_ssm_silu(acc);
 
         if (p.ring_capture && spec_ring && hist_taps > 0u) {
-            float *rdst = spec_ring + (size_t)row * p.ring_row_stride_f32 + (size_t)c * hist_taps;
-            for (uint32_t t = 0u; t < hist_taps; ++t) rdst[t] = ring[t];
+            int32_t rslot = cu_ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, row, chain_offsets);
+            if (rslot >= 0) {
+                float *rdst = spec_ring + (size_t)rslot * p.ring_row_stride_f32 + (size_t)c * hist_taps;
+                for (uint32_t t = 0u; t < hist_taps; ++t) rdst[t] = ring[t];
+            }
         }
 
         if (hist_taps > 0u && (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end))) {
@@ -411,8 +425,11 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
 
         if (p.ring_capture && spec_ring) {
-            float *rdst = spec_ring + (size_t)row * p.ring_row_stride_f32 + head_off;
-            for (size_t e = 0u; e < head_elems; ++e) rdst[e] = Sh[e];
+            int32_t rslot = cu_ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, row, chain_offsets);
+            if (rslot >= 0) {
+                float *rdst = spec_ring + (size_t)rslot * p.ring_row_stride_f32 + head_off;
+                for (size_t e = 0u; e < head_elems; ++e) rdst[e] = Sh[e];
+            }
         }
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = cu_ssm_slab_bid(page_table, ssm_slots, row, pos / p.tpb, p.max_blks, p.decoupled_pool);
@@ -579,11 +596,14 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
 
         if (p.ring_capture && spec_ring) {
-            float *rdst = spec_ring + (size_t)row * p.ring_row_stride_f32 + head_off;
-            for (uint32_t i = 0u; i < p.d_k; ++i) {
-                for (uint32_t j = tid; j < p.d_v; j += tg_size) {
-                    size_t off = (size_t)i * p.d_v + j;
-                    rdst[off] = Sh[off];
+            int32_t rslot = cu_ssm_ring_target_slot(p.ring_capture, p.n_chains, g, idx, c_start, c_end, row, chain_offsets);
+            if (rslot >= 0) {
+                float *rdst = spec_ring + (size_t)rslot * p.ring_row_stride_f32 + head_off;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                        size_t off = (size_t)i * p.d_v + j;
+                        rdst[off] = Sh[off];
+                    }
                 }
             }
         }

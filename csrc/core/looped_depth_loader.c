@@ -239,6 +239,7 @@ int32_t kont_model_load_looped_adapter(kont_model_t *m, const char *safetensors_
     ad->core_end          = core_end;
     ad->n_core            = n_core;
     ad->max_passes        = max_passes;
+    ad->alloc_passes      = active_passes;
     ad->active_passes     = active_passes;
     ad->lora_alpha        = (lora_alpha > 0.0f) ? lora_alpha : 32.0f;
     ad->coda_lora_layers  = eff_coda;

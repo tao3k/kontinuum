@@ -109,6 +109,7 @@ struct kont_looped_adapter {
     uint32_t                 core_end;
     uint32_t                 n_core;
     uint32_t                 max_passes;
+    uint32_t                 alloc_passes;       /* Compact allocated passes [active_passes..max_passes] (ADR-0071) */
     uint32_t                 active_passes;
     uint32_t                 folded_for_passes;
     uint32_t                 entry_rank;

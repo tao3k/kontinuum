@@ -942,7 +942,7 @@ proposed IDs together on a COW fork. Matching several IDs amortizes that
 forward. The comparison varies K on the same service. Attributing a separate
 speedup to capturing a Scheme continuation would require a separate comparison.
 [[file:../../README.org::*Backend & Platform Status][Step C measurements in the companion checkout]] ·
-[[file:../../csrc/core/speculative.c::int32_t kont_spec_propose_ngram][Proposer and verifier]]
+[[file:../../csrc/core/spec_frontier.c::int32_t kont_spec_propose_ngram][Proposer and verifier]]
 
 | Observation | Evidence and scope |
 |-------------+--------------------|
@@ -953,7 +953,7 @@ speedup to capturing a Scheme continuation would require a separate comparison.
 =Step C harness= ·
 [[file:../../bin/kontinuum-serve.ss::(spec-cands (if][Serving eligibility]] ·
 [[file:../../server/spec-pipeline.ss::(let ((ch (make-channel 4096)))][Shared post channel]] ·
-[[file:../../csrc/core/speculative.c::int32_t kont_verify_speculative_cow_parity][Native conformance probe]]
+[[file:../../csrc/verify/verify_spec_frontier.c::int32_t kont_verify_speculative_cow_parity][Native conformance probe]]
 
 The existing Lean theorem =speculative_cow_verify_equivalence= proves that
 its abstract acceptor returns a serial greedy prefix for an arbitrary oracle
@@ -992,8 +992,8 @@ Each admitted branch pays for its own root row and draft rows in one target
 call. The return loop takes the first branch matching the root selection.
 The supplier proof inspected here is =ContinuationKV.lean=.
 The earlier Step C Eval 2 numbers concern its linear verifier.
-[[file:../../csrc/core/speculative.c::int32_t kont_spec_propose_tree_branches][Proposer]] ·
-[[file:../../csrc/core/speculative.c::int32_t kont_engine_spec_tree_verify_step][Packed verifier]] ·
+[[file:../../csrc/core/spec_frontier.c::int32_t kont_spec_propose_tree_branches][Proposer]] ·
+[[file:../../csrc/core/spec_frontier.c::int32_t kont_engine_spec_tree_verify_step][Packed verifier]] ·
 [[file:../proofs/lean/ContinuationKV.lean::def treePickBranch][Supplier selection law]]
 
 The history =[8,9,1,2,3,6,8,9,1,0,0,5,8,9]= has two previous matches for its
@@ -1140,7 +1140,7 @@ for extending coalescing to these constrained requests. Static eligibility
 can already use the one-mask representation.
 [[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/lean/ContinuationKV.lean::theorem coalesced_multi_req_spec_verify_equivalence][Phase F coalescing theorem]] ·
 [[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt::run mutant5OracleDriftCaughtTest][Phase F adversarial cases]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/spec_batch.c::const kont_bitset_t *mr = masks][Native per-request mask]] ·
+[[file:../../csrc/core/spec_frontier_wave.c::const kont_bitset_t *mr = masks][Native per-request mask]] ·
 [[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(spec-cands (if][Serving admission]] ·
 [[file:../proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskProgramTest][Root-mask counterexample]]
 

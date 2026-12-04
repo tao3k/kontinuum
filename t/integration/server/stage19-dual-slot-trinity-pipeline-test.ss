@@ -12,6 +12,7 @@
 ;;;      + 4-Worker `Spec-Tree-Actor-Pool` + SRFI-226 Deep Algebraic Effects
 
 (import :std/test
+        :std/actor
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
@@ -206,4 +207,50 @@
               (c-kont-arena-destroy ar)
               (c-kont-model-destroy m)))
           backends)
-        (stop-spec-tree-actor-pool! tree-pool)))))
+        (stop-spec-tree-actor-pool! tree-pool)))
+
+    (test-case "Stage XXI-1 (ADR-0071 Step 1) BUG D Unwind/State-Guard & Live Hook Custody"
+      (let* ((p (start-dual-slot-actors! (create-dual-slot-pipeline)))
+             (pa (:- (dual-slot-pipeline-lane-a-peer p) Peer))
+             (pb (:- (dual-slot-pipeline-lane-b-peer p) Peer))
+             (before-unwinds (hash-ref (dual-slot-pipeline-telemetry) "aborted_unwinds")))
+        ;; Out-of-order retire on IDLE slot must fail closed IMMEDIATELY & keep actor alive!
+        (let ((r1 (actor-call pb ['retire-slot 0 (lambda (_s r) r)]
+                              proto:/kontinuum-dual-slot timeout: 5.0)))
+          (check (and (pair? r1) (eq? (car r1) 'dual-slot-error)) => #t))
+        (check (dual-slot-pipeline-slot-state p 0) => +SLOT-IDLE+)
+        ;; Exception inside gpu-fn must reply immediately, unwind slot 0 -> IDLE, & keep Lane-A alive!
+        (check (actor-call pb ['prep-slot 0 0 (lambda (_s _k) 'ok)]
+                           proto:/kontinuum-dual-slot timeout: 5.0) => 'ok)
+        (check (dual-slot-pipeline-slot-state p 0) => +SLOT-READY+)
+        (let ((r2 (actor-call pa ['gpu-exec 0 (lambda (_s _pl) (error "boom"))]
+                              proto:/kontinuum-dual-slot timeout: 5.0)))
+          (check (and (pair? r2) (eq? (car r2) 'dual-slot-error)) => #t))
+        (check (dual-slot-pipeline-slot-state p 0) => +SLOT-IDLE+)
+        (check (fx>= (hash-ref (dual-slot-pipeline-telemetry) "aborted_unwinds")
+                     (fx+ before-unwinds 1)) => #t)
+        ;; Subsequent wave proves both actors survived and slot 0 is completely reusable!
+        (check (dual-slot-run-overlapped-waves!
+                 p 2
+                 (lambda (_s k) (fx+ k 10))
+                 (lambda (_s pl) (fx* pl 2))
+                 (lambda (_s out) out))
+               => '(20 22))
+        (stop-dual-slot-actors! p)
+        ;; Zero-hop live scheduler SRFI-230 hooks cycle cleanly + expose hot_path_wired=#t
+        (let ((lp (ensure-default-dual-slot-pipeline!)))
+          (check (dual-slot-live-begin! lp 0) => #t)
+          (check (dual-slot-live-exec! lp 0 #f) => #t)
+          (check (dual-slot-live-begin! lp 1) => #t)
+          (check (dual-slot-live-exec! lp 1 #t) => #t)
+          (check (dual-slot-live-retire! lp 0) => #t)
+          (check (dual-slot-live-retire! lp 1) => #t)
+          (check (dual-slot-pipeline-slot-state lp 0) => +SLOT-IDLE+)
+          (check (dual-slot-pipeline-slot-state lp 1) => +SLOT-IDLE+)
+          (check (hash-ref (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
+          (shutdown-default-dual-slot-pipeline!))))
+
+    (test-case "Stage XXI-1 (ADR-0071 Step 1) Unified SpecFrontier Sparse S=4 + BUG A/B/C 0-ULP"
+      (check (c-kont-verify-spec-frontier-0ulp "cpu") => 1)
+      (when (fx> (c-kont-metal-available) 0)
+        (check (c-kont-verify-spec-frontier-0ulp "metal") => 1)))))

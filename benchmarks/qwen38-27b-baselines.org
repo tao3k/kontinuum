@@ -158,7 +158,7 @@ speculative =phys_footprint= *4.6x* from =1,038 MiB -> 225 MiB=):
 
 Wave B3 combines two orthogonal silicon breakthroughs ([[file:../csrc/backends/metal/metal_q2t_mmap.m][metal_q2t_mmap.m]],
 [[file:../csrc/backends/metal/shaders_q2t.h][shaders_q2t.h]],
-[[file:../csrc/core/looped_self_spec.c][looped_self_spec.c]],
+[[file:../csrc/core/spec_frontier_looped.c][spec_frontier_looped.c]],
 [[file:../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]):
 
 1. *Wave B3-A (=KONTINUUM_WEIGHT_MEM=q2t-mmap=, =KQ2T0001= + 2.25 KB 1-Simdgroup Padded FMA =Q2T= AMX)*:

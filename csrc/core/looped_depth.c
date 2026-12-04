@@ -463,6 +463,7 @@ int32_t kont_model_attach_synthetic_looped_adapter(kont_model_t *m,
     ad->core_end          = core_end;
     ad->n_core            = n_core;
     ad->max_passes        = max_passes;
+    ad->alloc_passes      = active_passes;
     ad->active_passes     = active_passes;
     ad->entry_rank        = entry_rank;
     ad->mixer_rank        = mixer_rank;
@@ -571,6 +572,18 @@ int32_t kont_model_set_loop_passes(kont_model_t *m, uint32_t active_passes) {
     if (!m || !m->loop_adapter) return 0;
     struct kont_looped_adapter *ad = m->loop_adapter;
     if (active_passes < 1u || active_passes > ad->max_passes) return 0;
+    uint32_t alloc_p = (ad->alloc_passes >= 1u) ? ad->alloc_passes : ad->active_passes;
+    if (active_passes > alloc_p) {
+        /* Fail-closed guard (Step1SpecFrontierLayoutAndSparseRing Thm 7):
+         * refuse expanding slab slot count while any engine/arena is live. */
+        if (__atomic_load_n(&m->live_engines, __ATOMIC_ACQUIRE) > 0u) return 0;
+        uint32_t prev_alloc = ad->alloc_passes;
+        ad->alloc_passes = active_passes;
+        if (!kont_hybrid_ssm_recompute_slab_layout(m)) {
+            ad->alloc_passes = prev_alloc;
+            return 0;
+        }
+    }
     ad->active_passes = active_passes;
     /* O(1) zero-refold fast path: T=1 executes the frozen base trunk without touching
      * extra-pass gates/LoRA, and returning to `folded_for_passes` reuses the already
