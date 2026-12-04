@@ -26,6 +26,7 @@
         +EFFECT-K-RESUMED+
         +EFFECT-K-ABORTED+
         (struct-out effect-continuation)
+        (struct-out tail-effect-handler)
         effect-continuation-state
         resume-effect-k!
         abort-effect-k!
@@ -74,6 +75,15 @@
   final: #t
   id: tao3k/kontinuum#effect-continuation)
 
+;; Koka-style zero-capture tail-resumptive handler wrapper: `(fn payload) -> value`.
+;; Executes directly in the outer dynamic effect stack without invoking
+;; `##continuation-capture` (avoids multi-millisecond SMP stop-the-world stack
+;; heapification on hot per-wave inference effects).
+(defstruct tail-effect-handler
+  ((fn : :procedure))
+  final: #t
+  id: tao3k/kontinuum#tail-effect-handler)
+
 (def (effect-continuation-state (ek : effect-continuation)) => :fixnum
   (using (k ek :- effect-continuation)
     (fx-counter-ref k.guard)))
@@ -101,13 +111,19 @@
           #t)
         #f))))
 
+(def (%valid-handler-entry x)
+  (if (or (tail-effect-handler? x) (procedure? x))
+    x
+    (error "effect handler entry must be procedure or tail-effect-handler" x)))
+
 ;;; Build an O(1) `eq?` handler dispatch table from `(tag . handler-fn)` pairs.
-;;; Each `handler-fn` has signature `(lambda (payload ek) ...)`.
+;;; Each entry is either `(lambda (payload ek) ...)` (full delimited continuation)
+;;; or `(make-tail-effect-handler (lambda (payload) ...))` (zero-capture tail fast path).
 (def (make-effect-handler-table . bindings)
   (let ((ht (make-hash-table-eq)))
     (for-each
       (lambda (b)
-        (hash-put! ht (:- (car b) :symbol) (:- (cdr b) :procedure)))
+        (hash-put! ht (:- (car b) :symbol) (%valid-handler-entry (cdr b))))
       bindings)
     ht))
 
@@ -117,69 +133,96 @@
     (hash-for-each (lambda (k v) (hash-put! ht k v)) base)
     (for-each
       (lambda (b)
-        (hash-put! ht (:- (car b) :symbol) (:- (cdr b) :procedure)))
+        (hash-put! ht (:- (car b) :symbol) (%valid-handler-entry (cdr b))))
       bindings)
     ht))
+
+(def (%table-all-tail? (ht :~ hash-table?)) => :boolean
+  (let ((ok? #t))
+    (hash-for-each
+      (lambda (_k v)
+        (unless (tail-effect-handler? v)
+          (set! ok? #f)))
+      ht)
+    ok?))
 
 (def (%lookup-effect-frame (tag : :symbol))
   (let lp ((frames (%active-effect-stack)))
     (if (null? frames)
-      (values #f #f)
+      (values #f #f '())
       (let* ((frame (car frames))
              (tok   (vector-ref frame 0))
              (ht    (vector-ref frame 1))
              (fn    (hash-get ht tag)))
-        (if (procedure? fn)
-          (values tok fn)
+        (if (or (tail-effect-handler? fn) (procedure? fn))
+          (values tok fn (cdr frames))
           (lp (cdr frames)))))))
 
+(def (%invoke-tail-handler (th : tail-effect-handler) payload outer-frames)
+  (fx-counter-add! %effect-dispatches 1)
+  (let ((res (parameterize ((%active-effect-stack outer-frames))
+               ((tail-effect-handler-fn th) payload))))
+    (fx-counter-add! %effect-resumes 1)
+    res))
+
 (def (effect-handler-installed? (tag : :symbol)) => :boolean
-  (let-values (((tok _fn) (%lookup-effect-frame tag)))
-    (and tok #t)))
+  (let-values (((_tok fn _outer) (%lookup-effect-frame tag)))
+    (and fn #t)))
 
 ;;; Install a deep algebraic effect handler boundary backed by SRFI-226
-;;; `call-with-control-prompt`. Any `(perform! tag payload)` matching a key in
-;;; `handler-table` shifts directly to this prompt and invokes `(handler payload ek)`
-;;; in the outer dynamic scope with zero `cond`/`if-else` reason switching.
+;;; `call-with-control-prompt` (or zero-capture parameterize when all handlers
+;;; in `handler-table` are `tail-effect-handler` entries).
 (def (with-effect-handlers (handler-table :~ hash-table?)
                            (thunk : :procedure)
                            (prompt-name : :symbol := 'kont-effect-prompt))
-  (let ((token (make-prompt-token prompt-name)))
-    (fx-counter-add! %effect-prompts-installed 1)
-    (call-with-control-prompt
-      token
-      (lambda ()
-        (parameterize ((%active-effect-stack
-                         (cons (vector token handler-table) (%active-effect-stack))))
-          (thunk)))
-      (lambda (eff-vec)
-        (let ((payload (vector-ref eff-vec 1))
-              (k       (:- (vector-ref eff-vec 2) :procedure))
-              (handler (:- (vector-ref eff-vec 3) :procedure)))
-          (fx-counter-add! %effect-dispatches 1)
-          (handler payload
-                   (make-effect-continuation
-                     (make-fx-counter +EFFECT-K-PENDING+)
-                     k)))))))
+  (fx-counter-add! %effect-prompts-installed 1)
+  (if (%table-all-tail? handler-table)
+    (parameterize ((%active-effect-stack
+                     (cons (vector #f handler-table) (%active-effect-stack))))
+      (thunk))
+    (let ((token (make-prompt-token prompt-name)))
+      (call-with-control-prompt
+        token
+        (lambda ()
+          (parameterize ((%active-effect-stack
+                           (cons (vector token handler-table) (%active-effect-stack))))
+            (thunk)))
+        (lambda (eff-vec)
+          (let ((payload (vector-ref eff-vec 1))
+                (k       (:- (vector-ref eff-vec 2) :procedure))
+                (handler (:- (vector-ref eff-vec 3) :procedure)))
+            (fx-counter-add! %effect-dispatches 1)
+            (handler payload
+                     (make-effect-continuation
+                       (make-fx-counter +EFFECT-K-PENDING+)
+                       k))))))))
 
 ;;; Perform an algebraic effect `tag` with `payload`. Dispatches in O(1) directly
 ;;; to the nearest enclosing handler registered for `tag`. Fail-closed on unhandled effect.
 (def (perform! (tag : :symbol) payload)
-  (let-values (((tok handler) (%lookup-effect-frame tag)))
-    (if (not tok)
-      (error "Unhandled algebraic effect" tag)
+  (let-values (((tok handler outer) (%lookup-effect-frame tag)))
+    (cond
+     ((tail-effect-handler? handler)
+      (%invoke-tail-handler handler payload outer))
+     ((not tok)
+      (error "Unhandled algebraic effect" tag))
+     (else
       (shift-to-control-prompt
         tok
         (lambda (k)
-          (vector tag payload k handler))))))
+          (vector tag payload k handler)))))))
 
 ;;; Perform `tag` if an enclosing handler is installed; otherwise execute `(default-thunk)`
 ;;; directly with zero continuation capture overhead.
 (def (try-perform! (tag : :symbol) payload (default-thunk : :procedure))
-  (let-values (((tok handler) (%lookup-effect-frame tag)))
-    (if (not tok)
-      (default-thunk)
+  (let-values (((tok handler outer) (%lookup-effect-frame tag)))
+    (cond
+     ((tail-effect-handler? handler)
+      (%invoke-tail-handler handler payload outer))
+     ((not tok)
+      (default-thunk))
+     (else
       (shift-to-control-prompt
         tok
         (lambda (k)
-          (vector tag payload k handler))))))
+          (vector tag payload k handler)))))))

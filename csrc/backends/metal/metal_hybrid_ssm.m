@@ -212,6 +212,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         NSUInteger ssm_layer_off = (NSUInteger)(m->ssm_decoupled_pool ? m->ssm_slot_offsets[cache_slot] : m->layer_slab_offsets[cache_slot]);
         host_ssm_layer_params_t spl = *e->sp;
         spl.has_a_scale = (sl->a_scale != nil) ? 1u : 0u;
+        const int use_d128_reg = (d_k == 128u && d_v == 128u && ext->pso_ssm_deltanet_chain_d128 != nil && ext->pso_ssm_deltanet_chain_d128.maxTotalThreadsPerThreadgroup >= 256u);
+        if (m->ssm_state_mode == 2u) spl.state_mode = 2u;
+        else if (m->ssm_state_mode == 1u) spl.state_mode = 1u;
+        else if (use_d128_reg && kont_dag_metal_gdn_state_q8_allowed(&mc->active_dag, e->deterministic_gemm)) spl.state_mode = 2u;
+        else if (use_d128_reg && kont_dag_metal_gdn_state_f16_allowed(&mc->active_dag, e->deterministic_gemm)) spl.state_mode = 1u;
+        else spl.state_mode = 0u;
 
         if (e->bc && e->bc->spec_tree_active) {
             kont_metal_encode_ssm_tree_layer(e, sl, &spl, ssm_state_buf, ssm_layer_off, ring_layer_off, D_qkv, n_h);
@@ -264,20 +270,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         }
 
-        const int use_d128_reg = (d_k == 128u && d_v == 128u &&
-                                  ext->pso_ssm_deltanet_chain_d128 != nil &&
-                                  ext->pso_ssm_deltanet_chain_d128.maxTotalThreadsPerThreadgroup >= 256u);
-        if (m->ssm_state_mode == 2u) {
-            spl.state_mode = 2u;
-        } else if (m->ssm_state_mode == 1u) {
-            spl.state_mode = 1u;
-        } else if (use_d128_reg && kont_dag_metal_gdn_state_q8_allowed(&mc->active_dag, e->deterministic_gemm)) {
-            spl.state_mode = 2u;
-        } else if (use_d128_reg && kont_dag_metal_gdn_state_f16_allowed(&mc->active_dag, e->deterministic_gemm)) {
-            spl.state_mode = 1u;
-        } else {
-            spl.state_mode = 0u;
-        }
+        /* `use_d128_reg` and `spl.state_mode` hoisted above `spec_tree_active` (BUG H-1 fix). */
         const int use_d128_chunk_amx =
             (use_d128_reg && !e->deterministic_gemm && e->ring_capture == 0u && e->all_chains_contiguous &&
              ext->pso_ssm_deltanet_chunk16_d128_amx != nil &&
@@ -740,7 +733,11 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
                                     (H % m->hadamard_block) == 0u);
     id<MTLBuffer> spec_tree_kv_buf = nil;
     if (bc->spec_tree_active) {
-        if (!ring_capture || m->ssm_state_mode != 0u || (m->ssm_head_k_dim == 128u && (kont_dag_metal_gdn_state_q8_allowed(&mc->active_dag, deterministic_gemm) || kont_dag_metal_gdn_state_f16_allowed(&mc->active_dag, deterministic_gemm)))) return 0;
+        const int tree_kv_ok = (kv_dt == (uint32_t)KONT_DTYPE_F32 ||
+                                kv_dt == (uint32_t)KONT_DTYPE_F16 ||
+                                kv_dt == (uint32_t)KONT_DTYPE_Q8_0);
+        if (!ring_capture || !tree_kv_ok ||
+            (m->ssm_state_mode != 0u && !(m->ssm_state_mode <= 2u && m->ssm_head_k_dim == 128u && m->ssm_head_v_dim == 128u))) return 0;
         spec_tree_kv_buf = kont_metal_ensure_spec_tree_kv_buf(rt->device, ext, bc);
         if (!spec_tree_kv_buf) return 0;
     }

@@ -23,6 +23,7 @@
         :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/spec-tree-actors
         :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/server/moe-strata-cache
@@ -259,6 +260,7 @@
             ("self_spec" (self-spec-metrics))
             ("spec_tree" (spec-tree-telemetry))
             ("draft_provider" (draft-provider-telemetry))
+            ("external_draft" (external-draft-telemetry))
             ("dual_slot_pipeline" (dual-slot-pipeline-telemetry))
             ("pareto_kdt_governor" (pareto-kdt-governor-telemetry))
             ("moe_strata_cache" (moe-strata-live-telemetry s.model))

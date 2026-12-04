@@ -69,6 +69,7 @@
         smp-exec-with-effect-handlers
         smp-exec-perform-effect!
         smp-exec-resume-effect!
+        smp-exec-tail-handler
         ;; Unified shutdown & telemetry
         smp-exec-shutdown!
         smp-exec-metrics)
@@ -404,6 +405,13 @@
 (def (smp-exec-resume-effect! (ek : effect-continuation) val)
   (fx-counter-add! %exec-lane-c-resumes 1)
   (resume-effect-k! ek val))
+
+(def (smp-exec-tail-handler (fn : :procedure)) => tail-effect-handler
+  (make-tail-effect-handler
+    (lambda (payload)
+      (let ((res (fn payload)))
+        (fx-counter-add! %exec-lane-c-resumes 1)
+        res))))
 
 ;;; Declarative POO-governed 92% hard-watermark memory-pressure preemption gate.
 ;;; Performs the `'mem-pressure` algebraic effect when an enclosing handler is

@@ -464,16 +464,18 @@
          (handlers
           (make-effect-handler-table
             (cons 'layer-slice
-                  (lambda (payload ek)
-                    (on-yield-fn payload)
-                    (let ((comp (vector-ref payload 0)))
-                      (when (Completion? comp)
-                        (completion-wait! comp)))
-                    (smp-exec-resume-effect! ek 'cold-ready)))
+                  (smp-exec-tail-handler
+                    (lambda (payload)
+                      (on-yield-fn payload)
+                      (let ((comp (vector-ref payload 0)))
+                        (when (Completion? comp)
+                          (completion-wait! comp)))
+                      'cold-ready)))
             (cons 'mem-pressure
-                  (lambda (payload ek)
-                    (on-yield-fn payload)
-                    (smp-exec-resume-effect! ek 'pressure-cleared)))))
+                  (smp-exec-tail-handler
+                    (lambda (payload)
+                      (on-yield-fn payload)
+                      'pressure-cleared)))))
          (res (smp-exec-with-effect-handlers handlers thunk 'kont-slice-step-effect)))
     (drain-cold-evict-completions! (cadr res))
     (car res)))
@@ -601,21 +603,23 @@
          (coop-handlers
           (make-effect-handler-table
             (cons 'layer-slice
-                  (lambda (payload ek)
-                    ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
-                    (run-one-hot!)
-                    (let ((comp (vector-ref payload 0)))
-                      (when (Completion? comp)
-                        (completion-wait! comp)))
-                    (smp-exec-resume-effect! ek 'cold-ready)))
+                  (smp-exec-tail-handler
+                    (lambda (payload)
+                      ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
+                      (run-one-hot!)
+                      (let ((comp (vector-ref payload 0)))
+                        (when (Completion? comp)
+                          (completion-wait! comp)))
+                      'cold-ready)))
             (cons 'mem-pressure
-                  (lambda (_payload ek)
-                    (set! preempts (fx+ preempts 1))
-                    ;; Drain high-priority hot fibers while low-priority cold continuation is parked
-                    (drain-all-hot!)
-                    ;; Drop pressure below hard 92% watermark and resume one-shot continuation
-                    (set-box! pressure-box 0)
-                    (smp-exec-resume-effect! ek 'pressure-cleared)))))
+                  (smp-exec-tail-handler
+                    (lambda (_payload)
+                      (set! preempts (fx+ preempts 1))
+                      ;; Drain high-priority hot fibers while low-priority cold continuation is parked
+                      (drain-all-hot!)
+                      ;; Drop pressure below hard 92% watermark and resume immediately
+                      (set-box! pressure-box 0)
+                      'pressure-cleared)))))
          (res (smp-exec-with-effect-handlers coop-handlers cold-thunk 'kont-coop-wave-effect)))
     (drain-all-hot!)
     (drain-cold-evict-completions! (cadr res))

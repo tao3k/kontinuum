@@ -167,7 +167,9 @@ static inline void kont_metal_encode_gqa_tree_layer(const metal_hybrid_layer_env
     gp.rope_neox          = m->rope_neox;
     gp.rope_theta         = m->rope_theta;
     gp.rope_dim           = m->rope_dim;
-    gp.kv_dtype           = kv_dt;
+    /* Normalize KONT_DTYPE_{F32=0,F16=1,Q8_0=6} -> shader KV_MODE {0=F32,1=F16,2=Q8_0} (BUG H-4). */
+    gp.kv_dtype           = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) ? 2u
+                          : ((kv_dt == (uint32_t)KONT_DTYPE_F16) ? 1u : 0u);
     gp.base_pos           = bc->spec_tree_base_pos;
     for (uint32_t i = 0u; i < B && i < 64u; ++i) gp.ancestor_mask[i] = bc->spec_tree_ancestor_mask[i];
 

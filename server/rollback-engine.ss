@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/prefill-coalescer
@@ -45,6 +46,7 @@
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
     (cleanup-req-mode-state! r.id)
+    (release-external-draft-req! r.id)
     (release-single-flight-req! r)
     (fanout-on-req-finish! s r reason finish-req!)
     (when r.in-repair?

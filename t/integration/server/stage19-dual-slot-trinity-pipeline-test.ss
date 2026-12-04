@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/spec-tree-actors
         :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/dual-slot-pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)
@@ -300,4 +301,36 @@
         (check (hash-ref (draft-provider-telemetry) "external_registered") => "tiny-ext")
         (unregister-external-draft-provider!)
         (check (hash-ref (draft-provider-telemetry) "external_registered") => #f))
-      (check (hash-ref (moe-strata-live-telemetry #f) "hot_path_wired") => #t))))
+      (check (hash-ref (moe-strata-live-telemetry #f) "hot_path_wired") => #t))
+
+    (test-case "Stage XXI-3: BUG H native F32/F16/Q8_0 zero-clone SSM tree + stateful ExternalTinyDraft guard"
+      ;; Native zero-clone d_k=d_v=128 SSM spec-tree parity vs branch-chain oracle
+      ;; (CPU F32; Metal F32 + F16 + Q8_0 decoupled slabs, depth-3 win + partial rollback + 0 leak).
+      (check (c-kont-verify-spec-frontier-step3-q8-tree-0ulp "cpu") => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-spec-frontier-step3-q8-tree-0ulp "metal") => 1))
+      ;; Fail-closed vocab/EOS compatibility guard (Lean Thm 1: Qwen2.5 151936 != Qwen3.5 248320).
+      (check (external-draft-compatible? 151936 151936 151645 151645) => #t)
+      (check (external-draft-compatible? 151936 151936 151645 -1) => #t)
+      (check (external-draft-compatible? 248320 151936 248044 151645) => #f)
+      (check (external-draft-compatible? 151936 151936 151645 999) => #f)
+      (check (external-draft-compatible? 0 0 -1 -1) => #f)
+      ;; Live synthetic draft handle attach / reject / zero-leak shutdown round-trip.
+      (let ((dm (c-kont-model-create-hybrid-ssm 2 32 4 2 1 4 8 8 4 "SA" 0 0 64 32 48 4 4242)))
+        (check (not (not dm)) => #t)
+        (check (attach-external-draft-handle! dm "bad-vocab" "cpu" 999 -1 -1 32 64 8 1 1 #f) => #f)
+        (check (external-draft-active?) => #f)
+        (check (attach-external-draft-handle! dm "ok-draft" "cpu" 48 2 2 32 64 8 2 1 #f) => #t)
+        (check (external-draft-active?) => #t)
+        (check (hash-ref (draft-provider-telemetry) "external_registered") => "external-tiny-draft")
+        (let ((tm (external-draft-telemetry)))
+          (check (hash-ref tm "attached") => #t)
+          (check (hash-ref tm "hot_path_wired") => #t)
+          (check (hash-ref tm "vocab_size") => 48)
+          (check (hash-ref tm "branch_k") => 2)
+          (check (hash-ref tm "live_draft_seqs") => 0)
+          (check (hash-ref tm "live_draft_slabs") => 0))
+        (shutdown-external-draft!)
+        (check (external-draft-active?) => #f)
+        (check (hash-ref (draft-provider-telemetry) "external_registered") => #f)
+        (c-kont-model-destroy dm)))))

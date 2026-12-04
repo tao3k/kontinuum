@@ -300,36 +300,45 @@
 ;;;   - `'spec-coda-prefetch`:   dispatches Lane B `F_RDADVISE` lookahead on cold Coda.
 ;;;   - `'spec-coda-evict`:      dispatches Lane B `MADV_DONTNEED` after wave retirement.
 ;;;   - `'spec-slice-yield`:     awaits optional prefetch completion & runs `on-yield-fn`.
-(def (make-default-spec-effect-handlers (on-yield-fn : :procedure := void))
+(def (%build-spec-effect-handlers (on-yield-fn : :procedure))
   (make-effect-handler-table
     (cons 'spec-lineage-propose
-          (lambda (payload ek)
-            (let ((n (%propose-lineage-into-ctx!
-                       (:- (vector-ref payload 0) gen-req)
-                       (:- (vector-ref payload 1) :fixnum)
-                       (:- (vector-ref payload 2) spec-actor-ctx))))
-              (smp-exec-resume-effect! ek n))))
+          (smp-exec-tail-handler
+            (lambda (payload)
+              (%propose-lineage-into-ctx!
+                (:- (vector-ref payload 0) gen-req)
+                (:- (vector-ref payload 1) :fixnum)
+                (:- (vector-ref payload 2) spec-actor-ctx)))))
     (cons 'spec-coda-prefetch
-          (lambda (payload ek)
-            (let ((comp (submit-cold-layer-prefetch!
-                          (vector-ref payload 0)
-                          (:- (vector-ref payload 1) :fixnum)
-                          (:- (vector-ref payload 2) :fixnum))))
-              (smp-exec-resume-effect! ek comp))))
+          (smp-exec-tail-handler
+            (lambda (payload)
+              (submit-cold-layer-prefetch!
+                (vector-ref payload 0)
+                (:- (vector-ref payload 1) :fixnum)
+                (:- (vector-ref payload 2) :fixnum)))))
     (cons 'spec-coda-evict
-          (lambda (payload ek)
-            (let ((comp (submit-cold-layer-evict!
-                          (vector-ref payload 0)
-                          (:- (vector-ref payload 1) :fixnum)
-                          (:- (vector-ref payload 2) :fixnum))))
-              (when (Completion? comp)
-                (completion-wait! comp))
-              (smp-exec-resume-effect! ek 'evicted))))
+          (smp-exec-tail-handler
+            (lambda (payload)
+              (let ((comp (submit-cold-layer-evict!
+                            (vector-ref payload 0)
+                            (:- (vector-ref payload 1) :fixnum)
+                            (:- (vector-ref payload 2) :fixnum))))
+                (when (Completion? comp)
+                  (completion-wait! comp))
+                'evicted))))
     (cons 'spec-slice-yield
-          (lambda (payload ek)
-            (atomic-fxbox-fetch-add! %ss-fiber-yields 1 (memory-order relaxed))
-            (on-yield-fn payload)
-            (smp-exec-resume-effect! ek 'resumed)))))
+          (smp-exec-tail-handler
+            (lambda (payload)
+              (atomic-fxbox-fetch-add! %ss-fiber-yields 1 (memory-order relaxed))
+              (on-yield-fn payload)
+              'resumed)))))
+
+(def %default-spec-effect-table (%build-spec-effect-handlers void))
+
+(def (make-default-spec-effect-handlers (on-yield-fn : :procedure := void))
+  (if (eq? on-yield-fn void)
+    %default-spec-effect-table
+    (%build-spec-effect-handlers on-yield-fn)))
 
 ;;; Execute one self-speculation or dynamic-depth wave using ONLY the isolated
 ;;; `ctx : spec-actor-ctx` and declarative SRFI-226 algebraic effects.

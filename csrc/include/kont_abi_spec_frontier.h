@@ -146,6 +146,11 @@ int32_t  kont_model_moe_strata_stats_flat(const kont_model_t *m, uint64_t *out_u
  * & all-easy parity vs serial T=1/T=3, BUG F -2 custody, live MoE strata attach/record). */
 int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name);
 
+/* Step 3 BUG H root-cause regression oracle: d_k=d_v=128 zero-clone depth-parallel SSM
+ * spec-tree across F32 (CPU+Metal), F16 & Q8_0 (Metal) vs branch-chain oracle (depth-3 leaf
+ * commit + partial rollback + follow-up token parity + zero KV/SSM slab leaks). */
+int32_t kont_verify_spec_frontier_step3_q8_tree_0ulp(const char *backend_name);
+
 #ifdef __cplusplus
 }
 #endif

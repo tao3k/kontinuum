@@ -443,3 +443,165 @@ int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name) {
     }
     return ok;
 }
+
+/* Stage XXI-3 BUG H root-cause oracle: real d_k=d_v=128 Hybrid-SSM ("SAS") zero-clone
+ * depth-parallel parent-indexed tree (`kont_engine_spec_tree_parent_verify_step`) vs
+ * branch-chain verifier (`kont_engine_spec_tree_verify_step`) across F32 (CPU+Metal)
+ * and shrunk F16/Q8_0 decoupled slabs (Metal). Exercises BOTH root (`par < 0`) slab load,
+ * multi-depth child (`par >= 0`) ring load, symmetric `spec_ring[b]` store (no OOB),
+ * winning depth-3 leaf commit, partial-reject depth-1 rollback, follow-up token parity,
+ * and strict zero KV/SSM slab leak. */
+static int run_step3_tree_mode_check(const char *backend_name, uint32_t state_mode,
+                                     int32_t kv_dtype, int is_metal) {
+    const uint32_t det = (state_mode == 0u && kv_dtype == (int32_t)KONT_DTYPE_F32) ? 1u : 0u;
+    const uint32_t dec = (state_mode > 0u) ? 1u : 0u;
+    const uint32_t tpb = 8u;
+    /* Use n_h=2, n_k=1 (via grouped key heads when available) and kv_dim=64 (%32==0 for Q8_0 KV). */
+    kont_model_t *m = kont_model_create_hybrid_ssm(
+        3u, 128u, 2u, 1u, 2u, 2u, 128u, 128u, 4u, "SAS",
+        0u, 0u, 0u, 128u, 32u, tpb, 99173ULL + (uint64_t)state_mode * 17ULL + (uint64_t)kv_dtype);
+    if (!m) return 0;
+    if (dec && kont_model_set_ssm_pool_config(m, state_mode, 1u) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+    if (kv_dtype != (int32_t)kont_model_kv_dtype(m) &&
+        kont_model_set_kv_dtype(m, kv_dtype) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+    kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    if (!a) { kont_model_destroy(m); return 0; }
+    if (dec && kont_arena_attach_ssm_pool(a, 16u, kont_model_ssm_pool_slot_bytes(m)) != 0) {
+        kont_arena_destroy(a); kont_model_destroy(m); return 0;
+    }
+    kont_engine_t *eng = kont_engine_create(backend_name, m, a, 24u, 64u);
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 24u, 64u);
+    kont_seq_t *s_par = kont_seq_create(a, 16u);
+    kont_seq_t *s_ref = kont_seq_create(a, 16u);
+    int ok = (eng && bc && s_par && s_ref);
+
+    /* Prefill 3 prompt tokens so base_pos = 3 > 0 (exercises slab read with active state). */
+    const int32_t prompt[3] = { 2, 7, 11 };
+    for (uint32_t p = 0u; ok && p < 3u; ++p) {
+        kont_batch_reset(bc);
+        if (kont_batch_push(bc, s_par, p, prompt[p], NULL) < 0 ||
+            kont_batch_push(bc, s_ref, p, prompt[p], NULL) < 0 ||
+            kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 2) ok = 0;
+    }
+
+    /* Probe true 4-step greedy oracle path on a temp fork so branch 1 wins at depth 3! */
+    int32_t gold[5] = { 0 };
+    gold[0] = 5;
+    if (ok) {
+        kont_seq_t *s_tmp = kont_seq_fork(s_ref);
+        if (!s_tmp) ok = 0;
+        for (uint32_t k = 0u; ok && k < 4u; ++k) {
+            kont_batch_reset(bc);
+            if (kont_batch_push(bc, s_tmp, 3u + k, gold[k], NULL) < 0 ||
+                kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 1) ok = 0;
+            else gold[k + 1u] = kont_batch_result_token(bc, 0u);
+        }
+        if (s_tmp) kont_seq_release_all(s_tmp);
+    }
+
+    /* Case A: 10-node depth-3, 3-branch tree where branch 1 matches gold[1..3] (full leaf win). */
+    if (ok) {
+        const int32_t w0 = (gold[1] + 1) % 32, w2 = (gold[1] + 2) % 32;
+        const int32_t ntoks[10] = {
+            gold[0],
+            w0, (w0 + 3) % 32, (w0 + 5) % 32,
+            gold[1], gold[2], gold[3],
+            w2, (w2 + 4) % 32, (w2 + 6) % 32
+        };
+        const int32_t npars[10] = { -1, 0, 1, 2, 0, 4, 5, 0, 7, 8 };
+        const int32_t btoks[3 * 4] = {
+            ntoks[1], ntoks[2], ntoks[3], 0,
+            ntoks[4], ntoks[5], ntoks[6], 0,
+            ntoks[7], ntoks[8], ntoks[9], 0
+        };
+        const uint32_t blens[3] = { 3u, 3u, 3u };
+        int32_t acc_p[8] = { 0 }, acc_r[8] = { 0 };
+        int32_t win_n = -1, win_b = -1;
+        int32_t np = kont_engine_spec_tree_parent_verify_step(
+            eng, bc, s_par, 3u, ntoks, npars, 10u, NULL, (int32_t)det, acc_p, &win_n, NULL);
+        int32_t nr = kont_engine_spec_tree_verify_step(
+            eng, bc, s_ref, 3u, gold[0], btoks, blens, 3u, 4u, NULL, (int32_t)det, 0, acc_r, &win_b, NULL);
+        if (np != 4 || nr != 4 || win_n != 6 || win_b != 1) ok = 0;
+        for (int32_t i = 0; ok && i < 4; ++i) {
+            if (acc_p[i] != acc_r[i]) ok = 0;
+        }
+        /* Follow-up step at pos=7 verifies committed quantized SSM ring slot & KV match! */
+        if (ok) {
+            kont_batch_reset(bc);
+            if (kont_batch_push(bc, s_par, 7u, acc_p[3], NULL) < 0 ||
+                kont_batch_push(bc, s_ref, 7u, acc_r[3], NULL) < 0 ||
+                kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 2 ||
+                kont_batch_result_token(bc, 0u) != kont_batch_result_token(bc, 1u)) {
+                ok = 0;
+            }
+            /* Strict 0-ULP logits hash parity on F32 CPU when both SSM & KV are F32. */
+            if (ok && state_mode == 0u && kv_dtype == (int32_t)KONT_DTYPE_F32 && !is_metal) {
+                if (kont_engine_batch_logits_fnv64(eng, 0u) != kont_engine_batch_logits_fnv64(eng, 1u))
+                    ok = 0;
+            }
+        }
+    }
+
+    /* Case B: Partial mismatch (all 3 branches wrong at depth 1 -> rollback to root commit, acc=1). */
+    if (ok) {
+        const int32_t cur_tok = 9;
+        kont_seq_t *s_tmp = kont_seq_fork(s_ref);
+        int32_t y_exp = -1;
+        if (!s_tmp) ok = 0;
+        else {
+            kont_batch_reset(bc);
+            if (kont_batch_push(bc, s_tmp, 8u, cur_tok, NULL) < 0 ||
+                kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 1) ok = 0;
+            else y_exp = kont_batch_result_token(bc, 0u);
+            kont_seq_release_all(s_tmp);
+        }
+        if (ok) {
+            const int32_t bad0 = (y_exp + 1) % 32, bad1 = (y_exp + 2) % 32, bad2 = (y_exp + 3) % 32;
+            const int32_t ntoks[7] = { cur_tok, bad0, 1, bad1, 2, bad2, 3 };
+            const int32_t npars[7] = { -1, 0, 1, 0, 3, 0, 5 };
+            const int32_t btoks[3 * 2] = { bad0, 1, bad1, 2, bad2, 3 };
+            const uint32_t blens[3] = { 2u, 2u, 2u };
+            int32_t acc_p[4] = { 0 }, acc_r[4] = { 0 };
+            int32_t win_n = -1;
+            int32_t np = kont_engine_spec_tree_parent_verify_step(
+                eng, bc, s_par, 8u, ntoks, npars, 7u, NULL, (int32_t)det, acc_p, &win_n, NULL);
+            int32_t nr = kont_engine_spec_tree_verify_step(
+                eng, bc, s_ref, 8u, cur_tok, btoks, blens, 3u, 2u, NULL, (int32_t)det, 0, acc_r, NULL, NULL);
+            if (np != 1 || nr != 1 || win_n != 0 || acc_p[0] != y_exp || acc_r[0] != y_exp) ok = 0;
+        }
+        if (ok) {
+            kont_batch_reset(bc);
+            if (kont_batch_push(bc, s_par, 9u, y_exp, NULL) < 0 ||
+                kont_batch_push(bc, s_ref, 9u, y_exp, NULL) < 0 ||
+                kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 2 ||
+                kont_batch_result_token(bc, 0u) != kont_batch_result_token(bc, 1u)) ok = 0;
+        }
+    }
+
+    if (s_par) kont_seq_release_all(s_par);
+    if (s_ref) kont_seq_release_all(s_ref);
+    if (ok && (kont_arena_live_blocks(a) != 0u || (dec && kont_arena_ssm_live_slots(a) != 0u))) ok = 0;
+    if (bc) kont_batch_ctx_destroy(bc);
+    if (eng) kont_engine_destroy(eng);
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return ok;
+}
+
+int32_t kont_verify_spec_frontier_step3_q8_tree_0ulp(const char *backend_name) {
+    if (!backend_name || !kont_backend_available(backend_name)) return 0;
+    const int is_metal = (strcmp(backend_name, "metal") == 0);
+    if (!run_step3_tree_mode_check(backend_name, 0u, (int32_t)KONT_DTYPE_F32, is_metal)) return 0;
+    if (!run_step3_tree_mode_check(backend_name, 0u, (int32_t)KONT_DTYPE_Q8_0, is_metal)) return 0; /* BUG H-4 guard */
+    if (is_metal) {
+        if (!run_step3_tree_mode_check(backend_name, 1u, (int32_t)KONT_DTYPE_F16, 1)) return 0;  /* F16 SSM + F16 KV */
+        if (!run_step3_tree_mode_check(backend_name, 2u, (int32_t)KONT_DTYPE_Q8_0, 1)) return 0; /* Q8_0 SSM + Q8_0 KV (27B prod) */
+    }
+    return 1;
+}

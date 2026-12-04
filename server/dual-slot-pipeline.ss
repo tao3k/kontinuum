@@ -62,7 +62,6 @@
 (def *ds-aborted-unwinds*   (make-atomic-fxbox 0))
 (def *ds-default-timeout-s* 120.0)
 (def *ds-default-pipe-mu*   (make-mutex 'dual-slot-default-pipe))
-(def *ds-default-pipe*      #f)
 
 ;; Disjoint Double-Buffered Slot Pipeline (ZERO mutexes — 100% SRFI-230 atomics!)
 (defstruct dual-slot-pipeline
@@ -73,6 +72,8 @@
    lane-a-peer                ;; Peer | #f (Lane-A GPU execution actor)
    lane-b-peer)               ;; Peer | #f (Lane-B CPU prep/lookahead/retire actor)
   final: #t)
+
+(def *ds-default-pipe*      #f)
 
 (def (pipe-force-reset-slot! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
   (let* ((s (fxand slot 1))

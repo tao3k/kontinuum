@@ -699,13 +699,17 @@ int32_t kont_engine_spec_tree_parent_verify_step(kont_engine_t *eng, kont_batch_
     if (!kont_spec_tree_finalize(&tree) || cur_pos + tree.max_depth >= bc->max_seq_len) return -1;
 
     const int32_t bid = kont_engine_backend_id(eng);
-    /* BUG H fix: depth-parallel parent-indexed SSM tree MSL kernel reads FP32 slabs only;
-     * shrunk F16/Q8_0 slabs and fast-mode d_k=128 DAG Q8/F16 states route through the
-     * native-dtype branch-chain verifier `kont_engine_spec_tree_verify_step`. */
+    /* Stage XXI-3 (BUG H root-cause closure): zero-clone depth-parallel parent-indexed
+     * SSM tree natively supports F32 (all d_k/d_v on CPU+Metal) AND F16/Q8_0 (modes 1..2)
+     * for d_k=d_v=128 on Metal via symmetric `ssm_d128_{load,store}_state`. Other quantized
+     * shapes fail-closed to `kont_engine_spec_tree_verify_step`. */
+    const int tree_ssm_mode_ok =
+        (m->ssm_state_mode == 0u) ||
+        (bid == (int32_t)KONT_BACKEND_METAL && m->ssm_state_mode <= 2u &&
+         m->ssm_head_k_dim == 128u && m->ssm_head_v_dim == 128u);
     if (!((bid == (int32_t)KONT_BACKEND_CPU || bid == (int32_t)KONT_BACKEND_METAL) &&
           m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT &&
-          m->ssm_state_mode == 0u &&
-          (bid == (int32_t)KONT_BACKEND_CPU || deterministic_gemm != 0 || m->ssm_head_k_dim != 128u) &&
+          tree_ssm_mode_ok &&
           m->layer_kinds && m->layer_slab_offsets)) {
         uint8_t has_child[KONT_SPEC_TREE_MAX_NODES] = {0};
         for (uint32_t i = 1u; i < n_nodes; ++i) if (tree.parent[i] >= 0) has_child[tree.parent[i]] = 1u;

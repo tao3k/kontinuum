@@ -207,6 +207,7 @@
     "server/spec-pipeline"
     "server/spec-tree-actors"
     "server/draft-provider"
+    "server/external-draft"
     "server/self-spec"
     "server/dfa-tools"
     "server/multi-choice"

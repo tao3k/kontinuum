@@ -46,6 +46,7 @@
         :tao3k/kontinuum/server/dual-slot-pipeline
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/server/moe-strata-cache
+        :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
@@ -348,7 +349,17 @@
          (loop-omega (let* ((s (getenv "KONTINUUM_LOOP_OMEGA" #f))
                             (n (and s (string->number s))))
                        (if (real? n) (exact->inexact n) 0.5)))
-         (self-spec-req (or (getenv "KONTINUUM_SELF_SPEC" #f) "off"))
+         (draft-model-dir (getenv "KONTINUUM_DRAFT_MODEL_DIR" #f))
+         (has-draft-dir? (and (string? draft-model-dir) (fx> (string-length draft-model-dir) 0)))
+         (draft-format (or (getenv "KONTINUUM_DRAFT_FORMAT" #f) "auto"))
+         (draft-dtype (or (getenv "KONTINUUM_DRAFT_DTYPE" #f) "auto"))
+         (draft-k (fxmax 1 (fxmin 4 (env-int "KONTINUUM_DRAFT_K" 1))))
+         (draft-arena-blks (fxmax 32 (env-int "KONTINUUM_DRAFT_ARENA_BLOCKS" 256)))
+         (self-spec-env (getenv "KONTINUUM_SELF_SPEC" #f))
+         (self-spec-req (cond
+                          ((and self-spec-env (not (string=? self-spec-env "auto"))) self-spec-env)
+                          (has-draft-dir? "tree")
+                          (else "off")))
          (dd-margin (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_MARGIN" #f))
                            (n (and s (string->number s))))
                       (if (real? n) (exact->inexact n) 1.5)))
@@ -356,9 +367,11 @@
                          (n (and s (string->number s))))
                     (if (real? n) (exact->inexact n) 0.70)))
          (self-spec-win (env-int "KONTINUUM_SELF_SPEC_WINDOW"
-                                 (if (or (string=? self-spec-req "looped")
-                                         (string=? self-spec-req "tree"))
-                                   4 1)))
+                                 (cond
+                                   ((and has-draft-dir? (string=? self-spec-req "tree")) 5)
+                                   ((or (string=? self-spec-req "looped")
+                                        (string=? self-spec-req "tree")) 4)
+                                   (else 1))))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
          (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
@@ -604,6 +617,19 @@
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
+           (_ (when has-draft-dir?
+                (unless (attach-external-draft-model!
+                          (:- draft-model-dir :string) draft-format draft-dtype
+                          active-backend tpb
+                          (c-kont-model-vocab-size model)
+                          (c-kont-tok-eos-id tok)
+                          draft-arena-blks max-seq-len
+                          (fxmax 64 prefill-chunk) draft-k det-flag)
+                  (shutdown-default-moe-strata! model)
+                  (shutdown-default-dual-slot-pipeline!)
+                  (shutdown-live-pareto-kdt-governor!)
+                  (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
+                         draft-model-dir))))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -663,6 +689,7 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-external-draft!)
       (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-pareto-kdt-governor!)
