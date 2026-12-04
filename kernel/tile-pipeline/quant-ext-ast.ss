@@ -48,7 +48,8 @@
     (q4_k     . kont_load16_q4_km)
     (q6_k     . kont_load16_q6_k)
     (mxfp4    . kont_load16_mxfp4)
-    (ptq1_0   . kont_load16_ptq1)))
+    (ptq1_0   . kont_load16_ptq1)
+    (q4_0     . kont_load16_q4_0)))
 
 (def +head-rms-params-cst+
   (car (gpu-dsl-stmts #f

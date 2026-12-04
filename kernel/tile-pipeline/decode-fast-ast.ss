@@ -343,8 +343,38 @@
                (call dot x2 ,(%ptq1-vec4 8))
                (call dot x3 ,(%ptq1-vec4 12))))))
 
+(def (%q4-0-nib4 w-sym sh0)
+  (let ((w (c-ident w-sym)))
+    (gpu-dsl-expr #f
+      (call float4
+            (call float (- (call int (bit-and (shr ,w (u ,(+ sh0  0))) 15)) (int 8)))
+            (call float (- (call int (bit-and (shr ,w (u ,(+ sh0  4))) 15)) (int 8)))
+            (call float (- (call int (bit-and (shr ,w (u ,(+ sh0  8))) 15)) (int 8)))
+            (call float (- (call int (bit-and (shr ,w (u ,(+ sh0 12))) 15)) (int 8)))))))
+
+;; Split-SoA Q4_0 zero-SRAM direct-register B=1 loader (generated matrix slot 7).
+(def +fast-dot16-q4-0-cst+
+  (gpu-dsl-inline #f float kont_fast_dot16_q4_0
+    (((device const uchar*) W) (ulong scale_off) (uint row) (uint K) (uint c0)
+     (float4 x0) (float4 x1) (float4 x2) (float4 x3))
+    (decl ulong nb (call ulong (shr K 5)))
+    (decl ulong blk (call ulong (shr c0 5)))
+    (decl uint h16 (bit-and (shr c0 4) 1))
+    (decl ulong bidx (+ (* (call ulong row) nb) blk))
+    (decl (device const uint*) qs (cast (device const uint*) W))
+    (decl (device const half*) sc (cast (device const half*) (+ W scale_off)))
+    (decl float d (call float (ref sc bidx)))
+    (decl uint w0 (ref qs (+ (* bidx (ul 4)) (call ulong (+ (* h16 2) 0)))))
+    (decl uint w1 (ref qs (+ (* bidx (ul 4)) (call ulong (+ (* h16 2) 1)))))
+    (decl float s
+          (+ (call dot x0 ,(%q4-0-nib4 'w0 0))
+             (call dot x1 ,(%q4-0-nib4 'w0 16))
+             (call dot x2 ,(%q4-0-nib4 'w1 0))
+             (call dot x3 ,(%q4-0-nib4 'w1 16))))
+    (return (* s d))))
+
 ;;; =========================================================================
-;;; 3. Parametric Scheme Generators for All 6 Quantized Fast-Decode Formats
+;;; 3. Parametric Scheme Generators for All 7 Quantized Fast-Decode Formats
 ;;; =========================================================================
 
 (def (%fast-format-spec (fmt : :symbol))
@@ -355,6 +385,7 @@
     ((q6_k)     (values "q6_k"     'kont_fast_dot16_q6_k     +fast-dot16-q6-k-cst+     #f))
     ((mxfp4)    (values "mxfp4"    'kont_fast_dot16_mxfp4    +fast-dot16-mxfp4-cst+    #f))
     ((ptq1_0)   (values "ptq1_0"   'kont_fast_dot16_ptq1_0   +fast-dot16-ptq1-0-cst+   #f))
+    ((q4_0)     (values "q4_0"     'kont_fast_dot16_q4_0     +fast-dot16-q4-0-cst+     #t))
     (else (error "Unsupported fast-decode format" fmt))))
 
 (def (%fast-dot16-call dot-fn uses-scale? w-sym sc-expr k-sym x0-expr x1-expr x2-expr x3-expr)
@@ -457,7 +488,7 @@
         (call-stmt kont_select_multi_proj W0 W1 W2 W3 C0 C1 C2 C3 p tgid_x W_sel C_sel gp local_x)
         ,@(%fast-gemv-body-stmts dot-fn uses-scale? 'W_sel 'C_sel 'gp 'local_x)))))
 
-(def +decode-fast-quant-formats+ '(fp8_e4m3 q8_0 q4_k q6_k mxfp4 ptq1_0))
+(def +decode-fast-quant-formats+ '(fp8_e4m3 q8_0 q4_k q6_k mxfp4 ptq1_0 q4_0))
 
 (def (emit-decode-fast-kernels) => :list
   (append

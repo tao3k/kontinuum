@@ -16,7 +16,8 @@
 (export +dag-flag-specs+
         +model-prop-ffi-specs+
         +program-custody-ffi-specs+
-        +spec-limit-specs+)
+        +spec-limit-specs+
+        +dtype-capability-specs+)
 
 ;; Format: `(c-macro scheme-const bit-pos category comment)`
 ;; category ∈ '(default fast-only custody ownership)
@@ -109,3 +110,33 @@
     ("KONT_SPEC_ALLOC_HIST_CAP"    "+spec-alloc-hist-cap+"    512 "Sampler penalty history window capacity")
     ("KONT_SPEC_ALLOC_HASH_PROBES" "+spec-alloc-hash-probes+" 128 "Max lineage bigram hash chain probes per lookup")
     ("KONT_SPEC_ALLOC_OWN_SCANS"   "+spec-alloc-own-scans+"   256 "Max own-history suffix scan hits per lookup")))
+
+;; Single-source Frontier / Quantized Weight Dtype Capability Matrix (ADR-0072 / POO-MOP).
+;; Shared across THREE consumers with ZERO manual duplication:
+;;   1. Plane-2 POO/MOP `KernelCapabilityMatrix.` (`profiles/inference-profiles/kernel-capability-matrix.ss`)
+;;      which enforces `KernelMatrixCompletenessContract` fail-closed.
+;;   2. Plane-3 C11 / Obj-C / Metal codegen (`dev/codegen/spec-gen.ss` -> `csrc/include/kont_dtype_matrix_gen.h`),
+;;      eliminating ALL hardcoded `[7]`, `ext_names[7]`, `dtypes[7]`, `switch (w_dt)`,
+;;      and hand-listed MSL macro instantiations.
+;;   3. Lean 4 & Quint matrix-completeness & Audit0ULP non-downgrade verification.
+;;
+;; Format:
+;; `(ext-slot dtype-sym c-enum-str msl-name tiled-loader fast-loader fast-codegen block-elems max-sram-bytes caps)`
+;;   fast-codegen ∈ '(specialized template)
+(def +dtype-capability-specs+
+  '((0 bf16     "KONT_DTYPE_BF16"     "bf16"     "KontBf16Loader"    "KontFastBf16"    specialized  16 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (1 fp8_e4m3 "KONT_DTYPE_FP8_E4M3" "fp8_e4m3" "KontFp8E4m3Loader" "KontFastFp8E4m3" template     16 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (2 q8_0     "KONT_DTYPE_Q8_0"     "q8_0"     "KontQ80Loader"     "KontFastQ80"     template     32 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (3 q4_k_m   "KONT_DTYPE_Q4_K_M"   "q4_k"     "KontQ4KMLoader"    "KontFastQ4KM"    template    256 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (4 q6_k     "KONT_DTYPE_Q6_K"     "q6_k"     "KontQ6KLoader"     "KontFastQ6K"     template    256 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (5 mxfp4    "KONT_DTYPE_MXFP4"    "mxfp4"    "KontMxfp4Loader"   "KontFastMxfp4"   template     32 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (6 ptq1_0   "KONT_DTYPE_PTQ1_0"   "ptq1_0"   "KontPtq1Loader"    "KontFastPtq1"    template    128 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
+    (7 q4_0     "KONT_DTYPE_Q4_0"     "q4_0"     "KontQ40Loader"     "KontFastQ40"     template     32 16384
+       (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))))

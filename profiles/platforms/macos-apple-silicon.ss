@@ -93,70 +93,77 @@
     'm2pro-27b-smp-8
     8 128 4 4 4 64 2 2 128 2 2))
 
-(defsyntax (def-staged-kernel-specs stx)
-  (syntax-case stx ()
-    ((_ name (op-key dim-role min-dim dim-align bm req0 prom?) ...)
-     #'(def name
-         (list (make-staged-kernel-spec 'op-key 'dim-role min-dim dim-align bm req0 prom?) ...)))))
+(def (make-staged-specs (rows : :list)) => :list
+  (map (lambda (r)
+         (apply make-staged-kernel-spec r))
+       rows))
 
-(def-staged-kernel-specs +macos-apple-silicon-base-specs+
-  (rmsnorm-f32               hidden 4   4   8 #t #t)
-  (residual-rmsnorm-f32      hidden 4   4   8 #t #t)
-  (head-rmsnorm-f32          head   32  32  8 #t #t)
-  (rmsnorm-fwht-f32          hidden 32  32  8 #t #t)
-  (residual-rmsnorm-fwht-f32 hidden 32  32  8 #t #t)
-  (gdn-v-perm-fwht-f32       hidden 32  32  8 #t #t)
-  (sigmoid-gate-fwht-f32     hidden 32  32  8 #t #t)
-  (fwht-f32                  hidden 32  32  8 #t #t)
-  (q4-amx-8x64               hidden 64  64  8 #t #t))
+(def +macos-apple-silicon-base-specs+
+  (make-staged-specs
+    '((rmsnorm-f32               hidden 4   4   8 #t #t)
+      (residual-rmsnorm-f32      hidden 4   4   8 #t #t)
+      (head-rmsnorm-f32          head   32  32  8 #t #t)
+      (rmsnorm-fwht-f32          hidden 32  32  8 #t #t)
+      (residual-rmsnorm-fwht-f32 hidden 32  32  8 #t #t)
+      (gdn-v-perm-fwht-f32       hidden 32  32  8 #t #t)
+      (sigmoid-gate-fwht-f32     hidden 32  32  8 #t #t)
+      (fwht-f32                  hidden 32  32  8 #t #t)
+      (q4-amx-8x64               hidden 64  64  8 #t #t))))
 
-(def-staged-kernel-specs +macos-apple-silicon-gqa-specs+
-  (flash-gqa-s8-merge        n-heads 2  2   8 #t #t))
+(def +macos-apple-silicon-gqa-specs+
+  (make-staged-specs
+    '((flash-gqa-s8-merge        n-heads 2  2   8 #t #t))))
 
-(def-staged-kernel-specs +macos-apple-silicon-ptq1-raw-specs+
-  (ptq1-gemm-bm-0ulp         hidden 128 128 4 #t #t)
-  (ptq1-fused-swiglu-bm-0ulp hidden 128 128 4 #t #t)
-  (ptq1-fused-multi-bm-0ulp  hidden 128 128 4 #t #t))
+(def +macos-apple-silicon-ptq1-raw-specs+
+  (make-staged-specs
+    '((ptq1-gemm-bm-0ulp         hidden 128 128 4 #t #t)
+      (ptq1-fused-swiglu-bm-0ulp hidden 128 128 4 #t #t)
+      (ptq1-fused-multi-bm-0ulp  hidden 128 128 4 #t #t))))
 
-(def-staged-kernel-specs +macos-apple-silicon-q2t-specs+
-  (q2t-gemm-bm-0ulp          hidden 128 128 8 #t #t)
-  (q2t-fused-swiglu-bm-0ulp  hidden 128 128 8 #t #t))
+(def +macos-apple-silicon-q2t-specs+
+  (make-staged-specs
+    '((q2t-gemm-bm-0ulp          hidden 128 128 8 #t #t)
+      (q2t-fused-swiglu-bm-0ulp  hidden 128 128 8 #t #t))))
 
 ;; Stage XVIII: Declarative POO-projected 27B Hybrid-SSM / Cross-Backend Qwen3.5 0-ULP specs
-(def-staged-kernel-specs +macos-apple-silicon-ssm-gqa-specs+
-  (ssm-f32-ab-bm-0ulp        hidden 4   4   8 #t #t)
-  (ssm-conv1d-d4-par-0ulp    hidden 4   4   4 #t #t)
-  (qwen35-split-qg-0ulp      head   32  32  8 #t #t)
-  (qwen35-sigmoid-gate-0ulp  hidden 4   4   8 #t #t)
-  (qwen35-gdn-v-perm-0ulp    hidden 4   4   8 #t #t))
+(def +macos-apple-silicon-ssm-gqa-specs+
+  (make-staged-specs
+    '((ssm-f32-ab-bm-0ulp        hidden 4   4   8 #t #t)
+      (ssm-conv1d-d4-par-0ulp    hidden 4   4   4 #t #t)
+      (qwen35-split-qg-0ulp      head   32  32  8 #t #t)
+      (qwen35-sigmoid-gate-0ulp  hidden 4   4   8 #t #t)
+      (qwen35-gdn-v-perm-0ulp    hidden 4   4   8 #t #t))))
 
 ;; Stage XVIII: Declarative POO-projected Raw PTQ1_0 Direct-A (8*MT)x32 AMX specs
-(def-staged-kernel-specs +macos-apple-silicon-ptq1-amx-specs+
-  (ptq1-amx-gemm-8x32        hidden 128 128 8  #f #t)
-  (ptq1-amx-gemm-16x32       hidden 128 128 16 #f #t)
-  (ptq1-amx-gemm-24x32       hidden 128 128 24 #f #t)
-  (ptq1-amx-swiglu-8x32      hidden 128 128 8  #f #t)
-  (ptq1-amx-swiglu-16x32     hidden 128 128 16 #f #t)
-  (ptq1-amx-swiglu-24x32     hidden 128 128 24 #f #t))
+(def +macos-apple-silicon-ptq1-amx-specs+
+  (make-staged-specs
+    '((ptq1-amx-gemm-8x32        hidden 128 128 8  #f #t)
+      (ptq1-amx-gemm-16x32       hidden 128 128 16 #f #t)
+      (ptq1-amx-gemm-24x32       hidden 128 128 24 #f #t)
+      (ptq1-amx-swiglu-8x32      hidden 128 128 8  #f #t)
+      (ptq1-amx-swiglu-16x32     hidden 128 128 16 #f #t)
+      (ptq1-amx-swiglu-24x32     hidden 128 128 24 #f #t))))
 
 ;; Stage XIX (ADR-0069): Declarative POO-projected 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline specs
-(def-staged-kernel-specs +macos-apple-silicon-ptq1-s18-roofline-specs+
-  (ptq1-amx-gemm-16x32-clut  hidden 128 128 16 #f #t)
-  (ptq1-amx-gemm-32x32-clut  hidden 128 128 32 #f #t)
-  (ptq1-amx-swiglu-16x32-clut hidden 128 128 16 #f #t)
-  (ptq1-amx-swiglu-32x32-clut hidden 128 128 32 #f #t)
-  (ptq1-b1-gemv-nr4          hidden 128 128 1  #f #t)
-  (ptq1-b1-swiglu-nr4        hidden 128 128 1  #f #t)
-  (ptq1-b1-multi-nr4         hidden 128 128 1  #f #t))
+(def +macos-apple-silicon-ptq1-s18-roofline-specs+
+  (make-staged-specs
+    '((ptq1-amx-gemm-16x32-clut   hidden 128 128 16 #f #t)
+      (ptq1-amx-gemm-32x32-clut   hidden 128 128 32 #f #t)
+      (ptq1-amx-swiglu-16x32-clut hidden 128 128 16 #f #t)
+      (ptq1-amx-swiglu-32x32-clut hidden 128 128 32 #f #t)
+      (ptq1-b1-gemv-nr4           hidden 128 128 1  #f #t)
+      (ptq1-b1-swiglu-nr4         hidden 128 128 1  #f #t)
+      (ptq1-b1-multi-nr4          hidden 128 128 1  #f #t))))
 
 ;; Stage XX: Declarative POO-projected Fast Raw PTQ1_0 Pareto KDT specs (slots 109..114)
-(def-staged-kernel-specs +macos-apple-silicon-ptq1-x3-fast-specs+
-  (ptq1-gemm-bm4-tglut-nr4   hidden 128 128 4  #f #t)
-  (ptq1-gemm-bm8-tglut-nr2   hidden 128 128 8  #f #t)
-  (ptq1-swiglu-bm4-tglut-nr2 hidden 128 128 4  #f #t)
-  (ptq1-swiglu-bm8-tglut-nr1 hidden 128 128 8  #f #t)
-  (ptq1-amx-swiglu-64x32     hidden 128 128 64 #f #t)
-  (ptq1-amx-gemm-64x64       hidden 128 128 64 #f #t))
+(def +macos-apple-silicon-ptq1-x3-fast-specs+
+  (make-staged-specs
+    '((ptq1-gemm-bm4-tglut-nr4   hidden 128 128 4  #f #t)
+      (ptq1-gemm-bm8-tglut-nr2   hidden 128 128 8  #f #t)
+      (ptq1-swiglu-bm4-tglut-nr2 hidden 128 128 4  #f #t)
+      (ptq1-swiglu-bm8-tglut-nr1 hidden 128 128 8  #f #t)
+      (ptq1-amx-swiglu-64x32     hidden 128 128 64 #f #t)
+      (ptq1-amx-gemm-64x64       hidden 128 128 64 #f #t))))
 
 (def +kernel-profile-apple8-base+
   (make-kernel-profile-desc

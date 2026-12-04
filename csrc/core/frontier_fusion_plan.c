@@ -7,21 +7,13 @@
  */
 
 #include "kont_frontier_fusion.h"
+#include "kont_dtype_matrix_gen.h"
 #include "kont_internal.h"
 
 #include <string.h>
 
 int kont_frontier_ext_dtype_slot(kont_dtype_t w_dt) {
-    switch (w_dt) {
-        case KONT_DTYPE_BF16:     return 0;
-        case KONT_DTYPE_FP8_E4M3: return 1;
-        case KONT_DTYPE_Q8_0:     return 2;
-        case KONT_DTYPE_Q4_K_M:   return 3;
-        case KONT_DTYPE_Q6_K:     return 4;
-        case KONT_DTYPE_MXFP4:    return 5;
-        case KONT_DTYPE_PTQ1_0:   return 6;
-        default:                  return -1;
-    }
+    return kont_dtype_matrix_ext_slot(w_dt);
 }
 
 static int ext_k_aligned(kont_dtype_t w_dt, uint32_t K) {

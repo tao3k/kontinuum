@@ -225,12 +225,17 @@ Pair every domain prototype with:
 ;; (.new/checked SpeculationProfileClass profile-id: 'bad max-w: 128)
 #+end_src
 
-*Note on =.new= vs =.new/checked=*:
+*Note on =.new= vs =.new/checked= & =ObjectContract.=*:
 - =.new= / =instance= / =(.def (Child. @ Parent.) ...)= are *lazy* constructors
   (suitable for prototype hierarchies and mixins).
 - =.new/checked= / =make-instance= are *eagerly contract-validated* constructors
   (validation runs *before* any =.instantiate= hook, and again on its result).
   Use =.new/checked= at every caller/configuration admission boundary!
+- In =:clan/poo/types/object-contract=, setting =extra-fields: 'delegate= (which
+  allows prototypes to host method slots like =.validate= / =.lower= / =.derive=)
+  *requires* a non-empty =constraints:= list (enforced by =.diagnose-shape=).
+  Every open-world prototype contract must therefore declare real domain
+  invariant constraints rather than empty structural bags.
 
 * 5. Core Rule 4: Zero-POO Lowering & Formal Contract Alignment
 

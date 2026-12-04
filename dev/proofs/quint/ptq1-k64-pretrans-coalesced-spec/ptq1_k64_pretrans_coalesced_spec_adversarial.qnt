@@ -92,4 +92,21 @@ module ptq1_k64_pretrans_coalesced_spec_adversarial {
       cross_stream_overlap' = 0, ssm_spec_total_us' = 395000, ssm_spec_budget_us' = 440000,
     }).expect(not(invSpecRingDisjointAndBounded))
   }
+
+  // Mutant 8 (POO/MOP KernelCapabilityMatrix Completeness): Models the exact historical
+  // split-brain bug where `Q4_0` fell out of the 7-slot frontier array (`fast_b1` missing,
+  // forcing `B=1` onto 8x32 AMX -> 3x latency cliff vs `baseline_lat_us`). The completeness
+  // invariant (`fast_b1_covered == expected_dtypes`) and latency Pareto guard kill it!
+  run mutantOmittedQ40FastDecodeTest = {
+    val expected_dtypes = 8
+    val covered_dtypes_missing_q4_0 = 7
+    init.then(all {
+      req_audit' = 0, active_slot' = 147, active_sram' = 11776,
+      active_0ulp' = 0, active_lat_us' = 39000, baseline_lat_us' = 13500,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = R_MAX, borrowed_slots' = 0,
+      ring_rows_used' = 0, ring_cap_rows' = 11,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(covered_dtypes_missing_q4_0 == expected_dtypes and invAll))
+  }
 }

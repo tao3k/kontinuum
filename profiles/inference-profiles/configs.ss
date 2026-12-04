@@ -2,16 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Minimal Contract-Driven Profile Configs & Zero-POO Lowering
+;;; Idiomatic Gerbil-POO + `:clan/poo/mop` 8-Axis Profile System
 ;;; (`profiles/inference-profiles/configs.ss`):
 ;;;
-;;;   Profiles are plain declarative prototype configs constrained by explicit
-;;;   `ObjectContract.`s (`types.ss`). Concrete models (such as
-;;;   `models/qwen35/objects.ss`) and hardware targets simply mix/override the
-;;;   slots that differ via `.mix` or `derive-config`, satisfy the contract,
-;;;   and lower straight into zero-POO AOT `compiled-runtime-profile`.
+;;;   Follows `dev/architecture/poo-mop-coding-style.org`:
+;;;     - Native `(.def (Name self [Parent.]) ...)` prototypes with open-recursive
+;;;       method slots (`.contract`, `.validate`, `.validated`, `.lower`, `.lowered`,
+;;;       `.derive`, `.admit`, `.explain`, `.patch`). Zero redundant `def*-*` macros.
+;;;     - Unified `:clan/poo/mop` `.defgeneric` / `.defmethod` for single-receiver
+;;;       slot dispatch and multi-argument CLOS dispatch.
+;;;     - Construction-time fail-closed `ObjectContract.` enforcement via `.new/checked`
+;;;       on every axis (`*ProfileClass`).
+;;;     - Zero-POO AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix object<-alist)
+(import (only-in :clan/poo/object .def .o .@ .cc .call .mix object<-alist)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
         (only-in :clan/poo/types/object-contract diagnose)
@@ -20,20 +24,24 @@
         "spec-profile.ss"
         "types.ss")
 
-(export ModelConfig.
-        HardwareConfig.
-        KernelDispatchConfig.
+(export ProfileBase.
+        ;; Canonical 8-Axis Self-Bound Prototypes
+        ModelProfile.
+        HardwareProfile.
+        KernelDispatchProfile.
         KernelProfile.
         SpeculationProfile.
         GqaCodeEditSpecProfile.
         HybridSsmSpecProfile.
         TightMem4GBSpecProfile.
-        SpeculationProfileClass
-        HybridSsmSpecProfileClass
-        spec-profile-lowered
-        spec-profile-admit
-        select-spec-profile-for-arch
-        admit-spec-profile-for-regime
+        ServingProfile.
+        ConcurrencyProfile.
+        MemoryEnvelopeProfile.
+        ProfileBundle.
+        ;; Backwards-Compatible `*Config.` Prototype Aliases
+        ModelConfig.
+        HardwareConfig.
+        KernelDispatchConfig.
         SpeculationConfig.
         GqaCodeEditSpecConfig.
         HybridSsmSpecConfig.
@@ -41,7 +49,28 @@
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
-        ProfileBundle.
+        ;; Construction-Time Checked Classes (`.new/checked` / `make-instance`)
+        make-checked-profile-class
+        ModelProfileClass
+        HardwareProfileClass
+        KernelDispatchProfileClass
+        KernelProfileClass
+        SpeculationProfileClass
+        HybridSsmSpecProfileClass
+        ServingProfileClass
+        ConcurrencyProfileClass
+        MemoryEnvelopeProfileClass
+        ProfileBundleClass
+        ;; Unified `:clan/poo/mop` Generics
+        profile-validated
+        profile-lowered
+        profile-derive
+        profile-admit
+        spec-profile-lowered
+        spec-profile-admit
+        select-spec-profile-for-arch
+        admit-spec-profile-for-regime
+        ;; Bundle & Schema Helpers
         slot-schema
         derive-config
         compose-bundle
@@ -53,10 +82,53 @@
         patch-bundle)
 
 ;;; =========================================================================
-;;; 1. Five Base Declarative POO Config Prototypes (Zero Hardcoded Model Zoo)
+;;; 0. Root POO Profile Mixin & Checked-Class Factory
 ;;; =========================================================================
 
-(.def ModelConfig.
+(def (state-kind-sym->code (sym : :symbol)) => :fixnum
+  (case sym
+    ((mla-latent) 1)
+    ((ssm-snapshot) 2)
+    (else 0)))
+
+;; Open-recursive root mixin inherited by ALL 8 profile axes.
+;; Eliminates external `cond` dispatch chains: every prototype owns its own
+;; `.contract`, `.validate`, `.validated`, `.lower`, `.lowered`, and `.derive`.
+(.def (ProfileBase. self [])
+  .contract: #f
+  .validate: (lambda ()
+               (let ((c (.@ self .contract)))
+                 (unless (and c (element? c self))
+                   (error "ProfileContract violation"
+                          (if c (diagnose c self) 'missing-contract)))
+                 self))
+  .validated: (.call self .validate)
+  .lowered:   (.call self .lower)
+  .derive:    (lambda (patch-alist)
+                (let ((res (validate-profile-patch-alist patch-alist #f)))
+                  (unless (eq? res 'ok)
+                    (error "Invalid profile config patch" res)))
+                (let ((derived (.mix (object<-alist patch-alist) self)))
+                  (.call derived .validate))))
+
+;; Plain Scheme constructor for `.new/checked`-compatible POO `Type.` descriptors.
+(def (make-checked-profile-class proto contract (label 'profile-contract))
+  (.cc Type.
+       sexp: label
+       proto: proto
+       .element?: (lambda (x) (element? contract x))
+       .validate: (lambda (x)
+                    (if (element? contract x)
+                      x
+                      (error "Construction-time ProfileContract violation"
+                             label (diagnose contract x))))))
+
+;;; =========================================================================
+;;; 1. All 8 Self-Bound Declarative POO Profile Prototypes
+;;; =========================================================================
+
+(.def (ModelProfile. self [ProfileBase.])
+  .contract: ModelRuntimeConfigContract
   profile-id: 'default
   family: 'gqa-dense
   state-kind: 'paged-kv
@@ -68,9 +140,26 @@
   prefix-publish-policy: 'block-aligned
   tier3-cartridge-mode: 'kslab-only
   default-spec-window: 4
-  default-prefill-chunk: 512)
+  default-prefill-chunk: 512
+  .lower: (lambda ()
+            (.call self .validate)
+            (model-profile-desc
+              (.@ self profile-id)
+              (.@ self family)
+              (state-kind-sym->code (.@ self state-kind))
+              (.@ self decoupled-ssm?)
+              (.@ self ssm-slot-bytes)
+              (.@ self kv-block-bytes)
+              (.@ self n-layers)
+              (.@ self weight-dtype)
+              (.@ self prefix-publish-policy)
+              (.@ self tier3-cartridge-mode)
+              (.@ self default-spec-window)
+              (.@ self default-prefill-chunk)
+              '(tok-embed rms-final))))
 
-(.def HardwareConfig.
+(.def (HardwareProfile. self [ProfileBase.])
+  .contract: HardwareProfileContract
   profile-id: 'portable-cpu-32gb
   backend: 'portable-cpu
   silicon-target: 'cpu-simd
@@ -79,14 +168,40 @@
   ssm-pool-mib: 4096
   ssm-ring-max-mib: 512
   tier3-disk-mib: 8192
-  smp-workers: 8)
+  smp-workers: 8
+  .lower: (lambda ()
+            (.call self .validate)
+            (hardware-profile-desc
+              (.@ self profile-id)
+              (.@ self backend)
+              (.@ self silicon-target)
+              (.@ self max-sram-bytes)
+              (.@ self ram-mib)
+              (.@ self ssm-pool-mib)
+              (.@ self ssm-ring-max-mib)
+              (.@ self tier3-disk-mib)
+              (.@ self smp-workers))))
 
-(.def KernelDispatchConfig.
+(.def (KernelDispatchProfile. self [ProfileBase.])
+  .contract: KernelDispatchProfileContract
   profile-id: 'portable-cpu-dispatch
   silicon-target: 'cpu-simd
-  dispatch-rules: +portable-cpu-rules+)
+  dispatch-rules: +portable-cpu-rules+
+  .lower: (lambda ()
+            (.call self .validate)
+            (make-kernel-profile-desc
+              (.@ self profile-id)
+              'portable-cpu
+              (.@ self silicon-target)
+              -1
+              'any
+              (.@ self dispatch-rules)
+              '()
+              #f
+              32768)))
 
-(.def KernelProfile.
+(.def (KernelProfile. self [ProfileBase.])
+  .contract: KernelProfileContract
   profile-id: 'default-kernel-profile
   backend: 'portable-cpu
   silicon-target: 'cpu-simd
@@ -95,7 +210,20 @@
   dispatch-rules: +portable-cpu-rules+
   staged-specs: '()
   require-audit-0ulp?: #t
-  max-sram-bytes: 32768)
+  max-sram-bytes: 32768
+  .lower: (lambda ()
+            (.call self .validate)
+            (let ((sk-sym (.@ self state-kind)))
+              (make-kernel-profile-desc
+                (.@ self profile-id)
+                (.@ self backend)
+                (.@ self silicon-target)
+                (if (eq? sk-sym 'any) -1 (state-kind-sym->code sk-sym))
+                (.@ self weight-dtype)
+                (.@ self dispatch-rules)
+                (.@ self staged-specs)
+                (.@ self require-audit-0ulp?)
+                (.@ self max-sram-bytes)))))
 
 ;; Helper lowering validated SpeculationProfile. slots into zero-POO AOT `spec-policy-desc`.
 (def (lower-spec-profile-slots sp) => spec-policy-desc
@@ -122,11 +250,8 @@
     deep-prior-weight: (with-catch (lambda (_) 0.85) (lambda () (.@ sp deep-prior-weight)))
     normal-prior-weight: (with-catch (lambda (_) 0.60) (lambda () (.@ sp normal-prior-weight)))))
 
-;; Idiomatic POO Speculation Profile Prototype Hierarchy (ADR-0072 + poo-mop-coding-style.org):
-;;   - Native `(.def (Name @ Parent.) ...)` with self-bound method slots (`.validate`, `.lower`, `.admit`).
-;;   - Zero redundant wrapper macros; `=>` slot refinement preserves open recursion.
-;;   - `:clan/poo/mop` `.defgeneric`/`.defmethod` for single- and multi-arg dispatch + `.new/checked` admission.
-(.def (SpeculationProfile. self [])
+(.def (SpeculationProfile. self [ProfileBase.])
+  .contract: SpeculationProfileContract
   profile-id: 'spec-gqa-code-edit
   max-w: +spec-alloc-max-w+
   max-ngram: +spec-alloc-max-ngram+
@@ -147,17 +272,11 @@
   deep-mlen-thresh: 8
   deep-prior-weight: 0.85
   normal-prior-weight: 0.60
-  .validate: (lambda ()
-               (unless (element? SpeculationProfileContract self)
-                 (error "SpeculationProfileContract violation"
-                        (diagnose SpeculationProfileContract self)))
-               self)
   .lower: (lambda ()
             (.call self .validate)
             (let ((pol (lower-spec-profile-slots self)))
               (validate-spec-policy! pol 0)
               pol))
-  .lowered: (.call self .lower)
   .admit: (lambda (ssm-slot-bytes)
             (.call self .validate)
             (let ((pol (lower-spec-profile-slots self)))
@@ -187,24 +306,208 @@
   ;; Native POO `=>` slot refinement over inherited `w-candidates` using sibling `max-w`.
   w-candidates: => (lambda (ws) (filter (lambda (w) (<= w max-w)) ws)))
 
-;; Construction-time contract-checked classes for `.new/checked` / `make-instance`.
-(define-type (SpeculationProfileClass @ Type.)
-  proto: SpeculationProfile.
-  .element?: (lambda (x) (element? SpeculationProfileContract x))
-  .validate: (lambda (x)
-               (if (element? SpeculationProfileContract x)
-                 x
-                 (error "SpeculationProfileContract violation"
-                        (diagnose SpeculationProfileContract x)))))
+(.def (ServingProfile. self [ProfileBase.])
+  .contract: ServingProfileContract
+  profile-id: 'serving-audit-0ulp
+  weight-mem-mode: 'mmap-q2t
+  kv-dtype: 'q8_0
+  ssm-state-dtype: 'f32
+  spec-window: 4
+  prefill-chunk-tokens: 512
+  tier3-enabled?: #t
+  ssm-ring-max-mib: 512
+  reserved-active-ssm-slots: 4
+  require-poo-contract?: #t
+  require-audit-0ulp?: #t
+  require-formal-proof?: #f
+  .lower: (lambda ()
+            (.call self .validate)
+            (serving-profile-desc
+              (.@ self profile-id)
+              (.@ self weight-mem-mode)
+              (.@ self kv-dtype)
+              (.@ self ssm-state-dtype)
+              (.@ self spec-window)
+              (.@ self prefill-chunk-tokens)
+              (.@ self tier3-enabled?)
+              (.@ self ssm-ring-max-mib)
+              (.@ self reserved-active-ssm-slots)
+              (.@ self require-poo-contract?)
+              (.@ self require-audit-0ulp?)
+              (.@ self require-formal-proof?))))
 
-(define-type (HybridSsmSpecProfileClass @ SpeculationProfileClass)
-  proto: HybridSsmSpecProfile.)
+(.def (ConcurrencyProfile. self [ProfileBase.])
+  .contract: ConcurrencyProfileContract
+  profile-id: 'default-smp-4
+  pool-workers: 4
+  pool-scratch-cap: 64
+  min-batch-tokenize: 4
+  min-batch-c4-compile: 4
+  min-batch-cold-dfa: 4
+  min-batch-warm-dfa: 64
+  min-batch-sample: 2
+  min-batch-spec-verify: 2
+  kv-slice-slabs: 192
+  io-prefetch-lanes: 1
+  cont-vm-quanta-per-tick: 1
+  .lower: (lambda ()
+            (.call self .validate)
+            (make-concurrency-profile-desc
+              (.@ self profile-id)
+              (.@ self pool-workers)
+              (.@ self pool-scratch-cap)
+              (.@ self min-batch-tokenize)
+              (.@ self min-batch-c4-compile)
+              (.@ self min-batch-cold-dfa)
+              (.@ self min-batch-warm-dfa)
+              (.@ self min-batch-sample)
+              (.@ self min-batch-spec-verify)
+              (.@ self kv-slice-slabs)
+              (.@ self io-prefetch-lanes)
+              (.@ self cont-vm-quanta-per-tick))))
 
-;; Single-receiver `:clan/poo/mop` slot generics.
+(.def (MemoryEnvelopeProfile. self [ProfileBase.])
+  .contract: MemoryEnvelopeContract
+  profile-id: 'mem-unbounded
+  max-unified-mb: 0
+  soft-pct: 80
+  hard-pct: 92
+  crit-pct: 98
+  probe-interval-ms: 250
+  preempt-on-hard?: #t
+  rolling-cold-layers: 0
+  .lower: (lambda ()
+            (.call self .validate)
+            (make-memory-envelope-desc
+              (.@ self profile-id)
+              (.@ self max-unified-mb)
+              (.@ self soft-pct)
+              (.@ self hard-pct)
+              (.@ self crit-pct)
+              (.@ self probe-interval-ms)
+              (.@ self preempt-on-hard?)
+              (.@ self rolling-cold-layers))))
+
+(def (filter-patch-by-axes (patch-alist : :list) (axes : :list)) => :list
+  (filter (lambda (entry)
+            (let ((m (profile-slot-schema-lookup (car entry))))
+              (and m (memq (profile-slot-meta-axis m) axes))))
+          patch-alist))
+
+(.def (ProfileBundle. self [ProfileBase.])
+  .contract: ProfileBundleContract
+  model-profile: ModelProfile.
+  hardware-profile: HardwareProfile.
+  kernel-profile: KernelDispatchProfile.
+  serving-profile: ServingProfile.
+  concurrency-profile: ConcurrencyProfile.
+  memory-envelope: MemoryEnvelopeProfile.
+  governance-floor: (.o require-poo-contract?: #t
+                        require-audit-0ulp?: #f
+                        require-formal-proof?: #f)
+  actual-ssm-pool-slots: -1
+  generation: 1
+  .lower: (lambda ()
+            (.call self .validate)
+            (let ((mp (.@ self model-profile))
+                  (hp (.@ self hardware-profile))
+                  (kp (.@ self kernel-profile))
+                  (sp (.@ self serving-profile))
+                  (cp (.@ self concurrency-profile))
+                  (me (.@ self memory-envelope))
+                  (fl (.@ self governance-floor)))
+              (compose-runtime-profile
+                (.call mp .lower)
+                (.call hp .lower)
+                (.@ kp dispatch-rules)
+                (.call sp .lower)
+                (.@ fl require-poo-contract?)
+                (.@ fl require-audit-0ulp?)
+                (.@ fl require-formal-proof?)
+                (.@ self actual-ssm-pool-slots)
+                (.@ self generation)
+                (.call cp .lower)
+                (.call me .lower))))
+  .explain: (lambda ()
+              (explain-compiled-runtime-profile (.call self .lower)))
+  .patch: (lambda (patch-alist)
+            (.call self .validate)
+            (let ((res (validate-profile-patch-alist patch-alist #t)))
+              (unless (eq? res 'ok)
+                (error "Hot-swap tuning patch rejected" res)))
+            (let* ((srv-patch  (filter-patch-by-axes patch-alist '(serving assurance)))
+                   (conc-patch (filter-patch-by-axes patch-alist '(concurrency)))
+                   (mem-patch  (filter-patch-by-axes patch-alist '(memory-envelope)))
+                   (next-srv   (if (null? srv-patch)
+                                 (.@ self serving-profile)
+                                 (.call (.@ self serving-profile) .derive srv-patch)))
+                   (next-conc  (if (null? conc-patch)
+                                 (.@ self concurrency-profile)
+                                 (.call (.@ self concurrency-profile) .derive conc-patch)))
+                   (next-mem   (if (null? mem-patch)
+                                 (.@ self memory-envelope)
+                                 (.call (.@ self memory-envelope) .derive mem-patch)))
+                   (next-gen   (fx+ (.@ self generation) 1))
+                   (next-b     (.mix (.o serving-profile: next-srv
+                                         concurrency-profile: next-conc
+                                         memory-envelope: next-mem
+                                         generation: next-gen)
+                                     self))
+                   (cp         (.call next-b .lower))
+                   (chk        (validate-compiled-runtime-profile cp)))
+              (unless (eq? chk 'ok)
+                (error "Lowered hot-swap bundle rejected fail-closed" chk))
+              next-b)))
+
+;; Backwards-compatible `*Config.` aliases so all existing models/platforms inherit upgraded MOP.
+(def ModelConfig. ModelProfile.)
+(def HardwareConfig. HardwareProfile.)
+(def KernelDispatchConfig. KernelDispatchProfile.)
+(def SpeculationConfig. SpeculationProfile.)
+(def GqaCodeEditSpecConfig. GqaCodeEditSpecProfile.)
+(def HybridSsmSpecConfig. HybridSsmSpecProfile.)
+(def TightMem4GBSpecConfig. TightMem4GBSpecProfile.)
+(def ServingConfig. ServingProfile.)
+(def ConcurrencyConfig. ConcurrencyProfile.)
+(def MemoryEnvelopeConfig. MemoryEnvelopeProfile.)
+
+;;; =========================================================================
+;;; 2. Construction-Time Checked Classes (`.new/checked` / `make-instance`)
+;;; =========================================================================
+
+(def ModelProfileClass
+  (make-checked-profile-class ModelProfile. ModelRuntimeConfigContract 'ModelProfileClass))
+(def HardwareProfileClass
+  (make-checked-profile-class HardwareProfile. HardwareProfileContract 'HardwareProfileClass))
+(def KernelDispatchProfileClass
+  (make-checked-profile-class KernelDispatchProfile. KernelDispatchProfileContract 'KernelDispatchProfileClass))
+(def KernelProfileClass
+  (make-checked-profile-class KernelProfile. KernelProfileContract 'KernelProfileClass))
+(def SpeculationProfileClass
+  (make-checked-profile-class SpeculationProfile. SpeculationProfileContract 'SpeculationProfileClass))
+(def HybridSsmSpecProfileClass
+  (make-checked-profile-class HybridSsmSpecProfile. SpeculationProfileContract 'HybridSsmSpecProfileClass))
+(def ServingProfileClass
+  (make-checked-profile-class ServingProfile. ServingProfileContract 'ServingProfileClass))
+(def ConcurrencyProfileClass
+  (make-checked-profile-class ConcurrencyProfile. ConcurrencyProfileContract 'ConcurrencyProfileClass))
+(def MemoryEnvelopeProfileClass
+  (make-checked-profile-class MemoryEnvelopeProfile. MemoryEnvelopeContract 'MemoryEnvelopeProfileClass))
+(def ProfileBundleClass
+  (make-checked-profile-class ProfileBundle. ProfileBundleContract 'ProfileBundleClass))
+
+;;; =========================================================================
+;;; 3. Unified `:clan/poo/mop` Single- & Multi-Argument Generics
+;;; =========================================================================
+
+(.defgeneric (profile-validated profile) slot: .validated)
+(.defgeneric (profile-lowered profile) slot: .lowered)
+(.defgeneric (profile-derive profile patch-alist) slot: .derive)
+(.defgeneric (profile-admit profile arg) slot: .admit)
+
 (.defgeneric (spec-profile-lowered profile) slot: .lowered)
 (.defgeneric (spec-profile-admit profile ssm-slot-bytes) slot: .admit)
 
-;; Multi-argument CLOS `:clan/poo/mop` generics across `(arch-kind, profile)` and `(regime, profile, ssm-slot-bytes)`.
 (.defgeneric select-spec-profile-for-arch (arch-kind profile))
 (.defmethod (select-spec-profile-for-arch (arch-kind (eql 'gqa-dense))
                                           (profile (prototype SpeculationProfile.)))
@@ -227,72 +530,9 @@
                                            ssm-slot-bytes)
   (.call profile .admit ssm-slot-bytes))
 
-;; Backwards-compatible aliases for callers referencing `*SpecConfig.`.
-(def SpeculationConfig. SpeculationProfile.)
-(def GqaCodeEditSpecConfig. GqaCodeEditSpecProfile.)
-(def HybridSsmSpecConfig. HybridSsmSpecProfile.)
-(def TightMem4GBSpecConfig. TightMem4GBSpecProfile.)
-
-(.def ServingConfig.
-  profile-id: 'serving-audit-0ulp
-  weight-mem-mode: 'mmap-q2t
-  kv-dtype: 'q8_0
-  ssm-state-dtype: 'f32
-  spec-window: 4
-  prefill-chunk-tokens: 512
-  tier3-enabled?: #t
-  ssm-ring-max-mib: 512
-  reserved-active-ssm-slots: 4
-  require-poo-contract?: #t
-  require-audit-0ulp?: #t
-  require-formal-proof?: #f)
-
-(.def ConcurrencyConfig.
-  profile-id: 'default-smp-4
-  pool-workers: 4
-  pool-scratch-cap: 64
-  min-batch-tokenize: 4
-  min-batch-c4-compile: 4
-  min-batch-cold-dfa: 4
-  min-batch-warm-dfa: 64
-  min-batch-sample: 2
-  min-batch-spec-verify: 2
-  kv-slice-slabs: 192
-  io-prefetch-lanes: 1
-  cont-vm-quanta-per-tick: 1)
-
-(.def MemoryEnvelopeConfig.
-  profile-id: 'mem-unbounded
-  max-unified-mb: 0
-  soft-pct: 80
-  hard-pct: 92
-  crit-pct: 98
-  probe-interval-ms: 250
-  preempt-on-hard?: #t
-  rolling-cold-layers: 0)
-
-(.def ProfileBundle.
-  model-profile: ModelConfig.
-  hardware-profile: HardwareConfig.
-  kernel-profile: KernelDispatchConfig.
-  serving-profile: ServingConfig.
-  concurrency-profile: ConcurrencyConfig.
-  memory-envelope: MemoryEnvelopeConfig.
-  governance-floor: (.o require-poo-contract?: #t
-                        require-audit-0ulp?: #f
-                        require-formal-proof?: #f)
-  actual-ssm-pool-slots: -1
-  generation: 1)
-
 ;;; =========================================================================
-;;; 2. Four Contract-Checked Operations (Schema / Derive / Lower / Hot-Patch)
+;;; 4. Schema Inspection & Functional Facades (Delegating to POO Methods)
 ;;; =========================================================================
-
-(def (state-kind-sym->code (sym : :symbol)) => :fixnum
-  (case sym
-    ((mla-latent) 1)
-    ((ssm-snapshot) 2)
-    (else 0)))
 
 (def (slot-schema (axis : :symbol)) => :list
   (let ((all (map (lambda (m)
@@ -310,57 +550,14 @@
       all
       (filter (lambda (a) (eq? (cdr (assq 'axis a)) axis)) all))))
 
-;; Immutable C4 config derivation with schema bounds + contract check.
+;; Zero `cond` branches: delegates directly to prototype `.derive` method slot!
 (def (derive-config base-cfg (patch-alist : :list))
-  (let ((res (validate-profile-patch-alist patch-alist #f)))
-    (unless (eq? res 'ok)
-      (error "Invalid profile config patch" res)))
-  (let ((derived (.mix (object<-alist patch-alist) base-cfg)))
-    (cond
-     ((element? ModelRuntimeConfigContract base-cfg)
-      (unless (element? ModelRuntimeConfigContract derived)
-        (error "Derived ModelConfig violated contract" (diagnose ModelRuntimeConfigContract derived))))
-     ((element? HardwareProfileContract base-cfg)
-      (unless (element? HardwareProfileContract derived)
-        (error "Derived HardwareConfig violated contract" (diagnose HardwareProfileContract derived))))
-     ((element? KernelDispatchProfileContract base-cfg)
-      (unless (element? KernelDispatchProfileContract derived)
-        (error "Derived KernelDispatchConfig violated contract" (diagnose KernelDispatchProfileContract derived))))
-     ((element? SpeculationProfileContract base-cfg)
-      (unless (element? SpeculationProfileContract derived)
-        (error "Derived SpeculationProfile violated contract" (diagnose SpeculationProfileContract derived))))
-     ((element? ServingProfileContract base-cfg)
-      (unless (element? ServingProfileContract derived)
-        (error "Derived ServingConfig violated contract" (diagnose ServingProfileContract derived))))
-     ((element? ConcurrencyProfileContract base-cfg)
-      (unless (element? ConcurrencyProfileContract derived)
-        (error "Derived ConcurrencyConfig violated contract" (diagnose ConcurrencyProfileContract derived))))
-     ((element? MemoryEnvelopeContract base-cfg)
-      (unless (element? MemoryEnvelopeContract derived)
-        (error "Derived MemoryEnvelopeConfig violated contract" (diagnose MemoryEnvelopeContract derived))))
-     ((element? ProfileBundleContract base-cfg)
-      (unless (element? ProfileBundleContract derived)
-        (error "Derived ProfileBundle violated contract" (diagnose ProfileBundleContract derived)))))
-    derived))
+  (profile-derive base-cfg patch-alist))
 
-;; Lower any `KernelProfile.` / `KernelDispatchConfig.` POO object to zero-POO AOT `kernel-profile-desc`.
+;; Zero `with-catch` probing: delegates directly to `KernelProfile.` / `KernelDispatchProfile.` `.lower`!
 (def (lower-kernel-profile kp) => kernel-profile-desc
-  (unless (or (element? KernelProfileContract kp)
-              (element? KernelDispatchProfileContract kp))
-    (error "Invalid KernelProfile config" (diagnose KernelProfileContract kp)))
-  (let* ((pid    (.@ kp profile-id))
-         (stgt   (.@ kp silicon-target))
-         (rules  (.@ kp dispatch-rules))
-         (bk     (with-catch (lambda (_e) 'portable-cpu) (lambda () (.@ kp backend))))
-         (sk-sym (with-catch (lambda (_e) 'any) (lambda () (.@ kp state-kind))))
-         (sk     (if (eq? sk-sym 'any) -1 (state-kind-sym->code sk-sym)))
-         (wd     (with-catch (lambda (_e) 'any) (lambda () (.@ kp weight-dtype))))
-         (specs  (with-catch (lambda (_e) '())  (lambda () (.@ kp staged-specs))))
-         (req0?  (with-catch (lambda (_e) #f)   (lambda () (.@ kp require-audit-0ulp?))))
-         (sram   (with-catch (lambda (_e) 32768) (lambda () (.@ kp max-sram-bytes)))))
-    (make-kernel-profile-desc pid bk stgt sk wd rules specs req0? sram)))
+  (.call kp .lower))
 
-;; Lower any `SpeculationProfileContract`-conforming POO prototype to zero-POO AOT `spec-policy-desc`.
 (def (lower-spec-profile sp) => spec-policy-desc
   (if (prototype-instance? SpeculationProfile. sp)
     (.call sp .lower)
@@ -371,105 +568,15 @@
         (validate-spec-policy! pol 0)
         pol))))
 
-;; Lower any `ProfileBundleContract`-conforming config to zero-POO AOT `compiled-runtime-profile`.
 (def (lower-bundle bundle) => compiled-runtime-profile
-  (unless (element? ProfileBundleContract bundle)
-    (error "Invalid ProfileBundle config" (diagnose ProfileBundleContract bundle)))
-  (let* ((mp (.@ bundle model-profile))
-         (hp (.@ bundle hardware-profile))
-         (kp (.@ bundle kernel-profile))
-         (sp (.@ bundle serving-profile))
-         (cp (.@ bundle concurrency-profile))
-         (me (.@ bundle memory-envelope))
-         (fl (.@ bundle governance-floor))
-         (m-desc (model-profile-desc
-                   (.@ mp profile-id) (.@ mp family)
-                   (state-kind-sym->code (.@ mp state-kind))
-                   (.@ mp decoupled-ssm?) (.@ mp ssm-slot-bytes)
-                   (.@ mp kv-block-bytes) (.@ mp n-layers) (.@ mp weight-dtype)
-                   (.@ mp prefix-publish-policy) (.@ mp tier3-cartridge-mode)
-                   (.@ mp default-spec-window) (.@ mp default-prefill-chunk)
-                   '(tok-embed rms-final)))
-         (h-desc (hardware-profile-desc
-                   (.@ hp profile-id) (.@ hp backend) (.@ hp silicon-target)
-                   (.@ hp max-sram-bytes) (.@ hp ram-mib) (.@ hp ssm-pool-mib)
-                   (.@ hp ssm-ring-max-mib) (.@ hp tier3-disk-mib) (.@ hp smp-workers)))
-         (s-desc (serving-profile-desc
-                   (.@ sp profile-id) (.@ sp weight-mem-mode) (.@ sp kv-dtype)
-                   (.@ sp ssm-state-dtype) (.@ sp spec-window)
-                   (.@ sp prefill-chunk-tokens) (.@ sp tier3-enabled?)
-                   (.@ sp ssm-ring-max-mib) (.@ sp reserved-active-ssm-slots)
-                   (.@ sp require-poo-contract?) (.@ sp require-audit-0ulp?)
-                   (.@ sp require-formal-proof?)))
-         (c-desc (make-concurrency-profile-desc
-                   (.@ cp profile-id) (.@ cp pool-workers) (.@ cp pool-scratch-cap)
-                   (.@ cp min-batch-tokenize) (.@ cp min-batch-c4-compile)
-                   (.@ cp min-batch-cold-dfa) (.@ cp min-batch-warm-dfa)
-                   (.@ cp min-batch-sample) (.@ cp min-batch-spec-verify)
-                   (.@ cp kv-slice-slabs) (.@ cp io-prefetch-lanes)
-                   (.@ cp cont-vm-quanta-per-tick)))
-         (e-desc (make-memory-envelope-desc
-                   (.@ me profile-id) (.@ me max-unified-mb)
-                   (.@ me soft-pct) (.@ me hard-pct) (.@ me crit-pct)
-                   (.@ me probe-interval-ms) (.@ me preempt-on-hard?)
-                   (.@ me rolling-cold-layers))))
-    (compose-runtime-profile
-      m-desc h-desc (.@ kp dispatch-rules) s-desc
-      (.@ fl require-poo-contract?)
-      (.@ fl require-audit-0ulp?)
-      (.@ fl require-formal-proof?)
-      (.@ bundle actual-ssm-pool-slots)
-      (.@ bundle generation)
-      c-desc
-      e-desc)))
+  (.call bundle .lower))
 
-(def (filter-patch-by-axes (patch-alist : :list) (axes : :list)) => :list
-  (filter (lambda (entry)
-            (let ((m (profile-slot-schema-lookup (car entry))))
-              (and m (memq (profile-slot-meta-axis m) axes))))
-          patch-alist))
-
-;; Safe online hot-swap patch across serving, concurrency, and memory-envelope configs
-;; (enforces hot-swappable? + contract constraints + Band-5 monotonic floor).
 (def (patch-bundle bundle (patch-alist : :list))
-  (unless (element? ProfileBundleContract bundle)
-    (error "Invalid ProfileBundle config" (diagnose ProfileBundleContract bundle)))
-  (let ((res (validate-profile-patch-alist patch-alist #t)))
-    (unless (eq? res 'ok)
-      (error "Hot-swap tuning patch rejected" res)))
-  (let* ((srv-patch  (filter-patch-by-axes patch-alist '(serving assurance)))
-         (conc-patch (filter-patch-by-axes patch-alist '(concurrency)))
-         (mem-patch  (filter-patch-by-axes patch-alist '(memory-envelope)))
-         (next-srv   (if (null? srv-patch)
-                       (.@ bundle serving-profile)
-                       (derive-config (.@ bundle serving-profile) srv-patch)))
-         (next-conc  (if (null? conc-patch)
-                       (.@ bundle concurrency-profile)
-                       (derive-config (.@ bundle concurrency-profile) conc-patch)))
-         (next-mem   (if (null? mem-patch)
-                       (.@ bundle memory-envelope)
-                       (derive-config (.@ bundle memory-envelope) mem-patch)))
-         (next-gen   (fx+ (.@ bundle generation) 1))
-         (next-b     (.mix (.o serving-profile: next-srv
-                               concurrency-profile: next-conc
-                               memory-envelope: next-mem
-                               generation: next-gen)
-                           bundle))
-         (cp         (lower-bundle next-b))
-         (chk        (validate-compiled-runtime-profile cp)))
-    (unless (eq? chk 'ok)
-      (error "Lowered hot-swap bundle rejected fail-closed" chk))
-    next-b))
+  (.call bundle .patch patch-alist))
 
-;;; =========================================================================
-;;; 3. Self-Tuning Bundle Composition, Static Validation & Provenance
-;;; =========================================================================
-
-;; Composes orthogonal profile configs under the Band-5 monotonic governance floor
-;; (monotonic `or` across floor + serving assurance slots; safety can only tighten).
 (def (compose-bundle model-p hw-p kernel-p serving-p floor-p
-                     (conc-p ConcurrencyConfig.)
-                     (mem-p MemoryEnvelopeConfig.))
+                     (conc-p ConcurrencyProfile.)
+                     (mem-p MemoryEnvelopeProfile.))
   (let* ((eff-floor (.o require-poo-contract?: (or (.@ floor-p require-poo-contract?)
                                                    (.@ serving-p require-poo-contract?))
                         require-audit-0ulp?:   (or (.@ floor-p require-audit-0ulp?)
@@ -484,16 +591,12 @@
                               memory-envelope: mem-p
                               governance-floor: eff-floor)
                           ProfileBundle.)))
-    (unless (element? ProfileBundleContract bundle)
-      (error "Composed ProfileBundle violated contract" (diagnose ProfileBundleContract bundle)))
-    bundle))
+    (.call bundle .validate)))
 
-;; Fail-closed static gate verifying contract, SRAM ceiling, Audit0ULP custody,
-;; weight-role completeness, and SSM conservation before lowering.
 (def (validate-bundle bundle)
   (if (not (element? ProfileBundleContract bundle))
     (list 'invalid 'profile-bundle-contract (diagnose ProfileBundleContract bundle))
-    (validate-compiled-runtime-profile (lower-bundle bundle))))
+    (validate-compiled-runtime-profile (.call bundle .lower))))
 
 (def (explain-bundle bundle) => :list
-  (explain-compiled-runtime-profile (lower-bundle bundle)))
+  (.call bundle .explain))

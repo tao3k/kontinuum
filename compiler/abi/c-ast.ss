@@ -361,6 +361,7 @@
                    ((call-t)     (c-lower-call-t (cadr expr) (caddr expr)
                                                  (map (lambda (a) (%sexpr->expr a cuda?)) (cdddr expr)) cuda?))
                    (else (error "Unsupported C/GPU expression operator" op expr)))))
+              ((string? expr) (c-string (string-append "\"" expr "\"")))
               (else (error "Unsupported C/GPU expression" expr))) :- c-node)
     r))
 
@@ -437,6 +438,52 @@
                  (list (c-directive
                          (string-append "#define " (if (symbol? name) (symbol->string name) name)
                                         " \\\n    (" body ")")))))
+              ((c-define-xmacro)
+               (let* ((name  (list-ref node 1))
+                      (param (list-ref node 2))
+                      (rows  (cdddr node))
+                      (rendered-rows
+                       (map (lambda (row-args)
+                              (c-tree->string
+                                (c-call param (map (lambda (a) (%sexpr->expr a #f)) row-args))))
+                            rows))
+                      (body (let lp ((rem rendered-rows) (acc ""))
+                              (cond ((null? rem) acc)
+                                    ((string=? acc "") (lp (cdr rem) (string-append "    " (car rem))))
+                                    (else (lp (cdr rem) (string-append acc " \\\n    " (car rem))))))))
+                 (list (c-directive
+                         (string-append "#define "
+                                        (if (symbol? name) (symbol->string name) name)
+                                        "(" (if (symbol? param) (symbol->string param) param) ") \\\n"
+                                        body)))))
+              ((c-define-msl-insts)
+               (let* ((name   (list-ref node 1))
+                      (macro  (list-ref node 2))
+                      (rows   (cdddr node))
+                      (rendered-lines
+                       (map (lambda (row-args)
+                              (c-tree->string
+                                (c-string
+                                  (string-append
+                                    "\""
+                                    (c-tree->string
+                                      (c-call macro (map (lambda (a) (%sexpr->expr a #f)) row-args)))
+                                    "\\n\""))))
+                            rows))
+                      (body (let lp ((rem rendered-lines) (acc ""))
+                              (cond ((null? rem) acc)
+                                    ((string=? acc "") (lp (cdr rem) (string-append "    " (car rem))))
+                                    (else (lp (cdr rem) (string-append acc " \\\n    " (car rem))))))))
+                 (list (c-directive
+                         (string-append "#define "
+                                        (if (symbol? name) (symbol->string name) name)
+                                        " \\\n" body)))))
+              ((c-inline-fn)
+               (list (c-inline-fn #f
+                       (c-lower-type-spec (cadr node) #f)
+                       (caddr node)
+                       (map (lambda (p) (c-lower-param (car p) (cadr p) #f #f #f)) (cadddr node))
+                       (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s #f)) (cddddr node))))))
               ((c-struct)
                (list (c-typedef-struct (cadr node)
                        (map (lambda (f) (c-struct-field (c-lower-type-spec (car f) #f) (cadr f)))

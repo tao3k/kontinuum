@@ -64,10 +64,10 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return 0;
 
-    static const kont_dtype_t dtypes[7] = {
-        KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4,
-        KONT_DTYPE_PTQ1_0
+    static const kont_dtype_t dtypes[KONT_EXT_DTYPE_COUNT] = {
+#define KONT_EXT_DTYPE_ENUM(slot, c_enum, msl, tl, fl, belm, sram, mask) c_enum,
+        KONT_FOR_EACH_EXT_DTYPE(KONT_EXT_DTYPE_ENUM)
+#undef KONT_EXT_DTYPE_ENUM
     };
     static const uint32_t batches[11] = {1u, 2u, 7u, 8u, 9u, 16u, 17u, 32u, 33u, 64u, 65u};
     static const uint32_t shapes_n[2] = {256u, 273u};
@@ -120,7 +120,7 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
             id<MTLBuffer> bufCN = ok_shape ? [rt->device newBufferWithLength:c_cap_floats * sizeof(float) options:MTLResourceStorageModeShared] : nil;
             if (!bufC1 || !bufCN) ok_shape = 0;
 
-            for (int di = 0; ok_shape && di < 7; ++di) {
+            for (uint32_t di = 0u; ok_shape && di < KONT_EXT_DTYPE_COUNT; ++di) {
                 kont_dtype_t dt = dtypes[di];
                 const kont_dtype_traits_t *tr = kont_dtype_traits(dt);
                 size_t wbytes = kont_dtype_matrix_bytes(dt, N, K);
@@ -130,11 +130,35 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
 
                 size_t row_wbytes = wbytes / (size_t)N;
                 const uint8_t *wraw = (const uint8_t *)bufW.contents;
-                for (uint32_t n = 0u; n < N; ++n) {
-                    tr->dequant_row_f32(wraw + (size_t)n * row_wbytes, wdeq + (size_t)n * K, K);
-                    double acc = 0.0;
-                    for (uint32_t k = 0u; k < K; ++k) acc += (double)a[k] * (double)wdeq[(size_t)n * K + k];
-                    cref0[n] = (float)acc;
+                if (dt == KONT_DTYPE_Q4_0) {
+                    size_t qs_off = kont_q4_qs_bytes(N, K);
+                    const uint32_t *qs_all = (const uint32_t *)wraw;
+                    const uint16_t *sc_all = (const uint16_t *)(wraw + qs_off);
+                    size_t nb = (size_t)(K / 32u);
+                    for (uint32_t n = 0u; n < N; ++n) {
+                        const uint32_t *qrow = qs_all + (size_t)n * nb * 4u;
+                        const uint16_t *srow = sc_all + (size_t)n * nb;
+                        for (size_t b = 0u; b < nb; ++b) {
+                            float d = kont_f16_to_f32(srow[b]);
+                            for (size_t wi = 0u; wi < 4u; ++wi) {
+                                uint32_t w = qrow[b * 4u + wi];
+                                for (size_t ni = 0u; ni < 8u; ++ni) {
+                                    int q = (int)((w >> (ni * 4u)) & 0xFu) - 8;
+                                    wdeq[(size_t)n * K + b * 32u + wi * 8u + ni] = (float)q * d;
+                                }
+                            }
+                        }
+                        double acc = 0.0;
+                        for (uint32_t k = 0u; k < K; ++k) acc += (double)a[k] * (double)wdeq[(size_t)n * K + k];
+                        cref0[n] = (float)acc;
+                    }
+                } else {
+                    for (uint32_t n = 0u; n < N; ++n) {
+                        tr->dequant_row_f32(wraw + (size_t)n * row_wbytes, wdeq + (size_t)n * K, K);
+                        double acc = 0.0;
+                        for (uint32_t k = 0u; k < K; ++k) acc += (double)a[k] * (double)wdeq[(size_t)n * K + k];
+                        cref0[n] = (float)acc;
+                    }
                 }
 
                 id<MTLCommandBuffer> cb1 = [rt->queue commandBuffer];

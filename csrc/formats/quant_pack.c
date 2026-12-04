@@ -246,6 +246,9 @@ int kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
         for (size_t i = 0; i < total; ++i) dst_buf[i] = kont_pack_fp8_e4m3(src[i]);
         return 1;
     }
+    if (dtype == KONT_DTYPE_Q4_0) {
+        return kont_st_quantize_f32_to_split_soa_q4(src, rows, cols, dst_buf);
+    }
     if (dtype == KONT_DTYPE_Q8_0) {
         if ((cols & 31u) != 0u) return 0;
         uint32_t nb = cols / 32u;

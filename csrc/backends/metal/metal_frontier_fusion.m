@@ -69,7 +69,11 @@ int kont_metal_encode_ext_fused_swiglu_off(kont_metal_runtime_t *rt, id<MTLCompu
     id<MTLComputePipelineState> pso = rt->pso_ext_fused_swiglu[ei][tp.tile_id];
     if (!pso) return 0;
 
-    host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, B, F, H, 0u };
+    host_ext_fused_swiglu_params_t p = {
+        kont_dtype_effective_scale_off(gate_dt, gate_scale_off, F, H),
+        kont_dtype_effective_scale_off(up_dt, up_scale_off, F, H),
+        B, F, H, 0u
+    };
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA     offset:0 atIndex:0];
     [enc setBuffer:bufWGate offset:(NSUInteger)gate_off atIndex:1];
@@ -144,7 +148,8 @@ int kont_metal_encode_ext_fused_multi_proj_off(kont_metal_runtime_t *rt, id<MTLC
     host_ext_fused_multi_params_t p;
     memset(&p, 0, sizeof(p));
     for (uint32_t i = 0u; i < 4u; ++i) {
-        p.scale_off[i] = (i < n_projs && scale_offs) ? scale_offs[i] : 0ULL;
+        uint64_t raw_so = (i < n_projs && scale_offs) ? scale_offs[i] : 0ULL;
+        p.scale_off[i] = (i < n_projs) ? kont_dtype_effective_scale_off(dts[i], raw_so, mp.N[i], K) : 0ULL;
         p.N[i]         = mp.N[i];
         p.tile_end[i]  = mp.tile_end[i];
     }
@@ -193,7 +198,7 @@ int kont_metal_encode_ext_fast_gemv_off(kont_metal_runtime_t *rt, id<MTLComputeC
     }
     int ei = kont_frontier_ext_dtype_slot(w_dt);
     if (ei < 0 || !rt->pso_ext_fast_gemv[ei]) return 0;
-    host_q4_gemm_params_t p = { scale_off, 1u, N, K, 0u };
+    host_q4_gemm_params_t p = { kont_dtype_effective_scale_off(w_dt, scale_off, N, K), 1u, N, K, 0u };
     [enc setComputePipelineState:rt->pso_ext_fast_gemv[ei]];
     [enc setBuffer:bufA offset:0 atIndex:0];
     [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
@@ -227,7 +232,11 @@ int kont_metal_encode_ext_fast_swiglu_off(kont_metal_runtime_t *rt, id<MTLComput
     }
     int ei = kont_frontier_ext_dtype_slot(gate_dt);
     if (ei < 0 || !rt->pso_ext_fast_swiglu[ei]) return 0;
-    host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, 1u, F, H, 0u };
+    host_ext_fused_swiglu_params_t p = {
+        kont_dtype_effective_scale_off(gate_dt, gate_scale_off, F, H),
+        kont_dtype_effective_scale_off(up_dt, up_scale_off, F, H),
+        1u, F, H, 0u
+    };
     [enc setComputePipelineState:rt->pso_ext_fast_swiglu[ei]];
     [enc setBuffer:bufA     offset:0 atIndex:0];
     [enc setBuffer:bufWGate offset:(NSUInteger)gate_off atIndex:1];
@@ -271,7 +280,7 @@ int kont_metal_encode_ext_fast_multi_proj_off(kont_metal_runtime_t *rt, id<MTLCo
         uint32_t ti = (Ns[i] + 3u) / 4u;
         if (ti == 0u || cum > UINT32_MAX - ti) return 0;
         cum += ti;
-        p.scale_off[i] = scale_offs ? scale_offs[i] : 0ULL;
+        p.scale_off[i] = kont_dtype_effective_scale_off(dts[i], scale_offs ? scale_offs[i] : 0ULL, Ns[i], K);
         p.N[i]         = Ns[i];
         p.tile_end[i]  = cum;
     }

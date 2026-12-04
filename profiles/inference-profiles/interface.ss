@@ -29,16 +29,44 @@
           HardwareConfig.: impl.HardwareConfig.
           KernelDispatchConfig.: impl.KernelDispatchConfig.
           KernelProfile.: impl.KernelProfile.
+          ModelProfile.: impl.ModelProfile.
+          HardwareProfile.: impl.HardwareProfile.
+          KernelDispatchProfile.: impl.KernelDispatchProfile.
+          ServingProfile.: impl.ServingProfile.
+          ConcurrencyProfile.: impl.ConcurrencyProfile.
+          MemoryEnvelopeProfile.: impl.MemoryEnvelopeProfile.
           SpeculationProfile.: impl.SpeculationProfile.
           GqaCodeEditSpecProfile.: impl.GqaCodeEditSpecProfile.
           HybridSsmSpecProfile.: impl.HybridSsmSpecProfile.
           TightMem4GBSpecProfile.: impl.TightMem4GBSpecProfile.
+          ModelProfileClass: impl.ModelProfileClass
+          HardwareProfileClass: impl.HardwareProfileClass
+          KernelDispatchProfileClass: impl.KernelDispatchProfileClass
+          KernelProfileClass: impl.KernelProfileClass
           SpeculationProfileClass: impl.SpeculationProfileClass
           HybridSsmSpecProfileClass: impl.HybridSsmSpecProfileClass
+          ServingProfileClass: impl.ServingProfileClass
+          ConcurrencyProfileClass: impl.ConcurrencyProfileClass
+          MemoryEnvelopeProfileClass: impl.MemoryEnvelopeProfileClass
+          ProfileBundleClass: impl.ProfileBundleClass
+          DtypeCapability.: impl.DtypeCapability.
+          DtypeCapabilityClass: impl.DtypeCapabilityClass
+          TargetKernelMatrix.: impl.TargetKernelMatrix.
+          TargetKernelMatrixClass: impl.TargetKernelMatrixClass
+          AppleM2ProCapabilityMatrix.: impl.AppleM2ProCapabilityMatrix.
+          AppleM4MaxCapabilityMatrix.: impl.AppleM4MaxCapabilityMatrix.
+          CudaSm90CapabilityMatrix.: impl.CudaSm90CapabilityMatrix.
+          PortableCpuCapabilityMatrix.: impl.PortableCpuCapabilityMatrix.
+          profile-validated: impl.profile-validated
+          profile-lowered: impl.profile-lowered
+          profile-derive: impl.profile-derive
           spec-profile-lowered: impl.spec-profile-lowered
           spec-profile-admit: impl.spec-profile-admit
           select-spec-profile-for-arch: impl.select-spec-profile-for-arch
           admit-spec-profile-for-regime: impl.admit-spec-profile-for-regime
+          matrix-row-for-dtype: impl.matrix-row-for-dtype
+          matrix-supports?: impl.matrix-supports?
+          resolve-kernel-capability: impl.resolve-kernel-capability
           SpeculationConfig.: impl.SpeculationConfig.
           GqaCodeEditSpecConfig.: impl.GqaCodeEditSpecConfig.
           HybridSsmSpecConfig.: impl.HybridSsmSpecConfig.

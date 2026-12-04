@@ -138,10 +138,9 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             }
         }
     }
-    if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
-        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M ||
-        w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4 ||
-        w_dt == KONT_DTYPE_PTQ1_0) {
+    /* Single-source generated Frontier / Quantized Weight Dtype Matrix (`kont_dtype_matrix_gen.h`):
+     * ZERO hand-written `if (w_dt == BF16 || ...)` chains; covers ALL `KONT_EXT_DTYPE_COUNT` dtypes incl. `Q4_0`. */
+    if (kont_frontier_ext_dtype_slot(w_dt) >= 0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         if (w_dt == KONT_DTYPE_PTQ1_0) {
             if (kont_metal_q2t_encode_gemm_f16a_off(rt, mc, enc, bufA, 0, bufW, w_off, bufC, B, N, K, deterministic_gemm)) {
@@ -154,29 +153,29 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             }
         }
         if (kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
+            (kont_dtype_matrix_caps(w_dt) & KONT_DCAP_FAST_B1_GEMV) != 0u &&
             kont_metal_encode_ext_fast_gemv_off(rt, enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K, deterministic_gemm)) {
             return;
         }
-        kont_metal_encode_gemm_ext_off(rt, enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
-        return;
-    }
-    if (w_dt == KONT_DTYPE_Q4_0) {
-        id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
-        host_q4_gemm_params_t p = {(uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u};
-        [enc setBuffer:bufA offset:0 atIndex:0];
-        [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
-        [enc setBuffer:bufC offset:0 atIndex:2];
-        [enc setBytes:&p length:sizeof(p) atIndex:3];
-        /* Phase H1/I1 Occupancy-Optimal 0-ULP Q4_0 Tile Dispatch (Lean Thms 42 & 47). */
-        if ((N <= 512u && B <= 128u) || (N <= 2048u && B <= 24u) || (N > 2048u && B <= 8u)) {
-            dispatch_tile_2d(enc, rt->pso_gemm_q4_8x32,  (N + 31u) / 32u, (B + 7u)  / 8u,  128u);
-        } else if ((N <= 2048u && B <= 32u) || (N > 2048u && B <= 16u)) {
-            dispatch_tile_2d(enc, rt->pso_gemm_q4_16x64, (N + 63u) / 64u, (B + 15u) / 16u, 128u);
-        } else if ((N <= 2048u && K >= 4096u) || (N > 2048u && B > 32u)) {
-            dispatch_tile_2d(enc, rt->pso_gemm_q4_64x64, (N + 63u) / 64u, (B + 63u) / 64u, 256u);
-        } else {
-            dispatch_tile_2d(enc, rt->pso_gemm_q4_32x64, (N + 63u) / 64u, (B + 31u) / 32u, 128u);
+        if (w_dt == KONT_DTYPE_Q4_0) {
+            /* B >= 2 / Audit0ULP Q4_0 retains 2x-TFLOPS FP16 AMX (`pso_gemm_q4_*`, 0-ULP batch-invariant). */
+            host_q4_gemm_params_t p = {(uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u};
+            [enc setBuffer:bufA offset:0 atIndex:0];
+            [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
+            [enc setBuffer:bufC offset:0 atIndex:2];
+            [enc setBytes:&p length:sizeof(p) atIndex:3];
+            if ((N <= 512u && B <= 128u) || (N <= 2048u && B <= 24u) || (N > 2048u && B <= 8u)) {
+                dispatch_tile_2d(enc, rt->pso_gemm_q4_8x32,  (N + 31u) / 32u, (B + 7u)  / 8u,  128u);
+            } else if ((N <= 2048u && B <= 32u) || (N > 2048u && B <= 16u)) {
+                dispatch_tile_2d(enc, rt->pso_gemm_q4_16x64, (N + 63u) / 64u, (B + 15u) / 16u, 128u);
+            } else if ((N <= 2048u && K >= 4096u) || (N > 2048u && B > 32u)) {
+                dispatch_tile_2d(enc, rt->pso_gemm_q4_64x64, (N + 63u) / 64u, (B + 63u) / 64u, 256u);
+            } else {
+                dispatch_tile_2d(enc, rt->pso_gemm_q4_32x64, (N + 63u) / 64u, (B + 31u) / 32u, 128u);
+            }
+            return;
         }
+        kont_metal_encode_gemm_ext_off(rt, enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
         return;
     }
 

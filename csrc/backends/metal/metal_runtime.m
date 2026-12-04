@@ -159,11 +159,15 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             KONT_REQ_PSO(g_metal_rt.pso_gemm_0ulp,                 lib, @"kont_msl_gemm_0ulp");
             KONT_REQ_PSO(g_metal_rt.pso_gemv_f16_0ulp,             lib, @"kont_msl_gemv_f16_0ulp");
             {
-                static NSString *const ext_names[7]    = {@"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4", @"ptq1_0"};
+                static NSString *const ext_names[KONT_EXT_DTYPE_COUNT] = {
+#define KONT_EXT_MSL_NAME(slot, c_enum, msl, tl, fl, belm, sram, mask) @msl,
+                    KONT_FOR_EACH_EXT_DTYPE(KONT_EXT_MSL_NAME)
+#undef KONT_EXT_MSL_NAME
+                };
                 static NSString *const tile_names[5]   = {@"1sg_8x16", @"8x32", @"16x64", @"32x64", @"64x64"};
                 static NSString *const swiglu_names[2] = {@"8x32", @"16x64"};
                 static NSString *const multi_names[3]  = {@"8x32", @"16x64", @"32x64"};
-                for (int ei = 0; ei < 7; ++ei) {
+                for (uint32_t ei = 0u; ei < KONT_EXT_DTYPE_COUNT; ++ei) {
                     for (int ti = 0; ti < 5; ++ti)
                         KONT_REQ_PSO(g_metal_rt.pso_ext_tiled[ei][ti], lib, ([NSString stringWithFormat:@"kont_msl_gemm_%@_tiled_%@", ext_names[ei], tile_names[ti]]));
                     for (int si = 0; si < 2; ++si)

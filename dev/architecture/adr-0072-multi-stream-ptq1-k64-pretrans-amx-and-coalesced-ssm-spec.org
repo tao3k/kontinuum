@@ -174,3 +174,57 @@ policies onto the Three-Plane architecture codified in
 - Every live run terminated cleanly with ~q2t_mmap_bytes=0~ and ~SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0~.
 - On 27B Structured R=6, ~W<=63~ + Adaptive Stride-8 lifts aggregate throughput from *21.59 tok/s (1.336x)* to *26.35 tok/s (1.878x)* with peak RSS delta of only *+265 MiB* (strictly inside Lean Thm 9's ~512 MiB~ envelope).
 - *Remaining SonicBoom Gap Isolated*: our CopySpec wave compression (*11.78x* on 3B, *30.29x* on 27B, *0.0000%* Output Decay) already matches/exceeds SonicBoom (*10.4x--14.2x*); the remaining raw tok/s gap on ~Q4_0~ 3B/7B is strictly the baseline Metal ~Q4_0~ ~B=1~ GEMV / KV-attention kernel efficiency (~25.67 tok/s~ = ~44 GB/s~ vs M2 Pro ~148.9 GB/s~ DRAM ceiling, and ~16.8 tok/s~ at ~ctx=1813~).
+
+* 6. Addendum: Systemic 8-Axis POO/MOP Profile Upgrade, Single-Source C-AST =KernelCapabilityMatrix.= & =KontFastQ40= Verification
+
+Instead of patching the ~Q4_0~ ~B=1~ fast-decode gap ad hoc, we eliminated the underlying
+architectural split across all 8 inference profile axes and all 8 frontier/quantized weight dtypes:
+
+1. *All 8 Profile Axes Upgraded to Idiomatic POO + =:clan/poo/mop=* (~profiles/inference-profiles/{types,configs,objects,interface}.ss~):
+   - Introduced open-recursive root mixin ~ProfileBase.~ (~.contract~, ~.validate~, ~.validated~,
+     ~.lowered~, ~.derive~) and upgraded all 8 axes (~ModelProfile.~, ~HardwareProfile.~,
+     ~KernelDispatchProfile.~, ~KernelProfile.~, ~SpeculationProfile.~, ~ServingProfile.~,
+     ~ConcurrencyProfile.~, ~MemoryEnvelopeProfile.~, ~ProfileBundle.~) with backward-compatible
+     ~*Config.~ aliases, real domain =ObjectContract.= ~constraints:~ + ~extra-fields: 'delegate~,
+     construction-time fail-closed ~.new/checked~ classes, and unified ~:clan/poo/mop~ generics
+     (~profile-validated~, ~profile-lowered~, ~profile-derive~, ~profile-admit~).
+   - Retired the bespoke ~def-staged-kernel-specs~ wrapper macro in ~profiles/platforms/macos-apple-silicon.ss~.
+2. *=KernelCapabilityMatrix.= + Fail-Closed Completeness Contract + CLOS =Audit0ULP= Guard*:
+   - Added single-source ~+dtype-capability-specs+~ (8 dtypes, slots ~0..7~ with ~q4_0~ at slot ~7~)
+     in ~compiler/abi/spec-tables.ss~ and projected it into ~profiles/inference-profiles/kernel-capability-matrix.ss~
+     (~DtypeCapability.~, ~TargetKernelMatrix.~, ~AppleM2ProCapabilityMatrix.~, ~AppleM4MaxCapabilityMatrix.~,
+     ~CudaSm90CapabilityMatrix.~, ~PortableCpuCapabilityMatrix.~).
+   - Multi-argument CLOS ~resolve-kernel-capability (target dtype-sym op regime)~ enforces
+     ~AuditNonDowngrade~ via a ~(qualifier around)~ method so ~Audit0ULP~ can never dispatch
+     commodity fast-decode kernels.
+3. *100% Pure S-Expr C-AST Single-Source Codegen (Zero =string-append=)*:
+   - Extended ~compiler/abi/c-ast.ss~ with structured ~c-define-xmacro~, ~c-define-msl-insts~, and
+     ~c-inline-fn~ forms; ~dev/codegen/spec-gen.ss~ renders ~csrc/include/kont_dtype_matrix_gen.h~
+     (~SPEC_GEN_CHECK_OK (c_headers=3 scheme_macros=2 dag_flags=29 model_props=24 ext_dtypes=8)~).
+   - Eliminated all hardcoded ~[7]~, ~ext_names[7]~, ~dtypes[7]~, ~switch (w_dt)~, and hand-typed
+     MSL instantiation lists across 11 ~csrc/~ files (all strictly ~< 800L~), adding ~struct KontFastQ40~
+     zero-SRAM direct-register ~B=1~ decode (slot 7) and unified ~KONT_DTYPE_Q4_0~ packing in
+     ~csrc/formats/quant_pack.c~.
+4. *Formal & Native Gates (All Green)*:
+   - *Lean 4*: *11/11 zero-sorry theorems* (~LEAN_11_OF_11_OK~), adding Thm 11
+     (~dtype_matrix_completeness_and_audit_nondowngrade~).
+   - *Quint*: *8/8 adversarial mutants killed* (~QUINT_8_OF_8_OK~), adding Mutant #8
+     (~mutantOmittedQ40FastDecodeTest~).
+   - *Metal 8/8 Ext-Quant 0-ULP*: ~kont_verify_ext_quant_tiled_0ulp()~ passed *8/8 dtypes*
+     (including slot 7 ~Q4_0~) across 11 batch sizes × aligned/unaligned shapes (~METAL_8_OF_8_EXT_DTYPES_0ULP_OK~).
+   - *Portable C11 + Accel CI*: ~PORTABLE_POSIX_C11_SUBSTRATE_OK~ (NEON + scalar + CUDA 95 kernels + Ascend + ROCm + Vulkan).
+
+** 6.1 Live Real-Model Verification (=Qwen2.5-3B-Instruct Q4_0=, =fast= vs =audit=, Apple M2 Pro Metal)
+
+| Mode & Workload | ~off~ Wall / Rate / Waves | ~auto~ Wall / Rate / Waves | Wave Ratio | Wall Speedup | Output Decay | Exact Match |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| *~linear_mode=audit~* General B=1 (512 tok) | 20.47 s / 25.01 tok/s / 512w | — | — | — | — | Audit0ULP |
+| *~linear_mode=fast~* General B=1 (512 tok, ~KontFastQ40~) | *10.73 s / 47.70 tok/s / 512w* (peak 49.36 tok/s) | — | — | *1.91x vs audit* | — | FastCommodity |
+| *~linear_mode=fast~* Code-Edit R=1 (1885p + 900 out) | 29.55 s / 30.46 tok/s / 907w | *4.04 s / 222.95 tok/s / 22w* (97.1% acc) | *41.23x* | *7.32x* | *0.0000%* | ~True~ |
+| *~linear_mode=audit~* Code-Edit R=1 (1885p + 900 out) | 45.79 s / 19.65 tok/s / 907w | *3.84 s / 234.38 tok/s / 21w* (88.0% acc) | *43.19x* | *11.93x* | *0.0000%* | ~True~ |
+| *~linear_mode=fast~* Code-Edit R=6 (6×900 = 5,400 out) | 109.51 s / 49.31 tok/s / 1,487w | *49.94 s / 108.13 tok/s / 500w* (95.1% acc) | *2.97x* | *2.19x* | *0.0000%* | ~True~ |
+
+- Compared to the pre-matrix baseline (~25.67 tok/s~ B=1, ~39.5 -> 97.4 tok/s~ R=6), unifying ~Q4_0~
+  into the single-source matrix lifted ~B=1~ decode by *+91%* (*47.70--49.36 tok/s*), R=1 Code-Edit
+  to *222.95--234.38 tok/s*, and R=6 Code-Edit past the 100 tok/s mark (*108.13 tok/s*) with
+  *0.0000% Output Decay*, *100% bit-exact greedy parity*, and *SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0*.

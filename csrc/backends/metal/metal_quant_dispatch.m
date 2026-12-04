@@ -207,7 +207,7 @@ int kont_metal_encode_gemm_ext_off(kont_metal_runtime_t *rt, id<MTLComputeComman
         uint32_t bn = (pi == 0u) ? 16u : 4u; /* 2 sg x NR0 (8 for b1, 2 for b4) */
         id<MTLComputePipelineState> pso = rt->pso_ptq1_fast[pi];
         if (!pso) return 0;
-        host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
+        host_q4_gemm_params_t p = {kont_dtype_effective_scale_off(w_dt, scale_off, N, K), B, N, K, 0u};
         [enc setComputePipelineState:pso];
         [enc setBuffer:bufA offset:0 atIndex:0];
         [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
@@ -233,7 +233,7 @@ int kont_metal_encode_gemm_ext_off(kont_metal_runtime_t *rt, id<MTLComputeComman
     }
     if (!pso) return 0;
 
-    host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
+    host_q4_gemm_params_t p = {kont_dtype_effective_scale_off(w_dt, scale_off, N, K), B, N, K, 0u};
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0 atIndex:0];
     [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];

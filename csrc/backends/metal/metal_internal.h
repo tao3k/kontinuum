@@ -18,6 +18,7 @@
 #include <stdatomic.h>
 
 #include "kont_internal.h"
+#include "kont_dtype_matrix_gen.h"
 #include "kont_model_spec.h"
 #include "kont_frontier_fusion.h"
 
@@ -45,17 +46,17 @@ typedef struct {
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
-    /* ADR-0021, ADR-0030 & ADR-0035 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
-     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4, 6:ptq1_0] x [0:1sg_8x16, 1:8x32, 2:16x64, 3:32x64, 4:64x64]. */
-    id<MTLComputePipelineState> pso_ext_tiled[7][5];
+    /* Single-source generated Frontier / Quantized Weight Dtype Capability Matrix
+     * (`csrc/include/kont_dtype_matrix_gen.h`, `KONT_EXT_DTYPE_COUNT` slots; zero hardcoded `[7]`). */
+    id<MTLComputePipelineState> pso_ext_tiled[KONT_EXT_DTYPE_COUNT][5];
     /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x64]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
-    id<MTLComputePipelineState> pso_ext_fused_swiglu[7][2];
-    id<MTLComputePipelineState> pso_ext_fused_multi[7][3];
+    id<MTLComputePipelineState> pso_ext_fused_swiglu[KONT_EXT_DTYPE_COUNT][2];
+    id<MTLComputePipelineState> pso_ext_fused_multi[KONT_EXT_DTYPE_COUNT][3];
     /* ADR-0038 Direct-A Zero-Copy `64x64` (`BK=64`, `16.0 KB`, 0-ULP) & `FastCommodity` 0-SRAM decode (`B == 1`). */
-    id<MTLComputePipelineState> pso_ext_64x64_dirA[7];
-    id<MTLComputePipelineState> pso_ext_fast_gemv[7];
-    id<MTLComputePipelineState> pso_ext_fast_swiglu[7];
-    id<MTLComputePipelineState> pso_ext_fast_multi[7];
+    id<MTLComputePipelineState> pso_ext_64x64_dirA[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_gemv[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_swiglu[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_multi[KONT_EXT_DTYPE_COUNT];
     /* Pure float-pipe algebraic-collapse 0-ULP PTQ1_0 (1.75 bpw) microkernel family: [0:b1, 1:b4, 2:b8]
      * + ADR-0038 FastCommodity byte-owning BK=128 AMX half prefill (`deterministic_gemm == 0` ONLY). */
     id<MTLComputePipelineState> pso_ptq1_fast[3];

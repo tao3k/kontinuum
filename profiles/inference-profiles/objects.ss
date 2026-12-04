@@ -9,7 +9,8 @@
 (import :clan/poo/object
         (only-in :tao3k/yuanxu/module-system/convergence/types
                  make-slot-spec make-global-profile by-tag)
-        "configs.ss")
+        "configs.ss"
+        "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
         KontinuumDefaultSlots
         KontinuumGovernanceFloor
@@ -17,20 +18,51 @@
         KontinuumTieringProfiles
         KontinuumAssuranceProfiles
         KontinuumProfileRegistry
-        ModelConfig.
-        HardwareConfig.
-        KernelDispatchConfig.
+        ProfileBase.
+        ModelProfile.
+        HardwareProfile.
+        KernelDispatchProfile.
         KernelProfile.
         SpeculationProfile.
         GqaCodeEditSpecProfile.
         HybridSsmSpecProfile.
         TightMem4GBSpecProfile.
+        ServingProfile.
+        ConcurrencyProfile.
+        MemoryEnvelopeProfile.
+        ProfileBundle.
+        ModelProfileClass
+        HardwareProfileClass
+        KernelDispatchProfileClass
+        KernelProfileClass
         SpeculationProfileClass
         HybridSsmSpecProfileClass
+        ServingProfileClass
+        ConcurrencyProfileClass
+        MemoryEnvelopeProfileClass
+        ProfileBundleClass
+        DtypeCapability.
+        DtypeCapabilityClass
+        TargetKernelMatrix.
+        TargetKernelMatrixClass
+        AppleM2ProCapabilityMatrix.
+        AppleM4MaxCapabilityMatrix.
+        CudaSm90CapabilityMatrix.
+        PortableCpuCapabilityMatrix.
+        profile-validated
+        profile-lowered
+        profile-derive
+        profile-admit
         spec-profile-lowered
         spec-profile-admit
         select-spec-profile-for-arch
         admit-spec-profile-for-regime
+        matrix-row-for-dtype
+        matrix-supports?
+        resolve-kernel-capability
+        ModelConfig.
+        HardwareConfig.
+        KernelDispatchConfig.
         SpeculationConfig.
         GqaCodeEditSpecConfig.
         HybridSsmSpecConfig.
@@ -38,7 +70,6 @@
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
-        ProfileBundle.
         slot-schema
         derive-config
         compose-bundle

@@ -7,7 +7,7 @@
 ;;; constrained by an explicit `ObjectContract.` and lowered to zero-POO AOT.
 
 (import (only-in :clan/poo/object .cc .o .@ object?)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol Object List element?)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol String Object List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
         "runtime-core.ss"
@@ -30,6 +30,10 @@
         KernelProfileConfigType
         SpeculationProfileContract
         SpeculationProfileConfigType
+        DtypeCapabilityContract
+        DtypeCapabilityType
+        TargetKernelMatrixContract
+        TargetKernelMatrixType
         ServingProfileContract
         ServingProfileConfigType
         ConcurrencyProfileContract
@@ -100,6 +104,97 @@
 (define-type (SpeculationProfileConfigType @ Type.)
   .element?: (lambda (x) (element? SpeculationProfileContract x)))
 
+;; Phase-2 Kernel Capability Matrix Contracts (zero silent dtype omission,
+;; contiguous slot indexing, SRAM ceiling & Audit0ULP non-downgrade).
+(define-type (DtypeCapabilityBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (>= (.@ v ext-slot) 0)
+                    (>= (.@ v block-elems) 1)
+                    (> (.@ v max-sram-bytes) 0)
+                    (string? (.@ v msl-name))
+                    (> (string-length (.@ v msl-name)) 0)
+                    ;; Audit0ULP baseline MUST always be certified for every frontier dtype.
+                    (.@ v audit-0ulp?))))
+
+(def DtypeCapabilityContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.dtype-capability
+       extra-fields: 'delegate
+       constraints: (list DtypeCapabilityBoundsConstraint)
+       responsibilities:
+       (.o dtype-sym: Symbol
+           c-enum: Symbol
+           ext-slot: Integer
+           msl-name: String
+           block-elems: Integer
+           tiled-amx?: Bool
+           fused-swiglu?: Bool
+           fused-multi?: Bool
+           fast-b1-gemv?: Bool
+           fast-b1-swiglu?: Bool
+           fast-b1-multi?: Bool
+           audit-0ulp?: Bool
+           max-sram-bytes: Integer)))
+
+(define-type (DtypeCapabilityType @ Type.)
+  .element?: (lambda (x) (element? DtypeCapabilityContract x)))
+
+(define-type (KernelMatrixCompletenessConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (let* ((rows (.@ v dtype-rows))
+                           (req-d (.@ v required-dtypes))
+                           (sram-cap (.@ v max-sram-bytes))
+                           (full-fast? (.@ v require-full-fast-b1?))
+                           (full-fused? (.@ v require-full-fusion?)))
+                      (and (list? rows)
+                           (pair? rows)
+                           (list? req-d)
+                           (> sram-cap 0)
+                           ;; Every row satisfies DtypeCapabilityContract and target SRAM ceiling.
+                           (andmap (lambda (r)
+                                     (and (element? DtypeCapabilityContract r)
+                                          (<= (.@ r max-sram-bytes) sram-cap)
+                                          (.@ r audit-0ulp?)
+                                          (or (not full-fast?)
+                                              (and (.@ r fast-b1-gemv?)
+                                                   (.@ r fast-b1-swiglu?)
+                                                   (.@ r fast-b1-multi?)))
+                                          (or (not full-fused?)
+                                              (and (.@ r tiled-amx?)
+                                                   (.@ r fused-swiglu?)
+                                                   (.@ r fused-multi?)))))
+                                   rows)
+                           ;; Contiguous unique ext-slot indices 0 .. N-1 (zero slot gaps/collisions).
+                           (let ((n (length rows)))
+                             (let lp ((i 0))
+                               (or (>= i n)
+                                   (and (= (length (filter (lambda (r) (= (.@ r ext-slot) i)) rows)) 1)
+                                        (lp (+ i 1))))))
+                           ;; Every required dtype MUST be explicitly covered (zero silent omission!).
+                           (andmap (lambda (d)
+                                     (pair? (filter (lambda (r) (eq? (.@ r dtype-sym) d)) rows)))
+                                   req-d))))))
+
+(def TargetKernelMatrixContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.target-kernel-matrix
+       extra-fields: 'delegate
+       constraints: (list KernelMatrixCompletenessConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           backend: BackendSym
+           silicon-target: Symbol
+           max-sram-bytes: Integer
+           require-full-fast-b1?: Bool
+           require-full-fusion?: Bool
+           required-dtypes: (List Symbol)
+           dtype-rows: (List DtypeCapabilityType))))
+
+(define-type (TargetKernelMatrixType @ Type.)
+  .element?: (lambda (x) (element? TargetKernelMatrixContract x)))
+
 (define-type StateKindSym
   (Or (Exactly 'paged-kv) (Exactly 'mla-latent) (Exactly 'ssm-snapshot)))
 (define-type BackendSym
@@ -141,9 +236,18 @@
            default-spec-window: Integer
            default-prefill-chunk: Integer)))
 
+(define-type (HardwareBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (> (.@ v max-sram-bytes) 0)
+                    (> (.@ v ram-mib) 0)
+                    (>= (.@ v smp-workers) 1))))
+
 (def HardwareProfileContract
   (.cc ObjectContract.
        identity: 'kontinuum.hardware-profile-config
+       extra-fields: 'delegate
+       constraints: (list HardwareBoundsConstraint)
        responsibilities:
        (.o profile-id: Symbol
            backend: BackendSym
@@ -155,17 +259,31 @@
            tier3-disk-mib: Integer
            smp-workers: Integer)))
 
+(define-type (KernelDispatchNonEmptyConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v) (pair? (.@ v dispatch-rules)))))
+
 (def KernelDispatchProfileContract
   (.cc ObjectContract.
        identity: 'kontinuum.kernel-dispatch-profile-config
+       extra-fields: 'delegate
+       constraints: (list KernelDispatchNonEmptyConstraint)
        responsibilities:
        (.o profile-id: Symbol
            silicon-target: Symbol
            dispatch-rules: (List KernelDispatchRuleType))))
 
+(define-type (KernelProfileBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (> (.@ v max-sram-bytes) 0)
+                    (pair? (.@ v dispatch-rules)))))
+
 (def KernelProfileContract
   (.cc ObjectContract.
        identity: 'kontinuum.kernel-profile-config
+       extra-fields: 'delegate
+       constraints: (list KernelProfileBoundsConstraint)
        responsibilities:
        (.o profile-id: Symbol
            backend: BackendSym
@@ -177,9 +295,19 @@
            require-audit-0ulp?: Bool
            max-sram-bytes: Integer)))
 
+(define-type (ServingBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (>= (.@ v spec-window) 0)
+                    (>= (.@ v prefill-chunk-tokens) 32)
+                    (>= (.@ v ssm-ring-max-mib) 0)
+                    (>= (.@ v reserved-active-ssm-slots) 0))))
+
 (def ServingProfileContract
   (.cc ObjectContract.
        identity: 'kontinuum.serving-profile-config
+       extra-fields: 'delegate
+       constraints: (list ServingBoundsConstraint)
        responsibilities:
        (.o profile-id: Symbol
            weight-mem-mode: WeightMemModeSym
@@ -194,9 +322,16 @@
            require-audit-0ulp?: Bool
            require-formal-proof?: Bool)))
 
+(define-type (GovernanceFloorConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (boolean? (.@ v require-poo-contract?)))))
+
 (def GovernanceFloorContract
   (.cc ObjectContract.
        identity: 'kontinuum.governance-floor-config
+       extra-fields: 'delegate
+       constraints: (list GovernanceFloorConstraint)
        responsibilities:
        (.o require-poo-contract?: Bool
            require-audit-0ulp?: Bool
@@ -217,6 +352,7 @@
 (def ConcurrencyProfileContract
   (.cc ObjectContract.
        identity: 'kontinuum.concurrency-profile-config
+       extra-fields: 'delegate
        constraints: (list ConcurrencyBoundsConstraint)
        responsibilities:
        (.o profile-id: Symbol
@@ -246,6 +382,7 @@
 (def MemoryEnvelopeContract
   (.cc ObjectContract.
        identity: 'kontinuum.memory-envelope-config
+       extra-fields: 'delegate
        constraints: (list MemoryWatermarkConstraint)
        responsibilities:
        (.o profile-id: Symbol
@@ -277,9 +414,17 @@
 (define-type KernelProfileOrDispatchType
   (Or KernelDispatchProfileConfigType KernelProfileConfigType))
 
+(define-type (ProfileBundleBoundsConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (>= (.@ v generation) 1)
+                    (>= (.@ v actual-ssm-pool-slots) -1))))
+
 (def ProfileBundleContract
   (.cc ObjectContract.
        identity: 'kontinuum.profile-bundle-config
+       extra-fields: 'delegate
+       constraints: (list ProfileBundleBoundsConstraint)
        responsibilities:
        (.o model-profile: ModelRuntimeConfigType
            hardware-profile: HardwareProfileConfigType
@@ -309,12 +454,40 @@
                HardwareConfig.: [HardwareProfileConfigType]
                KernelDispatchConfig.: [KernelDispatchProfileConfigType]
                KernelProfile.: [KernelProfileConfigType]
+               ModelProfile.: [ModelRuntimeConfigType]
+               HardwareProfile.: [HardwareProfileConfigType]
+               KernelDispatchProfile.: [KernelDispatchProfileConfigType]
+               ServingProfile.: [ServingProfileConfigType]
+               ConcurrencyProfile.: [ConcurrencyProfileConfigType]
+               MemoryEnvelopeProfile.: [MemoryEnvelopeConfigType]
                SpeculationProfile.: [SpeculationProfileConfigType]
                GqaCodeEditSpecProfile.: [SpeculationProfileConfigType]
                HybridSsmSpecProfile.: [SpeculationProfileConfigType]
                TightMem4GBSpecProfile.: [SpeculationProfileConfigType]
+               ModelProfileClass: [Object]
+               HardwareProfileClass: [Object]
+               KernelDispatchProfileClass: [Object]
+               KernelProfileClass: [Object]
                SpeculationProfileClass: [Object]
                HybridSsmSpecProfileClass: [Object]
+               ServingProfileClass: [Object]
+               ConcurrencyProfileClass: [Object]
+               MemoryEnvelopeProfileClass: [Object]
+               ProfileBundleClass: [Object]
+               DtypeCapability.: [DtypeCapabilityType]
+               DtypeCapabilityClass: [Object]
+               TargetKernelMatrix.: [TargetKernelMatrixType]
+               TargetKernelMatrixClass: [Object]
+               AppleM2ProCapabilityMatrix.: [TargetKernelMatrixType]
+               AppleM4MaxCapabilityMatrix.: [TargetKernelMatrixType]
+               CudaSm90CapabilityMatrix.: [TargetKernelMatrixType]
+               PortableCpuCapabilityMatrix.: [TargetKernelMatrixType]
+               profile-validated:
+                 [(.cc Function. inputs: [Object] outputs: [Object])]
+               profile-lowered:
+                 [(.cc Function. inputs: [Object] outputs: [Object])]
+               profile-derive:
+                 [(.cc Function. inputs: [Object SlotSpecList] outputs: [Object])]
                spec-profile-lowered:
                  [(.cc Function. inputs: [SpeculationProfileConfigType] outputs: [SpeculationPolicyDescType])]
                spec-profile-admit:
@@ -323,6 +496,12 @@
                  [(.cc Function. inputs: [Symbol SpeculationProfileConfigType] outputs: [SpeculationPolicyDescType])]
                admit-spec-profile-for-regime:
                  [(.cc Function. inputs: [Symbol SpeculationProfileConfigType Integer] outputs: [SpeculationPolicyDescType])]
+               matrix-row-for-dtype:
+                 [(.cc Function. inputs: [TargetKernelMatrixType Symbol] outputs: [Object])]
+               matrix-supports?:
+                 [(.cc Function. inputs: [TargetKernelMatrixType Symbol Symbol] outputs: [Bool])]
+               resolve-kernel-capability:
+                 [(.cc Function. inputs: [TargetKernelMatrixType Symbol Symbol Symbol] outputs: [Object])]
                SpeculationConfig.: [SpeculationProfileConfigType]
                GqaCodeEditSpecConfig.: [SpeculationProfileConfigType]
                HybridSsmSpecConfig.: [SpeculationProfileConfigType]
