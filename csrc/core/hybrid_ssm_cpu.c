@@ -325,13 +325,14 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
         float *ring_layer_base = e->capture_ring
             ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * e->ssm_layer_b) : NULL;
 
-        ssm_conv_task_ctx_t cctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32 };
+        const int skip_tail = (e->capture_ring == 2);
+        ssm_conv_task_ctx_t cctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32, skip_tail };
         uint64_t conv_ops = (uint64_t)B * D_qkv * m->ssm_conv_kernel * 4ULL;
         int conv_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, conv_ops));
         kont_cpu_pool_parallel_for_tasks_ex(ssm_conv_worker, &cctx, e->n_chains * e->n_ch_tiles,
                                             conv_ops, (uint64_t)bc->active_dag.cpu_ssm_min_ops,
                                             conv_par ? e->max_threads : 1u, conv_par);
-        ssm_deltanet_task_ctx_t dctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32 };
+        ssm_deltanet_task_ctx_t dctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32, skip_tail };
         uint64_t dn_ops = (uint64_t)B * n_h * d_k * d_v * 6ULL;
         int dn_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, dn_ops));
         kont_cpu_pool_parallel_for_tasks_ex(ssm_deltanet_worker, &dctx, e->n_chains * n_h,
@@ -588,7 +589,9 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
     const size_t ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
     const int capture_ring = (bc->spec_ssm_capture && bc->spec_ssm_ring &&
-                              ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes));
+                              ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes))
+                           ? ((bc->spec_ssm_capture == 2 && m->ssm_decoupled_pool != 0u) ? 2 : 1)
+                           : 0;
     const hybrid_layer_exec_env_t env = {
         m, bc, sc, n_chains, (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W,
         ssm_layer_b, ring_row_stride_f32, capture_ring,

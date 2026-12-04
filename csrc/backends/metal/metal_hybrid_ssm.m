@@ -703,7 +703,8 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             if (!ext->buf_spec_ring) return 0;
             ext->cached_spec_ring_ptr = bc->spec_ssm_ring; ext->cached_spec_ring_bytes = bc->spec_ssm_ring_cap_bytes;
         }
-        spec_ring_buf = ext->buf_spec_ring; ring_capture = 1u;
+        spec_ring_buf = ext->buf_spec_ring;
+        ring_capture = (bc->spec_ssm_capture == 2 && m->ssm_decoupled_pool != 0u) ? 2u : 1u;
     }
 
     host_ssm_layer_params_t sp = {

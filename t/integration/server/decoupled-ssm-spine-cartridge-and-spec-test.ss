@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/continuation-vm-prefill)
 
@@ -452,6 +453,60 @@
             (check (> (c-kont-batch-advise-spec-ssm-ring-idle bctx m 0) 0) => #t)
             (sweep-global-spines! st (now-ms) #t)
             (check (c-kont-arena-live-blocks a) => 0)
+            (check (c-kont-arena-ssm-live-slots a) => 0)
+            ;; Stage XVII-3: `sweep-expired-sessions!` with `clear-lineage? = #f` preserves
+            ;; the CPU Lineage bigram pool across Tier-2 hard memory pressure, while `#t` clears it.
+            (let ((lp-pool (ensure-lineage-pool!))
+                  (toks    (s32vector 1 2 3 4 5)))
+              (c-kont-lineage-pool-append-s32 lp-pool 999001 toks 5 1)
+              (check (>= (hash-ref (lineage-pool-metrics) "active_lineages") 1) => #t)
+              (sweep-expired-sessions! st #t #f)
+              (check (>= (hash-ref (lineage-pool-metrics) "active_lineages") 1) => #t)
+              (sweep-expired-sessions! st #t #t)
+              (check (hash-ref (lineage-pool-metrics) "active_lineages") => 0))
+            ;; Stage XVII-3: headroom-gated auto sub-block pinning under tight budget:
+            ;; solo skips idle pin (`spine-seqs == 0`), while concurrent Single-Flight follower
+            ;; still gets O(1) COW dedup (`ttl_cached = 11`) and transient spine releases right after!
+            (reset-memory-governor!)
+            (configure-memory-governor! 1000 80 92 98 250)
+            (memory-governor-set-test-probe! (lambda () (values 500 419))) ;; headroom = 920 - 919 = 1 MiB < 2*slot_mb
+            (memory-governor-tick! st '() 1000 (lambda (_s _f) (void)) #t)
+            (let-values (((rs _pls) (build-gen-req st "tg-solo" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f)))
+              (admit-req-single-flight! st rs)
+              (let lp ((act (list rs)))
+                (when (and (pair? act) (< (gen-req-prefill-pos rs) (gen-req-plen rs)))
+                  (let-values (((ents rows _any tkt act2)
+                                (stage-coalesced-prefill-wave! st act (lambda (_s _r _why) (void)))))
+                    (if tkt
+                      (lp (retire-coalesced-prefill-wave!
+                            st ents rows tkt act2 0
+                            (lambda (_s _r _why) (void))
+                            (lambda (_s _r) (void))))
+                      (lp act2)))))
+              (check (hash-length (server-state-spine-seqs st)) => 0)
+              (reclaim-req-resources! rs))
+            (let-values (((rl _pll) (build-gen-req st "tg-lead" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f))
+                         ((rf _plf) (build-gen-req st "tg-foll" short-p 2 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #t #f)))
+              (admit-req-single-flight! st rl)
+              (admit-req-single-flight! st rf)
+              (check (req-single-flight-waiting? rf) => #t)
+              (let-values (((ents rows _any tkt act2)
+                            (stage-coalesced-prefill-wave! st (list rl rf) (lambda (_s _r _why) (void)))))
+                (when tkt
+                  (retire-coalesced-prefill-wave!
+                    st ents rows tkt act2 0
+                    (lambda (_s _r _why) (void))
+                    (lambda (_s _r) (void)))))
+              (resolve-single-flight-waiters! st (list rl rf))
+              (check (gen-req-global-spine-hit? rf) => #t)
+              (check (gen-req-ttl-cached rf) => 11)
+              ;; Transient spine MUST be released immediately after follower forked!
+              (check (hash-length (server-state-spine-seqs st)) => 0)
+              (reclaim-req-resources! rl)
+              (reclaim-req-resources! rf))
+            (reset-memory-governor!)
+            (check (c-kont-arena-live-blocks a) => 0)
             (check (c-kont-arena-ssm-live-slots a) => 0))
           (finally
+            (reset-memory-governor!)
             (%destroy-env! tok m a eng bctx bctx-pf radix)))))))

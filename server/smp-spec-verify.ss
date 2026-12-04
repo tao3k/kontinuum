@@ -452,7 +452,23 @@
                       (when any-ssm-drafts?
                         (if (fx= (c-kont-batch-ensure-spec-ssm-ring bctx model total-rows) 0)
                           (set! exec-ok? #f)
-                          (c-kont-batch-set-spec-ssm-capture bctx 1)))
+                          ;; Stage XVII-3: mode 2 skips redundant terminal-row ring writes
+                          ;; on decoupled SSM when no scratch carries trailing excess KV blocks
+                          ;; (so 100% acceptance never triggers partial-block rewind).
+                          (let* ((dec? (fx= (c-kont-model-ssm-decoupled model) 1))
+                                 (tpb0 (fxmax 1 (c-kont-model-tokens-per-block model)))
+                                 (skip-tail?
+                                  (and dec?
+                                       (let ok-lp ((r 0))
+                                         (or (fx>= r num-reqs)
+                                             (and (or (vector-ref req-unsat r)
+                                                      (let* ((sc   (vector-ref scratches r))
+                                                             (cpos (:- (vector-ref (vector-ref descs-vec r) 1) :fixnum))
+                                                             (ew   (s32vector-ref eff-w r))
+                                                             (need (fxquotient (fx+ cpos ew tpb0) tpb0)))
+                                                        (and sc (fx<= (c-kont-seq-block-count sc) need))))
+                                                  (ok-lp (fx+ r 1))))))))
+                            (c-kont-batch-set-spec-ssm-capture bctx (if skip-tail? 2 1)))))
                       (when exec-ok?
                         (let* ((logits-mode (if any-dense-logits? 3 1))
                                ;; Stage XV (ADR-0066): uniform `'exec-batch` algebraic effect dispatch

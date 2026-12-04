@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/layer-slice-continuation)
 
 (export reset-prefill-coalescer-state!
@@ -45,6 +46,10 @@
 ;; `*sf-waiters*`: `req-id -> (cons stratum-hash target-tlen)` waiting with `r.seq == #f`.
 (def *sf-leaders* (make-hash-table))
 (def *sf-waiters* (make-hash-table))
+;; Stage XVII-3: auto-seeded sub-block (< tpb) spines pinned transiently ONLY to
+;; wake active Single-Flight followers under tight 4.5 GB budgets, then immediately
+;; unpinned so the extra SSM slot never tips unified RAM across the 92% hard cap.
+(def *sf-transient-spines* (make-hash-table))
 
 ;; Atomic telemetry counters exported on `GET /metrics`.
 (def *pf-sf-follower-forks* (make-atomic-fxbox 0))
@@ -70,6 +75,46 @@
   => :void
   (set! *sf-leaders* (make-hash-table))
   (set! *sf-waiters* (make-hash-table))
+  (set! *sf-transient-spines* (make-hash-table))
+  (void))
+
+(def (%has-sf-waiter-for? (ph : :integer))
+  => :boolean
+  (let ((found? #f))
+    (hash-for-each
+      (lambda (_rid wt)
+        (when (and (pair? wt) (= (car wt) ph))
+          (set! found? #t)))
+      *sf-waiters*)
+    found?))
+
+(def (%auto-subblock-pin-fits? (st : server-state) (req : gen-req) (tl : :fixnum))
+  => :boolean
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (or (> r.spine-hash 0)
+            (fx>= tl s.tokens-per-block)
+            (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+      #t
+      (let ((hr (memory-governor-hard-headroom-mb)))
+        (if (not hr)
+          #t
+          (let* ((slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
+                 (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
+            ;; Reserve 1x SSM slot + 32 MiB margin below `hard` (retains cache on 5.0 GB,
+            ;; uses transient Single-Flight-only pinning on tight 4.5 GB).
+            (>= hr (fx+ slot-mb 32))))))))
+
+(def (%release-transient-spine-if-unwaited! (st : server-state) (ph : :integer))
+  => :void
+  (using (s st :- server-state)
+    (when (and (hash-get *sf-transient-spines* ph)
+               (not (%has-sf-waiter-for? ph)))
+      (hash-remove! *sf-transient-spines* ph)
+      (let ((entry (hash-get s.spine-seqs ph)))
+        (when entry
+          (release-pinned-entry! s entry #t)
+          (hash-remove! s.spine-seqs ph)))))
   (void))
 
 (def (req-single-flight-waiting? (req : gen-req))
@@ -256,7 +301,13 @@
             (let ((ph (car entry))
                   (tl (:- (cdr entry) :fixnum)))
               (when (if decoupled-ssm? (fx= r.prefill-pos tl) (fx>= r.prefill-pos tl))
-                (pin-one-prefix-hash! s r ph tl now)
+                (let* ((fits?   (%auto-subblock-pin-fits? s r tl))
+                       (waited? (and (not fits?) (%has-sf-waiter-for? ph))))
+                  (when (or fits? waited?)
+                    (let ((existed? (and (hash-get s.spine-seqs ph) #t)))
+                      (pin-one-prefix-hash! s r ph tl now)
+                      (when (and waited? (not existed?) (hash-get s.spine-seqs ph))
+                        (hash-put! *sf-transient-spines* ph #t)))))
                 (when (and decoupled-ssm? (kv-disk-store-enabled?)
                            (fx>= tl s.tokens-per-block)
                            (fx= (fxmodulo tl s.tokens-per-block) 0))
@@ -305,42 +356,48 @@
 ;;     to leader so progress is guaranteed (`invNoLeaderCancelDeadlock`).
 (def (resolve-single-flight-waiters! (st : server-state) (active : :list))
   => :void
-  (when (fx> (hash-length *sf-waiters*) 0)
+  (when (or (fx> (hash-length *sf-waiters*) 0)
+            (fx> (hash-length *sf-transient-spines*) 0))
     (using (s st :- server-state)
-      (let ((now (now-ms)))
-        (for-each
-          (lambda ((r :- gen-req))
-            (let ((wt (hash-get *sf-waiters* r.id)))
-              (when wt
-                (let* ((w-ph (car wt))
-                       (w-tl (:- (cdr wt) :fixnum))
-                       (strata (req-sorted-strata s r))
-                       (lcp (current-cached-lcp s r now))
-                       (has-leader? (and (hash-get *sf-leaders* w-ph) #t)))
-                  (cond
-                   ;; Stratum published (cached LCP now covers `w-tl`): check if a deeper
-                   ;; uncached stratum has an active leader (hierarchical 2-stage handoff!).
-                   ((fx>= lcp w-tl)
-                    (let ((deeper (find-matching-inflight-leader r strata lcp)))
-                      (if deeper
-                        (hash-put! *sf-waiters* r.id deeper)
-                        (begin
-                          (hash-remove! *sf-waiters* r.id)
-                          (admit-req! s r)
-                          (register-leader-strata! r strata)
-                          (atomic-fxbox-fetch-add! *pf-sf-follower-forks* 1 (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! *pf-sf-dedup-tokens* r.ttl-cached (memory-order relaxed))))))
-                   ;; Leader cancelled / timed-out / OOM'd before publishing -> promote immediately!
-                   ((not has-leader?)
-                    (let ((alt (find-matching-inflight-leader r strata lcp)))
-                      (if alt
-                        (hash-put! *sf-waiters* r.id alt)
-                        (begin
-                          (hash-remove! *sf-waiters* r.id)
-                          (admit-req! s r)
-                          (register-leader-strata! r strata)
-                          (atomic-fxbox-fetch-add! *pf-sf-promotions* 1 (memory-order relaxed)))))))))))
-          active)))))
+      (when (fx> (hash-length *sf-waiters*) 0)
+        (let ((now (now-ms)))
+          (for-each
+            (lambda ((r :- gen-req))
+              (let ((wt (hash-get *sf-waiters* r.id)))
+                (when wt
+                  (let* ((w-ph (car wt))
+                         (w-tl (:- (cdr wt) :fixnum))
+                         (strata (req-sorted-strata s r))
+                         (lcp (current-cached-lcp s r now))
+                         (has-leader? (and (hash-get *sf-leaders* w-ph) #t)))
+                    (cond
+                     ;; Stratum published (cached LCP now covers `w-tl`): check if a deeper
+                     ;; uncached stratum has an active leader (hierarchical 2-stage handoff!).
+                     ((fx>= lcp w-tl)
+                      (let ((deeper (find-matching-inflight-leader r strata lcp)))
+                        (if deeper
+                          (hash-put! *sf-waiters* r.id deeper)
+                          (begin
+                            (hash-remove! *sf-waiters* r.id)
+                            (admit-req! s r)
+                            (register-leader-strata! r strata)
+                            (atomic-fxbox-fetch-add! *pf-sf-follower-forks* 1 (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! *pf-sf-dedup-tokens* r.ttl-cached (memory-order relaxed))))))
+                     ;; Leader cancelled / timed-out / OOM'd before publishing -> promote immediately!
+                     ((not has-leader?)
+                      (let ((alt (find-matching-inflight-leader r strata lcp)))
+                        (if alt
+                          (hash-put! *sf-waiters* r.id alt)
+                          (begin
+                            (hash-remove! *sf-waiters* r.id)
+                            (admit-req! s r)
+                            (register-leader-strata! r strata)
+                            (atomic-fxbox-fetch-add! *pf-sf-promotions* 1 (memory-order relaxed)))))))))))
+            active)))
+      (when (fx> (hash-length *sf-transient-spines*) 0)
+        (let ((phs '()))
+          (hash-for-each (lambda (ph _v) (set! phs (cons ph phs))) *sf-transient-spines*)
+          (for-each (lambda (ph) (%release-transient-spine-if-unwaited! s ph)) phs))))))
 
 ;; ============================================================================
 ;; J2. Coalesced Multi-Request Chunked Prefill & Selective Final-Token Logits

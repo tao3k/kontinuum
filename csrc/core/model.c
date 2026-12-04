@@ -572,7 +572,7 @@ int32_t kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t
 }
 
 void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
-    if (bc) bc->spec_ssm_capture = enable ? 1 : 0;
+    if (bc) bc->spec_ssm_capture = (enable == 2) ? 2 : (enable ? 1 : 0);
 }
 
 /* Stage XVII-3 (ADR-0068): Advise unused trailing `spec_ssm_ring` anonymous pages

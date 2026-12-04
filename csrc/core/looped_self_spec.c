@@ -165,7 +165,7 @@ static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *
         if (kont_batch_push(bc, draft_seq, cur_pos + 1u + i, drafts[i], mask) < 0) return -1;
     }
     bc->looped_stage_mode = 2u; /* RESUME_CORE1: skip Prelude + Core0 (-41.7% layers, 0-ULP exact!) */
-    bc->spec_ssm_capture  = is_ssm ? 1 : 0;
+    bc->spec_ssm_capture  = is_ssm ? (m->ssm_decoupled_pool ? 2 : 1) : 0;
     int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
     bc->looped_stage_mode = 0u;
     bc->spec_ssm_capture  = 0;
@@ -311,8 +311,11 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
                 if (bran == 1) {
                     memcpy(saved_anchor + (size_t)dlen * H, bc->looped_anchor_buf, (size_t)H * sizeof(float));
                     memcpy(saved_core0  + (size_t)dlen * H, bc->looped_core0_buf,  (size_t)H * sizeof(float));
-                    bonus_ok = kont_hybrid_ssm_capture_prelude_core0_row(
-                        m, draft_seq, (cur_pos + dlen) / tpb, bc, dlen);
+                    /* Stage XVII-3 (ADR-0068): Bonus tail row `dlen` is NEVER rewound by
+                     * `looped_resume_core1_verify` (commits strictly when `accepted < total_b`,
+                     * retaining `draft_seq`'s live SSM slot on 100% acceptance) — skip dead
+                     * 30-layer Prelude+Core0 CPU snapshot `memcpy` (~26.7 MiB/wave on 27B)! */
+                    bonus_ok = 1;
                 } else {
                     bonus_ok = 0;
                 }

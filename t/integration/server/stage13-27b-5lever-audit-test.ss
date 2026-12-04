@@ -283,6 +283,17 @@
         (check (c-kont-engine-mmap-extent-kb e) => 0)
         (check (c-kont-engine-mmap-resident-bounded-kb e 0 0 1024 2048 4096) => 0)
         (check (c-kont-batch-advise-spec-ssm-ring-idle bc m 0) => 0)
+        ;; Stage XVII-3: hard-watermark zero-syscall shortcut & headroom query
+        ;; For budget=5120, hard_pct=92 -> ceil(5120*92/100)=4711; U=5717, C=1858 -> U-C=3859
+        (check (hard-admission-settled-safe? 851 5717 1858 5120 92) => #t)
+        (check (hard-admission-settled-safe? 852 5717 1858 5120 92) => #f)
+        (reset-memory-governor!)
+        (check (memory-governor-hard-headroom-mb) => #f)
+        (configure-memory-governor! 5120 80 92 98 250)
+        (memory-governor-set-test-probe! (lambda () (values 600 3859)))
+        (check (memory-governor-tick! st '() 1000 (lambda (_s _f) (void)) #t) => 1)
+        (check (memory-governor-hard-headroom-mb) => (- 4711 4459))
+        (reset-memory-governor!)
         (c-kont-radix-destroy (server-state-radix st))
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy e)

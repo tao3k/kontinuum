@@ -225,7 +225,7 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
     if (total_rows > 0u) {
         if (any_ssm_drafts) {
             if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_rows)) goto fail;
-            bc->spec_ssm_capture = 1;
+            bc->spec_ssm_capture = m->ssm_decoupled_pool ? 2 : 1;
         }
         const int32_t logits_mode = any_dense_logits ? 3 : 1;
         int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, logits_mode);

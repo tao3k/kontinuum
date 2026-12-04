@@ -167,7 +167,7 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
             kont_seq_release_all(scratch);
             return -1;
         }
-        bc->spec_ssm_capture = 1;
+        bc->spec_ssm_capture = m->ssm_decoupled_pool ? 2 : 1;
     }
     int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
     bc->spec_ssm_capture = 0;

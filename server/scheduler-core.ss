@@ -50,7 +50,11 @@
                    (fx= (c-kont-arena-ssm-live-slots s.arena) 0))
           (c-kont-engine-reclaim-idle-gpu-mem s.engine))
         (when (fx> (memory-governor-budget-mb) 0)
-          (memory-governor-tick! s active (now-ms) sweep-expired-sessions!))
+          ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
+          ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting
+          ;; under tight 4.5 GB caps (explicit /v1/sessions/clear & shutdown still clear it).
+          (memory-governor-tick! s active (now-ms)
+            (lambda (st force?) (sweep-expired-sessions! st force? #f))))
         ;; Stage XI-A: Closed-loop POO Online Self-Tuning + Live SRFI-226 Hard-Watermark Preemption.
         (let ((plvl (memory-governor-pressure-code)))
           (online-profile-tuner-tick! s active (now-ms) (has-active-vm-programs? s))

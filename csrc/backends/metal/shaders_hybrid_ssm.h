@@ -219,8 +219,10 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
 
         qkv_act[ulong(b) * ulong(p.D_qkv) + ulong(c)] = ssm_silu(acc);
 
-        /* Capture exact per-step conv state in speculative ring (ADR-0026, Lean Thm 120) */
-        if (p.ring_capture != 0u) {
+        /* Capture exact per-step conv state in speculative ring (ADR-0026, Lean Thm 120).
+         * Mode 2 (Stage XVII-3): skip redundant terminal chain row (`idx + 1 == c_end`)
+         * on decoupled sole-owner SSM slots since live slot already holds post-tail state. */
+        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
             device float* rdst = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)
                                + ulong(c) * ulong(hist_taps);
             for (uint t = 0u; t < hist_taps; ++t) {
@@ -507,8 +509,9 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
             }
         }
 
-        /* E. Capture exact per-step S[h] in speculative ring (ADR-0026, Lean Thm 120) */
-        if (p.ring_capture != 0u) {
+        /* E. Capture exact per-step S[h] in speculative ring (ADR-0026, Lean Thm 120;
+         * mode 2 skips redundant terminal chain row on decoupled SSM pools). */
+        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
             device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
             if (fast_s) {
                 if (tid < d_v) {
@@ -702,7 +705,7 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
             oh[j] = my_ro * s_scalars[0] * norm_w[j] * ssm_silu(zh[j]);
         }
 
-        if (p.ring_capture != 0u) {
+        if (p.ring_capture == 1u || (p.ring_capture == 2u && (idx + 1u < c_end))) {
             device uchar* rdst_reg = (device uchar*)(spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)) + conv_bytes;
             ssm_d128_store_state(rdst_reg, h, p.n_heads, q, j, p.state_mode, col_s);
         }

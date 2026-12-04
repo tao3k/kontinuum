@@ -40,9 +40,11 @@
         compute-analytic-rolling-cold-layers
         compute-exact-rolling-cold-layers
         safe-active-weight-charge-mb
+        hard-admission-settled-safe?
         critical-admission-settled-safe?
         evaluate-memory-pressure-level
         memory-governor-budget-mb
+        memory-governor-hard-headroom-mb
         memory-governor-pressure-code
         memory-governor-pressure-level
         memory-governor-preempt-on-hard?
@@ -368,7 +370,29 @@
            (crit-t (%watermark-threshold-mb budget-mb crit-pct)))
       (< hi-mb crit-t))))
 
-(def (probe-unified-memory-mb! engine (exact? : :boolean := #f))
+;;; Stage XVII-3 (`ActiveWeightProbe.lean::settled_band_iff`):
+;;; Zero-syscall hard-watermark shortcut: returns `#t` iff even assuming ALL
+;;; non-cold backing pages (`U - C`) are resident, `other + (U - C) < hard_mb`.
+(def (hard-admission-settled-safe? (other-mb : :fixnum)
+                                   (extent-mb : :fixnum)
+                                   (cold-mb : :fixnum)
+                                   (budget-mb : :fixnum)
+                                   (hard-pct : :fixnum := 92))
+  => :boolean
+  (critical-admission-settled-safe? other-mb extent-mb cold-mb budget-mb hard-pct))
+
+;;; Current MiB headroom below the configured `hard` watermark (or `#f` when
+;;; the memory governor is disabled with `budget <= 0`).
+(def (memory-governor-hard-headroom-mb)
+  (let ((budget (atomic-fxbox-ref %gov-budget-mb (memory-order acquire))))
+    (if (fx<= budget 0)
+      #f
+      (let* ((hard-p (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
+             (hard-t (%watermark-threshold-mb budget hard-p))
+             (uni    (atomic-fxbox-ref %gov-unified-mb (memory-order acquire))))
+        (- hard-t uni)))))
+
+(def (probe-unified-memory-mb! engine (exact? : :boolean := #f) (hard-only? : :boolean := #f))
   (let ((override (unbox %gov-test-probe-fn))
         (rc       (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
         (cold-raw (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
@@ -385,7 +409,9 @@
                                       0))
                            (res-kb
                             (if (and (not exact?) (fx> budget 0) (> ext-kb 0))
-                              (let* ((s-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-soft-pct (memory-order acquire))) 1024))
+                              (let* ((s-kb (if hard-only?
+                                             0
+                                             (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-soft-pct (memory-order acquire))) 1024)))
                                      (h-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-hard-pct (memory-order acquire))) 1024))
                                      (c-kb (* (%watermark-threshold-mb budget (atomic-fxbox-ref %gov-crit-pct (memory-order acquire))) 1024))
                                      (rk   (c-kont-engine-mmap-resident-bounded-kb engine phys-kb rec-kb s-kb h-kb c-kb))
@@ -475,7 +501,16 @@
         cur-lvl
         (begin
           (set-box! %gov-last-probe-ms now)
-          (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine)))
+          (let* ((cold-now   (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+                 ;; Stage XVII-3: once rolling cold eviction is active, active waves and
+                 ;; steady `soft` idle ticks only need to distinguish `{normal,soft}` vs
+                 ;; `hard`/`critical`. Passing `hard-only?=#t` (`soft_kb=0`) skips the
+                 ;; ~105 ms XNU `mincore()` walk entirely whenever `other + (U - C) < hard`
+                 ;; (`ActiveWeightProbe.lean::safe_charge_iff` sound upper bound!).
+                 (hard-only? (and (not force-probe?)
+                                  (fx> cold-now 0)
+                                  (or (pair? active) (fx= cur-lvl 1)))))
+          (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine #f hard-only?)))
             (let* ((soft-p (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
                    (hard-p (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
                    (crit-p (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
@@ -515,7 +550,7 @@
                         (when (> ev0 0)
                           (memory-governor-record-reclaimable-cold-bytes! ev0)
                           (set! unified-mb
-                            (let-values (((_p0 _m0 u0) (probe-unified-memory-mb! s.engine))) u0))
+                            (let-values (((_p0 _m0 u0) (probe-unified-memory-mb! s.engine #f #t))) u0))
                           (set! lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))))))))
               (cond
                ((fx= lvl 0)
@@ -531,13 +566,18 @@
                   (begin
                     (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
                       (when (> adv-kb 0)
-                        (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))
-                    (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
-                    (offload-cold-kv-for-headroom! s (fxmax 8 (fxquotient s.arena-blocks 4)))
-                    (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
-                      (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
-                        (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
-                        lvl2)))
+                        (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb)))
+                      (atomic-fxbox-fetch-add! %gov-idle-reclaims 1 (memory-order relaxed))
+                      (let ((off-n (offload-cold-kv-for-headroom! s (fxmax 8 (fxquotient s.arena-blocks 4))))
+                            (fast-reprobe? (and (not force-probe?)
+                                                (= adv-kb 0)
+                                                (fx> (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)) 0))))
+                        (let-values (((_p2 _m2 u2)
+                                      (probe-unified-memory-mb! s.engine #f
+                                        (and fast-reprobe? (or (not (fixnum? off-n)) (fx= off-n 0))))))
+                          (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
+                            (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
+                            lvl2)))))
                   (begin
                     (atomic-fxbox-set! %gov-level 1 (memory-order release))
                     1)))
@@ -583,7 +623,7 @@
                 (let-values (((_p2 _m2 u2) (probe-unified-memory-mb! s.engine)))
                   (let ((lvl2 (evaluate-memory-pressure-level u2 budget soft-p hard-p crit-p)))
                     (atomic-fxbox-set! %gov-level lvl2 (memory-order release))
-                    lvl2)))))))))))
+                    lvl2))))))))))))
 
 (def (memory-governor-metrics (st : server-state))
   (using (s st :- server-state)

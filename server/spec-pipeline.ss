@@ -215,7 +215,9 @@
       (req-push-event! req (cons 'done payload)))
     (void)))
 
-(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean))
+(def (sweep-expired-sessions! (st : server-state)
+                              (force-all? : :boolean)
+                              (clear-lineage? : :boolean := #t))
   => :void
   (using (s st :- server-state)
     (let ((now (now-ms))
@@ -233,7 +235,7 @@
         to-del)
       (sweep-global-spines! s now force-all?)
       (sweep-subblock-prompt-cache! force-all? now)
-      (when force-all?
+      (when (and force-all? clear-lineage?)
         (clear-lineage-pool!))
       (when (and (or force-all?
                      (and (fx= (hash-length s.session-seqs) 0)

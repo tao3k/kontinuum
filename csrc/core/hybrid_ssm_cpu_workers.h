@@ -26,6 +26,7 @@ typedef struct {
     uint32_t                            n_ch_tiles;
     float                              *ring_layer_base;
     size_t                              ring_row_stride_f32;
+    int                                 ring_skip_tail;
 } ssm_conv_task_ctx_t;
 
 static inline float *cpu_ssm_slot_ptr(const kont_model_t *m, const kont_seq_t *seq,
@@ -121,7 +122,8 @@ static void ssm_conv_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32
                 qkv_act[c] = ssm_det_silu_f32(acc);
             }
 
-            if (ctx->ring_layer_base && hist_taps > 0u) {
+            if (ctx->ring_layer_base && hist_taps > 0u &&
+                (!ctx->ring_skip_tail || (idx + 1u < c_end))) {
                 float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 +
                               (size_t)c0 * hist_taps;
                 memcpy(rdst, local_conv, (size_t)len * hist_taps * sizeof(float));
@@ -228,6 +230,7 @@ typedef struct {
     int                                 force_scalar;
     float                              *ring_layer_base;
     size_t                              ring_row_stride_f32;
+    int                                 ring_skip_tail;
 } ssm_deltanet_task_ctx_t;
 
 static void load_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
@@ -331,7 +334,7 @@ static void ssm_deltanet_worker(void *raw, uint32_t worker_id, uint32_t t_lo, ui
                 oh[j] = raw_o[j] * inv_rms * lw->ssm_norm_w[j] * ssm_det_silu_f32(zh[j]);
             }
 
-            if (ctx->ring_layer_base) {
+            if (ctx->ring_layer_base && (!ctx->ring_skip_tail || (idx + 1u < c_end))) {
                 float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 + head_off_f32;
                 memcpy(rdst, Sh, head_elems * sizeof(float));
             }
