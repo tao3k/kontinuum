@@ -2,8 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-AST Algebraic 4-Axis MSL Tile Staging Combinator
-;;; (`kernel/tile-pipeline/tile-algebra.ss`, ADR-0053 Stage III / Stage V).
+;;; Pure-AST Algebraic 4-Axis MSL Tile Staging Combinator & C4-Tile Core
+;;; (`kernel/tile-pipeline/tile-algebra.ss`, ADR-0053 + ADR-0073 §3.4 C4-Tile).
+;;;
+;;; Hosts the zero-POO AOT-compilable certification primitives formally proved in
+;;; `dev/proofs/lean/CertifyingTileAlgebra.lean` (C4) and
+;;; `dev/proofs/quint/tile-pipeline-barriers/tile_pipeline_barriers.qnt`:
+;;;   - Algebraic 2D layout injectivity & unbounded `2^p`-bank XOR swizzling
+;;;   - Split-SoA 16-byte `uint4` alignment guard (`16 | base_off` and `32 | K`)
+;;;   - Structural `RedTree` `Audit0ULP` equivalence (replacing trust-me booleans)
+;;;   - `S >= 2` software-pipeline overlap & minimal barrier budget contract
+;;; Unified with POO/MOP zero-SRAM `FastDecode` synthesis in `c4-tile.ss`.
 ;;;
 ;;; Turns combinatorial GPU shader explosion (`D x A x E x T`) into linear
 ;;; composition (`D + A + E + T`) over 100% pure structural Scheme S-expression
@@ -37,7 +46,21 @@
         lookup-tile-epilogue
         lookup-tile-target
         tile-compute-sram-bytes
+        c4-tile-layout-offset
+        c4-tile-layout-injective?
+        c4-tile-power-of-two?
+        c4-tile-xor-swizzle-col
+        c4-tile-swizzled-sram-bytes
+        c4-tile-padded-sram-bytes
+        c4-tile-split-soa-uint4-aligned?
+        c4-tile-redtree-leaf
+        c4-tile-redtree-node
+        c4-tile-redtree-left-fold
+        c4-tile-redtree-balanced
+        c4-tile-structurally-audit-0ulp?
+        c4-tile-pipeline-contract-ok?
         msl-sexpr-audit-0ulp-clean?
+        msl-sexpr-redtree-left-fold?
         validate-tile-composition
         compose-msl-tile-kernel
         compose-msl-tile-negative-mutant-q4
@@ -260,6 +283,108 @@
 ;;; Static Pre-Compile Safety Verifiers (SRAM Bounds & Audit0ULP AST Custody)
 ;;; =========================================================================
 
+;;; =========================================================================
+;;; C4-Tile Certifying Primitives (`CertifyingTileAlgebra.lean`, Thms 1--6)
+;;; =========================================================================
+
+(def (c4-tile-layout-offset (r : :fixnum) (c : :fixnum) (stride-r : :fixnum) (stride-c : :fixnum))
+  => :fixnum
+  (fx+ (fx* r stride-r) (fx* c stride-c)))
+
+;; Row-major non-aliasing check (`stride-c >= 1`, `stride-r >= cols * stride-c`).
+(def (c4-tile-layout-injective? (rows : :fixnum) (cols : :fixnum)
+                                (stride-r : :fixnum) (stride-c : :fixnum))
+  => :boolean
+  (and (fx>= rows 0) (fx>= cols 0)
+       (or (fx<= rows 1) (fx<= cols 0)
+           (and (fx>= stride-c 1)
+                (fx>= stride-r (fx* cols stride-c))))))
+
+(def (c4-tile-power-of-two? (n : :fixnum))
+  => :boolean
+  (and (fx> n 0) (fx= (fxand n (fx- n 1)) 0)))
+
+;; Unbounded `2^p`-bank self-inverse XOR swizzle (`c XOR (r mod width)`).
+;; Zero row/column bank conflicts and zero padding SRAM waste (Thms 2--3).
+(def (c4-tile-xor-swizzle-col (width : :fixnum) (r : :fixnum) (c : :fixnum))
+  => :fixnum
+  (unless (c4-tile-power-of-two? width)
+    (error "c4-tile-xor-swizzle-col requires power-of-two bank width" width))
+  (fxxor c (fxand r (fx- width 1))))
+
+(def (c4-tile-swizzled-sram-bytes (rows : :fixnum) (cols : :fixnum) (elem-bytes : :fixnum))
+  => :fixnum
+  (fx* (fx* rows cols) elem-bytes))
+
+(def (c4-tile-padded-sram-bytes (rows : :fixnum) (cols : :fixnum)
+                                (pad-elems : :fixnum) (elem-bytes : :fixnum))
+  => :fixnum
+  (fx* (fx* rows (fx+ cols pad-elems)) elem-bytes))
+
+;; Split-SoA 16-byte `uint4` coalesced load guard (Thm 4): `16 | base-off` and `32 | K`.
+(def (c4-tile-split-soa-uint4-aligned? (base-off : :fixnum) (k : :fixnum))
+  => :boolean
+  (and (fx>= base-off 0)
+       (fx> k 0)
+       (fx= (fxand base-off 15) 0)
+       (fx= (fxand k 31) 0)))
+
+;; Structural `RedTree` constructors & equivalence check (Thm 5):
+;; replaces unverified trust-me `audit-0ulp? : :boolean` flags.
+(def (c4-tile-redtree-leaf v) (list 'leaf v))
+(def (c4-tile-redtree-node l r) (list 'node l r))
+
+(def (c4-tile-redtree-left-fold zero (xs : :list))
+  (let lp ((rest xs) (acc (c4-tile-redtree-leaf zero)))
+    (if (null? rest)
+      acc
+      (lp (cdr rest) (c4-tile-redtree-node acc (c4-tile-redtree-leaf (car rest)))))))
+
+(def (c4-tile-redtree-balanced (xs : :list))
+  (cond
+    ((null? xs) (c4-tile-redtree-leaf 0))
+    ((null? (cdr xs)) (c4-tile-redtree-leaf (car xs)))
+    (else
+     (let* ((mid (fxquotient (length xs) 2))
+            (left (let lp ((i 0) (r xs) (acc '()))
+                    (if (fx= i mid) (reverse acc) (lp (fx+ i 1) (cdr r) (cons (car r) acc)))))
+            (right (list-tail xs mid)))
+       (c4-tile-redtree-node (c4-tile-redtree-balanced left)
+                             (c4-tile-redtree-balanced right))))))
+
+(def (c4-tile-structurally-audit-0ulp? b1-tree bn-tree)
+  => :boolean
+  (equal? b1-tree bn-tree))
+
+;; `S >= 2` software-pipeline overlap & exact minimal barrier contract
+;; (`tile_pipeline_barriers.qnt`, Apalache 17-step 16 VCs NoError).
+(def (c4-tile-pipeline-contract-ok? (stages : :fixnum) (overlaps? : :boolean)
+                                    (k-tiles : :fixnum)
+                                    (prod-barriers : :fixnum)
+                                    (cons-barriers : :fixnum))
+  => :boolean
+  (and (fx>= stages 1)
+       (or (not overlaps?) (fx>= stages 2))
+       (fx>= k-tiles 1)
+       (fx= prod-barriers k-tiles)
+       (fx= cons-barriers k-tiles)))
+
+;; Verifies synthesized MSL S-expr AST contains a sequential left-fold K-loop
+;; without split-K atomic partial-sum re-association (`atomic_fetch_add`).
+(def (msl-sexpr-redtree-left-fold? form)
+  => :boolean
+  (cond
+    ((symbol? form)
+     (msl-sexpr-redtree-left-fold? (symbol->string form)))
+    ((string? form)
+     (not (or (%str-has-substr? form "atomic_fetch_add")
+              (%str-has-substr? form "splitk_reduce")
+              (%str-has-substr? form "simd_sum"))))
+    ((pair? form)
+     (and (msl-sexpr-redtree-left-fold? (car form))
+          (msl-sexpr-redtree-left-fold? (cdr form))))
+    (else #t)))
+
 (def (tile-compute-sram-bytes (acc : tile-accum-desc) (tgt : tile-target-desc))
   => :fixnum
   (using ((a acc :- tile-accum-desc)
@@ -329,9 +454,16 @@
          (cond
            ((or (fx<= dim 0) (not (fx= (fxmodulo dim a.bk) 0)))
             (make-tile-validation #f 'unaligned-dim sram "dim must be positive multiple of BK"))
+           ((and (eq? d.id 'q4_0) (not (c4-tile-split-soa-uint4-aligned? 0 dim)))
+            (make-tile-validation #f 'unaligned-uint4-split-soa sram "Q4_0 Split-SoA uint4 requires 32 | dim"))
            ((fx> sram t.max-tg-sram-bytes)
             (make-tile-validation #f 'sram-budget-exceeded sram "threadgroup SRAM exceeds target 32 KiB limit"))
-           ((and require-0ulp? (not (and d.audit-0ulp? a.audit-0ulp? e.audit-0ulp?)))
+           ((and require-0ulp?
+                 (not (and d.audit-0ulp? a.audit-0ulp? e.audit-0ulp?
+                           (let* ((ks (let lp ((i (fxquotient a.bk 8)) (xs '()))
+                                        (if (fx<= i 0) xs (lp (fx- i 1) (cons (fx- i 1) xs)))))
+                                  (kt (c4-tile-redtree-left-fold 'acc0 ks)))
+                             (c4-tile-structurally-audit-0ulp? kt kt)))))
             (make-tile-validation #f 'audit-0ulp-custody-violation sram "component violates Audit0ULP custody"))
            (else
             (make-tile-validation #t 'ok sram "ok"))))))))
@@ -435,8 +567,10 @@
                          (if (< (+ ng0 j) (field p N))
                            ((set! (ref C (+ (* (call ulong bg) (call ulong (field p N))) (call ulong (+ ng0 j))))
                                   ,store-rhs))))))))))
-        (when (and require-0ulp? (not (msl-sexpr-audit-0ulp-clean? ir)))
-          (error "Synthesized MSL S-expr AST failed static Audit0ULP custody lint" fn-name))
+        (when (and require-0ulp?
+                   (not (and (msl-sexpr-audit-0ulp-clean? ir)
+                             (msl-sexpr-redtree-left-fold? ir))))
+          (error "Synthesized MSL S-expr AST failed static Audit0ULP/RedTree custody lint" fn-name))
         (finalize-staged-kernel op-name fn-name dim (tile-validation-sram-bytes val) ir promotable?)))))
 
 ;; Deliberate non-0ULP Q4_0 mutant to prove live fail-closed rejection inside

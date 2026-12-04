@@ -10,7 +10,7 @@
 (import "./shader-bundle-core.ss"
         "./gemm-core-ast.ss"
         "./f16-gemm-ast.ss"
-        "./decode-fast-ast.ss"
+        "./c4-tile.ss"
         "./p3b-decode-ast.ss"
         "./q2t-core-ast.ss"
         "./q2t-core-amx-ast.ss"
@@ -32,7 +32,7 @@
   (assemble-metal-shader-bundle (emit-f16-gemm-kernels) #t '("#include <metal_simdgroup_matrix>")))
 
 (def (emit-decode-fast-bundle)
-  (assemble-metal-shader-bundle (emit-decode-fast-kernels) #t '("#include <metal_simdgroup_matrix>")))
+  (assemble-metal-shader-bundle (c4-tile-emit-decode-fast-kernels) #t '("#include <metal_simdgroup_matrix>")))
 
 (def (emit-p3b-decode-bundle)
   (assemble-metal-shader-bundle (emit-p3b-decode-kernels) #t '("#include <metal_simdgroup_matrix>")))

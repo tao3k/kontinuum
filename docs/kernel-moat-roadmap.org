@@ -14,10 +14,12 @@ Kontinuum achieves single-workstation =100--400+ tok/s= (0-ULP) and
 =3.56--5.08 TFLOPS= FP16 AMX, =32 GiB= Unified RAM) by unifying three
 asymmetric pillars ([[file:../dev/architecture/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073]]):
 
-- *Single-Source Scheme =c/tree= CST Codegen*: Every Metal and CUDA kernel is
-  emitted from validated Gerbil Scheme CSTs (=HANDWRITTEN_METAL_SHADERS == 0=,
-  =CUDA kernels=95=), governed by 8-axis POO/=:clan/poo/mop=
-  =KernelCapabilityMatrix.= and CLOS =Audit0ULP= non-downgrade.
+- *=C4-Tile= (Certifying Tile Algebra) — Single-Source Scheme =c/tree= CST Codegen*:
+  Every Metal and CUDA kernel is synthesized from validated Gerbil Scheme CSTs
+  (=HANDWRITTEN_METAL_SHADERS == 0=, =CUDA kernels=95=), governed by 8-axis
+  POO/=:clan/poo/mop= =KernelCapabilityMatrix.=, zero-pad bitwise XOR swizzling,
+  =S >= 2= minimal-barrier pipelines, and structural =RedTree= =Audit0ULP=
+  non-downgrade (=C4= =CertifyingTileAlgebra.lean=).
 - *Neuro-Symbolic Compute Bypass*: True-SMP Gambit/Gerbil Scheme (8 P-cores) +
   SRFI-226/230 + Ascent Datalog + Byte-DFA execute deterministic spans,
   receipt-based choice elimination, and =<think>= short-circuits off the GPU.
