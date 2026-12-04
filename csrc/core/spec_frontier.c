@@ -705,6 +705,23 @@ int32_t kont_engine_spec_tree_parent_verify_step(kont_engine_t *eng, kont_batch_
     }
     if (!kont_spec_tree_finalize(&tree) || cur_pos + tree.max_depth >= bc->max_seq_len) return -1;
 
+    /* Stage XXI-4 (Lean Thm 3): linear-chain fast path (`parent[i]==i-1`, Stride-S=4 sparse ring). */
+    if (n_nodes >= 2u && tree.max_depth == n_nodes - 1u) {
+        int is_linear = 1;
+        for (uint32_t i = 1u; i < n_nodes; ++i)
+            if (tree.parent[i] != (int32_t)(i - 1u)) { is_linear = 0; break; }
+        if (is_linear) {
+            int32_t acc = kont_engine_spec_verify_step(
+                eng, bc, seq, cur_pos, tree.token[0], tree.token + 1u, n_nodes - 1u,
+                mask, deterministic_gemm, out_accepted_tokens);
+            if (acc >= 1) {
+                if (out_winning_node) *out_winning_node = acc - 1;
+                if (out_linear_branch0_accepted) *out_linear_branch0_accepted = (uint32_t)acc;
+            }
+            return acc;
+        }
+    }
+
     const int32_t bid = kont_engine_backend_id(eng);
     /* Stage XXI-3 (BUG H root-cause closure): zero-clone depth-parallel parent-indexed
      * SSM tree natively supports F32 (all d_k/d_v on CPU+Metal) AND F16/Q8_0 (modes 1..2)

@@ -43,6 +43,13 @@
       float *pp = (probs_f32 == ___FAL) ? NULL : ___CAST(float *, ___BODY_AS(probs_f32, ___tF32VECTOR));
       return kont_engine_row_topk_tokens(eng, row, k, ip, pp);
     }"
+    "static int32_t kont_model_mtp_propose_s32_shim(const kont_model_t *m, ___SCMOBJ last_hid_f32, int32_t root_tok, uint32_t max_steps, int32_t eos_id, ___SCMOBJ out_s32) {
+      if (!m || out_s32 == ___FAL) return 0;
+      uint32_t cap = (uint32_t)___INT(___S32VECTORLENGTH(out_s32));
+      uint32_t steps = (max_steps < cap) ? max_steps : cap;
+      const float *hid = (last_hid_f32 == ___FAL) ? NULL : ___CAST(const float *, ___BODY_AS(last_hid_f32, ___tF32VECTOR));
+      return kont_model_mtp_propose_tokens(m, hid, root_tok, steps, eos_id, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)));
+    }"
     "static int32_t kont_engine_mixed_depth_batch_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, ___SCMOBJ pins_u32, uint32_t def_tp, float mg_th, float pr_th, int32_t det, ___SCMOBJ out_s32, ___SCMOBJ used_u32, ___SCMOBJ mg_f32) {
       const uint32_t *pins = (pins_u32 == ___FAL) ? NULL : ___CAST(const uint32_t *, ___BODY_AS(pins_u32, ___tU32VECTOR));
       uint32_t *used = (used_u32 == ___FAL) ? NULL : ___CAST(uint32_t *, ___BODY_AS(used_u32, ___tU32VECTOR));
@@ -82,6 +89,8 @@
     (c-kont-engine-reclaim-idle-gpu-mem (kont_engine_t*) void "kont_engine_reclaim_idle_gpu_mem")
     ;; Wave B2/B3: Looped Self-Speculation, Dynamic Recurrent Depth & Q2T mmap Sidecar
     (c-kont-model-has-mtp-head          (kont_model_t*) unsigned-int32 "kont_model_has_mtp_head")
+    (c-kont-model-attach-synthetic-mtp-head (kont_model_t* unsigned-int64) int32 "kont_model_attach_synthetic_mtp_head")
+    (c-kont-model-mtp-propose-s32       (kont_model_t* scheme-object int32 unsigned-int32 int32 scheme-object) int32 "kont_model_mtp_propose_s32_shim")
     (c-kont-model-loop-core-start       (kont_model_t*) unsigned-int32 "kont_model_loop_core_start")
     (c-kont-model-loop-core-end         (kont_model_t*) unsigned-int32 "kont_model_loop_core_end")
     (c-kont-engine-row-confidence-f32   (kont_engine_t* unsigned-int32 scheme-object) int32 "kont_engine_row_confidence_f32_shim")

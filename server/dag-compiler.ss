@@ -20,6 +20,7 @@
 (export model->dag-arch-kind
         install-lowered-dag-on-engine!
         install-compiled-plan-on-engine!
+        install-private-engine-dag!
         compile-and-install-model-plan!
         install-server-dag!
         hotswap-server-dag!
@@ -145,6 +146,33 @@
              backend plan-ak audit? nlayers))
     (set! *active-server-plan* plan)
     plan))
+
+;;; Install a private Compute DAG + Plan Bytecode onto an auxiliary engine
+;;; (e.g. `ExternalTinyDraft`) without mutating global server DAG telemetry.
+(def (install-private-engine-dag! engine model (audit? : :boolean)
+                                  (regime : :symbol := 'decode)
+                                  (b-ridge : :fixnum := 16))
+  => :boolean
+  (let* ((backend (c-kont-engine-backend-name engine))
+         (nlayers (c-kont-model-n-layers model))
+         (eff-r   (if (fx> b-ridge 0) b-ridge 16))
+         (ov      (model-memory-dag-overrides model audit?))
+         (dag     (compile-scheme-dag backend audit? eff-r 1 regime
+                                      (model->dag-arch-kind model)
+                                      nlayers #f ov)))
+    (if (not (install-lowered-dag-on-engine! engine dag))
+      #f
+      (let* ((sk      (c-kont-model-state-kind model))
+             (qk?     (not (fx= (c-kont-model-has-qk-norm model) 0)))
+             (dsa?    (and (fx= sk 1) (fx>= (c-kont-model-mla-sparse-topk-blocks model) 2)))
+             (base-ak (model->dag-arch-kind model))
+             (plan-ak (cond (dsa? 'mla-dsa-moe)
+                            ((and (eq? base-ak 'gqa-dense) qk?) 'gqa-qknorm)
+                            (else base-ak)))
+             (norm-be (normalize-dag-backend backend))
+             (lkinds  (model->plan-layer-kinds model nlayers))
+             (plan    (compile-plan-bytecode plan-ak nlayers norm-be audit? regime 1 qk? lkinds)))
+        (install-compiled-plan-on-engine! engine plan)))))
 
 ;;; Derive model-driven memory/state DAG overrides so `/health` and Metal hot loops
 ;;; stay synchronized with `weight_mem_mode` and `ssm_state_mode` across repairs.

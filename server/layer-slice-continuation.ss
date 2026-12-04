@@ -518,33 +518,33 @@
           (cond
             ((and (list? cuts) (pair? cuts))
              (let ((nl (c-kont-model-n-layers model)))
-               (lambda (payload ek)
-                 (let ((ran (execute-live-sliced-wave!
-                              (vector-ref payload 0)
-                              (vector-ref payload 1)
-                              nl
-                              cuts
-                              (:- (vector-ref payload 2) :fixnum)
-                              (:- (vector-ref payload 3) :fixnum)
-                              (:- (vector-ref payload 4) :symbol))))
-                   (smp-exec-resume-effect! ek ran)))))
+               (smp-exec-tail-handler
+                 (lambda (payload)
+                   (execute-live-sliced-wave!
+                     (vector-ref payload 0)
+                     (vector-ref payload 1)
+                     nl
+                     cuts
+                     (:- (vector-ref payload 2) :fixnum)
+                     (:- (vector-ref payload 3) :fixnum)
+                     (:- (vector-ref payload 4) :symbol))))))
             ((and await-fn (fx> (c-kont-engine-supports-async-pipeline eng) 0))
-             (lambda (payload ek)
-               (let* ((e   (vector-ref payload 0))
-                      (bc  (vector-ref payload 1))
-                      (det (:- (vector-ref payload 2) :fixnum))
-                      (lm  (:- (vector-ref payload 3) :fixnum))
-                      (tkt (c-kont-engine-batch-submit-async e bc det lm))
-                      (ran (if tkt (await-fn tkt bc) -1)))
-                 (smp-exec-resume-effect! ek ran))))
+             (smp-exec-tail-handler
+               (lambda (payload)
+                 (let* ((e   (vector-ref payload 0))
+                        (bc  (vector-ref payload 1))
+                        (det (:- (vector-ref payload 2) :fixnum))
+                        (lm  (:- (vector-ref payload 3) :fixnum))
+                        (tkt (c-kont-engine-batch-submit-async e bc det lm)))
+                   (if tkt (await-fn tkt bc) -1)))))
             (else
-             (lambda (payload ek)
-               (let ((ran (c-kont-engine-batch-exec
-                            (vector-ref payload 0)
-                            (vector-ref payload 1)
-                            (:- (vector-ref payload 2) :fixnum)
-                            (:- (vector-ref payload 3) :fixnum))))
-                 (smp-exec-resume-effect! ek ran)))))))
+             (smp-exec-tail-handler
+               (lambda (payload)
+                 (c-kont-engine-batch-exec
+                   (vector-ref payload 0)
+                   (vector-ref payload 1)
+                   (:- (vector-ref payload 2) :fixnum)
+                   (:- (vector-ref payload 3) :fixnum))))))))
     (make-effect-handler-table (cons 'exec-batch exec-fn))))
 
 ;;; Perform a batch execution through the active `'exec-batch` algebraic effect

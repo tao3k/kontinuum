@@ -432,9 +432,9 @@
                                         (with-effect-handlers
                                           (make-effect-handler-table
                                             (cons 'tree-branch-repair
-                                                  (lambda (abort-info ek)
-                                                    (abort-effect-k! ek)
-                                                    (rewind-branch-isolated! s b root-ckpt max-repairs abort-info))))
+                                                  (make-abort-effect-handler
+                                                    (lambda (abort-info)
+                                                      (rewind-branch-isolated! s b root-ckpt max-repairs abort-info)))))
                                           (lambda ()
                                             (cond
                                              ((fx< out-tok 0)

@@ -85,6 +85,86 @@ int32_t kont_model_attach_synthetic_mtp_head(kont_model_t *model, uint64_t seed)
     return 1;
 }
 
+static int mtp_resolve_vocab_mat(const kont_model_t *m, int is_lm,
+                                 const float **out_f32, kont_weight_tensor_t *out_wt) {
+    memset(out_wt, 0, sizeof(*out_wt));
+    *out_f32 = NULL;
+    const kont_weight_tensor_t *sw = is_lm ? &m->wt_lm_head : &m->wt_tok_embed;
+    if (sw->data) { *out_wt = *sw; return 1; }
+    const float *f32 = is_lm ? m->lm_head : m->tok_embed;
+    if (f32) { *out_f32 = f32; return 1; }
+    const uint16_t *f16 = is_lm ? m->lm_head_f16 : m->tok_embed_f16;
+    if (f16) { out_wt->dtype = KONT_DTYPE_F16; out_wt->data = f16; out_wt->rows = m->vocab_size; out_wt->cols = m->hidden_dim; return 1; }
+    const uint8_t *q4 = is_lm ? m->lm_head_q4 : m->tok_embed_q4;
+    if (q4) { out_wt->dtype = KONT_DTYPE_Q4_0; out_wt->data = q4; out_wt->rows = m->vocab_size; out_wt->cols = m->hidden_dim; return 1; }
+    return 0;
+}
+
+int32_t kont_model_mtp_propose_tokens(const kont_model_t *m, const float *last_hidden,
+                                      int32_t root_tok, uint32_t max_steps,
+                                      int32_t eos_id, int32_t *out_tokens) {
+    /* Fail-closed shape/vocab guard (Step4AdaptiveDraftLinearFastpathAndMtp.lean Thm 5). */
+    if (!m || !out_tokens || max_steps == 0u) return 0;
+    const struct kont_mtp_head *mh = m->mtp_head;
+    const uint32_t H = m->hidden_dim, V = m->vocab_size;
+    if (!mh || !mh->wt_fc.data || H == 0u || V == 0u ||
+        mh->hidden_dim != H || mh->wt_fc.rows != H || mh->wt_fc.cols != 2u * H ||
+        root_tok < 0 || (uint32_t)root_tok >= V) {
+        return 0;
+    }
+    const float *emb_f32 = NULL, *lm_f32 = NULL;
+    kont_weight_tensor_t emb_wt, lm_wt;
+    if (!mtp_resolve_vocab_mat(m, 0, &emb_f32, &emb_wt)) return 0;
+    if (!mtp_resolve_vocab_mat(m, 1, &lm_f32, &lm_wt)) {
+        if (m->tie_word_embeddings) { lm_f32 = emb_f32; lm_wt = emb_wt; }
+        else return 0;
+    }
+    const uint32_t steps = (max_steps > 8u) ? 8u : max_steps;
+    const float eps = (m->rms_eps > 0.0f) ? m->rms_eps : 1e-6f;
+    float *buf = (float *)malloc(((size_t)5u * H + (size_t)V) * sizeof(float));
+    if (!buf) return 0;
+    float *cur_hid = buf;
+    float *emb_row = cur_hid + H;
+    float *cat_in  = emb_row + H; /* [2*H]: [norm(emb) | norm(hid)] */
+    float *proj    = cat_in + 2u * H;
+    float *logits  = proj + H;
+
+    if (last_hidden) {
+        memcpy(cur_hid, last_hidden, (size_t)H * sizeof(float));
+    } else if (emb_wt.data) {
+        kont_cpu_dequant_wt_row(&emb_wt, (uint32_t)root_tok, cur_hid, H);
+    } else {
+        memcpy(cur_hid, emb_f32 + (size_t)root_tok * H, (size_t)H * sizeof(float));
+    }
+
+    int32_t produced = 0;
+    int32_t cur_tok = root_tok;
+    for (uint32_t s = 0u; s < steps; ++s) {
+        if (emb_wt.data) kont_cpu_dequant_wt_row(&emb_wt, (uint32_t)cur_tok, emb_row, H);
+        else memcpy(emb_row, emb_f32 + (size_t)cur_tok * H, (size_t)H * sizeof(float));
+        if (mh->pre_fc_norm_emb) kont_mla_det_rmsnorm_f32(emb_row, mh->pre_fc_norm_emb, cat_in, H, eps);
+        else memcpy(cat_in, emb_row, (size_t)H * sizeof(float));
+        if (mh->pre_fc_norm_hid) kont_mla_det_rmsnorm_f32(cur_hid, mh->pre_fc_norm_hid, cat_in + H, H, eps);
+        else memcpy(cat_in + H, cur_hid, (size_t)H * sizeof(float));
+        kont_cpu_gemm_nt_weight_slice(proj, cat_in, NULL, &mh->wt_fc, 0u, 1u, H, 2u * H);
+        memcpy(cur_hid, proj, (size_t)H * sizeof(float));
+        if (mh->final_norm) kont_mla_det_rmsnorm_f32(proj, mh->final_norm, emb_row, H, eps);
+        else memcpy(emb_row, proj, (size_t)H * sizeof(float));
+        kont_cpu_gemm_nt_weight_slice(logits, emb_row, lm_f32, &lm_wt, 0u, 1u, V, H);
+        int32_t best_id = 0;
+        float best_v = -FLT_MAX;
+        for (uint32_t v = 0u; v < V; ++v) {
+            float lv = logits[v];
+            if (lv == lv && lv > best_v) { best_v = lv; best_id = (int32_t)v; }
+        }
+        if (eos_id >= 0 && best_id == eos_id) break;
+        out_tokens[produced++] = best_id;
+        cur_tok = best_id;
+    }
+    free(buf);
+    return produced;
+}
+
 /* =========================================================================
  * 2. Exact Logits-Row Confidence Oracle (Top-1 Prob, Margin, Shannon Entropy)
  * ========================================================================= */

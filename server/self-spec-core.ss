@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-tree-actors
         :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation)
@@ -351,7 +352,7 @@
         ;; (`LineageSuffix` -> `ExternalTinyDraft`/`MTPHead` -> cold `SelfSpecTopKTree`)
         ;; replacing the legacy Lineage-only cold stub, with exact draft count (BUG E fix).
         (let ((max-w (fxmin 7 (fxmax 0 (fxmin %self-spec-window rem-cap)))))
-          (let-values (((f nb exact-dr _prov-id)
+          (let-values (((f nb exact-dr prov-id)
                         (draft-provider-propose-frontier! st req cur-pos max-w eos det 3)))
             (let* ((max-d (spec-tree-finalize! f))
                    (_ (try-perform! 'spec-tree-ready (cons nb max-d) (lambda () #f)))
@@ -381,6 +382,12 @@
                     (let ((hits (fxmax 0 (fx- acc 1))))
                       ;; BUG E fix: record exact proposed draft node count (`0` on root-only).
                       (record-self-spec-req-stats! st exact-dr hits acc)
+                      (when (external-draft-active?)
+                        (record-external-draft-feedback!
+                          r.id
+                          (if (eq? prov-id 'external-tiny-draft) exact-dr 0)
+                          (if (eq? prov-id 'external-tiny-draft) hits 0)
+                          ms))
                       (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
                         (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
                         (when (eq? res 'continue) (maybe-publish-stream-chunk! r))

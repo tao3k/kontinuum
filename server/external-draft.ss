@@ -32,51 +32,103 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/lineage-pool
         :tao3k/kontinuum/server/spec-tree-actors
+        :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/draft-provider)
 
 (export external-draft-compatible?
         external-draft-active?
+        adaptive-draft-step
         attach-external-draft-model!
         attach-external-draft-handle!
+        record-external-draft-feedback!
         release-external-draft-req!
         shutdown-external-draft!
         external-draft-telemetry
         reset-external-draft-metrics!)
 
 (defstruct ext-draft-req
-  (seq                ;; kont_seq_t*
-   (cached : :vector) ;; cached token IDs written into `seq` at [0..len)
-   (len    : :fixnum))
+  (seq                          ;; kont_seq_t*
+   (cached          : :vector)  ;; cached token IDs written into `seq` at [0..len)
+   (len             : :fixnum)
+   (ewma-acc-bp     : :fixnum)  ;; 0..10000 acceptance EWMA (init 5000)
+   (cooldown        : :fixnum)  ;; remaining waves to skip (0..4)
+   (just-exited-cd? : :boolean) ;; #t once after cooldown decrements 1 -> 0
+   (draft-step-ms   : :flonum)  ;; EWMA ms per draft step
+   (target-wave-ms  : :flonum)  ;; EWMA ms per target verify wave
+   (last-drafted    : :fixnum)) ;; drafted nodes on most recent wave
   final: #t)
 
 (defstruct ext-draft-ctx
-  ((label     : :string)
-   model              ;; kont_model_t*
-   arena              ;; kont_arena_t*
-   engine             ;; kont_engine_t*
-   bctx               ;; kont_batch_ctx_t*
-   (owns-model? : :boolean)
-   (vocab-size  : :fixnum)
-   (eos-id      : :fixnum)
-   (tpb         : :fixnum)
-   (max-seq     : :fixnum)
-   (max-batch   : :fixnum)
-   (is-ssm?     : :boolean)
-   (branch-k    : :fixnum)
-   (det-gemm    : :fixnum)
+  ((label          : :string)
+   model                        ;; kont_model_t*
+   arena                        ;; kont_arena_t*
+   engine                       ;; kont_engine_t*
+   bctx                         ;; kont_batch_ctx_t*
+   (owns-model?    : :boolean)
+   (vocab-size     : :fixnum)
+   (eos-id         : :fixnum)
+   (tpb            : :fixnum)
+   (max-seq        : :fixnum)
+   (max-batch      : :fixnum)
+   (is-ssm?        : :boolean)
+   (branch-k       : :fixnum)
+   (det-gemm       : :fixnum)
+   (min-prob       : :flonum)   ;; per-step top-1 prob threshold (0.0 disables)
+   (adaptive?      : :boolean)  ;; cost-aware EWMA adaptive cooldown/probe
+   (dag-installed? : :boolean)  ;; private 'decode fast DAG installed on engine
    reqs)
   final: #t)
 
-(def *ed-mu*          (make-mutex 'kont-external-draft))
-(def *ed-ctx*         #f)
-(def *ed-active-flag* (make-atomic-fxbox 0))
-(def *ed-waves*       (make-atomic-fxbox 0))
-(def *ed-draft-steps* (make-atomic-fxbox 0))
-(def *ed-sync-toks*   (make-atomic-fxbox 0))
-(def *ed-lcp-reused*  (make-atomic-fxbox 0))
-(def *ed-rollbacks*   (make-atomic-fxbox 0))
-(def *ed-faults*      (make-atomic-fxbox 0))
-(def *ed-draft-us*    (make-atomic-fxbox 0))
+(def *ed-mu*             (make-mutex 'kont-external-draft))
+(def *ed-ctx*            #f)
+(def *ed-active-flag*    (make-atomic-fxbox 0))
+(def *ed-waves*          (make-atomic-fxbox 0))
+(def *ed-draft-steps*    (make-atomic-fxbox 0))
+(def *ed-sync-toks*      (make-atomic-fxbox 0))
+(def *ed-lcp-reused*     (make-atomic-fxbox 0))
+(def *ed-rollbacks*      (make-atomic-fxbox 0))
+(def *ed-early-stops*    (make-atomic-fxbox 0))
+(def *ed-cooldown-skips* (make-atomic-fxbox 0))
+(def *ed-probe-waves*    (make-atomic-fxbox 0))
+(def *ed-faults*         (make-atomic-fxbox 0))
+(def *ed-draft-us*       (make-atomic-fxbox 0))
+
+(def +ed-cooldown-max+ 4)
+(def +ed-probe-w+      2)
+
+;; Read once at attach time (strictly zero `getenv` inside hot decode loops).
+(def (%ed-env-min-prob) => :flonum
+  (let ((raw (getenv "KONTINUUM_DRAFT_MIN_PROB" #f)))
+    (if (and (string? raw) (fx> (string-length raw) 0))
+      (let ((n (string->number raw)))
+        (if (and (real? n) (>= n 0.0))
+          (let ((f (exact->inexact n)))
+            (if (flonum? f)
+              (if (> f 0.99) 0.99 f)
+              0.35))
+          0.35))
+      0.35)))
+
+(def (%ed-env-adaptive?) => :boolean
+  (let ((raw (getenv "KONTINUUM_DRAFT_ADAPTIVE" #f)))
+    (not (and (string? raw)
+              (or (string=? raw "0")
+                  (string=? raw "false")
+                  (string=? raw "off")
+                  (string=? raw "no"))))))
+
+;; Lean Thm 1 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`):
+;; Cost-aware adaptive draft window & bounded cooldown recovery probe.
+(def (adaptive-draft-step (max-w : :fixnum) (probe-w : :fixnum) (cooldown-max : :fixnum)
+                          (cooldown : :fixnum) (acc-bp : :fixnum) (cost-bp : :fixnum)
+                          (just-exited? : :boolean))
+  (cond
+    ((fx<= max-w 0) (values 0 0))
+    ((fx> cooldown 0) (values 0 (fx- cooldown 1)))
+    (just-exited? (values (fxmin (fxmax 1 probe-w) max-w) 0))
+    ((fx< acc-bp cost-bp) (values 0 (fxmax 1 cooldown-max)))
+    ((fx>= acc-bp (fx+ cost-bp 2500)) (values max-w 0))
+    (else (values (fxmin (fxmax 1 (fxquotient max-w 2)) max-w) 0))))
 
 ;; Lean Thm 1 fail-closed compatibility predicate.
 (def (external-draft-compatible? (target-vocab : :fixnum) (draft-vocab : :fixnum)
@@ -97,6 +149,9 @@
   (atomic-fxbox-set! *ed-sync-toks* 0 (memory-order release))
   (atomic-fxbox-set! *ed-lcp-reused* 0 (memory-order release))
   (atomic-fxbox-set! *ed-rollbacks* 0 (memory-order release))
+  (atomic-fxbox-set! *ed-early-stops* 0 (memory-order release))
+  (atomic-fxbox-set! *ed-cooldown-skips* 0 (memory-order release))
+  (atomic-fxbox-set! *ed-probe-waves* 0 (memory-order release))
   (atomic-fxbox-set! *ed-faults* 0 (memory-order release))
   (atomic-fxbox-set! *ed-draft-us* 0 (memory-order release))
   (void))
@@ -186,6 +241,9 @@
               #f)))))))
 
 ;; Propose `K=1` linear greedy chain directly into `f` (zero fork on attention drafts!).
+;; When `e.min-prob > 0.0`, reads exact top-1 softmax probability (`want_l=3` is free on Metal)
+;; and early-stops at the first step where `p1 < e.min-prob` (Lean Thm 2 `confStopLen`).
+;; Returns `(values n-branches added steps-executed first-stopped-p1-bp)`.
 (def (%ed-propose-linear! (ec : ext-draft-ctx) (dr : ext-draft-req)
                           (cur-pos : :fixnum) (root-tok : :fixnum)
                           (w-req : :fixnum) (eos : :fixnum) (f : spec-tree-frontier))
@@ -193,9 +251,13 @@
           (d dr :- ext-draft-req))
     (let ((work-seq (if e.is-ssm? (c-kont-seq-fork d.seq) d.seq))
           (own-fork? e.is-ssm?)
-          (added 0))
+          (gate? (> e.min-prob 0.0))
+          (conf-f32 (if (> e.min-prob 0.0) (make-f32vector 4 0.0) #f))
+          (added 0)
+          (steps-run 0)
+          (stop0-bp -1))
       (if (not work-seq)
-        (values 0 0)
+        (values 0 0 0 -1)
         (dynamic-wind
           void
           (lambda ()
@@ -204,19 +266,30 @@
                 (when (and (fx< step w-req) (fx< pos e.max-seq))
                   (c-kont-batch-reset e.bctx)
                   (when (and (fx>= (c-kont-batch-push-unmasked e.bctx work-seq pos tok) 0)
-                             (fx= (c-kont-engine-batch-exec e.engine e.bctx e.det-gemm 1) 1))
+                             (fx= (c-kont-engine-batch-exec e.engine e.bctx e.det-gemm (if gate? 3 1)) 1))
+                    (set! steps-run (fx+ steps-run 1))
                     (atomic-fxbox-fetch-add! *ed-draft-steps* 1 (memory-order relaxed))
                     (unless own-fork?
                       (%ed-ensure-cap! dr (fx+ pos 1))
                       (vector-set! d.cached pos tok)
                       (set! d.len (fx+ pos 1)))
-                    (let ((nt (c-kont-batch-result-token e.bctx 0)))
-                      (when (and (fx>= nt 0) (or (fx< eos 0) (not (fx= nt eos))))
-                        (let ((nid (spec-tree-atomic-append! f par nt)))
-                          (when (fx> nid 0)
-                            (set! added (fx+ added 1))
-                            (lp (fx+ step 1) nt nid)))))))))
-            (values (if (fx> added 0) 1 0) added))
+                    (let* ((nt (c-kont-batch-result-token e.bctx 0))
+                           (p1 (if (and gate?
+                                        (fx= (c-kont-engine-row-confidence-f32 e.engine 0 conf-f32) 1))
+                                 (f32vector-ref conf-f32 1)
+                                 1.0)))
+                      (if (and gate? (< p1 e.min-prob))
+                        (begin
+                          (atomic-fxbox-fetch-add! *ed-early-stops* 1 (memory-order relaxed))
+                          (when (fx= step 0)
+                            (set! stop0-bp
+                              (fxmin 10000 (fxmax 0 (inexact->exact (round (* p1 10000.0))))))))
+                        (when (and (fx>= nt 0) (or (fx< eos 0) (not (fx= nt eos))))
+                          (let ((nid (spec-tree-atomic-append! f par nt)))
+                            (when (fx> nid 0)
+                              (set! added (fx+ added 1))
+                              (lp (fx+ step 1) nt nid))))))))))
+            (values (if (fx> added 0) 1 0) added steps-run stop0-bp))
           (lambda ()
             (when own-fork? (c-kont-seq-release-all work-seq))))))))
 
@@ -339,30 +412,72 @@
                                       (let* ((mb (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))
                                              (sq (c-kont-seq-create e.arena mb)))
                                         (and sq
-                                             (let ((nd (make-ext-draft-req sq (make-vector (fxmax 64 (fx+ cur-pos 16)) 0) 0)))
+                                             (let ((nd (make-ext-draft-req
+                                                         sq
+                                                         (make-vector (fxmax 64 (fx+ cur-pos 16)) 0)
+                                                         0
+                                                         5000 0 #f 5.0 30.0 0)))
                                                (hash-put! e.reqs rid nd)
                                                nd))))))
                         (if (not dr)
                           (begin
                             (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
                             (values 0 0))
-                          (if (not (%ed-sync-req! ec (:- dr ext-draft-req) hbuf cur-pos))
-                            (begin
-                              (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
-                              (values 0 0))
-                            (let* ((eos (c-kont-tok-eos-id s.tok))
-                                   (k-eff (fxmax 1 (fxmin e.branch-k (fxmin 4 max-b))))
-                                   (w-eff (fxmin max-w (fxmax 0 (fx- e.max-seq cur-pos)))))
-                              (let-values (((nb added)
-                                            (if (fx= k-eff 1)
-                                              (%ed-propose-linear! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff eos f)
-                                              (%ed-propose-topk-tree! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff k-eff eos f))))
-                                (when (fx> added 0)
-                                  (atomic-fxbox-fetch-add! *ed-waves* 1 (memory-order relaxed)))
-                                (atomic-fxbox-fetch-add! *ed-draft-us*
-                                  (inexact->exact (round (* (- (now-s) t0) 1000000.0)))
-                                  (memory-order relaxed))
-                                (values nb added)))))))))))))
+                          (using (d dr :- ext-draft-req)
+                            (let* ((w-cap (fxmin max-w (fxmax 0 (fx- e.max-seq cur-pos))))
+                                   (cost-bp (fxmax 800
+                                              (fxmin 8500
+                                                (inexact->exact
+                                                  (round (/ (* 10000.0 d.draft-step-ms)
+                                                            (max 1.0 d.target-wave-ms)))))))
+                                   (was-probe? (and e.adaptive? (fx= d.cooldown 0) d.just-exited-cd?))
+                                   (prev-cd d.cooldown))
+                              (let-values (((w-eff next-cd)
+                                            (if e.adaptive?
+                                              (adaptive-draft-step
+                                                w-cap +ed-probe-w+ +ed-cooldown-max+
+                                                d.cooldown d.ewma-acc-bp cost-bp d.just-exited-cd?)
+                                              (values w-cap 0))))
+                                (set! d.cooldown next-cd)
+                                (set! d.just-exited-cd?
+                                  (and e.adaptive? (fx= prev-cd 1) (fx= next-cd 0)))
+                                (if (fx<= w-eff 0)
+                                  (begin
+                                    (set! d.last-drafted 0)
+                                    (atomic-fxbox-fetch-add! *ed-cooldown-skips* 1 (memory-order relaxed))
+                                    (values 0 0))
+                                  (begin
+                                    (when was-probe?
+                                      (atomic-fxbox-fetch-add! *ed-probe-waves* 1 (memory-order relaxed)))
+                                    (if (not (%ed-sync-req! ec (:- dr ext-draft-req) hbuf cur-pos))
+                                      (begin
+                                        (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
+                                        (values 0 0))
+                                      (let* ((eos (c-kont-tok-eos-id s.tok))
+                                             (k-eff (fxmax 1 (fxmin e.branch-k (fxmin 4 max-b))))
+                                             (td0 (now-s)))
+                                        (let-values (((nb added steps-run stop0-bp)
+                                                      (if (fx= k-eff 1)
+                                                        (%ed-propose-linear! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff eos f)
+                                                        (let-values (((nb2 a2)
+                                                                      (%ed-propose-topk-tree! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff k-eff eos f)))
+                                                          (values nb2 a2 (if (fx> a2 0) w-eff 1) -1)))))
+                                          (let ((step-elapsed-ms (* (- (now-s) td0) 1000.0)))
+                                            (when (and (fx> steps-run 0) (> step-elapsed-ms 0.0))
+                                              (let ((per-step (/ step-elapsed-ms (:- (exact->inexact steps-run) :flonum))))
+                                                (set! d.draft-step-ms (:- (+ (* 0.7 d.draft-step-ms) (* 0.3 per-step)) :flonum)))))
+                                          (when (fx>= stop0-bp 0)
+                                            ;; Step-0 confidence gate stopped before appending: reflect
+                                            ;; observed low p1 in EWMA so prose enters cooldown promptly.
+                                            (set! d.ewma-acc-bp
+                                              (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 stop0-bp)) 10)))
+                                          (set! d.last-drafted added)
+                                          (when (fx> added 0)
+                                            (atomic-fxbox-fetch-add! *ed-waves* 1 (memory-order relaxed)))
+                                          (atomic-fxbox-fetch-add! *ed-draft-us*
+                                            (inexact->exact (round (* (- (now-s) t0) 1000000.0)))
+                                            (memory-order relaxed))
+                                          (values nb added))))))))))))))))))
         (lambda ()
           (mutex-unlock! *ed-mu*))))))
 
@@ -398,12 +513,17 @@
             #f)
           (begin
             (shutdown-external-draft!)
-            (let ((ctx (make-ext-draft-ctx
-                         label draft-model arena eng bc owns-model?
-                         dv draft-eos tpb ms mb is-ssm?
-                         (fxmax 1 (fxmin 4 branch-k))
-                         (if (fx= det-gemm 0) 0 1)
-                         (make-hash-table))))
+            (let* ((eff-det (if (fx= det-gemm 0) 0 1))
+                   (dag-ok? (install-private-engine-dag! eng draft-model (fx= eff-det 1) 'decode 16))
+                   (ctx (make-ext-draft-ctx
+                          label draft-model arena eng bc owns-model?
+                          dv draft-eos tpb ms mb is-ssm?
+                          (fxmax 1 (fxmin 4 branch-k))
+                          eff-det
+                          (%ed-env-min-prob)
+                          (%ed-env-adaptive?)
+                          dag-ok?
+                          (make-hash-table))))
               (mutex-lock! *ed-mu*)
               (set! *ed-ctx* ctx)
               (atomic-fxbox-set! *ed-active-flag* 1 (memory-order release))
@@ -442,6 +562,27 @@
         (unless ok?
           (c-kont-model-destroy dm))
         ok?))))
+
+;; Record target verification acceptance & latency feedback for per-request adaptive control.
+(def (record-external-draft-feedback! (req-id : :string) (drafted : :fixnum)
+                                      (accepted : :fixnum) (verify-ms : :flonum))
+  => :void
+  (when (external-draft-active?)
+    (mutex-lock! *ed-mu*)
+    (let ((ec *ed-ctx*))
+      (when ec
+        (using (e ec :- ext-draft-ctx)
+          (let ((dr (hash-get e.reqs req-id)))
+            (when dr
+              (using (d dr :- ext-draft-req)
+                (when (> verify-ms 0.0)
+                  (set! d.target-wave-ms (:- (+ (* 0.7 d.target-wave-ms) (* 0.3 verify-ms)) :flonum)))
+                (when (fx> drafted 0)
+                  (let ((obs-bp (fxmin 10000 (fxmax 0 (fxquotient (fx* accepted 10000) drafted)))))
+                    (set! d.ewma-acc-bp
+                      (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 obs-bp)) 10))))))))))
+    (mutex-unlock! *ed-mu*))
+  (void))
 
 (def (release-external-draft-req! (req-id : :string)) => :void
   (when (external-draft-active?)
@@ -491,6 +632,9 @@
                       ("vocab_size"       e.vocab-size)
                       ("branch_k"         e.branch-k)
                       ("is_ssm"           e.is-ssm?)
+                      ("min_prob"         e.min-prob)
+                      ("adaptive"         e.adaptive?)
+                      ("dag_installed"    e.dag-installed?)
                       ("live_draft_seqs"  (hash-length e.reqs))
                       ("live_draft_slabs" (c-kont-arena-live-blocks e.arena))))
               (hash ("attached"         #f)
@@ -498,6 +642,9 @@
                     ("vocab_size"       0)
                     ("branch_k"         0)
                     ("is_ssm"           #f)
+                    ("min_prob"         0.0)
+                    ("adaptive"         #f)
+                    ("dag_installed"    #f)
                     ("live_draft_seqs"  0)
                     ("live_draft_slabs" 0)))))
     (mutex-unlock! *ed-mu*)
@@ -507,6 +654,9 @@
     (hash-put! h "sync_tokens" (atomic-fxbox-ref *ed-sync-toks* (memory-order acquire)))
     (hash-put! h "lcp_reused_tokens" (atomic-fxbox-ref *ed-lcp-reused* (memory-order acquire)))
     (hash-put! h "rollbacks" (atomic-fxbox-ref *ed-rollbacks* (memory-order acquire)))
+    (hash-put! h "early_stops" (atomic-fxbox-ref *ed-early-stops* (memory-order acquire)))
+    (hash-put! h "cooldown_skips" (atomic-fxbox-ref *ed-cooldown-skips* (memory-order acquire)))
+    (hash-put! h "probe_waves" (atomic-fxbox-ref *ed-probe-waves* (memory-order acquire)))
     (hash-put! h "faults" (atomic-fxbox-ref *ed-faults* (memory-order acquire)))
     (hash-put! h "draft_ms_total"
       (/ (exact->inexact (atomic-fxbox-ref *ed-draft-us* (memory-order acquire))) 1000.0))

@@ -362,9 +362,7 @@
   (with-effect-handlers
     (make-effect-handler-table
       (cons 'checkpoint-abort
-            (lambda (payload ek)
-              (abort-effect-k! ek)
-              (abort-handler payload))))
+            (make-abort-effect-handler abort-handler)))
     thunk
     'kont-unified-checkpoint))
 

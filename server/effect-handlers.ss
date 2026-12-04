@@ -27,6 +27,7 @@
         +EFFECT-K-ABORTED+
         (struct-out effect-continuation)
         (struct-out tail-effect-handler)
+        (struct-out abort-effect-handler)
         effect-continuation-state
         resume-effect-k!
         abort-effect-k!
@@ -84,6 +85,20 @@
   final: #t
   id: tao3k/kontinuum#tail-effect-handler)
 
+;; Stage XXI-4 (Lean Thm 6): Zero-capture abort-only handler wrapper `(fn payload) -> value`.
+;; Unwinds directly to its exact matching prompt token via private exception sentinel
+;; (zero `##continuation-capture` SMP stack heapification, exact outer dynamic scope).
+(defstruct abort-effect-handler
+  ((fn : :procedure))
+  final: #t
+  id: tao3k/kontinuum#abort-effect-handler)
+
+(defstruct %abort-effect-escape
+  (token
+   payload
+   (handler : abort-effect-handler))
+  final: #t)
+
 (def (effect-continuation-state (ek : effect-continuation)) => :fixnum
   (using (k ek :- effect-continuation)
     (fx-counter-ref k.guard)))
@@ -112,13 +127,14 @@
         #f))))
 
 (def (%valid-handler-entry x)
-  (if (or (tail-effect-handler? x) (procedure? x))
+  (if (or (tail-effect-handler? x) (abort-effect-handler? x) (procedure? x))
     x
-    (error "effect handler entry must be procedure or tail-effect-handler" x)))
+    (error "effect handler entry must be procedure, tail-effect-handler, or abort-effect-handler" x)))
 
 ;;; Build an O(1) `eq?` handler dispatch table from `(tag . handler-fn)` pairs.
-;;; Each entry is either `(lambda (payload ek) ...)` (full delimited continuation)
-;;; or `(make-tail-effect-handler (lambda (payload) ...))` (zero-capture tail fast path).
+;;; Each entry is `(lambda (payload ek) ...)` (full delimited continuation),
+;;; `(make-tail-effect-handler (lambda (payload) ...))` (zero-capture tail fast path),
+;;; or `(make-abort-effect-handler (lambda (payload) ...))` (zero-capture abort fast path).
 (def (make-effect-handler-table . bindings)
   (let ((ht (make-hash-table-eq)))
     (for-each
@@ -137,14 +153,21 @@
       bindings)
     ht))
 
-(def (%table-all-tail? (ht :~ hash-table?)) => :boolean
-  (let ((ok? #t))
+;; Returns 'tail (all tail-effect-handler), 'fast-abort (tail + abort only), or 'full.
+(def (%table-dispatch-kind (ht :~ hash-table?)) => :symbol
+  (let ((has-abort? #f)
+        (has-full? #f))
     (hash-for-each
       (lambda (_k v)
-        (unless (tail-effect-handler? v)
-          (set! ok? #f)))
+        (cond
+         ((tail-effect-handler? v) (void))
+         ((abort-effect-handler? v) (set! has-abort? #t))
+         (else (set! has-full? #t))))
       ht)
-    ok?))
+    (cond
+     (has-full? 'full)
+     (has-abort? 'fast-abort)
+     (else 'tail))))
 
 (def (%lookup-effect-frame (tag : :symbol))
   (let lp ((frames (%active-effect-stack)))
@@ -154,7 +177,7 @@
              (tok   (vector-ref frame 0))
              (ht    (vector-ref frame 1))
              (fn    (hash-get ht tag)))
-        (if (or (tail-effect-handler? fn) (procedure? fn))
+        (if (or (tail-effect-handler? fn) (abort-effect-handler? fn) (procedure? fn))
           (values tok fn (cdr frames))
           (lp (cdr frames)))))))
 
@@ -165,37 +188,69 @@
     (fx-counter-add! %effect-resumes 1)
     res))
 
+(def (%invoke-abort-handler tok (ah : abort-effect-handler) payload)
+  (fx-counter-add! %effect-dispatches 1)
+  (raise (make-%abort-effect-escape tok payload ah)))
+
 (def (effect-handler-installed? (tag : :symbol)) => :boolean
   (let-values (((_tok fn _outer) (%lookup-effect-frame tag)))
     (and fn #t)))
 
 ;;; Install a deep algebraic effect handler boundary backed by SRFI-226
-;;; `call-with-control-prompt` (or zero-capture parameterize when all handlers
-;;; in `handler-table` are `tail-effect-handler` entries).
+;;; `call-with-control-prompt`, or zero-capture `parameterize` / token-scoped
+;;; escape when all handlers in `handler-table` are tail/abort entries.
 (def (with-effect-handlers (handler-table :~ hash-table?)
                            (thunk : :procedure)
                            (prompt-name : :symbol := 'kont-effect-prompt))
   (fx-counter-add! %effect-prompts-installed 1)
-  (if (%table-all-tail? handler-table)
-    (parameterize ((%active-effect-stack
-                     (cons (vector #f handler-table) (%active-effect-stack))))
-      (thunk))
-    (let ((token (make-prompt-token prompt-name)))
-      (call-with-control-prompt
-        token
-        (lambda ()
-          (parameterize ((%active-effect-stack
-                           (cons (vector token handler-table) (%active-effect-stack))))
-            (thunk)))
-        (lambda (eff-vec)
-          (let ((payload (vector-ref eff-vec 1))
-                (k       (:- (vector-ref eff-vec 2) :procedure))
-                (handler (:- (vector-ref eff-vec 3) :procedure)))
-            (fx-counter-add! %effect-dispatches 1)
-            (handler payload
-                     (make-effect-continuation
-                       (make-fx-counter +EFFECT-K-PENDING+)
-                       k))))))))
+  (let ((kind (%table-dispatch-kind handler-table)))
+    (cond
+     ((eq? kind 'tail)
+      (parameterize ((%active-effect-stack
+                       (cons (vector #f handler-table) (%active-effect-stack))))
+        (thunk)))
+     ((eq? kind 'fast-abort)
+      (let ((abort-tok (cons 'abort-prompt prompt-name)))
+        (with-catch
+          (lambda (ex)
+            (if (and (%abort-effect-escape? ex)
+                     (eq? (%abort-effect-escape-token ex) abort-tok))
+              (begin
+                (fx-counter-add! %effect-aborts 1)
+                ((abort-effect-handler-fn (%abort-effect-escape-handler ex))
+                 (%abort-effect-escape-payload ex)))
+              (raise ex)))
+          (lambda ()
+            (parameterize ((%active-effect-stack
+                             (cons (vector abort-tok handler-table) (%active-effect-stack))))
+              (thunk))))))
+     (else
+      (let ((token (make-prompt-token prompt-name)))
+        (with-catch
+          (lambda (ex)
+            (if (and (%abort-effect-escape? ex)
+                     (eq? (%abort-effect-escape-token ex) token))
+              (begin
+                (fx-counter-add! %effect-aborts 1)
+                ((abort-effect-handler-fn (%abort-effect-escape-handler ex))
+                 (%abort-effect-escape-payload ex)))
+              (raise ex)))
+          (lambda ()
+            (call-with-control-prompt
+              token
+              (lambda ()
+                (parameterize ((%active-effect-stack
+                                 (cons (vector token handler-table) (%active-effect-stack))))
+                  (thunk)))
+              (lambda (eff-vec)
+                (let ((payload (vector-ref eff-vec 1))
+                      (k       (:- (vector-ref eff-vec 2) :procedure))
+                      (handler (:- (vector-ref eff-vec 3) :procedure)))
+                  (fx-counter-add! %effect-dispatches 1)
+                  (handler payload
+                           (make-effect-continuation
+                             (make-fx-counter +EFFECT-K-PENDING+)
+                             k))))))))))))
 
 ;;; Perform an algebraic effect `tag` with `payload`. Dispatches in O(1) directly
 ;;; to the nearest enclosing handler registered for `tag`. Fail-closed on unhandled effect.
@@ -204,6 +259,8 @@
     (cond
      ((tail-effect-handler? handler)
       (%invoke-tail-handler handler payload outer))
+     ((abort-effect-handler? handler)
+      (%invoke-abort-handler tok handler payload))
      ((not tok)
       (error "Unhandled algebraic effect" tag))
      (else
@@ -219,6 +276,8 @@
     (cond
      ((tail-effect-handler? handler)
       (%invoke-tail-handler handler payload outer))
+     ((abort-effect-handler? handler)
+      (%invoke-abort-handler tok handler payload))
      ((not tok)
       (default-thunk))
      (else

@@ -261,9 +261,9 @@
       (with-effect-handlers
         (make-effect-handler-table
           (cons 'vm-rewind
-                (lambda (info ek)
-                  (abort-effect-k! ek)
-                  (let ((t-rw0 (now-s))
+                (make-abort-effect-handler
+                  (lambda (info)
+                    (let ((t-rw0 (now-s))
                         (r-sym (list-ref info 0))
                         (r-tok (list-ref info 1))
                         (r-diag (list-ref info 2))
@@ -323,7 +323,7 @@
                           (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
                           (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
                           (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
-                          (set! rewound? #t))))))))
+                          (set! rewound? #t)))))))))
         (lambda ()
           (perform! 'vm-rewind (list reason off-tok diag hint-ban)))
         'kont-continuation-vm-rewind)

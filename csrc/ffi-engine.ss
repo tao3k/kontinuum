@@ -15,7 +15,11 @@
 (export (import: :tao3k/kontinuum/csrc/ffi-model-props)
         c-kont-metal-available
         c-kont-engine-batch-submit-async
-        c-kont-tok-encode-vector)
+        c-kont-tok-encode-vector
+        c-kont-tok-decode-piece
+        c-kont-tok-decode-piece-u8
+        c-kont-utf8-complete-prefix-len
+        c-kont-utf8-decode-slice)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-engine#"
   (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "<string.h>")
@@ -27,6 +31,15 @@
     "static int32_t kont_model_set_hadamard_f32_shim(kont_model_t *m, uint32_t block_size, ___SCMOBJ signs_obj) {
       const float *sp = (signs_obj == ___FAL) ? NULL : ___CAST(const float *, ___BODY_AS(signs_obj, ___tF32VECTOR));
       return kont_model_set_hadamard(m, block_size, sp);
+    }"
+    "static int32_t kont_tok_decode_piece_u8_shim(const kont_tokenizer_t *tok, int32_t id, ___SCMOBJ dst_u8) {
+      const char *p = kont_tok_decode_piece(tok, id);
+      if (!p) return 0;
+      size_t n = strlen(p);
+      size_t cap = (size_t)___HD_BYTES(___HEADER(dst_u8));
+      size_t cp = (n < cap) ? n : cap;
+      if (cp > 0u) memcpy(___BODY_AS(dst_u8, ___tU8VECTOR), p, cp);
+      return (int32_t)n;
     }"
     "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
     "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
@@ -266,9 +279,9 @@
     (c-kont-tok-eos-id             (kont_tokenizer_t*) int32 "kont_tok_eos_id")
     (c-kont-tok-encode-into-s32    (kont_tokenizer_t* UTF-8-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim")
     (c-kont-tok-encode-into-slice  (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_slice_shim")
-    (c-kont-tok-decode-piece       (kont_tokenizer_t* int32) nonnull-char-string "___return((char *)kont_tok_decode_piece(___arg1, ___arg2));")
+    (c-kont-tok-decode-piece-into-u8 (kont_tokenizer_t* int32 scheme-object) int32 "kont_tok_decode_piece_u8_shim")
     (c-kont-prefix-block-hashes-s32-slice (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_prefix_block_hashes_s32_slice_shim")
-    (c-kont-tok-filter-bitset-ban-substr (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr")
+    (c-kont-tok-filter-bitset-ban-substr (kont_tokenizer_t* kont_bitset_t* UTF-8-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr")
     (c-kont-tok-filter-bitset-allow-ascii-sql (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")
     ;; Speculative COW Tree/Wave, Lineage Pool & Deterministic Multi-Mode Sampler
     (c-kont-spec-propose-ngram-s32 (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spec_propose_s32_shim")
@@ -324,3 +337,115 @@
         (vector-set! out i (s32vector-ref buf i))
         (loop (fx+ i 1))))
     out))
+
+;; Byte-exact raw UTF-8 piece retrieval (preserves incomplete multi-byte BPE pieces for CJK/emoji).
+(def (c-kont-tok-decode-piece-u8 tok id)
+  (let* ((tmp (make-u8vector 64 0))
+         (n   (c-kont-tok-decode-piece-into-u8 tok id tmp)))
+    (cond
+      ((fx<= n 0) (make-u8vector 0 0))
+      ((fx<= n 64)
+       (let ((out (make-u8vector n 0)))
+         (subu8vector-move! tmp 0 n out 0)
+         out))
+      (else
+       (let ((out (make-u8vector n 0)))
+         (c-kont-tok-decode-piece-into-u8 tok id out)
+         out)))))
+
+(def (%utf8-cont? b)
+  (fx= (fxand b #xC0) #x80))
+
+(def (%utf8-valid-b1-3? b0 b1)
+  (and (%utf8-cont? b1)
+       (or (not (fx= b0 #xE0)) (fx>= b1 #xA0))
+       (or (not (fx= b0 #xED)) (fx<= b1 #x9F))))
+
+(def (%utf8-valid-b1-4? b0 b1)
+  (and (%utf8-cont? b1)
+       (or (not (fx= b0 #xF0)) (fx>= b1 #x90))
+       (or (not (fx= b0 #xF4)) (fx<= b1 #x8F))))
+
+;; Longest prefix [0..cut) without a trailing incomplete 2/3/4-byte UTF-8 sequence (len - cut <= 3).
+;; Invalid stray bytes advance by 1 so streaming never stalls and emits U+FFFD cleanly.
+(def (c-kont-utf8-complete-prefix-len u8 len)
+  (let lp ((i 0))
+    (if (fx>= i len)
+      len
+      (let ((b0 (u8vector-ref u8 i)))
+        (cond
+          ((fx< b0 #x80) (lp (fx+ i 1)))
+          ((and (fx>= b0 #xC2) (fx<= b0 #xDF))
+           (if (fx>= (fx+ i 1) len)
+             i
+             (lp (fx+ i (if (%utf8-cont? (u8vector-ref u8 (fx+ i 1))) 2 1)))))
+          ((and (fx>= b0 #xE0) (fx<= b0 #xEF))
+           (cond
+             ((fx>= (fx+ i 1) len) i)
+             ((not (%utf8-valid-b1-3? b0 (u8vector-ref u8 (fx+ i 1)))) (lp (fx+ i 1)))
+             ((fx>= (fx+ i 2) len) i)
+             ((%utf8-cont? (u8vector-ref u8 (fx+ i 2))) (lp (fx+ i 3)))
+             (else (lp (fx+ i 1)))))
+          ((and (fx>= b0 #xF0) (fx<= b0 #xF4))
+           (cond
+             ((fx>= (fx+ i 1) len) i)
+             ((not (%utf8-valid-b1-4? b0 (u8vector-ref u8 (fx+ i 1)))) (lp (fx+ i 1)))
+             ((fx>= (fx+ i 2) len) i)
+             ((not (%utf8-cont? (u8vector-ref u8 (fx+ i 2)))) (lp (fx+ i 1)))
+             ((fx>= (fx+ i 3) len) i)
+             ((%utf8-cont? (u8vector-ref u8 (fx+ i 3))) (lp (fx+ i 4)))
+             (else (lp (fx+ i 1)))))
+          (else (lp (fx+ i 1))))))))
+
+;; RFC-3629 UTF-8 decoder replacing invalid/truncated byte sequences with U+FFFD (never throws).
+(def (c-kont-utf8-decode-slice u8 start end)
+  (if (fx>= start end)
+    ""
+    (let ((out (make-string (fx- end start))))
+      (let lp ((i start) (o 0))
+        (if (fx>= i end)
+          (if (fx= o (string-length out)) out (substring out 0 o))
+          (let ((b0 (u8vector-ref u8 i)))
+            (cond
+              ((fx< b0 #x80)
+               (string-set! out o (integer->char b0))
+               (lp (fx+ i 1) (fx+ o 1)))
+              ((and (fx>= b0 #xC2) (fx<= b0 #xDF) (fx< (fx+ i 1) end)
+                    (%utf8-cont? (u8vector-ref u8 (fx+ i 1))))
+               (let ((cp (fxior (fxarithmetic-shift (fxand b0 #x1F) 6)
+                                (fxand (u8vector-ref u8 (fx+ i 1)) #x3F))))
+                 (string-set! out o (integer->char cp))
+                 (lp (fx+ i 2) (fx+ o 1))))
+              ((and (fx>= b0 #xE0) (fx<= b0 #xEF) (fx< (fx+ i 2) end)
+                    (%utf8-valid-b1-3? b0 (u8vector-ref u8 (fx+ i 1)))
+                    (%utf8-cont? (u8vector-ref u8 (fx+ i 2))))
+               (let ((cp (fxior (fxarithmetic-shift (fxand b0 #x0F) 12)
+                                (fxarithmetic-shift (fxand (u8vector-ref u8 (fx+ i 1)) #x3F) 6)
+                                (fxand (u8vector-ref u8 (fx+ i 2)) #x3F))))
+                 (string-set! out o (integer->char cp))
+                 (lp (fx+ i 3) (fx+ o 1))))
+              ((and (fx>= b0 #xF0) (fx<= b0 #xF4) (fx< (fx+ i 3) end)
+                    (%utf8-valid-b1-4? b0 (u8vector-ref u8 (fx+ i 1)))
+                    (%utf8-cont? (u8vector-ref u8 (fx+ i 2)))
+                    (%utf8-cont? (u8vector-ref u8 (fx+ i 3))))
+               (let ((cp (fxior (fxarithmetic-shift (fxand b0 #x07) 18)
+                                (fxarithmetic-shift (fxand (u8vector-ref u8 (fx+ i 1)) #x3F) 12)
+                                (fxarithmetic-shift (fxand (u8vector-ref u8 (fx+ i 2)) #x3F) 6)
+                                (fxand (u8vector-ref u8 (fx+ i 3)) #x3F))))
+                 (string-set! out o (integer->char cp))
+                 (lp (fx+ i 4) (fx+ o 1))))
+              (else
+               (string-set! out o (integer->char #xFFFD))
+               (lp (fx+ i 1) (fx+ o 1))))))))))
+
+;; Safe UTF-8 single-token decode (never produces Latin-1 mojibake or crashes on split bytes).
+(def (c-kont-tok-decode-piece tok id)
+  (let* ((tmp (make-u8vector 64 0))
+         (n   (c-kont-tok-decode-piece-into-u8 tok id tmp)))
+    (cond
+      ((fx<= n 0) "")
+      ((fx<= n 64) (c-kont-utf8-decode-slice tmp 0 n))
+      (else
+       (let ((big (make-u8vector n 0)))
+         (c-kont-tok-decode-piece-into-u8 tok id big)
+         (c-kont-utf8-decode-slice big 0 n))))))

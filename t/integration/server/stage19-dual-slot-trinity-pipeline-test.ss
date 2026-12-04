@@ -333,4 +333,73 @@
         (shutdown-external-draft!)
         (check (external-draft-active?) => #f)
         (check (hash-ref (draft-provider-telemetry) "external_registered") => #f)
-        (c-kont-model-destroy dm)))))
+        (c-kont-model-destroy dm)))
+
+    (test-case "Stage XXI-4: zero-capture abort-effect isolation, adaptive draft, and native MTPHead"
+      ;; Lean Thm 6: nested zero-capture abort-effect-handler token isolation.
+      (let* ((inner-ran? #f)
+             (outer-val
+             (with-effect-handlers
+               (make-effect-handler-table
+                 (cons 'outer-abort (make-abort-effect-handler (lambda (x) (list 'outer x)))))
+               (lambda ()
+                 (with-effect-handlers
+                   (make-effect-handler-table
+                     (cons 'inner-abort (make-abort-effect-handler (lambda (x) (set! inner-ran? #t) (list 'inner x)))))
+                   (lambda ()
+                     (perform! 'outer-abort 99)
+                     'unreachable)
+                   'stage21-4-inner))
+               'stage21-4-outer)))
+        (check outer-val => '(outer 99))
+        (check inner-ran? => #f))
+      (check (with-effect-handlers
+               (make-effect-handler-table
+                 (cons 'inner-abort (make-abort-effect-handler (lambda (x) (fx+ x 1)))))
+               (lambda () (perform! 'inner-abort 41) 0)
+               'stage21-4-one)
+             => 42)
+      ;; Lean Thm 1: adaptive-draft-step bounds & recovery probe liveness.
+      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 6000 2500 #f)))
+        (check w => 5) (check cd => 0))
+      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 3500 2500 #f)))
+        (check w => 2) (check cd => 0))
+      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 1500 2500 #f)))
+        (check w => 0) (check cd => 4))
+      (let-values (((w cd) (adaptive-draft-step 5 2 4 3 1500 2500 #f)))
+        (check w => 0) (check cd => 2))
+      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 1500 2500 #t)))
+        (check w => 2) (check cd => 0))
+      ;; Lean Thm 4: confidence-adaptive SelfSpecTopKTree branch pruning.
+      (check (adaptive-topk-branch-k 3 0.70) => 1)
+      (check (adaptive-topk-branch-k 3 0.40) => 2)
+      (check (adaptive-topk-branch-k 3 0.15) => 3)
+      (check (adaptive-topk-branch-k 1 0.05) => 1)
+      ;; Lean Thm 5: native MTPHead FFI + propose-mtp-head-frontier! fail-closed & deterministic.
+      (let* ((mm (c-kont-model-create-hybrid-ssm 2 32 4 2 1 4 8 8 4 "SA" 0 0 64 32 48 4 7788))
+             (b1 (make-s32vector 4 -1))
+             (b2 (make-s32vector 4 -1)))
+        (check (c-kont-model-has-mtp-head mm) => 0)
+        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b1) => 0)
+        (check (c-kont-model-attach-synthetic-mtp-head mm 7788) => 1)
+        (check (c-kont-model-has-mtp-head mm) => 1)
+        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b1) => 3)
+        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b2) => 3)
+        (check (s32vector-ref b1 0) => (s32vector-ref b2 0))
+        (check (and (fx>= (s32vector-ref b1 0) 0) (fx< (s32vector-ref b1 0) 48)) => #t)
+        (check (c-kont-model-mtp-propose-s32 mm #f 48 3 -1 b1) => 0)
+        (let ((f (create-spec-tree-frontier 5 8)))
+          (let-values (((nb added) (propose-mtp-head-frontier! mm 5 3 -1 f)))
+            (check nb => 1)
+            (check added => 3)
+            (check (spec-tree-finalize! f) => 3)))
+        ;; Private decode DAG installed on ExternalTinyDraft handle & telemetry exposed.
+        (check (attach-external-draft-handle! mm "dag-draft" "cpu" 48 -1 -1 32 64 8 1 1 #f) => #t)
+        (let ((tm (external-draft-telemetry)))
+          (check (hash-ref tm "dag_installed") => #t)
+          (check (hash-key? tm "early_stops") => #t)
+          (check (hash-key? tm "cooldown_skips") => #t)
+          (check (hash-key? tm "probe_waves") => #t))
+        (record-external-draft-feedback! "nonexistent-req" 3 1 25.0)
+        (shutdown-external-draft!)
+        (c-kont-model-destroy mm)))))

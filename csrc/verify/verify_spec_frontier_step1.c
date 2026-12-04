@@ -584,6 +584,52 @@ static int run_step3_tree_mode_check(const char *backend_name, uint32_t state_mo
         }
     }
 
+    /* Case C (Stage XXI-4 Win 2): 4-node linear chain [-1,0,1,2] routed via Stride-S=4
+     * sparse SSM fast path (full accept + partial mismatch replay + follow-up parity). */
+    if (ok) {
+        int32_t lg[4] = { 11, 0, 0, 0 };
+        kont_seq_t *s_tmp = kont_seq_fork(s_ref);
+        if (!s_tmp) ok = 0;
+        else {
+            for (uint32_t d = 0u; ok && d < 3u; ++d) {
+                kont_batch_reset(bc);
+                if (kont_batch_push(bc, s_tmp, 10u + d, lg[d], NULL) < 0 ||
+                    kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 1) ok = 0;
+                else lg[d + 1u] = kont_batch_result_token(bc, 0u);
+            }
+            kont_seq_release_all(s_tmp);
+        }
+        if (ok) {
+            const int32_t lpars[4] = { -1, 0, 1, 2 };
+            const uint32_t blen1[1] = { 3u };
+            int32_t acc_p[4] = { 0 }, acc_r[4] = { 0 }, win_n = -1;
+            uint32_t lin_a = 0u;
+            int32_t np = kont_engine_spec_tree_parent_verify_step(
+                eng, bc, s_par, 10u, lg, lpars, 4u, NULL, (int32_t)det, acc_p, &win_n, &lin_a);
+            int32_t nr = kont_engine_spec_tree_verify_step(
+                eng, bc, s_ref, 10u, lg[0], lg + 1, blen1, 1u, 3u, NULL, (int32_t)det, 0, acc_r, NULL, NULL);
+            if (np != 4 || nr != 4 || win_n != 3 || lin_a != 4u) ok = 0;
+            for (int32_t i = 0; ok && i < 4; ++i) if (acc_p[i] != acc_r[i]) ok = 0;
+            if (ok) {
+                const int32_t bad = (acc_r[3] + 1) % 32;
+                const int32_t ptoks[4] = { acc_r[3], bad, 2, 3 };
+                np = kont_engine_spec_tree_parent_verify_step(
+                    eng, bc, s_par, 14u, ptoks, lpars, 4u, NULL, (int32_t)det, acc_p, &win_n, &lin_a);
+                nr = kont_engine_spec_tree_verify_step(
+                    eng, bc, s_ref, 14u, ptoks[0], ptoks + 1, blen1, 1u, 3u, NULL, (int32_t)det, 0, acc_r, NULL, NULL);
+                if (np != nr || np < 1 || win_n != np - 1 || lin_a != (uint32_t)np || acc_p[0] != acc_r[0]) ok = 0;
+                if (ok) {
+                    kont_batch_reset(bc);
+                    uint32_t fp = 14u + (uint32_t)np;
+                    if (kont_batch_push(bc, s_par, fp, acc_p[np - 1], NULL) < 0 ||
+                        kont_batch_push(bc, s_ref, fp, acc_r[nr - 1], NULL) < 0 ||
+                        kont_engine_batch_exec(eng, bc, (int32_t)det, 1) != 2 ||
+                        kont_batch_result_token(bc, 0u) != kont_batch_result_token(bc, 1u)) ok = 0;
+                }
+            }
+        }
+    }
+
     if (s_par) kont_seq_release_all(s_par);
     if (s_ref) kont_seq_release_all(s_ref);
     if (ok && (kont_arena_live_blocks(a) != 0u || (dec && kont_arena_ssm_live_slots(a) != 0u))) ok = 0;
@@ -603,5 +649,27 @@ int32_t kont_verify_spec_frontier_step3_q8_tree_0ulp(const char *backend_name) {
         if (!run_step3_tree_mode_check(backend_name, 1u, (int32_t)KONT_DTYPE_F16, 1)) return 0;  /* F16 SSM + F16 KV */
         if (!run_step3_tree_mode_check(backend_name, 2u, (int32_t)KONT_DTYPE_Q8_0, 1)) return 0; /* Q8_0 SSM + Q8_0 KV (27B prod) */
     }
-    return 1;
+    /* Stage XXI-4 Win 4: Native MTPHead forward projector + Lean Thm 5 fail-closed guards. */
+    kont_model_t *mm = kont_model_create_hybrid_ssm(
+        2u, 32u, 4u, 2u, 1u, 4u, 8u, 8u, 4u, "SA", 0u, 0u, 64u, 32u, 48u, 4u, 20261204ULL);
+    if (!mm) return 0;
+    int32_t mtp_ok = 1;
+    int32_t t1[4] = { -1, -1, -1, -1 }, t2[4] = { -1, -1, -1, -1 };
+    if (kont_model_mtp_propose_tokens(mm, NULL, 5, 4u, -1, t1) != 0) mtp_ok = 0;
+    if (mtp_ok && !kont_model_attach_synthetic_mtp_head(mm, 20261204ULL)) mtp_ok = 0;
+    if (mtp_ok && kont_model_mtp_propose_tokens(mm, NULL, 5, 4u, -1, t1) != 4) mtp_ok = 0;
+    if (mtp_ok && kont_model_mtp_propose_tokens(mm, NULL, 5, 4u, -1, t2) != 4) mtp_ok = 0;
+    for (int i = 0; mtp_ok && i < 4; ++i) {
+        if (t1[i] < 0 || t1[i] >= 48 || t1[i] != t2[i]) mtp_ok = 0;
+    }
+    if (mtp_ok && kont_model_mtp_propose_tokens(mm, NULL, 48, 4u, -1, t1) != 0) mtp_ok = 0;
+    if (mtp_ok && kont_model_mtp_propose_tokens(mm, NULL, -1, 4u, -1, t1) != 0) mtp_ok = 0;
+    if (mtp_ok && mm->mtp_head) {
+        uint32_t saved_cols = mm->mtp_head->wt_fc.cols;
+        mm->mtp_head->wt_fc.cols = 32u;
+        if (kont_model_mtp_propose_tokens(mm, NULL, 5, 4u, -1, t1) != 0) mtp_ok = 0;
+        mm->mtp_head->wt_fc.cols = saved_cols;
+    }
+    kont_model_destroy(mm);
+    return mtp_ok;
 }

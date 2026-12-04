@@ -442,9 +442,9 @@
   (:- (with-effect-handlers
         (make-effect-handler-table
           (cons 'vm-uncertainty-fork
-                (lambda (req ek)
-                  (abort-effect-k! ek)
-                  (let* ((k    (:- (vector-ref req 0) :fixnum))
+                (make-abort-effect-handler
+                  (lambda (req)
+                    (let* ((k    (:- (vector-ref req 0) :fixnum))
                          (ptok (:- (vector-ref req 1) :fixnum))
                          (plp  (:- (vector-ref req 2) :flonum))
                          (tv   (:- (vector-ref req 3) :s32vector))
@@ -460,7 +460,7 @@
                               (tlp (f64vector-ref lv (fx+ boff i))))
                           (if (or (fx< tid 0) (assv tid acc))
                             (lp (fx+ i 1) acc)
-                            (lp (fx+ i 1) (cons (cons tid tlp) acc))))))))))
+                            (lp (fx+ i 1) (cons (cons tid tlp) acc)))))))))))
         (lambda ()
           (perform! 'vm-uncertainty-fork
             (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))

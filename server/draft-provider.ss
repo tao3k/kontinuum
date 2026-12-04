@@ -32,7 +32,9 @@
         register-external-draft-provider!
         unregister-external-draft-provider!
         active-external-draft-provider
+        adaptive-topk-branch-k
         propose-lineage-tree-frontier!
+        propose-mtp-head-frontier!
         propose-self-spec-topk-tree-frontier!
         draft-provider-propose-frontier!
         draft-provider-telemetry
@@ -49,11 +51,14 @@
 
 (def *dp-ext-mu*          (make-mutex 'kont-draft-provider-ext))
 (def *dp-ext-provider*    #f)
-(def *dp-lineage-hits*    (make-atomic-fxbox 0))
-(def *dp-external-hits*   (make-atomic-fxbox 0))
-(def *dp-topk-tree-hits*  (make-atomic-fxbox 0))
-(def *dp-root-fallbacks*  (make-atomic-fxbox 0))
-(def *dp-drafted-nodes*   (make-atomic-fxbox 0))
+(def *dp-lineage-hits*         (make-atomic-fxbox 0))
+(def *dp-external-hits*        (make-atomic-fxbox 0))
+(def *dp-mtp-hits*             (make-atomic-fxbox 0))
+(def *dp-topk-tree-hits*       (make-atomic-fxbox 0))
+(def *dp-adaptive-k1-waves*    (make-atomic-fxbox 0))
+(def *dp-adaptive-branch-waves* (make-atomic-fxbox 0))
+(def *dp-root-fallbacks*       (make-atomic-fxbox 0))
+(def *dp-drafted-nodes*        (make-atomic-fxbox 0))
 
 (def (register-external-draft-provider! (prov : draft-provider)) => :void
   (mutex-lock! *dp-ext-mu*)
@@ -76,10 +81,41 @@
 (def (reset-draft-provider-metrics!) => :void
   (atomic-fxbox-set! *dp-lineage-hits* 0 (memory-order release))
   (atomic-fxbox-set! *dp-external-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-mtp-hits* 0 (memory-order release))
   (atomic-fxbox-set! *dp-topk-tree-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-adaptive-k1-waves* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-adaptive-branch-waves* 0 (memory-order release))
   (atomic-fxbox-set! *dp-root-fallbacks* 0 (memory-order release))
   (atomic-fxbox-set! *dp-drafted-nodes* 0 (memory-order release))
   (void))
+
+;; Lean Thm 4 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`): confidence-adaptive
+;; root branch pruning (`p0 >= p-hi -> 1`, `p0 >= p-mid -> min(2, max-b)`, else `max-b`).
+(def (adaptive-topk-branch-k (max-b : :fixnum) (p0 : :flonum)
+                             (p-mid : :flonum := 0.30) (p-hi : :flonum := 0.55))
+  => :fixnum
+  (cond
+    ((fx<= max-b 1) 1)
+    ((>= p0 p-hi) 1)
+    ((>= p0 p-mid) (fxmin 2 max-b))
+    (else max-b)))
+
+;; Tier 2b: Native zero-extra-model-RAM `MTPHead` linear draft projector.
+(def (propose-mtp-head-frontier! model (root-tok : :fixnum) (max-w : :fixnum)
+                                 (eos : :fixnum) (f : spec-tree-frontier))
+  (let ((w (fxmax 0 (fxmin 8 max-w))))
+    (if (or (fx<= w 0) (not model) (fx= (c-kont-model-has-mtp-head model) 0))
+      (values 0 0)
+      (let* ((buf (make-s32vector w -1))
+             (got (c-kont-model-mtp-propose-s32 model #f root-tok w eos buf))
+             (added 0))
+        (let lp ((i 0) (par 0))
+          (when (and (fx< i got) (fx>= par 0))
+            (let ((nid (spec-tree-atomic-append! f par (s32vector-ref buf i))))
+              (when (fx> nid 0)
+                (set! added (fx+ added 1))
+                (lp (fx+ i 1) nid)))))
+        (values (if (fx> added 0) 1 0) added)))))
 
 ;; 1. 0-ms Warm Lineage Suffix Multi-Branch Tree Provider.
 (def (propose-lineage-tree-frontier! (req : gen-req) (max-w : :fixnum)
@@ -141,10 +177,12 @@
                 (when (fx= (c-kont-engine-batch-exec eng bctx det 3) 1)
                   (let* ((top-ids (make-s32vector k-req -1))
                          (top-pr  (make-f32vector k-req 0.0))
-                         (got (c-kont-engine-row-topk-s32 eng 0 k-req top-ids top-pr)))
-                    ;; Depth 1: append top-K distinct non-EOS child tokens under root 0.
+                         (got (c-kont-engine-row-topk-s32 eng 0 k-req top-ids top-pr))
+                         (p0  (if (fx> got 0) (f32vector-ref top-pr 0) 0.0))
+                         (k-eff (fxmin got (adaptive-topk-branch-k k-req p0 0.30 0.55))))
+                    ;; Depth 1: append top-K_eff distinct non-EOS child tokens under root 0.
                     (let ilp ((i 0))
-                      (when (fx< i got)
+                      (when (fx< i k-eff)
                         (let ((tid (s32vector-ref top-ids i)))
                           (when (and (fx>= tid 0) (or (fx< eos 0) (not (fx= tid eos))))
                             (let ((nid (spec-tree-atomic-append! f 0 tid)))
@@ -154,53 +192,72 @@
                                 (set! n-branches (fx+ n-branches 1))
                                 (set! added (fx+ added 1))))))
                         (ilp (fx+ i 1))))
-                    ;; Depths 2..d-req: coalesced B=n-branches greedy expansion via O(1) COW forks.
-                    (when (and (fx> n-branches 0) (fx> d-req 1))
-                      (let ((fk-ok? #t))
-                        (let flp ((b 0))
-                          (when (and fk-ok? (fx< b n-branches))
-                            (let ((bf (c-kont-seq-fork root-fork)))
-                              (if bf
-                                (vector-set! bforks b bf)
-                                (set! fk-ok? #f)))
-                            (flp (fx+ b 1))))
-                        (when fk-ok?
-                          (let ((alive (make-vector n-branches #t))
-                                (slot->b (make-s32vector n-branches 0)))
-                            (let dlp ((d 1))
-                              (when (fx< d d-req)
-                                (c-kont-batch-reset bctx)
-                                (let ((np 0) (pok? #t))
-                                  (let plp ((b 0))
-                                    (when (and pok? (fx< b n-branches))
-                                      (when (vector-ref alive b)
-                                        (if (fx>= (c-kont-batch-push-unmasked
-                                                    bctx (vector-ref bforks b)
-                                                    (fx+ cur-pos d) (s32vector-ref btoks b))
-                                                  0)
-                                          (begin
-                                            (s32vector-set! slot->b np b)
-                                            (set! np (fx+ np 1)))
-                                          (set! pok? #f)))
-                                      (plp (fx+ b 1))))
-                                  (when (and pok? (fx> np 0)
-                                             (fx= (c-kont-engine-batch-exec eng bctx det 1) np))
-                                    (let rlp ((sl 0))
-                                      (when (fx< sl np)
-                                        (let* ((b (s32vector-ref slot->b sl))
-                                               (nt (c-kont-batch-result-token bctx sl)))
-                                          (if (or (fx< nt 0) (and (fx>= eos 0) (fx= nt eos)))
-                                            (vector-set! alive b #f)
-                                            (let ((nid (spec-tree-atomic-append!
-                                                         f (s32vector-ref bnodes b) nt)))
-                                              (if (fx> nid 0)
-                                                (begin
-                                                  (s32vector-set! bnodes b nid)
-                                                  (s32vector-set! btoks b nt)
-                                                  (set! added (fx+ added 1)))
-                                                (vector-set! alive b #f)))))
-                                        (rlp (fx+ sl 1))))
-                                    (dlp (fx+ d 1)))))))))))))))
+                    ;; Depths 2..d-req:
+                    ;;   - K_eff == 1: expand directly on `root-fork` (ZERO `bforks` 64 MiB SSM copies;
+                    ;;     emits pure linear chain routed to Stride-S=4 sparse ring fast path!).
+                    ;;   - K_eff >= 2: coalesced B=n-branches greedy expansion via O(1) COW forks.
+                    (cond
+                      ((fx= n-branches 1)
+                       (atomic-fxbox-fetch-add! *dp-adaptive-k1-waves* 1 (memory-order relaxed))
+                       (when (fx> d-req 1)
+                         (let dlp1 ((d 1) (par (s32vector-ref bnodes 0)) (tok (s32vector-ref btoks 0)))
+                           (when (fx< d d-req)
+                             (c-kont-batch-reset bctx)
+                             (when (and (fx>= (c-kont-batch-push-unmasked bctx root-fork (fx+ cur-pos d) tok) 0)
+                                        (fx= (c-kont-engine-batch-exec eng bctx det 1) 1))
+                               (let ((nt (c-kont-batch-result-token bctx 0)))
+                                 (when (and (fx>= nt 0) (or (fx< eos 0) (not (fx= nt eos))))
+                                   (let ((nid (spec-tree-atomic-append! f par nt)))
+                                     (when (fx> nid 0)
+                                       (set! added (fx+ added 1))
+                                       (dlp1 (fx+ d 1) nid nt))))))))))
+                      ((and (fx> n-branches 1) (fx> d-req 1))
+                       (atomic-fxbox-fetch-add! *dp-adaptive-branch-waves* 1 (memory-order relaxed))
+                       (let ((fk-ok? #t))
+                         (let flp ((b 0))
+                           (when (and fk-ok? (fx< b n-branches))
+                             (let ((bf (c-kont-seq-fork root-fork)))
+                               (if bf
+                                 (vector-set! bforks b bf)
+                                 (set! fk-ok? #f)))
+                             (flp (fx+ b 1))))
+                         (when fk-ok?
+                           (let ((alive (make-vector n-branches #t))
+                                 (slot->b (make-s32vector n-branches 0)))
+                             (let dlp ((d 1))
+                               (when (fx< d d-req)
+                                 (c-kont-batch-reset bctx)
+                                 (let ((np 0) (pok? #t))
+                                   (let plp ((b 0))
+                                     (when (and pok? (fx< b n-branches))
+                                       (when (vector-ref alive b)
+                                         (if (fx>= (c-kont-batch-push-unmasked
+                                                     bctx (vector-ref bforks b)
+                                                     (fx+ cur-pos d) (s32vector-ref btoks b))
+                                                   0)
+                                           (begin
+                                             (s32vector-set! slot->b np b)
+                                             (set! np (fx+ np 1)))
+                                           (set! pok? #f)))
+                                       (plp (fx+ b 1))))
+                                   (when (and pok? (fx> np 0)
+                                              (fx= (c-kont-engine-batch-exec eng bctx det 1) np))
+                                     (let rlp ((sl 0))
+                                       (when (fx< sl np)
+                                         (let* ((b (s32vector-ref slot->b sl))
+                                                (nt (c-kont-batch-result-token bctx sl)))
+                                           (if (or (fx< nt 0) (and (fx>= eos 0) (fx= nt eos)))
+                                             (vector-set! alive b #f)
+                                             (let ((nid (spec-tree-atomic-append!
+                                                          f (s32vector-ref bnodes b) nt)))
+                                               (if (fx> nid 0)
+                                                 (begin
+                                                   (s32vector-set! bnodes b nid)
+                                                   (s32vector-set! btoks b nt)
+                                                   (set! added (fx+ added 1)))
+                                                 (vector-set! alive b #f)))))
+                                         (rlp (fx+ sl 1))))
+                                     (dlp (fx+ d 1))))))))))))))))
           (lambda ()
             (when switched?
               (c-kont-model-set-loop-passes model orig-passes))
@@ -246,34 +303,48 @@
                   (atomic-fxbox-fetch-add! *dp-external-hits* 1 (memory-order relaxed))
                   (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-e (memory-order relaxed))
                   (values f nb-e dr-e (using (ep ext :- draft-provider) ep.id)))
-                ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
-                (let-values (((nb-t dr-t)
+                ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).
+                (let-values (((nb-m dr-m)
                               (if (and (fx> max-w 0)
-                                       (fx> (c-kont-model-loop-passes s.model) 1)
-                                       ;; Guard decoupled SSM slot headroom before forking K branches
-                                       (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
-                                           (fx>= (fx- (c-kont-arena-ssm-capacity s.arena)
-                                                      (c-kont-arena-ssm-live-slots s.arena))
-                                                 (fx+ 1 max-b))))
-                                (propose-self-spec-topk-tree-frontier!
-                                  s.engine s.model s.bctx r.seq cur-pos r.last-tok
-                                  (fxmin 3 max-w) max-b eos det f)
+                                       (fx= (c-kont-model-has-mtp-head s.model) 1))
+                                (propose-mtp-head-frontier! s.model r.last-tok max-w eos f)
                                 (values 0 0))))
-                  (if (fx> dr-t 0)
+                  (if (fx> dr-m 0)
                     (begin
-                      (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
-                      (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
-                      (values f nb-t dr-t 'self-spec-topk-tree))
-                    (begin
-                      (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
-                      (values f 0 0 'root-only))))))))))))
+                      (atomic-fxbox-fetch-add! *dp-mtp-hits* 1 (memory-order relaxed))
+                      (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-m (memory-order relaxed))
+                      (values f nb-m dr-m 'mtp-head))
+                    ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
+                    (let-values (((nb-t dr-t)
+                                  (if (and (fx> max-w 0)
+                                           (fx> (c-kont-model-loop-passes s.model) 1)
+                                           ;; Guard decoupled SSM slot headroom before forking K branches
+                                           (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
+                                               (fx>= (fx- (c-kont-arena-ssm-capacity s.arena)
+                                                          (c-kont-arena-ssm-live-slots s.arena))
+                                                     (fx+ 1 max-b))))
+                                    (propose-self-spec-topk-tree-frontier!
+                                      s.engine s.model s.bctx r.seq cur-pos r.last-tok
+                                      (fxmin 3 max-w) max-b eos det f)
+                                    (values 0 0))))
+                      (if (fx> dr-t 0)
+                        (begin
+                          (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
+                          (values f nb-t dr-t 'self-spec-topk-tree))
+                        (begin
+                          (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
+                          (values f 0 0 'root-only))))))))))))))
 
 (def (draft-provider-telemetry)
   (let ((ext (active-external-draft-provider)))
-    (hash ("hot_path_wired"      #t)
-          ("lineage_hits"        (atomic-fxbox-ref *dp-lineage-hits* (memory-order acquire)))
-          ("external_hits"       (atomic-fxbox-ref *dp-external-hits* (memory-order acquire)))
-          ("topk_tree_hits"      (atomic-fxbox-ref *dp-topk-tree-hits* (memory-order acquire)))
-          ("root_only_fallbacks" (atomic-fxbox-ref *dp-root-fallbacks* (memory-order acquire)))
-          ("total_drafted_nodes" (atomic-fxbox-ref *dp-drafted-nodes* (memory-order acquire)))
-          ("external_registered" (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))
+    (hash ("hot_path_wired"        #t)
+          ("lineage_hits"          (atomic-fxbox-ref *dp-lineage-hits* (memory-order acquire)))
+          ("external_hits"         (atomic-fxbox-ref *dp-external-hits* (memory-order acquire)))
+          ("mtp_hits"              (atomic-fxbox-ref *dp-mtp-hits* (memory-order acquire)))
+          ("topk_tree_hits"        (atomic-fxbox-ref *dp-topk-tree-hits* (memory-order acquire)))
+          ("adaptive_k1_waves"     (atomic-fxbox-ref *dp-adaptive-k1-waves* (memory-order acquire)))
+          ("adaptive_branch_waves" (atomic-fxbox-ref *dp-adaptive-branch-waves* (memory-order acquire)))
+          ("root_only_fallbacks"   (atomic-fxbox-ref *dp-root-fallbacks* (memory-order acquire)))
+          ("total_drafted_nodes"   (atomic-fxbox-ref *dp-drafted-nodes* (memory-order acquire)))
+          ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))

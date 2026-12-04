@@ -151,6 +151,14 @@ int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name);
  * commit + partial rollback + follow-up token parity + zero KV/SSM slab leaks). */
 int32_t kont_verify_spec_frontier_step3_q8_tree_0ulp(const char *backend_name);
 
+/* Step 4 (Stage XXI-4): Portable C11 native zero-extra-model-RAM MTPHead forward projector.
+ * Fail-closed validates `hidden_dim`, `wt_fc [H, 2*H]`, `vocab_size > 0`, and `0 <= root_tok < V`
+ * (Step4AdaptiveDraftLinearFastpathAndMtp.lean Thm 5). When `last_hidden == NULL`, seeds from
+ * `emb[root_tok]`. Clamps `max_steps <= 8`, stops before `eos_id`, strict `>` argmax tie-break. */
+int32_t kont_model_mtp_propose_tokens(const kont_model_t *m, const float *last_hidden,
+                                      int32_t root_tok, uint32_t max_steps,
+                                      int32_t eos_id, int32_t *out_tokens);
+
 #ifdef __cplusplus
 }
 #endif

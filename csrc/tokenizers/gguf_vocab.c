@@ -186,8 +186,8 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
                 for (uint64_t id = 0; id < cnt; ++id) {
                     uint32_t tt = 0u;
                     if (!gt_rd(&c, &tt, 4u)) break;
-                    /* GGML token_type == 3 denotes LLAMA_TOKEN_TYPE_CONTROL. */
-                    if (tt == 3u && id < t->vocab_cap && t->id_to_utf8[id]) {
+                    /* GGML token_type == 3 (CONTROL) and 4 (USER_DEFINED: <think>, </think>, <tool_call>, ...). */
+                    if ((tt == 3u || tt == 4u) && id < t->vocab_cap && t->id_to_utf8[id]) {
                         gguf_register_special(t, (uint32_t)id);
                     }
                 }

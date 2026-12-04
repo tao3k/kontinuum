@@ -192,22 +192,67 @@
                       (arg (vector-ref msg 2)))
                   (cond
                    ((eq? tag 'token)
-                    ;; Lock-free stateless detokenize runs on dedicated SMP worker core
-                    ;; concurrently while GPU executes the next batch!
-                    (let ((piece (c-kont-tok-decode-piece s.tok arg)))
-                      (req-push-event! req (cons 'token piece))))
+                    ;; Lock-free stateless detokenize + incremental UTF-8 assembly (CJK/emoji split across tokens)
+                    ;; runs on dedicated SMP worker core concurrently while GPU executes the next batch!
+                    (%emit-stream-utf8-token! s.tok req arg))
                    ((eq? tag 'done)
-                    ;; Strict FIFO barrier guarantees all preceding tokens deliver before done.
+                    ;; Flush any incomplete trailing UTF-8 bytes before FIFO done barrier.
+                    (%flush-stream-utf8-tail! req)
                     (req-push-event! req (cons 'done arg))))))
               (loop)))))
       (void))))
+
+;; Incremental per-request UTF-8 tail buffer (<= 3 bytes) for multi-byte CJK/emoji split across BPE tokens.
+(def *stream-utf8-tail-mu* (make-mutex 'kont-stream-utf8-tail))
+(def *stream-utf8-tail*    (make-hash-table))
+
+(def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum))
+  => :void
+  (using (r req :- gen-req)
+    (let* ((raw (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector))
+           (rlen (u8vector-length raw)))
+      (when (fx> rlen 0)
+        (mutex-lock! *stream-utf8-tail-mu*)
+        (let* ((prev (hash-get *stream-utf8-tail* r.id))
+               (plen (if (u8vector? prev) (u8vector-length (:- prev :u8vector)) 0))
+               (comb (if (fx= plen 0)
+                       raw
+                       (let ((b (make-u8vector (fx+ plen rlen) 0)))
+                         (subu8vector-move! (:- prev :u8vector) 0 plen b 0)
+                         (subu8vector-move! raw 0 rlen b plen)
+                         b)))
+               (clen (fx+ plen rlen))
+               (cut  (:- (c-kont-utf8-complete-prefix-len comb clen) :fixnum)))
+          (if (fx< cut clen)
+            (let ((rem (make-u8vector (fx- clen cut) 0)))
+              (subu8vector-move! comb cut clen rem 0)
+              (hash-put! *stream-utf8-tail* r.id rem))
+            (when (fx> plen 0)
+              (hash-remove! *stream-utf8-tail* r.id)))
+          (mutex-unlock! *stream-utf8-tail-mu*)
+          (when (fx> cut 0)
+            (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice comb 0 cut) :string))))))))
+  (void))
+
+(def (%flush-stream-utf8-tail! (req : gen-req))
+  => :void
+  (using (r req :- gen-req)
+    (mutex-lock! *stream-utf8-tail-mu*)
+    (let ((prev (hash-get *stream-utf8-tail* r.id)))
+      (when prev (hash-remove! *stream-utf8-tail* r.id))
+      (mutex-unlock! *stream-utf8-tail-mu*)
+      (when (and (u8vector? prev) (fx> (u8vector-length (:- prev :u8vector)) 0))
+        (let ((pv (:- prev :u8vector)))
+          (req-push-event! req
+            (cons 'token (:- (c-kont-utf8-decode-slice pv 0 (u8vector-length pv)) :string)))))))
+  (void))
 
 (def (smp-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum))
   => :void
   (using (s st :- server-state)
     (if (Channel? s.post-chan)
       (channel-put s.post-chan (vector 'token req tok-id))
-      (req-push-event! req (cons 'token (c-kont-tok-decode-piece s.tok tok-id))))
+      (%emit-stream-utf8-token! s.tok req tok-id))
     (void)))
 
 (def (smp-post-emit-done! (st : server-state) (req : gen-req) (payload : :list))
@@ -215,7 +260,9 @@
   (using (s st :- server-state)
     (if (Channel? s.post-chan)
       (channel-put s.post-chan (vector 'done req payload))
-      (req-push-event! req (cons 'done payload)))
+      (begin
+        (%flush-stream-utf8-tail! req)
+        (req-push-event! req (cons 'done payload))))
     (void)))
 
 (def (sweep-expired-sessions! (st : server-state)

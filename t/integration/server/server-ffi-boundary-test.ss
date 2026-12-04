@@ -161,7 +161,7 @@
                 ("ptq1_amx"          4)
                 ("gemm"              15)
                 ("f16_gemm"          10)
-                ("decode_fast"       21)
+                ("decode_fast"       24)
                 ("p3b_decode"        8)
                 ("q2t"               13)
                 ("spec_tree"         4)

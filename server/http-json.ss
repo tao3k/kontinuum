@@ -70,7 +70,20 @@
 
 (def (decode-token-list (tok : :foreign) (ids : :list))
   => :string
-  (:- (apply string-append (map (lambda ((id :- :fixnum)) (c-kont-tok-decode-piece tok id)) ids)) :string))
+  (if (null? ids)
+    ""
+    (let* ((chunks (map (lambda ((id :- :fixnum)) (:- (c-kont-tok-decode-piece-u8 tok id) :u8vector)) ids))
+           (total  (let sum ((xs chunks) (acc 0))
+                     (if (null? xs) acc (sum (cdr xs) (fx+ acc (u8vector-length (:- (car xs) :u8vector)))))))
+           (buf    (make-u8vector total 0)))
+      (let fill ((xs chunks) (off 0))
+        (when (pair? xs)
+          (let* ((c (:- (car xs) :u8vector))
+                 (n (u8vector-length c)))
+            (when (fx> n 0)
+              (subu8vector-move! c 0 n buf off))
+            (fill (cdr xs) (fx+ off n)))))
+      (:- (c-kont-utf8-decode-slice buf 0 total) :string))))
 
 (def (string-contains? (haystack : :string) (needle : :string))
   => :boolean
@@ -507,14 +520,27 @@
 (def +chat-dialect-chatml+
   (make-chat-dialect "chatml" "" "<|im_start|>" "\n" "<|im_end|>\n" "user" "<tool_response>\n" "\n</tool_response>"))
 
+(def +chat-dialect-qwen35+
+  (make-chat-dialect "qwen35" "" "<|im_start|>" "\n" "<|im_end|>\n" "user" "<tool_response>\n" "\n</tool_response>"))
+
 (def +chat-dialect-llama3+
   (make-chat-dialect "llama3" "<|begin_of_text|>" "<|start_header_id|>" "<|end_header_id|>\n\n" "<|eot_id|>" "ipython" "<tool_response>\n" "\n</tool_response>"))
+
+;; Optional per-dialect assistant generation prefix (data-driven, zero hardcoded branches).
+;; Qwen3.5 / Bonsai GGUF `tokenizer.chat_template` requires `<think>\n\n</think>\n\n`
+;; (or `<think>\n` for reasoning mode) right after `<|im_start|>assistant\n`; omitting it
+;; causes Qwen3.5 to emit `<|im_end|>` immediately on turn 1.
+(def *chat-dialect-gen-suffix*
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "qwen35" "<think>\n\n</think>\n\n")
+    ht))
 
 (def *chat-dialect-registry*
   (let ((ht (make-hash-table)))
     (hash-put! ht "chatml"    +chat-dialect-chatml+)
     (hash-put! ht "qwen2"     +chat-dialect-chatml+)
     (hash-put! ht "qwen3"     +chat-dialect-chatml+)
+    (hash-put! ht "qwen35"    +chat-dialect-qwen35+)
     (hash-put! ht "deepseek2" +chat-dialect-chatml+)
     (hash-put! ht "llama"     +chat-dialect-llama3+)
     (hash-put! ht "llama3"    +chat-dialect-llama3+)
@@ -603,5 +629,8 @@
                         (display content p)
                         (emit-end!))))
                     (lp (cdr xs) #f))))
-              (emit-hdr! "assistant")))
+              (emit-hdr! "assistant")
+              (let ((sfx (hash-get *chat-dialect-gen-suffix* dl.name)))
+                (when (and (string? sfx) (fx> (string-length sfx) 0))
+                  (display sfx p)))))
           :string))))

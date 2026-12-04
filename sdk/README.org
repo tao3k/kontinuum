@@ -10,6 +10,7 @@ so application developers, coding agents, and RLVR trainers can consume all
 Kontinuum wedges without writing Scheme:
 
 - *Python 3 (stdlib only)*: [[file:python/kontinuum_client.py][sdk/python/kontinuum_client.py]]
+- *Python 3 interactive chat & speed tester (=openai= SDK)*: [[file:python/chat_bench.py][sdk/python/chat_bench.py]]
 - *TypeScript / Node 18+ (native =fetch=)*: [[file:typescript/kontinuum_client.ts][sdk/typescript/kontinuum_client.ts]]
 
 * Quickstart (Python)

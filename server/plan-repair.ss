@@ -41,6 +41,9 @@
 ;;;   - Slot 10      -> non-numeric currency/escape/quote prefixes (`$`, `\`, `"`).
 ;;;   - Slots 11..20 -> exact single-character ASCII digit tokens `"0".."9"` (`11 + d`),
 ;;;                     for sound positive allowlist masks (`c-kont-bitset-clear-all` + allow).
+(def (%ascii-digit? (c : :char)) => :boolean
+  (and (char>=? c #\0) (char<=? c #\9)))
+
 (def (build-digit-token-table (tok : :foreign) (vocab-size : :fixnum))
   => :vector
   (let ((tbl (make-vector 21 '())))
@@ -51,16 +54,16 @@
           (when (fx> len 0)
             (let* ((c0 (string-ref piece 0))
                    (ch (cond
-                        ((or (char-numeric? c0) (char=? c0 #\$) (char=? c0 #\\) (char=? c0 #\")) c0)
+                        ((or (%ascii-digit? c0) (char=? c0 #\$) (char=? c0 #\\) (char=? c0 #\")) c0)
                         ((and (char=? c0 #\space) (fx> len 1)
                               (let ((c1 (string-ref piece 1)))
-                                (or (char-numeric? c1) (char=? c1 #\$) (char=? c1 #\\) (char=? c1 #\"))))
+                                (or (%ascii-digit? c1) (char=? c1 #\$) (char=? c1 #\\) (char=? c1 #\"))))
                          (string-ref piece 1))
                         (else #f))))
               (when ch
-                (let ((slot (if (char-numeric? ch) (fx- (char->integer ch) 48) 10)))
+                (let ((slot (if (%ascii-digit? ch) (fx- (char->integer ch) 48) 10)))
                   (vector-set! tbl slot (cons id (vector-ref tbl slot)))))
-              (when (and (fx= len 1) (char-numeric? c0))
+              (when (and (fx= len 1) (%ascii-digit? c0))
                 (let ((exact-slot (fx+ 11 (fx- (char->integer c0) 48))))
                   (vector-set! tbl exact-slot (cons id (vector-ref tbl exact-slot))))))))
         (lp (fx+ id 1))))
