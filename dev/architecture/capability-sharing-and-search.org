@@ -836,3 +836,101 @@ Any end-to-end 10x claim over PolyStrata requires the same application, quality,
 hardware and strongest available client on both sides. The measurements justify
 different choices on a latency/memory frontier and give no global optimum over
 unrestricted inference workloads.
+
+** Global log probabilities after producer retirement
+:PROPERTIES:
+:CUSTOM_ID: retrospective-global-scores
+:END:
+
+Freeze the following comparison on PR #2 at =f7b26b96= before timing. At one
+position in "Sky color:" or "Snow color:", acknowledge capture, release the
+producer slot, then answer zero, one or eight sequential requests for the
+original next-token log probability at temperature one. The test client chooses
+from eight distinct single-token labels, with its next choice depending on the
+previous answer. Give a closed-alphabet specialist all eight possible IDs in
+advance. The open-alphabet contract admits every original vocabulary ID.
+
+Compare an owned dense F32 row with a lazily cached normalizer, a private table
+of eight F32 logits with a precomputed normalizer, a final residual with a
+precomputed normalizer, and a final residual that computes and caches the
+normalizer on the first request. For the latter, prebind the model's original
+dense Q8_0 output matrix; read the first requested logit directly during the
+same full-head replay. Each later open-label lookup replays only the selected
+row. Charge capture through the last answer and report capture, first-answer
+and subsequent-answer costs separately. Retained bytes concern values for one
+position between calls. Shared weights, reusable scratch, model load, tokenizer,
+query plan and storage for correctness oracles are outside that budget.
+Rotate four arms within each of nine trials after one warm-up, in two independent
+M2 Pro processes. Check each answer against the dense full-vocabulary oracle
+before accepting the trial. Preserve misses, all zero-query cases and negative
+controls. The workload measures inference log probabilities before display rounding.
+
+*** Follow-up fixed before timing the intervention panel
+
+Measure independent global log-probability queries after *one* named token has
+been banned or its raw score shifted by +4 or -4, before sampling. The engine's
+public unmodified logprob line describes a different observation. On each of the
+same two prompts, compare panels of one and 64 interventions, nine rotated
+trials after warm-up in two fresh processes. Include the original leader, a
+banned token that is queried, distinct unedited targets, and repeated IDs.
+Use one dense forward per arm. Compare dense normalization per policy, a direct
+native client holding the full row with one common summary, and a retired-row
+client holding the residual with that summary. Grant the latter one gathered
+Metal projection of all IDs declared in this ordered report. Charge summary
+construction, projection, each answer and the full forward. Include a synthetic
+leader with rounded probability one and a tied-leader case. Require matching
+negative infinity for excluded labels and absolute error at most 1e-10 for
+finite log probabilities against a fresh max-shifted dense oracle per policy.
+
+The first intervention in the original one-item panel banned and queried the
+same ID. Its answer is always negative infinity. Retain those pilot receipts
+and exclude the one-item case from performance conclusions. For a stronger
+follow-up, freeze a one-item query asking for a *different* label after the
+ban. Add an independent dense baseline that returns self-bans immediately
+and computes a normalizer only once per distinct (token, bias) pair. Keep the
+same two prompts, warm-up, nine rotated trials, two processes and tolerances.
+
+*** Decision after the grouped and full-row controls
+
+Make the future score observation explicit in the Scheme report descriptor.
+A fiber requesting the original probability of an unknown token can keep a
+final residual and defer normalization. A reader authorized for a fixed
+alphabet can use a small host table. Independent requests for a one-token
+counterfactual on the same row can share its original log partition, the
+original leader ID and a separately computed log partition excluding that
+leader. When the edited ID is the leader, use the tail directly. Every other
+ID carries at most half the mass, so removing it leaves a well-conditioned
+fraction in exact arithmetic. Add the replacement mass and return only the
+authorized named probability. Distinct fibers keep distinct delivery grants.
+
+On M2 Pro and PR base =a3f9e493=, 64 policies required 40 original scores.
+After capture, the compact client was 43.74-53.46x faster than a dense client
+that already grouped identical edits. Over a complete three-token request
+the paired ratio was 2.10-2.16x. For one meaningful intervention the compact
+client was slower. A direct C++ client retaining the whole row and using the
+same algebra was slightly faster overall even for 64. Compact retention
+reduced its private numerical payload from 607764 to 3604 bytes. Choose it
+when a position quota or a large number of retained positions justifies the
+projection cost. Keep the full row for hot positions and the 40-byte table
+for eight predeclared labels. These choices are local to the model, hardware
+and arithmetic qualification.
+[[file:../evidence/global-scores-m2-pro.org][Measurements, counterexamples and raw receipts]].
+
+Use the existing scoped ASCENT report owner to derive one normalization
+demand per sealed row, sharing scope, revision and math profile. Retiring a
+fiber retracts its demand while other live readers may continue. Gerbil
+tests cover two readers sharing a demand, distinct arithmetic, stale epochs
+and a reader that needs only conditional scores. The native benchmark binds
+the strategy explicitly. Production wiring would lower the chosen descriptor
+to the existing RMSNorm and output-head operators.
+[[file:../proofs/ascent/scoped-report.ss][Report admission and partition rule]].
+
+The next candidate is to batch *different* retired positions whose waiting
+fibers request the same output-head rows. Their residuals, partitions and
+rights remain position-specific. The scheduler could reuse packed weight rows
+and amortize Metal submission across independent matrix rows. To decide this,
+compare an indexed native batched gather with per-position replay and a
+full-row host client, charge queue delay to the first answer, and vary ID
+overlap down to zero. Measure actual p95 read latency and total workspace.
+The current experiment measures a batch of policy questions at a single
+position and supplies no cross-position speed estimate.

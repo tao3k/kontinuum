@@ -305,4 +305,14 @@ package GraphKvCachePolicy {
         if cut < 0 or splitId < 0 or editSplit < 0 or editOffset < 0 ? -1
         else if splitId == editSplit and editOffset < cut ? editOffset else cut
     }
+
+    calc def PreferFirstRetrievalProbe {
+        doc /* Immutable authorized candidate metadata. Both orders evaluate the same
+           conjunction. Counts refer to candidates surviving the common earlier
+           checks. The runtime still rechecks the current grant on delivery. */
+        in firstCost : Integer; in secondCost : Integer;
+        in failFirst : Integer; in failSecond : Integer; return : Boolean;
+        firstCost >= 0 and secondCost >= 0 and failFirst >= 0 and failSecond >= 0 and
+            firstCost * failSecond <= secondCost * failFirst
+    }
 }

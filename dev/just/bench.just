@@ -76,5 +76,5 @@ bench-conditional-labels-metal model=".cache/models/qwen25-0.5b-q8_0.gguf" token
     /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp "$build/label-replay.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
     GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$build/conditional-labels.plan"
     args=()
-    case "{{mode}}" in fixed) ;; adaptive) args+=(adaptive) ;; *) exit 2 ;; esac
+    case "{{mode}}" in fixed) ;; adaptive|global|global-edits) args+=("{{mode}}") ;; *) exit 2 ;; esac
     "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}

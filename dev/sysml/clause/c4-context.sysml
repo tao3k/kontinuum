@@ -860,4 +860,44 @@ package C4ContextClause {
             not HybridStateRecovery::CanApplyBlockTransition(true,true,true,false,true) and
             not HybridStateRecovery::CanApplyBlockTransition(true,true,true,true,false)
     }
+
+    calc def MarlinRetrievalBoundary {
+        doc /* Each ID abbreviates an exact full token page at a stable position.
+           Page four denotes the pending input. Read keys 1,2,3 bind tokens,
+           positions and operator. Key 4 carries the earlier causal history. */
+        return : Boolean;
+        attribute bound : Boolean = GraphIrSnapshots::CoversAttentionEdit(40,41,40,41,true);
+        attribute retainRows : Boolean = SharedOrgContext::RetainRankedView(2,2,1,3,(2,2),(4,5),bound);
+        item pointwise : InheritedQuery::StateRegionReads {
+            attribute :>> producerBinding=7; attribute :>> readKeys=(1,2,3);
+            attribute :>> localityCertified=true; }
+        item contextual : InheritedQuery::StateRegionReads {
+            attribute :>> producerBinding=8; attribute :>> readKeys=(1,2,3,4);
+            attribute :>> localityCertified=true; }
+        attribute projected : Boolean = GraphKvCachePolicy::MayRetainStateRegion(pointwise,7,retainRows,(4));
+        item source : SharedOrgContext::SyntaxProjection {
+            attribute :>> parserBinding=5; attribute :>> pathTerm=71; attribute :>> selectedValue=7;
+            attribute :>> sourceCut=40; attribute :>> byteStart=12; }
+        item moved : SharedOrgContext::SyntaxProjection {
+            attribute :>> parserBinding=5; attribute :>> pathTerm=71; attribute :>> selectedValue=7;
+            attribute :>> sourceCut=41; attribute :>> byteStart=12+36; }
+        item sibling : SharedOrgContext::SyntaxProjection {
+            attribute :>> parserBinding=5; attribute :>> pathTerm=72; attribute :>> selectedValue=7;
+            attribute :>> sourceCut=41; attribute :>> byteStart=12; }
+        attribute baselineRows : Integer = 64 * 256;
+        attribute regionalCost : Integer = 256 + 128 + 64 * 8;
+        10 * regionalCost <= baselineRows and SharedOrgContext::SameSyntaxProjection(source,moved,true) and
+            not SharedOrgContext::SameSyntaxProjection(source,sibling,true) and
+            not SharedOrgContext::SameSyntaxProjection(source,moved,false) and retainRows and not SharedOrgContext::RetainRankedView(2,2,1,3,(1,2),(2,5),bound) and
+            not SharedOrgContext::RetainRankedView(2,1,1,3,(2),(4),bound) and
+            not SharedOrgContext::RetainRankedView(2,2,1,3,(2),(4),false) and
+            CanResumeC4Prefix((7,8,3,1),(7,8,3,2),3,true) and
+            not CanResumeC4Prefix((7,8,3,1),(15,8,3,2),1,true) and
+            not CanResumeC4Prefix((99,8,3,1),(15,8,3,2),1,true) and
+            projected and not GraphKvCachePolicy::MayRetainStateRegion(contextual,8,retainRows,(4)) and
+            GraphKv::BindAttentionEvidence(projected,7,7,true,true) and
+            not GraphKv::BindAttentionEvidence(projected,7,7,true,false) and
+            GraphKvCachePolicy::PreferFirstRetrievalProbe(2,1,6,1) and
+            not GraphKvCachePolicy::PreferFirstRetrievalProbe(1,2,1,6)
+    }
 }

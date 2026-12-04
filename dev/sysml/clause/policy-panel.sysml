@@ -98,8 +98,42 @@ package PolicyPanel {
         in ids : Integer; in components : Integer; return : Integer;
         ids - components
     }
+    requirement def GlobalLabelReport :> KontinuumInvariant {
+        doc /* Each response is a named token's log probability against the
+        original full vocabulary. A retained row, or a qualified head and
+        owned residual, can supply the numerator. A cached log partition must
+        match the same input position, weights, head revision, vocabulary,
+        score transforms, temperature and reduction arithmetic. Lazy capture
+        withholds global scores until normalization completes. */
+    }
+    calc def MayReadGlobal {
+        in qualifiedScore : Boolean; in completePartition : Boolean;
+        in sameRowAndMath : Boolean; in liveGrant : Boolean; return : Boolean;
+        qualifiedScore and completePartition and sameRowAndMath and liveGrant
+    }
+    requirement def SingleEditGlobalReport :> KontinuumInvariant {
+        doc /* Each policy acts independently on the same finite score row
+        at temperature one. Change one raw score by a qualified bias or ban
+        its ID. Store the original partition, one deterministic leader ID and
+        a separately evaluated partition over all other IDs. Restore the
+        changed and requested scores. A leader edit uses the saved tail. A
+        different edit removes at most half the original mass. A self-ban
+        returns negative infinity. Qualify numerical error against a new
+        dense normalization under the same edit before admitting a backend. */
+    }
+    calc def MayReadSingleEdit {
+        in mayReadOriginal : Boolean; in vocab : Integer; in edits : Integer;
+        in tailBoundToLeader : Boolean; in qualifiedEditMath : Boolean; return : Boolean;
+        mayReadOriginal and vocab >= 2 and edits == 1 and tailBoundToLeader and qualifiedEditMath
+    }
     calc def Audit {
         return : Boolean;
+        MayReadSingleEdit(true,2,1,true,true) and not MayReadSingleEdit(true,1,1,true,true) and
+        not MayReadSingleEdit(true,2,2,true,true) and not MayReadSingleEdit(true,2,1,false,true) and
+        not MayReadSingleEdit(false,2,1,true,true) and not MayReadSingleEdit(true,2,1,true,false) and
+        MayReadGlobal(true,true,true,true) and not MayReadGlobal(true,false,true,true) and
+        not MayReadGlobal(true,true,false,true) and not MayReadGlobal(false,true,true,true) and
+        not MayReadGlobal(true,true,true,false) and
         CanSkipFinalTail(false,false) and not CanSkipFinalTail(false,true) and
         not CanSkipFinalTail(true,false) and not CanSkipFinalTail(true,true) and
         CanUseResidual(true,true,true,true,true) and not CanUseResidual(false,true,true,true,true) and
@@ -124,6 +158,8 @@ package PolicyPanel {
         ReachesTen(100,910,1) and not ReachesTen(100,909,1) and not ReachesTen(0,0,0)
     }
     dependency derives from kontinuumEngine::compilerPlane::ascentScheduler to ExactPolicyPanel;
+    dependency verifiesGlobal from kontinuumEngine::verificationPlane::conditionalLabelProof to GlobalLabelReport;
+    dependency verifiesEditMass from kontinuumEngine::verificationPlane::conditionalLabelProof to SingleEditGlobalReport;
     dependency verifiesConditional from kontinuumEngine::verificationPlane::conditionalLabelProof to ConditionalLabelReport;
     dependency verifiesObservation from kontinuumEngine::verificationPlane::policyPanelProof to ScopedThresholdReport;
     dependency verifies from kontinuumEngine::verificationPlane::policyPanelProof to ExactPolicyPanel;

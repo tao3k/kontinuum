@@ -103,7 +103,7 @@ struct Runner {
         require(engine && batch && std::strcmp(kont_engine_backend_name(engine.get()), "metal") == 0,
             "Metal producer unavailable");
     }
-    const float *score(const Ids& input, double& final_ms, std::vector<float> *save = nullptr) {
+    const float *score(const Ids& input, double& final_ms, std::vector<float> *save = nullptr, bool also_logits = false) {
         std::unique_ptr<kont_seq_t, decltype(&kont_seq_release_all)> seq(
             kont_seq_create(arena.get(), 1), kont_seq_release_all);
         require(bool(seq), "no sequence");
@@ -112,7 +112,7 @@ struct Runner {
             auto start = Clock::now();
             kont_batch_reset(batch.get());
             if (final && save) kont_batch_set_layer_slice_plan(batch.get(), 0, model.n_layers,
-                KONT_SLICE_ENTRY_EMBED | KONT_SLICE_EXIT_SAVE_X);
+                KONT_SLICE_ENTRY_EMBED | KONT_SLICE_EXIT_SAVE_X | (also_logits ? KONT_SLICE_EXIT_LOGITS : 0));
             require(kont_batch_push(batch.get(), seq.get(), pos, input[pos], nullptr) == 0 &&
                 kont_engine_batch_exec(engine.get(), batch.get(), 1, final) == 1, "forward failed");
             if (final) final_ms = elapsed(start);
@@ -120,7 +120,7 @@ struct Runner {
         if (save) {
             require(batch->X, "missing final residual");
             save->assign(batch->X, batch->X + model.hidden_dim);
-            return nullptr;
+            if (!also_logits) return nullptr;
         }
         const float *row = kont_engine_batch_logits_ptr(engine.get(), 0);
         require(row != nullptr, "no completed row");
@@ -265,7 +265,258 @@ static void adaptive_labels(const kont_model_t& m, const kont_tokenizer_t *tok,
         std::cout << "overwritten_slot_full_replay prompt=" << p << " exact_f32=" << actual.size() << "\n";
     }
 }
-static void run(const char *model_path, const char *tokenizer, const char *plan_path, bool adaptive) {
+extern "C" void *label_head_open(const kont_model_t*);
+extern "C" void label_head_close(void*);
+extern "C" const float *label_head_range(void*, const float*, unsigned, unsigned);
+
+static double log_partition(const float *row, size_t n) {
+    double mx = *std::max_element(row, row + n);
+    double sum = 0;
+    for (size_t i = 0; i < n; ++i) sum += std::exp(double(row[i]) - mx);
+    double z = mx + std::log(sum);
+    require(std::isfinite(z), "invalid full-vocabulary normalizer");
+    return z;
+}
+enum class GlobalArm { row, known, eager, lazy };
+static const std::array<const char*,4> global_names{"row","known","eager","lazy"};
+
+static void global_scores(const kont_model_t& m, const std::array<Ids,2>& inputs,
+                          Ids labels, Runner& dense) {
+    // The eighth label is the leading-space 'red' token from the first observer.
+    labels.push_back(2518);
+    const size_t v = m.vocab_size;
+    auto start = Clock::now();
+    std::unique_ptr<void, decltype(&label_head_close)> ws(label_head_open(&m), label_head_close);
+    require(bool(ws), "original Q8 head mapping unavailable");
+    std::cout << std::setprecision(10) << "head_bind_ms=" << elapsed(start)
+        << " vocab=" << v << " hidden=" << m.hidden_dim << " known=" << labels.size() << "\n";
+    auto project = [&](const std::vector<float>& h, unsigned first, unsigned count) {
+        auto *row = label_head_range(ws.get(), h.data(), first, count);
+        require(row != nullptr, "head range replay failed");
+        return row;
+    };
+    for (int p = 0; p < 2; ++p) {
+        double final_ms;
+        const float *oracle = dense.score(inputs[p], final_ms);
+        std::vector<float> expected(oracle,oracle+v);
+        const double reference_z = log_partition(expected.data(),v);
+        long double independent_sum = 0;
+        for (float x : expected) independent_sum += std::exp((long double)x);
+        require(std::abs(std::log(independent_sum) - reference_z) < 1e-10L,
+                "dense log partition disagrees with the unshifted sum");
+        // Save both values at one fence. Overwrite the engine and generic head workspace.
+        std::vector<float> retained, other;
+        oracle = dense.score(inputs[p],final_ms,&retained,true);
+        require(std::memcmp(oracle,expected.data(),v*sizeof(float)) == 0, "dual capture changed logits");
+        auto *other_row = dense.score(inputs[1-p],final_ms,&other,true);
+        require(log_partition(other_row,v) != reference_z, "stale normalizer control is vacuous");
+        project(other,0,v);
+        auto *restored = project(retained,0,v);
+        require(std::memcmp(restored,expected.data(),v*sizeof(float)) == 0 &&
+                log_partition(restored,v) == reference_z, "full head after overwrite");
+        std::cout << "global_control prompt=" << p << " exact_f32=" << v
+                  << " logZ=" << reference_z << " red_logp=" << expected[2518] - reference_z << "\n";
+
+        for (int count : {0,1,8}) for (int trial = -1; trial < 9; ++trial) {
+            for (int slot = 0; slot < 4; ++slot) {
+                int narm = (trial + slot + 4) % 4;
+                auto arm = static_cast<GlobalArm>(narm);
+                std::vector<float> held;
+                std::array<double,8> answer{};
+                std::array<int,8> ids{};
+                Ids remaining = labels;
+                double z = 0.0, first_ms = 0.0, later_ms = 0.0;
+                start = Clock::now();
+                if (arm == GlobalArm::row) {
+                    auto *row = dense.score(inputs[p],final_ms);
+                    held.assign(row,row+v);
+                } else if (arm == GlobalArm::known) {
+                    auto *row = dense.score(inputs[p],final_ms);
+                    z = log_partition(row,v);
+                    for (int id : labels) held.push_back(row[id]);
+                } else if (arm == GlobalArm::eager) {
+                    auto *row = dense.score(inputs[p],final_ms,&held,true);
+                    z = log_partition(row,v);
+                } else {
+                    dense.score(inputs[p],final_ms,&held);
+                }
+                double capture_ms = elapsed(start);
+                auto read_start = Clock::now();
+                for (int k = 0; k < count; ++k) {
+                    auto at = k == 0 ? size_t{0} : size_t(-answer[k-1] * 1024) % remaining.size();
+                    int id = remaining[at];
+                    remaining.erase(remaining.begin()+at);
+                    ids[k] = id;
+                    double raw;
+                    if (arm == GlobalArm::row) {
+                        if (k == 0) z = log_partition(held.data(),v);
+                        raw = held[id];
+                    } else if (arm == GlobalArm::known) {
+                        raw = held[index_of(labels,id)];
+                    } else if (arm == GlobalArm::lazy && k == 0) {
+                        auto *row = project(held,0,v);
+                        z = log_partition(row,v);
+                        raw = row[id];
+                    } else {
+                        raw = *project(held,id,1);
+                    }
+                    answer[k] = raw - z;
+                    if (k == 0) {
+                        first_ms = elapsed(read_start);
+                        read_start = Clock::now();
+                    }
+                }
+                if (count > 1) later_ms = elapsed(read_start);
+                double total_ms = elapsed(start);
+                if (count || arm == GlobalArm::known || arm == GlobalArm::eager)
+                    require(z == reference_z,"original global normalizer mismatch");
+                for (int k = 0; k < count; ++k)
+                    require(answer[k] == double(expected[ids[k]]) - reference_z,"global logprob mismatch");
+                if (trial >= 0) std::cout << "global," << p << "," << count << "," << trial << ","
+                    << global_names[narm] << "," << capture_ms << "," << first_ms << ","
+                    << later_ms << "," << total_ms << "\n";
+            }
+        }
+    }
+}
+struct GlobalEdit {
+    int changed, query;
+    double bias;
+};
+struct PartitionSummary {
+    int leader;
+    double all, tail;
+};
+static double log_add(double a, double b) {
+    if (a == -INFINITY) return b;
+    if (b == -INFINITY) return a;
+    return std::max(a,b) + std::log1p(std::exp(-std::abs(a-b)));
+}
+static PartitionSummary summarize_partition(const float *row, int n) {
+    require(n >= 2, "need a nonempty exclusion tail");
+    int leader = int(std::max_element(row,row+n) - row);
+    double second = -INFINITY;
+    for (int j = 0; j < n; ++j)
+        if (j != leader) second = std::max(second,double(row[j]));
+    double tail_sum = 0;
+    for (int j = 0; j < n; ++j)
+        if (j != leader) tail_sum += std::exp(double(row[j])-second);
+    double tail = second + std::log(tail_sum);
+    double all = log_add(row[leader],tail);
+    require(std::isfinite(all) && std::isfinite(tail), "invalid partition or tail");
+    return {leader,all,tail};
+}
+static double edited_score(const PartitionSummary& sums, const GlobalEdit& e,
+                           double changed, double query) {
+    double rest = e.changed == sums.leader ? sums.tail :
+        sums.all + std::log1p(-std::exp(changed - sums.all));
+    return (e.query == e.changed ? changed + e.bias : query) - log_add(rest,changed+e.bias);
+}
+static double dense_edited_partition(const float *row, int n, const GlobalEdit& e) {
+    auto logit = [&](int j) { return double(row[j]) + (j == e.changed ? e.bias : 0.0); };
+    double mx = -INFINITY, sum = 0;
+    for (int j = 0; j < n; ++j) mx = std::max(mx,logit(j));
+    for (int j = 0; j < n; ++j) sum += std::exp(logit(j)-mx);
+    return mx + std::log(sum);
+}
+static double dense_edited_score(const float *row, int n, const GlobalEdit& e) {
+    return (double(row[e.query]) + (e.query == e.changed ? e.bias : 0.0)) -
+        dense_edited_partition(row,n,e);
+}
+static void verify_edited(double got, double expected) {
+    require(expected == -INFINITY ? got == expected :
+        std::isfinite(got) && std::abs(got-expected) <= 1e-10, "global edit oracle mismatch");
+}
+static void edit_controls() {
+    for (std::array<float,3> row : {std::array{1000.f,0.f,-1.f}, std::array{7.f,7.f,-9.f}}) {
+        auto s = summarize_partition(row.data(),3);
+        for (int i = 0; i < 3; ++i) for (int q = 0; q < 3; ++q)
+            for (double b : {double(-INFINITY),-4.,4.}) {
+                GlobalEdit e{i,q,b};
+                verify_edited(edited_score(s,e,row[i],row[q]),dense_edited_score(row.data(),3,e));
+            }
+        if (row[0] == 1000) require(std::exp(row[0]-s.all) == 1 && std::isfinite(s.tail),
+                                    "rounded leader control was vacuous");
+    }
+}
+static void global_edit_panel(const kont_model_t& m, const std::array<Ids,2>& inputs,
+                              const Ids& labels, Runner& dense) {
+    edit_controls();
+    const int v = static_cast<int>(m.vocab_size);
+    std::cout << std::setprecision(10);
+    for (int p = 0; p < 2; ++p) {
+        double final_ms;
+        const float *ref = dense.score(inputs[p],final_ms);
+        auto summary = summarize_partition(ref,v);
+        std::cout << "edit_control prompt=" << p << " leader=" << summary.leader << " leader_mass="
+                  << std::exp(ref[summary.leader]-summary.all) << " tail_logZ=" << summary.tail << "\n";
+        std::vector<GlobalEdit> edits;
+        Values expected;
+        for (int k = 0; k < 64; ++k) {
+            int id = k % 4 == 0 ? summary.leader : (k % 4 == 1 ? labels[k % labels.size()] : (7919*k)%v);
+            int target = k % 5 == 0 ? id : labels[(k+1) % labels.size()];
+            if (k == 0) target = labels[0] != id ? labels[0] : labels[1];
+            double bias = k % 3 == 0 ? -INFINITY : (k % 3 == 1 ? 4. : -4.);
+            edits.push_back({id,target,bias});
+            expected.push_back(dense_edited_score(ref,v,edits.back()));
+        }
+        for (int count : {1,64}) for (int trial = -1; trial < 9; ++trial) {
+            for (int slot = 0; slot < 4; ++slot) {
+                int arm = (trial+slot+4)%4;
+                auto start = Clock::now();
+                std::vector<float> held;
+                auto *row = arm == 2 ? dense.score(inputs[p],final_ms,&held,true) :
+                    dense.score(inputs[p],final_ms);
+                PartitionSummary s{};
+                if (arm == 1 || arm == 2) s = summarize_partition(row,v);
+                if (arm != 2) {
+                    held.assign(row,row+v);
+                    row = held.data();
+                }
+                double capture = elapsed(start);
+                auto reads = Clock::now();
+                Ids ids;
+                Values scores;
+                if (arm == 2) {
+                    for (int j = 0; j < count; ++j) for (int id : {edits[j].changed,edits[j].query})
+                        if (std::find(ids.begin(),ids.end(),id)==ids.end()) ids.push_back(id);
+                    scores = replay(m,held,ids);
+                }
+                struct CachedEdit { int id; double bias, z; };
+                std::vector<CachedEdit> cache;
+                Values result;
+                for (int j = 0; j < count; ++j) {
+                    auto e = edits[j];
+                    if (!arm) result.push_back(dense_edited_score(row,v,e));
+                    else if (arm == 3) {
+                        if (e.bias == -INFINITY && e.changed == e.query) {
+                            result.push_back(-INFINITY);
+                            continue;
+                        }
+                        auto it = std::find_if(cache.begin(),cache.end(),[&](const CachedEdit& c) {
+                            return c.id == e.changed && c.bias == e.bias;
+                        });
+                        if (it == cache.end()) {
+                            cache.push_back({e.changed,e.bias,dense_edited_partition(row,v,e)});
+                            it = cache.end()-1;
+                        }
+                        result.push_back(double(row[e.query]) + (e.query == e.changed ? e.bias : 0.) - it->z);
+                    } else {
+                        double a = arm == 2 ? scores[index_of(ids,e.changed)] : row[e.changed];
+                        double b = arm == 2 ? scores[index_of(ids,e.query)] : row[e.query];
+                        result.push_back(edited_score(s,e,a,b));
+                    }
+                }
+                double read_ms = elapsed(reads), total = elapsed(start);
+                for (int j = 0; j < count; ++j) verify_edited(result[j],expected[j]);
+                if (trial >= 0) std::cout << "global_edits," << p << "," << count << "," << trial << ","
+                    << std::array{"renormalize","row","residual","grouped"}[arm] << "," << capture
+                    << "," << read_ms << "," << total << "\n";
+            }
+        }
+    }
+}
+static void run(const char *model_path, const char *tokenizer, const char *plan_path, const std::string& mode) {
     Plan plan(plan_path);
     std::unique_ptr<kont_tokenizer_t, decltype(&kont_tok_destroy)> tok(kont_tok_load(tokenizer), kont_tok_destroy);
     require(bool(tok), "no tokenizer");
@@ -304,7 +555,15 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     start = Clock::now();
     Runner dense(*model);
     auto dense_ms = elapsed(start);
-    if (adaptive) {
+    if (mode == "global-edits") {
+        global_edit_panel(*model, inputs, plan.ids, dense);
+        return;
+    }
+    if (mode == "global") {
+        global_scores(*model, inputs, plan.ids, dense);
+        return;
+    }
+    if (mode == "adaptive") {
         adaptive_labels(*model, tok.get(), inputs, domain, plan, dense);
         return;
     }
@@ -359,7 +618,9 @@ static void run(const char *model_path, const char *tokenizer, const char *plan_
     }
 }
 int main(int argc, char **argv) {
-    if (argc != 4 && !(argc == 5 && std::strcmp(argv[4],"adaptive") == 0)) return 2;
-    try { run(argv[1], argv[2], argv[3], argc == 5); }
+    if (argc != 4 && !(argc == 5 && (std::strcmp(argv[4],"adaptive") == 0 ||
+                                      std::strcmp(argv[4],"global") == 0 ||
+                                      std::strcmp(argv[4],"global-edits") == 0))) return 2;
+    try { run(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "fixed"); }
     catch (const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }
 }

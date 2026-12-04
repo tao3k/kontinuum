@@ -103,4 +103,69 @@ theorem kernelTest (delta : α → α → α) (origin : α)
     rw [subO] at hz
     omega
 
+/-- Fix the token numerator. A positive mass has the same globally normalized
+probability under two positive totals exactly when the totals agree. Fractions
+are compared by cross multiplication, without transcendental assumptions. -/
+theorem globalMassIdentification (m u v : Nat) (hm : 0 < m) :
+    m * v = m * u ↔ u = v := by
+  constructor
+  · intro eq
+    exact (Nat.eq_of_mul_eq_mul_left hm eq).symm
+  · intro eq
+    rw [eq]
+
+/-- Keeping a selected mass and its within-panel odds loses outside mass. A
+singleton label has conditional probability one in both rows but global
+probabilities 2/3 and 2/5. -/
+example : 2 * (2 + 1) ≠ 2 * (2 + 3) := by decide
+
+/-- For a fixed row and exact arithmetic, restoring both selected score and
+its row-specific log partition restores their difference. The cost or method
+of obtaining the normalizer is independent of this identity. -/
+theorem globalRead (score : α → Int) (replay : α → Int) (lse cached : Int)
+    (id : α) (row : replay id = score id) (samePartition : cached = lse) :
+    replay id - cached = score id - lse := by rw [row, samePartition]
+
+/-- If later marginal reads cost the same for both policies, the crossover
+depends on positions captured and positions actually queried, independently
+of how many additional reads are submitted to either already-normalized row. -/
+theorem eagerVsLazy (captures used : Nat) (captureExtra firstSaving tail : Nat) :
+    captures * captureExtra + tail ≤ used * firstSaving + tail ↔
+    captures * captureExtra ≤ used * firstSaving := by omega
+
+/-- Split at the changed ID. Replacing one mass preserves both untouched
+segments, including when replacement is zero (a hard ban). -/
+theorem replaceOneMass (before after : List Nat) (old replacement : Nat) :
+    (before ++ replacement :: after).sum =
+      (before ++ old :: after).sum - old + replacement := by
+  simp only [List.sum_append, List.sum_cons]
+  omega
+
+/-- The independently accumulated tail exactly supplies the new denominator
+when the changed ID is the chosen leader. -/
+theorem replaceLeader (before after : List Nat) (replacement : Nat) :
+    (before ++ replacement :: after).sum = (before ++ after).sum + replacement := by
+  simp only [List.sum_append, List.sum_cons]
+  omega
+
+/-- For a different ID there are two distinct summands. Removing the smaller
+leaves at least half the total. Equal leading masses are permitted. -/
+theorem nonleaderRemainder (other leader total : Nat)
+    (maximal : other ≤ leader) (distinctMass : other + leader ≤ total) :
+    2 * other ≤ total ∧ total ≤ 2 * (total - other) := by omega
+
+theorem banLeavesPositiveMass (before after : List Nat)
+    (survivor : 0 < before.sum + after.sum) :
+    0 < (before ++ 0 :: after).sum := by
+  simpa using survivor
+
+/-- In exact mass units both observations, including a queried self-ban,
+agree as fractions whenever the independent tail and scores are restored. -/
+theorem editedRead (before after : List Nat) (old replacement target : Nat)
+    (sameId : Bool) :
+    (if sameId then replacement else target,
+       (before ++ old :: after).sum - old + replacement) =
+    (if sameId then replacement else target, (before ++ replacement :: after).sum) := by
+  rw [replaceOneMass before after old replacement]
+
 end ConditionalLabels

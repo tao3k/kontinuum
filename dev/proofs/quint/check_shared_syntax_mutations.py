@@ -267,10 +267,30 @@ def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS, d
             print(f"{case} rejected {mutant!r}", flush=True)
 
 
+MARLIN_RETRIEVAL_FAULTS = [
+    ("coherentPathTest", "s.live.intersect(row)", "row"),
+    ("rankedFenceTest", "precedes(saved[saved.length()-1],i)", "not(precedes(i,saved[saved.length()-1]))"),
+    ("missingRankTest", "saved.length()==k", "saved.length()<=k"),
+    ("journalGapTest", "m.edits.indices().subseteq(delivered)", "true"),
+    ("journalGapTest", "m.child==tip and ", ""),
+    ("ownerAdoptionTest", "stamp.lease==now.lease", "true"),
+    ("ownerAdoptionTest", "now.allowed and ", ""),
+    ("selectorIdentityTest", "tree.select(n => n.path==q)", "tree.select(n => n.atByte==12)"),
+    ("selectorIdentityTest", "tree.select(n => n.path==q)", "tree.select(n => n.path.symbol==q.symbol)"),
+    ("graphRelocationTest", "members.union(Set(f.id))", "members.union(Set(f.line))"),
+    ("selectorIdentityTest", "pos:s.pos+p.width", "pos:s.pos"),
+    ("structuralOrderTest", "sortValues[a]<sortValues[b]", "a<b"),
+    ("typedRegionTest", "7*prior + pointwise", "0*prior + pointwise"),
+    ("interiorFamilyTest", "inner.slot==k and i!=invalidAt", "inner.slot==k"),
+    ("verificationCostTest", "else s)", "else (false,s._2 + prices[p]))"),
+]
+
+
 if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--marlin-retrieval", action="store_true")
     suite.add_argument("--graph-kv-reuse", action="store_true")
     suite.add_argument("--weight-window", action="store_true")
     suite.add_argument("--peer-prefix", action="store_true")
@@ -287,7 +307,10 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.graph_kv_reuse:
+    if options.marlin_retrieval:
+        check_mutations("marlin_retrieval_reuse.qnt", ".*Test$", MARLIN_RETRIEVAL_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.graph_kv_reuse:
         directory = MODELS.parent / "transactional-plan-rollback"
         check_mutations("graph_kv_attention_replay.qnt", ".*Test$", ATTENTION_REPLAY_FAULTS, directory)
         check_mutations("graph_kv_transition_reuse.qnt", ".*Test$", TRANSITION_REUSE_FAULTS, directory)

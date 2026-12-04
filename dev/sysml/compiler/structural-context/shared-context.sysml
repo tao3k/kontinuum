@@ -2,6 +2,7 @@
 package SharedOrgContext {
     private import ScalarValues::*;
     private import SequenceFunctions::includes;
+    private import SequenceFunctions::size;
 
     item def ContextCut {
         doc /* One immutable project corpus shared by peer agents. */
@@ -73,5 +74,31 @@ package SharedOrgContext {
             issued.incarnation == current.incarnation and issued.grantEpoch == current.grantEpoch and
             issued.projection == current.projection and
             issued.rights->includes(projectionId) and current.rights->includes(projectionId)
+    }
+
+    item def SyntaxProjection {
+        doc /* A parser-bound, exact structural selector. The interned path contains
+           the owner, ordered scope frames, kind, symbol and descendant segments.
+           The source map in the named cut returns coordinates after resolution. */
+        attribute parserBinding : Integer; attribute pathTerm : Integer;
+        attribute selectedValue : Integer; attribute sourceCut : Integer; attribute byteStart : Integer;
+    }
+    calc def SameSyntaxProjection {
+        in item a : SyntaxProjection; in item b : SyntaxProjection;
+        in uniqueAtEachCut : Boolean; return : Boolean;
+        uniqueAtEachCut and a.parserBinding == b.parserBinding and
+            a.pathTerm == b.pathTerm and a.selectedValue == b.selectedValue
+    }
+    calc def RetainRankedView {
+        doc /* Query order compares a semantic sort value then stable structural ID.
+           ASCENT supplies old and new keys for every affected visible row,
+           including writes to projected payload. The two lists travel together. */
+        in requested : Integer; in savedRows : Integer; in lastScore : Integer; in lastId : Integer;
+        in scores : Integer[0..*] ordered nonunique; in ids : Integer[0..*] ordered nonunique;
+        in completeAtCut : Boolean; return : Boolean;
+        completeAtCut and requested >= 0 and savedRows == requested and scores->size() == ids->size() and
+            (requested == 0 or scores->size() == 0 or
+                (1..scores->size())->ControlFunctions::forAll { in i : Integer;
+                    scores#(i) > lastScore or (scores#(i) == lastScore and ids#(i) > lastId) })
     }
 }

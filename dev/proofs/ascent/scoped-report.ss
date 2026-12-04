@@ -15,7 +15,15 @@
     (relation report (branch epoch row scope revision descriptor) '((1 4 10 7 2 42)))
     (relation live (branch epoch) '((1 4)))
     (relation qualified (descriptor) '((42)))
+    (relation admitted (branch epoch row scope revision descriptor))
     (relation planned (branch epoch row descriptor))
-    (rule (planned ?b ?e ?r ?d)
+    ;; A math ID binds the vocabulary, transformation and reduction contract.
+    ;; Distinct grants may demand one physical partition within the same scope.
+    (relation global-math (descriptor math) '())
+    (relation partition-demand (row scope revision math))
+    (rule (admitted ?b ?e ?r ?s ?v ?d)
       (report ?b ?e ?r ?s ?v ?d) (live ?b ?e) (sealed ?r ?s ?v) (qualified ?d))
+    (rule (planned ?b ?e ?r ?d) (admitted ?b ?e ?r ?s ?v ?d))
+    (rule (partition-demand ?r ?s ?v ?m)
+      (admitted ?b ?e ?r ?s ?v ?d) (global-math ?d ?m))
     (limits 64 16384 65536)))

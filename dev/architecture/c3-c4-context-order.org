@@ -3,6 +3,13 @@
 
 #+title: LeanPoo C3/C4 inheritance as the Graph-KV query contract
 
+* Structured Marlin retrieval and Graph-KV
+
+The [[file:marlin-retrieval-graph-kv.org][Marlin retrieval study]] follows ASP code, Context Org properties and ranked
+ISO GQL rows through a frozen prompt. It derives a multi-peer prefix-hit
+bound, a cross-version rank test and the incremental price of independently
+reusable interior projections.
+
 * Continuation demand at deployment scale
 
 A parked continuation retains a branch's control state and any authorized
