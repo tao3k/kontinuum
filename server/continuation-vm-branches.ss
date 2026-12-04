@@ -240,7 +240,7 @@
   (using (b br :- vm-branch)
     (if (fx= (atomic-fxbox-compare-and-swap! b.linear-effect-box 0 1) 0)
       (begin
-        (effect-thunk)
+        (with-commit-barrier 'vm-linear-effect effect-thunk)
         (set! b.ext-effect-count (fx+ b.ext-effect-count 1))
         (set! b.committed-out-pos (fxmax b.committed-out-pos b.pos))
         (atomic-fxbox-fetch-add! %vm-linear-effects 1 (memory-order relaxed))
@@ -268,12 +268,23 @@
                         (r-tok (list-ref info 1))
                         (r-diag (list-ref info 2))
                         (r-hint (list-ref info 3)))
-                    (%release-branch-seq! b)
-                    (if (fx>= b.rewinds-used max-rewinds)
-                      (begin
-                        (set! b.status 'exhausted)
-                        (set! b.diagnostic r-diag)
-                        (set! rewound? #f))
+                    (cond
+                     ;; C5 x C8 unified barrier floor: NEVER drop live seq or rewind behind
+                     ;; already-committed SSE / external tool output — escalate to 'unresolved.
+                     ((not (rewind-cut-admitted?
+                             (unified-checkpoint-materialized-kv-pos root-ckpt)
+                             b.committed-out-pos
+                             0))
+                      (set! b.status 'unresolved)
+                      (set! b.diagnostic (string-append "barrier_floor_blocked:" r-diag))
+                      (set! rewound? #f))
+                     ((fx>= b.rewinds-used max-rewinds)
+                      (%release-branch-seq! b)
+                      (set! b.status 'exhausted)
+                      (set! b.diagnostic r-diag)
+                      (set! rewound? #f))
+                     (else
+                      (%release-branch-seq! b)
                       (let* ((next-rew (fx+ b.rewinds-used 1))
                              (prev-ext b.ext-effect-count)
                              (rv (restore-unified-checkpoint!
@@ -323,7 +334,7 @@
                           (set! b.diagnostic (string-append "rewound:" (symbol->string r-sym) ":" r-diag))
                           (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))
                           (atomic-fxbox-fetch-add! %vm-rewinds-total 1 (memory-order relaxed))
-                          (set! rewound? #t)))))))))
+                          (set! rewound? #t))))))))))
         (lambda ()
           (perform! 'vm-rewind (list reason off-tok diag hint-ban)))
         'kont-continuation-vm-rewind)
