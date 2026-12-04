@@ -141,8 +141,9 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k  * sizeof(uint16_t) options:MTLResourceStorageModeShared];
-        mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
+        const uint32_t split_slots = (B * 8u > 2u * 32u) ? (B * 8u) : (2u * 32u);
+        mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)split_slots * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)split_slots * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
         return mc;
     }
 }

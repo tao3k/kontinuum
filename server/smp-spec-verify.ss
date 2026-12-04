@@ -441,7 +441,10 @@
           (lp (fx+ i 1))))
       (smp-exec-spec-wave-core!
         s.engine s.model s.bctx s.tok
-        (fxmax s.max-batch s.prefill-chunk) s.max-seq-len
+        (fxmax (fxmax s.max-batch s.prefill-chunk)
+               (fxmin (server-gpu-batch-cap)
+                      (spec-policy-desc-max-verify-rows (active-spec-policy))))
+        s.max-seq-len
         (lambda (tkt bc) (await-engine-ticket-coop! s tkt bc))
         descs eos deterministic-gemm collect-hash? out-stride
         out-toks out-cnts out-eff-w out-hashes

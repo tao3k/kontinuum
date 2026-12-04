@@ -248,7 +248,9 @@
     w-candidates: (with-catch (lambda (_) '()) (lambda () (.@ sp w-candidates)))
     deep-mlen-thresh: (with-catch (lambda (_) 8) (lambda () (.@ sp deep-mlen-thresh)))
     deep-prior-weight: (with-catch (lambda (_) 0.85) (lambda () (.@ sp deep-prior-weight)))
-    normal-prior-weight: (with-catch (lambda (_) 0.60) (lambda () (.@ sp normal-prior-weight)))))
+    normal-prior-weight: (with-catch (lambda (_) 0.60) (lambda () (.@ sp normal-prior-weight)))
+    max-verify-rows: (.@ sp max-verify-rows)
+    fair-share-concurrent?: (if (.@ sp fair-share-concurrent?) 'true 'false)))
 
 (.def (SpeculationProfile. self [ProfileBase.])
   .contract: SpeculationProfileContract
@@ -272,6 +274,8 @@
   deep-mlen-thresh: 8
   deep-prior-weight: 0.85
   normal-prior-weight: 0.60
+  max-verify-rows: +spec-verify-rows-gqa+
+  fair-share-concurrent?: #t
   .lower: (lambda ()
             (.call self .validate)
             (let ((pol (lower-spec-profile-slots self)))
@@ -297,12 +301,14 @@
   ssm-sync-ms: 10.0
   cohort-gate-pct: 50
   cohort-hi-prob: 0.70
-  allow-hetero-hijack?: #f)
+  allow-hetero-hijack?: #f
+  max-verify-rows: +spec-verify-rows-ssm+)
 
 (.def (TightMem4GBSpecProfile. @ HybridSsmSpecProfile.)
   profile-id: 'spec-tight-4gb
   max-w: 15
   ssm-ring-max-mib: 256
+  max-verify-rows: 64
   ;; Native POO `=>` slot refinement over inherited `w-candidates` using sibling `max-w`.
   w-candidates: => (lambda (ws) (filter (lambda (w) (<= w max-w)) ws)))
 

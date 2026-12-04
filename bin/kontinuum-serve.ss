@@ -540,7 +540,10 @@
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Failed to attach decoupled SSM pool" ssm-slots ssm-slot-bytes))))
-           (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
+           (eff-gpu-batch (if is-hybrid-ssm?
+                            gpu-batch
+                            (fxmax gpu-batch (env-int "KONTINUUM_SPEC_VERIFY_ROWS" 384))))
+           (engine (c-kont-engine-create backend-req model arena eff-gpu-batch max-seq-len))
            (rss-after-init-mb (quotient (c-kont-process-rss-kb) 1024))
            (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
                 (c-kont-engine-destroy engine)
@@ -577,8 +580,8 @@
                           (c-kont-engine-set-wake-fd engine ofd)
                           (cons idev ofd))
                         (cons #f -1)))
-           (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
-           (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
+           (bctx (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
+           (bctx-pf (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
@@ -609,6 +612,7 @@
                 (when (and (string? disk-dir) (fx> (string-length disk-dir) 0))
                   (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
+           (_ (set-server-gpu-batch-cap! eff-gpu-batch))
            (_ (install-server-runtime-profile! st))
            (_ (start-kv-prefetch-worker!))
            (_ (install-server-dag! st))

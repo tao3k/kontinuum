@@ -37,6 +37,8 @@
         active-ssm-ring-max-rows
         active-spine-ssm-reserved-slots
         active-kernel-dispatch-rule
+        set-server-gpu-batch-cap!
+        server-gpu-batch-cap
         server-runtime-profile-hotswap-count
         server-runtime-profile-rollback-count
         runtime-profile-health-payload
@@ -54,6 +56,14 @@
 (def *active-floor-0ulp?* #f)
 (def *active-ssm-pool-slots* -1)
 (def *active-plan-digest* 0)
+(def *server-gpu-batch-cap* (make-fx-counter 384))
+
+(def (set-server-gpu-batch-cap! (cap : :fixnum)) => :void
+  (fx-counter-set! *server-gpu-batch-cap* (fxmax 16 cap))
+  (void))
+
+(def (server-gpu-batch-cap) => :fixnum
+  (fx-counter-ref *server-gpu-batch-cap*))
 (def *prev-runtime-profile* #f)
 (def *prev-serving-desc* #f)
 (def *prev-concurrency-desc* +ref-concurrency-default+)
@@ -470,6 +480,9 @@
                        ("ssm_stride_thresh" sp.ssm-stride-thresh)
                        ("cohort_gate_pct" sp.cohort-gate-pct)
                        ("allow_hetero_hijack" sp.allow-hetero-hijack?)
+                       ("max_verify_rows" sp.max-verify-rows)
+                       ("fair_share_concurrent" sp.fair-share-concurrent?)
+                       ("gpu_batch_cap" (server-gpu-batch-cap))
                        ("c11_digest" (number->string (c-kont-spec-policy-active-digest) 16))
                        ("c11_generation" (c-kont-spec-policy-active-generation)))))
               ("concurrency_policy" (smp-exec-metrics))

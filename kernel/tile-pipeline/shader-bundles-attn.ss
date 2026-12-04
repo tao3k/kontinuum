@@ -45,9 +45,14 @@
       (cons (stage-msl-flash-gqa-cow8 #t 64)  "kont_msl_flash_gqa_q8_s8_d64")
       (cons (stage-msl-flash-gqa-1row #f 128) "kont_msl_flash_gqa_f16_s8_1row_d128")
       (cons (stage-msl-flash-gqa-1row #f 64)  "kont_msl_flash_gqa_f16_s8_1row_d64")
-      (cons (stage-msl-flash-gqa-1row #t 128) "kont_msl_flash_gqa_q8_s8_1row_d128")
-      (cons (stage-msl-flash-gqa-1row #t 64)  "kont_msl_flash_gqa_q8_s8_1row_d64")
-      (cons (stage-msl-flash-gqa-s8-merge)    "kont_msl_flash_gqa_f16_s8_merge"))
+      (cons (stage-msl-flash-gqa-1row #t 128)      "kont_msl_flash_gqa_q8_s8_1row_d128")
+      (cons (stage-msl-flash-gqa-1row #t 64)       "kont_msl_flash_gqa_q8_s8_1row_d64")
+      (cons (stage-msl-flash-gqa-s8-merge)         "kont_msl_flash_gqa_f16_s8_merge")
+      (cons (stage-msl-flash-gqa-s32-0sram #f 128) "kont_msl_flash_gqa_f16_s32_0sram_d128")
+      (cons (stage-msl-flash-gqa-s32-0sram #f 64)  "kont_msl_flash_gqa_f16_s32_0sram_d64")
+      (cons (stage-msl-flash-gqa-s32-0sram #t 128) "kont_msl_flash_gqa_q8_s32_0sram_d128")
+      (cons (stage-msl-flash-gqa-s32-0sram #t 64)  "kont_msl_flash_gqa_q8_s32_0sram_d64")
+      (cons (stage-msl-flash-gqa-s32-merge)        "kont_msl_flash_gqa_f16_s32_merge"))
     #t
     '(RopeScatterParams)))
 

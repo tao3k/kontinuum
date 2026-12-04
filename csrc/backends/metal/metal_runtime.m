@@ -261,6 +261,11 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_q8_s8_1row_d128,        lib, @"kont_msl_flash_gqa_q8_s8_1row_d128");
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_q8_s8_1row_d64,         lib, @"kont_msl_flash_gqa_q8_s8_1row_d64");
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_f16_s8_merge,           lib, @"kont_msl_flash_gqa_f16_s8_merge");
+            KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_f16_s32_0sram_d128,     lib, @"kont_msl_flash_gqa_f16_s32_0sram_d128");
+            KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_f16_s32_0sram_d64,      lib, @"kont_msl_flash_gqa_f16_s32_0sram_d64");
+            KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_q8_s32_0sram_d128,      lib, @"kont_msl_flash_gqa_q8_s32_0sram_d128");
+            KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_q8_s32_0sram_d64,       lib, @"kont_msl_flash_gqa_q8_s32_0sram_d64");
+            KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_f16_s32_merge,          lib, @"kont_msl_flash_gqa_f16_s32_merge");
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_lineage_cow8_d128,      lib, @"kont_msl_flash_gqa_lineage_cow8_d128");
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_lineage_cow8_d64,       lib, @"kont_msl_flash_gqa_lineage_cow8_d64");
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_lineage_cow4_d128,      lib, @"kont_msl_flash_gqa_lineage_cow4_d128");

@@ -531,7 +531,9 @@
                               (staged-drafts :? :s32vector))
   => :list
   (using (s st :- server-state)
-    (let ((gpu-batch (fxmax s.max-batch s.prefill-chunk)))
+    (let ((gpu-batch (fxmax (fxmax s.max-batch s.prefill-chunk)
+                            (fxmin (server-gpu-batch-cap)
+                                   (spec-policy-desc-max-verify-rows (active-spec-policy))))))
       (let wave-lp ((rem items :- :list) (act active :- :list))
         => :list
         (if (null? rem)

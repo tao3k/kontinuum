@@ -76,11 +76,13 @@
                           (sl (.@ v ssm-stride-low))
                           (sh (.@ v ssm-stride-high))
                           (st (.@ v ssm-stride-thresh))
-                          (cg (.@ v cohort-gate-pct)))
+                          (cg (.@ v cohort-gate-pct))
+                          (mvr (.@ v max-verify-rows)))
                       (and (>= mw 1) (<= mw +spec-alloc-max-w+)
                            (>= mn 2) (<= mn mx) (<= mx +spec-alloc-max-ngram+)
                            (>= sl 1) (>= sh sl) (>= st 1)
-                           (>= cg 0) (<= cg 100))))))
+                           (>= cg 0) (<= cg 100)
+                           (>= mvr 16) (<= mvr 1024))))))
 
 (def SpeculationProfileContract
   (.cc ObjectContract.
@@ -99,7 +101,9 @@
            ssm-stride-thresh: Integer
            ssm-ring-max-mib: Integer
            cohort-gate-pct: Integer
-           allow-hetero-hijack?: Bool)))
+           allow-hetero-hijack?: Bool
+           max-verify-rows: Integer
+           fair-share-concurrent?: Bool)))
 
 (define-type (SpeculationProfileConfigType @ Type.)
   .element?: (lambda (x) (element? SpeculationProfileContract x)))

@@ -128,6 +128,62 @@ static inline uint32_t kont_dtype_matrix_caps(kont_dtype_t w_dt) {
     return 0u;
 }
 
+static inline uint32_t kont_dtype_fast_rows_per_tg(kont_dtype_t w_dt) {
+    if (w_dt == KONT_DTYPE_BF16) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_FP8_E4M3) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_Q8_0) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_Q4_K_M) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_Q6_K) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_MXFP4) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_PTQ1_0) {
+        return 4u;
+    }
+    if (w_dt == KONT_DTYPE_Q4_0) {
+        return 8u;
+    }
+    return 4u;
+}
+
+static inline uint32_t kont_dtype_fast_tg_threads(kont_dtype_t w_dt) {
+    if (w_dt == KONT_DTYPE_BF16) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_FP8_E4M3) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_Q8_0) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_Q4_K_M) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_Q6_K) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_MXFP4) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_PTQ1_0) {
+        return 32u;
+    }
+    if (w_dt == KONT_DTYPE_Q4_0) {
+        return 128u;
+    }
+    return 32u;
+}
+
 static inline uint64_t kont_dtype_effective_scale_off(kont_dtype_t w_dt, uint64_t scale_off, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_Q4_0 && scale_off == 0u) {
         return(uint64_t)N * (uint64_t)K >> 1u;

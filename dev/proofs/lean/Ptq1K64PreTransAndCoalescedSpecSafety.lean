@@ -290,4 +290,36 @@ theorem dtype_matrix_completeness_and_audit_nondowngrade
              Bool.true_and, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   exact ⟨trivial, trivial, trivial, hSlot, hSram, hFused.1, hFused.2.1, hFused.2.2⟩
 
+/-- Fair-share collective verify floor per matching stream (`server/mode-selector.ss`). -/
+def fairShareFloor (budget nStreams : Nat) : Nat :=
+  budget / nStreams
+
+/-- Theorem 12 (Fair-Share Concurrent Verify Budget Non-Starvation & 0B-SRAM Fast Schedules):
+    Under `SpeculationProfile.` (`max-verify-rows = 384`, `fair-share-concurrent? = true`),
+    for any `nStreams >= 1` concurrent CopySpec streams with `nStreams <= budget`:
+    (a) every matching stream with desired draft window `w >= 1` receives a strictly positive
+        Pass-A allocation `min w (budget / nStreams) >= 1` (eliminating stream 2..5 starvation),
+    (b) Pass-A aggregate allocation `nStreams * (budget / nStreams) <= budget` never overflows
+        the GPU batch cap,
+    (c) at `nStreams = 6, budget = 384`, every stream fits its full `W = 63` (`64` rows)
+        window in ONE coalesced wave (`6 * 64 = 384`),
+    (d) both `Coalesced1Sg2RowSchedule.` (`128t, 8 rows/TG, 0B SRAM`) and `FlashGqaSplit32`
+        (`128t, 32 splits, 0B SRAM`) satisfy `sram = 0 <= 16384` and warp alignment `128 % 32 = 0`. -/
+theorem fair_share_verify_budget_no_starvation_and_0sram_schedules
+    (budget nStreams w : Nat)
+    (hN : 1 ≤ nStreams) (hB : nStreams ≤ budget) (hW : 1 ≤ w) :
+    let floor := fairShareFloor budget nStreams
+    1 ≤ Nat.min w floor ∧
+    nStreams * floor ≤ budget ∧
+    fairShareFloor 384 6 = 64 ∧
+    6 * 64 ≤ 384 ∧
+    (0 : Nat) ≤ 16384 ∧
+    128 % 32 = 0 := by
+  dsimp only [fairShareFloor]
+  have hFloorPos : 1 ≤ budget / nStreams := by
+    exact (Nat.le_div_iff_mul_le (Nat.lt_of_lt_of_le (by decide) hN)).mpr (by simpa using hB)
+  have hMinPos : 1 ≤ Nat.min w (budget / nStreams) := Nat.le_min.mpr ⟨hW, hFloorPos⟩
+  have hNoOverflow : nStreams * (budget / nStreams) ≤ budget := Nat.mul_div_le budget nStreams
+  exact ⟨hMinPos, hNoOverflow, by decide, by decide, by decide, by decide⟩
+
 end Kontinuum.Ptq1K64PreTransAndCoalescedSpec

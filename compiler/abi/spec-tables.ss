@@ -109,7 +109,9 @@
     ("KONT_SPEC_ALLOC_TMP_MASKS"   "+spec-alloc-tmp-masks+"   256 "Bounded stack DFA mask intersection capacity per wave")
     ("KONT_SPEC_ALLOC_HIST_CAP"    "+spec-alloc-hist-cap+"    512 "Sampler penalty history window capacity")
     ("KONT_SPEC_ALLOC_HASH_PROBES" "+spec-alloc-hash-probes+" 128 "Max lineage bigram hash chain probes per lookup")
-    ("KONT_SPEC_ALLOC_OWN_SCANS"   "+spec-alloc-own-scans+"   256 "Max own-history suffix scan hits per lookup")))
+    ("KONT_SPEC_ALLOC_OWN_SCANS"   "+spec-alloc-own-scans+"   256 "Max own-history suffix scan hits per lookup")
+    ("KONT_SPEC_VERIFY_ROWS_GQA"   "+spec-verify-rows-gqa+"   384 "Default coalesced speculative verify row budget for GQA (6x64)")
+    ("KONT_SPEC_VERIFY_ROWS_SSM"   "+spec-verify-rows-ssm+"   128 "Default coalesced speculative verify row budget for Hybrid-SSM")))
 
 ;; Single-source Frontier / Quantized Weight Dtype Capability Matrix (ADR-0072 / POO-MOP).
 ;; Shared across THREE consumers with ZERO manual duplication:
@@ -138,5 +140,5 @@
        (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
     (6 ptq1_0   "KONT_DTYPE_PTQ1_0"   "ptq1_0"   "KontPtq1Loader"    "KontFastPtq1"    template    128 16384
        (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
-    (7 q4_0     "KONT_DTYPE_Q4_0"     "q4_0"     "KontQ40Loader"     "KontFastQ40"     template     32 16384
+    (7 q4_0     "KONT_DTYPE_Q4_0"     "q4_0"     "KontQ40Loader"     "KontFastQ40"     coalesced-1sg2r 32 16384
        (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))))

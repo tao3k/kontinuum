@@ -110,7 +110,7 @@
           (map (lambda (row)
                  (list (string->symbol (list-ref row 3))
                        (string->symbol (list-ref row 5))))
-               (filter (lambda (row) (eq? (list-ref row 6) 'template))
+               (filter (lambda (row) (not (eq? (list-ref row 6) 'specialized)))
                        +dtype-capability-specs+)))
          (slot-if-stmts
           (map (lambda (row)
@@ -121,6 +121,16 @@
           (map (lambda (row)
                  `(if (== w_dt ,(string->symbol (list-ref row 2)))
                     ((return (u ,(dtype-cap-mask (list-ref row 9)))))))
+               +dtype-capability-specs+))
+         (fast-rpt-if-stmts
+          (map (lambda (row)
+                 `(if (== w_dt ,(string->symbol (list-ref row 2)))
+                    ((return (u ,(if (eq? (list-ref row 6) 'coalesced-1sg2r) 8 4))))))
+               +dtype-capability-specs+))
+         (fast-tgx-if-stmts
+          (map (lambda (row)
+                 `(if (== w_dt ,(string->symbol (list-ref row 2)))
+                    ((return (u ,(if (eq? (list-ref row 6) 'coalesced-1sg2r) 128 32))))))
                +dtype-capability-specs+)))
     `(c-header KONT_DTYPE_MATRIX_GEN_H
        ("AUTO-GENERATED via S-expr C-AST (`dev/codegen/spec-gen.ss`) — DO NOT HAND-EDIT."
@@ -161,6 +171,14 @@
        (c-inline-fn uint32_t kont_dtype_matrix_caps ((kont_dtype_t w_dt))
          ,@caps-if-stmts
          (return (u 0)))
+       (c-blank)
+       (c-inline-fn uint32_t kont_dtype_fast_rows_per_tg ((kont_dtype_t w_dt))
+         ,@fast-rpt-if-stmts
+         (return (u 4)))
+       (c-blank)
+       (c-inline-fn uint32_t kont_dtype_fast_tg_threads ((kont_dtype_t w_dt))
+         ,@fast-tgx-if-stmts
+         (return (u 32)))
        (c-blank)
        (c-inline-fn uint64_t kont_dtype_effective_scale_off
                     ((kont_dtype_t w_dt) (uint64_t scale_off) (uint32_t N) (uint32_t K))

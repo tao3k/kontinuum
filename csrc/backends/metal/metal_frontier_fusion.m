@@ -204,8 +204,10 @@ int kont_metal_encode_ext_fast_gemv_off(kont_metal_runtime_t *rt, id<MTLComputeC
     [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
-    [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    const uint32_t rpt = kont_dtype_fast_rows_per_tg(w_dt);
+    const uint32_t tgx = kont_dtype_fast_tg_threads(w_dt);
+    [enc dispatchThreadgroups:MTLSizeMake((N + rpt - 1u) / rpt, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
     return 1;
 }
 
@@ -243,8 +245,10 @@ int kont_metal_encode_ext_fast_swiglu_off(kont_metal_runtime_t *rt, id<MTLComput
     [enc setBuffer:bufWUp   offset:(NSUInteger)up_off atIndex:2];
     [enc setBuffer:bufHB    offset:0 atIndex:3];
     [enc setBytes:&p length:sizeof(p) atIndex:4];
-    [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    const uint32_t rpt = kont_dtype_fast_rows_per_tg(gate_dt);
+    const uint32_t tgx = kont_dtype_fast_tg_threads(gate_dt);
+    [enc dispatchThreadgroups:MTLSizeMake((F + rpt - 1u) / rpt, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
     return 1;
 }
 
@@ -274,10 +278,12 @@ int kont_metal_encode_ext_fast_multi_proj_off(kont_metal_runtime_t *rt, id<MTLCo
     if (ei < 0 || !rt->pso_ext_fast_multi[ei]) return 0;
     host_ext_fused_multi_params_t p;
     memset(&p, 0, sizeof(p));
+    const uint32_t rpt = kont_dtype_fast_rows_per_tg(dts[0]);
+    const uint32_t tgx = kont_dtype_fast_tg_threads(dts[0]);
     uint32_t cum = 0u;
     for (uint32_t i = 0u; i < n_projs; ++i) {
         if (dts[i] != dts[0] || Ns[i] == 0u || !bufWs[i] || !bufCs[i]) return 0;
-        uint32_t ti = (Ns[i] + 3u) / 4u;
+        uint32_t ti = (Ns[i] + rpt - 1u) / rpt;
         if (ti == 0u || cum > UINT32_MAX - ti) return 0;
         cum += ti;
         p.scale_off[i] = kont_dtype_effective_scale_off(dts[i], scale_offs ? scale_offs[i] : 0ULL, Ns[i], K);
@@ -295,7 +301,7 @@ int kont_metal_encode_ext_fast_multi_proj_off(kont_metal_runtime_t *rt, id<MTLCo
     }
     [enc setBytes:&p length:sizeof(p) atIndex:9];
     [enc dispatchThreadgroups:MTLSizeMake(cum, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
     return 1;
 }
 

@@ -17,6 +17,8 @@
 #define KONT_SPEC_ALLOC_HIST_CAP 512u /* Sampler penalty history window capacity */
 #define KONT_SPEC_ALLOC_HASH_PROBES 128u /* Max lineage bigram hash chain probes per lookup */
 #define KONT_SPEC_ALLOC_OWN_SCANS 256u /* Max own-history suffix scan hits per lookup */
+#define KONT_SPEC_VERIFY_ROWS_GQA 384u /* Default coalesced speculative verify row budget for GQA (6x64) */
+#define KONT_SPEC_VERIFY_ROWS_SSM 128u /* Default coalesced speculative verify row budget for Hybrid-SSM */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_SPEC_ALLOC_STRIDE == KONT_SPEC_ALLOC_MAX_W + 1u), "KONT_SPEC_ALLOC_STRIDE must equal KONT_SPEC_ALLOC_MAX_W + 1");

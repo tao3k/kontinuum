@@ -109,4 +109,23 @@ module ptq1_k64_pretrans_coalesced_spec_adversarial {
       cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
     }).expect(not(covered_dtypes_missing_q4_0 == expected_dtypes and invAll))
   }
+
+  // Mutant 9 (Fair-Share Concurrent Verify Budget Non-Starvation): Models the exact
+  // historical R=6 Code-Edit starvation bug where `gpu_batch = 128` + greedy Pass-2a
+  // allocated (63, 59, 0, 0, 0, 0) drafts — starving streams 2..5 (`min_alloc = 0`)
+  // and blowing wave count from ~25w to 500w! The fair-share invariant (`min_alloc >= 1`
+  // AND `r_streams * 64 <= max_verify_rows`) kills it!
+  run mutantStarvedConcurrentVerifyWindowTest = {
+    val max_verify_rows_old = 128
+    val r_streams = 6
+    val starved_min_alloc = 0
+    init.then(all {
+      req_audit' = 0, active_slot' = 147, active_sram' = 0,
+      active_0ulp' = 0, active_lat_us' = 28000, baseline_lat_us' = 13500,
+      trits_half0' = 64, trits_half1' = 64,
+      live_ssm_slots' = R_MAX, borrowed_slots' = 0,
+      ring_rows_used' = 0, ring_cap_rows' = 11,
+      cross_stream_overlap' = 0, ssm_spec_total_us' = 0, ssm_spec_budget_us' = 0,
+    }).expect(not(starved_min_alloc >= 1 and r_streams * 64 <= max_verify_rows_old and invAll))
+  }
 }

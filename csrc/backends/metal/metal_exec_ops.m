@@ -96,32 +96,59 @@ void kont_metal_encode_gqa_attention_at(kont_metal_runtime_t *rt, kont_metal_ctx
         kont_metal_encode_lineage_gqa_at(rt, mc, slot, enc, rp, lin_plan, layer_off);
         return;
     }
-    if ((use_f16_kv || use_q8_kv) && rp->tokens_per_block == 16u && kv_mul <= 8u &&
+    if ((use_f16_kv || use_q8_kv) && rp->tokens_per_block == 16u &&
         (rp->head_dim == 128u || rp->head_dim == 64u)) {
-        const int is_1r = (rp->B <= 2u);
-        id<MTLComputePipelineState> pso = use_q8_kv
-            ? (is_1r ? (rp->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_1row_d128 : rt->pso_flash_gqa_q8_s8_1row_d64)
-                     : (rp->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_d128      : rt->pso_flash_gqa_q8_s8_d64))
-            : (is_1r ? (rp->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_1row_d128 : rt->pso_flash_gqa_f16_s8_1row_d64)
-                     : (rp->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_d128      : rt->pso_flash_gqa_f16_s8_d64));
-        [enc setComputePipelineState:pso];
-        [enc setBuffer:mc->buf_Q             offset:0         atIndex:0];
-        [enc setBuffer:mc->slab_buf          offset:layer_off atIndex:1];
-        [enc setBuffer:slot->buf_page_table  offset:0         atIndex:2];
-        [enc setBuffer:slot->buf_positions   offset:0         atIndex:3];
-        [enc setBuffer:mc->buf_attn_split_O  offset:0         atIndex:4];
-        [enc setBuffer:mc->buf_attn_split_MS offset:0         atIndex:5];
-        [enc setBytes:rp length:sizeof(*rp) atIndex:6];
-        [enc dispatchThreadgroups:MTLSizeMake(rp->n_kv_heads, is_1r ? rp->B : ((rp->B + 7u) / 8u), 8)
-            threadsPerThreadgroup:MTLSizeMake(is_1r ? 32 : 256, 1, 1)];
+        const int req_0ulp = ((mc->active_dag.flags & KONT_DAG_REQUIRE_0ULP) != 0u);
+        if (!req_0ulp && rp->B <= 2u && rt->pso_flash_gqa_f16_s32_merge != nil) {
+            id<MTLComputePipelineState> pso_s32 = use_q8_kv
+                ? (rp->head_dim == 128u ? rt->pso_flash_gqa_q8_s32_0sram_d128  : rt->pso_flash_gqa_q8_s32_0sram_d64)
+                : (rp->head_dim == 128u ? rt->pso_flash_gqa_f16_s32_0sram_d128 : rt->pso_flash_gqa_f16_s32_0sram_d64);
+            [enc setComputePipelineState:pso_s32];
+            [enc setBuffer:mc->buf_Q             offset:0         atIndex:0];
+            [enc setBuffer:mc->slab_buf          offset:layer_off atIndex:1];
+            [enc setBuffer:slot->buf_page_table  offset:0         atIndex:2];
+            [enc setBuffer:slot->buf_positions   offset:0         atIndex:3];
+            [enc setBuffer:mc->buf_attn_split_O  offset:0         atIndex:4];
+            [enc setBuffer:mc->buf_attn_split_MS offset:0         atIndex:5];
+            [enc setBytes:rp length:sizeof(*rp) atIndex:6];
+            [enc dispatchThreadgroups:MTLSizeMake((rp->n_heads + 3u) / 4u, rp->B, 32u)
+                threadsPerThreadgroup:MTLSizeMake(128u, 1u, 1u)];
 
-        [enc setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
-        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
-        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
-        [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
-        [enc setBytes:rp length:sizeof(*rp) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake(rp->n_heads, rp->B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-        return;
+            [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_merge];
+            [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+            [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+            [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+            [enc setBytes:rp length:sizeof(*rp) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake(rp->n_heads, rp->B, 1u)
+                threadsPerThreadgroup:MTLSizeMake(32u, 1u, 1u)];
+            return;
+        }
+        if (kv_mul <= 8u) {
+            const int is_1r = (rp->B <= 2u);
+            id<MTLComputePipelineState> pso = use_q8_kv
+                ? (is_1r ? (rp->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_1row_d128 : rt->pso_flash_gqa_q8_s8_1row_d64)
+                         : (rp->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_d128      : rt->pso_flash_gqa_q8_s8_d64))
+                : (is_1r ? (rp->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_1row_d128 : rt->pso_flash_gqa_f16_s8_1row_d64)
+                         : (rp->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_d128      : rt->pso_flash_gqa_f16_s8_d64));
+            [enc setComputePipelineState:pso];
+            [enc setBuffer:mc->buf_Q             offset:0         atIndex:0];
+            [enc setBuffer:mc->slab_buf          offset:layer_off atIndex:1];
+            [enc setBuffer:slot->buf_page_table  offset:0         atIndex:2];
+            [enc setBuffer:slot->buf_positions   offset:0         atIndex:3];
+            [enc setBuffer:mc->buf_attn_split_O  offset:0         atIndex:4];
+            [enc setBuffer:mc->buf_attn_split_MS offset:0         atIndex:5];
+            [enc setBytes:rp length:sizeof(*rp) atIndex:6];
+            [enc dispatchThreadgroups:MTLSizeMake(rp->n_kv_heads, is_1r ? rp->B : ((rp->B + 7u) / 8u), 8)
+                threadsPerThreadgroup:MTLSizeMake(is_1r ? 32 : 256, 1, 1)];
+
+            [enc setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
+            [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+            [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+            [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+            [enc setBytes:rp length:sizeof(*rp) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake(rp->n_heads, rp->B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            return;
+        }
     }
     [enc setComputePipelineState:(use_q8_kv ? rt->pso_paged_gqa_q8_0 : (use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa))];
     [enc setBuffer:mc->buf_Q            offset:0         atIndex:0];

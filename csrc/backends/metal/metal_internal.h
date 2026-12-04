@@ -148,6 +148,11 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_q8_s8_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_q8_s8_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_0sram_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_0sram_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s32_0sram_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s32_0sram_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_merge;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow4_d128;

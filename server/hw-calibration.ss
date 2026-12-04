@@ -466,8 +466,10 @@
              (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
                              (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
                              0.0)))
-        (if (fx= r-dec 0)
-          ;; Pure-prefill / cold-burst / Single-Flight Leader: widen to hardware throughput ceiling!
+        (if (or (fx= r-dec 0) (and (not stream-dec?) (not urgent-dec?)))
+          ;; Pure-prefill / cold-burst / non-streaming batch throughput (no interactive SSE
+          ;; or SLA-urgent decode victim present): widen to hardware throughput ceiling so
+          ;; concurrent long-prompt batches avoid 32-token prefill wave explosion!
           (let ((c (cond
                     ((fx>= hard-cap 256) 256)
                     ((fx>= hard-cap 128) 128)

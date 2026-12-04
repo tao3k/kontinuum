@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/profiles/inference-profiles/spec-profile
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/lineage-pool
         :tao3k/kontinuum/server/smp-executor
@@ -329,7 +330,9 @@
   => :vector
   (using (s st :- server-state)
     (let* ((n (vector-length descs-vec))
-           (raw-cap (fxmax 1 (fxmax s.max-batch s.prefill-chunk)))
+           (raw-cap (fxmax 1 (fxmax (fxmax s.max-batch s.prefill-chunk)
+                                    (fxmin (server-gpu-batch-cap)
+                                           (spec-policy-desc-max-verify-rows (active-spec-policy))))))
            ;; On large decoupled-SSM models (e.g. 27B 42.75 MiB/slot Q8_0), bound
            ;; speculative sub-wave rows so `spec_ssm_ring` stays within RAM budget
            ;; (`KONTINUUM_SSM_RING_MAX_MB`, default 512 MiB -> BM=8 sweet spot).

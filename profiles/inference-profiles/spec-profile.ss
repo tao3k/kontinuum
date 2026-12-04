@@ -67,7 +67,9 @@
    (w-candidates             : :list)     ;; collective candidate caps for R >= 2
    (deep-mlen-thresh         : :fixnum)
    (deep-prior-weight        : :flonum)
-   (normal-prior-weight      : :flonum))
+   (normal-prior-weight      : :flonum)
+   (max-verify-rows          : :fixnum)   ;; coalesced verify wave row budget (384 GQA, 128 SSM)
+   (fair-share-concurrent?   : :boolean)) ;; #t => fair equal-share allocation before surplus (no starvation)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#spec-policy-desc)
@@ -95,7 +97,9 @@
                           w-candidates: (wc : :list := '())
                           deep-mlen-thresh: (dmt : :fixnum := -1)
                           deep-prior-weight: (dpw : :flonum := -1.0)
-                          normal-prior-weight: (npw : :flonum := -1.0))
+                          normal-prior-weight: (npw : :flonum := -1.0)
+                          max-verify-rows: (mvr : :fixnum := -1)
+                          fair-share-concurrent?: (fsc : :symbol := 'inherit))
   => spec-policy-desc
   (using (b base :- spec-policy-desc)
     (make-spec-policy-desc
@@ -123,7 +127,11 @@
       (if (pair? wc) wc b.w-candidates)
       (if (fx>= dmt 0) dmt b.deep-mlen-thresh)
       (if (fl>= dpw 0.0) dpw b.deep-prior-weight)
-      (if (fl>= npw 0.0) npw b.normal-prior-weight))))
+      (if (fl>= npw 0.0) npw b.normal-prior-weight)
+      (if (fx>= mvr 0) mvr b.max-verify-rows)
+      (cond ((eq? fsc 'inherit) b.fair-share-concurrent?)
+            ((eq? fsc 'true) #t)
+            (else #f)))))
 
 ;;; Zero-alloc hot-path lookup helpers (compiled flat table reads lowered from POO prototypes).
 (def (spec-policy-stride-for-w (pol : spec-policy-desc) (wi : :fixnum)) => :fixnum
@@ -234,6 +242,9 @@
                  (fl>= p.cohort-hi-prob 0.0) (fl<= p.cohort-hi-prob 1.0))
       (error "SpeculationProfile contract violation: invalid cohort gate"
              p.id p.cohort-gate-pct p.cohort-hi-prob))
+    (unless (and (fx>= p.max-verify-rows 16) (fx<= p.max-verify-rows 1024))
+      (error "SpeculationProfile contract violation: max-verify-rows out of [16..1024]"
+             p.id p.max-verify-rows))
     ;; Lean Thm 9 (`adaptive_stride_s_ring_fits_512mb`): enforce SSM ring capacity for ALL strides >= 1.
     (when (and (fx> ssm-slot-bytes 0) (fx> p.ssm-ring-max-mib 0))
       (let* ((ckpts (spec-policy-ckpts-for-w p p.max-w))
@@ -263,7 +274,8 @@
     0.0 0.0 0.0
     0 0.70 #t
     +default-conf-caps+ +default-self-priors+ +default-pool-priors+
-    +default-w-cands+ 8 0.85 0.60))
+    +default-w-cands+ 8 0.85 0.60
+    +spec-verify-rows-gqa+ #t))
 
 ;; Composed Large-Slab Decoupled Hybrid-SSM Profile (Adaptive Stride 4/8 + Cohort Gate).
 (def +spec-policy-hybrid-ssm-27b+
@@ -279,7 +291,8 @@
     ssm-sync-ms: 10.0
     cohort-gate-pct: 50
     cohort-hi-prob: 0.70
-    allow-hetero-hijack?: 'false))
+    allow-hetero-hijack?: 'false
+    max-verify-rows: +spec-verify-rows-ssm+))
 
 ;; Composed Tight-Memory 4.5 GB Hybrid-SSM Profile (caps W<=15 & ring<=256 MiB).
 (def +spec-policy-tight-4gb+
@@ -288,7 +301,8 @@
     'spec-tight-4gb
     max-w: 15
     ssm-ring-max-mib: 256
-    w-candidates: '(2 4 6 10 15)))
+    w-candidates: '(2 4 6 10 15)
+    max-verify-rows: 64))
 
 ;;; Structural geometry derivation (ZERO `arch_name` string switches!).
 (def (derive-spec-policy-from-geometry (decoupled-ssm? : :boolean)
