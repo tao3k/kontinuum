@@ -29,10 +29,11 @@
               (for-each
                 (lambda (ep)
                   (let ((w (strata-pack-word tier pins ep)))
+                    (check (and (fixnum? w) (fx>= w 0)) => #t)
                     (check (strata-word-tier w)  => tier)
                     (check (strata-word-pins w)  => pins)
                     (check (strata-word-epoch w) => ep)))
-                '(0 1 4096 65535)))
+                '(0 1 4096 65535 65536 1000000000 #xFFFFFFFFFFF)))
             '(0 1 7 16383)))
         '(0 1 2)))
 

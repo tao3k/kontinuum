@@ -191,4 +191,46 @@
           (lambda (_f drafted _pid) (set! seen (fx+ seen drafted))))
         (unregister-frontier-lookahead-hook!)
         (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 0)
-        (check seen => 0)))))
+        (check seen => 0)))
+
+    (test-case "C7/C8/C9 CALM frontier, opaque isTop frame & max-rewinds ranking guards"
+      (reset-ascent-think-coprocessor-metrics!)
+      (let* ((neg-spec  (make-ascent-think-spec
+                          '((x is_prime true))
+                          '((is_prime satisfies_contract))
+                          '((is_prime is_composite))
+                          '((x satisfies_contract true))))
+             (mono-spec (make-ascent-think-spec
+                          '((x is_prime true))
+                          '((is_prime satisfies_contract))
+                          '()
+                          '((x satisfies_contract true))))
+             (fired? #f)
+             (ht (make-effect-handler-table
+                   (cons 'ascent-subgoal-solved
+                         (make-tail-effect-handler (lambda (vd) (set! fired? #t) vd)))
+                   (cons 'ascent-contradiction
+                         (make-tail-effect-handler (lambda (vd) (set! fired? #t) vd))))))
+        ;; Stratified negation (`contradictions` non-empty) MUST wait when frontier is open:
+        (let ((v-open (with-effect-handlers ht
+                        (lambda () (ascent-think-step-with-effects! neg-spec '() #f #f #f)))))
+          (check (ascent-think-verdict-action v-open) => 'await-frontier-closed)
+          (check fired? => #f))
+        ;; Opaque indirect-call frame (`isTop = #t`) blocks negation close even when tracked frontier closed:
+        (let ((v-top (with-effect-handlers ht
+                       (lambda () (ascent-think-step-with-effects! neg-spec '() #f #t #t)))))
+          (check (ascent-think-verdict-action v-top) => 'await-frontier-closed)
+          (check fired? => #f))
+        ;; Purely monotone spec (`contradictions = '()`) CAN short-circuit under open frontier (CALM):
+        (let ((v-mono (ascent-deduce-think-state mono-spec '() #f #f #f)))
+          (check (ascent-think-verdict-action v-mono) => 'short-circuit-think))
+        ;; Exhausted rewind budget (`rewinds-used == max-rewinds`) fails closed without abort livelock:
+        (let ((v-cap (with-effect-handlers ht
+                       (lambda ()
+                         (ascent-think-step-with-effects!
+                           neg-spec '((x is_composite true)) #f #t #f 3 3)))))
+          (check (ascent-think-verdict-action v-cap) => 'rewind-budget-exhausted)
+          (check fired? => #f))
+        (let ((tel (ascent-think-coprocessor-telemetry)))
+          (check (hash-get tel "frontier_blocks") => 2)
+          (check (hash-get tel "rewind_budget_exhausted") => 1))))))

@@ -47,14 +47,17 @@
 (def +strata-warm+ 1)
 (def +strata-hot+  2)
 
-;; Exact SRFI-230 packed atomic fixnum residency word (Lean Theorem 6 bijection):
+;; Exact SRFI-230 unboxed atomic fixnum residency word (C6 ABA-hardened):
+;; Fits tightly in Gambit 64-bit non-negative tagged fixnum (60 value bits):
 ;;   bits [0..1]   : tier  (0..2)
 ;;   bits [2..15]  : pins  (0..16383)
-;;   bits [16..31] : epoch (0..65535)
+;;   bits [16..59] : epoch (0..2^44 - 1 = #xFFFFFFFFFFF; eliminates 16-bit 65536 ABA wrap!)
+(def +strata-epoch-mask+ #xFFFFFFFFFFF)
+
 (def (strata-pack-word (tier : :fixnum) (pins : :fixnum) (epoch : :fixnum)) => :fixnum
   (fxior (fxand tier 3)
          (fxarithmetic-shift-left (fxand pins #x3FFF) 2)
-         (fxarithmetic-shift-left (fxand epoch #xFFFF) 16)))
+         (fxarithmetic-shift-left (fxand epoch +strata-epoch-mask+) 16)))
 
 (def (strata-word-tier (w : :fixnum)) => :fixnum
   (fxand w 3))
@@ -63,7 +66,7 @@
   (fxand (fxarithmetic-shift-right w 2) #x3FFF))
 
 (def (strata-word-epoch (w : :fixnum)) => :fixnum
-  (fxand (fxarithmetic-shift-right w 16) #xFFFF))
+  (fxand (fxarithmetic-shift-right w 16) +strata-epoch-mask+))
 
 (def (strata-cas-ok? box (exp : :fixnum) (des : :fixnum)) => :boolean
   (fx= (atomic-fxbox-compare-and-swap! box exp des (memory-order acquire-release)) exp))
@@ -118,7 +121,7 @@
   (let* ((ents  (moe-strata-table-entries t))
          (total (vector-length ents))
          (best-idx -1)
-         (best-ep  #x7FFFFFFF)
+         (best-ep  0)
          (best-w   0))
     (let lp ((i 0))
       (when (fx< i total)
@@ -127,7 +130,7 @@
             (when (and (fx= (strata-word-tier w) +strata-hot+)
                        (fx= (strata-word-pins w) 0))
               (let ((ep (strata-word-epoch w)))
-                (when (fx< ep best-ep)
+                (when (or (fx< best-idx 0) (fx< ep best-ep))
                   (set! best-ep ep)
                   (set! best-idx i)
                   (set! best-w w))))))
@@ -189,7 +192,7 @@
   (let* ((nl (moe-strata-table-n-layers t))
          (ne (moe-strata-table-n-experts t))
          (ents (moe-strata-table-entries t))
-         (ep (fxand (atomic-fxbox-fetch-add! (moe-strata-table-epoch-clock t) 1 (memory-order relaxed)) #xFFFF))
+         (ep (fxand (atomic-fxbox-fetch-add! (moe-strata-table-epoch-clock t) 1 (memory-order relaxed)) +strata-epoch-mask+))
          (n  (vector-length experts))
          (pinned-ok 0))
     (when (and (fx>= layer 0) (fx< layer nl))

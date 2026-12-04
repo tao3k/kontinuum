@@ -117,6 +117,7 @@ struct kont_qwen4_ple_strata {
     const void *mmap_base;
     int         mmap_fd;
     uint64_t    hot_hits, cold_reads, cold_prefetches, prefetch_skipped_hot, hot_cap_rejects;
+    uint64_t    prefetch_skipped_dup, prefetch_throttled;
 };
 
 static int64_t ple_strata_find_hot(const kont_qwen4_ple_strata_t *s, uint64_t row_idx) {
@@ -216,14 +217,24 @@ int32_t kont_qwen4_ple_strata_pin_hot_row(kont_qwen4_ple_strata_t *s,
     return 1;
 }
 
-uint32_t kont_qwen4_ple_strata_prefetch(kont_qwen4_ple_strata_t *s,
-                                        const uint64_t *row_idx, uint32_t n) {
+uint32_t kont_qwen4_ple_strata_prefetch_capped(kont_qwen4_ple_strata_t *s,
+                                               const uint64_t *row_idx, uint32_t n,
+                                               uint32_t max_cold) {
     if (!s || !row_idx || n == 0u) return 0u;
-    uint32_t issued = 0u;
+    const uint32_t cap = (max_cold > KONT_QWEN4_PLE_MAX_PREFETCH_Q_CAP)
+                         ? KONT_QWEN4_PLE_MAX_PREFETCH_Q_CAP : max_cold;
+    uint64_t seen[KONT_QWEN4_PLE_MAX_PREFETCH_Q_CAP];
+    uint32_t n_seen = 0u, issued = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
         const uint64_t r = row_idx[i];
         if (r >= s->n_rows) continue;
         if (ple_strata_find_hot(s, r) >= 0) { s->prefetch_skipped_hot++; continue; }
+        int dup = 0;
+        for (uint32_t j = 0u; j < n_seen; ++j) {
+            if (seen[j] == r) { dup = 1; break; }
+        }
+        if (dup) { s->prefetch_skipped_dup++; continue; }
+        if (issued >= cap) { s->prefetch_throttled++; continue; }
         const uint64_t off = r * s->row_bytes, len = s->row_bytes;
         if (off > s->mmap_bytes || len > s->mmap_bytes - off) continue;
 #if defined(__APPLE__)
@@ -234,10 +245,16 @@ uint32_t kont_qwen4_ple_strata_prefetch(kont_qwen4_ple_strata_t *s,
 #else
         ple_advise_madvise(s->mmap_base, off, len);
 #endif
+        seen[n_seen++] = r;
         s->cold_prefetches++;
         issued++;
     }
     return issued;
+}
+
+uint32_t kont_qwen4_ple_strata_prefetch(kont_qwen4_ple_strata_t *s,
+                                        const uint64_t *row_idx, uint32_t n) {
+    return kont_qwen4_ple_strata_prefetch_capped(s, row_idx, n, KONT_QWEN4_PLE_DEFAULT_PREFETCH_Q_CAP);
 }
 
 int32_t kont_qwen4_ple_strata_gather_f32(kont_qwen4_ple_strata_t *s,
@@ -274,7 +291,8 @@ void kont_qwen4_ple_strata_get_stats(const kont_qwen4_ple_strata_t *s, kont_qwen
         s->n_rows, s->head_dim, s->hot_count, s->hot_cap_slots,
         (uint64_t)s->hot_count * s->row_bytes, s->hot_cap_bytes,
         s->hot_hits, s->cold_reads, s->cold_prefetches,
-        s->prefetch_skipped_hot, s->hot_cap_rejects
+        s->prefetch_skipped_hot, s->hot_cap_rejects,
+        s->prefetch_skipped_dup, s->prefetch_throttled
     };
 }
 
@@ -410,18 +428,25 @@ uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD, const float *k_bars
     if (!out_tok_indices || max_out == 0u || valid_len == 0u) return 0u;
     const uint32_t causal = valid_len / KONT_QWEN4_QSA_COMPRESS_RATIO;
     const uint32_t G = (n_complete_blocks < causal) ? n_complete_blocks : causal;
+    /* C3 contract (`QsaSparseTreeAttentionSafety.lean`): reserve slots for the
+     * uncompressed tail so full blocks never evict the current query token
+     * (e.g. <= 511 full blocks + <= 3 tail when max_out == 2048). */
+    const uint32_t tail_len = valid_len - G * KONT_QWEN4_QSA_COMPRESS_RATIO;
+    const uint32_t tail_reserve = (tail_len < max_out) ? tail_len : max_out;
+    const uint32_t max_full_blocks = (max_out - tail_reserve) / KONT_QWEN4_QSA_COMPRESS_RATIO;
+    const uint32_t eff_budget = (block_budget < max_full_blocks) ? block_budget : max_full_blocks;
     uint32_t out_n = 0u;
-    if (G > 0u && block_budget > 0u) {
+    if (G > 0u && eff_budget > 0u) {
         if (!q_idx_HxD || !k_bars_GxD || n_q_heads == 0u || D == 0u) return 0u;
-        if (G <= block_budget) {
+        if (G <= eff_budget) {
             for (uint32_t g = 0u; g < G; ++g)
                 out_n = qsa_emit_blk(g, valid_len, out_tok_indices, out_n, max_out);
         } else {
-            uint32_t sink_end = (s_sink < block_budget) ? s_sink : block_budget;
+            uint32_t sink_end = (s_sink < eff_budget) ? s_sink : eff_budget;
             if (sink_end > G) sink_end = G;
-            uint32_t local_cnt = (s_local < block_budget - sink_end) ? s_local : (block_budget - sink_end);
+            uint32_t local_cnt = (s_local < eff_budget - sink_end) ? s_local : (eff_budget - sink_end);
             if (local_cnt > G - sink_end) local_cnt = G - sink_end;
-            const uint32_t local_start = G - local_cnt, topk_k = block_budget - sink_end - local_cnt;
+            const uint32_t local_start = G - local_cnt, topk_k = eff_budget - sink_end - local_cnt;
             for (uint32_t g = 0u; g < sink_end; ++g)
                 out_n = qsa_emit_blk(g, valid_len, out_tok_indices, out_n, max_out);
             if (topk_k > 0u && local_start > sink_end) {
@@ -505,11 +530,22 @@ static int verify_ple_0ulp(void) {
         for (uint32_t d = 0u; d < 16u; ++d) ref[h * 16u + d] = qwen4_bf16_to_f32(flat[qr[h] * 16u + d]);
     kont_qwen4_ple_stats_t st;
     kont_qwen4_ple_strata_get_stats(s, &st);
+    /* C1 burst throttle + within-batch dedup regression (24 distinct cold + 2 dup): */
+    const uint64_t burst[26] = {
+        0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+        0, 5, /* 2 duplicates of already-issued cold rows */
+        18, 20, 21, 22, 23, 24, 25, 26 /* 8 throttled above PREFETCH_Q_CAP=16 */
+    };
+    const uint32_t pref_burst = kont_qwen4_ple_strata_prefetch(s, burst, 26u);
+    kont_qwen4_ple_stats_t st2;
+    kont_qwen4_ple_strata_get_stats(s, &st2);
     kont_qwen4_ple_strata_destroy(s);
     return ok && pref == 12u && memcmp(got, ref, sizeof(got)) == 0 &&
            st.hot_count == 4u && st.hot_bytes == 128ULL && st.hot_bytes <= st.hot_cap_bytes &&
            st.hot_cap_rejects == 1ULL && st.prefetch_skipped_hot == 4ULL &&
-           st.hot_hits == 4ULL && st.cold_reads == 12ULL;
+           st.hot_hits == 4ULL && st.cold_reads == 12ULL &&
+           pref_burst == KONT_QWEN4_PLE_DEFAULT_PREFETCH_Q_CAP &&
+           st2.prefetch_skipped_dup == 2ULL && st2.prefetch_throttled == 8ULL;
 }
 
 static int verify_hc_and_qsa_0ulp(void) {
@@ -585,6 +621,18 @@ static int verify_hc_and_qsa_0ulp(void) {
     if (nc != 18u) return 0;
     for (uint32_t i = 0u; i < nc; ++i)
         if (out1[i] >= 22u || (i > 0u && out1[i] <= out1[i - 1u])) return 0;
+    /* C3 tail-reservation regression: tight max_out=24 with block_budget=6 & tail=3
+     * MUST reserve 3 tail slots (5 full blocks=20 + 3 tail=23), preserving query token! */
+    const uint32_t nt1 = kont_qwen4_qsa_index_select(q_idx, k_bars, 4u, 8u, 12u, 51u, 2u, 2u, 6u, out1, 24u);
+    if (nt1 != 23u || out1[20] != 48u || out1[21] != 49u || out1[22] != 50u) return 0;
+    const uint32_t nt2 = kont_qwen4_qsa_index_select(q_idx, k_bars, 4u, 8u, 6u, 27u, 1u, 1u, 6u, out1, 24u);
+    if (nt2 != 23u || out1[20] != 24u || out1[21] != 25u || out1[22] != 26u) return 0;
+    /* C3 x C8 straddling-block rewind & C9b dense-bypass crossover checks: */
+    if (kont_qwen4_qsa_rewind_complete_blocks(5u) != 1u ||
+        kont_qwen4_qsa_rewind_complete_blocks(4u) != 1u ||
+        kont_qwen4_qsa_should_use_sparse(1024u, 2048u, 256u) != 0 ||
+        kont_qwen4_qsa_should_use_sparse(2304u, 2048u, 256u) != 0 ||
+        kont_qwen4_qsa_should_use_sparse(1048576u, 2048u, 256u) != 1) return 0;
     return 1;
 }
 

@@ -10,7 +10,7 @@
  *
  * Key invariants enforced by C11 `<stdatomic.h>` (exact bit-isomorphic mirror of
  * Gerbil SRFI-230 `:std/sync/atomic` packed residency word):
- *   - Word layout (`uint32_t`): `tier:2 (0=Cold, 1=Warm, 2=Hot) | pins:14 | epoch:16`
+ *   - Word layout (`uint64_t`, C6 ABA-hardened): `tier:2 (0=Cold, 1=Warm, 2=Hot) | pins:14 | epoch:48`
  *   - `hot_bytes <= hot_cap_bytes` and `warm_bytes <= warm_cap_bytes` always.
  *   - Use-after-evict impossibility: `pins > 0` experts are strictly un-evictable.
  *   - Zero `getenv()`, 100% portable POSIX C11 (`F_RDADVISE` on Darwin, `MADV_WILLNEED`
@@ -34,16 +34,35 @@ typedef enum {
     KONT_STRATA_HOT_VRAM  = 2u
 } kont_strata_tier_t;
 
-/* Packed 32-bit SRFI-230 / C11 atomic residency word (Lean Theorem 6 bijection):
+/* Packed 64-bit C11 atomic residency word (C6 `srfi230-dual-epoch-qsbr-pso` &
+ * `EscapeVelocityComposition.lean` Thm 3 — eliminates 16-bit epoch wrap ABA):
  *   bits [0..1]   : tier  (0..2)
  *   bits [2..15]  : pins  (0..16383)
- *   bits [16..31] : epoch (0..65535) */
-static inline uint32_t kont_strata_pack(uint32_t tier, uint32_t pins, uint32_t epoch) {
-    return (tier & 3u) | ((pins & 0x3FFFu) << 2u) | ((epoch & 0xFFFFu) << 16u);
+ *   bits [16..63] : epoch (0..2^48 - 1 = 281,474,976,710,655) */
+#define KONT_STRATA_EPOCH_MASK 0xFFFFFFFFFFFFULL
+
+static inline uint64_t kont_strata_pack(uint32_t tier, uint32_t pins, uint64_t epoch) {
+    return ((uint64_t)(tier & 3u)) |
+           (((uint64_t)(pins & 0x3FFFu)) << 2u) |
+           ((epoch & KONT_STRATA_EPOCH_MASK) << 16u);
 }
-static inline uint32_t kont_strata_tier(uint32_t w)  { return w & 3u; }
-static inline uint32_t kont_strata_pins(uint32_t w)  { return (w >> 2u) & 0x3FFFu; }
-static inline uint32_t kont_strata_epoch(uint32_t w) { return (w >> 16u) & 0xFFFFu; }
+static inline uint32_t kont_strata_tier(uint64_t w)  { return (uint32_t)(w & 3ULL); }
+static inline uint32_t kont_strata_pins(uint64_t w)  { return (uint32_t)((w >> 2u) & 0x3FFFULL); }
+static inline uint64_t kont_strata_epoch(uint64_t w) { return (w >> 16u) & KONT_STRATA_EPOCH_MASK; }
+
+/* C6 strict `>` dual-epoch QSBR reclaim guard (refutes off-by-one `>=`, Quint M3). */
+static inline int32_t kont_strata_qsbr_reclaimable(uint64_t retire_epoch,
+                                                   uint64_t cpu_safe_epoch,
+                                                   uint64_t gpu_fence_epoch) {
+    return (cpu_safe_epoch > retire_epoch && gpu_fence_epoch > retire_epoch) ? 1 : 0;
+}
+
+/* C1 x C6 pool headroom guard (`pool_slots >= (in_flight_waves + 1) * wave_slots`). */
+static inline int32_t kont_strata_pool_headroom_ok(uint32_t pool_slots,
+                                                   uint32_t in_flight_waves,
+                                                   uint32_t wave_slots) {
+    return ((uint64_t)pool_slots >= ((uint64_t)in_flight_waves + 1ULL) * (uint64_t)wave_slots) ? 1 : 0;
+}
 
 typedef struct {
     uint64_t lookahead_pins;
@@ -71,11 +90,11 @@ typedef struct kont_moe_strata_cache {
     uint64_t         warm_cap_bytes;
     uint32_t         hot_cap_slots;
     uint32_t         warm_cap_slots;
-    _Atomic uint32_t *entries;     /* [n_layers * n_experts] packed atomic residency words */
+    _Atomic uint64_t *entries;     /* [n_layers * n_experts] packed 64-bit atomic residency words */
     _Atomic uint32_t hot_count;
     _Atomic uint32_t warm_count;
     _Atomic uint32_t pinned_hot;
-    _Atomic uint32_t epoch_clock;
+    _Atomic uint64_t epoch_clock;
     _Atomic uint64_t lookahead_pins;
     _Atomic uint64_t lookahead_cold_prefetched;
     _Atomic uint64_t lookahead_hits;

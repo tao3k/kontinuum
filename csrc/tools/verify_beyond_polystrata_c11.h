@@ -30,14 +30,14 @@
 static int verify_beyond_polystrata_levers_c11(void) {
     /* ── A. Track XVIII-2: Lock-Free 3-Tier Lookahead MoE Strata Cache ──── */
     {
-        /* 1. Packed SRFI-230/C11 word bijection (Lean Theorem 6) */
+        /* 1. Packed 64-bit C11 word bijection (C6 48-bit epoch — no 65536 ABA wrap!) */
         const uint32_t tiers[]  = { 0u, 1u, 2u };
         const uint32_t pins[]   = { 0u, 1u, 7u, 16383u };
-        const uint32_t epochs[] = { 0u, 1u, 4096u, 65535u };
+        const uint64_t epochs[] = { 0ULL, 1ULL, 4096ULL, 65535ULL, 65536ULL, 1000000000ULL, KONT_STRATA_EPOCH_MASK };
         for (size_t i = 0u; i < 3u; ++i)
             for (size_t j = 0u; j < 4u; ++j)
-                for (size_t k = 0u; k < 4u; ++k) {
-                    uint32_t w = kont_strata_pack(tiers[i], pins[j], epochs[k]);
+                for (size_t k = 0u; k < 7u; ++k) {
+                    uint64_t w = kont_strata_pack(tiers[i], pins[j], epochs[k]);
                     if (kont_strata_tier(w) != tiers[i] ||
                         kont_strata_pins(w) != pins[j] ||
                         kont_strata_epoch(w) != epochs[k]) {
@@ -45,6 +45,16 @@ static int verify_beyond_polystrata_levers_c11(void) {
                         return 1;
                     }
                 }
+        /* C6 strict '>' dual-epoch QSBR & C1xC6 (D+1)*uWave pool headroom checks: */
+        if (kont_strata_qsbr_reclaimable(1ULL, 1ULL, 1ULL) != 0 ||
+            kont_strata_qsbr_reclaimable(1ULL, 2ULL, 1ULL) != 0 ||
+            kont_strata_qsbr_reclaimable(1ULL, 1ULL, 2ULL) != 0 ||
+            kont_strata_qsbr_reclaimable(1ULL, 2ULL, 2ULL) != 1 ||
+            kont_strata_pool_headroom_ok(16u, 1u, 16u) != 0 ||
+            kont_strata_pool_headroom_ok(32u, 1u, 16u) != 1) {
+            fprintf(stderr, "FAIL: C6/C1xC6 QSBR guard mismatch\n");
+            return 1;
+        }
 
         /* 2. Strict byte caps, Lookahead dominance & Use-After-Evict impossibility */
         const uint64_t eb = 32ULL * 1024ULL * 1024ULL;

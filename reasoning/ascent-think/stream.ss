@@ -86,6 +86,16 @@
                             (:- clause-facts :list)
                             (:- audit-0ulp? :boolean)))
                      (loop))
+                    (['probe spec clause-facts audit-0ulp? frontier-closed? opaque-frame? rewinds-used max-rewinds]
+                     (--> (ascent-deduce-think-state
+                            (:- spec ascent-think-spec)
+                            (:- clause-facts :list)
+                            (:- audit-0ulp? :boolean)
+                            (:- frontier-closed? :boolean)
+                            (:- opaque-frame? :boolean)
+                            (:- rewinds-used :fixnum)
+                            (:- max-rewinds :fixnum)))
+                     (loop))
                     (['decide universe pos neg q]
                      (--> (ascent-decide-from-receipts
                             (:- universe :list) (:- pos :list)
@@ -112,9 +122,14 @@
 
 (def (ascent-think-probe-async actor-ref (spec : ascent-think-spec)
                                (clause-facts : :list)
-                               (audit-0ulp? : :boolean := #f))
+                               (audit-0ulp? : :boolean := #f)
+                               (frontier-closed? : :boolean := #t)
+                               (opaque-frame? : :boolean := #f)
+                               (rewinds-used : :fixnum := 0)
+                               (max-rewinds : :fixnum := 3))
   (actor-call-async (:- actor-ref Peer)
-                    ['probe spec clause-facts audit-0ulp?]
+                    ['probe spec clause-facts audit-0ulp?
+                            frontier-closed? opaque-frame? rewinds-used max-rewinds]
                     proto:/kontinuum-ascent-think timeout: 5.0))
 
 (def (install-live-ascent-think-coprocessor!) => :boolean
@@ -374,7 +389,9 @@
           ("probes"           (atomic-fxbox-ref *at-probes* (memory-order acquire)))
           ("short_circuits"   (atomic-fxbox-ref *at-short-circuits* (memory-order acquire)))
           ("early_rewinds"    (atomic-fxbox-ref *at-early-rewinds* (memory-order acquire)))
-          ("audit_blocks"     (atomic-fxbox-ref *at-audit-blocks* (memory-order acquire)))
-          ("receipt_hits"     (atomic-fxbox-ref *at-receipt-hits* (memory-order acquire)))
+          ("audit_blocks"            (atomic-fxbox-ref *at-audit-blocks* (memory-order acquire)))
+          ("frontier_blocks"         (atomic-fxbox-ref *at-frontier-blocks* (memory-order acquire)))
+          ("rewind_budget_exhausted" (atomic-fxbox-ref *at-rewind-budget-exhausted* (memory-order acquire)))
+          ("receipt_hits"            (atomic-fxbox-ref *at-receipt-hits* (memory-order acquire)))
           ("receipt_misses"   (atomic-fxbox-ref *at-receipt-misses* (memory-order acquire)))
           ("receipt_ambig"    (atomic-fxbox-ref *at-receipt-ambig* (memory-order acquire))))))

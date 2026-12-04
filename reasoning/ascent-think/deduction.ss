@@ -24,6 +24,8 @@
         *at-short-circuits*
         *at-early-rewinds*
         *at-audit-blocks*
+        *at-frontier-blocks*
+        *at-rewind-budget-exhausted*
         *at-receipt-hits*
         *at-receipt-misses*
         *at-receipt-ambig*
@@ -42,7 +44,8 @@
   final: #t)
 
 ;; Structured Lane-B deduction verdict:
-;;   `action`: `'continue | 'short-circuit-think | 'early-rewind-contradiction | 'custody-audit-blocked`
+;;   `action`: `'continue | 'short-circuit-think | 'early-rewind-contradiction
+;;              | 'custody-audit-blocked | 'await-frontier-closed | 'rewind-budget-exhausted`
 (defstruct ascent-think-verdict
   ((action          : :symbol)
    (solved-goals    : :list)
@@ -51,13 +54,15 @@
    (conclusion-text : :string))
   final: #t)
 
-(def *at-probes*          (make-atomic-fxbox 0))
-(def *at-short-circuits*  (make-atomic-fxbox 0))
-(def *at-early-rewinds*   (make-atomic-fxbox 0))
-(def *at-audit-blocks*    (make-atomic-fxbox 0))
-(def *at-receipt-hits*    (make-atomic-fxbox 0))
-(def *at-receipt-misses*  (make-atomic-fxbox 0))
-(def *at-receipt-ambig*   (make-atomic-fxbox 0))
+(def *at-probes*                  (make-atomic-fxbox 0))
+(def *at-short-circuits*          (make-atomic-fxbox 0))
+(def *at-early-rewinds*           (make-atomic-fxbox 0))
+(def *at-audit-blocks*            (make-atomic-fxbox 0))
+(def *at-frontier-blocks*         (make-atomic-fxbox 0))
+(def *at-rewind-budget-exhausted* (make-atomic-fxbox 0))
+(def *at-receipt-hits*            (make-atomic-fxbox 0))
+(def *at-receipt-misses*          (make-atomic-fxbox 0))
+(def *at-receipt-ambig*           (make-atomic-fxbox 0))
 
 ;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
 (def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
@@ -82,6 +87,8 @@
   (atomic-fxbox-set! *at-short-circuits* 0 (memory-order release))
   (atomic-fxbox-set! *at-early-rewinds* 0 (memory-order release))
   (atomic-fxbox-set! *at-audit-blocks* 0 (memory-order release))
+  (atomic-fxbox-set! *at-frontier-blocks* 0 (memory-order release))
+  (atomic-fxbox-set! *at-rewind-budget-exhausted* 0 (memory-order release))
   (atomic-fxbox-set! *at-receipt-hits* 0 (memory-order release))
   (atomic-fxbox-set! *at-receipt-misses* 0 (memory-order release))
   (atomic-fxbox-set! *at-receipt-ambig* 0 (memory-order release))
@@ -165,11 +172,25 @@
 
 ;;; Run embedded semi-naive Datalog closure over `spec` + newly emitted
 ;;; `clause-facts` (`list` of `(subj pred obj)`).
-;;; Fail-closed: when `audit-0ulp?` is `#t`, Plane B is strictly blocked
-;;; (`Qwen4EscapeVelocitySafety.lean` Thm 8).
+;;; Fail-closed guards:
+;;;   1. `audit-0ulp?` `#t` strictly blocks Plane B (`Qwen4EscapeVelocitySafety.lean` Thm 8).
+;;;   2. C7/C9 CALM law (`BiTemporalIncrementalLatticeAscent.lean` Thm 6 &
+;;;      `EscapeVelocityComposition.lean` Thm 5): when `spec.contradictions` is
+;;;      non-empty, verifying `conflicts == '()` is a stratified negation
+;;;      (`not(conflict)`), so `'short-circuit-think` requires BOTH
+;;;      `frontier-closed?` AND `(not opaque-frame?)` (`!desc.isTop`); otherwise
+;;;      returns `'await-frontier-closed`. Purely monotone specs (`contradictions = '()`)
+;;;      may short-circuit early even while `frontier-closed?` is `#f`.
+;;;   3. C8 ranking function (`bitemporal_rewind_saga.qnt` M3): when
+;;;      `rewinds-used >= max-rewinds`, contradiction returns
+;;;      `'rewind-budget-exhausted` instead of triggering an unbounded livelock.
 (def (ascent-deduce-think-state (spec : ascent-think-spec)
                                 (clause-facts : :list)
-                                (audit-0ulp? : :boolean := #f))
+                                (audit-0ulp? : :boolean := #f)
+                                (frontier-closed? : :boolean := #t)
+                                (opaque-frame? : :boolean := #f)
+                                (rewinds-used : :fixnum := 0)
+                                (max-rewinds : :fixnum := 3))
   => ascent-think-verdict
   (atomic-fxbox-fetch-add! *at-probes* 1 (memory-order relaxed))
   (if audit-0ulp?
@@ -239,12 +260,22 @@
                  (dcnt      (length derived)))
             (cond
              ((pair? conflicts)
-              (atomic-fxbox-fetch-add! *at-early-rewinds* 1 (memory-order relaxed))
-              (make-ascent-think-verdict 'early-rewind-contradiction solved conflicts dcnt ""))
+              (if (fx>= rewinds-used max-rewinds)
+                (begin
+                  (atomic-fxbox-fetch-add! *at-rewind-budget-exhausted* 1 (memory-order relaxed))
+                  (make-ascent-think-verdict 'rewind-budget-exhausted solved conflicts dcnt ""))
+                (begin
+                  (atomic-fxbox-fetch-add! *at-early-rewinds* 1 (memory-order relaxed))
+                  (make-ascent-think-verdict 'early-rewind-contradiction solved conflicts dcnt ""))))
              ((and (pair? sp.goals) (fx>= (length solved) (length sp.goals)))
-              (atomic-fxbox-fetch-add! *at-short-circuits* 1 (memory-order relaxed))
-              (make-ascent-think-verdict 'short-circuit-think solved '() dcnt
-                                         (%format-solved-conclusion solved)))
+              (if (and (pair? sp.contradictions) (or (not frontier-closed?) opaque-frame?))
+                (begin
+                  (atomic-fxbox-fetch-add! *at-frontier-blocks* 1 (memory-order relaxed))
+                  (make-ascent-think-verdict 'await-frontier-closed solved '() dcnt ""))
+                (begin
+                  (atomic-fxbox-fetch-add! *at-short-circuits* 1 (memory-order relaxed))
+                  (make-ascent-think-verdict 'short-circuit-think solved '() dcnt
+                                             (%format-solved-conclusion solved)))))
              (else
               (make-ascent-think-verdict 'continue solved '() dcnt "")))))))))
 
@@ -321,9 +352,15 @@
 ;;; (`'ascent-subgoal-solved` or `'ascent-contradiction`) via the injected handler.
 (def (ascent-think-step-with-effects! (spec : ascent-think-spec)
                                       (clause-facts : :list)
-                                      (audit-0ulp? : :boolean := #f))
+                                      (audit-0ulp? : :boolean := #f)
+                                      (frontier-closed? : :boolean := #t)
+                                      (opaque-frame? : :boolean := #f)
+                                      (rewinds-used : :fixnum := 0)
+                                      (max-rewinds : :fixnum := 3))
   => ascent-think-verdict
-  (let ((v (ascent-deduce-think-state spec clause-facts audit-0ulp?)))
+  (let ((v (ascent-deduce-think-state spec clause-facts audit-0ulp?
+                                      frontier-closed? opaque-frame?
+                                      rewinds-used max-rewinds)))
     (using (vd v :- ascent-think-verdict)
       (cond
        ((eq? vd.action 'short-circuit-think)

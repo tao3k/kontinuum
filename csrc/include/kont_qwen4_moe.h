@@ -41,9 +41,11 @@ extern "C" {
 #define KONT_QWEN4_PLE_VOCAB_BASE        10000000ULL
 #define KONT_QWEN4_PLE_DIVISIBLE_BY      512ULL
 #define KONT_QWEN4_PLE_DEFAULT_SEED      1234ULL
-#define KONT_QWEN4_PLE_DEFAULT_VOCAB     248320u
-#define KONT_QWEN4_PLE_DEFAULT_EOS       248044LL
-#define KONT_QWEN4_QSA_COMPRESS_RATIO    4u
+#define KONT_QWEN4_PLE_DEFAULT_VOCAB          248320u
+#define KONT_QWEN4_PLE_DEFAULT_EOS            248044LL
+#define KONT_QWEN4_PLE_DEFAULT_PREFETCH_Q_CAP 16u
+#define KONT_QWEN4_PLE_MAX_PREFETCH_Q_CAP     256u
+#define KONT_QWEN4_QSA_COMPRESS_RATIO         4u
 #define KONT_QWEN4_QSA_INDEXER_HEADS     4u
 #define KONT_QWEN4_QSA_INDEXER_HEAD_DIM  128u
 #define KONT_QWEN4_QSA_ROTARY_DIM        64u
@@ -103,6 +105,8 @@ typedef struct {
     uint64_t cold_prefetches;
     uint64_t prefetch_skipped_hot;
     uint64_t hot_cap_rejects;
+    uint64_t prefetch_skipped_dup;
+    uint64_t prefetch_throttled;
 } kont_qwen4_ple_stats_t;
 
 /* Create a stratified PLE cache over an optional mmap'd BF16 backing table
@@ -123,9 +127,16 @@ int32_t kont_qwen4_ple_strata_pin_hot_row(kont_qwen4_ple_strata_t *s,
                                           uint64_t row_idx,
                                           const uint16_t *bf16_row);
 
-/* Issue OS read-ahead (`F_RDADVISE` on macOS, `MADV_WILLNEED` on Linux/POSIX)
- * for cold rows in `row_idx[0..n-1]`, skipping already-pinned hot rows.
- * Returns the number of cold prefetches issued. */
+/* Issue bounded, within-batch deduplicated OS read-ahead (`F_RDADVISE` on macOS,
+ * `MADV_WILLNEED` on Linux/POSIX) for cold rows in `row_idx[0..n-1]`, skipping
+ * already-pinned hot rows and throttling above `max_cold` (clamped to
+ * `KONT_QWEN4_PLE_MAX_PREFETCH_Q_CAP`, per C1 `moe-ple-burst` contract).
+ * `kont_qwen4_ple_strata_prefetch` uses `KONT_QWEN4_PLE_DEFAULT_PREFETCH_Q_CAP`. */
+uint32_t kont_qwen4_ple_strata_prefetch_capped(kont_qwen4_ple_strata_t *s,
+                                               const uint64_t *row_idx,
+                                               uint32_t n,
+                                               uint32_t max_cold);
+
 uint32_t kont_qwen4_ple_strata_prefetch(kont_qwen4_ple_strata_t *s,
                                         const uint64_t *row_idx,
                                         uint32_t n);
@@ -208,8 +219,12 @@ void kont_qwen4_qsa_compress_block_f32(const float *k_4xD,
  *   - Scores each candidate complete block g via sum_h ReLU(q_h . k_g) / sqrt(D).
  *   - Pins first `s_sink` + trailing `s_local` complete blocks + top-K remaining
  *     blocks within `block_budget` (sorted strictly ascending for 0-ULP determinism).
- *   - Expands each selected block to 4 KV indices and appends the incomplete tail
- *     `[4 * G .. valid_len - 1]`. Guarantees strict causality (`idx < valid_len`).
+ *   - Reserves room inside `max_out` for the incomplete tail
+ *     `[4 * G .. valid_len - 1]` so full blocks cap at `(max_out - tail) / 4`
+ *     (e.g. `<= 511` full blocks + `<= 3` tail when `max_out = 2048`, per C3
+ *     `QsaSparseTreeAttentionSafety.lean`, never dropping the query token).
+ *   - Expands each selected block to 4 KV indices and appends the incomplete tail.
+ *     Guarantees strict causality (`idx < valid_len`).
  * Returns exact count of selected token indices written into `out_tok_indices`. */
 uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD,
                                      const float *k_bars_GxD,
@@ -222,6 +237,21 @@ uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD,
                                      uint32_t block_budget,
                                      uint32_t *out_tok_indices,
                                      uint32_t max_out);
+
+/* C3 x C8 rewind helper (`EscapeVelocityComposition.lean` Thm 6):
+ * rewinding to `p_min` retains complete compressed blocks `b < p_min / 4` and
+ * demotes the surviving `p_min % 4` tokens back to the uncompressed tail. */
+static inline uint32_t kont_qwen4_qsa_rewind_complete_blocks(uint32_t p_min) {
+    return p_min / KONT_QWEN4_QSA_COMPRESS_RATIO;
+}
+
+/* C9b adaptive dense-bypass crossover (`ArchitecturalGainBounds.lean` Thm 3):
+ * QSA beats dense attention iff `valid_len > token_budget + indexer_cost_toks`. */
+static inline int32_t kont_qwen4_qsa_should_use_sparse(uint32_t valid_len,
+                                                       uint32_t token_budget,
+                                                       uint32_t indexer_cost_toks) {
+    return (valid_len > token_budget && (valid_len - token_budget) > indexer_cost_toks) ? 1 : 0;
+}
 
 /* =========================================================================
  * 5. Built-In Portable 0-ULP Self-Verifier

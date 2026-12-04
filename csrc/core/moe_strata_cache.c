@@ -70,7 +70,7 @@ kont_moe_strata_cache_t *kont_moe_strata_create(uint32_t n_layers, uint32_t n_ex
 
     kont_moe_strata_cache_t *c = (kont_moe_strata_cache_t *)calloc(1, sizeof(*c));
     if (!c) return NULL;
-    c->entries = (_Atomic uint32_t *)calloc((size_t)total, sizeof(_Atomic uint32_t));
+    c->entries = (_Atomic uint64_t *)calloc((size_t)total, sizeof(_Atomic uint64_t));
     if (!c->entries) {
         free(c);
         return NULL;
@@ -83,12 +83,12 @@ kont_moe_strata_cache_t *kont_moe_strata_create(uint32_t n_layers, uint32_t n_ex
     c->hot_cap_slots  = (uint32_t)(hot_cap_bytes / expert_bytes);
     c->warm_cap_slots = (uint32_t)(warm_cap_bytes / expert_bytes);
     for (uint64_t i = 0ULL; i < total; ++i) {
-        atomic_init(&c->entries[i], kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, 0u));
+        atomic_init(&c->entries[i], kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, 0ULL));
     }
     atomic_init(&c->hot_count, 0u);
     atomic_init(&c->warm_count, 0u);
     atomic_init(&c->pinned_hot, 0u);
-    atomic_init(&c->epoch_clock, 1u);
+    atomic_init(&c->epoch_clock, 1ULL);
     atomic_init(&c->lookahead_pins, 0ULL);
     atomic_init(&c->lookahead_cold_prefetched, 0ULL);
     atomic_init(&c->lookahead_hits, 0ULL);
@@ -113,15 +113,15 @@ void kont_moe_strata_destroy(kont_moe_strata_cache_t *c) {
 static int strata_evict_one_unpinned_hot(kont_moe_strata_cache_t *c, uint64_t skip_idx) {
     const uint64_t total = (uint64_t)c->n_layers * (uint64_t)c->n_experts;
     uint64_t victim = total;
-    uint32_t best_ep = 0xFFFFFFFFu;
-    uint32_t victim_word = 0u;
+    uint64_t best_ep = UINT64_MAX;
+    uint64_t victim_word = 0ULL;
 
     for (uint64_t i = 0ULL; i < total; ++i) {
         if (i == skip_idx) continue;
-        uint32_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
+        uint64_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
         if (kont_strata_tier(w) == KONT_STRATA_HOT_VRAM && kont_strata_pins(w) == 0u) {
-            uint32_t ep = kont_strata_epoch(w);
-            if (ep < best_ep) {
+            uint64_t ep = kont_strata_epoch(w);
+            if (victim >= total || ep < best_ep) {
                 best_ep = ep;
                 victim = i;
                 victim_word = w;
@@ -143,8 +143,8 @@ static int strata_evict_one_unpinned_hot(kont_moe_strata_cache_t *c, uint64_t sk
     }
 
     const uint32_t dst_tier = to_warm ? KONT_STRATA_WARM_RAM : KONT_STRATA_COLD_NVME;
-    const uint32_t next_word = kont_strata_pack(dst_tier, 0u, kont_strata_epoch(victim_word));
-    uint32_t exp_word = victim_word;
+    const uint64_t next_word = kont_strata_pack(dst_tier, 0u, kont_strata_epoch(victim_word));
+    uint64_t exp_word = victim_word;
     if (atomic_compare_exchange_strong_explicit(&c->entries[victim], &exp_word, next_word,
                                                 memory_order_acq_rel, memory_order_acquire)) {
         atomic_fetch_sub_explicit(&c->hot_count, 1u, memory_order_acq_rel);
@@ -182,7 +182,7 @@ uint32_t kont_moe_strata_pin_lookahead(kont_moe_strata_cache_t *c,
                                        void *mmap_base,
                                        const uint64_t *expert_offsets) {
     if (!c || !expert_ids || n_ids == 0u || layer >= c->n_layers) return 0u;
-    const uint32_t ep = atomic_fetch_add_explicit(&c->epoch_clock, 1u, memory_order_relaxed) & 0xFFFFu;
+    const uint64_t ep = atomic_fetch_add_explicit(&c->epoch_clock, 1ULL, memory_order_relaxed) & KONT_STRATA_EPOCH_MASK;
     uint32_t pinned_ok = 0u;
 
     for (uint32_t k = 0u; k < n_ids; ++k) {
@@ -191,13 +191,13 @@ uint32_t kont_moe_strata_pin_lookahead(kont_moe_strata_cache_t *c,
         const uint64_t idx = (uint64_t)layer * (uint64_t)c->n_experts + (uint64_t)e;
 
         for (uint32_t spin = 0u; spin < 16u; ++spin) {
-            uint32_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
+            uint64_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
             const uint32_t tier = kont_strata_tier(w);
             const uint32_t pins = kont_strata_pins(w);
             if (pins >= 0x3FFEu) break;
 
             if (tier == KONT_STRATA_HOT_VRAM) {
-                uint32_t nw = kont_strata_pack(KONT_STRATA_HOT_VRAM, pins + 1u, ep);
+                uint64_t nw = kont_strata_pack(KONT_STRATA_HOT_VRAM, pins + 1u, ep);
                 if (atomic_compare_exchange_weak_explicit(&c->entries[idx], &w, nw,
                                                           memory_order_acq_rel, memory_order_acquire)) {
                     if (pins == 0u) atomic_fetch_add_explicit(&c->pinned_hot, 1u, memory_order_acq_rel);
@@ -211,7 +211,7 @@ uint32_t kont_moe_strata_pin_lookahead(kont_moe_strata_cache_t *c,
 
             /* Promote Cold/Warm -> Hot under strict hot_cap_slots budget. */
             if (!strata_try_reserve_hot_slot(c, idx)) break;
-            uint32_t nw = kont_strata_pack(KONT_STRATA_HOT_VRAM, 1u, ep);
+            uint64_t nw = kont_strata_pack(KONT_STRATA_HOT_VRAM, 1u, ep);
             if (atomic_compare_exchange_strong_explicit(&c->entries[idx], &w, nw,
                                                         memory_order_acq_rel, memory_order_acquire)) {
                 if (tier == KONT_STRATA_WARM_RAM) {
@@ -247,7 +247,7 @@ void kont_moe_strata_record_wave_access(kont_moe_strata_cache_t *c,
             const uint32_t e = active_experts[i];
             if (e >= c->n_experts) continue;
             const uint64_t idx = (uint64_t)layer * (uint64_t)c->n_experts + (uint64_t)e;
-            uint32_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
+            uint64_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
             if (kont_strata_tier(w) == KONT_STRATA_HOT_VRAM) hits++;
             else stalls++;
         }
@@ -267,10 +267,10 @@ void kont_moe_strata_unpin_lookahead(kont_moe_strata_cache_t *c,
         const uint32_t e = expert_ids[k];
         if (e >= c->n_experts) continue;
         const uint64_t idx = (uint64_t)layer * (uint64_t)c->n_experts + (uint64_t)e;
-        uint32_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
+        uint64_t w = atomic_load_explicit(&c->entries[idx], memory_order_acquire);
         while (kont_strata_pins(w) > 0u) {
             const uint32_t np = kont_strata_pins(w) - 1u;
-            const uint32_t nw = kont_strata_pack(kont_strata_tier(w), np, kont_strata_epoch(w));
+            const uint64_t nw = kont_strata_pack(kont_strata_tier(w), np, kont_strata_epoch(w));
             if (atomic_compare_exchange_weak_explicit(&c->entries[idx], &w, nw,
                                                       memory_order_acq_rel, memory_order_acquire)) {
                 if (np == 0u) atomic_fetch_sub_explicit(&c->pinned_hot, 1u, memory_order_acq_rel);
@@ -288,10 +288,10 @@ uint32_t kont_moe_strata_reclaim_unpinned(kont_moe_strata_cache_t *c,
     const uint64_t total = (uint64_t)c->n_layers * (uint64_t)c->n_experts;
     uint32_t reclaimed = 0u;
     for (uint64_t i = 0ULL; i < total; ++i) {
-        uint32_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
+        uint64_t w = atomic_load_explicit(&c->entries[i], memory_order_acquire);
         const uint32_t tier = kont_strata_tier(w);
         if (tier == KONT_STRATA_COLD_NVME || kont_strata_pins(w) > 0u) continue;
-        const uint32_t nw = kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, kont_strata_epoch(w));
+        const uint64_t nw = kont_strata_pack(KONT_STRATA_COLD_NVME, 0u, kont_strata_epoch(w));
         if (atomic_compare_exchange_strong_explicit(&c->entries[i], &w, nw,
                                                     memory_order_acq_rel, memory_order_acquire)) {
             if (tier == KONT_STRATA_HOT_VRAM) atomic_fetch_sub_explicit(&c->hot_count, 1u, memory_order_acq_rel);
