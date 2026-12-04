@@ -3,8 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0068: Stage XVII — Coalesced Multi-Actor Looped T=3 Spec-Verify (8x32 AMX), 100% Prompt-Seam Lineage, Sub-Block COW Prefix Cache & Tri-Backend CUDA Parity
-#+STATUS: Implemented & Verified — ALL 3 Tracks (XVII-1, XVII-2, XVII-3) Complete
+#+STATUS: Implemented & Verified — Historical Baseline (Speculation Verifiers Scheduled for ADR-0071 Step 1 SpecFrontier Consolidation)
 #+DATE: 2026-12-04
+
+#+begin_note
+*Consolidation Note ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*: =server/self-spec-coalesced.ss= and
+=csrc/core/looped_self_spec_batch.c= remain retained Stage XVII--XX evidence;
+under *ADR-0071 Step 1*, all 6 C speculation verifiers consolidate into one
+unified =SpecFrontier= engine with compact =active_passes= SSM slots and
+Stride-=S= sparse SSM checkpointing.
+#+end_note
 
 * 1. Context: Post-Stage-XVI-3 Forensic Audit (=76c3b9de=)
 

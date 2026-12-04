@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0071: Zero-Transition Root Architecture — Unified SpecFrontier, Sparse SSM Checkpointing, Active-Param Ceilings & Single-Source Build-Time Codegen
+#+DATE: 2026-12-04
+#+STATUS: ACCEPTED & BINDING CONTRACT (Stage XXI-0 Formal-First Specification; Supersedes Legacy 6-Engine Speculation, Hand-Written Shadow Shaders & Stale Roofline Claims)
+#+OPTIONS: toc:2
+
+* 1. Purpose & Authority (Read First)
+
+This Architecture Decision Record (ADR) is the *authoritative binding root
+architecture* for Kontinuum following Stage XX (=2620e2e0=). Its purpose is
+twofold:
+
+1. *Break the real hardware ceilings* measured on Apple M2 Pro (19-core GPU,
+   Metal 4, 32 GiB unified RAM) rather than chasing disproved micro-kernel
+   rewrites.
+2. *Eliminate legacy dual-track architecture and agent misunderstanding* via a
+   *zero-transition, contract-first* execution sequence: when each step lands,
+   the superseded legacy engine or hand-written shader file is physically
+   deleted in the same unit of work—never preserved behind a compatibility flag.
+
+#+begin_quote
+*Parallel Session Scope Note (Step 0)*: Domain-direct FFI import decoupling
+(breaking the 45-file umbrella =:tao3k/kontinuum/csrc/ffi= fanout and splitting
+the 799-line =kont_abi.h= cliff) is already implemented in a parallel sibling
+session and merges via rebase. This specification preserves the formal
+=REQ-DOMAIN-DECOUPLED-FFI= contract for architectural completeness while
+focusing active implementation steps directly on *Step 1 -> Step 2 -> Step 3*.
+#+end_quote
+
+* 2. Measured Silicon Roofline & Disproved Hypotheses (Apple M2 Pro 19-Core)
+
+Earlier records (including [[file:adr-0069-stage-xviii-27b-throughput-roofline-convergence.org][ADR-0069]]) cited datasheet peak numbers
+(=200 GB/s= DRAM, =6.8 TFLOPS= FP16 AMX). Direct standalone Metal
+microbenchmarks against the exact =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= FFN
+geometry (=N=17408, K=5120=, =19.5 MB= raw =1.75 bpw= vs =178 MB= FP16) establish
+the true physical bounds on this silicon.
+
+** 2.1 Exact Model Geometry (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=)
+
+| Property | Measured GGUF v3 Value | Implication |
+|----------+------------------------+-------------|
+| Format / File Type | GGUF v3, =n_tensors=851=, =5.994 GB=, =file_type=143= | Raw =PTQ1_0=: =28 B / 128 weights = 0.21875 B/param= (=7/4 = 1.75 bpw=); zero =.q2t= sidecar |
+| Dimensions | =arch=qwen35=, =64L=, =H=5120=, =F=17408=, =V=248320= | =n_heads=24=, =n_kv_heads=4=, =d_k=d_v=256=, =full_attn_interval=4= (=48= GDN SSM + =16= GQA) |
+| GDN SSM & FWHT | =conv=4=, =state=128=, =groups=16=, =dt_rank=48=, =inner=6144= | Signed Hadamard block width =1024= |
+| Per-Layer Params | FFN =267.4M (58.49 MB, 70.3%)=; SSM =115.3M (25.23 MB)=; GQA =104.9M (22.94 MB)= | =lm_head = emb = 1.27B (278.1 MB, 5.0%)= |
+| Active Params / Weights | =T=1 (64L)+head = 25.60B (5.600 GB)= | =T=3 (96L)+head = 37.76B (8.260 GB)=; =T=3 56L RESUME_CORE1 skip = 22.56B (4.934 GB)= |
+
+** 2.2 Standalone Metal Single-GEMM Microbenchmark (=N=17408, K=5120=)
+
+| Kernel / Probe | Regime | Measured Time | Effective Rate | Ratio vs Production |
+|----------------+--------+---------------+----------------+---------------------|
+| Streaming DRAM read (=156 MB uint4=, bypassing SLC) | BW ceiling | =0.131 ms= (=19.5 MB= floor) | *148.9 GB/s* | Physical DRAM floor |
+| Zero-unpack =simdgroup_matrix= (=32x64, acc[2][4]=) | AMX ceiling | =B=32: 1.640 ms=; =B=64: 3.205 ms= | *3.48--3.56 TFLOPS* | Physical AMX floor |
+| Apple =MPSMatrixMultiplication= FP16 (=178 MB W=) | =B=16= | =4.362 ms= | =0.65 TFLOPS= (=40.9 GB/s=) | *2.78x slower* (0.36x) |
+| *Production =16x32_clut= (raw 1.75 bpw, slot 143)* | =B=16= | *=1.570 ms=* | *=1.82 TFLOPS=* (*51.1%* peak) | *1.00x baseline* |
+| Pure ALU =16x32_alu= (zero LUT) | =B=16= | =1.604 ms= | =1.78 TFLOPS= | 0.98x (LUT is NOT the bottleneck) |
+| Drop all =d * lut= multiplies + =half= accum (=f16acc=) | =B=16= | =1.531 ms= | =1.86 TFLOPS= | 1.025x (+2.5% max) |
+| Larger =16x64_alu= (1 TG/core occupancy drop) | =B=16= | =1.931 ms= | =1.48 TFLOPS= | 0.81x (regression) |
+| Alternate =2.0 bpw= bitplane (=16x32_2bit=) | =B=16= | =1.464 ms= | =1.95 TFLOPS= | 1.07x (+14.3% RAM penalty) |
+| Production =b1_nr4= raw =PTQ1_0= GEMV | =B=1= | =0.250 ms= | =78.0 GB/s= | 1.00x =B=1= baseline |
+| =T-MAC= activation-LUT (global / TG-SRAM =27+9=) | =B=1= | =1.407 ms= / =0.911 ms= | =13.9= / =21.4 GB/s= | *3.6x--5.6x slower* |
+
+- Full-model cross-check at =B=16= (=T=3=, =37.76B= active params):
+  =2 * 37.76e9 * 16 / 1.82e12 = 664 ms= vs measured =674.7 ms= in ADR-0069
+  (*98.4% GEMM efficiency!*).
+- Even at ideal zero-unpack =3.56 TFLOPS=, dense =37.76B= is physically capped
+  at =3.56e12 / (2 * 37.76e9) ≈ 47.1 tok/s= across the whole GPU.
+
+** 2.3 Explicitly Disproved Hypotheses (DO NOT REPEAT)
+
+Agents MUST NOT launch optimization tracks around the following disproved
+micro-kernel rewrites:
+
+1. *Replacing =constant= LUT in =B=16= =PTQ1_0= AMX with pure ALU unpack*:
+   measured *0.98x* (=1.604= vs =1.570 ms=).
+2. *Dropping scale multiplies / switching to FP16 accumulator in =16x32_clut=*:
+   measured *1.025x* (+2.5%), not worth precision loss.
+3. *Expanding =16x32= to =16x64= on M2 Pro*: drops core occupancy to 1 TG/core,
+   measured *0.81x*.
+4. *Repacking raw =1.75 bpw= into =2.0 bpw= =.q2t= / bitplane sidecars*: yields
+   only *1.07x* while paying *+14.3% RAM* (=+768 MiB= sidecar tax retired in
+   ADR-0061).
+5. *Replacing =B=1= GEMV with =T-MAC= activation-LUT on Metal*: measured
+   *3.6x--5.6x slower* than =b1_nr4=.
+6. *Routing raw =1.75 bpw PTQ1_0= through Apple =MPSMatrixMultiplication= FP16*:
+   measured *2.78x slower* due to 10x weight inflation (=178 MB= vs =19.5 MB=).
+
+The *only* remaining pure-kernel headroom is *=B=1= GEMV DRAM bandwidth*
+(=78.0 -> ~148.9 GB/s=, at most =~1.8x= via wide =uint4= / multi-row coalescing).
+All multi-x throughput and memory breakthroughs MUST attack *traffic, active
+parameters per token, state footprint, and structural fragmentation*.
+
+* 3. Honest Codebase Debt & Live-Wiring Audit (Baseline =2620e2e0=)
+
+Static inspection of the full repository (=413 files / 145,921 LOC= at
+=2620e2e0=) exposes four root structural bottlenecks:
+
+| Debt Class | Quantified Evidence at =2620e2e0= | Root Impact |
+|------------+-----------------------------------+-------------|
+| *1. Speculation Stack Fragmentation* | *15 files / 8,209 LOC*: 6 C engines (=speculative.c= 702, =spec_batch.c= 579, =spec_tree.c= 201, =spec_tree_verify.c= 270, =looped_self_spec.c= 772, =looped_self_spec_batch.c= 522) + 9 Scheme modules (=spec-pipeline.ss= 742, =spec-batch.ss= 661, =smp-spec-verify.ss= 725, =self-spec.ss= 807, =self-spec-coalesced.ss= 461, =spec-tree-actors.ss= 262, =continuation-vm-spec.ss= 608, =lineage-pool.ss= 408, =mode-selector.ss= 489) | Every fix (SSM rewind, early-EOS compaction, fail-closed =-1/-2=, post-commit advise) must be re-implemented across 6 divergent verifiers. |
+| *2. Unwired / Telemetry-Only Silos* | =METRICS_ONLY_WIRED= (imported only by =server/metrics-routes.ss= & tests, *NOT* on live HTTP request execution path): =server/dual-slot-pipeline.ss= (=224L=), =server/pareto-kdt-governor.ss= (=286L=). =ORPHAN_FROM_SERVER_BIN= (*0* imports from =server/= or =bin/=): =server/moe-strata-cache.ss= (=409L=), =server/actor-protocol/cluster-router.ss=, =server/smp-quant.ss=. In =server/self-spec.ss=, =mode="tree"= calls only =c-kont-lineage-pool-propose-tree-s32= (empty on cold prompts). | Docs previously reported "ALL 5 TRACKS IMPLEMENTED", risking agent false assumption that these modules already execute on live HTTP requests. |
+| *3. SSM Ring Over-Allocation* | =csrc/core/hybrid_ssm.c= allocates =max_passes = 4= (=84= logical SSM slots = =74.81 MiB/slot=) even when =active_passes = 3= (=72= slots = =64.12 MiB/slot=): *12 dead pass-3 slots = 10.69 MiB/slot (=171.0 MiB= wasted at =B=16=)*. Dense per-token =spec_ssm_ring= at =B=16= occupies *=1,197 MiB (~1.20 GiB)=* despite =99%+= warm Lineage acceptance. | Tight 4.0--4.5 GB unified RAM budgets pay >1 GiB for unused ring snapshots. |
+| *4. Dual-Track Hand-Written Shaders* | =csrc/backends/metal/= holds =66 files / 30,285 LOC=, including *30 hand-written shader =.h= files (16,200 LOC)*. Commit =2464ca61= added =kernel/tile-pipeline/ptq1-s18-roofline-ast.ss= (=657L=) *alongside* =shaders_ptq1_s18_roofline.h= instead of replacing it via build-time codegen. | Silent drift between Scheme AST generator and hand-written C header strings. |
+| *5. Umbrella FFI Fanout (Step 0 — Sibling Session)* | =45= files in =server/= imported umbrella =:tao3k/kontinuum/csrc/ffi=; =kont_abi.h= reached =799L= (=1L= below the =800L= =csrc/= ceiling). | Delegated to sibling session (merged on rebase). |
+
+** 3.1 Retired Symbols (Already Removed in Stages XIX--XX)
+
+Agents MUST NOT reference or resurrect these deleted symbols:
+- =run-coalesced-spec-wave!= (removed from =server/spec-batch.ss= in Stage XX =2620e2e0=)
+- duplicate =remove-req-eq= and dead =smp-parallel-spec-waves-count= (removed from =server/spec-batch.ss= in Stage XX =2620e2e0=)
+- dead =build-history-s32= (removed from =server/spec-pipeline.ss= in Stage XX =2620e2e0=)
+- KDT slot =142= (=8x64_clut=) (retired in Stage XIX =35308851=; active Stage XVIII CLUT AMX slots are =143..146=)
+- Mandatory =.q2t= sidecar files (eliminated in Stage X-3 ADR-0061; zero =.q2t= files permitted in repository)
+
+* 4. The Three Root Architectural Pillars
+
+** Pillar I — Unified =SpecFrontier= Kernel & Compact Sparse SSM State Plane
+
+Replace all 6 C speculation/decode verifiers with *one forest-shaped execution
+primitive*:
+
+#+begin_example
+SpecFrontier {
+  n_nodes     : u32          // 1 <= n_nodes <= max_batch
+  token_id    : i32[n_nodes]
+  parent      : i32[n_nodes] // -1 for per-request root; else 0 <= parent[i] < i
+  req_id      : u32[n_nodes] // same-request parent edge: parent[i] >= 0 => req_id[parent[i]] == req_id[i]
+  pos         : u32[n_nodes] // parent[i] >= 0 => pos[i] == pos[parent[i]] + 1
+  depth       : u32[n_nodes] // depth[root] = 0; else depth[parent[i]] + 1
+  entry_stage : u8[n_nodes]  // 0 = FULL (layer 0), 1 = RESUME_CORE1 (skip Prelude+Core0, -41.7% layers)
+  target_pass : u8[n_nodes]  // per-request Looped active passes (supports mixed T=1 <-> T=3 in one wave)
+}
+#+end_example
+
+Subsumption of all legacy modes (zero special-case engines):
+- *Plain =B=1= decode*: =n_nodes=1, parent=[-1], req_id=[0]=.
+- *Continuous batch decode (=R= reqs)*: =n_nodes=R, parent=[-1..-1], req_id=[0..R-1]=.
+- *Linear speculation (=W= drafts)*: =n_nodes=1+W, parent=[-1, 0, 1, ..., W-1]=.
+- *Coalesced multi-request speculation*: disjoint chains concatenated into one forest.
+- *Looped =T=3 RESUME_CORE1= (40L skip)*: =entry_stage[i] = 1=, Coda-only move-borrow.
+- *Multi-branch Spec-Tree*: arbitrary branching with =parent[i] < i= and depth-parallel Hybrid-SSM execution across equal-=depth= nodes.
+
+Mandatory embedded state invariants (=REQ-SPARSE-SSM-CHECKPOINT=):
+1. *Compact =active_passes= Allocation*: Allocate SSM state strictly for
+   =active_passes= logical slots (not =max_passes=). On 27B =T=3=: =72= vs =84=
+   slots = *-12 dead pass-3 slots (-14.29%, -10.69 MiB/slot, -171.0 MiB at B=16)*.
+   Dynamic pass escalation reallocates or lazily maps pass =p >= active_passes=
+   on demand without carrying cold empty slabs during normal serving.
+2. *Stride-=S= Sparse SSM Ring Checkpointing*: Store an SSM ring checkpoint only
+   when =step % S == 0= (default =S = 4= for linear/chain nodes; branch-fork
+   ancestors pinned explicitly).
+   - Checkpoint count per chain of length =W=: =ceil(W / S)= (at =W=16, S=4=:
+     =4= vs =16= slots = *4x* fewer checkpoints; combined with compact
+     =active_passes=3=: =1,197 MiB -> 256.5 MiB = -78.6%*, and =~0.22 GiB=
+     typical across realistic =R=2, W=7= waves).
+   - On mismatch at accepted index =k < W=: restore checkpoint =c = floor(k / S)=
+     (at step =c * S=) and execute deterministic *0-ULP* replay of exactly
+     =r = k - c * S < S= steps (at most =S - 1 = 3= tokens!). On warm Lineage
+     (=99%+= acceptance), replay executes =< 1%= of waves.
+3. *O(1) Sole-Owner Move-Borrow & Unconditional Post-Commit Advise*: Sole-owner
+   requests borrow the sequence's SSM slot in place (zero =64 MiB= copy). Every
+   wave ends with unconditional =kont_batch_advise_spec_ssm_ring_idle= on idle
+   ring ranges and ascending compaction on early-EOS exits.
+4. *Fail-Closed =-1 / -2= Custody*: Pre-mutation validation failure returns =-1=
+   (safe retry); any fault after in-place borrowed mutation or partial commit
+   MUST return fatal =-2= (never retry on dirty state).
+5. *Live Hot-Path Wiring of =Dual-Slot Async Pipeline=*: Wire
+   =server/dual-slot-pipeline.ss= directly into =server/scheduler-core.ss= so
+   Lane-B prep/retire/SSE publication truly overlaps Lane-A GPU execution.
+
+** Pillar II — Breaking the =ActiveParams / token= & Cold-Draft Traffic Ceilings
+
+On dense 27B =Cold R=2= (=2620e2e0=), DRAM traffic per wave breaks down as:
+- Current =T=1= self-spec drafting: =4 x 64L (22.0 GB) + 40L bonus (3.1 GB) = 25.1 GB (83.8%)=.
+- =RESUME_CORE1= 56L verification: =4.9 GB (16.2%)=.
+- *Total current wave traffic*: *=30.0 GB=*.
+
+Pillar II establishes three pluggable multipliers:
+1. *Pluggable =DraftProvider= Interface (all outputting =SpecFrontier=)*:
+   - =LineageSuffix=: 0-ms host suffix/n-gram tree & chain lookup (warm prompts).
+   - =ExternalTinyDraft= / =MTPHead=: tiny external draft model or native =mtp.*=
+     head cutting cold wave traffic from *=30.0 GB -> ~8.6 GB (-71.3%, 3.5x)*=.
+   - =SelfSpecTopKTree=: zero-extra-RAM cold multi-branch top-K tree draft using
+     =T=1= logits (replaces empty =mode="tree"= Lineage-only behavior on cold prompts).
+2. *Live Mixed-Depth Batching (=T=1 <-> T=3=)*: Because =target_pass[i]= lives on
+   each =SpecFrontier= node, easy tokens exit at =T=1= (=25.60B=) while hard
+   tokens escalate to =T=3= (=37.76B=) within the same coalesced batch.
+3. *Live Hot-Path Sparse MoE Strata Cache (=server/moe-strata-cache.ss=)*: Wire
+   =moe-strata-cache.ss= and =MoE-Lookahead-Actor= onto the live Metal/CUDA GGUF
+   MoE HTTP path in =server/scheduler-core.ss= / =bin/kontinuum-serve.ss=. On a
+   =35B-A3B= sparse MoE model, active parameters drop from =37.76B -> 3.0B=
+   (*12.6x* fewer FLOPs/tok, breaking the dense =47 tok/s= M2 Pro AMX ceiling!).
+4. *Targeted =B=1= Wide-Vectorized GEMV*: Only pursue =uint4= / multi-row
+   coalescing for =B=1= decode DRAM BW (=78.0 -> ~148.9 GB/s=).
+
+** Pillar III — Single-Source Build-Time Codegen & Shadow-Shader Retirement
+
+Maintain *zero* dual-track shader sources (=REQ-SINGLE-SOURCE-KERNEL-CODEGEN=):
+1. Upgrade =compiler/abi/c/= + =kernel/tile-pipeline/= (=gpu-dsl=, =tile-algebra=,
+   separating *Algorithm* from *Schedule*) into the *sole build-time generator*
+   emitting:
+   - Generated Metal MSL (=.h=) and CUDA (=.cuh=) headers (stamped with exact
+     source AST digest).
+   - Domain-split C ABI headers replacing the monolithic =799L= =kont_abi.h=.
+2. *Zero Shadow Rule*: When a kernel family moves to single-source codegen
+   (starting with =ptq1-s18-roofline-ast.ss= -> replacing hand-written
+   =csrc/backends/metal/shaders_ptq1_s18_roofline.h=), the hand-written header
+   MUST be physically deleted in the same commit (=shadow_handwritten_count == 0=).
+   Target trajectory: reduce the 30 hand-written Metal shader headers from
+   =16,200 LOC -> 0=.
+3. *Live Hot-Path Wiring of =Governor-Actor=*: Wire
+   =server/pareto-kdt-governor.ss= into the live HTTP serving loop so online
+   auto-Pareto KDT calibration drives active dispatch tables rather than
+   telemetry-only unit tests.
+4. *Anti-Silo Law (=REQ-NO-UNWIRED-HOTPATH-SILOS=)*: No ADR or status line may
+   declare a runtime lever "live / implemented in server" unless it has
+   =>= 1= caller on the live HTTP execution path (=scheduler-core.ss= /
+   =bin/kontinuum-serve.ss=), distinct from =metrics-routes.ss=-only or unit-test
+   imports.
+
+* 5. Zero-Transition Execution & Physical Legacy Retirement Matrix
+
+| Step | Owner / Status | Deliverable | Legacy Files Physically Deleted in Same Step |
+|------+----------------+-------------+----------------------------------------------|
+| *Step 0* | *Sibling Session (rebase merge)* | Domain-direct FFI imports (break 45-file umbrella =csrc/ffi= fanout), object caching, orphan cleanup | Monolithic umbrella re-export dependencies across =server/= |
+| *Step 1* (Pillar I) | *Next Code Step (after XXI-0 commit)* | Unified =csrc/core/spec_frontier.{h,c}= + =server/spec-frontier.ss=; compact =active_passes= SSM alloc (=-14.3%=); Stride-=S= sparse SSM checkpointing (=-78.6%= ring RAM, 0-ULP replay); O(1) sole-owner move-borrow + post-commit advise + =-1/-2= fail-closed; live =dual-slot-pipeline.ss= wiring in =scheduler-core.ss= | =csrc/core/speculative.c=, =spec_batch.c=, =spec_tree.c=, =spec_tree_verify.c=, =looped_self_spec.c=, =looped_self_spec_batch.c=; duplicate Scheme orchestrators (=spec-pipeline.ss=, =spec-batch.ss=, =self-spec.ss=, =self-spec-coalesced.ss=, =spec-tree-actors.ss=) collapsed into =spec-frontier.ss= + =smp-spec-verify.ss= |
+| *Step 2* (Pillar II) | *Follows Step 1* | Pluggable =DraftProvider= (=LineageSuffix=, =ExternalTinyDraft=/=MTPHead=, =SelfSpecTopKTree=); per-node mixed depth =T=1 <-> T=3=; live =moe-strata-cache.ss= wiring on GGUF MoE HTTP hot path; targeted =B=1= wide-=uint4= GEMV | Ad-hoc cold/warm draft switches & Lineage-only =mode="tree"= stub |
+| *Step 3* (Pillar III) | *Follows Step 2* | Single-source build-time MSL/CUDA header codegen from =kernel/tile-pipeline/= with AST digest verification; live =pareto-kdt-governor.ss= wiring | Wave-by-wave physical deletion of migrated =csrc/backends/metal/shaders_*.h= (starting with =shaders_ptq1_s18_roofline.h=; =16,200L -> 0=) |
+
+* 6. Mechanized Formal Specification & Traceability (Stage XXI-0)
+
+| Artifact | Path | Verified Claims / Scope |
+|----------+------+-------------------------|
+| *SysML v2 Requirements* | [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] | =REQ-UNIFIED-SPEC-FRONTIER=, =REQ-SPARSE-SSM-CHECKPOINT=, =REQ-DRAFT-PROVIDER-ACTIVE-PARAMS=, =REQ-SINGLE-SOURCE-KERNEL-CODEGEN=, =REQ-DOMAIN-DECOUPLED-FFI=, =REQ-NO-UNWIRED-HOTPATH-SILOS= |
+| *Executable SysML v2 Contract* | [[file:../sysml/compiler/structural-context/zero-transition-root-architecture.sysml][zero-transition-root-architecture.sysml]] | =KontinuumRootArchitecture::Audit() = true= (admitted witnesses + rejected legacy witnesses for all 6 requirements, strict =-strict -no-record-cache -validate=) |
+| *Lean 4 Proof Suite* | [[file:../proofs/lean/ZeroTransitionRootArchitecture.lean][ZeroTransitionRootArchitecture.lean]] | 8 zero-import theorems (=-DwarningAsError=true=, =0 sorry=): forest subsumption, compact =active_passes= strict savings (=72 < 84=), Stride-=S= sparse ring count & exact replay bound (=r < S=), cold draft traffic dominance (=8.6 < 30.0 GB=), sparse MoE active-param dominance (=3B < 37.76B=), single-source zero-shadow digest equality, domain FFI blast-radius reduction, fail-closed =-2= custody & anti-silo live-caller gate |
+| *Quint + Adversarial Mutants* | [[file:../proofs/quint/zero-transition-root-architecture/zero_transition_root_architecture.qnt][zero_transition_root_architecture.qnt]] | Stateful protocol covering forest construction, Stride-=S= sparse SSM checkpoints & rollback replay, compact =active_passes= slots, post-commit ring advise, fail-closed =-1/-2=, single-source AST shader digest, and hot-path wiring gate; 7/7 adversarial mutants killed + bounded Apalache symbolic verification + FunFlow simulation |

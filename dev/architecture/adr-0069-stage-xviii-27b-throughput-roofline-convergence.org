@@ -1,6 +1,20 @@
 #+TITLE: ADR-0069: Stage XVIII — PolyStrata-Inspired 27B Throughput Roofline Convergence (2x-Occupancy CLUT AMX, B=1 NR=4, KDT Closure, Adaptive Lineage Escalation & Tail-Skip SSM Ring)
 #+DATE: 2026-12-04
-#+STATUS: Track XVIII-1 Implemented & Verified (Tracks XVIII-2/XVIII-3 Open & Parallelizable)
+#+STATUS: Track XVIII-1 Implemented & Verified (Roofline Bounds, Slot 142 Retirement & Single-Source Shader Codegen Updated by ADR-0071)
+
+#+begin_note
+*Measured Roofline & Lifecycle Addendum ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+1. Line 9 below originally cited datasheet peak figures (=200 GB/s= DRAM,
+   =6.8 TFLOPS= FP16 AMX). Direct standalone Metal microbenchmarks on this
+   19-core M2 Pro measure *=148.9 GB/s=* sustained streaming DRAM read and
+   *=3.48--3.56 TFLOPS=* sustained zero-unpack =simdgroup_matrix= (=16x32_clut=
+   achieves *=1.82 TFLOPS = 51.1%=* of peak, *=98.4%=* full-model GEMM efficiency).
+2. KDT slot =142= (=8x64_clut=) was retired in Stage XIX (=35308851=); active
+   CLUT AMX slots are =143..146=.
+3. Hand-written =csrc/backends/metal/shaders_ptq1_s18_roofline.h= is scheduled
+   for physical deletion once single-source build-time codegen from
+   =kernel/tile-pipeline/ptq1-s18-roofline-ast.ss= lands (*ADR-0071 Step 3*).
+#+end_note
 
 * Context & PolyStrata Roofline Audit
 

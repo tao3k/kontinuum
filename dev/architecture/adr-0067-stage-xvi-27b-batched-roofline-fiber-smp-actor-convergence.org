@@ -3,8 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0067: Stage XVI — Batched 27B Roofline Convergence, True-SMP Multi-Actor / SRFI-226 Fiber Spec-Slice Orchestration & Multi-Backend Closure
-#+STATUS: Implemented & Verified — Stage XVI-1, XVI-2 & XVI-3 Complete
+#+STATUS: Implemented & Verified — Historical Baseline (Superseded on Active Speculation/Roofline Path by ADR-0071)
 #+DATE: 2026-12-04
+
+#+begin_note
+*Superseding Note ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*: Measured M2 Pro sustained streaming DRAM
+bandwidth is *=148.9 GB/s=* (vs =200 GB/s= datasheet figure cited below). Active
+multi-actor speculation consolidates into unified =SpecFrontier= in *ADR-0071 Step 1*.
+#+end_note
 
 * 1. Context: Post-Stage-XV Silicon Baseline & Forensic Millisecond Audit (=a09cf84c=)
 

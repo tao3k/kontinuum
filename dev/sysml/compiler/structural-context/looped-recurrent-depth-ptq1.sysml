@@ -27,7 +27,7 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute amxDirASramBytes : Integer = 16384; // 16 KB exact Direct-A_f16 BK=128 AMX prefill (2 TGs/core)
     attribute deltaNetD128TgThreads : Integer = 256; // 2-split col_s[64] register-resident (<= maxTG=384)
     attribute deltaNetD128SpillBytes : Integer = 0;
-    attribute q2tBlockBytes : Integer = 34;          // Split-SoA: 32 B 16B-aligned 2-bit codes + 2 B FP16 scale
+    attribute q2tBlockBytes : Integer = 34;          // Historical Wave B3 Split-SoA constant (RETIRED by ADR-0061 & ADR-0071: zero .q2t sidecars; raw 1.75 bpw PTQ1_0 is canonical)
     attribute q2tStagingCapMiB : Integer = 32;       // Zero-duplicate direct PTQ1_0 -> Q2T chunked staging ceiling
     attribute q2tAmxSmallTileM : Integer = 8;        // 16.0 KB Direct-A_f16 HW-transpose 8x64 AMX (B in 2..24)
     attribute q2tAmxLargeTileM : Integer = 64;       // 16.0 KB Direct-A_f16 HW-transpose 64x64 AMX (B >= 25)
@@ -172,15 +172,12 @@ package KontinuumLoopedRecurrentDepthPtq1 {
   }
 
   requirement def ReqQ2tMmapSidecar1SgAmxAndPreludeCore0Skip {
-    doc /* Wave B3 pairs zero-copy single-buffer file-backed .q2t mmap sidecar cache
-         * (KQ2T0001, weight_mem_mode=3 / KONTINUUM_WEIGHT_MEM=q2t-mmap, atomic <=32.5 MiB
-         * GPU build + fsync + rename, fail-closed FNV-64 header/source/directory integrity,
-         * 4096B-aligned offsets, 0 B anonymous Q2T weight RAM, 189 MB Base / 813 MB Looped
-         * startup phys_footprint, 454 ms cold HTTP load) + 2.25 KB 1-Simdgroup 8x16/16x16
-         * BK=64 padded overflow-safe FMA Q2T AMX kernels (2.21x--2.57x vs PTQ1_0, 9.47 tok/s
-         * 1.72x Looped T=3 hybrid spec) with 0-ULP bit-exact Prelude + Core Pass 0 Skip
-         * (40/96 layers = -41.7% compute, zero-fork w=1 10.9 MiB Coda-only SSM backup,
-         * 7.45--7.86 tok/s / 1.34x--1.35x dynamic depth, memcmp == 0 on CPU & Metal). */
+    doc /* HISTORICAL RECORD (SUPERSEDED ON .q2t BY ADR-0061 & ADR-0071): Wave B3 paired a
+         * file-backed .q2t mmap sidecar cache (RETIRED: ADR-0061 eliminated the +768 MiB .q2t
+         * sidecar tax in favor of raw 1.75 bpw PTQ1_0; ADR-0071 confirmed 2.0 bpw yields only
+         * 1.07x at +14.3% RAM penalty) with 0-ULP bit-exact Prelude + Core Pass 0 Skip
+         * (40/96 layers = -41.7% compute, RETAINED and subsumed into SpecFrontier `entry_stage`
+         * per ADR-0071 Step 1). Identifier retained solely for Yanxu proof compatibility. */
     attribute admitted : Boolean = true;
   }
 

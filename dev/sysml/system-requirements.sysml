@@ -35,4 +35,22 @@ package KontinuumRequirements {
     requirement <'REQ-GATEWAY-ENGINE-SEPARATION'> strictGatewayInferenceSeparation : 'KontinuumInvariant' {
         doc /* Kontinuum MUST remain a pure continuation-native LLM inference engine strictly decoupled from the external Agent Gateway (Weaver, ADR-0015). Routing, virtual model resolution, Cedar policy evaluation/minting, Trust Lattice endorsement/promotion, Zero-Trust authority ledgers, budget settlement, durable workflow recovery, memory promotion banks, epistemic consolidation, and multi-actor/sandbox orchestration belong exclusively in Weaver or the upstream Agent Runtime and MUST NOT be hosted in Kontinuum `server/` or `bin/`. Kontinuum enforces only inference-coupled boundary invariants: the sealed 5-route OpenAI surface, opaque 4-tuple `kv_scope` physical KV slab non-aliasing, C4 Graph-KV, bi-temporal KV invalidation, `ProducerDigest` weight/PSO epoch fencing, and Byte-DFA/semantic rollback. */
     }
+    requirement <'REQ-UNIFIED-SPEC-FRONTIER'> unifiedSpecFrontierExecution : 'KontinuumInvariant' {
+        doc /* All decode, linear speculation, coalesced multi-request verification, Looped `RESUME_CORE1` dynamic-depth (`entry_stage`/`target_pass`), and multi-branch Spec-Tree execution MUST execute through ONE unified forest-shaped `SpecFrontier` kernel (`parent[i] < i`, `parent[i] >= 0 => req_id[parent[i]] == req_id[i]`, fail-closed `-1` pre-mutation / `-2` post-mutation custody) with zero dual-track legacy verifier engines retained (ADR-0071 Step 1). */
+    }
+    requirement <'REQ-SPARSE-SSM-CHECKPOINT'> compactAndSparseSsmCheckpointing : 'KontinuumInvariant' {
+        doc /* Hybrid-SSM arenas MUST allocate logical slots strictly for `active_passes` (eliminating dead `max_passes` tail slots, e.g., 72 vs 84 on 27B T=3 = -14.3%), capture speculative SSM ring checkpoints sparsely at stride `S` (`ceil(W / S)` checkpoints with deterministic 0-ULP replay distance `< S`), perform O(1) sole-owner move-borrow without full branch clones, and unconditionally advise idle ring/coda ranges after wave commit (ADR-0071 Step 1). */
+    }
+    requirement <'REQ-DRAFT-PROVIDER-ACTIVE-PARAMS'> pluggableDraftProviderAndSparseActiveParams : 'KontinuumInvariant' {
+        doc /* Throughput scaling beyond the measured dense AMX roofline (`3.56 TFLOPS`, `148.9 GB/s` on 19-core M2 Pro) MUST target active parameters per token and cold draft traffic via pluggable `DraftProvider` modules emitting `SpecFrontier` (`LineageSuffix`, `ExternalTinyDraft`/`MTPHead` reducing 27B cold traffic from 30.0 GB to ~8.6 GB, `SelfSpecTopKTree`), per-node mixed depth `T=1 <-> T=3`, and live HTTP hot-path sparse MoE strata caching (`moe-strata-cache.ss`). Disproved micro-kernel rewrites (ALU-only `PTQ1_0` unpack, 2.0 bpw `.q2t` sidecars, Metal `T-MAC` activation-LUT) are rejected (ADR-0071 Step 2). */
+    }
+    requirement <'REQ-SINGLE-SOURCE-KERNEL-CODEGEN'> singleSourceBuildTimeKernelCodegen : 'KontinuumInvariant' {
+        doc /* Migrated Metal/CUDA kernel headers MUST be generated at build time from the single authoritative Scheme AST (`kernel/tile-pipeline/` + `compiler/abi/c/`) with digest equality between generated AST and compiled header; the corresponding hand-written `csrc/backends/metal/shaders_*.h` shadow header MUST be physically deleted in the same change (`shadow_handwritten_count == 0`) (ADR-0071 Step 3). */
+    }
+    requirement <'REQ-DOMAIN-DECOUPLED-FFI'> domainDecoupledFfiImports : 'KontinuumInvariant' {
+        doc /* Server modules MUST import narrow domain FFI modules directly rather than a monolithic umbrella `csrc/ffi` re-export, and C ABI headers MUST stay split strictly below the 800-line `csrc/` ceiling to bound incremental rebuild blast radius (ADR-0071 Step 0; implemented in parallel sibling session). */
+    }
+    requirement <'REQ-NO-UNWIRED-HOTPATH-SILOS'> noUnwiredHotPathSilos : 'KontinuumInvariant' {
+        doc /* Architecture specs and status claims MUST NOT declare a runtime lever live on the HTTP serving path unless `hot_path_callers >= 1` in active request execution (`server/scheduler-core.ss` / `bin/kontinuum-serve.ss`), distinct from `server/metrics-routes.ss`-only telemetry or unit-test imports (ADR-0071). */
+    }
 }

@@ -1,6 +1,27 @@
 #+TITLE: ADR-0070: Beyond PolyStrata — Formal-Driven Five-Lever Hyper-Leverage Architecture Powered by the True-SMP Trinity (SRFI-226 Delimited Continuations x SRFI-230 Lock-Free Atomics x Gerbil :std/actor)
 #+DATE: 2026-12-04
-#+STATUS: ALL 5 TRACKS IMPLEMENTED & VERIFIED (Tracks XVIII-2, XVIII-3, XIX-1A, XIX-1B & XIX-2)
+#+STATUS: TRACKS VERIFIED AT C11/UNIT/METRICS LAYER — LIVE HTTP HOT-PATH WIRING PENDING ADR-0071 (Tracks XVIII-2, XVIII-3, XIX-1A, XIX-1B & XIX-2)
+
+#+begin_note
+*Live HTTP Wiring Clarification (Audited at =2620e2e0=, Governed by [[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+While all five tracks below are implemented and verified by unit, C11, Metal,
+and formal suites, agents MUST NOT assume they are all executing on the live
+HTTP request hot path yet:
+- =METRICS_ONLY_WIRED= (imported only by =server/metrics-routes.ss= and unit tests;
+  NOT called by =server/scheduler-core.ss=): =server/dual-slot-pipeline.ss=
+  (live wiring scheduled in *ADR-0071 Step 1*) and =server/pareto-kdt-governor.ss=
+  (live wiring scheduled in *ADR-0071 Step 3*).
+- =ORPHAN_FROM_SERVER_BIN= (0 imports from =server/= or =bin/=; C11 =mla_moe.c=
+  wired for C-level verification): =server/moe-strata-cache.ss= (live Metal/CUDA
+  GGUF MoE HTTP wiring scheduled in *ADR-0071 Step 2*).
+- =mode="tree"= in =server/self-spec.ss=: currently invokes only
+  =c-kont-lineage-pool-propose-tree-s32= (returns empty on cold prompts); cold
+  multi-branch drafting is scheduled via pluggable =DraftProvider= (*ADR-0071 Step 2*),
+  and =spec_tree.c= / =spec_tree_verify.c= consolidate into unified =SpecFrontier=
+  (*ADR-0071 Step 1*).
+- Note on slot =142= (=8x64_clut=): retired in Stage XIX (=35308851=); active
+  Stage XVIII CLUT AMX slots are =143..146=.
+#+end_note
 
 * Executive Thesis: The True-SMP Trinity + Formal Proofs as Leverage Multipliers
 
@@ -32,7 +53,7 @@ Each track below owns disjoint source modules, formal specs, and verification ga
 
 | Track | Scope & Owned Files | Formal Contract | Status |
 |---+---+---+---+
-| *XVIII-1* (ADR-0069) | 2x-Occupancy CLUT + Staged-=sA= AMX (=142..146=), =B=1 NR=4 half2= (=78.0 GB/s=), Pareto KDT closure, Adaptive 0-ms Lineage Escalation (=W -> 7=) | =RooflineAmxDispatchAndTailSkipSafety.lean= + =roofline_amx_dispatch_and_tail_skip.qnt= | *Shipped (=a3f9e493=)* |
+| *XVIII-1* (ADR-0069) | 2x-Occupancy CLUT + Staged-=sA= AMX (=143..146=; slot =142= retired in =35308851=), =B=1 NR=4 half2= (=78.0 GB/s=), Pareto KDT closure, Adaptive 0-ms Lineage Escalation (=W -> 7=) | =RooflineAmxDispatchAndTailSkipSafety.lean= + =roofline_amx_dispatch_and_tail_skip.qnt= | *Shipped (=a3f9e493=)* |
 | *XVIII-2* (Track A — MoE Strata) | =csrc/core/moe_strata_cache.{h,c}= + =server/moe-strata-cache.ss=: 3-Tier Hot/Warm/Cold MoE Expert Cache with Speculative Router-Lookahead SRFI-230 packed atomic CAS pinning, =MoE-Lookahead-Actor= async =F_RDADVISE=/=madvise= prefetch, Expert-Centric Route Coalescing (*8.0x* IO reuse), and lookahead-vs-reactive telemetry | =MoeStrataLookaheadSafety.lean= (6/6 theorems) + =moe_strata_lookahead.qnt= (Apalache =NoError= + 5 mutants) | *Implemented & Verified* |
 | *XVIII-3* (Track B — Hybrid-SSM Tree-Spec) | =csrc/core/spec_tree.{h,c}= + =server/spec-tree-actors.ss= + =csrc/tools/verify_beyond_polystrata_c11.h= + =t/integration/server/stage18-beyond-polystrata-levers-test.ss=: Parent-indexed topological Speculative Tree, 4-Worker =Spec-Tree-Actor-Pool= + SRFI-230 atomic frontier + SRFI-226 effects, Depth-Parallel Zero-Clone Hybrid-SSM (=memcmp == 0= vs serial), and exact winning-path extraction (*6x* vs *1x* linear dominance) | =TreeSpecHybridSsmSafety.lean= (5/5 theorems) + =tree_spec_hybrid_ssm.qnt= (Apalache =NoError= + 5 mutants) | *Implemented & Verified* |
 | *XIX-1A* (Track C1 — Dual-Slot Async Trinity + Live =mla_moe.c= Strata + =/metrics=) | =server/dual-slot-pipeline.ss= (SRFI-230 packed =(state:3 \| slot:1 \| epoch:28)= CAS + supervised Lane-A GPU Actor & Lane-B Prep/Retire Actor + SRFI-226 ='dual-slot-wave-overlapped= effect) + live =kont_model_t= / =csrc/core/mla_moe.c= =moe_strata= wave wiring + =server/metrics-routes.ss= (=spec_tree= & =dual_slot_pipeline=) + =t/integration/server/stage19-dual-slot-trinity-pipeline-test.ss= | =DualSlotAsyncPipelineSafety.lean= (5/5 theorems) + =dual_slot_async_pipeline.qnt= (Apalache =NoError= + 5 mutants) | *Implemented & Verified* |

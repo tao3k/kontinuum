@@ -89,6 +89,15 @@ and [[file:../proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11/har
    =csrc/= are *prohibited*. The sole permitted =getenv()= in =csrc/= is the
    one-time =pthread_once= thread-pool width initializer (=KONTINUUM_CPU_THREADS=
    in [[file:../../csrc/backends/cpu/cpu_simd_q4.h][cpu_simd_q4.h]]).
+4. *Zero Shadow Hand-Written Shaders, Single SpecFrontier & No Unwired Silos ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+   Migrated GPU shader headers MUST be emitted at build time from the single
+   authoritative Scheme AST under =kernel/tile-pipeline/= and their hand-written
+   =csrc/backends/metal/shaders_*.h= counterparts physically deleted (zero dual
+   maintenance). Speculative execution converges onto one forest-shaped
+   =SpecFrontier= kernel (replacing 6 legacy C verifiers). Runtime modules may
+   be reported as live server features only when called on the active HTTP
+   execution path (=hot_path_callers >= 1=), never when imported solely by
+   =server/metrics-routes.ss= or unit tests.
 
 * Verified Closed Loop (=Compiler.graph-ir= -> =Compiler.extension-registry= -> C11/AMX)
 

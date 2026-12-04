@@ -47,7 +47,9 @@ Two operational and runtime gaps surfaced immediately after ADR-0040:
    - Wire =smp-parallel-stage-spec-drafts!= directly into
      =exec-coalesced-subwave!= in =server/spec-batch.ss= for live =R >= 4=
      coalesced waves with atomic =*smp-parallel-spec-waves*= telemetry
-     (=smp-parallel-spec-waves-count=).
+     (historical accessor =smp-parallel-spec-waves-count= was deleted as dead
+     zero-caller code in Stage XX =2620e2e0=; see
+     [[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]]).
 3. *Empirical Apple M2 Pro Milestone-16 =gerbil-smp-kontinuum= Speedup*:
    Measured on Apple M2 Pro (3-trial medians on =benchmarks/smp-scaling-p1-p4-p8-bench.ss=,
    =Gerbil v0.19-dev-229-g5e4a2b5f3 on Gambit v4.9.8-330-gd0014c36=):
