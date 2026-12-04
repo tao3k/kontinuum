@@ -8,12 +8,13 @@
 ;;; Extracted from `bin/kontinuum-serve.ss` (ADR-0013 Stage 1C).
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/control
-        :std/sync/atomic
+(import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/effect-syntax
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
@@ -38,7 +39,7 @@
         validate-clause-full!
         trigger-plan-rollback!)
 
-(def %eff-serve-rollback (make-effect 'kont-serve-rollback))
+;; Compile-time specialized `'serve-rollback` effect (zero-capture tail-resumptive).
 
 (def (finish-req! (st : server-state) (req : gen-req) (reason : :symbol))
   => :void
@@ -342,8 +343,9 @@
           (c-kont-seq-release-all r.seq)
           (set! r.seq #f))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
-      ;; 3. Resume validated clause checkpoint via SRFI-226 handler & Unified Checkpoint Protocol:
-      ;;    'keep -> zero-KV-copy COW fork (`O(prefix_blocks)` metadata); 'replay -> exact 0-ULP KV prefix rebuild.
+      ;; 3. Resume validated clause checkpoint via compile-time specialized
+      ;;    `with-certified-effects` (`'tail-resumptive` — zero continuation capture,
+      ;;    eliminating unnecessary `resume-multishot` stack promotion!).
       (let* ((t-rst0 (now-s))
              (sk (model-state-kind->symbol (c-kont-model-state-kind s.model)))
              (u-ckpt r.ckpt)
@@ -352,31 +354,30 @@
                                  (unified-checkpoint-kv-seq u-ckpt)
                                  #t))
              (resumed
-              (with-handler
-                (((%eff-serve-rollback k ckpt)
-                  (if ckpt
-                    (let ((rv (with-catch
-                                (lambda (_e) #f)
-                                (lambda ()
-                                  (restore-unified-checkpoint!
-                                    ckpt
-                                    expected-state-kind: sk
-                                    current-producer-digest: r.producer-key
-                                    current-committed-pos: 0
-                                    current-external-receipts: (fact-store-write-count s.facts)
-                                    current-fact-revision: 0
-                                    next-generation: (fx+ r.repairs-used 1))))))
-                      (if (not rv)
-                        (resume-multishot k #f)
-                        (let ((rseq (checkpoint-restore-view-seq rv)))
-                          (if rseq
-                            (resume-multishot k rseq)
-                            (let ((ok? (replay-checkpoint-prefix! s r)))
-                              (resume-multishot k (if ok? r.seq #f)))))))
-                    (let ((ok? (replay-checkpoint-prefix! s r)))
-                      (resume-multishot k (if ok? r.seq #f)))))
-                 (return: (v) v))
-                (perform %eff-serve-rollback u-ckpt))))
+              (with-certified-effects
+                ((serve-rollback (ckpt k)
+                   (if ckpt
+                     (let ((rv (with-catch
+                                 (lambda (_e) #f)
+                                 (lambda ()
+                                   (restore-unified-checkpoint!
+                                     ckpt
+                                     expected-state-kind: sk
+                                     current-producer-digest: r.producer-key
+                                     current-committed-pos: 0
+                                     current-external-receipts: (fact-store-write-count s.facts)
+                                     current-fact-revision: 0
+                                     next-generation: (fx+ r.repairs-used 1))))))
+                       (if (not rv)
+                         (k #f)
+                         (let ((rseq (checkpoint-restore-view-seq rv)))
+                           (if rseq
+                             (k rseq)
+                             (let ((ok? (replay-checkpoint-prefix! s r)))
+                               (k (if ok? r.seq #f)))))))
+                     (let ((ok? (replay-checkpoint-prefix! s r)))
+                       (k (if ok? r.seq #f))))))
+                (perform! 'serve-rollback u-ckpt))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
         (if (not resumed)
           (begin

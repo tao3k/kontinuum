@@ -6,10 +6,10 @@
 ;;; Branch Semantic Repair Actor (`server/actor-protocol/semantic-repair-actor.ss`).
 ;;;
 ;;; Formal grounding:
-;;;   - SysML v2: `KontinuumSrfi226ByteDfaCowRepair::Srfi226ByteDfaCowRepairBoundary`
-;;;   - Lean 4:   `dev/proofs/lean/Srfi226ByteDfaCowRepair.lean`,
+;;;   - SysML v2: `KontinuumContinuationByteDfaCowRepair::ContinuationRepairBoundary`
+;;;   - Lean 4:   `dev/proofs/lean/ContinuationByteDfaCowRepair.lean`,
 ;;;               `dev/proofs/lean/UnifiedCheckpointProtocol.lean`
-;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt`,
+;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/continuation_bytedfa_cow_repair.qnt`,
 ;;;               `dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt`
 ;;;
 ;;; Guarantees:

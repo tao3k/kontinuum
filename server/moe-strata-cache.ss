@@ -23,6 +23,9 @@
         +strata-max-pins+ +strata-epoch-mask+
         strata-pack-word strata-word-tier strata-word-pins strata-word-epoch
         moe-strata-dual-epoch-reclaim-ok?
+        moe-strata-tri-domain-reclaim-ok?
+        moe-strata-attach-continuation-registry!
+        moe-strata-attached-continuation-registry
         moe-spec-window-admissible?
         moe-strata-table create-moe-strata-table
         moe-strata-pin-lookahead!
@@ -71,7 +74,7 @@
 
 (def (strata-word-epoch (w : :fixnum)) => :fixnum
   (fxand (fxarithmetic-shift-right w 16) +strata-epoch-mask+))
-;; C6 Strict Dual-Quiescent Reclamation predicate (`srfi230-dual-epoch-qsbr` M3):
+;; C6 Strict Dual-Quiescent Reclamation predicate (`dual-epoch-qsbr` M3):
 ;; reclamation requires strict `>` against BOTH CPU Gambit-SMP safepoint AND GPU fence.
 (def (moe-strata-dual-epoch-reclaim-ok? (cpu-safe-ep : :fixnum)
                                         (gpu-fence-ep : :fixnum)
@@ -79,6 +82,30 @@
   => :boolean
   (and (fx> cpu-safe-ep retire-ep)
        (fx> gpu-fence-ep retire-ep)))
+
+;; C5 x C6 Tri-Domain QSBR Reclamation predicate (`ContinuationEpochHeaderSafety.lean` Thm 3):
+;; extends dual-epoch reclamation with strict `>` over `min-parked-ep` (minimum 44-bit epoch
+;; held by any live parked continuation in the attached registry; `#f` when none parked).
+(def (moe-strata-tri-domain-reclaim-ok? (cpu-safe-ep : :fixnum)
+                                        (gpu-fence-ep : :fixnum)
+                                        (retire-ep : :fixnum)
+                                        (min-parked-ep :? :fixnum := #f))
+  => :boolean
+  (qsbr-tri-domain-reclaimable? retire-ep cpu-safe-ep gpu-fence-ep min-parked-ep))
+
+(def *moe-parked-cont-reg* (box #f))
+
+(def (moe-strata-attach-continuation-registry! reg) => :void
+  (set-box! *moe-parked-cont-reg* (if (continuation-registry? reg) reg #f))
+  (void))
+
+(def (moe-strata-attached-continuation-registry)
+  (unbox *moe-parked-cont-reg*))
+
+(def (%resolve-min-parked-epoch reg-override)
+  (let ((r (or reg-override (current-continuation-registry) (unbox *moe-parked-cont-reg*))))
+    (and (continuation-registry? r)
+         (registry-min-parked-epoch r))))
 
 ;; C1 MoE Speculative Window DRAM Break-Even Gate (`MoeSpecWindowPhaseTransition.lean` Thm 4):
 ;; admissible iff `bS + U * bE + bDraft < A * (bS + k * bE)` with `A > 0`.
@@ -115,7 +142,8 @@
    (coalesced-waves : :object)      ;; atomic-fxbox
    (coalesced-pairs : :object)      ;; atomic-fxbox
    (coalesced-uniq  : :object)      ;; atomic-fxbox
-   (actor-prefetches : :object))    ;; atomic-fxbox
+   (actor-prefetches : :object)     ;; atomic-fxbox
+   (reclaim-skipped-parked : :object)) ;; atomic-fxbox (C5 x C6 tri-domain QSBR skips)
   final: #t)
 
 (def (create-moe-strata-table (n-layers : :fixnum) (n-experts : :fixnum)
@@ -136,12 +164,15 @@
       (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0))))
 
-;; Wait-free CAS eviction of ONE strictly unpinned (pins == 0) HOT expert (Lean Thm 2).
+;; Wait-free CAS eviction of ONE strictly unpinned (pins == 0) HOT expert
+;; whose 44-bit epoch is strictly below `min-parked-ep` (C5 x C6 tri-domain QSBR).
 (def (strata-evict-one-unpinned-hot! (t : moe-strata-table) (skip-idx : :fixnum)) => :boolean
   (let* ((ents  (moe-strata-table-entries t))
          (total (vector-length ents))
+         (min-pk (%resolve-min-parked-epoch #f))
          (best-idx -1)
          (best-ep  +strata-epoch-mask+)
          (best-w   0))
@@ -152,10 +183,12 @@
             (when (and (fx= (strata-word-tier w) +strata-hot+)
                        (fx= (strata-word-pins w) 0))
               (let ((ep (strata-word-epoch w)))
-                (when (or (fx< best-idx 0) (fx< ep best-ep))
-                  (set! best-ep ep)
-                  (set! best-idx i)
-                  (set! best-w w))))))
+                (if (and min-pk (fx<= (:- min-pk :fixnum) ep))
+                  (atomic-fxbox-fetch-add! (moe-strata-table-reclaim-skipped-parked t) 1 (memory-order relaxed))
+                  (when (or (fx< best-idx 0) (fx< ep best-ep))
+                    (set! best-ep ep)
+                    (set! best-idx i)
+                    (set! best-w w)))))))
         (lp (fx+ i 1))))
     (if (fx< best-idx 0)
       #f
@@ -306,10 +339,19 @@
     (atomic-fxbox-fetch-add! (moe-strata-table-cold-stalls t) stalls (memory-order relaxed))
     (values hits stalls)))
 
-;; Deterministic Tier-2 Governor Reclamation: strictly skips `pins > 0` (Lean Thms 2 & 5).
-(def (moe-strata-reclaim-unpinned! (t : moe-strata-table)) => :fixnum
+;; Deterministic Tier-2 Governor Reclamation with C5 x C6 Tri-Domain QSBR:
+;; strictly skips `pins > 0`, AND skips any slot whose 44-bit epoch fails
+;; `cpu-safe-ep > slot-ep ∧ gpu-fence-ep > slot-ep ∧ min-parked-ep > slot-ep`.
+;; Optional `cpu-safe-ep` / `gpu-fence-ep` default to `-1` (unconstrained idle drain).
+(def (moe-strata-reclaim-unpinned! (t : moe-strata-table)
+                                   (reg #f)
+                                   (cpu-safe-ep : :fixnum := -1)
+                                   (gpu-fence-ep : :fixnum := -1))
+  => :fixnum
   (let* ((ents (moe-strata-table-entries t))
          (total (vector-length ents))
+         (min-pk (%resolve-min-parked-epoch reg))
+         (min-pk-fx (and min-pk (:- min-pk :fixnum)))
          (reclaimed 0))
     (let lp ((i 0))
       (when (fx< i total)
@@ -318,13 +360,18 @@
                (tier (strata-word-tier w)))
           (when (and (not (fx= tier +strata-cold+))
                      (fx= (strata-word-pins w) 0))
-            (let ((nw (strata-pack-word +strata-cold+ 0 (strata-word-epoch w))))
-              (when (strata-cas-ok? box w nw)
-                (if (fx= tier +strata-hot+)
-                  (atomic-fxbox-fetch-add! (moe-strata-table-hot-count t) -1 (memory-order acquire-release))
-                  (atomic-fxbox-fetch-add! (moe-strata-table-warm-count t) -1 (memory-order acquire-release)))
-                (atomic-fxbox-fetch-add! (moe-strata-table-evict-to-cold t) 1 (memory-order relaxed))
-                (set! reclaimed (fx+ reclaimed 1))))))
+            (let* ((ep (strata-word-epoch w))
+                   (eff-cpu (if (fx>= cpu-safe-ep 0) cpu-safe-ep (fx+ ep 1)))
+                   (eff-gpu (if (fx>= gpu-fence-ep 0) gpu-fence-ep (fx+ ep 1))))
+              (if (qsbr-tri-domain-reclaimable? ep eff-cpu eff-gpu min-pk-fx)
+                (let ((nw (strata-pack-word +strata-cold+ 0 ep)))
+                  (when (strata-cas-ok? box w nw)
+                    (if (fx= tier +strata-hot+)
+                      (atomic-fxbox-fetch-add! (moe-strata-table-hot-count t) -1 (memory-order acquire-release))
+                      (atomic-fxbox-fetch-add! (moe-strata-table-warm-count t) -1 (memory-order acquire-release)))
+                    (atomic-fxbox-fetch-add! (moe-strata-table-evict-to-cold t) 1 (memory-order relaxed))
+                    (set! reclaimed (fx+ reclaimed 1))))
+                (atomic-fxbox-fetch-add! (moe-strata-table-reclaim-skipped-parked t) 1 (memory-order relaxed))))))
         (lp (fx+ i 1))))
     reclaimed))
 
@@ -405,7 +452,9 @@
           ("cas_retries" (atomic-fxbox-ref (moe-strata-table-cas-retries t) (memory-order acquire)))
           ("coalesced_waves" (atomic-fxbox-ref (moe-strata-table-coalesced-waves t) (memory-order acquire)))
           ("coalesced_io_amp_x100" (if (fx> cu 0) (fxquotient (fx* cp 100) cu) 100))
-          ("actor_prefetches" (atomic-fxbox-ref (moe-strata-table-actor-prefetches t) (memory-order acquire))))))
+          ("actor_prefetches" (atomic-fxbox-ref (moe-strata-table-actor-prefetches t) (memory-order acquire)))
+          ("reclaim_skipped_parked_pin" (atomic-fxbox-ref (moe-strata-table-reclaim-skipped-parked t) (memory-order acquire)))
+          ("min_parked_continuation_epoch" (or (%resolve-min-parked-epoch #f) -1)))))
 
 ;;; ── Supervised Gerbil `:std/actor` Lane-B Lookahead Prefetcher ───────────
 
@@ -588,9 +637,11 @@
   (moe-strata-unpin-lookahead! tbl 0 ev)
   (void))
 
-(def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (model #f)) => :fixnum
-  (let ((sr (moe-strata-reclaim-unpinned! tbl)))
-    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
+(def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (model #f) (reg #f)) => :fixnum
+  (let* ((min-pk (%resolve-min-parked-epoch reg))
+         (sr (moe-strata-reclaim-unpinned! tbl reg)))
+    ;; Defer C11 blanket strata reclaim while any parked continuation holds an active epoch pin.
+    (when (and (not min-pk) model (fx> (c-kont-model-n-routed-experts model) 0))
       (c-kont-model-moe-strata-reclaim model))
     sr))
 

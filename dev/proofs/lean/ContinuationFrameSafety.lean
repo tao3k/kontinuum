@@ -12,7 +12,7 @@
   verified with `-DwarningAsError=true`, zero `sorry`, zero custom axioms).
 
   Audited baselines & gaps challenged:
-    - `Srfi226ByteDfaCowRepair.lean`: tracks only anonymous `ckptSlabs + branchSlabs`,
+    - `ContinuationByteDfaCowRepair.lean`: tracks only anonymous `ckptSlabs + branchSlabs`,
       omitting multi-shot frame cloning, per-handle COW refcounts, commit-barriers
       (flushed SSE / external tool writes), static demand descriptors, and migration.
     - Bridges `ContinuationDemandSummary.lean` from hand-authored Graph IR directly

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumSrfi226ByteDfaCowRepair {
+package KontinuumContinuationByteDfaCowRepair {
     private import ScalarValues::*;
 
-    /* Live SRFI-226 Delimited Continuation + C11 Byte-DFA + O(1) COW
+    /* Live Delimited Continuation + C11 Byte-DFA + O(1) COW
      * KV Branch Semantic Repair (Zero-Resubmit Online Rollback).
      *
      * Proves that mid-generation semantic/policy violations abort cleanly to a
@@ -14,7 +14,7 @@ package KontinuumSrfi226ByteDfaCowRepair {
      * with ZERO prompt re-prefill, ZERO client resubmits, and ZERO leaked slabs
      * both locally and over `:std/ensemble/network`. */
 
-    part def Srfi226RepairContract {
+    part def ContinuationRepairContract {
         attribute reprefilledPromptTokens : Integer;
         attribute clientResubmits : Integer;
         attribute verifiedPrefixPreserved : Boolean;
@@ -27,7 +27,7 @@ package KontinuumSrfi226ByteDfaCowRepair {
         attribute ensembleRemoteTransparent : Boolean;
     }
 
-    calc def Srfi226RepairAdmitted {
+    calc def ContinuationRepairAdmitted {
         in reprefilledPromptTokens : Integer;
         in clientResubmits : Integer;
         in verifiedPrefixPreserved : Boolean;
@@ -51,8 +51,8 @@ package KontinuumSrfi226ByteDfaCowRepair {
             and ensembleRemoteTransparent;
     }
 
-    part def Srfi226RepairBoundary {
-        part localRepair : Srfi226RepairContract {
+    part def ContinuationRepairBoundary {
+        part localRepair : ContinuationRepairContract {
             attribute redefines reprefilledPromptTokens = 0;
             attribute redefines clientResubmits = 0;
             attribute redefines verifiedPrefixPreserved = true;
@@ -64,7 +64,7 @@ package KontinuumSrfi226ByteDfaCowRepair {
             attribute redefines zeroThreadSleep = true;
             attribute redefines ensembleRemoteTransparent = true;
         }
-        part remoteEnsembleRepair : Srfi226RepairContract {
+        part remoteEnsembleRepair : ContinuationRepairContract {
             attribute redefines reprefilledPromptTokens = 0;
             attribute redefines clientResubmits = 0;
             attribute redefines verifiedPrefixPreserved = true;
@@ -76,7 +76,7 @@ package KontinuumSrfi226ByteDfaCowRepair {
             attribute redefines zeroThreadSleep = true;
             attribute redefines ensembleRemoteTransparent = true;
         }
-        attribute localAdmitted : Boolean = Srfi226RepairAdmitted(
+        attribute localAdmitted : Boolean = ContinuationRepairAdmitted(
             localRepair.reprefilledPromptTokens,
             localRepair.clientResubmits,
             localRepair.verifiedPrefixPreserved,
@@ -88,7 +88,7 @@ package KontinuumSrfi226ByteDfaCowRepair {
             localRepair.zeroThreadSleep,
             localRepair.ensembleRemoteTransparent
         );
-        attribute remoteAdmitted : Boolean = Srfi226RepairAdmitted(
+        attribute remoteAdmitted : Boolean = ContinuationRepairAdmitted(
             remoteEnsembleRepair.reprefilledPromptTokens,
             remoteEnsembleRepair.clientResubmits,
             remoteEnsembleRepair.verifiedPrefixPreserved,

@@ -50,6 +50,7 @@
         current-continuation-epoch
         with-continuation-epoch
         current-continuation-registry
+        default-continuation-registry
         with-continuation-registry
         park-effect-k!
         invalidate-effect-k!
@@ -86,6 +87,7 @@
 (def %active-effect-stack         (make-parameter '()))
 (def %current-continuation-epoch  (make-parameter 0))
 (def %current-continuation-reg    (make-parameter #f))
+(def %default-continuation-reg    (make-parked-continuation-registry))
 (def %current-branch-id           (make-parameter #f))
 
 ;; Lock-free telemetry counters.
@@ -187,6 +189,9 @@
 
 (def (current-continuation-registry)
   (%current-continuation-reg))
+
+(def (default-continuation-registry) => continuation-registry
+  %default-continuation-reg)
 
 (def (with-continuation-registry (reg : continuation-registry)
                                  (thunk : :procedure)

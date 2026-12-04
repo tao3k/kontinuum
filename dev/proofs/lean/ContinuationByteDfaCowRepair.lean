@@ -6,7 +6,7 @@
 
    Zero `sorry`, zero axioms, checked with `lean -DwarningAsError=true`. -/
 
-namespace Kontinuum.Srfi226ByteDfaCowRepair
+namespace Kontinuum.ContinuationByteDfaCowRepair
 
 inductive RepairPhase where
   | idle
@@ -159,4 +159,4 @@ theorem finalize_exact_cow_slab_conservation (s : RepairState) :
     liveSlabs (finalizeAndRelease s) = 0 ∧ (finalizeAndRelease s).phase = .done := by
   simp [liveSlabs, finalizeAndRelease]
 
-end Kontinuum.Srfi226ByteDfaCowRepair
+end Kontinuum.ContinuationByteDfaCowRepair

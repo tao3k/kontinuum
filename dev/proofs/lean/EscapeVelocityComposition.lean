@@ -429,7 +429,7 @@ theorem seam_leanpoo_c4_prefix_vs_bpe_boundary :
 
 /-! ### 8. Seam `C6 x Gambit-SMP`: 60-Bit Unboxed Fixnum Residency Word (`tier:2 | pins:14 | epoch:44`)
 
-    CBMC (`srfi230-dual-epoch-qsbr-pso/harness.c`) proves C11 `uint64_t` `tier:2 | pins:14 | epoch:48`.
+    CBMC (`dual-epoch-qsbr-pso/harness.c`) proves C11 `uint64_t` `tier:2 | pins:14 | epoch:48`.
     In 64-bit Gambit-SMP Scheme, signed unboxed fixnums hold 61 non-negative value bits (`< 2^61`),
     so packing `epoch` into 44 bits (`2 + 14 + 44 = 60` bits total) guarantees zero heap boxing
     AND exact field roundtrip bijection across `65535 -> 65536` (zero 16-bit ABA wrap). -/

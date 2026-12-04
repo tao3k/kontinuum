@@ -425,7 +425,10 @@
        capture-ms: (capture-ms : :flonum := 0.0)
        loop-passes: (loop-passes : :fixnum := 1)
        loop-cd-omega: (loop-cd-omega : :flonum := 0.0)
-       pass-watermark: (pass-watermark : :fixnum := 1))
+       pass-watermark: (pass-watermark : :fixnum := 1)
+       tool-commit-floor: (tool-commit-floor : :fixnum := 0)
+       frame-code-digest: (frame-code-digest : :string := "")
+       frame-schema-epoch: (frame-schema-epoch : :fixnum := 0))
   => :list
   (unless (valid-state-kind? state-kind)
     (error "Invalid portable checkpoint state-kind" state-kind))
@@ -456,7 +459,10 @@
     (capture-ms . ,capture-ms)
     (loop-passes . ,loop-passes)
     (loop-cd-omega . ,loop-cd-omega)
-    (pass-watermark . ,pass-watermark)))
+    (pass-watermark . ,pass-watermark)
+    (tool-commit-floor . ,tool-commit-floor)
+    (frame-code-digest . ,frame-code-digest)
+    (frame-schema-epoch . ,frame-schema-epoch)))
 
 ;; Fail-closed pre-flight guard executed on the destination node BEFORE
 ;; allocating any HBM slab or reading Tier-3 disk.
@@ -470,7 +476,10 @@
        current-external-receipts: (cur-receipts : :fixnum := 0)
        current-fact-revision: (cur-fact-rev : :fixnum := 0)
        next-generation: (next-gen : :fixnum := 0)
-       target-max-passes: (target-max-passes : :fixnum := 0))
+       target-max-passes: (target-max-passes : :fixnum := 0)
+       current-tool-commit-floor: (cur-tool-floor : :fixnum := 0)
+       expected-frame-code-digest: (exp-frame-digest : :string := "")
+       target-min-schema-epoch: (min-schema-epoch : :fixnum := 0))
   (let* ((pc-get (lambda (k defval)
                    (let ((p (and (list? desc) (assq k desc))))
                      (if p (cdr p) defval))))
@@ -487,7 +496,10 @@
          (ckpt-committed (pc-get 'committed-output-pos 0))
          (ckpt-receipts (pc-get 'external-receipt-count 0))
          (ckpt-passes (pc-get 'loop-passes 1))
-         (ckpt-watermark (pc-get 'pass-watermark 1)))
+         (ckpt-watermark (pc-get 'pass-watermark 1))
+         (ckpt-tool-floor (pc-get 'tool-commit-floor 0))
+         (ckpt-frame-digest (pc-get 'frame-code-digest ""))
+         (ckpt-schema-epoch (pc-get 'frame-schema-epoch 0)))
     (cond
      ((not (eq? proto 'portable-unified-checkpoint-v1))
       (values #f 'unsupported-checkpoint-protocol))
@@ -506,9 +518,25 @@
           (not (fixnum? pend-tok)) (fx< pend-tok 0)
           (not (fixnum? dfa-st)) (fx< dfa-st 0))
       (values #f 'malformed-checkpoint-state))
-     ((or (fx> ckpt-committed mat-pos)
-          (fx> cur-committed-pos mat-pos))
+     ((not (rewind-cut-admitted?
+             mat-pos
+             (fxmax (if (fixnum? ckpt-committed) ckpt-committed 0) cur-committed-pos)
+             (fxmax (if (fixnum? ckpt-tool-floor) ckpt-tool-floor 0) cur-tool-floor)))
       (values #f 'would-retract-committed-output))
+     ((and (fx> (string-length exp-frame-digest) 0)
+           (not (frame-migration-admitted?
+                  (make-frame-demand-descriptor
+                    '() #f 0 0 0
+                    (if (string? ckpt-frame-digest) ckpt-frame-digest "")
+                    (if (fixnum? ckpt-schema-epoch) ckpt-schema-epoch 0)
+                    '() '())
+                  exp-frame-digest
+                  (fxmax 0 min-schema-epoch))))
+      (values #f 'frame-migration-stamp-rejected))
+     ((and (fx= (string-length exp-frame-digest) 0)
+           (fx> min-schema-epoch 0)
+           (or (not (fixnum? ckpt-schema-epoch)) (fx< ckpt-schema-epoch min-schema-epoch)))
+      (values #f 'frame-schema-epoch-stale))
      ((fx< cur-receipts ckpt-receipts)
       (values #f 'external-receipt-monotonicity-violation))
      ((or (not (fixnum? ckpt-passes)) (fx< ckpt-passes 1)

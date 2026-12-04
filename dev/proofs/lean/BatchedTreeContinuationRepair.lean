@@ -7,7 +7,7 @@
 
    Zero incomplete proofs, zero axioms, checked with `lean -DwarningAsError=true`. -/
 
-namespace Kontinuum.BatchedTreeSrfi226Repair
+namespace Kontinuum.BatchedTreeContinuationRepair
 
 inductive BranchStatus where
   | active
@@ -162,4 +162,4 @@ theorem release_root_exact_slab_conservation (st : TreeRaceState) (j : Nat) :
     stf.rootCkptSlabs = 0 ∧ (stf.branches j).branchSlabs = 0 := by
   simp [releaseRootCheckpoint]
 
-end Kontinuum.BatchedTreeSrfi226Repair
+end Kontinuum.BatchedTreeContinuationRepair

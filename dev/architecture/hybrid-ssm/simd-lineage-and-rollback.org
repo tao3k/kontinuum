@@ -9,7 +9,7 @@
 
 Implemented and formally verified under feature namespace
 =Kontinuum.HybridSsm.SimdLineageRollback= (Lean 4 module
-[[file:../../proofs/lean/HybridSsmSimdLineageAndSrfi226.lean][HybridSsmSimdLineageAndSrfi226.lean]]) and Quint protocol module
+[[file:../../proofs/lean/HybridSsmSimdLineageAndRollback.lean][HybridSsmSimdLineageAndRollback.lean]]) and Quint protocol module
 [[file:../../proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt][hybrid_ssm_simd_lineage_rollback.qnt]] (7 invariants, 7 adversarial negative-control mutants).
 
 * Architectural Findings

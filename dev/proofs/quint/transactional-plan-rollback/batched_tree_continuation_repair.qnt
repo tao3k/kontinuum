@@ -4,7 +4,7 @@
 // Quint Protocol Spec & Adversarial Mutants for Batched
 // Multi-Branch Shared-Prefix SRFI-226 + Byte-DFA + O(1) COW Tree-Race.
 
-module batched_tree_srfi226_repair {
+module batched_tree_continuation_repair {
   pure val NUM_BRANCHES: int = 3
   pure val BRANCH_IDS: Set[int] = Set(0, 1, 2)
   pure val MAX_REPAIRS: int = 3

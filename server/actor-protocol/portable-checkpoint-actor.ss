@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler)
@@ -223,7 +224,13 @@
                   committed-output-pos: 0
                   external-receipt-count: (fact-store-write-count s.facts)
                   disk-persisted-blocks: persisted-blks
-                  capture-ms: cap-ms)))))
+                  capture-ms: cap-ms
+                  frame-code-digest: (compute-frame-ast-digest
+                                       (list 'portable-unified-checkpoint-v1
+                                             (model-state-kind->symbol (c-kont-model-state-kind s.model))
+                                             dfa-regex
+                                             s.linear-mode))
+                  frame-schema-epoch: 1)))))
         (begin
           (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
           (c-kont-dfa-destroy dfa))))))
@@ -237,7 +244,10 @@
                                (cur-fact-rev : :fixnum)
                                (cur-committed-pos : :fixnum)
                                (cur-receipts : :fixnum)
-                               (next-gen : :fixnum))
+                               (next-gen : :fixnum)
+                               (expected-frame-digest : :string := "")
+                               (min-schema-epoch : :fixnum := 0)
+                               (cur-tool-floor : :fixnum := 0))
   => :list
   (using (s st :- server-state)
     (let ((state-kind (model-state-kind->symbol (c-kont-model-state-kind s.model))))
@@ -250,7 +260,10 @@
                     current-committed-pos: cur-committed-pos
                     current-external-receipts: cur-receipts
                     current-fact-revision: cur-fact-rev
-                    next-generation: next-gen)))
+                    next-generation: next-gen
+                    current-tool-commit-floor: cur-tool-floor
+                    expected-frame-code-digest: expected-frame-digest
+                    target-min-schema-epoch: min-schema-epoch)))
       (if (not ok?)
         `((accepted . #f)
           (rejected-reason . ,reason)
@@ -477,10 +490,14 @@
                                         (cur-fact-rev : :fixnum)
                                         (cur-committed-pos : :fixnum)
                                         (cur-receipts : :fixnum)
-                                        (next-gen : :fixnum))
+                                        (next-gen : :fixnum)
+                                        (expected-frame-digest : :string := "")
+                                        (min-schema-epoch : :fixnum := 0)
+                                        (cur-tool-floor : :fixnum := 0))
   => :list
   (enqueue-scheduler-exclusive! st
     (lambda ()
       (%resume-portable-direct!
         st desc max-toks forbidden-substr retract-first? max-repairs
-        cur-fact-rev cur-committed-pos cur-receipts next-gen))))
+        cur-fact-rev cur-committed-pos cur-receipts next-gen
+        expected-frame-digest min-schema-epoch cur-tool-floor))))

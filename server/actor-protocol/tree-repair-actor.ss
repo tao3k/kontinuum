@@ -9,9 +9,9 @@
 ;;; Formal grounding:
 ;;;   - SysML v2: `KontinuumSpecExecAndTreeRepair::SpecExecAndTreeRepairBoundary`,
 ;;;               `KontinuumUnifiedCheckpointProtocol::UnifiedCheckpointRuntime`
-;;;   - Lean 4:   `dev/proofs/lean/BatchedTreeSrfi226Repair.lean`,
+;;;   - Lean 4:   `dev/proofs/lean/BatchedTreeContinuationRepair.lean`,
 ;;;               `dev/proofs/lean/UnifiedCheckpointProtocol.lean`
-;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt`,
+;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/batched_tree_continuation_repair.qnt`,
 ;;;               `dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt`
 ;;;
 ;;; Architecture:

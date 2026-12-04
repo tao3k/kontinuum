@@ -4,7 +4,7 @@
 // Quint Protocol Spec & Adversarial Mutants for Live SRFI-226
 // Delimited Continuation + Byte-DFA + O(1) COW KV Branch Semantic Repair.
 
-module srfi226_bytedfa_cow_repair {
+module continuation_bytedfa_cow_repair {
   pure val MAX_REPAIRS: int = 3
   pure val INITIAL_PREFIX_HASH: int = 9001
   pure val CKPT_DFA_STATE: int = 2

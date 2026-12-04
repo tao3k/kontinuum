@@ -29,6 +29,7 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/online-profile-tuner
         :tao3k/kontinuum/server/layer-slice-continuation
@@ -52,6 +53,7 @@
           (coalesced-this-idle? #f)
           (ds-pipe (ensure-default-dual-slot-pipeline!))
           (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
+          (_attach-reg (moe-strata-attach-continuation-registry! (default-continuation-registry)))
           (moe-tick 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (dynamic-wind

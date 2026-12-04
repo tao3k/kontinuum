@@ -19,6 +19,7 @@
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/layer-slice-continuation
+        :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/continuation-vm-branches)
 
 (export continuation-epoch-runtime-test)
@@ -583,4 +584,95 @@
             (round-lp (fx+ r 1))))
         (check total-rc-leaks => 0)
         (check total-qsbr-leaks => 0)
-        (check (registry-live-count reg) => 0)))))
+        (check (registry-live-count reg) => 0)))
+
+    ;; ------------------------------------------------------------------------
+    ;; Case 9: Live moe-strata-cache Tri-Domain QSBR & portable checkpoint migration
+    ;; ------------------------------------------------------------------------
+    (test-case "Live moe-strata-cache tri-domain QSBR & portable checkpoint migration stamps"
+      ;; Predicate checks (`C5 x C6` strict `>` on CPU, GPU, and parked continuation)
+      (check (moe-strata-tri-domain-reclaim-ok? 2 2 1 #f) => #t)
+      (check (moe-strata-tri-domain-reclaim-ok? 1 2 1 #f) => #f)
+      (check (moe-strata-tri-domain-reclaim-ok? 2 2 1 1)  => #f)
+      (check (moe-strata-tri-domain-reclaim-ok? 2 2 1 2)  => #t)
+
+      ;; End-to-end `moe-strata-table` eviction blocked while continuation pins epoch 1!
+      (let ((reg (make-parked-continuation-registry))
+            (tbl (create-moe-strata-table 1 4 1024 1024 0)) ;; hot-cap = 1 slot, warm-cap = 0
+            (pk  #f))
+        (moe-strata-pin-lookahead! tbl 0 '#(0))   ;; pins expert 0 at epoch 1
+        (moe-strata-unpin-lookahead! tbl 0 '#(0)) ;; now unpinned (pins=0), still HOT at epoch 1!
+        (unwind-protect
+          (begin
+            (moe-strata-attach-continuation-registry! reg)
+            (with-continuation-registry reg
+              (lambda ()
+                (with-continuation-epoch 1
+                  (lambda ()
+                    (with-effect-handlers
+                      (make-effect-handler-table
+                        (cons 'hold (lambda (_ ek) (set! pk ek) 'held)))
+                      (lambda () (perform! 'hold #f))))))
+              'moe-reader)
+            ;; Even with CPU=2, GPU=2, parked continuation at epoch 1 blocks background reclaim!
+            (check (moe-strata-reclaim-unpinned! tbl reg 2 2) => 0)
+            (check (moe-strata-live-reclaim-idle! tbl #f reg) => 0)
+            ;; Hot-path pressure eviction MUST also skip epoch-1 expert while `pk` stays parked!
+            (check (moe-strata-pin-lookahead! tbl 0 '#(1)) => 0)
+            (let ((st (moe-strata-stats tbl)))
+              (check (hash-ref st "hot_count") => 1)
+              (check (fx> (hash-ref st "reclaim_skipped_parked_pin") 0) => #t)
+              (check (hash-ref st "min_parked_continuation_epoch") => 1))
+            ;; Settle parked continuation -> tri-domain QSBR immediately admits reclaim!
+            (check (abort-effect-k! pk) => #t)
+            (check (moe-strata-reclaim-unpinned! tbl reg 2 2) => 1)
+            (check (hash-ref (moe-strata-stats tbl) "hot_count") => 0))
+          (moe-strata-attach-continuation-registry! #f)))
+
+      ;; Portable checkpoint migration: `frame-code-digest`, `frame-schema-epoch`, `<think>` `tool-commit-floor`
+      (let* ((dig (compute-frame-ast-digest '(portable-unified-checkpoint-v1 paged-kv ".*" strict)))
+             (desc (make-portable-checkpoint-descriptor
+                     branch-id: "mig-1" generation: 1 origin-backend: "metal"
+                     state-kind: 'paged-kv materialized-kv-pos: 4 pending-input-tok: 7
+                     all-materialized-tokens: '(1 2 3 4) prompt-len: 4 prefix-gen-count: 0
+                     prefix-text: "" dfa-regex: ".*" dfa-state: 0
+                     sampler-seed: 0 sampler-step: 0 sampling-mode: 'greedy
+                     custody-mode: 'audit-0ulp linear-mode: "strict"
+                     producer-digest: "qwen4" kv-scope-key: "1:0:1:16"
+                     committed-output-pos: 0 tool-commit-floor: 0
+                     frame-code-digest: dig frame-schema-epoch: 2)))
+        (let-values (((ok r) (portable-checkpoint-validate desc
+                               current-producer-digest: "qwen4"
+                               expected-frame-code-digest: dig
+                               target-min-schema-epoch: 2)))
+          (check ok => #t) (check r => 'ok))
+        (let-values (((ok r) (portable-checkpoint-validate desc
+                               current-producer-digest: "qwen4"
+                               expected-frame-code-digest: "fnv64:0000000000000000"
+                               target-min-schema-epoch: 2)))
+          (check ok => #f) (check r => 'frame-migration-stamp-rejected))
+        (let-values (((ok r) (portable-checkpoint-validate desc
+                               current-producer-digest: "qwen4"
+                               expected-frame-code-digest: dig
+                               target-min-schema-epoch: 3)))
+          (check ok => #f) (check r => 'frame-migration-stamp-rejected))
+        (let-values (((ok r) (portable-checkpoint-validate desc
+                               current-producer-digest: "qwen4"
+                               target-min-schema-epoch: 3)))
+          (check ok => #f) (check r => 'frame-schema-epoch-stale))
+        ;; Buffered `<think>` tool floor = 6 > mat-pos = 4 blocks even when SSE committed-pos = 0!
+        (let-values (((ok r) (portable-checkpoint-validate desc
+                               current-producer-digest: "qwen4"
+                               current-committed-pos: 0
+                               current-tool-commit-floor: 6)))
+          (check ok => #f) (check r => 'would-retract-committed-output)))
+
+      ;; Confirm `rollback-engine.ss` handler AST shape lowers statically to `'tail-resumptive`!
+      (let ((m (certified-effects-manifest
+                 ((serve-rollback (ckpt k)
+                    (if ckpt
+                      (let ((rv ckpt))
+                        (if (not rv) (k #f) (let ((s rv)) (if s (k s) (k #f)))))
+                      (k #f)))))))
+        (check (cdr (assq 'dispatch-kind m)) => 'tail)
+        (check (cdr (assq 'modes m)) => '((serve-rollback . tail-resumptive)))))))

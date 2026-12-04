@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ModelSpec Graph IR + SRFI-226 Byte-DFA COW Repair Live E2E Verification
-;;; (`benchmarks/model-spec-and-srfi226-repair-verify.ss`):
+;;; (`benchmarks/model-spec-and-continuation-repair-verify.ss`):
 ;;;   - Direction A: Declarative `ModelSpec` Graph IR (4 topologies + rename
 ;;;     invariance + live `Qwen2.5-3B-Instruct`) & real bare-`MTLBuffer`
 ;;;     external `MPSMatrixMultiplication` provider (`kappa` speedup + Audit0ULP
