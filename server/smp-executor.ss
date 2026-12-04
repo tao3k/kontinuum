@@ -34,6 +34,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/continuation-core
+        :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/effect-handlers)
@@ -56,8 +57,11 @@
         smp-exec-kv-slice-slabs
         smp-exec-cont-vm-quanta
         smp-exec-preempt-on-hard?
-        ;; Lane A: Persistent CPU Data-Parallel Pool
+        ;; Lane A: Persistent CPU Data-Parallel & Chase-Lev Work-Stealing Pool
         smp-exec-parallel-range!
+        smp-exec-parallel-balanced!
+        smp-exec-submit-overlap!
+        smp-exec-await-overlap!
         ;; Lane B: Unified Non-Blocking Async IO & Memory-Tiering Lane
         smp-exec-io-register-handler!
         smp-exec-start-io-lanes!
@@ -97,6 +101,7 @@
 
 ;; Lane A metrics
 (def %exec-lane-a-parallel    (make-fx-counter 0))
+(def %exec-lane-a-ws          (make-fx-counter 0))
 (def %exec-lane-a-inline      (make-fx-counter 0))
 
 ;; Lane B state & metrics
@@ -191,6 +196,31 @@
           (fx-counter-add! %exec-lane-a-inline 1)
           (worker-fn 0 #f 0 n)
           #f)))))
+
+;; Dynamic Chase-Lev `WSDeque` work-stealing dispatch for skewed CPU waves (cold DFA, BPE, verifier).
+(def (smp-exec-parallel-balanced! (kind : :symbol) (n : :fixnum) (worker-fn : :procedure)
+                                  (chunk-size : :fixnum := 0) (min-override : :fixnum := -1)
+                                  (workers-override : :fixnum := -1))
+  => :boolean
+  (if (fx<= n 0)
+    #f
+    (let* ((pol     (smp-exec-policy))
+           (eff-min (if (fx> min-override 0) min-override (concurrency-policy-cutoff pol kind)))
+           (eff-w   (if (fx> workers-override 0) workers-override (concurrency-profile-desc-pool-workers pol))))
+      (if (and (fx>= n eff-min) (fx> eff-w 1))
+        (begin (fx-counter-add! %exec-lane-a-ws 1)
+               (ws-pool-for-each-range! (ensure-default-ws-pool! eff-w) n worker-fn chunk-size) #t)
+        (begin (fx-counter-add! %exec-lane-a-inline 1) (worker-fn 0 #f 0 n) #f)))))
+
+(def (smp-exec-submit-overlap! (n : :fixnum) (worker-fn : :procedure)
+                               (chunk-size : :fixnum := 0) (workers-override : :fixnum := -1))
+  => ws-async-handle
+  (let ((eff-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers))))
+    (fx-counter-add! %exec-lane-a-ws 1)
+    (ws-pool-submit-async! (ensure-default-ws-pool! (fxmax 1 eff-w)) n worker-fn chunk-size)))
+
+(def (smp-exec-await-overlap! (h : ws-async-handle)) => :fixnum
+  (ws-pool-await-async! h))
 
 ;;; =========================================================================
 ;;; 3. Lane B: Unified Non-Blocking Async IO & Memory-Tiering Lane
@@ -701,6 +731,7 @@
 (def (smp-exec-shutdown!) => :void
   (smp-exec-shutdown-io-lanes!)
   (shutdown-default-smp-pool!)
+  (shutdown-default-ws-pool!)
   (void))
 
 (def (smp-exec-reset!) => :void
@@ -710,6 +741,7 @@
   (set-box! %exec-policy-installed? #f)
   (fx-counter-set! %exec-policy-gen 0)
   (fx-counter-set! %exec-lane-a-parallel 0)
+  (fx-counter-set! %exec-lane-a-ws 0)
   (fx-counter-set! %exec-lane-a-inline 0)
   (fx-counter-set! %exec-lane-b-submitted 0)
   (fx-counter-set! %exec-lane-b-completed 0)
@@ -749,6 +781,7 @@
             ("preempt_on_hard" e.preempt-on-hard?)
             ("rolling_cold_layers" e.rolling-cold-layers)
             ("lane_a_parallel_waves" (fx-counter-ref %exec-lane-a-parallel))
+            ("lane_a_ws_waves" (fx-counter-ref %exec-lane-a-ws))
             ("lane_a_inline_waves" (fx-counter-ref %exec-lane-a-inline))
             ("lane_b_submitted" (fx-counter-ref %exec-lane-b-submitted))
             ("lane_b_completed" (fx-counter-ref %exec-lane-b-completed))

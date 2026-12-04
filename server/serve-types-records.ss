@@ -8,6 +8,8 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
@@ -37,6 +39,10 @@
         req-cancel!
         req-cancelled-now?
         enqueue-request!
+        drain-server-ingress!
+        server-ingress-pending?
+        server-ingress-set-sleeping!
+        server-ingress-stats
         server-shutting-down?
         request-server-shutdown!
         reset-server-shutdown!
@@ -472,14 +478,78 @@
       (condition-variable-broadcast! s.q-cv)
       (mutex-unlock! s.q-mutex))))
 
-(def (enqueue-request! (st : server-state) (req : gen-req))
+;; Wait-free per-`server-state` lock-free two-queue ingress (`REQ-ANIP-1`, Wave D2).
+;; Eliminates per-request `s.q-mutex` contention & `O(N)` `append` in `enqueue-request!`
+;; while keeping `make-server-state` slot ABI 100% unchanged across all call sites.
+(defstruct %server-ingress
+  ((merger    : two-queue-merger)
+   sleeping?
+   wake-sent
+   wake-skipped)
+  final: #t)
+
+(def %server-ingress-ct (new-eq-concurrent-table 32))
+
+(def (%get-server-ingress (st : server-state)) => %server-ingress
+  (:- (eq-ct-get-or-create!
+        %server-ingress-ct st
+        (lambda ()
+          (make-%server-ingress (new-two-queue-merger)
+                                (make-fx-counter 0)
+                                (make-fx-counter 0)
+                                (make-fx-counter 0))))
+      %server-ingress))
+
+(def (server-ingress-set-sleeping! (st : server-state) (sleeping? : :boolean)) => :void
+  (let ((ig (%get-server-ingress st)))
+    (fx-counter-set-sc! (%server-ingress-sleeping? ig) (if sleeping? 1 0)))
+  (void))
+
+(def (server-ingress-pending? (st : server-state)) => :boolean
+  (let ((raw (eq-ct-ref %server-ingress-ct st)))
+    (and (%server-ingress? raw)
+         (not (two-queue-empty? (%server-ingress-merger (:- raw %server-ingress)))))))
+
+;; Single-owner batch drain called by `scheduler-loop!` under `s.q-mutex`.
+;; Moves all currently enqueued lock-free `LFQueue` items into `s.pending-reqs` in O(B).
+(def (drain-server-ingress! (st : server-state) (max-items : :fixnum := 0)) => :fixnum
+  (let ((raw (eq-ct-ref %server-ingress-ct st)))
+    (if (not (%server-ingress? raw))
+      0
+      (let ((batch (two-queue-drain-batch!
+                     (%server-ingress-merger (:- raw %server-ingress))
+                     max-items)))
+        (if (null? batch)
+          0
+          (using (s st :- server-state)
+            (set! s.pending-reqs
+                  (if (null? s.pending-reqs)
+                    batch
+                    (append s.pending-reqs batch)))
+            (length batch)))))))
+
+(def (server-ingress-stats (st : server-state))
+  (let ((raw (eq-ct-ref %server-ingress-ct st)))
+    (if (not (%server-ingress? raw))
+      '()
+      (using (ig (:- raw %server-ingress) :- %server-ingress)
+        (append (two-queue-stats ig.merger)
+                `((wake_signals . ,(fx-counter-ref ig.wake-sent))
+                  (wake_skipped_active . ,(fx-counter-ref ig.wake-skipped))))))))
+
+(def (enqueue-request! (st : server-state) (req : gen-req) (lane : :symbol := 'peer))
   => :void
   (using (s st :- server-state)
-    (mutex-lock! s.q-mutex)
-    (set! s.pending-reqs (append s.pending-reqs (list req)))
-    (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
-    (condition-variable-signal! s.q-cv)
-    (mutex-unlock! s.q-mutex)))
+    (let ((ig (%get-server-ingress st)))
+      (two-queue-enqueue! (%server-ingress-merger ig) lane req)
+      (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order sequentially-consistent))
+      (if (fx= (fx-counter-ref-sc (%server-ingress-sleeping? ig)) 1)
+        (begin
+          (fx-counter-add! (%server-ingress-wake-sent ig) 1)
+          (mutex-lock! s.q-mutex)
+          (condition-variable-signal! s.q-cv)
+          (mutex-unlock! s.q-mutex))
+        (fx-counter-add! (%server-ingress-wake-skipped ig) 1)))))
 
 (def (reclaim-req-resources! (req : gen-req))
   => :void

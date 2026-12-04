@@ -8,6 +8,8 @@
 (export make-fx-counter
         fx-counter-ref
         fx-counter-set!
+        fx-counter-ref-sc
+        fx-counter-set-sc!
         fx-counter-cas!
         fx-counter-add!
         fx-counter-max!
@@ -134,6 +136,13 @@
   (def (fx-counter-set! b (v : :fixnum))
     (atomic-fxbox-set! b v (memory-order release)))
 
+  (def (fx-counter-ref-sc b)
+    => :fixnum
+    (atomic-fxbox-ref b (memory-order sequentially-consistent)))
+
+  (def (fx-counter-set-sc! b (v : :fixnum))
+    (atomic-fxbox-set! b v (memory-order sequentially-consistent)))
+
   (def (fx-counter-cas! b (exp : :fixnum) (des : :fixnum))
     => :fixnum
     (atomic-fxbox-compare-and-swap! b exp des (memory-order acquire-release)))
@@ -181,6 +190,13 @@
 
   (def (fx-counter-set! (b :- %PortableFxCounter) (v : :fixnum))
     (mutex-lock! b.mx) (set! b.val v) (mutex-unlock! b.mx))
+
+  (def (fx-counter-ref-sc (b :- %PortableFxCounter))
+    => :fixnum
+    (fx-counter-ref b))
+
+  (def (fx-counter-set-sc! (b :- %PortableFxCounter) (v : :fixnum))
+    (fx-counter-set! b v))
 
   (def (fx-counter-cas! (b :- %PortableFxCounter) (exp : :fixnum) (des : :fixnum))
     => :fixnum

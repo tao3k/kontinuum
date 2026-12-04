@@ -9,12 +9,16 @@
 (import "./atomic.ss"
         "./control.ss"
         "./continuation-core.ss"
+        "./continuation-watch-index.ss"
         "./continuation-registry.ss"
+        "./micro-stream.ss"
         "./prompt-compiler.ss"
         "./nursery.ss")
 (export (import: "./atomic.ss")
         (import: "./control.ss")
         (import: "./continuation-core.ss")
+        (import: "./continuation-watch-index.ss")
         (import: "./continuation-registry.ss")
+        (import: "./micro-stream.ss")
         (import: "./prompt-compiler.ss")
         (import: "./nursery.ss"))

@@ -30,6 +30,8 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-json
@@ -51,32 +53,36 @@
 
 (def %continuation-repair-tag (make-continuation-prompt-tag 'kont-continuation-repair))
 
-;; Single-writer scheduler exclusive op queue (keyed by `server-state` identity),
-;; guaranteeing zero concurrent GPU/engine access when `scheduler-loop!` is active.
-(def %excl-mu (make-mutex 'kont-repair-excl))
-(def %excl-queues (make-hash-table-eq))
-(def %wave-q-queues (make-hash-table-eq))
-(def %active-vm-tbl (make-hash-table-eq))
+;; Wait-free per-`server-state` lock-free exclusive & wave-quantum queues (`REQ-ANIP-1`, Wave D2).
+;; Eliminates 3 global `%excl-mu` locks per scheduler tick and O(N) `append` on wave-quantum push.
+(defstruct %sched-aux-queues
+  (excl-q
+   wave-q
+   excl-cnt
+   wave-cnt
+   active-vm)
+  final: #t)
 
-(def (%get-active-vm-box (st : server-state))
-  => AtomicFxBox
-  (do-with-lock %excl-mu
-    (let ((b (hash-get %active-vm-tbl st)))
-      (if b
-        b
-        (let ((nb (make-atomic-fxbox 0)))
-          (hash-put! %active-vm-tbl st nb)
-          nb)))))
+(def %sched-aux-ct (new-eq-concurrent-table 32))
+
+(def (%get-sched-aux (st : server-state)) => %sched-aux-queues
+  (:- (eq-ct-get-or-create!
+        %sched-aux-ct st
+        (lambda ()
+          (make-%sched-aux-queues
+            (new-lf-queue) (new-lf-queue)
+            (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0))))
+      %sched-aux-queues))
 
 (def (vm-register-active! (st : server-state))
   => :void
-  (atomic-fxbox-fetch-add! (%get-active-vm-box st) 1 (memory-order acquire-release))
+  (fx-counter-add! (%sched-aux-queues-active-vm (%get-sched-aux st)) 1)
   (void))
 
 (def (vm-unregister-active! (st : server-state))
   => :void
   (using (s st :- server-state)
-    (atomic-fxbox-fetch-add! (%get-active-vm-box st) -1 (memory-order acquire-release))
+    (fx-counter-add! (%sched-aux-queues-active-vm (%get-sched-aux st)) -1)
     (mutex-lock! s.q-mutex)
     (condition-variable-broadcast! s.q-cv)
     (mutex-unlock! s.q-mutex))
@@ -84,64 +90,65 @@
 
 (def (has-active-vm-programs? (st : server-state))
   => :boolean
-  (let ((b (do-with-lock %excl-mu (hash-get %active-vm-tbl st))))
-    (and b (fx> (atomic-fxbox-ref b (memory-order acquire)) 0))))
+  (let ((raw (eq-ct-ref %sched-aux-ct st)))
+    (and (%sched-aux-queues? raw)
+         (fx> (fx-counter-ref (%sched-aux-queues-active-vm (:- raw %sched-aux-queues))) 0))))
 
 (def (has-scheduler-exclusive? (st : server-state))
   => :boolean
-  (do-with-lock %excl-mu
-    (pair? (or (hash-get %excl-queues st) '()))))
+  (let ((raw (eq-ct-ref %sched-aux-ct st)))
+    (and (%sched-aux-queues? raw)
+         (fx> (fx-counter-ref (%sched-aux-queues-excl-cnt (:- raw %sched-aux-queues))) 0))))
 
 (def (has-scheduler-wave-quantum? (st : server-state))
   => :boolean
-  (do-with-lock %excl-mu
-    (pair? (or (hash-get %wave-q-queues st) '()))))
+  (let ((raw (eq-ct-ref %sched-aux-ct st)))
+    (and (%sched-aux-queues? raw)
+         (fx> (fx-counter-ref (%sched-aux-queues-wave-cnt (:- raw %sched-aux-queues))) 0))))
 
 (def (drain-scheduler-exclusive! (st : server-state))
   => :void
-  (let ((jobs
-         (do-with-lock %excl-mu
-           (let ((q (or (hash-get %excl-queues st) '())))
-             (when (pair? q)
-               (hash-put! %excl-queues st '()))
-             (reverse q)))))
-    (for-each
-      (lambda (job)
-        (let ((thunk (car job))
-              (compl (cdr job)))
-          (with-catch
-            (lambda (e) (completion-try-post! compl (cons 'err e)))
-            (lambda () (completion-try-post! compl (cons 'ok (thunk)))))))
-      jobs))
+  (let ((raw (eq-ct-ref %sched-aux-ct st)))
+    (when (%sched-aux-queues? raw)
+      (using (ax (:- raw %sched-aux-queues) :- %sched-aux-queues)
+        (let lp ()
+          (let-values (((ok? job) (lfq-try-dequeue! ax.excl-q)))
+            (when ok?
+              (fx-counter-add! ax.excl-cnt -1)
+              (let ((thunk (car job))
+                    (compl (cdr job)))
+                (with-catch
+                  (lambda (e) (completion-try-post! compl (cons 'err e)))
+                  (lambda () (completion-try-post! compl (cons 'ok (thunk))))))
+              (lp)))))))
   (void))
 
-;; Pop and execute AT MOST ONE cooperative wave quantum in strict FIFO order
+;; Pop and execute AT MOST ONE cooperative wave quantum in strict lock-free FIFO order
 ;; so Continuation VM waves interleave cleanly with live continuous-batching SSE!
 (def (drain-scheduler-wave-quantum-one! (st : server-state))
   => :boolean
-  (let ((job
-         (do-with-lock %excl-mu
-           (let ((q (or (hash-get %wave-q-queues st) '())))
-             (if (pair? q)
-               (let ((hd (car q)))
-                 (hash-put! %wave-q-queues st (cdr q))
-                 hd)
-               #f)))))
-    (if (not job)
+  (let ((raw (eq-ct-ref %sched-aux-ct st)))
+    (if (not (%sched-aux-queues? raw))
       #f
-      (let ((thunk (car job))
-            (compl (cdr job)))
-        (with-catch
-          (lambda (e) (completion-try-post! compl (cons 'err e)))
-          (lambda () (completion-try-post! compl (cons 'ok (thunk)))))
-        #t))))
+      (using (ax (:- raw %sched-aux-queues) :- %sched-aux-queues)
+        (let-values (((ok? job) (lfq-try-dequeue! ax.wave-q)))
+          (if (not ok?)
+            #f
+            (begin
+              (fx-counter-add! ax.wave-cnt -1)
+              (let ((thunk (car job))
+                    (compl (cdr job)))
+                (with-catch
+                  (lambda (e) (completion-try-post! compl (cons 'err e)))
+                  (lambda () (completion-try-post! compl (cons 'ok (thunk))))))
+              #t)))))))
 
 (def (enqueue-scheduler-exclusive! (st : server-state) (thunk : :procedure))
   (using (s st :- server-state)
-    (let ((compl (make-completion 'kont-repair-done)))
-      (do-with-lock %excl-mu
-        (let ((q (or (hash-get %excl-queues st) '())))
-          (hash-put! %excl-queues st (cons (cons thunk compl) q))))
+    (let ((compl (make-completion 'kont-repair-done))
+          (ax    (%get-sched-aux st)))
+      (lfq-enqueue! (%sched-aux-queues-excl-q ax) (cons thunk compl))
+      (fx-counter-add! (%sched-aux-queues-excl-cnt ax) 1)
       (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
       (mutex-lock! s.q-mutex)
       (condition-variable-signal! s.q-cv)
@@ -153,10 +160,10 @@
 
 (def (enqueue-scheduler-wave-quantum! (st : server-state) (thunk : :procedure))
   (using (s st :- server-state)
-    (let ((compl (make-completion 'kont-vm-wave-done)))
-      (do-with-lock %excl-mu
-        (let ((q (or (hash-get %wave-q-queues st) '())))
-          (hash-put! %wave-q-queues st (append q (list (cons thunk compl))))))
+    (let ((compl (make-completion 'kont-vm-wave-done))
+          (ax    (%get-sched-aux st)))
+      (lfq-enqueue! (%sched-aux-queues-wave-q ax) (cons thunk compl))
+      (fx-counter-add! (%sched-aux-queues-wave-cnt ax) 1)
       (mutex-lock! s.q-mutex)
       (condition-variable-signal! s.q-cv)
       (mutex-unlock! s.q-mutex)
