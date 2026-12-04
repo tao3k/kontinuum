@@ -381,13 +381,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         ssm_layer_b, ssm_ring_row_stride_f32, deterministic_gemm, eff_logits,
         lstage, 0u, 0, (plan_bc && plan_bc->unrolled_layers) ? 1 : 0
     };
-    kont_plan_vm_stats_t vm_stats;
-    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-    for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) fb_ops[oi] = (int32_t)mspec->layer_ops[oi];
     if (!m->loop_adapter) {
-        if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mspec->layer_op_count,
-                                     sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
-                                     cuda_vm_exec_op, &vm_ctx, &vm_stats)) {
+        if (!kont_plan_vm_exec_spec_range(plan_bc, mspec->layer_ops, mspec->layer_op_count,
+                                          sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
+                                          cuda_vm_exec_op, &vm_ctx, NULL, &bc->spec_op_dispatches)) {
             return 0;
         }
     } else {
@@ -398,13 +395,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             (uint8_t)(ad->loop_cd_ref_first ? 1u : 0u),
             lstage, 0u
         };
-        if (!kont_plan_vm_exec_looped_range(plan_bc, fb_ops, mspec->layer_op_count, &ldesc,
-                                            sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
-                                            cuda_loop_vm_exec_op, &vm_ctx, &vm_stats)) {
+        if (!kont_plan_vm_exec_spec_looped_range(plan_bc, mspec->layer_ops, mspec->layer_op_count, &ldesc,
+                                                 sp.ls, sp.le, mspec->n_layers, deterministic_gemm ? 1u : 0u,
+                                                 cuda_loop_vm_exec_op, &vm_ctx, NULL, &bc->spec_op_dispatches)) {
             return 0;
         }
     }
-    bc->spec_op_dispatches += vm_stats.ops_dispatched;
     if (lstage == 3u) {
         slot->used_selective = 0;
         slot->sel_k = 0u;

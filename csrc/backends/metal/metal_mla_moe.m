@@ -616,16 +616,12 @@ int kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t 
         rt, mc, ext, slot, enc, B, H, F, q_hd, kv_dt, slot_b,
         eff_logits, sp.exit_save_x, 0u, 0, 0, 0, -1, -1, {0}
     };
-    kont_plan_vm_stats_t vm_stats;
-    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-    for (uint32_t oi = 0u; oi < mc->spec.layer_op_count; ++oi) fb_ops[oi] = (int32_t)mc->spec.layer_ops[oi];
-    if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mc->spec.layer_op_count,
-                                 sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                 metal_mla_vm_exec_op, &vm_ctx, &vm_stats)) {
+    if (!kont_plan_vm_exec_spec_range(plan_bc, mc->spec.layer_ops, mc->spec.layer_op_count,
+                                      sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                      metal_mla_vm_exec_op, &vm_ctx, &mc->spec_op_dispatches,
+                                      bc ? &bc->spec_op_dispatches : NULL)) {
         return 0;
     }
-    mc->spec_op_dispatches += vm_stats.ops_dispatched;
-    if (bc) bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
     if (m->n_layers == 0u && compute_logits) {
         host_rms_params_t rp = { B, H, m->rms_eps };

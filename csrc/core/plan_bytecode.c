@@ -560,6 +560,65 @@ static int32_t plan_vm_selftest_cb(void *vctx, uint32_t layer_idx,
     return KONT_PLAN_VM_CONT;
 }
 
+int32_t kont_plan_vm_exec_spec_range(const kont_plan_program_t *prog,
+                                     const kont_graph_op_kind_t *fallback_spec_ops,
+                                     uint32_t fallback_op_count,
+                                     uint32_t layer_start,
+                                     uint32_t layer_end,
+                                     uint32_t total_layers,
+                                     uint8_t require_0ulp,
+                                     kont_plan_vm_op_fn exec_op,
+                                     void *ctx,
+                                     uint64_t *eng_dispatch_acc,
+                                     uint64_t *bc_dispatch_acc) {
+    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+    uint32_t n_fb = 0u;
+    if (fallback_spec_ops) {
+        n_fb = (fallback_op_count < KONT_MODEL_SPEC_MAX_LAYER_OPS)
+             ? fallback_op_count : (uint32_t)KONT_MODEL_SPEC_MAX_LAYER_OPS;
+        for (uint32_t i = 0u; i < n_fb; ++i) fb_ops[i] = (int32_t)fallback_spec_ops[i];
+    }
+    kont_plan_vm_stats_t st;
+    int32_t ok = kont_plan_vm_exec_range(prog, fallback_spec_ops ? fb_ops : NULL, n_fb,
+                                         layer_start, layer_end, total_layers, require_0ulp,
+                                         exec_op, ctx, &st);
+    if (ok) {
+        if (eng_dispatch_acc) *eng_dispatch_acc += st.ops_dispatched;
+        if (bc_dispatch_acc)  *bc_dispatch_acc  += st.ops_dispatched;
+    }
+    return ok;
+}
+
+int32_t kont_plan_vm_exec_spec_looped_range(const kont_plan_program_t *prog,
+                                            const kont_graph_op_kind_t *fallback_spec_ops,
+                                            uint32_t fallback_op_count,
+                                            const kont_plan_loop_desc_t *loop,
+                                            uint32_t layer_start,
+                                            uint32_t layer_end,
+                                            uint32_t total_layers,
+                                            uint8_t require_0ulp,
+                                            kont_plan_vm_loop_op_fn exec_op,
+                                            void *ctx,
+                                            uint64_t *eng_dispatch_acc,
+                                            uint64_t *bc_dispatch_acc) {
+    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+    uint32_t n_fb = 0u;
+    if (fallback_spec_ops) {
+        n_fb = (fallback_op_count < KONT_MODEL_SPEC_MAX_LAYER_OPS)
+             ? fallback_op_count : (uint32_t)KONT_MODEL_SPEC_MAX_LAYER_OPS;
+        for (uint32_t i = 0u; i < n_fb; ++i) fb_ops[i] = (int32_t)fallback_spec_ops[i];
+    }
+    kont_plan_vm_stats_t st;
+    int32_t ok = kont_plan_vm_exec_looped_range(prog, fallback_spec_ops ? fb_ops : NULL, n_fb,
+                                                loop, layer_start, layer_end, total_layers,
+                                                require_0ulp, exec_op, ctx, &st);
+    if (ok) {
+        if (eng_dispatch_acc) *eng_dispatch_acc += st.ops_dispatched;
+        if (bc_dispatch_acc)  *bc_dispatch_acc  += st.ops_dispatched;
+    }
+    return ok;
+}
+
 typedef struct {
     uint32_t meta_anchor;
     uint32_t meta_ws;

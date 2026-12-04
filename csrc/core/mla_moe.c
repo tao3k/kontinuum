@@ -616,15 +616,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         m, bc, sc, B, H, n_h, r_kv, d_np, d_rp, d_v, q_hd, F,
         max_pos, opt_on, (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0, 0
     };
-    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-    for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
-        fb_ops[i] = (int32_t)mspec.layer_ops[i];
-    }
-    kont_plan_vm_stats_t vm_stats;
-    int ok = kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
-                                     sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                     cpu_mla_vm_exec_op, &vm_ctx, &vm_stats);
-    bc->spec_op_dispatches += vm_stats.ops_dispatched;
+    int ok = kont_plan_vm_exec_spec_range(bc->active_plan_bytecode, mspec.layer_ops, mspec.layer_op_count,
+                                          sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                          cpu_mla_vm_exec_op, &vm_ctx, NULL, &bc->spec_op_dispatches);
 
     if (ok && eff_logits == 2) {
         for (uint32_t b = 0u; b < B; ++b) {

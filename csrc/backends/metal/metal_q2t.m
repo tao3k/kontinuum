@@ -14,7 +14,6 @@
 #include "shaders_q2t_bm8.h"
 #include "kont_dag_desc.h"
 #include "shaders_q2t.h"
-#include "shaders_ptq1_x3_fast.h"
 
 #include <dispatch/dispatch.h>
 #include <math.h>

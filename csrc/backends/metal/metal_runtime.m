@@ -20,6 +20,7 @@
 #include "shaders_fused_ext.h"
 #include "shaders_decode_fast.h"
 #include "shaders_ptq1_fast.h"
+#include "shaders_ptq1_amx.h"
 #include "shaders_q2t.h"
 #include "shaders_ptq1_b1_fast.h"
 #include "shaders_fused_p3.h"
@@ -100,6 +101,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslFusedExtPart,
                 kKontinuumMslDecodeFastPart,
                 kKontinuumMslPtq1FastPart,
+                kKontinuumMslPtq1AmxPart,
                 kKontinuumMslQ2tPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,

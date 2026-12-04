@@ -19,6 +19,7 @@
 #ifndef KONT_PLAN_BYTECODE_H
 #define KONT_PLAN_BYTECODE_H
 
+#include "kont_model_spec.h"
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -241,6 +242,33 @@ int32_t kont_plan_vm_exec_looped_range(const kont_plan_program_t *prog,
                                        kont_plan_vm_loop_op_fn exec_op,
                                        void *ctx,
                                        kont_plan_vm_stats_t *stats_out);
+
+/* Unified Cross-Backend ModelSpec Plan-VM Dispatch (CPU, Metal, CUDA):
+ * Eliminates per-backend enum->int32 fallback-op conversion and stats boilerplate. */
+int32_t kont_plan_vm_exec_spec_range(const kont_plan_program_t *prog,
+                                     const kont_graph_op_kind_t *fallback_spec_ops,
+                                     uint32_t fallback_op_count,
+                                     uint32_t layer_start,
+                                     uint32_t layer_end,
+                                     uint32_t total_layers,
+                                     uint8_t require_0ulp,
+                                     kont_plan_vm_op_fn exec_op,
+                                     void *ctx,
+                                     uint64_t *eng_dispatch_acc,
+                                     uint64_t *bc_dispatch_acc);
+
+int32_t kont_plan_vm_exec_spec_looped_range(const kont_plan_program_t *prog,
+                                            const kont_graph_op_kind_t *fallback_spec_ops,
+                                            uint32_t fallback_op_count,
+                                            const kont_plan_loop_desc_t *loop,
+                                            uint32_t layer_start,
+                                            uint32_t layer_end,
+                                            uint32_t total_layers,
+                                            uint8_t require_0ulp,
+                                            kont_plan_vm_loop_op_fn exec_op,
+                                            void *ctx,
+                                            uint64_t *eng_dispatch_acc,
+                                            uint64_t *bc_dispatch_acc);
 
 /* Native C11 self-test verifying unbounded >32-op plans, fail-closed Audit0ULP custody,
  * static scratch non-aliasing, digest tamper rejection, unrolled layer slicing, and VM exec. */

@@ -605,16 +605,10 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
             if (!kont_model_spec_derive(m, &mspec)) {
                 ok = 0;
             } else {
-                int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-                for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
-                    fb_ops[i] = (int32_t)mspec.layer_ops[i];
-                }
                 cpu_hybrid_vm_ctx_t hvm = { &env, bc->active_plan_bytecode, 0u, 0 };
-                kont_plan_vm_stats_t vm_stats;
-                ok = kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
-                                             sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                             cpu_hybrid_vm_exec_op, &hvm, &vm_stats);
-                bc->spec_op_dispatches += vm_stats.ops_dispatched;
+                ok = kont_plan_vm_exec_spec_range(bc->active_plan_bytecode, mspec.layer_ops, mspec.layer_op_count,
+                                                  sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                                  cpu_hybrid_vm_exec_op, &hvm, NULL, &bc->spec_op_dispatches);
             }
         }
     } else if (ok) {
@@ -630,20 +624,14 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         if (!kont_model_spec_derive(m, &mspec)) {
             ok = 0;
         } else {
-            int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-            for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
-                fb_ops[i] = (int32_t)mspec.layer_ops[i];
-            }
             const kont_plan_loop_desc_t ldesc = {
                 ad->core_start, ad->core_end, ad->active_passes, ad->max_passes, ad->coda_lora_layers,
                 (ad->loop_cd_omega != 0.0f) ? 1u : 0u, ad->loop_cd_ref_first ? 1u : 0u, lstage, 0u
             };
             cpu_hybrid_loop_vm_ctx_t lvm = { &env, bc->active_plan_bytecode, x_bytes, lstage, 0u, 0 };
-            kont_plan_vm_stats_t vm_stats;
-            ok = kont_plan_vm_exec_looped_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count, &ldesc,
-                                                sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                                cpu_hybrid_loop_vm_exec_op, &lvm, &vm_stats);
-            bc->spec_op_dispatches += vm_stats.ops_dispatched;
+            ok = kont_plan_vm_exec_spec_looped_range(bc->active_plan_bytecode, mspec.layer_ops, mspec.layer_op_count,
+                                                     &ldesc, sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                                     cpu_hybrid_loop_vm_exec_op, &lvm, NULL, &bc->spec_op_dispatches);
             if (ok && lstage == 3u) {
                 memset(bc->out_tokens, 0, (size_t)B * sizeof(int32_t));
                 return (int32_t)B;

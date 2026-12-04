@@ -274,17 +274,11 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         m, bc, &spec, B, H, KV, F, kv_dt, kv_groups, rope_neox,
         deterministic_gemm, (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0, 0
     };
-    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-    for (uint32_t i = 0u; i < spec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
-        fb_ops[i] = (int32_t)spec.layer_ops[i];
-    }
-    kont_plan_vm_stats_t vm_stats;
-    if (!kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, spec.layer_op_count,
-                                 sp.ls, sp.le, spec.n_layers, deterministic_gemm ? 1u : 0u,
-                                 cpu_gqa_vm_exec_op, &vm_ctx, &vm_stats)) {
+    if (!kont_plan_vm_exec_spec_range(bc->active_plan_bytecode, spec.layer_ops, spec.layer_op_count,
+                                      sp.ls, sp.le, spec.n_layers, deterministic_gemm ? 1u : 0u,
+                                      cpu_gqa_vm_exec_op, &vm_ctx, NULL, &bc->spec_op_dispatches)) {
         return 0;
     }
-    bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
     if (eff_logits == 2) {
         for (uint32_t b = 0; b < B; ++b) {

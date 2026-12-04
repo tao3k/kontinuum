@@ -751,14 +751,10 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     if (!m->loop_adapter || !mc->looped_ext) {
         const kont_slice_plan_t slp = kont_resolve_slice_plan(bc, m->n_layers);
         metal_hybrid_vm_ctx_t hvm = { &env, plan_bc, slp, 0u, 0 };
-        kont_plan_vm_stats_t vm_stats;
-        int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-        for (uint32_t oi = 0u; oi < mc->spec.layer_op_count; ++oi) fb_ops[oi] = (int32_t)mc->spec.layer_ops[oi];
-        if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mc->spec.layer_op_count,
-                                     slp.ls, slp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                     metal_hybrid_vm_exec_op, &hvm, &vm_stats)) return 0;
-        mc->spec_op_dispatches += vm_stats.ops_dispatched;
-        if (bc) bc->spec_op_dispatches += vm_stats.ops_dispatched;
+        if (!kont_plan_vm_exec_spec_range(plan_bc, mc->spec.layer_ops, mc->spec.layer_op_count,
+                                          slp.ls, slp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                          metal_hybrid_vm_exec_op, &hvm, &mc->spec_op_dispatches,
+                                          bc ? &bc->spec_op_dispatches : NULL)) return 0;
     } else {
         const struct kont_looped_adapter *ad = m->loop_adapter;
         const uint8_t lstage = bc ? bc->looped_stage_mode : 0u;
@@ -771,14 +767,10 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             (ad->loop_cd_omega != 0.0f) ? 1u : 0u, ad->loop_cd_ref_first ? 1u : 0u, lstage, 0u
         };
         metal_hybrid_loop_vm_ctx_t lvm = { &env, plan_bc, B * H, 0u, 0 };
-        kont_plan_vm_stats_t vm_stats;
-        int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
-        for (uint32_t oi = 0u; oi < mc->spec.layer_op_count; ++oi) fb_ops[oi] = (int32_t)mc->spec.layer_ops[oi];
-        if (!kont_plan_vm_exec_looped_range(plan_bc, fb_ops, mc->spec.layer_op_count, &ldesc,
-                                            slp.ls, slp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
-                                            metal_hybrid_loop_vm_exec_op, &lvm, &vm_stats)) return 0;
-        mc->spec_op_dispatches += vm_stats.ops_dispatched;
-        if (bc) bc->spec_op_dispatches += vm_stats.ops_dispatched;
+        if (!kont_plan_vm_exec_spec_looped_range(plan_bc, mc->spec.layer_ops, mc->spec.layer_op_count, &ldesc,
+                                                 slp.ls, slp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                                 metal_hybrid_loop_vm_exec_op, &lvm, &mc->spec_op_dispatches,
+                                                 bc ? &bc->spec_op_dispatches : NULL)) return 0;
         if (lstage == 3u) return 1;
 
         if (compute_logits && slp.exit_logits) {
