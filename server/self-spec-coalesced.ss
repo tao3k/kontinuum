@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/smp-spec-verify)
 
 (export compute-coalesced-chunk-limit
+        compute-adaptive-lineage-window
         run-coalesced-multi-actor-spec-batch!)
 
 (def (%remove-req-eq (target : gen-req) (xs : :list))
@@ -63,7 +64,7 @@
            ((not is-ssm?) max-batch)
            ((and (fx> budget-mb 0) (fx<= budget-mb 4700)) 12)
            ((and (fx> budget-mb 0) (fx<= budget-mb 5400)) 16)
-           (else 24)))
+           (else 32)))
          (eff-row-cap  (fxmax 2 (fxmin max-batch row-budget)))
          (per-req-rows (fx+ 1 (fxmax 0 max-w)))
          (by-rows      (fxmax 1 (fxquotient eff-row-cap per-req-rows)))
@@ -72,6 +73,19 @@
                          n-reqs))
          (max-reqs     (fxmax 1 (fxmin n-reqs (fxmin by-rows by-ssm)))))
     (values max-reqs eff-row-cap)))
+
+;;; Stage XVIII-1 (ADR-0069): Adaptive 0-ms Lineage Window Escalation
+;;; (Lean 4 `RooflineAmxDispatchAndTailSkipSafety.lean` Theorem 5):
+;;;   - Cold requests (`T=1` drafting) strictly remain at `base-w` (zero extra draft cost).
+;;;   - 0-ms Lineage proposals escalate up to `min(7, rem-cap, tile-w-cap)` so each GPU
+;;;     verify pass saturates the hardware `8x64` / `16x32` / `32x32` AMX tile.
+(def (compute-adaptive-lineage-window (base-w : :fixnum)
+                                      (rem-cap : :fixnum)
+                                      (tile-w-cap : :fixnum))
+  => :fixnum
+  (let* ((bw (fxmax 1 (fxmin 7 base-w)))
+         (tc (fxmax bw (fxmin 7 tile-w-cap))))
+    (fxmax 0 (fxmin rem-cap tc))))
 
 ;;; Coalesced `T=1` batched drafting for `M >= 1` cold requests (`dlen == 0`):
 ;;; forks all `M` sequences (`O(1)` COW), switches `loop_passes = 1` inside a
@@ -195,20 +209,23 @@
                             (chunk : :list)
                             (active : :list)
                             (eos : :fixnum)
-                            (finish-fn : :procedure))
+                            (finish-fn : :procedure)
+                            (eff-row-cap : :fixnum := 16))
   (using (s st :- server-state)
     (let* ((k          (length chunk))
            (reqs       (list->vector chunk))
            (peers      (ensure-spec-actor-pool! (fxmin 4 (fxmax 1 k))))
            (psz        (vector-length peers))
            (win-cfg    (fxmax 1 (fxmin 7 (self-spec-window))))
+           (tile-w-cap (fxmin 7 (fxmax win-cfg (fx- (fxquotient eff-row-cap (fxmax 1 k)) 1))))
            (comps      (make-vector k #f))
            (cur-poss   (make-s32vector k 0))
            (max-ws     (make-s32vector k 0))
+           (lin-ws     (make-s32vector k 0))
            (draft-vecs (make-vector k #f))
            (draft-lens (make-s32vector k 0))
            (n-props    0))
-      ;; Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals.
+      ;; Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals (AMX tile-filling!).
       (let fan ((i 0))
         (when (fx< i k)
           (let* ((r (:- (vector-ref reqs i) gen-req))
@@ -216,15 +233,17 @@
                  (rem-cap (using (rq r :- gen-req)
                             (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
                                    (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
-                 (mw (fxmin win-cfg rem-cap)))
+                 (mw (fxmin win-cfg rem-cap))
+                 (lw (compute-adaptive-lineage-window win-cfg rem-cap tile-w-cap)))
             (s32vector-set! cur-poss i cur-pos)
             (s32vector-set! max-ws i mw)
-            (vector-set! draft-vecs i (make-s32vector (fxmax 1 mw) 0))
-            (when (fx> mw 0)
+            (s32vector-set! lin-ws i lw)
+            (vector-set! draft-vecs i (make-s32vector (fxmax 1 lw) 0))
+            (when (fx> lw 0)
               (set! n-props (fx+ n-props 1))
               (vector-set! comps i
                 (spec-actor-call-lineage-propose-async!
-                  (:- (vector-ref peers (fxmodulo i psz)) Peer) r mw))))
+                  (:- (vector-ref peers (fxmodulo i psz)) Peer) r lw))))
           (fan (fx+ i 1))))
       (record-multi-actor-fanout! n-props)
       ;; Collect Lineage completions and identify cold requests (`dlen == 0`).
@@ -236,7 +255,8 @@
                            (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
                            #f))
                    (mw   (s32vector-ref max-ws i))
-                   (plen (if (and (pair? pr) (fixnum? (car pr))) (fxmin mw (:- (car pr) :fixnum)) 0))
+                   (lw   (s32vector-ref lin-ws i))
+                   (plen (if (and (pair? pr) (fixnum? (car pr))) (fxmin lw (:- (car pr) :fixnum)) 0))
                    (pbuf (if (pair? pr) (cdr pr) #f)))
               (if (and (fx> plen 0) (s32vector? pbuf))
                 (let ((dv (:- (vector-ref draft-vecs i) :s32vector)))
@@ -337,7 +357,7 @@
                (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
                (budget-mb      (memory-governor-budget-mb))
                (max-w          (fxmax 1 (fxmin 7 (self-spec-window)))))
-          (let-values (((chunk-lim _row-cap)
+          (let-values (((chunk-lim row-cap)
                         (compute-coalesced-chunk-limit
                           n max-w is-ssm? ssm-decoupled? ssm-free budget-mb
                           (fxmax s.max-batch s.prefill-chunk))))
@@ -351,7 +371,7 @@
                     (let ((chunk (reverse acc)))
                       (if (fx< (length chunk) 2)
                         (lp xs (run-multi-actor-spec-batch! st chunk act eos finish-fn))
-                        (let-values (((act2 ok?) (%run-coalesced-chunk! st chunk act eos finish-fn)))
+                        (let-values (((act2 ok?) (%run-coalesced-chunk! st chunk act eos finish-fn row-cap)))
                           (let ((act2-list (:- act2 :list)))
                             (if ok?
                               (lp xs act2-list)

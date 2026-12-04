@@ -117,4 +117,9 @@ static inline int q2t_cache_insert(kont_q2t_cache_t *c, id<MTLBuffer> orig,
     return q2t_cache_insert_ex(c, orig, 0ULL, q2t_buf, 0ULL, N, K, 0u, NULL, 0u);
 }
 
+/* Stage XVIII-1 (ADR-0069): Fast B=1 NR=4 half2 Raw PTQ1_0 PSO getters (metal_ptq1_x3_dispatch.m). */
+id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_gemv_pso(id<MTLDevice> dev);
+id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_swiglu_pso(id<MTLDevice> dev);
+id<MTLComputePipelineState> kont_metal_ptq1_s18_b1_multi_pso(id<MTLDevice> dev);
+
 #endif /* KONTINUUM_METAL_Q2T_INTERNAL_H */

@@ -368,23 +368,26 @@
                 res)))))
        (else
         ;; Mode "looped": Hybrid Lineage n-gram + lossless T=1 -> T=target self-speculation
-        ;; with 5x Rolling Coda I/O amortization (Lane B) and cooperative SRFI-226 yield (Lane C).
+        ;; with Stage XVIII-1 0-ms Lineage AMX tile-filling escalation (`W -> 7` for `B=8`
+        ;; in `8x64` AMX while cold `T=1` drafts remain at `%self-spec-window`).
         (let* ((max-w (fxmin (fxmax 1 %self-spec-window) rem-cap))
+               (lin-w (fxmin 7 (fxmax max-w rem-cap)))
                (pf-len
                 (cond
                  ((fx>= pre-pf-len 0)
-                  (let ((clamped (fxmin pre-pf-len max-w)))
+                  (let ((clamped (fxmin pre-pf-len lin-w)))
                     (when (and pre-pf-buf (fx> clamped 0))
                       (let cp ((i 0))
                         (when (fx< i clamped)
                           (s32vector-set! c.pf-buf i (s32vector-ref pre-pf-buf i))
                           (cp (fx+ i 1)))))
                     clamped))
-                 ((fx> max-w 0)
-                  (:- (try-perform! 'spec-lineage-propose (vector req max-w ctx)
-                                    (lambda () (%propose-lineage-into-ctx! req max-w ctx)))
+                 ((fx> lin-w 0)
+                  (:- (try-perform! 'spec-lineage-propose (vector req lin-w ctx)
+                                    (lambda () (%propose-lineage-into-ctx! req lin-w ctx)))
                       :fixnum))
                  (else 0)))
+               (eff-draft-w (if (fx> pf-len 0) (fxmin 7 (fxmax max-w pf-len)) (fxmin 7 max-w)))
                (_ (when (fx> pf-len 0)
                     (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-waves 1 (memory-order relaxed))
                     (atomic-fxbox-fetch-add! %ss-lineage-zero-ms-drafts pf-len (memory-order relaxed))))
@@ -396,18 +399,18 @@
                (_ (begin
                     (fx-counter-add! c.yields 1)
                     (try-perform! 'spec-slice-yield
-                                  (vector c.actor-id 'looped-pre-verify cur-pos max-w pf-comp)
+                                  (vector c.actor-id 'looped-pre-verify cur-pos eff-draft-w pf-comp)
                                   (lambda () 'inline))))
                (t0 (now-s))
                (acc (c-kont-engine-looped-self-spec-s32
                       s.engine s.bctx r.seq cur-pos r.last-tok
-                      1 (fxmin 7 max-w) %self-spec-margin
+                      1 eff-draft-w %self-spec-margin
                       c.pf-buf pf-len det c.acc-buf c.dr-u32))
                (ms (* (- (now-s) t0) 1000.0)))
           (when (Completion? pf-comp)
             (completion-wait! pf-comp))
           (when has-coda?
-            (let ((amort-rows (fx+ 1 (fxmin 7 max-w))))
+            (let ((amort-rows (fx+ 1 eff-draft-w)))
               (fx-counter-add! c.coda-amortizations 1)
               (atomic-fxbox-fetch-add! %ss-coda-amortizations 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! %ss-coda-amortized-rows amort-rows (memory-order relaxed))

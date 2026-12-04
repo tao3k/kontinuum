@@ -382,42 +382,49 @@
                 (when dseq
                   (c-kont-seq-release-all dseq))))))
         (unless disk-hydrated?
-          (if (and (fx> start-pos 0) (fx> keep-blks 0))
-            (using (ps best-ps :- pinned-session)
-              (let-values (((ready? from-dram? rest-ms)
-                            (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
-                (if (and ready? ps.seq)
-                  (begin
-                    (set! r.ttl-hit? #t)
-                    (set! r.ttl-cached start-pos)
-                    (set! r.dram-restored? from-dram?)
-                    (set! r.dram-restore-ms rest-ms)
-                    (set! r.global-spine-hit? use-glob?)
-                    (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
-                    (set! r.prefill-pos start-pos)
-                    (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-                    (when use-glob?
-                      (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
-                  (begin
-                    (set! r.seq (c-kont-seq-create s.arena max-blks))
-                    (set! r.prefill-pos 0)))))
-            (let-values (((sb-seq sb-tok) (lookup-subblock-prompt-prefix! s r now)))
-              (if (and sb-seq (fx>= sb-tok 0))
-                (begin
-                  (set! r.seq sb-seq)
-                  (set! r.prefill-pos r.plen)
-                  (set! r.gen-ids (list sb-tok))
-                  (set! r.last-tok sb-tok)
-                  (set! r.decode-step 1)
-                  (set! r.spec-passes 1)
-                  (set! r.ttl-hit? #t)
-                  (set! r.ttl-cached r.plen)
-                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-                  (when r.stream?
-                    (smp-post-emit-token! s r sb-tok)))
-                (begin
-                  (set! r.seq (c-kont-seq-create s.arena max-blks))
-                  (set! r.prefill-pos 0))))))
+          ;; Stage XVIII-1 (ADR-0069): Exact-prompt sub-block O(1) COW snapshot (`0` prefill waves)
+          ;; takes precedence over partial `plen - 1` sub-block Radix seeding while preserving
+          ;; multi-turn Radix prefix sharing whenever `plen_new > plen_old`.
+          (let-values (((sb-seq sb-tok)
+                        (if (or (not (and (fx> start-pos 0) (fx> keep-blks 0)))
+                                (fx<= r.plen s.tokens-per-block))
+                          (lookup-subblock-prompt-prefix! s r now)
+                          (values #f -1))))
+            (cond
+              ((and sb-seq (fx>= sb-tok 0))
+               (set! r.seq sb-seq)
+               (set! r.prefill-pos r.plen)
+               (set! r.gen-ids (list sb-tok))
+               (set! r.last-tok sb-tok)
+               (set! r.decode-step 1)
+               (set! r.spec-passes 1)
+               (set! r.ttl-hit? #t)
+               (set! r.ttl-cached r.plen)
+               (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+               (when r.stream?
+                 (smp-post-emit-token! s r sb-tok)))
+              ((and (fx> start-pos 0) (fx> keep-blks 0))
+               (using (ps best-ps :- pinned-session)
+                 (let-values (((ready? from-dram? rest-ms)
+                               (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
+                   (if (and ready? ps.seq)
+                     (begin
+                       (set! r.ttl-hit? #t)
+                       (set! r.ttl-cached start-pos)
+                       (set! r.dram-restored? from-dram?)
+                       (set! r.dram-restore-ms rest-ms)
+                       (set! r.global-spine-hit? use-glob?)
+                       (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
+                       (set! r.prefill-pos start-pos)
+                       (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                       (when use-glob?
+                         (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
+                     (begin
+                       (set! r.seq (c-kont-seq-create s.arena max-blks))
+                       (set! r.prefill-pos 0))))))
+              (else
+               (set! r.seq (c-kont-seq-create s.arena max-blks))
+               (set! r.prefill-pos 0)))))
         (bind-contract-watch-facts! s r)))))
 
 ;; ============================================================================
