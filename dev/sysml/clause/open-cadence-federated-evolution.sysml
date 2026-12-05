@@ -207,6 +207,34 @@ package OpenCadenceFederatedEvolution {
           ((if cur > prev ? (cur - prev) else 0) + (if cur2 > cur ? (cur2 - cur) else 0)) == (cur2 - prev))
     }
 
+    // Multi-objective 2-rule sequential shift conservation & floor preservation (Lean 4 Thm 12).
+    calc def CompositeWorkloadShiftFoldSafe {
+        in donor0 : Integer;
+        in t1 : Integer;
+        in t2 : Integer;
+        in e1 : Integer;
+        in e2 : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        donor0 >= minFloor and
+        e1 >= 0 and e2 >= 0 and
+        (donor0 - e1) >= minFloor and
+        (donor0 - e1 - e2) >= minFloor and
+        ((donor0 - e1 - e2) + (t1 + e1) + (t2 + e2)) == (donor0 + t1 + t2)
+    }
+
+    // Integer fixed-point EMA convexity bounds & idempotence (Lean 4 Thm 13).
+    calc def EmaSmoothBoundsSafe {
+        in prev : Integer;
+        in sample : Integer;
+        in alpha : Integer;
+        in emaOut : Integer;
+        return : Boolean;
+        alpha >= 0 and alpha <= 100 and
+        emaOut >= (if prev <= sample ? prev else sample) and
+        emaOut <= (if prev >= sample ? prev else sample)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -256,6 +284,13 @@ package OpenCadenceFederatedEvolution {
         ConservingLaneWeightShiftSafe(5, 20, 12, 5) and
         // 11. Sliding-window delta sampler telescopes losslessly and fails closed on counter reset
         DeltaMetricsWindowSafe(10000, 10010, 10025) and
-        DeltaMetricsWindowSafe(10000, 0, 5)
+        DeltaMetricsWindowSafe(10000, 0, 5) and
+        // 12. Multi-objective composite workload rule fold conserves sum & donor floor
+        CompositeWorkloadShiftFoldSafe(35, 20, 15, 12, 10, 5) and
+        CompositeWorkloadShiftFoldSafe(12, 20, 15, 7, 0, 5) and
+        // 13. Integer fixed-point EMA stays strictly inside convex [min, max] hull
+        EmaSmoothBoundsSafe(100, 20, 50, 60) and
+        EmaSmoothBoundsSafe(100, 100, 50, 100) and
+        EmaSmoothBoundsSafe(100, 20, 100, 20)
     }
 }

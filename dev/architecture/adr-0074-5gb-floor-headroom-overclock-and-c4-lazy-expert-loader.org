@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 41/41 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 43/43 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -192,7 +192,7 @@ orthogonal formal engines:
      28. =warm_start_lineage_recovery_safety_invariant=
      29. =n_lane_budget_conservation_and_safety=
      30. =composable_guard_conjunction_fail_closed=
-   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=11/11= Theorems, =-DwarningAsError=true=):
+   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=13/13= Theorems, =-DwarningAsError=true=):
      1. =federated_peer_envelope_integrity_and_freshness=
      2. =shadow_eval_non_interference_and_bounded_adoption=
      3. =federated_poisoning_quarantine_and_taboo_convergence=
@@ -204,6 +204,8 @@ orthogonal formal engines:
      9. =spec_tree_window_actuator_bounds_and_pressure_collapse=
      10. =conserving_lane_weight_shift_preserves_sum_and_floor=
      11. =delta_metrics_sampler_non_negative_telescoping_and_reset_safe=
+     12. =conserving_shift_fold_preserves_sum=
+     13. =ema_fixed_point_convex_bounds_and_idempotence=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -260,7 +262,7 @@ orthogonal formal engines:
   - [[file:../../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, and reset-safe sliding-window =make-delta-metrics-sampler= dynamically shifting live ='kv-paged= / ='cow-prefix= / ='spec-tree= weights from per-window C11 KV-DRAM, Radix, speculative acceptance, and causal fact-invalidation deltas; =FederatedEvolutionShadowSafety.lean= Theorems 10–11, zero =server/= dependency)
+  - [[file:../../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, and integer fixed-point =make-ema-metrics-filter=; =FederatedEvolutionShadowSafety.lean= Theorems 10–13, zero =server/= dependency)
   - [[file:../../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
     proposal sealing/verification via canonical FNV-64, fail-closed inbox with
     freshness & Byzantine quarantine, pluggable =make-federated-shadow-mutator=

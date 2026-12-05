@@ -103,6 +103,7 @@
        mutators:         (mutators (append default-evolution-mutators
                                            (list (make-default-tri-subsystem-mutator))))
        extra-metrics-fn: (extra-metrics-fn #f)
+       ema-alpha-x100:   (ema-alpha-x100 #f)
        guards:           (guards '())
        extra-actuators:  (extra-actuators '())
        peer-dids:        (peer-dids '())
@@ -175,7 +176,16 @@
                            s.radix eff-radix-bpe radix-min-entries radix-max-entries 'cow-prefix))
            (spec-act     (make-spec-tree-budget-actuator
                            eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
-           (eff-xmetrics (or extra-metrics-fn
+           (cum-keys     '("kv_dram_hits"
+                           "kv_dram_misses"
+                           "radix_evicted_total"
+                           "spec_drafted_tokens"
+                           "spec_accepted_tokens"
+                           "causal_kv_invalidations"))
+           (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
+                           (:- ema-alpha-x100 :integer)
+                           (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
+           (base-xmet    (or extra-metrics-fn
                              (make-delta-metrics-sampler
                                (lambda ()
                                  (let* ((sm (self-spec-metrics))
@@ -189,12 +199,10 @@
                                          ("spec_drafted_tokens"     (or (hash-get sm "drafted_tokens") 0))
                                          ("spec_accepted_tokens"    (or (hash-get sm "accepted_tokens") 0))
                                          ("causal_kv_invalidations" (fact-store-selective-invalidations s.facts)))))
-                               '("kv_dram_hits"
-                                 "kv_dram_misses"
-                                 "radix_evicted_total"
-                                 "spec_drafted_tokens"
-                                 "spec_accepted_tokens"
-                                 "causal_kv_invalidations"))))
+                               cum-keys)))
+           (eff-xmetrics (if (< eff-alpha 100)
+                           (make-ema-metrics-filter base-xmet eff-alpha cum-keys)
+                           base-xmet))
            (evo-stage    (make-controller-evolution-stage
                            ctrl (:- (.@ wm-stage meter) wave-window-meter)
                            apply-fn! eff-cad eff-lin probe-fn #f

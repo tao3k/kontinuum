@@ -9,7 +9,8 @@
 ;;; pooled TX slab auto-recycling on write completion / abort / EOF drain,
 ;;; and graceful/abortive data-lane channel teardown.
 
-(import :std/io
+(import :std/actor
+        :std/io
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -43,7 +44,19 @@
         drain-and-recycle-tx-q!
         spawn-channel-tx-actor!
         enqueue-tx-item!
-        close-data-channel!)
+        close-data-channel!
+        peer-disconnected-reply?
+        peer-disconnected-did
+        raw-slab-message?
+        raw-slab-peer-did
+        raw-slab-tag
+        raw-slab-stream-id
+        raw-slab-block-idx
+        raw-slab-bytes
+        deliver-disconnect-entry!
+        deliver-fast-rpc-disconnect!
+        wake-channel-waiters!
+        maybe-trim-channel-waiters!)
 
 (def +tx-coalesce-max-frames+ 64)
 (def +tx-coalesce-max-bytes+  262144)  ;; 256 KiB coalesced TLS write burst cap
@@ -174,3 +187,140 @@
   (with-catch void (lambda () (Writer-close c.writer)))
   (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))
   (void))
+
+;;; Pure message predicates & lock-free per-channel disconnect-waiter reclamation
+;;; (split from `ensemble-host.ss` to keep every module cleanly modular and < 800 lines).
+
+(def (peer-disconnected-reply? msg) => :boolean
+  (and (pair? msg) (eq? (car msg) '__kont_peer_disconnected) (pair? (cdr msg))))
+
+(def (peer-disconnected-did msg) => :string
+  (let ((d (and (pair? msg) (pair? (cdr msg)) (cadr msg))))
+    (if (string? d) (:- d :string) "")))
+
+(def (raw-slab-message? msg) => :boolean
+  (and (vector? msg) (fx= (vector-length msg) 6) (eq? (vector-ref msg 0) 'kont-raw-slab)))
+(def (raw-slab-peer-did (msg : :vector)) => :string (:- (vector-ref msg 1) :string))
+(def (raw-slab-tag (msg : :vector)) => :string (:- (vector-ref msg 2) :string))
+(def (raw-slab-stream-id (msg : :vector)) => :fixnum (:- (vector-ref msg 3) :fixnum))
+(def (raw-slab-block-idx (msg : :vector)) => :fixnum (:- (vector-ref msg 4) :fixnum))
+(def (raw-slab-bytes (msg : :vector)) => :u8vector (:- (vector-ref msg 5) :u8vector))
+
+(def (deliver-disconnect-entry! (reply-waiters : ConcurrentTable)
+                                (disconnect-wakeups : :t)
+                                (host-did : :string)
+                                (rname : :string)
+                                (entry : :vector))
+  => :void
+  (let ((claimed (vector-ref entry 5)))
+    (when (fx= (atomic-fxbox-swap! claimed 1 (memory-order acquire-release)) 0)
+      (concurrent-table-delete! reply-waiters rname)
+      (let ((ch (vector-ref entry 6)))
+        (when (peer-channel? ch)
+          (atomic-fxbox-fetch-add! (peer-channel-waiter-live (:- ch peer-channel)) -1 (memory-order relaxed))))
+      (let ((target-th (vector-ref entry 0))
+            (dead-did  (vector-ref entry 1))
+            (req-seqno (vector-ref entry 2))
+            (proto     (vector-ref entry 3))
+            (dest-h    (vector-ref entry 4)))
+        (when (and target-th req-seqno)
+          (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
+          (with-catch void
+            (lambda ()
+              (thread-send-fast! target-th
+                (Envelope source:   dest-h
+                          dest:     (Handle host-did rname)
+                          message:  (list '__kont_peer_disconnected dead-did)
+                          protocol: proto
+                          continue: req-seqno
+                          options:  #f)))))))))
+
+(def (deliver-fast-rpc-disconnect! (fast-rpc-waiters : ConcurrentTable)
+                                   (disconnect-wakeups : :t)
+                                   (seq : :fixnum)
+                                   (ev : :vector))
+  => :void
+  (when (fx= (atomic-fxbox-swap! (vector-ref ev 2) 1 (memory-order acquire-release)) 0)
+    (concurrent-table-delete! fast-rpc-waiters seq)
+    (let ((ch (vector-ref ev 3)))
+      (when (peer-channel? ch)
+        (atomic-fxbox-fetch-add! (peer-channel-waiter-live (:- ch peer-channel)) -1 (memory-order relaxed))))
+    (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
+    (completion-try-post! (:- (vector-ref ev 0) Completion)
+                          (list '__kont_peer_disconnected (vector-ref ev 1)))))
+
+(def (wake-channel-waiters! (reply-waiters : ConcurrentTable)
+                            (fast-rpc-waiters : ConcurrentTable)
+                            (disconnect-wakeups : :t)
+                            (host-did : :string)
+                            (c : peer-channel))
+  => :void
+  (let lp ()
+    (let-values (((ok? key) (lf-queue-try-dequeue! c.waiter-q)))
+      (when ok?
+        (cond
+         ((string? key)
+          (let ((e (concurrent-table-ref reply-waiters key #f)))
+            (when (vector? e)
+              (deliver-disconnect-entry! reply-waiters disconnect-wakeups host-did
+                                         (:- key :string) (:- e :vector)))))
+         ((fixnum? key)
+          (let ((e (concurrent-table-ref fast-rpc-waiters key #f)))
+            (when (vector? e)
+              (deliver-fast-rpc-disconnect! fast-rpc-waiters disconnect-wakeups
+                                            (:- key :fixnum) (:- e :vector))))))
+        (lp)))))
+
+(def (%waiter-live-entry-tx (reply-waiters : ConcurrentTable)
+                            (fast-rpc-waiters : ConcurrentTable)
+                            key)
+  (cond
+   ((string? key)
+    (let ((e (concurrent-table-ref reply-waiters key #f)))
+      (and (vector? e) (fx= (atomic-fxbox-ref (vector-ref (:- e :vector) 5) (memory-order acquire)) 0) e)))
+   ((fixnum? key)
+    (let ((e (concurrent-table-ref fast-rpc-waiters key #f)))
+      (and (vector? e) (fx= (atomic-fxbox-ref (vector-ref (:- e :vector) 2) (memory-order acquire)) 0) e)))
+   (else #f)))
+
+(def (maybe-trim-channel-waiters! (reply-waiters : ConcurrentTable)
+                                  (fast-rpc-waiters : ConcurrentTable)
+                                  (disconnect-wakeups : :t)
+                                  (host-did : :string)
+                                  (c : peer-channel))
+  => :void
+  (let ((enq  (atomic-fxbox-ref c.waiter-enq (memory-order relaxed)))
+        (live (atomic-fxbox-ref c.waiter-live (memory-order relaxed))))
+    (when (and (fx> enq 128) (fx> enq (fx+ (fx* live 2) 64)))
+      (when (fx= (atomic-fxbox-swap! c.waiter-trim-b 1 (memory-order acquire-release)) 0)
+        (dynamic-wind void
+          (lambda ()
+            (let lp ((k 0) (kept 0))
+              (if (fx>= k enq)
+                (atomic-fxbox-set! c.waiter-enq kept (memory-order release))
+                (let-values (((ok? key) (lf-queue-try-dequeue! c.waiter-q)))
+                  (if (not ok?)
+                    (atomic-fxbox-set! c.waiter-enq kept (memory-order release))
+                    (let ((e (%waiter-live-entry-tx reply-waiters fast-rpc-waiters key)))
+                      (if (not e)
+                        (lp (fx+ k 1) kept)
+                        (if (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 1)
+                          (begin
+                            (if (string? key)
+                              (deliver-disconnect-entry! reply-waiters disconnect-wakeups host-did
+                                                         (:- key :string) (:- e :vector))
+                              (deliver-fast-rpc-disconnect! fast-rpc-waiters disconnect-wakeups
+                                                            (:- key :fixnum) (:- e :vector)))
+                            (lp (fx+ k 1) kept))
+                          (begin
+                            (lf-queue-enqueue! c.waiter-q key)
+                            (when (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 1)
+                              (let ((e2 (%waiter-live-entry-tx reply-waiters fast-rpc-waiters key)))
+                                (when e2
+                                  (if (string? key)
+                                    (deliver-disconnect-entry! reply-waiters disconnect-wakeups host-did
+                                                               (:- key :string) (:- e2 :vector))
+                                    (deliver-fast-rpc-disconnect! fast-rpc-waiters disconnect-wakeups
+                                                                  (:- key :fixnum) (:- e2 :vector))))))
+                            (lp (fx+ k 1) (fx+ kept 1)))))))))))
+          (lambda () (atomic-fxbox-set! c.waiter-trim-b 0 (memory-order release))))))))

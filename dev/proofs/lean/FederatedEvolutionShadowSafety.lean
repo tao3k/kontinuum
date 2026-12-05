@@ -401,4 +401,126 @@ theorem delta_metrics_sampler_non_negative_telescoping_and_reset_safe
   · intro h1 h2; split <;> split <;> omega
   · split <;> omega
 
+/-- Phase 34: Sequential fold of `K` conserving donor->target lane weight shifts over an
+    arbitrary `N`-lane weight vector (indexed by donor/target positions). -/
+def applyIndexedShift (ws : List Nat) (dIdx tIdx deltaPct minFloor : Nat) : List Nat :=
+  if dIdx = tIdx ∨ dIdx ≥ ws.length ∨ tIdx ≥ ws.length then ws
+  else
+    let dVal := ws[dIdx]!
+    let eff  := Nat.min deltaPct (dVal - minFloor)
+    if eff = 0 then ws
+    else
+      let ws1 := ws.set dIdx (dVal - eff)
+      ws1.set tIdx (ws1[tIdx]! + eff)
+
+def foldIndexedShifts (ws : List Nat) : List (Nat × Nat × Nat × Nat) → List Nat
+  | [] => ws
+  | (dIdx, tIdx, deltaPct, minFloor) :: rest =>
+    foldIndexedShifts (applyIndexedShift ws dIdx tIdx deltaPct minFloor) rest
+
+theorem set_sum_eq (xs : List Nat) (i v : Nat) (hi : i < xs.length) :
+    (xs.set i v).sum + xs[i]! = xs.sum + v := by
+  induction xs generalizing i with
+  | nil => simp at hi
+  | cons x xs ih =>
+    cases i with
+    | zero => simp [List.set, List.sum_cons]; omega
+    | succ k =>
+      simp only [List.set, List.sum_cons, List.getElem!_cons_succ]
+      have hk : k < xs.length := by simp at hi; omega
+      have h := ih k hk
+      omega
+
+theorem applyIndexedShift_sum (ws : List Nat) (dIdx tIdx deltaPct minFloor : Nat) :
+    (applyIndexedShift ws dIdx tIdx deltaPct minFloor).sum = ws.sum := by
+  unfold applyIndexedShift
+  by_cases hBad : dIdx = tIdx ∨ dIdx ≥ ws.length ∨ tIdx ≥ ws.length
+  · simp only [hBad, ↓reduceIte]
+  · simp only [hBad, ↓reduceIte]
+    have hNe : dIdx ≠ tIdx := by omega
+    have hD  : dIdx < ws.length := by omega
+    have hT  : tIdx < ws.length := by omega
+    split
+    · rfl
+    · have h1 := set_sum_eq ws dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor)) hD
+      have hLen1 : (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor))).length = ws.length := by simp
+      have hT1 : tIdx < (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor))).length := by omega
+      have h2 := set_sum_eq (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor))) tIdx
+                   ((ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor)))[tIdx]! +
+                     Nat.min deltaPct (ws[dIdx]! - minFloor)) hT1
+      have hEffLe : Nat.min deltaPct (ws[dIdx]! - minFloor) ≤ ws[dIdx]! := by
+        simp only [Nat.min_def]; split <;> omega
+      omega
+
+/-- Theorem 12 (Multi-Objective Composite Workload Shift Fold Exact Sum Conservation):
+    Folding ANY finite sequence of `K` conserving workload rules over ANY `N`-lane vector
+    strictly preserves total lane weight sum (`fold.sum = ws.sum`). -/
+theorem conserving_shift_fold_preserves_sum
+    (ws : List Nat) (rules : List (Nat × Nat × Nat × Nat)) :
+    (foldIndexedShifts ws rules).sum = ws.sum := by
+  induction rules generalizing ws with
+  | nil => rfl
+  | cons r rs ih =>
+    rcases r with ⟨d, t, dp, mf⟩
+    simp only [foldIndexedShifts]
+    rw [ih, applyIndexedShift_sum]
+
+/-- Phase 34: Integer fixed-point EMA smoother matching `ema-smooth-int`. -/
+def emaFixed (prev sample alpha : Nat) : Nat :=
+  let a := Nat.min alpha 100
+  (a * sample + (100 - a) * prev) / 100
+
+/-- Theorem 13 (Integer Fixed-Point EMA Convex Bounds, Idempotence & Zero-Lag Pass-Through):
+    For ANY `prev`, `sample`, and `alpha`:
+    1. Strict convexity bounds: `min(prev, sample) ≤ emaFixed prev sample alpha ≤ max(prev, sample)`.
+    2. Steady-state idempotence: `emaFixed prev prev alpha = prev`.
+    3. Zero-lag pass-through: `alpha ≥ 100 → emaFixed prev sample alpha = sample`. -/
+theorem ema_fixed_point_convex_bounds_and_idempotence
+    (prev sample alpha : Nat) :
+    Nat.min prev sample ≤ emaFixed prev sample alpha ∧
+    emaFixed prev sample alpha ≤ Nat.max prev sample ∧
+    emaFixed prev prev alpha = prev ∧
+    (alpha ≥ 100 → emaFixed prev sample alpha = sample) := by
+  unfold emaFixed
+  dsimp only
+  have hA   : Nat.min alpha 100 ≤ 100 := Nat.min_le_right alpha 100
+  have hSum : Nat.min alpha 100 + (100 - Nat.min alpha 100) = 100 := by omega
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · have hLo : 100 * Nat.min prev sample ≤
+        Nat.min alpha 100 * sample + (100 - Nat.min alpha 100) * prev := by
+      have h1 : Nat.min prev sample ≤ prev := Nat.min_le_left prev sample
+      have h2 : Nat.min prev sample ≤ sample := Nat.min_le_right prev sample
+      have h3 : Nat.min alpha 100 * Nat.min prev sample ≤ Nat.min alpha 100 * sample :=
+        Nat.mul_le_mul_left _ h2
+      have h4 : (100 - Nat.min alpha 100) * Nat.min prev sample ≤
+          (100 - Nat.min alpha 100) * prev :=
+        Nat.mul_le_mul_left _ h1
+      have h5 : Nat.min alpha 100 * Nat.min prev sample +
+          (100 - Nat.min alpha 100) * Nat.min prev sample = 100 * Nat.min prev sample := by
+        rw [← Nat.add_mul, hSum]
+      omega
+    omega
+  · have hHi : Nat.min alpha 100 * sample + (100 - Nat.min alpha 100) * prev ≤
+        100 * Nat.max prev sample := by
+      have h1 : prev ≤ Nat.max prev sample := Nat.le_max_left prev sample
+      have h2 : sample ≤ Nat.max prev sample := Nat.le_max_right prev sample
+      have h3 : Nat.min alpha 100 * sample ≤ Nat.min alpha 100 * Nat.max prev sample :=
+        Nat.mul_le_mul_left _ h2
+      have h4 : (100 - Nat.min alpha 100) * prev ≤
+          (100 - Nat.min alpha 100) * Nat.max prev sample :=
+        Nat.mul_le_mul_left _ h1
+      have h5 : Nat.min alpha 100 * Nat.max prev sample +
+          (100 - Nat.min alpha 100) * Nat.max prev sample = 100 * Nat.max prev sample := by
+        rw [← Nat.add_mul, hSum]
+      omega
+    omega
+  · have hEq : Nat.min alpha 100 * prev + (100 - Nat.min alpha 100) * prev = 100 * prev := by
+      rw [← Nat.add_mul, hSum]
+    rw [hEq]
+    omega
+  · intro hGe
+    have h100 : Nat.min alpha 100 = 100 := by simp [Nat.min_def]; omega
+    rw [h100]
+    omega
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

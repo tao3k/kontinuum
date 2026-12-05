@@ -562,4 +562,68 @@
                       (check (hash-get kv2 "dram_cap_blocks") => 215)))
                   (lambda () (.call orch .shutdown!)))))
             (lambda ()
+              (%destroy-live-test-state! arena eng bctx radix m))))))
+
+    (test-case "6. Multi-Objective Composite Workload Mutation & EMA Hysteresis Filter (Lean 4 Thms 42-43)"
+      ;; Pure EMA convex bounds, steady-state idempotence & zero-lag pass-through
+      (check (ema-smooth-int 100 20 50) => 60)
+      (check (ema-smooth-int 100 100 50) => 100)
+      (check (ema-smooth-int 100 20 100) => 20)
+      (let* ((raw-b (box (hash ("kv_dram_misses" 100) ("radix_live_entries" 9))))
+             (flt   (make-ema-metrics-filter (lambda () (unbox raw-b)) 50 '("kv_dram_misses"))))
+        (check (hash-get (flt) "kv_dram_misses") => 100)
+        (set-box! raw-b (hash ("kv_dram_misses" 20) ("radix_live_entries" 3)))
+        (let ((s1 (flt)))
+          (check (hash-get s1 "kv_dram_misses") => 60)
+          (check (hash-get s1 "radix_live_entries") => 3)))
+
+      ;; Simultaneous KV-DRAM misses + 80% speculative acceptance -> ONE tick synthesizes & promotes
+      ;; `composite-workload-adapt` shifting BOTH `kv-paged` (`20% -> 32%` = 245 blocks) AND
+      ;; `spec-tree` (`15% -> 25%` -> spec_window_cap = 15) while preserving 100% total sum!
+      (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-composite-evo" 64 4096)))
+        (let ((mib 1048576))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              kv-min-blocks: 4
+                              kv-max-blocks: 512
+                              spec-bytes-per-token: 52428
+                              spec-min-window: 1
+                              spec-max-window: 15
+                              on-spec-window-update!: set-self-spec-window-cap!
+                              usable-bytes-fn:  (lambda () (* 48 mib))
+                              floor-bytes-fn:   (lambda () (* 8 mib))
+                              probe-fn:         (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn: (lambda ()
+                                                  (hash ("kv_dram_hits" 1) ("kv_dram_misses" 20)
+                                                        ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                                        ("spec_drafted_tokens" 10) ("spec_accepted_tokens" 8)
+                                                        ("causal_kv_invalidations" 0)))
+                              mutators:         (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Wave 1: baseline `kv-paged=20%` (153 blks), `spec-tree=15%` (`3MiB*15%/52428 = 9` tokens)
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((st1  (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (acts (hash-get (hash-get st1 "host-lane-actuators") "actuators")))
+                      (check (hash-get (hash-get acts "kv-paged") "dram_cap_blocks") => 153)
+                      (check (hash-get (hash-get acts "spec-tree") "spec_window_cap") => 9))
+                    ;; Wave 2: joint `composite-workload-adapt` fires & scales BOTH subsystems at once!
+                    ;; `kv-paged=32%` -> 245 blocks, `spec-tree=25%` (`3MiB*25%/52428 = 15` tokens)!
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((st2  (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (ev2  (hash-get st2 "self-evolution"))
+                           (acts (hash-get (hash-get st2 "host-lane-actuators") "actuators")))
+                      (check (hash-get (hash-get ev2 "active_strategy") "name") => "composite-workload-adapt")
+                      (check (hash-get (hash-get acts "kv-paged") "dram_cap_blocks") => 245)
+                      (check (hash-get (hash-get acts "spec-tree") "spec_window_cap") => 15)))
+                  (lambda () (.call orch .shutdown!)))))
+            (lambda ()
               (%destroy-live-test-state! arena eng bctx radix m))))))))

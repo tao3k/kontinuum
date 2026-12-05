@@ -22,8 +22,11 @@
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
 (export shift-lane-weight-conserving
+        compose-matching-workload-rules
         compute-monotonic-delta
         make-delta-metrics-sampler
+        ema-smooth-int
+        make-ema-metrics-filter
         WorkloadRuleProto.
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator)
@@ -69,6 +72,67 @@
                 (hash-keys raw))
               (mutex-unlock! mu)
               out)))))))
+
+;; Integer fixed-point EMA smoother (`FederatedEvolutionShadowSafety.lean` Thm 13):
+;;   `ema = (alpha * sample + (100 - alpha) * prev) / 100`, strictly convex in `[min(prev,sample), max(prev,sample)]`.
+(def (ema-smooth-int (prev : :integer) (sample : :integer) (alpha-x100 : :integer)) => :integer
+  (let* ((a (cond ((<= alpha-x100 0) 0) ((>= alpha-x100 100) 100) (else alpha-x100))))
+    (quotient (+ (* a sample) (* (- 100 a) prev)) 100)))
+
+;; Composable EMA hysteresis filter wrapping ANY metrics thunk `(src-fn) -> hash-table`.
+;; Smooths keys in `smooth-keys` with integer fixed-point `alpha-x100` (`1..100`);
+;; `alpha-x100 = 100` is exact zero-lag pass-through.
+(def (make-ema-metrics-filter (src-fn : :procedure)
+                              (alpha-x100 : :integer)
+                              (smooth-keys : :list))
+  (let ((mu      (make-mutex 'kont-ema-metrics))
+        (ema-h   (make-hash-table))
+        (sm-set  (let ((s (make-hash-table)))
+                   (for-each (lambda (k) (hash-put! s k #t)) smooth-keys)
+                   s)))
+    (lambda ()
+      (let ((raw (src-fn)))
+        (if (not (hash-table? raw))
+          raw
+          (begin
+            (mutex-lock! mu)
+            (let ((out (make-hash-table)))
+              (for-each
+                (lambda (k)
+                  (let ((v (hash-get raw k)))
+                    (if (and (hash-key? sm-set k) (integer? v) (exact? v))
+                      (let* ((cur  (:- v :integer))
+                             (nxt  (if (hash-key? ema-h k)
+                                     (ema-smooth-int (:- (hash-get ema-h k) :integer) cur alpha-x100)
+                                     cur)))
+                        (hash-put! ema-h k nxt)
+                        (hash-put! out k nxt))
+                      (hash-put! out k v))))
+                (hash-keys raw))
+              (mutex-unlock! mu)
+              out)))))))
+
+;; Fold ANY list of matching `WorkloadRuleProto.` rules sequentially through
+;; `shift-lane-weight-conserving`, preserving exact 100% sum and every lane floor
+;; (`FederatedEvolutionShadowSafety.lean` Thm 12).
+;; Returns `(values composite-lane-weights matched-count bounded-boost-x100)`.
+(def (compose-matching-workload-rules (base-lw : :list) (matched-rules : :list))
+  (let lp ((rs matched-rules) (lw base-lw) (cnt 0) (max-r 101))
+    (if (null? rs)
+      (let* ((bonus (if (> cnt 1) (* 3 (- cnt 1)) 0))
+             (raw-r (+ max-r bonus))
+             (cap-r (if (< raw-r 130) raw-r 130)))
+        (values lw cnt cap-r))
+      (let* ((rule  (car rs))
+             (dl    (:- (.@ rule donor-lane) :symbol))
+             (tl    (:- (.@ rule target-lane) :symbol))
+             (dp    (:- (.@ rule delta-pct) :integer))
+             (mf    (:- (.@ rule min-floor) :integer))
+             (rx100 (:- (.@ rule boost-ratio-x100) :integer))
+             (nlw   (shift-lane-weight-conserving lw dl tl dp mf)))
+        (if (equal? nlw lw)
+          (lp (cdr rs) lw cnt max-r)
+          (lp (cdr rs) nlw (+ cnt 1) (if (> rx100 max-r) rx100 max-r)))))))
 
 ;; Exact sum-preserving, floor-preserving reallocation across arbitrary N named lanes
 ;; (`FederatedEvolutionShadowSafety.lean` Theorem 10):
@@ -125,21 +189,32 @@
                          (cur-r  (max min-res (:- (.@ inc host-reserve-bytes) :integer)))
                          (tok    (max 1 (overclock-telemetry-window-tok-s win)))
                          (ha     (overclock-telemetry-window-host-avail-bytes win)))
-                    (for-each
-                      (lambda (rule)
-                        (when (.call rule .matches? extra)
-                          (let* ((nm    (:- (.@ rule rule-name) :symbol))
-                                 (dl    (:- (.@ rule donor-lane) :symbol))
-                                 (tl    (:- (.@ rule target-lane) :symbol))
-                                 (dp    (:- (.@ rule delta-pct) :integer))
-                                 (mf    (:- (.@ rule min-floor) :integer))
-                                 (rx100 (:- (.@ rule boost-ratio-x100) :integer))
-                                 (nlw   (shift-lane-weight-conserving lw dl tl dp mf)))
-                            (unless (equal? nlw lw)
-                              (add! nm nlw cur-cd cur-r
-                                    (quotient (* tok (if (> rx100 100) rx100 101)) 100)
-                                    ha)))))
-                      rule-list)))))
+                    (let ((matched '()))
+                      (for-each
+                        (lambda (rule)
+                          (when (.call rule .matches? extra)
+                            (set! matched (cons rule matched))
+                            (let* ((nm    (:- (.@ rule rule-name) :symbol))
+                                   (dl    (:- (.@ rule donor-lane) :symbol))
+                                   (tl    (:- (.@ rule target-lane) :symbol))
+                                   (dp    (:- (.@ rule delta-pct) :integer))
+                                   (mf    (:- (.@ rule min-floor) :integer))
+                                   (rx100 (:- (.@ rule boost-ratio-x100) :integer))
+                                   (nlw   (shift-lane-weight-conserving lw dl tl dp mf)))
+                              (unless (equal? nlw lw)
+                                (add! nm nlw cur-cd cur-r
+                                      (quotient (* tok (if (> rx100 100) rx100 101)) 100)
+                                      ha)))))
+                        rule-list)
+                      ;; When >= 2 rules fire simultaneously, also synthesize a joint
+                      ;; sum-and-floor-conserving multi-objective candidate!
+                      (when (>= (length matched) 2)
+                        (let-values (((comp-lw cnt comp-r)
+                                      (compose-matching-workload-rules lw (reverse matched))))
+                          (when (and (>= cnt 2) (not (equal? comp-lw lw)))
+                            (add! 'composite-workload-adapt comp-lw cur-cd cur-r
+                                  (quotient (* tok comp-r) 100)
+                                  ha)))))))))
         EvolutionMutatorProto.))
 
 ;; Built-in open tri-subsystem workload-feedback mutator adapting live `'kv-paged`,
