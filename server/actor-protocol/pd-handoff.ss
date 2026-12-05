@@ -23,6 +23,8 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+        :tao3k/kontinuum/server/actor-protocol/offheap-session
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
 
 (export cluster-credit-ledger
@@ -39,6 +41,8 @@
         takeover-disconnected-node!
         cluster-register-peer-shm-ring!
         cluster-peer-shm-ring
+        cluster-register-peer-offheap-session!
+        cluster-peer-offheap-session
         pd-delta-stream
         pd-delta-stream?
         open-pd-delta-stream!
@@ -46,6 +50,7 @@
         pd-delta-stream-push-shm-raw!
         pd-delta-stream-count
         pd-delta-stream-shm-count
+        pd-delta-stream-offheap-count
         pd-delta-stream-bytes
         pd-delta-stream-transport
         pd-delta-stream-descriptor
@@ -77,6 +82,13 @@
   final: #t)
 
 (def %cluster-pd-ct (new-eq-concurrent-table 32))
+(def %cluster-oh-ct (new-eq-concurrent-table 32))
+
+(def (cluster-register-peer-offheap-session! (cs : cluster-state) (peer-did : :string) sess) => :void
+  (let ((t (:- (eq-ct-get-or-create! %cluster-oh-ct cs (lambda () (make-concurrent-table 32 equal? equal?-hash))) :object)))
+    (if sess (concurrent-table-set! t peer-did sess) (concurrent-table-delete! t peer-did)) (void)))
+(def (cluster-peer-offheap-session (cs : cluster-state) (peer-did : :string))
+  (let ((t (concurrent-table-ref %cluster-oh-ct cs #f))) (and t (concurrent-table-ref (:- t :object) peer-did #f))))
 
 (def (%get-pd (cs : cluster-state)) => cluster-pd-state
   (:- (eq-ct-get-or-create! %cluster-pd-ct cs
@@ -591,6 +603,8 @@
    (sent-bytes-b : :object)
    (shm-cnt-b    : :object)
    (shm-bytes-b  : :object)
+   (oh-sess      :? offheap-peer-session)
+   (oh-cnt-b     : :object)
    (closed-b     : AtomicFxBox))
   final: #t)
 
@@ -619,6 +633,9 @@
         sid ring (or audit-0ulp? (cluster-worker-linear-0ulp? dw))
         (make-fx-counter 0) (make-fx-counter 0)
         (make-fx-counter 0) (make-fx-counter 0)
+        (let ((os (cluster-peer-offheap-session cs d-did)))
+          (and (offheap-peer-session? os) (:- os offheap-peer-session)))
+        (make-fx-counter 0)
         (make-atomic-fxbox 0)))))
 
 ;; Lossless transport selection (`ActorShmHandoffAndSimdDigestSafety.lean` Thm 4):
@@ -631,25 +648,24 @@
   => :boolean
   (if (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
     #f
-    (let* ((blen (u8vector-length raw-bytes))
-           (ring ds.shm-ring)
-           (sent-shm?
-            (and ring (fx<= blen (shm-slab-ring-slot-bytes ring))
-                 (with-catch (lambda (_) #f)
-                   (lambda ()
-                     (and (shm-ring-publish-and-notify!
-                            ring ds.ehost ds.d-did ds.kv-aname raw-bytes
-                            stream-id: ds.stream-id block-idx: block-idx
-                            audit-0ulp?: ds.audit-0ulp?)
-                          #t))))))
-      (if sent-shm?
-        (begin (fx-counter-add! ds.shm-cnt-b 1) (fx-counter-add! ds.shm-bytes-b blen))
-        (ensemble-host-send-raw-slab!
-          ds.ehost ds.d-did ds.kv-aname "delta-kv" ds.stream-id block-idx raw-bytes
-          zero-copy?: zero-copy?))
-      (fx-counter-add! ds.sent-cnt-b 1)
-      (fx-counter-add! ds.sent-bytes-b blen)
-      #t)))
+    (let* ((blen (u8vector-length raw-bytes)) (ring ds.shm-ring) (osess ds.oh-sess)
+           (tier (offheap-select-transport-tier
+                   (and ring (fx<= blen (shm-slab-ring-slot-bytes ring)))
+                   (and osess (fx<= blen (shm-slab-ring-slot-bytes (offheap-session-src-ring osess))))
+                   (and osess (offheap-session-aead? osess)) #t #t blen 1))
+           (sent-shm? (and (eq? tier 'shm-batch)
+                           (with-catch (lambda (_) #f)
+                             (lambda () (and (shm-ring-publish-and-notify! (:- ring shm-slab-ring) ds.ehost ds.d-did ds.kv-aname raw-bytes
+                                               stream-id: ds.stream-id block-idx: block-idx audit-0ulp?: ds.audit-0ulp?) #t)))))
+           (sent-oh?  (and (not sent-shm?) (eq? tier 'offheap-aead) osess
+                           (with-catch (lambda (_) #f)
+                             (lambda () (offheap-session-send-u8! (:- osess offheap-peer-session) raw-bytes
+                                          stream-id: ds.stream-id block-idx: block-idx))))))
+      (cond
+       (sent-shm? (fx-counter-add! ds.shm-cnt-b 1) (fx-counter-add! ds.shm-bytes-b blen))
+       (sent-oh?  (fx-counter-add! ds.oh-cnt-b 1))
+       (else (ensemble-host-send-raw-slab! ds.ehost ds.d-did ds.kv-aname "delta-kv" ds.stream-id block-idx raw-bytes zero-copy?: zero-copy?)))
+      (fx-counter-add! ds.sent-cnt-b 1) (fx-counter-add! ds.sent-bytes-b blen) #t)))
 
 ;; Literal zero-byte-copy publish for an already-resident off-heap `MAP_SHARED` slot.
 (def (pd-delta-stream-push-shm-raw! (ds : pd-delta-stream) (slot-idx : :fixnum) epoch
@@ -668,12 +684,16 @@
 
 (def (pd-delta-stream-count (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.sent-cnt-b))
 (def (pd-delta-stream-shm-count (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.shm-cnt-b))
+(def (pd-delta-stream-offheap-count (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.oh-cnt-b))
 (def (pd-delta-stream-bytes (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.sent-bytes-b))
 (def (pd-delta-stream-transport (ds : pd-delta-stream)) => :symbol
   (let ((tot (fx-counter-ref ds.sent-cnt-b))
-        (shm (fx-counter-ref ds.shm-cnt-b)))
+        (shm (fx-counter-ref ds.shm-cnt-b))
+        (oh  (fx-counter-ref ds.oh-cnt-b)))
     (cond ((and (fx> tot 0) (fx= shm tot)) 'shm-zero-copy)
+          ((and (fx> tot 0) (fx= oh tot))  'offheap-aead-zero-gc)
           ((fx> shm 0) 'hybrid-shm-mtls)
+          ((fx> oh 0)  'hybrid-offheap-mtls)
           (else 'mtls-raw-slab))))
 
 (def (pd-delta-stream-descriptor (ds : pd-delta-stream) (base-desc : :list)) => :list

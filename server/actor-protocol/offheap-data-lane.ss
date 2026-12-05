@@ -18,6 +18,11 @@
 
 (export offheap-aead-available?
         offheap-aead-version-num
+        offheap-hkdf-selftest?
+        offheap-random-bytes
+        offheap-hkdf-sha256
+        offheap-derive-session-key
+        offheap-select-transport-tier
         make-offheap-session-key
         offheap-data-server
         offheap-data-server?
@@ -39,6 +44,49 @@
 
 (def (offheap-aead-version-num)
   (c-kont-oh-aead-version-num))
+
+(def (offheap-hkdf-selftest?) => :boolean
+  (fx= (c-kont-oh-hkdf-selftest) 1))
+
+(def (offheap-random-bytes (len : :fixnum)) => :u8vector
+  (when (fx< len 0) (error "negative random length" len))
+  (let ((out (make-u8vector len)))
+    (unless (fx= (c-kont-oh-random-bytes out len) 1)
+      (error "kont_oh_random_bytes failed" len))
+    out))
+
+(def (offheap-hkdf-sha256 (salt : :u8vector) (ikm : :u8vector)
+                          (info : :u8vector) (okm-len : :fixnum)) => :u8vector
+  (let ((okm (make-u8vector okm-len)))
+    (unless (fx= (c-kont-oh-hkdf-sha256 salt ikm info okm okm-len) 1)
+      (error "kont_oh_hkdf_sha256 failed" okm-len))
+    okm))
+
+;; Derive domain-separated 32-byte AES-256-GCM key bound to DIDs, nonces & rekey epoch.
+(def (offheap-derive-session-key (shared-secret : :u8vector) rekey-epoch
+                                 (client-did : :string) (server-did : :string)
+                                 (client-nonce : :u8vector) (server-nonce : :u8vector))
+  => :u8vector
+  (let ((k (make-u8vector 32)))
+    (unless (fx= (c-kont-oh-derive-session-key shared-secret rekey-epoch
+                                               client-did server-did
+                                               client-nonce server-nonce k) 1)
+      (error "kont_oh_derive_session_key failed" rekey-epoch client-did server-did))
+    k))
+
+;; CBMC-verified 3-tier transport selector (`SHM > H8 AEAD > Bit-31 mTLS`).
+(def (offheap-select-transport-tier (shm-ok? : :boolean) (oh-ok? : :boolean)
+                                    (oh-aead? : :boolean) (mtls-ok? : :boolean)
+                                    (require-aead? : :boolean) (payload-bytes : :fixnum)
+                                    (slab-count : :fixnum := 1)) => :symbol
+  (let ((code (c-kont-oh-select-tier (if shm-ok? 1 0) (if oh-ok? 1 0)
+                                     (if oh-aead? 1 0) (if mtls-ok? 1 0)
+                                     (if require-aead? 1 0) payload-bytes slab-count)))
+    (cond ((fx= code 1) 'shm-batch)
+          ((fx= code 2) 'offheap-aead)
+          ((fx= code 3) 'mtls-bit31)
+          ((fx= code 4) 'offheap-raw)
+          (else 'reject-no-aead))))
 
 ;; Generate a deterministic/seeded 32-byte test key or wrap caller-supplied 32B key.
 (def (make-offheap-session-key (seed : :fixnum := #x5a)) => :u8vector

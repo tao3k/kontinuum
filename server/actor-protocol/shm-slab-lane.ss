@@ -48,6 +48,11 @@
         shm-ring-seal-raw-batch-and-notify!
         shm-ring-fill-batch-and-notify!
         shm-ring-consume-batch!
+        shm-ring-fill-seal-batch-par!
+        shm-ring-fill-batch-par-and-notify!
+        shm-ring-consume-batch-par!
+        shm-ring-copy-from-addr-seal!
+        shm-ring-copy-to-addr!
         shm-ring-try-pin!
         shm-ring-unpin!
         shm-ring-try-recycle!
@@ -301,6 +306,64 @@
                                   (shm-batch-u64 batch) (if audit? 1 0)
                                   (if rec? +shm-unpin-recycle+ +shm-unpin-only+))
         :fixnum)))
+
+;; --- Lever H5b-par: Persistent Multi-Core Parallel Batch Fill / Audit0ULP ---
+
+(def (shm-ring-fill-seal-batch-par! (r : shm-slab-ring) (count : :fixnum)
+                                    (seed-base : :fixnum) (byte-len : :fixnum)
+                                    stream-id: (stream-id : :fixnum := 0)
+                                    base-block-idx: (b0 : :fixnum := 0)
+                                    audit-0ulp?: (audit? : :boolean := #t)
+                                    workers: (workers : :fixnum := 4)
+                                    out-u64: (out-opt :? :t := #f))
+  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
+    (and (fx= (c-kont-shm-fill-batch-par (%assert-open-ring r) count seed-base byte-len
+                                         stream-id b0 (if audit? 1 0) workers out) 1)
+         out)))
+
+(def (shm-ring-fill-batch-par-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
+                                          (peer-did : :string) (actor-name : :string)
+                                          (count : :fixnum) (seed-base : :fixnum) (byte-len : :fixnum)
+                                          stream-id: (stream-id : :fixnum := 0)
+                                          base-block-idx: (b0 : :fixnum := 0)
+                                          audit-0ulp?: (audit? : :boolean := #t)
+                                          workers: (workers : :fixnum := 4)
+                                          out-u64: (out-opt :? :t := #f))
+  (let ((out (shm-ring-fill-seal-batch-par! r count seed-base byte-len stream-id: stream-id
+                                            base-block-idx: b0 audit-0ulp?: audit?
+                                            workers: workers out-u64: out-opt)))
+    (when out
+      (ensemble-host-send-fast-rpc!
+        ehost peer-did
+        (encode-fast-rpc-shm-desc-batch actor-name r.region-id stream-id count out)))
+    out))
+
+(def (shm-ring-consume-batch-par! (r : shm-slab-ring) (batch : :vector)
+                                  audit-0ulp?: (audit? : :boolean := #t)
+                                  auto-recycle?: (rec? : :boolean := #t)
+                                  workers: (workers : :fixnum := 4)) => :fixnum
+  (if (not (fx= (shm-batch-region-id batch) r.region-id))
+    0
+    (:- (c-kont-shm-consume-batch-par (%assert-open-ring r) (shm-batch-count batch)
+                                      (shm-batch-u64 batch) (if audit? 1 0)
+                                      (if rec? +shm-unpin-recycle+ +shm-unpin-only+) workers)
+        :fixnum)))
+
+;; Direct off-heap raw address copy (0 B Gambit GC heap) for expert / KV bridge.
+(def (shm-ring-copy-from-addr-seal! (r : shm-slab-ring) (slot-idx : :fixnum) epoch
+                                    src-addr (len : :fixnum)
+                                    stream-id: (stream-id : :fixnum := 0)
+                                    block-idx: (block-idx : :fixnum := 0)
+                                    audit-0ulp?: (audit? : :boolean := #t)
+                                    scratch: (scratch :? :t := #f))
+  (let ((out (or scratch (make-u64vector 1))))
+    (and (fx= (c-kont-shm-copy-from-addr-seal (%assert-open-ring r) slot-idx epoch src-addr len
+                                              stream-id block-idx (if audit? 1 0) out) 1)
+         (u64vector-ref out 0))))
+
+(def (shm-ring-copy-to-addr! (r : shm-slab-ring) (slot-idx : :fixnum) epoch
+                             dst-addr (max-len : :fixnum)) => :fixnum
+  (:- (c-kont-shm-copy-to-addr (%assert-open-ring r) slot-idx epoch dst-addr max-len) :fixnum))
 
 (def (shm-ring-try-pin! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch) => :boolean
   (fx= (c-kont-shm-ring-try-pin (%assert-open-ring r) slot-idx want-epoch) 1))

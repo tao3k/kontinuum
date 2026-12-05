@@ -542,6 +542,34 @@ the physical ceiling that no actor protocol reduces single-token DRAM reads
 - *Wave D5*: P/D =PrefillActor -> DecodeActor= =Delta-KV= handoff + 4D =Stock=
   credit backpressure + =TimeoutHomeTakeover= recovery.
 
+** 3.10 Zero-Copy Off-Heap Actor Transport Fabric & Session Security (Binding Reference -> ADR-0075)
+
+The live transport implementation fulfilling =REQ-ANIP-2= and =REQ-ANIP-6= across
+the flagship matrix (=Qwen4-35B-A3B=, =Gemma-4-26B-A4B-it=, =Gemma-4-31B-it=) is
+governed by
+[[file:adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]]
+and mechanized in
+[[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
+(=package KontinuumActorOffheapFabricProtocols=, =REQ-AOFP-1..8=, *20 executable
+witnesses*, =Audit() = true=):
+- *Control plane*: 3-way disjoint 2-bit wire header + Bit-30 zero-serde Fast-RPC
+  opcodes =1..11= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
+  437.3K peak fps*, =7.4x= wire shrink vs =:std/actor/serde=).
+- *Tier 0 (Same-Host)*: 4096B-aligned =MAP_SHARED= POSIX SHM ring v2 with 4-lane
+  hardware =CRC32C-64= =Audit0ULP= (legacy =FNV-1a= removed), unified *4-domain
+  QSBR* (CPU + Metal =gpu_fence_epoch= + =min_parked_epoch= + =shmPins == 0=),
+  batched opcode =10= (*158.6 med / 170.8 peak GB/s*, =7,292 B= / =64 MiB= =
+  =9,203x= cut), and persistent multi-core batch pool (*31.6 med / 31.9 peak GB/s*
+  =fill+2xhash= = =95.8 GB/s= 3-pass idle).
+- *Tier 1 (Cross-Host Bulk =>= 16 KiB=)*: direct C11 pthread TCP + OpenSSL 3
+  =AES-256-GCM= lanes (*0 B* Gambit GC heap; *6.0--6.4 med / 8.0 peak GB/s*
+  encrypted, *9.2 med / 10.1 peak GB/s* raw, =96/96 gc=0=), isolated single-image
+  =RTLD_NOW | RTLD_LOCAL= loader (=RTLD_DEFAULT= forbidden, =dladdr.dli_fbase=
+  homogeneity, NIST SP 800-38D TC14 KAT), POSIX =EINTR=-safe =connect_all=, and
+  1-RTT Lane-0 opcode =11= RFC 5869 =HKDF-SHA256= negotiation (*1.2 ms* rekey).
+- *Tier 2 (Small =< 16 KiB= / Fallback)*: pooled striped Bit-31 mTLS (strictly
+  no plaintext downgrade when =requireAead == true=).
+
 * 4. Execution Plan & Anti-Cheat Verification Gates
 
 Every phase enforces =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=,

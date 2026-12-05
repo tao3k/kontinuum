@@ -32,6 +32,7 @@
         +frpc-op-reply-ok+
         +frpc-op-reply-err+
         +frpc-op-shm-slab-desc-batch+
+        +frpc-op-offheap-lane-hello+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -64,10 +65,17 @@
         encode-fast-rpc-reply-ok
         encode-fast-rpc-reply-err
         encode-fast-rpc-shm-desc-batch
+        encode-fast-rpc-offheap-hello
         shm-batch-region-id
         shm-batch-stream-id
         shm-batch-count
         shm-batch-u64
+        oh-hello-epoch
+        oh-hello-flags
+        oh-hello-n-lanes
+        oh-hello-nonce
+        oh-hello-ports
+        oh-hello-host
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -81,6 +89,7 @@
 (def +frpc-op-reply-ok+          8)
 (def +frpc-op-reply-err+         9)
 (def +frpc-op-shm-slab-desc-batch+ 10) ;; H10a: compact 28 B/slot batched SHM descriptors
+(def +frpc-op-offheap-lane-hello+  11) ;; H8b: Lane-0 HKDF session-key & port negotiation
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
@@ -283,6 +292,44 @@
             (lp (fx+ i 1) (fx+ p +shm-batch-entry-bytes+)))))
       (cons 'framed buf))))
 
+(def (oh-hello-epoch   (v : :vector)) (vector-ref v 0))
+(def (oh-hello-flags   (v : :vector)) => :fixnum (:- (vector-ref v 1) :fixnum))
+(def (oh-hello-n-lanes (v : :vector)) => :fixnum (:- (vector-ref v 2) :fixnum))
+(def (oh-hello-nonce   (v : :vector)) => :u8vector (:- (vector-ref v 3) :u8vector))
+(def (oh-hello-ports   (v : :vector)) => :list (:- (vector-ref v 4) :list))
+(def (oh-hello-host    (v : :vector)) => :string (:- (vector-ref v 5) :string))
+
+;; H8b: Authenticated Lane-0 session handshake frame (opcode 11):
+;;   [epoch:8][flags:2][n_lanes:2][n_ports:2][nonce:32][ports:2*n_ports][hlen:2][host_utf8]
+(def (encode-fast-rpc-offheap-hello (actor-name : :string) rekey-epoch (hflags : :fixnum)
+                                    (n-lanes : :fixnum) (nonce32 : :u8vector)
+                                    (ports : :list := '()) (host-ip : :string := "")
+                                    (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
+  (unless (fx= (u8vector-length nonce32) 32)
+    (error "offheap-hello nonce must be 32 bytes" (u8vector-length nonce32)))
+  (let* ((np (length ports))
+         (hb (string->utf8 host-ip))
+         (hl (u8vector-length hb))
+         (plen (fx+ 48 (fx+ (fx* np 2) hl))))
+    (when (or (fx> np 16) (fx> hl 255))
+      (error "offheap-hello ports/host out of bounds" np hl))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-offheap-lane-hello+ frame-flags seqno 0
+                                               actor-name plen)))
+      (write-u64-be! buf off rekey-epoch)
+      (write-u16-be! buf (fx+ off 8) hflags)
+      (write-u16-be! buf (fx+ off 10) n-lanes)
+      (write-u16-be! buf (fx+ off 12) np)
+      (subu8vector-move! nonce32 0 32 buf (fx+ off 14))
+      (let lp ((p (fx+ off 46)) (xs ports))
+        (if (null? xs)
+          (begin
+            (write-u16-be! buf p hl)
+            (when (fx> hl 0) (subu8vector-move! hb 0 hl buf (fx+ p 2))))
+          (begin
+            (write-u16-be! buf p (:- (car xs) :fixnum))
+            (lp (fx+ p 2) (cdr xs)))))
+      (cons 'framed buf))))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -388,6 +435,25 @@
                         (u64vector-set! out (fx+ k 3) (decode-u32-be buf (fx+ p 24)))
                         (lp (fx+ i 1) (fx+ p +shm-batch-entry-bytes+)))))
                   (vector rid sid cnt out))))
+             ((fx= op +frpc-op-offheap-lane-hello+)
+              (when (fx< plen 48) (error "truncated offheap-hello" plen))
+              (let* ((ep (decode-u64-be buf p-pos))
+                     (hf (decode-u16-be buf (fx+ p-pos 8)))
+                     (nl (decode-u16-be buf (fx+ p-pos 10)))
+                     (np (decode-u16-be buf (fx+ p-pos 12)))
+                     (hpos (fx+ p-pos (fx+ 46 (fx* np 2)))))
+                (when (or (fx> np 16) (fx> (fx+ hpos 2) end))
+                  (error "corrupt offheap-hello ports" np plen))
+                (let ((hl (decode-u16-be buf hpos)))
+                  (unless (fx= (fx+ hpos (fx+ 2 hl)) end)
+                    (error "corrupt offheap-hello host len" hl plen))
+                  (let ((nc (make-u8vector 32)))
+                    (subu8vector-move! buf (fx+ p-pos 14) (fx+ p-pos 46) nc 0)
+                    (let ((ports (let lp ((i 0) (p (fx+ p-pos 46)) (acc '()))
+                                   (if (fx>= i np) (reverse acc)
+                                       (lp (fx+ i 1) (fx+ p 2) (cons (decode-u16-be buf p) acc)))))
+                          (host (if (fx= hl 0) "" (utf8->string buf (fx+ hpos 2) end))))
+                      (vector ep hf nl nc ports host))))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 

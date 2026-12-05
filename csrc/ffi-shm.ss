@@ -11,7 +11,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h")
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h")
   (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
@@ -30,7 +30,13 @@
     "static int32_t kont_oh_srv_stats_shim(kont_offheap_server_t *s, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 5u) return 0; return kont_offheap_server_stats(s, ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
     "static kont_offheap_client_t* kont_oh_cli_conn_shim(const char *ip, ___SCMOBJ ports_u16, uint32_t nl, kont_shm_ring_t *r, ___SCMOBJ key_u8, int32_t use_aead, int32_t cmp_0) { if ((size_t)nl > (size_t)___U16VECTORSIZE(ports_u16)) return NULL; const uint16_t *pp = ___CAST(const uint16_t*, ___BODY_AS(ports_u16, ___tU16VECTOR)); const uint8_t *kp = ((size_t)___U8VECTORSIZE(key_u8) >= 32u) ? ___CAST(const uint8_t*, ___BODY_AS(key_u8, ___tU8VECTOR)) : NULL; return kont_offheap_client_connect(ip, pp, nl, r, kp, use_aead, cmp_0); }"
     "static int32_t kont_oh_cli_send_batch_shim(kont_offheap_client_t *c, uint32_t cnt, ___SCMOBJ in_u64, uint32_t sid, int32_t mode) { if ((size_t)cnt * 4u > (size_t)___U64VECTORSIZE(in_u64)) return 0; return kont_offheap_client_send_batch(c, cnt, ___CAST(const uint64_t*, ___BODY_AS(in_u64, ___tU64VECTOR)), sid, mode); }"
-    "static int32_t kont_oh_cli_stats_shim(kont_offheap_client_t *c, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 4u) return 0; return kont_offheap_client_stats(c, ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }")
+    "static int32_t kont_oh_cli_stats_shim(kont_offheap_client_t *c, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 4u) return 0; return kont_offheap_client_stats(c, ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
+    "static int32_t kont_oh_random_bytes_shim(___SCMOBJ out_u8, uint32_t len) { if ((size_t)len > (size_t)___U8VECTORSIZE(out_u8)) return 0; uint8_t *dp = (len > 0u) ? ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR)) : NULL; return kont_oh_random_bytes(dp, (size_t)len); }"
+    "static int32_t kont_oh_hkdf_shim(___SCMOBJ salt_u8, ___SCMOBJ ikm_u8, ___SCMOBJ info_u8, ___SCMOBJ okm_u8, uint32_t okm_len) { size_t sl = (size_t)___U8VECTORSIZE(salt_u8), il = (size_t)___U8VECTORSIZE(ikm_u8), fl = (size_t)___U8VECTORSIZE(info_u8); if ((size_t)okm_len > (size_t)___U8VECTORSIZE(okm_u8)) return 0; const uint8_t *sp = sl ? ___CAST(const uint8_t*, ___BODY_AS(salt_u8, ___tU8VECTOR)) : NULL; const uint8_t *ip = il ? ___CAST(const uint8_t*, ___BODY_AS(ikm_u8, ___tU8VECTOR)) : NULL; const uint8_t *fp = fl ? ___CAST(const uint8_t*, ___BODY_AS(info_u8, ___tU8VECTOR)) : NULL; uint8_t *op = okm_len ? ___CAST(uint8_t*, ___BODY_AS(okm_u8, ___tU8VECTOR)) : NULL; return kont_oh_hkdf_sha256(sp, sl, ip, il, fp, fl, op, (size_t)okm_len); }"
+    "static int32_t kont_oh_derive_key_shim(___SCMOBJ sec_u8, uint64_t ep, const char *cdid, const char *sdid, ___SCMOBJ nc_u8, ___SCMOBJ ns_u8, ___SCMOBJ out_u8) { if ((size_t)___U8VECTORSIZE(nc_u8) < 32u || (size_t)___U8VECTORSIZE(ns_u8) < 32u || (size_t)___U8VECTORSIZE(out_u8) < 32u) return 0; size_t sl = (size_t)___U8VECTORSIZE(sec_u8); const uint8_t *sp = sl ? ___CAST(const uint8_t*, ___BODY_AS(sec_u8, ___tU8VECTOR)) : NULL; return kont_oh_derive_session_key(sp, sl, ep, cdid, sdid, ___CAST(const uint8_t*, ___BODY_AS(nc_u8, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(ns_u8, ___tU8VECTOR)), ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR))); }"
+    "static int32_t kont_shm_fill_batch_par_shim(kont_shm_ring_t *r, uint32_t cnt, uint32_t seed, uint32_t blen, uint32_t sid, uint32_t b0, int32_t dig, uint32_t nw, ___SCMOBJ out_u64) { if ((size_t)cnt * 4u > (size_t)___U64VECTORSIZE(out_u64)) return 0; return kont_shm_ring_fill_seal_batch_par(r, cnt, seed, blen, sid, b0, dig, nw, ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
+    "static uint32_t kont_shm_consume_batch_par_shim(kont_shm_ring_t *r, uint32_t cnt, ___SCMOBJ in_u64, int32_t req0, int32_t mode, uint32_t nw) { if ((size_t)cnt * 4u > (size_t)___U64VECTORSIZE(in_u64)) return 0u; return kont_shm_ring_pin_verify_unpin_batch_par(r, cnt, ___CAST(const uint64_t*, ___BODY_AS(in_u64, ___tU64VECTOR)), req0, mode, nw); }"
+    "static int32_t kont_shm_copy_from_addr_shim(kont_shm_ring_t *r, uint32_t sl, uint64_t ep, uint64_t addr, uint32_t len, uint32_t sid, uint32_t bidx, int32_t dig, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; uint64_t d = 0ULL; int32_t ok = kont_shm_ring_copy_from_addr_seal(r, sl, ep, addr, len, sid, bidx, dig, &d); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = d; return ok; }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -76,4 +82,14 @@
     (c-kont-oh-cli-send-batch         (kont_offheap_client_t* unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_oh_cli_send_batch_shim")
     (c-kont-oh-cli-flush              (kont_offheap_client_t* unsigned-int32) int32 "kont_offheap_client_flush")
     (c-kont-oh-cli-stats              (kont_offheap_client_t* scheme-object) int32 "kont_oh_cli_stats_shim")
-    (c-kont-oh-cli-close              (kont_offheap_client_t*) void "kont_offheap_client_close")))
+    (c-kont-oh-cli-close              (kont_offheap_client_t*) void "kont_offheap_client_close")
+    ;; H8b HKDF-SHA256 session KDF, CSPRNG, 3-tier selector & H5b-par multi-core batch ops
+    (c-kont-oh-random-bytes           (scheme-object unsigned-int32) int32 "kont_oh_random_bytes_shim")
+    (c-kont-oh-hkdf-sha256            (scheme-object scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_oh_hkdf_shim")
+    (c-kont-oh-derive-session-key     (scheme-object unsigned-int64 nonnull-char-string nonnull-char-string scheme-object scheme-object scheme-object) int32 "kont_oh_derive_key_shim")
+    (c-kont-oh-hkdf-selftest          () int32 "kont_oh_hkdf_selftest")
+    (c-kont-oh-select-tier            (int32 int32 int32 int32 int32 unsigned-int32 unsigned-int32) int32 "kont_oh_select_tier")
+    (c-kont-shm-fill-batch-par        (kont_shm_ring_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 int32 unsigned-int32 scheme-object) int32 "kont_shm_fill_batch_par_shim")
+    (c-kont-shm-consume-batch-par     (kont_shm_ring_t* unsigned-int32 scheme-object int32 int32 unsigned-int32) unsigned-int32 "kont_shm_consume_batch_par_shim")
+    (c-kont-shm-copy-from-addr-seal   (kont_shm_ring_t* unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int32 int32 scheme-object) int32 "kont_shm_copy_from_addr_shim")
+    (c-kont-shm-copy-to-addr          (kont_shm_ring_t* unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int32) int32 "kont_shm_ring_copy_to_addr")))

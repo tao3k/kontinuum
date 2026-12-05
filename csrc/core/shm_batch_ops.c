@@ -1,12 +1,21 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Lever H10a: Single-FFI-crossing batch SHM slab operations
- * (`csrc/core/shm_batch_ops.c`). Zero stuck `WRITING` slots on partial acquire
- * rollback (`ActorOffheapBioAndShmBatchSafety.lean` Thm 3).
+ * Lever H10a & Lever H5b-par: Single-FFI-crossing serial & persistent
+ * multi-core parallel batch SHM slab operations + zero-GC raw address bridge
+ * (`csrc/core/shm_batch_ops.c`).
+ *
+ * Zero stuck `WRITING` slots on partial acquire rollback
+ * (`ActorOffheapBioAndShmBatchSafety.lean` Thm 3); exact contiguous zero-gap /
+ * zero-overlap slice partitioning (`ActorOffheapSessionAndParallelAuditSafety.lean`
+ * Thms 6-9, CBMC 7/7 mutants caught).
  */
 
-#include "kont_shm_offheap_io.h"
+#include "kont_offheap_session.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <string.h>
 
 static void rollback_batch(kont_shm_ring_t *ring, const uint64_t *out_4n, uint32_t m) {
     for (uint32_t j = 0u; j < m; ++j) {
@@ -112,4 +121,250 @@ uint32_t kont_shm_ring_pin_verify_unpin_batch(kont_shm_ring_t *ring, uint32_t co
         }
     }
     return ok_n;
+}
+
+/* --- Lever H5b-par: Persistent Multi-Core Batch Worker Pool (zero spawn tax) --- */
+
+#define KONT_PAR_POOL_THREADS (KONT_OH_PAR_MAX_WORKERS - 1u)
+
+typedef enum {
+    PAR_OP_FILL_SEAL = 1,
+    PAR_OP_CONSUME   = 2
+} par_op_kind_t;
+
+typedef struct {
+    pthread_mutex_t call_mu;
+    pthread_mutex_t wake_mu;
+    pthread_cond_t  wake_cv;
+    pthread_cond_t  done_cv;
+    pthread_t       threads[KONT_PAR_POOL_THREADS];
+    uint32_t        spawned;
+    uint64_t        gen;
+    uint32_t        active_workers;
+    uint32_t        pending_helpers;
+    par_op_kind_t   op;
+    kont_shm_ring_t *ring;
+    uint32_t        count;
+    uint32_t        seed_base;
+    uint32_t        byte_len;
+    uint32_t        stream_id;
+    int32_t         flag_digest;
+    int32_t         unpin_mode;
+    uint64_t       *out_4n;
+    const uint64_t *in_4n;
+    uint32_t        res_ok[KONT_OH_PAR_MAX_WORKERS];
+    int32_t         res_fail[KONT_OH_PAR_MAX_WORKERS];
+} par_batch_pool_t;
+
+static par_batch_pool_t g_par = {
+    .call_mu = PTHREAD_MUTEX_INITIALIZER,
+    .wake_mu = PTHREAD_MUTEX_INITIALIZER,
+    .wake_cv = PTHREAD_COND_INITIALIZER,
+    .done_cv = PTHREAD_COND_INITIALIZER,
+    .spawned = 0u,
+    .gen = 0ULL
+};
+
+static void par_exec_slice(uint32_t wid) {
+    uint32_t lo = 0u, hi = 0u;
+    kont_oh_par_slice_bounds(g_par.count, g_par.active_workers, wid, &lo, &hi);
+    if (g_par.op == PAR_OP_FILL_SEAL) {
+        int32_t fail = 0;
+        for (uint32_t i = lo; i < hi; ++i) {
+            uint64_t ep = g_par.out_4n[4u * i];
+            uint32_t sl = (uint32_t)(g_par.out_4n[4u * i + 1u] >> 32);
+            uint32_t bidx = (uint32_t)g_par.out_4n[4u * i + 3u];
+            uint64_t dig = 0ULL;
+            if (!kont_shm_ring_fill_pattern_and_seal(
+                    g_par.ring, sl, ep, (g_par.seed_base + i) & 0xFFu,
+                    g_par.byte_len, g_par.stream_id, bidx, g_par.flag_digest, &dig)) {
+                kont_shm_ring_abort_write(g_par.ring, sl, ep);
+                fail = 1;
+            } else {
+                g_par.out_4n[4u * i + 2u] = dig;
+            }
+        }
+        g_par.res_fail[wid] = fail;
+    } else {
+        uint32_t ok_n = 0u;
+        for (uint32_t i = lo; i < hi; ++i) {
+            uint64_t ep = g_par.in_4n[4u * i];
+            uint32_t sl = (uint32_t)(g_par.in_4n[4u * i + 1u] >> 32);
+            uint64_t dig = g_par.in_4n[4u * i + 2u];
+            if (kont_shm_ring_try_pin(g_par.ring, sl, ep)) {
+                int32_t good = g_par.flag_digest
+                                   ? kont_shm_ring_verify_digest64(g_par.ring, sl, ep, dig, 1)
+                                   : 1;
+                if (good) {
+                    ++ok_n;
+                }
+                kont_shm_ring_unpin(g_par.ring, sl,
+                                    good ? g_par.unpin_mode : KONT_SHM_UNPIN_RECYCLE);
+            }
+        }
+        g_par.res_ok[wid] = ok_n;
+    }
+}
+
+static void *par_worker_main(void *arg) {
+    uint32_t wid = (uint32_t)(uintptr_t)arg;
+    uint64_t seen_gen = 0ULL;
+    for (;;) {
+        pthread_mutex_lock(&g_par.wake_mu);
+        while (g_par.gen == seen_gen) {
+            pthread_cond_wait(&g_par.wake_cv, &g_par.wake_mu);
+        }
+        seen_gen = g_par.gen;
+        uint32_t active = g_par.active_workers;
+        pthread_mutex_unlock(&g_par.wake_mu);
+        if (wid < active) {
+            par_exec_slice(wid);
+            pthread_mutex_lock(&g_par.wake_mu);
+            if (--g_par.pending_helpers == 0u) {
+                pthread_cond_signal(&g_par.done_cv);
+            }
+            pthread_mutex_unlock(&g_par.wake_mu);
+        }
+    }
+    return NULL;
+}
+
+static uint32_t par_ensure_workers_locked(uint32_t want_workers) {
+    if (want_workers > KONT_OH_PAR_MAX_WORKERS) {
+        want_workers = KONT_OH_PAR_MAX_WORKERS;
+    }
+    uint32_t need_helpers = (want_workers > 1u) ? (want_workers - 1u) : 0u;
+    while (g_par.spawned < need_helpers) {
+        uint32_t wid = g_par.spawned + 1u;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&g_par.threads[g_par.spawned], &attr,
+                           par_worker_main, (void *)(uintptr_t)wid) != 0) {
+            pthread_attr_destroy(&attr);
+            break;
+        }
+        pthread_attr_destroy(&attr);
+        ++g_par.spawned;
+    }
+    uint32_t avail = g_par.spawned + 1u;
+    return (want_workers < avail) ? want_workers : avail;
+}
+
+static void par_dispatch_locked(uint32_t workers) {
+    pthread_mutex_lock(&g_par.wake_mu);
+    g_par.active_workers = workers;
+    g_par.pending_helpers = workers - 1u;
+    ++g_par.gen;
+    pthread_cond_broadcast(&g_par.wake_cv);
+    pthread_mutex_unlock(&g_par.wake_mu);
+
+    par_exec_slice(0u);
+
+    pthread_mutex_lock(&g_par.wake_mu);
+    while (g_par.pending_helpers > 0u) {
+        pthread_cond_wait(&g_par.done_cv, &g_par.wake_mu);
+    }
+    pthread_mutex_unlock(&g_par.wake_mu);
+}
+
+int32_t kont_shm_ring_fill_seal_batch_par(kont_shm_ring_t *ring, uint32_t count,
+                                          uint32_t seed_base, uint32_t byte_len,
+                                          uint32_t stream_id, uint32_t base_block_idx,
+                                          int32_t compute_digest, uint32_t n_workers,
+                                          uint64_t *out_4n) {
+    if (!kont_oh_par_should_fanout(count, byte_len, n_workers)) {
+        return kont_shm_ring_fill_seal_batch(ring, count, seed_base, byte_len,
+                                             stream_id, base_block_idx, compute_digest, out_4n);
+    }
+    if (!ring || !out_4n || count == 0u || count > KONT_SHM_MAX_BATCH ||
+        byte_len > kont_shm_ring_slot_bytes(ring)) {
+        return 0;
+    }
+    for (uint32_t i = 0u; i < count; ++i) {
+        uint32_t sl = 0u;
+        uint64_t ep = 0ULL;
+        if (!kont_shm_ring_acquire_write(ring, &sl, &ep)) {
+            rollback_batch(ring, out_4n, i);
+            return 0;
+        }
+        out_4n[4u * i] = ep;
+        out_4n[4u * i + 1u] = (((uint64_t)sl) << 32) | (uint64_t)byte_len;
+        out_4n[4u * i + 2u] = 0ULL;
+        out_4n[4u * i + 3u] = (uint64_t)(base_block_idx + i);
+    }
+    uint32_t w = (n_workers > count) ? count : n_workers;
+    pthread_mutex_lock(&g_par.call_mu);
+    w = par_ensure_workers_locked(w);
+    g_par.op = PAR_OP_FILL_SEAL;
+    g_par.ring = ring;
+    g_par.count = count;
+    g_par.seed_base = seed_base;
+    g_par.byte_len = byte_len;
+    g_par.stream_id = stream_id;
+    g_par.flag_digest = compute_digest;
+    g_par.out_4n = out_4n;
+    par_dispatch_locked(w);
+    int32_t any_fail = 0;
+    for (uint32_t i = 0u; i < w; ++i) {
+        if (g_par.res_fail[i]) any_fail = 1;
+    }
+    pthread_mutex_unlock(&g_par.call_mu);
+    return any_fail ? 0 : 1;
+}
+
+uint32_t kont_shm_ring_pin_verify_unpin_batch_par(kont_shm_ring_t *ring, uint32_t count,
+                                                  const uint64_t *in_4n, int32_t require_0ulp,
+                                                  int32_t unpin_mode, uint32_t n_workers) {
+    if (!ring || !in_4n || count == 0u || count > KONT_SHM_MAX_BATCH) {
+        return 0u;
+    }
+    uint32_t sample_len = (uint32_t)(in_4n[1] & 0xFFFFFFFFULL);
+    if (!require_0ulp || !kont_oh_par_should_fanout(count, sample_len, n_workers)) {
+        return kont_shm_ring_pin_verify_unpin_batch(ring, count, in_4n, require_0ulp, unpin_mode);
+    }
+    uint32_t w = (n_workers > count) ? count : n_workers;
+    pthread_mutex_lock(&g_par.call_mu);
+    w = par_ensure_workers_locked(w);
+    g_par.op = PAR_OP_CONSUME;
+    g_par.ring = ring;
+    g_par.count = count;
+    g_par.flag_digest = require_0ulp;
+    g_par.unpin_mode = unpin_mode;
+    g_par.in_4n = in_4n;
+    par_dispatch_locked(w);
+    uint32_t total = 0u;
+    for (uint32_t i = 0u; i < w; ++i) {
+        total += g_par.res_ok[i];
+    }
+    pthread_mutex_unlock(&g_par.call_mu);
+    return total;
+}
+
+/* --- Direct Off-Heap Raw Address Copy Helpers (0 B Gambit GC heap!) --- */
+
+int32_t kont_shm_ring_copy_from_addr_seal(kont_shm_ring_t *ring, uint32_t slot_idx,
+                                          uint64_t epoch, uint64_t src_addr,
+                                          uint32_t len, uint32_t stream_id,
+                                          uint32_t block_idx, int32_t compute_digest,
+                                          uint64_t *out_digest64) {
+    if (!ring || (len > 0u && src_addr == 0ULL)) {
+        return 0;
+    }
+    const uint8_t *sp = (len > 0u) ? (const uint8_t *)(uintptr_t)src_addr : NULL;
+    return kont_shm_ring_write_and_seal(ring, slot_idx, epoch, sp, len,
+                                        stream_id, block_idx, compute_digest, out_digest64);
+}
+
+int32_t kont_shm_ring_copy_to_addr(kont_shm_ring_t *ring, uint32_t slot_idx,
+                                   uint64_t epoch, uint64_t dst_addr, uint32_t max_len) {
+    if (!ring || (max_len > 0u && dst_addr == 0ULL)) {
+        return -1;
+    }
+    uint8_t *dp = (max_len > 0u) ? (uint8_t *)(uintptr_t)dst_addr : NULL;
+    uint32_t got = 0u;
+    if (!kont_shm_ring_read_copy(ring, slot_idx, epoch, dp, max_len, &got)) {
+        return -1;
+    }
+    return (int32_t)got;
 }

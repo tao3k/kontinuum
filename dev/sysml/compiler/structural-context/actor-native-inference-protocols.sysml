@@ -39,7 +39,13 @@ package KontinuumActorNativeInferenceProtocols {
              * `:std/actor` envelopes over `:std/ensemble/network` (DID+UCAN+mTLS)
              * with zero JSON/HTTP hops, decentralized wait-free prefix affinity
              * tables (`ConcurrentTable`), and control/data plane separation
-             * (`PortableCheckpointDescriptor` vs Delta-KV block stream). */
+             * (`PortableCheckpointDescriptor` vs Delta-KV block stream).
+             * Extended for 3-way disjoint wire framing (Bit-30 Fast-RPC opcodes
+             * 1..11, Bit-31 raw slabs), batched POSIX `MAP_SHARED` SHM, direct C11
+             * off-heap AES-256-GCM + RFC 5869 HKDF-SHA256 data lanes, single-image
+             * OpenSSL 3 ABI provenance, and persistent multi-core Audit0ULP in
+             * `KontinuumActorOffheapFabricProtocols` (`actor-offheap-fabric-protocols.sysml`,
+             * ADR-0075). */
     }
 
     requirement <'REQ-ANIP-3'> streamingFirstWinnerKillAndCalm : 'KontinuumInvariant' {
