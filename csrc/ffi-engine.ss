@@ -379,7 +379,10 @@
     (c-kont-model-lazy-sync-hot-pool     (kont_model_t*) int32 "kont_model_lazy_sync_hot_pool")
     (c-kont-model-lazy-hot-pool-verify-0ulp (kont_model_t*) int32 "kont_model_lazy_hot_pool_verify_0ulp")
     ;; Phase 20: Host-Coexistence Safe Overclock Headroom Calculator
-    (c-kont-lazy-host-safe-headroom      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32) unsigned-int64 "kont_lazy_host_safe_headroom")))
+    (c-kont-lazy-host-safe-headroom      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32) unsigned-int64 "kont_lazy_host_safe_headroom")
+    ;; Phase 21: Cluster Host-Yield Offload Gate & Federated Safe Overclock Pool
+    (c-kont-lazy-cluster-peer-can-accept-offload (unsigned-int64 unsigned-int32 unsigned-int64) int32 "kont_lazy_cluster_peer_can_accept_offload")
+    (c-kont-lazy-cluster-total-safe-headroom     (unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_total_safe_headroom")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

@@ -190,6 +190,16 @@ int main(void) {
     kont_lazy_rebalance_lane_weights(0u, 0u, 0u, 0u, pcts);
     assert(pcts[0] + pcts[1] + pcts[2] + pcts[3] == 100u);
 
+    /* Phase 21: Cluster Host-Yield Offload Gate & Federated Safe Overclock Pool. */
+    assert(kont_lazy_peer_can_accept_offload(20ULL, 0u, 4ULL) == 1);
+    assert(kont_lazy_peer_can_accept_offload(20ULL, 1u, 4ULL) == 0);
+    assert(kont_lazy_peer_can_accept_offload(20ULL, 2u, 4ULL) == 0);
+    assert(kont_lazy_peer_can_accept_offload(3ULL,  0u, 4ULL) == 0);
+    assert(kont_lazy_peer_can_accept_offload(20ULL, 0u, 0ULL) == 0);
+    assert(kont_lazy_cluster_safe_headroom(0ULL, 20ULL) == 20ULL);
+    assert(kont_lazy_cluster_safe_headroom(18ULL, 20ULL) == 38ULL);
+    assert(kont_lazy_cluster_safe_headroom(UINT64_MAX - 5ULL, 10ULL) == UINT64_MAX);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }

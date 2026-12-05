@@ -718,3 +718,14 @@ uint64_t kont_lazy_host_safe_headroom(uint64_t usable_bytes,
     return kont_lazy_compute_host_safe_headroom(
         usable_bytes, floor_bytes, host_avail_bytes, host_reserve_bytes, vm_pressure_level);
 }
+
+int32_t kont_lazy_cluster_peer_can_accept_offload(uint64_t peer_safe_headroom,
+                                                  uint32_t peer_vm_pressure,
+                                                  uint64_t expert_bytes) {
+    return kont_lazy_peer_can_accept_offload(peer_safe_headroom, peer_vm_pressure, expert_bytes);
+}
+
+uint64_t kont_lazy_cluster_total_safe_headroom(uint64_t local_safe_headroom,
+                                               uint64_t peer_safe_headroom) {
+    return kont_lazy_cluster_safe_headroom(local_safe_headroom, peer_safe_headroom);
+}

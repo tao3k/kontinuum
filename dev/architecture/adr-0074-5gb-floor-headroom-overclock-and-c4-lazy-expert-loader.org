@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=16/16= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=18/18= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -178,6 +178,8 @@ orthogonal formal engines:
      14. =host_coexistence_headroom_safety=
      15. =four_lane_rebalance_budget_conservation=
      16. =ascent_causal_trigger_safety_and_retraction_evict=
+     17. =cluster_host_yield_offload_safety=
+     18. =cluster_overclock_pool_strict_dominance=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -225,6 +227,14 @@ orthogonal formal engines:
     =kont_hw_vm_pressure_level= + Inner Loop 4-Lane marginal-return rebalancer
     + =CausalAscentGovernorProto.=; thin re-export facade in
     [[file:../../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]])
+  - [[file:../../runtime/residency/cluster-overclock-planner.ss][runtime/residency/cluster-overclock-planner.ss]] (Phase 21 pure runtime
+    =:gerbil-ascent= Semi-Naive Datalog cluster host-yield offload planner &
+    federated unified-memory overclock pool; Lean 4 Theorems 17–18, zero
+    =server/= dependency)
+  - [[file:../../server/actor-protocol/residency-mesh-bridge.ss][server/actor-protocol/residency-mesh-bridge.ss]] (Phase 21 actor-protocol
+    bridge wiring =CausalAscentGovernorProto.= + =cluster-overclock-planner= to
+    live Bit-30 =EXPERT_HINT= [[file:../../server/actor-protocol/expert-mesh-directory.ss][expert-mesh-directory.ss]] with anti-negative-ROI
+    warm peer pulls and host-yield =EXPORTED_WARM= peer offload)
 - *End-to-End Verification Suites*:
   - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
     (pure native prototype diamond C4 load/unload order, emergent floor scaling
@@ -241,3 +251,8 @@ orthogonal formal engines:
     (Phase 20 Three-Cadence Control Loop end-to-end verification across
     standalone =runtime/temporal-causality=, =runtime/evolution=, and
     =runtime/residency= modules).
+  - [[file:../../t/integration/server/cluster-residency-mesh-overclock-test.ss][t/integration/server/cluster-residency-mesh-overclock-test.ss]]
+    (Phase 21 Cluster Host-Yield Offload, Federated Unified-Memory Overclock
+    Pool, =expert-mesh-directory= Bit-30 6-state sync, anti-negative-ROI pull
+    guard, and live Apple Metal =B=1 == B=4= 0-ULP parity across cluster yield,
+    offload, and warm-peer rebound).

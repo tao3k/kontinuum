@@ -394,6 +394,27 @@ uint64_t kont_lazy_host_safe_headroom(uint64_t usable_bytes,
                                       uint64_t host_reserve_bytes,
                                       uint32_t vm_pressure_level);
 
+/* Phase 21: Cluster Host-Yield Offload Gate & Federated Safe Overclock Pool (CBMC-verified). */
+static inline int32_t kont_lazy_peer_can_accept_offload(uint64_t peer_safe_headroom,
+                                                        uint32_t peer_vm_pressure,
+                                                        uint64_t expert_bytes) {
+    return (peer_vm_pressure == 0u && expert_bytes > 0ULL && peer_safe_headroom >= expert_bytes)
+               ? 1
+               : 0;
+}
+
+static inline uint64_t kont_lazy_cluster_safe_headroom(uint64_t local_safe_headroom,
+                                                       uint64_t peer_safe_headroom) {
+    if (local_safe_headroom > UINT64_MAX - peer_safe_headroom) return UINT64_MAX;
+    return local_safe_headroom + peer_safe_headroom;
+}
+
+int32_t  kont_lazy_cluster_peer_can_accept_offload(uint64_t peer_safe_headroom,
+                                                   uint32_t peer_vm_pressure,
+                                                   uint64_t expert_bytes);
+uint64_t kont_lazy_cluster_total_safe_headroom(uint64_t local_safe_headroom,
+                                               uint64_t peer_safe_headroom);
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,

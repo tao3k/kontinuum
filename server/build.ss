@@ -13,6 +13,7 @@
         "actor-protocol/cluster-router"
         "actor-protocol/shm-slab-lane"
         "actor-protocol/expert-mesh-directory"
+        "actor-protocol/residency-mesh-bridge"
         "causal-dispatch"
         "smp-quant"
         "c4-lazy-expert-loader")))

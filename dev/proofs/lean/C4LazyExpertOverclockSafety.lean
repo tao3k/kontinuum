@@ -367,4 +367,52 @@ theorem ascent_causal_trigger_safety_and_retraction_evict
     rcases h with rfl | rfl | rfl <;> cases isNode <;> simp
   · rfl
 
+/-- Phase 21: Peer Host-Safe Offload Admission Gate (`peerPressure = 0`, `expertBytes > 0`, fits `peerSafeHeadroom`). -/
+def peerCanAcceptOffload (peerSafeHeadroom peerPressure expertBytes : Nat) : Bool :=
+  decide (peerPressure = 0 ∧ 0 < expertBytes ∧ expertBytes ≤ peerSafeHeadroom)
+
+/-- Phase 21: Federated Cluster Unified-Memory Safe Overclock Pool (`H_cluster = H_local + H_peer`). -/
+def clusterSafeHeadroom (localSafeHeadroom peerSafeHeadroom : Nat) : Nat :=
+  localSafeHeadroom + peerSafeHeadroom
+
+/-- Theorem 17 (Cluster Host-Yield Expert Offload Safety):
+    Offloading a locally yielding expert (`ascentSafeEvict = true`) to a healthy peer
+    (`peerCanAcceptOffload = true`) NEVER offloads local `AnchorFloor`, `must_pin`, or
+    `causal_active` experts, guarantees the target peer has zero OS pressure (`pB = 0`),
+    and strictly preserves Peer B's `usableB - floorB` and `hostReserveB` budgets. -/
+theorem cluster_host_yield_offload_safety
+    (isNode isFloor isPinned isCausalActive : Bool)
+    (uB fB availB resB pB expertBytes : Nat)
+    (hEvict : ascentSafeEvict isNode isFloor isPinned isCausalActive = true)
+    (hAccept : peerCanAcceptOffload (hostSafeHeadroom uB fB availB resB pB) pB expertBytes = true) :
+    (isFloor = false ∧ isPinned = false ∧ isCausalActive = false) ∧
+    (pB = 0 ∧ expertBytes ≤ uB - fB ∧ expertBytes ≤ availB - resB) := by
+  unfold ascentSafeEvict peerCanAcceptOffload at *
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hEvict hAccept
+  rcases hEvict with ⟨⟨⟨_, hF⟩, hP⟩, hC⟩
+  rcases hAccept with ⟨hp0, _, hFit⟩
+  have hPeerBounds := host_coexistence_headroom_safety uB fB availB resB pB
+  rcases hPeerBounds with ⟨hB1, hB2, _⟩
+  exact ⟨⟨hF, hP, hC⟩, ⟨hp0, Nat.le_trans hFit hB1, Nat.le_trans hFit hB2⟩⟩
+
+/-- Theorem 18 (Federated Cluster Overclock Pool Strict Dominance Under Local Yield):
+    1. Whenever any healthy peer offers `peerSafe > 0`, federated cluster overclock headroom
+       strictly dominates local headroom (`H_local + H_peer > H_local`).
+    2. Even when local Node A hits critical OS pressure (`pA >= 2`, forcing local `H_safe = 0`),
+       federated cluster safe headroom remains strictly positive (`= peerSafe > 0`). -/
+theorem cluster_overclock_pool_strict_dominance
+    (uA fA availA resA pA peerSafe : Nat)
+    (hPeerPos : 0 < peerSafe) :
+    clusterSafeHeadroom (hostSafeHeadroom uA fA availA resA pA) peerSafe >
+      hostSafeHeadroom uA fA availA resA pA ∧
+    (pA ≥ 2 →
+      clusterSafeHeadroom (hostSafeHeadroom uA fA availA resA pA) peerSafe = peerSafe) := by
+  unfold clusterSafeHeadroom
+  constructor
+  · omega
+  · intro hCrit
+    have hLocalZero : hostSafeHeadroom uA fA availA resA pA = 0 :=
+      (host_coexistence_headroom_safety uA fA availA resA pA).2.2 hCrit
+    omega
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

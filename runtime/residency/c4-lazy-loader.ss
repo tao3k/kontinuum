@@ -83,6 +83,8 @@
         c4-lazy-handle-complete-drain!
         c4-lazy-handle-node-state
         c4-lazy-handle-node-rank
+        c4-lazy-handle-node-coords
+        c4-lazy-handle-node-floor?
         c4-lazy-handle-mmap-offset
         c4-lazy-handle-segment-count
         c4-lazy-handle-segment-offset
@@ -353,6 +355,14 @@
 
 (def (c4-lazy-handle-node-rank (h : c4-lazy-handle) (id : :symbol)) => :fixnum
   (:- (lazy-word-c4-rank (%slot-word h id)) :fixnum))
+
+(def (c4-lazy-handle-node-coords (h : c4-lazy-handle) (id : :symbol))
+  (let ((sp (%lookup-spec h id)))
+    (cons (list-ref sp 1) (list-ref sp 2))))
+
+(def (c4-lazy-handle-node-floor? (h : c4-lazy-handle) (id : :symbol)) => :boolean
+  (let ((sp (%lookup-spec h id)))
+    (if (list-ref sp 3) #t #f)))
 
 (def (c4-lazy-handle-mmap-offset (h : c4-lazy-handle) (id : :symbol)) => :integer
   (let ((sp (%lookup-spec h id)))
