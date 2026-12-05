@@ -6,14 +6,16 @@
 ;;; TX Burst Frame Coalescer, and Bit-31 Direct Raw Binary Slab Framing
 ;;; (`server/actor-protocol/wire-frame-codec.ss`).
 ;;;
-;;; Frame header layout (4-byte big-endian unsigned int32):
-;;;   - Bit 31 == 0: standard `:std/actor/serde` `Envelope` bytes (`len <= 16 MiB`).
-;;;   - Bit 31 == 1: raw zero-serde binary KV-slab / fast-lane frame:
+;;; Frame header layout (4-byte big-endian unsigned int32, 3-way disjoint bits [31:30]):
+;;;   - `00` (bits 31:30 = 0): standard `:std/actor/serde` `Envelope` (`len <= 16 MiB`).
+;;;   - `01` (bit 30 = 1, `#x40000000`): typed binary fast-lane control RPC (`fast-rpc-codec.ss`).
+;;;   - `10` (bit 31 = 1, `#x80000000`): raw zero-serde binary KV-slab frame:
 ;;;       `[2B actor-len][2B tag-len][4B stream-id][4B block-idx][actor-utf8][tag-utf8][raw-bytes]`
 ;;;     Legacy two-copy `(cons 'raw ...)` / `encode-raw-slab-body` /
 ;;;     `decode-raw-slab-body` paths have been removed.
-;;; Grounded in `ActorWireCoalescingAndOverlapSafety.lean` and
-;;; `ActorZeroGcPoolAndStripedMeshSafety.lean`.
+;;; Grounded in `ActorWireCoalescingAndOverlapSafety.lean`,
+;;; `ActorZeroGcPoolAndStripedMeshSafety.lean`, and
+;;; `ActorFastRpcAndShmArenaSafety.lean`.
 
 (import :std/io
         :std/string/utf8
@@ -21,6 +23,7 @@
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
 
 (export max-wire-frame-bytes
+        +wire-fast-rpc-flag+
         +wire-raw-flag+
         +wire-len-mask+
         wire-clean-for-encode?
@@ -33,6 +36,8 @@
         decode-u16-be
         write-u32-be!
         decode-u32-be
+        write-u64-be!
+        decode-u64-be
         tx-item-framed-bytes
         coalesce-wire-payloads-into!
         recycle-tx-item!
@@ -45,9 +50,10 @@
         rx-buf-read-exact-or-eof!
         rx-read-raw-slab-direct!)
 
-(def max-wire-frame-bytes 16777216) ;; 16 MiB safety cap per frame (< 2^31)
-(def +wire-raw-flag+      #x80000000)
-(def +wire-len-mask+      #x7fffffff)
+(def max-wire-frame-bytes 16777216)  ;; 16 MiB safety cap per frame (< 2^30)
+(def +wire-fast-rpc-flag+ #x40000000) ;; bit 30 = 1, bit 31 = 0 (typed binary control RPC)
+(def +wire-raw-flag+      #x80000000) ;; bit 31 = 1, bit 30 = 0 (raw binary KV slab)
+(def +wire-len-mask+      #x3fffffff) ;; lower 30 bits payload length
 
 ;; --- Single-pass zero-allocation dotted-pair codec ---
 
@@ -146,6 +152,20 @@
          (fxarithmetic-shift-left (u8vector-ref buf (fx+ off 1)) 16)
          (fxarithmetic-shift-left (u8vector-ref buf (fx+ off 2)) 8)
          (u8vector-ref buf (fx+ off 3))))
+
+;; Unsigned 64-bit big-endian packing safe across full `[0, 2^64 - 1]` range
+;; (avoids Gambit 61-bit signed fixnum overflow for `fnv64` digests while keeping
+;; 48-bit `epoch` values unboxed fixnums with zero bignum heap allocation).
+(def (write-u64-be! (buf : :u8vector) (off : :fixnum) v) => :void
+  (write-u32-be! buf off (:- (bitwise-and (arithmetic-shift v -32) #xffffffff) :fixnum))
+  (write-u32-be! buf (fx+ off 4) (:- (bitwise-and v #xffffffff) :fixnum)))
+
+(def (decode-u64-be (buf : :u8vector) (off : :fixnum := 0))
+  (let ((hi (decode-u32-be buf off))
+        (lo (decode-u32-be buf (fx+ off 4))))
+    (if (fx= hi 0)
+      lo
+      (bitwise-ior (arithmetic-shift hi 32) lo))))
 
 ;; --- Canonical zero-legacy TX queue item variants ---
 ;;   - `:u8vector`                             -> envelope body (adds 4B len hdr, bit 31 = 0)

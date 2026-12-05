@@ -19,6 +19,7 @@
 (import :std/actor
         :std/io
         :std/net/address
+        :std/os/pid
         :std/string/utf8
         :std/sync/atomic
         :std/sync/completion
@@ -38,7 +39,9 @@
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
 (def %pass (string->utf8 "kont-zb-bench-pass"))
 (def %proto-bench "/tao3k/kontinuum/zb-bench/v1")
@@ -396,7 +399,7 @@
          (slab-sz 65536)
          (tot-mb (/ (exact->inexact (fx* n-slabs slab-sz)) 1048576.0))
          (payload (make-u8vector slab-sz #x5a)))
-    (let-values (((_ck _cc _cd c-host) (%make-host rcap rdid expire))
+    (let-values (((_ck _cc c-did c-host) (%make-host rcap rdid expire))
                  ((_wk _wc w-did w-host) (%make-host rcap rdid expire)))
       (let* ((w-ah (ensemble-host-actor-host w-host))
              (w-addr (ensemble-host-listen! w-host (InetAddress localhost4 0)))
@@ -468,12 +471,183 @@
             (with-catch void (lambda () (ensemble-host-close! c-host)))
             (with-catch void (lambda () (ensemble-host-close! w-host)))))))))
 
+(def (bench-fast-rpc-vs-serde-mtls!)
+  (let* ((expire (+ (current-time-seconds) 3600))
+         (rks (make-memory-keystore %pass))
+         (rdid (Keystore-generate-key! rks))
+         (rcap (open-capability-context ":memory:" rks))
+         (n-frames 4096))
+    (let-values (((_ck _cc c-did c-host) (%make-host rcap rdid expire))
+                 ((_wk _wc w-did w-host) (%make-host rcap rdid expire)))
+      (let* ((c-ah (ensemble-host-actor-host c-host))
+             (w-ah (ensemble-host-actor-host w-host))
+             (w-addr (ensemble-host-listen! w-host (InetAddress localhost4 0)))
+             (rdy (make-completion 'fr-rdy))
+             (serde-done (make-completion 'fr-serde))
+             (frpc-done (make-completion 'fr-bit30)))
+        (dynamic-wind void
+          (lambda ()
+            (spawn/name 'bench-frpc-sink
+              (lambda ()
+                (parameterize ((current-actor-host w-ah))
+                  (ActorHost-register! w-ah "fr-sink")
+                  (completion-try-post! rdy #t)
+                  (let lp ((ks 0) (kf 0))
+                    (let ((m (thread-receive)))
+                      (if (fast-rpc-message? m)
+                        (let ((kf1 (fx+ kf 1)))
+                          (if (fx= kf1 n-frames) (completion-try-post! frpc-done #t) (lp ks kf1)))
+                        (let ((ks1 (fx+ ks 1)))
+                          (when (fx= ks1 n-frames) (completion-try-post! serde-done #t))
+                          (lp ks1 kf))))))))
+            (completion-wait! rdy)
+            (ensemble-host-connect! c-host w-did (list w-addr))
+            ;; 1. Generic `:std/actor/serde` Envelope burst (4096 frames) in fresh thread
+            (let* ((b0 (%al (ensemble-host-stats c-host) 'bytes-sent 0))
+                   (ts0 (now-s))
+                   (th (spawn/name 'bench-serde-tx
+                         (lambda ()
+                           (parameterize ((current-actor-host c-ah))
+                             (let ((src  (Handle c-did "fr-tx"))
+                                   (dest (Handle w-did "fr-sink")))
+                               (let lp ((i 0))
+                                 (when (fx< i n-frames)
+                                   (ActorHost-send! c-ah
+                                     (Envelope source: src dest: dest
+                                               message: (vector 'step-ping i (fx* i 2) (fx* i 3))
+                                               protocol: %proto-bench continue: #f options: #f))
+                                   (lp (fx+ i 1))))))))))
+              (thread-join! th)
+              (completion-wait! serde-done)
+              (let* ((dt-serde (max 1e-6 (- (now-s) ts0)))
+                     (b-serde (- (%al (ensemble-host-stats c-host) 'bytes-sent 0) b0))
+                     ;; 2. Bit-30 Typed Binary Fast-Lane RPC burst (4096 frames)
+                     (b1 (%al (ensemble-host-stats c-host) 'bytes-sent 0))
+                     (tf0 (now-s)))
+                (let lp ((i 0))
+                  (when (fx< i n-frames)
+                    (ensemble-host-send-fast-rpc!
+                      c-host w-did (encode-fast-rpc-step-ping "fr-sink" i (fx* i 2) (fx* i 3)))
+                    (lp (fx+ i 1))))
+                (completion-wait! frpc-done)
+                (let* ((dt-frpc (max 1e-6 (- (now-s) tf0)))
+                       (b-frpc (- (%al (ensemble-host-stats c-host) 'bytes-sent 0) b1))
+                       (fps-s (/ (exact->inexact n-frames) dt-serde))
+                       (fps-f (/ (exact->inexact n-frames) dt-frpc)))
+                  (displayln "BENCH_FAST_RPC_VS_SERDE | frames=" n-frames
+                             " serde_ms=" (%fmt1 (* dt-serde 1000.0))
+                             " serde_fps=" (%fmt1 fps-s)
+                             " serde_bytes=" b-serde
+                             " bit30_ms=" (%fmt1 (* dt-frpc 1000.0))
+                             " bit30_fps=" (%fmt1 fps-f)
+                             " bit30_bytes=" b-frpc
+                             " speedup_x=" (%fmt1 (/ fps-f (max 1.0 fps-s)))
+                             " wire_shrink_x=" (%fmt1 (/ (exact->inexact b-serde) (max 1.0 (exact->inexact b-frpc)))))))))
+          (lambda ()
+            (with-catch void (lambda () (ensemble-host-close! c-host)))
+            (with-catch void (lambda () (ensemble-host-close! w-host)))))))))
+
+(def (bench-same-host-shm-zero-copy-mtls!)
+  (let* ((expire (+ (current-time-seconds) 3600))
+         (rks (make-memory-keystore %pass))
+         (rdid (Keystore-generate-key! rks))
+         (rcap (open-capability-context ":memory:" rks))
+         (n-slabs 256)
+         (slab-sz 262144) ;; 256 KiB page-aligned off-heap slabs -> 64 MiB total!
+         (tot-gb (/ (exact->inexact (fx* n-slabs slab-sz)) 1073741824.0))
+         (shm-path (string-append "/tmp/kont-shm-bench-" (number->string (getpid)) ".ring"))
+         (prod-ring (open-shm-slab-ring! shm-path region-id: 7 n-slots: 256 slot-bytes: slab-sz create?: #t))
+         (cons-ring (open-shm-slab-ring! shm-path create?: #f)))
+    (let-values (((_ck _cc c-did c-host) (%make-host rcap rdid expire))
+                 ((_wk _wc w-did w-host) (%make-host rcap rdid expire)))
+      (let* ((w-ah (ensemble-host-actor-host w-host))
+             (w-addr (ensemble-host-listen! w-host (InetAddress localhost4 0)))
+             (rdy (make-completion 'sh-rdy))
+             (d1 (make-completion 'sh-d1))
+             (d2 (make-completion 'sh-d2))
+             (aud-ok (make-atomic-fxbox 0))
+             (scr (make-u64vector 2)))
+        (dynamic-wind void
+          (lambda ()
+            (spawn/name 'bench-shm-sink
+              (lambda ()
+                (parameterize ((current-actor-host w-ah))
+                  (ActorHost-register! w-ah "sh-sink")
+                  (completion-try-post! rdy #t)
+                  (let lp ((k 0))
+                    (let ((m (thread-receive)))
+                      (when (and (fast-rpc-message? m)
+                                 (fx= (fast-rpc-opcode m) +frpc-op-shm-slab-desc+))
+                        (let ((audit? (fx>= k n-slabs)))
+                          (let-values (((ok? _v)
+                                        (shm-ring-with-pinned-desc
+                                          cons-ring (fast-rpc-payload m)
+                                          (lambda (_r _sl _ep blen) blen)
+                                          audit-0ulp?: audit? auto-recycle?: #t)))
+                            (when ok? (atomic-fxbox-fetch-add! aud-ok 1 (memory-order relaxed))))
+                          (let ((k1 (fx+ k 1)))
+                            (cond
+                             ((fx= k1 n-slabs) (completion-try-post! d1 #t) (lp k1))
+                             ((fx= k1 (fx* 2 n-slabs)) (completion-try-post! d2 #t))
+                             (else (lp k1)))))))))))
+            (completion-wait! rdy)
+            (ensemble-host-connect! c-host w-did (list w-addr))
+            ;; Pre-populate all 256 x 256 KiB pages once (resident off-heap C11/Metal arena pages)
+            ;; then recycle so page faults don't distort steady-state zero-copy measurement.
+            (let lp ((i 0))
+              (when (fx< i n-slabs)
+                (shm-ring-publish-pattern! prod-ring #x5a slab-sz stream-id: 0 block-idx: i
+                                           audit-0ulp?: #f scratch: scr)
+                (lp (fx+ i 1))))
+            (shm-ring-reclaim-unpinned! prod-ring)
+            ;; 1. Pure off-heap zero-copy handoff (256 x 256 KiB = 64 MiB resident + 40B Bit-30 mTLS desc)
+            (let ((b0 (%al (ensemble-host-stats c-host) 'bytes-sent 0))
+                  (t0 (now-s)))
+              (let lp ((i 0))
+                (when (fx< i n-slabs)
+                  (let-values (((sl ep) (shm-ring-acquire-write! prod-ring scr)))
+                    (shm-ring-seal-raw-and-notify!
+                      prod-ring c-host w-did "sh-sink" (:- sl :fixnum) ep slab-sz
+                      stream-id: 1 block-idx: i audit-0ulp?: #f scratch: scr))
+                  (lp (fx+ i 1))))
+              (completion-wait! d1)
+              (let* ((dt-zc (max 1e-6 (- (now-s) t0)))
+                     (wire-b (- (%al (ensemble-host-stats c-host) 'bytes-sent 0) b0))
+                     ;; 2. Full off-heap fill (64 MiB memset) + double C11 FNV-64 Audit0ULP + mTLS desc
+                     (t1 (now-s)))
+                (let lp ((i 0))
+                  (when (fx< i n-slabs)
+                    (shm-ring-publish-pattern-and-notify!
+                      prod-ring c-host w-did "sh-sink" (fxand i #xff) slab-sz
+                      stream-id: 2 block-idx: i audit-0ulp?: #t scratch: scr)
+                    (lp (fx+ i 1))))
+                (completion-wait! d2)
+                (let* ((dt-aud (max 1e-6 (- (now-s) t1)))
+                       (st (shm-ring-stats prod-ring)))
+                  (displayln "BENCH_SAME_HOST_SHM_64MB | slabs=" n-slabs
+                             " slab_kb=" (quotient slab-sz 1024)
+                             " wire_bytes=" wire-b
+                             " zc_desc_ms=" (%fmt1 (* dt-zc 1000.0))
+                             " zc_eff_gb_s=" (%fmt1 (/ tot-gb dt-zc))
+                             " fill_audit0ulp_ms=" (%fmt1 (* dt-aud 1000.0))
+                             " fill_audit0ulp_gb_s=" (%fmt1 (/ tot-gb dt-aud))
+                             " ok=" (atomic-fxbox-ref aud-ok (memory-order acquire))
+                             " recycled=" (%al st 'recycled 0)
+                             " pins=" (%al st 'total-pins -1))))))
+          (lambda ()
+            (with-catch void (lambda () (ensemble-host-close! c-host)))
+            (with-catch void (lambda () (ensemble-host-close! w-host)))
+            (with-catch void (lambda () (close-shm-slab-ring! cons-ring unlink?: #f)))
+            (with-catch void (lambda () (close-shm-slab-ring! prod-ring unlink?: #t)))))))))
+
 (def (main . _args)
   (let* ((env-n (getenv "KONTINUUM_BENCH_ACTORS" #f))
          (scale-n (or (and env-n (string->number env-n)) 1000000)))
     (bench-mtls-wire-coalescing!)
+    (bench-fast-rpc-vs-serde-mtls!)
     (bench-raw-kv-slab-mtls!)
     (bench-striped-4lane-pooled-kv-slab-mtls!)
+    (bench-same-host-shm-zero-copy-mtls!)
     (bench-waitfree-topic-fanout!)
     (bench-skewed-ws-deque-vs-static!)
     (bench-tristate-branch-actors! 100000 "BENCH_100K_TRISTATE_ACTORS")

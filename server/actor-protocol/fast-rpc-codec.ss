@@ -1,0 +1,334 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Bit-30 Typed Binary Fast-Lane Control RPC Codec
+;;; (`server/actor-protocol/fast-rpc-codec.ss`, Lever H4).
+;;;
+;;; Bypasses generic `:std/actor/serde` reflection completely on hot control-plane
+;;; verbs while sharing the persistent coalesced mTLS Lane-0 stream via the
+;;; 3-way disjoint 2-bit header (`01` = `#x40000000`, `wire-frame-codec.ss`).
+;;; Grounded in `dev/proofs/lean/ActorFastRpcAndShmArenaSafety.lean` (Thms 1-5).
+;;;
+;;; Body layout after the 4-byte BE header `(fxior +wire-fast-rpc-flag+ body-len)`:
+;;;   [0]     opcode    (u8: 1..9)
+;;;   [1]     flags     (u8: 0=REQ, 1=REPLY, 2=ONEWAY)
+;;;   [2..5]  seqno     (u32-be)
+;;;   [6..7]  actor-len (u16-be, 0 allowed for REPLY frames)
+;;;   [8..9]  aux       (u16-be: auto-abort bool / ADR-0074 state / 0)
+;;;   [10..10+al-1]     target actor UTF-8 bytes
+;;;   [10+al..end]      opcode-specific binary payload (zero reflection!)
+
+(import :std/string/utf8
+        :tao3k/kontinuum/server/actor-protocol/wire-frame-codec)
+
+(export +frpc-op-health+
+        +frpc-op-cancel-race-epoch+
+        +frpc-op-fact-retract+
+        +frpc-op-watch-probe+
+        +frpc-op-step-ping+
+        +frpc-op-shm-slab-desc+
+        +frpc-op-expert-hint+
+        +frpc-op-reply-ok+
+        +frpc-op-reply-err+
+        +frpc-flag-req+
+        +frpc-flag-reply+
+        +frpc-flag-oneway+
+        +frpc-hdr-bytes+
+        +shm-slab-desc-bytes+
+        fast-rpc-message?
+        fast-rpc-peer-did
+        fast-rpc-opcode
+        fast-rpc-flags
+        fast-rpc-seqno
+        fast-rpc-payload
+        shm-desc-epoch
+        shm-desc-region-id
+        shm-desc-slot-idx
+        shm-desc-byte-off
+        shm-desc-byte-len
+        shm-desc-fnv64
+        shm-desc-stream-id
+        shm-desc-block-idx
+        encode-fast-rpc-health
+        encode-fast-rpc-cancel-race
+        encode-fast-rpc-fact-retract
+        encode-fast-rpc-watch-probe
+        encode-fast-rpc-step-ping
+        encode-fast-rpc-shm-desc
+        encode-fast-rpc-expert-hint
+        encode-fast-rpc-reply-ok
+        encode-fast-rpc-reply-err
+        decode-fast-rpc-body
+        rx-read-fast-rpc-direct!)
+
+(def +frpc-op-health+            1)
+(def +frpc-op-cancel-race-epoch+ 2)
+(def +frpc-op-fact-retract+      3)
+(def +frpc-op-watch-probe+       4)
+(def +frpc-op-step-ping+         5)
+(def +frpc-op-shm-slab-desc+     6)
+(def +frpc-op-expert-hint+       7)
+(def +frpc-op-reply-ok+          8)
+(def +frpc-op-reply-err+         9)
+
+(def +frpc-flag-req+             0)
+(def +frpc-flag-reply+           1)
+(def +frpc-flag-oneway+          2)
+
+(def +frpc-hdr-bytes+            10)
+(def +shm-slab-desc-bytes+       40) ;; exact O(1) wire descriptor size (Lean 4 Thm 5)
+
+;; --- Decoded message & 40-byte SHM descriptor accessors ---
+
+(def (fast-rpc-message? msg) => :boolean
+  (and (vector? msg) (fx= (vector-length msg) 6) (eq? (vector-ref msg 0) 'kont-fast-rpc)))
+(def (fast-rpc-peer-did (msg : :vector)) => :string (:- (vector-ref msg 1) :string))
+(def (fast-rpc-opcode (msg : :vector)) => :fixnum (:- (vector-ref msg 2) :fixnum))
+(def (fast-rpc-flags (msg : :vector)) => :fixnum (:- (vector-ref msg 3) :fixnum))
+(def (fast-rpc-seqno (msg : :vector)) => :fixnum (:- (vector-ref msg 4) :fixnum))
+(def (fast-rpc-payload (msg : :vector)) (vector-ref msg 5))
+
+(def (shm-desc-epoch (d : :vector)) (vector-ref d 0))
+(def (shm-desc-region-id (d : :vector)) => :fixnum (:- (vector-ref d 1) :fixnum))
+(def (shm-desc-slot-idx (d : :vector)) => :fixnum (:- (vector-ref d 2) :fixnum))
+(def (shm-desc-byte-off (d : :vector)) => :fixnum (:- (vector-ref d 3) :fixnum))
+(def (shm-desc-byte-len (d : :vector)) => :fixnum (:- (vector-ref d 4) :fixnum))
+(def (shm-desc-fnv64 (d : :vector)) (vector-ref d 5))
+(def (shm-desc-stream-id (d : :vector)) => :fixnum (:- (vector-ref d 6) :fixnum))
+(def (shm-desc-block-idx (d : :vector)) => :fixnum (:- (vector-ref d 7) :fixnum))
+
+;; --- Internal pre-framed Bit-30 header builder ---
+
+(def (%alloc-frpc-frame (opcode : :fixnum) (flags : :fixnum) (seqno : :fixnum)
+                        (aux : :fixnum) (actor-name : :string) (payload-len : :fixnum))
+  (let* ((ab (if (fx= (string-length actor-name) 0) '#u8() (string->utf8 actor-name)))
+         (al (u8vector-length ab))
+         (body-len (fx+ +frpc-hdr-bytes+ (fx+ al payload-len))))
+    (when (or (fx> al #xffff) (fx> body-len max-wire-frame-bytes))
+      (error "fast-rpc frame exceeds bounds" al body-len))
+    (let ((buf (make-u8vector (fx+ 4 body-len))))
+      (write-u32-be! buf 0 (fxior +wire-fast-rpc-flag+ body-len))
+      (u8vector-set! buf 4 (fxand opcode #xff))
+      (u8vector-set! buf 5 (fxand flags #xff))
+      (write-u32-be! buf 6 (fxand seqno #xffffffff))
+      (write-u16-be! buf 10 al)
+      (write-u16-be! buf 12 (fxand aux #xffff))
+      (when (fx> al 0)
+        (subu8vector-move! ab 0 al buf 14))
+      (values buf (fx+ 14 al)))))
+
+;; --- Pre-framed Bit-30 encoders (each returns `(cons 'framed :u8vector)`) ---
+
+(def (encode-fast-rpc-health (actor-name : :string) (seqno : :fixnum := 0)
+                             (flags : :fixnum := +frpc-flag-req+))
+  (let-values (((buf _off) (%alloc-frpc-frame +frpc-op-health+ flags seqno 0 actor-name 0)))
+    (cons 'framed buf)))
+
+(def (encode-fast-rpc-cancel-race (actor-name : :string) race-epoch (race-id : :string)
+                                  (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
+  (let* ((rb (string->utf8 race-id))
+         (rl (u8vector-length rb)))
+    (when (fx> rl #xffff) (error "cancel-race id exceeds u16" rl))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-cancel-race-epoch+ flags seqno 0
+                                               actor-name (fx+ 10 rl))))
+      (write-u64-be! buf off race-epoch)
+      (write-u16-be! buf (fx+ off 8) rl)
+      (when (fx> rl 0) (subu8vector-move! rb 0 rl buf (fx+ off 10)))
+      (cons 'framed buf))))
+
+(def (encode-fast-rpc-fact-retract (actor-name : :string) (auto-abort? : :boolean)
+                                   (roots : :list) (seqno : :fixnum := 0)
+                                   (flags : :fixnum := +frpc-flag-oneway+))
+  (let* ((rbs (map (lambda (r) (string->utf8 (:- r :string))) roots))
+         (nr  (length rbs))
+         (plen (let lp ((xs rbs) (acc 2))
+                 (if (null? xs) acc
+                     (let ((l (u8vector-length (:- (car xs) :u8vector))))
+                       (when (fx> l #xffff) (error "fact-retract root exceeds u16" l))
+                       (lp (cdr xs) (fx+ acc (fx+ 2 l))))))))
+    (when (fx> nr #xffff) (error "fact-retract root count exceeds u16" nr))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-fact-retract+ flags seqno
+                                               (if auto-abort? 1 0) actor-name plen)))
+      (write-u16-be! buf off nr)
+      (let lp ((xs rbs) (pos (fx+ off 2)))
+        (unless (null? xs)
+          (let* ((b (:- (car xs) :u8vector))
+                 (l (u8vector-length b)))
+            (write-u16-be! buf pos l)
+            (when (fx> l 0) (subu8vector-move! b 0 l buf (fx+ pos 2)))
+            (lp (cdr xs) (fx+ pos (fx+ 2 l))))))
+      (cons 'framed buf))))
+
+(def (encode-fast-rpc-watch-probe (actor-name : :string) (key : :string)
+                                  (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-req+))
+  (let* ((kb (string->utf8 key))
+         (kl (u8vector-length kb)))
+    (when (fx> kl #xffff) (error "watch-probe key exceeds u16" kl))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-watch-probe+ flags seqno 0
+                                               actor-name (fx+ 2 kl))))
+      (write-u16-be! buf off kl)
+      (when (fx> kl 0) (subu8vector-move! kb 0 kl buf (fx+ off 2)))
+      (cons 'framed buf))))
+
+(def (encode-fast-rpc-step-ping (actor-name : :string) a b c
+                                (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-step-ping+ flags seqno 0 actor-name 24)))
+    (write-u64-be! buf off a)
+    (write-u64-be! buf (fx+ off 8) b)
+    (write-u64-be! buf (fx+ off 16) c)
+    (cons 'framed buf)))
+
+;; Exact 40-byte O(1) zero-copy SHM slab descriptor (independent of slab payload size!).
+(def (encode-fast-rpc-shm-desc (actor-name : :string)
+                               epoch (region-id : :fixnum) (slot-idx : :fixnum)
+                               (byte-off : :fixnum) (byte-len : :fixnum)
+                               fnv64 (stream-id : :fixnum) (block-idx : :fixnum)
+                               (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-shm-slab-desc+ flags seqno 0
+                                             actor-name +shm-slab-desc-bytes+)))
+    (write-u64-be! buf off epoch)
+    (write-u32-be! buf (fx+ off 8) region-id)
+    (write-u32-be! buf (fx+ off 12) slot-idx)
+    (write-u32-be! buf (fx+ off 16) byte-off)
+    (write-u32-be! buf (fx+ off 20) byte-len)
+    (write-u64-be! buf (fx+ off 24) fnv64)
+    (write-u32-be! buf (fx+ off 32) stream-id)
+    (write-u32-be! buf (fx+ off 36) block-idx)
+    (cons 'framed buf)))
+
+(def (encode-fast-rpc-expert-hint (actor-name : :string) (model-id : :string)
+                                  (layer : :fixnum) (expert-id : :fixnum)
+                                  (adr74-state : :fixnum) epoch (node-id : :string)
+                                  (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
+  (let* ((mb (string->utf8 model-id)) (ml (u8vector-length mb))
+         (nb (string->utf8 node-id))  (nl (u8vector-length nb))
+         (plen (fx+ 18 (fx+ ml nl))))
+    (when (or (fx> ml #xffff) (fx> nl #xffff))
+      (error "expert-hint string exceeds u16" ml nl))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-expert-hint+ flags seqno
+                                               (fxand adr74-state #x7) actor-name plen)))
+      (write-u16-be! buf off layer)
+      (write-u32-be! buf (fx+ off 2) expert-id)
+      (write-u64-be! buf (fx+ off 6) epoch)
+      (write-u16-be! buf (fx+ off 14) ml)
+      (when (fx> ml 0) (subu8vector-move! mb 0 ml buf (fx+ off 16)))
+      (let ((p2 (fx+ off (fx+ 16 ml))))
+        (write-u16-be! buf p2 nl)
+        (when (fx> nl 0) (subu8vector-move! nb 0 nl buf (fx+ p2 2))))
+      (cons 'framed buf))))
+
+(def (encode-fast-rpc-reply-ok (seqno : :fixnum) val (actor-name : :string := ""))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-reply-ok+ +frpc-flag-reply+
+                                             seqno 0 actor-name 8)))
+    (write-u64-be! buf off val)
+    (cons 'framed buf)))
+
+(def (encode-fast-rpc-reply-err (seqno : :fixnum) (code : :fixnum) (msg : :string)
+                                (actor-name : :string := ""))
+  (let* ((mb (string->utf8 msg)) (ml (u8vector-length mb)))
+    (when (fx> ml #xffff) (error "reply-err message exceeds u16" ml))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-reply-err+ +frpc-flag-reply+
+                                               seqno 0 actor-name (fx+ 4 ml))))
+      (write-u16-be! buf off code)
+      (write-u16-be! buf (fx+ off 2) ml)
+      (when (fx> ml 0) (subu8vector-move! mb 0 ml buf (fx+ off 4)))
+      (cons 'framed buf))))
+
+;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
+
+(def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
+                           (base : :fixnum := 0))
+  (when (fx< body-len +frpc-hdr-bytes+)
+    (error "truncated fast-rpc frame header" body-len))
+  (let* ((end    (fx+ base body-len))
+         (op     (u8vector-ref buf base))
+         (flags  (u8vector-ref buf (fx+ base 1)))
+         (seqno  (decode-u32-be buf (fx+ base 2)))
+         (al     (decode-u16-be buf (fx+ base 6)))
+         (aux    (decode-u16-be buf (fx+ base 8)))
+         (a-pos  (fx+ base +frpc-hdr-bytes+))
+         (p-pos  (fx+ a-pos al)))
+    (when (fx> p-pos end)
+      (error "corrupt fast-rpc actor length" al body-len))
+    (let* ((aname (if (fx= al 0) "" (utf8->string buf a-pos p-pos)))
+           (plen  (fx- end p-pos))
+           (payload
+            (cond
+             ((fx= op +frpc-op-health+)
+              (unless (fx= plen 0) (error "bad health fast-rpc len" plen))
+              #f)
+             ((fx= op +frpc-op-cancel-race-epoch+)
+              (when (fx< plen 10) (error "truncated cancel-race" plen))
+              (let ((ep (decode-u64-be buf p-pos))
+                    (rl (decode-u16-be buf (fx+ p-pos 8))))
+                (unless (fx= (fx+ 10 rl) plen) (error "corrupt cancel-race len" rl plen))
+                (vector ep (utf8->string buf (fx+ p-pos 10) end))))
+             ((fx= op +frpc-op-fact-retract+)
+              (when (fx< plen 2) (error "truncated fact-retract" plen))
+              (let ((nr (decode-u16-be buf p-pos)))
+                (let lp ((i 0) (pos (fx+ p-pos 2)) (acc '()))
+                  (if (fx>= i nr)
+                    (begin
+                      (unless (fx= pos end) (error "trailing fact-retract bytes" pos end))
+                      (vector (not (fx= aux 0)) (reverse acc)))
+                    (begin
+                      (when (fx> (fx+ pos 2) end) (error "truncated fact-retract root len"))
+                      (let* ((l (decode-u16-be buf pos))
+                             (nxt (fx+ pos (fx+ 2 l))))
+                        (when (fx> nxt end) (error "truncated fact-retract root bytes" l))
+                        (lp (fx+ i 1) nxt (cons (utf8->string buf (fx+ pos 2) nxt) acc))))))))
+             ((fx= op +frpc-op-watch-probe+)
+              (when (fx< plen 2) (error "truncated watch-probe" plen))
+              (let ((kl (decode-u16-be buf p-pos)))
+                (unless (fx= (fx+ 2 kl) plen) (error "corrupt watch-probe len" kl plen))
+                (utf8->string buf (fx+ p-pos 2) end)))
+             ((fx= op +frpc-op-step-ping+)
+              (unless (fx= plen 24) (error "bad step-ping len" plen))
+              (vector (decode-u64-be buf p-pos)
+                      (decode-u64-be buf (fx+ p-pos 8))
+                      (decode-u64-be buf (fx+ p-pos 16))))
+             ((fx= op +frpc-op-shm-slab-desc+)
+              (unless (fx= plen +shm-slab-desc-bytes+) (error "bad shm-slab-desc len" plen))
+              (vector (decode-u64-be buf p-pos)
+                      (decode-u32-be buf (fx+ p-pos 8))
+                      (decode-u32-be buf (fx+ p-pos 12))
+                      (decode-u32-be buf (fx+ p-pos 16))
+                      (decode-u32-be buf (fx+ p-pos 20))
+                      (decode-u64-be buf (fx+ p-pos 24))
+                      (decode-u32-be buf (fx+ p-pos 32))
+                      (decode-u32-be buf (fx+ p-pos 36))))
+             ((fx= op +frpc-op-expert-hint+)
+              (when (fx< plen 18) (error "truncated expert-hint" plen))
+              (let* ((layer (decode-u16-be buf p-pos))
+                     (eid   (decode-u32-be buf (fx+ p-pos 2)))
+                     (ep    (decode-u64-be buf (fx+ p-pos 6)))
+                     (ml    (decode-u16-be buf (fx+ p-pos 14)))
+                     (m-end (fx+ p-pos (fx+ 16 ml))))
+                (when (fx> (fx+ m-end 2) end) (error "corrupt expert-hint model len" ml plen))
+                (let* ((mid (utf8->string buf (fx+ p-pos 16) m-end))
+                       (nl  (decode-u16-be buf m-end))
+                       (n-end (fx+ m-end (fx+ 2 nl))))
+                  (unless (fx= n-end end) (error "corrupt expert-hint node len" nl plen))
+                  (vector mid layer eid aux ep (utf8->string buf (fx+ m-end 2) n-end)))))
+             ((fx= op +frpc-op-reply-ok+)
+              (unless (fx= plen 8) (error "bad reply-ok len" plen))
+              (decode-u64-be buf p-pos))
+             ((fx= op +frpc-op-reply-err+)
+              (when (fx< plen 4) (error "truncated reply-err" plen))
+              (let ((code (decode-u16-be buf p-pos))
+                    (ml   (decode-u16-be buf (fx+ p-pos 2))))
+                (unless (fx= (fx+ 4 ml) plen) (error "corrupt reply-err len" ml plen))
+                (vector code (utf8->string buf (fx+ p-pos 4) end))))
+             (else (error "unknown fast-rpc opcode" op)))))
+      (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
+
+;; Direct RX reader reusing actor-private `rpc-scratch` (4 KiB) for zero frame alloc.
+(def (rx-read-fast-rpc-direct! (br : rx-buf-reader) (peer-did : :string)
+                               (body-len : :fixnum) (rpc-scratch : :u8vector))
+  (let ((buf (if (fx<= body-len (u8vector-length rpc-scratch))
+               rpc-scratch
+               (make-u8vector body-len))))
+    (unless (rx-buf-read-exact-or-eof! br buf body-len)
+      (error "unexpected EOF in fast-rpc frame" body-len))
+    (decode-fast-rpc-body peer-did buf body-len 0)))
