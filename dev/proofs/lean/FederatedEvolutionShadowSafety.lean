@@ -1,0 +1,171 @@
+/-
+  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+  Kontinuum ADR-0074 Phase 27 — Federated Strategy Gossip, Shadow-Evaluation
+  Admission, Byzantine Quarantine & Live Server Lifecycle Safety Proofs.
+  Zero external imports; verified under `-DwarningAsError=true`.
+-/
+
+namespace Kontinuum.Adr0074.FederatedEvolutionShadowSafety
+
+/-- Canonical N-lane weight validity (`weights.sum ≤ 100` for any `N ≥ 1`). -/
+def nLaneWeightsValid (weights : List Nat) : Bool :=
+  !weights.isEmpty && decide (weights.sum ≤ 100)
+
+/-- Freshness + FNV-64 integrity + local heterogeneous-host admission predicate. -/
+def peerProposalAdmissible
+    (digestMatches is0Ulp inLocalTaboo : Nat)
+    (nowEpoch peerEpoch maxStale : Nat)
+    (cooldown minLocalCooldown reserve minLocalReserve : Nat)
+    (weights : List Nat) : Bool :=
+  decide (digestMatches = 1 ∧
+          is0Ulp = 1 ∧
+          inLocalTaboo = 0 ∧
+          peerEpoch ≤ nowEpoch ∧
+          nowEpoch - peerEpoch ≤ maxStale ∧
+          minLocalCooldown ≤ cooldown ∧
+          minLocalReserve ≤ reserve) &&
+  nLaneWeightsValid weights
+
+/-- Theorem 1 (Federated Peer Envelope Integrity, Freshness & Heterogeneous-Host Safety):
+    A remote peer strategy proposal enters local shadow-evaluation ONLY IF:
+    1. Its canonical FNV-64 digest matches (`digestMatches = 1`),
+    2. It carries `0-ULP` custody (`is0Ulp = 1`) and is NOT quarantined (`inLocalTaboo = 0`),
+    3. Its peer epoch is non-future and fresh (`nowEpoch - peerEpoch ≤ maxStale`),
+    4. It satisfies the RECEIVING host's own `minLocalCooldown`, `minLocalReserve`, and
+       arbitrary N-lane sum `≤ 100`.
+    Any single breach (tampered digest, stale gossip, future clock skew, taboo strategy,
+    0-ULP drop, or stricter receiving host reserve) yields fail-closed `false`. -/
+theorem federated_peer_envelope_integrity_and_freshness
+    (digestMatches is0Ulp inLocalTaboo nowEpoch peerEpoch maxStale
+     cooldown minLocalCooldown reserve minLocalReserve : Nat)
+    (weights : List Nat) :
+    (peerProposalAdmissible digestMatches is0Ulp inLocalTaboo nowEpoch peerEpoch maxStale
+       cooldown minLocalCooldown reserve minLocalReserve weights = true →
+      digestMatches = 1 ∧ is0Ulp = 1 ∧ inLocalTaboo = 0 ∧
+      peerEpoch ≤ nowEpoch ∧ nowEpoch - peerEpoch ≤ maxStale ∧
+      minLocalCooldown ≤ cooldown ∧ minLocalReserve ≤ reserve ∧
+      weights.sum ≤ 100) ∧
+    ((digestMatches = 0 ∨ is0Ulp = 0 ∨ inLocalTaboo = 1 ∨
+      nowEpoch < peerEpoch ∨ maxStale < nowEpoch - peerEpoch ∨
+      cooldown < minLocalCooldown ∨ reserve < minLocalReserve ∨
+      100 < weights.sum) →
+      peerProposalAdmissible digestMatches is0Ulp inLocalTaboo nowEpoch peerEpoch maxStale
+        cooldown minLocalCooldown reserve minLocalReserve weights = false) := by
+  unfold peerProposalAdmissible nLaneWeightsValid
+  constructor
+  · intro hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+    exact ⟨hOk.1.1, hOk.1.2.1, hOk.1.2.2.1, hOk.1.2.2.2.1, hOk.1.2.2.2.2.1,
+           hOk.1.2.2.2.2.2.1, hOk.1.2.2.2.2.2.2, hOk.2.2⟩
+  · intro hBad
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    rcases hBad with hd | hu | ht | hf | hs | hc | hr | hw
+    · left; omega
+    · left; omega
+    · left; omega
+    · left; omega
+    · left; omega
+    · left; omega
+    · left; omega
+    · right; right; omega
+
+/-- Shadow-evaluation transition selecting next active strategy ID. -/
+def shadowEvalSelect
+    (incumbentId peerId : Nat)
+    (admissible : Bool)
+    (allGuardsPass : Bool)
+    (peerTokS baselineTokS : Nat) : Nat :=
+  if admissible && allGuardsPass && decide (baselineTokS < peerTokS) then
+    peerId
+  else
+    incumbentId
+
+/-- Theorem 2 (Shadow-Evaluation Non-Interference & Strictly Dominated Adoption):
+    1. If a remote proposal is inadmissible, fails ANY local guard, or does NOT strictly
+       improve `baselineTokS`, the local incumbent remains unconditionally untouched.
+    2. Adoption of `peerId` guarantees admission, all local guards passing, and strict
+       throughput improvement (`baselineTokS < peerTokS`). -/
+theorem shadow_eval_non_interference_and_bounded_adoption
+    (incumbentId peerId peerTokS baselineTokS : Nat)
+    (admissible allGuardsPass : Bool)
+    (hDistinct : incumbentId ≠ peerId) :
+    ((admissible = false ∨ allGuardsPass = false ∨ peerTokS ≤ baselineTokS) →
+      shadowEvalSelect incumbentId peerId admissible allGuardsPass peerTokS baselineTokS = incumbentId) ∧
+    (shadowEvalSelect incumbentId peerId admissible allGuardsPass peerTokS baselineTokS = peerId →
+      admissible = true ∧ allGuardsPass = true ∧ baselineTokS < peerTokS) := by
+  unfold shadowEvalSelect
+  constructor
+  · intro hNo
+    have hCond : (admissible && allGuardsPass && decide (baselineTokS < peerTokS)) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      rcases hNo with ha | hg | ht
+      · left; left; exact ha
+      · left; right; exact hg
+      · right; omega
+    simp [hCond]
+  · intro hAdopt
+    by_cases hC : (admissible && allGuardsPass && decide (baselineTokS < peerTokS)) = true
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hC
+      exact ⟨hC.1.1, hC.1.2, hC.2⟩
+    · simp only [Bool.not_eq_true] at hC
+      simp [hC] at hAdopt
+      exact absurd hAdopt hDistinct
+
+/-- Post-quarantine taboo membership after any watchdog/poisoning failure (`bad = 1`). -/
+def tabooAfterCheck (wasTaboo failedCheck : Nat) : Nat :=
+  if wasTaboo = 1 ∨ failedCheck = 1 then 1 else 0
+
+/-- Theorem 3 (Federated Poisoning Quarantine & Monotonic Anti-Oscillation Taboo):
+    1. Any failed check (`failedCheck = 1`) unconditionally sets `taboo = 1`.
+    2. Once quarantined (`wasTaboo = 1`), taboo persists monotonically (`taboo = 1`) and
+       permanently blocks re-admission on all subsequent gossip epochs (`peerProposalAdmissible = false`). -/
+theorem federated_poisoning_quarantine_and_taboo_convergence
+    (wasTaboo failedCheck digestMatches is0Ulp nowEpoch peerEpoch maxStale
+     cooldown minLocalCooldown reserve minLocalReserve : Nat)
+    (weights : List Nat) :
+    ((wasTaboo = 1 ∨ failedCheck = 1) →
+      tabooAfterCheck wasTaboo failedCheck = 1 ∧
+      peerProposalAdmissible digestMatches is0Ulp (tabooAfterCheck wasTaboo failedCheck)
+        nowEpoch peerEpoch maxStale cooldown minLocalCooldown reserve minLocalReserve weights = false) := by
+  intro hBad
+  have hTab : tabooAfterCheck wasTaboo failedCheck = 1 := by
+    unfold tabooAfterCheck
+    simp [hBad]
+  refine ⟨hTab, ?_⟩
+  rw [hTab]
+  exact (federated_peer_envelope_integrity_and_freshness
+          digestMatches is0Ulp 1 nowEpoch peerEpoch maxStale
+          cooldown minLocalCooldown reserve minLocalReserve weights).2
+        (Or.inr (Or.inr (Or.inl rfl)))
+
+/-- Server lifecycle state `(orchestratorActive, waveObserverWired, telemetryWired)`. -/
+structure ServeLifecycleState where
+  orchActive : Bool
+  waveObsWired : Bool
+  telemetryWired : Bool
+  deriving DecidableEq
+
+def lifecycleInstall (_s : ServeLifecycleState) : ServeLifecycleState :=
+  { orchActive := true, waveObsWired := true, telemetryWired := true }
+
+def lifecycleShutdown (_s : ServeLifecycleState) : ServeLifecycleState :=
+  { orchActive := false, waveObsWired := false, telemetryWired := false }
+
+/-- Theorem 4 (Server Lifecycle Install Completeness & Idempotent Zero-Leak Shutdown):
+    1. `lifecycleInstall` wires orchestrator, wave observer, and telemetry atomically.
+    2. `lifecycleShutdown` clears all three hooks (zero dangling observers/providers)
+       and is strictly idempotent (`shutdown (shutdown s) = shutdown s`). -/
+theorem serve_lifecycle_idempotent_shutdown_and_zero_leak (s : ServeLifecycleState) :
+    (lifecycleInstall s).orchActive = true ∧
+    (lifecycleInstall s).waveObsWired = true ∧
+    (lifecycleInstall s).telemetryWired = true ∧
+    (lifecycleShutdown s).orchActive = false ∧
+    (lifecycleShutdown s).waveObsWired = false ∧
+    (lifecycleShutdown s).telemetryWired = false ∧
+    lifecycleShutdown (lifecycleShutdown s) = lifecycleShutdown s := by
+  unfold lifecycleInstall lifecycleShutdown
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

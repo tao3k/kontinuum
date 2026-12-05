@@ -31,7 +31,10 @@
         make-cadence-orchestrator
         make-wave-meter-stage
         make-evolution-stage
-        make-default-cadence-orchestrator)
+        make-default-cadence-orchestrator
+        install-live-cadence-orchestrator!
+        live-cadence-orchestrator
+        shutdown-live-cadence-orchestrator!)
 
 ;;; =========================================================================
 ;;; 1. Open Composable Stage Prototype (`CadenceStageProto.`)
@@ -265,3 +268,37 @@
          (evo-st (make-evolution-stage gov (:- (.@ wm-st meter) wave-window-meter)
                                        evolve-every-events persist-path 'self-evolution)))
     (make-cadence-orchestrator gov (append (list wm-st evo-st) extra-stages) wire-metrics?)))
+
+;;; =========================================================================
+;;; 4. Idempotent Process-Wide Lifecycle Hosting (`FederatedEvolutionShadowSafety.lean` Thm 4)
+;;; =========================================================================
+
+(def *live-cadence-orchestrator* (box #f))
+(def *live-cadence-unregister-obs!* (box #f))
+
+(def (live-cadence-orchestrator)
+  (unbox *live-cadence-orchestrator*))
+
+;; Atomically install an autonomous `CadenceOrchestratorProto.` for the current
+;; server process, optionally binding a wave-observer installer (e.g.
+;; `register-live-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
+(def (install-live-cadence-orchestrator! orch (register-wave-obs! #f))
+  (shutdown-live-cadence-orchestrator!)
+  (set-box! *live-cadence-orchestrator* orch)
+  (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
+  (when (procedure? register-wave-obs!)
+    (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
+    (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
+  orch)
+
+;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
+;; observer, shuts down all stages in reverse order, and clears `/metrics` provider.
+(def (shutdown-live-cadence-orchestrator!) => :void
+  (let ((unreg (unbox *live-cadence-unregister-obs!*))
+        (orch  (unbox *live-cadence-orchestrator*)))
+    (set-box! *live-cadence-unregister-obs!* #f)
+    (set-box! *live-cadence-orchestrator* #f)
+    (when (procedure? unreg) (with-catch void unreg))
+    (when orch (with-catch void (lambda () (.call orch .shutdown!))))
+    (register-overclock-telemetry-provider! #f)
+    (void)))

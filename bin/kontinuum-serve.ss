@@ -58,6 +58,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/reasoning/ascent-think/objects)
 (export main)
 
@@ -621,6 +622,10 @@
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (unless (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
+                (install-live-cadence-orchestrator!
+                  (make-cadence-orchestrator #f (list (make-wave-meter-stage 'wave-meter)) #t)
+                  register-live-wave-observer!)))
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
            (_ (ensure-default-dual-slot-pipeline!))
@@ -636,6 +641,7 @@
                   (shutdown-default-moe-strata! model)
                   (shutdown-default-dual-slot-pipeline!)
                   (shutdown-live-ascent-think-coprocessor!)
+                  (shutdown-live-cadence-orchestrator!)
                   (shutdown-live-pareto-kdt-governor!)
                   (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
                          draft-model-dir))))
@@ -702,6 +708,7 @@
       (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-ascent-think-coprocessor!)
+      (shutdown-live-cadence-orchestrator!)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)

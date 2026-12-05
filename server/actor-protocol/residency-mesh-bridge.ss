@@ -16,16 +16,26 @@
 ;;; preserving strict layering (`RUNTIME_IMPORTS_SERVER=0`, zero flat files in `server/`).
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
+        :std/actor
+        :std/encoding/json
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/threads
         :tao3k/kontinuum/runtime/residency/c4-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
+        :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
 (export ClusterResidencyMeshBridgeProto.
-        make-cluster-residency-mesh-bridge)
+        make-cluster-residency-mesh-bridge
+        publish-federated-strategy-over-mesh!
+        spawn-federated-strategy-gossip-actor!
+        stop-federated-strategy-gossip-actor!)
 
 (def (%broadcast-hint-if-attached! ehost peer-dids actor-name model-id layer expert state epoch node-id)
   (when (and ehost (pair? peer-dids))
@@ -368,3 +378,73 @@
               ehost: ensemble-host
               peer-dids: target-peer-dids)
           ClusterResidencyMeshBridgeProto.)))
+
+;;; =========================================================================
+;;; Encrypted mTLS Federated Strategy Gossip Transport (ADR-0074 Phase 27)
+;;; =========================================================================
+
+(def %fed-json-read-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%proposal->json-bytes (prop : federated-strategy-proposal)) => :u8vector
+  (let ((sp (open-output-string)))
+    (write-json sp (proposal->wire-hash prop))
+    (string->bytes (get-output-string sp))))
+
+(def (%json-bytes->proposal (raw : :u8vector))
+  (with-catch (lambda (_) #f)
+    (lambda ()
+      (let* ((s  (bytes->string raw))
+             (ip (open-input-string s))
+             (h  (read-json ip %fed-json-read-opts)))
+        (wire-hash->proposal h)))))
+
+;; Broadcast a canonically sealed FNV-64 `federated-strategy-proposal` to every
+;; target peer over authenticated mTLS Bit-31 raw-slab transport (`evo-strategy-v1`).
+(def (publish-federated-strategy-over-mesh! (ehost : ensemble-actor-host)
+                                            (peer-dids : :list)
+                                            (actor-name : :string)
+                                            (prop : federated-strategy-proposal))
+  => :fixnum
+  (let ((raw  (%proposal->json-bytes prop))
+        (sent 0))
+    (for-each
+      (lambda (pdid)
+        (when (string? pdid)
+          (ensemble-host-send-raw-slab! ehost pdid actor-name "evo-strategy-v1" 0 0 raw)
+          (set! sent (fx+ sent 1))))
+      peer-dids)
+    sent))
+
+;; Spawn an mTLS gossip receiver actor registering `actor-name` on `ehost` and
+;; funneling verified proposals into `inbox` (`FederatedEvolutionShadowSafety.lean` Thms 1–3).
+(def (spawn-federated-strategy-gossip-actor! (ehost : ensemble-actor-host)
+                                             (actor-name : :string)
+                                             (inbox : federated-strategy-inbox)
+                                             (on-ingested! #f))
+  (let* ((ah     (ensemble-host-actor-host ehost))
+         (ready  (make-completion 'fed-strat-gossip-ready))
+         (stop-b (make-atomic-fxbox 0))
+         (th     (spawn/name 'kont-fed-strat-gossip
+                   (lambda ()
+                     (parameterize ((current-actor-host ah))
+                       (ActorHost-register! ah actor-name)
+                       (completion-try-post! ready #t)
+                       (let lp ()
+                         (when (fx= (atomic-fxbox-ref stop-b (memory-order acquire)) 0)
+                           (let ((msg (thread-receive 0.05 #f)))
+                             (when (and msg (raw-slab-message? msg)
+                                        (string=? (raw-slab-tag msg) "evo-strategy-v1"))
+                               (let ((prop (%json-bytes->proposal (raw-slab-bytes msg))))
+                                 (when prop
+                                   (let ((ok? (inbox-ingest-proposal! inbox prop)))
+                                     (when (procedure? on-ingested!) (on-ingested! prop ok?))))))
+                             (lp)))))))))
+    (completion-wait! ready)
+    (vector th stop-b)))
+
+(def (stop-federated-strategy-gossip-actor! hdl) => :void
+  (when (and (vector? hdl) (fx>= (vector-length hdl) 2))
+    (atomic-fxbox-set! (vector-ref hdl 1) 1 (memory-order release))
+    (with-catch void (lambda () (thread-join! (vector-ref hdl 0)))))
+  (void))

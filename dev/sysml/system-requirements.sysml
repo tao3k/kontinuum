@@ -53,4 +53,7 @@ package KontinuumRequirements {
     requirement <'REQ-NO-UNWIRED-HOTPATH-SILOS'> noUnwiredHotPathSilos : 'KontinuumInvariant' {
         doc /* Architecture specs and status claims MUST NOT declare a runtime lever live on the HTTP serving path unless `hot_path_callers >= 1` in active request execution (`server/scheduler-core.ss` / `bin/kontinuum-serve.ss`), distinct from `server/metrics-routes.ss`-only telemetry or unit-test imports (ADR-0071). */
     }
+    requirement <'REQ-OPEN-CADENCE-FEDERATED-EVOLUTION'> openCadenceAndFederatedEvolution : 'KontinuumInvariant' {
+        doc /* Headroom overclocking, causal expert residency, and live self-evolution MUST derive physical floor dynamically from loaded tensors (zero hardcoded GiB floor), operate over an open composable N-stage orchestrator (`runtime/residency/cadence-orchestrator.ss`, zero hardcoded cadence count), partition headroom across arbitrary N named lanes (`lane-weights` sum <= 100, `C4LazyExpertOverclockSafety.lean` Thm 29), accept runtime-registered mutators and fail-closed guards (`self-evolution-loop.ss`, Thm 30), verify remote peer strategy gossip fail-closed against FNV-64 integrity, freshness, local host reserve, and Byzantine quarantine (`FederatedEvolutionShadowSafety.lean` Thms 1--3), maintain `RUNTIME_IMPORTS_SERVER=0`, and wire cleanly into `bin/kontinuum-serve.ss` with idempotent zero-leak teardown (Thm 4). */
+    }
 }

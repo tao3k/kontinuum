@@ -36,12 +36,15 @@ package 'Kontinuum' {
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
-            doc /* Unified True-SMP Execution Plane (backend- and format-agnostic): SRFI-226 delimited continuations (sole owner of control flow, suspend/resume, speculative rewind, rollback & preemption), unified N:M thread nurseries (:std/sync/nursery, Vyukov :std/sync/channel, zero-hop :std/actor/nursery), closed-loop 4--5 GB unified memory governor, Continuous Batching Coalescer (PLAS + Radix-TTL + COW speculative tree), and off-heap linear COW KV/MLA/SSM arenas. */
+            doc /* Unified True-SMP Execution, Modular Residency, Temporal-Causality & Open Multi-Cadence Self-Evolution Plane (backend- and format-agnostic, RUNTIME_IMPORTS_SERVER=0): SRFI-226 delimited continuations, unified N:M thread nurseries, emergent-floor unified-memory headroom governor, open N-stage CadenceOrchestratorProto., Temporal Causality x Gerbil-Ascent causal expert trigger engine, open N-lane pluggable-mutator/guard self-evolution & fail-closed federated strategy shadow-evaluation, Continuous Batching Coalescer, and off-heap linear COW KV/MLA/SSM arenas. */
             part 'continuation' : 'YuanxuModule';
             part 'fiberScheduler' : 'YuanxuModule';
             part 'batchCoalescer' : 'YuanxuModule';
             part 'recurrentState' : 'YuanxuModule';
             part 'memoryGovernor' : 'YuanxuModule';
+            part 'residency' : 'YuanxuModule';
+            part 'temporalCausality' : 'YuanxuModule';
+            part 'evolution' : 'YuanxuModule';
             part 'inferenceEngine' : 'YuanxuModule';
         }
 
@@ -152,6 +155,10 @@ package 'Kontinuum' {
             part sharedOrgEpochAmortizationProof : 'FormalArtifact';
             part structuralSemanticRouterProof : 'FormalArtifact';
             part graphKvLeveragePhaseDiagramProof : 'FormalArtifact';
+            part quintC4LazyExpertOverclock : 'FormalArtifact';
+            part leanC4LazyExpertOverclock : 'FormalArtifact';
+            part leanFederatedEvolutionShadowSafety : 'FormalArtifact';
+            part cbmcC4LazyExpertOverclock : 'FormalArtifact';
         }
     }
 
@@ -265,6 +272,12 @@ package 'Kontinuum' {
     dependency 'gateway-invokes-engine-sealed-seam'
         from 'externalAgentGateway'
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-residency-and-evolution'
+        from 'kontinuumEngine'::'verificationPlane'::'leanC4LazyExpertOverclock'
+        to 'kontinuumEngine'::'runtimePlane'::'residency';
+    dependency 'proofs-verify-federated-shadow-evolution'
+        from 'kontinuumEngine'::'verificationPlane'::'leanFederatedEvolutionShadowSafety'
+        to 'kontinuumEngine'::'runtimePlane'::'evolution';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
@@ -337,7 +350,7 @@ package 'Kontinuum' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }
         part 'models' { doc /* models/{spec,qwen2,qwen3,llama,mla-moe,looped-depth,oracles}/ (Mount: Models — declarative POO C4 ModelSpecs, orthogonal MLA/DSA/Sparse-MoE mixins, and zero-POO pure Scheme reference oracles, zero Any types, zero hardcoded version presets) */ }
-        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
+        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine,residency,temporal-causality,evolution,evidence}/ (Mount: Runtime; strict RUNTIME_IMPORTS_SERVER=0) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler — includes zero-POO `graph-ir/dag-lowerer.ss` shared between Yuanxu and AOT True-SMP `kontinuum-serve`) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, 64B `kont_dag_desc_t` Core Registry, MLA/DSA/MoE, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,dag-compiler,runtime-profile,memory-governor,kernel-staging,smp-pool,smp-prep,smp-spec-verify,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,self-spec,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core,continuation-vm}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + POO Runtime Profile & 4--5 GB closed-loop memory governor + pure-AST Metal PSO staging + unified Delimited-Continuation & True-SMP concurrent host/spec/tiering substrate; ZERO gateway routing or governance policy per ADR-0015) */ }

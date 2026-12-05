@@ -1,0 +1,373 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Standalone Evolution Domain Module: Federated Strategy Gossip &
+;;; Shadow-Evaluation Admission (`runtime/evolution/federated-strategy-gossip.ss`,
+;;; ADR-0074 Phase 27).
+;;;
+;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO transport coupling):
+;;;   - Canonical FNV-64 sealing & verification for arbitrary N-lane remote peer
+;;;     strategy proposals (`FederatedEvolutionShadowSafety.lean` Theorems 1–3).
+;;;   - Fail-closed inbox enforcing digest integrity, non-future freshness
+;;;     (`0 <= now - epoch <= max-stale`), local heterogeneous-host `min-reserve`
+;;;     & `min-cooldown`, N-lane sum `<= 100`, `0-ULP` custody, and Byzantine
+;;;     quarantine / anti-oscillation taboo.
+;;;   - Plugs cleanly into ANY `self-evolution-controller` as an open
+;;;     `EvolutionMutatorProto.` (`make-federated-shadow-mutator`) and into ANY
+;;;     `CadenceOrchestratorProto.` as an open `CadenceStageProto.`
+;;;     (`make-federated-gossip-stage`) with ZERO edits to core engines!
+
+(import (only-in :clan/poo/object .def .o .@ .call .mix)
+        :std/sync/atomic
+        :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator)
+
+(export (struct-out federated-strategy-proposal)
+        compute-proposal-fnv64
+        seal-federated-strategy-proposal
+        verify-federated-strategy-proposal?
+        proposal->wire-hash
+        wire-hash->proposal
+        federated-strategy-inbox
+        federated-strategy-inbox?
+        new-federated-strategy-inbox
+        inbox-ingest-proposal!
+        inbox-quarantine-strategy!
+        inbox-drain-admissible!
+        inbox-stats
+        make-federated-shadow-mutator
+        make-federated-gossip-stage)
+
+(def +fnv64-offset+ #xcbf29ce484222325)
+(def +fnv64-prime+  #x100000001b3)
+(def +fnv64-mask+   #xffffffffffffffff)
+
+(def (%fnv64-byte (h : :integer) (b : :fixnum)) => :integer
+  (bitwise-and (* (bitwise-xor h (fxand b #xff)) +fnv64-prime+) +fnv64-mask+))
+
+(def (%fnv64-str (h : :integer) (s : :string)) => :integer
+  (let* ((bs (string->bytes s))
+         (n  (u8vector-length bs)))
+    (:- (let lp ((i 0) (acc (%fnv64-byte h #x1f)))
+          (if (fx>= i n)
+            acc
+            (lp (fx+ i 1) (%fnv64-byte acc (u8vector-ref bs i)))))
+        :integer)))
+
+(def (%fnv64-int (h : :integer) (v : :integer)) => :integer
+  (%fnv64-str h (number->string v)))
+
+(defstruct federated-strategy-proposal
+  ((origin-node-id     : :string)
+   (epoch              : :integer)
+   (strategy-name      : :symbol)
+   (lane-weights       : :list)
+   (cooldown-epochs    : :fixnum)
+   (host-reserve-bytes : :integer)
+   (observed-tok-s     : :integer)
+   (ulp0-clean?        : :boolean)
+   (payload-fnv64      : :integer))
+  final: #t
+  id: tao3k/kontinuum#federated-strategy-proposal)
+
+;; Canonical deterministic FNV-64 over all semantic strategy fields (order-independent
+;; over N named lanes by sorting lane names lexicographically).
+(def (%sort-lane-alist (lw : :list)) => :list
+  (let lp ((xs lw) (sorted '()))
+    (if (null? xs)
+      sorted
+      (let* ((item (car xs))
+             (k    (symbol->string (car item))))
+        (let ins ((ys sorted) (pre '()))
+          (if (or (null? ys) (string<=? k (symbol->string (car (car ys)))))
+            (lp (cdr xs) (append (reverse pre) (cons item ys)))
+            (ins (cdr ys) (cons (car ys) pre))))))))
+
+(def (compute-proposal-fnv64 (origin : :string)
+                             (epoch : :integer)
+                             (strat-name : :symbol)
+                             (lane-weights : :list)
+                             (cooldown : :fixnum)
+                             (reserve : :integer)
+                             (obs-tok-s : :integer)
+                             (ulp0? : :boolean))
+  => :integer
+  (let* ((h0 (%fnv64-str +fnv64-offset+ origin))
+         (h1 (%fnv64-int h0 epoch))
+         (h2 (%fnv64-str h1 (symbol->string strat-name)))
+         (h3 (%fnv64-int h2 cooldown))
+         (h4 (%fnv64-int h3 reserve))
+         (h5 (%fnv64-int h4 obs-tok-s))
+         (h6 (%fnv64-int h5 (if ulp0? 1 0)))
+         (sl (%sort-lane-alist lane-weights)))
+    (:- (let lp ((xs sl) (acc h6))
+          (if (null? xs)
+            acc
+            (let ((e (car xs)))
+              (lp (cdr xs)
+                  (%fnv64-int (%fnv64-str acc (symbol->string (car e)))
+                              (:- (cdr e) :integer))))))
+        :integer)))
+
+(def (seal-federated-strategy-proposal (origin : :string)
+                                       (epoch : :integer)
+                                       strat
+                                       (obs-tok-s : :integer))
+  => federated-strategy-proposal
+  (let* ((nm   (:- (.@ strat name) :symbol))
+         (lw   (strategy-lane-weights strat))
+         (cd   (:- (.@ strat cooldown-epochs) :fixnum))
+         (res  (:- (.@ strat host-reserve-bytes) :integer))
+         (ulp? (:- (.@ strat ulp0-clean?) :boolean))
+         (dig  (compute-proposal-fnv64 origin epoch nm lw cd res obs-tok-s ulp?)))
+    (make-federated-strategy-proposal origin epoch nm lw cd res obs-tok-s ulp? dig)))
+
+(def (verify-federated-strategy-proposal? (p : federated-strategy-proposal)) => :boolean
+  (let ((lw (federated-strategy-proposal-lane-weights p)))
+    (if (not (lane-weights-valid? lw))
+      #f
+      (= (federated-strategy-proposal-payload-fnv64 p)
+         (compute-proposal-fnv64
+           (federated-strategy-proposal-origin-node-id p)
+           (federated-strategy-proposal-epoch p)
+           (federated-strategy-proposal-strategy-name p)
+           lw
+           (federated-strategy-proposal-cooldown-epochs p)
+           (federated-strategy-proposal-host-reserve-bytes p)
+           (federated-strategy-proposal-observed-tok-s p)
+           (federated-strategy-proposal-ulp0-clean? p))))))
+
+(def (proposal->wire-hash (p : federated-strategy-proposal))
+  (let ((lwh (make-hash-table)))
+    (for-each (lambda (e) (hash-put! lwh (symbol->string (car e)) (cdr e)))
+              (federated-strategy-proposal-lane-weights p))
+    (hash ("origin_node_id"     (federated-strategy-proposal-origin-node-id p))
+          ("epoch"              (federated-strategy-proposal-epoch p))
+          ("strategy_name"      (symbol->string (federated-strategy-proposal-strategy-name p)))
+          ("lane_weights"       lwh)
+          ("cooldown_epochs"    (federated-strategy-proposal-cooldown-epochs p))
+          ("host_reserve_bytes" (federated-strategy-proposal-host-reserve-bytes p))
+          ("observed_tok_s"     (federated-strategy-proposal-observed-tok-s p))
+          ("ulp0_clean"         (federated-strategy-proposal-ulp0-clean? p))
+          ("payload_fnv64"      (federated-strategy-proposal-payload-fnv64 p)))))
+
+(def (wire-hash->proposal h)
+  (if (not (hash-table? h))
+    #f
+    (let* ((orig (hash-get h "origin_node_id"))
+           (ep   (hash-get h "epoch"))
+           (nms  (hash-get h "strategy_name"))
+           (lwh  (hash-get h "lane_weights"))
+           (cd   (hash-get h "cooldown_epochs"))
+           (res  (hash-get h "host_reserve_bytes"))
+           (tok  (hash-get h "observed_tok_s"))
+           (ulp  (hash-get h "ulp0_clean"))
+           (dig  (hash-get h "payload_fnv64")))
+      (if (not (and (string? orig) (integer? ep) (string? nms) (hash-table? lwh)
+                    (fixnum? cd) (integer? res) (integer? tok) (boolean? ulp) (integer? dig)))
+        #f
+        (let ((lw '()) (ok? #t))
+          (for-each
+            (lambda (k)
+              (let ((v (hash-get lwh k)))
+                (if (and (string? k) (integer? v))
+                  (set! lw (cons (cons (string->symbol k) v) lw))
+                  (set! ok? #f))))
+            (hash-keys lwh))
+          (and ok? (lane-weights-valid? lw)
+               (make-federated-strategy-proposal
+                 orig ep (string->symbol nms) (reverse lw) cd res tok ulp dig)))))))
+
+;;; =========================================================================
+;;; Fail-Closed Federated Strategy Inbox (Lean 4 Theorems 1 & 3)
+;;; =========================================================================
+
+(defstruct federated-strategy-inbox
+  ((mu              : :mutex)
+   (local-node-id   : :string)
+   (max-stale       : :integer)
+   (pending-b       :~ box?)
+   (quarantine-tbl  : :t)
+   (ingested-b      : :t)
+   (rejected-bad-b  : :t)
+   (rejected-stale-b : :t)
+   (admitted-b      : :t))
+  final: #t)
+
+(def (new-federated-strategy-inbox (local-node-id : :string) (max-stale-epochs : :integer := 5))
+  => federated-strategy-inbox
+  (make-federated-strategy-inbox
+    (make-mutex 'kont-fed-strat-inbox)
+    local-node-id
+    (if (> max-stale-epochs 0) max-stale-epochs 0)
+    (box '())
+    (make-hash-table-eq)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)))
+
+(def (inbox-quarantine-strategy! (box-in : federated-strategy-inbox) (strat-name : :symbol)) => :void
+  (mutex-lock! (federated-strategy-inbox-mu box-in))
+  (hash-put! (federated-strategy-inbox-quarantine-tbl box-in) strat-name #t)
+  (mutex-unlock! (federated-strategy-inbox-mu box-in))
+  (void))
+
+;; Ingest a remote peer strategy proposal (from mTLS actor or test wire).
+;; Immediately rejects tampered FNV-64 digests, self-echoes, and quarantined names (Lean Thms 1 & 3).
+(def (inbox-ingest-proposal! (inb : federated-strategy-inbox)
+                             (prop : federated-strategy-proposal))
+  => :boolean
+  (let ((nm (federated-strategy-proposal-strategy-name prop)))
+    (cond
+     ((string=? (federated-strategy-proposal-origin-node-id prop)
+                (federated-strategy-inbox-local-node-id inb))
+      #f)
+     ((not (verify-federated-strategy-proposal? prop))
+      (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed))
+      (inbox-quarantine-strategy! inb nm)
+      #f)
+     (else
+      (mutex-lock! (federated-strategy-inbox-mu inb))
+      (let ((q? (hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm)))
+        (if q?
+          (begin
+            (mutex-unlock! (federated-strategy-inbox-mu inb))
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed))
+            #f)
+          (begin
+            (set-box! (federated-strategy-inbox-pending-b inb)
+                      (cons prop (unbox (federated-strategy-inbox-pending-b inb))))
+            (mutex-unlock! (federated-strategy-inbox-mu inb))
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-ingested-b inb) 1 (memory-order relaxed))
+            #t)))))))
+
+;; Drain all pending proposals admissible on THIS host (`now-epoch`, `min-reserve`, `min-cooldown`).
+(def (inbox-drain-admissible! (inb : federated-strategy-inbox)
+                              (now-epoch : :integer)
+                              (min-reserve : :integer)
+                              (min-cooldown : :fixnum))
+  => :list
+  (mutex-lock! (federated-strategy-inbox-mu inb))
+  (let* ((raw   (reverse (unbox (federated-strategy-inbox-pending-b inb))))
+         (q-tbl (federated-strategy-inbox-quarantine-tbl inb))
+         (max-s (federated-strategy-inbox-max-stale inb))
+         (ok    '()))
+    (set-box! (federated-strategy-inbox-pending-b inb) '())
+    (for-each
+      (lambda (p)
+        (let* ((ep  (federated-strategy-proposal-epoch p))
+               (nm  (federated-strategy-proposal-strategy-name p))
+               (cd  (federated-strategy-proposal-cooldown-epochs p))
+               (res (federated-strategy-proposal-host-reserve-bytes p))
+               (ulp (federated-strategy-proposal-ulp0-clean? p))
+               (lw  (federated-strategy-proposal-lane-weights p)))
+          (cond
+           ((or (< now-epoch ep) (> (- now-epoch ep) max-s))
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-stale-b inb) 1 (memory-order relaxed)))
+           ((or (not ulp)
+                (hash-key? q-tbl nm)
+                (< cd min-cooldown)
+                (< res min-reserve)
+                (not (lane-weights-valid? lw))
+                (not (verify-federated-strategy-proposal? p)))
+            (hash-put! q-tbl nm #t)
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed)))
+           (else
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-admitted-b inb) 1 (memory-order relaxed))
+            (set! ok (cons p ok))))))
+      raw)
+    (mutex-unlock! (federated-strategy-inbox-mu inb))
+    (reverse ok)))
+
+(def (inbox-stats (inb : federated-strategy-inbox))
+  (mutex-lock! (federated-strategy-inbox-mu inb))
+  (let* ((pend (length (unbox (federated-strategy-inbox-pending-b inb))))
+         (qcnt (hash-length (federated-strategy-inbox-quarantine-tbl inb))))
+    (mutex-unlock! (federated-strategy-inbox-mu inb))
+    (hash ("local_node_id"    (federated-strategy-inbox-local-node-id inb))
+          ("pending_count"    pend)
+          ("quarantine_count" qcnt)
+          ("ingested"         (atomic-fxbox-ref (federated-strategy-inbox-ingested-b inb) (memory-order acquire)))
+          ("admitted"         (atomic-fxbox-ref (federated-strategy-inbox-admitted-b inb) (memory-order acquire)))
+          ("rejected_bad"     (atomic-fxbox-ref (federated-strategy-inbox-rejected-bad-b inb) (memory-order acquire)))
+          ("rejected_stale"   (atomic-fxbox-ref (federated-strategy-inbox-rejected-stale-b inb) (memory-order acquire))))))
+
+;;; =========================================================================
+;;; Open Pluggable `EvolutionMutatorProto.` & `CadenceStageProto.` Factories
+;;; =========================================================================
+
+;; Plug into ANY `self-evolution-controller` via `self-evolution-register-mutator!`:
+;; Drains locally-admissible remote peer proposals and offers them into the local
+;; Pareto frontier + local regression watchdog (Lean 4 Theorems 1–3)!
+(def (make-federated-shadow-mutator (inb : federated-strategy-inbox)
+                                    (epoch-fn (lambda () 0))
+                                    (mut-name : :symbol := 'federated-shadow-eval))
+  (.mix (.o name: mut-name
+            inbox: inb
+            .propose:
+              (lambda (_inc win min-res min-cd _extra add!)
+                (let* ((now-ep (:- (epoch-fn) :integer))
+                       (ha     (overclock-telemetry-window-host-avail-bytes win))
+                       (props  (inbox-drain-admissible! inb now-ep min-res min-cd)))
+                  (for-each
+                    (lambda (p)
+                      (add! (federated-strategy-proposal-strategy-name p)
+                            (federated-strategy-proposal-lane-weights p)
+                            (federated-strategy-proposal-cooldown-epochs p)
+                            (federated-strategy-proposal-host-reserve-bytes p)
+                            (federated-strategy-proposal-observed-tok-s p)
+                            ha))
+                    props))))
+        EvolutionMutatorProto.))
+
+;; Plug into ANY `CadenceOrchestratorProto.` via `.register-stage!`:
+;; Whenever the local governor has a CONFIRMED (`not pending_verify`, `generation > 0`)
+;; strategy, seals a canonical FNV-64 `federated-strategy-proposal` and dispatches it
+;; via `broadcast-fn!` (decoupled from transport so `RUNTIME_IMPORTS_SERVER=0` holds!).
+(def (make-federated-gossip-stage gov
+                                  (local-node-id : :string)
+                                  broadcast-fn!
+                                  (epoch-fn (lambda () 0))
+                                  (every-events : :fixnum := 2)
+                                  (stage-name : :symbol := 'federated-strategy-gossip)
+                                  (trigger-pred #f))
+  (let ((pub-cnt-b (make-atomic-fxbox 0))
+        (last-pub-gen-b (box 0))
+        (cad (if (fx> every-events 1) every-events 1)))
+    (.mix (.o name: stage-name
+              trigger-every: cad
+              should-fire?: trigger-pred
+              .on-fire!:
+                (lambda (_ctx)
+                  (let* ((ctrl (:- (.@ gov evo-controller) self-evolution-controller))
+                         (snap (self-evolution-controller-snapshot ctrl))
+                         (gen  (:- (hash-get snap "generation") :fixnum))
+                         (pend (hash-get snap "pending_verify"))
+                         (btok (:- (hash-get snap "baseline_tok_s") :integer)))
+                    (if (and (fx> gen 0) (not pend) (fx> gen (:- (unbox last-pub-gen-b) :fixnum)))
+                      (let* ((st   (hash-get snap "active_strategy"))
+                             (nm   (string->symbol (:- (hash-get st "name") :string)))
+                             (lwh  (hash-get st "lane_weights"))
+                             (lw   (map (lambda (k) (cons (string->symbol k) (hash-get lwh k)))
+                                        (hash-keys lwh)))
+                             (cd   (:- (hash-get st "cooldown_epochs") :fixnum))
+                             (res  (:- (hash-get st "host_reserve_bytes") :integer))
+                             (ulp? (eq? (hash-get st "ulp0_clean") #t))
+                             (ep   (:- (epoch-fn) :integer))
+                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp?))
+                             (prop (make-federated-strategy-proposal
+                                     local-node-id ep nm lw cd res btok ulp? dig)))
+                        (set-box! last-pub-gen-b gen)
+                        (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
+                        (when (procedure? broadcast-fn!) (broadcast-fn! prop))
+                        prop)
+                      #f)))
+              .snapshot:
+                (lambda ()
+                  (hash ("local_node_id"      local-node-id)
+                        ("published_count"    (atomic-fxbox-ref pub-cnt-b (memory-order acquire)))
+                        ("last_published_gen" (unbox last-pub-gen-b)))))
+          CadenceStageProto.)))
