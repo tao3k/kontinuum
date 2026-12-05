@@ -34,6 +34,9 @@
         :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
+        :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
         :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
@@ -44,13 +47,21 @@
         enrich-continuation-actor-context
         pd-descriptor-exec-mode
         pd-slab-stage-bind-pool!
+        pd-slab-stage-bind-release-hook!
         pd-slab-stage-release-slabs!
         pd-slab-stage-put!
+        pd-slab-stage-put-item!
         pd-slab-stage-take!
         pd-slab-stage-purge-peer!
         pd-slab-stage-purge-stage!
         pd-slab-stage-purge-stream!
         pd-slab-stage-stats
+        engine-shm-audit-rejects
+        engine-actor-fast-health!
+        engine-actor-fast-cancel-race!
+        engine-actor-fast-fact-retract!
+        engine-actor-fast-watch-probe!
+        engine-actor-fast-expert-hint!
         submit-actor-req-and-await!
         start-engine-actor!
         engine-actor-call
@@ -186,29 +197,17 @@
 (def (start-engine-actor! (st : server-state)
                           actor-host: (host :? ActorHost := #f)
                           actor-name: (aname : :string := "kontinuum-engine")
-                          rx-pool: (rx-pool :? slab-buffer-pool := #f))
+                          rx-pool: (rx-pool :? slab-buffer-pool := #f)
+                          shm-ring: (shm-ring :? shm-slab-ring := #f)
+                          expert-dir: (expert-dir :? expert-mesh-directory := #f)
+                          ensemble-host: (ehost-opt :? ensemble-actor-host := #f))
   => Peer
   (using (s st :- server-state)
-    (let* ((eff-host (or host (actor-local-host?)))
+    (let* ((eff-host (or host (and ehost-opt (ensemble-host-actor-host ehost-opt)) (actor-local-host?)))
            (stage-id (if eff-host (string-append (ActorHost-name eff-host) "/" aname) aname))
            (_ (when rx-pool (pd-slab-stage-bind-pool! stage-id rx-pool)))
-           (kv-ready (and eff-host (make-completion 'engine-kv-sink-ready)))
-           (kv-th (and eff-host
-                       (spawn/name (list 'kont-kv-sink aname)
-                         (lambda ()
-                           (parameterize ((current-actor-host eff-host))
-                             (ActorHost-register! eff-host (string-append aname "/kv"))
-                             (completion-try-post! (:- kv-ready Completion) #t)
-                             (let kv-lp ()
-                               (let ((msg (thread-receive)))
-                                 (unless (eq? msg 'stop)
-                                   (when (raw-slab-message? msg)
-                                     (pd-slab-stage-put!
-                                       stage-id (raw-slab-peer-did msg)
-                                       (raw-slab-stream-id msg) (raw-slab-block-idx msg)
-                                       (raw-slab-bytes msg)))
-                                   (kv-lp)))))))))
-           (_ (when kv-ready (completion-wait! (:- kv-ready Completion))))
+           (kv-th   (and eff-host (spawn-engine-kv-sink! eff-host aname stage-id s.linear-0ulp? shm-ring)))
+           (ctrl-th (and eff-host (spawn-engine-ctrl-fast-lane! eff-host aname s.actor-rpc-calls ehost-opt expert-dir)))
            (ready-compl (make-completion 'engine-actor-ready))
            (th (spawn/name 'kontinuum-engine-actor
                  (lambda ()
@@ -614,11 +613,11 @@
                                                (run)))))))
                                    (serve))
                                   ('stop
-                                   (when kv-th
-                                     (with-catch void (lambda () (thread-send-fast! kv-th 'stop)))
-                                     (with-catch void (lambda () (thread-join! kv-th 1.0))))
+                                   (stop-engine-companion-thread! kv-th)
+                                   (stop-engine-companion-thread! ctrl-th)
                                    (pd-slab-stage-purge-stage! stage-id)
                                    (pd-slab-stage-bind-pool! stage-id #f)
+                                   (pd-slab-stage-bind-release-hook! stage-id #f)
                                    (--> 'stopped)))))))
                      (if eff-host
                        (parameterize ((current-actor-host eff-host)) (run-loop))

@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
 
 (export cluster-credit-ledger
@@ -36,12 +37,17 @@
         cluster-credit-release!
         select-pd-worker!
         takeover-disconnected-node!
+        cluster-register-peer-shm-ring!
+        cluster-peer-shm-ring
         pd-delta-stream
         pd-delta-stream?
         open-pd-delta-stream!
         pd-delta-stream-push-chunk!
+        pd-delta-stream-push-shm-raw!
         pd-delta-stream-count
+        pd-delta-stream-shm-count
         pd-delta-stream-bytes
+        pd-delta-stream-transport
         pd-delta-stream-descriptor
         pd-delta-stream-abort!
         dispatch-pd-pipelined-handoff!
@@ -52,6 +58,7 @@
   ((ledger               : credit-ledger)
    (roles-ct             : :object)   ;; ConcurrentTable[node-id -> 'prefill|'decode|'hybrid]
    (warm-kv-ct           : :object)   ;; ConcurrentTable[node-id -> list-of-block-hashes]
+   (peer-shm-ct          : :object)   ;; ConcurrentTable[peer-did -> shm-slab-ring] (same-host H5c)
    (tracker              : takeover-tracker)
    (next-flight-b        : :object)
    (next-stream-id-b     : :object)
@@ -60,6 +67,8 @@
    (stat-delta-sent-b    : :object)
    (stat-raw-slabs-b     : :object)
    (stat-raw-bytes-b     : :object)
+   (stat-shm-slabs-b     : :object)
+   (stat-shm-bytes-b     : :object)
    (stat-zero-copy-hits-b : :object)
    (stat-takeover-runs-b : :object)
    (stat-takeover-recs-b : :object)
@@ -76,9 +85,12 @@
             (new-credit-ledger 64)
             (make-concurrent-table 64 equal? equal?-hash)
             (make-concurrent-table 64 equal? equal?-hash)
+            (make-concurrent-table 32 equal? equal?-hash)
             (new-takeover-tracker 128)
             (make-fx-counter 1)
             (make-fx-counter 1)
+            (make-fx-counter 0)
+            (make-fx-counter 0)
             (make-fx-counter 0)
             (make-fx-counter 0)
             (make-fx-counter 0)
@@ -96,6 +108,17 @@
 
 (def (cluster-takeover-tracker (cs : cluster-state)) => takeover-tracker
   (cluster-pd-state-tracker (%get-pd cs)))
+
+;; Register (or clear with `#f`) a same-host `MAP_SHARED` `shm-slab-ring` for `peer-did`
+;; so `open-pd-delta-stream!` automatically upgrades P/D `Delta-KV` to zero-copy SHM (`H5c`).
+(def (cluster-register-peer-shm-ring! (cs : cluster-state) (peer-did : :string)
+                                      (ring :? shm-slab-ring)) => :void
+  (let ((ct (:- (cluster-pd-state-peer-shm-ct (%get-pd cs)) ConcurrentTable)))
+    (if ring (concurrent-table-set! ct peer-did ring) (concurrent-table-delete! ct peer-did)))
+  (void))
+
+(def (cluster-peer-shm-ring (cs : cluster-state) (peer-did : :string))
+  (concurrent-table-ref (:- (cluster-pd-state-peer-shm-ct (%get-pd cs)) ConcurrentTable) peer-did #f))
 
 (def (%valid-role (role : :symbol)) => :symbol
   (case role
@@ -541,6 +564,8 @@
         (delta-bytes-streamed . ,(fx-counter-ref p.stat-delta-sent-b))
         (raw-slabs-streamed . ,(fx-counter-ref p.stat-raw-slabs-b))
         (raw-slab-bytes-streamed . ,(fx-counter-ref p.stat-raw-bytes-b))
+        (shm-slabs-streamed . ,(fx-counter-ref p.stat-shm-slabs-b))
+        (shm-slab-bytes-streamed . ,(fx-counter-ref p.stat-shm-bytes-b))
         (zero-byte-prefix-hits . ,(fx-counter-ref p.stat-zero-copy-hits-b))
         (credit-rejects . ,(fx-counter-ref p.stat-credit-rejects-b))
         (takeover-runs . ,(fx-counter-ref p.stat-takeover-runs-b))
@@ -560,13 +585,19 @@
    (kv-aname     : :string)
    (stage-id     : :string)
    (stream-id    :- :fixnum)
+   (shm-ring     :? shm-slab-ring)
+   (audit-0ulp?  : :boolean)
    (sent-cnt-b   : :object)
    (sent-bytes-b : :object)
+   (shm-cnt-b    : :object)
+   (shm-bytes-b  : :object)
    (closed-b     : AtomicFxBox))
   final: #t)
 
 (def (open-pd-delta-stream! (cs : cluster-state) (dw : cluster-worker)
-                            ensemble-host: (ehost-opt #f))
+                            ensemble-host: (ehost-opt #f)
+                            shm-ring: (ring-opt :? shm-slab-ring := #f)
+                            audit-0ulp?: (audit-0ulp? : :boolean := #t))
   => pd-delta-stream
   (let* ((pd (:- (%get-pd cs) cluster-pd-state))
          (eh (or ehost-opt (cluster-state-ehost cs)))
@@ -578,14 +609,21 @@
     (let* ((dh (:- pr Handle))
            (d-did (Handle-host dh))
            (d-aname (Handle-actor dh))
+           (ring (or ring-opt (let ((r (cluster-peer-shm-ring cs d-did)))
+                                (and (shm-slab-ring? r) (:- r shm-slab-ring)))))
            (sid (fx-counter-add! (cluster-pd-state-next-stream-id-b pd) 1)))
       (make-pd-delta-stream
         pd (:- eh ensemble-actor-host) d-did
         (string-append d-aname "/kv")
         (string-append d-did "/" d-aname)
-        sid (make-fx-counter 0) (make-fx-counter 0)
+        sid ring (or audit-0ulp? (cluster-worker-linear-0ulp? dw))
+        (make-fx-counter 0) (make-fx-counter 0)
+        (make-fx-counter 0) (make-fx-counter 0)
         (make-atomic-fxbox 0)))))
 
+;; Lossless transport selection (`ActorShmHandoffAndSimdDigestSafety.lean` Thm 4):
+;; auto-upgrades to same-host POSIX SHM + 40B Bit-30 descriptor when eligible,
+;; falling back seamlessly to Bit-31 striped mTLS if remote / oversized / ring full.
 (def (pd-delta-stream-push-chunk! (ds : pd-delta-stream)
                                   (block-idx : :fixnum)
                                   (raw-bytes : :u8vector)
@@ -593,19 +631,50 @@
   => :boolean
   (if (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
     #f
-    (begin
-      (ensemble-host-send-raw-slab!
-        ds.ehost ds.d-did ds.kv-aname "delta-kv" ds.stream-id block-idx raw-bytes
-        zero-copy?: zero-copy?)
+    (let* ((blen (u8vector-length raw-bytes))
+           (ring ds.shm-ring)
+           (sent-shm?
+            (and ring (fx<= blen (shm-slab-ring-slot-bytes ring))
+                 (with-catch (lambda (_) #f)
+                   (lambda ()
+                     (and (shm-ring-publish-and-notify!
+                            ring ds.ehost ds.d-did ds.kv-aname raw-bytes
+                            stream-id: ds.stream-id block-idx: block-idx
+                            audit-0ulp?: ds.audit-0ulp?)
+                          #t))))))
+      (if sent-shm?
+        (begin (fx-counter-add! ds.shm-cnt-b 1) (fx-counter-add! ds.shm-bytes-b blen))
+        (ensemble-host-send-raw-slab!
+          ds.ehost ds.d-did ds.kv-aname "delta-kv" ds.stream-id block-idx raw-bytes
+          zero-copy?: zero-copy?))
       (fx-counter-add! ds.sent-cnt-b 1)
-      (fx-counter-add! ds.sent-bytes-b (u8vector-length raw-bytes))
+      (fx-counter-add! ds.sent-bytes-b blen)
       #t)))
 
-(def (pd-delta-stream-count (ds : pd-delta-stream)) => :fixnum
-  (fx-counter-ref ds.sent-cnt-b))
+;; Literal zero-byte-copy publish for an already-resident off-heap `MAP_SHARED` slot.
+(def (pd-delta-stream-push-shm-raw! (ds : pd-delta-stream) (slot-idx : :fixnum) epoch
+                                    (byte-len : :fixnum) (block-idx : :fixnum))
+  => :boolean
+  (and (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0)
+       ds.shm-ring
+       (and (shm-ring-seal-raw-and-notify!
+              (:- ds.shm-ring shm-slab-ring) ds.ehost ds.d-did ds.kv-aname
+              slot-idx epoch byte-len stream-id: ds.stream-id block-idx: block-idx
+              audit-0ulp?: ds.audit-0ulp?)
+            (begin
+              (fx-counter-add! ds.shm-cnt-b 1) (fx-counter-add! ds.shm-bytes-b byte-len)
+              (fx-counter-add! ds.sent-cnt-b 1) (fx-counter-add! ds.sent-bytes-b byte-len)
+              #t))))
 
-(def (pd-delta-stream-bytes (ds : pd-delta-stream)) => :fixnum
-  (fx-counter-ref ds.sent-bytes-b))
+(def (pd-delta-stream-count (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.sent-cnt-b))
+(def (pd-delta-stream-shm-count (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.shm-cnt-b))
+(def (pd-delta-stream-bytes (ds : pd-delta-stream)) => :fixnum (fx-counter-ref ds.sent-bytes-b))
+(def (pd-delta-stream-transport (ds : pd-delta-stream)) => :symbol
+  (let ((tot (fx-counter-ref ds.sent-cnt-b))
+        (shm (fx-counter-ref ds.shm-cnt-b)))
+    (cond ((and (fx> tot 0) (fx= shm tot)) 'shm-zero-copy)
+          ((fx> shm 0) 'hybrid-shm-mtls)
+          (else 'mtls-raw-slab))))
 
 (def (pd-delta-stream-descriptor (ds : pd-delta-stream) (base-desc : :list)) => :list
   (append `((delta-stream-id . ,ds.stream-id)
@@ -662,7 +731,10 @@
                     (lambda ((bidx : :fixnum) (u8 : :u8vector) (zc? : :boolean := #t))
                       (pd-delta-stream-push-chunk! ds bidx u8 zero-copy?: zc?)))
                   (let* ((scnt (pd-delta-stream-count ds))
+                         (shmc (pd-delta-stream-shm-count ds))
+                         (shmb (fx-counter-ref (pd-delta-stream-shm-bytes-b ds)))
                          (sbts (pd-delta-stream-bytes ds))
+                         (xport (pd-delta-stream-transport ds))
                          (ddesc (if (fx> scnt 0) (pd-delta-stream-descriptor ds base) base))
                          (r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
                     (atomic-fxbox-set! (pd-delta-stream-closed-b ds) 1 (memory-order release))
@@ -672,12 +744,18 @@
                     (fx-counter-add! (cluster-pd-state-stat-handoffs-b pd) 1)
                     (fx-counter-add! (cluster-pd-state-stat-raw-slabs-b pd) scnt)
                     (fx-counter-add! (cluster-pd-state-stat-raw-bytes-b pd) sbts)
+                    (when (fx> shmc 0)
+                      (fx-counter-add! (cluster-pd-state-stat-shm-slabs-b pd) shmc)
+                      (fx-counter-add! (cluster-pd-state-stat-shm-bytes-b pd) shmb))
                     `((status . ok)
                       (mode . pipelined-chunk-overlap)
+                      (transport . ,xport)
                       (req-id . ,req-id)
                       (decode-node . ,dnode)
                       (raw-slabs-streamed . ,scnt)
                       (raw-slab-bytes-streamed . ,sbts)
+                      (shm-slabs-streamed . ,shmc)
+                      (shm-slab-bytes-streamed . ,shmb)
                       (cold-expert-misses . ,dcold)
                       (hibernated-tickets . ,dhibs)
                       (all-conserved . ,(credit-ledger-all-conserved? ledger))

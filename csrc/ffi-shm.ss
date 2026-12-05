@@ -18,7 +18,8 @@
     "static int32_t kont_shm_fill_seal_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, uint32_t seed, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_fill_pattern_and_seal(r, slot, epoch, seed, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
     "static int32_t kont_shm_seal_raw_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_seal_raw(r, slot, epoch, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
     "static int32_t kont_shm_read_copy_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, ___SCMOBJ dst_u8, uint32_t max_len) { if ((size_t)max_len > (size_t)___U8VECTORSIZE(dst_u8)) return -1; uint8_t *dp = (max_len > 0u) ? ___CAST(uint8_t*, ___BODY_AS(dst_u8, ___tU8VECTOR)) : NULL; uint32_t got = 0u; if (!kont_shm_ring_read_copy(r, slot, epoch, dp, max_len, &got)) return -1; return (int32_t)got; }"
-    "static uint64_t kont_shm_fnv64_u8_shim(___SCMOBJ src_u8, uint32_t len) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8)) return 0ULL; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; return kont_shm_fnv64_bytes(sp, (size_t)len); }"
+    "static uint64_t kont_shm_digest64_u8_shim(___SCMOBJ src_u8, uint32_t len) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8)) return 0ULL; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; return kont_shm_digest64_bytes(sp, (size_t)len); }"
+    "static uint64_t kont_shm_digest64_scalar_u8_shim(___SCMOBJ src_u8, uint32_t len) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8)) return 0ULL; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; return kont_shm_digest64_scalar_ref(sp, (size_t)len); }"
     "static int32_t kont_shm_stats_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 6u) return 0; return kont_shm_ring_stats(r, ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
     "static uint64_t kont_shm_slot_ptr_addr_shim(kont_shm_ring_t *r, uint32_t slot) { return (uint64_t)(uintptr_t)kont_shm_ring_slot_ptr(r, slot); }")
   (fns
@@ -41,8 +42,11 @@
     (c-kont-shm-ring-try-recycle      (kont_shm_ring_t* unsigned-int32) int32 "kont_shm_ring_try_recycle")
     (c-kont-shm-ring-reclaim-unpinned (kont_shm_ring_t*) unsigned-int32 "kont_shm_ring_reclaim_unpinned")
     (c-kont-shm-ring-read-copy        (kont_shm_ring_t* unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_shm_read_copy_shim")
-    (c-kont-shm-ring-verify-fnv64     (kont_shm_ring_t* unsigned-int32 unsigned-int64 unsigned-int64 int32) int32 "kont_shm_ring_verify_fnv64")
+    (c-kont-shm-ring-verify-digest64  (kont_shm_ring_t* unsigned-int32 unsigned-int64 unsigned-int64 int32) int32 "kont_shm_ring_verify_digest64")
     (c-kont-shm-ring-slot-payload-len (kont_shm_ring_t* unsigned-int32) unsigned-int32 "kont_shm_ring_slot_payload_len")
     (c-kont-shm-ring-slot-word        (kont_shm_ring_t* unsigned-int32) unsigned-int64 "kont_shm_ring_slot_word")
-    (c-kont-shm-fnv64-u8              (scheme-object unsigned-int32) unsigned-int64 "kont_shm_fnv64_u8_shim")
+    (c-kont-shm-digest64-u8           (scheme-object unsigned-int32) unsigned-int64 "kont_shm_digest64_u8_shim")
+    (c-kont-shm-digest64-scalar-u8    (scheme-object unsigned-int32) unsigned-int64 "kont_shm_digest64_scalar_u8_shim")
+    (c-kont-shm-digest-is-hw          () int32 "kont_shm_digest_is_hw")
+    (c-kont-shm-four-domain-reclaimable (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_shm_four_domain_reclaimable")
     (c-kont-shm-ring-stats            (kont_shm_ring_t* scheme-object) int32 "kont_shm_stats_shim")))

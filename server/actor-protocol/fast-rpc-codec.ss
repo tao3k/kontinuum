@@ -47,7 +47,7 @@
         shm-desc-slot-idx
         shm-desc-byte-off
         shm-desc-byte-len
-        shm-desc-fnv64
+        shm-desc-digest64
         shm-desc-stream-id
         shm-desc-block-idx
         encode-fast-rpc-health
@@ -94,7 +94,7 @@
 (def (shm-desc-slot-idx (d : :vector)) => :fixnum (:- (vector-ref d 2) :fixnum))
 (def (shm-desc-byte-off (d : :vector)) => :fixnum (:- (vector-ref d 3) :fixnum))
 (def (shm-desc-byte-len (d : :vector)) => :fixnum (:- (vector-ref d 4) :fixnum))
-(def (shm-desc-fnv64 (d : :vector)) (vector-ref d 5))
+(def (shm-desc-digest64 (d : :vector)) (vector-ref d 5))
 (def (shm-desc-stream-id (d : :vector)) => :fixnum (:- (vector-ref d 6) :fixnum))
 (def (shm-desc-block-idx (d : :vector)) => :fixnum (:- (vector-ref d 7) :fixnum))
 

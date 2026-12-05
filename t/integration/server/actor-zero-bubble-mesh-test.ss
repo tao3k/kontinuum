@@ -43,8 +43,11 @@
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
+        :tao3k/kontinuum/server/actor-protocol/cluster-router
         :tao3k/kontinuum/server/actor-protocol/pd-handoff)
 
 (export actor-zero-bubble-mesh-test)
@@ -394,6 +397,12 @@
                  (d-ah (ensemble-host-actor-host d-host))
                  (d-addr (ensemble-host-listen! d-host (InetAddress localhost4 0)))
                  (purged-done (make-completion 'pd-purge-done))
+                 (shm-path (string-append "/tmp/kont-zb-pd-" (number->string (getpid)) "-"
+                                          (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
+                                          ".ring"))
+                 (shm-prod (open-shm-slab-ring! shm-path region-id: 11 n-slots: 16 slot-bytes: 65536 create?: #t))
+                 (shm-cons (open-shm-slab-ring! shm-path create?: #f))
+                 (exp-dir  (new-expert-mesh-directory "node-d"))
                  (eng-p #f)
                  (eng-d #f))
             (dynamic-wind
@@ -404,9 +413,13 @@
                     (let ((n (pd-slab-stage-purge-peer! dead-did)))
                       (completion-try-post! purged-done n))))
                 (set! eng-p (start-engine-actor! st-p actor-host: p-ah actor-name: "eng-p"
-                                                 rx-pool: (ensemble-host-rx-pool p-host)))
+                                                 rx-pool: (ensemble-host-rx-pool p-host)
+                                                 ensemble-host: p-host))
                 (set! eng-d (start-engine-actor! st-d actor-host: d-ah actor-name: "eng-d"
-                                                 rx-pool: (ensemble-host-rx-pool d-host)))
+                                                 rx-pool: (ensemble-host-rx-pool d-host)
+                                                 shm-ring: shm-cons
+                                                 expert-dir: exp-dir
+                                                 ensemble-host: d-host))
                 (ensemble-host-connect! p-host d-did (list d-addr))
                 (let ((data-addrs (ensemble-host-listen-data! d-host (InetAddress localhost4 0) 4)))
                   (check (length data-addrs) => 4)
@@ -482,6 +495,60 @@
                     (check (pd-delta-stream-abort! ab-ds) => 1)
                     (check (pd-delta-stream-push-chunk! ab-ds 1 s1) => #f)
                     (check (%al (pd-slab-stage-stats) 'live-slabs -1) => 0))
+                  ;; 2d. H5c live same-host P/D SHM auto-upgrade + oversized Bit-31 hybrid fallback + zero pin leak
+                  (cluster-register-peer-shm-ring! cs d-did shm-prod)
+                  (let* ((sres (thread-join!
+                                 (spawn/name 'zb-pd-shm-client
+                                   (lambda ()
+                                     (dispatch-pd-pipelined-handoff! cs "pd-shm-1"
+                                       '("sb-0" "sb-1" "sb-2" "sb-3")
+                                       '((hbm . 1)) 4
+                                       (lambda (emit!)
+                                         (let lp ((i 0))
+                                           (when (fx< i 8) (emit! i s1 #t) (lp (fx+ i 1))))))))))
+                         (sdrep (%al sres 'decode-reply '()))
+                         (shm-st (shm-ring-stats shm-prod)))
+                    (check (%al sres 'status #f) => 'ok)
+                    (check (%al sres 'transport #f) => 'shm-zero-copy)
+                    (check (%al sres 'shm-slabs-streamed 0) => 8)
+                    (check (%al sdrep 'raw-slabs-received 0) => 8)
+                    (check (%al sdrep 'raw-slab-bytes 0) => 524288)
+                    (check (%al shm-st 'published 0) => 8)
+                    (check (%al shm-st 'recycled 0) => 8)
+                    (check (%al shm-st 'total-pins -1) => 0))
+                  ;; Oversized 70 KiB chunk (> 64 KiB slot) falls back cleanly to Bit-31 mTLS (0 drops!)
+                  (let* ((big (make-u8vector 70000 #x44))
+                         (hres (thread-join!
+                                 (spawn/name 'zb-pd-hyb-client
+                                   (lambda ()
+                                     (dispatch-pd-pipelined-handoff! cs "pd-hyb-1"
+                                       '("hb-0" "hb-1") '((hbm . 1)) 2
+                                       (lambda (emit!) (emit! 0 s1 #t) (emit! 1 big #t)))))))
+                         (hdrep (%al hres 'decode-reply '())))
+                    (check (%al hres 'transport #f) => 'hybrid-shm-mtls)
+                    (check (%al hres 'shm-slabs-streamed 0) => 1)
+                    (check (%al hdrep 'raw-slabs-received 0) => 2)
+                    (check (%al (shm-ring-stats shm-prod) 'total-pins -1) => 0))
+                  (cluster-register-peer-shm-ring! cs d-did #f)
+                  ;; 2e. H4b live Bit-30 `<aname>/ctrl` fast-lane RPCs on real `EngineActor`
+                  (check (fast-rpc-payload (engine-actor-fast-health! p-host d-did "eng-d")) => 1)
+                  (check (fast-rpc-payload
+                           (engine-actor-fast-cancel-race! p-host d-did "race-fast-1" 5 actor-name: "eng-d" sync?: #t))
+                         => 1)
+                  (check (fast-rpc-payload
+                           (engine-actor-fast-fact-retract! p-host d-did '("no-such-fact") #f actor-name: "eng-d" sync?: #t))
+                         => 0)
+                  (check (fast-rpc-payload
+                           (engine-actor-fast-watch-probe! p-host d-did "no-such-fact" actor-name: "eng-d"))
+                         => 0)
+                  (check (fast-rpc-payload
+                           (engine-actor-fast-expert-hint! p-host d-did "Qwen4-35B-A3B" 3 19
+                                                           +adr74-exported-warm+ 7 "node-p"
+                                                           actor-name: "eng-d" sync?: #t))
+                         => 1)
+                  (check (length (expert-mesh-find-warm-peers exp-dir "Qwen4-35B-A3B" 3 19)) => 1)
+                  (cluster-set-fast-ctrl! cs #t)
+                  (check (cluster-fast-ctrl? cs) => #t)
                   ;; Stage 2 orphan slabs mid-stream, drop peer connection, verify 0 leaked bytes + RX pool recycle!
                   (ensemble-host-send-raw-slab! p-host d-did "eng-d/kv" "delta-kv" 7777 0 s1 zero-copy?: #t)
                   (ensemble-host-send-raw-slab! p-host d-did "eng-d/kv" "delta-kv" 7777 1 s2 zero-copy?: #t)
@@ -513,6 +580,8 @@
               (lambda ()
                 (when eng-p (with-catch void (lambda () (engine-actor-call eng-p 'stop timeout: 2.0))))
                 (when eng-d (with-catch void (lambda () (engine-actor-call eng-d 'stop timeout: 2.0))))
+                (with-catch void (lambda () (close-shm-slab-ring! shm-cons unlink?: #f)))
+                (with-catch void (lambda () (close-shm-slab-ring! shm-prod unlink?: #t)))
                 (with-catch void (lambda () (ensemble-host-close! p-host)))
                 (with-catch void (lambda () (ensemble-host-close! d-host)))
                 (for-each (lambda (x)

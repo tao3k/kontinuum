@@ -30,7 +30,7 @@ extern "C" {
 #endif
 
 #define KONT_SHM_RING_MAGIC        0x4B53484D52494E47ULL /* "KSHMRING" */
-#define KONT_SHM_RING_VERSION      1u
+#define KONT_SHM_RING_VERSION      2u /* v2: 4-lane hardware Castagnoli CRC32C-64 Audit0ULP digest */
 #define KONT_SHM_PAGE_ALIGN        4096u
 #define KONT_SHM_MAX_SLOTS         65536u
 #define KONT_SHM_MAX_SLOT_BYTES    (16u * 1024u * 1024u) /* 16 MiB */
@@ -48,7 +48,7 @@ extern "C" {
 #define KONT_SHM_EPOCH_MASK        0x0000FFFFFFFFFFFFULL
 #define KONT_SHM_EPOCH_MAX         0x0000FFFFFFFFFFFFULL
 
-#define KONT_SHM_FLAG_HAS_FNV64    1u
+#define KONT_SHM_FLAG_HAS_DIGEST64 1u
 
 #define KONT_SHM_UNPIN_ONLY        0
 #define KONT_SHM_UNPIN_RETIRE      1
@@ -75,7 +75,7 @@ typedef struct kont_shm_slot {
     uint32_t         stream_id;
     uint32_t         block_idx;
     uint32_t         flags;
-    uint64_t         fnv64;
+    uint64_t         digest64;
     uint64_t         reserved[4];
 } kont_shm_slot_t;
 
@@ -103,20 +103,45 @@ static inline uint64_t kont_shm_unpack_epoch(uint64_t word) {
     return word & KONT_SHM_EPOCH_MASK;
 }
 
-/* FNV-1a 64-bit content digest for `Audit0ULP` verification. */
-uint64_t kont_shm_fnv64_bytes(const uint8_t *data, size_t len);
+/* Unified 4-domain QSBR reclaim guard (fuses CPU safepoint, Phase 18 hardware
+ * Metal `gpu_fence_epoch`, parked `BranchActor` `min_parked_epoch`, and
+ * cross-process SHM reader `pins == 0`; matches Lean 4 Thm 8). */
+static inline int32_t kont_shm_four_domain_reclaimable(uint64_t retire_epoch,
+                                                       uint64_t cpu_safe_epoch,
+                                                       uint64_t gpu_fence_epoch,
+                                                       uint64_t min_parked_epoch,
+                                                       uint64_t slot_word) {
+#ifdef MUTANT_FOUR_DOMAIN_OFF_BY_ONE
+    return (cpu_safe_epoch >= retire_epoch &&
+            gpu_fence_epoch >= retire_epoch &&
+            min_parked_epoch >= retire_epoch &&
+            kont_shm_unpack_pins(slot_word) == 0u) ? 1 : 0;
+#else
+    return (cpu_safe_epoch > retire_epoch &&
+            gpu_fence_epoch > retire_epoch &&
+            min_parked_epoch > retire_epoch &&
+            kont_shm_unpack_pins(slot_word) == 0u) ? 1 : 0;
+#endif
+}
+
+/* 4-lane interleaved Castagnoli CRC32C-64 + SplitMix64 finalizer for `Audit0ULP`.
+ * Hardware-accelerated on ARMv8 (`__crc32cd`) & x86-64 SSE4.2 (`_mm_crc32_u64`),
+ * bit-for-bit identical to `kont_shm_digest64_scalar_ref()` across all CPUs. */
+uint64_t kont_shm_digest64_bytes(const uint8_t *data, size_t len);
+uint64_t kont_shm_digest64_scalar_ref(const uint8_t *data, size_t len);
+int32_t  kont_shm_digest_is_hw(void);
 
 /* Low-level lock-free single-slot state transitions (directly verified by CBMC). */
 int32_t kont_shm_slot_try_acquire_write(kont_shm_slot_t *slot, uint64_t *out_epoch);
 int32_t kont_shm_slot_seal(kont_shm_slot_t *slot, uint64_t epoch,
                            uint32_t payload_len, uint32_t stream_id,
-                           uint32_t block_idx, uint32_t has_fnv64, uint64_t fnv64);
+                           uint32_t block_idx, uint32_t has_digest64, uint64_t digest64);
 int32_t kont_shm_slot_abort_write(kont_shm_slot_t *slot, uint64_t epoch);
 int32_t kont_shm_slot_try_pin(kont_shm_slot_t *slot, uint64_t want_epoch);
 int32_t kont_shm_slot_unpin(kont_shm_slot_t *slot, int32_t mode, int32_t *out_recycled);
 int32_t kont_shm_slot_try_recycle(kont_shm_slot_t *slot);
 int32_t kont_shm_slot_audit_check(const kont_shm_slot_t *slot, uint64_t want_epoch,
-                                  uint64_t computed_fnv64, uint64_t want_fnv64,
+                                  uint64_t computed_digest64, uint64_t want_digest64,
                                   int32_t require_0ulp);
 
 /* POSIX `MAP_SHARED` ring lifecycle (cross-process safe). */
@@ -140,16 +165,16 @@ int32_t kont_shm_ring_write_and_seal(kont_shm_ring_t *ring, uint32_t slot_idx,
                                      uint64_t epoch, const uint8_t *src,
                                      uint32_t len, uint32_t stream_id,
                                      uint32_t block_idx, int32_t compute_digest,
-                                     uint64_t *out_fnv64);
+                                     uint64_t *out_digest64);
 int32_t kont_shm_ring_fill_pattern_and_seal(kont_shm_ring_t *ring, uint32_t slot_idx,
                                             uint64_t epoch, uint32_t seed_byte,
                                             uint32_t len, uint32_t stream_id,
                                             uint32_t block_idx, int32_t compute_digest,
-                                            uint64_t *out_fnv64);
+                                            uint64_t *out_digest64);
 int32_t kont_shm_ring_seal_raw(kont_shm_ring_t *ring, uint32_t slot_idx,
                                uint64_t epoch, uint32_t len, uint32_t stream_id,
                                uint32_t block_idx, int32_t compute_digest,
-                               uint64_t *out_fnv64);
+                               uint64_t *out_digest64);
 int32_t kont_shm_ring_abort_write(kont_shm_ring_t *ring, uint32_t slot_idx, uint64_t epoch);
 
 /* Consumer API (acquire-ordered pin, in-place off-heap digest verify, release unpin). */
@@ -161,9 +186,9 @@ uint32_t kont_shm_ring_reclaim_unpinned(kont_shm_ring_t *ring);
 int32_t kont_shm_ring_read_copy(const kont_shm_ring_t *ring, uint32_t slot_idx,
                                 uint64_t want_epoch, uint8_t *dst,
                                 uint32_t max_len, uint32_t *out_len);
-int32_t kont_shm_ring_verify_fnv64(const kont_shm_ring_t *ring, uint32_t slot_idx,
-                                   uint64_t want_epoch, uint64_t want_fnv64,
-                                   int32_t require_0ulp);
+int32_t kont_shm_ring_verify_digest64(const kont_shm_ring_t *ring, uint32_t slot_idx,
+                                      uint64_t want_epoch, uint64_t want_digest64,
+                                      int32_t require_0ulp);
 uint32_t kont_shm_ring_slot_payload_len(const kont_shm_ring_t *ring, uint32_t slot_idx);
 uint64_t kont_shm_ring_slot_word(const kont_shm_ring_t *ring, uint32_t slot_idx);
 

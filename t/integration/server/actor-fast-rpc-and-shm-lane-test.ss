@@ -132,7 +132,7 @@
                 (check (shm-desc-slot-idx d) => 42)
                 (check (shm-desc-byte-off d) => 0)
                 (check (shm-desc-byte-len d) => 16777216)
-                (check (shm-desc-fnv64 d) => big-fnv)
+                (check (shm-desc-digest64 d) => big-fnv)
                 (check (shm-desc-stream-id d) => 3)
                 (check (shm-desc-block-idx d) => 19))))
           ;; 7. EXPERT_HINT
@@ -249,7 +249,7 @@
               (check (shm-ring-try-pin! ring sl ep0) => #t)
               (check (shm-ring-try-recycle! ring sl) => #f)
               ;; Verify content & copy while pinned
-              (check (shm-ring-verify-fnv64? ring sl ep0 (shm-desc-fnv64 d0) #t) => #t)
+              (check (shm-ring-verify-digest64? ring sl ep0 (shm-desc-digest64 d0) #t) => #t)
               (let ((dst (make-u8vector 4096 0)))
                 (check (shm-ring-read-copy! ring sl ep0 dst) => 4096)
                 (check (u8vector-ref dst 17) => #xa5))
@@ -513,4 +513,45 @@
                 (check (should-pull-peer-expert? 500000 50000 1000000 2000000) => #t))
               (lambda ()
                 (with-catch void (lambda () (ensemble-host-close! c-host)))
-                (with-catch void (lambda () (ensemble-host-close! w-host)))))))))))
+                (with-catch void (lambda () (ensemble-host-close! w-host)))))))))
+
+    (test-case "H5b 4-lane hardware CRC32C-64 bit-exact scalar parity & 4-domain QSBR guard"
+      (let ((buf (make-u8vector 280)))
+        (let lp ((i 0))
+          (when (fx< i 280)
+            (u8vector-set! buf i (fxand (fx+ (fx* i 131) 17) #xff))
+            (lp (fx+ i 1))))
+        ;; Verify HW (__crc32cd / _mm_crc32_u64) == portable scalar Castagnoli ref across 0..280 bytes
+        (let lp ((len 0))
+          (when (fx<= len 280)
+            (check (shm-ring-digest64-u8 buf len) => (shm-ring-digest64-scalar-u8 buf len))
+            (lp (fx+ len 1))))
+        ;; Single-bit flip sensitivity across all 4 interleaved lanes & tail
+        (let ((base (shm-ring-digest64-u8 buf 277)))
+          (for-each
+            (lambda (pos)
+              (let ((orig (u8vector-ref buf pos)))
+                (u8vector-set! buf pos (fxxor orig 1))
+                (check (not (equal? (shm-ring-digest64-u8 buf 277) base)) => #t)
+                (u8vector-set! buf pos orig)))
+            '(0 7 8 15 16 23 24 31 64 191 255 276)))
+        ;; Cross-lane 8-byte word transposition sensitivity (distinct per-lane seeds)
+        (let ((a (make-u8vector 32 0)) (b (make-u8vector 32 0)))
+          (u8vector-set! a 0 #xaa) (u8vector-set! b 8 #xaa)
+          (check (not (equal? (shm-ring-digest64-u8 a) (shm-ring-digest64-u8 b))) => #t)))
+      ;; Unified 4-domain QSBR guard (CPU, GPU fence, parked BranchActor, SHM pin)
+      (let* ((p (string-append "/tmp/kont-shm-qsbr-" (number->string (getpid)) ".ring"))
+             (r (open-shm-slab-ring! p region-id: 5 n-slots: 2 slot-bytes: 4096 create?: #t)))
+        (dynamic-wind void
+          (lambda ()
+            (let* ((d (shm-ring-publish-pattern! r #x11 4096 stream-id: 1 block-idx: 0 audit-0ulp?: #t))
+                   (sl (shm-desc-slot-idx d)) (ep (shm-desc-epoch d)))
+              (check (shm-ring-four-domain-reclaimable? r sl 10 11 11 11) => #t)
+              (check (shm-ring-four-domain-reclaimable? r sl 10 10 11 11) => #f) ;; cpuSafe == retire
+              (check (shm-ring-four-domain-reclaimable? r sl 10 11 10 11) => #f) ;; gpuFence == retire
+              (check (shm-ring-four-domain-reclaimable? r sl 10 11 11 10) => #f) ;; minParked == retire
+              (check (shm-ring-try-pin! r sl ep) => #t)
+              (check (shm-ring-four-domain-reclaimable? r sl 10 99 99 99) => #f) ;; active SHM pin blocks!
+              (check (shm-ring-unpin! r sl +shm-unpin-recycle+) => #t)
+              (check (shm-ring-four-domain-reclaimable? r sl 10 11 11 11) => #t)))
+          (lambda () (close-shm-slab-ring! r unlink?: #t)))))))

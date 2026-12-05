@@ -626,6 +626,7 @@
                        (st (shm-ring-stats prod-ring)))
                   (displayln "BENCH_SAME_HOST_SHM_64MB | slabs=" n-slabs
                              " slab_kb=" (quotient slab-sz 1024)
+                             " hw_crc32c=" (if (shm-ring-digest-hw?) 1 0)
                              " wire_bytes=" wire-b
                              " zc_desc_ms=" (%fmt1 (* dt-zc 1000.0))
                              " zc_eff_gb_s=" (%fmt1 (/ tot-gb dt-zc))

@@ -17,8 +17,10 @@
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
 
 (export pd-slab-stage-bind-pool!
+        pd-slab-stage-bind-release-hook!
         pd-slab-stage-release-slabs!
         pd-slab-stage-put!
+        pd-slab-stage-put-item!
         pd-slab-stage-try-take-ready!
         pd-slab-stage-take!
         pd-slab-stage-purge-peer!
@@ -45,6 +47,7 @@
 
 (def %pd-slab-stage-ct     (make-concurrent-table 128 equal? equal?-hash))
 (def %pd-slab-stage-pools  (make-concurrent-table 64 equal? equal?-hash))
+(def %pd-slab-stage-hooks  (make-concurrent-table 64 equal? equal?-hash))
 (def %pd-slab-index-mu     (make-mutex 'kont-pd-slab-index))
 (def %pd-slab-keys         (make-hash-table))
 (def *pd-slab-live-count*  (make-atomic-fxbox 0))
@@ -54,6 +57,8 @@
 (def *pd-slab-purged-cnt*  (make-atomic-fxbox 0))
 (def *pd-slab-purged-bts*  (make-atomic-fxbox 0))
 (def *pd-slab-recycled*    (make-atomic-fxbox 0))
+(def *pd-slab-shm-staged*  (make-atomic-fxbox 0))
+(def *pd-slab-shm-released* (make-atomic-fxbox 0))
 
 (def (pd-slab-stage-bind-pool! (stage-id : :string) (pool :? slab-buffer-pool)) => :void
   (if pool
@@ -61,20 +66,37 @@
     (concurrent-table-delete! %pd-slab-stage-pools stage-id))
   (void))
 
+;; Zero-FFI release callback for non-u8vector staged handles (e.g. pinned off-heap
+;; POSIX `mmap`/SHM descriptors `#(shm-pinned slot epoch len digest)`).
+(def (pd-slab-stage-bind-release-hook! (stage-id : :string) hook) => :void
+  (if (procedure? hook)
+    (concurrent-table-set! %pd-slab-stage-hooks stage-id hook)
+    (concurrent-table-delete! %pd-slab-stage-hooks stage-id))
+  (void))
+
+(def (%release-one-staged! (stage-id : :string) payload) => :boolean
+  (cond
+   ((u8vector? payload)
+    (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
+      (and (slab-buffer-pool? pool)
+           (slab-pool-release! (:- pool slab-buffer-pool) (:- payload :u8vector))
+           (begin (atomic-fxbox-fetch-add! *pd-slab-recycled* 1 (memory-order relaxed)) #t))))
+   (else
+    (let ((hook (concurrent-table-ref %pd-slab-stage-hooks stage-id #f)))
+      (and (procedure? hook)
+           (begin
+             (with-catch void (lambda () (hook payload)))
+             (atomic-fxbox-fetch-add! *pd-slab-shm-released* 1 (memory-order relaxed))
+             #t))))))
+
 (def (pd-slab-stage-release-slabs! (stage-id : :string) (slabs : :list)) => :fixnum
-  (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
-    (if (not (slab-buffer-pool? pool))
-      0
-      (let ((p (:- pool slab-buffer-pool)) (n 0))
-        (for-each
-          (lambda (bp)
-            (when (and (pair? bp) (u8vector? (cdr bp))
-                       (slab-pool-release! p (:- (cdr bp) :u8vector)))
-              (set! n (fx+ n 1))))
-          slabs)
-        (when (fx> n 0)
-          (atomic-fxbox-fetch-add! *pd-slab-recycled* n (memory-order relaxed)))
-        n))))
+  (let ((n 0))
+    (for-each
+      (lambda (bp)
+        (when (and (pair? bp) (%release-one-staged! stage-id (cdr bp)))
+          (set! n (fx+ n 1))))
+      slabs)
+    n))
 
 (def (%pd-slab-key (stage-id : :string) (stream-id : :fixnum)) => :string
   (string-append stage-id ":" (number->string stream-id)))
@@ -105,11 +127,15 @@
       (concurrent-table-delete! %pd-slab-stage-ct k)))
   (void))
 
-(def (pd-slab-stage-put! (stage-id : :string) (peer-did : :string)
-                         (stream-id : :fixnum) (block-idx : :fixnum) (payload : :u8vector))
+;; Stage either a pooled `:u8vector` or a pinned off-heap SHM handle (`byte-len`).
+;; Late arrivals on a closed/aborted stream immediately trigger release (`0` leaks,
+;; `ActorShmHandoffAndSimdDigestSafety.lean` Thm 6).
+(def (pd-slab-stage-put-item! (stage-id : :string) (peer-did : :string)
+                              (stream-id : :fixnum) (block-idx : :fixnum)
+                              payload (plen : :fixnum)
+                              shm?: (shm? : :boolean := #f))
   => :boolean
-  (let ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did))
-        (plen (u8vector-length payload)))
+  (let ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did)))
     (using (e entry :- %pd-slab-entry)
       (let ((kept?
              (:- (do-with-lock e.mu
@@ -125,16 +151,20 @@
                        (atomic-fxbox-fetch-add! *pd-slab-live-bytes* plen (memory-order relaxed))
                        (atomic-fxbox-fetch-add! *pd-slab-recv-total* 1 (memory-order relaxed))
                        (atomic-fxbox-fetch-add! *pd-slab-recv-bytes* plen (memory-order relaxed))
+                       (when shm?
+                         (atomic-fxbox-fetch-add! *pd-slab-shm-staged* 1 (memory-order relaxed)))
                        (when (and (fx> e.expected 0) (fx>= e.count e.expected))
                          (condition-variable-broadcast! e.cv))
                        #t)))
                  :boolean)))
-        (unless kept?
-          (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
-            (when (and (slab-buffer-pool? pool)
-                       (slab-pool-release! (:- pool slab-buffer-pool) payload))
-              (atomic-fxbox-fetch-add! *pd-slab-recycled* 1 (memory-order relaxed)))))
+        (unless kept? (%release-one-staged! stage-id payload))
         kept?))))
+
+(def (pd-slab-stage-put! (stage-id : :string) (peer-did : :string)
+                         (stream-id : :fixnum) (block-idx : :fixnum) (payload : :u8vector))
+  => :boolean
+  (pd-slab-stage-put-item! stage-id peer-did stream-id block-idx payload
+                           (u8vector-length payload) shm?: #f))
 
 (def (%steal-slab-entry-locked! (e : %pd-slab-entry))
   (let ((sl (reverse e.slabs)) (cnt e.count) (bts e.bytes))
@@ -247,4 +277,6 @@
     (received-bytes . ,(atomic-fxbox-ref *pd-slab-recv-bytes* (memory-order acquire)))
     (purged-total . ,(atomic-fxbox-ref *pd-slab-purged-cnt* (memory-order acquire)))
     (purged-bytes . ,(atomic-fxbox-ref *pd-slab-purged-bts* (memory-order acquire)))
-    (recycled-total . ,(atomic-fxbox-ref *pd-slab-recycled* (memory-order acquire)))))
+    (recycled-total . ,(atomic-fxbox-ref *pd-slab-recycled* (memory-order acquire)))
+    (shm-staged-total . ,(atomic-fxbox-ref *pd-slab-shm-staged* (memory-order acquire)))
+    (shm-released-total . ,(atomic-fxbox-ref *pd-slab-shm-released* (memory-order acquire)))))

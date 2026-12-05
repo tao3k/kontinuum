@@ -10,8 +10,10 @@
         :std/error
         :std/sync/atomic
         :std/sync/completion
+        :std/sync/concurrent
         :std/sync/mutex-guard
         :std/sync/threads
+        :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/concurrency/credit-stock
@@ -41,6 +43,11 @@
         cluster-set-worker-warm-blocks!
         select-pd-worker!
         takeover-disconnected-node!
+        cluster-set-fast-ctrl!
+        cluster-fast-ctrl?
+        cluster-fast-ctrl-sends
+        cluster-register-peer-shm-ring!
+        cluster-peer-shm-ring
         dispatch-pd-handoff!
         cluster-pd-stats
         start-cluster-router!
@@ -51,6 +58,44 @@
 (def (alist-get/cr al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
     (if p (cdr p) defval)))
+
+(def %cluster-fast-ctrl-ct (new-eq-concurrent-table 32))
+(def *cluster-fast-ctrl-sends* (make-atomic-fxbox 0))
+
+;; Enable Bit-30 zero-serde Lane-0 `CANCEL_RACE_EPOCH` broadcasts for real
+;; `EngineActor` workers exposing `<aname>/ctrl` (zero temp thread, 45-55 B).
+(def (cluster-set-fast-ctrl! (cs : cluster-state) (enabled? : :boolean)) => :void
+  (concurrent-table-set! %cluster-fast-ctrl-ct cs enabled?)
+  (void))
+(def (cluster-fast-ctrl? (cs : cluster-state)) => :boolean
+  (and (concurrent-table-ref %cluster-fast-ctrl-ct cs #f) #t))
+(def (cluster-fast-ctrl-sends) => :fixnum
+  (atomic-fxbox-ref *cluster-fast-ctrl-sends* (memory-order acquire)))
+
+(def (%dispatch-cancel-race-epoch! (s : cluster-state) (w : cluster-worker)
+                                   (race-id : :string) (launch-ep : :fixnum)
+                                   (tname : :t) (mark-down? : :boolean)) => :void
+  (let ((pr (cluster-worker-peer w)))
+    (if (and (cluster-fast-ctrl? s) (ensemble-actor-host? s.ehost) (Handle? pr))
+      (let ((dh (:- pr Handle)))
+        (with-catch
+          (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+          (lambda ()
+            (atomic-fxbox-fetch-add! *cluster-fast-ctrl-sends* 1 (memory-order relaxed))
+            (engine-actor-fast-cancel-race!
+              (:- s.ehost ensemble-actor-host) (Handle-host dh) race-id launch-ep
+              actor-name: (Handle-actor dh) sync?: #f))))
+      (spawn/name tname
+        (lambda ()
+          (let ((do-c
+                 (lambda ()
+                   (with-catch
+                     (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+                     (lambda ()
+                       (engine-actor-call pr ['cancel-tree-race-epoch race-id launch-ep] timeout: 5.0))))))
+            (if s.actor-host
+              (parameterize ((current-actor-host s.actor-host)) (do-c))
+              (do-c))))))))
 
 (def (dispatch-distributed-tree-race! (cs : cluster-state)
                                       (race-id : :string)
@@ -103,20 +148,8 @@
                           (let ((lw (car (car ys))))
                             (when (worker-healthy? lw)
                               (atomic-fxbox-fetch-add! cancel-bcast-box 1 (memory-order relaxed))
-                              (spawn/name (list 'kont-dist-cancel race-id j)
-                                (lambda ()
-                                  (let ((do-c
-                                         (lambda ()
-                                           (with-catch
-                                             (lambda (_ce) (mark-worker-down! s (cluster-worker-node-id lw)))
-                                             (lambda ()
-                                               (engine-actor-call
-                                                 (cluster-worker-peer lw)
-                                                 ['cancel-tree-race-epoch race-id launch-ep]
-                                                 timeout: 5.0))))))
-                                    (if s.actor-host
-                                      (parameterize ((current-actor-host s.actor-host)) (do-c))
-                                      (do-c))))))))
+                              (%dispatch-cancel-race-epoch!
+                                s lw race-id launch-ep (list 'kont-dist-cancel race-id j) #t))))
                         (clp (cdr ys) (fx+ j 1))))))
                  (arb (new-stream-race-arbiter race-id launch-ep n-shards bcast-cancel!))
                  (spawn-shards!
@@ -236,14 +269,9 @@
                             (let ((w (car pr)))
                               (when (worker-healthy? w)
                                 (atomic-fxbox-fetch-add! cancel-sent 1 (memory-order relaxed))
-                                (spawn/name (list 'kont-calm-cancel (cluster-worker-node-id w))
-                                  (lambda ()
-                                    (with-catch void
-                                      (lambda ()
-                                        (engine-actor-call
-                                          (cluster-worker-peer w)
-                                          ['cancel-tree-race-epoch cancel-race-id launch-ep]
-                                          timeout: 5.0))))))))
+                                (%dispatch-cancel-race-epoch!
+                                  s w cancel-race-id launch-ep
+                                  (list 'kont-calm-cancel (cluster-worker-node-id w)) #f))))
                           pairs))))))
             (for-each
               (lambda (pr)

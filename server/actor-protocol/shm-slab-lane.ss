@@ -45,10 +45,14 @@
         shm-ring-unpin!
         shm-ring-try-recycle!
         shm-ring-reclaim-unpinned!
-        shm-ring-verify-fnv64?
+        shm-ring-verify-digest64?
         shm-ring-read-copy!
         shm-ring-with-pinned-desc
-        shm-ring-fnv64-u8
+        shm-ring-pin-and-verify!
+        shm-ring-digest64-u8
+        shm-ring-digest64-scalar-u8
+        shm-ring-digest-hw?
+        shm-ring-four-domain-reclaimable?
         shm-ring-stats)
 
 (def +shm-state-free+    0)
@@ -167,7 +171,7 @@
                 actor-name
                 (shm-desc-epoch desc) (shm-desc-region-id desc)
                 (shm-desc-slot-idx desc) (shm-desc-byte-off desc)
-                (shm-desc-byte-len desc) (shm-desc-fnv64 desc)
+                (shm-desc-byte-len desc) (shm-desc-digest64 desc)
                 (shm-desc-stream-id desc) (shm-desc-block-idx desc)
                 seqno +frpc-flag-oneway+)))
     (ensemble-host-send-fast-rpc! ehost peer-did item)
@@ -230,42 +234,64 @@
 (def (shm-ring-reclaim-unpinned! (r : shm-slab-ring)) => :fixnum
   (:- (c-kont-shm-ring-reclaim-unpinned (%assert-open-ring r)) :fixnum))
 
-(def (shm-ring-verify-fnv64? (r : shm-slab-ring) (slot-idx : :fixnum)
-                             want-epoch want-fnv64
-                             (require-0ulp? : :boolean := #t)) => :boolean
-  (fx= (c-kont-shm-ring-verify-fnv64 (%assert-open-ring r) slot-idx want-epoch
-                                     want-fnv64 (if require-0ulp? 1 0)) 1))
+(def (shm-ring-verify-digest64? (r : shm-slab-ring) (slot-idx : :fixnum)
+                                want-epoch want-digest64
+                                (require-0ulp? : :boolean := #t)) => :boolean
+  (fx= (c-kont-shm-ring-verify-digest64 (%assert-open-ring r) slot-idx want-epoch
+                                        want-digest64 (if require-0ulp? 1 0)) 1))
 
 (def (shm-ring-read-copy! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch
                           (dst : :u8vector) (max-len : :fixnum := -1)) => :fixnum
   (let ((cap (if (fx< max-len 0) (u8vector-length dst) max-len)))
     (:- (c-kont-shm-ring-read-copy (%assert-open-ring r) slot-idx want-epoch dst cap) :fixnum)))
 
-;; Scoped consumer pin helper: validates region-id, pins with exact 48-bit epoch
-;; (No-ABA), optionally verifies `FNV-64` in C off-heap (`Audit0ULP`), executes
-;; `(thunk r slot-idx epoch byte-len)`, and guarantees unpin/recycle via `dynamic-wind`.
-(def (shm-ring-with-pinned-desc (r : shm-slab-ring) (desc : :vector) thunk
-                                audit-0ulp?: (audit-0ulp? : :boolean := #t)
-                                auto-recycle?: (auto-recycle? : :boolean := #t))
+;; Pin + optional hardware CRC32C-64 `Audit0ULP` verification returning ownership
+;; to the caller (used by `engine-actor.ss` `/kv` sink for zero-copy P/D staging).
+;; On failure any acquired pin is immediately released & recycled (`0` leaks).
+(def (shm-ring-pin-and-verify! (r : shm-slab-ring) (desc : :vector)
+                               audit-0ulp?: (audit-0ulp? : :boolean := #t))
   (let ((rid  (shm-desc-region-id desc))
         (sl   (shm-desc-slot-idx desc))
         (ep   (shm-desc-epoch desc))
-        (blen (shm-desc-byte-len desc))
-        (dig  (shm-desc-fnv64 desc)))
+        (dig  (shm-desc-digest64 desc)))
     (cond
      ((not (fx= rid r.region-id)) (values #f 'region-mismatch))
      ((not (shm-ring-try-pin! r sl ep)) (values #f 'stale-or-unsealed))
-     (else
-      (let ((unpin-mode (if auto-recycle? +shm-unpin-recycle+ +shm-unpin-only+)))
-        (dynamic-wind void
-          (lambda ()
-            (if (and audit-0ulp? (not (shm-ring-verify-fnv64? r sl ep dig #t)))
-              (values #f 'digest-mismatch)
-              (values #t (thunk r sl ep blen))))
-          (lambda () (shm-ring-unpin! r sl unpin-mode))))))))
+     ((and audit-0ulp? (not (shm-ring-verify-digest64? r sl ep dig #t)))
+      (shm-ring-unpin! r sl +shm-unpin-recycle+)
+      (values #f 'digest-mismatch))
+     (else (values #t sl)))))
 
-(def (shm-ring-fnv64-u8 (src : :u8vector) (len : :fixnum := -1))
-  (c-kont-shm-fnv64-u8 src (if (fx< len 0) (u8vector-length src) len)))
+;; Scoped consumer pin helper: validates region-id, pins with exact 48-bit epoch
+;; (No-ABA), optionally verifies 4-lane hardware CRC32C-64 off-heap (`Audit0ULP`),
+;; executes `(thunk r slot-idx epoch byte-len)`, and guarantees unpin/recycle.
+(def (shm-ring-with-pinned-desc (r : shm-slab-ring) (desc : :vector) thunk
+                                audit-0ulp?: (audit-0ulp? : :boolean := #t)
+                                auto-recycle?: (auto-recycle? : :boolean := #t))
+  (let ((sl   (shm-desc-slot-idx desc))
+        (ep   (shm-desc-epoch desc))
+        (blen (shm-desc-byte-len desc)))
+    (let-values (((ok? why) (shm-ring-pin-and-verify! r desc audit-0ulp?: audit-0ulp?)))
+      (if (not ok?)
+        (values #f why)
+        (let ((unpin-mode (if auto-recycle? +shm-unpin-recycle+ +shm-unpin-only+)))
+          (dynamic-wind void
+            (lambda () (values #t (thunk r sl ep blen)))
+            (lambda () (shm-ring-unpin! r sl unpin-mode))))))))
+
+(def (shm-ring-digest64-u8 (src : :u8vector) (len : :fixnum := -1))
+  (c-kont-shm-digest64-u8 src (if (fx< len 0) (u8vector-length src) len)))
+
+(def (shm-ring-digest64-scalar-u8 (src : :u8vector) (len : :fixnum := -1))
+  (c-kont-shm-digest64-scalar-u8 src (if (fx< len 0) (u8vector-length src) len)))
+
+(def (shm-ring-digest-hw?) => :boolean
+  (fx= (c-kont-shm-digest-is-hw) 1))
+
+(def (shm-ring-four-domain-reclaimable? (r : shm-slab-ring) (slot-idx : :fixnum)
+                                        retire-ep cpu-safe gpu-fence min-parked) => :boolean
+  (let ((w (c-kont-shm-ring-slot-word (%assert-open-ring r) slot-idx)))
+    (fx= (c-kont-shm-four-domain-reclaimable retire-ep cpu-safe gpu-fence min-parked w) 1)))
 
 (def (shm-ring-stats (r : shm-slab-ring)) => :list
   (let ((out (make-u64vector 6)))

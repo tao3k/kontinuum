@@ -86,7 +86,9 @@
                (ahost (ensemble-host-actor-host ehost))
                (bound-addr (ensemble-host-listen! ehost (parse-ensemble-listen-addr listen-str)))
                (bound-str (address->string bound-addr))
-               (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name))
+               (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name
+                                          rx-pool: (ensemble-host-rx-pool ehost)
+                                          ensemble-host: ehost))
                (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer)))
           (register-ensemble-health-provider!
             (lambda ()

@@ -18,9 +18,29 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define KONT_SHM_PATH_CAP 512u
-#define KONT_FNV64_OFFSET 0xCBF29CE484222325ULL
-#define KONT_FNV64_PRIME  0x00000100000001B3ULL
+#define KONT_SHM_PATH_CAP   512u
+#define KONT_CRC32C_POLY    0x82F63B78u /* Reflected Castagnoli polynomial */
+#define KONT_CRC_SEED0      0xFFFFFFFFu
+#define KONT_CRC_SEED1      0xA5A55A5Au
+#define KONT_CRC_SEED2      0x3C6EF372u
+#define KONT_CRC_SEED3      0x510E527Fu
+#define KONT_LEN_SALT_HI    0x9E3779B97F4A7C15ULL
+
+#if defined(__ARM_FEATURE_CRC32) && !defined(__CPROVER__)
+#include <arm_acle.h>
+#define KONT_SHM_HW_CRC32C 1
+static inline uint32_t kont_crc32c_u8_hw(uint32_t c, uint8_t v)   { return __crc32cb(c, v); }
+static inline uint32_t kont_crc32c_u32_hw(uint32_t c, uint32_t v) { return __crc32cw(c, v); }
+static inline uint32_t kont_crc32c_u64_hw(uint32_t c, uint64_t v) { return __crc32cd(c, v); }
+#elif defined(__SSE4_2__) && !defined(__CPROVER__)
+#include <nmmintrin.h>
+#define KONT_SHM_HW_CRC32C 1
+static inline uint32_t kont_crc32c_u8_hw(uint32_t c, uint8_t v)   { return _mm_crc32_u8(c, v); }
+static inline uint32_t kont_crc32c_u32_hw(uint32_t c, uint32_t v) { return _mm_crc32_u32(c, v); }
+static inline uint32_t kont_crc32c_u64_hw(uint32_t c, uint64_t v) { return (uint32_t)_mm_crc32_u64((uint64_t)c, v); }
+#else
+#define KONT_SHM_HW_CRC32C 0
+#endif
 
 struct kont_shm_ring {
     uint8_t           *base;
@@ -34,16 +54,120 @@ struct kont_shm_ring {
     char               path[KONT_SHM_PATH_CAP];
 };
 
-uint64_t kont_shm_fnv64_bytes(const uint8_t *data, size_t len) {
-    uint64_t h = KONT_FNV64_OFFSET;
-    if (!data || len == 0u) {
-        return h;
+static inline uint64_t kont_load_le64(const uint8_t *p) {
+    uint64_t v = 0ULL;
+    memcpy(&v, p, sizeof(v));
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    v = __builtin_bswap64(v);
+#endif
+    return v;
+}
+
+static inline uint32_t kont_crc32c_u8_ref(uint32_t c, uint8_t b) {
+    c ^= (uint32_t)b;
+    for (uint32_t k = 0u; k < 8u; ++k) {
+        c = (c & 1u) ? ((c >> 1) ^ KONT_CRC32C_POLY) : (c >> 1);
     }
-    for (size_t i = 0u; i < len; ++i) {
-        h ^= (uint64_t)data[i];
-        h *= KONT_FNV64_PRIME;
-    }
+    return c;
+}
+
+static inline uint32_t kont_crc32c_u32_ref(uint32_t c, uint32_t w) {
+    c = kont_crc32c_u8_ref(c, (uint8_t)(w & 0xFFu));
+    c = kont_crc32c_u8_ref(c, (uint8_t)((w >> 8) & 0xFFu));
+    c = kont_crc32c_u8_ref(c, (uint8_t)((w >> 16) & 0xFFu));
+    return kont_crc32c_u8_ref(c, (uint8_t)((w >> 24) & 0xFFu));
+}
+
+static inline uint32_t kont_crc32c_u64_ref(uint32_t c, uint64_t w) {
+    c = kont_crc32c_u32_ref(c, (uint32_t)(w & 0xFFFFFFFFULL));
+    return kont_crc32c_u32_ref(c, (uint32_t)(w >> 32));
+}
+
+/* Bijective SplitMix64 avalanche (`x ^= x >> 33` proven involution in Lean 4). */
+static inline uint64_t kont_fmix64(uint64_t h) {
+    h ^= h >> 33;
+    h *= 0xFF51AFD7ED558CCDULL;
+    h ^= h >> 33;
+    h *= 0xC4CEB9FE1A85EC53ULL;
+    h ^= h >> 33;
     return h;
+}
+
+int32_t kont_shm_digest_is_hw(void) {
+    return KONT_SHM_HW_CRC32C;
+}
+
+uint64_t kont_shm_digest64_scalar_ref(const uint8_t *data, size_t len) {
+    uint32_t c0 = KONT_CRC_SEED0;
+    uint32_t c1 = KONT_CRC_SEED1;
+    uint32_t c2 = KONT_CRC_SEED2;
+    uint32_t c3 = KONT_CRC_SEED3;
+    size_t i = 0u;
+    if (data && len > 0u) {
+        while (i + 32u <= len) {
+            c0 = kont_crc32c_u64_ref(c0, kont_load_le64(data + i));
+            c1 = kont_crc32c_u64_ref(c1, kont_load_le64(data + i + 8u));
+            c2 = kont_crc32c_u64_ref(c2, kont_load_le64(data + i + 16u));
+            c3 = kont_crc32c_u64_ref(c3, kont_load_le64(data + i + 24u));
+            i += 32u;
+        }
+        while (i + 8u <= len) {
+            c0 = kont_crc32c_u64_ref(c0, kont_load_le64(data + i));
+            i += 8u;
+        }
+        while (i < len) {
+            c0 = kont_crc32c_u8_ref(c0, data[i]);
+            ++i;
+        }
+    }
+    uint32_t lo = kont_crc32c_u32_ref(kont_crc32c_u64_ref(c0, (uint64_t)len), c2);
+    uint32_t hi = kont_crc32c_u32_ref(kont_crc32c_u64_ref(c1, (uint64_t)len ^ KONT_LEN_SALT_HI), c3);
+    return kont_fmix64((((uint64_t)hi) << 32) | (uint64_t)lo);
+}
+
+uint64_t kont_shm_digest64_bytes(const uint8_t *data, size_t len) {
+#if KONT_SHM_HW_CRC32C
+    uint32_t c0 = KONT_CRC_SEED0;
+    uint32_t c1 = KONT_CRC_SEED1;
+    uint32_t c2 = KONT_CRC_SEED2;
+    uint32_t c3 = KONT_CRC_SEED3;
+    size_t i = 0u;
+    if (data && len > 0u) {
+        /* 2x cacheline-unrolled (64B) 4-lane interleaved hardware CRC32C:
+         * mathematically identical to 32B loop, saturates multiple CRC32 pipes. */
+        while (i + 64u <= len) {
+            c0 = kont_crc32c_u64_hw(c0, kont_load_le64(data + i));
+            c1 = kont_crc32c_u64_hw(c1, kont_load_le64(data + i + 8u));
+            c2 = kont_crc32c_u64_hw(c2, kont_load_le64(data + i + 16u));
+            c3 = kont_crc32c_u64_hw(c3, kont_load_le64(data + i + 24u));
+            c0 = kont_crc32c_u64_hw(c0, kont_load_le64(data + i + 32u));
+            c1 = kont_crc32c_u64_hw(c1, kont_load_le64(data + i + 40u));
+            c2 = kont_crc32c_u64_hw(c2, kont_load_le64(data + i + 48u));
+            c3 = kont_crc32c_u64_hw(c3, kont_load_le64(data + i + 56u));
+            i += 64u;
+        }
+        while (i + 32u <= len) {
+            c0 = kont_crc32c_u64_hw(c0, kont_load_le64(data + i));
+            c1 = kont_crc32c_u64_hw(c1, kont_load_le64(data + i + 8u));
+            c2 = kont_crc32c_u64_hw(c2, kont_load_le64(data + i + 16u));
+            c3 = kont_crc32c_u64_hw(c3, kont_load_le64(data + i + 24u));
+            i += 32u;
+        }
+        while (i + 8u <= len) {
+            c0 = kont_crc32c_u64_hw(c0, kont_load_le64(data + i));
+            i += 8u;
+        }
+        while (i < len) {
+            c0 = kont_crc32c_u8_hw(c0, data[i]);
+            ++i;
+        }
+    }
+    uint32_t lo = kont_crc32c_u32_hw(kont_crc32c_u64_hw(c0, (uint64_t)len), c2);
+    uint32_t hi = kont_crc32c_u32_hw(kont_crc32c_u64_hw(c1, (uint64_t)len ^ KONT_LEN_SALT_HI), c3);
+    return kont_fmix64((((uint64_t)hi) << 32) | (uint64_t)lo);
+#else
+    return kont_shm_digest64_scalar_ref(data, len);
+#endif
 }
 
 /* --- Low-level lock-free slot state machine (CBMC-verified core) --- */
@@ -71,7 +195,7 @@ int32_t kont_shm_slot_try_acquire_write(kont_shm_slot_t *slot, uint64_t *out_epo
 
 int32_t kont_shm_slot_seal(kont_shm_slot_t *slot, uint64_t epoch,
                            uint32_t payload_len, uint32_t stream_id,
-                           uint32_t block_idx, uint32_t has_fnv64, uint64_t fnv64) {
+                           uint32_t block_idx, uint32_t has_digest64, uint64_t digest64) {
     if (!slot || epoch > KONT_SHM_EPOCH_MAX) {
         return 0;
     }
@@ -82,8 +206,8 @@ int32_t kont_shm_slot_seal(kont_shm_slot_t *slot, uint64_t epoch,
     slot->payload_len = payload_len;
     slot->stream_id = stream_id;
     slot->block_idx = block_idx;
-    slot->flags = has_fnv64 ? KONT_SHM_FLAG_HAS_FNV64 : 0u;
-    slot->fnv64 = fnv64;
+    slot->flags = has_digest64 ? KONT_SHM_FLAG_HAS_DIGEST64 : 0u;
+    slot->digest64 = digest64;
     uint64_t desired = kont_shm_pack_word(KONT_SHM_STATE_SEALED, 0u, epoch);
     return atomic_compare_exchange_strong_explicit(
                &slot->word, &expected, desired,
@@ -207,7 +331,7 @@ int32_t kont_shm_slot_try_recycle(kont_shm_slot_t *slot) {
 }
 
 int32_t kont_shm_slot_audit_check(const kont_shm_slot_t *slot, uint64_t want_epoch,
-                                  uint64_t computed_fnv64, uint64_t want_fnv64,
+                                  uint64_t computed_digest64, uint64_t want_digest64,
                                   int32_t require_0ulp) {
     if (!slot) {
         return 0;
@@ -223,14 +347,14 @@ int32_t kont_shm_slot_audit_check(const kont_shm_slot_t *slot, uint64_t want_epo
         return 1;
     }
 #ifdef MUTANT_SKIP_DIGEST
-    (void)computed_fnv64;
-    (void)want_fnv64;
+    (void)computed_digest64;
+    (void)want_digest64;
     return 1;
 #else
-    if ((slot->flags & KONT_SHM_FLAG_HAS_FNV64) != 0u && slot->fnv64 != want_fnv64) {
+    if ((slot->flags & KONT_SHM_FLAG_HAS_DIGEST64) != 0u && slot->digest64 != want_digest64) {
         return 0;
     }
-    return (computed_fnv64 == want_fnv64) ? 1 : 0;
+    return (computed_digest64 == want_digest64) ? 1 : 0;
 #endif
 }
 
@@ -434,7 +558,7 @@ int32_t kont_shm_ring_write_and_seal(kont_shm_ring_t *ring, uint32_t slot_idx,
                                      uint64_t epoch, const uint8_t *src,
                                      uint32_t len, uint32_t stream_id,
                                      uint32_t block_idx, int32_t compute_digest,
-                                     uint64_t *out_fnv64) {
+                                     uint64_t *out_digest64) {
     if (!ring || slot_idx >= ring->n_slots || len > ring->slot_bytes || (len > 0u && !src)) {
         return 0;
     }
@@ -446,14 +570,14 @@ int32_t kont_shm_ring_write_and_seal(kont_shm_ring_t *ring, uint32_t slot_idx,
     if (len > 0u) {
         memcpy(dst, src, (size_t)len);
     }
-    uint64_t dig = compute_digest ? kont_shm_fnv64_bytes(dst, (size_t)len) : 0ULL;
+    uint64_t dig = compute_digest ? kont_shm_digest64_bytes(dst, (size_t)len) : 0ULL;
     if (!kont_shm_slot_seal(&ring->slots[slot_idx], epoch, len, stream_id,
                             block_idx, compute_digest ? 1u : 0u, dig)) {
         return 0;
     }
     atomic_fetch_add_explicit(&ring->hdr->published_count, 1ULL, memory_order_relaxed);
-    if (out_fnv64) {
-        *out_fnv64 = dig;
+    if (out_digest64) {
+        *out_digest64 = dig;
     }
     return 1;
 }
@@ -462,7 +586,7 @@ int32_t kont_shm_ring_fill_pattern_and_seal(kont_shm_ring_t *ring, uint32_t slot
                                             uint64_t epoch, uint32_t seed_byte,
                                             uint32_t len, uint32_t stream_id,
                                             uint32_t block_idx, int32_t compute_digest,
-                                            uint64_t *out_fnv64) {
+                                            uint64_t *out_digest64) {
     if (!ring || slot_idx >= ring->n_slots || len > ring->slot_bytes) {
         return 0;
     }
@@ -478,14 +602,14 @@ int32_t kont_shm_ring_fill_pattern_and_seal(kont_shm_ring_t *ring, uint32_t slot
             dst[len - 1u] = (uint8_t)((seed_byte + stream_id + block_idx) & 0xFFu);
         }
     }
-    uint64_t dig = compute_digest ? kont_shm_fnv64_bytes(dst, (size_t)len) : 0ULL;
+    uint64_t dig = compute_digest ? kont_shm_digest64_bytes(dst, (size_t)len) : 0ULL;
     if (!kont_shm_slot_seal(&ring->slots[slot_idx], epoch, len, stream_id,
                             block_idx, compute_digest ? 1u : 0u, dig)) {
         return 0;
     }
     atomic_fetch_add_explicit(&ring->hdr->published_count, 1ULL, memory_order_relaxed);
-    if (out_fnv64) {
-        *out_fnv64 = dig;
+    if (out_digest64) {
+        *out_digest64 = dig;
     }
     return 1;
 }
@@ -493,19 +617,19 @@ int32_t kont_shm_ring_fill_pattern_and_seal(kont_shm_ring_t *ring, uint32_t slot
 int32_t kont_shm_ring_seal_raw(kont_shm_ring_t *ring, uint32_t slot_idx,
                                uint64_t epoch, uint32_t len, uint32_t stream_id,
                                uint32_t block_idx, int32_t compute_digest,
-                               uint64_t *out_fnv64) {
+                               uint64_t *out_digest64) {
     if (!ring || slot_idx >= ring->n_slots || len > ring->slot_bytes) {
         return 0;
     }
     const uint8_t *dst = ring->data + (size_t)slot_idx * (size_t)ring->slot_bytes;
-    uint64_t dig = compute_digest ? kont_shm_fnv64_bytes(dst, (size_t)len) : 0ULL;
+    uint64_t dig = compute_digest ? kont_shm_digest64_bytes(dst, (size_t)len) : 0ULL;
     if (!kont_shm_slot_seal(&ring->slots[slot_idx], epoch, len, stream_id,
                             block_idx, compute_digest ? 1u : 0u, dig)) {
         return 0;
     }
     atomic_fetch_add_explicit(&ring->hdr->published_count, 1ULL, memory_order_relaxed);
-    if (out_fnv64) {
-        *out_fnv64 = dig;
+    if (out_digest64) {
+        *out_digest64 = dig;
     }
     return 1;
 }
@@ -585,9 +709,9 @@ int32_t kont_shm_ring_read_copy(const kont_shm_ring_t *ring, uint32_t slot_idx,
     return 1;
 }
 
-int32_t kont_shm_ring_verify_fnv64(const kont_shm_ring_t *ring, uint32_t slot_idx,
-                                   uint64_t want_epoch, uint64_t want_fnv64,
-                                   int32_t require_0ulp) {
+int32_t kont_shm_ring_verify_digest64(const kont_shm_ring_t *ring, uint32_t slot_idx,
+                                      uint64_t want_epoch, uint64_t want_digest64,
+                                      int32_t require_0ulp) {
     if (!ring || slot_idx >= ring->n_slots) {
         return 0;
     }
@@ -605,9 +729,9 @@ int32_t kont_shm_ring_verify_fnv64(const kont_shm_ring_t *ring, uint32_t slot_id
     uint64_t computed = 0ULL;
     if (require_0ulp) {
         const uint8_t *src = ring->data + (size_t)slot_idx * (size_t)ring->slot_bytes;
-        computed = kont_shm_fnv64_bytes(src, (size_t)plen);
+        computed = kont_shm_digest64_bytes(src, (size_t)plen);
     }
-    return kont_shm_slot_audit_check(sl, want_epoch, computed, want_fnv64, require_0ulp);
+    return kont_shm_slot_audit_check(sl, want_epoch, computed, want_digest64, require_0ulp);
 }
 
 uint32_t kont_shm_ring_slot_payload_len(const kont_shm_ring_t *ring, uint32_t slot_idx) {

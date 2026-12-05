@@ -201,8 +201,8 @@ static void check_audit_0ulp_soundness(void) {
     __CPROVER_assume(d_bad != d_good);
 
     atomic_init(&sl.word, kont_shm_pack_word(KONT_SHM_STATE_SEALED, 1u, ep));
-    sl.flags = KONT_SHM_FLAG_HAS_FNV64;
-    sl.fnv64 = d_good;
+    sl.flags = KONT_SHM_FLAG_HAS_DIGEST64;
+    sl.digest64 = d_good;
 
     assert(kont_shm_slot_audit_check(&sl, ep, d_good, d_good, 1) == 1);
     assert(kont_shm_slot_audit_check(&sl, ep, d_bad, d_good, 1) == 0);
@@ -212,11 +212,27 @@ static void check_audit_0ulp_soundness(void) {
     assert(kont_shm_slot_audit_check(&sl, ep ^ 1ULL, d_good, d_good, 0) == 0);
 }
 
+static void check_four_domain_qsbr(void) {
+    uint64_t ret_ep = nondet_u64();
+    uint64_t cpu_ep = nondet_u64();
+    uint64_t gpu_ep = nondet_u64();
+    uint64_t prk_ep = nondet_u64();
+    uint32_t st = nondet_u32();
+    uint32_t pins = nondet_u32();
+    uint64_t sep = nondet_u64();
+    __CPROVER_assume(st <= 3u && pins <= KONT_SHM_MAX_PINS && sep <= KONT_SHM_EPOCH_MAX);
+    uint64_t w = kont_shm_pack_word(st, pins, sep);
+    int32_t ok = kont_shm_four_domain_reclaimable(ret_ep, cpu_ep, gpu_ep, prk_ep, w);
+    int32_t expect = (cpu_ep > ret_ep && gpu_ep > ret_ep && prk_ep > ret_ep && pins == 0u) ? 1 : 0;
+    assert(ok == expect);
+}
+
 int main(void) {
     check_pack_unpack_bijection();
     check_layout_bounds();
     check_pin_blocks_recycle_and_no_aba();
     check_pin_overflow_cap();
     check_audit_0ulp_soundness();
+    check_four_domain_qsbr();
     return 0;
 }
