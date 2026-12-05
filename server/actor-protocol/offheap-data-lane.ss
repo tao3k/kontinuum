@@ -37,7 +37,21 @@
         offheap-client-send-batch!
         offheap-client-flush!
         offheap-client-stats
-        close-offheap-data-client!)
+        close-offheap-data-client!
+        ;; H17 single-flight C11 helpers & H16a pluggable transport ABI
+        single-flight-decode-flags
+        single-flight-eligible?
+        single-flight-valid-retraction?
+        single-flight-compute-key
+        +tp-reject-no-aead+
+        +tp-shm-batch+
+        +tp-rdma-tb5+
+        +tp-io-uring-ktls+
+        +tp-posix-tcp-aead+
+        +tp-mtls-bit31+
+        offheap-probe-transport-caps
+        offheap-select-transport-driver
+        offheap-transport-driver-name)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -205,3 +219,57 @@
   (when (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)
     (c-kont-oh-cli-close c.ptr))
   (void))
+
+;; --- Lever H17: Single-Flight Key & Eligibility C11 Helpers ---
+
+(def (single-flight-decode-flags (audit-0ulp? : :boolean) (deterministic? : :boolean)
+                                 (temp-bits16 : :fixnum := 0)) => :fixnum
+  (:- (c-kont-sf-make-decode-flags (if audit-0ulp? 1 0) (if deterministic? 1 0) temp-bits16)
+      :fixnum))
+
+(def (single-flight-eligible? (opaque-top? : :boolean) (deterministic? : :boolean)) => :boolean
+  (fx= (c-kont-sf-eligible (if opaque-top? 1 0) (if deterministic? 1 0)) 1))
+
+(def (single-flight-valid-retraction? zone-mask fact-kt dirty-mask max-valid-kt) => :boolean
+  (fx= (c-kont-sf-valid-retraction zone-mask fact-kt dirty-mask max-valid-kt) 1))
+
+(def (single-flight-compute-key (zone-root32 : :u8vector) edb-digest model-digest
+                                (quant-mode : :fixnum)
+                                audit-0ulp?: (audit? : :boolean := #t)
+                                deterministic?: (det? : :boolean := #t)
+                                temp-bits16: (tb : :fixnum := 0)
+                                seed: (seed 0)
+                                fact-kt: (fkt 0)
+                                out-u8: (out-opt :? :t := #f)) => :u8vector
+  (let ((out (or out-opt (make-u8vector 32)))
+        (df  (single-flight-decode-flags audit? det? tb)))
+    (unless (fx= (c-kont-sf-compute-key zone-root32 edb-digest model-digest quant-mode
+                                        df seed fkt out) 1)
+      (error "kont_sf_compute_key failed"))
+    (:- out :u8vector)))
+
+;; --- Lever H16a: Pluggable Kernel-Bypass Transport ABI ---
+
+(def +tp-reject-no-aead+ 0)
+(def +tp-shm-batch+      1)
+(def +tp-rdma-tb5+       2)
+(def +tp-io-uring-ktls+  3)
+(def +tp-posix-tcp-aead+ 4)
+(def +tp-mtls-bit31+     5)
+
+;; Returns 12-entry s32vector `[rdma(4), iou(4), tcp(4)]` of `(present, prov, kat, aead)`.
+(def (offheap-probe-transport-caps)
+  (let ((v (make-s32vector 12 0)))
+    (c-kont-tp-probe-host-caps v)
+    v))
+
+(def (offheap-select-transport-driver (shm-ok? : :boolean) (require-aead? : :boolean)
+                                      caps-s32 (mtls-ok? : :boolean)
+                                      (payload-bytes : :fixnum)
+                                      (slab-count : :fixnum := 1)) => :fixnum
+  (:- (c-kont-tp-select-driver (if shm-ok? 1 0) (if require-aead? 1 0)
+                               caps-s32 (if mtls-ok? 1 0) payload-bytes slab-count)
+      :fixnum))
+
+(def (offheap-transport-driver-name (driver-id : :fixnum)) => :string
+  (c-kont-tp-driver-name driver-id))

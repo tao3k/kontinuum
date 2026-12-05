@@ -11,7 +11,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h")
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h")
   (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
@@ -49,7 +49,10 @@
     "static int32_t kont_bs_accept_shim(kont_bs_table_t *t, uint32_t sl, uint32_t cg, uint64_t ce, uint64_t ep, uint32_t rv, uint64_t rd, ___SCMOBJ ow) { if ((size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_accept_result(t, sl, cg, ce, ep, rv, rd, &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
     "static int32_t kont_bs_stats_shim(kont_bs_table_t *t, ___SCMOBJ out6) { if ((size_t)___U64VECTORSIZE(out6) < 6u) return 0; return kont_bs_table_stats(t, ___CAST(uint64_t*, ___BODY_AS(out6, ___tU64VECTOR))); }"
     "static int32_t kont_bs_plan_suffix_shim(uint32_t tot, uint32_t ml, ___SCMOBJ out2) { if ((size_t)___U32VECTORSIZE(out2) < 2u) return 0; uint32_t st = 0u, ms = 0u; kont_bs_plan_suffix_transfer(tot, ml, &st, &ms); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out2, ___tU32VECTOR)); op[0] = st; op[1] = ms; return 1; }"
-    "static int32_t kont_bs_select_peer_shim(uint32_t n, ___SCMOBJ lv, ___SCMOBJ rt, ___SCMOBJ ml) { if (n == 0u) return -1; if ((size_t)n > (size_t)___U8VECTORSIZE(lv) || (size_t)n > (size_t)___U8VECTORSIZE(rt) || (size_t)n > (size_t)___U32VECTORSIZE(ml)) return -1; return kont_bs_select_best_peer(n, ___CAST(const uint8_t*, ___BODY_AS(lv, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(rt, ___tU8VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(ml, ___tU32VECTOR))); }")
+    "static int32_t kont_bs_select_peer_shim(uint32_t n, ___SCMOBJ lv, ___SCMOBJ rt, ___SCMOBJ ml) { if (n == 0u) return -1; if ((size_t)n > (size_t)___U8VECTORSIZE(lv) || (size_t)n > (size_t)___U8VECTORSIZE(rt) || (size_t)n > (size_t)___U32VECTORSIZE(ml)) return -1; return kont_bs_select_best_peer(n, ___CAST(const uint8_t*, ___BODY_AS(lv, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(rt, ___tU8VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(ml, ___tU32VECTOR))); }"
+    "static int32_t kont_sf_compute_key_shim(___SCMOBJ zr, uint64_t edb, uint64_t md, uint32_t qm, uint32_t df, uint64_t sd, uint64_t kt, ___SCMOBJ out) { if ((size_t)___U8VECTORSIZE(zr) < 32u || (size_t)___U8VECTORSIZE(out) < 32u) return 0; return kont_sf_compute_key(___CAST(const uint8_t*, ___BODY_AS(zr, ___tU8VECTOR)), edb, md, qm, df, sd, kt, ___CAST(uint8_t*, ___BODY_AS(out, ___tU8VECTOR))); }"
+    "static int32_t kont_tp_probe_caps_shim(___SCMOBJ out12) { if ((size_t)___S32VECTORSIZE(out12) < 12u) return 0; return kont_tp_probe_host_caps(___CAST(int32_t*, ___BODY_AS(out12, ___tS32VECTOR))); }"
+    "static int32_t kont_tp_select_driver_shim(int32_t shm, int32_t req, ___SCMOBJ caps12, int32_t mtls, uint32_t pb, uint32_t sc) { if ((size_t)___S32VECTORSIZE(caps12) < 12u) return KONT_TP_REJECT_NO_AEAD; const int32_t *p = ___CAST(const int32_t*, ___BODY_AS(caps12, ___tS32VECTOR)); kont_tp_caps_t r = {p[0],p[1],p[2],p[3]}, u = {p[4],p[5],p[6],p[7]}, t = {p[8],p[9],p[10],p[11]}; return kont_tp_select_driver(shm, req, r, u, t, mtls, pb, sc); }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -130,4 +133,12 @@
     (c-kont-bs-slot-word              (kont_bs_table_t* unsigned-int32) unsigned-int64 "kont_bs_slot_word")
     (c-kont-bs-table-stats            (kont_bs_table_t* scheme-object) int32 "kont_bs_stats_shim")
     (c-kont-bs-plan-suffix            (unsigned-int32 unsigned-int32 scheme-object) int32 "kont_bs_plan_suffix_shim")
-    (c-kont-bs-select-best-peer       (unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_bs_select_peer_shim")))
+    (c-kont-bs-select-best-peer       (unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_bs_select_peer_shim")
+    ;; H17 single-flight continuation forest & H16a pluggable transport ABI
+    (c-kont-sf-make-decode-flags      (int32 int32 unsigned-int32) unsigned-int32 "kont_sf_make_decode_flags")
+    (c-kont-sf-eligible               (int32 int32) int32 "kont_sf_eligible")
+    (c-kont-sf-valid-retraction       (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_sf_valid_under_retraction")
+    (c-kont-sf-compute-key            (scheme-object unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_sf_compute_key_shim")
+    (c-kont-tp-probe-host-caps        (scheme-object) int32 "kont_tp_probe_caps_shim")
+    (c-kont-tp-select-driver          (int32 int32 scheme-object int32 unsigned-int32 unsigned-int32) int32 "kont_tp_select_driver_shim")
+    (c-kont-tp-driver-name            (int32) nonnull-char-string "kont_tp_driver_name")))

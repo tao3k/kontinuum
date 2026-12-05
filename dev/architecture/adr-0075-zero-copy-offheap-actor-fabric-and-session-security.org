@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0075 — Zero-Copy Off-Heap Actor Transport Fabric, Single-Image OpenSSL 3 ABI Provenance & Multi-Core Audit0ULP
-#+STATUS: Accepted & Implemented (Rounds 5–10; pushed through R9 bfa23575 + Round 10 H15/H14b)
+#+STATUS: Accepted & Implemented (Rounds 5–11; pushed through R10 c69868e6 + Round 11 H17/H16a)
 #+OPTIONS: toc:2
 
 * 1. Context & Problem Statement
@@ -35,8 +35,8 @@ Mechanized in
 (=package KontinuumActorOffheapFabricProtocols=, =REQ-AOFP-1..10=, *26 executable
 witnesses: 10 admitted + 16 rejected*) and companion
 [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
-(=package KontinuumActorBranchStealAndPrefixProtocols=, =REQ-AOFP-11..12=, *10
-executable witnesses: 4 admitted + 6 rejected*; combined *36 witnesses*, both
+(=package KontinuumActorBranchStealAndPrefixProtocols=, =REQ-AOFP-11..14=, *20
+executable witnesses: 8 admitted + 12 rejected*; combined *46 witnesses*, both
 =Audit() = true=). Zero legacy compatibility paths (two-copy slab wrappers and
 serial SHM =FNV-1a=) are retained.
 
@@ -48,7 +48,7 @@ header into disjoint top 2 bits (body length strictly =< 16 MiB=):
 | Top 2 Bits | Mask | Plane | Module |
 |------------+------+-------+--------|
 | =00= | =0x00000000= | Generic =:std/actor= envelope | =ensemble-host.ss= |
-| =01= (Bit-30) | =0x40000000= | Zero-serde typed Fast-RPC (opcodes =1..13=) | =fast-rpc-codec.ss= |
+| =01= (Bit-30) | =0x40000000= | Zero-serde typed Fast-RPC (opcodes =1..14=) | =fast-rpc-codec.ss= |
 | =10= (Bit-31) | =0x80000000= | Pooled striped raw KV / expert slab | =ensemble-host.ss=, =pd-slab-stage.ss= |
 
 Registered Bit-30 opcodes (=fast-rpc-codec.ss=):
@@ -70,6 +70,9 @@ Registered Bit-30 opcodes (=fast-rpc-codec.ss=):
 - =13= *=STEAL_BRANCH=* (=H15=): constant *96-byte* fixed envelope (fits 42x
   inside the 4 KiB reusable =rx-rpc-scratch= buffer) carrying
   =[branch_id:8 | race_epoch:8 | park_kt:8 | lease_word64:8 | gen:4 | min_cut_pos:4 | block_count:4 | lease_ms:4 | verb:2 | status:2 | result_val:4 | merkle_root32:32 | result_digest64:8]=.
+- =14= *=FLIGHT_JOIN=* (=H17=): constant *64-byte* fixed envelope (fits 64x
+  inside the 4 KiB reusable =rx-rpc-scratch= buffer) carrying
+  =[flight_key32:32 | fact_kt:8 | zone_mask:8 | result_digest64:8 | verb:2 | status:2 | result_val:4]=.
 
 Companion EngineActor lanes (=server/actor-protocol/engine-fast-lanes.ss=):
 - =<aname>/kv=: dual-mode Bit-31 + Bit-30 opcode =6=/=10= sink with zero-FFI
@@ -233,23 +236,56 @@ and multi-branch =Qwen4-35B-A3B= reasoning trees):
   =steal-branch-with-prefix-plan!= pairing =H15= steal directly with =H14a/H14b=
   local prefix matching so thieves pull strictly missing suffix blocks.
 
+** 2.11 Single-Flight Continuation Forest & =<think>= Memoization (=H17=, =REQ-AOFP-13=)
+
+Eliminates redundant compute directly (reducing =N= concurrent duplicate
+deterministic subtrees to strictly =1= leader execution, saving
+=(N - 1) * (C_subtree - C_notify)=):
+- =csrc/include/kont_single_flight.h= & =csrc/core/single_flight_and_transport.c=
+  (reusing =kont_oh_sha256=, zero =-lcrypto=): fixed 82-byte domain-separated
+  SHA-256 key =SHA256("kont-sf-v1" | zone_bpe_root32 | edb_digest64 | model_digest64 | quant_mode:4 | decode_flags:4 | seed:8 | fact_kt:8)=.
+- Enforces =opaque_top == 0= and =deterministic == 1= (=kont_sf_eligible=),
+  and isolates =Audit0ULP= from =FastCommodity= via =decode_flags= bit 0
+  (=C4 x C2= seam protection).
+- =server/actor-protocol/single-flight-forest.ss= (zero direct FFI imports):
+  wait-free =ConcurrentTable= warm memo fast-path, single-leader mutex election,
+  =:std/sync/completion= follower fan-out (zero polling), guaranteed wake-all
+  on leader exception/abort (=0= deadlocks), bi-temporal retraction poisoning
+  both live =IN_FLIGHT= flights and matching =COMPLETED= memos while preserving
+  immune entries intact, plus non-blocking Bit-30 opcode-14 remote actor using
+  deferred waiter reply queues so the mailbox thread never deadlocks.
+
+** 2.12 Pluggable Kernel-Bypass Off-Heap Transport ABI (=H16a=, =REQ-AOFP-14=)
+
+- =csrc/include/kont_single_flight.h= defines the portable C11 function-pointer
+  vtable =kont_oh_transport_ops_t= over 4096B-aligned =kont_shm_slab_ring_t=
+  plus CBMC-verified 5-tier selector =kont_tp_select_driver=:
+  *=SHM_BATCH (1) > RDMA_TB5 (2) > IO_URING_KTLS (3) > POSIX_TCP_AEAD (4) > MTLS_BIT31 (5)=*.
+- Applies the Round 7 =REQ-AOFP-6= single-image provenance law to every future
+  kernel-bypass plugin from day 0: =RDMA_TB5= and =IO_URING_KTLS= require
+  =provenance_ok && kat_ok && (!require_aead || aead_ok) && payload >= 64 KiB=.
+- Exposes =kont_tp_posix_tcp_ops()= and =kont_tp_probe_host_caps()= (zero
+  =RTLD_DEFAULT= probing; built-in driver verifies OpenSSL 3 AEAD + HKDF KAT).
+
 * 3. Formal Verification Matrix
 
 | Artifact | Engine | Scope | Result |
 |----------+--------+-------+--------|
 | [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]] | SysML v2 =-strict= | =REQ-AOFP-1..10=, 10 admitted + 16 rejected | =Audit() = true= (0 errors) |
-| [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]] | SysML v2 =-strict= | =REQ-AOFP-11..12=, 4 admitted + 6 rejected | =Audit() = true= (0 errors) |
+| [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]] | SysML v2 =-strict= | =REQ-AOFP-11..14=, 8 admitted + 12 rejected | =Audit() = true= (0 errors) |
 | [[file:../proofs/lean/ActorFastRpcAndShmArenaSafety.lean][ActorFastRpcAndShmArenaSafety.lean]] | Lean 4 =-DwarningAsError=true= | 3-way header, SHM No-ABA/No-UAF, expert break-even | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorShmHandoffAndSimdDigestSafety.lean][ActorShmHandoffAndSimdDigestSafety.lean]] | Lean 4 =-DwarningAsError=true= | 4-lane CRC32C parity, P/D handoff, 4-domain QSBR | =8/8= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorOffheapBioAndShmBatchSafety.lean][ActorOffheapBioAndShmBatchSafety.lean]] | Lean 4 =-DwarningAsError=true= | =H10a= batch, =H8= nonce/replay/AEAD, EVP ABI provenance | =12/12= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorOffheapSessionAndParallelAuditSafety.lean][ActorOffheapSessionAndParallelAuditSafety.lean]] | Lean 4 =-DwarningAsError=true= | HKDF injectivity, rekey, 3-tier, parallel partition | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorWorkStealAndMerkleKvSafety.lean][ActorWorkStealAndMerkleKvSafety.lean]] | Lean 4 =-DwarningAsError=true= | Dynamic work-steal cursor, adaptive clamp, Merkle DAG, bi-temporal cut | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorBranchStealAndPrefixHandoffSafety.lean][ActorBranchStealAndPrefixHandoffSafety.lean]] | Lean 4 =-DwarningAsError=true= | 64b lease CAS mutex, No-ABA, QSBR detach, reclaim, =H14b= suffix & peer opt | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/ActorSingleFlightAndTransportAbiSafety.lean][ActorSingleFlightAndTransportAbiSafety.lean]] | Lean 4 =-DwarningAsError=true= | Single-flight eligibility, mode isolation, abort liveness, retraction, =H16a= ABI | =10/10= (=0 sorryAx=, 0 =choice=) |
 | [[file:../proofs/cbmc/shm-slab-ring-c11/harness.c][shm-slab-ring-c11/harness.c]] | CBMC =6.11.0 --z3= | Atomic 64b slot FSM + 4-domain QSBR | =0/907=, =5/5= mutants |
 | [[file:../proofs/cbmc/shm-offheap-io-c11/harness.c][shm-offheap-io-c11/harness.c]] | CBMC =6.11.0 --z3= | Nonce, replay, fail-closed RX, EVP provenance, raw gate | =0/137=, =8/8= mutants |
 | [[file:../proofs/cbmc/offheap-session-and-par-batch-c11/harness.c][offheap-session-and-par-batch-c11/harness.c]] | CBMC =6.11.0 --z3= | Rekey epoch, 3-tier selector, slice partition (=w=2..8=) | =0/59=, =7/7= mutants |
 | [[file:../proofs/cbmc/merkle-kv-and-worksteal-c11/harness.c][merkle-kv-and-worksteal-c11/harness.c]] | CBMC =6.11.0= SAT + =--z3= | Work-steal cursor, clamp, =O(log M)= binary search (32 sym bytes), retraction | =0/487=, =7/7= mutants + Z3 |
 | [[file:../proofs/cbmc/branch-steal-and-prefix-handoff-c11/harness.c][branch-steal-and-prefix-handoff-c11/harness.c]] | CBMC =6.11.0 --z3= | 64b lease FSM, reclaim/cancel, =H14b= suffix plan & peer selector | =0/112=, =8/8= mutants |
+| [[file:../proofs/cbmc/single-flight-and-transport-abi-c11/harness.c][single-flight-and-transport-abi-c11/harness.c]] | CBMC =6.11.0 --z3= | Single-flight FSM, retraction, =H16a= 5-tier provenance/KAT/64KiB selector | =0/47=, =8/8= mutants |
 
 * 4. Empirical Verification (=Apple Silicon, -:p8,max-heap=6G=)
 
@@ -270,6 +306,9 @@ and multi-branch =Qwen4-35B-A3B= reasoning trees):
 | =H15= live mTLS opcode-13 =STEAL_BRANCH= (=96 B=) | =64 MiB= KV clone | *769.9 us med* / 1-RTT (*1,539.8 us* steal+result, *=699,051x= wire cut*) | — | =5/5 pins=0= |
 | =H14b= 3-node prefix-affinity =full_hit= (=256/256=) | =3,707 us / 2,568 B= (naive) | *760.1 us med* (2 RTTs, *96 B* wire = *=4.88x= faster, =26.75x= less wire*, =64 MiB= saved) | — | — |
 | =H14b= 3-node retraction failover (=192/256=) | =64 MiB= | *4,395.9 us med* (12 RTTs, *3,924 B* wire = *=17,102x= cut*, =48 MiB= saved) | — | — |
+| =H17= Single-Flight fan-in (=N=1/8/16/32/64=) | =N= dup executions (=160.8 ms= @ 64) | *25/25 exact =1= exec* (*=15.96 ms= flat* @ =N=64= -> *=9.71x= med / =11.02x= peak wall*, *=64x= compute cut*; =N=1=: =0.99x=) | — | — |
+| =H17= wait-free memo / 82B SHA-256 key | N/A | memo *683.7 ns med* (=645.5 ns= min); key *4.13 us med* | — | — |
+| =H17= live mTLS opcode-14 =FLIGHT_JOIN= (=64 B=) | Re-exec subtree | *368.1 us med* (=311.7--393.5 us=, 1,000 hits, =64 B= wire) | — | =H16a=: =posix-striped-tcp-aes256gcm= |
 
 [fn:1] Under =burn6=, the 6 interpreted =gxi= Scheme CPU-burner threads allocate
 shared-heap interpreter frames, triggering GC in 16/25 contended sub-runs
@@ -283,25 +322,25 @@ table =kont_bs_table_t= performs zero heap allocation.
 Gates: =PORTABLE_POSIX_C11_SUBSTRATE_OK=, =RFC5869_HKDF_AND_CSPRNG_OK=,
 =STRESS_20X_ZERO_FAIL_OK= (=20/20= runs / =240= handshakes / =3.84 GiB=),
 BoringSSL & LibreSSL forced-injection probes rejected cleanly (=OpenSSL 3.6.5 0x30600050=),
-=CBMC_R9_DUAL_SOLVER_OK=, =CBMC_R10_Z3_MUTANTS_CAUGHT=8/8= (cumulative *60/60* Lean 4
-theorems, *35/35* CBMC mutants, *36* SysML v2 witnesses),
-=R9_STRESS_8X_PARALLEL_OK=, =R10_STRESS_8X_PARALLEL_OK=,
-=SERVER_UNIT_PARALLEL_OK (suites=75 workers=8)=, AOT =kontinuum-serve= (=80M=).
+=CBMC_R9_DUAL_SOLVER_OK=, =CBMC_R10_Z3_MUTANTS_CAUGHT=8/8=,
+=CBMC_R11_Z3_MUTANTS_CAUGHT=8/8= (cumulative *70/70* Lean 4 theorems,
+*43/43* CBMC mutants, *46* SysML v2 witnesses),
+=R9/R10/R11_STRESS_8X_PARALLEL_OK=,
+=SERVER_UNIT_PARALLEL_OK (suites=77 workers=8)=, AOT =kontinuum-serve= (=80M=).
 
-* 5. Next-Frontier Trajectory (=H7, H11, H12, H16--H18=)
+* 5. Next-Frontier Trajectory (=H7, H11, H12, H16b, H18--H20=)
 
-1. *=H16= Pluggable Kernel-Bypass Off-Heap Transport ABI* (=kont_oh_transport_ops_t=):
-   Linux =io_uring= =IORING_REGISTER_BUFFERS= + =SOL_TLS= kernel =AES-256-GCM=
-   (=kTLS=, =10--25 GB/s= target) and macOS Thunderbolt 5 RDMA / =libibverbs=
-   =WRITE_WITH_IMM= into 4096B-aligned =kont_shm_slab_ring_t= MRs via isolated
-   single-image =dlopen= provenance.
-2. *=H17= Single-Flight Continuation Forest & Cross-Tenant =<think>= Memoization*:
-   key deterministic C4 graph zones by =(zone_bpe_merkle_root, ascent_edb_digest, fact_kt)=
-   to coalesce duplicate reasoning subtrees across multi-agent fleets (=10x--50x=
-   effective cluster tok/s under strict =Audit0ULP=).
-3. *=H18= Unified Disaggregated =PLE + Expert + KV= Ring (=H12 + H7=)*: fuse
+1. *=H19= Algebraic Speculative Memo-Trees*: graft verified partial =<think>=
+   prefixes from =H17= directly into =SpecFrontier= as 0-ms =W=8..63= drafts
+   for near-duplicate multi-agent turns under strict =Audit0ULP=.
+2. *=H16b= Native Linux =io_uring+kTLS= & macOS TB5 RDMA Plugins*: implement
+   concrete =kont_oh_transport_ops_t= modules adhering to =REQ-AOFP-14=
+   single-image =dlopen= provenance + KAT (=10--25 GB/s= target).
+3. *=H20= Delta-Quantized Attention-Sink KV Paging*: optional =FastCommodity=
+   =Q4_0/MXFP4= middle-page cross-node streaming (=4x= effective wire gain for
+   =Gemma-4-31B-it= 128K--1M; strictly forbidden under =Audit0ULP=).
+4. *=H18= Unified Disaggregated =PLE + Expert + KV= Ring (=H12 + H7=)*: fuse
    =offheap-session-send-addr!= into =ADR-0074= =expert-raw-slab-lane.ss= /
-   Phase 29 =lane-actuators.ss=, alias Metal =MTLBuffer(bytesNoCopy:)= under
-   4-domain QSBR, and stream =Qwen4-35B-A3B= =20.5B PLE= cold strata cleanly
-   across TB5 peers (=should-pull-peer-expert-bytes?= disabled on =<= 10GbE=).
-4. *=H11= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be=*.
+   Phase 30 =lane-actuators.ss=, alias Metal =MTLBuffer(bytesNoCopy:)= under
+   4-domain QSBR, and stream =Qwen4-35B-A3B= =20.5B PLE= cold strata cleanly.
+5. *=H11= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be=*.

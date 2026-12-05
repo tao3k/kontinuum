@@ -552,10 +552,10 @@ and mechanized in
 [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
 (=REQ-AOFP-1..10=, 26 witnesses) and
 [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
-(=REQ-AOFP-11..12=, 10 witnesses; combined *36 executable witnesses*, both
+(=REQ-AOFP-11..14=, 20 witnesses; combined *46 executable witnesses*, both
 =Audit() = true=):
 - *Control plane*: 3-way disjoint 2-bit wire header + Bit-30 zero-serde Fast-RPC
-  opcodes =1..13= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
+  opcodes =1..14= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
   437.3K peak fps*, =7.4x= wire shrink vs =:std/actor/serde=).
 - *Tier 0 (Same-Host)*: 4096B-aligned =MAP_SHARED= POSIX SHM ring v2 with 4-lane
   hardware =CRC32C-64= =Audit0ULP= (legacy =FNV-1a= removed), unified *4-domain
@@ -577,6 +577,14 @@ and mechanized in
   fixed *96 B* envelope, *769.9 us* 1-RTT mTLS, =699,051x= wire cut), immediate
   =WATCH-ONLY= local QSBR pin detachment, permanent late-result rejection after
   lease expiry or =CANCEL_FENCE=, and composed =H14b= suffix planning.
+- *Single-Flight Continuation Forest (=H17=)*: cross-tenant deterministic
+  =<think>= coalescing (=single-flight-forest.ss=, 82B SHA-256 key, =C4 x C2=
+  mode isolation, opcode =14= 64B =FLIGHT_JOIN=; *25/25 exact =1= exec*,
+  *=64x= compute cut / =9.71x--11.02x= wall speedup @ =N=64=*, *683.7 ns*
+  wait-free memo, *368.1 us* remote mTLS hit, abort wake-all, bi-temporal poison).
+- *Pluggable Kernel-Bypass Transport ABI (=H16a=)*: =kont_oh_transport_ops_t=
+  5-tier selector (=SHM > RDMA_TB5 > IO_URING_KTLS > POSIX_TCP_AEAD > MTLS_BIT31=,
+  mandatory single-image provenance, boot-time KAT, AEAD, and =64 KiB= bypass gate).
 - *Tier 1 (Cross-Host Bulk =>= 16 KiB=)*: direct C11 pthread TCP + OpenSSL 3
   =AES-256-GCM= lanes (*0 B* Gambit GC heap; *6.0--6.4 med / 8.0 peak GB/s*
   encrypted, *9.2 med / 10.1 peak GB/s* raw, =96/96 gc=0=), isolated single-image

@@ -15,10 +15,12 @@
 //
 // Grounds directly in machine-checked proofs (0 sorryAx, -DwarningAsError=true):
 //   - dev/proofs/lean/ActorBranchStealAndPrefixHandoffSafety.lean (10/10)
+//   - dev/proofs/lean/ActorSingleFlightAndTransportAbiSafety.lean (10/10)
 //   - dev/proofs/cbmc/branch-steal-and-prefix-handoff-c11/harness.c (0/112, 8/8 mutants)
+//   - dev/proofs/cbmc/single-flight-and-transport-abi-c11/harness.c (0/47, 8/8 mutants)
 //
-// Total witnesses: 4 admitted + 6 rejected = 10 mechanized witnesses.
-// (Combined ADR-0075 witness total: 26 + 10 = 36 mechanized witnesses.)
+// Total witnesses: 8 admitted + 12 rejected = 20 mechanized witnesses.
+// (Combined ADR-0075 witness total: 26 + 20 = 46 mechanized witnesses.)
 package KontinuumActorBranchStealAndPrefixProtocols {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
@@ -46,6 +48,25 @@ package KontinuumActorBranchStealAndPrefixProtocols {
              * `startBlock + missingBlocks == totalBlocks` (0 bytes on full hit),
              * and select `argmax` `matchLen` exclusively over live non-retracted
              * peers (never routing to dead or retracted peers). */
+    }
+
+    requirement <'REQ-AOFP-13'> singleFlightContinuationForest : 'KontinuumInvariant' {
+        doc /* Cross-tenant `<think>` single-flight coalescing (Lever H17, Bit-30
+             * opcode 14 `FLIGHT_JOIN`, fixed 64B envelope fitting 64x in 4 KiB
+             * RX scratch) MUST refuse `opaqueTop == true` and non-deterministic
+             * requests, isolate `Audit0ULP` from `FastCommodity` composite keys,
+             * elect strictly 1 leader per in-flight key, wake ALL followers on
+             * leader abort (`0` deadlocks), and poison matching live/memo entries
+             * on bi-temporal retraction while keeping immune entries intact. */
+    }
+
+    requirement <'REQ-AOFP-14'> pluggableTransportAbiProvenance : 'KontinuumInvariant' {
+        doc /* Pluggable kernel-bypass off-heap transport plugins (`H16a`,
+             * `kont_oh_transport_ops_t`) MUST enforce strict 5-tier priority
+             * `SHM > RDMA_TB5 > IO_URING_KTLS > POSIX_TCP_AEAD > MTLS_BIT31`,
+             * admit RDMA / `io_uring+kTLS` ONLY with verified single-image
+             * provenance (no `RTLD_DEFAULT`), passing boot-time KAT, mandatory
+             * AEAD when `requireAead == true`, and `payloadBytes >= 65536`. */
     }
 
     // =========================================================================
@@ -120,6 +141,64 @@ package KontinuumActorBranchStealAndPrefixProtocols {
             c.selectedPeerLive and
             (not c.selectedPeerRetracted) and
             (c.selectedMatchLen == c.maxEligibleMatchLen);
+    }
+
+    part def SingleFlightForestContract {
+        attribute opcode : Integer;
+        attribute wireBytes : Integer;
+        attribute rxScratchBytes : Integer;
+        attribute opaqueTop : Boolean;
+        attribute deterministic : Boolean;
+        attribute coalesced : Boolean;
+        attribute mixedAuditAndFast : Boolean;
+        attribute concurrentLeaders : Integer;
+        attribute leaderAborted : Boolean;
+        attribute deadlockedFollowers : Integer;
+        attribute dirtyOrStale : Boolean;
+        attribute servedPoisonedMemo : Boolean;
+        attribute immuneEvicted : Boolean;
+    }
+
+    calc def SingleFlightForestAdmitted {
+        in c : SingleFlightForestContract;
+        return ok : Boolean =
+            (c.opcode == 14) and
+            (c.wireBytes == 64) and
+            ((c.wireBytes * 64) <= c.rxScratchBytes) and
+            (c.coalesced implies ((not c.opaqueTop) and c.deterministic)) and
+            (not c.mixedAuditAndFast) and
+            (c.concurrentLeaders <= 1) and
+            (c.leaderAborted implies (c.deadlockedFollowers == 0)) and
+            (c.dirtyOrStale implies (not c.servedPoisonedMemo)) and
+            (not c.immuneEvicted);
+    }
+
+    part def TransportAbiPluginContract {
+        attribute shmEligible : Boolean;
+        attribute requireAead : Boolean;
+        attribute payloadBytes : Integer;
+        // 0=reject, 1=shm, 2=rdmaTb5, 3=ioUringKtls, 4=posixTcpAead, 5=mtlsBit31
+        attribute selectedDriver : Integer;
+        attribute driverProvenanceOk : Boolean;
+        attribute driverKatOk : Boolean;
+        attribute driverAeadOk : Boolean;
+    }
+
+    calc def TransportAbiPluginAdmitted {
+        in c : TransportAbiPluginContract;
+        return ok : Boolean =
+            (c.shmEligible implies (c.selectedDriver == 1)) and
+            (((c.selectedDriver == 2) or (c.selectedDriver == 3)) implies (
+                c.driverProvenanceOk and
+                c.driverKatOk and
+                ((not c.requireAead) or c.driverAeadOk) and
+                (c.payloadBytes >= 65536)
+            )) and
+            ((c.selectedDriver == 4) implies (
+                c.driverProvenanceOk and
+                c.driverKatOk and
+                ((not c.requireAead) or c.driverAeadOk)
+            ));
     }
 
     // =========================================================================
@@ -306,17 +385,157 @@ package KontinuumActorBranchStealAndPrefixProtocols {
         attribute :>> maxEligibleMatchLen = 192;
     }
 
+    part admittedSingleFlightFanIn64 : SingleFlightForestContract {
+        attribute :>> opcode = 14;
+        attribute :>> wireBytes = 64;
+        attribute :>> rxScratchBytes = 4096;
+        attribute :>> opaqueTop = false;
+        attribute :>> deterministic = true;
+        attribute :>> coalesced = true;
+        attribute :>> mixedAuditAndFast = false;
+        attribute :>> concurrentLeaders = 1;
+        attribute :>> leaderAborted = false;
+        attribute :>> deadlockedFollowers = 0;
+        attribute :>> dirtyOrStale = false;
+        attribute :>> servedPoisonedMemo = false;
+        attribute :>> immuneEvicted = false;
+    }
+
+    part admittedSingleFlightAbortWakeAll : SingleFlightForestContract {
+        attribute :>> opcode = 14;
+        attribute :>> wireBytes = 64;
+        attribute :>> rxScratchBytes = 4096;
+        attribute :>> opaqueTop = false;
+        attribute :>> deterministic = true;
+        attribute :>> coalesced = true;
+        attribute :>> mixedAuditAndFast = false;
+        attribute :>> concurrentLeaders = 1;
+        attribute :>> leaderAborted = true;
+        attribute :>> deadlockedFollowers = 0;
+        attribute :>> dirtyOrStale = true;
+        attribute :>> servedPoisonedMemo = false;
+        attribute :>> immuneEvicted = false;
+    }
+
+    part admittedRdmaTb5Plugin : TransportAbiPluginContract {
+        attribute :>> shmEligible = false;
+        attribute :>> requireAead = true;
+        attribute :>> payloadBytes = 262144; // >= 64 KiB
+        attribute :>> selectedDriver = 2;    // RDMA_TB5
+        attribute :>> driverProvenanceOk = true;
+        attribute :>> driverKatOk = true;
+        attribute :>> driverAeadOk = true;
+    }
+
+    part admittedPosixTcpHostDefault : TransportAbiPluginContract {
+        attribute :>> shmEligible = false;
+        attribute :>> requireAead = true;
+        attribute :>> payloadBytes = 262144;
+        attribute :>> selectedDriver = 4; // POSIX_TCP_AEAD
+        attribute :>> driverProvenanceOk = true;
+        attribute :>> driverKatOk = true;
+        attribute :>> driverAeadOk = true;
+    }
+
+    part rejectedOpaqueCoalesced : SingleFlightForestContract {
+        attribute :>> opcode = 14;
+        attribute :>> wireBytes = 64;
+        attribute :>> rxScratchBytes = 4096;
+        attribute :>> opaqueTop = true; // external tool side effect
+        attribute :>> deterministic = true;
+        attribute :>> coalesced = true; // MUTANT_SF_ALLOW_OPAQUE
+        attribute :>> mixedAuditAndFast = false;
+        attribute :>> concurrentLeaders = 1;
+        attribute :>> leaderAborted = false;
+        attribute :>> deadlockedFollowers = 0;
+        attribute :>> dirtyOrStale = false;
+        attribute :>> servedPoisonedMemo = false;
+        attribute :>> immuneEvicted = false;
+    }
+
+    part rejectedTwoConcurrentLeaders : SingleFlightForestContract {
+        attribute :>> opcode = 14;
+        attribute :>> wireBytes = 64;
+        attribute :>> rxScratchBytes = 4096;
+        attribute :>> opaqueTop = false;
+        attribute :>> deterministic = true;
+        attribute :>> coalesced = true;
+        attribute :>> mixedAuditAndFast = false;
+        attribute :>> concurrentLeaders = 2; // MUTANT_SF_ALLOW_TWO_LEADERS
+        attribute :>> leaderAborted = false;
+        attribute :>> deadlockedFollowers = 0;
+        attribute :>> dirtyOrStale = false;
+        attribute :>> servedPoisonedMemo = false;
+        attribute :>> immuneEvicted = false;
+    }
+
+    part rejectedPoisonedMemoServed : SingleFlightForestContract {
+        attribute :>> opcode = 14;
+        attribute :>> wireBytes = 64;
+        attribute :>> rxScratchBytes = 4096;
+        attribute :>> opaqueTop = false;
+        attribute :>> deterministic = true;
+        attribute :>> coalesced = true;
+        attribute :>> mixedAuditAndFast = false;
+        attribute :>> concurrentLeaders = 0;
+        attribute :>> leaderAborted = false;
+        attribute :>> deadlockedFollowers = 0;
+        attribute :>> dirtyOrStale = true;
+        attribute :>> servedPoisonedMemo = true; // MUTANT_SF_SERVE_POISONED_MEMO
+        attribute :>> immuneEvicted = false;
+    }
+
+    part rejectedPluginNoProvenance : TransportAbiPluginContract {
+        attribute :>> shmEligible = false;
+        attribute :>> requireAead = true;
+        attribute :>> payloadBytes = 262144;
+        attribute :>> selectedDriver = 2;
+        attribute :>> driverProvenanceOk = false; // MUTANT_TP_SKIP_PROVENANCE
+        attribute :>> driverKatOk = true;
+        attribute :>> driverAeadOk = true;
+    }
+
+    part rejectedPluginNoKat : TransportAbiPluginContract {
+        attribute :>> shmEligible = false;
+        attribute :>> requireAead = true;
+        attribute :>> payloadBytes = 262144;
+        attribute :>> selectedDriver = 3; // IO_URING_KTLS
+        attribute :>> driverProvenanceOk = true;
+        attribute :>> driverKatOk = false; // MUTANT_TP_SKIP_KAT
+        attribute :>> driverAeadOk = true;
+    }
+
+    part rejectedPluginTinyPayload : TransportAbiPluginContract {
+        attribute :>> shmEligible = false;
+        attribute :>> requireAead = true;
+        attribute :>> payloadBytes = 32768; // < 64 KiB negative ROI
+        attribute :>> selectedDriver = 2;   // MUTANT_TP_BYPASS_TINY_PAYLOAD
+        attribute :>> driverProvenanceOk = true;
+        attribute :>> driverKatOk = true;
+        attribute :>> driverAeadOk = true;
+    }
+
     calc def Audit {
         return ok : Boolean =
             BranchStealLeaseAdmitted(admittedCleanRemoteSteal) and
             BranchStealLeaseAdmitted(admittedExpiredLeaseReclaim) and
             PrefixAffinityHandoffAdmitted(admittedFullHitThreeNodeRoute) and
             PrefixAffinityHandoffAdmitted(admittedShortPromptBypass) and
+            SingleFlightForestAdmitted(admittedSingleFlightFanIn64) and
+            SingleFlightForestAdmitted(admittedSingleFlightAbortWakeAll) and
+            TransportAbiPluginAdmitted(admittedRdmaTb5Plugin) and
+            TransportAbiPluginAdmitted(admittedPosixTcpHostDefault) and
             not BranchStealLeaseAdmitted(rejectedDoubleStealWinner) and
             not BranchStealLeaseAdmitted(rejectedDirtyBranchStolen) and
             not BranchStealLeaseAdmitted(rejectedQsbrPinLeakedOnSteal) and
             not BranchStealLeaseAdmitted(rejectedLateResultAfterReclaim) and
             not PrefixAffinityHandoffAdmitted(rejectedSuffixDroppedBlock) and
-            not PrefixAffinityHandoffAdmitted(rejectedDeadPeerSelected);
+            not PrefixAffinityHandoffAdmitted(rejectedDeadPeerSelected) and
+            not SingleFlightForestAdmitted(rejectedOpaqueCoalesced) and
+            not SingleFlightForestAdmitted(rejectedTwoConcurrentLeaders) and
+            not SingleFlightForestAdmitted(rejectedPoisonedMemoServed) and
+            not TransportAbiPluginAdmitted(rejectedPluginNoProvenance) and
+            not TransportAbiPluginAdmitted(rejectedPluginNoKat) and
+            not TransportAbiPluginAdmitted(rejectedPluginTinyPayload);
     }
 }

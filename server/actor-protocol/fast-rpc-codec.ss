@@ -35,6 +35,7 @@
         +frpc-op-offheap-lane-hello+
         +frpc-op-merkle-kv-probe+
         +frpc-op-steal-branch+
+        +frpc-op-flight-join+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -54,6 +55,15 @@
         +bs-verb-steal+
         +bs-verb-result+
         +bs-verb-cancel+
+        +sf-wire-bytes+
+        +sf-verb-join+
+        +sf-verb-publish+
+        +sf-verb-retract+
+        +sf-wire-leader+
+        +sf-wire-hit+
+        +sf-wire-aborted+
+        +sf-wire-poisoned+
+        +sf-wire-bypass+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -81,6 +91,7 @@
         encode-fast-rpc-offheap-hello
         encode-fast-rpc-merkle-probe
         encode-fast-rpc-steal-branch
+        encode-fast-rpc-flight-join
         shm-batch-region-id
         shm-batch-stream-id
         shm-batch-count
@@ -110,6 +121,13 @@
         bs-frame-result-val
         bs-frame-root32
         bs-frame-result-digest
+        fj-frame-key32
+        fj-frame-fact-kt
+        fj-frame-zone-mask
+        fj-frame-result-digest
+        fj-frame-verb
+        fj-frame-status
+        fj-frame-result-val
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -126,6 +144,7 @@
 (def +frpc-op-offheap-lane-hello+  11) ;; H8b: Lane-0 HKDF session-key & port negotiation
 (def +frpc-op-merkle-kv-probe+     12) ;; H14a: 48B root / sampled Causal Merkle KV probe
 (def +frpc-op-steal-branch+        13) ;; H15: 96B fixed cross-process WSDeque branch steal
+(def +frpc-op-flight-join+         14) ;; H17: 64B fixed cross-node single-flight join/publish
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
@@ -147,6 +166,15 @@
 (def +bs-verb-steal+             0)
 (def +bs-verb-result+            1)
 (def +bs-verb-cancel+            2)
+(def +sf-wire-bytes+             64)   ;; exact O(1) FLIGHT_JOIN payload (fits 64x in 4 KiB)
+(def +sf-verb-join+              0)
+(def +sf-verb-publish+           1)
+(def +sf-verb-retract+           2)
+(def +sf-wire-leader+            0)
+(def +sf-wire-hit+               1)
+(def +sf-wire-aborted+           2)
+(def +sf-wire-poisoned+          3)
+(def +sf-wire-bypass+            4)
 
 ;; --- Decoded message & 40-byte SHM descriptor accessors ---
 
@@ -468,6 +496,36 @@
     (write-u64-be! buf (fx+ off 88) result-digest64)
     (cons 'framed buf)))
 
+(def (fj-frame-key32         (v : :vector)) => :u8vector (:- (vector-ref v 0) :u8vector))
+(def (fj-frame-fact-kt       (v : :vector))              (vector-ref v 1))
+(def (fj-frame-zone-mask     (v : :vector))              (vector-ref v 2))
+(def (fj-frame-result-digest (v : :vector))              (vector-ref v 3))
+(def (fj-frame-verb          (v : :vector)) => :fixnum   (:- (vector-ref v 4) :fixnum))
+(def (fj-frame-status        (v : :vector)) => :fixnum   (:- (vector-ref v 5) :fixnum))
+(def (fj-frame-result-val    (v : :vector)) => :fixnum   (:- (vector-ref v 6) :fixnum))
+
+;; H17: Exact 64-byte Bit-30 opcode-14 `FLIGHT_JOIN` payload (fits 64x in 4 KiB scratch):
+;;   [0..31] key32 | [32..39] fact_kt | [40..47] zone_mask | [48..55] result_digest64
+;;   [56..57] verb | [58..59] status  | [60..63] result_val
+(def (encode-fast-rpc-flight-join (actor-name : :string) (key32 : :u8vector)
+                                  fact-kt zone-mask result-digest64
+                                  (verb : :fixnum) (status : :fixnum)
+                                  (result-val : :fixnum)
+                                  (seqno : :fixnum := 0)
+                                  (frame-flags : :fixnum := +frpc-flag-req+))
+  (unless (fx= (u8vector-length key32) 32)
+    (error "flight-join key32 must be 32 bytes" (u8vector-length key32)))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-flight-join+ frame-flags seqno 0
+                                             actor-name +sf-wire-bytes+)))
+    (subu8vector-move! key32 0 32 buf off)
+    (write-u64-be! buf (fx+ off 32) fact-kt)
+    (write-u64-be! buf (fx+ off 40) zone-mask)
+    (write-u64-be! buf (fx+ off 48) result-digest64)
+    (write-u16-be! buf (fx+ off 56) verb)
+    (write-u16-be! buf (fx+ off 58) status)
+    (write-u32-be! buf (fx+ off 60) result-val)
+    (cons 'framed buf)))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -633,6 +691,18 @@
                         (decode-u32-be buf (fx+ p-pos 52))
                         root
                         (decode-u64-be buf (fx+ p-pos 88)))))
+             ((fx= op +frpc-op-flight-join+)
+              (unless (fx= plen +sf-wire-bytes+)
+                (error "bad flight-join len" plen))
+              (let ((k32 (make-u8vector 32)))
+                (subu8vector-move! buf p-pos (fx+ p-pos 32) k32 0)
+                (vector k32
+                        (decode-u64-be buf (fx+ p-pos 32))
+                        (decode-u64-be buf (fx+ p-pos 40))
+                        (decode-u64-be buf (fx+ p-pos 48))
+                        (decode-u16-be buf (fx+ p-pos 56))
+                        (decode-u16-be buf (fx+ p-pos 58))
+                        (decode-u32-be buf (fx+ p-pos 60)))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 
