@@ -8,6 +8,8 @@
 ;;; strictly typed u32 token marshalling, and atomic metrics counters.
 
 (import :std/sync/atomic
+        :std/sync/completion
+        :std/sync/concurrent
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
@@ -20,6 +22,10 @@
         shutdown-kv-disk-store!
         kv-disk-store-enabled?
         kv-disk-persist-prefix!
+        kv-disk-persist-prefix-async!
+        kv-disk-drain-completed-snaps!
+        kv-disk-await-req-persists!
+        kv-disk-drain-all-persists!
         kv-disk-restore-prefix!
         kv-disk-pin-cartridge!
         kv-disk-hydrate-cartridge!
@@ -45,6 +51,18 @@
 (def *disk-smp-persist-waves* (make-fx-counter 0))
 (def *disk-smp-hydrate-waves* (make-fx-counter 0))
 (def *disk-restore-ms*    0.0)
+;; Zero-bubble async COW Tier-3 NVMe prefix persist state (Lane B overlap).
+;; Completed COW `kont_seq_t*` snapshots are returned on `*disk-ready-snaps*`
+;; so `c-kont-seq-release-all` executes strictly single-owner on the scheduler thread!
+(def *disk-req-inflight*   (make-concurrent-table 128 equal? equal?-hash))
+(def *disk-all-inflight*   (make-lf-queue))
+(def *disk-ready-snaps*    (make-lf-queue))
+(def *disk-async-sub*      (make-atomic-fxbox 0))
+(def *disk-async-zero-wt*  (make-atomic-fxbox 0))
+(def *disk-async-waited*   (make-atomic-fxbox 0))
+(def *disk-async-released* (make-atomic-fxbox 0))
+(def *disk-async-bg-us*    (make-atomic-fxbox 0))
+(def *disk-async-wait-us*  (make-atomic-fxbox 0))
 
 (def (record-disk-cartridge-hit! (tokens : :fixnum))
   => :void
@@ -73,6 +91,12 @@
   (atomic-fxbox-set! *disk-cartridge-persists* 0 (memory-order release))
   (fx-counter-set! *disk-smp-persist-waves* 0)
   (fx-counter-set! *disk-smp-hydrate-waves* 0)
+  (atomic-fxbox-set! *disk-async-sub* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-async-zero-wt* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-async-waited* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-async-released* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-async-bg-us* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-async-wait-us* 0 (memory-order release))
   (set! *disk-restore-ms* 0.0)
   (void))
 
@@ -119,6 +143,7 @@
 
 (def (shutdown-kv-disk-store!)
   => :void
+  (kv-disk-drain-all-persists!)
   (when *disk-store*
     (c-kont-disk-store-destroy *disk-store*)
     (set! *disk-store* #f)
@@ -253,6 +278,113 @@
         (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
       (if (fx> n 0) n 0))))
 
+;; O(1) wait-free no-op when empty; otherwise releases completed COW snapshot
+;; `kont_seq_t*` handles strictly single-owner on the scheduler thread.
+(def (kv-disk-drain-completed-snaps!)
+  (if (lf-queue-empty? *disk-ready-snaps*)
+    0
+    (let lp ((n 0))
+      (let-values (((ok? snap) (lf-queue-try-dequeue! *disk-ready-snaps*)))
+        (if (not ok?)
+          n
+          (begin
+            (when snap
+              (c-kont-seq-release-all snap)
+              (atomic-fxbox-fetch-add! *disk-async-released* 1 (memory-order relaxed)))
+            (lp (fx+ n 1))))))))
+
+;; Submit non-blocking COW Tier-3 NVMe prefix persist onto Lane B (`T_bubble` hiding).
+;; Forks an immutable COW snapshot (`refcount >= 2` on shared full prefix slabs),
+;; executes SHA-256 + atomic temp-file write + POSIX rename concurrently behind GPU
+;; decode waves, and returns `#t` if queued asynchronously (`#f` if skipped/inline).
+(def (kv-disk-persist-prefix-async! (req-id : :string)
+                                    (seq : :foreign)
+                                    (pvec : :vector)
+                                    (n-tokens : :fixnum)
+                                    (scope-key : :string)
+                                    (cartridge? : :boolean := #f))
+  => :boolean
+  (let ((ds *disk-store*))
+    (if (or (not ds) *disk-ssm-decoupled?*
+            (fx<= n-tokens 0)
+            (fx< n-tokens *disk-tokens-per-block*))
+      #f
+      (let ((snap (c-kont-seq-fork seq)))
+        (if (not snap)
+          (let ((w (kv-disk-persist-prefix! seq pvec n-tokens scope-key)))
+            (when (and cartridge? (fx> w 0)) (record-disk-cartridge-persist!))
+            #f)
+          (let* ((lim (fxmin n-tokens (vector-length pvec)))
+                 (u32 (%pvec->u32vector pvec lim))
+                 (dom (%full-domain-key scope-key))
+                 (done-b (make-atomic-fxbox 0))
+                 (comp (make-completion 'kont-disk-persist-async))
+                 (rec (vector comp done-b req-id))
+                 (prev (concurrent-table-ref *disk-req-inflight* req-id '())))
+            (concurrent-table-set! *disk-req-inflight* req-id (cons rec (if (list? prev) prev '())))
+            (lf-queue-enqueue! *disk-all-inflight* rec)
+            (atomic-fxbox-fetch-add! *disk-async-sub* 1 (memory-order relaxed))
+            (smp-exec-io-submit!
+              'tier3-persist
+              (lambda ()
+                (let ((t0 (now-s)))
+                  (dynamic-wind
+                    void
+                    (lambda ()
+                      (let ((n (smp-parallel-disk-persist-prefix! ds snap u32 lim dom 4 4)))
+                        (when (fx>= n 0)
+                          (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
+                        (when (and cartridge? (fx> n 0))
+                          (record-disk-cartridge-persist!))
+                        n))
+                    (lambda ()
+                      (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
+                        (atomic-fxbox-fetch-add! *disk-async-bg-us* (fxmax 0 us) (memory-order relaxed)))
+                      (lf-queue-enqueue! *disk-ready-snaps* snap)
+                      (atomic-fxbox-set! done-b 1 (memory-order release))))))
+              comp)
+            #t))))))
+
+;; Await any in-flight async Tier-3 persists belonging to `req-id` and release
+;; completed COW snapshots on the scheduler thread (`0 ms` when already overlapped).
+(def (kv-disk-await-req-persists! (req-id : :string))
+  => :void
+  (let ((recs (concurrent-table-ref *disk-req-inflight* req-id #f)))
+    (when (pair? recs)
+      (concurrent-table-delete! *disk-req-inflight* req-id)
+      (for-each
+        (lambda (rec)
+          (let ((comp (:- (vector-ref rec 0) Completion))
+                (done-b (vector-ref rec 1)))
+            (if (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
+              (atomic-fxbox-fetch-add! *disk-async-zero-wt* 1 (memory-order relaxed))
+              (let ((t0 (now-s)))
+                (with-catch void (lambda () (completion-wait! comp)))
+                (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
+                  (atomic-fxbox-fetch-add! *disk-async-wait-us* (fxmax 0 us) (memory-order relaxed)))
+                (atomic-fxbox-fetch-add! *disk-async-waited* 1 (memory-order relaxed))))))
+        (:- recs :list))
+      (kv-disk-drain-completed-snaps!)))
+  (void))
+
+;; Shutdown/teardown barrier: awaits every outstanding Lane-B persist and releases all COW snaps.
+(def (kv-disk-drain-all-persists!)
+  => :void
+  (let lp ()
+    (let-values (((ok? rec) (lf-queue-try-dequeue! *disk-all-inflight*)))
+      (when ok?
+        (when (vector? rec)
+          (let ((comp (:- (vector-ref rec 0) Completion))
+                (done-b (vector-ref rec 1))
+                (rid (vector-ref rec 2)))
+            (when (string? rid)
+              (concurrent-table-delete! *disk-req-inflight* (:- rid :string)))
+            (unless (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
+              (with-catch void (lambda () (completion-wait! comp))))))
+        (lp))))
+  (kv-disk-drain-completed-snaps!)
+  (void))
+
 (def (kv-disk-restore-prefix! (arena : :foreign)
                               (max-blocks : :fixnum)
                               (pvec : :vector)
@@ -340,6 +472,12 @@
             ("cartridge_persists" 0)
             ("smp_persist_waves" 0)
             ("smp_hydrate_waves" 0)
+            ("async_persists_submitted" 0)
+            ("async_persists_overlapped_zero_wait" 0)
+            ("async_persists_waited" 0)
+            ("async_snaps_released" 0)
+            ("async_persist_bg_ms" 0.0)
+            ("async_persist_wait_ms" 0.0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
             ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
@@ -359,4 +497,10 @@
             ("cartridge_persists" (atomic-fxbox-ref *disk-cartridge-persists* (memory-order acquire)))
             ("smp_persist_waves" (smp-disk-persist-waves-count))
             ("smp_hydrate_waves" (smp-disk-hydrate-waves-count))
+            ("async_persists_submitted" (atomic-fxbox-ref *disk-async-sub* (memory-order acquire)))
+            ("async_persists_overlapped_zero_wait" (atomic-fxbox-ref *disk-async-zero-wt* (memory-order acquire)))
+            ("async_persists_waited" (atomic-fxbox-ref *disk-async-waited* (memory-order acquire)))
+            ("async_snaps_released" (atomic-fxbox-ref *disk-async-released* (memory-order acquire)))
+            ("async_persist_bg_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-async-bg-us* (memory-order acquire))) 1000.0))
+            ("async_persist_wait_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-async-wait-us* (memory-order acquire))) 1000.0))
             ("restore_ms_total" *disk-restore-ms*)))))

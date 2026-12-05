@@ -40,6 +40,7 @@
         spawn-moe-lookahead-actor!
         stop-moe-lookahead-actor!
         moe-lookahead-prefetch-async
+        moe-lookahead-prefetch-notify!
         install-live-moe-strata-cache!
         live-moe-strata-wave-step!
         live-moe-strata-telemetry
@@ -502,6 +503,16 @@
                            (try-perform! 'moe-strata-lookahead-pinned (cons layer pinned) (lambda () #f))
                            (--> pinned))))
                      (lp))
+                    (['prefetch-lookahead-notify layer experts]
+                     ;; Fire-and-forget Lane-B cold-weight warm promotion (zero reply envelope,
+                     ;; zero mailbox growth, pin+unpin guarantees `pinned_hot` net delta 0!).
+                     (with-catch void
+                       (lambda ()
+                         (let ((l (:- layer :fixnum)) (ev (:- experts :vector)))
+                           (moe-strata-pin-lookahead! t l ev)
+                           (atomic-fxbox-fetch-add! (moe-strata-table-actor-prefetches t) 1 (memory-order relaxed))
+                           (moe-strata-unpin-lookahead! t l ev))))
+                     (lp))
                     (['unpin-lookahead layer experts]
                      (with-catch
                        (lambda (e) (--> (%moe-err-reply e)))
@@ -522,6 +533,16 @@
 
 (def (moe-lookahead-prefetch-async (peer : Peer) (layer : :fixnum) (experts : :vector))
   (actor-call-async peer ['prefetch-lookahead layer experts] proto:/kontinuum-moe-lookahead timeout: 5.0))
+
+(def (moe-lookahead-prefetch-notify! (peer : Peer) (layer : :fixnum) (experts : :vector)) => :void
+  (send-message!
+    (Envelope source:   (LocalActor (current-thread))
+              dest:     peer
+              message:  ['prefetch-lookahead-notify layer experts]
+              protocol: proto:/kontinuum-moe-lookahead
+              continue: #f
+              options:  #f))
+  (void))
 
 (def (stop-moe-lookahead-actor! (peer : Peer))
   (with-catch (lambda (_) 'stopped)
@@ -563,8 +584,10 @@
                                   total-slots))
                    (warm-slots  total-slots)
                    (tbl  (create-moe-strata-table nl ne eb (fx* hot-slots eb) (fx* warm-slots eb)))
+                   (peer (spawn-moe-lookahead-actor! tbl))
                    (cok? (fx= (c-kont-model-attach-moe-strata model eb (fx* hot-slots eb) (fx* warm-slots eb)) 1)))
               (set! *moe-live-table* tbl)
+              (set! *moe-live-peer* peer)
               (set! *moe-live-top-k* tk)
               (set! *moe-live-n-experts* ne)
               (set! *moe-live-n-layers* nl)
@@ -647,6 +670,11 @@
         (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
         (lp (fx+ i 1))))
     (moe-strata-pin-lookahead! tbl 0 ev)
+    ;; Fire-and-forget Lane-B next-layer lookahead warm promotion overlapped behind wave 0!
+    (let ((peer *moe-live-peer*)
+          (nl (moe-strata-table-n-layers tbl)))
+      (when (and peer (fx> nl 1))
+        (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev)))
     ev))
 
 (def (moe-strata-live-end-wave! (tbl : moe-strata-table) (ev : :vector) (aborted? : :boolean := #f)) => :void

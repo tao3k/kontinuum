@@ -31,6 +31,11 @@
         *kv-sliced-offload-commits*
         *kv-sliced-aborts*
         *kv-pf-bg-copy-ms*
+        *kv-scan-needed*
+        *kv-scan-gen*
+        *kv-pending-hints*
+        kv-mark-scan-needed!
+        refresh-kv-tiering-env-cache!
         kv-tiering-enabled?
         kv-dram-pool-enabled?
         kv-dram-cow-dedup-enabled?
@@ -59,46 +64,61 @@
 (def *kv-sliced-aborts*         (make-atomic-fxbox 0))
 (def *kv-pf-bg-copy-ms*         (atom 0.0))
 (def *kv-copy-rate-state*       (atom (cons 0.03 0))) ;; (ewma-ms-per-slab . sample-count)
+(def *kv-scan-needed*           (make-atomic-fxbox 0))
+(def *kv-scan-gen*              (make-atomic-fxbox 0))
+(def *kv-pending-hints*         (make-atomic-fxbox 0))
 
-(def (kv-tiering-enabled?)
-  => :boolean
-  (let ((v (getenv "KONTINUUM_KV_OFFLOAD" #f)))
+(def (kv-mark-scan-needed!) => :void
+  (atomic-fxbox-fetch-add! *kv-scan-gen* 1 (memory-order release))
+  (atomic-fxbox-set! *kv-scan-needed* 1 (memory-order release))
+  (void))
+
+;; Process-startup cached `KONTINUUM_KV_*` flags: zero POSIX `getenv()` scans
+;; on the GPU wave thread (`refresh-kv-tiering-env-cache!` re-reads if mutated).
+(def (%env-enabled? (name : :string)) => :boolean
+  (let ((v (getenv name #f)))
     (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off"))))))
 
-(def (kv-dram-pool-enabled?)
-  => :boolean
-  (let ((v (getenv "KONTINUUM_KV_DRAM_POOL" #f)))
-    (and (kv-tiering-enabled?)
-         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
-
-(def (kv-dram-cow-dedup-enabled?)
-  => :boolean
-  (let ((v (getenv "KONTINUUM_KV_DRAM_COW_DEDUP" #f)))
-    (and (kv-dram-pool-enabled?)
-         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
-
-(def (kv-async-prefetch-enabled?)
-  => :boolean
-  (let ((v (getenv "KONTINUUM_KV_ASYNC_PREFETCH" #f)))
-    (and (kv-tiering-enabled?)
-         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
-
-(def (kv-prefetch-gate-mode)
-  => :string
+(def (%read-kv-gate-mode) => :string
   (let ((v (getenv "KONTINUUM_KV_PREFETCH_GATE" #f)))
     (cond
      ((and v (or (string=? v "always") (string=? v "blind"))) "always")
      ((and v (or (string=? v "hint") (string=? v "hint-only"))) "hint")
      (else "cost"))))
 
+(def *kv-cfg-offload?*    (%env-enabled? "KONTINUUM_KV_OFFLOAD"))
+(def *kv-cfg-dram-pool?*  (and *kv-cfg-offload?* (%env-enabled? "KONTINUUM_KV_DRAM_POOL")))
+(def *kv-cfg-cow-dedup?*  (and *kv-cfg-dram-pool?* (%env-enabled? "KONTINUUM_KV_DRAM_COW_DEDUP")))
+(def *kv-cfg-async-pf?*   (and *kv-cfg-offload?* (%env-enabled? "KONTINUUM_KV_ASYNC_PREFETCH")))
+(def *kv-cfg-gate-mode*   (%read-kv-gate-mode))
+(def *kv-cfg-slice-slabs* (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))
+
+(def (refresh-kv-tiering-env-cache!) => :void
+  (let* ((off (%env-enabled? "KONTINUUM_KV_OFFLOAD"))
+         (dp  (and off (%env-enabled? "KONTINUUM_KV_DRAM_POOL")))
+         (cd  (and dp (%env-enabled? "KONTINUUM_KV_DRAM_COW_DEDUP")))
+         (apf (and off (%env-enabled? "KONTINUUM_KV_ASYNC_PREFETCH"))))
+    (set! *kv-cfg-offload?* off)
+    (set! *kv-cfg-dram-pool?* dp)
+    (set! *kv-cfg-cow-dedup?* cd)
+    (set! *kv-cfg-async-pf?* apf)
+    (set! *kv-cfg-gate-mode* (%read-kv-gate-mode))
+    (set! *kv-cfg-slice-slabs* (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
+  (void))
+
+(def (kv-tiering-enabled?) => :boolean *kv-cfg-offload?*)
+(def (kv-dram-pool-enabled?) => :boolean *kv-cfg-dram-pool?*)
+(def (kv-dram-cow-dedup-enabled?) => :boolean *kv-cfg-cow-dedup?*)
+(def (kv-async-prefetch-enabled?) => :boolean *kv-cfg-async-pf?*)
+(def (kv-prefetch-gate-mode) => :string *kv-cfg-gate-mode*)
+
 ;; Maximum slabs copied per interleaved wave while an SSE/SLA streaming victim is active.
-;; Reads live POO `ConcurrencyProfile.kv-slice-slabs` once installed; falls back to
-;; `KONTINUUM_KV_SLICE_SLABS` (default 192; 0 disables slicing for ablation).
+;; Reads live POO `ConcurrencyProfile.kv-slice-slabs` once installed; otherwise cached env.
 (def (kv-slice-slabs-config)
   => :fixnum
   (if (smp-exec-policy-installed?)
     (smp-exec-kv-slice-slabs)
-    (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
+    *kv-cfg-slice-slabs*))
 
 (def (active-has-victim? (active : :list) (now : :integer))
   => :boolean
@@ -207,6 +227,8 @@
   (atomic-fxbox-set! *kv-sliced-offload-slices* 0 (memory-order release))
   (atomic-fxbox-set! *kv-sliced-offload-commits* 0 (memory-order release))
   (atomic-fxbox-set! *kv-sliced-aborts* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-scan-needed* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pending-hints* 0 (memory-order release))
   (atom-reset! *kv-pf-bg-copy-ms* 0.0)
   (atom-reset! *kv-copy-rate-state* (cons 0.03 0))
   (let drain ()

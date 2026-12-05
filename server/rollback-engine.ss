@@ -47,6 +47,7 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
+    (kv-disk-await-req-persists! r.id)
     (server-credit-release-req! s r.id)
     (cleanup-req-mode-state! r.id)
     (release-external-draft-req! r.id)
@@ -175,9 +176,15 @@
                  (or (not decoupled-ssm?)
                      (and (fx= r.prefill-pos r.plen)
                           (fx= (fxmodulo r.plen s.tokens-per-block) 0))))
-        (let ((written (kv-disk-persist-prefix! r.seq r.pvec r.plen (kv-scope-composite-scope-key r.gov))))
-          (when (and (fx> written 0) (or (> r.spine-hash 0) (pair? r.prefix-entries)))
-            (record-disk-cartridge-persist!)))))
+        (let ((is-cart? (or (> r.spine-hash 0) (pair? r.prefix-entries)))
+              (skey (kv-scope-composite-scope-key r.gov)))
+          (if decoupled-ssm?
+            ;; Decoupled SSM keeps synchronous snapshot persist to preserve sole-owner SSM slot.
+            (let ((written (kv-disk-persist-prefix! r.seq r.pvec r.plen skey)))
+              (when (and (fx> written 0) is-cart?)
+                (record-disk-cartridge-persist!)))
+            ;; Async COW Tier-3 NVMe persist overlaps SHA-256 + disk IO behind GPU decode waves!
+            (kv-disk-persist-prefix-async! r.id r.seq r.pvec r.plen skey is-cart?)))))
     (let ((has-spine? (and (not r.disable-sharing?) r.seq
                            (or (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
                                (pair? r.prefix-entries))))

@@ -340,6 +340,8 @@
             ("memory_governor" (memory-governor-metrics s))
             ("credit_stock" (server-credit-metrics s))
             ("actor_ingress" (server-actor-ingress-metrics s))
+            ("scheduler_fastpath" (scheduler-fastpath-metrics))
+            ("sse_egress" (smp-post-egress-metrics))
             ("q2t_mmap_bytes" (c-kont-engine-q2t-mmap-bytes s.engine))
             ("q2t_mmap_mb" (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))

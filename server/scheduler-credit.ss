@@ -31,7 +31,14 @@
         server-credit-rehydrate-parked!
         server-credit-conserved?
         server-credit-metrics
-        server-actor-ingress-metrics)
+        server-actor-ingress-metrics
+        scheduler-fastpath-record-mutex!
+        scheduler-fastpath-record-sweep!
+        scheduler-fastpath-record-shadow-drain!
+        scheduler-fastpath-record-cold-dfa-ws!
+        scheduler-fastpath-record-host-us!
+        scheduler-fastpath-reset!
+        scheduler-fastpath-metrics)
 
 (def +LOCAL-CREDIT-NODE+ "local")
 
@@ -237,3 +244,59 @@
             (hash-put! h k (if (symbol? v) (symbol->string v) v)))))
       al)
     h))
+
+;; Lock-free steady-state scheduler fast-path telemetry (`T_sync` per GPU wave).
+(def %sched-fp-q-skipped    (make-fx-counter 0))
+(def %sched-fp-q-taken      (make-fx-counter 0))
+(def %sched-fp-sweep-skip   (make-fx-counter 0))
+(def %sched-fp-sweep-run    (make-fx-counter 0))
+(def %sched-fp-shadow-drain (make-fx-counter 0))
+(def %sched-fp-cold-dfa-ws  (make-fx-counter 0))
+(def %sched-fp-host-us      (make-fx-counter 0))
+(def %sched-fp-host-steps   (make-fx-counter 0))
+
+(def (scheduler-fastpath-record-mutex! (skipped? : :boolean)) => :void
+  (fx-counter-add! (if skipped? %sched-fp-q-skipped %sched-fp-q-taken) 1)
+  (void))
+
+(def (scheduler-fastpath-record-sweep! (skipped? : :boolean)) => :void
+  (fx-counter-add! (if skipped? %sched-fp-sweep-skip %sched-fp-sweep-run) 1)
+  (void))
+
+(def (scheduler-fastpath-record-shadow-drain! (n : :fixnum)) => :void
+  (when (fx> n 0) (fx-counter-add! %sched-fp-shadow-drain n))
+  (void))
+
+(def (scheduler-fastpath-record-cold-dfa-ws!) => :void
+  (fx-counter-add! %sched-fp-cold-dfa-ws 1)
+  (void))
+
+(def (scheduler-fastpath-record-host-us! (us : :fixnum)) => :void
+  (fx-counter-add! %sched-fp-host-us (fxmax 0 us))
+  (fx-counter-add! %sched-fp-host-steps 1)
+  (void))
+
+(def (scheduler-fastpath-reset!) => :void
+  (fx-counter-set! %sched-fp-q-skipped 0)
+  (fx-counter-set! %sched-fp-q-taken 0)
+  (fx-counter-set! %sched-fp-sweep-skip 0)
+  (fx-counter-set! %sched-fp-sweep-run 0)
+  (fx-counter-set! %sched-fp-shadow-drain 0)
+  (fx-counter-set! %sched-fp-cold-dfa-ws 0)
+  (fx-counter-set! %sched-fp-host-us 0)
+  (fx-counter-set! %sched-fp-host-steps 0)
+  (void))
+
+(def (scheduler-fastpath-metrics)
+  (let* ((us (fx-counter-ref %sched-fp-host-us))
+         (st (fx-counter-ref %sched-fp-host-steps))
+         (avg (if (fx> st 0) (/ (exact->inexact us) (exact->inexact st)) 0.0)))
+    (hash ("q_mutex_skipped" (fx-counter-ref %sched-fp-q-skipped))
+          ("q_mutex_taken" (fx-counter-ref %sched-fp-q-taken))
+          ("sweeps_skipped" (fx-counter-ref %sched-fp-sweep-skip))
+          ("sweeps_run" (fx-counter-ref %sched-fp-sweep-run))
+          ("shadow_ingress_drained" (fx-counter-ref %sched-fp-shadow-drain))
+          ("cold_dfa_ws_waves" (fx-counter-ref %sched-fp-cold-dfa-ws))
+          ("host_step_us_total" us)
+          ("host_step_count" st)
+          ("avg_host_step_us" avg))))

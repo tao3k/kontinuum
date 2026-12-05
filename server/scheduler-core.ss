@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/scheduler-credit
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
@@ -58,6 +59,7 @@
           (_attach-fib (moe-strata-attach-fiber-min-epoch-probe! live-slice-fiber-min-parked-epoch))
           (_init-cred  (server-credit-ensure! s))
           (moe-tick 0)
+          (next-sweep-ms 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (dynamic-wind
         void
@@ -66,6 +68,8 @@
             (default-continuation-registry)
             (lambda ()
           (let loop ()
+        ;; Release any completed Lane-B async Tier-3 COW snapshots strictly single-owner (O(1) no-op if empty).
+        (kv-disk-drain-completed-snaps!)
         ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)`, `spec_ssm_ring`,
         ;;    and zero-retention `looped_coda_ssm_buf` once each burst drains to idle —
         ;;    EVEN when `%sb-cache` keeps slot 0 warm (`ssm_live_slots >= 1`).
@@ -81,170 +85,195 @@
             (when moe-tbl
               (moe-strata-live-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
             (set! reclaimed-since-active? #t)))
+        (let ((step-t0-s (now-s))
+              (step-gpu-ms 0.0))
         (set! active (scheduler-governor-and-preemption-tick! s active))
-        ;; 1. Admit pending requests (batch-drain lock-free LFQueue ingress; Dekker-safe condvar wait)
-        (mutex-lock! s.q-mutex)
-        (drain-server-ingress! s)
-        (when (and (null? active)
-                   (null? s.pending-reqs)
-                   (not (has-scheduler-exclusive? s))
-                   (not (has-scheduler-wave-quantum? s))
-                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
-                   (or (not (server-shutting-down?))
-                       (has-active-vm-programs? s)))
-          (set! coalesced-this-idle? #f)
-          (server-ingress-set-sleeping! s #t)
-          (when (and (not (server-ingress-pending? s))
+        ;; 1. Admit pending requests: ZERO-MUTEX wait-free steady-state fast path when
+        ;;    a wave is active and no ingress, exclusive, VM quantum, sweep, or shutdown arrived!
+        (let* ((now-adm (now-ms))
+               (sweep-due? (>= now-adm next-sweep-ms))
+               (skip-q-lock?
+                (and (pair? active)
+                     (null? s.pending-reqs)
+                     (not (server-ingress-pending? s))
+                     (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                     (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
                      (not (has-scheduler-exclusive? s))
-                     (not (has-scheduler-wave-quantum? s)))
-            (if (or (server-shutting-down?) (fx> (online-tuner-preempted-count) 0))
-              (mutex-unlock! s.q-mutex s.q-cv 0.05)
-              (mutex-unlock! s.q-mutex s.q-cv))
-            (mutex-lock! s.q-mutex))
-          (server-ingress-set-sleeping! s #f)
-          (drain-server-ingress! s))
-        ;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalescing (<= 8 ms, zero
-        ;; `thread-sleep!`) so R=2..4 concurrent HTTP requests arriving ~0.5-4 ms apart
-        ;; enter tick-0 coalesced prefill / AMX verify in lockstep (eliminating 700-1090 ms
-        ;; `queue_wait_ms` serialization).
-        (when (and (not coalesced-this-idle?)
-                   (null? active)
-                   (pair? s.pending-reqs)
-                   (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                   (not (has-scheduler-exclusive? s))
-                   (not (has-scheduler-wave-quantum? s))
-                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
-          (set! coalesced-this-idle? #t)
-          (let* ((target (compute-idle-coalesce-target (memory-governor-budget-mb) s.max-batch))
-                 (deadline (+ (now-s) 0.008)))
-            (let clp ()
+                     (not (has-scheduler-wave-quantum? s))
+                     (not (server-shutting-down?))
+                     (not sweep-due?))))
+          (if skip-q-lock?
+            (begin
+              (scheduler-fastpath-record-mutex! #t)
+              (scheduler-fastpath-record-sweep! #t))
+            (begin
+              (scheduler-fastpath-record-mutex! #f)
+              (mutex-lock! s.q-mutex)
               (drain-server-ingress! s)
-              (let ((rem (compute-idle-coalesce-wait-s
-                           #t 0 (length s.pending-reqs) target
-                           (server-shutting-down?) (- deadline (now-s)))))
-                (when (and (> rem 0.0)
+              (when (and (null? active)
+                         (null? s.pending-reqs)
+                         (not (has-scheduler-exclusive? s))
+                         (not (has-scheduler-wave-quantum? s))
+                         (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                         (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
+                         (or (not (server-shutting-down?))
+                             (has-active-vm-programs? s)))
+                (set! coalesced-this-idle? #f)
+                (server-ingress-set-sleeping! s #t)
+                (when (and (not (server-ingress-pending? s))
                            (not (has-scheduler-exclusive? s))
-                           (not (has-scheduler-wave-quantum? s))
-                           (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                           (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
-                  (server-ingress-set-sleeping! s #t)
-                  (unless (server-ingress-pending? s)
-                    (mutex-unlock! s.q-mutex s.q-cv rem)
-                    (mutex-lock! s.q-mutex))
-                  (server-ingress-set-sleeping! s #f)
-                  (clp))))))
-        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
-              (pending-rel s.pending-session-releases)
-              (pending-waiters s.pending-release-waiters))
-          (when (pair? pending-rel)
-            (set! s.pending-session-releases '()))
-          (when (pair? pending-waiters)
-            (set! s.pending-release-waiters '()))
-          (when force-clear?
-            (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
-            (when (null? active) (reset-prefill-coalescer-state!)))
-          (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release))
-          (for-each
-            (lambda (sid)
-              (when (string? sid)
-                (let ((entry (hash-get s.session-seqs sid)))
-                  (when entry
-                    (using (ps entry :- pinned-session)
-                      (set! ps.expire-ms 0))))))
-            pending-rel)
-          (sweep-expired-sessions! s force-clear?)
-          (when (pair? pending-waiters)
-            (atomic-fxbox-fetch-add! s.zero-sleep-reclaims (length pending-waiters) (memory-order relaxed))
-            (for-each (lambda (c) (completion-try-post! c #t)) pending-waiters)))
-        (when (and (null? active) (has-scheduler-exclusive? s))
-          (mutex-unlock! s.q-mutex)
-          (drain-scheduler-exclusive! s)
-          (mutex-lock! s.q-mutex))
-        ;; Cooperative wave-granular Continuation VM interleaving governed by POO
-        ;; `ConcurrencyProfile.cont-vm-quanta-per-tick` (default 1, hot-swappable 1..16).
-        (when (has-scheduler-wave-quantum? s)
-          (mutex-unlock! s.q-mutex)
-          (let ((qmax (smp-exec-cont-vm-quanta)))
-            (let qlp ((qi 0 :- :fixnum))
-              (when (and (fx< qi qmax) (has-scheduler-wave-quantum? s))
-                (drain-scheduler-wave-quantum-one! s)
-                (qlp (fx+ qi 1)))))
-          (mutex-lock! s.q-mutex))
-        (if (server-shutting-down?)
-          (begin
-            (drain-preempted-reqs-on-shutdown! s finish-req!)
-            (for-each
-              (lambda ((r :- gen-req))
-                (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                (finish-req! s r 'cancelled))
-              s.pending-reqs)
-            (set! s.pending-reqs '()))
-          (let* ((now (now-ms))
-                 (pending-ordered (scheduler-order-pending-requests s now))
-                 (still-pending '()))
-            (for-each
-              (lambda ((r :- gen-req))
-                (let ((dl r.deadline-ms))
-                  (cond
-                   ((req-cancelled-now? r)
-                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                    (finish-req! s r 'cancelled))
-                   ((and dl (>= now dl))
-                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                    (finish-req! s r 'timeout))
-                   ((fx>= r.plen s.max-seq-len)
-                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                    (finish-req! s r 'oom))
-                   ((fx< (length active) s.max-batch)
-                    (let* ((ssm-ok?
-                            (if (and (pair? active)
-                                     (fx= (c-kont-model-ssm-decoupled s.model) 1))
-                              (let ((hr (memory-governor-hard-headroom-mb)))
-                                (if (not hr)
-                                  #t
-                                  (let* ((slot-b (c-kont-model-ssm-pool-slot-bytes s.model))
-                                         (slot-mb (fxquotient slot-b 1048576))
-                                         (unmat
-                                          (let ulp ((xs active :- :list) (acc 0 :- :fixnum))
-                                            (if (null? xs)
-                                              acc
-                                              (let ((sq (using (ar (car xs) :- gen-req) ar.seq)))
-                                                (ulp (cdr xs)
-                                                     (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
-                                                       acc
-                                                       (fx+ acc 1))))))))
-                                    (decoupled-ssm-admission-fits?
-                                      (length active) unmat slot-mb hr #f))))
-                              #t))
-                           (decision (if ssm-ok?
-                                       (admit-headroom-check! s r active now
-                                         (current-active-wave-ms (length active))
-                                         (current-itl-budget-ms))
-                                       'defer)))
-                      (cond
-                       ((eq? decision 'admit)
-                        ;; 4D `Stock` credit gate (`REQ-ANIP-6/7`): atomically debit
-                        ;; `(hostMB, deviceMB, batchSlots, kvPages)` and offload low-priority
-                        ;; `WARM-PINNED` waiters to `COLD-HIBERNATED` before deferring.
-                        (let-values (((cred-ok? _hibs) (server-credit-admit-req! s r)))
-                          (if cred-ok?
-                            (begin
-                              (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                              (admit-req-single-flight! s r)
-                              (set! active (append active (list r))))
-                            (set! still-pending (append still-pending (list r))))))
-                       ((eq? decision 'oom)
-                        (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                        (finish-req! s r 'oom))
-                       (else
-                        (set! still-pending (append still-pending (list r)))))))
-                   (else
-                    (set! still-pending (append still-pending (list r)))))))
-              pending-ordered)
-            (set! s.pending-reqs still-pending)))
-        (mutex-unlock! s.q-mutex)
+                           (not (has-scheduler-wave-quantum? s)))
+                  (if (or (server-shutting-down?) (fx> (online-tuner-preempted-count) 0))
+                    (mutex-unlock! s.q-mutex s.q-cv 0.05)
+                    (mutex-unlock! s.q-mutex s.q-cv))
+                  (mutex-lock! s.q-mutex))
+                (server-ingress-set-sleeping! s #f)
+                (set! step-t0-s (now-s))
+                (drain-server-ingress! s))
+              ;; Bounded pure-condvar idle-wakeup micro-coalescing (<= 8 ms, zero `thread-sleep!`)
+              (when (and (not coalesced-this-idle?)
+                         (null? active)
+                         (pair? s.pending-reqs)
+                         (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                         (not (has-scheduler-exclusive? s))
+                         (not (has-scheduler-wave-quantum? s))
+                         (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                         (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                (set! coalesced-this-idle? #t)
+                (let* ((target (compute-idle-coalesce-target (memory-governor-budget-mb) s.max-batch))
+                       (deadline (+ (now-s) 0.008)))
+                  (let clp ()
+                    (drain-server-ingress! s)
+                    (let ((rem (compute-idle-coalesce-wait-s
+                                 #t 0 (length s.pending-reqs) target
+                                 (server-shutting-down?) (- deadline (now-s)))))
+                      (when (and (> rem 0.0)
+                                 (not (has-scheduler-exclusive? s))
+                                 (not (has-scheduler-wave-quantum? s))
+                                 (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                                 (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                        (server-ingress-set-sleeping! s #t)
+                        (unless (server-ingress-pending? s)
+                          (mutex-unlock! s.q-mutex s.q-cv rem)
+                          (mutex-lock! s.q-mutex))
+                        (server-ingress-set-sleeping! s #f)
+                        (clp))))))
+              (let* ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
+                     (sweep-req?   (fx> (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                     (pending-rel s.pending-session-releases)
+                     (pending-waiters s.pending-release-waiters)
+                     (now-sw (now-ms))
+                     (run-sweep? (or force-clear? sweep-req? (pair? pending-rel) (>= now-sw next-sweep-ms))))
+                (when (pair? pending-rel)
+                  (set! s.pending-session-releases '()))
+                (when (pair? pending-waiters)
+                  (set! s.pending-release-waiters '()))
+                (when force-clear?
+                  (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
+                  (when (null? active) (reset-prefill-coalescer-state!)))
+                (when sweep-req?
+                  (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release)))
+                (for-each
+                  (lambda (sid)
+                    (when (string? sid)
+                      (let ((entry (hash-get s.session-seqs sid)))
+                        (when entry
+                          (using (ps entry :- pinned-session)
+                            (set! ps.expire-ms 0))))))
+                  pending-rel)
+                (if run-sweep?
+                  (begin
+                    (sweep-expired-sessions! s force-clear?)
+                    (set! next-sweep-ms (+ now-sw 250))
+                    (scheduler-fastpath-record-sweep! #f))
+                  (scheduler-fastpath-record-sweep! #t))
+                (when (pair? pending-waiters)
+                  (atomic-fxbox-fetch-add! s.zero-sleep-reclaims (length pending-waiters) (memory-order relaxed))
+                  (for-each (lambda (c) (completion-try-post! c #t)) pending-waiters)))
+              (when (and (null? active) (has-scheduler-exclusive? s))
+                (mutex-unlock! s.q-mutex)
+                (drain-scheduler-exclusive! s)
+                (mutex-lock! s.q-mutex))
+              ;; Cooperative wave-granular Continuation VM interleaving
+              (when (has-scheduler-wave-quantum? s)
+                (mutex-unlock! s.q-mutex)
+                (let ((qmax (smp-exec-cont-vm-quanta)))
+                  (let qlp ((qi 0 :- :fixnum))
+                    (when (and (fx< qi qmax) (has-scheduler-wave-quantum? s))
+                      (drain-scheduler-wave-quantum-one! s)
+                      (qlp (fx+ qi 1)))))
+                (mutex-lock! s.q-mutex))
+              (if (server-shutting-down?)
+                (begin
+                  (drain-preempted-reqs-on-shutdown! s finish-req!)
+                  (for-each
+                    (lambda ((r :- gen-req))
+                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                      (finish-req! s r 'cancelled))
+                    s.pending-reqs)
+                  (set! s.pending-reqs '()))
+                (when (pair? s.pending-reqs)
+                  (let* ((now (now-ms))
+                         (pending-ordered (scheduler-order-pending-requests s now))
+                         (still-pending '()))
+                    (for-each
+                      (lambda ((r :- gen-req))
+                        (let ((dl r.deadline-ms))
+                          (cond
+                           ((req-cancelled-now? r)
+                            (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                            (finish-req! s r 'cancelled))
+                           ((and dl (>= now dl))
+                            (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                            (finish-req! s r 'timeout))
+                           ((fx>= r.plen s.max-seq-len)
+                            (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                            (finish-req! s r 'oom))
+                           ((fx< (length active) s.max-batch)
+                            (let* ((ssm-ok?
+                                    (if (and (pair? active)
+                                             (fx= (c-kont-model-ssm-decoupled s.model) 1))
+                                      (let ((hr (memory-governor-hard-headroom-mb)))
+                                        (if (not hr)
+                                          #t
+                                          (let* ((slot-b (c-kont-model-ssm-pool-slot-bytes s.model))
+                                                 (slot-mb (fxquotient slot-b 1048576))
+                                                 (unmat
+                                                  (let ulp ((xs active :- :list) (acc 0 :- :fixnum))
+                                                    (if (null? xs)
+                                                      acc
+                                                      (let ((sq (using (ar (car xs) :- gen-req) ar.seq)))
+                                                        (ulp (cdr xs)
+                                                             (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
+                                                               acc
+                                                               (fx+ acc 1))))))))
+                                            (decoupled-ssm-admission-fits?
+                                              (length active) unmat slot-mb hr #f))))
+                                      #t))
+                                   (decision (if ssm-ok?
+                                               (admit-headroom-check! s r active now
+                                                 (current-active-wave-ms (length active))
+                                                 (current-itl-budget-ms))
+                                               'defer)))
+                              (cond
+                               ((eq? decision 'admit)
+                                (let-values (((cred-ok? _hibs) (server-credit-admit-req! s r)))
+                                  (if cred-ok?
+                                    (begin
+                                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                                      (admit-req-single-flight! s r)
+                                      (set! active (append active (list r))))
+                                    (set! still-pending (append still-pending (list r))))))
+                               ((eq? decision 'oom)
+                                (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                                (finish-req! s r 'oom))
+                               (else
+                                (set! still-pending (append still-pending (list r)))))))
+                           (else
+                            (set! still-pending (append still-pending (list r)))))))
+                      pending-ordered)
+                    (set! s.pending-reqs still-pending))))
+              (mutex-unlock! s.q-mutex))))
 
         ;; Graceful shutdown exit: wait until active requests AND active cooperative
         ;; VM programs / cleanup quanta have fully drained before tearing down arena.
@@ -253,6 +282,7 @@
                  (not (has-scheduler-wave-quantum? s))
                  (not (has-active-vm-programs? s)))
           (begin
+            (kv-disk-drain-all-persists!)
             (atomic-fxbox-set! s.active-reqs 0 (memory-order release))
             (void))
           (begin
@@ -393,10 +423,37 @@
                                        (set! any-constrained? #t))))
                                  (plp (fx+ i 1))))
                              (when any-constrained?
-                               (smp-parallel-stage-step-bitsets!
-                                 jobs smp-bs-vec smp-pop-vec V s.tok
-                                 (smp-exec-cutoff (if any-cold-dfa? 'cold-dfa 'warm-dfa))
-                                 (smp-exec-pool-workers)))))
+                               (if any-cold-dfa?
+                                 ;; Dynamic Chase-Lev `WSDeque` work-stealing (`chunk=1`) eliminates
+                                 ;; straggler tail stalls across skewed cold vs warm 152k Byte-DFA masks!
+                                 (begin
+                                   (when (smp-exec-parallel-balanced!
+                                           'cold-dfa n-cands
+                                           (lambda (_tid _sbuf lo hi)
+                                             (let lp ((idx lo))
+                                               (when (fx< idx hi)
+                                                 (let ((job (vector-ref jobs idx)))
+                                                   (if (not job)
+                                                     (begin (vector-set! smp-bs-vec idx #f)
+                                                            (s32vector-set! smp-pop-vec idx -1))
+                                                     (let* ((dfa (vector-ref job 0))
+                                                            (ds  (:- (vector-ref job 1) :fixnum))
+                                                            (bbs (vector-ref job 2))
+                                                            (sbs (vector-ref job 3))
+                                                            (dbs (if (and dfa (fx>= ds 0))
+                                                                   (c-kont-dfa-get-state-mask dfa s.tok V ds)
+                                                                   #f))
+                                                            (ebs (cond ((and dbs bbs sbs) (c-kont-bitset-intersect sbs dbs bbs) sbs)
+                                                                       (dbs dbs) (else bbs))))
+                                                       (vector-set! smp-bs-vec idx ebs)
+                                                       (s32vector-set! smp-pop-vec idx (if ebs (c-kont-bitset-popcount ebs) -1)))))
+                                                 (lp (fx+ idx 1)))))
+                                           1 (smp-exec-cutoff 'cold-dfa) (smp-exec-pool-workers))
+                                     (scheduler-fastpath-record-cold-dfa-ws!)))
+                                 (smp-parallel-stage-step-bitsets!
+                                   jobs smp-bs-vec smp-pop-vec V s.tok
+                                   (smp-exec-cutoff 'warm-dfa)
+                                   (smp-exec-pool-workers))))))
                          (let ((wave '()))
                            (let slp ((i 0))
                              (when (fx< i n-cands)
@@ -551,10 +608,15 @@
                   (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
 
               ;; Step 4b: Retire Decode Slot 1 via uniform continuation thunk (zero sentinel flags!)
+              ;; Overlap lock-free ingress drain strictly inside the GPU-busy shadow window
+              ;; before sleeping on `wake-dev` (`T_sync` hidden behind active GPU command buffer!).
+              (when (and dec-async-overlap? (server-ingress-pending? s))
+                (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
               (when dec-retire-thunk
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran   (:- (dec-retire-thunk) :fixnum))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
+                  (set! step-gpu-ms (+ step-gpu-ms dc-ms))
                   (when dec-slot-active?
                     (dual-slot-live-retire! ds-pipe 1)
                     (set! dec-slot-active? #f)
@@ -649,8 +711,12 @@
                 (set! dec-slot-active? #f)
                 (set! dec-slot-exec? #f)))))
 
+        (when (and (not (null? active)) (> step-gpu-ms 0.0))
+          (let* ((tot-ms (* (- (now-s) step-t0-s) 1000.0))
+                 (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms)) 1000.0)))))
+            (scheduler-fastpath-record-host-us! host-us)))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop))))))))
+        (loop)))))))))
         (lambda ()
           (moe-strata-attach-fiber-min-epoch-probe! #f)
           (shutdown-default-moe-strata! s.model)

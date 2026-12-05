@@ -13,7 +13,7 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :std/sync/channel
+        :std/sync/concurrent
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -55,6 +55,7 @@
         start-smp-post-worker!
         smp-post-emit-token!
         smp-post-emit-done!
+        smp-post-egress-metrics
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
@@ -173,128 +174,126 @@
           (hash-put! ht "agent_shield" as-meta))))
     ht))
 
-;; ============================================================================
-;; 1. P4 True-SMP Zero-Bubble Post-Step Async Worker (`:std/sync/channel`)
-;; ============================================================================
+;; 1. P4 True-SMP Zero-Bubble Post-Step Async Worker (`LFQueue` + Dekker batch drain)
+(defstruct %post-egress-broker (q sleep-b mu cv) final: #t)
+(def *post-enq*        (make-atomic-fxbox 0))
+(def *post-batches*    (make-atomic-fxbox 0))
+(def *post-coalesced*  (make-atomic-fxbox 0))
+(def *post-wake-sent*  (make-atomic-fxbox 0))
+(def *post-wake-skip*  (make-atomic-fxbox 0))
+(def *post-ascii-fast* (make-atomic-fxbox 0))
+(def *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
 
-(def (start-smp-post-worker! (st : server-state))
-  => :void
+(def (smp-post-egress-metrics)
+  (let ((rs (req-egress-stats)))
+    (hash ("batches" (atomic-fxbox-ref *post-batches* (memory-order acquire)))
+          ("coalesced_items" (atomic-fxbox-ref *post-coalesced* (memory-order acquire)))
+          ("wake_signals" (atomic-fxbox-ref *post-wake-sent* (memory-order acquire)))
+          ("wake_skipped_active" (atomic-fxbox-ref *post-wake-skip* (memory-order acquire)))
+          ("ascii_fastpath_hits" (atomic-fxbox-ref *post-ascii-fast* (memory-order acquire)))
+          ("req_events_enqueued" (cdr (assq 'events_enqueued rs)))
+          ("req_wake_signals" (cdr (assq 'wake_signals rs)))
+          ("req_wake_skipped_active" (cdr (assq 'wake_skipped_active rs))))))
+
+(def (%dispatch-post-msg! tok msg) => :void
+  (when (vector? msg)
+    (let ((tag (vector-ref msg 0)) (req (vector-ref msg 1)) (arg (vector-ref msg 2)))
+      (cond ((eq? tag 'token) (%emit-stream-utf8-token! tok req arg))
+            ((eq? tag 'done) (%flush-stream-utf8-tail! req) (req-push-event! req (cons 'done arg)))))))
+
+(def (start-smp-post-worker! (st : server-state)) => :void
   (using (s st :- server-state)
-    (let ((ch (make-channel 4096)))
-      (set! s.post-chan ch)
-      (spawn
+    (using (bk (make-%post-egress-broker (make-lf-queue) (make-atomic-fxbox 0)
+                                         (make-mutex 'kont-post-egress)
+                                         (make-condition-variable 'kont-post-egress-cv))
+               :- %post-egress-broker)
+      (set! s.post-chan bk)
+      (spawn/name 'kont-post-egress
         (lambda ()
           (let loop ()
-            (let ((msg (channel-get ch)))
-              (when (vector? msg)
-                (let ((tag (vector-ref msg 0))
-                      (req (vector-ref msg 1))
-                      (arg (vector-ref msg 2)))
-                  (cond
-                   ((eq? tag 'token)
-                    ;; Lock-free stateless detokenize + incremental UTF-8 assembly (CJK/emoji split across tokens)
-                    ;; runs on dedicated SMP worker core concurrently while GPU executes the next batch!
-                    (%emit-stream-utf8-token! s.tok req arg))
-                   ((eq? tag 'done)
-                    ;; Flush any incomplete trailing UTF-8 bytes before FIFO done barrier.
-                    (%flush-stream-utf8-tail! req)
-                    (req-push-event! req (cons 'done arg))))))
-              (loop)))))
-      (void))))
+            (let-values (((ok0? m0) (lf-queue-try-dequeue! bk.q)))
+              (if ok0?
+                (begin (%dispatch-post-msg! s.tok m0)
+                  (let drain ((cnt 1))
+                    (let-values (((okn? mn) (if (fx< cnt 64) (lf-queue-try-dequeue! bk.q) (values #f #f))))
+                      (if okn? (begin (%dispatch-post-msg! s.tok mn) (drain (fx+ cnt 1)))
+                        (begin (atomic-fxbox-fetch-add! *post-batches* 1 (memory-order relaxed))
+                               (when (fx> cnt 1) (atomic-fxbox-fetch-add! *post-coalesced* cnt (memory-order relaxed)))))))
+                  (loop))
+                (begin (mutex-lock! bk.mu)
+                       (atomic-fxbox-set! bk.sleep-b 1 (memory-order sequentially-consistent))
+                       (if (lf-queue-empty? bk.q) (mutex-unlock! bk.mu bk.cv) (mutex-unlock! bk.mu))
+                       (atomic-fxbox-set! bk.sleep-b 0 (memory-order sequentially-consistent))
+                       (loop))))))) (void))))
 
-;; Incremental per-request UTF-8 tail buffer (<= 3 bytes) for multi-byte CJK/emoji split across BPE tokens.
-(def *stream-utf8-tail-mu* (make-mutex 'kont-stream-utf8-tail))
-(def *stream-utf8-tail*    (make-hash-table))
+(def (%u8-all-ascii? (bv : :u8vector) (n : :fixnum)) => :boolean
+  (let lp ((i 0)) => :boolean (or (fx>= i n) (and (fx< (u8vector-ref bv i) #x80) (lp (fx+ i 1))))))
 
-(def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum))
-  => :void
+(def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum)) => :void
   (using (r req :- gen-req)
-    (let* ((raw (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector))
-           (rlen (u8vector-length raw)))
+    (let* ((raw (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector)) (rlen (u8vector-length raw)))
       (when (fx> rlen 0)
-        (mutex-lock! *stream-utf8-tail-mu*)
-        (let* ((prev (hash-get *stream-utf8-tail* r.id))
-               (plen (if (u8vector? prev) (u8vector-length (:- prev :u8vector)) 0))
-               (comb (if (fx= plen 0)
-                       raw
-                       (let ((b (make-u8vector (fx+ plen rlen) 0)))
-                         (subu8vector-move! (:- prev :u8vector) 0 plen b 0)
-                         (subu8vector-move! raw 0 rlen b plen)
-                         b)))
-               (clen (fx+ plen rlen))
-               (cut  (:- (c-kont-utf8-complete-prefix-len comb clen) :fixnum)))
-          (if (fx< cut clen)
-            (let ((rem (make-u8vector (fx- clen cut) 0)))
-              (subu8vector-move! comb cut clen rem 0)
-              (hash-put! *stream-utf8-tail* r.id rem))
-            (when (fx> plen 0)
-              (hash-remove! *stream-utf8-tail* r.id)))
-          (mutex-unlock! *stream-utf8-tail-mu*)
-          (when (fx> cut 0)
-            (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice comb 0 cut) :string))))))))
-  (void))
+        (let ((prev (concurrent-table-ref *stream-utf8-tail* r.id #f)))
+          (if (and (not prev) (%u8-all-ascii? raw rlen))
+            (begin (atomic-fxbox-fetch-add! *post-ascii-fast* 1 (memory-order relaxed))
+                   (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice raw 0 rlen) :string))))
+            (let* ((plen (if (u8vector? prev) (u8vector-length (:- prev :u8vector)) 0))
+                   (comb (if (fx= plen 0) raw
+                           (let ((b (make-u8vector (fx+ plen rlen) 0)))
+                             (subu8vector-move! (:- prev :u8vector) 0 plen b 0)
+                             (subu8vector-move! raw 0 rlen b plen) b)))
+                   (clen (fx+ plen rlen))
+                   (cut (:- (c-kont-utf8-complete-prefix-len comb clen) :fixnum)))
+              (if (fx< cut clen)
+                (let ((rem (make-u8vector (fx- clen cut) 0)))
+                  (subu8vector-move! comb cut clen rem 0) (concurrent-table-set! *stream-utf8-tail* r.id rem))
+                (when (fx> plen 0) (concurrent-table-delete! *stream-utf8-tail* r.id)))
+              (when (fx> cut 0)
+                (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice comb 0 cut) :string)))))))))) (void))
 
-(def (%flush-stream-utf8-tail! (req : gen-req))
-  => :void
+(def (%flush-stream-utf8-tail! (req : gen-req)) => :void
   (using (r req :- gen-req)
-    (mutex-lock! *stream-utf8-tail-mu*)
-    (let ((prev (hash-get *stream-utf8-tail* r.id)))
-      (when prev (hash-remove! *stream-utf8-tail* r.id))
-      (mutex-unlock! *stream-utf8-tail-mu*)
+    (let ((prev (concurrent-table-ref *stream-utf8-tail* r.id #f)))
+      (when prev (concurrent-table-delete! *stream-utf8-tail* r.id))
       (when (and (u8vector? prev) (fx> (u8vector-length (:- prev :u8vector)) 0))
         (let ((pv (:- prev :u8vector)))
-          (req-push-event! req
-            (cons 'token (:- (c-kont-utf8-decode-slice pv 0 (u8vector-length pv)) :string)))))))
-  (void))
+          (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice pv 0 (u8vector-length pv)) :string))))))) (void))
 
-(def (smp-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum))
-  => :void
-  (using (s st :- server-state)
-    (if (Channel? s.post-chan)
-      (channel-put s.post-chan (vector 'token req tok-id))
-      (%emit-stream-utf8-token! s.tok req tok-id))
-    (void)))
+(def (%post-egress-push! (bk : %post-egress-broker) msg) => :void
+  (lf-queue-enqueue! bk.q msg)
+  (atomic-fxbox-fetch-add! *post-enq* 1 (memory-order sequentially-consistent))
+  (if (fx= (atomic-fxbox-ref bk.sleep-b (memory-order sequentially-consistent)) 1)
+    (begin (atomic-fxbox-fetch-add! *post-wake-sent* 1 (memory-order relaxed))
+           (mutex-lock! bk.mu) (condition-variable-signal! bk.cv) (mutex-unlock! bk.mu))
+    (atomic-fxbox-fetch-add! *post-wake-skip* 1 (memory-order relaxed))))
 
-(def (smp-post-emit-done! (st : server-state) (req : gen-req) (payload : :list))
-  => :void
+(def (smp-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
   (using (s st :- server-state)
-    (if (Channel? s.post-chan)
-      (channel-put s.post-chan (vector 'done req payload))
-      (begin
-        (%flush-stream-utf8-tail! req)
-        (req-push-event! req (cons 'done payload))))
-    (void)))
+    (if (%post-egress-broker? s.post-chan)
+      (%post-egress-push! (:- s.post-chan %post-egress-broker) (vector 'token req tok-id))
+      (%emit-stream-utf8-token! s.tok req tok-id))) (void))
 
-(def (sweep-expired-sessions! (st : server-state)
-                              (force-all? : :boolean)
-                              (clear-lineage? : :boolean := #t))
-  => :void
+(def (smp-post-emit-done! (st : server-state) (req : gen-req) (payload : :list)) => :void
   (using (s st :- server-state)
-    (let ((now (now-ms))
-          (tbl s.session-seqs)
-          (to-del '()))
-      (hash-for-each
-        (lambda (sid (entry :- pinned-session))
-          (when (or force-all? (>= now entry.expire-ms))
-            (set! to-del (cons (cons sid entry) to-del))))
-        tbl)
-      (for-each
-        (lambda (pair)
-          (release-pinned-entry! s (cdr pair) #t)
-          (hash-remove! tbl (car pair)))
-        to-del)
+    (if (%post-egress-broker? s.post-chan)
+      (%post-egress-push! (:- s.post-chan %post-egress-broker) (vector 'done req payload))
+      (begin (%flush-stream-utf8-tail! req) (req-push-event! req (cons 'done payload))))) (void))
+
+(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean) (clear-lineage? : :boolean := #t)) => :void
+  (using (s st :- server-state)
+    (let ((now (now-ms)) (tbl s.session-seqs) (to-del '()))
+      (hash-for-each (lambda (sid (entry :- pinned-session))
+                       (when (or force-all? (>= now entry.expire-ms))
+                         (set! to-del (cons (cons sid entry) to-del)))) tbl)
+      (for-each (lambda (pair) (release-pinned-entry! s (cdr pair) #t) (hash-remove! tbl (car pair))) to-del)
       (sweep-global-spines! s now force-all?)
       (sweep-subblock-prompt-cache! force-all? now)
-      (when (and force-all? clear-lineage?)
-        (clear-lineage-pool!))
-      (when (and (or force-all?
-                     (and (fx= (hash-length s.session-seqs) 0)
-                          (fx= (hash-length s.spine-seqs) 0)))
+      (when (and force-all? clear-lineage?) (clear-lineage-pool!))
+      (when (and (or force-all? (and (fx= (hash-length s.session-seqs) 0) (fx= (hash-length s.spine-seqs) 0)))
                  (fx= (c-kont-arena-dram-live-blocks s.arena) 0)
                  (fx> (c-kont-arena-dram-pool-alloc-blocks s.arena) 0))
         (c-kont-arena-trim-dram-pool s.arena))
-      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
-      (void))))
+      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256) (void))))
 
 (def (admit-req! (st : server-state) (req : gen-req))
   => :void

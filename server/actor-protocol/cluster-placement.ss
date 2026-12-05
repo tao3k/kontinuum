@@ -196,36 +196,38 @@
           (lp best best-load best-served (cdr rest)))))))
 
 ;; Returns `(values worker affinity-hit? effective-parent-sid route-epoch)` or `(values #f #f #f ce)`.
+;; Wait-free hot read path via immutable COW `s.workers` + lock-free `affinity-directory` (`REQ-ANIP-2`).
 (def (select-worker-for-request! (cs : cluster-state)
                                  (session-id :? :string)
                                  (parent-sid :? :string)
                                  (require-0ulp? : :boolean))
   (using (s cs :- cluster-state)
-    (do-with-lock s.mu
-      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-             (lookup-sid (or parent-sid session-id))
-             (pinned (and lookup-sid (hash-get s.affinity lookup-sid))))
-        (if (and pinned (fx= (cdr pinned) ce))
-          (let ((owner (find-worker-by-id s.workers (car pinned))))
-            (if (and owner (worker-admitted? ce require-0ulp? owner))
-              (begin
-                (atomic-fxbox-fetch-add! (cluster-worker-affinity-b owner) 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed))
-                (values owner #t parent-sid ce))
-              (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
-                (if (null? eligible)
-                  (begin
-                    (when require-0ulp?
-                      (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-                    (values #f #f #f ce))
-                  (values (select-least-inflight eligible) #f #f ce)))))
-          (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
-            (if (null? eligible)
-              (begin
-                (when require-0ulp?
-                  (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-                (values #f #f #f ce))
-              (values (select-least-inflight eligible) #f parent-sid ce))))))))
+    (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+           (ws s.workers)
+           (lookup-sid (or parent-sid session-id))
+           (ae (and lookup-sid (affinity-lookup (cluster-affinity-directory s) lookup-sid ce)))
+           (pinned-id (and (affinity-entry? ae) (affinity-entry-node-id (:- ae affinity-entry)))))
+      (if pinned-id
+        (let ((owner (find-worker-by-id ws pinned-id)))
+          (if (and owner (worker-admitted? ce require-0ulp? owner))
+            (begin
+              (atomic-fxbox-fetch-add! (cluster-worker-affinity-b owner) 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed))
+              (values owner #t parent-sid ce))
+            (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) ws)))
+              (if (null? eligible)
+                (begin
+                  (when require-0ulp?
+                    (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                  (values #f #f #f ce))
+                (values (select-least-inflight eligible) #f #f ce)))))
+        (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) ws)))
+          (if (null? eligible)
+            (begin
+              (when require-0ulp?
+                (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+              (values #f #f #f ce))
+            (values (select-least-inflight eligible) #f parent-sid ce)))))))
 
 ;; Cost-Aware Inference State-Placement estimator (`StatePlacementRouting.lean`):
 ;; Jointly weighs KV reuse savings (`cold-prefill-ms`), queueing wait (`inflight` +
@@ -481,7 +483,8 @@
       `((reclaimed . ,(atomic-fxbox-ref total-box (memory-order acquire)))
         (cluster-epoch . ,new-ep)))))
 
-;; MoE Hot-Expert Affinity + KV Cost-Aware Placement (`REQ-ANIP-5`, Wave D3):
+;; MoE Hot-Expert Affinity + KV Cost-Aware Placement (`REQ-ANIP-5`):
+;; Wait-free hot read path over immutable COW `s.workers` + `affinity-directory`.
 ;; Strictly filters by `worker-admitted?` (`Audit0ULP` fail-closed + `cluster-epoch`),
 ;; then scores each candidate by `estimate-worker-placement-ms + cold_misses * cold-expert-ms`.
 ;; Returns `(values worker aff-hit? spilled? eff-parent ce total-ms cold-misses warm-overlap)`.
@@ -496,52 +499,52 @@
                                   (cold-expert-ms : :flonum)
                                   (require-0ulp? : :boolean))
   (using (s cs :- cluster-state)
-    (let* ((req-bm (expert-bitmap-from-ids expert-ids 256))
-           (adir   (cluster-affinity-directory s)))
-      (do-with-lock s.mu
-        (let* ((ce        (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-               (lookup    (or parent-sid session-id))
-               (pinned    (and lookup (hash-get s.affinity lookup)))
-               (pinned-id (and pinned (fx= (cdr pinned) ce) (car pinned)))
-               (eligible  (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
-          (if (null? eligible)
-            (begin
-              (when require-0ulp?
-                (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-              (values #f #f #f #f ce 0.0 0 0))
-            (let ((base-map (make-hash-table))
-                  (hit-map  (make-hash-table))
-                  (w-map    (make-hash-table))
-                  (nids     '()))
-              (for-each
-                (lambda (w)
-                  (let* ((nid  (cluster-worker-node-id w))
-                         (hit? (and pinned-id (equal? nid pinned-id) #t)))
-                    (let-values (((tot _q _pf _br)
-                                  (estimate-worker-placement-ms
-                                    w hit? prefix-tokens branch-count
-                                    per-slot-queue-ms prefill-ms-per-tok)))
-                      (hash-put! base-map nid tot)
-                      (hash-put! hit-map nid hit?)
-                      (hash-put! w-map nid w)
-                      (set! nids (cons nid nids)))))
-                eligible)
-              (let-values (((best-id best-sc best-cold best-ov)
-                            (select-expert-affinity-node
-                              adir (reverse nids) req-bm cold-expert-ms
-                              (lambda (nid) (hash-get base-map nid)))))
-                (let* ((bw       (:- (hash-get w-map best-id) cluster-worker))
-                       (bhit?    (and (hash-get hit-map best-id) #t))
-                       (spilled? (and pinned-id (not bhit?) #t)))
-                  (when bhit?
-                    (atomic-fxbox-fetch-add! (cluster-worker-affinity-b bw) 1 (memory-order relaxed))
-                    (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
-                  (when spilled?
-                    (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
-                  (values bw bhit? spilled? (if bhit? parent-sid #f)
-                          ce best-sc best-cold best-ov))))))))))
+    (let* ((req-bm    (expert-bitmap-from-ids expert-ids 256))
+           (adir      (cluster-affinity-directory s))
+           (ce        (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+           (lookup    (or parent-sid session-id))
+           (ae        (and lookup (affinity-lookup adir lookup ce)))
+           (pinned-id (and (affinity-entry? ae) (affinity-entry-node-id (:- ae affinity-entry))))
+           (eligible  (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
+      (if (null? eligible)
+        (begin
+          (when require-0ulp?
+            (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+          (values #f #f #f #f ce 0.0 0 0))
+        (let ((base-map (make-hash-table))
+              (hit-map  (make-hash-table))
+              (w-map    (make-hash-table))
+              (nids     '()))
+          (for-each
+            (lambda (w)
+              (let* ((nid  (cluster-worker-node-id w))
+                     (hit? (and pinned-id (equal? nid pinned-id) #t)))
+                (let-values (((tot _q _pf _br)
+                              (estimate-worker-placement-ms
+                                w hit? prefix-tokens branch-count
+                                per-slot-queue-ms prefill-ms-per-tok)))
+                  (hash-put! base-map nid tot)
+                  (hash-put! hit-map nid hit?)
+                  (hash-put! w-map nid w)
+                  (set! nids (cons nid nids)))))
+            eligible)
+          (let-values (((best-id best-sc best-cold best-ov)
+                        (select-expert-affinity-node
+                          adir (reverse nids) req-bm cold-expert-ms
+                          (lambda (nid) (hash-get base-map nid)))))
+            (let* ((bw       (:- (hash-get w-map best-id) cluster-worker))
+                   (bhit?    (and (hash-get hit-map best-id) #t))
+                   (spilled? (and pinned-id (not bhit?) #t)))
+              (when bhit?
+                (atomic-fxbox-fetch-add! (cluster-worker-affinity-b bw) 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
+              (when spilled?
+                (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
+              (values bw bhit? spilled? (if bhit? parent-sid #f)
+                      ce best-sc best-cold best-ov))))))))
 
-;; Partitioned Remote Fact-Retraction Routing (`REQ-ANIP-4`, Wave D3):
+;; Partitioned Remote Fact-Retraction Routing (`REQ-ANIP-4`):
+;; Wait-free topic lookup + COW `s.workers` read; zero `s.mu` acquisition on fan-out!
 ;; Routes binary `['fact-retract roots auto-abort?]` frames STRICTLY to healthy
 ;; nodes subscribed to `roots` (or hosting `opaque-top? = #t` continuations).
 ;; Unrelated healthy nodes and dead nodes receive ZERO frames!
@@ -551,7 +554,7 @@
   => :list
   (using (s cs :- cluster-state)
     (let* ((tdir       (cluster-topic-directory s))
-           (ws         (do-with-lock s.mu (filter worker-healthy? s.workers)))
+           (ws         (filter worker-healthy? s.workers))
            (healthy-n  (length ws))
            (target-ids (if (null? roots) '() (topic-directory-targets tdir roots)))
            (targets    (filter (lambda (w) (member (cluster-worker-node-id w) target-ids)) ws))

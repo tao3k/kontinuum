@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D3 Partitioned Remote Fact-Retraction Topic Directory, Decentralized
+;;; Partitioned Remote Fact-Retraction Topic Directory, Decentralized
 ;;; Wait-Free Prefix Affinity Table & Compact 256-Bit MoE Hot-Expert Residency
 ;;; Bitmap (`runtime/concurrency/topic-directory.ss`).
 ;;;
@@ -65,21 +65,30 @@
   (:- (vector-ref stripes (fxand (equal?-hash key) (fx- +TOPIC-STRIPES+ 1))) :mutex))
 
 ;; Lock order strictly `stripe-mu -> bk.mu` (zero ABA delete-vs-create race!).
+;; `nodes-snap` holds an immutable COW list of subscribed `node-id` strings so
+;; `topic-directory-targets` executes 100% wait-free with ZERO mutex locks!
 (defstruct %topic-bucket
-  ((mu      : :mutex)
-   (counts  : :object)   ;; equal? hash-table: node-id (string) -> positive fixnum count
-   (closed? :- :boolean))
+  ((mu         : :mutex)
+   (counts     : :object)   ;; equal? hash-table: node-id (string) -> positive fixnum count
+   (nodes-snap : :list)     ;; immutable COW list of keys in `counts` (wait-free reader snapshot)
+   (closed?    :- :boolean))
   final: #t)
 
 (def (%new-topic-bucket) => %topic-bucket
-  (make-%topic-bucket (make-mutex 'kont-topic-bkt) (make-hash-table) #f))
+  (make-%topic-bucket (make-mutex 'kont-topic-bkt) (make-hash-table) '() #f))
+
+(def (%new-topic-bucket-with (node-id : :string) (delta : :fixnum)) => %topic-bucket
+  (let ((ht (make-hash-table)))
+    (hash-put! ht node-id delta)
+    (make-%topic-bucket (make-mutex 'kont-topic-bkt) ht (list node-id) #f)))
 
 (defstruct topic-directory
   ((key-ct           : :object)   ;; ConcurrentTable[fact-key -> %topic-bucket]
    (stripes          : :vector)   ;; 64 striped mutexes for safe create/unlink
-   (meta-mu          : :mutex)    ;; guards `node-keys` (reverse map for fast disconnect eviction)
+   (meta-mu          : :mutex)    ;; guards `node-keys` & `opaque-tbl` mutations
    (node-keys        : :object)   ;; equal? hash-table: node-id -> (hash-table fact-key -> count)
    (opaque-tbl       : :object)   ;; equal? hash-table: node-id -> positive opaque count
+   (opaque-snap      :~ box?)     ;; immutable COW list of opaque `node-id` strings (wait-free read)
    opaque-node-cnt
    stat-routed-frames
    stat-suppressed-frames
@@ -98,6 +107,7 @@
       (make-mutex 'kont-topic-meta)
       (make-hash-table)
       (make-hash-table)
+      (box '())
       (make-fx-counter 0)
       (make-fx-counter 0)
       (make-fx-counter 0)
@@ -111,7 +121,9 @@
         (mutex-lock! bk.mu)
         (unless bk.closed?
           (let ((prev (:- (or (hash-get bk.counts node-id) 0) :fixnum)))
-            (hash-put! bk.counts node-id (fx+ prev delta)))
+            (hash-put! bk.counts node-id (fx+ prev delta))
+            (when (fx= prev 0)
+              (set! bk.nodes-snap (cons node-id bk.nodes-snap))))
           (set! done? #t))
         (mutex-unlock! bk.mu)))
     (unless done?
@@ -124,16 +136,14 @@
               (if bk.closed?
                 (begin
                   (mutex-unlock! bk.mu)
-                  (let ((fresh (%new-topic-bucket)))
-                    (hash-put! (%topic-bucket-counts fresh) node-id delta)
-                    (%sct-set! ct key fresh)))
+                  (%sct-set! ct key (%new-topic-bucket-with node-id delta)))
                 (begin
                   (let ((prev (:- (or (hash-get bk.counts node-id) 0) :fixnum)))
-                    (hash-put! bk.counts node-id (fx+ prev delta)))
+                    (hash-put! bk.counts node-id (fx+ prev delta))
+                    (when (fx= prev 0)
+                      (set! bk.nodes-snap (cons node-id bk.nodes-snap))))
                   (mutex-unlock! bk.mu))))
-            (let ((fresh (%new-topic-bucket)))
-              (hash-put! (%topic-bucket-counts fresh) node-id delta)
-              (%sct-set! ct key fresh))))
+            (%sct-set! ct key (%new-topic-bucket-with node-id delta))))
         (mutex-unlock! smu))))
   (void))
 
@@ -148,7 +158,9 @@
               (let ((nxt (fx- (:- prev :fixnum) delta)))
                 (if (fx> nxt 0)
                   (hash-put! bk.counts node-id nxt)
-                  (hash-remove! bk.counts node-id)))))
+                  (begin
+                    (hash-remove! bk.counts node-id)
+                    (set! bk.nodes-snap (hash-keys bk.counts)))))))
           (set! maybe-empty? (and (not bk.closed?) (fx= (hash-length bk.counts) 0)))
           (mutex-unlock! bk.mu))
         (when maybe-empty?
@@ -159,6 +171,7 @@
                 (mutex-lock! bk.mu)
                 (when (and (not bk.closed?) (fx= (hash-length bk.counts) 0))
                   (set! bk.closed? #t)
+                  (set! bk.nodes-snap '())
                   (%sct-delete! ct key))
                 (mutex-unlock! bk.mu)))
             (mutex-unlock! smu))))))
@@ -176,6 +189,7 @@
         (let ((prev (:- (or (hash-get d.opaque-tbl node-id) 0) :fixnum)))
           (hash-put! d.opaque-tbl node-id (fx+ prev 1))
           (when (fx= prev 0)
+            (set-box! d.opaque-snap (cons node-id (:- (unbox d.opaque-snap) :list)))
             (fx-counter-add! d.opaque-node-cnt 1)))
         (mutex-unlock! d.meta-mu))
       (begin
@@ -209,6 +223,7 @@
                 (hash-put! d.opaque-tbl node-id nxt)
                 (begin
                   (hash-remove! d.opaque-tbl node-id)
+                  (set-box! d.opaque-snap (hash-keys d.opaque-tbl))
                   (fx-counter-add! d.opaque-node-cnt -1))))))
         (mutex-unlock! d.meta-mu))
       (begin
@@ -243,6 +258,7 @@
           (hash-remove! d.node-keys node-id)))
       (when (hash-key? d.opaque-tbl node-id)
         (hash-remove! d.opaque-tbl node-id)
+        (set-box! d.opaque-snap (hash-keys d.opaque-tbl))
         (fx-counter-add! d.opaque-node-cnt -1)
         (set! had-opaque? #t))
       (mutex-unlock! d.meta-mu)
@@ -252,38 +268,47 @@
       (fx+ (length pairs) (if had-opaque? 1 0)))))
 
 ;; Returns deduplicated list of `node-id` strings that MUST receive `lost-keys`.
-;; Wait-free single-acquire miss for keys with zero remote watchers!
+;; 100% WAIT-FREE read path via immutable COW `nodes-snap` & `opaque-snap`
+;; (`ActorWireCoalescingAndOverlapSafety.lean`, zero mutex locks on retraction!).
 (def (topic-directory-targets (dir : topic-directory) (lost-keys : :list)) => :list
   (if (null? lost-keys)
     '()
     (using (d dir :- topic-directory)
       (fx-counter-add! d.stat-lookups 1)
-      (let ((seen (make-hash-table))
-            (out  '()))
-        (for-each
-          (lambda (k)
-            (let ((raw (%sct-ref d.key-ct k)))
-              (when (%topic-bucket? raw)
-                (using (bk (:- raw %topic-bucket) :- %topic-bucket)
-                  (mutex-lock! bk.mu)
-                  (hash-for-each
-                    (lambda (nid _cnt)
-                      (unless (hash-key? seen nid)
-                        (hash-put! seen nid #t)
-                        (set! out (cons nid out))))
-                    bk.counts)
-                  (mutex-unlock! bk.mu)))))
-          lost-keys)
-        (when (fx> (fx-counter-ref d.opaque-node-cnt) 0)
-          (mutex-lock! d.meta-mu)
-          (hash-for-each
-            (lambda (nid _cnt)
-              (unless (hash-key? seen nid)
-                (hash-put! seen nid #t)
-                (set! out (cons nid out))))
-            d.opaque-tbl)
-          (mutex-unlock! d.meta-mu))
-        (reverse out)))))
+      (let ((has-opaque? (fx> (fx-counter-ref d.opaque-node-cnt) 0)))
+        (if (and (not has-opaque?) (null? (cdr lost-keys)))
+          ;; Zero-alloc single-key wait-free fast path (no hash-table, no lock, no copy).
+          (let ((raw (%sct-ref d.key-ct (car lost-keys))))
+            (if (%topic-bucket? raw)
+              (%topic-bucket-nodes-snap (:- raw %topic-bucket))
+              '()))
+          (let ((seen #f)
+                (out  '())
+                (cnt  0))
+            (def (add-node! nid)
+              (cond
+               (seen
+                (unless (hash-key? seen nid)
+                  (hash-put! seen nid #t)
+                  (set! out (cons nid out))
+                  (set! cnt (fx+ cnt 1))))
+               ((member nid out) (void))
+               (else
+                (set! out (cons nid out))
+                (set! cnt (fx+ cnt 1))
+                (when (fx= cnt 8)
+                  (let ((ht (make-hash-table)))
+                    (for-each (lambda (x) (hash-put! ht x #t)) out)
+                    (set! seen ht))))))
+            (for-each
+              (lambda (k)
+                (let ((raw (%sct-ref d.key-ct k)))
+                  (when (%topic-bucket? raw)
+                    (for-each add-node! (%topic-bucket-nodes-snap (:- raw %topic-bucket))))))
+              lost-keys)
+            (when has-opaque?
+              (for-each add-node! (:- (unbox d.opaque-snap) :list)))
+            (reverse out)))))))
 
 (def (topic-directory-record-dispatch! (dir : topic-directory)
                                        (sent : :fixnum)

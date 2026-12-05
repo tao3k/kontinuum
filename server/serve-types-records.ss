@@ -36,11 +36,13 @@
         req-push-event!
         req-pop-event!
         req-pop-event-timeout!
+        req-egress-stats
         req-cancel!
         req-cancelled-now?
         enqueue-request!
         drain-server-ingress!
         server-ingress-pending?
+        server-ingress-sleeping?
         server-ingress-set-sleeping!
         server-ingress-stats
         server-shutting-down?
@@ -342,107 +344,141 @@
    (actor-rpc-calls  :  AtomicFxBox))
   final: #t)
 
-(def (fanout-push-event! (fg : fanout-group) (choice-idx : :fixnum) (ev : :pair))
-  => :void
-  (using (g fg :- fanout-group)
-    (mutex-lock! g.mux-mu)
-    (set! g.mux-queue (append g.mux-queue (list (cons choice-idx ev))))
-    (condition-variable-broadcast! g.mux-cv)
-    (mutex-unlock! g.mux-mu)))
+;; Lock-free O(1) per-request & fanout event stream (`LFQueue` + Dekker SC wake).
+;; Stored lazily as `(list %ev-stream)` inside `ev-queue` / `mux-queue` to preserve
+;; `make-gen-req` / `make-fanout-group` ABI, zero `O(N^2)` `append`, zero mutex on
+;; active streaming reads/writes, and automatic GC cleanup.
+(defstruct %ev-stream (q closed-b sleep-b) final: #t)
+(def %egress-enqueued  (make-atomic-fxbox 0))
+(def %egress-wake-sent (make-atomic-fxbox 0))
+(def %egress-wake-skip (make-atomic-fxbox 0))
 
-(def (fanout-pop-event-timeout! (fg : fanout-group) (timeout-s : :flonum))
-  => :pair
-  (using (g fg :- fanout-group)
-    (mutex-lock! g.mux-mu)
-    (let ((q g.mux-queue))
-      (if (pair? q)
-        (let ((item (car q)))
-          (set! g.mux-queue (cdr q))
+(def (req-egress-stats)
+  `((events_enqueued . ,(atomic-fxbox-ref %egress-enqueued (memory-order acquire)))
+    (wake_signals . ,(atomic-fxbox-ref %egress-wake-sent (memory-order acquire)))
+    (wake_skipped_active . ,(atomic-fxbox-ref %egress-wake-skip (memory-order acquire)))))
+
+(def (%new-ev-stream) => %ev-stream
+  (make-%ev-stream (new-lf-queue) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+
+(def (%ensure-req-ev-stream! (r : gen-req)) => %ev-stream
+  (let ((q r.ev-queue))
+    (if (and (pair? q) (%ev-stream? (car q)))
+      (:- (car q) %ev-stream)
+      (begin
+        (mutex-lock! r.ev-mutex)
+        (let* ((q2 r.ev-queue)
+               (st (if (and (pair? q2) (%ev-stream? (car q2)))
+                     (:- (car q2) %ev-stream)
+                     (let ((fresh (%new-ev-stream))) (set! r.ev-queue (list fresh)) fresh))))
+          (mutex-unlock! r.ev-mutex)
+          st)))))
+
+(def (%ensure-fanout-ev-stream! (g : fanout-group)) => %ev-stream
+  (let ((q g.mux-queue))
+    (if (and (pair? q) (%ev-stream? (car q)))
+      (:- (car q) %ev-stream)
+      (begin
+        (mutex-lock! g.mux-mu)
+        (let* ((q2 g.mux-queue)
+               (st (if (and (pair? q2) (%ev-stream? (car q2)))
+                     (:- (car q2) %ev-stream)
+                     (let ((fresh (%new-ev-stream))) (set! g.mux-queue (list fresh)) fresh))))
           (mutex-unlock! g.mux-mu)
-          item)
-        (let ((signaled? (mutex-unlock! g.mux-mu g.mux-cv timeout-s)))
-          (if signaled?
-            (begin
-              (mutex-lock! g.mux-mu)
-              (let ((q2 g.mux-queue))
-                (if (pair? q2)
-                  (let ((item (car q2)))
-                    (set! g.mux-queue (cdr q2))
-                    (mutex-unlock! g.mux-mu)
-                    item)
-                  (begin
-                    (mutex-unlock! g.mux-mu)
-                    (cons -1 (cons 'timeout #f))))))
-            (cons -1 (cons 'timeout #f))))))))
+          st)))))
 
-(def (req-push-event! (req : gen-req) (ev : :pair))
-  => :void
+(def (%ev-stream-push! (st : %ev-stream) (mu : :mutex) (cv : :condvar) item (close? : :boolean)) => :void
+  (lfq-enqueue! st.q item)
+  (when close? (atomic-fxbox-set! st.closed-b 1 (memory-order sequentially-consistent)))
+  (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
+  (if (fx= (atomic-fxbox-ref st.sleep-b (memory-order sequentially-consistent)) 1)
+    (begin (atomic-fxbox-fetch-add! %egress-wake-sent 1 (memory-order relaxed))
+           (mutex-lock! mu) (condition-variable-broadcast! cv) (mutex-unlock! mu))
+    (atomic-fxbox-fetch-add! %egress-wake-skip 1 (memory-order relaxed))))
+
+(def (fanout-push-event! (fg : fanout-group) (choice-idx : :fixnum) (ev : :pair)) => :void
+  (using (g fg :- fanout-group)
+    (%ev-stream-push! (%ensure-fanout-ev-stream! g) g.mux-mu g.mux-cv (cons choice-idx ev) #f)))
+
+(def (fanout-pop-event-timeout! (fg : fanout-group) (timeout-s : :flonum)) => :pair
+  (using (g fg :- fanout-group)
+    (using (st (%ensure-fanout-ev-stream! g) :- %ev-stream)
+      (let-values (((ok? item) (lfq-try-dequeue! st.q)))
+        (if ok? (:- item :pair)
+          (begin
+            (mutex-lock! g.mux-mu)
+            (atomic-fxbox-set! st.sleep-b 1 (memory-order sequentially-consistent))
+            (let-values (((ok2? it2) (lfq-try-dequeue! st.q)))
+              (if ok2?
+                (begin (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                       (mutex-unlock! g.mux-mu) (:- it2 :pair))
+                (begin (mutex-unlock! g.mux-mu g.mux-cv timeout-s)
+                       (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                       (let-values (((ok3? it3) (lfq-try-dequeue! st.q)))
+                         (if ok3? (:- it3 :pair) (cons -1 (cons 'timeout #f)))))))))))))
+
+(def (req-push-event! (req : gen-req) (ev : :pair)) => :void
   (using (r req :- gen-req)
     (let ((fg r.fanout))
       (if fg
         (fanout-push-event! fg r.choice-index ev)
-        (begin
-          (mutex-lock! r.ev-mutex)
-          (set! r.ev-queue (append r.ev-queue (list ev)))
-          (when (eq? (car ev) 'done)
-            (set! r.ev-closed? #t))
-          (condition-variable-broadcast! r.ev-cv)
-          (mutex-unlock! r.ev-mutex))))))
+        (let ((done? (eq? (car ev) 'done)))
+          (when done? (set! r.ev-closed? #t))
+          (%ev-stream-push! (%ensure-req-ev-stream! r) r.ev-mutex r.ev-cv ev done?))))))
 
-(def (req-pop-event! (req : gen-req))
-  => (Maybe :pair)
+(def (%ev-closed-drain (st : %ev-stream)) => (Maybe :pair)
+  (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
+    (if ok? (:- ev :pair) #f)))
+
+(def (req-pop-event! (req : gen-req)) => (Maybe :pair)
   (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (let loop ()
-      => (Maybe :pair)
-      (let ((q r.ev-queue))
+    (using (st (%ensure-req-ev-stream! r) :- %ev-stream)
+      (let loop () => (Maybe :pair)
+        (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
+          (cond
+           (ok? (:- ev :pair))
+           ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 1)
+            (%ev-closed-drain st))
+           (else
+            (mutex-lock! r.ev-mutex)
+            (atomic-fxbox-set! st.sleep-b 1 (memory-order sequentially-consistent))
+            (let-values (((ok2? ev2) (lfq-try-dequeue! st.q)))
+              (cond
+               (ok2? (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                     (mutex-unlock! r.ev-mutex) (:- ev2 :pair))
+               ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 1)
+                (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                (mutex-unlock! r.ev-mutex) (%ev-closed-drain st))
+               (else (mutex-unlock! r.ev-mutex r.ev-cv)
+                     (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                     (loop)))))))))))
+
+(def (req-pop-event-timeout! (req : gen-req) (timeout-s : :flonum)) => (Maybe :pair)
+  (using (r req :- gen-req)
+    (using (st (%ensure-req-ev-stream! r) :- %ev-stream)
+      (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
         (cond
-         ((pair? q)
-          (let ((ev (car q)))
-            (set! r.ev-queue (cdr q))
-            (mutex-unlock! r.ev-mutex)
-            ev))
-         (r.ev-closed?
-          (mutex-unlock! r.ev-mutex)
-          #f)
+         (ok? (:- ev :pair))
+         ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 1)
+          (%ev-closed-drain st))
          (else
-          (mutex-unlock! r.ev-mutex r.ev-cv)
           (mutex-lock! r.ev-mutex)
-          (loop)))))))
-
-(def (req-pop-event-timeout! (req : gen-req) (timeout-s : :flonum))
-  => (Maybe :pair)
-  (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (let ((q r.ev-queue))
-      (cond
-       ((pair? q)
-        (let ((ev (car q)))
-          (set! r.ev-queue (cdr q))
-          (mutex-unlock! r.ev-mutex)
-          ev))
-       (r.ev-closed?
-        (mutex-unlock! r.ev-mutex)
-        #f)
-       (else
-        (let ((signaled? (mutex-unlock! r.ev-mutex r.ev-cv timeout-s)))
-          (if signaled?
-            (begin
-              (mutex-lock! r.ev-mutex)
-              (let ((q2 r.ev-queue))
+          (atomic-fxbox-set! st.sleep-b 1 (memory-order sequentially-consistent))
+          (let-values (((ok2? ev2) (lfq-try-dequeue! st.q)))
+            (cond
+             (ok2? (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+                   (mutex-unlock! r.ev-mutex) (:- ev2 :pair))
+             ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 1)
+              (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+              (mutex-unlock! r.ev-mutex) (%ev-closed-drain st))
+             (else
+              (mutex-unlock! r.ev-mutex r.ev-cv timeout-s)
+              (atomic-fxbox-set! st.sleep-b 0 (memory-order sequentially-consistent))
+              (let-values (((ok3? ev3) (lfq-try-dequeue! st.q)))
                 (cond
-                 ((pair? q2)
-                  (let ((ev (car q2)))
-                    (set! r.ev-queue (cdr q2))
-                    (mutex-unlock! r.ev-mutex)
-                    ev))
-                 (r.ev-closed?
-                  (mutex-unlock! r.ev-mutex)
-                  #f)
-                 (else
-                  (mutex-unlock! r.ev-mutex)
-                  (cons 'timeout #f)))))
-            (cons 'timeout #f))))))))
+                 (ok3? (:- ev3 :pair))
+                 ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 1) #f)
+                 (else (cons 'timeout #f)))))))))))))
 
 (def (req-cancel! (req : gen-req))
   => :void
@@ -478,7 +514,7 @@
       (condition-variable-broadcast! s.q-cv)
       (mutex-unlock! s.q-mutex))))
 
-;; Wait-free per-`server-state` lock-free two-queue ingress (`REQ-ANIP-1`, Wave D2).
+;; Wait-free per-`server-state` lock-free two-queue ingress (`REQ-ANIP-1`).
 ;; Eliminates per-request `s.q-mutex` contention & `O(N)` `append` in `enqueue-request!`
 ;; while keeping `make-server-state` slot ABI 100% unchanged across all call sites.
 (defstruct %server-ingress
@@ -504,6 +540,11 @@
   (let ((ig (%get-server-ingress st)))
     (fx-counter-set-sc! (%server-ingress-sleeping? ig) (if sleeping? 1 0)))
   (void))
+
+(def (server-ingress-sleeping? (st : server-state)) => :boolean
+  (let ((raw (eq-ct-ref %server-ingress-ct st)))
+    (and (%server-ingress? raw)
+         (fx= (fx-counter-ref-sc (%server-ingress-sleeping? (:- raw %server-ingress))) 1))))
 
 (def (server-ingress-pending? (st : server-state)) => :boolean
   (let ((raw (eq-ct-ref %server-ingress-ct st)))

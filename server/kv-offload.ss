@@ -321,6 +321,7 @@
                           (set! p.off-total nblks)
                           (set! p.off-is-session? is-sess?)
                           (atomic-fxbox-set! p.off-state 1 (memory-order release))
+                          (kv-mark-scan-needed!)
                           (channel-put *kv-pf-chan*
                             (vector 'offload-slice p off p.seq 0 (fxmin slice-sz nblks) nblks comp)))
                         #f)))))))))))))))
