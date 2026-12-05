@@ -11,6 +11,9 @@
                  make-slot-spec make-global-profile by-tag)
         "configs.ss"
         "qwen4-moe.ss"
+        "deepseek-v3.ss"
+        "llama4-moe.ss"
+        "gemma4.ss"
         "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
         KontinuumDefaultSlots
@@ -32,6 +35,23 @@
         Qwen4MoeMxfp4ModelProfile.
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
+        DeepSeekV3ModelProfile.
+        DeepSeekV3Q4ModelProfile.
+        DeepSeekV3Mxfp4ModelProfile.
+        DeepSeekV3SpecProfile.
+        Llama4MoeModelProfile.
+        Llama4MoeF16ModelProfile.
+        Llama4MoeMxfp4ModelProfile.
+        Llama4MoeSpecProfile.
+        Gemma4Moe26BModelProfile.
+        Gemma4Moe26BMxfp4ModelProfile.
+        Gemma4Moe26BPtq1ModelProfile.
+        Gemma4Dense31BModelProfile.
+        Gemma4Dense31BMxfp4ModelProfile.
+        Gemma4SpecProfile.
+        ModelProfileCatalog
+        list-model-profiles
+        resolve-model-profile
         ServingProfile.
         ConcurrencyProfile.
         MemoryEnvelopeProfile.
@@ -185,3 +205,38 @@
       (cons 'assurance.contract-verified (.get KontinuumAssuranceProfiles contract-verified))
       (cons 'assurance.batch-invariant (.get KontinuumAssuranceProfiles batch-invariant))
       (cons 'assurance.formal-bounded (.get KontinuumAssuranceProfiles formal-bounded)))))
+
+(def +model-profile-entries+
+  (list
+    (cons 'qwen4-35b-a3b-moe             Qwen4MoeModelProfile.)
+    (cons 'qwen4-35b-a3b-moe-mxfp4       Qwen4MoeMxfp4ModelProfile.)
+    (cons 'qwen4-35b-a3b-moe-ptq1        Qwen4MoePtq1ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe      DeepSeekV3ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe-q4   DeepSeekV3Q4ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe-mxfp4 DeepSeekV3Mxfp4ModelProfile.)
+    (cons 'llama4-scout-17b-16e          Llama4MoeModelProfile.)
+    (cons 'llama4-scout-17b-16e-f16      Llama4MoeF16ModelProfile.)
+    (cons 'llama4-scout-17b-16e-mxfp4    Llama4MoeMxfp4ModelProfile.)
+    (cons 'gemma4-26b-a4b-moe            Gemma4Moe26BModelProfile.)
+    (cons 'gemma4-26b-a4b-moe-mxfp4      Gemma4Moe26BMxfp4ModelProfile.)
+    (cons 'gemma4-26b-a4b-moe-ptq1       Gemma4Moe26BPtq1ModelProfile.)
+    (cons 'gemma4-31b-dense              Gemma4Dense31BModelProfile.)
+    (cons 'gemma4-31b-dense-mxfp4        Gemma4Dense31BMxfp4ModelProfile.)))
+
+(def ModelProfileCatalog
+  (object<-alist +model-profile-entries+))
+
+(def (list-model-profiles) => :list
+  (map car +model-profile-entries+))
+
+(def (resolve-model-profile (key : :symbol))
+  (let ((hit (assq key +model-profile-entries+)))
+    (if hit
+      (cdr hit)
+      (case key
+        ((qwen4-moe)          Qwen4MoeModelProfile.)
+        ((deepseek-v3)        DeepSeekV3ModelProfile.)
+        ((llama4-moe)         Llama4MoeModelProfile.)
+        ((gemma4 gemma4-moe)  Gemma4Moe26BModelProfile.)
+        ((gemma4-dense)       Gemma4Dense31BModelProfile.)
+        (else                 #f)))))

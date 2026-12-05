@@ -446,6 +446,9 @@
 (define-type BundleValidationResult
   (Or (Exactly 'ok) SlotSpecList))
 
+(define-type MaybeModelRuntimeConfigType
+  (Or ModelRuntimeConfigType (Exactly #f)))
+
 (define-type InferenceProfilesScopeType
   (.cc (Record slot-specs: [SlotSpecList]
                default-slots: [Object]
@@ -472,6 +475,11 @@
                Qwen4MoeMxfp4ModelProfile.: [ModelRuntimeConfigType]
                Qwen4MoePtq1ModelProfile.: [ModelRuntimeConfigType]
                Qwen4MoeSpecProfile.: [SpeculationProfileConfigType]
+               ModelProfileCatalog: [ProfileCatalogObject]
+               list-model-profiles:
+                 [(.cc Function. inputs: [] outputs: [(List Symbol)])]
+               resolve-model-profile:
+                 [(.cc Function. inputs: [Symbol] outputs: [MaybeModelRuntimeConfigType])]
                ModelProfileClass: [Object]
                HardwareProfileClass: [Object]
                KernelDispatchProfileClass: [Object]

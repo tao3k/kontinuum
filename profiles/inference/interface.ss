@@ -43,6 +43,9 @@
           Qwen4MoeMxfp4ModelProfile.: impl.Qwen4MoeMxfp4ModelProfile.
           Qwen4MoePtq1ModelProfile.: impl.Qwen4MoePtq1ModelProfile.
           Qwen4MoeSpecProfile.: impl.Qwen4MoeSpecProfile.
+          ModelProfileCatalog: impl.ModelProfileCatalog
+          list-model-profiles: impl.list-model-profiles
+          resolve-model-profile: impl.resolve-model-profile
           ModelProfileClass: impl.ModelProfileClass
           HardwareProfileClass: impl.HardwareProfileClass
           KernelDispatchProfileClass: impl.KernelDispatchProfileClass
