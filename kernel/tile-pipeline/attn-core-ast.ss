@@ -5,9 +5,10 @@
 ;;; Compile-Time Hygienic GPU-DSL Core Attention, RoPE/KV-Scatter, Elementwise
 ;;; & Vocab Argmax Metal Kernels (`kernel/tile-pipeline/attn-core-ast.ss`):
 ;;;   Replaces `csrc/backends/metal/shaders_attn.h` (575L) with single-source
-;;;   validated `gpu-dsl-unit` CSTs covering all 12 kernels (including all
+;;;   validated `gpu-dsl-unit` CSTs covering all 14 kernels (including all
 ;;;   parametric dense/F16/Q8_0 specializations) and shared structs
-;;;   (`RopeScatterParams`, `ArgmaxParams`, `GatherRowsParams`):
+;;;   (`RopeScatterParams`, `ArgmaxParams`, `GatherRowsParams`, `ScaleParams`,
+;;;   `SoftcapParams`):
 ;;;     1-2. `kont_msl_rope_kv_scatter{,_f16}`
 ;;;       3. `kont_msl_rope_kv_scatter_q8_0`
 ;;;     4-6. `kont_msl_paged_cow_gqa{,_f16,_q8_0}`
@@ -17,6 +18,8 @@
 ;;;      10. `kont_msl_bitset_argmax`
 ;;;      11. `kont_msl_gather_rows_f32`
 ;;;      12. `kont_msl_geglu`
+;;;      13. `kont_msl_scale_inplace_f32`
+;;;      14. `kont_msl_softcap_inplace_f32`
 ;;;
 ;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
@@ -29,7 +32,10 @@
 (export +rope-scatter-params-cst+
         +argmax-params-cst+
         +gather-rows-params-cst+
+        +scale-params-cst+
+        +softcap-params-cst+
         +q8-quant-lane-cst+
+        +softcap-helper-cst+
         stage-msl-rope-kv-scatter
         stage-msl-rope-kv-scatter-q8-0
         stage-msl-paged-cow-gqa
@@ -38,7 +44,9 @@
         stage-msl-residual-add-rmsnorm-0ulp
         stage-msl-bitset-argmax
         stage-msl-gather-rows-f32
-        stage-msl-geglu)
+        stage-msl-geglu
+        stage-msl-scale-inplace-f32
+        stage-msl-softcap-inplace-f32)
 
 (def (%ac-finalize (op : :string) (fn-name : :string) (dim : :fixnum) helpers params body)
   => staged-msl-kernel
@@ -67,7 +75,8 @@
            (uint block_stride_elems) (uint max_blocks_per_seq)
            (uint has_bias) (uint rope_neox)
            (float rope_theta) (uint rope_dim)
-           (uint swa_window) (uint k_eq_v)))))
+           (uint swa_window) (uint k_eq_v)
+           (float attn_softcap) (uint _pad_sc)))))
 
 (def +argmax-params-cst+
   (car (gpu-dsl-stmts #f
@@ -76,6 +85,14 @@
 (def +gather-rows-params-cst+
   (car (gpu-dsl-stmts #f
          (struct GatherRowsParams (uint K) (uint H)))))
+
+(def +scale-params-cst+
+  (car (gpu-dsl-stmts #f
+         (struct ScaleParams (uint len) (float scale)))))
+
+(def +softcap-params-cst+
+  (car (gpu-dsl-stmts #f
+         (struct SoftcapParams (uint len) (float cap)))))
 
 (def +q8-quant-lane-cst+
   (gpu-dsl-inline #f char kont_q8_quant_lane ((float val) ((thread half&) sc_out))
@@ -90,6 +107,17 @@
     (decl float d (call float sc))
     (decl float inv_d (?: (> d 0.0) (/ 1.0 d) 0.0))
     (return (call char (call clamp (call rint (* val inv_d)) -127.0 127.0)))))
+
+(def +softcap-helper-cst+
+  (gpu-dsl-inline #f float kont_softcap_f32 ((float x) (float cap))
+    (decl float z (/ x cap))
+    (decl float th)
+    (if (>= z 0.0)
+      ((decl float e (expf (* -2.0 z)))
+       (set! th (/ (- 1.0 e) (+ 1.0 e))))
+      ((decl float e (expf (* 2.0 z)))
+       (set! th (/ (- e 1.0) (+ e 1.0)))))
+    (return (* cap th))))
 
 ;;; 1 & 2. Dense RoPE + KV-Scatter (`is-f16? = #f` F32 / `#t` F16)
 (def (%rope-scatter-q-stmts)
@@ -380,6 +408,8 @@
         (set! dot (+ dot (call simd_shuffle_down dot (int 1))))
         (set! dot (call simd_broadcast dot (int 0)))
         (decl float score (* dot inv_sqrt_hd))
+        (when (> (field p attn_softcap) 0.0)
+          (set! score (call kont_softcap_f32 score (field p attn_softcap))))
         (decl float new_max (?: (> score rmax) score rmax))
         (decl float scale_old (?: (== rsum 0.0) 0.0 (expf (- rmax new_max))))
         (decl float weight_t (expf (- score new_max)))
@@ -442,7 +472,7 @@
            (if (fx= kv-mode 2)
              (gpu-dsl-stmts #f (decl ulong per_slot (call ulong (+ (* 2 (field p KV)) (* 4 kv_groups)))))
              (gpu-dsl-stmts #f (decl ulong per_slot (* (ul 2) (call ulong (field p KV))))))))
-    (%ac-finalize op fn dim (list +rope-scatter-params-cst+)
+    (%ac-finalize op fn dim (list +rope-scatter-params-cst+ +softcap-helper-cst+)
       `(((device const float*) Q (buffer 0))
         (,slab-ty slab_mem (buffer 1))
         ((device const int*) page_table (buffer 2))
@@ -639,3 +669,25 @@
           ((decl float e (expf (* 2.0 z)))
            (set! th (/ (- e 1.0) (+ e 1.0)))))
         (set! (ref HB gid) (* (* 0.5 g (+ 1.0 th)) (ref HB2 gid)))))))
+
+;;; 13. In-place F32 Vector Scale
+(def (stage-msl-scale-inplace-f32 (dim : :fixnum := 5120)) => staged-msl-kernel
+  (%ac-finalize "scale_inplace_f32" "kont_msl_scale_inplace_f32" dim
+    (list +scale-params-cst+)
+    '(((device float*) X (buffer 0))
+      ((constant ScaleParams&) p (buffer 1))
+      (uint gid thread_position_in_grid))
+    (gpu-dsl-stmts #f
+      (when (< gid (field p len))
+        (set! (ref X gid) (* (ref X gid) (field p scale)))))))
+
+;;; 14. In-place F32 Logit Softcap (overflow-free exp-based tanh matching C11)
+(def (stage-msl-softcap-inplace-f32 (dim : :fixnum := 5120)) => staged-msl-kernel
+  (%ac-finalize "softcap_inplace_f32" "kont_msl_softcap_inplace_f32" dim
+    (list +softcap-params-cst+ +softcap-helper-cst+)
+    '(((device float*) X (buffer 0))
+      ((constant SoftcapParams&) p (buffer 1))
+      (uint gid thread_position_in_grid))
+    (gpu-dsl-stmts #f
+      (when (< gid (field p len))
+        (set! (ref X gid) (call kont_softcap_f32 (ref X gid) (field p cap)))))))

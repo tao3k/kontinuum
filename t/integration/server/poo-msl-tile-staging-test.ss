@@ -86,6 +86,9 @@
                        512 8)
                      => 0)
               ;; 3. End-to-end live server staging (`stage-and-promote-model-kernels!`) promotes `q4_gemm`
+              ;; Reclaim the 120 transient AST/MSL token streams before entering POO slot-layout admission
+              ;; so Gambit-SMP does not trigger mid-layout copying GC under default initial heap.
+              (##gc)
               (let* ((evo (make-live-evolution-engine 16 4)))
                 (evolution-engine-reset-worker! evo)
                 (let ((sum (stage-and-promote-model-kernels!

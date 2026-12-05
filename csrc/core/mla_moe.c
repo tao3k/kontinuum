@@ -639,6 +639,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         } else {
             memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
         }
+        if (m->embed_scale > 0.0f) {
+            kont_cpu_scale_inplace_f32(xrow, H, m->embed_scale);
+        }
     }
 
     const int opt_on = ((bc->active_dag.flags & KONT_DAG_CPU_MLA_PARALLEL) != 0u) ? 1 : 0;
@@ -671,6 +674,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                 kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
                 kont_cpu_gemm_nt_weight_slice(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
                                               m->lm_head, &m->wt_lm_head, 0u, 1u, V, H);
+                if (m->final_logit_softcap > 0.0f) {
+                    kont_cpu_softcap_inplace_f32(bc->logits + (size_t)b * V, V, m->final_logit_softcap);
+                }
                 bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
             } else {
                 bc->out_tokens[b] = -1;
@@ -682,6 +688,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         }
         kont_cpu_gemm_nt_weight_slice(bc->logits, bc->XB, m->lm_head, &m->wt_lm_head, 0u, B, V, H);
         for (uint32_t b = 0u; b < B; ++b) {
+            if (m->final_logit_softcap > 0.0f) {
+                kont_cpu_softcap_inplace_f32(bc->logits + (size_t)b * V, V, m->final_logit_softcap);
+            }
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
         }
     } else if (ok) {

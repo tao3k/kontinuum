@@ -310,7 +310,7 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         B, q_dim_l, kv_dim_l, spec->n_heads, spec->n_kv_heads, hd_l,
         rp_layer, spec->tokens_per_block, vc->block_stride_elems, mc->max_blocks_per_seq,
         spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u,
-        r_theta_l, r_dim_l, swa_l, k_eq_v_l
+        r_theta_l, r_dim_l, swa_l, k_eq_v_l, m->attn_logit_softcap, 0u
     };
 
     switch (gop) {
@@ -532,6 +532,9 @@ void kont_metal_encode_final_logits(kont_metal_runtime_t *rt, kont_metal_ctx_t *
                                       mc->buf_XB, mc->buf_XB2, slot->buf_sel_idx, sel_k, H);
         encode_gemm(rt, mc, cb, enc_ptr, mc->buf_XB2, mc->lm_head, mc->lm_head_off, slot->buf_logits,
                     mc->lm_head_dt, mc->lm_head_scale_off, sel_k, V, H, deterministic_gemm);
+        if (m->final_logit_softcap > 0.0f) {
+            kont_metal_encode_softcap_inplace_f32(rt, ensure_enc(cb, enc_ptr), slot->buf_logits, sel_k * V, m->final_logit_softcap);
+        }
         encode_bitset_argmax(rt, ensure_enc(cb, enc_ptr), slot, sel_k, V, mc->mask_n_words);
     } else if (use_sparse_lm) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
@@ -552,6 +555,9 @@ void kont_metal_encode_final_logits(kont_metal_runtime_t *rt, kont_metal_ctx_t *
     } else {
         encode_gemm(rt, mc, cb, enc_ptr, mc->buf_XB, mc->lm_head, mc->lm_head_off, slot->buf_logits,
                     mc->lm_head_dt, mc->lm_head_scale_off, B, V, H, deterministic_gemm);
+        if (m->final_logit_softcap > 0.0f) {
+            kont_metal_encode_softcap_inplace_f32(rt, ensure_enc(cb, enc_ptr), slot->buf_logits, B * V, m->final_logit_softcap);
+        }
         encode_bitset_argmax(rt, ensure_enc(cb, enc_ptr), slot, B, V, mc->mask_n_words);
     }
 }

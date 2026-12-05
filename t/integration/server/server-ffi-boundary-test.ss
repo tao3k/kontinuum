@@ -167,7 +167,7 @@
                 ("q2t"               13)
                 ("spec_tree"         4)
                 ("p3c_decode_bw"     1)
-                ("attn"              12)
+                ("attn"              14)
                 ("flash_gqa"         14)
                 ("lineage_gqa"       8)
                 ("flash_gqa_d256"    10)

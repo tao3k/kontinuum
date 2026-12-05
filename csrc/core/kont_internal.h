@@ -362,6 +362,9 @@ struct kont_model {
     float    global_rope_theta;
     uint32_t global_rope_dim;
     uint8_t *layer_attn_flags;
+    float    embed_scale;
+    float    attn_logit_softcap;
+    float    final_logit_softcap;
     char     arch_name[32];       /* "qwen2", "qwen3", "llama", "deepseek2", etc. */
     char     model_name[128];     /* Path-rename-invariant metadata model ID (ADR-0021, Lean Thm 103) */
     char    *source_path;         /* Optional container file path (for content-addressed .q2t mmap sidecar) */
@@ -642,6 +645,9 @@ uint32_t kont_model_layer_rope_dim(const kont_model_t *m, uint32_t layer);
 int      kont_model_recompute_gqa_slab_layout(kont_model_t *m);
 void     kont_model_free_ext_fields(kont_model_t *m);
 void     kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n);
+float    kont_softcap_f32(float x, float cap);
+void     kont_cpu_scale_inplace_f32(float *x, size_t n, float scale);
+void     kont_cpu_softcap_inplace_f32(float *x, size_t n, float cap);
 
 kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
                                      uint32_t n_heads, uint32_t n_kv_heads,

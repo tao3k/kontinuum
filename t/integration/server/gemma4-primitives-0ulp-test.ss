@@ -11,6 +11,7 @@
 
 (import :std/test
         :std/os/pid
+        (only-in :std/encoding/json json->string)
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/profiles/inference/gemma4)
@@ -105,7 +106,7 @@
     (if (eq? (file-info-type (file-info path)) 'directory)
       (begin
         (for-each
-          (lambda (name) (%rm-tree-quiet! (string-append path "/" name)))
+          (lambda (name) (%rm-tree-quiet! (path-expand name path)))
           (directory-files path))
         (with-catch void (lambda () (delete-directory path))))
       (with-catch void (lambda () (delete-file path))))))
@@ -136,38 +137,22 @@
           (lp (fx+ i 1) st1))))
     u))
 
-(def (%shape->json shape)
-  (let lp ((xs shape) (first? #t) (acc "["))
-    (if (null? xs)
-      (string-append acc "]")
-      (lp (cdr xs) #f
-          (string-append acc (if first? "" ",") (number->string (car xs)))))))
-
 (def (%write-safetensors! path specs)
-  (let ((hdr-parts '())
+  (let ((hdr (make-hash-table))
         (off 0))
     (for-each
       (lambda (sp)
         (let* ((name  (car sp))
                (shape (cadr sp))
-               (data  (caddr sp))
-               (nlen  (u8vector-length data))
-               (entry (string-append
-                        "\"" name "\":{\"dtype\":\"F32\",\"shape\":"
-                        (%shape->json shape)
-                        ",\"data_offsets\":["
-                        (number->string off) "," (number->string (+ off nlen)) "]}")))
-          (set! hdr-parts (cons entry hdr-parts))
+               (nlen  (u8vector-length (caddr sp))))
+          (hash-put! hdr name
+                     (hash ("dtype" "F32")
+                           ("shape" shape)
+                           ("data_offsets" (list off (+ off nlen)))))
           (set! off (+ off nlen))))
       specs)
-    (let* ((ordered (reverse hdr-parts))
-           (hdr-str (let lp ((xs ordered) (first? #t) (acc "{"))
-                      (if (null? xs)
-                        (string-append acc "}")
-                        (lp (cdr xs) #f
-                            (string-append acc (if first? "" ",") (car xs))))))
-           (hdr-u8  (string->bytes hdr-str))
-           (len-u8  (%u64-le-bytes (u8vector-length hdr-u8))))
+    (let* ((hdr-u8 (string->bytes (json->string hdr)))
+           (len-u8 (%u64-le-bytes (u8vector-length hdr-u8))))
       (call-with-output-file (list path: path create: 'maybe truncate: #t)
         (lambda (op)
           (write-subu8vector len-u8 0 8 op)
@@ -180,33 +165,29 @@
 
 (def (%write-gemma4-hf-dir! dir)
   (create-directory* dir)
-  (let ((cfg-str
-          (string-append
-            "{\n"
-            "  \"model_type\": \"gemma4\",\n"
-            "  \"num_hidden_layers\": 2,\n"
-            "  \"hidden_size\": 64,\n"
-            "  \"num_attention_heads\": 2,\n"
-            "  \"num_key_value_heads\": 1,\n"
-            "  \"head_dim\": 64,\n"
-            "  \"global_head_dim\": 128,\n"
-            "  \"sliding_window\": 4,\n"
-            "  \"attention_k_eq_v\": true,\n"
-            "  \"hidden_activation\": \"gelu_pytorch_tanh\",\n"
-            "  \"rope_theta\": 1000000.0,\n"
-            "  \"rope_local_base_freq\": 10000.0,\n"
-            "  \"partial_rotary_factor\": 0.5,\n"
-            "  \"layer_types\": [\"sliding_attention\", \"full_attention\"],\n"
-            "  \"n_routed_experts\": 4,\n"
-            "  \"num_experts_per_tok\": 2,\n"
-            "  \"moe_intermediate_size\": 64,\n"
-            "  \"shared_intermediate_size\": 64,\n"
-            "  \"vocab_size\": 64,\n"
-            "  \"tie_word_embeddings\": true,\n"
-            "  \"rms_norm_eps\": 1e-6\n"
-            "}\n")))
-    (call-with-output-file (list path: (string-append dir "/config.json") create: 'maybe truncate: #t)
-      (lambda (op) (display cfg-str op))))
+  (let ((cfg (hash ("model_type" "gemma4")
+                   ("num_hidden_layers" 2)
+                   ("hidden_size" 64)
+                   ("num_attention_heads" 2)
+                   ("num_key_value_heads" 1)
+                   ("head_dim" 64)
+                   ("global_head_dim" 128)
+                   ("sliding_window" 4)
+                   ("attention_k_eq_v" #t)
+                   ("hidden_activation" "gelu_pytorch_tanh")
+                   ("rope_theta" 1000000.0)
+                   ("rope_local_base_freq" 10000.0)
+                   ("partial_rotary_factor" 0.5)
+                   ("layer_types" '("sliding_attention" "full_attention"))
+                   ("n_routed_experts" 4)
+                   ("num_experts_per_tok" 2)
+                   ("moe_intermediate_size" 64)
+                   ("shared_intermediate_size" 64)
+                   ("vocab_size" 64)
+                   ("tie_word_embeddings" #t)
+                   ("rms_norm_eps" 1e-6))))
+    (call-with-output-file (list path: (path-expand "config.json" dir) create: 'maybe truncate: #t)
+      (lambda (op) (display (json->string cfg) op))))
   (let ((specs '())
         (seed  7001))
     (def (add-vec! name n norm?)
@@ -253,7 +234,7 @@
           (add-mat! (string-append pfx "mlp.up_proj.weight")   64 64)
           (add-mat! (string-append pfx "mlp.down_proj.weight") 64 64))
         (lp (fx+ l 1))))
-    (%write-safetensors! (string-append dir "/model.safetensors") (reverse specs))))
+    (%write-safetensors! (path-expand "model.safetensors" dir) (reverse specs))))
 
 ;;; =========================================================================
 ;;; Phase 13 Comprehensive 0-ULP Integration Test Suite
@@ -343,7 +324,7 @@
             (when m-m (c-kont-model-destroy m-m))))))
 
     (test-case "4. Real On-Disk HF Gemma-4 Safetensors -> WBT Install -> c-kont-model-load (F32 & MXFP4 0-ULP)"
-      (let* ((dir (string-append "/tmp/kont-p13-gemma4-hf-" (number->string (getpid))))
+      (let* ((dir (path-expand (string-append "kont-p13-gemma4-hf-" (number->string (getpid))) "/tmp"))
              (wbt (gemma4-weight-binding-table Gemma4Moe26BModelProfile. 99))
              (ents (compiled-weight-binding-table-entries wbt))
              (buf  (pack-weight-binding-entries-u8 ents))
@@ -359,7 +340,8 @@
             (%write-gemma4-hf-dir! dir)
             (check (validate-compiled-weight-binding-table wbt) => '())
             (check mf => (bitwise-ior +wbt-meta-rope-neox+ +wbt-meta-explicit-rope+
-                                      +wbt-meta-ffn-geglu+ +wbt-meta-attn-k-eq-v+))
+                                      +wbt-meta-ffn-geglu+ +wbt-meta-attn-k-eq-v+
+                                      +wbt-meta-embed-sqrt-h+))
             (check (c-kont-weight-binding-install-u8 buf (u8vector-length buf) cnt mf 99 dig) => 1)
             (check (c-kont-weight-binding-active-meta-flags) => mf)
             (set! m-f32 (c-kont-model-load dir "safetensors" "f32" 8))
@@ -372,6 +354,7 @@
                 (check (c-kont-model-global-head-dim m) => 128)
                 (check (c-kont-model-attention-k-eq-v m) => 1)
                 (check (c-kont-model-has-qk-norm m) => 1)
+                (check (= (inexact->exact (round (c-kont-model-embed-scale m))) 8) => #t)
                 (%check-cross-backend-and-batch-0ulp! m 6 13))
               (list m-f32 m-mx4)))
           (lambda ()

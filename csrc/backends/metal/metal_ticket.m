@@ -161,7 +161,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             return qt;
         }
 
-        const int use_sparse_lm = (eff_logits == 1 && compute_logits != 3)
+        const int use_sparse_lm = (eff_logits == 1 && compute_logits != 3 && m->final_logit_softcap <= 0.0f)
             ? kont_metal_prepare_sparse_lm_head(mc, bc, slot, B, V) : 0;
 
         /* Pass 2: populate per-slot Metal input metadata, page tables, and vocab masks. */
@@ -238,6 +238,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             mc->buf_x_resident = 0u;
             id<MTLComputeCommandEncoder> enc = ticket_ensure_enc(cb, &active_enc);
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
+            if (m->embed_scale > 0.0f) {
+                kont_metal_encode_scale_inplace_f32(rt, enc, mc->buf_X, B * H, m->embed_scale);
+            }
             if (m->hadamard_inv_embed && m->hadamard_block > 0u && mc->looped_ext) {
                 kont_metal_looped_encode_fwht(mc, enc, mc->buf_X, mc->buf_X, B, H, m->hadamard_block, 1u);
             }

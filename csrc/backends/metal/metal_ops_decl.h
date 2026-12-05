@@ -441,6 +441,10 @@ const kont_q2t_bm8_psos_t *kont_metal_q2t_bm8_psos(id<MTLDevice> dev);
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,
                                               id<MTLComputePipelineState> pso,
                                               id<MTLBuffer> buf0, id<MTLBuffer> buf1, uint32_t len);
+void          kont_metal_encode_scale_inplace_f32(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> buf, uint32_t len, float scale);
+void          kont_metal_encode_softcap_inplace_f32(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                    id<MTLBuffer> buf, uint32_t len, float cap);
 void          kont_metal_encode_rmsnorm_enc(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                             id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
                                             id<MTLBuffer> bufY, uint32_t B, uint32_t H, float eps);

@@ -319,6 +319,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         } else {
             memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
         }
+        if (m->embed_scale > 0.0f) {
+            kont_cpu_scale_inplace_f32(xrow, H, m->embed_scale);
+        }
     }
 
     cpu_gqa_vm_ctx_t vm_ctx = {
@@ -339,6 +342,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                 cpu_linear_dispatch(m, bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
                                     m->lm_head, m->lm_head_f16, m->lm_head_q4, &m->wt_lm_head,
                                     1u, V, H, deterministic_gemm);
+                if (m->final_logit_softcap > 0.0f) {
+                    kont_cpu_softcap_inplace_f32(bc->logits + (size_t)b * V, V, m->final_logit_softcap);
+                }
                 bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
             } else {
                 bc->out_tokens[b] = -1;
@@ -351,6 +357,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         }
         cpu_linear_dispatch(m, bc->logits, bc->XB, m->lm_head, m->lm_head_f16, m->lm_head_q4, &m->wt_lm_head, B, V, H, deterministic_gemm);
         for (uint32_t b = 0; b < B; ++b) {
+            if (m->final_logit_softcap > 0.0f) {
+                kont_cpu_softcap_inplace_f32(bc->logits + (size_t)b * V, V, m->final_logit_softcap);
+            }
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
         }
     } else {

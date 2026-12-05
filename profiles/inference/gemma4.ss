@@ -12,6 +12,7 @@
                  +wflag-force-f32+ +wflag-vector+ +wflag-alias+
                  +wbt-meta-rope-neox+ +wbt-meta-explicit-rope+
                  +wbt-meta-ffn-geglu+ +wbt-meta-attn-k-eq-v+
+                 +wbt-meta-embed-sqrt-h+
                  +dense-ffn-weight-bindings+
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
@@ -49,6 +50,8 @@
              "blk.%u.post_attention_norm.weight" "model.layers.%u.post_attention_layernorm.weight")
     (%g4-wbe 'rms-ffn        'all-layers 'identity (fxior +wflag-required+ +wflag-vector+)
              "blk.%u.pre_ffw_norm.weight" "model.layers.%u.pre_feedforward_layernorm.weight")
+    (%g4-wbe 'rms-ffn        'all-layers 'identity (fxior +wflag-optional+ +wflag-vector+ +wflag-alias+)
+             "blk.%u.ffn_norm.weight" "")
     (%g4-wbe 'post-ffn-norm  'all-layers 'identity (fxior +wflag-optional+ +wflag-vector+)
              "blk.%u.post_ffw_norm.weight" "model.layers.%u.post_feedforward_layernorm.weight")
     (%g4-wbe 'attn-o         'all-layers 'identity +wflag-required+
@@ -81,6 +84,8 @@
              "blk.%u.ffn_up_exps.weight" "model.layers.%u.mlp.experts.up_proj.weight")
     (%g4-wbe 'moe-up         'moe-only 'expert-3d-or-per-exp (fxior +wflag-optional+ +wflag-alias+)
              "" "model.layers.%u.mlp.experts.%u.up_proj.weight")
+    (%g4-wbe 'moe-gate-up    'moe-only 'expert-3d-or-per-exp +wflag-optional+
+             "blk.%u.ffn_gate_up_exps.weight" "model.layers.%u.mlp.experts.gate_up_proj.weight")
     (%g4-wbe 'moe-down       'moe-only 'expert-3d-or-per-exp +wflag-required+
              "blk.%u.ffn_down_exps.weight" "model.layers.%u.mlp.experts.down_proj.weight")
     (%g4-wbe 'moe-down       'moe-only 'expert-3d-or-per-exp (fxior +wflag-optional+ +wflag-alias+)
@@ -88,15 +93,15 @@
     (%g4-wbe 'moe-sh-gate    'moe-only 'identity +wflag-optional+
              "blk.%u.ffn_gate_shexp.weight" "model.layers.%u.mlp.gate_proj.weight")
     (%g4-wbe 'moe-sh-gate    'moe-only 'identity (fxior +wflag-optional+ +wflag-alias+)
-             "" "model.layers.%u.mlp.shared_experts.gate_proj.weight")
+             "blk.%u.ffn_gate.weight" "model.layers.%u.mlp.shared_experts.gate_proj.weight")
     (%g4-wbe 'moe-sh-up      'moe-only 'identity +wflag-optional+
              "blk.%u.ffn_up_shexp.weight" "model.layers.%u.mlp.up_proj.weight")
     (%g4-wbe 'moe-sh-up      'moe-only 'identity (fxior +wflag-optional+ +wflag-alias+)
-             "" "model.layers.%u.mlp.shared_experts.up_proj.weight")
+             "blk.%u.ffn_up.weight" "model.layers.%u.mlp.shared_experts.up_proj.weight")
     (%g4-wbe 'moe-sh-down    'moe-only 'identity +wflag-optional+
              "blk.%u.ffn_down_shexp.weight" "model.layers.%u.mlp.down_proj.weight")
     (%g4-wbe 'moe-sh-down    'moe-only 'identity (fxior +wflag-optional+ +wflag-alias+)
-             "" "model.layers.%u.mlp.shared_experts.down_proj.weight")))
+             "blk.%u.ffn_down.weight" "model.layers.%u.mlp.shared_experts.down_proj.weight")))
 
 (def (%gemma4-moe-weight-bindings)
   (append (%gemma4-common-weight-bindings) (%gemma4-moe-ffn-weight-bindings)))
@@ -108,7 +113,8 @@
   (bitwise-ior +wbt-meta-rope-neox+
                +wbt-meta-explicit-rope+
                +wbt-meta-ffn-geglu+
-               +wbt-meta-attn-k-eq-v+))
+               +wbt-meta-attn-k-eq-v+
+               +wbt-meta-embed-sqrt-h+))
 
 ;; Google Gemma-4-26B-A4B (`Q4_0`): 30L Hybrid Sliding/Global GQA + 128E Top-8 MoE.
 (.def (Gemma4Moe26BModelProfile. @ ModelProfile.)

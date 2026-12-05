@@ -39,7 +39,8 @@
                 (uint B) (uint H) (uint KV) (uint n_heads) (uint n_kv_heads) (uint head_dim)
                 (uint layer) (uint tokens_per_block) (uint block_stride_elems) (uint max_blocks_per_seq)
                 (uint has_bias) (uint rope_neox) (float rope_theta) (uint rope_dim)
-                (uint swa_window) (uint k_eq_v))
+                (uint swa_window) (uint k_eq_v)
+                (float attn_softcap) (uint _pad_sc))
               (kernel ,fn-name
                 (((device const float*) split_O (buffer 0))
                  ((device const float2*) split_MS (buffer 1))
@@ -157,7 +158,8 @@
                 (uint B) (uint H) (uint KV) (uint n_heads) (uint n_kv_heads) (uint head_dim)
                 (uint layer) (uint tokens_per_block) (uint block_stride_elems) (uint max_blocks_per_seq)
                 (uint has_bias) (uint rope_neox) (float rope_theta) (uint rope_dim)
-                (uint swa_window) (uint k_eq_v))
+                (uint swa_window) (uint k_eq_v)
+                (float attn_softcap) (uint _pad_sc))
               (kernel ,fn-name
                 (((device const float4*) Q (buffer 0))
                  ((device const uint*) sorted_rows (buffer 1))

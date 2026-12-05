@@ -330,7 +330,7 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
 
         host_rope_params_t rp = {
             batch_size, H, KV, n_heads, n_kv_heads, head_dim,
-            0u, tpb, (uint32_t)(kv_block_bytes / sizeof(uint16_t)), max_blks, 0u, 1u, 1000000.0f, 0u, 0u, 0u
+            0u, tpb, (uint32_t)(kv_block_bytes / sizeof(uint16_t)), max_blks, 0u, 1u, 1000000.0f, 0u, 0u, 0u, 0.0f, 0u
         };
 
         /* 1. Reference: single-row `1row_s8` + `merge`. */

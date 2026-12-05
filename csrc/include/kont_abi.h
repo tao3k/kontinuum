@@ -470,6 +470,11 @@ int32_t       kont_model_configure_attn_geometry(kont_model_t *model,
                                                  uint32_t global_rope_dim,
                                                  uint32_t global_period);
 int32_t       kont_model_enable_sandwich_norms(kont_model_t *model, uint32_t seed_non_unit);
+int32_t       kont_model_set_scalar_controls(kont_model_t *model, float embed_scale,
+                                             float attn_logit_softcap, float final_logit_softcap);
+float         kont_model_embed_scale(const kont_model_t *model);
+float         kont_model_attn_logit_softcap(const kont_model_t *model);
+float         kont_model_final_logit_softcap(const kont_model_t *model);
 
 int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
 kont_model_t *kont_model_load_safetensors(const char *path,

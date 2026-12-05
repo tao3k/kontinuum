@@ -20,6 +20,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern void kont_st_parse_scalar_controls(const char *cfg, uint32_t H, uint32_t wmf, float *e_out, float *a_out, float *f_out);
+extern int  kont_st_load_fused_moe_gate_up(const kont_weight_binding_table_t *wb, const kont_hf_shards_t *hs, uint32_t lmask, uint32_t layer,
+                                           kont_weight_tensor_t *wt_g, kont_weight_tensor_t *wt_u, uint32_t E, uint32_t moe_ffn, uint32_t H, kont_dtype_t dt);
+
 /* =========================================================================
  * 1. Table-Driven Safetensors Tensor Resolution & Pure Layout Transforms
  * ========================================================================= */
@@ -501,7 +505,9 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
         }
     }
     uint32_t fp8_br = 0u, fp8_bc = 0u;
+    float embed_scale = 0.0f, attn_softcap = 0.0f, final_softcap = 0.0f;
     kont_st_parse_fp8_block_size(cfg, &fp8_br, &fp8_bc);
+    kont_st_parse_scalar_controls(cfg, H, wmf, &embed_scale, &attn_softcap, &final_softcap);
     free(cfg);
 
     if (!ok || (is_mla && is_ssm) || sparse_topk == 1u ||
@@ -541,6 +547,9 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
     m->global_rope_dim     = global_rope_dim;
     m->layer_attn_flags    = attn_flags;
     attn_flags             = NULL;
+    m->embed_scale         = embed_scale;
+    m->attn_logit_softcap  = attn_softcap;
+    m->final_logit_softcap = final_softcap;
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
     kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
                              m->model_name, sizeof(m->model_name));
@@ -750,8 +759,10 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
                     ok = 0; break;
                 }
             }
-            ok = ok && st_load_role_moe_expert_wt(wb, &hs, KONT_WROLE_MOE_GATE, lmask, l, &lw->wt_moe_gate, n_exp, moe_ffn, H, target_dtype);
-            ok = ok && st_load_role_moe_expert_wt(wb, &hs, KONT_WROLE_MOE_UP,   lmask, l, &lw->wt_moe_up,   n_exp, moe_ffn, H, target_dtype);
+            if (ok && !(st_load_role_moe_expert_wt(wb, &hs, KONT_WROLE_MOE_GATE, lmask, l, &lw->wt_moe_gate, n_exp, moe_ffn, H, target_dtype) &&
+                        st_load_role_moe_expert_wt(wb, &hs, KONT_WROLE_MOE_UP,   lmask, l, &lw->wt_moe_up,   n_exp, moe_ffn, H, target_dtype))) {
+                ok = kont_st_load_fused_moe_gate_up(wb, &hs, lmask, l, &lw->wt_moe_gate, &lw->wt_moe_up, n_exp, moe_ffn, H, target_dtype);
+            }
             ok = ok && st_load_role_moe_expert_wt(wb, &hs, KONT_WROLE_MOE_DOWN, lmask, l, &lw->wt_moe_down, n_exp, H, moe_ffn, target_dtype);
             if (ok && sh_ffn > 0u) {
                 ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_MOE_SH_GATE, lmask, l, &lw->wt_moe_sh_gate, sh_ffn, H, target_dtype);

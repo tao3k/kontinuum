@@ -224,6 +224,34 @@ void kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n) {
     }
 }
 
+float kont_softcap_f32(float x, float cap) {
+    if (cap <= 0.0f) return x;
+    float z = x / cap;
+    float th;
+    if (z >= 0.0f) {
+        float e = expf(-2.0f * z);
+        th = (1.0f - e) / (1.0f + e);
+    } else {
+        float e = expf(2.0f * z);
+        th = (e - 1.0f) / (e + 1.0f);
+    }
+    return cap * th;
+}
+
+void kont_cpu_scale_inplace_f32(float *x, size_t n, float scale) {
+    if (!x) return;
+    for (size_t i = 0u; i < n; ++i) {
+        x[i] *= scale;
+    }
+}
+
+void kont_cpu_softcap_inplace_f32(float *x, size_t n, float cap) {
+    if (!x || cap <= 0.0f) return;
+    for (size_t i = 0u; i < n; ++i) {
+        x[i] = kont_softcap_f32(x[i], cap);
+    }
+}
+
 /* =========================================================================
  * 4. Public Model ABI Configuration & Query Entrypoints
  * ========================================================================= */
@@ -376,4 +404,32 @@ int32_t kont_model_enable_sandwich_norms(kont_model_t *model, uint32_t seed_non_
         }
     }
     return 0;
+}
+
+int32_t kont_model_set_scalar_controls(kont_model_t *model,
+                                       float embed_scale,
+                                       float attn_logit_softcap,
+                                       float final_logit_softcap) {
+    if (!model || model->live_engines > 0u) return -1;
+    if (!isfinite(embed_scale) || embed_scale < 0.0f ||
+        !isfinite(attn_logit_softcap) || attn_logit_softcap < 0.0f ||
+        !isfinite(final_logit_softcap) || final_logit_softcap < 0.0f) {
+        return -1;
+    }
+    model->embed_scale         = embed_scale;
+    model->attn_logit_softcap  = attn_logit_softcap;
+    model->final_logit_softcap = final_logit_softcap;
+    return 0;
+}
+
+float kont_model_embed_scale(const kont_model_t *model) {
+    return model ? model->embed_scale : 0.0f;
+}
+
+float kont_model_attn_logit_softcap(const kont_model_t *model) {
+    return model ? model->attn_logit_softcap : 0.0f;
+}
+
+float kont_model_final_logit_softcap(const kont_model_t *model) {
+    return model ? model->final_logit_softcap : 0.0f;
 }

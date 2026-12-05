@@ -25,9 +25,11 @@
         +wbt-meta-explicit-ssm-qs+
         +wbt-meta-ffn-geglu+
         +wbt-meta-attn-k-eq-v+
+        +wbt-meta-embed-sqrt-h+
         +wrole-post-attn-norm+
         +wrole-post-ffn-norm+
         +wrole-attn-v-norm+
+        +wrole-moe-gate-up+
         +wrole-count+
         +wflag-required+
         +wflag-optional+
@@ -75,11 +77,13 @@
 (def +wbt-meta-explicit-ssm-qs+ 16)
 (def +wbt-meta-ffn-geglu+       32)
 (def +wbt-meta-attn-k-eq-v+     64)
+(def +wbt-meta-embed-sqrt-h+    128)
 
 (def +wrole-post-attn-norm+     66)
 (def +wrole-post-ffn-norm+      67)
 (def +wrole-attn-v-norm+        68)
-(def +wrole-count+              69)
+(def +wrole-moe-gate-up+        69)
+(def +wrole-count+              70)
 
 (def +wflag-required+  1)
 (def +wflag-optional+  2)
@@ -185,7 +189,8 @@
     (moe-sh-gate-sc  . 65)
     (post-attn-norm  . 66)
     (post-ffn-norm   . 67)
-    (attn-v-norm     . 68)))
+    (attn-v-norm     . 68)
+    (moe-gate-up     . 69)))
 
 (def +layer-filter-alist+
   '((global        . 0)

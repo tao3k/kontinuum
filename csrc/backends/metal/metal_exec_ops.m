@@ -26,6 +26,26 @@ void kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,
     [enc dispatchThreads:MTLSizeMake(len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
+void kont_metal_encode_scale_inplace_f32(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                         id<MTLBuffer> buf, uint32_t len, float scale) {
+    if (len == 0u) return;
+    host_scale_params_t p = {len, scale};
+    [enc setComputePipelineState:rt->pso_scale_inplace_f32];
+    [enc setBuffer:buf offset:0 atIndex:0];
+    [enc setBytes:&p length:sizeof(p) atIndex:1];
+    [enc dispatchThreads:MTLSizeMake(len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+
+void kont_metal_encode_softcap_inplace_f32(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                           id<MTLBuffer> buf, uint32_t len, float cap) {
+    if (len == 0u) return;
+    host_softcap_params_t p = {len, cap};
+    [enc setComputePipelineState:rt->pso_softcap_inplace_f32];
+    [enc setBuffer:buf offset:0 atIndex:0];
+    [enc setBytes:&p length:sizeof(p) atIndex:1];
+    [enc dispatchThreads:MTLSizeMake(len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+
 void kont_metal_encode_rmsnorm_enc(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                    id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
                                    id<MTLBuffer> bufY, uint32_t B, uint32_t H, float eps) {
@@ -83,7 +103,7 @@ void kont_metal_encode_gqa_attention_at(kont_metal_runtime_t *rt, kont_metal_ctx
                                         const host_rope_params_t *rp, NSUInteger layer_off,
                                         int use_f16_kv, int use_q8_kv,
                                         int use_lineage_gqa, const kont_lineage_plan_t *lin_plan) {
-    if (rp->swa_window == 0u && rp->head_dim <= 256u) {
+    if (rp->swa_window == 0u && rp->head_dim <= 256u && rp->attn_softcap <= 0.0f) {
         const uint32_t kv_mul = rp->n_heads / rp->n_kv_heads;
         if (rp->head_dim == 256u) {
             if (kont_metal_try_encode_d256_lineage_or_cascade(rt, mc, slot, enc, rp, layer_off, use_f16_kv, use_q8_kv, use_lineage_gqa)) {

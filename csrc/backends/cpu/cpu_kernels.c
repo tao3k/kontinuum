@@ -340,6 +340,9 @@ static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq,
             const float *kt = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * hd;
             score = kont_gqa_dot_f32_head_simd(qh, kt, hd) * inv_sqrt_hd;
         }
+        if (m->attn_logit_softcap > 0.0f) {
+            score = kont_softcap_f32(score, m->attn_logit_softcap);
+        }
         att_buf[t] = score;
         if (score > max_score) max_score = score;
     }
@@ -417,6 +420,9 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
 
     memcpy(ctx->x, m->tok_embed + (size_t)token_id * m->hidden_dim,
            (size_t)m->hidden_dim * sizeof(float));
+    if (m->embed_scale > 0.0f) {
+        kont_cpu_scale_inplace_f32(ctx->x, m->hidden_dim, m->embed_scale);
+    }
     const int32_t dst_block = seq->block_ids[blk_idx];
 
     for (uint32_t l = 0; l < m->n_layers; ++l) {
@@ -463,6 +469,9 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
 
     deterministic_rmsnorm_row_f32(ctx->x, m->rms_final, ctx->xb, m->hidden_dim, m->rms_eps);
     kont_matvec_f32(ctx->logits, m->lm_head, ctx->xb, m->vocab_size, m->hidden_dim);
+    if (m->final_logit_softcap > 0.0f) {
+        kont_cpu_softcap_inplace_f32(ctx->logits, m->vocab_size, m->final_logit_softcap);
+    }
 
     int32_t best_tok = -1;
     float best_val = -FLT_MAX;
