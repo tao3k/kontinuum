@@ -195,6 +195,18 @@ package OpenCadenceFederatedEvolution {
           == (donorVal + targetVal)
     }
 
+    // Sliding-window delta sampler reset safety & zero historical dilution (Lean 4 Thm 11).
+    calc def DeltaMetricsWindowSafe {
+        in prev : Integer;
+        in cur : Integer;
+        in cur2 : Integer;
+        return : Boolean;
+        (if cur > prev ? (cur - prev) else 0) >= 0 and
+        (cur > prev or (if cur > prev ? (cur - prev) else 0) == 0) and
+        (not (prev <= cur and cur <= cur2) or
+          ((if cur > prev ? (cur - prev) else 0) + (if cur2 > cur ? (cur2 - cur) else 0)) == (cur2 - prev))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -241,6 +253,9 @@ package OpenCadenceFederatedEvolution {
         // 10. Workload-adaptive conserving weight shift preserves sum and donor floor
         ConservingLaneWeightShiftSafe(35, 20, 12, 5) and
         ConservingLaneWeightShiftSafe(8, 20, 12, 5) and
-        ConservingLaneWeightShiftSafe(5, 20, 12, 5)
+        ConservingLaneWeightShiftSafe(5, 20, 12, 5) and
+        // 11. Sliding-window delta sampler telescopes losslessly and fails closed on counter reset
+        DeltaMetricsWindowSafe(10000, 10010, 10025) and
+        DeltaMetricsWindowSafe(10000, 0, 5)
     }
 }

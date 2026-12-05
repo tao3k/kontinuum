@@ -22,6 +22,8 @@
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
 (export shift-lane-weight-conserving
+        compute-monotonic-delta
+        make-delta-metrics-sampler
         WorkloadRuleProto.
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator)
@@ -29,6 +31,44 @@
 (def (%metric-int (m : :t) (k : :string)) => :integer
   (let ((v (and (hash-table? m) (hash-get m k))))
     (if (and (integer? v) (exact? v)) (:- v :integer) 0)))
+
+;; Reset-safe, non-negative sliding-window delta (`FederatedEvolutionShadowSafety.lean` Thm 11):
+;;   - Returns `cur - prev` when `cur >= prev`, else `0` on counter reset/restart.
+(def (compute-monotonic-delta (prev : :integer) (cur : :integer)) => :integer
+  (if (> cur prev) (- cur prev) 0))
+
+;; Wrap ANY raw telemetry thunk `(raw-fn) -> hash-table` into a mutex-guarded
+;; sliding-window delta sampler: keys listed in `cumulative-keys` emit exact
+;; per-window increments (eliminating historical dilution during sudden workload
+;; regime shifts), while all other keys pass through untouched as live gauges.
+(def (make-delta-metrics-sampler (raw-fn : :procedure)
+                                 (cumulative-keys : :list))
+  (let ((mu      (make-mutex 'kont-delta-metrics))
+        (prev-h  (make-hash-table))
+        (cum-set (let ((s (make-hash-table)))
+                   (for-each (lambda (k) (hash-put! s k #t)) cumulative-keys)
+                   s)))
+    (lambda ()
+      (let ((raw (raw-fn)))
+        (if (not (hash-table? raw))
+          raw
+          (begin
+            (mutex-lock! mu)
+            (let ((out (make-hash-table)))
+              (for-each
+                (lambda (k)
+                  (let ((v (hash-get raw k)))
+                    (if (and (hash-key? cum-set k) (integer? v) (exact? v))
+                      (let* ((cur  (:- v :integer))
+                             (has? (hash-key? prev-h k))
+                             (prev (if has? (:- (hash-get prev-h k) :integer) 0))
+                             (d    (if has? (compute-monotonic-delta prev cur) (if (> cur 0) cur 0))))
+                        (hash-put! prev-h k cur)
+                        (hash-put! out k d))
+                      (hash-put! out k v))))
+                (hash-keys raw))
+              (mutex-unlock! mu)
+              out)))))))
 
 ;; Exact sum-preserving, floor-preserving reallocation across arbitrary N named lanes
 ;; (`FederatedEvolutionShadowSafety.lean` Theorem 10):
@@ -157,5 +197,16 @@
                   (lambda (m)
                     (and (> (%metric-int m "radix_live_entries") 0)
                          (> (%metric-int m "radix_evicted_total") 0))))
+            WorkloadRuleProto.)
+      ;; 5. Causal bi-temporal fact invalidation storm -> reclaim `'spec-tree` into `'kv-paged`
+      (.mix (.o rule-name: 'causal-invalidation-kv-reclaim
+                donor-lane: 'spec-tree
+                target-lane: 'kv-paged
+                delta-pct: 8
+                min-floor: 5
+                boost-ratio-x100: 106
+                .matches?:
+                  (lambda (m)
+                    (> (%metric-int m "causal_kv_invalidations") 0)))
             WorkloadRuleProto.))
     mut-name))

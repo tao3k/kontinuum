@@ -491,4 +491,75 @@
                       (check (hash-get sp3 "spec_window_cap") => 15)))
                   (lambda () (.call orch .shutdown!)))))
             (lambda ()
+              (%destroy-live-test-state! arena eng bctx radix m))))))
+
+    (test-case "5. Sliding-Window Delta Sampler: Zero Historical Dilution, Reset Safety & Causal Invalidation (Lean 4 Thm 41)"
+      ;; Pure counter-reset safety, telescoping, and gauge pass-through
+      (let* ((raw-b   (box (hash ("spec_drafted_tokens" 10000) ("spec_accepted_tokens" 9900)
+                                 ("causal_kv_invalidations" 0) ("radix_live_entries" 12))))
+             (sampler (make-delta-metrics-sampler
+                        (lambda () (unbox raw-b))
+                        '("spec_drafted_tokens" "spec_accepted_tokens" "causal_kv_invalidations")))
+             (s0      (sampler)))
+        (check (hash-get s0 "spec_drafted_tokens") => 10000)
+        (check (hash-get s0 "radix_live_entries") => 12)
+        ;; Counter reset (`0 < 10000`) fails closed to `0` without underflow!
+        (set-box! raw-b (hash ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)
+                              ("causal_kv_invalidations" 0) ("radix_live_entries" 7)))
+        (let ((s1 (sampler)))
+          (check (hash-get s1 "spec_drafted_tokens") => 0)
+          (check (hash-get s1 "radix_live_entries") => 7)))
+
+      ;; Sudden regime shift despite 10,000 historical accepts (99% cumulative!):
+      ;; next 10-token window has only 2 accepts (20% window delta!) -> immediately triggers
+      ;; `spec-low-accept-reclaim` shifting 8% from `spec-tree` -> `kv-paged` (`153 -> 215` blocks)!
+      (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-delta-regime" 64 4096)))
+        (let* ((mib   1048576)
+               (raw-b (box (hash ("kv_dram_hits" 500) ("kv_dram_misses" 0)
+                                 ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                 ("spec_drafted_tokens" 10000) ("spec_accepted_tokens" 9900)
+                                 ("causal_kv_invalidations" 0))))
+               (dsamp (make-delta-metrics-sampler
+                        (lambda () (unbox raw-b))
+                        '("kv_dram_hits" "kv_dram_misses" "radix_evicted_total"
+                          "spec_drafted_tokens" "spec_accepted_tokens" "causal_kv_invalidations"))))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              kv-min-blocks: 4
+                              kv-max-blocks: 512
+                              usable-bytes-fn:  (lambda () (* 48 mib))
+                              floor-bytes-fn:   (lambda () (* 8 mib))
+                              probe-fn:         (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn: dsamp
+                              mutators:         (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Prime sampler baseline at 10,000 drafted / 9,900 accepted (high historical accept)
+                    (dsamp)
+                    ;; Wave 1: baseline `kv-paged = 20%` of 3 MiB -> 153 blocks
+                    (.call orch .observe-wave! 4 8000)
+                    ;; Sudden regime shift: +10 drafted, +2 accepted (20% window delta, while cumulative is still 98.9%!)
+                    (set-box! raw-b
+                              (hash ("kv_dram_hits" 500) ("kv_dram_misses" 0)
+                                    ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                    ("spec_drafted_tokens" 10010) ("spec_accepted_tokens" 9902)
+                                    ("causal_kv_invalidations" 0)))
+                    ;; Wave 2: delta sampler exposes 20% window acceptance -> `spec-low-accept-reclaim` promotes!
+                    ;; `kv-paged` shifts 20% -> 28% of 3 MiB -> `3 MiB * 28% / 4096 = 215` blocks!
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((st2 (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (ev2 (hash-get st2 "self-evolution"))
+                           (kv2 (hash-get (hash-get (hash-get st2 "host-lane-actuators") "actuators") "kv-paged")))
+                      (check (hash-get (hash-get ev2 "active_strategy") "name") => "spec-low-accept-reclaim")
+                      (check (hash-get kv2 "dram_cap_blocks") => 215)))
+                  (lambda () (.call orch .shutdown!)))))
+            (lambda ()
               (%destroy-live-test-state! arena eng bctx radix m))))))))

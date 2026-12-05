@@ -30,6 +30,7 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/server/self-spec-core
@@ -175,17 +176,25 @@
            (spec-act     (make-spec-tree-budget-actuator
                            eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
            (eff-xmetrics (or extra-metrics-fn
-                             (lambda ()
-                               (let* ((sm (self-spec-metrics))
-                                      (rx (:- (.call radix-act .snapshot) :t)))
-                                 (hash ("kv_dram_hits"         (c-kont-arena-dram-pool-hits s.arena))
-                                       ("kv_dram_misses"       (c-kont-arena-dram-pool-misses s.arena))
-                                       ("radix_live_entries"   (c-kont-radix-live-entries s.radix))
-                                       ("radix_evicted_total"  (or (and (hash-table? rx)
-                                                                        (hash-get rx "evicted_total"))
-                                                                   0))
-                                       ("spec_drafted_tokens"  (or (hash-get sm "drafted_tokens") 0))
-                                       ("spec_accepted_tokens" (or (hash-get sm "accepted_tokens") 0)))))))
+                             (make-delta-metrics-sampler
+                               (lambda ()
+                                 (let* ((sm (self-spec-metrics))
+                                        (rx (:- (.call radix-act .snapshot) :t)))
+                                   (hash ("kv_dram_hits"            (c-kont-arena-dram-pool-hits s.arena))
+                                         ("kv_dram_misses"          (c-kont-arena-dram-pool-misses s.arena))
+                                         ("radix_live_entries"      (c-kont-radix-live-entries s.radix))
+                                         ("radix_evicted_total"     (or (and (hash-table? rx)
+                                                                             (hash-get rx "evicted_total"))
+                                                                        0))
+                                         ("spec_drafted_tokens"     (or (hash-get sm "drafted_tokens") 0))
+                                         ("spec_accepted_tokens"    (or (hash-get sm "accepted_tokens") 0))
+                                         ("causal_kv_invalidations" (fact-store-selective-invalidations s.facts)))))
+                               '("kv_dram_hits"
+                                 "kv_dram_misses"
+                                 "radix_evicted_total"
+                                 "spec_drafted_tokens"
+                                 "spec_accepted_tokens"
+                                 "causal_kv_invalidations"))))
            (evo-stage    (make-controller-evolution-stage
                            ctrl (:- (.@ wm-stage meter) wave-window-meter)
                            apply-fn! eff-cad eff-lin probe-fn #f

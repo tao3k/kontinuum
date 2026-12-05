@@ -381,4 +381,24 @@ theorem conserving_lane_weight_shift_preserves_sum_and_floor
   simp only [Nat.min_def]
   split <;> omega
 
+/-- Phase 33: Reset-safe sliding-window delta over monotonic cumulative counters. -/
+def deltaMetric (prev cur : Nat) : Nat :=
+  if prev < cur then cur - prev else 0
+
+/-- Theorem 11 (Sliding-Window Delta Sampler Reset Safety, Telescoping & Zero Historical Dilution):
+    For ANY cumulative counter samples `prev`, `cur`, `cur2`:
+    1. Counter reset safety (`cur ≤ prev → deltaMetric prev cur = 0`, zero underflow).
+    2. Lossless monotonic telescoping (`prev ≤ cur ≤ cur2 → delta(prev,cur) + delta(cur,cur2) = cur2 - prev`).
+    3. Zero historical dilution (`deltaMetric prev (prev + k) = k`, independent of historical `prev`). -/
+theorem delta_metrics_sampler_non_negative_telescoping_and_reset_safe
+    (prev cur cur2 k : Nat) :
+    (cur ≤ prev → deltaMetric prev cur = 0) ∧
+    (prev ≤ cur → cur ≤ cur2 → deltaMetric prev cur + deltaMetric cur cur2 = cur2 - prev) ∧
+    deltaMetric prev (prev + k) = k := by
+  dsimp only [deltaMetric]
+  refine ⟨?_, ?_, ?_⟩
+  · intro h; split <;> omega
+  · intro h1 h2; split <;> split <;> omega
+  · split <;> omega
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety
