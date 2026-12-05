@@ -144,7 +144,10 @@
             (error "Production kontinuum-serve did not drain cleanly on SIGTERM" label saw-ok? rc))))
        (else
         (lp (or saw-ok?
-                (and (str-find-substr line "SHUTDOWN_OK live_cow_slabs=0 dram_live_slabs=0") #t))))))))
+                (and (str-find-substr line "SHUTDOWN_OK")
+                     (str-find-substr line "live_cow_slabs=0")
+                     (str-find-substr line "dram_live_slabs=0")
+                     #t))))))))
 
 (def (run-production-serve-cluster-verify serve-bin mdir)
   (let* ((tmp-dir (string-append "/tmp/kont-prod-serve-"
@@ -188,6 +191,7 @@
              (ehost (open-ensemble-actor-host cdid ccap))
              (ahost (ensemble-host-actor-host ehost))
              (router (start-cluster-router! ensemble-host: ehost)))
+        (unwind-protect
         ;; 1. Live HTTP Dual-Plane Verification on real production `kontinuum-serve` processes!
         (let-values (((st-f-comp f-comp)
                       (http-json-call port3 "POST" "/v1/completions"
@@ -225,7 +229,10 @@
                   (cluster-call router ['register-worker "serve-audit-1" did1 h1 "audit" #t])
                   (cluster-call router ['register-worker "serve-audit-2" did2 h2 "audit" #t])
                   (cluster-call router ['register-worker "serve-fast-3"  did3 h3 "fast"  #f])
-                  (let* ((shard-configs
+                  (let* ((pre1 (alist-get (engine-actor-call h1 ['stats] timeout: 10.0) 'live-cow-slabs -1))
+                         (pre2 (alist-get (engine-actor-call h2 ['stats] timeout: 10.0) 'live-cow-slabs -1))
+                         (pre3 (alist-get (engine-actor-call h3 ['stats] timeout: 10.0) 'live-cow-slabs -1))
+                         (shard-configs
                           (list
                             (list 24 '(("sh0-prod-win" "delete" #f #f)))
                             (list 48 '(("sh1-b0" #f       "delete" #t)
@@ -255,8 +262,26 @@
                                  (equal? (alist-get race-res 'winner-node-id) "serve-audit-1")
                                  (fx= (alist-get race-res 'cancel-broadcasts-sent 0) 1)
                                  (fx>= (alist-get race-res 'cluster-epoch 0) 2)
-                                 (fx= l1 0) (fx= l2 0) (fx= l3 0))
+                                 ;; Exact zero leaked COW slabs across the race (preserves any warm Radix TTL blocks from Step 1 HTTP).
+                                 (fx= l1 pre1) (fx= l2 pre2) (fx= l3 pre3))
                       (error "Dual-Plane Production Serve Cluster production serve distributed race failed" race-res st1 st2 st3 cstats))
+                    ;; 2b. Live cross-process binary P/D Delta-KV handoff (serve-audit-1 -> serve-audit-2, Audit0ULP)
+                    (cluster-call router ['set-worker-role "serve-audit-1" 'prefill] timeout: 5.0)
+                    (cluster-call router ['set-worker-role "serve-audit-2" 'decode] timeout: 5.0)
+                    (cluster-call router ['set-worker-credit "serve-audit-1" 1024 4096 8 256] timeout: 5.0)
+                    (cluster-call router ['set-worker-credit "serve-audit-2" 1024 4096 8 256] timeout: 5.0)
+                    (cluster-call router ['set-worker-warm-blocks "serve-audit-2" '("b0" "b1" "b2")] timeout: 5.0)
+                    (let* ((pd-res (cluster-call router
+                                     ['pd-handoff "prod-pd-1" '("b0" "b1" "b2" "b3") '(32 128 1 4) '(32 128 1 4)
+                                       8 '() 0.5 65536 #t #t 10]
+                                     timeout: 15.0))
+                           (dk (alist-get pd-res 'delta-kv '())))
+                      (unless (and (eq? (alist-get pd-res 'status) 'ok)
+                                   (equal? (alist-get pd-res 'prefill-node) "serve-audit-1")
+                                   (equal? (alist-get pd-res 'decode-node) "serve-audit-2")
+                                   (fx= (alist-get dk 'missing-count -1) 1)
+                                   (eq? (alist-get pd-res 'all-conserved) #t))
+                        (error "Dual-Plane Production Serve Cluster cross-process P/D Delta-KV handoff failed" pd-res)))
 
                     ;; 3. Real OS SIGKILL on production `serve-audit-2` -> surviving `serve-audit-1` serves!
                     (kill (process-pid p2) SIGKILL)
@@ -295,10 +320,14 @@
                         " | sigkill_failover_epoch=" (alist-get cstats2 'cluster-epoch)
                         " | post_crash_node=" (alist-get post-crash 'node-id)
                         " | sigterm_clean_slabs=(0,0)"
+                        " | pd_delta_audit=1/4(conserved)"
                         " | winner_json=" (alist-get race-res 'winner-json))
-                      (exit 0))))))))))))
+                      (exit 0))))))))
+        ;; Ensure child GPU servers are always terminated on assertion failure.
+        (for-each (lambda (p) (with-catch void (lambda () (kill (process-pid p) SIGKILL))))
+                  (list p1 p2 p3)))))))
 
 (def (main . _args)
   (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
-        (srv  (or (getenv "KONTINUUM_SERVE_BIN" #f) "/private/tmp/wt-pr2-converge/.gerbil/bin/kontinuum-serve")))
+        (srv  (or (getenv "KONTINUUM_SERVE_BIN" #f) ".gerbil/bin/kontinuum-serve")))
     (run-production-serve-cluster-verify srv mdir)))
