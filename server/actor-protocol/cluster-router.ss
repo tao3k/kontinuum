@@ -14,10 +14,12 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
+        :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger
-        :tao3k/kontinuum/server/actor-protocol/cluster-placement)
+        :tao3k/kontinuum/server/actor-protocol/cluster-placement
+        :tao3k/kontinuum/server/actor-protocol/pd-handoff)
 
 (export proto:/kontinuum-cluster
         cluster-worker
@@ -32,6 +34,15 @@
         cluster-topic-directory
         cluster-affinity-directory
         cluster-affinity-lookup-fast
+        cluster-credit-ledger
+        cluster-takeover-tracker
+        cluster-set-worker-role!
+        cluster-set-worker-credit!
+        cluster-set-worker-warm-blocks!
+        select-pd-worker!
+        takeover-disconnected-node!
+        dispatch-pd-handoff!
+        cluster-pd-stats
         start-cluster-router!
         cluster-call
         cluster-call-async
@@ -306,6 +317,7 @@
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (cluster-install-takeover-hook! cs)
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
@@ -617,6 +629,51 @@
                                                (epoch . ,e.epoch) (warm-blocks . ,e.warm-blocks)))
                                            `((hit . #f)))))
                                   (serve))
+                                 ;; Wave D5 binary P/D handoff, 4D Stock credit backpressure & takeover verbs
+                                 ;; (`REQ-ANIP-2` data plane + `REQ-ANIP-6` + `REQ-ANIP-7`).
+                                 (['set-worker-role node-id role]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((r (cluster-set-worker-role! cs node-id role)))
+                                    (--> `((node-id . ,node-id) (role . ,r))))
+                                  (serve))
+                                 (['set-worker-credit node-id host-mb device-mb batch-slots kv-pages]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((ok? (cluster-set-worker-credit!
+                                               cs node-id (make-stock-4d host-mb device-mb batch-slots kv-pages))))
+                                    (--> `((node-id . ,node-id) (updated . ,ok?))))
+                                  (serve))
+                                 (['set-worker-warm-blocks node-id block-hashes]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((n (cluster-set-worker-warm-blocks!
+                                             cs node-id (if (list? block-hashes) block-hashes '()))))
+                                    (--> `((node-id . ,node-id) (warm-blocks . ,n))))
+                                  (serve))
+                                 (['pd-handoff req-id prompt-hashes need-prefill need-decode max-toks
+                                   expert-ids cold-expert-ms bytes-per-block require-0ulp? auto-hibernate? priority]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name (list 'kont-cpd req-id)
+                                      (lambda ()
+                                        (let ((res (dispatch-pd-handoff!
+                                                     cs req-id
+                                                     (if (list? prompt-hashes) prompt-hashes '())
+                                                     need-prefill need-decode max-toks
+                                                     expert-ids: (if (list? expert-ids) expert-ids '())
+                                                     cold-expert-ms: (exact->inexact cold-expert-ms)
+                                                     bytes-per-block: bytes-per-block
+                                                     require-0ulp?: (and require-0ulp? #t)
+                                                     auto-hibernate?: (and auto-hibernate? #t)
+                                                     priority: priority)))
+                                          (send-reply! res in-reply)))))
+                                  (serve))
+                                 (['credit-stats]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (--> (cluster-pd-stats cs))
+                                  (serve))
+                                 (['trigger-takeover dead-node-id require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (--> (takeover-disconnected-node! cs dead-node-id require-0ulp?: (and require-0ulp? #t)))
+                                  (serve))
                                  (['cluster-stats]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let* ((ws (do-with-lock (cluster-state-mu cs) (cluster-state-workers cs)))
@@ -645,6 +702,7 @@
                                            (cross-node-reclaims . ,(atomic-fxbox-ref (cluster-state-reclaims-b cs) (memory-order acquire)))
                                            (rpc-calls . ,(atomic-fxbox-ref (cluster-state-rpc-calls-b cs) (memory-order acquire)))
                                            (topic-directory . ,(topic-directory-stats (cluster-topic-directory cs)))
+                                           (pd-credit . ,(cluster-pd-stats cs))
                                            (workers . ,wstats))))
                                   (serve))
                                  ('stop

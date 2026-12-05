@@ -23,6 +23,7 @@
         find-worker-by-id
         find-worker-by-did
         bump-cluster-epoch-locked!
+        cluster-set-worker-down-hook!
         mark-worker-down!
         select-least-inflight
         select-worker-for-request!
@@ -151,17 +152,33 @@
           (affinity-advance-epoch! (:- (cdr raw) affinity-directory) new-ep dead-node-id)))
       new-ep)))
 
+;; Per-`cluster-state` disconnect hook invoked OUTSIDE `s.mu` whenever a healthy
+;; worker transitions `1 -> 0` (wired to `TimeoutHomeTakeover` in `pd-handoff.ss`).
+(def %cluster-down-hook-ct (new-eq-concurrent-table 32))
+
+(def (cluster-set-worker-down-hook! (cs : cluster-state) hook) => :void
+  (let ((b (eq-ct-get-or-create! %cluster-down-hook-ct cs (lambda () (box #f)))))
+    (set-box! b hook)))
+
 (def (mark-worker-down! (cs : cluster-state) (node-id-or-did : :string))
   => :fixnum
   (using (s cs :- cluster-state)
-    (do-with-lock s.mu
-      (let ((w (or (find-worker-by-id s.workers node-id-or-did)
-                   (find-worker-by-did s.workers node-id-or-did))))
-        (if (and w (fx= (atomic-fxbox-swap! (cluster-worker-healthy-b w) 0 (memory-order acquire-release)) 1))
-          (begin
-            (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed))
-            (bump-cluster-epoch-locked! s (cluster-worker-node-id w)))
-          (atomic-fxbox-ref s.epoch-b (memory-order acquire)))))))
+    (let-values (((new-ep went-down-id)
+                  (do-with-lock s.mu
+                    (let ((w (or (find-worker-by-id s.workers node-id-or-did)
+                                 (find-worker-by-did s.workers node-id-or-did))))
+                      (if (and w (fx= (atomic-fxbox-swap! (cluster-worker-healthy-b w) 0 (memory-order acquire-release)) 1))
+                        (begin
+                          (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed))
+                          (values (bump-cluster-epoch-locked! s (cluster-worker-node-id w))
+                                  (cluster-worker-node-id w)))
+                        (values (atomic-fxbox-ref s.epoch-b (memory-order acquire)) #f))))))
+      (when went-down-id
+        (let* ((b (eq-ct-ref %cluster-down-hook-ct cs))
+               (hook (and (box? b) (unbox b))))
+          (when (procedure? hook)
+            (with-catch void (lambda () (hook cs went-down-id new-ep))))))
+      new-ep)))
 
 (def (select-least-inflight (candidates : :list))
   (let lp ((best (car candidates))

@@ -14,6 +14,7 @@
         "./micro-stream.ss"
         "./topic-directory.ss"
         "./race-coordinator.ss"
+        "./credit-stock.ss"
         "./prompt-compiler.ss"
         "./nursery.ss")
 (export (import: "./atomic.ss")
@@ -24,5 +25,6 @@
         (import: "./micro-stream.ss")
         (import: "./topic-directory.ss")
         (import: "./race-coordinator.ss")
+        (import: "./credit-stock.ss")
         (import: "./prompt-compiler.ss")
         (import: "./nursery.ss"))

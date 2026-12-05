@@ -397,6 +397,26 @@
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (--> (registry-watches-fact? (default-continuation-registry) key))
                                    (serve))
+                                  ;; Wave D5 binary P/D disaggregated prefill/decode handoff verbs (`REQ-ANIP-2/6`).
+                                  (['pd-prefill req-id prompt-hashes desc]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (--> `((status . prefilled)
+                                          (req-id . ,req-id)
+                                          (blocks . ,(if (list? prompt-hashes) (length prompt-hashes) 0))
+                                          (linear-mode . ,s.linear-mode)
+                                          (linear-0ulp . ,s.linear-0ulp?)
+                                          (descriptor . ,desc)))
+                                   (serve))
+                                  (['pd-decode req-id desc missing-blocks max-toks]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (--> `((status . decoded)
+                                          (req-id . ,req-id)
+                                          (received-delta-blocks . ,(if (list? missing-blocks) (length missing-blocks) 0))
+                                          (max-toks . ,max-toks)
+                                          (linear-mode . ,s.linear-mode)
+                                          (linear-0ulp . ,s.linear-0ulp?)
+                                          (descriptor . ,desc)))
+                                   (serve))
                                   ('stop
                                    (--> 'stopped)))))))
                      (if eff-host
