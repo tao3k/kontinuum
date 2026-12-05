@@ -256,6 +256,17 @@ static void encode_residual_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffe
     kont_metal_encode_residual_rmsnorm_enc(rt, ensure_enc(cb, enc_ptr), bufX, bufAdd, bufW, w_off, bufY, B, H, eps);
 }
 
+static void encode_copy_k_to_v(id<MTLCommandBuffer> cb,
+                               id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                               kont_metal_ctx_t *mc, uint32_t B, uint32_t kv_dim_l) {
+    flush_enc(enc_ptr);
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    [blit copyFromBuffer:mc->buf_K sourceOffset:0
+                toBuffer:mc->buf_V destinationOffset:0
+                    size:(size_t)B * kv_dim_l * sizeof(float)];
+    [blit endEncoding];
+}
+
 typedef struct {
     kont_metal_runtime_t        *rt;
     kont_metal_ctx_t            *mc;
@@ -284,10 +295,22 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
     const int32_t deterministic_gemm = vc->deterministic_gemm;
     if (gop < 0) return KONT_PLAN_VM_CONT;
 
+    const uint32_t hd_l     = kont_model_layer_head_dim(m, l);
+    const uint32_t q_dim_l  = kont_model_layer_q_dim(m, l);
+    const uint32_t kv_dim_l = kont_model_layer_kv_dim(m, l);
+    const uint32_t k_eq_v_l = kont_model_layer_k_eq_v(m, l);
+    const uint32_t swa_l    = kont_model_layer_swa_window(m, l);
+    const float    r_theta_l = kont_model_layer_rope_theta(m, l);
+    const uint32_t r_dim_l  = kont_model_layer_rope_dim(m, l);
+    const int hetero_slab = (m->global_head_dim > 0u && m->layer_slab_offsets != NULL);
+    const NSUInteger layer_slab_off = hetero_slab ? (NSUInteger)m->layer_slab_offsets[l] : 0u;
+    const uint32_t rp_layer = hetero_slab ? 0u : l;
+
     host_rope_params_t rp = {
-        B, H, KV, spec->n_heads, spec->n_kv_heads, spec->head_dim,
-        l, spec->tokens_per_block, vc->block_stride_elems, mc->max_blocks_per_seq,
-        spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u, m->rope_theta, m->rope_dim
+        B, q_dim_l, kv_dim_l, spec->n_heads, spec->n_kv_heads, hd_l,
+        rp_layer, spec->tokens_per_block, vc->block_stride_elems, mc->max_blocks_per_seq,
+        spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u,
+        r_theta_l, r_dim_l, swa_l, k_eq_v_l
     };
 
     switch (gop) {
@@ -297,6 +320,16 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         }
         break;
     case KONT_GRAPH_OP_QKV_PROJ: {
+        if (q_dim_l != H || kv_dim_l != KV || k_eq_v_l) {
+            encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, q_dim_l, H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, kv_dim_l, H, deterministic_gemm);
+            if (k_eq_v_l) {
+                encode_copy_k_to_v(cb, vc->active_enc, mc, B, kv_dim_l);
+            } else {
+                encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, kv_dim_l, H, deterministic_gemm);
+            }
+            break;
+        }
         const int qkv_q2t = (ml->wq_dt == KONT_DTYPE_PTQ1_0 &&
                              kont_metal_q2t_lookup_off(mc, ml->wq, ml->wq_off, H, H, NULL) != nil);
         if (ml->wq_dt == KONT_DTYPE_PTQ1_0) {
@@ -349,36 +382,47 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         break;
     }
     case KONT_GRAPH_OP_Q_PROJ:
-        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H, H, deterministic_gemm);
+        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, q_dim_l, H, deterministic_gemm);
         break;
     case KONT_GRAPH_OP_K_PROJ:
-        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
+        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, kv_dim_l, H, deterministic_gemm);
         break;
     case KONT_GRAPH_OP_V_PROJ:
-        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
+        if (k_eq_v_l) {
+            encode_copy_k_to_v(cb, vc->active_enc, mc, B, kv_dim_l);
+        } else {
+            encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, kv_dim_l, H, deterministic_gemm);
+        }
         break;
     case KONT_GRAPH_OP_QK_NORM:
         if (ml->q_norm && ml->k_norm) {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, vc->active_enc);
-            kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_Q, ml->q_norm, ml->q_norm_off, B, spec->n_heads, spec->head_dim, m->rms_eps);
-            kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_K, ml->k_norm, ml->k_norm_off, B, spec->n_kv_heads, spec->head_dim, m->rms_eps);
+            kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_Q, ml->q_norm, ml->q_norm_off, B, spec->n_heads, hd_l, m->rms_eps);
+            kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_K, ml->k_norm, ml->k_norm_off, B, spec->n_kv_heads, hd_l, m->rms_eps);
+        }
+        if (ml->v_norm != nil) {
+            id<MTLComputeCommandEncoder> enc = ensure_enc(cb, vc->active_enc);
+            kont_metal_encode_head_rmsnorm_off(rt, enc, mc->buf_V, ml->v_norm, ml->v_norm_off, B, spec->n_kv_heads, hd_l, m->rms_eps);
         }
         break;
     case KONT_GRAPH_OP_ROPE_SCATTER:
         kont_metal_encode_rope_scatter_at(rt, mc, vc->slot, ensure_enc(cb, vc->active_enc),
-                                          ml, &rp, 0u, H, vc->use_f16_kv, vc->use_q8_kv);
+                                          ml, &rp, layer_slab_off, q_dim_l, vc->use_f16_kv, vc->use_q8_kv);
         if (!vc->eff_logits && !vc->exit_save_x && l + 1u == spec->n_layers)
             return KONT_PLAN_VM_LAYER_DONE;
         break;
     case KONT_GRAPH_OP_GQA_ATTN:
         kont_metal_encode_gqa_attention_at(rt, mc, vc->slot, ensure_enc(cb, vc->active_enc),
-                                           &rp, 0u, vc->use_f16_kv, vc->use_q8_kv,
+                                           &rp, layer_slab_off, vc->use_f16_kv, vc->use_q8_kv,
                                            vc->use_lineage_gqa, vc->lineage_plan);
         break;
     case KONT_GRAPH_OP_O_PROJ:
-        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wo, ml->wo_off, mc->buf_XB2, ml->wo_dt, ml->wo_scale_off, B, H, H, deterministic_gemm);
+        encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->wo, ml->wo_off, mc->buf_XB2, ml->wo_dt, ml->wo_scale_off, B, H, q_dim_l, deterministic_gemm);
         break;
     case KONT_GRAPH_OP_RESIDUAL_RMS_FFN:
+        if (ml->post_att_norm != nil) {
+            encode_rmsnorm(rt, cb, vc->active_enc, mc->buf_XB2, ml->post_att_norm, ml->post_att_norm_off, mc->buf_XB2, B, H, m->rms_eps);
+        }
         encode_residual_rmsnorm(rt, cb, vc->active_enc, mc->buf_X, mc->buf_XB2, ml->rms_ffn, ml->rms_ffn_off, mc->buf_XB, B, H, m->rms_eps);
         break;
     case KONT_GRAPH_OP_SPARSE_MOE_FFN:
@@ -389,11 +433,16 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         }
         break;
     case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
-        const int ffn_q2t = (ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
+        const int is_geglu = (m->ffn_act_kind == (uint32_t)KONT_ACT_GEGLU_TANH);
+        const int ffn_q2t = (!is_geglu && ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
                              (kont_metal_q2t_lookup_off(mc, ml->w_gate, ml->w_gate_off, F, H, NULL) != nil ||
                               kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) ||
                               kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)));
-        if (ffn_q2t &&
+        if (is_geglu) {
+            encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->w_gate, ml->w_gate_off, mc->buf_HB,  ml->w_gate_dt, ml->w_gate_scale_off, B, F, H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, vc->active_enc, mc->buf_XB, ml->w_up,   ml->w_up_off,   mc->buf_HB2, ml->w_up_dt,   ml->w_up_scale_off,   B, F, H, deterministic_gemm);
+            kont_metal_encode_elemwise_buf2(ensure_enc(cb, vc->active_enc), rt->pso_geglu, mc->buf_HB, mc->buf_HB2, vc->bf_len);
+        } else if (ffn_q2t &&
             kont_metal_q2t_encode_fused_swiglu_off(rt, mc, ensure_enc(cb, vc->active_enc),
                                                    mc->buf_XB, ml->w_gate, ml->w_gate_off,
                                                    ml->w_up, ml->w_up_off, mc->buf_HB,
@@ -426,12 +475,17 @@ static int32_t metal_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
     case KONT_GRAPH_OP_RESIDUAL_ADD:
         if (spec->ffn_kind == KONT_FFN_SPARSE_MOE && mc->mla_moe_ext) {
             /* Fused inside KONT_GRAPH_OP_SPARSE_MOE_FFN. */
-        } else if (!is_last_layer) {
-            encode_residual_rmsnorm(rt, cb, vc->active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->layers[l + 1u].rms_att_off, mc->buf_XB, B, H, m->rms_eps);
-        } else if (vc->exit_logits && vc->eff_logits) {
-            encode_residual_rmsnorm(rt, cb, vc->active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->rms_final_off, mc->buf_XB, B, H, m->rms_eps);
         } else {
-            kont_metal_encode_elemwise_buf2(ensure_enc(cb, vc->active_enc), rt->pso_residual_add, mc->buf_X, mc->buf_XB2, vc->bh_len);
+            if (ml->post_ffn_norm != nil) {
+                encode_rmsnorm(rt, cb, vc->active_enc, mc->buf_XB2, ml->post_ffn_norm, ml->post_ffn_norm_off, mc->buf_XB2, B, H, m->rms_eps);
+            }
+            if (!is_last_layer) {
+                encode_residual_rmsnorm(rt, cb, vc->active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->layers[l + 1u].rms_att_off, mc->buf_XB, B, H, m->rms_eps);
+            } else if (vc->exit_logits && vc->eff_logits) {
+                encode_residual_rmsnorm(rt, cb, vc->active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->rms_final_off, mc->buf_XB, B, H, m->rms_eps);
+            } else {
+                kont_metal_encode_elemwise_buf2(ensure_enc(cb, vc->active_enc), rt->pso_residual_add, mc->buf_X, mc->buf_XB2, vc->bh_len);
+            }
         }
         break;
     default:

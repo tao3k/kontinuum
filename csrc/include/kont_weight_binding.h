@@ -37,6 +37,8 @@ extern "C" {
 #define KONT_WBT_META_FORCE_Q_GATE    (1u << 2)
 #define KONT_WBT_META_EXPLICIT_ROPE   (1u << 3)
 #define KONT_WBT_META_EXPLICIT_SSM_QS (1u << 4)
+#define KONT_WBT_META_FFN_GEGLU       (1u << 5)
+#define KONT_WBT_META_ATTN_K_EQ_V     (1u << 6)
 
 /* Canonical closed weight-role vocabulary covering all `kont_model_t` slots. */
 typedef enum {
@@ -117,7 +119,11 @@ typedef enum {
     KONT_WROLE_PLE_PROJ        = 64u,
     /* Gated MoE shared-expert scalar gate */
     KONT_WROLE_MOE_SH_GATE_SC  = 65u,
-    KONT_WROLE_COUNT           = 66u
+    /* Optional 4-RMSNorm sandwich & per-head V-RMSNorm */
+    KONT_WROLE_POST_ATTN_NORM  = 66u,
+    KONT_WROLE_POST_FFN_NORM   = 67u,
+    KONT_WROLE_ATTN_V_NORM     = 68u,
+    KONT_WROLE_COUNT           = 69u
 } kont_weight_role_id_t;
 
 /* Layer applicability filter attached to each binding entry. */

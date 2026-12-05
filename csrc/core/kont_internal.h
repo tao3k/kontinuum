@@ -207,6 +207,9 @@ typedef struct {
     float *rms_ffn;
     float *q_norm;  /* Optional per-head QK-RMSNorm (Qwen3), length = head_dim */
     float *k_norm;  /* Optional per-head QK-RMSNorm (Qwen3), length = head_dim */
+    float *v_norm;        /* Optional per-head V-RMSNorm, length = layer head_dim */
+    float *post_att_norm; /* Optional post-attention RMSNorm [H] */
+    float *post_ffn_norm; /* Optional post-FFN RMSNorm [H] */
     float *bq;
     float *bk;
     float *bv;
@@ -352,6 +355,13 @@ struct kont_model {
     uint32_t rope_neox;
     float    rms_eps;
     float    rope_theta;
+    uint32_t ffn_act_kind;
+    uint32_t sliding_window;
+    uint32_t global_head_dim;
+    uint32_t attention_k_eq_v;
+    float    global_rope_theta;
+    uint32_t global_rope_dim;
+    uint8_t *layer_attn_flags;
     char     arch_name[32];       /* "qwen2", "qwen3", "llama", "deepseek2", etc. */
     char     model_name[128];     /* Path-rename-invariant metadata model ID (ADR-0021, Lean Thm 103) */
     char    *source_path;         /* Optional container file path (for content-addressed .q2t mmap sidecar) */
@@ -618,6 +628,20 @@ static inline uint32_t kont_model_q_dim(const kont_model_t *m) {
 static inline uint32_t kont_model_ssm_n_k_heads(const kont_model_t *m) {
     return (m && m->ssm_n_k_heads > 0u) ? m->ssm_n_k_heads : (m ? m->ssm_n_heads : 0u);
 }
+
+uint32_t kont_model_layer_head_dim(const kont_model_t *m, uint32_t layer);
+uint32_t kont_model_layer_q_dim(const kont_model_t *m, uint32_t layer);
+uint32_t kont_model_layer_kv_dim(const kont_model_t *m, uint32_t layer);
+uint32_t kont_model_max_head_dim(const kont_model_t *m);
+uint32_t kont_model_max_q_dim(const kont_model_t *m);
+uint32_t kont_model_max_kv_dim(const kont_model_t *m);
+uint32_t kont_model_layer_swa_window(const kont_model_t *m, uint32_t layer);
+uint32_t kont_model_layer_k_eq_v(const kont_model_t *m, uint32_t layer);
+float    kont_model_layer_rope_theta(const kont_model_t *m, uint32_t layer);
+uint32_t kont_model_layer_rope_dim(const kont_model_t *m, uint32_t layer);
+int      kont_model_recompute_gqa_slab_layout(kont_model_t *m);
+void     kont_model_free_ext_fields(kont_model_t *m);
+void     kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n);
 
 kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
                                      uint32_t n_heads, uint32_t n_kv_heads,

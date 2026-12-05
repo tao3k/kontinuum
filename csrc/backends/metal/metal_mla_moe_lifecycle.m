@@ -89,24 +89,24 @@ int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext) {
                 err ? [[err localizedDescription] UTF8String] : "unknown");
         return 0;
     }
-    id<MTLComputePipelineState> __strong *scalar_slots[11] = {
+    id<MTLComputePipelineState> __strong *scalar_slots[12] = {
         &ext->pso_dense_f32_1sg_8x16, &ext->pso_dense_f32_32x64,
         &ext->pso_dense_q4_f32_1sg_8x16, &ext->pso_dense_q4_f32_32x64,
         &ext->pso_mla_q_rope_inplace, &ext->pso_mla_norm_rope_scatter,
         &ext->pso_mla_absorbed_attn_split8, &ext->pso_moe_router_select_topk,
         &ext->pso_moe_build_group_plan, &ext->pso_moe_canonical_reduce,
-        &ext->pso_moe_canonical_reduce_rmsnorm
+        &ext->pso_moe_canonical_reduce_rmsnorm, &ext->pso_moe_canonical_reduce_store
     };
-    static NSString *const scalar_names[11] = {
+    static NSString *const scalar_names[12] = {
         @"kont_msl_mla_dense_f32_1sg_8x16", @"kont_msl_mla_dense_f32_32x64",
         @"kont_msl_mla_dense_q4_f32_1sg_8x16", @"kont_msl_mla_dense_q4_f32_32x64",
         @"kont_msl_mla_q_rope_inplace_0ulp", @"kont_msl_mla_norm_rope_scatter_0ulp",
         @"kont_msl_mla_absorbed_attn_split8_0ulp", @"kont_msl_moe_router_select_topk_0ulp",
         @"kont_msl_moe_build_group_plan", @"kont_msl_moe_canonical_reduce_0ulp",
-        @"kont_msl_moe_canonical_reduce_rmsnorm_0ulp"
+        @"kont_msl_moe_canonical_reduce_rmsnorm_0ulp", @"kont_msl_moe_canonical_reduce_store_0ulp"
     };
     int ok = 1;
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 12; ++i) {
         *scalar_slots[i] = kont_metal_compile_pso(dev, lib, scalar_names[i]);
         if (!*scalar_slots[i]) ok = 0;
     }
@@ -278,6 +278,7 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
     }
     ext->pso_moe_canonical_reduce = nil;
     ext->pso_moe_canonical_reduce_rmsnorm = nil;
+    ext->pso_moe_canonical_reduce_store = nil;
     ext->buf_mla_q = nil; ext->buf_mla_ckv = nil; ext->buf_mla_kpe = nil;
     ext->buf_mla_lat = nil; ext->buf_mla_qabs = nil; ext->buf_mla_olat = nil;
     ext->buf_mla_sg_olat = nil; ext->buf_mla_blk_scores = nil; ext->buf_mla_blk_sel = nil;

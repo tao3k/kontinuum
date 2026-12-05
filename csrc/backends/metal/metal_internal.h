@@ -163,6 +163,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_lineage_q8_cow4_d64;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
+    id<MTLComputePipelineState> pso_geglu;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_8x32;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_16x32;
@@ -310,6 +311,8 @@ typedef struct {
              block_stride_elems, max_blocks_per_seq, has_bias, rope_neox;
     float    rope_theta;
     uint32_t rope_dim;
+    uint32_t swa_window;
+    uint32_t k_eq_v;
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
 typedef struct { uint32_t K; uint32_t H; } host_gather_rows_params_t;
@@ -353,6 +356,9 @@ typedef struct {
     id<MTLBuffer> rms_att;
     id<MTLBuffer> q_norm;
     id<MTLBuffer> k_norm;
+    id<MTLBuffer> v_norm;
+    id<MTLBuffer> post_att_norm;
+    id<MTLBuffer> post_ffn_norm;
     id<MTLBuffer> wq;
     id<MTLBuffer> wk;
     id<MTLBuffer> wv;
@@ -382,6 +388,9 @@ typedef struct {
     uint64_t      rms_att_off;
     uint64_t      q_norm_off;
     uint64_t      k_norm_off;
+    uint64_t      v_norm_off;
+    uint64_t      post_att_norm_off;
+    uint64_t      post_ffn_norm_off;
     uint64_t      wq_off;
     uint64_t      wk_off;
     uint64_t      wv_off;

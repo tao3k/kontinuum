@@ -153,14 +153,13 @@
 (def qwen4-moe-serve-and-reasoning-e2e-test
   (test-suite "ADR-0073 Phase 7 Track 3: Qwen4-MoE Vertical Serve + Reasoning E2E"
 
-    (test-case "1. Modular POO Profiles.inference Qwen4-MoE + Speculation Policy Derivation"
+    (test-case "1. Modular Profiles Qwen4-MoE + Speculation Policy Derivation"
       (check (.has? Profiles inference) => #t)
       (check (.has? Profiles inference-profiles) => #f)
-      (let* ((inf   (.get Profiles inference))
-             (q4    (.get inf Qwen4MoeModelProfile.))
-             (q4mx  (.get inf Qwen4MoeMxfp4ModelProfile.))
-             (q4ptq (.get inf Qwen4MoePtq1ModelProfile.))
-             (q4sp  (.get inf Qwen4MoeSpecProfile.))
+      (let* ((q4    Qwen4MoeModelProfile.)
+             (q4mx  Qwen4MoeMxfp4ModelProfile.)
+             (q4ptq Qwen4MoePtq1ModelProfile.)
+             (q4sp  Qwen4MoeSpecProfile.)
              (low-m (.call q4 .lower))
              (low-s (.call q4sp .lower))
              (derived (derive-spec-policy-from-geometry
@@ -359,9 +358,8 @@
              (inc-usage? (eq? (json-get (json-get req-obj "stream_options") "include_usage") #t))
              (stops (parse-stop-sequences req-obj))
              (prompt (format-chat-prompt (json-get req-obj "messages") #f "qwen3"))
-             (inf (.get Profiles inference))
-             (q4  (.get inf Qwen4MoeModelProfile.))
-             (q4sp (.get inf Qwen4MoeSpecProfile.))
+             (q4   Qwen4MoeModelProfile.)
+             (q4sp Qwen4MoeSpecProfile.)
              (req-id "chatcmpl-qwen4-moe-sse-e2e")
              (pieces '#("<think>" "Checking qwen4_moe route: " "fact(q4_moe, routed_ok, true)"
                         "</think>" "Qwen4-35B-A3B" " GGUF" " verified." "<|im_end|>"))

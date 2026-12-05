@@ -389,9 +389,13 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
         kont_cpu_gemm_nt_weight_slice(h1, x_grp, lw->moe_w_gate, &lw->wt_moe_gate, e * F, cnt, F, H);
         kont_cpu_gemm_nt_weight_slice(h2, x_grp, lw->moe_w_up,   &lw->wt_moe_up,   e * F, cnt, F, H);
         size_t total_f = (size_t)cnt * F;
-        for (size_t i = 0u; i < total_f; ++i) {
-            float g = h1[i];
-            h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+            kont_cpu_geglu_inplace_f32(h1, h2, total_f);
+        } else {
+            for (size_t i = 0u; i < total_f; ++i) {
+                float g = h1[i];
+                h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+            }
         }
         kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_w_down, &lw->wt_moe_down, e * H, cnt, H, F);
         for (uint32_t i = 0u; i < cnt; ++i) {
@@ -418,9 +422,13 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
         kont_cpu_gemm_nt_weight_slice(h1, X_in, lw->moe_sh_gate, &lw->wt_moe_sh_gate, 0u, B, SF, H);
         kont_cpu_gemm_nt_weight_slice(h2, X_in, lw->moe_sh_up,   &lw->wt_moe_sh_up,   0u, B, SF, H);
         size_t total_sf = (size_t)B * SF;
-        for (size_t i = 0u; i < total_sf; ++i) {
-            float g = h1[i];
-            h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+            kont_cpu_geglu_inplace_f32(h1, h2, total_sf);
+        } else {
+            for (size_t i = 0u; i < total_sf; ++i) {
+                float g = h1[i];
+                h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+            }
         }
         kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_sh_down, &lw->wt_moe_sh_down, 0u, B, H, SF);
         mla_add_inplace_f32(Y_out, exp_y, (size_t)B * H);
@@ -460,6 +468,12 @@ static int32_t cpu_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
     const uint32_t d_np = vc->d_np, d_rp = vc->d_rp, d_v = vc->d_v, q_hd = vc->q_hd, F = vc->F;
 
     if (op && op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_NEXT) {
+        if (lw->post_ffn_norm) {
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_det_rmsnorm_f32(bc->XB2 + (size_t)b * H, lw->post_ffn_norm,
+                                         bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
         if (!is_last_layer) {
             const float *next_rms = m->layers[l + 1u].rms_att;
@@ -543,6 +557,12 @@ static int32_t cpu_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
         kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
         break;
     case KONT_GRAPH_OP_RESIDUAL_RMS_FFN:
+        if (lw->post_att_norm) {
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_det_rmsnorm_f32(bc->XB2 + (size_t)b * H, lw->post_att_norm,
+                                         bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
         for (uint32_t b = 0u; b < B; ++b) {
             kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
@@ -557,13 +577,23 @@ static int32_t cpu_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
     case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
         kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
         kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
-        for (size_t i = 0u; i < (size_t)B * F; ++i) {
-            float g = bc->HB[i];
-            bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+            kont_cpu_geglu_inplace_f32(bc->HB, bc->HB2, (size_t)B * F);
+        } else {
+            for (size_t i = 0u; i < (size_t)B * F; ++i) {
+                float g = bc->HB[i];
+                bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+            }
         }
         kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
         break;
     case KONT_GRAPH_OP_RESIDUAL_ADD:
+        if (lw->post_ffn_norm) {
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_det_rmsnorm_f32(bc->XB2 + (size_t)b * H, lw->post_ffn_norm,
+                                         bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
         break;
     default:

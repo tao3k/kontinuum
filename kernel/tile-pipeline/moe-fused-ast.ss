@@ -9,11 +9,12 @@
 ;;;   concatenated after Domain D (`shaders_dequant_traits.gen.h`) and
 ;;;   `mla-moe-ast.ss` (`shaders_mla_moe.gen.h`):
 ;;;     - Structs: `MoeGroupedFusedSwigluParams`, `MoeReduceRmsParams`
-;;;     - 4 kernel families (31 entry points):
+;;;     - 5 kernel families (32 entry points):
 ;;;         1. `kont_msl_moe_grouped_fused_swiglu_8x8_<dt>` (10 weight dtypes)
 ;;;         2. `kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_<dt>` (10 weight dtypes)
 ;;;         3. `kont_msl_moe_grouped_amx_8x64_<dt>` (10 weight dtypes)
 ;;;         4. `kont_msl_moe_canonical_reduce_rmsnorm_0ulp`
+;;;         5. `kont_msl_moe_canonical_reduce_store_0ulp`
 ;;;
 ;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
@@ -29,6 +30,7 @@
         stage-msl-moe-grouped-gate-up-swiglu-amx-8x64
         stage-msl-moe-grouped-amx-8x64
         stage-msl-moe-canonical-reduce-rmsnorm-0ulp
+        stage-msl-moe-canonical-reduce-store-0ulp
         moe-fused-bundle-entries)
 
 (def +mf-10dt-loaders+
@@ -398,6 +400,31 @@
           ((set! v (ref X_inout (+ base (call ulong h))))))
         (set! (ref XB_out (+ base (call ulong h))) (* (* v inv_rms) (ref rms_w h)))))))
 
+;;; =========================================================================
+;;; 5. Canonical Ascending Rank-Order MoE Reduction Store (0-ULP, Overwrite)
+;;; =========================================================================
+
+(def (stage-msl-moe-canonical-reduce-store-0ulp (dim : :fixnum := 4096)) => staged-msl-kernel
+  (%mf-finalize "moe_canonical_reduce_store_0ulp" "kont_msl_moe_canonical_reduce_store_0ulp" dim
+    '()
+    '(((device const float*) moe_out_bk (buffer 0))
+      ((device const float*) top_w (buffer 1))
+      ((device const float*) sh_out (buffer 2))
+      ((device float*) Y_out (buffer 3))
+      ((constant MoeRouterParams&) p (buffer 4))
+      (uint2 gid thread_position_in_grid))
+    (gpu-dsl-stmts #f
+      (decl uint h (field gid x))
+      (decl uint b (field gid y))
+      (when (or (>= h (field p H)) (>= b (field p B))) (return))
+      (decl float y 0.0)
+      (for (decl uint k 0) (< k (field p K)) (++ k)
+        (decl ulong bk (+ (* (call ulong b) (call ulong (field p K))) (call ulong k)))
+        (+= y (* (ref top_w bk) (ref moe_out_bk (+ (* bk (call ulong (field p H))) (call ulong h))))))
+      (when (> (field p F_sh) 0)
+        (+= y (ref sh_out (+ (* (call ulong b) (call ulong (field p H))) (call ulong h)))))
+      (set! (ref Y_out (+ (* (call ulong b) (call ulong (field p H))) (call ulong h))) y))))
+
 (def (moe-fused-bundle-entries)
   (append
     (map (lambda (entry)
@@ -413,4 +440,5 @@
              (cons k (staged-msl-kernel-fn-name k))))
          +mf-10dt-loaders+)
     (list
-      (cons (stage-msl-moe-canonical-reduce-rmsnorm-0ulp) "kont_msl_moe_canonical_reduce_rmsnorm_0ulp"))))
+      (cons (stage-msl-moe-canonical-reduce-rmsnorm-0ulp) "kont_msl_moe_canonical_reduce_rmsnorm_0ulp")
+      (cons (stage-msl-moe-canonical-reduce-store-0ulp)   "kont_msl_moe_canonical_reduce_store_0ulp"))))

@@ -19,8 +19,8 @@ typedef struct {
     const kont_model_t      *m;
     kont_batch_ctx_t        *bc;
     const kont_model_spec_t *spec;
-    uint32_t                 B, H, KV, F;
-    uint32_t                 kv_dt, kv_groups, rope_neox;
+    uint32_t                 B, H, F;
+    uint32_t                 kv_dt, rope_neox;
     int32_t                  deterministic_gemm;
     int32_t                  compute_logits;
     int                      next_rms_prefused;
@@ -32,9 +32,22 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
     kont_batch_ctx_t *bc = vc->bc;
     const kont_model_spec_t *spec = vc->spec;
     const kont_layer_weights_t *lw = &m->layers[l];
-    const uint32_t B = vc->B, H = vc->H, KV = vc->KV, F = vc->F;
+    const uint32_t B = vc->B, H = vc->H, F = vc->F;
+    const uint32_t hd_l        = kont_model_layer_head_dim(m, l);
+    const uint32_t q_dim_l     = kont_model_layer_q_dim(m, l);
+    const uint32_t kv_dim_l    = kont_model_layer_kv_dim(m, l);
+    const uint32_t kv_groups_l = kv_dim_l >> 5u;
+    const uint32_t k_eq_v      = kont_model_layer_k_eq_v(m, l);
+    const float    r_theta     = kont_model_layer_rope_theta(m, l);
+    const uint32_t r_dim       = kont_model_layer_rope_dim(m, l);
 
     if (op && op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_NEXT) {
+        if (lw->post_ffn_norm) {
+            for (uint32_t b = 0; b < B; ++b) {
+                deterministic_rmsnorm_row_f32(bc->XB2 + (size_t)b * H, lw->post_ffn_norm,
+                                              bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
         if (!is_last_layer) {
             const float *next_rms = m->layers[l + 1u].rms_att;
@@ -62,59 +75,80 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
         break;
     case KONT_GRAPH_OP_QKV_PROJ:
         vc->next_rms_prefused = 0;
-        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, H,  H, vc->deterministic_gemm);
-        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, KV, H, vc->deterministic_gemm);
-        cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, KV, H, vc->deterministic_gemm);
-        if (spec->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, q_dim_l,  H, vc->deterministic_gemm);
+        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, kv_dim_l, H, vc->deterministic_gemm);
+        if (k_eq_v) {
+            memcpy(bc->V, bc->K, (size_t)B * kv_dim_l * sizeof(float));
+        } else {
+            cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, kv_dim_l, H, vc->deterministic_gemm);
+        }
+        if (spec->has_qkv_bias && lw->bq && lw->bk) {
             for (uint32_t b = 0; b < B; ++b) {
-                float *qb = bc->Q + (size_t)b * H;
-                float *kb = bc->K + (size_t)b * KV;
-                float *vb = bc->V + (size_t)b * KV;
-                for (uint32_t i = 0; i < H;  ++i) qb[i] += lw->bq[i];
-                for (uint32_t i = 0; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+                float *qb = bc->Q + (size_t)b * q_dim_l;
+                float *kb = bc->K + (size_t)b * kv_dim_l;
+                float *vb = bc->V + (size_t)b * kv_dim_l;
+                for (uint32_t i = 0; i < q_dim_l;  ++i) qb[i] += lw->bq[i];
+                for (uint32_t i = 0; i < kv_dim_l; ++i) {
+                    kb[i] += lw->bk[i];
+                    if (k_eq_v) vb[i] = kb[i];
+                    else if (lw->bv) vb[i] += lw->bv[i];
+                }
             }
         }
         break;
     case KONT_GRAPH_OP_Q_PROJ:
         vc->next_rms_prefused = 0;
-        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, H, H, vc->deterministic_gemm);
+        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, q_dim_l, H, vc->deterministic_gemm);
         if (spec->has_qkv_bias && lw->bq) {
             for (uint32_t b = 0; b < B; ++b) {
-                float *qb = bc->Q + (size_t)b * H;
-                for (uint32_t i = 0; i < H; ++i) qb[i] += lw->bq[i];
+                float *qb = bc->Q + (size_t)b * q_dim_l;
+                for (uint32_t i = 0; i < q_dim_l; ++i) qb[i] += lw->bq[i];
             }
         }
         break;
     case KONT_GRAPH_OP_K_PROJ:
-        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, KV, H, vc->deterministic_gemm);
+        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, kv_dim_l, H, vc->deterministic_gemm);
         if (spec->has_qkv_bias && lw->bk) {
             for (uint32_t b = 0; b < B; ++b) {
-                float *kb = bc->K + (size_t)b * KV;
-                for (uint32_t i = 0; i < KV; ++i) kb[i] += lw->bk[i];
+                float *kb = bc->K + (size_t)b * kv_dim_l;
+                for (uint32_t i = 0; i < kv_dim_l; ++i) kb[i] += lw->bk[i];
             }
         }
         break;
     case KONT_GRAPH_OP_V_PROJ:
-        cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, KV, H, vc->deterministic_gemm);
-        if (spec->has_qkv_bias && lw->bv) {
-            for (uint32_t b = 0; b < B; ++b) {
-                float *vb = bc->V + (size_t)b * KV;
-                for (uint32_t i = 0; i < KV; ++i) vb[i] += lw->bv[i];
+        if (k_eq_v) {
+            memcpy(bc->V, bc->K, (size_t)B * kv_dim_l * sizeof(float));
+        } else {
+            cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, kv_dim_l, H, vc->deterministic_gemm);
+            if (spec->has_qkv_bias && lw->bv) {
+                for (uint32_t b = 0; b < B; ++b) {
+                    float *vb = bc->V + (size_t)b * kv_dim_l;
+                    for (uint32_t i = 0; i < kv_dim_l; ++i) vb[i] += lw->bv[i];
+                }
             }
         }
         break;
     case KONT_GRAPH_OP_QK_NORM:
         if (lw->q_norm && lw->k_norm) {
             for (uint32_t b = 0; b < B; ++b) {
-                float *qb = bc->Q + (size_t)b * H;
-                float *kb = bc->K + (size_t)b * KV;
+                float *qb = bc->Q + (size_t)b * q_dim_l;
+                float *kb = bc->K + (size_t)b * kv_dim_l;
                 for (uint32_t h = 0; h < spec->n_heads; ++h) {
-                    deterministic_rmsnorm_row_f32(qb + (size_t)h * spec->head_dim, lw->q_norm,
-                                                  qb + (size_t)h * spec->head_dim, spec->head_dim, m->rms_eps);
+                    deterministic_rmsnorm_row_f32(qb + (size_t)h * hd_l, lw->q_norm,
+                                                  qb + (size_t)h * hd_l, hd_l, m->rms_eps);
                 }
                 for (uint32_t h = 0; h < spec->n_kv_heads; ++h) {
-                    deterministic_rmsnorm_row_f32(kb + (size_t)h * spec->head_dim, lw->k_norm,
-                                                  kb + (size_t)h * spec->head_dim, spec->head_dim, m->rms_eps);
+                    deterministic_rmsnorm_row_f32(kb + (size_t)h * hd_l, lw->k_norm,
+                                                  kb + (size_t)h * hd_l, hd_l, m->rms_eps);
+                }
+            }
+        }
+        if (lw->v_norm) {
+            for (uint32_t b = 0; b < B; ++b) {
+                float *vb = bc->V + (size_t)b * kv_dim_l;
+                for (uint32_t h = 0; h < spec->n_kv_heads; ++h) {
+                    deterministic_rmsnorm_row_f32(vb + (size_t)h * hd_l, lw->v_norm,
+                                                  vb + (size_t)h * hd_l, hd_l, m->rms_eps);
                 }
             }
         }
@@ -123,28 +157,28 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
         for (uint32_t b = 0; b < B; ++b) {
             uint32_t pos = bc->positions[b];
             kont_seq_t *seq = bc->seqs[b];
-            float *qb = bc->Q + (size_t)b * H;
-            float *kb = bc->K + (size_t)b * KV;
-            float *vb = bc->V + (size_t)b * KV;
-            apply_rope_f32(qb, spec->n_heads, spec->head_dim, pos, m->rope_theta, vc->rope_neox);
-            apply_rope_f32(kb, spec->n_kv_heads, spec->head_dim, pos, m->rope_theta, vc->rope_neox);
+            float *qb = bc->Q + (size_t)b * q_dim_l;
+            float *kb = bc->K + (size_t)b * kv_dim_l;
+            float *vb = bc->V + (size_t)b * kv_dim_l;
+            apply_rope_partial_f32(qb, spec->n_heads, hd_l, r_dim, pos, r_theta, vc->rope_neox);
+            apply_rope_partial_f32(kb, spec->n_kv_heads, hd_l, r_dim, pos, r_theta, vc->rope_neox);
             int32_t dst_block = seq->block_ids[pos / spec->tokens_per_block];
             uint32_t blk_slot = pos % spec->tokens_per_block;
             if (vc->kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
                 uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, dst_block, l, blk_slot);
                 int8_t *k_qs = (int8_t *)sp;
-                int8_t *v_qs = (int8_t *)(sp + (size_t)KV);
-                uint16_t *k_sc = (uint16_t *)(sp + 2u * (size_t)KV);
-                uint16_t *v_sc = (uint16_t *)(sp + 2u * (size_t)KV + 2u * (size_t)vc->kv_groups);
-                cpu_quantize_vec_q8_0_kv(kb, k_qs, k_sc, KV);
-                cpu_quantize_vec_q8_0_kv(vb, v_qs, v_sc, KV);
+                int8_t *v_qs = (int8_t *)(sp + (size_t)kv_dim_l);
+                uint16_t *k_sc = (uint16_t *)(sp + 2u * (size_t)kv_dim_l);
+                uint16_t *v_sc = (uint16_t *)(sp + 2u * (size_t)kv_dim_l + 2u * (size_t)kv_groups_l);
+                cpu_quantize_vec_q8_0_kv(kb, k_qs, k_sc, kv_dim_l);
+                cpu_quantize_vec_q8_0_kv(vb, v_qs, v_sc, kv_dim_l);
             } else if (vc->kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 uint16_t *kdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 0);
                 uint16_t *vdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 1);
-                for (uint32_t i = 0; i < KV; ++i) { kdst[i] = kont_pack_f16(kb[i]); vdst[i] = kont_pack_f16(vb[i]); }
+                for (uint32_t i = 0; i < kv_dim_l; ++i) { kdst[i] = kont_pack_f16(kb[i]); vdst[i] = kont_pack_f16(vb[i]); }
             } else {
-                memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 0), kb, (size_t)KV * sizeof(float));
-                memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 1), vb, (size_t)KV * sizeof(float));
+                memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 0), kb, (size_t)kv_dim_l * sizeof(float));
+                memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 1), vb, (size_t)kv_dim_l * sizeof(float));
             }
         }
         if (!vc->compute_logits && is_last_layer) return KONT_PLAN_VM_LAYER_DONE;
@@ -161,7 +195,7 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
             uint32_t n_workers = kont_cpu_pool_thread_count();
             if (!ensure_cpu_gqa_worker_att(bc, max_len, n_workers)) return KONT_PLAN_VM_ERR;
             cpu_gqa_task_arg_t garg = { m, bc, l };
-            uint64_t gqa_ops = pos_sum * (uint64_t)spec->n_heads * (uint64_t)spec->head_dim * 2ULL;
+            uint64_t gqa_ops = pos_sum * (uint64_t)spec->n_heads * (uint64_t)hd_l * 2ULL;
             int use_par = kont_dag_cpu_gqa_parallel(&bc->active_dag, gqa_ops);
             kont_cpu_pool_parallel_for_tasks_ex(cpu_gqa_attend_parallel_worker, &garg,
                                                 B * spec->n_heads, gqa_ops,
@@ -170,14 +204,20 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
         } else {
             for (uint32_t b = 0u; b < B; ++b) {
                 gqa_cow_attention_row(m, bc->seqs[b], l, bc->positions[b],
-                                      bc->Q + (size_t)b * H, bc->att, bc->XB + (size_t)b * H);
+                                      bc->Q + (size_t)b * q_dim_l, bc->att, bc->XB + (size_t)b * q_dim_l);
             }
         }
         break;
     case KONT_GRAPH_OP_O_PROJ:
-        cpu_linear_dispatch(m, bc->XB2, bc->XB, lw->wo, lw->wo_f16, lw->wo_q4, &lw->wt_o, B, H, H, vc->deterministic_gemm);
+        cpu_linear_dispatch(m, bc->XB2, bc->XB, lw->wo, lw->wo_f16, lw->wo_q4, &lw->wt_o, B, H, q_dim_l, vc->deterministic_gemm);
         break;
     case KONT_GRAPH_OP_RESIDUAL_RMS_FFN:
+        if (lw->post_att_norm) {
+            for (uint32_t b = 0; b < B; ++b) {
+                deterministic_rmsnorm_row_f32(bc->XB2 + (size_t)b * H, lw->post_att_norm,
+                                              bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
         for (uint32_t b = 0; b < B; ++b) {
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_ffn,
@@ -192,13 +232,23 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
     case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
         cpu_linear_dispatch(m, bc->HB,  bc->XB, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, &lw->wt_gate, B, F, H, vc->deterministic_gemm);
         cpu_linear_dispatch(m, bc->HB2, bc->XB, lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   &lw->wt_up,   B, F, H, vc->deterministic_gemm);
-        for (size_t i = 0; i < (size_t)B * F; ++i) {
-            float g = bc->HB[i];
-            bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+            kont_cpu_geglu_inplace_f32(bc->HB, bc->HB2, (size_t)B * F);
+        } else {
+            for (size_t i = 0; i < (size_t)B * F; ++i) {
+                float g = bc->HB[i];
+                bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+            }
         }
         cpu_linear_dispatch(m, bc->XB2, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, &lw->wt_down, B, H, F, vc->deterministic_gemm);
         break;
     case KONT_GRAPH_OP_RESIDUAL_ADD:
+        if (lw->post_ffn_norm) {
+            for (uint32_t b = 0; b < B; ++b) {
+                deterministic_rmsnorm_row_f32(bc->XB2 + (size_t)b * H, lw->post_ffn_norm,
+                                              bc->XB2 + (size_t)b * H, H, m->rms_eps);
+            }
+        }
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
         break;
     default:
@@ -234,11 +284,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, eff_logits != 0)) return 0;
     const uint32_t B  = bc->cur_batch;
     const uint32_t H  = spec.hidden_dim;
-    const uint32_t KV = m->kv_dim;
     const uint32_t F  = spec.ffn_dim;
     const uint32_t V  = spec.vocab_size;
     const uint32_t kv_dt = (uint32_t)spec.kv_dtype;
-    const uint32_t kv_groups = KV >> 5u;
     const uint32_t rope_neox = (spec.rope_kind == KONT_ROPE_NEOX) ? 1u : 0u;
 
     for (uint32_t b = 0; b < B; ++b) {
@@ -274,7 +322,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     }
 
     cpu_gqa_vm_ctx_t vm_ctx = {
-        m, bc, &spec, B, H, KV, F, kv_dt, kv_groups, rope_neox,
+        m, bc, &spec, B, H, F, kv_dt, rope_neox,
         deterministic_gemm, (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0, 0
     };
     if (!kont_plan_vm_exec_spec_range(bc->active_plan_bytecode, spec.layer_ops, spec.layer_op_count,

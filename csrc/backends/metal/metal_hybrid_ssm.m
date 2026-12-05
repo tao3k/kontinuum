@@ -435,7 +435,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             host_rope_params_t rp = {
                 B, q_dim, KV, m->n_heads, m->n_kv_heads, m->head_dim,
                 0u, m->tokens_per_block, e->kv_stride_elems, mc->max_blocks_per_seq,
-                m->has_qkv_bias, m->rope_neox, m->rope_theta, m->rope_dim
+                m->has_qkv_bias, m->rope_neox, m->rope_theta, m->rope_dim, 0u, 0u
             };
             kont_metal_encode_rope_scatter_at(rt, mc, e->slot, enc, bl, &rp, layer_off, q_dim, e->use_f16_kv, e->use_q8_kv);
             if (!e->compute_logits && is_final_exec) return;

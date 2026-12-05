@@ -5,7 +5,7 @@
 ;;; Compile-Time Hygienic GPU-DSL Core Attention, RoPE/KV-Scatter, Elementwise
 ;;; & Vocab Argmax Metal Kernels (`kernel/tile-pipeline/attn-core-ast.ss`):
 ;;;   Replaces `csrc/backends/metal/shaders_attn.h` (575L) with single-source
-;;;   validated `gpu-dsl-unit` CSTs covering all 11 kernels (including all
+;;;   validated `gpu-dsl-unit` CSTs covering all 12 kernels (including all
 ;;;   parametric dense/F16/Q8_0 specializations) and shared structs
 ;;;   (`RopeScatterParams`, `ArgmaxParams`, `GatherRowsParams`):
 ;;;     1-2. `kont_msl_rope_kv_scatter{,_f16}`
@@ -16,6 +16,7 @@
 ;;;       9. `kont_msl_residual_add_rmsnorm_0ulp`
 ;;;      10. `kont_msl_bitset_argmax`
 ;;;      11. `kont_msl_gather_rows_f32`
+;;;      12. `kont_msl_geglu`
 ;;;
 ;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
@@ -36,7 +37,8 @@
         stage-msl-swiglu
         stage-msl-residual-add-rmsnorm-0ulp
         stage-msl-bitset-argmax
-        stage-msl-gather-rows-f32)
+        stage-msl-gather-rows-f32
+        stage-msl-geglu)
 
 (def (%ac-finalize (op : :string) (fn-name : :string) (dim : :fixnum) helpers params body)
   => staged-msl-kernel
@@ -64,7 +66,8 @@
            (uint layer) (uint tokens_per_block)
            (uint block_stride_elems) (uint max_blocks_per_seq)
            (uint has_bias) (uint rope_neox)
-           (float rope_theta) (uint rope_dim)))))
+           (float rope_theta) (uint rope_dim)
+           (uint swa_window) (uint k_eq_v)))))
 
 (def +argmax-params-cst+
   (car (gpu-dsl-stmts #f
@@ -332,10 +335,17 @@
 (def (%paged-gqa-loop-stmts (kv-mode : :fixnum))
   (let ((lk0 (%paged-gqa-load-k kv-mode 'kv0 'd0 'elem0 'g_idx0))
         (lk1 (%paged-gqa-load-k kv-mode 'kv1 'd1 'elem1 'g_idx1))
+        (lk2 (%paged-gqa-load-k kv-mode 'kv2 'd2 'elem2 'g_idx2))
+        (lk3 (%paged-gqa-load-k kv-mode 'kv3 'd3 'elem3 'g_idx3))
         (lv0 (%paged-gqa-load-v kv-mode 'vv0 'd0 'elem0 'g_idx0))
-        (lv1 (%paged-gqa-load-v kv-mode 'vv1 'd1 'elem1 'g_idx1)))
+        (lv1 (%paged-gqa-load-v kv-mode 'vv1 'd1 'elem1 'g_idx1))
+        (lv2 (%paged-gqa-load-v kv-mode 'vv2 'd2 'elem2 'g_idx2))
+        (lv3 (%paged-gqa-load-v kv-mode 'vv3 'd3 'elem3 'g_idx3)))
     (gpu-dsl-stmts #f
-      (for (decl uint t sg) (<= t pos) (+= t 8)
+      (decl uint t_start (?: (and (> (field p swa_window) 0) (>= pos (field p swa_window)))
+                             (- (+ pos 1) (field p swa_window))
+                             0))
+      (for (decl uint t (+ t_start sg)) (<= t pos) (+= t 8)
         (decl uint blk_idx (/ t (field p tokens_per_block)))
         (decl uint blk_slot (% t (field p tokens_per_block)))
         (decl int bid (ref page_table (+ (* b (field p max_blocks_per_seq)) blk_idx)))
@@ -353,6 +363,16 @@
           ,@lk1
           (decl float4 pr1 (* qv1 kv1))
           (set! dot (+ dot (+ (+ (field pr1 x) (field pr1 y)) (+ (field pr1 z) (field pr1 w))))))
+        (when active_d2
+          (decl float4 kv2)
+          ,@lk2
+          (decl float4 pr2 (* qv2 kv2))
+          (set! dot (+ dot (+ (+ (field pr2 x) (field pr2 y)) (+ (field pr2 z) (field pr2 w))))))
+        (when active_d3
+          (decl float4 kv3)
+          ,@lk3
+          (decl float4 pr3 (* qv3 kv3))
+          (set! dot (+ dot (+ (+ (field pr3 x) (field pr3 y)) (+ (field pr3 z) (field pr3 w))))))
         (set! dot (+ dot (call simd_shuffle_down dot (int 16))))
         (set! dot (+ dot (call simd_shuffle_down dot (int 8))))
         (set! dot (+ dot (call simd_shuffle_down dot (int 4))))
@@ -370,7 +390,13 @@
           (set! out_v0 (+ (* out_v0 scale_old) (* weight_t vv0))))
         (when active_d1
           ,@lv1
-          (set! out_v1 (+ (* out_v1 scale_old) (* weight_t vv1))))))))
+          (set! out_v1 (+ (* out_v1 scale_old) (* weight_t vv1))))
+        (when active_d2
+          ,@lv2
+          (set! out_v2 (+ (* out_v2 scale_old) (* weight_t vv2))))
+        (when active_d3
+          ,@lv3
+          (set! out_v3 (+ (* out_v3 scale_old) (* weight_t vv3))))))))
 
 (def (%paged-gqa-reduce-stmts)
   (gpu-dsl-stmts #f
@@ -379,6 +405,8 @@
       (set! (ref tg_sum sg) rsum))
     (set! (ref2 tg_out0 sg lane) out_v0)
     (when active_d1 (set! (ref2 tg_out1 sg lane) out_v1))
+    (when active_d2 (set! (ref2 tg_out2 sg lane) out_v2))
+    (when active_d3 (set! (ref2 tg_out3 sg lane) out_v3))
     (tg-barrier)
     (when (and (== sg 0) active_d0)
       (decl float g_max (neg FLT_MAX))
@@ -388,15 +416,23 @@
       (decl float g_sum 0.0)
       (decl float4 g_out0 (call float4 0.0))
       (decl float4 g_out1 (call float4 0.0))
+      (decl float4 g_out2 (call float4 0.0))
+      (decl float4 g_out3 (call float4 0.0))
       (for (decl uint s 0) (< s 8) (++ s)
         (when (> (ref tg_sum s) 0.0)
           (decl float sc (expf (- (ref tg_max s) g_max)))
           (set! g_sum (+ g_sum (* (ref tg_sum s) sc)))
           (set! g_out0 (+ g_out0 (* (ref2 tg_out0 s lane) sc)))
-          (when active_d1 (set! g_out1 (+ g_out1 (* (ref2 tg_out1 s lane) sc))))))
+          (when active_d1 (set! g_out1 (+ g_out1 (* (ref2 tg_out1 s lane) sc))))
+          (when active_d2 (set! g_out2 (+ g_out2 (* (ref2 tg_out2 s lane) sc))))
+          (when active_d3 (set! g_out3 (+ g_out3 (* (ref2 tg_out3 s lane) sc))))))
       (set! (deref-cast (device float4*) (+ OUT (* b (field p H)) (* h (field p head_dim)) d0)) (/ g_out0 g_sum))
       (when active_d1
-        (set! (deref-cast (device float4*) (+ OUT (* b (field p H)) (* h (field p head_dim)) d1)) (/ g_out1 g_sum))))))
+        (set! (deref-cast (device float4*) (+ OUT (* b (field p H)) (* h (field p head_dim)) d1)) (/ g_out1 g_sum)))
+      (when active_d2
+        (set! (deref-cast (device float4*) (+ OUT (* b (field p H)) (* h (field p head_dim)) d2)) (/ g_out2 g_sum)))
+      (when active_d3
+        (set! (deref-cast (device float4*) (+ OUT (* b (field p H)) (* h (field p head_dim)) d3)) (/ g_out3 g_sum))))))
 
 (def (stage-msl-paged-cow-gqa (kv-mode : :fixnum) (dim : :fixnum := 128)) => staged-msl-kernel
   (let* ((op (case kv-mode ((0) "paged_cow_gqa") ((1) "paged_cow_gqa_f16") (else "paged_cow_gqa_q8_0")))
@@ -420,6 +456,8 @@
         (tg-array float tg_sum 8)
         (tg-array2 float4 tg_out0 8 32)
         (tg-array2 float4 tg_out1 8 32)
+        (tg-array2 float4 tg_out2 8 32)
+        (tg-array2 float4 tg_out3 8 32)
         (decl uint h (field tgid x))
         (decl uint b (field tgid y))
         (when (or (>= b (field p B)) (>= h (field p n_heads))) (return))
@@ -435,16 +473,28 @@
         (decl uint lane (bit-and tid 31))
         (decl uint d0 (shl lane 2))
         (decl uint d1 (+ 128 d0))
+        (decl uint d2 (+ 256 d0))
+        (decl uint d3 (+ 384 d0))
         (decl bool active_d0 (< d0 (field p head_dim)))
         (decl bool active_d1 (< d1 (field p head_dim)))
+        (decl bool active_d2 (< d2 (field p head_dim)))
+        (decl bool active_d3 (< d3 (field p head_dim)))
         (decl uint elem0 (+ (* kvh (field p head_dim)) d0))
         (decl uint g_idx0 (shr elem0 5))
         (decl uint elem1 (+ (* kvh (field p head_dim)) d1))
         (decl uint g_idx1 (shr elem1 5))
+        (decl uint elem2 (+ (* kvh (field p head_dim)) d2))
+        (decl uint g_idx2 (shr elem2 5))
+        (decl uint elem3 (+ (* kvh (field p head_dim)) d3))
+        (decl uint g_idx3 (shr elem3 5))
         (decl float4 qv0 (?: active_d0 (deref-cast (device const float4*) (+ Q q_base d0)) (call float4 0.0)))
         (decl float4 qv1 (?: active_d1 (deref-cast (device const float4*) (+ Q q_base d1)) (call float4 0.0)))
+        (decl float4 qv2 (?: active_d2 (deref-cast (device const float4*) (+ Q q_base d2)) (call float4 0.0)))
+        (decl float4 qv3 (?: active_d3 (deref-cast (device const float4*) (+ Q q_base d3)) (call float4 0.0)))
         (decl float4 out_v0 (call float4 0.0))
         (decl float4 out_v1 (call float4 0.0))
+        (decl float4 out_v2 (call float4 0.0))
+        (decl float4 out_v3 (call float4 0.0))
         (decl float rmax (neg FLT_MAX))
         (decl float rsum 0.0)
         ,@(%paged-gqa-loop-stmts kv-mode)
@@ -570,3 +620,22 @@
       (when (or (>= k (field p K)) (>= h (field p H))) (return))
       (decl uint s (ref src_idx k))
       (set! (ref dst (+ (* k (field p H)) h)) (ref src (+ (* s (field p H)) h))))))
+
+;;; 12. 0-ULP GeGLU-tanh (overflow-free exp-based tanh matching C11 at 0-ULP)
+(def (stage-msl-geglu (dim : :fixnum := 5120)) => staged-msl-kernel
+  (%ac-finalize "geglu" "kont_msl_geglu" dim '()
+    '(((device float*) HB (buffer 0))
+      ((device const float*) HB2 (buffer 1))
+      ((constant uint&) len (buffer 2))
+      (uint gid thread_position_in_grid))
+    (gpu-dsl-stmts #f
+      (when (< gid len)
+        (decl float g (ref HB gid))
+        (decl float z (* 0.7978845608028654 (+ g (* 0.044715 g g g))))
+        (decl float th)
+        (if (>= z 0.0)
+          ((decl float e (expf (* -2.0 z)))
+           (set! th (/ (- 1.0 e) (+ 1.0 e))))
+          ((decl float e (expf (* 2.0 z)))
+           (set! th (/ (- e 1.0) (+ e 1.0)))))
+        (set! (ref HB gid) (* (* 0.5 g (+ 1.0 th)) (ref HB2 gid)))))))

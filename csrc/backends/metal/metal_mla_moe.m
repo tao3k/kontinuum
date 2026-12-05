@@ -261,7 +261,8 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
     const uint32_t F_exp = m->moe_ffn_dim;
     const uint32_t F_sh  = m->shared_ffn_dim;
     kont_metal_mla_layer_t *ml = &ext->layers[layer_idx];
-    const int allow_fused_gu = ((mc->active_dag.flags & KONT_DAG_METAL_MOE_FUSED_GU) != 0u) ? 1 : 0;
+    const int is_geglu = (m->ffn_act_kind == (uint32_t)KONT_ACT_GEGLU_TANH);
+    const int allow_fused_gu = (!is_geglu && (mc->active_dag.flags & KONT_DAG_METAL_MOE_FUSED_GU) != 0u) ? 1 : 0;
 
     host_moe_router_params_t rp = {
         B, H, E, K, F_exp, F_sh, m->moe_norm_topk_prob, m->moe_routing_kind
@@ -311,7 +312,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
         encode_moe_grouped_indirect(ext, enc, mc->buf_XB, ml->moe_w_up, ext->buf_moe_hb_up,
                                     ml->dt_up, ml->q4_off_up, F_exp, H, E, K, 0u, 0u, use_4sg_gu);
         uint32_t bk_f = B * K * F_exp;
-        [enc setComputePipelineState:rt->pso_swiglu];
+        [enc setComputePipelineState:(is_geglu ? rt->pso_geglu : rt->pso_swiglu)];
         [enc setBuffer:ext->buf_moe_hb_gate offset:0 atIndex:0];
         [enc setBuffer:ext->buf_moe_hb_up   offset:0 atIndex:1];
         [enc setBytes:&bk_f length:sizeof(bk_f) atIndex:2];
@@ -335,7 +336,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
             encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->moe_sh_up, ext->buf_sh_hb2,
                                   (kont_dtype_t)ml->dt_sh_up, ml->q4_off_sh_up, B, F_sh, H);
             uint32_t b_fsh = B * F_sh;
-            [enc setComputePipelineState:rt->pso_swiglu];
+            [enc setComputePipelineState:(is_geglu ? rt->pso_geglu : rt->pso_swiglu)];
             [enc setBuffer:ext->buf_sh_hb  offset:0 atIndex:0];
             [enc setBuffer:ext->buf_sh_hb2 offset:0 atIndex:1];
             [enc setBytes:&b_fsh length:sizeof(b_fsh) atIndex:2];
@@ -346,11 +347,28 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
     }
 
     /* 6. Canonical Ascending Rank-Order Reduction k=0..K-1 + Shared Expert Residual,
-     *    fused with next-layer rms_att / rms_final strictly per Scheme-lowered DAG. */
+     *    optional post_ffn_norm sandwich, and fused next-layer rms_att / rms_final. */
+    const kont_metal_layer_t *bl = &mc->layers[layer_idx];
     const int use_fused_rms = (next_rms_w != nil &&
                                kont_dag_metal_moe_fused_rms(&mc->active_dag, B) &&
                                ext->pso_moe_canonical_reduce_rmsnorm != nil);
-    if (use_fused_rms) {
+    if (bl->post_ffn_norm != nil && ext->pso_moe_canonical_reduce_store != nil) {
+        [enc setComputePipelineState:ext->pso_moe_canonical_reduce_store];
+        [enc setBuffer:ext->buf_moe_out_bk offset:0 atIndex:0];
+        [enc setBuffer:ext->buf_moe_top_w  offset:0 atIndex:1];
+        [enc setBuffer:ext->buf_sh_out     offset:0 atIndex:2];
+        [enc setBuffer:mc->buf_XB2         offset:0 atIndex:3];
+        [enc setBytes:&rp length:sizeof(rp) atIndex:4];
+        [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        kont_metal_encode_rmsnorm_enc(rt, enc, mc->buf_XB2, bl->post_ffn_norm, bl->post_ffn_norm_off,
+                                      mc->buf_XB2, B, H, m->rms_eps);
+        if (next_rms_w != nil) {
+            kont_metal_encode_residual_rmsnorm_enc(rt, enc, mc->buf_X, mc->buf_XB2,
+                                                   next_rms_w, next_rms_off, mc->buf_XB, B, H, m->rms_eps);
+        } else {
+            kont_metal_encode_elemwise_buf2(enc, rt->pso_residual_add, mc->buf_X, mc->buf_XB2, B * H);
+        }
+    } else if (use_fused_rms) {
         host_moe_reduce_rms_params_t frp = { B, H, K, F_sh, m->rms_eps };
         [enc setComputePipelineState:ext->pso_moe_canonical_reduce_rmsnorm];
         [enc setBuffer:ext->buf_moe_out_bk offset:0 atIndex:0];
@@ -529,6 +547,10 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->wo, bl->wo_off, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
         break;
     case KONT_GRAPH_OP_RESIDUAL_RMS_FFN: {
+        if (bl->post_att_norm != nil) {
+            kont_metal_encode_rmsnorm_enc(rt, enc, mc->buf_XB2, bl->post_att_norm, bl->post_att_norm_off,
+                                          mc->buf_XB2, B, H, m->rms_eps);
+        }
         host_rms_params_t rp = { B, H, m->rms_eps };
         [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
         [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
@@ -544,8 +566,10 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
             kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms, next_rms_off);
         }
         break;
-    case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
-        if (!kont_metal_encode_ext_fused_swiglu_off(rt, enc, mc->buf_XB,
+    case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
+        const int is_geglu = (m->ffn_act_kind == (uint32_t)KONT_ACT_GEGLU_TANH);
+        if (is_geglu ||
+            !kont_metal_encode_ext_fused_swiglu_off(rt, enc, mc->buf_XB,
                                                     bl->w_gate, bl->w_gate_off,
                                                     bl->w_up,   bl->w_up_off, mc->buf_HB,
                                                     bl->w_gate_dt, bl->w_gate_scale_off,
@@ -553,7 +577,7 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
             encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
             encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
             uint32_t bf_len = B * F;
-            [enc setComputePipelineState:rt->pso_swiglu];
+            [enc setComputePipelineState:(is_geglu ? rt->pso_geglu : rt->pso_swiglu)];
             [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
             [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
             [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
@@ -561,25 +585,32 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         }
         encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_HB, bl->w_down, bl->w_down_off, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
         break;
+    }
     case KONT_GRAPH_OP_RESIDUAL_ADD:
         if (m->n_routed_experts > 0u && ml->moe_router) {
             /* MoE residual + next-layer RMSNorm already fused inside KONT_GRAPH_OP_SPARSE_MOE_FFN. */
-        } else if (next_rms != nil) {
-            host_rms_params_t rp = { B, H, m->rms_eps };
-            [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
-            [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
-            [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-            [enc setBuffer:next_rms    offset:(NSUInteger)next_rms_off atIndex:2];
-            [enc setBuffer:mc->buf_XB  offset:0 atIndex:3];
-            [enc setBytes:&rp length:sizeof(rp) atIndex:4];
-            [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
         } else {
-            uint32_t bh_len = B * H;
-            [enc setComputePipelineState:rt->pso_residual_add];
-            [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
-            [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-            [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
-            [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            if (bl->post_ffn_norm != nil) {
+                kont_metal_encode_rmsnorm_enc(rt, enc, mc->buf_XB2, bl->post_ffn_norm, bl->post_ffn_norm_off,
+                                              mc->buf_XB2, B, H, m->rms_eps);
+            }
+            if (next_rms != nil) {
+                host_rms_params_t rp = { B, H, m->rms_eps };
+                [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
+                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
+                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
+                [enc setBuffer:next_rms    offset:(NSUInteger)next_rms_off atIndex:2];
+                [enc setBuffer:mc->buf_XB  offset:0 atIndex:3];
+                [enc setBytes:&rp length:sizeof(rp) atIndex:4];
+                [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            } else {
+                uint32_t bh_len = B * H;
+                [enc setComputePipelineState:rt->pso_residual_add];
+                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
+                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
+                [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
+                [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            }
         }
         break;
     default:

@@ -23,6 +23,12 @@
         +wbt-meta-force-q-gate+
         +wbt-meta-explicit-rope+
         +wbt-meta-explicit-ssm-qs+
+        +wbt-meta-ffn-geglu+
+        +wbt-meta-attn-k-eq-v+
+        +wrole-post-attn-norm+
+        +wrole-post-ffn-norm+
+        +wrole-attn-v-norm+
+        +wrole-count+
         +wflag-required+
         +wflag-optional+
         +wflag-tie-embed+
@@ -67,6 +73,13 @@
 (def +wbt-meta-force-q-gate+    4)
 (def +wbt-meta-explicit-rope+   8)
 (def +wbt-meta-explicit-ssm-qs+ 16)
+(def +wbt-meta-ffn-geglu+       32)
+(def +wbt-meta-attn-k-eq-v+     64)
+
+(def +wrole-post-attn-norm+     66)
+(def +wrole-post-ffn-norm+      67)
+(def +wrole-attn-v-norm+        68)
+(def +wrole-count+              69)
 
 (def +wflag-required+  1)
 (def +wflag-optional+  2)
@@ -169,7 +182,10 @@
     (qsa-index-k-ln  . 62)
     (ple-table       . 63)
     (ple-proj        . 64)
-    (moe-sh-gate-sc  . 65)))
+    (moe-sh-gate-sc  . 65)
+    (post-attn-norm  . 66)
+    (post-ffn-norm   . 67)
+    (attn-v-norm     . 68)))
 
 (def +layer-filter-alist+
   '((global        . 0)
@@ -362,7 +378,7 @@
                    (max-ph (if (eq? be.layer-filter 'global)
                              0
                              (if (eq? be.transform 'expert-3d-or-per-exp) 2 1))))
-              (when (fx< rid 0)
+              (when (or (fx< rid 0) (fx>= rid +wrole-count+))
                 (set! errs (cons (list 'unknown-role be.role) errs)))
               (when (fx< fid 0)
                 (set! errs (cons (list 'unknown-layer-filter be.layer-filter) errs)))

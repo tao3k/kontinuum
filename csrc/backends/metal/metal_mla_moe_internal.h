@@ -62,6 +62,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_mla_wuv_amx[10];
     id<MTLComputePipelineState> pso_moe_canonical_reduce;
     id<MTLComputePipelineState> pso_moe_canonical_reduce_rmsnorm;
+    id<MTLComputePipelineState> pso_moe_canonical_reduce_store;
     kont_metal_mla_layer_t     *layers;
     id<MTLBuffer>               buf_mla_q;
     id<MTLBuffer>               buf_mla_ckv;

@@ -7,13 +7,13 @@
 
 (import :std/test
         (only-in :clan/poo/object .get .@ .call .o)
-        :tao3k/kontinuum/init
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
+        :tao3k/kontinuum/profiles/inference/objects
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/inference/qwen4-moe
@@ -84,17 +84,16 @@
 
 (def model-profiles-zero-c-onboarding-test
   (test-suite "Phase 12: Zero-C-Edit Multi-Model Open-Source Profile Showcase"
-    (test-case "1. Resolve Qwen4-MoE, DeepSeek-V3, Llama-4-Scout & Gemma-4 (26B-A4B + 31B) via Profiles.inference"
-      (let* ((mod       (.get Profiles inference))
-             (list-fn   (.get mod list-model-profiles))
-             (resolve   (.get mod resolve-model-profile))
-             (catalog   (.get mod ModelProfileCatalog))
-             (hw-base   (.get mod HardwareProfile.))
-             (kd-base   (.get mod KernelDispatchProfile.))
-             (srv-base  (.get mod ServingProfile.))
-             (compose-b (.get mod compose-bundle))
-             (valid-b   (.get mod validate-bundle))
-             (lower-b   (.get mod lower-bundle))
+    (test-case "1. Resolve Qwen4-MoE, DeepSeek-V3, Llama-4-Scout & Gemma-4 (26B-A4B + 31B) via ModelProfileCatalog"
+      (let* ((list-fn   list-model-profiles)
+             (resolve   resolve-model-profile)
+             (catalog   ModelProfileCatalog)
+             (hw-base   HardwareProfile.)
+             (kd-base   KernelDispatchProfile.)
+             (srv-base  ServingProfile.)
+             (compose-b compose-bundle)
+             (valid-b   validate-bundle)
+             (lower-b   lower-bundle)
              (ids       (list-fn))
              (q4        (resolve 'qwen4-moe))
              (ds        (resolve 'deepseek-v3))
@@ -158,8 +157,6 @@
           (list q4 ds l4 g4m g4d))
 
         ;; SpeculationProfile. validation & lowering across all 4 families.
-        (let ((q4-spec (.get mod Qwen4MoeSpecProfile.)))
-          (check (eq? (.call q4-spec .validate) q4-spec) => #t))
         (for-each
           (lambda (sp) (check (eq? (.call sp .validate) sp) => #t))
           (list Qwen4MoeSpecProfile. DeepSeekV3SpecProfile.

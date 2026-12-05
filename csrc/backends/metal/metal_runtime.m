@@ -276,6 +276,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             KONT_REQ_PSO(g_metal_rt.pso_flash_gqa_lineage_q8_cow4_d64,    lib, @"kont_msl_flash_gqa_lineage_q8_cow4_d64");
             KONT_REQ_PSO(g_metal_rt.pso_residual_add,                     lib, @"kont_msl_residual_add");
             KONT_REQ_PSO(g_metal_rt.pso_swiglu,                           lib, @"kont_msl_swiglu");
+            KONT_REQ_PSO(g_metal_rt.pso_geglu,                            lib, @"kont_msl_geglu");
             KONT_REQ_PSO(g_metal_rt.pso_fused_gate_up_swiglu_f16_1sg_8x8, lib, @"kont_msl_fused_gate_up_swiglu_f16_1sg_8x8");
             KONT_REQ_PSO(g_metal_rt.pso_fused_gate_up_swiglu_f16_8x32,    lib, @"kont_msl_fused_gate_up_swiglu_f16_8x32");
             KONT_REQ_PSO(g_metal_rt.pso_fused_gate_up_swiglu_f16_16x32,   lib, @"kont_msl_fused_gate_up_swiglu_f16_16x32");

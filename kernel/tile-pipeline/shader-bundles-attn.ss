@@ -4,7 +4,7 @@
 ;;;
 ;;; Single-Source Metal Shader Bundles — Group 3 (`attn`):
 ;;;   Attention / Flash-GQA / Lineage-GQA / d=256 Flash & Cascade families
-;;;   (5 `.gen.h` headers, 47 concrete kernels).
+;;;   (5 `.gen.h` headers, 48 concrete kernels).
 ;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
@@ -33,7 +33,8 @@
       (cons (stage-msl-swiglu)                    "kont_msl_swiglu")
       (cons (stage-msl-residual-add-rmsnorm-0ulp) "kont_msl_residual_add_rmsnorm_0ulp")
       (cons (stage-msl-bitset-argmax)             "kont_msl_bitset_argmax")
-      (cons (stage-msl-gather-rows-f32)           "kont_msl_gather_rows_f32"))
+      (cons (stage-msl-gather-rows-f32)           "kont_msl_gather_rows_f32")
+      (cons (stage-msl-geglu)                     "kont_msl_geglu"))
     #t))
 
 (def (emit-flash-gqa-bundle)

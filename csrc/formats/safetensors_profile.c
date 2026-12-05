@@ -304,6 +304,39 @@ static int st_parse_layer_types_array(const char *cfg, uint32_t n_layers, uint8_
     return (count == n_layers) ? 1 : 0;
 }
 
+static int st_parse_attn_layer_flags(const char *cfg, uint32_t n_layers,
+                                     uint32_t swa_w, uint32_t g_hd, uint32_t k_eq_v,
+                                     uint8_t *flags) {
+    const char *p = strstr(cfg, "\"layer_types\"");
+    if (!p) return 0;
+    const char *lb = strchr(p, '[');
+    const char *rb = lb ? strchr(lb, ']') : NULL;
+    if (!lb || !rb) return 0;
+    const char *cur = lb + 1;
+    uint32_t count = 0u;
+    while (cur < rb) {
+        const char *q1 = strchr(cur, '"');
+        if (!q1 || q1 >= rb) break;
+        const char *q2 = strchr(q1 + 1, '"');
+        if (!q2 || q2 >= rb || count >= n_layers) return 0;
+        size_t len = (size_t)(q2 - (q1 + 1));
+        if (len == 17u && memcmp(q1 + 1, "sliding_attention", 17u) == 0) {
+            flags[count++] = (swa_w > 0u) ? (uint8_t)KONT_ALAYER_SWA : 0u;
+        } else if ((len == 14u && memcmp(q1 + 1, "full_attention", 14u) == 0) ||
+                   (len == 9u  && memcmp(q1 + 1, "attention", 9u) == 0) ||
+                   (len == 3u  && memcmp(q1 + 1, "gqa", 3u) == 0)) {
+            uint8_t f = 0u;
+            if (g_hd > 0u) f |= (uint8_t)KONT_ALAYER_GLOBAL;
+            if (k_eq_v)    f |= (uint8_t)KONT_ALAYER_K_EQ_V;
+            flags[count++] = f;
+        } else {
+            return 0;
+        }
+        cur = q2 + 1;
+    }
+    return (count == n_layers) ? 1 : 0;
+}
+
 /* =========================================================================
  * 2. Unified Model-Blind HuggingFace Safetensors Loader Entrypoint
  * ========================================================================= */
@@ -321,14 +354,20 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
     if (!cfg) return NULL;
 
     uint32_t n_layers = 0u, H = 0u, n_heads = 0u, n_kv_heads = 0u, ffn_dim = 0u, vocab = 0u;
+    uint32_t explicit_head_dim = 0u, sliding_window = 0u, global_head_dim = 0u;
+    uint32_t attn_k_eq_v = (wmf & KONT_WBT_META_ATTN_K_EQ_V) ? 1u : 0u;
+    uint32_t ffn_act_kind = (wmf & KONT_WBT_META_FFN_GEGLU) ? KONT_ACT_GEGLU_TANH : KONT_ACT_SWIGLU;
     uint32_t tie_emb = 0u, qk_norm_cfg = 0u;
     uint32_t rope_neox = (wmf & KONT_WBT_META_EXPLICIT_ROPE)
         ? ((wmf & KONT_WBT_META_ROPE_NEOX) ? 1u : 0u) : 1u;
     float rms_eps = 1e-6f, rope_theta = 1000000.0f;
+    float global_rope_theta = 0.0f, rope_local_freq = 0.0f, partial_rotary = 0.0f;
+    uint32_t rope_dim = 0u, global_rope_dim = 0u;
     uint32_t r_kv = 0u, d_nope = 0u, d_rope = 0u, d_v = 0u, sparse_topk = 0u;
     uint32_t ssm_nh = 0u, ssm_dk = 0u, ssm_dv = 0u, ssm_ck = 0u, full_interval = 0u;
     uint32_t n_exp = 0u, k_tok = 0u, moe_ffn = 0u, sh_ffn = 0u, n_sh = 0u, routing_kind = 0u;
     char sfunc[32] = "";
+    char act_str[32] = "";
     char sched_str[256] = "";
 
     int ok = kont_st_json_get_u32(cfg, "num_hidden_layers", &n_layers) &&
@@ -336,9 +375,36 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
              kont_st_json_get_u32(cfg, "num_attention_heads", &n_heads) &&
              kont_st_json_get_u32(cfg, "vocab_size", &vocab);
     if (!kont_st_json_get_u32(cfg, "num_key_value_heads", &n_kv_heads)) n_kv_heads = n_heads;
+    (void)kont_st_json_get_u32(cfg, "head_dim", &explicit_head_dim);
+    (void)kont_st_json_get_u32(cfg, "sliding_window", &sliding_window);
+    (void)kont_st_json_get_u32(cfg, "global_head_dim", &global_head_dim);
+    (void)kont_st_json_get_bool(cfg, "attention_k_eq_v", &attn_k_eq_v);
     (void)kont_st_json_get_u32(cfg, "intermediate_size", &ffn_dim);
     (void)kont_st_json_get_f32(cfg, "rms_norm_eps", &rms_eps);
     (void)kont_st_json_get_f32(cfg, "rope_theta", &rope_theta);
+    if (kont_st_json_get_f32(cfg, "rope_local_base_freq", &rope_local_freq) && rope_local_freq > 0.0f) {
+        global_rope_theta = rope_theta;
+        rope_theta = rope_local_freq;
+    }
+    if (kont_st_json_get_f32(cfg, "partial_rotary_factor", &partial_rotary) &&
+        partial_rotary > 0.0f && partial_rotary < 1.0f) {
+        if (global_head_dim > 0u) {
+            global_rope_dim = ((uint32_t)((float)global_head_dim * partial_rotary + 0.5f)) & ~1u;
+        } else {
+            uint32_t eff_hd = (explicit_head_dim > 0u) ? explicit_head_dim : (n_heads > 0u ? H / n_heads : 0u);
+            rope_dim = ((uint32_t)((float)eff_hd * partial_rotary + 0.5f)) & ~1u;
+        }
+    }
+    if (!kont_st_json_get_str(cfg, "hidden_activation", act_str, sizeof(act_str))) {
+        (void)kont_st_json_get_str(cfg, "hidden_act", act_str, sizeof(act_str));
+    }
+    if (act_str[0] != '\0') {
+        if (strcmp(act_str, "gelu_pytorch_tanh") == 0 || strcmp(act_str, "gelu") == 0) {
+            ffn_act_kind = KONT_ACT_GEGLU_TANH;
+        } else if (strcmp(act_str, "silu") == 0 || strcmp(act_str, "swiglu") == 0) {
+            ffn_act_kind = KONT_ACT_SWIGLU;
+        }
+    }
     (void)kont_st_json_get_bool(cfg, "tie_word_embeddings", &tie_emb);
     (void)kont_st_json_get_bool(cfg, "rope_neox", &rope_neox);
     (void)kont_st_json_get_bool(cfg, "qk_norm", &qk_norm_cfg);
@@ -386,6 +452,7 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
     const int is_moe = (n_exp > 0u);
 
     uint8_t *kinds = NULL;
+    uint8_t *attn_flags = NULL;
     if (is_ssm) {
         kinds = (ok && n_layers > 0u) ? (uint8_t *)calloc(n_layers, sizeof(uint8_t)) : NULL;
         if (!kinds) ok = 0;
@@ -408,6 +475,30 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
                 ok = 0;
             }
         }
+    } else if (!is_mla && ok && n_layers > 0u &&
+               (strstr(cfg, "\"layer_types\"") != NULL || sliding_window > 0u ||
+                global_head_dim > 0u || attn_k_eq_v > 0u)) {
+        attn_flags = (uint8_t *)calloc(n_layers, sizeof(uint8_t));
+        if (!attn_flags) {
+            ok = 0;
+        } else if (!st_parse_attn_layer_flags(cfg, n_layers, sliding_window, global_head_dim, attn_k_eq_v, attn_flags)) {
+            for (uint32_t l = 0u; l < n_layers; ++l) {
+                uint8_t f = 0u;
+                if (full_interval > 0u) {
+                    if (((l + 1u) % full_interval) == 0u) {
+                        if (global_head_dim > 0u) f |= (uint8_t)KONT_ALAYER_GLOBAL;
+                        if (attn_k_eq_v)          f |= (uint8_t)KONT_ALAYER_K_EQ_V;
+                    } else if (sliding_window > 0u) {
+                        f |= (uint8_t)KONT_ALAYER_SWA;
+                    }
+                } else {
+                    if (sliding_window > 0u)  f |= (uint8_t)KONT_ALAYER_SWA;
+                    if (global_head_dim > 0u) f |= (uint8_t)KONT_ALAYER_GLOBAL;
+                    if (attn_k_eq_v)          f |= (uint8_t)KONT_ALAYER_K_EQ_V;
+                }
+                attn_flags[l] = f;
+            }
+        }
     }
     uint32_t fp8_br = 0u, fp8_bc = 0u;
     kont_st_parse_fp8_block_size(cfg, &fp8_br, &fp8_bc);
@@ -415,21 +506,25 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
 
     if (!ok || (is_mla && is_ssm) || sparse_topk == 1u ||
         n_layers == 0u || H == 0u || n_heads == 0u || n_kv_heads == 0u ||
-        (H % n_heads) != 0u || (n_heads % n_kv_heads) != 0u) {
-        free(kinds);
+        (explicit_head_dim == 0u && (H % n_heads) != 0u) ||
+        (explicit_head_dim > 0u && ((explicit_head_dim & 1u) != 0u || explicit_head_dim > 512u)) ||
+        (global_head_dim > 512u || (global_head_dim > 0u && (global_head_dim & 31u) != 0u)) ||
+        (n_heads % n_kv_heads) != 0u) {
+        free(kinds); free(attn_flags);
         return NULL;
     }
-    if (is_mla && (d_nope == 0u || d_rope == 0u || (d_rope & 1u) != 0u)) { free(kinds); return NULL; }
-    if (is_ssm && (ssm_nh == 0u || ssm_dk == 0u || ssm_dv == 0u || ssm_ck < 2u)) { free(kinds); return NULL; }
-    if (is_moe && (k_tok == 0u || k_tok > n_exp || moe_ffn == 0u)) { free(kinds); return NULL; }
+    if (is_mla && (d_nope == 0u || d_rope == 0u || (d_rope & 1u) != 0u)) { free(kinds); free(attn_flags); return NULL; }
+    if (is_ssm && (ssm_nh == 0u || ssm_dk == 0u || ssm_dv == 0u || ssm_ck < 2u)) { free(kinds); free(attn_flags); return NULL; }
+    if (is_moe && (k_tok == 0u || k_tok > n_exp || moe_ffn == 0u)) { free(kinds); free(attn_flags); return NULL; }
     if (ffn_dim == 0u && is_moe) ffn_dim = moe_ffn;
     if (d_v == 0u && is_mla && n_heads > 0u) d_v = H / n_heads;
 
     kont_hf_shards_t hs;
-    if (!kont_hf_shards_open(&hs, model_dir)) { free(kinds); return NULL; }
+    if (!kont_hf_shards_open(&hs, model_dir)) { free(kinds); free(attn_flags); return NULL; }
 
-    kont_model_t *m = kont_alloc_empty_model(n_layers, H, n_heads, n_kv_heads, ffn_dim, vocab, tokens_per_block);
-    if (!m) { free(kinds); kont_hf_shards_close(&hs); return NULL; }
+    kont_model_t *m = kont_alloc_empty_model_ex(n_layers, H, n_heads, n_kv_heads, explicit_head_dim,
+                                                ffn_dim, vocab, tokens_per_block);
+    if (!m) { free(kinds); free(attn_flags); kont_hf_shards_close(&hs); return NULL; }
 
     m->weight_dtype        = (uint32_t)target_dtype;
     m->rms_eps             = rms_eps;
@@ -437,6 +532,15 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
     m->rope_neox           = rope_neox;
     m->tie_word_embeddings = tie_emb;
     m->has_qk_norm         = qk_norm_cfg;
+    m->ffn_act_kind        = ffn_act_kind;
+    m->sliding_window      = sliding_window;
+    m->global_head_dim     = global_head_dim;
+    m->attention_k_eq_v    = attn_k_eq_v ? 1u : 0u;
+    m->global_rope_theta   = global_rope_theta;
+    m->rope_dim            = rope_dim;
+    m->global_rope_dim     = global_rope_dim;
+    m->layer_attn_flags    = attn_flags;
+    attn_flags             = NULL;
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
     kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
                              m->model_name, sizeof(m->model_name));
@@ -502,6 +606,19 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
         if (!lw->rms_att || !lw->rms_ffn) { ok = 0; break; }
         ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_RMS_ATT, lmask, l, lw->rms_att, H);
         ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_RMS_FFN, lmask, l, lw->rms_ffn, H);
+        {
+            uint32_t shn = 0u; char dstrn[16]; size_t sn0 = 0u, sn1 = 0u;
+            if (ok && st_resolve_role(wb, &hs, KONT_WROLE_POST_ATTN_NORM, lmask, l, 0u, &shn, dstrn, &sn0, &sn1)) {
+                lw->post_att_norm = kont_alloc_aligned_f32(H);
+                ok = (lw->post_att_norm != NULL) &&
+                     st_load_role_vec_f32(wb, &hs, KONT_WROLE_POST_ATTN_NORM, lmask, l, lw->post_att_norm, H);
+            }
+            if (ok && st_resolve_role(wb, &hs, KONT_WROLE_POST_FFN_NORM, lmask, l, 0u, &shn, dstrn, &sn0, &sn1)) {
+                lw->post_ffn_norm = kont_alloc_aligned_f32(H);
+                ok = (lw->post_ffn_norm != NULL) &&
+                     st_load_role_vec_f32(wb, &hs, KONT_WROLE_POST_FFN_NORM, lmask, l, lw->post_ffn_norm, H);
+            }
+        }
 
         if (is_ssm_layer) {
             lw->ssm_conv_w = kont_alloc_aligned_f32((size_t)D_qkv * ssm_ck);
@@ -578,10 +695,19 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
                 ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_MLA_V_B, lmask, l, &lw->wt_mla_uv, n_heads * d_v, r_kv, target_dtype);
             }
         } else {
-            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_Q, lmask, l, &lw->wt_q, H, H, target_dtype);
-            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_K, lmask, l, &lw->wt_k, m->kv_dim, H, target_dtype);
-            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_V, lmask, l, &lw->wt_v, m->kv_dim, H, target_dtype);
-            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_O, lmask, l, &lw->wt_o, H, H, target_dtype);
+            const uint32_t hd_l     = kont_model_layer_head_dim(m, l);
+            const uint32_t q_dim_l  = kont_model_layer_q_dim(m, l);
+            const uint32_t kv_dim_l = kont_model_layer_kv_dim(m, l);
+            const uint32_t k_eq_v_l = kont_model_layer_k_eq_v(m, l);
+            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_Q, lmask, l, &lw->wt_q, q_dim_l, H, target_dtype);
+            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_K, lmask, l, &lw->wt_k, kv_dim_l, H, target_dtype);
+            if (ok) {
+                uint32_t shv = 0u; char dstrv[16]; size_t sv0 = 0u, sv1 = 0u;
+                if (!k_eq_v_l || st_resolve_role(wb, &hs, KONT_WROLE_ATTN_V, lmask, l, 0u, &shv, dstrv, &sv0, &sv1)) {
+                    ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_V, lmask, l, &lw->wt_v, kv_dim_l, H, target_dtype);
+                }
+            }
+            ok = ok && st_load_role_matrix_wt(wb, &hs, KONT_WROLE_ATTN_O, lmask, l, &lw->wt_o, H, q_dim_l, target_dtype);
 
             uint32_t sh = 0u; char dstr[16]; size_t s0 = 0u, s1 = 0u;
             if (ok && st_resolve_role(wb, &hs, KONT_WROLE_ATTN_Q_NORM, lmask, l, 0u, &sh, dstr, &s0, &s1)) {
@@ -589,21 +715,29 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
                 if (!m->arch_name[0] || strcmp(m->arch_name, "transformer") == 0) {
                     snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
                 }
-                lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
-                lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
+                lw->q_norm = kont_alloc_aligned_f32(hd_l);
+                lw->k_norm = kont_alloc_aligned_f32(hd_l);
                 if (!lw->q_norm || !lw->k_norm) { ok = 0; break; }
-                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_Q_NORM, lmask, l, lw->q_norm, m->head_dim);
-                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_K_NORM, lmask, l, lw->k_norm, m->head_dim);
+                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_Q_NORM, lmask, l, lw->q_norm, hd_l);
+                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_K_NORM, lmask, l, lw->k_norm, hd_l);
+            }
+            if (ok && st_resolve_role(wb, &hs, KONT_WROLE_ATTN_V_NORM, lmask, l, 0u, &sh, dstr, &s0, &s1)) {
+                m->has_qk_norm = 1u;
+                lw->v_norm = kont_alloc_aligned_f32(hd_l);
+                if (!lw->v_norm) { ok = 0; break; }
+                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_V_NORM, lmask, l, lw->v_norm, hd_l);
             }
             if (ok && st_resolve_role(wb, &hs, KONT_WROLE_ATTN_BQ, lmask, l, 0u, &sh, dstr, &s0, &s1)) {
                 m->has_qkv_bias = 1u;
-                lw->bq = kont_alloc_aligned_f32(H);
-                lw->bk = kont_alloc_aligned_f32(m->kv_dim);
-                lw->bv = kont_alloc_aligned_f32(m->kv_dim);
+                lw->bq = kont_alloc_aligned_f32(q_dim_l);
+                lw->bk = kont_alloc_aligned_f32(kv_dim_l);
+                lw->bv = kont_alloc_aligned_f32(kv_dim_l);
                 if (!lw->bq || !lw->bk || !lw->bv) { ok = 0; break; }
-                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BQ, lmask, l, lw->bq, H);
-                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BK, lmask, l, lw->bk, m->kv_dim);
-                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BV, lmask, l, lw->bv, m->kv_dim);
+                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BQ, lmask, l, lw->bq, q_dim_l);
+                ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BK, lmask, l, lw->bk, kv_dim_l);
+                if (!k_eq_v_l || st_resolve_role(wb, &hs, KONT_WROLE_ATTN_BV, lmask, l, 0u, &sh, dstr, &s0, &s1)) {
+                    ok = ok && st_load_role_vec_f32(wb, &hs, KONT_WROLE_ATTN_BV, lmask, l, lw->bv, kv_dim_l);
+                }
             }
         }
 
@@ -640,6 +774,8 @@ kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
     }
     kont_hf_shards_close(&hs);
     if (ok && is_ssm && !kont_hybrid_ssm_recompute_slab_layout(m)) ok = 0;
+    if (ok && !is_ssm && !is_mla && m->global_head_dim > 0u &&
+        !kont_model_recompute_gqa_slab_layout(m)) ok = 0;
     if (!ok) { kont_model_destroy(m); return NULL; }
     return m;
 }

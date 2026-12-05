@@ -121,29 +121,42 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
     for (uint32_t l = 0; l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         kont_metal_layer_t *ml = &mc->layers[l];
-        ml->rms_att = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_att, (size_t)m->hidden_dim * sizeof(float), &ml->rms_att_off);
-        ml->rms_ffn = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_ffn, (size_t)m->hidden_dim * sizeof(float), &ml->rms_ffn_off);
-        ml->q_norm  = lw->q_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->q_norm, (size_t)m->head_dim * sizeof(float), &ml->q_norm_off) : nil;
-        ml->k_norm  = lw->k_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->k_norm, (size_t)m->head_dim * sizeof(float), &ml->k_norm_off) : nil;
-        const uint32_t q_dim = kont_model_q_dim(m);
-        const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
-        ml->bq = lw->bq ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bq, (size_t)q_dim * sizeof(float), &ml->bq_off) : mc->dummy_bias;
-        ml->bk = lw->bk ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bk, (size_t)m->kv_dim * sizeof(float), &ml->bk_off) : mc->dummy_bias;
-        ml->bv = lw->bv ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bv, (size_t)m->kv_dim * sizeof(float), &ml->bv_off) : mc->dummy_bias;
+        const uint32_t hd_l     = kont_model_layer_head_dim(m, l);
+        const uint32_t q_dim_l  = kont_model_layer_q_dim(m, l);
+        const uint32_t kv_dim_l = kont_model_layer_kv_dim(m, l);
+        const uint32_t k_eq_v_l = kont_model_layer_k_eq_v(m, l);
+        ml->rms_att       = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_att, (size_t)m->hidden_dim * sizeof(float), &ml->rms_att_off);
+        ml->rms_ffn       = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_ffn, (size_t)m->hidden_dim * sizeof(float), &ml->rms_ffn_off);
+        ml->q_norm        = lw->q_norm        ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->q_norm,        (size_t)hd_l * sizeof(float),          &ml->q_norm_off)        : nil;
+        ml->k_norm        = lw->k_norm        ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->k_norm,        (size_t)hd_l * sizeof(float),          &ml->k_norm_off)        : nil;
+        ml->v_norm        = lw->v_norm        ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->v_norm,        (size_t)hd_l * sizeof(float),          &ml->v_norm_off)        : nil;
+        ml->post_att_norm = lw->post_att_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->post_att_norm, (size_t)m->hidden_dim * sizeof(float), &ml->post_att_norm_off) : nil;
+        ml->post_ffn_norm = lw->post_ffn_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->post_ffn_norm, (size_t)m->hidden_dim * sizeof(float), &ml->post_ffn_norm_off) : nil;
+        const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim_l) : q_dim_l;
+        ml->bq = lw->bq ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bq, (size_t)q_dim_l  * sizeof(float), &ml->bq_off) : mc->dummy_bias;
+        ml->bk = lw->bk ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bk, (size_t)kv_dim_l * sizeof(float), &ml->bk_off) : mc->dummy_bias;
+        ml->bv = lw->bv ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bv, (size_t)kv_dim_l * sizeof(float), &ml->bv_off) : mc->dummy_bias;
 
         const int is_ssm_layer = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT &&
                                   m->layer_kinds &&
                                   m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
-        const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : q_dim;
+        const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : q_dim_l;
         ml->wo = upload_wt_or_legacy(dev, mc, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, 1, &ml->wo_dt, &ml->wo_scale_off, &ml->wo_off);
         if (!upload_dense_ffn_weights(dev, mc, m, lw, ml)) return 0;
         if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT || is_ssm_layer) {
             if (!ml->rms_att || !ml->rms_ffn || !ml->wo) return 0;
             continue;
         }
-        ml->wq = upload_wt_or_legacy(dev, mc, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, 1, &ml->wq_dt, &ml->wq_scale_off, &ml->wq_off);
-        ml->wk = upload_wt_or_legacy(dev, mc, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim, m->hidden_dim, 1, &ml->wk_dt, &ml->wk_scale_off, &ml->wk_off);
-        ml->wv = upload_wt_or_legacy(dev, mc, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim, m->hidden_dim, 1, &ml->wv_dt, &ml->wv_scale_off, &ml->wv_off);
+        ml->wq = upload_wt_or_legacy(dev, mc, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,  m->hidden_dim, 1, &ml->wq_dt, &ml->wq_scale_off, &ml->wq_off);
+        ml->wk = upload_wt_or_legacy(dev, mc, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, kv_dim_l, m->hidden_dim, 1, &ml->wk_dt, &ml->wk_scale_off, &ml->wk_off);
+        if (k_eq_v_l && !lw->wv && !lw->wv_f16 && !lw->wv_q4 && !lw->wt_v.data) {
+            ml->wv           = ml->wk;
+            ml->wv_dt        = ml->wk_dt;
+            ml->wv_off       = ml->wk_off;
+            ml->wv_scale_off = ml->wk_scale_off;
+        } else {
+            ml->wv = upload_wt_or_legacy(dev, mc, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, kv_dim_l, m->hidden_dim, 1, &ml->wv_dt, &ml->wv_scale_off, &ml->wv_off);
+        }
         if (!ml->rms_att || !ml->rms_ffn || !ml->wq || !ml->wk || !ml->wv || !ml->wo) return 0;
     }
     if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT ||

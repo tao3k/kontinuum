@@ -54,7 +54,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                                    uint32_t max_batch, uint32_t max_seq_len) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready || !m || !arena || max_batch == 0 || max_seq_len == 0) return NULL;
-    if (m->head_dim > 256u) return NULL;
+    if (kont_model_max_head_dim(m) > 512u) return NULL;
 
     @autoreleasepool {
         kont_metal_ctx_t *mc = (kont_metal_ctx_t *)calloc(1, sizeof(kont_metal_ctx_t));
@@ -102,9 +102,9 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
 
         const uint32_t B = max_batch;
         const uint32_t H = m->hidden_dim;
-        const uint32_t q_dim = kont_model_q_dim(m);
-        const uint32_t max_hq = (q_dim > H) ? q_dim : H;
-        const uint32_t KV = m->kv_dim;
+        const uint32_t max_q = kont_model_max_q_dim(m);
+        const uint32_t max_hq = (max_q > H) ? max_q : H;
+        const uint32_t max_kv = kont_model_max_kv_dim(m);
         const uint32_t F = m->ffn_dim;
         const uint32_t init_decode_cap = (B < 64u) ? B : 64u;
         const uint32_t max_k = (F > max_hq) ? F : max_hq;
@@ -142,8 +142,8 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->buf_XB     = [rt->device newBufferWithLength:(size_t)B_cap * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_XB2    = [rt->device newBufferWithLength:(size_t)B_cap * H      * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_Q      = [rt->device newBufferWithLength:(size_t)B_cap * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B_cap * KV     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B_cap * KV     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B_cap * max_kv * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B_cap * max_kv * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k  * sizeof(uint16_t) options:MTLResourceStorageModeShared];
@@ -173,6 +173,7 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         if (mc->layers && mc->model) {
             for (uint32_t l = 0; l < mc->model->n_layers; ++l) {
                 mc->layers[l].rms_att = nil; mc->layers[l].q_norm = nil; mc->layers[l].k_norm = nil;
+                mc->layers[l].v_norm = nil; mc->layers[l].post_att_norm = nil; mc->layers[l].post_ffn_norm = nil;
                 mc->layers[l].wq      = nil; mc->layers[l].wk     = nil; mc->layers[l].wv     = nil;
                 mc->layers[l].bq      = nil; mc->layers[l].bk     = nil; mc->layers[l].bv     = nil;
                 mc->layers[l].wo      = nil; mc->layers[l].rms_ffn = nil; mc->layers[l].w_gate = nil;

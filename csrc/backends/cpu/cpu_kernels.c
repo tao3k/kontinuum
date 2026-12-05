@@ -162,13 +162,14 @@ int32_t kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size)
  * 2. RoPE, COW KV Access (F32 / F16 Slabs), & Multi-Dtype Transformer Exec
  * ========================================================================= */
 
-static void apply_rope_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
-                           uint32_t pos, float theta, uint32_t rope_neox) {
-    uint32_t half = head_dim / 2u;
+static void apply_rope_partial_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
+                                   uint32_t rope_dim, uint32_t pos, float theta, uint32_t rope_neox) {
+    uint32_t rdim = (rope_dim > 0u && rope_dim < head_dim) ? rope_dim : head_dim;
+    uint32_t half = rdim / 2u;
     float cos_buf[256], sin_buf[256];
     if (half <= 256u) {
         for (uint32_t i = 0u; i < half; ++i) {
-            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
+            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)rdim);
             float val = (float)pos * freq;
             cos_buf[i] = cosf(val);
             sin_buf[i] = sinf(val);
@@ -196,7 +197,7 @@ static void apply_rope_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
     for (uint32_t h = 0u; h < n_heads; ++h) {
         float *vh = vec + (size_t)h * head_dim;
         for (uint32_t i = 0u; i < half; ++i) {
-            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
+            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)rdim);
             float val = (float)pos * freq;
             float c = cosf(val), s = sinf(val);
             uint32_t i0 = rope_neox ? i : (2u * i);
@@ -208,9 +209,20 @@ static void apply_rope_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
     }
 }
 
+static void apply_rope_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
+                           uint32_t pos, float theta, uint32_t rope_neox) {
+    apply_rope_partial_f32(vec, n_heads, head_dim, 0u, pos, theta, rope_neox);
+}
+
 static inline float *slab_kv_ptr_f32(const kont_model_t *m, const kont_arena_t *arena,
                                      int32_t block_id, uint32_t layer, uint32_t slot, uint32_t is_v) {
-    float *base = (float *)(arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block);
+    uint8_t *blk = arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block;
+    if (m->layer_slab_offsets) {
+        size_t kvd = (size_t)kont_model_layer_kv_dim(m, layer);
+        float *lbase = (float *)(blk + m->layer_slab_offsets[layer]);
+        return lbase + (size_t)slot * (2u * kvd) + (size_t)is_v * kvd;
+    }
+    float *base = (float *)blk;
     size_t per_layer = (size_t)m->tokens_per_block * 2u * (size_t)m->kv_dim;
     size_t per_slot  = 2u * (size_t)m->kv_dim;
     return base + (size_t)layer * per_layer + (size_t)slot * per_slot + (size_t)is_v * (size_t)m->kv_dim;
@@ -218,7 +230,13 @@ static inline float *slab_kv_ptr_f32(const kont_model_t *m, const kont_arena_t *
 
 static inline uint16_t *slab_kv_ptr_f16(const kont_model_t *m, const kont_arena_t *arena,
                                         int32_t block_id, uint32_t layer, uint32_t slot, uint32_t is_v) {
-    uint16_t *base = (uint16_t *)(arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block);
+    uint8_t *blk = arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block;
+    if (m->layer_slab_offsets) {
+        size_t kvd = (size_t)kont_model_layer_kv_dim(m, layer);
+        uint16_t *lbase = (uint16_t *)(blk + m->layer_slab_offsets[layer]);
+        return lbase + (size_t)slot * (2u * kvd) + (size_t)is_v * kvd;
+    }
+    uint16_t *base = (uint16_t *)blk;
     size_t per_layer = (size_t)m->tokens_per_block * 2u * (size_t)m->kv_dim;
     size_t per_slot  = 2u * (size_t)m->kv_dim;
     return base + (size_t)layer * per_layer + (size_t)slot * per_slot + (size_t)is_v * (size_t)m->kv_dim;
@@ -226,10 +244,15 @@ static inline uint16_t *slab_kv_ptr_f16(const kont_model_t *m, const kont_arena_
 
 static inline uint8_t *slab_kv_slot_ptr_q8(const kont_model_t *m, const kont_arena_t *arena,
                                            int32_t block_id, uint32_t layer, uint32_t slot) {
+    uint8_t *blk = arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block;
+    if (m->layer_slab_offsets) {
+        uint32_t kvd = kont_model_layer_kv_dim(m, layer);
+        size_t slot_b = (size_t)kont_kv_slot_bytes(kvd, (uint32_t)KONT_DTYPE_Q8_0);
+        return blk + m->layer_slab_offsets[layer] + (size_t)slot * slot_b;
+    }
     size_t slot_b = (size_t)kont_kv_slot_bytes(m->kv_dim, (uint32_t)KONT_DTYPE_Q8_0);
     size_t per_layer = (size_t)m->tokens_per_block * slot_b;
-    return arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block
-         + (size_t)layer * per_layer + (size_t)slot * slot_b;
+    return blk + (size_t)layer * per_layer + (size_t)slot * slot_b;
 }
 
 static void cpu_quantize_vec_q8_0_kv(const float *src, int8_t *dst_qs, uint16_t *dst_scales, uint32_t n) {
@@ -288,24 +311,27 @@ static int ensure_cpu_gqa_worker_att(kont_batch_ctx_t *bc, uint32_t need_len, ui
 static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
                                    uint32_t pos, uint32_t h, const float *q_row,
                                    float *att_buf, float *out_row) {
-    const uint32_t hd        = m->head_dim;
-    const uint32_t kv_mul    = m->n_heads / m->n_kv_heads;
+    const uint32_t hd          = kont_model_layer_head_dim(m, layer);
+    const uint32_t kv_dim_l    = kont_model_layer_kv_dim(m, layer);
+    const uint32_t swa_w       = kont_model_layer_swa_window(m, layer);
+    const uint32_t t_start     = (swa_w > 0u && pos >= swa_w) ? (pos + 1u - swa_w) : 0u;
+    const uint32_t kv_mul      = m->n_heads / m->n_kv_heads;
     const float    inv_sqrt_hd = 1.0f / sqrtf((float)hd);
-    const uint32_t kv_dt     = kont_model_kv_dtype(m);
-    const uint32_t kv_groups = m->kv_dim >> 5u;
-    const uint32_t hd_groups = hd >> 5u;
-    const float   *qh        = q_row + (size_t)h * hd;
-    const uint32_t kvh       = h / kv_mul;
+    const uint32_t kv_dt       = kont_model_kv_dtype(m);
+    const uint32_t kv_groups   = kv_dim_l >> 5u;
+    const uint32_t hd_groups   = hd >> 5u;
+    const float   *qh          = q_row + (size_t)h * hd;
+    const uint32_t kvh         = h / kv_mul;
     float max_score = -FLT_MAX;
 
-    for (uint32_t t = 0u; t <= pos; ++t) {
+    for (uint32_t t = t_start; t <= pos; ++t) {
         int32_t t_bid   = seq->block_ids[t / m->tokens_per_block];
         uint32_t t_slot = t % m->tokens_per_block;
         float score;
         if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
             const uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, t_slot);
             const int8_t *kt = (const int8_t *)sp + (size_t)kvh * hd;
-            const uint16_t *ks = (const uint16_t *)(sp + 2u * (size_t)m->kv_dim) + (size_t)kvh * hd_groups;
+            const uint16_t *ks = (const uint16_t *)(sp + 2u * (size_t)kv_dim_l) + (size_t)kvh * hd_groups;
             score = kont_gqa_dot_q8_0_head_simd(qh, kt, ks, hd) * inv_sqrt_hd;
         } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
             const uint16_t *kt = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * hd;
@@ -319,7 +345,7 @@ static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq,
     }
 
     float sum_exp = 0.0f;
-    for (uint32_t t = 0u; t <= pos; ++t) {
+    for (uint32_t t = t_start; t <= pos; ++t) {
         float e = expf(att_buf[t] - max_score);
         att_buf[t] = e;
         sum_exp += e;
@@ -328,14 +354,14 @@ static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq,
     float *out_h = out_row + (size_t)h * hd;
     memset(out_h, 0, (size_t)hd * sizeof(float));
 
-    for (uint32_t t = 0u; t <= pos; ++t) {
+    for (uint32_t t = t_start; t <= pos; ++t) {
         float p = att_buf[t] * inv_sum;
         int32_t t_bid   = seq->block_ids[t / m->tokens_per_block];
         uint32_t t_slot = t % m->tokens_per_block;
         if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
             const uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, t_slot);
-            const int8_t *vt = (const int8_t *)(sp + (size_t)m->kv_dim) + (size_t)kvh * hd;
-            const uint16_t *vs = (const uint16_t *)(sp + 2u * (size_t)m->kv_dim + 2u * (size_t)kv_groups)
+            const int8_t *vt = (const int8_t *)(sp + (size_t)kv_dim_l) + (size_t)kvh * hd;
+            const uint16_t *vs = (const uint16_t *)(sp + 2u * (size_t)kv_dim_l + 2u * (size_t)kv_groups)
                                + (size_t)kvh * hd_groups;
             kont_gqa_axpy_q8_0_head_simd(out_h, vt, vs, p, hd);
         } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
@@ -366,14 +392,14 @@ static void cpu_gqa_attend_parallel_worker(void *varg, uint32_t worker_id,
     const cpu_gqa_task_arg_t *a = (const cpu_gqa_task_arg_t *)varg;
     const kont_model_t *m = a->m;
     kont_batch_ctx_t *bc  = a->bc;
-    const uint32_t H   = m->hidden_dim;
+    const uint32_t q_dim_l = kont_model_layer_q_dim(m, a->layer);
     const uint32_t n_h = m->n_heads;
     float *att_buf = bc->gqa_worker_att + (size_t)worker_id * bc->gqa_worker_att_stride;
     for (uint32_t t = task_lo; t < task_hi; ++t) {
         uint32_t b = t / n_h;
         uint32_t h = t % n_h;
         gqa_cow_attention_head(m, bc->seqs[b], a->layer, bc->positions[b], h,
-                               bc->Q + (size_t)b * H, att_buf, bc->XB + (size_t)b * H);
+                               bc->Q + (size_t)b * q_dim_l, att_buf, bc->XB + (size_t)b * q_dim_l);
     }
 }
 

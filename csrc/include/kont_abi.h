@@ -43,6 +43,15 @@ typedef enum {
     KONT_LAYER_DELTANET_SSM = 1
 } kont_layer_kind_t;
 
+/* Parametric FFN/MoE gated activation kinds */
+#define KONT_ACT_SWIGLU        0u
+#define KONT_ACT_GEGLU_TANH    1u
+
+/* Per-layer attention geometry flags (SWA / heterogeneous global head_dim / K=V) */
+#define KONT_ALAYER_SWA        (1u << 0)
+#define KONT_ALAYER_GLOBAL     (1u << 1)
+#define KONT_ALAYER_K_EQ_V     (1u << 2)
+
 typedef struct kont_ring        kont_ring_t;
 typedef struct kont_seq         kont_seq_t;
 typedef struct kont_offload_seq kont_offload_seq_t;
@@ -448,6 +457,19 @@ uint32_t      kont_model_prefix_publish_tokens(const kont_model_t *model, uint32
 const char   *kont_model_arch_name(const kont_model_t *model);
 const char   *kont_model_name(const kont_model_t *model);
 uint32_t      kont_model_has_qk_norm(const kont_model_t *model);
+int32_t       kont_model_set_ffn_act_kind(kont_model_t *model, uint32_t act_kind);
+uint32_t      kont_model_ffn_act_kind(const kont_model_t *model);
+uint32_t      kont_model_sliding_window(const kont_model_t *model);
+uint32_t      kont_model_global_head_dim(const kont_model_t *model);
+uint32_t      kont_model_attention_k_eq_v(const kont_model_t *model);
+int32_t       kont_model_configure_attn_geometry(kont_model_t *model,
+                                                 uint32_t sliding_window,
+                                                 uint32_t global_head_dim,
+                                                 uint32_t attention_k_eq_v,
+                                                 float global_rope_theta,
+                                                 uint32_t global_rope_dim,
+                                                 uint32_t global_period);
+int32_t       kont_model_enable_sandwich_norms(kont_model_t *model, uint32_t seed_non_unit);
 
 int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
 kont_model_t *kont_model_load_safetensors(const char *path,

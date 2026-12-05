@@ -100,19 +100,9 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
     if (!model) return -1;
     if (kv_dtype < 0) {
         model->kv_dtype = 0xFFFFFFFFu;
-        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
-        }
-        return 0;
-    }
-    if (kv_dtype == (int32_t)KONT_DTYPE_F32 || kv_dtype == (int32_t)KONT_DTYPE_F16) {
+    } else if (kv_dtype == (int32_t)KONT_DTYPE_F32 || kv_dtype == (int32_t)KONT_DTYPE_F16) {
         model->kv_dtype = (uint32_t)kv_dtype;
-        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
-        }
-        return 0;
-    }
-    if (kv_dtype == (int32_t)KONT_DTYPE_Q8_0) {
+    } else if (kv_dtype == (int32_t)KONT_DTYPE_Q8_0) {
         if (model->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
             if (model->mla_latent_dim == 0u || (model->mla_latent_dim % 32u) != 0u) return -1;
         } else if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
@@ -124,17 +114,25 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
             if ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u) return -1;
         }
         model->kv_dtype = (uint32_t)KONT_DTYPE_Q8_0;
-        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
-        }
-        return 0;
+    } else {
+        return -1;
     }
-    return -1;
+    if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        return kont_hybrid_ssm_recompute_slab_layout(model) ? 0 : -1;
+    }
+    if (model->state_kind == (uint32_t)KONT_STATE_PAGED_KV && model->global_head_dim > 0u) {
+        return kont_model_recompute_gqa_slab_layout(model) ? 0 : -1;
+    }
+    return 0;
 }
 
 uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
     if (!model) return 0;
     if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        return (uint32_t)model->hybrid_slab_bytes;
+    }
+    if (model->state_kind == (uint32_t)KONT_STATE_PAGED_KV &&
+        model->global_head_dim > 0u && model->layer_slab_offsets) {
         return (uint32_t)model->hybrid_slab_bytes;
     }
     uint32_t kv_dt = kont_model_kv_dtype(model);
@@ -366,6 +364,7 @@ static void free_weight_tensor(kont_weight_tensor_t *wt) {
 
 void kont_model_destroy(kont_model_t *m) {
     if (!m) return;
+    kont_model_free_ext_fields(m);
     if (m->layers) {
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             free(m->layers[l].rms_att);
@@ -505,14 +504,15 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
 int kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits) {
     if (!bc || !m) return 0;
     if (!bc->XB) {
-        uint32_t qd = kont_model_q_dim(m);
+        uint32_t qd = kont_model_max_q_dim(m);
+        uint32_t kvd = kont_model_max_kv_dim(m);
         uint32_t xb_w = (qd > m->hidden_dim) ? qd : m->hidden_dim;
         if (!bc->X) bc->X = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
         bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
         bc->XB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
         bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
-        bc->K   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
-        bc->V   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
+        bc->K   = kont_alloc_aligned_f32((size_t)bc->max_batch * kvd);
+        bc->V   = kont_alloc_aligned_f32((size_t)bc->max_batch * kvd);
         bc->HB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
         bc->HB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
         bc->att = kont_alloc_aligned_f32(bc->max_seq_len);
