@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D3 True-SMP Partitioned Topic Mesh, Wait-Free Affinity & MoE Expert
-;;; Residency Routing Benchmark (`benchmarks/wave-d3-topic-mesh-bench.ss`,
+;;; True-SMP Partitioned Topic Mesh, Wait-Free Affinity & MoE Expert
+;;; Residency Routing Benchmark (`benchmarks/topic-mesh-affinity-bench.ss`,
 ;;; ADR-0073 §3.9 Laws 2, 4 & 5 / `REQ-ANIP-2/4/5`).
 
 (import :tao3k/kontinuum/runtime/concurrency/topic-directory)
@@ -121,9 +121,9 @@
                      " | cold_saved=" (fx- cold-rr cold-aff)))))))
 
 (def (main . _args)
-  (displayln "=== Kontinuum Wave D3 Topic Mesh & MoE Affinity Benchmark (procs="
+  (displayln "=== Kontinuum Topic Mesh & MoE Affinity Benchmark (procs="
              (##current-vm-processor-count) ") ===")
   (%bench-topic-mesh 16 4000 2 5000)
   (%bench-topic-mesh 64 10000 2 5000)
   (%bench-affinity-and-moe 16 2000)
-  (displayln "=== WAVE_D3_TOPIC_MESH_BENCH_OK ==="))
+  (displayln "=== TOPIC_MESH_AFFINITY_BENCH_OK ==="))

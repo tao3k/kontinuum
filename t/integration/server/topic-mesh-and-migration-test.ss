@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D3 Standalone True-SMP Distributed Actor Mesh & Migration Suite
+;;; Standalone True-SMP Distributed Actor Mesh & Migration Suite
 ;;; (`REQ-ANIP-2`, `REQ-ANIP-4` partitioned remote mesh, `REQ-ANIP-5` MoE expert
 ;;; affinity, and `PortableCheckpointDescriptor` demand + `capture-kt` catch-up):
 ;;;   1. 4-node live binary `:std/actor` cluster router: partitioned `route-fact-retract`
@@ -26,7 +26,7 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)
 
-(export wave-d3-topic-mesh-and-migration-test)
+(export topic-mesh-and-migration-test)
 
 (def (%al al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -82,8 +82,8 @@
     demand-read-set: rs demand-dep-positions: dp
     demand-opaque-top?: op? capture-kt: cap-kt))
 
-(def wave-d3-topic-mesh-and-migration-test
-  (test-suite "Wave D3 Partitioned Topic Mesh, MoE Expert Affinity & Migration"
+(def topic-mesh-and-migration-test
+  (test-suite "Partitioned Topic Mesh, MoE Expert Affinity & Migration"
 
     ;; ------------------------------------------------------------------------
     ;; Case 1: 4-node live binary `:std/actor` partitioned fact-retract routing

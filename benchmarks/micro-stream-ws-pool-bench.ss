@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D2 True-SMP Batched Micro-Stream & Chase-Lev WSDeque Benchmark
-;;; (`benchmarks/wave-d2-micro-stream-bench.ss`, ADR-0073 §3.9 Law 1 / REQ-ANIP-1).
+;;; True-SMP Batched Micro-Stream & Chase-Lev WSDeque Benchmark
+;;; (`benchmarks/micro-stream-ws-pool-bench.ss`, ADR-0073 §3.9 Law 1 / REQ-ANIP-1).
 ;;;
 ;;; Measures under `-:p8`:
 ;;;   1. Batched lock-free `LFQueue` micro-streaming (`B = 32, 64` concurrent BranchActors)
@@ -199,7 +199,7 @@
                      " | steals=" (fx- steals-after steals-before)))))))
 
 (def (main . _args)
-  (displayln "=== Kontinuum Wave D2 Micro-Stream & WSDeque Benchmark (procs="
+  (displayln "=== Kontinuum Micro-Stream & WSDeque Benchmark (procs="
              (##current-vm-processor-count) ") ===")
   (let* ((lfq32  (%bench-batched-microstream 32 100 32))
          (sync32 (%bench-sync-mutex-rpc 32 100))
@@ -209,4 +209,4 @@
   (%bench-batched-microstream 64 100 64)
   (%bench-ws-vs-static 4 64 5)
   (%bench-ws-vs-static 8 64 5)
-  (displayln "=== WAVE_D2_MICRO_STREAM_BENCH_OK ==="))
+  (displayln "=== MICRO_STREAM_WS_POOL_BENCH_OK ==="))

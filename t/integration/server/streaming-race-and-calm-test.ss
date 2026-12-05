@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D4 Standalone True-SMP Streaming Tree-Race & CALM Quorum Suite
+;;; Standalone True-SMP Streaming Tree-Race & CALM Quorum Suite
 ;;; (`REQ-ANIP-3`, ADR-0073 §3.9 Law 3):
 ;;;   1. Monotonic epoch-fenced `race-cancel-fence` (stale old-epoch cancel NEVER
 ;;;      kills newer-epoch winner; racing newer cancel survives old clear; zero-hop
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)
 
-(export wave-d4-streaming-race-and-calm-test)
+(export streaming-race-and-calm-test)
 
 (def (%al al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -101,8 +101,8 @@
                        (--> 'stopped))))))))
     (LocalActor th)))
 
-(def wave-d4-streaming-race-and-calm-test
-  (test-suite "Wave D4 Streaming Epoch-Fenced Tree-Race & CALM k-of-n Quorum"
+(def streaming-race-and-calm-test
+  (test-suite "Streaming Epoch-Fenced Tree-Race & CALM k-of-n Quorum"
 
     ;; ------------------------------------------------------------------------
     ;; Case 1: Monotonic epoch-fenced cancellation & zero-hop mailbox wake

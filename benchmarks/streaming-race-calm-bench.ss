@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D4 True-SMP Streaming Tree-Race `<= 1` Token Cancel & CALM Quorum Benchmark
-;;; (`benchmarks/wave-d4-streaming-race-bench.ss`, ADR-0073 §3.9 Law 3 / `REQ-ANIP-3`).
+;;; True-SMP Streaming Tree-Race `<= 1` Token Cancel & CALM Quorum Benchmark
+;;; (`benchmarks/streaming-race-calm-bench.ss`, ADR-0073 §3.9 Law 3 / `REQ-ANIP-3`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/race-coordinator)
@@ -117,10 +117,10 @@
                          " | speedup=" (%fmt1 sp) "x"))))))))
 
 (def (main . _args)
-  (displayln "=== Kontinuum Wave D4 Streaming Tree-Race & CALM Benchmark (procs="
+  (displayln "=== Kontinuum Streaming Tree-Race & CALM Benchmark (procs="
              (##current-vm-processor-count) ") ===")
   (%bench-tree-race 8 64 3)
   (%bench-tree-race 16 64 3)
   (%bench-calm-quorum "2-of-3 (4,8,80ms)" 2 '(4 8 80))
   (%bench-calm-quorum "3-of-5 (4,6,8,60,90ms)" 3 '(4 6 8 60 90))
-  (displayln "=== WAVE_D4_STREAMING_RACE_BENCH_OK ==="))
+  (displayln "=== STREAMING_RACE_CALM_BENCH_OK ==="))
