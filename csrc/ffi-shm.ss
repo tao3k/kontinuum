@@ -11,8 +11,8 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h" "kont_silicon_concurrency.h" "kont_single_host_barrier.h")
-  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t kont_smt_index_t)
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h" "kont_silicon_concurrency.h" "kont_single_host_barrier.h" "kont_spsc_worker_ring.h")
+  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t kont_smt_index_t kont_spsc_pool_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
     "static int32_t kont_shm_write_seal_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, ___SCMOBJ src_u8, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8) || (size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_write_and_seal(r, slot, epoch, sp, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
@@ -64,7 +64,12 @@
     "static uint32_t kont_h21_verify_shim(___SCMOBJ wv, ___SCMOBJ tv, uint32_t len) { if ((size_t)len > (size_t)___U32VECTORSIZE(wv) || (size_t)len > (size_t)___U32VECTORSIZE(tv)) return 0u; return kont_h21_verify_compacted(___CAST(const uint32_t*, ___BODY_AS(wv, ___tU32VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(tv, ___tU32VECTOR)), len); }"
     "static uint32_t kont_smt_graft_batch_shim(kont_smt_index_t *x, uint64_t md, uint32_t qm, ___SCMOBJ t4b, uint32_t bs, uint32_t mw, ___SCMOBJ ot, ___SCMOBJ ol) { uint32_t cw = kont_m9_clamp_batch_w(mw); if (bs == 0u || bs > KONT_M9_MAX_BATCH || (size_t)bs * 4u > (size_t)___U32VECTORSIZE(t4b) || (size_t)bs * (size_t)cw > (size_t)___U32VECTORSIZE(ot) || (size_t)bs > (size_t)___U32VECTORSIZE(ol)) return 0u; return kont_smt_graft_batch(x, md, qm, ___CAST(const uint32_t*, ___BODY_AS(t4b, ___tU32VECTOR)), bs, mw, ___CAST(uint32_t*, ___BODY_AS(ot, ___tU32VECTOR)), ___CAST(uint32_t*, ___BODY_AS(ol, ___tU32VECTOR))); }"
     "static int32_t kont_shm_par_bar_stats_shim(___SCMOBJ out4) { if ((size_t)___U64VECTORSIZE(out4) < 4u) return 0; return kont_shm_par_barrier_stats(___CAST(uint64_t*, ___BODY_AS(out4, ___tU64VECTOR))); }"
-    "static int32_t kont_m4_part_shim(uint32_t cnt, uint32_t w, uint32_t l2, ___SCMOBJ out4) { if ((size_t)___U32VECTORSIZE(out4) < 4u) return 0; kont_m4_dual_cluster_t p = kont_m4_partition_dual_cluster(cnt, w, l2); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out4, ___tU32VECTOR)); op[0]=p.c0_lo; op[1]=p.c0_hi; op[2]=p.c1_lo; op[3]=p.c1_hi; return 1; }")
+    "static int32_t kont_m4_part_shim(uint32_t cnt, uint32_t w, uint32_t l2, ___SCMOBJ out4) { if ((size_t)___U32VECTORSIZE(out4) < 4u) return 0; kont_m4_dual_cluster_t p = kont_m4_partition_dual_cluster(cnt, w, l2); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out4, ___tU32VECTOR)); op[0]=p.c0_lo; op[1]=p.c0_hi; op[2]=p.c1_lo; op[3]=p.c1_hi; return 1; }"
+    "static int32_t kont_spsc_hash_shim(kont_spsc_pool_t *p, ___SCMOBJ inv, uint32_t cnt, uint32_t stride, ___SCMOBJ outv) { if ((size_t)cnt * (size_t)stride > (size_t)___U32VECTORSIZE(inv) || (size_t)cnt > (size_t)___U64VECTORSIZE(outv)) return 0; return kont_spsc_dispatch_hash_u32(p, ___CAST(const uint32_t*, ___BODY_AS(inv, ___tU32VECTOR)), cnt, stride, ___CAST(uint64_t*, ___BODY_AS(outv, ___tU64VECTOR))); }"
+    "static uint32_t kont_spsc_graft_batch_shim(kont_spsc_pool_t *p, kont_smt_index_t *x, uint64_t md, uint32_t qm, ___SCMOBJ t4b, uint32_t bs, uint32_t mw, ___SCMOBJ ot, ___SCMOBJ ol) { uint32_t cw = kont_m9_clamp_batch_w(mw); if (bs == 0u || bs > KONT_M9_MAX_BATCH || (size_t)bs * 4u > (size_t)___U32VECTORSIZE(t4b) || (size_t)bs * (size_t)cw > (size_t)___U32VECTORSIZE(ot) || (size_t)bs > (size_t)___U32VECTORSIZE(ol)) return 0u; return kont_spsc_dispatch_memo_graft_batch(p, x, md, qm, ___CAST(const uint32_t*, ___BODY_AS(t4b, ___tU32VECTOR)), bs, mw, ___CAST(uint32_t*, ___BODY_AS(ot, ___tU32VECTOR)), ___CAST(uint32_t*, ___BODY_AS(ol, ___tU32VECTOR))); }"
+    "static int32_t kont_spsc_stats_shim(kont_spsc_pool_t *p, ___SCMOBJ out4) { if ((size_t)___U64VECTORSIZE(out4) < 4u) return 0; return kont_spsc_pool_stats(p, ___CAST(uint64_t*, ___BODY_AS(out4, ___tU64VECTOR))); }"
+    "static int32_t kont_m5b_alloc_shim(uint64_t want, ___SCMOBJ out2) { if ((size_t)___U64VECTORSIZE(out2) < 2u) return 0; uint64_t ab = 0ULL; void *ptr = kont_m5b_alloc_page_buf(want, &ab); if (!ptr) return 0; uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out2, ___tU64VECTOR)); op[0]=(uint64_t)(uintptr_t)ptr; op[1]=ab; return 1; }"
+    "static void kont_m5b_free_shim(uint64_t addr) { kont_m5b_free_page_buf((void*)(uintptr_t)addr); }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -180,4 +185,16 @@
     (c-kont-m4-partition-dual-cluster (unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_m4_part_shim")
     (c-kont-m4-pick-cluster-cursor    (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_m4_pick_cluster_cursor")
     (c-kont-m5-bytes-nocopy-eligible  (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_m5_bytes_nocopy_eligible")
-    (c-kont-m8-triple-overlap-ns      (unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_m8_triple_overlap_wave_ns")))
+    (c-kont-m8-triple-overlap-ns      (unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_m8_triple_overlap_wave_ns")
+    ;; M7 16KiB-page wait-free SPSC worker ring & M5b native page buffer
+    (c-kont-spsc-pool-create          (unsigned-int32 unsigned-int32 unsigned-int32) kont_spsc_pool_t* "kont_spsc_pool_create")
+    (c-kont-spsc-pool-destroy         (kont_spsc_pool_t*) void "kont_spsc_pool_destroy")
+    (c-kont-spsc-pool-mailbox-addr    (kont_spsc_pool_t*) unsigned-int64 "kont_spsc_pool_mailbox_addr")
+    (c-kont-spsc-pool-n-workers       (kont_spsc_pool_t*) unsigned-int32 "kont_spsc_pool_n_workers")
+    (c-kont-spsc-dispatch-noop        (kont_spsc_pool_t*) int32 "kont_spsc_dispatch_noop")
+    (c-kont-spsc-dispatch-hash-u32    (kont_spsc_pool_t* scheme-object unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spsc_hash_shim")
+    (c-kont-spsc-dispatch-memo-batch  (kont_spsc_pool_t* kont_smt_index_t* unsigned-int64 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 scheme-object scheme-object) unsigned-int32 "kont_spsc_graft_batch_shim")
+    (c-kont-spsc-pool-stats           (kont_spsc_pool_t* scheme-object) int32 "kont_spsc_stats_shim")
+    (c-kont-m5b-alloc-page-buf        (unsigned-int64 scheme-object) int32 "kont_m5b_alloc_shim")
+    (c-kont-m5b-free-page-buf         (unsigned-int64) void "kont_m5b_free_shim")
+    (c-kont-m8-overlap-saved-ns       (unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_m8_overlap_saved_ns")))

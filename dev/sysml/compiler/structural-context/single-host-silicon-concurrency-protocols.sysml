@@ -17,11 +17,13 @@
 // Grounds directly in machine-checked proofs (0 sorryAx, -DwarningAsError=true):
 //   - dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean (10/10)
 //   - dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean (10/10)
+//   - dev/proofs/lean/SingleHostSpscRingAndTripleOverlapSafety.lean (10/10)
 //   - dev/proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c (0/127, 8/8 mutants)
-//   - dev/proofs/cbmc/single-host-barrier-and-batch-graft-c11/harness.c (8/8 mutants)
+//   - dev/proofs/cbmc/single-host-barrier-and-batch-graft-c11/harness.c (0/37, 8/8 mutants)
+//   - dev/proofs/cbmc/spsc-worker-ring-and-overlap-c11/harness.c (8/8 mutants)
 //
-// Witnesses: 10 admitted + 14 rejected = 24 mechanized witnesses.
-// (Combined fabric + single-host total: 26 + 30 + 24 = 80 mechanized witnesses.)
+// Witnesses: 14 admitted + 20 rejected = 34 mechanized witnesses.
+// (Combined fabric + single-host total: 26 + 30 + 34 = 90 mechanized witnesses.)
 package KontinuumSingleHostSiliconConcurrencyProtocols {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
@@ -87,6 +89,21 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
              * enforce `byteLen > 0`, `addr % hwPageBytes == 0`, and
              * `byteLen % hwPageBytes == 0` (`16,384 B` on Apple M-series);
              * `M8` triple-overlap wave time MUST equal `max(gpu, pcore, ecore)`. */
+    }
+
+    requirement <'REQ-SHSC-9'> singlePageWaitFreeSpscWorkerRing : 'KontinuumInvariant' {
+        doc /* Wait-free per-worker SPSC command rings (`M7`, `spsc_worker_ring.c`)
+             * MUST pack all `nWorkers <= 12` mailboxes onto disjoint 128B native
+             * cachelines fitting inside ONE `16 KiB` Mach VM page, enforce strict
+             * alternating ownership (`dispatcher: cmd==ack`, `worker: cmd==ack+1`),
+             * and partition `[0..count)` with zero gaps and zero overlaps. */
+    }
+
+    requirement <'REQ-SHSC-10'> nativePageBufferAndTripleOverlapSavings : 'KontinuumInvariant' {
+        doc /* Unified page buffer allocation (`M5b`) MUST always return a positive
+             * whole multiple of `hwPageBytes` (`16,384 B` on Apple M-series), and
+             * 3-engine triple-overlap scheduling (`M8`) MUST conserve
+             * `savedNs + max(gpu, pcore, ecore) == gpu + pcore + ecore`. */
     }
 
     // =========================================================================
@@ -224,6 +241,36 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
                 ((c.addr % c.hwPageBytes) == 0) and
                 ((c.byteLen % c.hwPageBytes) == 0)
             ));
+    }
+
+    part def SpscRingAndOverlapContract {
+        attribute nWorkers : Integer;
+        attribute slotBytes : Integer;
+        attribute hwPageBytes : Integer;
+        attribute cmdSeq : Integer;
+        attribute ackSeq : Integer;
+        attribute dispatcherRuns : Boolean;
+        attribute workerRuns : Boolean;
+        attribute sliceSum : Integer;
+        attribute totalItems : Integer;
+        attribute allocBytes : Integer;
+        attribute serialNs : Integer;
+        attribute waveMaxNs : Integer;
+        attribute savedNs : Integer;
+    }
+
+    calc def SpscRingAndOverlapAdmitted {
+        in c : SpscRingAndOverlapContract;
+        return ok : Boolean =
+            (c.nWorkers >= 1) and (c.nWorkers <= 12) and
+            (c.slotBytes >= 128) and ((c.slotBytes % 128) == 0) and
+            ((c.nWorkers * c.slotBytes) <= c.hwPageBytes) and
+            (not (c.dispatcherRuns and c.workerRuns)) and
+            (c.dispatcherRuns implies (c.cmdSeq == c.ackSeq)) and
+            (c.workerRuns implies (c.cmdSeq == (c.ackSeq + 1))) and
+            (c.sliceSum == c.totalItems) and
+            (c.allocBytes > 0) and ((c.allocBytes % c.hwPageBytes) == 0) and
+            ((c.savedNs + c.waveMaxNs) == c.serialNs);
     }
 
     // =========================================================================
@@ -405,6 +452,97 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
         attribute :>> noCopyAdmitted = true; // MUTANT_M5_ALLOW_UNALIGNED_4K_NOCOPY
     }
 
+    // Round 15 Witnesses (4 admitted + 6 rejected for REQ-SHSC-9..10)
+    part admittedSpsc8PCoresDispatch : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 42; attribute :>> ackSeq = 42;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = false;
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 32768; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part admittedSpscWorkerExec : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 12; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 43; attribute :>> ackSeq = 42;
+        attribute :>> dispatcherRuns = false; attribute :>> workerRuns = true;
+        attribute :>> sliceSum = 256; attribute :>> totalItems = 256;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 1500;
+        attribute :>> waveMaxNs = 900; attribute :>> savedNs = 600;
+    }
+
+    part admittedSpsc4ClusterWave : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 4; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 1; attribute :>> ackSeq = 0;
+        attribute :>> dispatcherRuns = false; attribute :>> workerRuns = true;
+        attribute :>> sliceSum = 128; attribute :>> totalItems = 128;
+        attribute :>> allocBytes = 65536; attribute :>> serialNs = 3000;
+        attribute :>> waveMaxNs = 1200; attribute :>> savedNs = 1800;
+    }
+
+    part admittedSpscSingleWorker : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 1; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 0; attribute :>> ackSeq = 0;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = false;
+        attribute :>> sliceSum = 17; attribute :>> totalItems = 17;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 500;
+        attribute :>> waveMaxNs = 500; attribute :>> savedNs = 0;
+    }
+
+    part rejectedSpsc64BSlotFalseShare : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 64; // MUTANT_M7_ALLOW_64B_SLOT_ON_128B
+        attribute :>> hwPageBytes = 16384; attribute :>> cmdSeq = 1; attribute :>> ackSeq = 1;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = false;
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part rejectedSpscSimultaneousOwner : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 5; attribute :>> ackSeq = 4;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = true; // MUTANT_M7_DISPATCH_BEFORE_ACK
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part rejectedSpscStaleWorkerCmd : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 5; attribute :>> ackSeq = 5;
+        attribute :>> dispatcherRuns = false; attribute :>> workerRuns = true; // MUTANT_M7_WORKER_RUN_STALE_CMD
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part rejectedSpscSliceDrop : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 1; attribute :>> ackSeq = 0;
+        attribute :>> dispatcherRuns = false; attribute :>> workerRuns = true;
+        attribute :>> sliceSum = 63; attribute :>> totalItems = 64; // MUTANT_M7_SLICE_DROP_TAIL
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part rejectedM5bZeroPageAlloc : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 0; attribute :>> ackSeq = 0;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = false;
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 0; // MUTANT_M5B_ALLOW_ZERO_ALLOC
+        attribute :>> serialNs = 2000; attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 1000;
+    }
+
+    part rejectedM8WrongSavedSum : SpscRingAndOverlapContract {
+        attribute :>> nWorkers = 8; attribute :>> slotBytes = 128; attribute :>> hwPageBytes = 16384;
+        attribute :>> cmdSeq = 0; attribute :>> ackSeq = 0;
+        attribute :>> dispatcherRuns = true; attribute :>> workerRuns = false;
+        attribute :>> sliceSum = 64; attribute :>> totalItems = 64;
+        attribute :>> allocBytes = 16384; attribute :>> serialNs = 2000;
+        attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 2000; // MUTANT_M8_WRONG_SAVED_SUM
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockCachelineAdmitted(admittedSeqlock128B) and
@@ -417,6 +555,10 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             SpinBarrierClusterAdmitted(admittedDekkerWakeSleepingHelpers) and
             BatchGraftAndNoCopyAdmitted(admittedBatchGraft64And16kPage) and
             BatchGraftAndNoCopyAdmitted(admittedUnalignedNoCopyRejected) and
+            SpscRingAndOverlapAdmitted(admittedSpsc8PCoresDispatch) and
+            SpscRingAndOverlapAdmitted(admittedSpscWorkerExec) and
+            SpscRingAndOverlapAdmitted(admittedSpsc4ClusterWave) and
+            SpscRingAndOverlapAdmitted(admittedSpscSingleWorker) and
             not SeqlockCachelineAdmitted(rejectedSeqlockOddAccepted) and
             not SeqlockCachelineAdmitted(rejectedSeqlockTornSnapshot) and
             not SeqlockCachelineAdmitted(rejectedX86FalseSharing64B) and
@@ -430,6 +572,12 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             not SpinBarrierClusterAdmitted(rejectedClusterDroppedItem) and
             not SpinBarrierClusterAdmitted(rejectedRemoteStealBeforeLocal) and
             not BatchGraftAndNoCopyAdmitted(rejectedBatchTornSnapshot) and
-            not BatchGraftAndNoCopyAdmitted(rejected4kUnalignedNoCopy);
+            not BatchGraftAndNoCopyAdmitted(rejected4kUnalignedNoCopy) and
+            not SpscRingAndOverlapAdmitted(rejectedSpsc64BSlotFalseShare) and
+            not SpscRingAndOverlapAdmitted(rejectedSpscSimultaneousOwner) and
+            not SpscRingAndOverlapAdmitted(rejectedSpscStaleWorkerCmd) and
+            not SpscRingAndOverlapAdmitted(rejectedSpscSliceDrop) and
+            not SpscRingAndOverlapAdmitted(rejectedM5bZeroPageAlloc) and
+            not SpscRingAndOverlapAdmitted(rejectedM8WrongSavedSum);
     }
 }

@@ -43,12 +43,15 @@
  * Mach kernel wakeup traps across back-to-back single-host waves. */
 #define KONT_PLATFORM_BARRIER_SPIN_ITERS    256u
 
-/* ARM64 low-power spin-wait hint for bounded seqlock / CAS loops. */
+/* Apple Silicon low-power spin-wait pause for bounded seqlock / SPSC / barrier
+ * loops. On M1/M2/M3/M4, ARM64 `yield` executes as a 1-cycle NOP (~0.3 ns),
+ * collapsing bounded spin windows to ~1 us and hammering coherency queues;
+ * `isb` provides a ~10-15 ns pipeline pause (matching libdispatch & Rust std). */
 static inline void kont_platform_cpu_pause(void) {
 #if defined(__CPROVER__)
     /* Model-checker no-op (no inline assembly in CBMC). */
 #else
-    __asm__ __volatile__("yield" ::: "memory");
+    __asm__ __volatile__("isb" ::: "memory");
 #endif
 }
 

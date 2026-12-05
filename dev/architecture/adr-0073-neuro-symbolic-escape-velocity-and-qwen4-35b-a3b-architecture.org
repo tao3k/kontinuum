@@ -611,9 +611,9 @@ and mechanized in
 Active concurrency execution prioritizes single-host macOS Apple M-series ceilings
 under [[file:adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]]
 and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
-(=REQ-SHSC-1..8=, 24 witnesses, =Audit() = true=; combined *80 witnesses*, *100/100* Lean 4, *67/67* CBMC mutants):
+(=REQ-SHSC-1..10=, 34 witnesses, =Audit() = true=; combined *90 witnesses*, *110/110* Lean 4, *75/75* CBMC mutants):
 - *Platform Header Layer (=csrc/include/platform/=)*: =platform.h= dispatches
-  =apple_silicon.h= (`128 B` cacheline, `16 KiB` VM page, ARM64 =yield=, Mach QoS)
+  =apple_silicon.h= (`128 B` cacheline, `16 KiB` VM page, ARM64 =isb= pause, Mach QoS)
   vs =posix_generic.h= (`64 B` cacheline, `4 KiB` page) with zero build-file churn.
 - *Wait-Free Seqlock & 128B Isolation (=M1 / H19b=)*: Boehm C11 optimistic seqlock
   (zero read-path writes, 100% =_Atomic= relaxed) + 16 x `128 B` thread-local
@@ -635,6 +635,15 @@ and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-
   197.43M peak grafts/s (=10.41B--12.44B draft-tok/s=, 5.07 ns/item, gc=0)=*;
   dual-L2 local-first stealing + P-core QoS drives `64 MiB` `fill+2xCRC32C-64`
   to *=36.65 med / 39.25 peak GB/s (=110--117.8 GB/s= 3-pass = 79.1% M2 ceiling!)=*.
+- *`16 KiB` Wait-Free SPSC Worker Ring (=M7=), `16 KiB` Unified Allocator (=M5b=) & Live 3-Engine Triple-Overlap (=M8=)*:
+  =spsc_worker_ring.c= packs `12x128B` cmd + `12x128B` ack slots inside ONE `16 KiB`
+  VM page (`3,072 B <= 16,384 B`, zero false sharing, ARM64 =isb= Dekker wakes),
+  cutting `w=4` dispatch+join from `20.19 us` (=smp-pool= mutex) to *=0.50 us med /
+  0.14 us peak (=50.93x--129.13x=, 99.94%--100% zero-syscall, 25/25 gc=0)=*, scaling
+  1-FFI SplitMix64 hashing (`3.25x--3.84x` @ `w=4`, `4.70x` peak @ `w=8`) and 256-anchor
+  =M9a= batch grafting (`3.17 us med / 2.77 us peak = 5.54B draft-tok/s` @ `w=4`);
+  =triple-overlap-scheduler.ss= concurrently overlaps GPU/Lane-0 + 4-P-core SPSC +
+  E-core =QOS_BACKGROUND= for *=2.16x= med (`2.15x--2.29x`)* live wall-time speedup.
 
 * 4. Execution Plan & Anti-Cheat Verification Gates
 

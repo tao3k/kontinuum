@@ -91,7 +91,21 @@
         m4-partition-dual-cluster
         m4-pick-cluster-cursor
         m5-bytes-nocopy-eligible?
-        m8-triple-overlap-wave-ns)
+        m8-triple-overlap-wave-ns
+        ;; M7 16KiB-page wait-free SPSC worker ring, M5b page buf & M8 saved ns
+        spsc-worker-pool
+        spsc-worker-pool?
+        open-spsc-worker-pool!
+        close-spsc-worker-pool!
+        spsc-pool-mailbox-addr
+        spsc-pool-n-workers
+        spsc-dispatch-noop!
+        spsc-dispatch-hash-u32!
+        spsc-dispatch-memo-graft-batch!
+        spsc-pool-stats
+        m5b-alloc-page-buf!
+        m5b-free-page-buf!
+        m8-overlap-saved-ns)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -499,3 +513,72 @@
 
 (def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
   (c-kont-m8-triple-overlap-ns gpu-ns pcore-ns ecore-ns))
+
+;; --- Levers M7 (`16 KiB` Wait-Free SPSC Pool), M5b & M8 ---
+
+(defstruct spsc-worker-pool
+  ((ptr      : :t)
+   (closed-b : :t))
+  final: #t)
+
+(def (%assert-open-spsc (p : spsc-worker-pool))
+  (when (fx= (atomic-fxbox-ref p.closed-b (memory-order acquire)) 1)
+    (error "spsc-worker-pool already closed"))
+  p.ptr)
+
+(def (open-spsc-worker-pool! (n-workers : :fixnum)
+                             lane-kind: (lk : :fixnum := +lane-hot-p-core+)
+                             spin-iters: (sp : :fixnum := 0)) => spsc-worker-pool
+  (let ((p (c-kont-spsc-pool-create n-workers lk sp)))
+    (unless p (error "kont_spsc_pool_create failed" n-workers lk sp))
+    (make-spsc-worker-pool p (make-atomic-fxbox 0))))
+
+(def (close-spsc-worker-pool! (p : spsc-worker-pool)) => :void
+  (when (fx= (atomic-fxbox-swap! p.closed-b 1 (memory-order acquire-release)) 0)
+    (c-kont-spsc-pool-destroy p.ptr))
+  (void))
+
+(def (spsc-pool-mailbox-addr (p : spsc-worker-pool))
+  (c-kont-spsc-pool-mailbox-addr (%assert-open-spsc p)))
+
+(def (spsc-pool-n-workers (p : spsc-worker-pool)) => :fixnum
+  (:- (c-kont-spsc-pool-n-workers (%assert-open-spsc p)) :fixnum))
+
+(def (spsc-dispatch-noop! (p : spsc-worker-pool)) => :boolean
+  (fx= (c-kont-spsc-dispatch-noop (%assert-open-spsc p)) 1))
+
+(def (spsc-dispatch-hash-u32! (p : spsc-worker-pool) in-u32 (count : :fixnum)
+                              (stride : :fixnum) out-u64) => :boolean
+  (fx= (c-kont-spsc-dispatch-hash-u32 (%assert-open-spsc p) in-u32 count stride out-u64) 1))
+
+(def (spsc-dispatch-memo-graft-batch! (p : spsc-worker-pool) (idx : spec-memo-index)
+                                      model-digest (quant-mode : :fixnum)
+                                      tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
+                                      out-toks-u32 out-lens-u32) => :fixnum
+  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
+    (:- (c-kont-spsc-dispatch-memo-batch (%assert-open-spsc p) (%assert-open-smt idx)
+                                         model-digest quant-mode tails-4b-u32
+                                         batch-size (fxmin max-w +smt-max-draft+)
+                                         out-toks-u32 out-lens-u32)
+        :fixnum)))
+
+(def (spsc-pool-stats (p : spsc-worker-pool)) => :list
+  (let ((out (make-u64vector 4 0)))
+    (c-kont-spsc-pool-stats (%assert-open-spsc p) out)
+    `((waves . ,(u64vector-ref out 0))
+      (zero-syscall-wakes . ,(u64vector-ref out 1))
+      (cond-wakes . ,(u64vector-ref out 2))
+      (worker-acks . ,(u64vector-ref out 3)))))
+
+(def (m5b-alloc-page-buf! want-bytes)
+  (let ((out (make-u64vector 2 0)))
+    (unless (fx= (c-kont-m5b-alloc-page-buf want-bytes out) 1)
+      (error "kont_m5b_alloc_page_buf failed" want-bytes))
+    (values (u64vector-ref out 0) (u64vector-ref out 1))))
+
+(def (m5b-free-page-buf! addr) => :void
+  (c-kont-m5b-free-page-buf addr)
+  (void))
+
+(def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)
+  (c-kont-m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns))
