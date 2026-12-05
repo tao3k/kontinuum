@@ -12,11 +12,13 @@
 //   - dev/proofs/lean/ActorShmHandoffAndSimdDigestSafety.lean (8/8)
 //   - dev/proofs/lean/ActorOffheapBioAndShmBatchSafety.lean (12/12)
 //   - dev/proofs/lean/ActorOffheapSessionAndParallelAuditSafety.lean (10/10)
+//   - dev/proofs/lean/ActorWorkStealAndMerkleKvSafety.lean (10/10)
 //   - dev/proofs/cbmc/shm-slab-ring-c11/harness.c (0/907, 5/5 mutants)
 //   - dev/proofs/cbmc/shm-offheap-io-c11/harness.c (0/137, 8/8 mutants)
 //   - dev/proofs/cbmc/offheap-session-and-par-batch-c11/harness.c (0/59, 7/7 mutants)
+//   - dev/proofs/cbmc/merkle-kv-and-worksteal-c11/harness.c (0/487, 7/7 mutants + Z3)
 //
-// Total witnesses: 8 admitted + 12 rejected = 20 mechanized witnesses.
+// Total witnesses: 10 admitted + 16 rejected = 26 mechanized witnesses.
 //
 // Validate via:
 //   sysml -strict -no-record-cache -validate \
@@ -27,13 +29,13 @@ package KontinuumActorOffheapFabricProtocols {
     private import Kontinuum::KontinuumInvariant;
 
     // =========================================================================
-    // Traceable Architecture Requirements (REQ-AOFP-1 .. REQ-AOFP-8)
+    // Traceable Architecture Requirements (REQ-AOFP-1 .. REQ-AOFP-10)
     // =========================================================================
 
     requirement <'REQ-AOFP-1'> threeWayDisjointWireHeader : 'KontinuumInvariant' {
         doc /* The 4-byte big-endian wire frame header MUST partition payload kinds
              * via disjoint top 2 bits: `00` = generic :std/actor envelope,
-             * `01` (Bit-30, 0x40000000) = typed zero-serde Fast-RPC (opcodes 1..11),
+             * `01` (Bit-30, 0x40000000) = typed zero-serde Fast-RPC (opcodes 1..12),
              * `10` (Bit-31, 0x80000000) = raw KV slab payload. Frame body length
              * MUST remain strictly below 16 MiB (16777216 B). */
     }
@@ -94,6 +96,27 @@ package KontinuumActorOffheapFabricProtocols {
              * partition `[0, count)` contiguously with zero gaps and zero overlaps,
              * yield bit-exact digest parity against serial execution, and expose
              * zero-GC raw address copy helpers (`0 B` Gambit heap). */
+    }
+
+    requirement <'REQ-AOFP-9'> dynamicWorkStealingBatchGovernor : 'KontinuumInvariant' {
+        doc /* To prevent OS-preemption straggler inversion under host contention
+             * (Lever H13a), `shm_batch_ops.c` MUST dispatch via a lock-free atomic
+             * monotonic cursor (`_Atomic uint32_t next_idx`, `chunk = 2` if `count >= 64`
+             * else `1`) claiming disjoint subranges summing exactly to `count` with zero
+             * skipped or over-claimed slots, and clamp workers via
+             * `kont_oh_par_choose_workers`: `pressure >= 80% -> 1`, `>= 50% -> <= 4`,
+             * `count*byteLen < 1 MiB -> 1`. */
+    }
+
+    requirement <'REQ-AOFP-10'> causalMerkleKvPrefixDag : 'KontinuumInvariant' {
+        doc /* Cross-node KV prefix deduplication (Lever H14a, Bit-30 opcode 12
+             * `MERKLE_KV_PROBE`) MUST compute deterministic SHA-256 chains binding
+             * `modelDigest`, `quantMode`, per-block `zoneId` (zone-isolated BPE),
+             * and 4-lane hardware `CRC32C-64` digests using a uniform 48-byte root
+             * probe (`< 512`-token prompts skip network probing), narrow partial
+             * divergence monotonically in `O(log M)`, and on bi-temporal retraction
+             * truncate the earliest dirty/stale block and ALL downstream causal
+             * descendants while leaving immune sibling branches intact. */
     }
 
     // =========================================================================
@@ -284,15 +307,77 @@ package KontinuumActorOffheapFabricProtocols {
             (c.expertGcHeapBytes == 0);
     }
 
+    part def DynamicWorkStealContract {
+        attribute count : Integer;
+        attribute byteLen : Integer;
+        attribute chunk : Integer;
+        attribute pressurePct : Integer;
+        attribute maxWorkers : Integer;
+        attribute chosenWorkers : Integer;
+        attribute claimedSlots : Integer;
+        attribute skippedSlots : Integer;
+        attribute overclaimedSlots : Integer;
+        attribute serialDigestParity : Boolean;
+    }
+
+    calc def DynamicWorkStealAdmitted {
+        in c : DynamicWorkStealContract;
+        return ok : Boolean =
+            (c.chunk >= 1) and
+            (c.chosenWorkers >= 1) and
+            (c.chosenWorkers <= c.maxWorkers) and
+            (c.chosenWorkers <= c.count) and
+            ((c.pressurePct >= 80) implies (c.chosenWorkers == 1)) and
+            ((c.pressurePct >= 50) implies (c.chosenWorkers <= 4)) and
+            (((c.count * c.byteLen) < 1048576) implies (c.chosenWorkers == 1)) and
+            (c.claimedSlots == c.count) and
+            (c.skippedSlots == 0) and
+            (c.overclaimedSlots == 0) and
+            c.serialDigestParity;
+    }
+
+    part def CausalMerkleKvContract {
+        attribute promptTokens : Integer;
+        attribute minProbeTokens : Integer;
+        attribute probeSent : Boolean;
+        attribute probeHdrBytes : Integer;
+        attribute kvPayloadBytes : Integer;
+        attribute zoneIdBound : Boolean;
+        attribute modelAndQuantBound : Boolean;
+        attribute monotoneDownward : Boolean;
+        attribute blockCount : Integer;
+        attribute firstDirtyIdx : Integer;
+        attribute keptValidLen : Integer;
+        attribute keptDirtySuffix : Boolean;
+        attribute immuneBranchEvicted : Boolean;
+    }
+
+    calc def CausalMerkleKvAdmitted {
+        in c : CausalMerkleKvContract;
+        return ok : Boolean =
+            (c.minProbeTokens == 512) and
+            (c.probeSent == (c.promptTokens >= c.minProbeTokens)) and
+            (c.probeHdrBytes == 48) and
+            (c.probeHdrBytes < c.kvPayloadBytes) and
+            c.zoneIdBound and
+            c.modelAndQuantBound and
+            c.monotoneDownward and
+            (c.firstDirtyIdx >= 0) and
+            (c.firstDirtyIdx <= c.blockCount) and
+            (c.keptValidLen == c.firstDirtyIdx) and
+            (not c.keptDirtySuffix) and
+            (not c.immuneBranchEvicted);
+    }
+
     // =========================================================================
-    // 8 Admitted Positive Witnesses (Exact Landed Production Parameters)
+    // 10 Admitted Positive Witnesses (Exact Landed Production Parameters)
     // =========================================================================
 
     part admittedWireHeader : WireHeaderContract {
         attribute :>> bit30FlagDisjointFromBit31 = true;
         attribute :>> bit30FlagDisjointFromLen = true;
-        attribute :>> opcode = 11;
-        attribute :>> maxOpcode = 11;
+        attribute :>> opcode = 12;
+        attribute :>> maxOpcode = 12;
         attribute :>> bodyBytes = 1819;
         attribute :>> maxWireBytes = 16777216;
     }
@@ -524,6 +609,93 @@ package KontinuumActorOffheapFabricProtocols {
         attribute :>> expertGcHeapBytes = 0;
     }
 
+    part admittedWorkSteal64MiB : DynamicWorkStealContract {
+        attribute :>> count = 256;
+        attribute :>> byteLen = 262144; // 64 MiB
+        attribute :>> chunk = 2;
+        attribute :>> pressurePct = 10;
+        attribute :>> maxWorkers = 8;
+        attribute :>> chosenWorkers = 8;
+        attribute :>> claimedSlots = 256;
+        attribute :>> skippedSlots = 0;
+        attribute :>> overclaimedSlots = 0;
+        attribute :>> serialDigestParity = true;
+    }
+
+    part admittedMerkleKv128K : CausalMerkleKvContract {
+        attribute :>> promptTokens = 131072;
+        attribute :>> minProbeTokens = 512;
+        attribute :>> probeSent = true;
+        attribute :>> probeHdrBytes = 48;
+        attribute :>> kvPayloadBytes = 67108864; // 64 MiB (1,398,101x wire cut)
+        attribute :>> zoneIdBound = true;
+        attribute :>> modelAndQuantBound = true;
+        attribute :>> monotoneDownward = true;
+        attribute :>> blockCount = 256;
+        attribute :>> firstDirtyIdx = 40;
+        attribute :>> keptValidLen = 40;
+        attribute :>> keptDirtySuffix = false;
+        attribute :>> immuneBranchEvicted = false;
+    }
+
+    part rejectedHighPressureFanout : DynamicWorkStealContract {
+        attribute :>> count = 256;
+        attribute :>> byteLen = 262144;
+        attribute :>> chunk = 2;
+        attribute :>> pressurePct = 85;  // >= 80% MUST clamp to serial
+        attribute :>> maxWorkers = 8;
+        attribute :>> chosenWorkers = 8; // illegal fanout under high pressure
+        attribute :>> claimedSlots = 256;
+        attribute :>> skippedSlots = 0;
+        attribute :>> overclaimedSlots = 0;
+        attribute :>> serialDigestParity = true;
+    }
+
+    part rejectedWorkStealSkipSlot : DynamicWorkStealContract {
+        attribute :>> count = 256;
+        attribute :>> byteLen = 262144;
+        attribute :>> chunk = 2;
+        attribute :>> pressurePct = 0;
+        attribute :>> maxWorkers = 8;
+        attribute :>> chosenWorkers = 8;
+        attribute :>> claimedSlots = 255;
+        attribute :>> skippedSlots = 1; // cursor hole mutant
+        attribute :>> overclaimedSlots = 0;
+        attribute :>> serialDigestParity = true;
+    }
+
+    part rejectedTinyPromptProbe : CausalMerkleKvContract {
+        attribute :>> promptTokens = 256; // < 512 anti-negative-ROI gate
+        attribute :>> minProbeTokens = 512;
+        attribute :>> probeSent = true;   // wasted network RTT
+        attribute :>> probeHdrBytes = 48;
+        attribute :>> kvPayloadBytes = 65536;
+        attribute :>> zoneIdBound = true;
+        attribute :>> modelAndQuantBound = true;
+        attribute :>> monotoneDownward = true;
+        attribute :>> blockCount = 1;
+        attribute :>> firstDirtyIdx = 1;
+        attribute :>> keptValidLen = 1;
+        attribute :>> keptDirtySuffix = false;
+        attribute :>> immuneBranchEvicted = false;
+    }
+
+    part rejectedDirtySuffixReused : CausalMerkleKvContract {
+        attribute :>> promptTokens = 131072;
+        attribute :>> minProbeTokens = 512;
+        attribute :>> probeSent = true;
+        attribute :>> probeHdrBytes = 48;
+        attribute :>> kvPayloadBytes = 67108864;
+        attribute :>> zoneIdBound = true;
+        attribute :>> modelAndQuantBound = true;
+        attribute :>> monotoneDownward = true;
+        attribute :>> blockCount = 256;
+        attribute :>> firstDirtyIdx = 40;
+        attribute :>> keptValidLen = 256; // LMCache #3238 causal suffix poisoning
+        attribute :>> keptDirtySuffix = true;
+        attribute :>> immuneBranchEvicted = false;
+    }
+
     calc def Audit {
         return ok : Boolean =
             WireHeaderAdmitted(admittedWireHeader) and
@@ -534,6 +706,8 @@ package KontinuumActorOffheapFabricProtocols {
             EvpAbiProvenanceAdmitted(admittedOpenSsl365) and
             HkdfThreeTierAdmitted(admittedHkdfTier1Bulk) and
             ParallelBatchPoolAdmitted(admittedParallelBatch64MiB) and
+            DynamicWorkStealAdmitted(admittedWorkSteal64MiB) and
+            CausalMerkleKvAdmitted(admittedMerkleKv128K) and
             not WireHeaderAdmitted(rejectedWireHeaderOverlap) and
             not BatchedShmDescAdmitted(rejectedBatchStuckWriting) and
             not SimdDigestAdmitted(rejectedLegacyFnv1aV1) and
@@ -545,6 +719,10 @@ package KontinuumActorOffheapFabricProtocols {
             not EvpAbiProvenanceAdmitted(rejectedRawLaneTouchesEvp) and
             not HkdfThreeTierAdmitted(rejectedStaleRekeyEpoch) and
             not HkdfThreeTierAdmitted(rejectedPlaintextDowngrade) and
-            not ParallelBatchPoolAdmitted(rejectedSmallBatchFanoutGap);
+            not ParallelBatchPoolAdmitted(rejectedSmallBatchFanoutGap) and
+            not DynamicWorkStealAdmitted(rejectedHighPressureFanout) and
+            not DynamicWorkStealAdmitted(rejectedWorkStealSkipSlot) and
+            not CausalMerkleKvAdmitted(rejectedTinyPromptProbe) and
+            not CausalMerkleKvAdmitted(rejectedDirtySuffixReused);
     }
 }

@@ -51,6 +51,14 @@
         shm-ring-fill-seal-batch-par!
         shm-ring-fill-batch-par-and-notify!
         shm-ring-consume-batch-par!
+        shm-par-choose-workers
+        shm-ring-fill-seal-batch-adaptive!
+        shm-ring-consume-batch-adaptive!
+        shm-par-pool-stats
+        merkle-kv-should-probe?
+        merkle-kv-compute-chain
+        merkle-kv-first-divergence
+        merkle-kv-valid-prefix-len
         shm-ring-copy-from-addr-seal!
         shm-ring-copy-to-addr!
         shm-ring-try-pin!
@@ -348,6 +356,72 @@
                                       (shm-batch-u64 batch) (if audit? 1 0)
                                       (if rec? +shm-unpin-recycle+ +shm-unpin-only+) workers)
         :fixnum)))
+
+;; --- Lever H13a: Contention-Aware Adaptive Dynamic Work-Stealing Batch ---
+
+(def (shm-par-choose-workers (count : :fixnum) (byte-len : :fixnum)
+                             (pressure-pct : :fixnum) (max-workers : :fixnum := 8)) => :fixnum
+  (:- (c-kont-oh-par-choose-workers count byte-len pressure-pct max-workers) :fixnum))
+
+(def (shm-ring-fill-seal-batch-adaptive! (r : shm-slab-ring) (count : :fixnum)
+                                         (seed-base : :fixnum) (byte-len : :fixnum)
+                                         stream-id: (stream-id : :fixnum := 0)
+                                         base-block-idx: (b0 : :fixnum := 0)
+                                         audit-0ulp?: (audit? : :boolean := #t)
+                                         pressure-pct: (press : :fixnum := 0)
+                                         max-workers: (maxw : :fixnum := 8)
+                                         out-u64: (out-opt :? :t := #f))
+  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
+    (and (fx= (c-kont-shm-fill-batch-adaptive (%assert-open-ring r) count seed-base byte-len
+                                              stream-id b0 (if audit? 1 0) press maxw out) 1)
+         out)))
+
+(def (shm-ring-consume-batch-adaptive! (r : shm-slab-ring) (batch : :vector)
+                                       audit-0ulp?: (audit? : :boolean := #t)
+                                       auto-recycle?: (rec? : :boolean := #t)
+                                       pressure-pct: (press : :fixnum := 0)
+                                       max-workers: (maxw : :fixnum := 8)) => :fixnum
+  (if (not (fx= (shm-batch-region-id batch) r.region-id))
+    0
+    (:- (c-kont-shm-consume-batch-adaptive (%assert-open-ring r) (shm-batch-count batch)
+                                           (shm-batch-u64 batch) (if audit? 1 0)
+                                           (if rec? +shm-unpin-recycle+ +shm-unpin-only+)
+                                           press maxw)
+        :fixnum)))
+
+(def (shm-par-pool-stats) => :list
+  (let ((out (make-u64vector 4)))
+    (c-kont-shm-par-pool-stats out)
+    `((dispatches . ,(u64vector-ref out 0))
+      (total-claims . ,(u64vector-ref out 1))
+      (helper-steals . ,(u64vector-ref out 2))
+      (clamped-serial . ,(u64vector-ref out 3)))))
+
+;; --- Lever H14a: Bi-Temporal Causal Merkle KV-Prefix C11 Primitives ---
+
+(def (merkle-kv-should-probe? (prompt-tokens : :fixnum)) => :boolean
+  (fx= (c-kont-mkv-should-probe prompt-tokens) 1))
+
+(def (merkle-kv-compute-chain model-digest (quant-mode : :fixnum)
+                              zones-u32 digests-u64
+                              count: (cnt : :fixnum := -1)
+                              out-u8: (out-opt :? :t := #f))
+  (let* ((n   (if (fx< cnt 0) (u32vector-length zones-u32) cnt))
+         (out (or out-opt (make-u8vector (fx* n 32)))))
+    (and (fx= (c-kont-mkv-compute-chain model-digest quant-mode n zones-u32 digests-u64 out) 1)
+         out)))
+
+(def (merkle-kv-first-divergence (chain-a : :u8vector) (chain-b : :u8vector)
+                                 count: (cnt : :fixnum := -1)) => :fixnum
+  (let* ((na (fxquotient (u8vector-length chain-a) 32))
+         (nb (fxquotient (u8vector-length chain-b) 32))
+         (n  (if (fx< cnt 0) (fxmin na nb) cnt)))
+    (:- (c-kont-mkv-first-divergence chain-a chain-b n) :fixnum)))
+
+(def (merkle-kv-valid-prefix-len fact-kts-u64 zones-u32 max-valid-kt dirty-zone-mask
+                                 count: (cnt : :fixnum := -1)) => :fixnum
+  (let ((n (if (fx< cnt 0) (u64vector-length fact-kts-u64) cnt)))
+    (:- (c-kont-mkv-valid-prefix-len fact-kts-u64 zones-u32 n max-valid-kt dirty-zone-mask) :fixnum)))
 
 ;; Direct off-heap raw address copy (0 B Gambit GC heap) for expert / KV bridge.
 (def (shm-ring-copy-from-addr-seal! (r : shm-slab-ring) (slot-idx : :fixnum) epoch

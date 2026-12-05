@@ -11,7 +11,7 @@
  * Thms 6-9, CBMC 7/7 mutants caught).
  */
 
-#include "kont_offheap_session.h"
+#include "kont_merkle_kv.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -154,6 +154,12 @@ typedef struct {
     const uint64_t *in_4n;
     uint32_t        res_ok[KONT_OH_PAR_MAX_WORKERS];
     int32_t         res_fail[KONT_OH_PAR_MAX_WORKERS];
+    _Atomic uint32_t next_idx;
+    uint32_t        chunk;
+    _Atomic uint64_t stat_dispatches;
+    _Atomic uint64_t stat_claims;
+    _Atomic uint64_t stat_helper_steals;
+    _Atomic uint64_t stat_clamped_serial;
 } par_batch_pool_t;
 
 static par_batch_pool_t g_par = {
@@ -166,43 +172,69 @@ static par_batch_pool_t g_par = {
 };
 
 static void par_exec_slice(uint32_t wid) {
-    uint32_t lo = 0u, hi = 0u;
-    kont_oh_par_slice_bounds(g_par.count, g_par.active_workers, wid, &lo, &hi);
+    const uint32_t cnt = g_par.count;
+    const uint32_t ch = g_par.chunk;
+    uint64_t local_claims = 0ULL;
+    uint64_t local_slots = 0ULL;
     if (g_par.op == PAR_OP_FILL_SEAL) {
         int32_t fail = 0;
-        for (uint32_t i = lo; i < hi; ++i) {
-            uint64_t ep = g_par.out_4n[4u * i];
-            uint32_t sl = (uint32_t)(g_par.out_4n[4u * i + 1u] >> 32);
-            uint32_t bidx = (uint32_t)g_par.out_4n[4u * i + 3u];
-            uint64_t dig = 0ULL;
-            if (!kont_shm_ring_fill_pattern_and_seal(
-                    g_par.ring, sl, ep, (g_par.seed_base + i) & 0xFFu,
-                    g_par.byte_len, g_par.stream_id, bidx, g_par.flag_digest, &dig)) {
-                kont_shm_ring_abort_write(g_par.ring, sl, ep);
-                fail = 1;
-            } else {
-                g_par.out_4n[4u * i + 2u] = dig;
+        for (;;) {
+            uint32_t lo = atomic_fetch_add_explicit(&g_par.next_idx, ch, memory_order_relaxed);
+            if (lo >= cnt) {
+                break;
+            }
+            uint32_t hi = (cnt - lo < ch) ? cnt : (lo + ch);
+            ++local_claims;
+            local_slots += (uint64_t)(hi - lo);
+            for (uint32_t i = lo; i < hi; ++i) {
+                uint64_t ep = g_par.out_4n[4u * i];
+                uint32_t sl = (uint32_t)(g_par.out_4n[4u * i + 1u] >> 32);
+                uint32_t bidx = (uint32_t)g_par.out_4n[4u * i + 3u];
+                uint64_t dig = 0ULL;
+                if (!kont_shm_ring_fill_pattern_and_seal(
+                        g_par.ring, sl, ep, (g_par.seed_base + i) & 0xFFu,
+                        g_par.byte_len, g_par.stream_id, bidx, g_par.flag_digest, &dig)) {
+                    kont_shm_ring_abort_write(g_par.ring, sl, ep);
+                    fail = 1;
+                } else {
+                    g_par.out_4n[4u * i + 2u] = dig;
+                }
             }
         }
         g_par.res_fail[wid] = fail;
     } else {
         uint32_t ok_n = 0u;
-        for (uint32_t i = lo; i < hi; ++i) {
-            uint64_t ep = g_par.in_4n[4u * i];
-            uint32_t sl = (uint32_t)(g_par.in_4n[4u * i + 1u] >> 32);
-            uint64_t dig = g_par.in_4n[4u * i + 2u];
-            if (kont_shm_ring_try_pin(g_par.ring, sl, ep)) {
-                int32_t good = g_par.flag_digest
-                                   ? kont_shm_ring_verify_digest64(g_par.ring, sl, ep, dig, 1)
-                                   : 1;
-                if (good) {
-                    ++ok_n;
+        for (;;) {
+            uint32_t lo = atomic_fetch_add_explicit(&g_par.next_idx, ch, memory_order_relaxed);
+            if (lo >= cnt) {
+                break;
+            }
+            uint32_t hi = (cnt - lo < ch) ? cnt : (lo + ch);
+            ++local_claims;
+            local_slots += (uint64_t)(hi - lo);
+            for (uint32_t i = lo; i < hi; ++i) {
+                uint64_t ep = g_par.in_4n[4u * i];
+                uint32_t sl = (uint32_t)(g_par.in_4n[4u * i + 1u] >> 32);
+                uint64_t dig = g_par.in_4n[4u * i + 2u];
+                if (kont_shm_ring_try_pin(g_par.ring, sl, ep)) {
+                    int32_t good = g_par.flag_digest
+                                       ? kont_shm_ring_verify_digest64(g_par.ring, sl, ep, dig, 1)
+                                       : 1;
+                    if (good) {
+                        ++ok_n;
+                    }
+                    kont_shm_ring_unpin(g_par.ring, sl,
+                                        good ? g_par.unpin_mode : KONT_SHM_UNPIN_RECYCLE);
                 }
-                kont_shm_ring_unpin(g_par.ring, sl,
-                                    good ? g_par.unpin_mode : KONT_SHM_UNPIN_RECYCLE);
             }
         }
         g_par.res_ok[wid] = ok_n;
+    }
+    if (local_claims > 0ULL) {
+        atomic_fetch_add_explicit(&g_par.stat_claims, local_claims, memory_order_relaxed);
+        if (wid > 0u) {
+            atomic_fetch_add_explicit(&g_par.stat_helper_steals, local_slots, memory_order_relaxed);
+        }
     }
 }
 
@@ -252,6 +284,10 @@ static uint32_t par_ensure_workers_locked(uint32_t want_workers) {
 }
 
 static void par_dispatch_locked(uint32_t workers) {
+    /* Fine-grained atomic cursor chunk eliminates barrier straggler stalls! */
+    g_par.chunk = (g_par.count >= 64u) ? 2u : 1u;
+    atomic_store_explicit(&g_par.next_idx, 0u, memory_order_release);
+    atomic_fetch_add_explicit(&g_par.stat_dispatches, 1ULL, memory_order_relaxed);
     pthread_mutex_lock(&g_par.wake_mu);
     g_par.active_workers = workers;
     g_par.pending_helpers = workers - 1u;
@@ -339,6 +375,47 @@ uint32_t kont_shm_ring_pin_verify_unpin_batch_par(kont_shm_ring_t *ring, uint32_
     }
     pthread_mutex_unlock(&g_par.call_mu);
     return total;
+}
+
+int32_t kont_shm_ring_fill_seal_batch_adaptive(kont_shm_ring_t *ring, uint32_t count,
+                                               uint32_t seed_base, uint32_t byte_len,
+                                               uint32_t stream_id, uint32_t base_block_idx,
+                                               int32_t compute_digest, uint32_t pressure_pct,
+                                               uint32_t max_workers, uint64_t *out_4n) {
+    uint32_t w = kont_oh_par_choose_workers(count, byte_len, pressure_pct, max_workers);
+    if (w == 1u && pressure_pct >= KONT_OH_PRESSURE_HIGH_PCT &&
+        kont_oh_par_should_fanout(count, byte_len, max_workers)) {
+        atomic_fetch_add_explicit(&g_par.stat_clamped_serial, 1ULL, memory_order_relaxed);
+    }
+    return kont_shm_ring_fill_seal_batch_par(ring, count, seed_base, byte_len,
+                                             stream_id, base_block_idx, compute_digest, w, out_4n);
+}
+
+uint32_t kont_shm_ring_consume_batch_adaptive(kont_shm_ring_t *ring, uint32_t count,
+                                              const uint64_t *in_4n, int32_t require_0ulp,
+                                              int32_t unpin_mode, uint32_t pressure_pct,
+                                              uint32_t max_workers) {
+    if (!ring || !in_4n || count == 0u || count > KONT_SHM_MAX_BATCH) {
+        return 0u;
+    }
+    uint32_t sample_len = (uint32_t)(in_4n[1] & 0xFFFFFFFFULL);
+    uint32_t w = kont_oh_par_choose_workers(count, sample_len, pressure_pct, max_workers);
+    if (w == 1u && require_0ulp && pressure_pct >= KONT_OH_PRESSURE_HIGH_PCT &&
+        kont_oh_par_should_fanout(count, sample_len, max_workers)) {
+        atomic_fetch_add_explicit(&g_par.stat_clamped_serial, 1ULL, memory_order_relaxed);
+    }
+    return kont_shm_ring_pin_verify_unpin_batch_par(ring, count, in_4n, require_0ulp, unpin_mode, w);
+}
+
+int32_t kont_shm_par_pool_stats(uint64_t out4[4]) {
+    if (!out4) {
+        return 0;
+    }
+    out4[0] = atomic_load_explicit(&g_par.stat_dispatches, memory_order_acquire);
+    out4[1] = atomic_load_explicit(&g_par.stat_claims, memory_order_acquire);
+    out4[2] = atomic_load_explicit(&g_par.stat_helper_steals, memory_order_acquire);
+    out4[3] = atomic_load_explicit(&g_par.stat_clamped_serial, memory_order_acquire);
+    return 1;
 }
 
 /* --- Direct Off-Heap Raw Address Copy Helpers (0 B Gambit GC heap!) --- */

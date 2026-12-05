@@ -33,6 +33,7 @@
         +frpc-op-reply-err+
         +frpc-op-shm-slab-desc-batch+
         +frpc-op-offheap-lane-hello+
+        +frpc-op-merkle-kv-probe+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -41,6 +42,13 @@
         +shm-batch-hdr-bytes+
         +shm-batch-entry-bytes+
         +shm-max-batch+
+        +mkv-probe-hdr-bytes+
+        +mkv-probe-sample-bytes+
+        +mkv-probe-max-samples+
+        +mkv-status-miss+
+        +mkv-status-partial+
+        +mkv-status-full-hit+
+        +mkv-status-retracted+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -66,6 +74,7 @@
         encode-fast-rpc-reply-err
         encode-fast-rpc-shm-desc-batch
         encode-fast-rpc-offheap-hello
+        encode-fast-rpc-merkle-probe
         shm-batch-region-id
         shm-batch-stream-id
         shm-batch-count
@@ -76,6 +85,12 @@
         oh-hello-nonce
         oh-hello-ports
         oh-hello-host
+        mkv-probe-root32
+        mkv-probe-count
+        mkv-probe-kt
+        mkv-probe-flags
+        mkv-probe-sample-idxs
+        mkv-probe-sample-hashes
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -90,6 +105,7 @@
 (def +frpc-op-reply-err+         9)
 (def +frpc-op-shm-slab-desc-batch+ 10) ;; H10a: compact 28 B/slot batched SHM descriptors
 (def +frpc-op-offheap-lane-hello+  11) ;; H8b: Lane-0 HKDF session-key & port negotiation
+(def +frpc-op-merkle-kv-probe+     12) ;; H14a: 48B root / sampled Causal Merkle KV probe
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
@@ -100,6 +116,13 @@
 (def +shm-batch-hdr-bytes+       10)  ;; [4B region_id][4B stream_id][2B count]
 (def +shm-batch-entry-bytes+     28)  ;; [8B ep][4B sl][4B len][8B digest64][4B bidx]
 (def +shm-max-batch+             256)
+(def +mkv-probe-hdr-bytes+       48)   ;; [root32:32][count/match:4][kt:8][flags/status:2][sc:2]
+(def +mkv-probe-sample-bytes+    36)   ;; [idx:4][hash32:32]
+(def +mkv-probe-max-samples+     256)
+(def +mkv-status-miss+           0)
+(def +mkv-status-partial+        1)
+(def +mkv-status-full-hit+       2)
+(def +mkv-status-retracted+      3)
 
 ;; --- Decoded message & 40-byte SHM descriptor accessors ---
 
@@ -330,6 +353,50 @@
             (lp (fx+ p 2) (cdr xs)))))
       (cons 'framed buf))))
 
+(def (mkv-probe-root32        (v : :vector)) => :u8vector (:- (vector-ref v 0) :u8vector))
+(def (mkv-probe-count         (v : :vector)) => :fixnum   (:- (vector-ref v 1) :fixnum))
+(def (mkv-probe-kt            (v : :vector))              (vector-ref v 2))
+(def (mkv-probe-flags         (v : :vector)) => :fixnum   (:- (vector-ref v 3) :fixnum))
+(def (mkv-probe-sample-idxs   (v : :vector))              (vector-ref v 4))
+(def (mkv-probe-sample-hashes (v : :vector))              (vector-ref v 5))
+
+;; H14a: Uniform 48-byte Bit-30 opcode-12 Causal Merkle KV-Prefix probe/reply:
+;;   [root32:32][count_or_match:4][kt:8][flags_or_status:2][sample_cnt:2]
+;;   + optional `sample_cnt` pairs of `[block_idx:4][hash32:32]`.
+(def (encode-fast-rpc-merkle-probe (actor-name : :string) (root32 : :u8vector)
+                                   (count-or-match : :fixnum) kt
+                                   (pflags : :fixnum := 0)
+                                   (sample-idxs :? :t := #f)
+                                   (sample-hashes :? :t := #f)
+                                   (seqno : :fixnum := 0)
+                                   (frame-flags : :fixnum := +frpc-flag-req+))
+  (unless (fx= (u8vector-length root32) 32)
+    (error "merkle-probe root32 must be 32 bytes" (u8vector-length root32)))
+  (let* ((sc (if sample-idxs (u32vector-length sample-idxs) 0))
+         (plen (fx+ +mkv-probe-hdr-bytes+ (fx* sc +mkv-probe-sample-bytes+))))
+    (when (fx> sc +mkv-probe-max-samples+)
+      (error "merkle-probe sample count exceeds max" sc))
+    (when (and (fx> sc 0)
+               (or (not (u8vector? sample-hashes))
+                   (fx< (u8vector-length (:- sample-hashes :u8vector)) (fx* sc 32))))
+      (error "merkle-probe sample-hashes too short" sc))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-merkle-kv-probe+ frame-flags seqno 0
+                                               actor-name plen)))
+      (subu8vector-move! root32 0 32 buf off)
+      (write-u32-be! buf (fx+ off 32) count-or-match)
+      (write-u64-be! buf (fx+ off 36) kt)
+      (write-u16-be! buf (fx+ off 44) pflags)
+      (write-u16-be! buf (fx+ off 46) sc)
+      (when (fx> sc 0)
+        (let ((sh (:- sample-hashes :u8vector)))
+          (let lp ((i 0) (p (fx+ off +mkv-probe-hdr-bytes+)))
+            (when (fx< i sc)
+              (let ((h0 (fx* i 32)))
+                (write-u32-be! buf p (:- (u32vector-ref sample-idxs i) :fixnum))
+                (subu8vector-move! sh h0 (fx+ h0 32) buf (fx+ p 4))
+                (lp (fx+ i 1) (fx+ p +mkv-probe-sample-bytes+)))))))
+      (cons 'framed buf))))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -454,6 +521,29 @@
                                        (lp (fx+ i 1) (fx+ p 2) (cons (decode-u16-be buf p) acc)))))
                           (host (if (fx= hl 0) "" (utf8->string buf (fx+ hpos 2) end))))
                       (vector ep hf nl nc ports host))))))
+             ((fx= op +frpc-op-merkle-kv-probe+)
+              (when (fx< plen +mkv-probe-hdr-bytes+)
+                (error "truncated merkle-kv-probe" plen))
+              (let* ((cnt  (decode-u32-be buf (fx+ p-pos 32)))
+                     (kt   (decode-u64-be buf (fx+ p-pos 36)))
+                     (pf   (decode-u16-be buf (fx+ p-pos 44)))
+                     (sc   (decode-u16-be buf (fx+ p-pos 46)))
+                     (want (fx+ +mkv-probe-hdr-bytes+ (fx* sc +mkv-probe-sample-bytes+))))
+                (when (or (fx> sc +mkv-probe-max-samples+) (not (fx= plen want)))
+                  (error "corrupt merkle-kv-probe len" sc plen))
+                (let ((root (make-u8vector 32)))
+                  (subu8vector-move! buf p-pos (fx+ p-pos 32) root 0)
+                  (if (fx= sc 0)
+                    (vector root cnt kt pf #f #f)
+                    (let ((idxs (make-u32vector sc))
+                          (sh   (make-u8vector (fx* sc 32))))
+                      (let lp ((i 0) (p (fx+ p-pos +mkv-probe-hdr-bytes+)))
+                        (when (fx< i sc)
+                          (let ((h0 (fx* i 32)))
+                            (u32vector-set! idxs i (decode-u32-be buf p))
+                            (subu8vector-move! buf (fx+ p 4) (fx+ p 36) sh h0)
+                            (lp (fx+ i 1) (fx+ p +mkv-probe-sample-bytes+)))))
+                      (vector root cnt kt pf idxs sh))))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 
