@@ -287,13 +287,13 @@
 (def *pkdt-live-waves* (make-atomic-fxbox 0))
 (def *pkdt-wave-observer* (box #f))
 
-;; Register an optional zero-overhead fast-wave observer (e.g. `ThreeCadenceRuntimeProto.`)
+;; Register an optional zero-overhead fast-wave observer (e.g. `CadenceOrchestratorProto.`)
 ;; invoked alongside every live `scheduler-core.ss` wave observation.
 (def (register-live-wave-observer! fn) => :void
   (set-box! *pkdt-wave-observer* fn)
   (void))
 
-;; Couple live Pareto-KDT kernel custody with Three-Cadence ADR-0074 self-evolution 0-ULP state.
+;; Couple live Pareto-KDT kernel custody with ADR-0074 self-evolution 0-ULP state.
 (def (pareto-kdt-couple-self-evolution! (require-0ulp? : :boolean))
   (let ((tbl *live-kdt-governor*))
     (if (pareto-kdt-table? tbl)

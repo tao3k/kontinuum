@@ -10,7 +10,7 @@
 ;;;   - Exposes CBMC-verified 3-tier federated expert transport selection
 ;;;     (`same-host-shm` > `cross-host-raw-slab` > `local-nvme-mmap`, Lean Thm 23).
 ;;;   - Lock-free provider registration powering `/metrics` JSON & Prometheus text
-;;;     exposition for the Three-Cadence Self-Evolution Control Loop (Lean Thm 24).
+;;;     exposition for the Open Multi-Cadence Self-Evolution Control Loop (Lean Thm 24).
 
 (import :tao3k/kontinuum/csrc/ffi-engine)
 
@@ -78,7 +78,9 @@
                   (string-append "kontinuum_self_evolution_rollbacks_total "
                                  (number->string (%hnum evo "rollbacks")))
                   (string-append "kontinuum_self_evolution_rejected_unsafe_total "
-                                 (number->string (%hnum evo "rejected_unsafe"))))))
+                                 (number->string (%hnum evo "rejected_unsafe")))
+                  (string-append "kontinuum_cadence_stage_count "
+                                 (number->string (%hnum snap "stage_count"))))))
     (let lp ((xs lines) (acc ""))
       (if (null? xs)
         acc

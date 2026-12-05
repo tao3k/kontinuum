@@ -676,4 +676,60 @@ theorem warm_start_lineage_recovery_safety_invariant
     · right; omega
     · right; omega
 
+/-- Phase 26: Open N-Lane Budget Conservation (No Hardcoded 4-Lane Limit). -/
+private theorem sum_scaled_div_le (room : Nat) :
+    ∀ (weights : List Nat),
+      (weights.map (fun w => (room * w) / 100)).sum ≤ (room * weights.sum) / 100
+  | [] => by simp
+  | w :: ws => by
+    have ih := sum_scaled_div_le room ws
+    simp only [List.map_cons, List.sum_cons, Nat.mul_add]
+    omega
+
+/-- Theorem 29 (Arbitrary N-Lane Headroom Budget Conservation & Safety):
+    For ANY number `N` of named headroom lanes with percentage weights `weights : List Nat`
+    satisfying `weights.sum ≤ 100`, allocating `(room * w) / 100` bytes to each lane NEVER
+    exceeds `room` bytes (regardless of whether `N = 1, 2, 4, 6, ...`). -/
+theorem n_lane_budget_conservation_and_safety
+    (room : Nat) (weights : List Nat)
+    (hSum : weights.sum ≤ 100) :
+    (weights.map (fun w => (room * w) / 100)).sum ≤ room := by
+  have h1 := sum_scaled_div_le room weights
+  have h2 : room * weights.sum ≤ room * 100 := Nat.mul_le_mul_left room hSum
+  have h3 : (room * weights.sum) / 100 ≤ (room * 100) / 100 := Nat.div_le_div_right h2
+  omega
+
+/-- Phase 26: Open Composable N-Guard Fail-Closed Safety Conjunction. -/
+def compositeGuardPass (is0Ulp pressure : Nat) (extraGuards : List Bool) : Bool :=
+  decide (is0Ulp = 1 ∧ pressure < 2) && extraGuards.all id
+
+/-- Theorem 30 (Composable N-Guard Conjunction Monotonic Fail-Closed Safety):
+    Plugging in ANY number of custom domain guards (`p99_ms`, thermal, KV-miss, etc.)
+    strictly strengthens safety and NEVER weakens core invariants (`is0Ulp = 1 ∧ pressure < 2`):
+    1. Pass implies core invariants AND every plugged-in guard is `true`.
+    2. Prepending any new guard `g` is monotonic (`pass (g :: gs) → pass gs`).
+    3. Any core breach OR any single failing guard (`false ∈ gs`) forces fail-closed `false`. -/
+theorem composable_guard_conjunction_fail_closed
+    (is0Ulp pressure : Nat) (g : Bool) (extraGuards : List Bool) :
+    (compositeGuardPass is0Ulp pressure extraGuards = true →
+      is0Ulp = 1 ∧ pressure < 2 ∧ ∀ b ∈ extraGuards, b = true) ∧
+    (compositeGuardPass is0Ulp pressure (g :: extraGuards) = true →
+      compositeGuardPass is0Ulp pressure extraGuards = true) ∧
+    ((is0Ulp = 0 ∨ 2 ≤ pressure ∨ false ∈ extraGuards) →
+      compositeGuardPass is0Ulp pressure extraGuards = false) := by
+  unfold compositeGuardPass
+  refine ⟨?_, ?_, ?_⟩
+  · intro hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, id_eq] at hOk
+    exact ⟨hOk.1.1, hOk.1.2, hOk.2⟩
+  · intro hExt
+    simp only [List.all_cons, id_eq, Bool.and_eq_true] at hExt ⊢
+    exact ⟨hExt.1, hExt.2.2⟩
+  · intro hBad
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, List.all_eq_false]
+    rcases hBad with hu | hp | hg
+    · left; omega
+    · left; omega
+    · right; exact ⟨false, hg, by decide⟩
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

@@ -2,15 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone Residency Domain Module: Two-Level Host-Safe Overclock Load
-;;; Balancer & Live Three-Cadence Causal-ASCENT-Self-Evolution Governor
+;;; Standalone Residency Domain Module: Host-Safe N-Lane Overclock Load
+;;; Balancer & Causal-ASCENT-Self-Evolution Governor
 ;;; (`runtime/residency/host-load-balancer.ss`).
 ;;;
-;;; Cleanly composes three independent runtime domain modules:
-;;;   1. `:tao3k/kontinuum/runtime/residency/c4-lazy-loader` (Fast C11/Metal substrate)
-;;;   2. `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger` (Medium Cadence)
-;;;   3. `:tao3k/kontinuum/runtime/evolution/self-evolution-loop` (Slow Self-Evolution)
-;;; ZERO HTTP/SSE/server coupling!
+;;; Cleanly composes independent runtime domain modules:
+;;;   - `:tao3k/kontinuum/runtime/residency/c4-lazy-loader` (C11/Metal substrate)
+;;;   - `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger` (Causal-ASCENT)
+;;;   - `:tao3k/kontinuum/runtime/evolution/self-evolution-loop` (Pluggable Self-Evolution)
+;;; ZERO HTTP/SSE/server coupling and ZERO hardcoded lane-count limits!
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/csrc/ffi-arena
@@ -23,13 +23,15 @@
 (export (import: :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)
         (import: :tao3k/kontinuum/runtime/evolution/overclock-pareto)
         (import: :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
+        default-c11-lane-bindings
+        rebalance-named-lanes
         rebalance-overclock-lanes
         compute-host-safe-headroom-bytes
         CausalAscentGovernorProto.
         make-causal-ascent-governor-proto)
 
 ;;; =========================================================================
-;;; 1. Outer & Inner Host-Safe Overclock Load Balancing Math
+;;; 1. Open N-Lane Host-Safe Overclock Load Balancing Math (Lean 4 Thm 29)
 ;;; =========================================================================
 
 (def (compute-host-safe-headroom-bytes (usable-bytes : :integer)
@@ -42,25 +44,33 @@
         usable-bytes floor-bytes host-avail-bytes host-reserve-bytes vm-pressure-level)
       :integer))
 
-;; Inner-loop 4-lane marginal-return load balancer (5% base floor/lane + 80% proportional; sum == 100%).
+;; Default symbol -> C11 substrate lane slot table (extensible per governor via `lane-c11-bindings:`).
+(def default-c11-lane-bindings
+  (list (cons 'amx-pretrans   +oc-lane-amx-pretrans+)
+        (cons 'spec-tree      +oc-lane-spec-tree+)
+        (cons 'cow-prefix     +oc-lane-cow-prefix+)
+        (cons 'lookahead-ring +oc-lane-lookahead+)))
+
+;; Open N-lane marginal-return load balancer: accepts ANY `((lane-id . score) ...)`
+;; alist (`N >= 1`) and returns `((lane-id . pct) ...)` summing to 100 (Lean Thm 29).
+(def (rebalance-named-lanes (scores-alist : :list) (min-floor-pct : :fixnum := 5)) => :list
+  (normalize-named-lane-weights scores-alist min-floor-pct))
+
+;; Convenience 4-score wrapper delegating directly to `rebalance-named-lanes`.
 (def (rebalance-overclock-lanes (amx-score : :fixnum)
                                 (spec-score : :fixnum)
                                 (prefix-score : :fixnum)
                                 (miss-score : :fixnum))
   => :list
-  (let* ((s0  (max 0 amx-score))
-         (s1  (max 0 spec-score))
-         (s2  (max 0 prefix-score))
-         (s3  (max 0 miss-score))
-         (tot (+ s0 s1 s2 s3)))
+  (let* ((scores (list (cons 'amx-pretrans amx-score)
+                       (cons 'spec-tree spec-score)
+                       (cons 'cow-prefix prefix-score)
+                       (cons 'lookahead-ring miss-score)))
+         (tot    (+ (max 0 amx-score) (max 0 spec-score)
+                    (max 0 prefix-score) (max 0 miss-score))))
     (if (<= tot 0)
       '(45 20 25 10)
-      (let* ((d0  (quotient (* s0 80) tot))
-             (d1  (quotient (* s1 80) tot))
-             (d2  (quotient (* s2 80) tot))
-             (d3  (quotient (* s3 80) tot))
-             (rem (- 80 (+ d0 d1 d2 d3))))
-        (list (+ 5 d0 rem) (+ 5 d1) (+ 5 d2) (+ 5 d3))))))
+      (map cdr (rebalance-named-lanes scores 5)))))
 
 ;;; =========================================================================
 ;;; 2. Native Prototype `CausalAscentGovernorProto. @ HeadroomGovernorProto.`
@@ -72,18 +82,33 @@
 (def (%all-ids-from-stratum stratum-proto) => :list
   (map car (:- (.call stratum-proto .load-plan) :list)))
 
-(def (%blend-scores (workload : :list) (evolved-bias : :list)) => :list
-  (if (and (list? evolved-bias) (= (length evolved-bias) 4))
-    (list (+ (list-ref workload 0) (list-ref evolved-bias 0))
-          (+ (list-ref workload 1) (list-ref evolved-bias 1))
-          (+ (list-ref workload 2) (list-ref evolved-bias 2))
-          (+ (list-ref workload 3) (list-ref evolved-bias 3)))
-    workload))
+(def (%workload->named-scores workload) => :list
+  (cond
+   ((and (pair? workload) (pair? (car workload))) (:- workload :list))
+   ((and (list? workload) (= (length workload) 4))
+    (list (cons 'amx-pretrans   (list-ref workload 0))
+          (cons 'spec-tree      (list-ref workload 1))
+          (cons 'cow-prefix     (list-ref workload 2))
+          (cons 'lookahead-ring (list-ref workload 3))))
+   (else '((amx-pretrans . 45) (spec-tree . 20) (cow-prefix . 25) (lookahead-ring . 10)))))
+
+(def (%blend-named-scores (workload-alist : :list) (bias-alist : :list)) => :list
+  (if (not (and (pair? bias-alist) (pair? (car bias-alist))))
+    workload-alist
+    (let* ((base
+            (map (lambda (e)
+                   (let ((bp (assq (car e) bias-alist)))
+                     (cons (car e) (+ (cdr e) (if bp (cdr bp) 0)))))
+                 workload-alist))
+           (extras
+            (filter (lambda (be) (not (assq (car be) workload-alist))) bias-alist)))
+      (append base extras))))
 
 (.def (CausalAscentGovernorProto. self [HeadroomGovernorProto.])
   host-reserve-bytes: (* 4 1024 1048576)
   host-reserve-box: #f
   lane-bias-box: #f
+  lane-c11-bindings: default-c11-lane-bindings
   evo-controller: #f
   host-probe: #f
   active-strategy: OverclockStrategyCandidate.
@@ -105,6 +130,9 @@
           (%all-ids-from-stratum sp)
           (%floor-ids-from-stratum sp)
           pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids)))
+  .rebalance-named-lanes:
+    (lambda (scores-alist (min-floor 5))
+      (rebalance-named-lanes scores-alist min-floor))
   .rebalance-lanes:
     (lambda (amx-score spec-score prefix-score miss-score)
       (rebalance-overclock-lanes amx-score spec-score prefix-score miss-score))
@@ -114,28 +142,25 @@
         (.@ self active-strategy)
         candidates
         (.call self .current-host-reserve)))
-  ;; Live Slow-Cadence Actuator: commits evolved strategy directly into Plane-3 C11
-  ;; `cooldown_epochs` + live `host-reserve-box` (clamped >= floor) + live 4-lane bias!
+  ;; Live Actuator: commits evolved N-lane strategy into Plane-3 C11 `cooldown_epochs`,
+  ;; live `host-reserve-box` (clamped >= floor), and open N-lane named bias map!
   .apply-evolved-strategy!:
     (lambda (strat)
       (let* ((h       (.@ self handle))
              (min-res (:- (.@ self host-reserve-bytes) :integer))
              (new-cd  (max 1 (:- (.@ strat cooldown-epochs) :fixnum)))
              (new-res (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
-             (new-lb  (list (:- (.@ strat amx-pretrans-pct) :fixnum)
-                            (:- (.@ strat spec-tree-pct) :fixnum)
-                            (:- (.@ strat cow-prefix-pct) :fixnum)
-                            (:- (.@ strat lookahead-ring-pct) :fixnum))))
+             (new-lw  (strategy-lane-weights strat)))
         (c4-lazy-handle-set-cooldown-epochs! h new-cd)
         (let ((rb (.@ self host-reserve-box)))
           (when (box? rb) (set-box! rb new-res)))
         (let ((lb (.@ self lane-bias-box)))
-          (when (box? lb) (set-box! lb new-lb)))
+          (when (box? lb) (set-box! lb new-lw)))
         (hash ("applied_name"       (:- (.@ strat name) :symbol))
               ("cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
               ("host_reserve_bytes" new-res)
-              ("lane_bias_pct"      new-lb))))
-  ;; Build a real live Fast+Medium `overclock-telemetry-window` directly from Plane-3 C11 + OS host probe!
+              ("lane_weights"       new-lw)
+              ("lane_bias_pct"      (map cdr new-lw)))))
   .sample-telemetry-window:
     (lambda ((obs-tok-s : :integer) (override-ulp0? 'auto))
       (let-values (((host-avail host-pressure) (.call self .probe-host)))
@@ -154,23 +179,28 @@
             host-avail
             host-pressure
             ulp?))))
-  ;; Execute one full Slow-Cadence Self-Evolution closed-loop step against live Plane-3 C11!
   .run-self-evolution-step!:
-    (lambda ((obs-tok-s : :integer) (extra-candidates : :list := '()) (override-ulp0? 'auto))
+    (lambda ((obs-tok-s : :integer) (extra-candidates : :list := '())
+             (override-ulp0? 'auto) (extra-metrics #f))
       (let* ((ctrl (:- (.@ self evo-controller) self-evolution-controller))
              (win  (.call self .sample-telemetry-window obs-tok-s override-ulp0?)))
         (self-evolution-step!
           ctrl win extra-candidates
-          (lambda (s) (.call self .apply-evolved-strategy! s)))))
+          (lambda (s) (.call self .apply-evolved-strategy! s))
+          extra-metrics)))
   .evolution-snapshot:
     (lambda ()
       (let* ((ctrl (:- (.@ self evo-controller) self-evolution-controller))
              (h    (.@ self handle))
+             (lb   (.@ self lane-bias-box))
+             (lw   (and (box? lb) (unbox lb)))
              (snap (self-evolution-controller-snapshot ctrl)))
         (hash-put! snap "live_c11_cooldown_epochs" (c4-lazy-handle-cooldown-epochs h))
         (hash-put! snap "live_host_reserve_bytes"  (.call self .current-host-reserve))
-        (hash-put! snap "live_lane_bias_pct"       (let ((lb (.@ self lane-bias-box)))
-                                                     (if (box? lb) (unbox lb) '(45 20 25 10))))
+        (hash-put! snap "live_lane_bias_pct"
+                   (if (and (pair? lw) (pair? (car lw)))
+                     (map cdr lw)
+                     '(45 20 25 10)))
         snap))
   .reconcile-causal-cycle!:
     (lambda (cpu-ep gpu-ep pinned-ids causal-edges active-seeds retracted-seeds
@@ -185,14 +215,15 @@
                (oc0         (hash-get tel0 "overclock_total_bytes"))
                (reserve-b   (.call self .current-host-reserve))
                (lb-box      (.@ self lane-bias-box))
-               (eff-scores  (if (and (box? lb-box) (list? (unbox lb-box)))
-                              (%blend-scores workload-scores (unbox lb-box))
-                              workload-scores))
+               (named-in    (%workload->named-scores workload-scores))
+               (eff-scores  (if (and (box? lb-box) (pair? (unbox lb-box)))
+                              (%blend-named-scores named-in (unbox lb-box))
+                              named-in))
                (h-safe      (compute-host-safe-headroom-bytes
                               usable floor-b host-avail reserve-b host-pressure))
-               (lane-pcts   (rebalance-overclock-lanes
-                              (list-ref eff-scores 0) (list-ref eff-scores 1)
-                              (list-ref eff-scores 2) (list-ref eff-scores 3)))
+               (lane-alist  (rebalance-named-lanes eff-scores 5))
+               (lane-pcts   (map cdr lane-alist))
+               (bindings    (:- (.@ self lane-c11-bindings) :list))
                (trig        (.call self .analyze-causal-triggers
                                    pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids))
                (prefetched  '())
@@ -244,16 +275,14 @@
                  (uh   (+ (hash-get tc "hot_expert_bytes") (hash-get tc "overclock_total_bytes")))
                  (room (max 0 (- h-safe uh))))
             (when (and (> room 0) (= host-pressure 0))
-              (let ((lanes (list (cons +oc-lane-amx-pretrans+ (list-ref lane-pcts 0))
-                                 (cons +oc-lane-spec-tree+    (list-ref lane-pcts 1))
-                                 (cons +oc-lane-cow-prefix+   (list-ref lane-pcts 2))
-                                 (cons +oc-lane-lookahead+    (list-ref lane-pcts 3)))))
-                (for-each
-                  (lambda (ln)
-                    (let ((d (quotient (* room (cdr ln)) 100)))
-                      (when (and (> d 0) (c4-lazy-handle-alloc-overclock! h (car ln) d))
-                        (set! added-b (+ added-b d)))))
-                  lanes))
+              (for-each
+                (lambda (ln)
+                  (let ((bind (assq (car ln) bindings)))
+                    (when bind
+                      (let ((d (quotient (* room (cdr ln)) 100)))
+                        (when (and (> d 0) (c4-lazy-handle-alloc-overclock! h (cdr bind) d))
+                          (set! added-b (+ added-b d)))))))
+                lane-alist)
               (when (and (> added-b 0) (eq? action 'steady))
                 (set! action 'balanced-overclock-up))))
           (let* ((sync-n (c4-lazy-handle-sync-hot-pool! h))
@@ -265,6 +294,7 @@
                   ("host_reserve_bytes"     reserve-b)
                   ("c11_cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
                   ("lane_weights_pct"       lane-pcts)
+                  ("lane_weights_alist"     lane-alist)
                   ("prefetched_ids"         (reverse prefetched))
                   ("early_evicted_ids"      (reverse evicted))
                   ("trigger_prefetch_plan"  (causal-expert-trigger-report-trigger-prefetch trig))
@@ -286,19 +316,21 @@
                                         (probe-fn #f)
                                         (rolling-window-layers : :fixnum := 0)
                                         (active-batch-cap : :fixnum := 1)
-                                        (cooldown-epochs : :fixnum := 2))
-  (let* ((h     (c4-model-lazy-attach-stratum!
-                  model stratum-proto usable-bytes
-                  rolling-window-layers active-batch-cap cooldown-epochs))
+                                        (cooldown-epochs : :fixnum := 2)
+                                        (mutators : :list := default-evolution-mutators)
+                                        (guards : :list := '()))
+  (let* ((h       (c4-model-lazy-attach-stratum!
+                    model stratum-proto usable-bytes
+                    rolling-window-layers active-batch-cap cooldown-epochs))
          (init-cd (max 1 cooldown-epochs))
-         (init  (.mix (.o name: 'baseline
-                          cooldown-epochs: init-cd
-                          host-reserve-bytes: reserve-bytes
-                          predicted-host-avail-bytes: (max reserve-bytes usable-bytes))
-                      OverclockStrategyCandidate.))
-         (ctrl  (new-self-evolution-controller init reserve-bytes 1))
-         (rbox  (box reserve-bytes))
-         (lbbox (box #f)))
+         (init    (.mix (.o name: 'baseline
+                            cooldown-epochs: init-cd
+                            host-reserve-bytes: reserve-bytes
+                            predicted-host-avail-bytes: (max reserve-bytes usable-bytes))
+                        OverclockStrategyCandidate.))
+         (ctrl    (new-self-evolution-controller init reserve-bytes 1 mutators guards))
+         (rbox    (box reserve-bytes))
+         (lbbox   (box #f)))
     (.mix (.o stratum: stratum-proto
               handle: h
               host-reserve-bytes: reserve-bytes
