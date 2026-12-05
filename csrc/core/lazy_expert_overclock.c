@@ -421,6 +421,50 @@ uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32
     }
 }
 
+int32_t kont_lazy_compute_emergent_floor(uint64_t embed_and_head_bytes,
+                                         uint64_t total_spine_bytes,
+                                         uint64_t total_routed_expert_bytes,
+                                         uint64_t active_scratch_bytes,
+                                         uint32_t total_layers,
+                                         uint32_t n_routed_experts,
+                                         uint32_t rolling_window_layers,
+                                         kont_physical_floor_report_t *out) {
+    if (!out || total_layers == 0u) return -1;
+    memset(out, 0, sizeof(*out));
+    const uint64_t per_layer = (total_spine_bytes + (uint64_t)total_layers - 1ULL) / (uint64_t)total_layers;
+    const uint32_t res_layers = (rolling_window_layers > 0u && rolling_window_layers < total_layers)
+                                    ? rolling_window_layers : total_layers;
+    const uint64_t res_spine = (res_layers == total_layers)
+                                   ? total_spine_bytes
+                                   : ((uint64_t)res_layers * per_layer);
+
+    if (embed_and_head_bytes > UINT64_MAX - res_spine) return -1;
+    uint64_t floor_b = embed_and_head_bytes + res_spine;
+    if (floor_b > UINT64_MAX - active_scratch_bytes) return -1;
+    floor_b += active_scratch_bytes;
+
+    uint64_t per_exp = 0ULL;
+    if (n_routed_experts > 0u && total_routed_expert_bytes > 0ULL) {
+        const uint64_t total_slots = (uint64_t)total_layers * (uint64_t)n_routed_experts;
+        if (total_slots > 0ULL) {
+            per_exp = (total_routed_expert_bytes + total_slots - 1ULL) / total_slots;
+        }
+    }
+
+    out->embed_and_head_bytes      = embed_and_head_bytes;
+    out->per_layer_spine_bytes     = per_layer;
+    out->total_spine_bytes         = total_spine_bytes;
+    out->total_routed_expert_bytes = total_routed_expert_bytes;
+    out->per_expert_bytes          = per_exp;
+    out->active_scratch_bytes      = active_scratch_bytes;
+    out->emergent_floor_bytes      = floor_b;
+    out->total_layers              = total_layers;
+    out->resident_spine_layers     = res_layers;
+    out->n_routed_experts          = n_routed_experts;
+    out->mmap_backed               = 0u;
+    return 0;
+}
+
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out) {
     if (!out) return;

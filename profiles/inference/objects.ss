@@ -63,6 +63,19 @@
         headroom-overclock-desc-spec-tree-mib
         headroom-overclock-desc-cow-prefix-mib
         headroom-overclock-desc-lookahead-ring-mib
+        overclock-actuator-plan
+        overclock-actuator-plan?
+        overclock-actuator-plan-amx-hot-expert-slots
+        overclock-actuator-plan-spec-frontier-max-w
+        overclock-actuator-plan-cow-prefix-slab-budget
+        overclock-actuator-plan-lookahead-prefetch-depth
+        overclock-actuator-plan-hot-expert-slots
+        derive-overclock-actuator-plan
+        dtype-bytes-per-1000-params
+        estimate-model-emergent-floor-mib
+        ResidencyStratum.
+        stratum-append-floor
+        stratum-prepend-dynamic
         HeadroomOverclockEngine.
         MoeHeadroomOverclockPolicy.
         DenseRollingFloorPolicy.

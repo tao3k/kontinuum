@@ -381,6 +381,11 @@ struct kont_model {
     kont_weight_tensor_t wt_lm_head;
     struct kont_mtp_head *mtp_head; /* Optional generic Qwen3.5/Bonsai MTP head (NULL when absent) */
     struct kont_moe_strata_cache *moe_strata; /* Optional Stage XVIII-2 Lookahead 3-Tier MoE Strata Cache */
+    struct kont_lazy_overclock   *lazy_oc;    /* Optional ADR-0074 Physical-mmap C4 Lazy Expert Loader */
+    uint64_t *lazy_expert_offsets;            /* [n_layers * n_slots] mmap byte offsets (UINT64_MAX = unmapped) */
+    uint64_t  lazy_expert_span;
+    int       lazy_mmap_fd;
+    uint8_t   lazy_mmap_fd_open;
     struct kont_qwen4_model *qwen4_model; /* Optional ADR-0073 Qwen4-MoE native engine handle */
     kont_layer_weights_t *layers;
 };

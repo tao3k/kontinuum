@@ -73,7 +73,6 @@
   shared-ffn-dim: 512
   has-mtp-head?: #t
   mtp-layers: 1
-  resident-floor-mib: 5120
   attention-kind: 'hybrid-deltanet
   ffn-kind: 'sparse-moe
   qsa-every: 4

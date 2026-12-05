@@ -2,29 +2,31 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR-0074: 5 GiB Resident Baseline Floor, Unified-Memory Headroom Overclocking & C4-Linearized Lazy Expert Loader / Exporter
+#+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 7/7 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 9/9 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
-* 1. Architectural Thesis: 5 GiB Floor as an Overclocking Lever
+* 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
 
-Compressing the resident memory footprint of 26B--35B frontier MoE models
-(=Gemma-4-26B-A4B-it=, =Qwen4-35B-A3B=) down to a *=~5 GiB Resident Baseline
-Floor=* (=5,120 MiB=) on a 32 GiB Apple Silicon workstation (=28 GiB= usable
-unified RAM) is *not* merely a defensive low-memory survival mode. It is a
-*multiplicative performance lever*:
+Compressing the resident memory footprint of 26B--35B frontier MoE and dense
+models (=Gemma-4-26B-A4B-it=, =Qwen4-35B-A3B=, =Gemma-4-31B-it=) is *not* a
+hardcoded 5 GiB ceiling or fixed target. The true resident floor =M_floor= is
+an *emergent physical function* of the loaded model's real tensor geometry,
+quantization format (=Q4_0= / =MXFP4= / =Q2T= / =PTQ1.0=), cold-strata MoE
+routing split, and rolling-window layer streaming depth:
 
 #+begin_example
-  Usable Unified RAM (M2 Pro 32 GiB)         = 28,672 MiB
-- Resident Baseline Floor (AnchorFloor)      =  5,120 MiB  (embeddings, shared attn/MLP, routers, norms, core VM)
-=========================================================
-= Liberated Headroom Overclock Pool (H_free) = 23,552 MiB  (~23 GiB converted into pure throughput!)
+  M_floor(model, dtype, rolling_W) = M_embed_head + min(L, W) * M_layer_spine + M_active_scratch
+  H_free(hw, model)                = M_usable(hw) - M_floor(model, dtype, rolling_W)
 #+end_example
 
-Rather than statically pinning 15--18 GiB of rarely touched cold experts or
-leaving freed RAM idle, Kontinuum enforces a strict two-zone unified memory
-architecture:
+Whenever Kontinuum squeezes =M_floor= further (for example, from ~5 GiB down to
+~1.5--3.0 GiB via cold-strata MoE, PTQ1.0, or rolling-window dense streaming),
+every liberated megabyte *monotonically expands* the *Unified-Memory Headroom
+Overclock Pool* (=H_free=, proved by Lean 4 Theorems 8 and 9) and automatically
+scales concrete runtime actuators (=amx-hot-expert-slots=, =spec-frontier-max-w=,
+=cow-prefix-slab-budget=, =lookahead-prefetch-depth=):
 
 1. *Immutable Resident Baseline Floor (=AnchorFloor=, ~5 GiB)*:
    Holds always-active shared parameters (token embeddings, shared attention
@@ -64,35 +66,27 @@ MoE workloads:
 | Flat LRU / FIFO Queue | Blind to shared structural ancestry | Ad-hoc pin flags | Burst prefetches thrash high-leverage AMX tiles | None |
 | *Native Gerbil C4 Linearization (=c4-linearize*=)* | *Exact monotonic diamond resolution, zero duplicates* | *Provable via =suffix: #t= spine tail theorem* | *Total precedence order =pl = delta ++ spine=* | *Fail-closed static rejection* |
 
-Building directly on Gerbil's native prototype-object linearization engine
-(=:gerbil/runtime/c3= =c4-linearize*=, unified with ADR-0007's C4 Graph-Native
-KV engine):
+Building directly on Gerbil's native prototype object system
+(=:clan/poo/object=, which executes unmodified C4 linearization natively with
+zero custom C4 patches and zero external DAG tables):
 
-- Every residency unit (anchor floor layer, shared expert cluster, hot domain
-  group, AMX pretrans cache, speculative tree slab, lookahead ring) is a node
-  in a *C4 Residency DAG* with explicit parent dependencies and =(stratum,
-  leverage_rank, epoch, content_hash)= tie-breaking.
-- =c4-linearize*= produces a unique, deterministic precedence list:
-  #+begin_example
-  pl = delta ++ spine
-  #+end_example
-  where =spine= contains all =suffix: #t= (=AnchorFloor=) nodes in root order,
-  and =delta= contains all =suffix: #f= dynamically loadable/exportable strata
-  ordered from *most-ephemeral / leaf children* at the head to *most-shared
-  parents* right before =spine=.
-
-This single C4 linearization simultaneously drives *both* lifecycle directions:
-
-1. *Dependency-Ordered Lazy Loading (=reverse pl=)*:
-   Walks =(reverse pl)= so =AnchorFloor= (=spine=) loads first, shared diamond
-   parents load next, and specialized leaf/overclock strata load last. Every
-   dependency is guaranteed resident before its dependents; every shared node
-   loads *at most once*.
-2. *Precedence-Ordered Dynamic Unloading & Exporting (=delta= prefix of =pl=)*:
-   Walks =delta= from head toward tail (stopping strictly before =spine=). Leaf
-   ephemeral strata (=LookaheadPrefetchRing=, stale single-branch experts) are
-   exported/unloaded *strictly before* any shared diamond parent they depend
-   on, and *never* cross into =AnchorFloor=.
+- Every residency unit (anchor floor, shared expert cluster, hot domain group,
+  speculative leaf) is a first-class prototype inheriting from
+  =ResidencyStratum.= via native =(.def (Child. @ [ParentA. ParentB.]) ...)=
+  and refining =floor-strata= / =dynamic-strata= with native ===>= slot
+  refinement.
+- Unmodified C4 deduplicates shared diamond parents *exactly once* and folds
+  two lazy, demand-evaluated plans directly on the prototype:
+  1. *Dependency-Ordered Lazy Loading (=.load-plan=)*: loads =floor-strata=
+     (=AnchorFloor=) first, shared diamond parents once next, and leaf children
+     last.
+  2. *Precedence-Ordered Dynamic Unloading & Exporting (=.unload-plan=)*: walks
+     =dynamic-strata= from head toward tail — leaf children *strictly before*
+     every shared diamond parent, and *never* touching =floor-strata=.
+- =LazyLoaderProto.= and =LazyExporterProto.= lower the Plane-2 prototype graph
+  once into Plane-3 CBMC-verified C11 =kont_lazy_overclock_t= + physical =mmap=
+  (=F_RDADVISE= / =MADV_WILLNEED= / =MADV_DONTNEED=), combining full prototype
+  extensibility with zero per-token dynamic lookup overhead.
 
 * 3. 6-State Modern Lazy Expert Loader & Dynamic Exporter
 

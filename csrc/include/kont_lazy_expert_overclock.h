@@ -246,6 +246,79 @@ int64_t kont_lazy_begin_drain_c4_packed(kont_lazy_overclock_t *ctx, int32_t emer
 /* FFI-friendly scalar telemetry getter (field 0..20 from `kont_lazy_overclock_stats_t`). */
 uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32_t field_id);
 
+/* Emergent physical floor report computed directly from a loaded model's real tensors
+ * (ZERO hardcoded 5 GiB constant!). */
+typedef struct {
+    uint64_t embed_and_head_bytes;
+    uint64_t per_layer_spine_bytes;
+    uint64_t total_spine_bytes;
+    uint64_t total_routed_expert_bytes;
+    uint64_t per_expert_bytes;
+    uint64_t active_scratch_bytes;
+    uint64_t emergent_floor_bytes;
+    uint32_t total_layers;
+    uint32_t resident_spine_layers;
+    uint32_t n_routed_experts;
+    uint32_t mmap_backed;
+} kont_physical_floor_report_t;
+
+/* Pure overflow-checked emergent floor calculation (CBMC-verified). */
+int32_t kont_lazy_compute_emergent_floor(uint64_t embed_and_head_bytes,
+                                         uint64_t total_spine_bytes,
+                                         uint64_t total_routed_expert_bytes,
+                                         uint64_t active_scratch_bytes,
+                                         uint32_t total_layers,
+                                         uint32_t n_routed_experts,
+                                         uint32_t rolling_window_layers,
+                                         kont_physical_floor_report_t *out);
+
+/* Overflow-checked physical mmap byte-range guard (`offset + len <= mmap_size`). */
+static inline int32_t kont_lazy_mmap_range_ok(uint64_t offset, uint64_t len, uint64_t mmap_size) {
+    if (len == 0ULL || offset > mmap_size) return 0;
+    return (len <= mmap_size - offset) ? 1 : 0;
+}
+
+/* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
+struct kont_model;
+int32_t  kont_model_compute_physical_floor(const struct kont_model *m,
+                                           uint32_t rolling_window_layers,
+                                           uint32_t active_batch_cap,
+                                           kont_physical_floor_report_t *out);
+uint64_t kont_model_physical_floor_field(const struct kont_model *m,
+                                         uint32_t rolling_window_layers,
+                                         uint32_t active_batch_cap,
+                                         uint32_t field_id);
+int32_t  kont_model_attach_lazy_overclock(struct kont_model *m,
+                                          uint64_t usable_bytes,
+                                          uint32_t rolling_window_layers,
+                                          uint32_t active_batch_cap,
+                                          uint64_t cooldown_epochs);
+void     kont_model_detach_lazy_overclock(struct kont_model *m);
+int32_t  kont_model_lazy_set_c4_rank(struct kont_model *m,
+                                     uint32_t layer, uint32_t expert, uint32_t c4_rank);
+int32_t  kont_model_lazy_load_expert(struct kont_model *m,
+                                     uint32_t layer, uint32_t expert);
+int32_t  kont_model_lazy_pin_expert(struct kont_model *m,
+                                    uint32_t layer, uint32_t expert);
+int32_t  kont_model_lazy_unpin_expert(struct kont_model *m,
+                                      uint32_t layer, uint32_t expert);
+int32_t  kont_model_lazy_alloc_overclock(struct kont_model *m,
+                                         uint32_t lane, uint64_t delta_bytes);
+uint64_t kont_model_lazy_shed_overclock(struct kont_model *m, uint64_t target_bytes);
+uint64_t kont_model_lazy_advance_epoch(struct kont_model *m);
+int64_t  kont_model_lazy_begin_drain_c4_packed(struct kont_model *m, int32_t emergency_crit);
+int32_t  kont_model_lazy_complete_drain_qsbr(struct kont_model *m,
+                                             uint32_t layer, uint32_t expert,
+                                             uint64_t cpu_safe_epoch,
+                                             uint64_t gpu_fence_epoch,
+                                             uint64_t min_parked_epoch,
+                                             int32_t export_to_warm);
+uint64_t kont_model_lazy_slot_word(const struct kont_model *m,
+                                   uint32_t layer, uint32_t expert);
+uint64_t kont_model_lazy_stat_field(const struct kont_model *m, uint32_t field_id);
+uint64_t kont_model_lazy_expert_mmap_offset(const struct kont_model *m,
+                                            uint32_t layer, uint32_t expert);
+
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);
 

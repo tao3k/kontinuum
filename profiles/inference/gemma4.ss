@@ -145,7 +145,6 @@
   n-experts-per-tok: 8
   moe-ffn-dim: 704
   shared-ffn-dim: 2112
-  resident-floor-mib: 5120
   has-mtp-head?: #f
   mtp-layers: 0
   default-spec-window: 6
@@ -185,8 +184,7 @@
   has-qk-norm?: #t
   vocab-size: 262144
   ffn-dim: 21504
-  resident-floor-mib: 5120
-  rolling-cold-layers: 12
+  rolling-cold-layers: 6
   has-mtp-head?: #f
   mtp-layers: 0
   default-spec-window: 6

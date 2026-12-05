@@ -186,4 +186,45 @@ theorem packed_lazy_word_bijection_and_0ulp_reload
   unfold packLazyWord unpackLazyState unpackLazyPins unpackLazyRank unpackLazyEpoch reloadPayloadDigest
   refine ⟨by omega, by omega, by omega, by omega, rfl⟩
 
+/-- Dynamic headroom capacity derived from actual emergent physical floor (no hardcoded 5 GiB constant!). -/
+def headroomCap (usableBytes floorBytes : Nat) : Nat := usableBytes - floorBytes
+def laneBudget (usableBytes floorBytes pct : Nat) : Nat := (headroomCap usableBytes floorBytes * pct) / 100
+
+/-- Theorem 8 (Emergent Floor Squeeze Monotonically Expands Overclock Headroom):
+    For any fixed workstation `usableBytes`, squeezing the emergent physical floor
+    `floor2 < floor1 <= usableBytes` (via quantization, cold-strata experts, or rolling layers)
+    STRICTLY increases `headroomCap` and monotonically increases every C4 overclock lane budget. -/
+theorem floor_squeeze_monotonically_expands_overclock
+    (usableBytes floor1 floor2 pct : Nat)
+    (h1 : floor1 ≤ usableBytes)
+    (hSqueeze : floor2 < floor1) :
+    headroomCap usableBytes floor2 > headroomCap usableBytes floor1 ∧
+    laneBudget usableBytes floor2 pct ≥ laneBudget usableBytes floor1 pct := by
+  unfold headroomCap laneBudget
+  constructor
+  · omega
+  · have hmul : (usableBytes - floor1) * pct ≤ (usableBytes - floor2) * pct :=
+      Nat.mul_le_mul_right pct (by omega)
+    exact Nat.div_le_div_right hmul
+
+/-- Emergent resident floor under optional rolling cold-strata layer window `W <= L`. -/
+def emergentFloorBytes (embedBytes perLayerSpineBytes scratchBytes totalLayers rollingWindow : Nat) : Nat :=
+  let activeLayers := if rollingWindow > 0 ∧ rollingWindow < totalLayers then rollingWindow else totalLayers
+  embedBytes + activeLayers * perLayerSpineBytes + scratchBytes
+
+/-- Theorem 9 (Rolling Cold-Strata Floor Dominance):
+    Streaming non-expert layers through a rolling window `0 < W < L` produces a resident floor
+    strictly below full-spine residency whenever `perLayerSpineBytes > 0`, unlocking headroom
+    overclocking for both sparse MoE and dense frontier models without any hardcoded GiB floor. -/
+theorem rolling_window_floor_dominance
+    (embedBytes perLayerBytes scratchBytes totalLayers W : Nat)
+    (hWpos : 0 < W) (hWlt : W < totalLayers) (hLpos : 0 < perLayerBytes) :
+    emergentFloorBytes embedBytes perLayerBytes scratchBytes totalLayers W <
+    emergentFloorBytes embedBytes perLayerBytes scratchBytes totalLayers 0 := by
+  unfold emergentFloorBytes
+  simp [hWpos, hWlt]
+  have hmul : W * perLayerBytes < totalLayers * perLayerBytes :=
+    Nat.mul_lt_mul_of_pos_right hWlt hLpos
+  omega
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

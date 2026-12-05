@@ -11,6 +11,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_lazy_expert_overclock.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -201,6 +202,7 @@ void kont_model_free_ext_fields(kont_model_t *m) {
     }
     free(m->layer_attn_flags);
     m->layer_attn_flags = NULL;
+    kont_model_detach_lazy_overclock(m);
 }
 
 /* =========================================================================

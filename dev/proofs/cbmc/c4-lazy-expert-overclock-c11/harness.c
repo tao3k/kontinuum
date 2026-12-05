@@ -34,8 +34,25 @@ static void check_packed_word_bijection(void) {
     assert(wn != w0);
 }
 
+static void check_emergent_floor_and_mmap_bounds(void) {
+    kont_physical_floor_report_t r_full, r_roll;
+    /* 30-layer MoE: 200M embed+head, 1500M non-expert spine, 12000M routed experts, 128M scratch */
+    assert(kont_lazy_compute_emergent_floor(200ULL, 1500ULL, 12000ULL, 128ULL, 30u, 128u, 0u, &r_full) == 0);
+    assert(kont_lazy_compute_emergent_floor(200ULL, 1500ULL, 12000ULL, 128ULL, 30u, 128u, 4u, &r_roll) == 0);
+    /* Rolling window strictly squeezes emergent floor below full-spine residency! */
+    assert(r_full.emergent_floor_bytes == 1828ULL);
+    assert(r_roll.emergent_floor_bytes == 528ULL);
+    assert(r_roll.emergent_floor_bytes < r_full.emergent_floor_bytes);
+    assert(r_full.per_expert_bytes > 0ULL);
+    /* Overflow-safe mmap range check */
+    assert(kont_lazy_mmap_range_ok(100ULL, 50ULL, 150ULL) == 1);
+    assert(kont_lazy_mmap_range_ok(100ULL, 51ULL, 150ULL) == 0);
+    assert(kont_lazy_mmap_range_ok(UINT64_MAX - 10ULL, 20ULL, UINT64_MAX) == 0);
+}
+
 int main(void) {
     check_packed_word_bijection();
+    check_emergent_floor_and_mmap_bounds();
 
     /* Scaled 28-unit usable, 5-unit AnchorFloor, 23-unit headroom, 4-unit experts, cooldown=2 */
     kont_lazy_overclock_t *ctx = kont_lazy_overclock_create(1u, 4u, 4ULL, 28ULL, 5ULL, 2ULL);
