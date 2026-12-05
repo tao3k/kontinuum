@@ -1,0 +1,127 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * CBMC_FLAGS: -Icsrc/include --bounds-check --signed-overflow-check --unsigned-overflow-check --unwind 20 --unwinding-assertions
+ * CBMC_MUTANTS: MUTANT_EVICT_PINNED MUTANT_EVICT_ANCHOR_FLOOR MUTANT_HEADROOM_OVERFLOW MUTANT_QSBR_OFF_BY_ONE MUTANT_BYPASS_HYSTERESIS
+ *
+ * ADR-0074 Bit-Accurate C11 Verification Harness (`c4-lazy-expert-overclock-c11`):
+ * Directly includes production `csrc/core/lazy_expert_overclock.c` and verifies:
+ *   1. Packed 64-bit residency word (`state:3|pins:13|c4_rank:8|epoch:40`) lossless bijection
+ *      across the 16-bit ABA wrap boundary (`65535 -> 65536`).
+ *   2. 5 GiB Floor + Headroom Overclock budget conservation (`floor + hot + oc <= usable`).
+ *   3. C4 precedence shedding (`LOOKAHEAD -> COW_PREFIX -> SPEC_TREE -> AMX_PRETRANS`)
+ *      and C4 diamond teardown ordering (child rank 30 -> child rank 20 -> parent rank 10;
+ *      AnchorFloor rank 0 NEVER evicted).
+ *   4. Pinned-active UAF impossibility (`pins > 0` NEVER drained).
+ *   5. Anti-thrashing cooldown hysteresis & strict `>` tri-domain QSBR completion.
+ */
+
+#include <assert.h>
+#include <stdint.h>
+
+#define CBMC 1
+#include "../../../../csrc/core/lazy_expert_overclock.c"
+
+static void check_packed_word_bijection(void) {
+    uint64_t w0 = kont_lazy_pack(KONT_LAZY_PINNED_ACTIVE, 7u, 30u, 0ULL);
+    uint64_t wh = kont_lazy_pack(KONT_LAZY_PINNED_ACTIVE, 7u, 30u, 65535ULL);
+    uint64_t wn = kont_lazy_pack(KONT_LAZY_PINNED_ACTIVE, 7u, 30u, 65536ULL);
+    assert(kont_lazy_state(wn) == KONT_LAZY_PINNED_ACTIVE);
+    assert(kont_lazy_pins(wn) == 7u);
+    assert(kont_lazy_c4_rank(wn) == 30u);
+    assert(kont_lazy_epoch(wh) == 65535ULL);
+    assert(kont_lazy_epoch(wn) == 65536ULL);
+    assert(wn != w0);
+}
+
+int main(void) {
+    check_packed_word_bijection();
+
+    /* Scaled 28-unit usable, 5-unit AnchorFloor, 23-unit headroom, 4-unit experts, cooldown=2 */
+    kont_lazy_overclock_t *ctx = kont_lazy_overclock_create(1u, 4u, 4ULL, 28ULL, 5ULL, 2ULL);
+    __CPROVER_assume(ctx != NULL);
+
+    /* Stamp C4 linearization ranks:
+     *   e0: AnchorFloor (`c4_rank = 0`, NEVER evictable)
+     *   e1: SharedParent (`c4_rank = 10`)
+     *   e2: ChildA (`c4_rank = 20`)
+     *   e3: ChildB (`c4_rank = 30` — unloaded FIRST!) */
+    assert(kont_lazy_set_c4_rank(ctx, 0u, 0u, 0u)  == 0);
+    assert(kont_lazy_set_c4_rank(ctx, 0u, 1u, 10u) == 0);
+    assert(kont_lazy_set_c4_rank(ctx, 0u, 2u, 20u) == 0);
+    assert(kont_lazy_set_c4_rank(ctx, 0u, 3u, 30u) == 0);
+
+    /* Load all 4 slots (16 units of headroom used; 7 units left for overclock). */
+    assert(kont_lazy_load_expert(ctx, 0u, 0u, -1, NULL, 0ULL) == 1);
+    assert(kont_lazy_load_expert(ctx, 0u, 1u, -1, NULL, 0ULL) == 1);
+    assert(kont_lazy_load_expert(ctx, 0u, 2u, -1, NULL, 0ULL) == 1);
+    assert(kont_lazy_load_expert(ctx, 0u, 3u, -1, NULL, 0ULL) == 1);
+
+    /* Allocate overclock within headroom (3 + 4 = 7 -> total 5 + 16 + 7 = 28 == usable). */
+    assert(kont_lazy_alloc_overclock(ctx, KONT_OC_AMX_PRETRANS, 3ULL) == 1);
+    assert(kont_lazy_alloc_overclock(ctx, KONT_OC_LOOKAHEAD, 4ULL) == 1);
+
+    /* Attempting to overflow usable RAM MUST fail closed (refutes MUTANT_HEADROOM_OVERFLOW). */
+    int32_t overflow_ok = kont_lazy_alloc_overclock(ctx, KONT_OC_SPEC_TREE, 1ULL);
+    assert(overflow_ok == 0);
+
+    kont_lazy_overclock_stats_t st;
+    kont_lazy_overclock_get_stats(ctx, &st);
+    assert(st.floor_bytes + st.hot_expert_bytes + st.overclock_total_bytes <= st.usable_bytes);
+
+    /* Pin ChildB (e3) -> MUST NOT be evicted even though it has highest C4 rank (30)! */
+    assert(kont_lazy_pin_expert(ctx, 0u, 3u) == 1);
+
+    /* Before cooldown (epoch=1, admit=1, cooldown=2), non-emergency drain MUST be blocked
+     * by hysteresis (refutes MUTANT_BYPASS_HYSTERESIS). */
+    uint32_t vl = 99u, ve = 99u;
+    int32_t early_drain = kont_lazy_begin_drain_c4(ctx, 0, &vl, &ve);
+    assert(early_drain == 0);
+
+    /* Advance 2 epochs -> cooldown satisfied (epoch=3, admit=1, diff=2 >= 2). */
+    (void)kont_lazy_advance_epoch(ctx);
+    (void)kont_lazy_advance_epoch(ctx);
+
+    /* First drain MUST skip pinned e3 (rank 30) and pick ChildA e2 (rank 20)!
+     * Refutes MUTANT_EVICT_PINNED. */
+    assert(kont_lazy_begin_drain_c4(ctx, 0, &vl, &ve) == 1);
+    assert(vl == 0u && ve == 2u);
+    assert(kont_lazy_state(kont_lazy_slot_word(ctx, 0u, 3u)) == KONT_LAZY_PINNED_ACTIVE);
+
+    /* Completing drain at retire_ep == cpu_safe_ep == 3 MUST defer (strict `>` required!
+     * Refutes MUTANT_QSBR_OFF_BY_ONE). */
+    assert(kont_lazy_complete_drain_qsbr(ctx, 0u, 2u, 3ULL, 4ULL, KONT_LAZY_NO_PARKED_EPOCH, 0, NULL, 0ULL) == 0);
+
+    /* Advance QSBR past retire_ep=3 -> succeeds and frees 4 units to COLD_MMAP! */
+    assert(kont_lazy_complete_drain_qsbr(ctx, 0u, 2u, 4ULL, 4ULL, 5ULL, 0, NULL, 0ULL) == 1);
+    assert(kont_lazy_state(kont_lazy_slot_word(ctx, 0u, 2u)) == KONT_LAZY_COLD_MMAP);
+
+    /* Unpin e3, drain e3 (rank 30) -> warm export, then drain e1 (rank 10) -> cold unload. */
+    assert(kont_lazy_unpin_expert(ctx, 0u, 3u) == 1);
+    assert(kont_lazy_begin_drain_c4(ctx, 0, &vl, &ve) == 1);
+    assert(ve == 3u);
+    assert(kont_lazy_complete_drain_qsbr(ctx, 0u, 3u, 5ULL, 5ULL, 6ULL, 1, NULL, 0ULL) == 1);
+    assert(kont_lazy_state(kont_lazy_slot_word(ctx, 0u, 3u)) == KONT_LAZY_EXPORTED_WARM);
+
+    assert(kont_lazy_begin_drain_c4(ctx, 0, &vl, &ve) == 1);
+    assert(ve == 1u);
+    assert(kont_lazy_complete_drain_qsbr(ctx, 0u, 1u, 6ULL, 6ULL, 7ULL, 0, NULL, 0ULL) == 1);
+
+    /* Only AnchorFloor e0 (rank 0) remains HOT_RESIDENT; even emergency CRIT drain MUST refuse!
+     * Refutes MUTANT_EVICT_ANCHOR_FLOOR. */
+    int32_t floor_drain = kont_lazy_begin_drain_c4(ctx, 1, &vl, &ve);
+    assert(floor_drain == 0);
+    assert(kont_lazy_state(kont_lazy_slot_word(ctx, 0u, 0u)) == KONT_LAZY_HOT_RESIDENT);
+
+    /* Shed overclock by 5 units -> MUST empty LOOKAHEAD (4) first, then take 1 from AMX (3->2). */
+    uint64_t shed = kont_lazy_shed_overclock(ctx, 5ULL);
+    assert(shed == 5ULL);
+    kont_lazy_overclock_get_stats(ctx, &st);
+    assert(st.oc_lane_bytes[KONT_OC_LOOKAHEAD] == 0ULL);
+    assert(st.oc_lane_bytes[KONT_OC_AMX_PRETRANS] == 2ULL);
+    assert(st.floor_bytes == 5ULL);
+    assert(st.floor_bytes + st.hot_expert_bytes + st.overclock_total_bytes <= st.usable_bytes);
+
+    kont_lazy_overclock_destroy(ctx);
+    return 0;
+}

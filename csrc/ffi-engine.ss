@@ -23,10 +23,11 @@
         c-kont-utf8-decode-slice)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-engine#"
-  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "<string.h>")
+  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "kont_lazy_expert_overclock.h" "<string.h>")
   (ptr-types kont_arena_t kont_seq_t kont_model_t kont_decode_ctx_t
              kont_bitset_t kont_dfa_t kont_batch_ctx_t kont_engine_t
-             kont_tokenizer_t kont_spec_wave_t kont_lineage_pool_t)
+             kont_tokenizer_t kont_spec_wave_t kont_lineage_pool_t
+             kont_lazy_overclock_t)
   (types (kont_exec_ticket (struct "kont_exec_ticket")))
   (decls
     "static int32_t kont_model_set_hadamard_f32_shim(kont_model_t *m, uint32_t block_size, ___SCMOBJ signs_obj) {
@@ -137,6 +138,12 @@
     }"
     "static int32_t kont_lineage_pool_propose_tree_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32) {
       return kont_lineage_pool_propose_tree(p, key, ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)), hlen, max_w, min_n, max_b, ___CAST(int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR)), NULL);
+    }"
+    "static int32_t kont_lazy_load_expert_virtual_shim(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert) {
+      return kont_lazy_load_expert(ctx, layer, expert, -1, NULL, 0ULL);
+    }"
+    "static int32_t kont_lazy_complete_drain_qsbr_virtual_shim(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert, uint64_t cpu_ep, uint64_t gpu_ep, uint64_t min_pk, int32_t to_warm) {
+      return kont_lazy_complete_drain_qsbr(ctx, layer, expert, cpu_ep, gpu_ep, min_pk, to_warm, NULL, 0ULL);
     }"
     "static int32_t kont_model_moe_strata_stats_u64_shim(const kont_model_t *m, ___SCMOBJ out_u64) {
       if (___U64VECTORSIZE(out_u64) < 15) return 0;
@@ -331,7 +338,21 @@
     (c-kont-sampler-choice-seed    (unsigned-int64 unsigned-int32) unsigned-int64 "kont_sampler_choice_seed")
     (c-kont-sample-logits-f32      (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_f32_shim")
     (c-kont-engine-sample-row-s32  (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_s32_shim")
-    (c-kont-engine-sample-row-ex-s32 (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_s32_shim")))
+    (c-kont-engine-sample-row-ex-s32 (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_s32_shim")
+    ;; ADR-0074: 5 GiB Floor, Headroom Overclocking & C4-Linearized 6-State Lazy Expert Loader
+    (c-kont-lazy-overclock-create   (unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) kont_lazy_overclock_t* "kont_lazy_overclock_create")
+    (c-kont-lazy-overclock-destroy  (kont_lazy_overclock_t*) void "kont_lazy_overclock_destroy")
+    (c-kont-lazy-advance-epoch      (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_advance_epoch")
+    (c-kont-lazy-set-c4-rank        (kont_lazy_overclock_t* unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_lazy_set_c4_rank")
+    (c-kont-lazy-alloc-overclock    (kont_lazy_overclock_t* unsigned-int32 unsigned-int64) int32 "kont_lazy_alloc_overclock")
+    (c-kont-lazy-shed-overclock     (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_shed_overclock")
+    (c-kont-lazy-load-expert        (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_load_expert_virtual_shim")
+    (c-kont-lazy-pin-expert         (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_pin_expert")
+    (c-kont-lazy-unpin-expert       (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_unpin_expert")
+    (c-kont-lazy-begin-drain-c4-packed (kont_lazy_overclock_t* int32) int64 "kont_lazy_begin_drain_c4_packed")
+    (c-kont-lazy-complete-drain-qsbr (kont_lazy_overclock_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 int32) int32 "kont_lazy_complete_drain_qsbr_virtual_shim")
+    (c-kont-lazy-slot-word          (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_lazy_slot_word")
+    (c-kont-lazy-overclock-stat-field (kont_lazy_overclock_t* unsigned-int32) unsigned-int64 "kont_lazy_overclock_stat_field")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

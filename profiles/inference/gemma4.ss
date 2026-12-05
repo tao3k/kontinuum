@@ -17,7 +17,8 @@
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
-        "configs.ss")
+        "configs.ss"
+        "headroom-overclock.ss")
 
 (export Gemma4Moe26BModelProfile.
         Gemma4Moe26BMxfp4ModelProfile.
@@ -25,6 +26,8 @@
         Gemma4Dense31BModelProfile.
         Gemma4Dense31BMxfp4ModelProfile.
         Gemma4SpecProfile.
+        Gemma4MoeOverclockPolicy.
+        Gemma4DenseOverclockPolicy.
         gemma4-profile-lowered
         gemma4-spec-profile-lowered
         gemma4-weight-binding-table
@@ -142,6 +145,7 @@
   n-experts-per-tok: 8
   moe-ffn-dim: 704
   shared-ffn-dim: 2112
+  resident-floor-mib: 5120
   has-mtp-head?: #f
   mtp-layers: 0
   default-spec-window: 6
@@ -181,6 +185,8 @@
   has-qk-norm?: #t
   vocab-size: 262144
   ffn-dim: 21504
+  resident-floor-mib: 5120
+  rolling-cold-layers: 12
   has-mtp-head?: #f
   mtp-layers: 0
   default-spec-window: 6
@@ -200,6 +206,13 @@
   w-candidates: '(2 4 6)
   max-verify-rows: 128
   moe-unique-expert-cap: 32)
+
+;; Model-level dynamic extensions of the hardware-blind `HeadroomOverclockEngine.`:
+(.def (Gemma4MoeOverclockPolicy. @ MoeHeadroomOverclockPolicy.)
+  profile-id: 'gemma4-26b-a4b-overclock-policy)
+
+(.def (Gemma4DenseOverclockPolicy. @ DenseRollingFloorPolicy.)
+  profile-id: 'gemma4-31b-dense-overclock-policy)
 
 (def (gemma4-profile-lowered (prof Gemma4Moe26BModelProfile.))
   (.call prof .lower))

@@ -1,0 +1,256 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * ADR-0074: 5 GiB Resident Baseline Floor, Unified-Memory Headroom Overclocking
+ * & C4-Linearized 6-State Lazy Expert Loader / Dynamic Exporter
+ * (`csrc/core/lazy_expert_overclock.h`).
+ *
+ * Formally grounded by:
+ *   - Quint:  `dev/proofs/quint/c4-lazy-expert-overclock/` (6/6 mutants)
+ *   - Lean 4: `dev/proofs/lean/C4LazyExpertOverclockSafety.lean` (7/7 theorems)
+ *   - CBMC:   `dev/proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c` (5/5 mutants)
+ *
+ * Zero `getenv()`, zero model-specific names, 100% portable C11 `<stdatomic.h>`.
+ */
+
+#ifndef KONTINUUM_LAZY_EXPERT_OVERCLOCK_H
+#define KONTINUUM_LAZY_EXPERT_OVERCLOCK_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef CBMC
+#define KONT_ATOMIC(T) T
+#define KONT_ATOMIC_INIT(p, v)        (*(p) = (v))
+#define KONT_ATOMIC_LOAD(p, mo)       (*(p))
+#define KONT_ATOMIC_STORE(p, v, mo)   (*(p) = (v))
+#define KONT_ATOMIC_FETCH_ADD(p, v, mo) ({ __CPROVER_atomic_begin(); __typeof__(*(p)) _old = *(p); *(p) = _old + (v); __CPROVER_atomic_end(); _old; })
+#define KONT_ATOMIC_FETCH_SUB(p, v, mo) ({ __CPROVER_atomic_begin(); __typeof__(*(p)) _old = *(p); *(p) = _old - (v); __CPROVER_atomic_end(); _old; })
+#define KONT_ATOMIC_CAS_STRONG(p, ep, des, ms, mf) ({ __CPROVER_atomic_begin(); int _ok = (*(p) == *(ep)); if (_ok) { *(p) = (des); } else { *(ep) = *(p); } __CPROVER_atomic_end(); _ok; })
+#define KONT_ATOMIC_CAS_WEAK(p, ep, des, ms, mf) KONT_ATOMIC_CAS_STRONG((p), (ep), (des), (ms), (mf))
+#else
+#include <stdatomic.h>
+#define KONT_ATOMIC(T) _Atomic T
+#define KONT_ATOMIC_INIT(p, v)        atomic_init((p), (v))
+#define KONT_ATOMIC_LOAD(p, mo)       atomic_load_explicit((p), (mo))
+#define KONT_ATOMIC_STORE(p, v, mo)   atomic_store_explicit((p), (v), (mo))
+#define KONT_ATOMIC_FETCH_ADD(p, v, mo) atomic_fetch_add_explicit((p), (v), (mo))
+#define KONT_ATOMIC_FETCH_SUB(p, v, mo) atomic_fetch_sub_explicit((p), (v), (mo))
+#define KONT_ATOMIC_CAS_STRONG(p, ep, des, ms, mf) atomic_compare_exchange_strong_explicit((p), (ep), (des), (ms), (mf))
+#define KONT_ATOMIC_CAS_WEAK(p, ep, des, ms, mf)   atomic_compare_exchange_weak_explicit((p), (ep), (des), (ms), (mf))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    KONT_LAZY_COLD_MMAP     = 0u,
+    KONT_LAZY_PREFETCHING   = 1u,
+    KONT_LAZY_HOT_RESIDENT  = 2u,
+    KONT_LAZY_PINNED_ACTIVE = 3u,
+    KONT_LAZY_DRAINING      = 4u,
+    KONT_LAZY_EXPORTED_WARM = 5u
+} kont_lazy_state_t;
+
+/* Overclock headroom consumer lanes ordered from strongest retention (0)
+ * to earliest C4 shedding / teardown (3). */
+typedef enum {
+    KONT_OC_AMX_PRETRANS = 0u,
+    KONT_OC_SPEC_TREE    = 1u,
+    KONT_OC_COW_PREFIX   = 2u,
+    KONT_OC_LOOKAHEAD    = 3u,
+    KONT_OC_LANE_COUNT   = 4u
+} kont_oc_lane_t;
+
+/* Packed 64-bit C11 atomic slot word (`state:3 | pins:13 | c4_rank:8 | epoch:40`):
+ *   - `c4_rank == 0` denotes an immutable `AnchorFloor` (`suffix: #t`) entry: NEVER evicted.
+ *   - `c4_rank in 1..255`: strictly higher rank is unloaded/exported FIRST (C4 child > parent).
+ *   - 40-bit epoch supports > 1.09e12 waves without 16-bit ABA wrap. */
+#define KONT_LAZY_STATE_MASK       0x7ULL
+#define KONT_LAZY_PINS_SHIFT       3u
+#define KONT_LAZY_PINS_MASK        0x1FFFULL
+#define KONT_LAZY_MAX_PINS         8190u
+#define KONT_LAZY_RANK_SHIFT       16u
+#define KONT_LAZY_RANK_MASK        0xFFULL
+#define KONT_LAZY_EPOCH_SHIFT      24u
+#define KONT_LAZY_EPOCH_MASK       0xFFFFFFFFFFULL
+#define KONT_LAZY_NO_PARKED_EPOCH  UINT64_MAX
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__cplusplus)
+_Static_assert(KONT_LAZY_EPOCH_MASK < KONT_LAZY_NO_PARKED_EPOCH,
+               "40-bit lazy epoch must sit strictly below UINT64_MAX sentinel");
+#endif
+
+static inline uint64_t kont_lazy_pack(uint32_t state, uint32_t pins,
+                                      uint32_t c4_rank, uint64_t epoch) {
+    return ((uint64_t)(state & 7u)) |
+           (((uint64_t)(pins & 0x1FFFu)) << KONT_LAZY_PINS_SHIFT) |
+           (((uint64_t)(c4_rank & 0xFFu)) << KONT_LAZY_RANK_SHIFT) |
+           ((epoch & KONT_LAZY_EPOCH_MASK) << KONT_LAZY_EPOCH_SHIFT);
+}
+
+static inline uint32_t kont_lazy_state(uint64_t w) {
+    return (uint32_t)(w & KONT_LAZY_STATE_MASK);
+}
+static inline uint32_t kont_lazy_pins(uint64_t w) {
+    return (uint32_t)((w >> KONT_LAZY_PINS_SHIFT) & KONT_LAZY_PINS_MASK);
+}
+static inline uint32_t kont_lazy_c4_rank(uint64_t w) {
+    return (uint32_t)((w >> KONT_LAZY_RANK_SHIFT) & KONT_LAZY_RANK_MASK);
+}
+static inline uint64_t kont_lazy_epoch(uint64_t w) {
+    return (w >> KONT_LAZY_EPOCH_SHIFT) & KONT_LAZY_EPOCH_MASK;
+}
+
+/* Strict `>` tri-domain QSBR reclaim guard before `MADV_DONTNEED` / warm export. */
+static inline int32_t kont_lazy_qsbr_reclaimable(uint64_t retire_epoch,
+                                                 uint64_t cpu_safe_epoch,
+                                                 uint64_t gpu_fence_epoch,
+                                                 uint64_t min_parked_epoch) {
+#ifdef MUTANT_QSBR_OFF_BY_ONE
+    return (cpu_safe_epoch >= retire_epoch &&
+            gpu_fence_epoch >= retire_epoch &&
+            min_parked_epoch >= retire_epoch) ? 1 : 0;
+#else
+    return (cpu_safe_epoch > retire_epoch &&
+            gpu_fence_epoch > retire_epoch &&
+            min_parked_epoch > retire_epoch) ? 1 : 0;
+#endif
+}
+
+/* Hysteresis anti-thrashing cooldown predicate. */
+static inline int32_t kont_lazy_hysteresis_cooled(uint64_t cur_epoch,
+                                                  uint64_t admit_epoch,
+                                                  uint64_t cooldown_epochs,
+                                                  int32_t emergency_crit) {
+#ifdef MUTANT_BYPASS_HYSTERESIS
+    (void)cur_epoch; (void)admit_epoch; (void)cooldown_epochs; (void)emergency_crit;
+    return 1;
+#else
+    if (emergency_crit != 0) return 1;
+    if (cur_epoch < admit_epoch) return 0;
+    return ((cur_epoch - admit_epoch) >= cooldown_epochs) ? 1 : 0;
+#endif
+}
+
+typedef struct {
+    uint64_t usable_bytes;
+    uint64_t floor_bytes;
+    uint64_t headroom_cap_bytes;
+    uint64_t hot_expert_bytes;
+    uint64_t overclock_total_bytes;
+    uint64_t oc_lane_bytes[KONT_OC_LANE_COUNT];
+    uint64_t free_headroom_bytes;
+    uint32_t hot_slots;
+    uint32_t pinned_slots;
+    uint32_t draining_slots;
+    uint32_t exported_warm_slots;
+    uint64_t epoch_clock;
+    uint64_t lazy_loads;
+    uint64_t warm_rehydrates;
+    uint64_t dynamic_unloads;
+    uint64_t exports_to_warm;
+    uint64_t hysteresis_skips;
+    uint64_t qsbr_deferred;
+    uint64_t oc_shed_events;
+    uint64_t oc_shed_bytes;
+} kont_lazy_overclock_stats_t;
+
+typedef struct kont_lazy_overclock {
+    uint32_t          n_layers;
+    uint32_t          n_experts;
+    uint64_t          expert_bytes;
+    uint64_t          usable_bytes;
+    uint64_t          floor_bytes;
+    uint64_t          headroom_cap_bytes;
+    uint64_t          cooldown_epochs;
+    KONT_ATOMIC(uint64_t) *entries;         /* [n_layers * n_experts] packed atomic residency words */
+    KONT_ATOMIC(uint64_t)  hot_expert_bytes;
+    KONT_ATOMIC(uint64_t)  oc_lane_bytes[KONT_OC_LANE_COUNT];
+    KONT_ATOMIC(uint32_t)  hot_slots;
+    KONT_ATOMIC(uint32_t)  pinned_slots;
+    KONT_ATOMIC(uint32_t)  draining_slots;
+    KONT_ATOMIC(uint32_t)  exported_warm_slots;
+    KONT_ATOMIC(uint64_t)  epoch_clock;
+    KONT_ATOMIC(uint64_t)  lazy_loads;
+    KONT_ATOMIC(uint64_t)  warm_rehydrates;
+    KONT_ATOMIC(uint64_t)  dynamic_unloads;
+    KONT_ATOMIC(uint64_t)  exports_to_warm;
+    KONT_ATOMIC(uint64_t)  hysteresis_skips;
+    KONT_ATOMIC(uint64_t)  qsbr_deferred;
+    KONT_ATOMIC(uint64_t)  oc_shed_events;
+    KONT_ATOMIC(uint64_t)  oc_shed_bytes;
+} kont_lazy_overclock_t;
+
+kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
+                                                  uint32_t n_experts,
+                                                  uint64_t expert_bytes,
+                                                  uint64_t usable_bytes,
+                                                  uint64_t floor_bytes,
+                                                  uint64_t cooldown_epochs);
+void kont_lazy_overclock_destroy(kont_lazy_overclock_t *ctx);
+
+/* Advance monotonic wave epoch clock and return the new 40-bit epoch. */
+uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx);
+
+/* Stamp C4 linearization precedence ranks (`0 = AnchorFloor`, `1..255` higher = unload first). */
+int32_t kont_lazy_set_c4_rank(kont_lazy_overclock_t *ctx,
+                              uint32_t layer, uint32_t expert,
+                              uint32_t c4_rank);
+
+/* Overclock headroom allocation (strictly preserves `floor + hot + oc <= usable`). */
+int32_t kont_lazy_alloc_overclock(kont_lazy_overclock_t *ctx,
+                                  uint32_t lane, uint64_t delta_bytes);
+
+/* Shed overclock lanes in C4 teardown order (`LOOKAHEAD -> COW_PREFIX -> SPEC_TREE -> AMX_PRETRANS`).
+ * Returns actual bytes reclaimed; NEVER breaches `floor_bytes`. */
+uint64_t kont_lazy_shed_overclock(kont_lazy_overclock_t *ctx, uint64_t target_bytes);
+
+/* Demand-driven lazy load (`COLD_MMAP` / `EXPORTED_WARM` -> `PREFETCHING` -> `HOT_RESIDENT`).
+ * Automatically sheds overclock headroom if needed to stay within `usable_bytes`.
+ * Returns 1 if resident on return, 0 if budget exhausted (fail-closed). */
+int32_t kont_lazy_load_expert(kont_lazy_overclock_t *ctx,
+                              uint32_t layer, uint32_t expert,
+                              int mmap_fd, void *mmap_base, uint64_t byte_offset);
+
+/* Pin/unpin active expert for lock-free GPU wave execution (`PINNED_ACTIVE`, UAF-immune). */
+int32_t kont_lazy_pin_expert(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert);
+int32_t kont_lazy_unpin_expert(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert);
+
+/* Select the highest-C4-rank (`c4_rank > 0`) unpinned `HOT_RESIDENT` expert that has cooled
+ * past `cooldown_epochs` (or any unpinned non-floor slot when `emergency_crit != 0`) and
+ * transition it atomically to `DRAINING`. Returns 1 if a victim transitioned, 0 otherwise. */
+int32_t kont_lazy_begin_drain_c4(kont_lazy_overclock_t *ctx,
+                                 int32_t emergency_crit,
+                                 uint32_t *out_layer,
+                                 uint32_t *out_expert);
+
+/* Complete dynamic unload or warm export of a `DRAINING` slot ONLY after strict tri-domain QSBR
+ * (`cpu_safe > retire && gpu_fence > retire && min_parked > retire`). Issues `MADV_DONTNEED`
+ * when purging to `COLD_MMAP` with `mmap_base != NULL`. Returns 1 on completion, 0 if deferred. */
+int32_t kont_lazy_complete_drain_qsbr(kont_lazy_overclock_t *ctx,
+                                      uint32_t layer, uint32_t expert,
+                                      uint64_t cpu_safe_epoch,
+                                      uint64_t gpu_fence_epoch,
+                                      uint64_t min_parked_epoch,
+                                      int32_t export_to_warm,
+                                      void *mmap_base, uint64_t byte_offset);
+
+uint64_t kont_lazy_slot_word(const kont_lazy_overclock_t *ctx,
+                             uint32_t layer, uint32_t expert);
+
+/* FFI-friendly packed drain helper: returns `((int64_t)layer << 32) | expert`, or `-1` if none. */
+int64_t kont_lazy_begin_drain_c4_packed(kont_lazy_overclock_t *ctx, int32_t emergency_crit);
+
+/* FFI-friendly scalar telemetry getter (field 0..20 from `kont_lazy_overclock_stats_t`). */
+uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32_t field_id);
+
+void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
+                                   kont_lazy_overclock_stats_t *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONTINUUM_LAZY_EXPERT_OVERCLOCK_H */

@@ -12,4 +12,5 @@
         "actor-protocol/serve-ensemble"
         "actor-protocol/cluster-router"
         "causal-dispatch"
-        "smp-quant")))
+        "smp-quant"
+        "c4-lazy-expert-loader")))

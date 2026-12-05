@@ -1,0 +1,204 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0074: 5 GiB Resident Baseline Floor, Unified-Memory Headroom Overclocking & C4-Linearized Lazy Expert Loader / Exporter
+#+DATE: 2026-12-05
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 7/7 Theorems + CBMC 5/5 Mutants)
+#+OPTIONS: toc:3
+
+* 1. Architectural Thesis: 5 GiB Floor as an Overclocking Lever
+
+Compressing the resident memory footprint of 26B--35B frontier MoE models
+(=Gemma-4-26B-A4B-it=, =Qwen4-35B-A3B=) down to a *=~5 GiB Resident Baseline
+Floor=* (=5,120 MiB=) on a 32 GiB Apple Silicon workstation (=28 GiB= usable
+unified RAM) is *not* merely a defensive low-memory survival mode. It is a
+*multiplicative performance lever*:
+
+#+begin_example
+  Usable Unified RAM (M2 Pro 32 GiB)         = 28,672 MiB
+- Resident Baseline Floor (AnchorFloor)      =  5,120 MiB  (embeddings, shared attn/MLP, routers, norms, core VM)
+=========================================================
+= Liberated Headroom Overclock Pool (H_free) = 23,552 MiB  (~23 GiB converted into pure throughput!)
+#+end_example
+
+Rather than statically pinning 15--18 GiB of rarely touched cold experts or
+leaving freed RAM idle, Kontinuum enforces a strict two-zone unified memory
+architecture:
+
+1. *Immutable Resident Baseline Floor (=AnchorFloor=, ~5 GiB)*:
+   Holds always-active shared parameters (token embeddings, shared attention
+   projections, layer norms, MoE routers, shared FFN branches, Plan-VM tables,
+   and minimal active wave scratch). Marked =suffix: #t= in the C4 precedence
+   graph so it is loaded first and *never unloaded* while the model is live.
+2. *Dynamic Headroom Overclock Pool (=H_free <= M_usable - M_floor=)*:
+   Dynamically converts every liberated gigabyte into the highest-leverage
+   execution accelerators in strict *C4 Precedence Order*:
+   - *Tier-1 Overclock (=AmxPretransHot=)*: Zero-unpack pre-transposed AMX
+     tiles (=simdgroup_matrix=, 3.56--5.08 TFLOPS) for the hottest active MoE
+     experts.
+   - *Tier-2 Overclock (=SpecFrontierWide=)*: Wide speculative verification
+     tree buffers (=W = 16..63=) and multi-token coalesced MoE route tables.
+   - *Tier-3 Overclock (=CowPrefixSpine=)*: Deep cross-session C4 Graph-Native
+     KV prefix slabs and multi-agent parked continuation pools.
+   - *Tier-4 Overclock (=LookaheadPrefetchRing=)*: Asynchronous Lane-B
+     router-lookahead =F_RDADVISE= / =MADV_WILLNEED= prefetch ring.
+
+Under memory pressure (=NORMAL -> SOFT -> HARD -> CRIT=), overclock consumers
+and cold experts shed strictly in *C4 teardown order* (=Tier-4 -> Tier-3 ->
+Tier-2 -> Tier-1=), *never breaching the 5 GiB =AnchorFloor=*.
+
+Subsequent dense extreme-compression target: =Gemma-4-31B-it= (Dense) serves as
+the follow-on stress benchmark for rolling cold strata and sub-5 GiB floor
+compression.
+
+* 2. Why C4 Linearization Beats Flat Stacks and LRU Queues
+
+Conventional lazy weight loaders rely on a flat *stack* (=push= / =pop=) or an
+*LRU/FIFO queue*. Both fail on modern multi-branch, multi-agent, speculative
+MoE workloads:
+
+| Mechanism | Multi-Parent Diamond DAG | Structural Floor Protection | Overclock Leverage Ordering | Cycle / Conflict Detection |
+| :--- | :--- | :--- | :--- | :--- |
+| Flat Stack (=push=/=pop=) | Breaks: popping branch A can evict a shared parent needed by branch B, or duplicate loads | Ad-hoc boundary checks | None (LIFO only) | None |
+| Flat LRU / FIFO Queue | Blind to shared structural ancestry | Ad-hoc pin flags | Burst prefetches thrash high-leverage AMX tiles | None |
+| *Native Gerbil C4 Linearization (=c4-linearize*=)* | *Exact monotonic diamond resolution, zero duplicates* | *Provable via =suffix: #t= spine tail theorem* | *Total precedence order =pl = delta ++ spine=* | *Fail-closed static rejection* |
+
+Building directly on Gerbil's native prototype-object linearization engine
+(=:gerbil/runtime/c3= =c4-linearize*=, unified with ADR-0007's C4 Graph-Native
+KV engine):
+
+- Every residency unit (anchor floor layer, shared expert cluster, hot domain
+  group, AMX pretrans cache, speculative tree slab, lookahead ring) is a node
+  in a *C4 Residency DAG* with explicit parent dependencies and =(stratum,
+  leverage_rank, epoch, content_hash)= tie-breaking.
+- =c4-linearize*= produces a unique, deterministic precedence list:
+  #+begin_example
+  pl = delta ++ spine
+  #+end_example
+  where =spine= contains all =suffix: #t= (=AnchorFloor=) nodes in root order,
+  and =delta= contains all =suffix: #f= dynamically loadable/exportable strata
+  ordered from *most-ephemeral / leaf children* at the head to *most-shared
+  parents* right before =spine=.
+
+This single C4 linearization simultaneously drives *both* lifecycle directions:
+
+1. *Dependency-Ordered Lazy Loading (=reverse pl=)*:
+   Walks =(reverse pl)= so =AnchorFloor= (=spine=) loads first, shared diamond
+   parents load next, and specialized leaf/overclock strata load last. Every
+   dependency is guaranteed resident before its dependents; every shared node
+   loads *at most once*.
+2. *Precedence-Ordered Dynamic Unloading & Exporting (=delta= prefix of =pl=)*:
+   Walks =delta= from head toward tail (stopping strictly before =spine=). Leaf
+   ephemeral strata (=LookaheadPrefetchRing=, stale single-branch experts) are
+   exported/unloaded *strictly before* any shared diamond parent they depend
+   on, and *never* cross into =AnchorFloor=.
+
+* 3. 6-State Modern Lazy Expert Loader & Dynamic Exporter
+
+Each =(layer, expert)= slot is governed by a lock-free 64-bit atomic residency
+word (C11 =_Atomic uint64_t= bit-isomorphic with Gerbil SRFI-230 fixnum
+packing where applicable):
+
+#+begin_example
+  bits [0..2]   : state   (3 bits: 0..5)
+  bits [3..15]  : pins    (13 bits: 0..8191 active wave/continuation pins)
+  bits [16..23] : c4_rank (8 bits: 0..255, higher = earlier C4 unload/export; 0 = AnchorFloor)
+  bits [24..63] : epoch   (40 bits: monotonic admission/retirement epoch, > 1e12 waves, zero 16-bit ABA)
+#+end_example
+
+State transitions:
+
+#+begin_example
+  [0: COLD_MMAP] --(lazy request / Lane-B F_RDADVISE+MADV_WILLNEED)--> [1: PREFETCHING]
+        ^                                                                     |
+        | (tri-domain QSBR passed + MADV_DONTNEED)                            v (pages resident)
+  [5: EXPORTED_WARM] <--(export descriptor / warm dehydrate)-- [4: DRAINING] <--(C4 unload + cooled)-- [2: HOT_RESIDENT]
+        |                                                                                                 |    ^
+        +------------------(fast rehydrate / pin)---------------------------------------------------------+    |
+                                                                                                    (wave pin) | (unpin)
+                                                                                                          v    |
+                                                                                                   [3: PINNED_ACTIVE]
+#+end_example
+
+** Safety & Performance Guarantees
+
+1. *Budget & Floor Conservation*:
+   =floor_bytes + hot_expert_bytes + overclock_bytes <= usable_bytes= holds as
+   an inductive invariant across every admission, promotion, overclock scale-up,
+   dynamic unload, and export.
+2. *Use-After-Evict Impossibility (UAF-Free Lock-Free GPU Reads)*:
+   Any slot in =PINNED_ACTIVE= (=pins > 0=) or with =c4_rank == 0= (=AnchorFloor=)
+   is strictly un-evictable. Entering =DRAINING= requires =pins == 0= via CAS.
+3. *Tri-Domain QSBR Reclamation Before =MADV_DONTNEED=*:
+   A =DRAINING= slot may transition to =EXPORTED_WARM= / =COLD_MMAP= (and issue
+   =madvise(..., MADV_DONTNEED)=) *only* when:
+   #+begin_example
+   cpu_safe_epoch > retire_epoch  AND
+   gpu_fence_epoch > retire_epoch AND
+   min_parked_epoch > retire_epoch
+   #+end_example
+4. *Anti-Thrashing Hysteresis Cooldown*:
+   Under normal/soft pressure, a =HOT_RESIDENT= expert admitted at =admit_epoch=
+   cannot transition to =DRAINING= unless =current_epoch >= admit_epoch +
+   cooldown_epochs=. This eliminates hot/cold oscillation under Zipfian MoE
+   routing bursts while still permitting emergency =CRIT= pressure shedding of
+   unpinned non-floor entries.
+5. *0-ULP Cold / Hot / Exported / Reloaded Bit-Exact Equivalence*:
+   Dynamic unload (=MADV_DONTNEED=) and warm export/dehydration never mutate
+   quantized weight payloads; reloading an expert restores the exact content-
+   addressed byte range, preserving =memcmp == 0= / FNV-64 =0-ULP= invariance
+   on both CPU and Metal backends.
+
+* 4. Formal Verification Corpus
+
+Every invariant in Sections 1--3 is independently machine-checked across three
+orthogonal formal engines:
+
+1. *Quint Model Checking + 6 Adversarial Mutants*:
+   - [[file:../proofs/quint/c4-lazy-expert-overclock/c4_lazy_expert_overclock.qnt][c4_lazy_expert_overclock.qnt]]
+   - [[file:../proofs/quint/c4-lazy-expert-overclock/c4_lazy_expert_overclock_adversarial.qnt][c4_lazy_expert_overclock_adversarial.qnt]]
+   - Mutants: =M1= evict pinned expert, =M2= evict =AnchorFloor= (=suffix: #t=),
+     =M3= unload shared parent before child (C4 precedence violation), =M4=
+     headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
+     with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
+     hysteresis.
+2. *Lean 4 Zero-Import Mechanized Proofs (=7/7= Theorems, =-DwarningAsError=true=)*:
+   - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
+   - Theorems:
+     1. =headroom_conservation=
+     2. =no_use_after_evict=
+     3. =c4_floor_suffix_never_evicted=
+     4. =c4_child_unloaded_before_shared_parent=
+     5. =hysteresis_blocks_premature_thrash=
+     6. =tri_domain_qsbr_strict_reclaim_safety=
+     7. =packed_lazy_word_bijection_and_0ulp_reload=
+3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
+   - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
+   - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
+     [[file:../../csrc/core/lazy_expert_overclock.c][lazy_expert_overclock.c]]
+     under =--bounds-check --signed-overflow-check --unsigned-overflow-check=.
+
+* 5. Modular Implementation Map
+
+- *C11 Substrate*:
+  - [[file:../../csrc/include/kont_lazy_expert_overclock.h][csrc/include/kont_lazy_expert_overclock.h]]
+  - [[file:../../csrc/core/lazy_expert_overclock.c][csrc/core/lazy_expert_overclock.c]]
+  - FFI bindings in [[file:../../csrc/ffi-engine.ss][csrc/ffi-engine.ss]]
+- *Scheme C4 Residency & Headroom Overclocking Engine*:
+  - [[file:../../profiles/inference/headroom-overclock.ss][profiles/inference/headroom-overclock.ss]] (100% hardware-blind and
+    model-blind =HeadroomOverclockEngine.=, =MoeHeadroomOverclockPolicy.=,
+    =DenseRollingFloorPolicy.=, and dynamic =derive-headroom-overclock-desc=;
+    concrete model extensions live in [[file:../../profiles/inference/gemma4.ss][gemma4.ss]] and
+    [[file:../../profiles/inference/qwen4-moe.ss][qwen4-moe.ss]] and bind
+    dynamically to any =HardwareProfile.= at runtime)
+  - [[file:../../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]] (native =:gerbil/runtime/c3=
+    =c4-linearize*= DAG loader, reverse-C4 dynamic unloader & JSON/manifest
+    exporter via =:std/encoding/json= + =path-expand=, wired directly to C11
+    lazy expert state machine & =moe-strata-cache.ss=)
+- *End-to-End Verification Suite*:
+  - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
+    (diamond DAG C4 load/unload order, fail-closed cycle/floor rejection,
+    5 GiB floor + ~20 GiB overclock budget shedding, hysteresis anti-thrashing,
+    tri-domain QSBR drain, JSON export/rehydrate round-trip, and live CPU +
+    Metal 0-ULP cold/hot/reloaded MoE parity).

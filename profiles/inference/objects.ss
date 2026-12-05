@@ -14,6 +14,7 @@
         "deepseek-v3.ss"
         "llama4-moe.ss"
         "gemma4.ss"
+        "headroom-overclock.ss"
         "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
         KontinuumDefaultSlots
@@ -35,6 +36,7 @@
         Qwen4MoeMxfp4ModelProfile.
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
+        Qwen4MoeOverclockPolicy.
         DeepSeekV3ModelProfile.
         DeepSeekV3Q4ModelProfile.
         DeepSeekV3Mxfp4ModelProfile.
@@ -49,6 +51,22 @@
         Gemma4Dense31BModelProfile.
         Gemma4Dense31BMxfp4ModelProfile.
         Gemma4SpecProfile.
+        Gemma4MoeOverclockPolicy.
+        Gemma4DenseOverclockPolicy.
+        headroom-overclock-desc
+        make-headroom-overclock-desc
+        headroom-overclock-desc?
+        headroom-overclock-desc-usable-mib
+        headroom-overclock-desc-floor-mib
+        headroom-overclock-desc-headroom-mib
+        headroom-overclock-desc-amx-pretrans-mib
+        headroom-overclock-desc-spec-tree-mib
+        headroom-overclock-desc-cow-prefix-mib
+        headroom-overclock-desc-lookahead-ring-mib
+        HeadroomOverclockEngine.
+        MoeHeadroomOverclockPolicy.
+        DenseRollingFloorPolicy.
+        derive-headroom-overclock-desc
         ModelProfileCatalog
         list-model-profiles
         resolve-model-profile

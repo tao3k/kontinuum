@@ -1,0 +1,455 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * ADR-0074: 5 GiB Resident Baseline Floor, Unified-Memory Headroom Overclocking
+ * & C4-Linearized 6-State Lazy Expert Loader / Dynamic Exporter
+ * (`csrc/core/lazy_expert_overclock.c`).
+ */
+
+#include "kont_lazy_expert_overclock.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(CBMC)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+static void lazy_advise_prefetch(int mmap_fd, void *mmap_base, uint64_t off, uint64_t len) {
+    if (len == 0ULL) return;
+#if defined(__APPLE__) && !defined(CBMC)
+    if (mmap_fd >= 0) {
+        struct radvisory ra;
+        ra.ra_offset = (off_t)off;
+        ra.ra_count  = (len > (uint64_t)0x7FFFFFFFu) ? 0x7FFFFFFF : (int)len;
+        (void)fcntl(mmap_fd, F_RDADVISE, &ra);
+    }
+#else
+    (void)mmap_fd;
+#endif
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(CBMC)
+    if (mmap_base) {
+        const long psz_l = sysconf(_SC_PAGESIZE);
+        if (psz_l >= 4096L) {
+            const uintptr_t psz = (uintptr_t)psz_l;
+            const uintptr_t raw = (uintptr_t)((uint8_t *)mmap_base + off);
+            const uintptr_t lo  = raw & ~(psz - 1u);
+            const uintptr_t hi  = (raw + (uintptr_t)len + psz - 1u) & ~(psz - 1u);
+            if (hi > lo) (void)madvise((void *)lo, (size_t)(hi - lo), MADV_WILLNEED);
+        }
+    }
+#else
+    (void)mmap_base; (void)off;
+#endif
+}
+
+static void lazy_advise_dontneed(void *mmap_base, uint64_t off, uint64_t len) {
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(CBMC)
+    if (!mmap_base || len == 0ULL) return;
+    const long psz_l = sysconf(_SC_PAGESIZE);
+    if (psz_l < 4096L) return;
+    const uintptr_t psz = (uintptr_t)psz_l;
+    const uintptr_t raw = (uintptr_t)((uint8_t *)mmap_base + off);
+    const uintptr_t lo  = (raw + psz - 1u) & ~(psz - 1u);
+    const uintptr_t hi  = (raw + (uintptr_t)len) & ~(psz - 1u);
+    if (hi > lo) (void)madvise((void *)lo, (size_t)(hi - lo), MADV_DONTNEED);
+#else
+    (void)mmap_base; (void)off; (void)len;
+#endif
+}
+
+static inline uint64_t lazy_total_oc_bytes(const kont_lazy_overclock_t *ctx) {
+    uint64_t sum = 0ULL;
+    for (uint32_t i = 0u; i < KONT_OC_LANE_COUNT; ++i) {
+        sum += KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[i], memory_order_acquire);
+    }
+    return sum;
+}
+
+static inline uint64_t lazy_used_headroom(const kont_lazy_overclock_t *ctx) {
+    return KONT_ATOMIC_LOAD(&ctx->hot_expert_bytes, memory_order_acquire) +
+           lazy_total_oc_bytes(ctx);
+}
+
+kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
+                                                  uint32_t n_experts,
+                                                  uint64_t expert_bytes,
+                                                  uint64_t usable_bytes,
+                                                  uint64_t floor_bytes,
+                                                  uint64_t cooldown_epochs) {
+    if (n_layers == 0u || n_experts == 0u || expert_bytes == 0ULL) return NULL;
+    if (floor_bytes > usable_bytes) return NULL;
+    const uint64_t total = (uint64_t)n_layers * (uint64_t)n_experts;
+    if (total == 0ULL || total > 1048576ULL) return NULL;
+
+    kont_lazy_overclock_t *ctx = (kont_lazy_overclock_t *)calloc(1u, sizeof(*ctx));
+    if (!ctx) return NULL;
+    ctx->entries = (KONT_ATOMIC(uint64_t) *)calloc((size_t)total, sizeof(KONT_ATOMIC(uint64_t)));
+    if (!ctx->entries) {
+        free(ctx);
+        return NULL;
+    }
+    ctx->n_layers           = n_layers;
+    ctx->n_experts          = n_experts;
+    ctx->expert_bytes       = expert_bytes;
+    ctx->usable_bytes       = usable_bytes;
+    ctx->floor_bytes        = floor_bytes;
+    ctx->headroom_cap_bytes = usable_bytes - floor_bytes;
+    ctx->cooldown_epochs    = cooldown_epochs;
+
+    for (uint64_t i = 0ULL; i < total; ++i) {
+        /* Default rank 128 (non-floor dynamic slot) in COLD_MMAP state. */
+        KONT_ATOMIC_INIT(&ctx->entries[i], kont_lazy_pack(KONT_LAZY_COLD_MMAP, 0u, 128u, 0ULL));
+    }
+    KONT_ATOMIC_INIT(&ctx->hot_expert_bytes, 0ULL);
+    for (uint32_t l = 0u; l < KONT_OC_LANE_COUNT; ++l) {
+        KONT_ATOMIC_INIT(&ctx->oc_lane_bytes[l], 0ULL);
+    }
+    KONT_ATOMIC_INIT(&ctx->hot_slots, 0u);
+    KONT_ATOMIC_INIT(&ctx->pinned_slots, 0u);
+    KONT_ATOMIC_INIT(&ctx->draining_slots, 0u);
+    KONT_ATOMIC_INIT(&ctx->exported_warm_slots, 0u);
+    KONT_ATOMIC_INIT(&ctx->epoch_clock, 1ULL);
+    KONT_ATOMIC_INIT(&ctx->lazy_loads, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->warm_rehydrates, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->dynamic_unloads, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->exports_to_warm, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->hysteresis_skips, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->qsbr_deferred, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->oc_shed_events, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->oc_shed_bytes, 0ULL);
+    return ctx;
+}
+
+void kont_lazy_overclock_destroy(kont_lazy_overclock_t *ctx) {
+    if (!ctx) return;
+    free(ctx->entries);
+    free(ctx);
+}
+
+uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx) {
+    if (!ctx) return 0ULL;
+    uint64_t prev = KONT_ATOMIC_FETCH_ADD(&ctx->epoch_clock, 1ULL, memory_order_acq_rel);
+    return ((prev & KONT_LAZY_EPOCH_MASK) + 1ULL) & KONT_LAZY_EPOCH_MASK;
+}
+
+int32_t kont_lazy_set_c4_rank(kont_lazy_overclock_t *ctx,
+                              uint32_t layer, uint32_t expert,
+                              uint32_t c4_rank) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts || c4_rank > 255u) {
+        return -1;
+    }
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+    for (uint32_t spin = 0u; spin < 16u; ++spin) {
+        uint64_t nw = kont_lazy_pack(kont_lazy_state(w), kont_lazy_pins(w),
+                                     c4_rank, kont_lazy_epoch(w));
+        if (KONT_ATOMIC_CAS_STRONG(&ctx->entries[idx], &w, nw,
+                                   memory_order_acq_rel, memory_order_acquire)) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int32_t kont_lazy_alloc_overclock(kont_lazy_overclock_t *ctx,
+                                  uint32_t lane, uint64_t delta_bytes) {
+    if (!ctx || lane >= KONT_OC_LANE_COUNT) return 0;
+    if (delta_bytes == 0ULL) return 1;
+    const uint64_t used = lazy_used_headroom(ctx);
+#ifndef MUTANT_HEADROOM_OVERFLOW
+    if (delta_bytes > ctx->headroom_cap_bytes || used > ctx->headroom_cap_bytes - delta_bytes) {
+        return 0;
+    }
+#endif
+    KONT_ATOMIC_FETCH_ADD(&ctx->oc_lane_bytes[lane], delta_bytes, memory_order_acq_rel);
+    return 1;
+}
+
+uint64_t kont_lazy_shed_overclock(kont_lazy_overclock_t *ctx, uint64_t target_bytes) {
+    if (!ctx || target_bytes == 0ULL) return 0ULL;
+    uint64_t freed = 0ULL;
+    /* Strict C4 teardown order: LOOKAHEAD (3) -> COW_PREFIX (2) -> SPEC_TREE (1) -> AMX_PRETRANS (0).
+     * AnchorFloor (`floor_bytes`) is structurally unreachable and NEVER shed. */
+    for (int32_t lane = (int32_t)KONT_OC_LANE_COUNT - 1; lane >= 0 && freed < target_bytes; --lane) {
+        uint64_t cur = KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[lane], memory_order_acquire);
+        if (cur == 0ULL) continue;
+        const uint64_t need = target_bytes - freed;
+        const uint64_t take = (cur < need) ? cur : need;
+        KONT_ATOMIC_FETCH_SUB(&ctx->oc_lane_bytes[lane], take, memory_order_acq_rel);
+        freed += take;
+    }
+    if (freed > 0ULL) {
+        KONT_ATOMIC_FETCH_ADD(&ctx->oc_shed_events, 1ULL, memory_order_relaxed);
+        KONT_ATOMIC_FETCH_ADD(&ctx->oc_shed_bytes, freed, memory_order_relaxed);
+    }
+    return freed;
+}
+
+int32_t kont_lazy_load_expert(kont_lazy_overclock_t *ctx,
+                              uint32_t layer, uint32_t expert,
+                              int mmap_fd, void *mmap_base, uint64_t byte_offset) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+    const uint32_t st = kont_lazy_state(w);
+    const uint32_t rank = kont_lazy_c4_rank(w);
+
+    if (st == KONT_LAZY_HOT_RESIDENT || st == KONT_LAZY_PINNED_ACTIVE) {
+        return 1;
+    }
+    if (st != KONT_LAZY_COLD_MMAP && st != KONT_LAZY_EXPORTED_WARM) {
+        return 0; /* In-flight PREFETCHING or DRAINING: fail-closed until settled. */
+    }
+
+    /* Ensure headroom budget fits `expert_bytes`; shed C4 overclock lanes first if tight. */
+    uint64_t used = lazy_used_headroom(ctx);
+    if (ctx->expert_bytes > ctx->headroom_cap_bytes) return 0;
+    if (used > ctx->headroom_cap_bytes - ctx->expert_bytes) {
+        const uint64_t deficit = used - (ctx->headroom_cap_bytes - ctx->expert_bytes);
+        (void)kont_lazy_shed_overclock(ctx, deficit);
+        used = lazy_used_headroom(ctx);
+        if (used > ctx->headroom_cap_bytes - ctx->expert_bytes) {
+            return 0;
+        }
+    }
+
+    const uint64_t ep = KONT_ATOMIC_LOAD(&ctx->epoch_clock, memory_order_acquire) & KONT_LAZY_EPOCH_MASK;
+    uint64_t w_pref = kont_lazy_pack(KONT_LAZY_PREFETCHING, 0u, rank, ep);
+    if (!KONT_ATOMIC_CAS_STRONG(&ctx->entries[idx], &w, w_pref,
+                                memory_order_acq_rel, memory_order_acquire)) {
+        return 0;
+    }
+
+    if (st == KONT_LAZY_COLD_MMAP) {
+        lazy_advise_prefetch(mmap_fd, mmap_base, byte_offset, ctx->expert_bytes);
+        KONT_ATOMIC_FETCH_ADD(&ctx->lazy_loads, 1ULL, memory_order_relaxed);
+    } else {
+        KONT_ATOMIC_FETCH_SUB(&ctx->exported_warm_slots, 1u, memory_order_acq_rel);
+        KONT_ATOMIC_FETCH_ADD(&ctx->warm_rehydrates, 1ULL, memory_order_relaxed);
+    }
+
+    uint64_t w_hot = kont_lazy_pack(KONT_LAZY_HOT_RESIDENT, 0u, rank, ep);
+    KONT_ATOMIC_STORE(&ctx->entries[idx], w_hot, memory_order_release);
+    KONT_ATOMIC_FETCH_ADD(&ctx->hot_expert_bytes, ctx->expert_bytes, memory_order_acq_rel);
+    KONT_ATOMIC_FETCH_ADD(&ctx->hot_slots, 1u, memory_order_acq_rel);
+    return 1;
+}
+
+int32_t kont_lazy_pin_expert(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+    for (uint32_t spin = 0u; spin < 16u; ++spin) {
+        const uint32_t st   = kont_lazy_state(w);
+        const uint32_t pins = kont_lazy_pins(w);
+        if ((st != KONT_LAZY_HOT_RESIDENT && st != KONT_LAZY_PINNED_ACTIVE) ||
+            pins >= KONT_LAZY_MAX_PINS) {
+            return 0;
+        }
+        uint64_t nw = kont_lazy_pack(KONT_LAZY_PINNED_ACTIVE, pins + 1u,
+                                     kont_lazy_c4_rank(w), kont_lazy_epoch(w));
+        if (KONT_ATOMIC_CAS_STRONG(&ctx->entries[idx], &w, nw,
+                                   memory_order_acq_rel, memory_order_acquire)) {
+            if (pins == 0u) {
+                KONT_ATOMIC_FETCH_ADD(&ctx->pinned_slots, 1u, memory_order_acq_rel);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int32_t kont_lazy_unpin_expert(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+    for (uint32_t spin = 0u; spin < 16u; ++spin) {
+        const uint32_t st   = kont_lazy_state(w);
+        const uint32_t pins = kont_lazy_pins(w);
+        if (st != KONT_LAZY_PINNED_ACTIVE || pins == 0u) return 0;
+        const uint32_t next_pins = pins - 1u;
+        const uint32_t next_st   = (next_pins == 0u) ? KONT_LAZY_HOT_RESIDENT : KONT_LAZY_PINNED_ACTIVE;
+        uint64_t nw = kont_lazy_pack(next_st, next_pins, kont_lazy_c4_rank(w), kont_lazy_epoch(w));
+        if (KONT_ATOMIC_CAS_STRONG(&ctx->entries[idx], &w, nw,
+                                   memory_order_acq_rel, memory_order_acquire)) {
+            if (next_pins == 0u) {
+                KONT_ATOMIC_FETCH_SUB(&ctx->pinned_slots, 1u, memory_order_acq_rel);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int32_t kont_lazy_begin_drain_c4(kont_lazy_overclock_t *ctx,
+                                 int32_t emergency_crit,
+                                 uint32_t *out_layer,
+                                 uint32_t *out_expert) {
+    if (!ctx) return 0;
+    const uint64_t total  = (uint64_t)ctx->n_layers * (uint64_t)ctx->n_experts;
+    const uint64_t cur_ep = KONT_ATOMIC_LOAD(&ctx->epoch_clock, memory_order_acquire) & KONT_LAZY_EPOCH_MASK;
+
+    uint64_t victim = total;
+    uint32_t best_rank = 0u;
+    uint64_t best_ep   = UINT64_MAX;
+    uint64_t best_word = 0ULL;
+
+    for (uint64_t i = 0ULL; i < total; ++i) {
+        uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[i], memory_order_acquire);
+        const uint32_t st   = kont_lazy_state(w);
+        const uint32_t pins = kont_lazy_pins(w);
+        const uint32_t rank = kont_lazy_c4_rank(w);
+        const uint64_t ep   = kont_lazy_epoch(w);
+
+#ifndef MUTANT_EVICT_PINNED
+        if (st != KONT_LAZY_HOT_RESIDENT || pins != 0u) continue;
+#else
+        if (st != KONT_LAZY_HOT_RESIDENT && st != KONT_LAZY_PINNED_ACTIVE) continue;
+#endif
+#ifndef MUTANT_EVICT_ANCHOR_FLOOR
+        if (rank == 0u) continue; /* AnchorFloor (`suffix: #t`) NEVER evicted! */
+#endif
+        if (!kont_lazy_hysteresis_cooled(cur_ep, ep, ctx->cooldown_epochs, emergency_crit)) {
+            KONT_ATOMIC_FETCH_ADD(&ctx->hysteresis_skips, 1ULL, memory_order_relaxed);
+            continue;
+        }
+        /* Highest C4 rank first (leaf child before shared parent); tie-break oldest epoch. */
+        if (victim >= total || rank > best_rank || (rank == best_rank && ep < best_ep)) {
+            victim    = i;
+            best_rank = rank;
+            best_ep   = ep;
+            best_word = w;
+        }
+    }
+
+    if (victim >= total) return 0;
+
+    uint64_t exp_w = best_word;
+    uint64_t nw    = kont_lazy_pack(KONT_LAZY_DRAINING, 0u, best_rank, cur_ep);
+    if (!KONT_ATOMIC_CAS_STRONG(&ctx->entries[victim], &exp_w, nw,
+                                memory_order_acq_rel, memory_order_acquire)) {
+        return 0;
+    }
+    KONT_ATOMIC_FETCH_ADD(&ctx->draining_slots, 1u, memory_order_acq_rel);
+    if (out_layer)  *out_layer  = (uint32_t)(victim / (uint64_t)ctx->n_experts);
+    if (out_expert) *out_expert = (uint32_t)(victim % (uint64_t)ctx->n_experts);
+    return 1;
+}
+
+int32_t kont_lazy_complete_drain_qsbr(kont_lazy_overclock_t *ctx,
+                                      uint32_t layer, uint32_t expert,
+                                      uint64_t cpu_safe_epoch,
+                                      uint64_t gpu_fence_epoch,
+                                      uint64_t min_parked_epoch,
+                                      int32_t export_to_warm,
+                                      void *mmap_base, uint64_t byte_offset) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    uint64_t w = KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+    if (kont_lazy_state(w) != KONT_LAZY_DRAINING || kont_lazy_pins(w) != 0u) return 0;
+
+    const uint64_t retire_ep = kont_lazy_epoch(w);
+    if (!kont_lazy_qsbr_reclaimable(retire_ep, cpu_safe_epoch, gpu_fence_epoch, min_parked_epoch)) {
+        KONT_ATOMIC_FETCH_ADD(&ctx->qsbr_deferred, 1ULL, memory_order_relaxed);
+        return 0;
+    }
+
+    const uint32_t dst_st = (export_to_warm != 0) ? KONT_LAZY_EXPORTED_WARM : KONT_LAZY_COLD_MMAP;
+    uint64_t nw = kont_lazy_pack(dst_st, 0u, kont_lazy_c4_rank(w), retire_ep);
+    if (!KONT_ATOMIC_CAS_STRONG(&ctx->entries[idx], &w, nw,
+                                memory_order_acq_rel, memory_order_acquire)) {
+        return 0;
+    }
+
+    KONT_ATOMIC_FETCH_SUB(&ctx->draining_slots, 1u, memory_order_acq_rel);
+    KONT_ATOMIC_FETCH_SUB(&ctx->hot_slots, 1u, memory_order_acq_rel);
+    KONT_ATOMIC_FETCH_SUB(&ctx->hot_expert_bytes, ctx->expert_bytes, memory_order_acq_rel);
+    if (export_to_warm != 0) {
+        KONT_ATOMIC_FETCH_ADD(&ctx->exported_warm_slots, 1u, memory_order_acq_rel);
+        KONT_ATOMIC_FETCH_ADD(&ctx->exports_to_warm, 1ULL, memory_order_relaxed);
+    } else {
+        lazy_advise_dontneed(mmap_base, byte_offset, ctx->expert_bytes);
+        KONT_ATOMIC_FETCH_ADD(&ctx->dynamic_unloads, 1ULL, memory_order_relaxed);
+    }
+    return 1;
+}
+
+uint64_t kont_lazy_slot_word(const kont_lazy_overclock_t *ctx,
+                             uint32_t layer, uint32_t expert) {
+    if (!ctx || layer >= ctx->n_layers || expert >= ctx->n_experts) return 0ULL;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)ctx->n_experts + (uint64_t)expert;
+    return KONT_ATOMIC_LOAD(&ctx->entries[idx], memory_order_acquire);
+}
+
+int64_t kont_lazy_begin_drain_c4_packed(kont_lazy_overclock_t *ctx, int32_t emergency_crit) {
+    uint32_t layer = 0u, expert = 0u;
+    if (!kont_lazy_begin_drain_c4(ctx, emergency_crit, &layer, &expert)) return -1LL;
+    return (((int64_t)layer) << 32) | (int64_t)expert;
+}
+
+uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32_t field_id) {
+    kont_lazy_overclock_stats_t st;
+    kont_lazy_overclock_get_stats(ctx, &st);
+    switch (field_id) {
+    case 0u:  return st.usable_bytes;
+    case 1u:  return st.floor_bytes;
+    case 2u:  return st.headroom_cap_bytes;
+    case 3u:  return st.hot_expert_bytes;
+    case 4u:  return st.overclock_total_bytes;
+    case 5u:  return st.oc_lane_bytes[KONT_OC_AMX_PRETRANS];
+    case 6u:  return st.oc_lane_bytes[KONT_OC_SPEC_TREE];
+    case 7u:  return st.oc_lane_bytes[KONT_OC_COW_PREFIX];
+    case 8u:  return st.oc_lane_bytes[KONT_OC_LOOKAHEAD];
+    case 9u:  return st.free_headroom_bytes;
+    case 10u: return (uint64_t)st.hot_slots;
+    case 11u: return (uint64_t)st.pinned_slots;
+    case 12u: return (uint64_t)st.draining_slots;
+    case 13u: return (uint64_t)st.exported_warm_slots;
+    case 14u: return st.epoch_clock;
+    case 15u: return st.lazy_loads;
+    case 16u: return st.warm_rehydrates;
+    case 17u: return st.dynamic_unloads;
+    case 18u: return st.exports_to_warm;
+    case 19u: return st.hysteresis_skips;
+    case 20u: return st.qsbr_deferred;
+    case 21u: return st.oc_shed_events;
+    case 22u: return st.oc_shed_bytes;
+    default:  return 0ULL;
+    }
+}
+
+void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
+                                   kont_lazy_overclock_stats_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!ctx) return;
+    out->usable_bytes       = ctx->usable_bytes;
+    out->floor_bytes        = ctx->floor_bytes;
+    out->headroom_cap_bytes = ctx->headroom_cap_bytes;
+    out->hot_expert_bytes   = KONT_ATOMIC_LOAD(&ctx->hot_expert_bytes, memory_order_acquire);
+    uint64_t oc_sum = 0ULL;
+    for (uint32_t i = 0u; i < KONT_OC_LANE_COUNT; ++i) {
+        uint64_t lb = KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[i], memory_order_acquire);
+        out->oc_lane_bytes[i] = lb;
+        oc_sum += lb;
+    }
+    out->overclock_total_bytes = oc_sum;
+    const uint64_t used = out->hot_expert_bytes + oc_sum;
+    out->free_headroom_bytes = (used <= ctx->headroom_cap_bytes) ? (ctx->headroom_cap_bytes - used) : 0ULL;
+    out->hot_slots           = KONT_ATOMIC_LOAD(&ctx->hot_slots, memory_order_acquire);
+    out->pinned_slots        = KONT_ATOMIC_LOAD(&ctx->pinned_slots, memory_order_acquire);
+    out->draining_slots      = KONT_ATOMIC_LOAD(&ctx->draining_slots, memory_order_acquire);
+    out->exported_warm_slots = KONT_ATOMIC_LOAD(&ctx->exported_warm_slots, memory_order_acquire);
+    out->epoch_clock         = KONT_ATOMIC_LOAD(&ctx->epoch_clock, memory_order_acquire);
+    out->lazy_loads          = KONT_ATOMIC_LOAD(&ctx->lazy_loads, memory_order_relaxed);
+    out->warm_rehydrates     = KONT_ATOMIC_LOAD(&ctx->warm_rehydrates, memory_order_relaxed);
+    out->dynamic_unloads     = KONT_ATOMIC_LOAD(&ctx->dynamic_unloads, memory_order_relaxed);
+    out->exports_to_warm     = KONT_ATOMIC_LOAD(&ctx->exports_to_warm, memory_order_relaxed);
+    out->hysteresis_skips    = KONT_ATOMIC_LOAD(&ctx->hysteresis_skips, memory_order_relaxed);
+    out->qsbr_deferred       = KONT_ATOMIC_LOAD(&ctx->qsbr_deferred, memory_order_relaxed);
+    out->oc_shed_events      = KONT_ATOMIC_LOAD(&ctx->oc_shed_events, memory_order_relaxed);
+    out->oc_shed_bytes       = KONT_ATOMIC_LOAD(&ctx->oc_shed_bytes, memory_order_relaxed);
+}

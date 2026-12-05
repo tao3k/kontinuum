@@ -18,12 +18,14 @@
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
-        "configs.ss")
+        "configs.ss"
+        "headroom-overclock.ss")
 
 (export Qwen4MoeModelProfile.
         Qwen4MoeMxfp4ModelProfile.
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
+        Qwen4MoeOverclockPolicy.
         qwen4-moe-profile-lowered
         qwen4-moe-spec-profile-lowered
         qwen4-moe-weight-binding-table
@@ -71,6 +73,7 @@
   shared-ffn-dim: 512
   has-mtp-head?: #t
   mtp-layers: 1
+  resident-floor-mib: 5120
   attention-kind: 'hybrid-deltanet
   ffn-kind: 'sparse-moe
   qsa-every: 4
@@ -97,6 +100,10 @@
   max-verify-rows: 64
   ple-prefetch-q-cap: 16
   moe-unique-expert-cap: 24)
+
+;; Model-level dynamic extension of the hardware-blind `HeadroomOverclockEngine.`:
+(.def (Qwen4MoeOverclockPolicy. @ MoeHeadroomOverclockPolicy.)
+  profile-id: 'qwen4-35b-a3b-overclock-policy)
 
 (def (qwen4-moe-profile-lowered (prof Qwen4MoeModelProfile.))
   (.call prof .lower))
