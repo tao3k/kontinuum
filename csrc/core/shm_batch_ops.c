@@ -12,6 +12,7 @@
  */
 
 #include "kont_merkle_kv.h"
+#include "kont_silicon_concurrency.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -154,9 +155,9 @@ typedef struct {
     const uint64_t *in_4n;
     uint32_t        res_ok[KONT_OH_PAR_MAX_WORKERS];
     int32_t         res_fail[KONT_OH_PAR_MAX_WORKERS];
-    _Atomic uint32_t next_idx;
+    KONT_ALIGN_CACHELINE _Atomic uint32_t next_idx;
     uint32_t        chunk;
-    _Atomic uint64_t stat_dispatches;
+    KONT_ALIGN_CACHELINE _Atomic uint64_t stat_dispatches;
     _Atomic uint64_t stat_claims;
     _Atomic uint64_t stat_helper_steals;
     _Atomic uint64_t stat_clamped_serial;
@@ -240,6 +241,8 @@ static void par_exec_slice(uint32_t wid) {
 
 static void *par_worker_main(void *arg) {
     uint32_t wid = (uint32_t)(uintptr_t)arg;
+    /* Keep sync memory/CRC32C workers on P-cores (QOS_CLASS_USER_INTERACTIVE on macOS). */
+    (void)kont_silicon_apply_lane_qos(KONT_LANE_HOT_P_CORE);
     uint64_t seen_gen = 0ULL;
     for (;;) {
         pthread_mutex_lock(&g_par.wake_mu);

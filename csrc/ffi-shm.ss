@@ -11,7 +11,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h")
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h" "kont_silicon_concurrency.h")
   (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t kont_smt_index_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
@@ -57,7 +57,11 @@
     "static uint32_t kont_smt_graft_shim(kont_smt_index_t *x, uint64_t md, uint32_t qm, ___SCMOBJ t4, uint32_t mw, ___SCMOBJ ov) { if ((size_t)___U32VECTORSIZE(t4) < 4u || (size_t)mw > (size_t)___U32VECTORSIZE(ov)) return 0u; return kont_smt_graft_draft(x, md, qm, ___CAST(const uint32_t*, ___BODY_AS(t4, ___tU32VECTOR)), mw, ___CAST(uint32_t*, ___BODY_AS(ov, ___tU32VECTOR))); }"
     "static int32_t kont_smt_stats_shim(kont_smt_index_t *x, ___SCMOBJ out6) { if ((size_t)___U64VECTORSIZE(out6) < 6u) return 0; return kont_smt_stats(x, ___CAST(uint64_t*, ___BODY_AS(out6, ___tU64VECTOR))); }"
     "static uint32_t kont_smt_verify_shim(___SCMOBJ dv, ___SCMOBJ tv, uint32_t len) { if ((size_t)len > (size_t)___U32VECTORSIZE(dv) || (size_t)len > (size_t)___U32VECTORSIZE(tv)) return 0u; return kont_smt_verify_greedy_count(___CAST(const uint32_t*, ___BODY_AS(dv, ___tU32VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(tv, ___tU32VECTOR)), len); }"
-    "static int32_t kont_kv_sink_plan_shim(uint32_t tot, uint32_t ws, uint32_t wt, int32_t a0, ___SCMOBJ out4) { if ((size_t)___U32VECTORSIZE(out4) < 4u) return 0; kont_kv_sink_plan_t p = kont_kv_plan_sink_paging(tot, ws, wt, a0); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out4, ___tU32VECTOR)); op[0]=p.sink_pages; op[1]=p.middle_fp16; op[2]=p.middle_quant; op[3]=p.tail_pages; return 1; }")
+    "static int32_t kont_kv_sink_plan_shim(uint32_t tot, uint32_t ws, uint32_t wt, int32_t a0, ___SCMOBJ out4) { if ((size_t)___U32VECTORSIZE(out4) < 4u) return 0; kont_kv_sink_plan_t p = kont_kv_plan_sink_paging(tot, ws, wt, a0); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out4, ___tU32VECTOR)); op[0]=p.sink_pages; op[1]=p.middle_fp16; op[2]=p.middle_quant; op[3]=p.tail_pages; return 1; }"
+    "static int32_t kont_sil_probe_u64_shim(___SCMOBJ out12) { if ((size_t)___U64VECTORSIZE(out12) < 12u) return 0; return kont_silicon_probe_u64(___CAST(uint64_t*, ___BODY_AS(out12, ___tU64VECTOR))); }"
+    "static uint32_t kont_sil_choose_workers_shim(___SCMOBJ topo12, uint32_t lk, uint32_t wt, uint64_t wb) { if ((size_t)___U64VECTORSIZE(topo12) < 12u) return 1u; const uint64_t *tp = ___CAST(const uint64_t*, ___BODY_AS(topo12, ___tU64VECTOR)); kont_silicon_topo_t t = {(uint32_t)tp[0],(uint32_t)tp[1],(uint32_t)tp[2],(uint32_t)tp[3],(uint32_t)tp[4],(uint32_t)tp[5],(uint32_t)tp[6],0u,tp[7],tp[8],tp[9],tp[10],tp[11]}; return kont_silicon_choose_lane_workers(&t, lk, wt, wb); }"
+    "static int32_t kont_h21_compact_shim(___SCMOBJ fv, uint32_t nf, ___SCMOBJ mv, uint32_t nm, uint32_t mw, ___SCMOBJ ow, ___SCMOBJ meta4) { if ((size_t)___U64VECTORSIZE(meta4) < 4u) return 0; const uint32_t *fp = (nf > 0u && (size_t)nf <= (size_t)___U32VECTORSIZE(fv)) ? ___CAST(const uint32_t*, ___BODY_AS(fv, ___tU32VECTOR)) : NULL; const uint32_t *mp = (nm > 0u && (size_t)nm <= (size_t)___U32VECTORSIZE(mv)) ? ___CAST(const uint32_t*, ___BODY_AS(mv, ___tU32VECTOR)) : NULL; uint32_t cap = (mw > KONT_SILICON_MAX_WAVE_DRAFT) ? KONT_SILICON_MAX_WAVE_DRAFT : mw; if ((size_t)cap > (size_t)___U32VECTORSIZE(ow)) return 0; kont_h21_compact_plan_t p = kont_h21_compact_draft(fp, fp ? nf : 0u, mp, mp ? nm : 0u, mw, ___CAST(uint32_t*, ___BODY_AS(ow, ___tU32VECTOR))); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(meta4, ___tU64VECTOR)); op[0]=p.wave_len; op[1]=p.forced_count; op[2]=p.memo_count; op[3]=p.forced_mask; return 1; }"
+    "static uint32_t kont_h21_verify_shim(___SCMOBJ wv, ___SCMOBJ tv, uint32_t len) { if ((size_t)len > (size_t)___U32VECTORSIZE(wv) || (size_t)len > (size_t)___U32VECTORSIZE(tv)) return 0u; return kont_h21_verify_compacted(___CAST(const uint32_t*, ___BODY_AS(wv, ___tU32VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(tv, ___tU32VECTOR)), len); }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -156,4 +160,14 @@
     (c-kont-smt-stats                 (kont_smt_index_t* scheme-object) int32 "kont_smt_stats_shim")
     (c-kont-smt-choose-draft-len      (unsigned-int32 unsigned-int32 int32 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_smt_choose_draft_len")
     (c-kont-smt-verify-greedy         (scheme-object scheme-object unsigned-int32) unsigned-int32 "kont_smt_verify_shim")
-    (c-kont-kv-plan-sink-paging       (unsigned-int32 unsigned-int32 unsigned-int32 int32 scheme-object) int32 "kont_kv_sink_plan_shim")))
+    (c-kont-kv-plan-sink-paging       (unsigned-int32 unsigned-int32 unsigned-int32 int32 scheme-object) int32 "kont_kv_sink_plan_shim")
+    ;; M1/M2/M3a Apple Silicon platform topology, QoS, H21 compaction & H22 cascade
+    (c-kont-platform-name             () nonnull-char-string "kont_platform_name")
+    (c-kont-silicon-align-up          (unsigned-int64 unsigned-int64) unsigned-int64 "kont_silicon_align_up")
+    (c-kont-silicon-probe-u64         (scheme-object) int32 "kont_sil_probe_u64_shim")
+    (c-kont-silicon-choose-workers    (scheme-object unsigned-int32 unsigned-int32 unsigned-int64) unsigned-int32 "kont_sil_choose_workers_shim")
+    (c-kont-silicon-apply-lane-qos    (unsigned-int32) int32 "kont_silicon_apply_lane_qos")
+    (c-kont-silicon-current-qos       () unsigned-int32 "kont_silicon_current_qos_class")
+    (c-kont-h21-compact-draft         (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_h21_compact_shim")
+    (c-kont-h21-verify-compacted      (scheme-object scheme-object unsigned-int32) unsigned-int32 "kont_h21_verify_shim")
+    (c-kont-h22-select-cascade-stage  (int32 int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_h22_select_cascade_stage")))

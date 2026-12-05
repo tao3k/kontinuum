@@ -604,6 +604,31 @@ and mechanized in
   1-RTT Lane-0 opcode =11= RFC 5869 =HKDF-SHA256= negotiation (*1.2 ms* rekey).
 - *Tier 2 (Small =< 16 KiB= / Fallback)*: pooled striped Bit-31 mTLS (strictly
   no plaintext downgrade when =requireAead == true=).
+- *Cluster Closeout (=H22=)*: sealed in =cluster-request-cascade.ss= (`H17 -> H19 -> H14b/H20a -> H15`, zero new wire opcode; deferred multi-Mac plugins parked cleanly).
+
+** 3.11 Apple Silicon Single-Host Concurrency & Platform Header Layer (Binding Reference -> ADR-0076)
+
+Active concurrency execution prioritizes single-host macOS Apple M-series ceilings
+under [[file:adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]]
+and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
+(=REQ-SHSC-1..4=, 14 witnesses, =Audit() = true=; combined *70 witnesses*):
+- *Platform Header Layer (=csrc/include/platform/=)*: =platform.h= dispatches
+  =apple_silicon.h= (`128 B` cacheline, `16 KiB` VM page, ARM64 =yield=, Mach QoS)
+  vs =posix_generic.h= (`64 B` cacheline, `4 KiB` page) with zero build-file churn.
+- *Wait-Free Seqlock & 128B Isolation (=M1 / H19b=)*: Boehm C11 optimistic seqlock
+  (zero read-path writes, 100% =_Atomic= relaxed) + 16 x `128 B` thread-local
+  stripes (=spec_memo_tree.c=) + `128 B` =kont_bs_slot_t= padding (=branch_steal_ops.c=),
+  lifting M2 Pro scaling from R12 =2.35M/s= (`0.22x`) to *=53.83M med / 56.81M peak
+  grafts/s (=3.58B tok/s=, 5.77x--6.04x linear, gc=0) @ t=6=* (*=22.9x--24.2x=*)
+  and *=36.26M med / 40.69M peak @ t=8=* (*=15.4x--17.3x=*).
+- *Asymmetric P/E-Core & L2-Cluster QoS (=M3a=)*: =silicon_concurrency.c= pins sync
+  hot lanes (=HOT_P_CORE=, =QOS_CLASS_USER_INTERACTIVE=, =<= 4= single-L2 for small
+  waves, wired into =shm_batch_ops.c=) and isolates async Ascent/TMS/=F_RDADVISE= to
+  E-cores (=BG_E_CORE=, =<= 4=, =QOS_CLASS_BACKGROUND=); live M2 Pro ratio *3.59 ms*
+  P-core vs *6.51 ms* E-core (*=1.82x= med / =2.39x= peak*).
+- *Proof-Carrying =Byte-DFA x H19= Compaction (=M2 / H21=)*: single-wave =W <= 63=
+  fusion of contiguous =|legal|==1= forced tokens + =H19= grafts (*153.72 ns/wave*,
+  =gc=0=, zero forced rejection, =0.0000%= =Audit0ULP= decay).
 
 * 4. Execution Plan & Anti-Cheat Verification Gates
 

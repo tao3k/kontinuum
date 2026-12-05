@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0075 — Zero-Copy Off-Heap Actor Transport Fabric, Single-Image OpenSSL 3 ABI Provenance & Multi-Core Audit0ULP
-#+STATUS: Accepted & Implemented (Rounds 5–12; pushed through R11 ac1e7483 + Round 12 H19/H20a)
+#+STATUS: Accepted, Implemented & Sealed via H22 (Rounds 5–13; pushed through R12 dc4aa626; single-host M-series continues in ADR-0076)
 #+OPTIONS: toc:2
 
 * 1. Context & Problem Statement
@@ -305,6 +305,17 @@ output decay under =Audit0ULP=:
 - Under =Audit0ULP= (=audit_0ulp == 1=), strictly forces *=middle_quant == 0=*
   (=C4 x C2= invariant). Under =FastCommodity= (=audit_0ulp == 0=), assigns
   middle pages to =Q4_0/MXFP4= while keeping sinks and sliding tail exact FP16.
+
+** 2.15 Cluster Fabric Closeout — =H22= Unified 4-Stage Request Cascade (=REQ-SHSC-4=)
+
+With Round 13, the distributed off-heap actor transport fabric (opcodes =1..15=)
+is *architecturally sealed* via =server/actor-protocol/cluster-request-cascade.ss=
+(zero new wire opcode, zero direct FFI), composing:
+=1=H17 SingleFlight (op 14) > 2=H19 MemoGraft (+H21, op 15) > 3=H14b/H20a PrefixRoute (op 12, >=512 tok) > 4=H15 BranchSteal (op 13, queue >= 2) > 0=LocalExec=.
+Future multi-node extensions (=H16b= native =io_uring+kTLS=/TB5 RDMA plugins,
+=H20b= wire-level block quantizer, cross-host =H18=) are cleanly parked while
+active concurrency work focuses on single-host Apple Silicon M-series ceilings
+under [[file:adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]].
 
 * 3. Formal Verification Matrix
 

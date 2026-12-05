@@ -18,6 +18,8 @@
         "actor-protocol/branch-steal-mesh"
         "actor-protocol/single-flight-forest"
         "actor-protocol/spec-memo-tree"
+        "actor-protocol/silicon-concurrency"
+        "actor-protocol/cluster-request-cascade"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"

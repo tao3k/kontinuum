@@ -10,6 +10,7 @@
  */
 
 #include "kont_branch_steal.h"
+#include "platform/platform.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -18,7 +19,7 @@
 #define KONT_BS_MAX_SLOTS 65536u
 
 typedef struct {
-    _Atomic uint64_t word;
+    KONT_ALIGN_CACHELINE _Atomic uint64_t word;
     uint64_t         branch_id;
     uint64_t         park_kt;
     _Atomic uint64_t deadline_ns;
@@ -29,26 +30,40 @@ typedef struct {
     uint8_t          merkle_root[32];
 } kont_bs_slot_t;
 
+_Static_assert((sizeof(kont_bs_slot_t) % KONT_PLATFORM_CACHELINE_BYTES) == 0u,
+               "kont_bs_slot_t must be a whole multiple of platform cacheline");
+
 struct kont_bs_table {
     uint32_t         n_slots;
-    _Atomic uint64_t local_qsbr_pins;
-    _Atomic uint64_t parked_total;
+    kont_bs_slot_t  *slots;
+    KONT_ALIGN_CACHELINE _Atomic uint64_t local_qsbr_pins;
+    KONT_ALIGN_CACHELINE _Atomic uint64_t parked_total;
     _Atomic uint64_t steals_ok;
     _Atomic uint64_t steals_rejected;
     _Atomic uint64_t results_ok;
     _Atomic uint64_t reclaimed_expired;
-    kont_bs_slot_t  *slots;
 };
+
+static void *bs_alloc_aligned_zero(size_t bytes) {
+    size_t align = KONT_PLATFORM_CACHELINE_BYTES;
+    size_t sz = (bytes == 0u) ? align : ((bytes + align - 1u) & ~(align - 1u));
+    void *p = NULL;
+    if (posix_memalign(&p, align, sz) != 0 || !p) {
+        return NULL;
+    }
+    memset(p, 0, sz);
+    return p;
+}
 
 kont_bs_table_t *kont_bs_table_create(uint32_t n_slots) {
     if (n_slots == 0u || n_slots > KONT_BS_MAX_SLOTS) {
         return NULL;
     }
-    kont_bs_table_t *t = (kont_bs_table_t *)calloc(1u, sizeof(*t));
+    kont_bs_table_t *t = (kont_bs_table_t *)bs_alloc_aligned_zero(sizeof(*t));
     if (!t) {
         return NULL;
     }
-    t->slots = (kont_bs_slot_t *)calloc((size_t)n_slots, sizeof(kont_bs_slot_t));
+    t->slots = (kont_bs_slot_t *)bs_alloc_aligned_zero((size_t)n_slots * sizeof(kont_bs_slot_t));
     if (!t->slots) {
         free(t);
         return NULL;

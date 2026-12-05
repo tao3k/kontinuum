@@ -64,7 +64,25 @@
         spec-memo-stats
         spec-memo-choose-draft-len
         spec-memo-verify-greedy-count
-        kv-plan-sink-paging)
+        kv-plan-sink-paging
+        ;; M1/M2/M3a platform topology, Mach QoS, H21 compaction & H22 cascade
+        +lane-hot-p-core+
+        +lane-bg-e-core+
+        +lane-all-async+
+        +cascade-local-exec+
+        +cascade-single-flight+
+        +cascade-memo-graft+
+        +cascade-prefix-route+
+        +cascade-branch-steal+
+        platform-name
+        silicon-align-up
+        silicon-probe-topo-u64
+        silicon-choose-lane-workers-u64
+        silicon-apply-lane-qos!
+        silicon-current-qos-class
+        h21-compact-draft-raw!
+        h21-verify-compacted-count
+        h22-select-cascade-stage)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -361,3 +379,60 @@
             (:- (u32vector-ref out 1) :fixnum)
             (:- (u32vector-ref out 2) :fixnum)
             (:- (u32vector-ref out 3) :fixnum))))
+
+;; --- Levers M1/M2/M3a (csrc/include/platform/) & H22 Cascade Closeout ---
+
+(def +lane-hot-p-core+ 0)
+(def +lane-bg-e-core+  1)
+(def +lane-all-async+  2)
+
+(def +cascade-local-exec+    0)
+(def +cascade-single-flight+ 1)
+(def +cascade-memo-graft+    2)
+(def +cascade-prefix-route+  3)
+(def +cascade-branch-steal+  4)
+
+(def (platform-name) => :string
+  (:- (c-kont-platform-name) :string))
+
+(def (silicon-align-up n align-pow2)
+  (c-kont-silicon-align-up n align-pow2))
+
+(def (silicon-probe-topo-u64)
+  (let ((v (make-u64vector 12 0)))
+    (unless (fx= (c-kont-silicon-probe-u64 v) 1)
+      (error "kont_silicon_probe_u64 failed"))
+    v))
+
+(def (silicon-choose-lane-workers-u64 topo12 (lane-kind : :fixnum)
+                                      (want-tasks : :fixnum) working-bytes) => :fixnum
+  (:- (c-kont-silicon-choose-workers topo12 lane-kind want-tasks working-bytes) :fixnum))
+
+(def (silicon-apply-lane-qos! (lane-kind : :fixnum)) => :boolean
+  (fx= (c-kont-silicon-apply-lane-qos lane-kind) 1))
+
+(def (silicon-current-qos-class) => :fixnum
+  (:- (c-kont-silicon-current-qos) :fixnum))
+
+(def (h21-compact-draft-raw! forced-u32 (nf : :fixnum) memo-u32 (nm : :fixnum)
+                             (max-w : :fixnum) out-wave-u32 meta4-u64)
+  (let ((fv (or forced-u32 (make-u32vector 0)))
+        (mv (or memo-u32   (make-u32vector 0))))
+    (unless (fx= (c-kont-h21-compact-draft fv nf mv nm max-w out-wave-u32 meta4-u64) 1)
+      (error "kont_h21_compact_draft failed" nf nm max-w))
+    (values (:- (u64vector-ref meta4-u64 0) :fixnum)
+            (:- (u64vector-ref meta4-u64 1) :fixnum)
+            (:- (u64vector-ref meta4-u64 2) :fixnum)
+            (u64vector-ref meta4-u64 3))))
+
+(def (h21-verify-compacted-count wave-u32 target-u32 (wave-len : :fixnum)) => :fixnum
+  (:- (c-kont-h21-verify-compacted wave-u32 target-u32 wave-len) :fixnum))
+
+(def (h22-select-cascade-stage (sf-eligible? : :boolean) (sf-hit? : :boolean)
+                               (memo-avail : :fixnum) (prompt-tokens : :fixnum)
+                               (peer-match-blocks : :fixnum)
+                               (victim-queue-depth : :fixnum)) => :fixnum
+  (:- (c-kont-h22-select-cascade-stage (if sf-eligible? 1 0) (if sf-hit? 1 0)
+                                       memo-avail prompt-tokens
+                                       peer-match-blocks victim-queue-depth)
+      :fixnum))
