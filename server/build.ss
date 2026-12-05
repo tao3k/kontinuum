@@ -15,6 +15,7 @@
         "actor-protocol/offheap-data-lane"
         "actor-protocol/offheap-session"
         "actor-protocol/merkle-kv-prefix"
+        "actor-protocol/branch-steal-mesh"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"

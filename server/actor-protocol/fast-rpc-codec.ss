@@ -34,6 +34,7 @@
         +frpc-op-shm-slab-desc-batch+
         +frpc-op-offheap-lane-hello+
         +frpc-op-merkle-kv-probe+
+        +frpc-op-steal-branch+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -49,6 +50,10 @@
         +mkv-status-partial+
         +mkv-status-full-hit+
         +mkv-status-retracted+
+        +bs-wire-bytes+
+        +bs-verb-steal+
+        +bs-verb-result+
+        +bs-verb-cancel+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -75,6 +80,7 @@
         encode-fast-rpc-shm-desc-batch
         encode-fast-rpc-offheap-hello
         encode-fast-rpc-merkle-probe
+        encode-fast-rpc-steal-branch
         shm-batch-region-id
         shm-batch-stream-id
         shm-batch-count
@@ -91,6 +97,19 @@
         mkv-probe-flags
         mkv-probe-sample-idxs
         mkv-probe-sample-hashes
+        bs-frame-branch-id
+        bs-frame-race-epoch
+        bs-frame-park-kt
+        bs-frame-lease-word
+        bs-frame-gen
+        bs-frame-min-cut-pos
+        bs-frame-block-count
+        bs-frame-lease-ms
+        bs-frame-verb
+        bs-frame-status
+        bs-frame-result-val
+        bs-frame-root32
+        bs-frame-result-digest
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -106,6 +125,7 @@
 (def +frpc-op-shm-slab-desc-batch+ 10) ;; H10a: compact 28 B/slot batched SHM descriptors
 (def +frpc-op-offheap-lane-hello+  11) ;; H8b: Lane-0 HKDF session-key & port negotiation
 (def +frpc-op-merkle-kv-probe+     12) ;; H14a: 48B root / sampled Causal Merkle KV probe
+(def +frpc-op-steal-branch+        13) ;; H15: 96B fixed cross-process WSDeque branch steal
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
@@ -123,6 +143,10 @@
 (def +mkv-status-partial+        1)
 (def +mkv-status-full-hit+       2)
 (def +mkv-status-retracted+      3)
+(def +bs-wire-bytes+             96)   ;; exact O(1) STEAL_BRANCH payload (Lean 4 Thm 7)
+(def +bs-verb-steal+             0)
+(def +bs-verb-result+            1)
+(def +bs-verb-cancel+            2)
 
 ;; --- Decoded message & 40-byte SHM descriptor accessors ---
 
@@ -397,6 +421,53 @@
                 (lp (fx+ i 1) (fx+ p +mkv-probe-sample-bytes+)))))))
       (cons 'framed buf))))
 
+(def (bs-frame-branch-id     (v : :vector))              (vector-ref v 0))
+(def (bs-frame-race-epoch    (v : :vector))              (vector-ref v 1))
+(def (bs-frame-park-kt       (v : :vector))              (vector-ref v 2))
+(def (bs-frame-lease-word    (v : :vector))              (vector-ref v 3))
+(def (bs-frame-gen           (v : :vector)) => :fixnum   (:- (vector-ref v 4) :fixnum))
+(def (bs-frame-min-cut-pos   (v : :vector)) => :fixnum   (:- (vector-ref v 5) :fixnum))
+(def (bs-frame-block-count   (v : :vector)) => :fixnum   (:- (vector-ref v 6) :fixnum))
+(def (bs-frame-lease-ms      (v : :vector)) => :fixnum   (:- (vector-ref v 7) :fixnum))
+(def (bs-frame-verb          (v : :vector)) => :fixnum   (:- (vector-ref v 8) :fixnum))
+(def (bs-frame-status        (v : :vector)) => :fixnum   (:- (vector-ref v 9) :fixnum))
+(def (bs-frame-result-val    (v : :vector)) => :fixnum   (:- (vector-ref v 10) :fixnum))
+(def (bs-frame-root32        (v : :vector)) => :u8vector (:- (vector-ref v 11) :u8vector))
+(def (bs-frame-result-digest (v : :vector))              (vector-ref v 12))
+
+;; H15: Exact 96-byte Bit-30 opcode-13 `STEAL_BRANCH` payload (fits 42x in 4 KiB RX scratch):
+;;   [0..7] branch_id | [8..15] race_epoch | [16..23] park_kt | [24..31] lease_word64
+;;   [32..35] gen | [36..39] min_cut_pos | [40..43] block_count | [44..47] lease_ms
+;;   [48..49] verb | [50..51] status | [52..55] result_val | [56..87] merkle_root32
+;;   [88..95] result_digest64
+(def (encode-fast-rpc-steal-branch (actor-name : :string)
+                                   branch-id race-epoch park-kt lease-word
+                                   (gen : :fixnum) (min-cut-pos : :fixnum)
+                                   (block-count : :fixnum) (lease-ms : :fixnum)
+                                   (verb : :fixnum) (status : :fixnum)
+                                   (result-val : :fixnum) (root32 : :u8vector)
+                                   result-digest64
+                                   (seqno : :fixnum := 0)
+                                   (frame-flags : :fixnum := +frpc-flag-req+))
+  (unless (fx= (u8vector-length root32) 32)
+    (error "steal-branch root32 must be 32 bytes" (u8vector-length root32)))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-steal-branch+ frame-flags seqno 0
+                                             actor-name +bs-wire-bytes+)))
+    (write-u64-be! buf off branch-id)
+    (write-u64-be! buf (fx+ off 8) race-epoch)
+    (write-u64-be! buf (fx+ off 16) park-kt)
+    (write-u64-be! buf (fx+ off 24) lease-word)
+    (write-u32-be! buf (fx+ off 32) gen)
+    (write-u32-be! buf (fx+ off 36) min-cut-pos)
+    (write-u32-be! buf (fx+ off 40) block-count)
+    (write-u32-be! buf (fx+ off 44) lease-ms)
+    (write-u16-be! buf (fx+ off 48) verb)
+    (write-u16-be! buf (fx+ off 50) status)
+    (write-u32-be! buf (fx+ off 52) result-val)
+    (subu8vector-move! root32 0 32 buf (fx+ off 56))
+    (write-u64-be! buf (fx+ off 88) result-digest64)
+    (cons 'framed buf)))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -544,6 +615,24 @@
                             (subu8vector-move! buf (fx+ p 4) (fx+ p 36) sh h0)
                             (lp (fx+ i 1) (fx+ p +mkv-probe-sample-bytes+)))))
                       (vector root cnt kt pf idxs sh))))))
+             ((fx= op +frpc-op-steal-branch+)
+              (unless (fx= plen +bs-wire-bytes+)
+                (error "bad steal-branch len" plen))
+              (let ((root (make-u8vector 32)))
+                (subu8vector-move! buf (fx+ p-pos 56) (fx+ p-pos 88) root 0)
+                (vector (decode-u64-be buf p-pos)
+                        (decode-u64-be buf (fx+ p-pos 8))
+                        (decode-u64-be buf (fx+ p-pos 16))
+                        (decode-u64-be buf (fx+ p-pos 24))
+                        (decode-u32-be buf (fx+ p-pos 32))
+                        (decode-u32-be buf (fx+ p-pos 36))
+                        (decode-u32-be buf (fx+ p-pos 40))
+                        (decode-u32-be buf (fx+ p-pos 44))
+                        (decode-u16-be buf (fx+ p-pos 48))
+                        (decode-u16-be buf (fx+ p-pos 50))
+                        (decode-u32-be buf (fx+ p-pos 52))
+                        root
+                        (decode-u64-be buf (fx+ p-pos 88)))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 

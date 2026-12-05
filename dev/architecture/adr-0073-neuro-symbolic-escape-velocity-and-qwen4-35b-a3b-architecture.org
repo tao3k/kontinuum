@@ -550,10 +550,12 @@ governed by
 [[file:adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]]
 and mechanized in
 [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
-(=package KontinuumActorOffheapFabricProtocols=, =REQ-AOFP-1..10=, *26 executable
-witnesses*, =Audit() = true=):
+(=REQ-AOFP-1..10=, 26 witnesses) and
+[[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
+(=REQ-AOFP-11..12=, 10 witnesses; combined *36 executable witnesses*, both
+=Audit() = true=):
 - *Control plane*: 3-way disjoint 2-bit wire header + Bit-30 zero-serde Fast-RPC
-  opcodes =1..12= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
+  opcodes =1..13= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
   437.3K peak fps*, =7.4x= wire shrink vs =:std/actor/serde=).
 - *Tier 0 (Same-Host)*: 4096B-aligned =MAP_SHARED= POSIX SHM ring v2 with 4-lane
   hardware =CRC32C-64= =Audit0ULP= (legacy =FNV-1a= removed), unified *4-domain
@@ -563,12 +565,18 @@ witnesses*, =Audit() = true=):
   *28.64 med / 29.43 peak GB/s* idle [=85.92 GB/s= 3-pass], *18.69 med / 20.14
   peak GB/s* under 6-thread live CPU burn with =min 7.78 > w=1 6.06= eliminating
   static straggler inversion, plus =pressure >= 80%= serial clamp).
-- *Prefix Deduplication (=H14a=)*: bi-temporal Causal Merkle KV-Prefix SHA-256
-  DAG (=merkle_kv_chain.c=, =merkle-kv-prefix.ss=, zone-isolated BPE, =< 512=-token
-  skip gate, opcode =12= =MERKLE_KV_PROBE=; *118.2 us* 256-blk chain, *456.9 us*
-  1-RTT *48 B* full-hit probe deduplicating =64 MiB= = *=1,398,101x= wire cut*,
-  exact =O(log M)= partial cut, retraction drops dirty + all descendants leaving
-  immune sibling branches intact).
+- *Prefix Deduplication & Routing (=H14a/H14b=)*: bi-temporal Causal Merkle
+  KV-Prefix SHA-256 DAG (=merkle_kv_chain.c=, =merkle-kv-prefix.ss=, zone-isolated
+  BPE, =< 512=-token skip gate, opcode =12= =MERKLE_KV_PROBE=; *118.2 us* 256-blk
+  chain, *456.9 us* 1-RTT *48 B* full-hit = *=1,398,101x= wire cut*; 3-node
+  two-phase root-first short-circuit routing in *760.1 us / 2 RTTs / 96 B*
+  [=4.88x= speedup, =26.75x= less wire] with automatic retraction failover).
+- *Cross-Process Branch Stealing (=H15=)*: wait-free 64-bit atomic lease CAS
+  (=branch_steal_ops.c=, =[state:3|dirty:1|gen:16|epoch:44]=, *1.97M med / 2.16M
+  peak ops/s*, exact single-winner exclusion), Bit-30 opcode =13= (=STEAL_BRANCH=,
+  fixed *96 B* envelope, *769.9 us* 1-RTT mTLS, =699,051x= wire cut), immediate
+  =WATCH-ONLY= local QSBR pin detachment, permanent late-result rejection after
+  lease expiry or =CANCEL_FENCE=, and composed =H14b= suffix planning.
 - *Tier 1 (Cross-Host Bulk =>= 16 KiB=)*: direct C11 pthread TCP + OpenSSL 3
   =AES-256-GCM= lanes (*0 B* Gambit GC heap; *6.0--6.4 med / 8.0 peak GB/s*
   encrypted, *9.2 med / 10.1 peak GB/s* raw, =96/96 gc=0=), isolated single-image

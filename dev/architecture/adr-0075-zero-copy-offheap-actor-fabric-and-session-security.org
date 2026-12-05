@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0075 — Zero-Copy Off-Heap Actor Transport Fabric, Single-Image OpenSSL 3 ABI Provenance & Multi-Core Audit0ULP
-#+STATUS: Accepted & Implemented (Rounds 5–9; pushed through R8 f82e70d6 + Round 9 H13a/H14a)
+#+STATUS: Accepted & Implemented (Rounds 5–10; pushed through R9 bfa23575 + Round 10 H15/H14b)
 #+OPTIONS: toc:2
 
 * 1. Context & Problem Statement
@@ -33,8 +33,12 @@ remaining actor transport and data-plane ceilings in
 Mechanized in
 [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
 (=package KontinuumActorOffheapFabricProtocols=, =REQ-AOFP-1..10=, *26 executable
-witnesses: 10 admitted + 16 rejected*, =Audit() = true=). Zero legacy compatibility
-paths (two-copy slab wrappers and serial SHM =FNV-1a=) are retained.
+witnesses: 10 admitted + 16 rejected*) and companion
+[[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
+(=package KontinuumActorBranchStealAndPrefixProtocols=, =REQ-AOFP-11..12=, *10
+executable witnesses: 4 admitted + 6 rejected*; combined *36 witnesses*, both
+=Audit() = true=). Zero legacy compatibility paths (two-copy slab wrappers and
+serial SHM =FNV-1a=) are retained.
 
 ** 2.1 Three-Way Disjoint Wire Header & Bit-30 Fast-RPC (=REQ-AOFP-1=, =REQ-AOFP-2=)
 
@@ -44,7 +48,7 @@ header into disjoint top 2 bits (body length strictly =< 16 MiB=):
 | Top 2 Bits | Mask | Plane | Module |
 |------------+------+-------+--------|
 | =00= | =0x00000000= | Generic =:std/actor= envelope | =ensemble-host.ss= |
-| =01= (Bit-30) | =0x40000000= | Zero-serde typed Fast-RPC (opcodes =1..12=) | =fast-rpc-codec.ss= |
+| =01= (Bit-30) | =0x40000000= | Zero-serde typed Fast-RPC (opcodes =1..13=) | =fast-rpc-codec.ss= |
 | =10= (Bit-31) | =0x80000000= | Pooled striped raw KV / expert slab | =ensemble-host.ss=, =pd-slab-stage.ss= |
 
 Registered Bit-30 opcodes (=fast-rpc-codec.ss=):
@@ -59,10 +63,13 @@ Registered Bit-30 opcodes (=fast-rpc-codec.ss=):
   with atomic partial-acquire rollback (zero stuck =WRITING= slots).
 - =11= *=OFFHEAP_LANE_HELLO=* (=H8b=): 1-RTT Lane-0 authenticated session-key
   and ephemeral port negotiation frame (=[epoch:8 | flags:2 | n_lanes:2 | n_ports:2 | nonce:32 | ports:2*n | hlen:2 | host_utf8]=).
-- =12= *=MERKLE_KV_PROBE=* (=H14a=): uniform *48-byte* base payload for both
+- =12= *=MERKLE_KV_PROBE=* (=H14a/H14b=): uniform *48-byte* base payload for both
   root probe and reply (=[root32:32 | count_or_match:4 | kt:8 | flags_or_status:2 | sample_cnt:2]=),
   plus optional ascending =36 B= =[block_idx:4 | hash32:32]= checkpoints for
   monotone =O(log M)= partial-prefix narrowing.
+- =13= *=STEAL_BRANCH=* (=H15=): constant *96-byte* fixed envelope (fits 42x
+  inside the 4 KiB reusable =rx-rpc-scratch= buffer) carrying
+  =[branch_id:8 | race_epoch:8 | park_kt:8 | lease_word64:8 | gen:4 | min_cut_pos:4 | block_count:4 | lease_ms:4 | verb:2 | status:2 | result_val:4 | merkle_root32:32 | result_digest64:8]=.
 
 Companion EngineActor lanes (=server/actor-protocol/engine-fast-lanes.ss=):
 - =<aname>/kv=: dual-mode Bit-31 + Bit-30 opcode =6=/=10= sink with zero-FFI
@@ -194,20 +201,55 @@ and multi-branch =Qwen4-35B-A3B= reasoning trees):
   downstream causal descendants* (=LMCache #3238= suffix poisoning impossible)
   while leaving immune sibling branches 100% intact.
 
+** 2.9 Suffix-Only Delta-KV Handoff & Prefix-Affinity Routing (=H14b=, =REQ-AOFP-12=)
+
+- =merkle-kv-plan-delta-handoff!= wraps CBMC-verified =kont_bs_plan_suffix_transfer=
+  (=start + missing == total=, =0 B= / =0 RTT= for =prompt_tokens < 512=), streaming
+  strictly the divergent suffix =[match_len .. total)= for bit-exact =0-ULP=
+  reconstruction (=ActorBranchStealAndPrefixHandoffSafety.lean= Thm 8, 0 axioms).
+- =merkle-kv-probe-best-peer!= uses a *two-phase root-first short-circuit*
+  protocol over CBMC-verified =kont_bs_select_best_peer= (=argmax match_len= over
+  live non-retracted peers):
+  1. Phase 1 issues 48B root-only probes and short-circuits immediately on the
+     first live ='full-hit= (provably globally optimal; cuts 3-node full-hit
+     routing from =3,707 us / 7 RTTs / 2,568 B= to *=760.1 us / 2 RTTs / 96 B=*
+     = *=4.88x= speedup, =26.75x= less wire*).
+  2. Phase 2 runs only when no peer holds the full root, narrowing partial
+     divergence across reachable peers (automatically failing over on retraction).
+
+** 2.10 Cross-Process =WSDeque= Speculative Branch Stealing (=H15=, =REQ-AOFP-11=)
+
+- =csrc/include/kont_branch_steal.h= & =csrc/core/branch_steal_ops.c= (pure C11,
+  wait-free): packs slot ownership into a single 64-bit atomic lease word
+  =[state:3 | dirty:1 | gen:16 | race_epoch:44]= (=0=FREE, 1=PARKED, 2=RUNNING_LOCAL, 3=STOLEN_REMOTE, 4=COMPLETED, 5=ABORTED=).
+- Single hardware =acq_rel= CAS enforces strict mutual exclusion between remote
+  steals and local resume, monotonic 16-bit =gen+1= (rejecting =0xFFFF= wrap),
+  rejection of dirty/stale-=race_epoch= slots, immediate *local 4-domain QSBR pin
+  detachment* (=STOLEN_REMOTE -> WATCH-ONLY=, =pins - 1=), and permanent rejection
+  of late thief results after disconnect-mid-steal lease expiry reclaim or
+  =CANCEL_FENCE=.
+- =server/actor-protocol/branch-steal-mesh.ss= (zero direct FFI imports): 1-RTT
+  96B opcode-13 victim actor & thief client, plus composed
+  =steal-branch-with-prefix-plan!= pairing =H15= steal directly with =H14a/H14b=
+  local prefix matching so thieves pull strictly missing suffix blocks.
+
 * 3. Formal Verification Matrix
 
 | Artifact | Engine | Scope | Result |
 |----------+--------+-------+--------|
 | [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]] | SysML v2 =-strict= | =REQ-AOFP-1..10=, 10 admitted + 16 rejected | =Audit() = true= (0 errors) |
+| [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]] | SysML v2 =-strict= | =REQ-AOFP-11..12=, 4 admitted + 6 rejected | =Audit() = true= (0 errors) |
 | [[file:../proofs/lean/ActorFastRpcAndShmArenaSafety.lean][ActorFastRpcAndShmArenaSafety.lean]] | Lean 4 =-DwarningAsError=true= | 3-way header, SHM No-ABA/No-UAF, expert break-even | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorShmHandoffAndSimdDigestSafety.lean][ActorShmHandoffAndSimdDigestSafety.lean]] | Lean 4 =-DwarningAsError=true= | 4-lane CRC32C parity, P/D handoff, 4-domain QSBR | =8/8= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorOffheapBioAndShmBatchSafety.lean][ActorOffheapBioAndShmBatchSafety.lean]] | Lean 4 =-DwarningAsError=true= | =H10a= batch, =H8= nonce/replay/AEAD, EVP ABI provenance | =12/12= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorOffheapSessionAndParallelAuditSafety.lean][ActorOffheapSessionAndParallelAuditSafety.lean]] | Lean 4 =-DwarningAsError=true= | HKDF injectivity, rekey, 3-tier, parallel partition | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/ActorWorkStealAndMerkleKvSafety.lean][ActorWorkStealAndMerkleKvSafety.lean]] | Lean 4 =-DwarningAsError=true= | Dynamic work-steal cursor, adaptive clamp, Merkle DAG, bi-temporal cut | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/ActorBranchStealAndPrefixHandoffSafety.lean][ActorBranchStealAndPrefixHandoffSafety.lean]] | Lean 4 =-DwarningAsError=true= | 64b lease CAS mutex, No-ABA, QSBR detach, reclaim, =H14b= suffix & peer opt | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/cbmc/shm-slab-ring-c11/harness.c][shm-slab-ring-c11/harness.c]] | CBMC =6.11.0 --z3= | Atomic 64b slot FSM + 4-domain QSBR | =0/907=, =5/5= mutants |
 | [[file:../proofs/cbmc/shm-offheap-io-c11/harness.c][shm-offheap-io-c11/harness.c]] | CBMC =6.11.0 --z3= | Nonce, replay, fail-closed RX, EVP provenance, raw gate | =0/137=, =8/8= mutants |
 | [[file:../proofs/cbmc/offheap-session-and-par-batch-c11/harness.c][offheap-session-and-par-batch-c11/harness.c]] | CBMC =6.11.0 --z3= | Rekey epoch, 3-tier selector, slice partition (=w=2..8=) | =0/59=, =7/7= mutants |
 | [[file:../proofs/cbmc/merkle-kv-and-worksteal-c11/harness.c][merkle-kv-and-worksteal-c11/harness.c]] | CBMC =6.11.0= SAT + =--z3= | Work-steal cursor, clamp, =O(log M)= binary search (32 sym bytes), retraction | =0/487=, =7/7= mutants + Z3 |
+| [[file:../proofs/cbmc/branch-steal-and-prefix-handoff-c11/harness.c][branch-steal-and-prefix-handoff-c11/harness.c]] | CBMC =6.11.0 --z3= | 64b lease FSM, reclaim/cancel, =H14b= suffix plan & peer selector | =0/112=, =8/8= mutants |
 
 * 4. Empirical Verification (=Apple Silicon, -:p8,max-heap=6G=)
 
@@ -224,32 +266,42 @@ and multi-branch =Qwen4-35B-A3B= reasoning trees):
 | =64 MiB= (256-blk / 128K) Merkle SHA-256 chain (=H14a=) | N/A | *118.2 us med* (=117.5--120.0 us=, =0.46 us/blk=) | — | *=0=* |
 | Live opcode-12 Merkle probe =full_hit= (=256/256=) | =64 MiB= (=7.8--15 ms=) | *456.9 us med* (1 RTT, *48 B* wire = *=1,398,101x= cut*, =64 MiB= saved) | — | — |
 | Live opcode-12 Merkle probe =partial= (=192/256=) | =64 MiB= | *1,680.8 us med* (3 RTTs, *1,260 B* wire = *=53,261x= cut*, =48 MiB= saved) | — | — |
+| =H15= 8-thread 64b atomic lease CAS race (=204.8K= ops) | N/A | *1.97M med / 2.16M peak ops/s* (=25,600/25,600= exact 1-win, =5/5 pins=0=) | — | scratch alloc[fn:2] |
+| =H15= live mTLS opcode-13 =STEAL_BRANCH= (=96 B=) | =64 MiB= KV clone | *769.9 us med* / 1-RTT (*1,539.8 us* steal+result, *=699,051x= wire cut*) | — | =5/5 pins=0= |
+| =H14b= 3-node prefix-affinity =full_hit= (=256/256=) | =3,707 us / 2,568 B= (naive) | *760.1 us med* (2 RTTs, *96 B* wire = *=4.88x= faster, =26.75x= less wire*, =64 MiB= saved) | — | — |
+| =H14b= 3-node retraction failover (=192/256=) | =64 MiB= | *4,395.9 us med* (12 RTTs, *3,924 B* wire = *=17,102x= cut*, =48 MiB= saved) | — | — |
 
 [fn:1] Under =burn6=, the 6 interpreted =gxi= Scheme CPU-burner threads allocate
 shared-heap interpreter frames, triggering GC in 16/25 contended sub-runs
 (=29/45= overall =gc=0=); all C11 =H13a= slab ops remain strictly off-heap and
 all 20/20 idle sub-runs recorded =gc=0=.
 
+[fn:2] In =BENCH_H15_CAS_RACE_8T=, the Scheme wrapper allocates temporary
+=u64vector(5)= + =u8vector(32)= out-buffers per call; the underlying C11 CAS
+table =kont_bs_table_t= performs zero heap allocation.
+
 Gates: =PORTABLE_POSIX_C11_SUBSTRATE_OK=, =RFC5869_HKDF_AND_CSPRNG_OK=,
 =STRESS_20X_ZERO_FAIL_OK= (=20/20= runs / =240= handshakes / =3.84 GiB=),
 BoringSSL & LibreSSL forced-injection probes rejected cleanly (=OpenSSL 3.6.5 0x30600050=),
-=CBMC_R9_DUAL_SOLVER_OK= (cumulative *50/50* Lean 4 theorems, *27/27* CBMC mutants),
-=SERVER_UNIT_PARALLEL_OK (suites=73 workers=8)=, =R9_STRESS_8X_PARALLEL_OK=, AOT =kontinuum-serve= (=75M=).
+=CBMC_R9_DUAL_SOLVER_OK=, =CBMC_R10_Z3_MUTANTS_CAUGHT=8/8= (cumulative *60/60* Lean 4
+theorems, *35/35* CBMC mutants, *36* SysML v2 witnesses),
+=R9_STRESS_8X_PARALLEL_OK=, =R10_STRESS_8X_PARALLEL_OK=,
+=SERVER_UNIT_PARALLEL_OK (suites=75 workers=8)=, AOT =kontinuum-serve= (=80M=).
 
-* 5. Next-Frontier Trajectory (=H7, H11, H12, H15, H16=)
+* 5. Next-Frontier Trajectory (=H7, H11, H12, H16--H18=)
 
-1. *=H12= Zero-GC Federated Tier-1 Expert Mesh*: fuse =offheap-session-send-addr!=
-   into =ADR-0074= =expert-raw-slab-lane.ss= / =residency-mesh-bridge.ss=
-   (eliminating =2 x expertBytes= Scheme =u8vector= slicing, keeping
-   =should-pull-peer-expert-bytes?= disabled on =<= 10GbE=).
-2. *=H7= Metal =MTLBuffer(bytesNoCopy:)= <-> =kont_shm_slab_ring_t=*: alias
-   page-aligned SHM slots directly into GPU command buffers under 4-domain QSBR.
-3. *=H15= Cross-Process =WSDeque= Speculative Branch Stealing*: 96B Bit-30
-   opcode-13 =STEAL_BRANCH_REQ= + single-winner CAS on the 60-bit inline
-   continuation header (=PARKED -> STOLEN, gen+1=), attaching shared KV via
-   =H7= or pulling only missing suffix blocks via =H14a= + =H8=.
-4. *=H16= Kernel-Bypass Off-Heap Transport Plugins*: Linux =io_uring=
-   =IORING_REGISTER_BUFFERS= + =SOL_TLS= kernel =AES-256-GCM= offload (=kTLS=),
-   and macOS Thunderbolt 5 RDMA / =libibverbs= =WRITE_WITH_IMM= into
-   4096B-aligned =kont_shm_slab_ring_t= memory regions (=10--25 GB/s= target).
-5. *=H11= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be=*.
+1. *=H16= Pluggable Kernel-Bypass Off-Heap Transport ABI* (=kont_oh_transport_ops_t=):
+   Linux =io_uring= =IORING_REGISTER_BUFFERS= + =SOL_TLS= kernel =AES-256-GCM=
+   (=kTLS=, =10--25 GB/s= target) and macOS Thunderbolt 5 RDMA / =libibverbs=
+   =WRITE_WITH_IMM= into 4096B-aligned =kont_shm_slab_ring_t= MRs via isolated
+   single-image =dlopen= provenance.
+2. *=H17= Single-Flight Continuation Forest & Cross-Tenant =<think>= Memoization*:
+   key deterministic C4 graph zones by =(zone_bpe_merkle_root, ascent_edb_digest, fact_kt)=
+   to coalesce duplicate reasoning subtrees across multi-agent fleets (=10x--50x=
+   effective cluster tok/s under strict =Audit0ULP=).
+3. *=H18= Unified Disaggregated =PLE + Expert + KV= Ring (=H12 + H7=)*: fuse
+   =offheap-session-send-addr!= into =ADR-0074= =expert-raw-slab-lane.ss= /
+   Phase 29 =lane-actuators.ss=, alias Metal =MTLBuffer(bytesNoCopy:)= under
+   4-domain QSBR, and stream =Qwen4-35B-A3B= =20.5B PLE= cold strata cleanly
+   across TB5 peers (=should-pull-peer-expert-bytes?= disabled on =<= 10GbE=).
+4. *=H11= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be=*.

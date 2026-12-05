@@ -41,7 +41,10 @@
         merkle-kv-probe-actor?
         spawn-merkle-kv-probe-actor!
         stop-merkle-kv-probe-actor!
-        merkle-kv-probe-peer!)
+        merkle-kv-probe-peer!
+        merkle-kv-plan-delta-handoff!
+        merkle-kv-select-best-peer
+        merkle-kv-probe-best-peer!)
 
 (def +mkv-probe-flag-want-partial+ 1)
 (def +u64-max+ #xffffffffffffffff)
@@ -416,3 +419,133 @@
                                 (let ((bi (:- (u32vector-ref sidx i) :fixnum)))
                                   (if (fx>= bi m2) bi (fnd (fx+ i 1)))))))))
                   (lp (fxmax lo m2) new-hi (fx+ bytes w) (fx+ rtts 1) kt2))))))))))))
+
+;; --- Lever H14b: Automatic Merkle Pre-Probe & Multi-Peer Prefix-Affinity Selector ---
+
+;; Plans a suffix-only KV delta handoff against `peer-did` using Bit-30 opcode 12.
+;; Returns `(values status start-block missing-blocks wire-bytes rtts saved-bytes)`.
+;; Bypasses probing completely (`0 B`, `0 RTT`) when `0 <= prompt-tokens < 512`.
+(def (merkle-kv-plan-delta-handoff! (ehost : ensemble-actor-host) (peer-did : :string)
+                                    (chain-u8 : :u8vector)
+                                    block-bytes: (block-bytes : :fixnum := 262144)
+                                    actor-name: (aname : :string := "kontinuum-kv/merkle-probe")
+                                    count: (cnt : :fixnum := -1)
+                                    prompt-tokens: (ptoks : :fixnum := -1)
+                                    fact-kt: (fkt 0)
+                                    resolve-partial?: (partial? : :boolean := #t))
+  (let ((n (if (fx< cnt 0) (fxquotient (u8vector-length chain-u8) 32) cnt)))
+    (if (fx<= n 0)
+      (values 'full-hit 0 0 0 0 0)
+      (let-values (((st ml _skt wb rtts)
+                    (merkle-kv-probe-peer! ehost peer-did chain-u8 actor-name: aname
+                                           count: n prompt-tokens: ptoks fact-kt: fkt
+                                           resolve-partial?: partial?)))
+        (let-values (((start miss) (merkle-kv-plan-suffix n ml)))
+          (values st start miss wb rtts (* start block-bytes)))))))
+
+;; Pure CBMC-verified multi-peer prefix-affinity selector (`argmax` eligible peer).
+;; `candidates` is a list of `#(peer-did live? retracted? match-len)` vectors.
+;; Returns winning vector, or `#f` when no live non-retracted peer exists.
+(def (merkle-kv-select-best-peer (candidates : :list))
+  (let ((n (length candidates)))
+    (if (fx= n 0)
+      #f
+      (let ((lv (make-u8vector n 0))
+            (rt (make-u8vector n 0))
+            (ml (make-u32vector n 0))
+            (vec (list->vector candidates)))
+        (let lp ((i 0))
+          (when (fx< i n)
+            (let ((c (:- (vector-ref vec i) :vector)))
+              (u8vector-set! lv i (if (vector-ref c 1) 1 0))
+              (u8vector-set! rt i (if (vector-ref c 2) 1 0))
+              (u32vector-set! ml i (:- (vector-ref c 3) :fixnum)))
+            (lp (fx+ i 1))))
+        (let ((best (merkle-kv-select-best-peer-idx n lv rt ml)))
+          (and (fx>= best 0) (vector-ref vec best)))))))
+
+;; Probes a list of `(peer-did . actor-name)` pairs (or plain `peer-did` strings)
+;; using a two-phase root-first short-circuit strategy:
+;;   Phase 1: 48-byte root-only probes (`resolve-partial?: #f`). Immediately
+;;            short-circuits on the first live `'full-hit` (`match == n` is a
+;;            provable global maximum per Lean 4 Thm 10!).
+;;   Phase 2: Only if no peer holds the full root and `resolve-partial?` is `#t`,
+;;            narrows partial divergence across reachable peers and selects the
+;;            `argmax` live non-retracted peer via CBMC-verified selector.
+;; Returns `(values best-peer-did status start-block missing-blocks total-wire-b total-rtts)`.
+(def (merkle-kv-probe-best-peer! (ehost : ensemble-actor-host) (peers : :list)
+                                 (chain-u8 : :u8vector)
+                                 default-actor: (def-aname : :string := "kontinuum-kv/merkle-probe")
+                                 count: (cnt : :fixnum := -1)
+                                 prompt-tokens: (ptoks : :fixnum := -1)
+                                 fact-kt: (fkt 0)
+                                 resolve-partial?: (partial? : :boolean := #t))
+  (let ((n (if (fx< cnt 0) (fxquotient (u8vector-length chain-u8) 32) cnt)))
+    (cond
+     ((null? peers) (values #f 'no-peers 0 n 0 0))
+     ((and (fx>= ptoks 0) (not (merkle-kv-should-probe? ptoks)))
+      (let* ((first-p (car peers))
+             (pdid (if (pair? first-p) (:- (car first-p) :string) (:- first-p :string))))
+        (values pdid 'skip-short-prompt 0 n 0 0)))
+     (else
+      ;; Phase 1: 48-byte root-only probes with instant full-hit short-circuit.
+      (let lp1 ((ps peers) (live-ps '()) (cands1 '()) (tot-wb 0) (tot-rtt 0) (st-map '()))
+        (if (null? ps)
+          (if (or (not partial?) (fx<= n 1) (null? live-ps))
+            (let ((win (merkle-kv-select-best-peer (reverse cands1))))
+              (if (not win)
+                (values #f 'no-eligible-peer 0 n tot-wb tot-rtt)
+                (let* ((wdid (:- (vector-ref win 0) :string))
+                       (wml  (:- (vector-ref win 3) :fixnum))
+                       (wst  (let ((p (assoc wdid st-map))) (if p (cdr p) 'miss))))
+                  (let-values (((start miss) (merkle-kv-plan-suffix n wml)))
+                    (values wdid wst start miss tot-wb tot-rtt)))))
+            ;; Phase 2: partial narrowing strictly across reachable peers.
+            (let lp2 ((rps (reverse live-ps)) (cands2 '()) (wb2 tot-wb) (rtt2 tot-rtt) (sm2 '()))
+              (if (null? rps)
+                (let ((win (merkle-kv-select-best-peer (reverse cands2))))
+                  (if (not win)
+                    (values #f 'no-eligible-peer 0 n wb2 rtt2)
+                    (let* ((wdid (:- (vector-ref win 0) :string))
+                           (wml  (:- (vector-ref win 3) :fixnum))
+                           (wst  (let ((p (assoc wdid sm2))) (if p (cdr p) 'miss))))
+                      (let-values (((start miss) (merkle-kv-plan-suffix n wml)))
+                        (values wdid wst start miss wb2 rtt2)))))
+                (let* ((entry (car rps))
+                       (pdid (:- (car entry) :string))
+                       (an   (:- (cdr entry) :string)))
+                  (let-values (((ok? st ml wb rtts)
+                                (with-catch
+                                  (lambda (_) (values #f 'unreachable 0 0 0))
+                                  (lambda ()
+                                    (let-values (((s m _k w r)
+                                                  (merkle-kv-probe-peer!
+                                                    ehost pdid chain-u8 actor-name: an count: n
+                                                    prompt-tokens: ptoks fact-kt: fkt
+                                                    resolve-partial?: #t)))
+                                      (values #t s m w r))))))
+                    (let ((retr? (and (eq? st 'retracted) (fx= ml 0))))
+                      (lp2 (cdr rps) (cons (vector pdid ok? retr? ml) cands2)
+                           (fx+ wb2 wb) (fx+ rtt2 rtts) (cons (cons pdid st) sm2))))))))
+          (let* ((item (car ps))
+                 (pdid (if (pair? item) (:- (car item) :string) (:- item :string)))
+                 (an   (if (pair? item) (:- (cdr item) :string) def-aname)))
+            (let-values (((ok? st ml wb rtts)
+                          (with-catch
+                            (lambda (_) (values #f 'unreachable 0 0 0))
+                            (lambda ()
+                              (let-values (((s m _k w r)
+                                            (merkle-kv-probe-peer!
+                                              ehost pdid chain-u8 actor-name: an count: n
+                                              prompt-tokens: ptoks fact-kt: fkt
+                                              resolve-partial?: #f)))
+                                (values #t s m w r))))))
+              (let ((nwb (fx+ tot-wb wb))
+                    (nrtt (fx+ tot-rtt rtts)))
+                (if (and ok? (eq? st 'full-hit) (fx= ml n))
+                  (values pdid 'full-hit n 0 nwb nrtt)
+                  (let ((retr? (and (eq? st 'retracted) (fx= ml 0))))
+                    (lp1 (cdr ps)
+                         (if ok? (cons (cons pdid an) live-ps) live-ps)
+                         (cons (vector pdid ok? retr? ml) cands1)
+                         nwb nrtt (cons (cons pdid st) st-map)))))))))))))

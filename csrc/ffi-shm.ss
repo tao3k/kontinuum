@@ -11,8 +11,8 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h")
-  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t)
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h")
+  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
     "static int32_t kont_shm_write_seal_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, ___SCMOBJ src_u8, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8) || (size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_write_and_seal(r, slot, epoch, sp, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
@@ -42,7 +42,14 @@
     "static int32_t kont_shm_par_pool_stats_shim(___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 4u) return 0; return kont_shm_par_pool_stats(___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
     "static int32_t kont_mkv_compute_chain_shim(uint64_t mdig, uint32_t qmode, uint32_t cnt, ___SCMOBJ zones_u32, ___SCMOBJ digs_u64, ___SCMOBJ out_u8) { if (cnt == 0u) return 1; if ((size_t)cnt > (size_t)___U32VECTORSIZE(zones_u32) || (size_t)cnt > (size_t)___U64VECTORSIZE(digs_u64) || (size_t)cnt * 32u > (size_t)___U8VECTORSIZE(out_u8)) return 0; return kont_merkle_kv_compute_chain(mdig, qmode, cnt, ___CAST(const uint32_t*, ___BODY_AS(zones_u32, ___tU32VECTOR)), ___CAST(const uint64_t*, ___BODY_AS(digs_u64, ___tU64VECTOR)), ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR))); }"
     "static uint32_t kont_mkv_first_div_shim(___SCMOBJ a_u8, ___SCMOBJ b_u8, uint32_t cnt) { if (cnt == 0u) return 0u; if ((size_t)cnt * 32u > (size_t)___U8VECTORSIZE(a_u8) || (size_t)cnt * 32u > (size_t)___U8VECTORSIZE(b_u8)) return 0u; return kont_merkle_kv_first_divergence(___CAST(const uint8_t*, ___BODY_AS(a_u8, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(b_u8, ___tU8VECTOR)), cnt); }"
-    "static uint32_t kont_mkv_valid_prefix_shim(___SCMOBJ kts_u64, ___SCMOBJ zones_u32, uint32_t cnt, uint64_t max_kt, uint64_t dmask) { if (cnt == 0u) return 0u; if ((size_t)cnt > (size_t)___U64VECTORSIZE(kts_u64) || (size_t)cnt > (size_t)___U32VECTORSIZE(zones_u32)) return 0u; return kont_merkle_kv_valid_prefix_len(___CAST(const uint64_t*, ___BODY_AS(kts_u64, ___tU64VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(zones_u32, ___tU32VECTOR)), cnt, max_kt, dmask); }")
+    "static uint32_t kont_mkv_valid_prefix_shim(___SCMOBJ kts_u64, ___SCMOBJ zones_u32, uint32_t cnt, uint64_t max_kt, uint64_t dmask) { if (cnt == 0u) return 0u; if ((size_t)cnt > (size_t)___U64VECTORSIZE(kts_u64) || (size_t)cnt > (size_t)___U32VECTORSIZE(zones_u32)) return 0u; return kont_merkle_kv_valid_prefix_len(___CAST(const uint64_t*, ___BODY_AS(kts_u64, ___tU64VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(zones_u32, ___tU32VECTOR)), cnt, max_kt, dmask); }"
+    "static int32_t kont_bs_park_shim(kont_bs_table_t *t, uint32_t sl, uint64_t bid, uint64_t ep, uint64_t pkt, uint32_t mcp, uint32_t bc, ___SCMOBJ r32, ___SCMOBJ ow) { if ((size_t)___U8VECTORSIZE(r32) < 32u || (size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_park(t, sl, bid, ep, pkt, mcp, bc, ___CAST(const uint8_t*, ___BODY_AS(r32, ___tU8VECTOR)), &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
+    "static int32_t kont_bs_resume_shim(kont_bs_table_t *t, uint32_t sl, uint64_t ep, ___SCMOBJ ow) { if ((size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_try_local_resume(t, sl, ep, &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
+    "static int32_t kont_bs_steal_shim(kont_bs_table_t *t, uint32_t sl, uint64_t ep, uint64_t dl, ___SCMOBJ om5, ___SCMOBJ or32) { if ((size_t)___U64VECTORSIZE(om5) < 5u || (size_t)___U8VECTORSIZE(or32) < 32u) return KONT_BS_ST_NOT_FOUND; uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(om5, ___tU64VECTOR)); uint64_t w = 0ULL; int32_t rc = kont_bs_slot_try_steal(t, sl, ep, dl, &w, op + 1, ___CAST(uint8_t*, ___BODY_AS(or32, ___tU8VECTOR))); op[0] = w; return rc; }"
+    "static int32_t kont_bs_accept_shim(kont_bs_table_t *t, uint32_t sl, uint32_t cg, uint64_t ce, uint64_t ep, uint32_t rv, uint64_t rd, ___SCMOBJ ow) { if ((size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_accept_result(t, sl, cg, ce, ep, rv, rd, &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
+    "static int32_t kont_bs_stats_shim(kont_bs_table_t *t, ___SCMOBJ out6) { if ((size_t)___U64VECTORSIZE(out6) < 6u) return 0; return kont_bs_table_stats(t, ___CAST(uint64_t*, ___BODY_AS(out6, ___tU64VECTOR))); }"
+    "static int32_t kont_bs_plan_suffix_shim(uint32_t tot, uint32_t ml, ___SCMOBJ out2) { if ((size_t)___U32VECTORSIZE(out2) < 2u) return 0; uint32_t st = 0u, ms = 0u; kont_bs_plan_suffix_transfer(tot, ml, &st, &ms); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out2, ___tU32VECTOR)); op[0] = st; op[1] = ms; return 1; }"
+    "static int32_t kont_bs_select_peer_shim(uint32_t n, ___SCMOBJ lv, ___SCMOBJ rt, ___SCMOBJ ml) { if (n == 0u) return -1; if ((size_t)n > (size_t)___U8VECTORSIZE(lv) || (size_t)n > (size_t)___U8VECTORSIZE(rt) || (size_t)n > (size_t)___U32VECTORSIZE(ml)) return -1; return kont_bs_select_best_peer(n, ___CAST(const uint8_t*, ___BODY_AS(lv, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(rt, ___tU8VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(ml, ___tU32VECTOR))); }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -108,4 +115,19 @@
     (c-kont-mkv-should-probe          (unsigned-int32) int32 "kont_merkle_kv_should_probe")
     (c-kont-mkv-compute-chain         (unsigned-int64 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_mkv_compute_chain_shim")
     (c-kont-mkv-first-divergence      (scheme-object scheme-object unsigned-int32) unsigned-int32 "kont_mkv_first_div_shim")
-    (c-kont-mkv-valid-prefix-len      (scheme-object scheme-object unsigned-int32 unsigned-int64 unsigned-int64) unsigned-int32 "kont_mkv_valid_prefix_shim")))
+    (c-kont-mkv-valid-prefix-len      (scheme-object scheme-object unsigned-int32 unsigned-int64 unsigned-int64) unsigned-int32 "kont_mkv_valid_prefix_shim")
+    ;; H15 wait-free atomic 64-bit branch lease table & H14b suffix/peer helpers
+    (c-kont-bs-table-create           (unsigned-int32) kont_bs_table_t* "kont_bs_table_create")
+    (c-kont-bs-table-destroy          (kont_bs_table_t*) void "kont_bs_table_destroy")
+    (c-kont-bs-table-n-slots          (kont_bs_table_t*) unsigned-int32 "kont_bs_table_n_slots")
+    (c-kont-bs-slot-park              (kont_bs_table_t* unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_bs_park_shim")
+    (c-kont-bs-slot-mark-dirty        (kont_bs_table_t* unsigned-int32) int32 "kont_bs_slot_mark_dirty")
+    (c-kont-bs-slot-try-local-resume  (kont_bs_table_t* unsigned-int32 unsigned-int64 scheme-object) int32 "kont_bs_resume_shim")
+    (c-kont-bs-slot-try-steal         (kont_bs_table_t* unsigned-int32 unsigned-int64 unsigned-int64 scheme-object scheme-object) int32 "kont_bs_steal_shim")
+    (c-kont-bs-slot-accept-result     (kont_bs_table_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int64 scheme-object) int32 "kont_bs_accept_shim")
+    (c-kont-bs-slot-cancel-race       (kont_bs_table_t* unsigned-int32 unsigned-int64) int32 "kont_bs_slot_cancel_race")
+    (c-kont-bs-table-reclaim-expired  (kont_bs_table_t* unsigned-int64) unsigned-int32 "kont_bs_table_reclaim_expired")
+    (c-kont-bs-slot-word              (kont_bs_table_t* unsigned-int32) unsigned-int64 "kont_bs_slot_word")
+    (c-kont-bs-table-stats            (kont_bs_table_t* scheme-object) int32 "kont_bs_stats_shim")
+    (c-kont-bs-plan-suffix            (unsigned-int32 unsigned-int32 scheme-object) int32 "kont_bs_plan_suffix_shim")
+    (c-kont-bs-select-best-peer       (unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_bs_select_peer_shim")))
