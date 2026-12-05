@@ -345,6 +345,14 @@ typedef struct {
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,
  * dispatching non-NULL `accel` hooks (`accel == NULL` runs pure portable C11).
  * Returns greedy argmax next token ID (>= 0), or -1 on error. */
+int32_t kont_qwen4_forward_step_plan_f32(kont_qwen4_model_t *model,
+                                         kont_qwen4_session_t *sess,
+                                         int32_t token_id,
+                                         const kont_qwen4_accel_ops_t *accel,
+                                         const void *plan_program,
+                                         float *out_hidden_H,
+                                         float *out_logits_V);
+
 int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *model,
                                           kont_qwen4_session_t *sess,
                                           int32_t token_id,

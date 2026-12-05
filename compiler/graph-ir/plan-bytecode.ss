@@ -63,6 +63,13 @@
         +plan-op-loop-cross-pass-mix+
         +plan-op-loop-anchor-save+
         +plan-op-loop-cd-hidden+
+        +plan-op-hc-pre-mix+
+        +plan-op-hc-post-inject+
+        +plan-op-ple-gather-proj+
+        +plan-op-qsa-prep-index+
+        +plan-op-qsa-sparse-attn+
+        +plan-op-gdn-moe-super-run+
+        +plan-op-qsa-post-moe-fused+
         +plan-op-count+
         +plan-flag-audit-0ulp-ok+
         +plan-flag-allow-inplace+
@@ -124,7 +131,14 @@
 (def +plan-op-loop-cross-pass-mix+    21)
 (def +plan-op-loop-anchor-save+       22)
 (def +plan-op-loop-cd-hidden+         23)
-(def +plan-op-count+                  24)
+(def +plan-op-hc-pre-mix+             24)
+(def +plan-op-hc-post-inject+         25)
+(def +plan-op-ple-gather-proj+        26)
+(def +plan-op-qsa-prep-index+         27)
+(def +plan-op-qsa-sparse-attn+        28)
+(def +plan-op-gdn-moe-super-run+      29)
+(def +plan-op-qsa-post-moe-fused+     30)
+(def +plan-op-count+                  31)
 
 ;;; Per-op custody & fusion flags.
 (def +plan-flag-audit-0ulp-ok+  1)
@@ -240,41 +254,59 @@
 (def (arch-spec->sexpr (arch-kind : :symbol)
                        (n-layers : :fixnum)
                        (qk-norm? : :boolean := #f)
-                       (layer-kinds : :list := '()))
+                       (layer-kinds : :list := '())
+                       (ple-layer-id : :fixnum := -2))
   => :list
   (let* ((eff-layers (if (fx> n-layers 0) n-layers 1))
+         (is-hc-qsa? (or (eq? arch-kind 'hc-gdn-qsa-moe)
+                         (eq? arch-kind 'qwen4-moe)))
          (is-hybrid? (or (eq? arch-kind 'hybrid-ssm-moe)
-                         (eq? arch-kind 'looped-qwen35-ptq1)))
+                         (eq? arch-kind 'looped-qwen35-ptq1)
+                         is-hc-qsa?))
          (default-sched
            (let lp ((l 0) (acc '()))
              (if (fx>= l eff-layers)
                (reverse acc)
                (let ((k (case arch-kind
+                          ((hc-gdn-qsa-moe qwen4-moe)
+                           (if (fx= (fxmodulo l 4) 3) 'hc-qsa 'hc-gdn))
                           ((hybrid-ssm-moe looped-qwen35-ptq1)
                            (if (fx= (fxmodulo l 4) 3) 'gqa 'ssm))
                           ((mla-dsa-moe) 'mla-dsa)
                           ((mla-moe)     'mla)
                           (else          'gqa))))
                  (lp (fx+ l 1) (cons k acc))))))
+         (norm-lk (lambda (k)
+                    (if is-hc-qsa?
+                      (case k
+                        ((qsa gqa hc-qsa) 'hc-qsa)
+                        (else             'hc-gdn))
+                      k)))
          (sched (if (and (pair? layer-kinds) (fx= (length layer-kinds) eff-layers))
-                  layer-kinds
+                  (map norm-lk layer-kinds)
                   default-sched))
          (ffn (case arch-kind
-                ((gqa-moe mla-moe mla-dsa-moe hybrid-ssm-moe) 'sparse-moe)
+                ((gqa-moe mla-moe mla-dsa-moe hybrid-ssm-moe hc-gdn-qsa-moe qwen4-moe)
+                 'sparse-moe)
                 (else 'dense-swiglu)))
-         ;; Unroll heterogeneous Hybrid-SSM / Looped schedules per layer (e.g. 64L -> 384 ops!)
+         ;; Unroll heterogeneous Hybrid-SSM / Looped / HC+GDN+QSA schedules per layer
          ;; so every physical layer carries its own explicit bytecode slice.
          (unroll? (and (or is-hybrid? (pair? layer-kinds))
-                       (fx<= (fx* eff-layers 10) +plan-max-ops+))))
+                       (fx<= (fx* eff-layers 10) +plan-max-ops+)))
+         (eff-ple (if (fx>= ple-layer-id -1)
+                    ple-layer-id
+                    (if (and is-hc-qsa? (fx> eff-layers 1)) 1 -1))))
     `(model-plan
        (arch ,arch-kind)
        (n-layers ,eff-layers)
        (unroll? ,unroll?)
        (layer-schedule ,sched)
-       (qk-norm? ,(or qk-norm? (eq? arch-kind 'gqa-qknorm)))
+       (qk-norm? ,(or qk-norm? (eq? arch-kind 'gqa-qknorm) is-hc-qsa?))
        (ffn ,ffn)
        (hadamard? ,(eq? arch-kind 'looped-qwen35-ptq1))
-       (looped? ,(eq? arch-kind 'looped-qwen35-ptq1)))))
+       (looped? ,(eq? arch-kind 'looped-qwen35-ptq1))
+       (ple-layer-id ,eff-ple)
+       (hc-streams ,(if is-hc-qsa? 4 0)))))
 
 (def (sexpr-field (spec : :list) (key : :symbol) default)
   (let ((cell (assq key (cdr spec))))
@@ -285,54 +317,73 @@
                               (qk-norm? : :boolean)
                               (layer-idx : :fixnum))
   => :list
-  (let* ((f0   +plan-flag-audit-0ulp-ok+)
-         (finp (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+))
-         (pre  (list (make-plan-op +plan-op-rmsnorm-att+ +scratch-x+ +scratch-none+
-                                   +scratch-xb+ f0 layer-idx 0 0)))
-         (attn (case layer-kind
-                 ((ssm)
-                  (list
-                    (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+
-                                  +scratch-ssm-o+ f0 layer-idx 0 0)
-                    (make-plan-op +plan-op-o-proj+ +scratch-ssm-o+ +scratch-none+
-                                  +scratch-xb2+ f0 layer-idx 0 0)))
-                 ((mla mla-dsa)
-                  (list
-                    (make-plan-op +plan-op-mla-latent-proj+ +scratch-xb+ +scratch-none+
-                                  +scratch-q+ f0 layer-idx 0 0)
-                    (make-plan-op (if (eq? layer-kind 'mla-dsa)
-                                    +plan-op-mla-sparse-dsa+
-                                    +plan-op-mla-dense-attn+)
-                                  +scratch-q+ +scratch-kv-cache+
-                                  +scratch-xb+ f0 layer-idx 0 0)
-                    (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
-                                  +scratch-xb2+ f0 layer-idx 0 0)))
-                 (else
-                  (append
-                    (list (make-plan-op +plan-op-qkv-proj+ +scratch-xb+ +scratch-none+
-                                        +scratch-q+ f0 layer-idx 0 0))
-                    (if qk-norm?
-                      (list (make-plan-op +plan-op-qk-norm+ +scratch-q+ +scratch-k+
-                                          +scratch-q+ finp layer-idx 0 0))
-                      '())
-                    (list
-                      (make-plan-op +plan-op-rope-scatter+ +scratch-q+ +scratch-k+
-                                    +scratch-kv-cache+ f0 layer-idx 0 0)
-                      (make-plan-op +plan-op-gqa-attn+ +scratch-q+ +scratch-kv-cache+
+  (let* ((f0     +plan-flag-audit-0ulp-ok+)
+         (finp   (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+))
+         (ffn-op (if (eq? ffn-kind 'sparse-moe)
+                   +plan-op-sparse-moe-ffn+
+                   +plan-op-dense-swiglu-ffn+)))
+    (cond
+      ((eq? layer-kind 'hc-gdn)
+       (list
+         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+ +scratch-ssm-o+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-ssm-o+ +scratch-x+ finp layer-idx 0 0)
+         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
+         (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))
+      ((eq? layer-kind 'hc-qsa)
+       (list
+         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-qsa-prep-index+ +scratch-xb+ +scratch-kv-cache+ +scratch-q+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-qsa-sparse-attn+ +scratch-q+ +scratch-kv-cache+ +scratch-xb2+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 0 0)
+         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
+         (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
+         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))
+      (else
+       (let* ((pre  (list (make-plan-op +plan-op-rmsnorm-att+ +scratch-x+ +scratch-none+
+                                        +scratch-xb+ f0 layer-idx 0 0)))
+              (attn (case layer-kind
+                      ((ssm)
+                       (list
+                         (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+
+                                       +scratch-ssm-o+ f0 layer-idx 0 0)
+                         (make-plan-op +plan-op-o-proj+ +scratch-ssm-o+ +scratch-none+
+                                       +scratch-xb2+ f0 layer-idx 0 0)))
+                      ((mla mla-dsa)
+                       (list
+                         (make-plan-op +plan-op-mla-latent-proj+ +scratch-xb+ +scratch-none+
+                                       +scratch-q+ f0 layer-idx 0 0)
+                         (make-plan-op (if (eq? layer-kind 'mla-dsa)
+                                         +plan-op-mla-sparse-dsa+
+                                         +plan-op-mla-dense-attn+)
+                                       +scratch-q+ +scratch-kv-cache+
+                                       +scratch-xb+ f0 layer-idx 0 0)
+                         (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
+                                       +scratch-xb2+ f0 layer-idx 0 0)))
+                      (else
+                       (append
+                         (list (make-plan-op +plan-op-qkv-proj+ +scratch-xb+ +scratch-none+
+                                             +scratch-q+ f0 layer-idx 0 0))
+                         (if qk-norm?
+                           (list (make-plan-op +plan-op-qk-norm+ +scratch-q+ +scratch-k+
+                                               +scratch-q+ finp layer-idx 0 0))
+                           '())
+                         (list
+                           (make-plan-op +plan-op-rope-scatter+ +scratch-q+ +scratch-k+
+                                         +scratch-kv-cache+ f0 layer-idx 0 0)
+                           (make-plan-op +plan-op-gqa-attn+ +scratch-q+ +scratch-kv-cache+
+                                         +scratch-xb+ f0 layer-idx 0 0)
+                           (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
+                                         +scratch-xb2+ f0 layer-idx 0 0))))))
+              (post (list
+                      (make-plan-op +plan-op-residual-rms-ffn+ +scratch-x+ +scratch-xb2+
                                     +scratch-xb+ f0 layer-idx 0 0)
-                      (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
-                                    +scratch-xb2+ f0 layer-idx 0 0))))))
-         (post (list
-                 (make-plan-op +plan-op-residual-rms-ffn+ +scratch-x+ +scratch-xb2+
-                               +scratch-xb+ f0 layer-idx 0 0)
-                 (make-plan-op (if (eq? ffn-kind 'sparse-moe)
-                                 +plan-op-sparse-moe-ffn+
-                                 +plan-op-dense-swiglu-ffn+)
-                               +scratch-xb+ +scratch-none+
-                               +scratch-xb2+ f0 layer-idx 0 0)
-                 (make-plan-op +plan-op-residual-add+ +scratch-x+ +scratch-xb2+
-                               +scratch-x+ finp layer-idx 0 0))))
-    (append pre attn post)))
+                      (make-plan-op ffn-op +scratch-xb+ +scratch-none+
+                                    +scratch-xb2+ f0 layer-idx 0 0)
+                      (make-plan-op +plan-op-residual-add+ +scratch-x+ +scratch-xb2+
+                                    +scratch-x+ finp layer-idx 0 0))))
+         (append pre attn post))))))
 
 (def (expand-model-plan-sexpr (spec : :list))
   => :list
@@ -344,14 +395,22 @@
          (qk-norm? (sexpr-field spec 'qk-norm? #f))
          (ffn-kind (sexpr-field spec 'ffn 'dense-swiglu))
          (looped?  (sexpr-field spec 'looped? #f))
+         (ple-id   (sexpr-field spec 'ple-layer-id -1))
+         (hc-s     (sexpr-field spec 'hc-streams 0))
          (core-s   (sexpr-field spec 'core-start (if (fx>= n-layers 40) 24 0)))
          (core-e   (sexpr-field spec 'core-end   (if (fx>= n-layers 40) 40 0)))
+         (f0       +plan-flag-audit-0ulp-ok+)
          (finp     (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+)))
     (if unroll?
       (let lp ((l 0) (rest sched) (acc '()))
         (if (fx>= l n-layers)
           acc
           (let* ((lk (if (pair? rest) (car rest) 'gqa))
+                 (pre-ple
+                   (if (and (fx>= ple-id 0) (fx= l ple-id))
+                     (list (make-plan-op +plan-op-ple-gather-proj+ +scratch-x+ +scratch-none+
+                                         +scratch-x+ finp l 0 0))
+                     '()))
                  (lops (expand-single-layer-ops lk ffn-kind qk-norm? l))
                  ;; Stage XV-3: Annotate Looped T=3 declarative transitions with the
                  ;; 4 certified stateless Looped opcodes (monotonic layer-idx preserved).
@@ -375,8 +434,14 @@
                                           +scratch-x+ finp l 1 0)
                             (make-plan-op +plan-op-loop-cd-hidden+ +scratch-x+ +scratch-none+
                                           +scratch-x+ finp l 0 0)))
-                     (else '()))))
-            (lp (fx+ l 1) (if (pair? rest) (cdr rest) '()) (append acc pre-loop lops post-loop)))))
+                     (else '())))
+                 (post-hc
+                   (if (and (fx> hc-s 0) (fx= (fx+ l 1) n-layers))
+                     (list (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+
+                                         +scratch-xb+ f0 l 2 0))
+                     '())))
+            (lp (fx+ l 1) (if (pair? rest) (cdr rest) '())
+                (append acc pre-ple pre-loop lops post-loop post-hc)))))
       (let ((lk (if (pair? sched) (car sched) 'gqa)))
         (expand-single-layer-ops lk ffn-kind qk-norm? +plan-layer-per-iter+)))))
 
@@ -400,13 +465,64 @@
                     o.layer-idx o.param0 o.param1)
       op)))
 
+(def (plan-list-drop (xs : :list) (n : :fixnum)) => :list
+  (let lp ((r xs) (k n))
+    (if (or (fx<= k 0) (null? r)) r (lp (cdr r) (fx- k 1)))))
+
+(def (plan-op-is? (op : plan-op) (code : :fixnum) (l : :fixnum)) => :boolean
+  (and (fx= (plan-op-opcode op) code) (fx= (plan-op-layer-idx op) l)))
+
+(def (hc-gdn-layer-at? (xs : :list) (expect-l : :fixnum)) => :boolean
+  (and (not (fx= expect-l +plan-layer-per-iter+))
+       (pair? xs) (pair? (cdr xs)) (pair? (cddr xs))
+       (pair? (cdddr xs)) (pair? (cddddr xs)) (pair? (cdr (cddddr xs)))
+       (let ((o0 (car xs)) (o1 (cadr xs)) (o2 (caddr xs))
+             (o3 (cadddr xs)) (o4 (car (cddddr xs))) (o5 (cadr (cddddr xs))))
+         (and (plan-op-is? o0 +plan-op-hc-pre-mix+ expect-l) (= (plan-op-param0 o0) 0)
+              (plan-op-is? o1 +plan-op-ssm-deltanet+ expect-l)
+              (plan-op-is? o2 +plan-op-hc-post-inject+ expect-l) (= (plan-op-param0 o2) 0)
+              (plan-op-is? o3 +plan-op-hc-pre-mix+ expect-l) (= (plan-op-param0 o3) 1)
+              (plan-op-is? o4 +plan-op-sparse-moe-ffn+ expect-l)
+              (plan-op-is? o5 +plan-op-hc-post-inject+ expect-l) (= (plan-op-param0 o5) 1)))))
+
+(def (qsa-post-moe-at? (xs : :list) (expect-l : :fixnum)) => :boolean
+  (and (pair? xs) (pair? (cdr xs)) (pair? (cddr xs))
+       (pair? (cdddr xs)) (pair? (cddddr xs))
+       (let ((o0 (car xs)) (o1 (cadr xs)) (o2 (caddr xs))
+             (o3 (cadddr xs)) (o4 (car (cddddr xs))))
+         (and (plan-op-is? o0 +plan-op-qsa-sparse-attn+ expect-l)
+              (plan-op-is? o1 +plan-op-hc-post-inject+ expect-l) (= (plan-op-param0 o1) 0)
+              (plan-op-is? o2 +plan-op-hc-pre-mix+ expect-l) (= (plan-op-param0 o2) 1)
+              (plan-op-is? o3 +plan-op-sparse-moe-ffn+ expect-l)
+              (plan-op-is? o4 +plan-op-hc-post-inject+ expect-l) (= (plan-op-param0 o4) 1)))))
+
 ;;; Returns `(values fused-ops saved-op-count)`.
 (def (fuse-plan-ops (ops : :list) (backend : :symbol) (audit-0ulp? : :boolean))
-  (let ((is-gpu? (or (eq? backend 'apple-metal) (eq? backend 'cuda-sm90))))
+  (let ((is-gpu? (or (eq? backend 'apple-metal) (eq? backend 'cuda-sm90)))
+        (finp    (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+)))
     (let lp ((rest ops) (acc '()) (saved 0))
       (cond
         ((null? rest)
          (values (reverse acc) saved))
+        ;; Model-blind Super-CB fusion: consecutive 4-stream HC + GDN + MoE layers
+        ;; (never crossing PLE or QSA) collapse into one `GDN_MOE_SUPER_RUN(param0: run)`.
+        ((and is-gpu? (hc-gdn-layer-at? rest (plan-op-layer-idx (car rest))))
+         (let ((l0 (plan-op-layer-idx (car rest))))
+           (let rlp ((cur rest) (cur-l l0) (run 0))
+             (if (hc-gdn-layer-at? cur cur-l)
+               (rlp (plan-list-drop cur 6) (fx+ cur-l 1) (fx+ run 1))
+               (let ((fused (make-plan-op +plan-op-gdn-moe-super-run+
+                                          +scratch-x+ +scratch-kv-cache+ +scratch-x+
+                                          finp l0 run 0)))
+                 (lp cur (cons fused acc) (fx+ saved (fx- (fx* run 6) 1))))))))
+        ;; Model-blind QSA post-index fusion: `QSA_SPARSE_ATTN + HC_POST + HC_PRE + MOE + HC_POST`
+        ;; collapses into one `QSA_POST_MOE_FUSED` op on GPU.
+        ((and is-gpu? (qsa-post-moe-at? rest (plan-op-layer-idx (car rest))))
+         (let* ((l0    (plan-op-layer-idx (car rest)))
+                (fused (make-plan-op +plan-op-qsa-post-moe-fused+
+                                     +scratch-q+ +scratch-kv-cache+ +scratch-x+
+                                     finp l0 0 0)))
+           (lp (plan-list-drop rest 5) (cons fused acc) (fx+ saved 4))))
         ;; Cross-layer fusion: `RESIDUAL_ADD(layer L)` followed immediately by
         ;; `RMSNORM_ATT(layer L+1)` collapses into `RESIDUAL_RMS_NEXT(layer L)` on GPU,
         ;; saving 1 kernel launch & 1 full hidden-state DRAM round-trip per layer!
@@ -549,7 +665,8 @@
                             (regime : :symbol := 'mixed)
                             (generation : :fixnum := 1)
                             (qk-norm? : :boolean := #f)
-                            (layer-kinds : :list := '()))
+                            (layer-kinds : :list := '())
+                            (ple-layer-id : :fixnum := -2))
   => compiled-plan
-  (let ((spec (arch-spec->sexpr arch-kind n-layers qk-norm? layer-kinds)))
+  (let ((spec (arch-spec->sexpr arch-kind n-layers qk-norm? layer-kinds ple-layer-id)))
     (compile-sexpr-model-plan spec backend audit-0ulp? regime generation)))

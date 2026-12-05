@@ -7,7 +7,17 @@
 ;;;   Adding or removing a model family requires ONLY adding or removing this
 ;;;   one declarative Scheme file (`qwen4-moe.ss`, zero extra Yuanxu subdomains).
 
-(import (only-in :clan/poo/object .def .@ .call)
+(import (only-in :clan/poo/object .def .@ .call .has?)
+        (only-in :tao3k/kontinuum/models/profile/binding-core
+                 +hc-qsa-ple-weight-bindings+
+                 +wbt-meta-rope-neox+
+                 +wbt-meta-ssm-q-inv-sqrt+
+                 +wbt-meta-force-q-gate+
+                 +wbt-meta-explicit-rope+
+                 +wbt-meta-explicit-ssm-qs+
+                 compile-weight-binding-table)
+        (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
+                 compile-plan-bytecode)
         "configs.ss")
 
 (export Qwen4MoeModelProfile.
@@ -15,7 +25,9 @@
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
         qwen4-moe-profile-lowered
-        qwen4-moe-spec-profile-lowered)
+        qwen4-moe-spec-profile-lowered
+        qwen4-moe-weight-binding-table
+        qwen4-moe-plan-program)
 
 ;; Canonical Qwen/Qwen4-35B-A3B (`Q4_0`) POO ModelProfile:
 ;;   40L = 10 x (3 GDN + 1 QSA), H=2048, 16Q/2KV (d=256), 256 routed experts
@@ -58,7 +70,11 @@
   moe-ffn-dim: 512
   shared-ffn-dim: 512
   has-mtp-head?: #t
-  mtp-layers: 1)
+  mtp-layers: 1
+  attention-kind: 'hybrid-deltanet
+  ffn-kind: 'sparse-moe
+  qsa-every: 4
+  weight-bindings: +hc-qsa-ple-weight-bindings+)
 
 ;; Quantization variants via 2-line POO prototype inheritance:
 (.def (Qwen4MoeMxfp4ModelProfile. @ Qwen4MoeModelProfile.)
@@ -87,3 +103,44 @@
 
 (def (qwen4-moe-spec-profile-lowered)
   (.call Qwen4MoeSpecProfile. .lower))
+
+(def +qwen4-moe-wbt-meta-flags+
+  (fxior +wbt-meta-rope-neox+
+         +wbt-meta-ssm-q-inv-sqrt+
+         +wbt-meta-force-q-gate+
+         +wbt-meta-explicit-rope+
+         +wbt-meta-explicit-ssm-qs+))
+
+(def (qwen4-moe-weight-binding-table (prof Qwen4MoeModelProfile.) (generation 1))
+  (let ((entries (if (.has? prof weight-bindings)
+                   (.@ prof weight-bindings)
+                   +hc-qsa-ple-weight-bindings+))
+        (akind   (if (.has? prof attention-kind) (.@ prof attention-kind) 'hybrid-deltanet))
+        (fkind   (if (.has? prof ffn-kind) (.@ prof ffn-kind) 'sparse-moe))
+        (skind   (.@ prof state-kind))
+        (mflags  (if (.has? prof wbt-meta-flags)
+                   (.@ prof wbt-meta-flags)
+                   +qwen4-moe-wbt-meta-flags+)))
+    (compile-weight-binding-table
+      (.@ prof profile-id) akind fkind skind entries mflags generation)))
+
+(def (qwen4-moe-plan-program (prof Qwen4MoeModelProfile.)
+                             (n-layers #f)
+                             (backend 'apple-metal)
+                             (audit-0ulp? #t)
+                             (regime 'mixed)
+                             (generation 1))
+  (let* ((nl     (if (and (fixnum? n-layers) (fx> n-layers 0)) n-layers (.@ prof n-layers)))
+         (ple-ls (if (.has? prof ple-layer-ids) (.@ prof ple-layer-ids) '(1)))
+         (ple-id (if (and (pair? ple-ls) (fixnum? (car ple-ls)) (fx< (car ple-ls) nl))
+                   (car ple-ls)
+                   -1))
+         (qsa-ev (if (.has? prof qsa-every) (.@ prof qsa-every) 4))
+         (sched  (let lp ((l 0) (acc '()))
+                   (if (fx>= l nl)
+                     (reverse acc)
+                     (let ((lk (if (and (fx> qsa-ev 0) (fx= (fxmodulo (fx+ l 1) qsa-ev) 0))
+                                 'hc-qsa
+                                 'hc-gdn)))
+                       (lp (fx+ l 1) (cons lk acc)))))))
+    (compile-plan-bytecode 'hc-gdn-qsa-moe nl backend audit-0ulp? regime generation #t sched ple-id)))

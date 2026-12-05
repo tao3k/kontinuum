@@ -29,13 +29,17 @@
                  get-memory-output-string-utf8)
         (only-in :std/encoding/json string->json json->string JSONReadOptions)
         (only-in :std/net/http/server make-Request)
-        (only-in :clan/poo/object .get .@ .has? .call)
+        (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/csrc/ffi-verify
+        :tao3k/kontinuum/models/profile/binding-core
+        :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
+        :tao3k/kontinuum/profiles/inference/qwen4-moe
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/reasoning/ascent-think/deduction
@@ -454,4 +458,132 @@
           (check (%str-contains? a-buf "</think>") => #f)
           (check (json-get (car (json-get last-obj "choices")) "finish_reason") => "stop")
           (check (json-get (json-get last-obj "kontinuum") "profile_family") => "qwen4-moe")
-          (check (json-get (json-get last-obj "usage") "completion_tokens") => 7))))))
+          (check (json-get (json-get last-obj "usage") "completion_tokens") => 7)))
+
+    (test-case "6. Zero-C-Edit New Model Onboarding: Alien Hybrid HC+GDN+QSA+PLE+MoE POO Profile (CPU & Live Metal)"
+      (let ((has-op? (lambda (plan code)
+                       (let lp ((xs (compiled-plan-ops plan)))
+                         (cond ((null? xs) #f)
+                               ((fx= (plan-op-opcode (car xs)) code) #t)
+                               (else (lp (cdr xs))))))))
+        (dynamic-wind
+          void
+          (lambda ()
+            (c-kont-weight-binding-reset)
+            ;; 6a. Canonical Qwen4-MoE WBT compiles, installs with exact FNV-64 parity, and resets cleanly.
+            (let* ((def-dig (weight-binding-entries-digest-fnv64 +universal-default-weight-bindings+ 0))
+                   (q4-wbt  (qwen4-moe-weight-binding-table Qwen4MoeModelProfile. 1))
+                   (q4-ents (compiled-weight-binding-table-entries q4-wbt))
+                   (q4-buf  (pack-weight-binding-entries-u8 q4-ents))
+                   (q4-dig  (compiled-weight-binding-table-digest-fnv64 q4-wbt))
+                   (q4-mf   (compiled-weight-binding-table-meta-flags q4-wbt))
+                   (q4-cnt  (length q4-ents)))
+              (check (validate-compiled-weight-binding-table q4-wbt) => '())
+              (check (fx<= q4-cnt +wbt-max-entries+) => #t)
+              (check (weight-role->id 'hc-attn-norm) => 49)
+              (check (weight-role->id 'moe-sh-gate-sc) => 65)
+              (check (c-kont-weight-binding-install-u8 q4-buf (u8vector-length q4-buf) q4-cnt q4-mf 1 q4-dig) => 1)
+              (check (c-kont-weight-binding-active-digest) => q4-dig)
+              (check (c-kont-weight-binding-active-entry-count) => q4-cnt)
+              (check (c-kont-weight-binding-active-generation) => 1)
+              (check (c-kont-weight-binding-active-meta-flags) => q4-mf)
+              (c-kont-weight-binding-reset)
+              (check (c-kont-weight-binding-active-generation) => 0)
+              (check (c-kont-weight-binding-active-digest) => def-dig)
+
+              ;; 6b. Brand-new unseen Scheme POO profile with custom renamed tensor schema (zero C edits).
+              (let* ((ae1 (override-weight-binding-entries
+                            +hc-qsa-ple-weight-bindings+ 'attn-q
+                            (weight-binding-entry 'attn-q 'gqa-only 'split-q-gate +wflag-required+
+                                                  "model.layers.%u.self_attn.x_q_prj.weight"
+                                                  "model.layers.%u.self_attn.x_q_prj.weight")
+                            #f))
+                     (ae2 (override-weight-binding-entries
+                            ae1 'hc-final-norm
+                            (weight-binding-entry 'hc-final-norm 'global 'identity (fxior +wflag-required+ +wflag-vector+)
+                                                  "model.hyper_connection_mixer.x_hc_nrm.weight"
+                                                  "model.hyper_connection_mixer.x_hc_nrm.weight")
+                            #f)))
+                (.def (AlienHybridHcMoeProfile. @ Qwen4MoeModelProfile.)
+                  profile-id: 'alien-hybrid-hc-gdn-qsa-moe
+                  family: 'alien-hybrid-hc-moe
+                  n-layers: 4
+                  ple-layer-ids: '(1)
+                  qsa-every: 4
+                  weight-bindings: ae2)
+                (check (eq? (.call AlienHybridHcMoeProfile. .validate) AlienHybridHcMoeProfile.) => #t)
+                (let* ((a-wbt  (qwen4-moe-weight-binding-table AlienHybridHcMoeProfile. 7))
+                       (a-ents (compiled-weight-binding-table-entries a-wbt))
+                       (a-buf  (pack-weight-binding-entries-u8 a-ents))
+                       (a-dig  (compiled-weight-binding-table-digest-fnv64 a-wbt))
+                       (a-mf   (compiled-weight-binding-table-meta-flags a-wbt))
+                       (a-cnt  (length a-ents)))
+                  (check (validate-compiled-weight-binding-table a-wbt) => '())
+                  (check (= a-dig q4-dig) => #f)
+                  ;; Forged digest MUST fail closed without mutating active table.
+                  (check (c-kont-weight-binding-install-u8 a-buf (u8vector-length a-buf) a-cnt a-mf 7 (bitwise-xor a-dig 1)) => 0)
+                  (check (c-kont-weight-binding-active-generation) => 0)
+                  ;; Valid Alien WBT installs cleanly with exact FNV-64 parity.
+                  (check (c-kont-weight-binding-install-u8 a-buf (u8vector-length a-buf) a-cnt a-mf 7 a-dig) => 1)
+                  (check (c-kont-weight-binding-active-digest) => a-dig)
+                  (check (c-kont-weight-binding-active-entry-count) => a-cnt)
+                  (check (c-kont-weight-binding-active-generation) => 7))
+
+                ;; 6c. Compile Plan Bytecode (40L Qwen4 + 4L Alien GPU fused & CPU unfused) -> live engine install.
+                (let* ((q4-p40  (qwen4-moe-plan-program Qwen4MoeModelProfile. 40 'apple-metal #t 'mixed 1))
+                       (a-plan  (qwen4-moe-plan-program AlienHybridHcMoeProfile. 4 'apple-metal #t 'mixed 2))
+                       (a-cpu   (qwen4-moe-plan-program AlienHybridHcMoeProfile. 4 'cpu-c11 #t 'mixed 3)))
+                  (check (verify-plan-liveness-and-custody (compiled-plan-ops q4-p40) 40 #t) => 'ok)
+                  (check (compiled-plan-unrolled? q4-p40) => #t)
+                  (check (fx> (compiled-plan-fused-saved-ops q4-p40) 0) => #t)
+                  (check (has-op? q4-p40 +plan-op-gdn-moe-super-run+) => #t)
+                  (check (has-op? q4-p40 +plan-op-qsa-post-moe-fused+) => #t)
+                  (check (verify-plan-liveness-and-custody (compiled-plan-ops a-plan) 4 #t) => 'ok)
+                  (check (has-op? a-plan +plan-op-hc-pre-mix+) => #t)
+                  (check (has-op? a-plan +plan-op-ple-gather-proj+) => #t)
+                  (check (has-op? a-plan +plan-op-gdn-moe-super-run+) => #t)
+                  (check (has-op? a-plan +plan-op-qsa-prep-index+) => #t)
+                  (check (has-op? a-plan +plan-op-qsa-post-moe-fused+) => #t)
+                  (check (verify-plan-liveness-and-custody (compiled-plan-ops a-cpu) 4 #t) => 'ok)
+                  (check (has-op? a-cpu +plan-op-hc-post-inject+) => #t)
+                  (check (has-op? a-cpu +plan-op-qsa-sparse-attn+) => #t)
+                  (let* ((m   (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 64 4 9404))
+                         (a   (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+                         (_   (when (fx= (c-kont-model-ssm-decoupled m) 1)
+                                (c-kont-arena-attach-ssm-pool a 16 (c-kont-model-ssm-pool-slot-bytes m))))
+                         (eng (c-kont-engine-create "cpu" m a 8 32)))
+                    (unwind-protect
+                      (begin
+                        ;; Forged Plan Bytecode digest MUST fail closed on C11 engine!
+                        (check (c-kont-engine-install-plan-bytecode-u32
+                                 eng 2 1 (compiled-plan-u32-words a-plan) (compiled-plan-op-count a-plan)
+                                 4 2 (compiled-plan-fused-saved-ops a-plan) (bitwise-xor (compiled-plan-digest a-plan) 1))
+                               => 0)
+                        ;; Exact digest of fused HC+PLE+GDN+QSA Plan Bytecode installs cleanly!
+                        (check (c-kont-engine-install-plan-bytecode-u32
+                                 eng 2 1 (compiled-plan-u32-words a-plan) (compiled-plan-op-count a-plan)
+                                 4 2 (compiled-plan-fused-saved-ops a-plan) (compiled-plan-digest a-plan))
+                               => 1)
+                        (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest a-plan)) => #t)
+                        (check (c-kont-engine-active-plan-op-count eng) => (compiled-plan-op-count a-plan))
+                        (check (c-kont-engine-active-plan-scheme-owned eng) => 1)
+                        (check (c-kont-engine-active-plan-unrolled-layers eng) => 1)
+                        ;; Unfused CPU Plan Bytecode (validating HC_POST_INJECT & QSA_SPARSE_ATTN) installs cleanly!
+                        (check (c-kont-engine-install-plan-bytecode-u32
+                                 eng 2 1 (compiled-plan-u32-words a-cpu) (compiled-plan-op-count a-cpu)
+                                 4 3 (compiled-plan-fused-saved-ops a-cpu) (compiled-plan-digest a-cpu))
+                               => 1)
+                        (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest a-cpu)) => #t))
+                      (begin
+                        (c-kont-engine-destroy eng)
+                        (c-kont-arena-destroy a)
+                        (c-kont-model-destroy m)))))))
+            ;; Restore default WBT and run live CPU + Metal 0-ULP Qwen4-MoE verifiers cleanly.
+            (c-kont-weight-binding-reset)
+            (%with-fresh-tmp-dir "alien-cpu"
+              (lambda (tmp-dir)
+                (check (c-kont-verify-qwen4-moe-engine-submit-0ulp tmp-dir "cpu") => 1)))
+            (when (> (c-kont-metal-generated-shader-digest "qwen4_moe") 0)
+              (check (c-kont-verify-qwen4-moe-full-metal-0ulp) => 1)))
+          (lambda ()
+            (c-kont-weight-binding-reset))))))))

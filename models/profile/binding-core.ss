@@ -53,11 +53,12 @@
         +ssm-deltanet-weight-bindings+
         +dense-ffn-weight-bindings+
         +sparse-moe-weight-bindings+
-        +universal-default-weight-bindings+)
+        +universal-default-weight-bindings+
+        +hc-qsa-ple-weight-bindings+)
 
 (def +wbt-magic+           #x4B574254)
 (def +wbt-version+         1)
-(def +wbt-max-entries+     96)
+(def +wbt-max-entries+     128)
 (def +wbt-pat-max+         96)
 (def +wbt-wire-entry-size+ 200)
 
@@ -151,7 +152,24 @@
     (moe-down        . 45)
     (moe-sh-gate     . 46)
     (moe-sh-up       . 47)
-    (moe-sh-down     . 48)))
+    (moe-sh-down     . 48)
+    (hc-attn-norm    . 49)
+    (hc-attn-down    . 50)
+    (hc-attn-up      . 51)
+    (hc-attn-inject  . 52)
+    (hc-mlp-norm     . 53)
+    (hc-mlp-down     . 54)
+    (hc-mlp-up       . 55)
+    (hc-mlp-inject   . 56)
+    (hc-final-norm   . 57)
+    (hc-final-down   . 58)
+    (hc-final-up     . 59)
+    (qsa-index-qk    . 60)
+    (qsa-index-q-ln  . 61)
+    (qsa-index-k-ln  . 62)
+    (ple-table       . 63)
+    (ple-proj        . 64)
+    (moe-sh-gate-sc  . 65)))
 
 (def +layer-filter-alist+
   '((global        . 0)
@@ -567,3 +585,112 @@
           +ssm-deltanet-weight-bindings+
           +dense-ffn-weight-bindings+
           +sparse-moe-weight-bindings+))
+
+;; Declarative 4-stream Hyper-Connections + GDN + QSA + PLE + Gated Sparse-MoE
+;; weight bindings (inheritable & overridable by any HC+GDN+QSA+PLE+MoE POO Profile).
+(def +hc-qsa-ple-weight-bindings+
+  (list
+    ;; Global + Final HC mixer + MTP
+    (wbe 'tok-embed      'global 'identity +wflag-required+
+         "model.embed_tokens.weight" "model.embed_tokens.weight")
+    (wbe 'lm-head        'global 'identity (fxior +wflag-optional+ +wflag-tie-embed+)
+         "lm_head.weight" "lm_head.weight")
+    (wbe 'rms-final      'global 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "output_norm.weight" "model.norm.weight")
+    (wbe 'hc-final-norm  'global 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.hyper_connection_mixer.hc_norm.weight" "model.hyper_connection_mixer.hc_norm.weight")
+    (wbe 'hc-final-down  'global 'identity +wflag-required+
+         "model.hyper_connection_mixer.w_down.weight" "model.hyper_connection_mixer.w_down.weight")
+    (wbe 'hc-final-up    'global 'identity +wflag-required+
+         "model.hyper_connection_mixer.w_up.weight" "model.hyper_connection_mixer.w_up.weight")
+    (wbe 'mtp-fc         'global 'identity +wflag-optional+
+         "mtp.fc.weight" "mtp.fc.weight")
+    (wbe 'mtp-norm-emb   'global 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "mtp.norm_emb.weight" "mtp.norm_emb.weight")
+    (wbe 'mtp-norm-hid   'global 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "mtp.norm_hid.weight" "mtp.norm_hid.weight")
+    (wbe 'mtp-norm-final 'global 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "mtp.norm.weight" "mtp.norm.weight")
+    ;; Per-layer 4-stream HC mixers & common projections
+    (wbe 'rms-att        'all-layers 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "model.layers.%u.hc_attn_norm.weight" "model.layers.%u.hc_attn_norm.weight")
+    (wbe 'rms-ffn        'all-layers 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "model.layers.%u.hc_moe_norm.weight" "model.layers.%u.hc_moe_norm.weight")
+    (wbe 'hc-attn-norm   'all-layers 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.hc_attn_norm.weight" "model.layers.%u.hc_attn_norm.weight")
+    (wbe 'hc-attn-down   'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_attn_down.weight" "model.layers.%u.hc_attn_down.weight")
+    (wbe 'hc-attn-up     'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_attn_up.weight" "model.layers.%u.hc_attn_up.weight")
+    (wbe 'hc-attn-inject 'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_attn_inject.weight" "model.layers.%u.hc_attn_inject.weight")
+    (wbe 'hc-mlp-norm    'all-layers 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.hc_moe_norm.weight" "model.layers.%u.hc_moe_norm.weight")
+    (wbe 'hc-mlp-down    'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_moe_down.weight" "model.layers.%u.hc_moe_down.weight")
+    (wbe 'hc-mlp-up      'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_moe_up.weight" "model.layers.%u.hc_moe_up.weight")
+    (wbe 'hc-mlp-inject  'all-layers 'identity +wflag-required+
+         "model.layers.%u.hc_moe_inject.weight" "model.layers.%u.hc_moe_inject.weight")
+    (wbe 'attn-o         'all-layers 'identity +wflag-required+
+         "model.layers.%u.self_attn.o_proj.weight" "model.layers.%u.self_attn.o_proj.weight")
+    ;; QSA sparse attention + compressed-key indexer
+    (wbe 'attn-q         'gqa-only 'split-q-gate +wflag-required+
+         "model.layers.%u.self_attn.q_proj.weight" "model.layers.%u.self_attn.q_proj.weight")
+    (wbe 'attn-k         'gqa-only 'identity +wflag-required+
+         "model.layers.%u.self_attn.k_proj.weight" "model.layers.%u.self_attn.k_proj.weight")
+    (wbe 'attn-v         'gqa-only 'identity +wflag-required+
+         "model.layers.%u.self_attn.v_proj.weight" "model.layers.%u.self_attn.v_proj.weight")
+    (wbe 'attn-q-norm    'gqa-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.self_attn.q_norm.weight" "model.layers.%u.self_attn.q_norm.weight")
+    (wbe 'attn-k-norm    'gqa-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.self_attn.k_norm.weight" "model.layers.%u.self_attn.k_norm.weight")
+    (wbe 'qsa-index-qk   'gqa-only 'identity +wflag-required+
+         "model.layers.%u.self_attn.index_qk_proj.weight" "model.layers.%u.self_attn.index_qk_proj.weight")
+    (wbe 'qsa-index-q-ln 'gqa-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.self_attn.index_q_ln.weight" "model.layers.%u.self_attn.index_q_ln.weight")
+    (wbe 'qsa-index-k-ln 'gqa-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.self_attn.index_k_ln.weight" "model.layers.%u.self_attn.index_k_ln.weight")
+    ;; Gated DeltaNet SSM linear-attention layers
+    (wbe 'ssm-qkv        'ssm-only 'identity +wflag-required+
+         "model.layers.%u.linear_attn.qkv_proj.weight" "model.layers.%u.linear_attn.qkv_proj.weight")
+    (wbe 'ssm-conv1d     'ssm-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.linear_attn.conv1d.weight" "model.layers.%u.linear_attn.conv1d.weight")
+    (wbe 'ssm-a          'ssm-only 'identity (fxior +wflag-required+ +wflag-force-f32+)
+         "model.layers.%u.linear_attn.a_proj.weight" "model.layers.%u.linear_attn.a_proj.weight")
+    (wbe 'ssm-b          'ssm-only 'identity (fxior +wflag-required+ +wflag-force-f32+)
+         "model.layers.%u.linear_attn.b_proj.weight" "model.layers.%u.linear_attn.b_proj.weight")
+    (wbe 'ssm-a-bias     'ssm-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.linear_attn.A_log" "model.layers.%u.linear_attn.A_log")
+    (wbe 'ssm-a-scale    'ssm-only 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "model.layers.%u.linear_attn.dt_bias" "model.layers.%u.linear_attn.dt_bias")
+    (wbe 'ssm-z          'ssm-only 'identity +wflag-required+
+         "model.layers.%u.linear_attn.z_proj.weight" "model.layers.%u.linear_attn.z_proj.weight")
+    (wbe 'ssm-out        'ssm-only 'identity +wflag-required+
+         "model.layers.%u.linear_attn.o_proj.weight" "model.layers.%u.linear_attn.o_proj.weight")
+    (wbe 'ssm-norm       'ssm-only 'identity (fxior +wflag-required+ +wflag-vector+)
+         "model.layers.%u.linear_attn.norm.weight" "model.layers.%u.linear_attn.norm.weight")
+    ;; Per-Layer Embedding (PLE) cold strata & projection
+    (wbe 'ple-table      'all-layers 'identity +wflag-optional+
+         "layers.%u.ple.table.weight" "model.layers.%u.ple.table.weight")
+    (wbe 'ple-table      'all-layers 'identity (fxior +wflag-optional+ +wflag-alias+)
+         "model.layers.%u.ple.table.weight" "")
+    (wbe 'ple-proj       'all-layers 'identity +wflag-optional+
+         "model.layers.%u.ple.proj.weight" "model.layers.%u.ple.proj.weight")
+    ;; Sparse MoE + gated shared expert
+    (wbe 'moe-router     'moe-only 'identity (fxior +wflag-required+ +wflag-force-f32+)
+         "model.layers.%u.mlp.router.weight" "model.layers.%u.mlp.router.weight")
+    (wbe 'moe-gate       'moe-only 'expert-3d-or-per-exp +wflag-required+
+         "model.layers.%u.mlp.experts.gate_proj.weight" "model.layers.%u.mlp.experts.gate_proj.weight")
+    (wbe 'moe-up         'moe-only 'expert-3d-or-per-exp +wflag-required+
+         "model.layers.%u.mlp.experts.up_proj.weight" "model.layers.%u.mlp.experts.up_proj.weight")
+    (wbe 'moe-down       'moe-only 'expert-3d-or-per-exp +wflag-required+
+         "model.layers.%u.mlp.experts.down_proj.weight" "model.layers.%u.mlp.experts.down_proj.weight")
+    (wbe 'moe-sh-gate    'moe-only 'identity +wflag-optional+
+         "model.layers.%u.mlp.shared_expert.gate_proj.weight" "model.layers.%u.mlp.shared_expert.gate_proj.weight")
+    (wbe 'moe-sh-up      'moe-only 'identity +wflag-optional+
+         "model.layers.%u.mlp.shared_expert.up_proj.weight" "model.layers.%u.mlp.shared_expert.up_proj.weight")
+    (wbe 'moe-sh-down    'moe-only 'identity +wflag-optional+
+         "model.layers.%u.mlp.shared_expert.down_proj.weight" "model.layers.%u.mlp.shared_expert.down_proj.weight")
+    (wbe 'moe-sh-gate-sc 'moe-only 'identity (fxior +wflag-optional+ +wflag-vector+)
+         "model.layers.%u.mlp.shared_expert_gate.weight" "model.layers.%u.mlp.shared_expert_gate.weight")))

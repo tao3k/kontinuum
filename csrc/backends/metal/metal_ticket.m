@@ -153,10 +153,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             }
         }
 
-        if (m->qwen4_model && mc->qwen4_ext) {
-            kont_exec_ticket_t qt = kont_metal_qwen4_submit_slot(rt, mc, slot, slot_id, plan, bc,
-                                                                 ticket, fence, cb,
-                                                                 deterministic_gemm, eff_logits);
+        if (m->qwen4_model && mc->prim_exec) {
+            kont_exec_ticket_t qt = kont_metal_prim_submit_slot(rt, mc, slot, slot_id, plan, bc,
+                                                                ticket, fence, cb,
+                                                                deterministic_gemm, eff_logits);
             if (qt.slot_id < 0) release_slot_pins(slot);
             return qt;
         }

@@ -19,6 +19,7 @@
 
 #include "kont_internal.h"
 #include "kont_abi_spec_frontier.h"
+#include "kont_plan_bytecode.h"
 #include "kont_qwen4_engine.h"
 #include "kont_qwen4_loader.h"
 
@@ -173,8 +174,9 @@ int32_t kont_qwen4_batch_exec_cpu(const kont_model_t *m, kont_batch_ctx_t *bc,
             : (compute_logits != 0);
         float *row_hid = bc->X + (size_t)b * H;
         float *row_logits = want_row_logits ? (bc->logits + (size_t)b * V) : NULL;
-        const int32_t raw_tok = kont_qwen4_forward_step_f32(m->qwen4_model, seq->qwen4_sess,
-                                                            tid, row_hid, row_logits);
+        const int32_t raw_tok = kont_qwen4_forward_step_plan_f32(m->qwen4_model, seq->qwen4_sess,
+                                                                 tid, NULL, bc->active_plan_bytecode,
+                                                                 row_hid, row_logits);
         if (raw_tok < 0) return 0;
         if (want_row_logits) {
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], row_logits, V);
@@ -309,6 +311,67 @@ static int q4x_submit_1(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *se
     return 1;
 }
 
+static void q4x_emit_plan_op(uint32_t *words, kont_plan_op_t *ops, uint32_t *nops,
+                             uint16_t opcode, uint16_t layer_idx, uint32_t param0) {
+    const uint32_t i = (*nops)++;
+    const uint8_t sa = (uint8_t)KONT_SCRATCH_X, sb = (uint8_t)KONT_SCRATCH_NONE;
+    const uint8_t dst = (uint8_t)KONT_SCRATCH_XB, fl = (uint8_t)KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK;
+    ops[i] = (kont_plan_op_t){ opcode, sa, sb, dst, fl, layer_idx, param0, 0u };
+    words[i * 4u + 0u] = (uint32_t)opcode | ((uint32_t)sa << 16u) | ((uint32_t)sb << 24u);
+    words[i * 4u + 1u] = (uint32_t)dst | ((uint32_t)fl << 8u) | ((uint32_t)layer_idx << 16u);
+    words[i * 4u + 2u] = param0;
+    words[i * 4u + 3u] = 0u;
+}
+
+static int q4x_verify_plan_vm_0ulp(const kont_model_t *m, kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                   kont_arena_t *arena, const kont_qwen4_config_t *cfg, uint32_t V) {
+    static const int32_t ptoks[5] = { 5, 19, 31, 47, 73 };
+    kont_seq_t *s_def = kont_seq_create(arena, 8u), *s_vm = kont_seq_create(arena, 8u);
+    float *dl = (float *)malloc(5u * (size_t)V * sizeof(float)), *vl = (float *)malloc((size_t)V * sizeof(float));
+    int32_t dt[5] = {0};
+    int ok = (s_def && s_vm && dl && vl);
+    for (uint32_t t = 0u; ok && t < 5u; ++t)
+        ok = q4x_submit_1(eng, bc, s_def, t, ptoks[t], NULL, &dt[t], dl + (size_t)t * V, V);
+
+    uint32_t words[64 * 4]; kont_plan_op_t ops[64]; uint32_t nops = 0u, covered = 0u;
+    for (uint32_t l = 0u; ok && l < cfg->n_layers; ++l) {
+        if ((int32_t)l == cfg->ple_layer_id)
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_PLE_GATHER_PROJ, (uint16_t)l, 0u);
+        if (!cfg->layer_is_qsa[l]) {
+            if (l < covered) continue;
+            uint32_t run = 0u;
+            while (l + run < cfg->n_layers && run < 8u && !cfg->layer_is_qsa[l + run] &&
+                   (run == 0u || (int32_t)(l + run) != cfg->ple_layer_id)) ++run;
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_GDN_MOE_SUPER_RUN, (uint16_t)l, run);
+            covered = l + run;
+        } else {
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_HC_PRE_MIX, (uint16_t)l, 0u);
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_QSA_PREP_INDEX, (uint16_t)l, 0u);
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_QSA_POST_MOE_FUSED, (uint16_t)l, 0u);
+        }
+        if (l + 1u == cfg->n_layers)
+            q4x_emit_plan_op(words, ops, &nops, (uint16_t)KONT_PLAN_OP_HC_PRE_MIX, (uint16_t)l, 2u);
+    }
+    kont_plan_program_t tmp = { KONT_PLAN_MAGIC, KONT_PLAN_VERSION, nops, cfg->n_layers,
+                                (uint32_t)KONT_REGIME_DECODE, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0ULL, ops };
+    const uint64_t digest = kont_plan_program_digest_fnv64(&tmp);
+    if (ok && (!digest || !kont_engine_install_plan_bytecode(eng, KONT_REGIME_DECODE, 1, words, nops, cfg->n_layers, 1u, 1u, digest) ||
+               kont_engine_active_plan_digest(eng) != digest || kont_engine_active_plan_op_count(eng) != nops)) ok = 0;
+    for (uint32_t t = 0u; ok && t < 5u; ++t) {
+        int32_t vt = -1;
+        ok = q4x_submit_1(eng, bc, s_vm, t, ptoks[t], NULL, &vt, vl, V) &&
+             vt == dt[t] && memcmp(vl, dl + (size_t)t * V, (size_t)V * sizeof(float)) == 0;
+    }
+    if (ok && s_vm->qwen4_sess) {
+        tmp.plan_digest_fnv64 = digest ^ 1ULL;
+        if (kont_qwen4_forward_step_plan_f32(m->qwen4_model, s_vm->qwen4_sess, ptoks[0], NULL, &tmp, NULL, NULL) != -1) ok = 0;
+    }
+    free(vl); free(dl);
+    if (s_def) kont_seq_release_all(s_def);
+    if (s_vm) kont_seq_release_all(s_vm);
+    return ok;
+}
+
 static int q4x_verify_model_submit(const kont_model_t *m, const kont_qwen4_config_t *cfg,
                                    const char *backend_name, int expect_quant_zero_f32) {
     if (!m || !m->qwen4_model || !cfg) return 0;
@@ -441,6 +504,9 @@ static int q4x_verify_model_submit(const kont_model_t *m, const kont_qwen4_confi
             for (int32_t i = 0; ok && i < n_null; ++i) if (mtp_null[i] < 0 || (uint32_t)mtp_null[i] >= V) ok = 0;
         }
     }
+
+    /* 6. Model-Blind Plan-VM Bytecode 0-ULP parity vs default schedule (CPU & Metal). */
+    if (ok) ok = q4x_verify_plan_vm_0ulp(m, eng, bc, arena, cfg, V);
 
     free(ser_l); free(lc); free(lb); free(la);
     if (seq0) kont_seq_release_all(seq0);

@@ -22,6 +22,7 @@
 #include "kont_abi_spec_frontier.h"
 #include "kont_container_bounds.h"
 #include "kont_qwen4_loader.h"
+#include "kont_weight_binding.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -452,17 +453,81 @@ static int gr_skip(q4g_cur_t *c, uint32_t vt, uint32_t depth) {
     c->pos += ss; return 1;
 }
 
-static const q4g_td_t *q4g_find(const q4g_ctx_t *ctx, const char *name) {
+static int q4b_resolve_wbt_name(const char *canonical_name, int is_st, char *out_name, size_t cap, uint32_t attempt_k) {
+    if (!canonical_name || !out_name || !cap || kont_weight_binding_active_generation() == 0u) return 0;
+    static const struct { const char *k; uint16_t r; } kg[] = {
+        {"model.embed_tokens.weight", KONT_WROLE_TOK_EMBED}, {"embed_tokens.weight", KONT_WROLE_TOK_EMBED},
+        {"lm_head.weight", KONT_WROLE_LM_HEAD},
+        {"model.hyper_connection_mixer.hc_norm.weight", KONT_WROLE_HC_FINAL_NORM}, {"final_hc.hc_norm.weight", KONT_WROLE_HC_FINAL_NORM}, {"final_hc.norm.weight", KONT_WROLE_HC_FINAL_NORM},
+        {"model.hyper_connection_mixer.w_down.weight", KONT_WROLE_HC_FINAL_DOWN}, {"final_hc.w_down.weight", KONT_WROLE_HC_FINAL_DOWN}, {"final_hc.down.weight", KONT_WROLE_HC_FINAL_DOWN},
+        {"model.hyper_connection_mixer.w_up.weight", KONT_WROLE_HC_FINAL_UP}, {"final_hc.w_up.weight", KONT_WROLE_HC_FINAL_UP}, {"final_hc.up.weight", KONT_WROLE_HC_FINAL_UP},
+        {"mtp.fc.weight", KONT_WROLE_MTP_FC}, {"mtp.norm_emb.weight", KONT_WROLE_MTP_NORM_EMB}, {"mtp.pre_fc_norm_embedding.weight", KONT_WROLE_MTP_NORM_EMB},
+        {"mtp.norm_hid.weight", KONT_WROLE_MTP_NORM_HID}, {"mtp.pre_fc_norm_hidden.weight", KONT_WROLE_MTP_NORM_HID}
+    };
+    enum { Q4M_ALL = KONT_WLMASK_GQA | KONT_WLMASK_SSM | KONT_WLMASK_MOE, Q4M_PLE = Q4M_ALL | KONT_WLMASK_GLOBAL };
+    static const struct { const char *k; uint16_t r; uint32_t m; } kl[] = {
+        {"ple.table.weight", KONT_WROLE_PLE_TABLE, Q4M_PLE}, {"ple.proj.weight", KONT_WROLE_PLE_PROJ, Q4M_PLE},
+        {"hc_attn_norm.weight", KONT_WROLE_HC_ATTN_NORM, Q4M_ALL}, {"attn_hc.norm.weight", KONT_WROLE_HC_ATTN_NORM, Q4M_ALL},
+        {"hc_attn_down.weight", KONT_WROLE_HC_ATTN_DOWN, Q4M_ALL}, {"attn_hc.down.weight", KONT_WROLE_HC_ATTN_DOWN, Q4M_ALL},
+        {"hc_attn_up.weight", KONT_WROLE_HC_ATTN_UP, Q4M_ALL}, {"attn_hc.up.weight", KONT_WROLE_HC_ATTN_UP, Q4M_ALL},
+        {"hc_attn_inject.weight", KONT_WROLE_HC_ATTN_INJECT, Q4M_ALL}, {"attn_hc.inject.weight", KONT_WROLE_HC_ATTN_INJECT, Q4M_ALL},
+        {"hc_moe_norm.weight", KONT_WROLE_HC_MLP_NORM, Q4M_ALL}, {"mlp_hc.norm.weight", KONT_WROLE_HC_MLP_NORM, Q4M_ALL},
+        {"hc_moe_down.weight", KONT_WROLE_HC_MLP_DOWN, Q4M_ALL}, {"mlp_hc.down.weight", KONT_WROLE_HC_MLP_DOWN, Q4M_ALL},
+        {"hc_moe_up.weight", KONT_WROLE_HC_MLP_UP, Q4M_ALL}, {"mlp_hc.up.weight", KONT_WROLE_HC_MLP_UP, Q4M_ALL},
+        {"hc_moe_inject.weight", KONT_WROLE_HC_MLP_INJECT, Q4M_ALL}, {"mlp_hc.inject.weight", KONT_WROLE_HC_MLP_INJECT, Q4M_ALL},
+        {"self_attn.q_proj.weight", KONT_WROLE_ATTN_Q, KONT_WLMASK_GQA}, {"self_attn.k_proj.weight", KONT_WROLE_ATTN_K, KONT_WLMASK_GQA},
+        {"self_attn.v_proj.weight", KONT_WROLE_ATTN_V, KONT_WLMASK_GQA}, {"self_attn.o_proj.weight", KONT_WROLE_ATTN_O, KONT_WLMASK_GQA},
+        {"self_attn.q_norm.weight", KONT_WROLE_ATTN_Q_NORM, KONT_WLMASK_GQA}, {"self_attn.k_norm.weight", KONT_WROLE_ATTN_K_NORM, KONT_WLMASK_GQA},
+        {"self_attn.index_qk_proj.weight", KONT_WROLE_QSA_INDEX_QK, KONT_WLMASK_GQA}, {"self_attn.index_q_ln.weight", KONT_WROLE_QSA_INDEX_Q_LN, KONT_WLMASK_GQA}, {"self_attn.index_k_ln.weight", KONT_WROLE_QSA_INDEX_K_LN, KONT_WLMASK_GQA},
+        {"linear_attn.qkv_proj.weight", KONT_WROLE_SSM_QKV, KONT_WLMASK_SSM}, {"linear_attn.in_proj_qkv.weight", KONT_WROLE_SSM_QKV, KONT_WLMASK_SSM},
+        {"linear_attn.z_proj.weight", KONT_WROLE_SSM_Z, KONT_WLMASK_SSM}, {"linear_attn.in_proj_z.weight", KONT_WROLE_SSM_Z, KONT_WLMASK_SSM},
+        {"linear_attn.a_proj.weight", KONT_WROLE_SSM_A, KONT_WLMASK_SSM}, {"linear_attn.in_proj_a.weight", KONT_WROLE_SSM_A, KONT_WLMASK_SSM},
+        {"linear_attn.b_proj.weight", KONT_WROLE_SSM_B, KONT_WLMASK_SSM}, {"linear_attn.in_proj_b.weight", KONT_WROLE_SSM_B, KONT_WLMASK_SSM},
+        {"linear_attn.o_proj.weight", KONT_WROLE_SSM_OUT, KONT_WLMASK_SSM}, {"linear_attn.out_proj.weight", KONT_WROLE_SSM_OUT, KONT_WLMASK_SSM},
+        {"linear_attn.conv1d.weight", KONT_WROLE_SSM_CONV1D, KONT_WLMASK_SSM}, {"linear_attn.A_log", KONT_WROLE_SSM_A_BIAS, KONT_WLMASK_SSM},
+        {"linear_attn.dt_bias", KONT_WROLE_SSM_A_SCALE, KONT_WLMASK_SSM}, {"linear_attn.norm.weight", KONT_WROLE_SSM_NORM, KONT_WLMASK_SSM},
+        {"mlp.router.weight", KONT_WROLE_MOE_ROUTER, Q4M_ALL}, {"mlp.gate.weight", KONT_WROLE_MOE_ROUTER, Q4M_ALL},
+        {"mlp.experts.gate_proj.weight", KONT_WROLE_MOE_GATE, Q4M_ALL}, {"mlp.experts.up_proj.weight", KONT_WROLE_MOE_UP, Q4M_ALL},
+        {"mlp.experts.down_proj.weight", KONT_WROLE_MOE_DOWN, Q4M_ALL}, {"mlp.shared_expert.gate_proj.weight", KONT_WROLE_MOE_SH_GATE, Q4M_ALL},
+        {"mlp.shared_expert.up_proj.weight", KONT_WROLE_MOE_SH_UP, Q4M_ALL}, {"mlp.shared_expert.down_proj.weight", KONT_WROLE_MOE_SH_DOWN, Q4M_ALL},
+        {"mlp.shared_expert_gate.weight", KONT_WROLE_MOE_SH_GATE_SC, Q4M_ALL}
+    };
+    uint16_t role = 0u; uint32_t lidx = 0u, lmask = 0u; int mapped = 0;
+    const char *p = (strncmp(canonical_name, "model.layers.", 13u) == 0) ? (canonical_name + 13u)
+                  : ((strncmp(canonical_name, "layers.", 7u) == 0) ? (canonical_name + 7u) : NULL);
+    if (p && isdigit((unsigned char)*p)) {
+        while (isdigit((unsigned char)*p)) { lidx = lidx * 10u + (uint32_t)(*p - '0'); ++p; }
+        if (*p++ == '.') for (size_t i = 0u; i < sizeof(kl) / sizeof(kl[0]); ++i) if (strcmp(p, kl[i].k) == 0) { role = kl[i].r; lmask = kl[i].m; mapped = 1; break; }
+    } else for (size_t i = 0u; i < sizeof(kg) / sizeof(kg[0]); ++i) if (strcmp(canonical_name, kg[i].k) == 0) { role = kg[i].r; lmask = KONT_WLMASK_GLOBAL; mapped = 1; break; }
+    if (!mapped) return 0;
+    const kont_weight_binding_entry_t *e = kont_weight_binding_nth_match(kont_weight_binding_active_get(), role, lmask, is_st, attempt_k);
+    if (!e) return 0;
+    const char *pat = is_st ? e->st_pat : e->gguf_pat;
+    return (pat && pat[0] && kont_weight_binding_format2(pat, lidx, 0u, out_name, cap)) ? 1 : 0;
+}
+
+static const q4g_td_t *q4g_find_raw(const q4g_ctx_t *ctx, const char *name) {
     if (!ctx || !ctx->ht || !ctx->ht_cap || !name) return NULL;
     const uint32_t mask = ctx->ht_cap - 1u;
-    uint32_t pos = (uint32_t)(q4b_fnv1a(name) & (uint64_t)mask);
-    for (uint32_t p = 0u; p < ctx->ht_cap; ++p) {
+    for (uint32_t p = 0u, pos = (uint32_t)(q4b_fnv1a(name) & (uint64_t)mask); p < ctx->ht_cap; ++p, pos = (pos + 1u) & mask) {
         const uint32_t idx = ctx->ht[pos];
         if (idx == UINT32_MAX) return NULL;
         if (strcmp(ctx->ts[idx].name, name) == 0) return &ctx->ts[idx];
-        pos = (pos + 1u) & mask;
     }
     return NULL;
+}
+
+static const q4g_td_t *q4g_find(const q4g_ctx_t *ctx, const char *name) {
+    char wname[160];
+    if (kont_weight_binding_active_generation() > 0u && q4b_resolve_wbt_name(name, 0, wname, sizeof(wname), 0u)) {
+        uint32_t k = 0u;
+        do {
+            const q4g_td_t *td = q4g_find_raw(ctx, wname);
+            if (td) return td;
+        } while (q4b_resolve_wbt_name(name, 0, wname, sizeof(wname), ++k));
+        return NULL;
+    }
+    return q4g_find_raw(ctx, name);
 }
 
 static int32_t q4g_fill_weight(void *vctx, const char *name, float *dst, uint32_t rank, const uint32_t shape[3]) {
@@ -655,33 +720,26 @@ fail:
 
 /* ---- 6. End-to-End Main-Engine Self-Verifier (Safetensors + Q4_0 GGUF + MXFP4 GGUF) ---- */
 
-static int q4b_check_geom_and_mtp(const kont_model_t *m, const kont_qwen4_config_t *cfg,
-                                  const float *hid, int32_t root_tok, kont_dtype_t exp_dt, int chk_dt) {
-    if (!m || !m->qwen4_model || kont_model_state_kind(m) != (uint32_t)KONT_STATE_SSM_SNAPSHOT ||
-        kont_model_ssm_decoupled(m) != 1u || kont_model_n_routed_experts(m) != cfg->n_routed_experts ||
-        kont_model_has_mtp_head(m) != 1u || kont_model_kv_block_bytes(m) == 0u ||
+static int q4b_check_geom_and_mtp(const kont_model_t *m, const kont_qwen4_config_t *cfg, const float *hid, int32_t root_tok, kont_dtype_t exp_dt, int chk_dt) {
+    if (!m || !m->qwen4_model || kont_model_state_kind(m) != (uint32_t)KONT_STATE_SSM_SNAPSHOT || kont_model_ssm_decoupled(m) != 1u ||
+        kont_model_n_routed_experts(m) != cfg->n_routed_experts || kont_model_has_mtp_head(m) != 1u || kont_model_kv_block_bytes(m) == 0u ||
         kont_model_ssm_pool_slot_bytes(m) == 0u || (chk_dt && kont_model_weight_dtype(m) != (uint32_t)exp_dt)) return 0;
-    int32_t api_toks[4] = {0}, ref_toks[4] = {0}; uint32_t pref = 0u;
+    int32_t api_toks[4] = {0}, ref_toks[4] = {0}; uint32_t pref = 0u; int32_t exp_n = 0;
     const int32_t n_api = kont_model_mtp_propose_tokens(m, hid, root_tok, 4u, (int32_t)cfg->eos_id, api_toks);
     const int32_t n_ref = kont_qwen4_mtp_propose_f32(m->qwen4_model, hid, root_tok, -1, -1, 4u, ref_toks, &pref);
     if (n_ref != 4 || pref == 0u) return 0;
-    int32_t exp_n = 0;
-    for (int32_t i = 0; i < n_ref; ++i) { if (ref_toks[i] == (int32_t)cfg->eos_id) break; exp_n++; }
+    for (int32_t i = 0; i < n_ref && ref_toks[i] != (int32_t)cfg->eos_id; ++i) exp_n++;
     if (n_api != exp_n || (exp_n > 0 && memcmp(api_toks, ref_toks, (size_t)exp_n * sizeof(int32_t)) != 0)) return 0;
-    kont_qwen4_ple_strata_t *ps = kont_qwen4_model_ple_strata(m->qwen4_model);
-    kont_qwen4_ple_stats_t pst;
+    kont_qwen4_ple_strata_t *ps = kont_qwen4_model_ple_strata(m->qwen4_model); kont_qwen4_ple_stats_t pst;
     if (!ps) return 0;
-    kont_qwen4_ple_strata_get_stats(ps, &pst);
-    return (pst.cold_prefetches > 0ULL) ? 1 : 0;
+    kont_qwen4_ple_strata_get_stats(ps, &pst); return (pst.cold_prefetches > 0ULL) ? 1 : 0;
 }
 
-static int q4b_check_quant_gguf_fwd(const kont_model_t *m, const float *ref_logits,
-                                    const int32_t *toks, uint32_t n_toks, uint32_t V, float max_err) {
+static int q4b_check_quant_gguf_fwd(const kont_model_t *m, const float *ref_logits, const int32_t *toks, uint32_t n_toks, uint32_t V, float max_err) {
     uint32_t qt = 0u; uint64_t qb = 0ULL, f32b = 0ULL;
     kont_qwen4_model_quant_stats(m->qwen4_model, &qt, &qb, &f32b);
     if (qt == 0u || qb == 0ULL || f32b != 0ULL) return 0;
-    kont_qwen4_session_t *s1 = kont_qwen4_session_create(m->qwen4_model, 32u);
-    kont_qwen4_session_t *s2 = kont_qwen4_session_create(m->qwen4_model, 32u);
+    kont_qwen4_session_t *s1 = kont_qwen4_session_create(m->qwen4_model, 32u), *s2 = kont_qwen4_session_create(m->qwen4_model, 32u);
     float *l1 = (float *)malloc((size_t)V * sizeof(float)), *l2 = (float *)malloc((size_t)V * sizeof(float));
     int ok = (s1 && s2 && l1 && l2);
     for (uint32_t t = 0u; ok && t < n_toks; ++t) {
@@ -691,18 +749,11 @@ static int q4b_check_quant_gguf_fwd(const kont_model_t *m, const float *ref_logi
     }
     if (ok) {
         float worst = 0.0f;
-        for (uint32_t v = 0u; v < V; ++v) {
-            if (!isfinite(l1[v])) { ok = 0; break; }
-            const float diff = fabsf(l1[v] - ref_logits[v]);
-            if (diff > worst) worst = diff;
-        }
-        kont_qwen4_ple_strata_t *ps = kont_qwen4_model_ple_strata(m->qwen4_model);
-        kont_qwen4_ple_stats_t pst = {0};
-        if (worst > max_err || !ps) ok = 0;
-        else { kont_qwen4_ple_strata_get_stats(ps, &pst); if (pst.cold_reads == 0ULL) ok = 0; }
+        for (uint32_t v = 0u; v < V; ++v) { if (!isfinite(l1[v])) { ok = 0; break; } const float d = fabsf(l1[v] - ref_logits[v]); if (d > worst) worst = d; }
+        kont_qwen4_ple_strata_t *ps = kont_qwen4_model_ple_strata(m->qwen4_model); kont_qwen4_ple_stats_t pst = {0};
+        if (worst > max_err || !ps) ok = 0; else { kont_qwen4_ple_strata_get_stats(ps, &pst); if (pst.cold_reads == 0ULL) ok = 0; }
     }
-    free(l1); free(l2); kont_qwen4_session_destroy(s1); kont_qwen4_session_destroy(s2);
-    return ok;
+    free(l1); free(l2); kont_qwen4_session_destroy(s1); kont_qwen4_session_destroy(s2); return ok;
 }
 
 static void q4b_rm(const char *dir, const char *f) { char p[1024]; if (q4b_join(p, sizeof(p), dir, f)) (void)unlink(p); }
@@ -712,48 +763,29 @@ int32_t kont_verify_qwen4_moe_main_engine_0ulp(const char *tmp_dir) {
     const int created_root = (mkdir(tmp_dir, 0755) == 0);
     if (!created_root && errno != EEXIST) return 0;
     char d_st[1024], p_q4[1024], p_mx[1024];
-    if (!q4b_join(d_st, sizeof(d_st), tmp_dir, "qwen4_st") ||
-        !q4b_join(p_q4, sizeof(p_q4), tmp_dir, "qwen4_q4_0.gguf") ||
-        !q4b_join(p_mx, sizeof(p_mx), tmp_dir, "qwen4_mxfp4.gguf")) return 0;
-
-    const kont_qwen4_config_t cfg = {
-        4u, 64u, 4u, 32u, 1, 16u, 1234ULL, 4u, 2u, 32u, 16u,
-        4u, 4u, 32u, 8u, 1u, 0u, 2u, 4u, 32u, 4u,
-        8u, 2u, 64u, 64u, 128u, 127LL, 1e-6f, 1e7f, 1u, { 0u, 0u, 0u, 1u }
-    };
-    const uint64_t seed = 0x3D014E71ULL;
-    const int32_t toks[6] = { 3, 17, 42, 9, 65, 11 };
-
-    int ok = kont_qwen4_emit_synthetic_safetensors_dir(d_st, &cfg, seed) &&
-             kont_qwen4_emit_synthetic_gguf(p_q4, &cfg, KONT_DTYPE_Q4_0, seed) &&
-             kont_qwen4_emit_synthetic_gguf(p_mx, &cfg, KONT_DTYPE_MXFP4, seed);
+    if (!q4b_join(d_st, sizeof(d_st), tmp_dir, "qwen4_st") || !q4b_join(p_q4, sizeof(p_q4), tmp_dir, "qwen4_q4_0.gguf") || !q4b_join(p_mx, sizeof(p_mx), tmp_dir, "qwen4_mxfp4.gguf")) return 0;
+    const kont_qwen4_config_t cfg = { 4u, 64u, 4u, 32u, 1, 16u, 1234ULL, 4u, 2u, 32u, 16u, 4u, 4u, 32u, 8u, 1u, 0u, 2u, 4u, 32u, 4u, 8u, 2u, 64u, 64u, 128u, 127LL, 1e-6f, 1e7f, 1u, { 0u, 0u, 0u, 1u } };
+    const uint64_t seed = 0x3D014E71ULL; const int32_t toks[6] = { 3, 17, 42, 9, 65, 11 };
+    int ok = kont_qwen4_emit_synthetic_safetensors_dir(d_st, &cfg, seed) && kont_qwen4_emit_synthetic_gguf(p_q4, &cfg, KONT_DTYPE_Q4_0, seed) && kont_qwen4_emit_synthetic_gguf(p_mx, &cfg, KONT_DTYPE_MXFP4, seed);
     kont_qwen4_model_t *ref_m = ok ? kont_qwen4_model_create_synthetic(&cfg, seed) : NULL;
-    kont_model_t *m_st = ok ? kont_model_load(d_st, "auto", "auto", 16u) : NULL;
-    kont_model_t *m_q4 = ok ? kont_model_load(p_q4, "auto", "auto", 16u) : NULL;
-    kont_model_t *m_mx = ok ? kont_model_load(p_mx, "auto", "auto", 16u) : NULL;
+    kont_model_t *m_st = ok ? kont_model_load(d_st, "auto", "auto", 16u) : NULL, *m_q4 = ok ? kont_model_load(p_q4, "auto", "auto", 16u) : NULL, *m_mx = ok ? kont_model_load(p_mx, "auto", "auto", 16u) : NULL;
     if (!ref_m || !m_st || !m_q4 || !m_mx || !m_st->qwen4_model) ok = 0;
     float ref_h[64], st_h[64], ref_l[128], st_l[128]; int32_t last_tok = 0;
     if (ok) {
         kont_qwen4_session_t *rs = kont_qwen4_session_create(ref_m, 32u), *ss = kont_qwen4_session_create(m_st->qwen4_model, 32u);
         if (!rs || !ss) ok = 0;
         for (uint32_t t = 0u; ok && t < 6u; ++t) {
-            const int32_t rn = kont_qwen4_forward_step_f32(ref_m, rs, toks[t], ref_h, ref_l);
-            const int32_t sn = kont_qwen4_forward_step_f32(m_st->qwen4_model, ss, toks[t], st_h, st_l);
+            const int32_t rn = kont_qwen4_forward_step_f32(ref_m, rs, toks[t], ref_h, ref_l), sn = kont_qwen4_forward_step_f32(m_st->qwen4_model, ss, toks[t], st_h, st_l);
             if (rn < 0 || rn != sn || memcmp(ref_h, st_h, sizeof(ref_h)) || memcmp(ref_l, st_l, sizeof(ref_l))) ok = 0;
             last_tok = rn;
         }
         kont_qwen4_session_destroy(rs); kont_qwen4_session_destroy(ss);
     }
-    if (ok) {
-        ok = q4b_check_geom_and_mtp(m_st, &cfg, st_h, last_tok, KONT_DTYPE_F16, 0) &&
-             q4b_check_geom_and_mtp(m_q4, &cfg, ref_h, last_tok, KONT_DTYPE_Q4_0, 1) &&
-             q4b_check_geom_and_mtp(m_mx, &cfg, ref_h, last_tok, KONT_DTYPE_MXFP4, 1) &&
-             q4b_check_quant_gguf_fwd(m_q4, ref_l, toks, 6u, cfg.vocab_size, 2.0f) &&
-             q4b_check_quant_gguf_fwd(m_mx, ref_l, toks, 6u, cfg.vocab_size, 2.0f);
-    }
+    if (ok) ok = q4b_check_geom_and_mtp(m_st, &cfg, st_h, last_tok, KONT_DTYPE_F16, 0) && q4b_check_geom_and_mtp(m_q4, &cfg, ref_h, last_tok, KONT_DTYPE_Q4_0, 1) &&
+                 q4b_check_geom_and_mtp(m_mx, &cfg, ref_h, last_tok, KONT_DTYPE_MXFP4, 1) && q4b_check_quant_gguf_fwd(m_q4, ref_l, toks, 6u, cfg.vocab_size, 2.0f) &&
+                 q4b_check_quant_gguf_fwd(m_mx, ref_l, toks, 6u, cfg.vocab_size, 2.0f);
     kont_model_destroy(m_st); kont_model_destroy(m_q4); kont_model_destroy(m_mx); kont_qwen4_model_destroy(ref_m);
-    q4b_rm(d_st, "config.json"); q4b_rm(d_st, "model.safetensors.index.json");
-    q4b_rm(d_st, "model-00001-of-00002.safetensors"); q4b_rm(d_st, "model-00002-of-00002.safetensors");
+    q4b_rm(d_st, "config.json"); q4b_rm(d_st, "model.safetensors.index.json"); q4b_rm(d_st, "model-00001-of-00002.safetensors"); q4b_rm(d_st, "model-00002-of-00002.safetensors");
     (void)rmdir(d_st); (void)unlink(p_q4); (void)unlink(p_mx);
     if (created_root) (void)rmdir(tmp_dir);
     return ok ? 1 : 0;

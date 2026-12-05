@@ -75,7 +75,15 @@ typedef enum {
     KONT_PLAN_OP_LOOP_CROSS_PASS_MIX    = 21,
     KONT_PLAN_OP_LOOP_ANCHOR_SAVE       = 22, /* param0: 0=X->anchor, 1=X->m_prev, 2=m_prev->s_ref */
     KONT_PLAN_OP_LOOP_CD_HIDDEN         = 23, /* LoopCD-Hidden(omega, rms_match) on X & s_ref */
-    KONT_PLAN_OP_COUNT                  = 24
+    /* Model-blind Hyper-Connections, PLE, QSA & Super-CB fusion opcodes */
+    KONT_PLAN_OP_HC_PRE_MIX             = 24, /* param0: 0=attn_hc, 1=mlp_hc, 2=final_hc */
+    KONT_PLAN_OP_HC_POST_INJECT         = 25, /* param0: 0=attn, 1=mlp */
+    KONT_PLAN_OP_PLE_GATHER_PROJ        = 26, /* N-gram PLE gather + proj + 4-stream inject */
+    KONT_PLAN_OP_QSA_PREP_INDEX         = 27, /* QSA Q/K/V/Index-QK + norm + M-RoPE + index select */
+    KONT_PLAN_OP_QSA_SPARSE_ATTN        = 28, /* QSA sparse GQA attention + sigmoid gate + o_proj */
+    KONT_PLAN_OP_GDN_MOE_SUPER_RUN      = 29, /* param0: consecutive GDN+MoE layer run length */
+    KONT_PLAN_OP_QSA_POST_MOE_FUSED     = 30, /* Fused QSA sparse_attn + o_proj + HC post + MoE + HC post */
+    KONT_PLAN_OP_COUNT                  = 31
 } kont_plan_opcode_t;
 
 /* Per-instruction custody & fusion flags (bitmask in `kont_plan_op_t.flags`). */

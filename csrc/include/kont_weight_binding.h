@@ -27,7 +27,7 @@ extern "C" {
 
 #define KONT_WBT_MAGIC           0x4B574254u /* "KWBT" */
 #define KONT_WBT_VERSION         1u
-#define KONT_WBT_MAX_ENTRIES     96u
+#define KONT_WBT_MAX_ENTRIES     128u
 #define KONT_WBT_PAT_MAX         96u
 #define KONT_WBT_WIRE_ENTRY_SIZE 200u /* 8B header + 96B gguf_pat + 96B st_pat */
 
@@ -96,7 +96,28 @@ typedef enum {
     KONT_WROLE_MOE_SH_GATE     = 46u,
     KONT_WROLE_MOE_SH_UP       = 47u,
     KONT_WROLE_MOE_SH_DOWN     = 48u,
-    KONT_WROLE_COUNT           = 49u
+    /* 4-stream Hyper-Connections (HC) residual mixers */
+    KONT_WROLE_HC_ATTN_NORM    = 49u,
+    KONT_WROLE_HC_ATTN_DOWN    = 50u,
+    KONT_WROLE_HC_ATTN_UP      = 51u,
+    KONT_WROLE_HC_ATTN_INJECT  = 52u,
+    KONT_WROLE_HC_MLP_NORM     = 53u,
+    KONT_WROLE_HC_MLP_DOWN     = 54u,
+    KONT_WROLE_HC_MLP_UP       = 55u,
+    KONT_WROLE_HC_MLP_INJECT   = 56u,
+    KONT_WROLE_HC_FINAL_NORM   = 57u,
+    KONT_WROLE_HC_FINAL_DOWN   = 58u,
+    KONT_WROLE_HC_FINAL_UP     = 59u,
+    /* Query-Sparse Attention (QSA) 4-token compressed-key indexer */
+    KONT_WROLE_QSA_INDEX_QK    = 60u,
+    KONT_WROLE_QSA_INDEX_Q_LN  = 61u,
+    KONT_WROLE_QSA_INDEX_K_LN  = 62u,
+    /* Per-Layer Embedding (PLE) n-gram strata & projection */
+    KONT_WROLE_PLE_TABLE       = 63u,
+    KONT_WROLE_PLE_PROJ        = 64u,
+    /* Gated MoE shared-expert scalar gate */
+    KONT_WROLE_MOE_SH_GATE_SC  = 65u,
+    KONT_WROLE_COUNT           = 66u
 } kont_weight_role_id_t;
 
 /* Layer applicability filter attached to each binding entry. */
