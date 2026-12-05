@@ -21,7 +21,8 @@
 ;;; AOT True-SMP `dev/build-smp-serve.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
 
 (export (struct-out smp-worker-pool)
         create-smp-worker-pool
@@ -71,6 +72,8 @@
                (msg (make-vector 4 #f))
                (th (make-thread
                     (lambda ()
+                      ;; Keep persistent Gambit-SMP hot workers on P-cores (M4 / M3a).
+                      (silicon-pin-hot-p-core!)
                       (let loop ()
                         (let ((pkt (msg-channel-get rch)))
                           (when (vector? pkt)

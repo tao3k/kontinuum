@@ -13,6 +13,7 @@
 
 #include "kont_merkle_kv.h"
 #include "kont_silicon_concurrency.h"
+#include "kont_single_host_barrier.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -155,12 +156,23 @@ typedef struct {
     const uint64_t *in_4n;
     uint32_t        res_ok[KONT_OH_PAR_MAX_WORKERS];
     int32_t         res_fail[KONT_OH_PAR_MAX_WORKERS];
-    KONT_ALIGN_CACHELINE _Atomic uint32_t next_idx;
+    /* M4: Dekker zero-syscall adaptive spin-then-sleep barrier & dual L2 cursors. */
+    KONT_ALIGN_CACHELINE _Atomic uint64_t a_gen;
+    _Atomic uint32_t sleepers;
+    _Atomic uint32_t pending;
+    _Atomic uint32_t caller_sleeping;
     uint32_t        chunk;
+    KONT_ALIGN_CACHELINE _Atomic uint32_t c0_next;
+    uint32_t        c0_hi;
+    KONT_ALIGN_CACHELINE _Atomic uint32_t c1_next;
+    uint32_t        c1_hi;
     KONT_ALIGN_CACHELINE _Atomic uint64_t stat_dispatches;
     _Atomic uint64_t stat_claims;
     _Atomic uint64_t stat_helper_steals;
     _Atomic uint64_t stat_clamped_serial;
+    _Atomic uint64_t stat_zero_syscall_wakes;
+    _Atomic uint64_t stat_cond_wakes;
+    _Atomic uint64_t stat_remote_steals;
 } par_batch_pool_t;
 
 static par_batch_pool_t g_par = {
@@ -172,21 +184,42 @@ static par_batch_pool_t g_par = {
     .gen = 0ULL
 };
 
+/* Claim one chunk preferring the worker's OWN P-core L2 cluster first (`M4`). */
+static int32_t par_claim_chunk(uint32_t my_cluster, uint32_t ch,
+                               uint32_t *out_lo, uint32_t *out_hi, int32_t *out_remote) {
+    for (;;) {
+        uint32_t n0 = atomic_load_explicit(&g_par.c0_next, memory_order_relaxed);
+        uint32_t n1 = atomic_load_explicit(&g_par.c1_next, memory_order_relaxed);
+        uint32_t r0 = (n0 < g_par.c0_hi) ? (g_par.c0_hi - n0) : 0u;
+        uint32_t r1 = (n1 < g_par.c1_hi) ? (g_par.c1_hi - n1) : 0u;
+        int32_t pick = kont_m4_pick_cluster_cursor(my_cluster, r0, r1);
+        if (pick < 0) return 0;
+        _Atomic uint32_t *cur = (pick == 0) ? &g_par.c0_next : &g_par.c1_next;
+        uint32_t lim = (pick == 0) ? g_par.c0_hi : g_par.c1_hi;
+        uint32_t lo = atomic_fetch_add_explicit(cur, ch, memory_order_relaxed);
+        if (lo < lim) {
+            *out_lo = lo;
+            *out_hi = (lim - lo < ch) ? lim : (lo + ch);
+            *out_remote = ((uint32_t)pick != (my_cluster & 1u)) ? 1 : 0;
+            return 1;
+        }
+    }
+}
+
 static void par_exec_slice(uint32_t wid) {
-    const uint32_t cnt = g_par.count;
     const uint32_t ch = g_par.chunk;
+    const uint32_t my_c = kont_platform_l2_cluster_id(wid, KONT_PLATFORM_DEFAULT_P_CPUS_PER_L2) & 1u;
     uint64_t local_claims = 0ULL;
     uint64_t local_slots = 0ULL;
+    uint64_t remote_slots = 0ULL;
     if (g_par.op == PAR_OP_FILL_SEAL) {
         int32_t fail = 0;
-        for (;;) {
-            uint32_t lo = atomic_fetch_add_explicit(&g_par.next_idx, ch, memory_order_relaxed);
-            if (lo >= cnt) {
-                break;
-            }
-            uint32_t hi = (cnt - lo < ch) ? cnt : (lo + ch);
+        uint32_t lo = 0u, hi = 0u;
+        int32_t is_rem = 0;
+        while (par_claim_chunk(my_c, ch, &lo, &hi, &is_rem)) {
             ++local_claims;
             local_slots += (uint64_t)(hi - lo);
+            if (is_rem) remote_slots += (uint64_t)(hi - lo);
             for (uint32_t i = lo; i < hi; ++i) {
                 uint64_t ep = g_par.out_4n[4u * i];
                 uint32_t sl = (uint32_t)(g_par.out_4n[4u * i + 1u] >> 32);
@@ -205,14 +238,12 @@ static void par_exec_slice(uint32_t wid) {
         g_par.res_fail[wid] = fail;
     } else {
         uint32_t ok_n = 0u;
-        for (;;) {
-            uint32_t lo = atomic_fetch_add_explicit(&g_par.next_idx, ch, memory_order_relaxed);
-            if (lo >= cnt) {
-                break;
-            }
-            uint32_t hi = (cnt - lo < ch) ? cnt : (lo + ch);
+        uint32_t lo = 0u, hi = 0u;
+        int32_t is_rem = 0;
+        while (par_claim_chunk(my_c, ch, &lo, &hi, &is_rem)) {
             ++local_claims;
             local_slots += (uint64_t)(hi - lo);
+            if (is_rem) remote_slots += (uint64_t)(hi - lo);
             for (uint32_t i = lo; i < hi; ++i) {
                 uint64_t ep = g_par.in_4n[4u * i];
                 uint32_t sl = (uint32_t)(g_par.in_4n[4u * i + 1u] >> 32);
@@ -236,6 +267,9 @@ static void par_exec_slice(uint32_t wid) {
         if (wid > 0u) {
             atomic_fetch_add_explicit(&g_par.stat_helper_steals, local_slots, memory_order_relaxed);
         }
+        if (remote_slots > 0ULL) {
+            atomic_fetch_add_explicit(&g_par.stat_remote_steals, remote_slots, memory_order_relaxed);
+        }
     }
 }
 
@@ -245,20 +279,34 @@ static void *par_worker_main(void *arg) {
     (void)kont_silicon_apply_lane_qos(KONT_LANE_HOT_P_CORE);
     uint64_t seen_gen = 0ULL;
     for (;;) {
-        pthread_mutex_lock(&g_par.wake_mu);
-        while (g_par.gen == seen_gen) {
-            pthread_cond_wait(&g_par.wake_cv, &g_par.wake_mu);
+        uint64_t cur_g = atomic_load_explicit(&g_par.a_gen, memory_order_acquire);
+        uint32_t sp = 0u;
+        while (cur_g == seen_gen &&
+               kont_m4_should_continue_spin(sp, KONT_PLATFORM_BARRIER_SPIN_ITERS)) {
+            kont_platform_cpu_pause();
+            ++sp;
+            cur_g = atomic_load_explicit(&g_par.a_gen, memory_order_acquire);
         }
-        seen_gen = g_par.gen;
-        uint32_t active = g_par.active_workers;
-        pthread_mutex_unlock(&g_par.wake_mu);
-        if (wid < active) {
-            par_exec_slice(wid);
+        if (cur_g == seen_gen) {
             pthread_mutex_lock(&g_par.wake_mu);
-            if (--g_par.pending_helpers == 0u) {
-                pthread_cond_signal(&g_par.done_cv);
+            atomic_fetch_add_explicit(&g_par.sleepers, 1u, memory_order_seq_cst);
+            while ((cur_g = atomic_load_explicit(&g_par.a_gen, memory_order_seq_cst)) == seen_gen) {
+                pthread_cond_wait(&g_par.wake_cv, &g_par.wake_mu);
             }
+            atomic_fetch_sub_explicit(&g_par.sleepers, 1u, memory_order_relaxed);
             pthread_mutex_unlock(&g_par.wake_mu);
+        }
+        seen_gen = cur_g;
+        if (wid < g_par.active_workers) {
+            par_exec_slice(wid);
+            /* seq_cst Dekker completion signal: zero mutex when caller is spinning! */
+            if (atomic_fetch_sub_explicit(&g_par.pending, 1u, memory_order_seq_cst) == 1u) {
+                if (atomic_load_explicit(&g_par.caller_sleeping, memory_order_seq_cst) != 0u) {
+                    pthread_mutex_lock(&g_par.wake_mu);
+                    pthread_cond_signal(&g_par.done_cv);
+                    pthread_mutex_unlock(&g_par.wake_mu);
+                }
+            }
         }
     }
     return NULL;
@@ -287,24 +335,49 @@ static uint32_t par_ensure_workers_locked(uint32_t want_workers) {
 }
 
 static void par_dispatch_locked(uint32_t workers) {
-    /* Fine-grained atomic cursor chunk eliminates barrier straggler stalls! */
+    /* Partition across dual 4-P-core L2 clusters (intra-cluster-first stealing). */
     g_par.chunk = (g_par.count >= 64u) ? 2u : 1u;
-    atomic_store_explicit(&g_par.next_idx, 0u, memory_order_release);
-    atomic_fetch_add_explicit(&g_par.stat_dispatches, 1ULL, memory_order_relaxed);
-    pthread_mutex_lock(&g_par.wake_mu);
+    kont_m4_dual_cluster_t dc = kont_m4_partition_dual_cluster(
+        g_par.count, workers, KONT_PLATFORM_DEFAULT_P_CPUS_PER_L2);
+    g_par.c0_hi = dc.c0_hi;
+    g_par.c1_hi = dc.c1_hi;
+    atomic_store_explicit(&g_par.c0_next, dc.c0_lo, memory_order_relaxed);
+    atomic_store_explicit(&g_par.c1_next, dc.c1_lo, memory_order_relaxed);
     g_par.active_workers = workers;
-    g_par.pending_helpers = workers - 1u;
-    ++g_par.gen;
-    pthread_cond_broadcast(&g_par.wake_cv);
-    pthread_mutex_unlock(&g_par.wake_mu);
+    atomic_store_explicit(&g_par.pending, workers - 1u, memory_order_relaxed);
+    atomic_store_explicit(&g_par.caller_sleeping, 0u, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_par.stat_dispatches, 1ULL, memory_order_relaxed);
+
+    /* seq_cst Dekker wakeup: zero syscall when helpers are already spinning! */
+    uint64_t next_g = ++g_par.gen;
+    atomic_store_explicit(&g_par.a_gen, next_g, memory_order_seq_cst);
+    uint32_t slp = atomic_load_explicit(&g_par.sleepers, memory_order_seq_cst);
+    if (kont_m4_should_signal_cond(slp)) {
+        pthread_mutex_lock(&g_par.wake_mu);
+        pthread_cond_broadcast(&g_par.wake_cv);
+        pthread_mutex_unlock(&g_par.wake_mu);
+        atomic_fetch_add_explicit(&g_par.stat_cond_wakes, 1ULL, memory_order_relaxed);
+    } else {
+        atomic_fetch_add_explicit(&g_par.stat_zero_syscall_wakes, 1ULL, memory_order_relaxed);
+    }
 
     par_exec_slice(0u);
 
-    pthread_mutex_lock(&g_par.wake_mu);
-    while (g_par.pending_helpers > 0u) {
-        pthread_cond_wait(&g_par.done_cv, &g_par.wake_mu);
+    uint32_t sp = 0u;
+    while (atomic_load_explicit(&g_par.pending, memory_order_acquire) > 0u &&
+           kont_m4_should_continue_spin(sp, KONT_PLATFORM_BARRIER_SPIN_ITERS)) {
+        kont_platform_cpu_pause();
+        ++sp;
     }
-    pthread_mutex_unlock(&g_par.wake_mu);
+    if (atomic_load_explicit(&g_par.pending, memory_order_acquire) > 0u) {
+        pthread_mutex_lock(&g_par.wake_mu);
+        atomic_store_explicit(&g_par.caller_sleeping, 1u, memory_order_seq_cst);
+        while (atomic_load_explicit(&g_par.pending, memory_order_seq_cst) > 0u) {
+            pthread_cond_wait(&g_par.done_cv, &g_par.wake_mu);
+        }
+        atomic_store_explicit(&g_par.caller_sleeping, 0u, memory_order_relaxed);
+        pthread_mutex_unlock(&g_par.wake_mu);
+    }
 }
 
 int32_t kont_shm_ring_fill_seal_batch_par(kont_shm_ring_t *ring, uint32_t count,
@@ -418,6 +491,17 @@ int32_t kont_shm_par_pool_stats(uint64_t out4[4]) {
     out4[1] = atomic_load_explicit(&g_par.stat_claims, memory_order_acquire);
     out4[2] = atomic_load_explicit(&g_par.stat_helper_steals, memory_order_acquire);
     out4[3] = atomic_load_explicit(&g_par.stat_clamped_serial, memory_order_acquire);
+    return 1;
+}
+
+int32_t kont_shm_par_barrier_stats(uint64_t out4[4]) {
+    if (!out4) {
+        return 0;
+    }
+    out4[0] = atomic_load_explicit(&g_par.stat_zero_syscall_wakes, memory_order_acquire);
+    out4[1] = atomic_load_explicit(&g_par.stat_cond_wakes, memory_order_acquire);
+    out4[2] = atomic_load_explicit(&g_par.stat_remote_steals, memory_order_acquire);
+    out4[3] = atomic_load_explicit(&g_par.stat_dispatches, memory_order_acquire);
     return 1;
 }
 

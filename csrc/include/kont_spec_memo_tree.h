@@ -188,6 +188,15 @@ uint32_t kont_smt_graft_draft(kont_smt_index_t *idx, uint64_t model_digest,
                               uint32_t quant_mode, const uint32_t tail4[4],
                               uint32_t max_w, uint32_t *out_toks);
 
+/* M9a: Batched single-seqlock-bracket graft for `batch_size` (`1..256`)
+ * concurrent 4-token anchors `tails_4b[4 * b]` -> `out_toks[b * cap_w]` &
+ * `out_lens[b]`. Amortizes FFI crossing & ARM64 `ldar`/`dmb ishld` by `B`x.
+ * Returns total grafted tokens summed across the batch. */
+uint32_t kont_smt_graft_batch(kont_smt_index_t *idx, uint64_t model_digest,
+                              uint32_t quant_mode, const uint32_t *tails_4b,
+                              uint32_t batch_size, uint32_t max_w,
+                              uint32_t *out_toks, uint32_t *out_lens);
+
 /* Bi-temporal retraction: drops traces touching `dirty_mask` or `fact_kt > max_valid_kt`. */
 uint32_t kont_smt_retract_zones(kont_smt_index_t *idx, uint64_t dirty_mask, uint64_t max_valid_kt);
 

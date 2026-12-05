@@ -15,6 +15,7 @@
 
 #include "kont_spec_memo_tree.h"
 #include "kont_silicon_concurrency.h"
+#include "kont_single_host_barrier.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -389,4 +390,115 @@ int32_t kont_smt_stats(const kont_smt_index_t *idx, uint64_t out6[6]) {
     out6[4] = toks;
     out6[5] = atomic_load_explicit(&idx->retracted_traces, memory_order_relaxed);
     return 1;
+}
+
+uint32_t kont_smt_graft_batch(kont_smt_index_t *idx, uint64_t model_digest,
+                              uint32_t quant_mode, const uint32_t *tails_4b,
+                              uint32_t batch_size, uint32_t max_w,
+                              uint32_t *out_toks, uint32_t *out_lens) {
+    if (!idx || !tails_4b || !out_toks || !out_lens ||
+        batch_size == 0u || batch_size > KONT_M9_MAX_BATCH || max_w == 0u) {
+        return 0u;
+    }
+    uint32_t cap_w = kont_m9_clamp_batch_w(max_w);
+    uint32_t mask = idx->bucket_mask;
+    uint32_t cap_tr = idx->cap_traces;
+    uint32_t max_len = idx->max_trace_len;
+    kont_smt_stat_stripe_t *st = &idx->stripes[smt_my_stripe()];
+
+    for (uint32_t attempt = 0u; attempt < KONT_SMT_MAX_SEQ_RETRIES; ++attempt) {
+        uint64_t s0 = atomic_load_explicit(&idx->seq, memory_order_acquire);
+        if ((s0 & 1ULL) != 0ULL) {
+            smt_cpu_pause();
+            continue;
+        }
+        uint64_t dm = atomic_load_explicit(&idx->dirty_mask, memory_order_relaxed);
+        uint64_t mkt = atomic_load_explicit(&idx->max_valid_kt, memory_order_relaxed);
+        uint32_t tot_toks = 0u;
+        uint32_t tot_hits = 0u;
+
+        for (uint32_t item = 0u; item < batch_size; ++item) {
+            const uint32_t *tail4 = tails_4b + (size_t)item * 4u;
+            uint64_t ah = kont_smt_anchor_hash(model_digest, quant_mode, tail4);
+            uint32_t bi = (uint32_t)ah & mask;
+            uint32_t best_got = 0u;
+            uint64_t best_seq = 0ULL;
+            uint32_t best_sl = 0u;
+            uint32_t best_off = 0u;
+
+            for (uint32_t probe = 0u; probe < 2u; ++probe) {
+                const kont_smt_bucket_t *b = &idx->buckets[(bi + probe) & mask];
+                if (!atomic_load_explicit(&b->occupied, memory_order_relaxed) ||
+                    atomic_load_explicit(&b->hash, memory_order_relaxed) != ah) {
+                    continue;
+                }
+                uint32_t sl = atomic_load_explicit(&b->trace_slot, memory_order_relaxed);
+                uint32_t off = atomic_load_explicit(&b->offset, memory_order_relaxed);
+                uint64_t bsg = atomic_load_explicit(&b->seq_gen, memory_order_relaxed);
+                if (sl >= cap_tr || off < KONT_SMT_ANCHOR_K || off >= max_len) {
+                    continue;
+                }
+                const kont_smt_trace_hdr_t *h = &idx->hdrs[sl];
+                uint32_t hval = atomic_load_explicit(&h->valid, memory_order_relaxed);
+                uint64_t hsg = atomic_load_explicit(&h->seq_gen, memory_order_relaxed);
+                uint32_t hlen = atomic_load_explicit(&h->len, memory_order_relaxed);
+                if (!hval || hsg != bsg || hlen > max_len || off >= hlen) {
+                    continue;
+                }
+                uint64_t hmd = atomic_load_explicit(&h->model_digest, memory_order_relaxed);
+                uint32_t hqm = atomic_load_explicit(&h->quant_mode, memory_order_relaxed);
+                uint64_t hzm = atomic_load_explicit(&h->zone_mask, memory_order_relaxed);
+                uint64_t hkt = atomic_load_explicit(&h->fact_kt, memory_order_relaxed);
+                if (!kont_smt_trace_valid(hmd, hqm, hzm, hkt, model_digest, quant_mode, dm, mkt)) {
+                    continue;
+                }
+                const _Atomic uint32_t *tp = idx->tok_pool + (size_t)sl * (size_t)max_len;
+                const _Atomic uint32_t *anc = tp + (off - KONT_SMT_ANCHOR_K);
+                if (atomic_load_explicit(&anc[0], memory_order_relaxed) != tail4[0] ||
+                    atomic_load_explicit(&anc[1], memory_order_relaxed) != tail4[1] ||
+                    atomic_load_explicit(&anc[2], memory_order_relaxed) != tail4[2] ||
+                    atomic_load_explicit(&anc[3], memory_order_relaxed) != tail4[3]) {
+                    continue;
+                }
+                uint32_t avail = hlen - off;
+                uint32_t take = (avail < cap_w) ? avail : cap_w;
+                if (take > best_got || (take == best_got && hsg > best_seq)) {
+                    best_got = take;
+                    best_seq = hsg;
+                    best_sl = sl;
+                    best_off = off;
+                }
+            }
+            out_lens[item] = best_got;
+            if (best_got > 0u) {
+                uint32_t *dst = out_toks + (size_t)item * (size_t)cap_w;
+                const _Atomic uint32_t *src = idx->tok_pool + (size_t)best_sl * (size_t)max_len + best_off;
+                for (uint32_t k = 0u; k < best_got; ++k) {
+                    dst[k] = atomic_load_explicit(&src[k], memory_order_relaxed);
+                }
+                tot_toks += best_got;
+                ++tot_hits;
+            }
+        }
+        /* Single acquire fence validates ALL `batch_size` items atomically! */
+        atomic_thread_fence(memory_order_acquire);
+        uint64_t s1 = atomic_load_explicit(&idx->seq, memory_order_relaxed);
+        if (kont_m9_batch_seq_ok(s0, s1)) {
+            atomic_fetch_add_explicit(&st->lookups, (uint64_t)batch_size, memory_order_relaxed);
+            if (tot_hits > 0u) {
+                atomic_fetch_add_explicit(&st->hits, (uint64_t)tot_hits, memory_order_relaxed);
+                atomic_fetch_add_explicit(&st->tokens_grafted, (uint64_t)tot_toks, memory_order_relaxed);
+            }
+            if (attempt > 0u) {
+                atomic_fetch_add_explicit(&st->seq_retries, (uint64_t)attempt, memory_order_relaxed);
+            }
+            return tot_toks;
+        }
+        smt_cpu_pause();
+    }
+    /* Bounded wait-free cap exhausted -> fail-closed safe zero-token batch. */
+    memset(out_lens, 0, (size_t)batch_size * sizeof(uint32_t));
+    atomic_fetch_add_explicit(&st->lookups, (uint64_t)batch_size, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st->seq_retries, (uint64_t)KONT_SMT_MAX_SEQ_RETRIES, memory_order_relaxed);
+    return 0u;
 }

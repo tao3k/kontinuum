@@ -16,10 +16,12 @@
 // Authoritatively referenced in ADR-0076, ADR-0075 (closeout), and ADR-0073.
 // Grounds directly in machine-checked proofs (0 sorryAx, -DwarningAsError=true):
 //   - dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean (10/10)
-//   - dev/proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c (8/8 mutants)
+//   - dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean (10/10)
+//   - dev/proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c (0/127, 8/8 mutants)
+//   - dev/proofs/cbmc/single-host-barrier-and-batch-graft-c11/harness.c (8/8 mutants)
 //
-// Witnesses: 6 admitted + 8 rejected = 14 mechanized witnesses.
-// (Combined fabric + single-host total: 26 + 30 + 14 = 70 mechanized witnesses.)
+// Witnesses: 10 admitted + 14 rejected = 24 mechanized witnesses.
+// (Combined fabric + single-host total: 26 + 30 + 24 = 80 mechanized witnesses.)
 package KontinuumSingleHostSiliconConcurrencyProtocols {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
@@ -56,6 +58,35 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
              * `1=H17 SingleFlight > 2=H19 MemoGraft > 3=H14b/H20a PrefixRoute
              * (only when promptTokens >= 512) > 4=H15 BranchSteal (only when
              * victimQueueDepth >= 2) > 0=LocalExec`. */
+    }
+
+    requirement <'REQ-SHSC-5'> adaptiveSpinSleepZeroLostWakeup : 'KontinuumInvariant' {
+        doc /* Adaptive hybrid spin-then-sleep barriers (`M4`, `shm_batch_ops.c`)
+             * MUST cap spinning at `<= 4096` pause iterations before parking,
+             * skip condvar syscalls only when observed `sleepers == 0`, and
+             * ALWAYS signal when `sleepers > 0` after publishing `gen` (Dekker). */
+    }
+
+    requirement <'REQ-SHSC-6'> dualL2ClusterLocalFirstStealing : 'KontinuumInvariant' {
+        doc /* On dual-L2 P-core silicon (`M2 Pro`: 2x4 cores, 16 MiB L2 each),
+             * `M4` MUST partition `[0..count)` disjointly with zero gaps
+             * (`c0Hi == c1Lo`, sum == `count`), place `100%` in cluster 0 when
+             * `workers <= cpusPerL2`, and exhaust a worker's home L2 cluster
+             * before stealing across the inter-cluster fabric. */
+    }
+
+    requirement <'REQ-SHSC-7'> batchedSingleSeqlockGraft : 'KontinuumInvariant' {
+        doc /* Batched multi-anchor grafting (`M9a`, `kont_smt_graft_batch`) MUST
+             * read all `B` items inside one Boehm seqlock bracket `(s0, s1)`
+             * (`s0` even and `s0 == s1`), clamp each item to `<= 63` tokens,
+             * and amortize FFI + ARM64 barrier crossings by exact factor `B`. */
+    }
+
+    requirement <'REQ-SHSC-8'> nativeVmPageBytesNoCopyAndTripleOverlap : 'KontinuumInvariant' {
+        doc /* Zero-copy unified RAM `MTLBuffer(bytesNoCopy:)` rings (`M5a`) MUST
+             * enforce `byteLen > 0`, `addr % hwPageBytes == 0`, and
+             * `byteLen % hwPageBytes == 0` (`16,384 B` on Apple M-series);
+             * `M8` triple-overlap wave time MUST equal `max(gpu, pcore, ecore)`. */
     }
 
     // =========================================================================
@@ -145,6 +176,54 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             (((not (c.sfEligible and c.sfHit)) and (c.memoAvail > 0)) implies (c.selectedStage == 2)) and
             ((c.selectedStage == 3) implies ((c.promptTokens >= 512) and (c.peerMatchBlocks > 0))) and
             ((c.selectedStage == 4) implies (c.victimQueueDepth >= 2));
+    }
+
+    part def SpinBarrierClusterContract {
+        attribute spinCap : Integer;
+        attribute sleepersObserved : Integer;
+        attribute condSignaled : Boolean;
+        attribute totalCount : Integer;
+        attribute c0Hi : Integer;
+        attribute c1Lo : Integer;
+        attribute homeRem : Integer;
+        attribute pickedHome : Boolean;
+    }
+
+    calc def SpinBarrierClusterAdmitted {
+        in c : SpinBarrierClusterContract;
+        return ok : Boolean =
+            (c.spinCap <= 4096) and
+            ((c.sleepersObserved > 0) implies c.condSignaled) and
+            ((c.sleepersObserved == 0) implies (not c.condSignaled)) and
+            (c.c0Hi <= c.totalCount) and
+            (c.c1Lo == c.c0Hi) and
+            ((c.homeRem > 0) implies c.pickedHome);
+    }
+
+    part def BatchGraftAndNoCopyContract {
+        attribute batchSize : Integer;
+        attribute barrierCrossings : Integer;
+        attribute maxItemW : Integer;
+        attribute s0EvenAndMatch : Boolean;
+        attribute batchAccepted : Boolean;
+        attribute addr : Integer;
+        attribute byteLen : Integer;
+        attribute hwPageBytes : Integer;
+        attribute noCopyAdmitted : Boolean;
+    }
+
+    calc def BatchGraftAndNoCopyAdmitted {
+        in c : BatchGraftAndNoCopyContract;
+        return ok : Boolean =
+            (c.batchSize >= 1) and
+            (c.barrierCrossings <= c.batchSize) and
+            (c.maxItemW <= 63) and
+            (c.batchAccepted implies c.s0EvenAndMatch) and
+            (c.noCopyAdmitted implies (
+                (c.byteLen > 0) and
+                ((c.addr % c.hwPageBytes) == 0) and
+                ((c.byteLen % c.hwPageBytes) == 0)
+            ));
     }
 
     // =========================================================================
@@ -251,6 +330,81 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
         attribute :>> selectedStage = 2; // MUTANT_H22_INVERT_ORDER
     }
 
+    // Round 14 Witnesses (4 admitted + 6 rejected for REQ-SHSC-5..8)
+    part admittedZeroSyscallSpinWave : SpinBarrierClusterContract {
+        attribute :>> spinCap = 256; attribute :>> sleepersObserved = 0;
+        attribute :>> condSignaled = false; attribute :>> totalCount = 256;
+        attribute :>> c0Hi = 128; attribute :>> c1Lo = 128;
+        attribute :>> homeRem = 64; attribute :>> pickedHome = true;
+    }
+
+    part admittedDekkerWakeSleepingHelpers : SpinBarrierClusterContract {
+        attribute :>> spinCap = 256; attribute :>> sleepersObserved = 3;
+        attribute :>> condSignaled = true; attribute :>> totalCount = 64;
+        attribute :>> c0Hi = 64; attribute :>> c1Lo = 64;
+        attribute :>> homeRem = 0; attribute :>> pickedHome = false;
+    }
+
+    part admittedBatchGraft64And16kPage : BatchGraftAndNoCopyContract {
+        attribute :>> batchSize = 64; attribute :>> barrierCrossings = 1;
+        attribute :>> maxItemW = 63; attribute :>> s0EvenAndMatch = true;
+        attribute :>> batchAccepted = true; attribute :>> addr = 32768;
+        attribute :>> byteLen = 65536; attribute :>> hwPageBytes = 16384;
+        attribute :>> noCopyAdmitted = true;
+    }
+
+    part admittedUnalignedNoCopyRejected : BatchGraftAndNoCopyContract {
+        attribute :>> batchSize = 16; attribute :>> barrierCrossings = 1;
+        attribute :>> maxItemW = 32; attribute :>> s0EvenAndMatch = true;
+        attribute :>> batchAccepted = true; attribute :>> addr = 4096;
+        attribute :>> byteLen = 16384; attribute :>> hwPageBytes = 16384;
+        attribute :>> noCopyAdmitted = false;
+    }
+
+    part rejectedLostWakeupSkippedSignal : SpinBarrierClusterContract {
+        attribute :>> spinCap = 256; attribute :>> sleepersObserved = 2;
+        attribute :>> condSignaled = false; // MUTANT_M4_SKIP_WAKE_WHEN_SLEEPERS
+        attribute :>> totalCount = 256; attribute :>> c0Hi = 128; attribute :>> c1Lo = 128;
+        attribute :>> homeRem = 32; attribute :>> pickedHome = true;
+    }
+
+    part rejectedUnboundedSpinCap : SpinBarrierClusterContract {
+        attribute :>> spinCap = 8192; // > 4096 cap (MUTANT_M4_INFINITE_SPIN_OVER_CAP)
+        attribute :>> sleepersObserved = 0; attribute :>> condSignaled = false;
+        attribute :>> totalCount = 256; attribute :>> c0Hi = 128; attribute :>> c1Lo = 128;
+        attribute :>> homeRem = 32; attribute :>> pickedHome = true;
+    }
+
+    part rejectedClusterDroppedItem : SpinBarrierClusterContract {
+        attribute :>> spinCap = 256; attribute :>> sleepersObserved = 0;
+        attribute :>> condSignaled = false; attribute :>> totalCount = 256;
+        attribute :>> c0Hi = 128; attribute :>> c1Lo = 129; // MUTANT_M4_CLUSTER_DROP_ITEM
+        attribute :>> homeRem = 32; attribute :>> pickedHome = true;
+    }
+
+    part rejectedRemoteStealBeforeLocal : SpinBarrierClusterContract {
+        attribute :>> spinCap = 256; attribute :>> sleepersObserved = 0;
+        attribute :>> condSignaled = false; attribute :>> totalCount = 256;
+        attribute :>> c0Hi = 128; attribute :>> c1Lo = 128;
+        attribute :>> homeRem = 16; attribute :>> pickedHome = false; // MUTANT_M4_STEAL_REMOTE_BEFORE_LOCAL
+    }
+
+    part rejectedBatchTornSnapshot : BatchGraftAndNoCopyContract {
+        attribute :>> batchSize = 32; attribute :>> barrierCrossings = 1;
+        attribute :>> maxItemW = 63; attribute :>> s0EvenAndMatch = false;
+        attribute :>> batchAccepted = true; // MUTANT_M9_BATCH_ACCEPT_TORN_SEQ
+        attribute :>> addr = 16384; attribute :>> byteLen = 16384;
+        attribute :>> hwPageBytes = 16384; attribute :>> noCopyAdmitted = true;
+    }
+
+    part rejected4kUnalignedNoCopy : BatchGraftAndNoCopyContract {
+        attribute :>> batchSize = 16; attribute :>> barrierCrossings = 1;
+        attribute :>> maxItemW = 63; attribute :>> s0EvenAndMatch = true;
+        attribute :>> batchAccepted = true; attribute :>> addr = 4096;
+        attribute :>> byteLen = 16384; attribute :>> hwPageBytes = 16384;
+        attribute :>> noCopyAdmitted = true; // MUTANT_M5_ALLOW_UNALIGNED_4K_NOCOPY
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockCachelineAdmitted(admittedSeqlock128B) and
@@ -259,6 +413,10 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             SiliconLaneBudgetAdmitted(admittedM2ProBgECoreLane) and
             DraftCompactionAdmitted(admittedH21CompactedWave63) and
             RequestCascadeAdmitted(admittedH22SingleFlightWins) and
+            SpinBarrierClusterAdmitted(admittedZeroSyscallSpinWave) and
+            SpinBarrierClusterAdmitted(admittedDekkerWakeSleepingHelpers) and
+            BatchGraftAndNoCopyAdmitted(admittedBatchGraft64And16kPage) and
+            BatchGraftAndNoCopyAdmitted(admittedUnalignedNoCopyRejected) and
             not SeqlockCachelineAdmitted(rejectedSeqlockOddAccepted) and
             not SeqlockCachelineAdmitted(rejectedSeqlockTornSnapshot) and
             not SeqlockCachelineAdmitted(rejectedX86FalseSharing64B) and
@@ -266,6 +424,12 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             not SiliconLaneBudgetAdmitted(rejectedSmallWaveCrossesL2) and
             not SiliconLaneBudgetAdmitted(rejectedBgLaneStealsPCore) and
             not DraftCompactionAdmitted(rejectedH21WaveOver63) and
-            not RequestCascadeAdmitted(rejectedH22InvertedPrecedence);
+            not RequestCascadeAdmitted(rejectedH22InvertedPrecedence) and
+            not SpinBarrierClusterAdmitted(rejectedLostWakeupSkippedSignal) and
+            not SpinBarrierClusterAdmitted(rejectedUnboundedSpinCap) and
+            not SpinBarrierClusterAdmitted(rejectedClusterDroppedItem) and
+            not SpinBarrierClusterAdmitted(rejectedRemoteStealBeforeLocal) and
+            not BatchGraftAndNoCopyAdmitted(rejectedBatchTornSnapshot) and
+            not BatchGraftAndNoCopyAdmitted(rejected4kUnalignedNoCopy);
     }
 }

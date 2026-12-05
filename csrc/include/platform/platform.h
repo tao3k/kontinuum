@@ -47,4 +47,8 @@ static inline uint64_t kont_platform_align_up(uint64_t n, uint64_t align_pow2) {
     return (n + mask) & ~mask;
 }
 
+static inline uint32_t kont_platform_l2_cluster_id(uint32_t worker_id, uint32_t cpus_per_l2) {
+    return (cpus_per_l2 > 0u) ? (worker_id / cpus_per_l2) : 0u;
+}
+
 #endif /* KONT_PLATFORM_H */

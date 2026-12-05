@@ -29,6 +29,7 @@
 #define KONT_PLATFORM_DEFAULT_P_L1D_BYTES   65536ULL
 #define KONT_PLATFORM_DEFAULT_E_L1D_BYTES   0ULL
 #define KONT_PLATFORM_STAT_STRIPES          16u
+#define KONT_PLATFORM_BARRIER_SPIN_ITERS    128u
 
 static inline void kont_platform_cpu_pause(void) {
 #if defined(__CPROVER__)

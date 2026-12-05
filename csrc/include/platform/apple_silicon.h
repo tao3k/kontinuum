@@ -38,6 +38,10 @@
 /* Recommended reader telemetry stripe count (>= max M-series P+E core counts
  * for M1/M2/M3/M4 Pro/Max without power-of-2 modulo collision on <=16 cores). */
 #define KONT_PLATFORM_STAT_STRIPES          16u
+/* Adaptive bounded ARM64 `yield` spin count before parking on condvar (`M4`).
+ * Short enough (~3-8 us) to waste negligible energy while eliminating ~20-50 us
+ * Mach kernel wakeup traps across back-to-back single-host waves. */
+#define KONT_PLATFORM_BARRIER_SPIN_ITERS    256u
 
 /* ARM64 low-power spin-wait hint for bounded seqlock / CAS loops. */
 static inline void kont_platform_cpu_pause(void) {

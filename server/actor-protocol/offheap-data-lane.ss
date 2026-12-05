@@ -60,6 +60,8 @@
         close-spec-memo-index!
         spec-memo-record!
         spec-memo-graft!
+        spec-memo-graft-into!
+        spec-memo-graft-batch!
         spec-memo-retract!
         spec-memo-stats
         spec-memo-choose-draft-len
@@ -81,8 +83,15 @@
         silicon-apply-lane-qos!
         silicon-current-qos-class
         h21-compact-draft-raw!
+        h21-compact-into!
         h21-verify-compacted-count
-        h22-select-cascade-stage)
+        h22-select-cascade-stage
+        ;; M4/M5a/M8 zero-syscall barrier stats, dual L2 cluster & 16KiB bytesNoCopy
+        shm-par-barrier-stats
+        m4-partition-dual-cluster
+        m4-pick-cluster-cursor
+        m5-bytes-nocopy-eligible?
+        m8-triple-overlap-wave-ns)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -345,6 +354,26 @@
                     :fixnum))))
     (values got ov)))
 
+;; M6a: Zero-allocation single-fixnum return (eliminates Gambit 2-word `##values`
+;; tuple boxing that triggered 1 minor STW GC at t=8 / 400K calls in Round 13!).
+(def (spec-memo-graft-into! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
+                            tail4-u32 (max-w : :fixnum) out-u32) => :fixnum
+  (let ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+)))
+    (if (fx= mw 0) 0
+      (:- (c-kont-smt-graft (%assert-open-smt x) model-digest quant-mode tail4-u32 mw out-u32)
+          :fixnum))))
+
+;; M9a: Batched single-seqlock-bracket graft (`1..256` concurrent 4-token anchors
+;; in ONE FFI crossing & ONE ARM64 `ldar`/`dmb ishld` snapshot). Returns total tokens.
+(def (spec-memo-graft-batch! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
+                             tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
+                             out-toks-u32 out-lens-u32) => :fixnum
+  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
+    (:- (c-kont-smt-graft-batch (%assert-open-smt x) model-digest quant-mode
+                                tails-4b-u32 batch-size (fxmin max-w +smt-max-draft+)
+                                out-toks-u32 out-lens-u32)
+        :fixnum)))
+
 (def (spec-memo-retract! (x : spec-memo-index) dirty-mask
                          (max-valid-kt #xffffffffffffffff)) => :fixnum
   (:- (c-kont-smt-retract (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
@@ -436,3 +465,37 @@
                                        memo-avail prompt-tokens
                                        peer-match-blocks victim-queue-depth)
       :fixnum))
+
+;; M6a: Single-fixnum zero-`##values`-boxing compaction into caller buffers.
+(def (h21-compact-into! forced-u32 (nf : :fixnum) memo-u32 (nm : :fixnum)
+                        (max-w : :fixnum) out-wave-u32 meta4-u64) => :fixnum
+  (unless (fx= (c-kont-h21-compact-draft forced-u32 nf memo-u32 nm max-w out-wave-u32 meta4-u64) 1)
+    (error "kont_h21_compact_draft failed" nf nm max-w))
+  (:- (u64vector-ref meta4-u64 0) :fixnum))
+
+(def (shm-par-barrier-stats) => :list
+  (let ((out (make-u64vector 4 0)))
+    (c-kont-shm-par-barrier-stats out)
+    `((zero-syscall-wakes . ,(u64vector-ref out 0))
+      (cond-wakes . ,(u64vector-ref out 1))
+      (remote-steals . ,(u64vector-ref out 2))
+      (dispatches . ,(u64vector-ref out 3)))))
+
+(def (m4-partition-dual-cluster (count : :fixnum) (workers : :fixnum)
+                                (cpus-per-l2 : :fixnum := 4))
+  (let ((out (make-u32vector 4 0)))
+    (c-kont-m4-partition-dual-cluster count workers cpus-per-l2 out)
+    (values (:- (u32vector-ref out 0) :fixnum)
+            (:- (u32vector-ref out 1) :fixnum)
+            (:- (u32vector-ref out 2) :fixnum)
+            (:- (u32vector-ref out 3) :fixnum))))
+
+(def (m4-pick-cluster-cursor (my-cluster : :fixnum) (c0-rem : :fixnum)
+                             (c1-rem : :fixnum)) => :fixnum
+  (:- (c-kont-m4-pick-cluster-cursor my-cluster c0-rem c1-rem) :fixnum))
+
+(def (m5-bytes-nocopy-eligible? addr byte-len hw-page-bytes) => :boolean
+  (fx= (c-kont-m5-bytes-nocopy-eligible addr byte-len hw-page-bytes) 1))
+
+(def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
+  (c-kont-m8-triple-overlap-ns gpu-ns pcore-ns ecore-ns))
