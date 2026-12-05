@@ -1,8 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * ADR-0073 Phase 3A: Pure Portable POSIX C11 Substrate for `Qwen/Qwen4-35B-A3B`
- * (`qwen4_moe`, verified checkpoint SHA 849378c8).
+ * Model-blind portable POSIX C11 primitives: 4-stream Hyper-Connections (HC),
+ * zero-centered RMSNorm, Per-Layer Embedding (PLE) Zipf hot/cold strata, and
+ * Query-Sparse Attention (QSA) 4-token compressed-key causal indexer.
  */
 
 #if defined(__APPLE__)
