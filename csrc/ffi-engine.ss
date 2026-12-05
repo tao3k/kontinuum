@@ -18,6 +18,7 @@
         c-kont-tok-encode-vector
         c-kont-tok-decode-piece
         c-kont-tok-decode-piece-u8
+        c-kont-tok-decode-piece-into-u8
         c-kont-utf8-complete-prefix-len
         c-kont-utf8-decode-slice)
 

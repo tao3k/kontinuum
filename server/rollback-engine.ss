@@ -48,6 +48,7 @@
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
     (kv-disk-await-req-persists! r.id)
+    (kv-disk-discard-prefetched-prefix! r.id)
     (server-credit-release-req! s r.id)
     (cleanup-req-mode-state! r.id)
     (release-external-draft-req! r.id)

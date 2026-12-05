@@ -37,6 +37,10 @@
         scheduler-fastpath-record-shadow-drain!
         scheduler-fastpath-record-cold-dfa-ws!
         scheduler-fastpath-record-host-us!
+        scheduler-fastpath-record-decode-host-us!
+        scheduler-fastpath-record-plain-fast!
+        scheduler-fastpath-record-dag-skip!
+        scheduler-fastpath-record-tuner-skip!
         scheduler-fastpath-reset!
         scheduler-fastpath-metrics)
 
@@ -78,7 +82,7 @@
             (make-%server-credit-state
               lg
               (make-concurrent-table 128 equal? equal?-hash)
-              (make-concurrent-table 128 eq? eq?-hash)
+              (new-eq-concurrent-table 128)
               (make-fx-counter 0)
               (make-fx-counter 0)
               (make-fx-counter 0)
@@ -254,6 +258,11 @@
 (def %sched-fp-cold-dfa-ws  (make-fx-counter 0))
 (def %sched-fp-host-us      (make-fx-counter 0))
 (def %sched-fp-host-steps   (make-fx-counter 0))
+(def %sched-fp-dec-us       (make-fx-counter 0))
+(def %sched-fp-dec-steps    (make-fx-counter 0))
+(def %sched-fp-plain-fast   (make-fx-counter 0))
+(def %sched-fp-dag-skip     (make-fx-counter 0))
+(def %sched-fp-tuner-skip   (make-fx-counter 0))
 
 (def (scheduler-fastpath-record-mutex! (skipped? : :boolean)) => :void
   (fx-counter-add! (if skipped? %sched-fp-q-skipped %sched-fp-q-taken) 1)
@@ -276,6 +285,23 @@
   (fx-counter-add! %sched-fp-host-steps 1)
   (void))
 
+(def (scheduler-fastpath-record-decode-host-us! (us : :fixnum)) => :void
+  (fx-counter-add! %sched-fp-dec-us (fxmax 0 us))
+  (fx-counter-add! %sched-fp-dec-steps 1)
+  (void))
+
+(def (scheduler-fastpath-record-plain-fast!) => :void
+  (fx-counter-add! %sched-fp-plain-fast 1)
+  (void))
+
+(def (scheduler-fastpath-record-dag-skip!) => :void
+  (fx-counter-add! %sched-fp-dag-skip 1)
+  (void))
+
+(def (scheduler-fastpath-record-tuner-skip!) => :void
+  (fx-counter-add! %sched-fp-tuner-skip 1)
+  (void))
+
 (def (scheduler-fastpath-reset!) => :void
   (fx-counter-set! %sched-fp-q-skipped 0)
   (fx-counter-set! %sched-fp-q-taken 0)
@@ -285,18 +311,32 @@
   (fx-counter-set! %sched-fp-cold-dfa-ws 0)
   (fx-counter-set! %sched-fp-host-us 0)
   (fx-counter-set! %sched-fp-host-steps 0)
+  (fx-counter-set! %sched-fp-dec-us 0)
+  (fx-counter-set! %sched-fp-dec-steps 0)
+  (fx-counter-set! %sched-fp-plain-fast 0)
+  (fx-counter-set! %sched-fp-dag-skip 0)
+  (fx-counter-set! %sched-fp-tuner-skip 0)
   (void))
 
 (def (scheduler-fastpath-metrics)
-  (let* ((us (fx-counter-ref %sched-fp-host-us))
-         (st (fx-counter-ref %sched-fp-host-steps))
-         (avg (if (fx> st 0) (/ (exact->inexact us) (exact->inexact st)) 0.0)))
+  (let* ((us  (fx-counter-ref %sched-fp-host-us))
+         (st  (fx-counter-ref %sched-fp-host-steps))
+         (dus (fx-counter-ref %sched-fp-dec-us))
+         (dst (fx-counter-ref %sched-fp-dec-steps))
+         (avg  (if (fx> st 0) (/ (exact->inexact us) (exact->inexact st)) 0.0))
+         (davg (if (fx> dst 0) (/ (exact->inexact dus) (exact->inexact dst)) 0.0)))
     (hash ("q_mutex_skipped" (fx-counter-ref %sched-fp-q-skipped))
           ("q_mutex_taken" (fx-counter-ref %sched-fp-q-taken))
           ("sweeps_skipped" (fx-counter-ref %sched-fp-sweep-skip))
           ("sweeps_run" (fx-counter-ref %sched-fp-sweep-run))
           ("shadow_ingress_drained" (fx-counter-ref %sched-fp-shadow-drain))
           ("cold_dfa_ws_waves" (fx-counter-ref %sched-fp-cold-dfa-ws))
+          ("plain_decode_fast_waves" (fx-counter-ref %sched-fp-plain-fast))
+          ("dag_sync_skipped" (fx-counter-ref %sched-fp-dag-skip))
+          ("tuner_ticks_skipped" (fx-counter-ref %sched-fp-tuner-skip))
           ("host_step_us_total" us)
           ("host_step_count" st)
-          ("avg_host_step_us" avg))))
+          ("avg_host_step_us" avg)
+          ("decode_host_us_total" dus)
+          ("decode_host_step_count" dst)
+          ("avg_decode_host_step_us" davg))))

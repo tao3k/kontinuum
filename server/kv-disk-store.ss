@@ -26,6 +26,11 @@
         kv-disk-drain-completed-snaps!
         kv-disk-await-req-persists!
         kv-disk-drain-all-persists!
+        kv-disk-prefetch-prefix-async!
+        kv-disk-take-prefetched-prefix!
+        kv-disk-discard-prefetched-prefix!
+        kv-disk-drain-all-prefetches!
+        kv-disk-prefetch-pending-reqs!
         kv-disk-restore-prefix!
         kv-disk-pin-cartridge!
         kv-disk-hydrate-cartridge!
@@ -63,6 +68,16 @@
 (def *disk-async-released* (make-atomic-fxbox 0))
 (def *disk-async-bg-us*    (make-atomic-fxbox 0))
 (def *disk-async-wait-us*  (make-atomic-fxbox 0))
+;; Zero-bubble async Tier-3 NVMe prefix hydrate prefetch (Lane B, lock-free CAS `kont_slab_alloc`).
+;; Entry vector: `#(comp done-b claimed-b res-box req-id)`.
+(def *disk-hydrate-ct*     (make-concurrent-table 128 equal? equal?-hash))
+(def *disk-all-hydrates*   (make-lf-queue))
+(def *disk-hyd-sub*        (make-atomic-fxbox 0))
+(def *disk-hyd-zero-wt*    (make-atomic-fxbox 0))
+(def *disk-hyd-waited*     (make-atomic-fxbox 0))
+(def *disk-hyd-discarded*  (make-atomic-fxbox 0))
+(def *disk-hyd-bg-us*      (make-atomic-fxbox 0))
+(def *disk-hyd-wait-us*    (make-atomic-fxbox 0))
 
 (def (record-disk-cartridge-hit! (tokens : :fixnum))
   => :void
@@ -97,6 +112,12 @@
   (atomic-fxbox-set! *disk-async-released* 0 (memory-order release))
   (atomic-fxbox-set! *disk-async-bg-us* 0 (memory-order release))
   (atomic-fxbox-set! *disk-async-wait-us* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-sub* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-zero-wt* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-waited* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-discarded* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-bg-us* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-hyd-wait-us* 0 (memory-order release))
   (set! *disk-restore-ms* 0.0)
   (void))
 
@@ -144,6 +165,7 @@
 (def (shutdown-kv-disk-store!)
   => :void
   (kv-disk-drain-all-persists!)
+  (kv-disk-drain-all-prefetches!)
   (when *disk-store*
     (c-kont-disk-store-destroy *disk-store*)
     (set! *disk-store* #f)
@@ -385,6 +407,146 @@
   (kv-disk-drain-completed-snaps!)
   (void))
 
+;; Launch non-blocking Tier-3 NVMe prefix hydration onto Lane B while GPU executes
+;; active waves (`kont_slab_alloc` is C11 lock-free CAS). Exact one-shot ownership
+;; via `claimed-b` (`0 -> 1` swap) guarantees zero double-free and zero slab leaks.
+(def (kv-disk-prefetch-prefix-async! (req-id : :string)
+                                     (arena : :foreign)
+                                     (max-blocks : :fixnum)
+                                     (pvec : :vector)
+                                     (n-tokens : :fixnum)
+                                     (scope-key : :string))
+  => :boolean
+  (let* ((ds *disk-store*)
+         (eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
+    (if (or (not ds) *disk-ssm-decoupled?*
+            (fx<= max-blocks 0)
+            (fx< eff-n *disk-tokens-per-block*)
+            (fx= (c-kont-disk-store-entry-count ds) 0)
+            (concurrent-table-ref *disk-hydrate-ct* req-id #f))
+      #f
+      (let* ((u32 (%pvec->u32vector pvec eff-n))
+             (dom (%full-domain-key scope-key))
+             (done-b (make-atomic-fxbox 0))
+             (claimed-b (make-atomic-fxbox 0))
+             (res-box (box (cons #f 0)))
+             (comp (make-completion 'kont-disk-hydrate-async))
+             (rec (vector comp done-b claimed-b res-box req-id)))
+        (concurrent-table-set! *disk-hydrate-ct* req-id rec)
+        (lf-queue-enqueue! *disk-all-hydrates* rec)
+        (atomic-fxbox-fetch-add! *disk-hyd-sub* 1 (memory-order relaxed))
+        (smp-exec-io-submit!
+          'tier3-hydrate
+          (lambda ()
+            (let ((t0 (now-s)))
+              (dynamic-wind void
+                (lambda ()
+                  (let-values (((seq loaded)
+                                (smp-parallel-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
+                    (set-box! res-box (cons seq loaded))
+                    loaded))
+                (lambda ()
+                  (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
+                    (atomic-fxbox-fetch-add! *disk-hyd-bg-us* (fxmax 0 us) (memory-order relaxed)))
+                  (atomic-fxbox-set! done-b 1 (memory-order release))))))
+          comp)
+        #t))))
+
+;; Claim a prefetched Tier-3 prefix once (`(values seq loaded wait-ms kind)`).
+;; `kind` is `'none`, `'zero-wait` (0 ms GPU stall!), or `'partial-wait`.
+(def (kv-disk-take-prefetched-prefix! (req-id : :string))
+  (let ((raw (concurrent-table-ref *disk-hydrate-ct* req-id #f)))
+    (if (not (vector? raw))
+      (values #f 0 0.0 'none)
+      (let* ((rec (:- raw :vector))
+             (claimed-b (vector-ref rec 2)))
+        (if (not (fx= (atomic-fxbox-swap! claimed-b 1 (memory-order acquire-release)) 0))
+          (values #f 0 0.0 'none)
+          (let ((comp (:- (vector-ref rec 0) Completion))
+                (done-b (vector-ref rec 1))
+                (res-box (vector-ref rec 3)))
+            (concurrent-table-delete! *disk-hydrate-ct* req-id)
+            (let-values (((ms kind)
+                          (if (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
+                            (begin
+                              (atomic-fxbox-fetch-add! *disk-hyd-zero-wt* 1 (memory-order relaxed))
+                              (values 0.0 'zero-wait))
+                            (let ((t0 (now-s)))
+                              (with-catch void (lambda () (completion-wait! comp)))
+                              (let* ((dt (* (- (now-s) t0) 1000.0))
+                                     (us (inexact->exact (round (* dt 1000.0)))))
+                                (atomic-fxbox-fetch-add! *disk-hyd-wait-us* (fxmax 0 us) (memory-order relaxed))
+                                (atomic-fxbox-fetch-add! *disk-hyd-waited* 1 (memory-order relaxed))
+                                (values dt 'partial-wait))))))
+              (let* ((pr (unbox res-box))
+                     (seq (car pr))
+                     (loaded (:- (cdr pr) :fixnum)))
+                (set-box! res-box (cons #f 0))
+                (when (and seq (fx> loaded 0))
+                  (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
+                  (set! *disk-restore-ms* (+ *disk-restore-ms* ms)))
+                (values seq loaded ms kind)))))))))
+
+(def (%release-unclaimed-hydrate-rec! (rec : :vector)) => :void
+  (let ((claimed-b (vector-ref rec 2)))
+    (when (fx= (atomic-fxbox-swap! claimed-b 1 (memory-order acquire-release)) 0)
+      (let ((comp (:- (vector-ref rec 0) Completion))
+            (done-b (vector-ref rec 1))
+            (res-box (vector-ref rec 3))
+            (rid (vector-ref rec 4)))
+        (when (string? rid)
+          (concurrent-table-delete! *disk-hydrate-ct* (:- rid :string)))
+        (unless (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
+          (with-catch void (lambda () (completion-wait! comp))))
+        (let ((seq (car (unbox res-box))))
+          (set-box! res-box (cons #f 0))
+          (when seq
+            (c-kont-seq-release-all seq)
+            (atomic-fxbox-fetch-add! *disk-hyd-discarded* 1 (memory-order relaxed))))))))
+
+;; Immediately release an unused speculative prefetch (e.g. HBM hit, cancel, or timeout).
+(def (kv-disk-discard-prefetched-prefix! (req-id : :string)) => :void
+  (let ((raw (concurrent-table-ref *disk-hydrate-ct* req-id #f)))
+    (when (vector? raw)
+      (%release-unclaimed-hydrate-rec! (:- raw :vector))))
+  (void))
+
+;; Shutdown barrier: awaits & releases all unclaimed speculative Tier-3 hydrates (`0` leaks!).
+(def (kv-disk-drain-all-prefetches!) => :void
+  (let lp ()
+    (let-values (((ok? raw) (lf-queue-try-dequeue! *disk-all-hydrates*)))
+      (when ok?
+        (when (vector? raw) (%release-unclaimed-hydrate-rec! (:- raw :vector)))
+        (lp))))
+  (void))
+
+;; Shadow-window helper: kick Lane-B async Tier-3 hydrate for queued requests (at most 2/wave)
+;; only when generous free arena headroom exists (> 25% arena free).
+(def (kv-disk-prefetch-pending-reqs! (st : server-state) (scope-key-fn : :procedure)) => :fixnum
+  (let ((ds *disk-store*))
+    (if (or (not ds) *disk-ssm-decoupled?*
+            (fx= (c-kont-disk-store-entry-count ds) 0))
+      0
+      (using (s st :- server-state)
+        (let ((pend s.pending-reqs))
+          (if (null? pend)
+            0
+            (let* ((tpb (fxmax 1 s.tokens-per-block))
+                   (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
+                   (free-blks (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))))
+                   (min-headroom (fxmax 4 (fxquotient s.arena-blocks 4))))
+              (if (fx< free-blks min-headroom)
+                0
+                (let lp ((xs pend) (kicked 0))
+                  (if (or (null? xs) (fx>= kicked 2))
+                    kicked
+                    (using (r (car xs) :- gen-req)
+                      (if (and (not r.disable-sharing?) (fx> r.plen tpb)
+                               (kv-disk-prefetch-prefix-async!
+                                 r.id s.arena max-blks r.pvec r.plen (scope-key-fn r.gov)))
+                        (lp (cdr xs) (fx+ kicked 1))
+                        (lp (cdr xs) kicked)))))))))))))
+
 (def (kv-disk-restore-prefix! (arena : :foreign)
                               (max-blocks : :fixnum)
                               (pvec : :vector)
@@ -478,6 +640,12 @@
             ("async_snaps_released" 0)
             ("async_persist_bg_ms" 0.0)
             ("async_persist_wait_ms" 0.0)
+            ("async_hydrates_submitted" 0)
+            ("async_hydrates_zero_wait" 0)
+            ("async_hydrates_partial_wait" 0)
+            ("async_hydrates_discarded" 0)
+            ("async_hydrate_bg_ms" 0.0)
+            ("async_hydrate_wait_ms" 0.0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
             ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
@@ -503,4 +671,10 @@
             ("async_snaps_released" (atomic-fxbox-ref *disk-async-released* (memory-order acquire)))
             ("async_persist_bg_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-async-bg-us* (memory-order acquire))) 1000.0))
             ("async_persist_wait_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-async-wait-us* (memory-order acquire))) 1000.0))
+            ("async_hydrates_submitted" (atomic-fxbox-ref *disk-hyd-sub* (memory-order acquire)))
+            ("async_hydrates_zero_wait" (atomic-fxbox-ref *disk-hyd-zero-wt* (memory-order acquire)))
+            ("async_hydrates_partial_wait" (atomic-fxbox-ref *disk-hyd-waited* (memory-order acquire)))
+            ("async_hydrates_discarded" (atomic-fxbox-ref *disk-hyd-discarded* (memory-order acquire)))
+            ("async_hydrate_bg_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-hyd-bg-us* (memory-order acquire))) 1000.0))
+            ("async_hydrate_wait_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-hyd-wait-us* (memory-order acquire))) 1000.0))
             ("restore_ms_total" *disk-restore-ms*)))))

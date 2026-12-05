@@ -12,9 +12,16 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
+        :tao3k/kontinuum/server/scheduler-credit
+        :tao3k/kontinuum/server/dual-slot-pipeline
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/moe-strata-cache
         :tao3k/kontinuum/server/online-profile-tuner
@@ -27,6 +34,8 @@
         compute-idle-coalesce-wait-s
         scheduler-governor-and-preemption-tick!
         scheduler-order-pending-requests
+        scheduler-sweep-dropped-active!
+        scheduler-exec-plain-decode-wave!
         scheduler-apply-decode-result!)
 
 ;;; Stage XX: Target burst size for bounded idle-wakeup micro-coalescing.
@@ -58,30 +67,40 @@
     (if (> remaining-s 0.008) 0.008 remaining-s)
     0.0))
 
-(def (scheduler-governor-and-preemption-tick! (st : server-state) (active : :list))
+(def %last-tuner-tick-ms   0)
+(def %last-tuner-active-n -1)
+
+(def (scheduler-governor-and-preemption-tick! (st : server-state) (active : :list)
+                                              (now-opt : :integer := -1))
   => :list
   (using (s st :- server-state)
-    (when (fx> (memory-governor-budget-mb) 0)
-      ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
-      ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting
-      ;; under tight 4.5 GB caps (explicit /v1/sessions/clear & shutdown still clear it).
-      (memory-governor-tick! s active (now-ms)
-        (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
-    ;; Stage XI-A: Closed-loop POO Online Self-Tuning + Live SRFI-226 Hard-Watermark Preemption.
-    (let ((plvl (memory-governor-pressure-code)))
-      (online-profile-tuner-tick! s active (now-ms) (has-active-vm-programs? s))
-      (cond
-       ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
-        (preempt-low-priority-reqs-on-pressure! active plvl))
-       ((and (fx< plvl 2) (fx> (online-tuner-preempted-count) 0))
-        (resume-preempted-reqs-if-headroom! active plvl))
-       ((and (null? active) (fx< plvl 3) (fx> (online-tuner-preempted-count) 0)
-             (not (server-shutting-down?)))
-        ;; Forward-progress anchor guarantee: once the active anchor finishes under
-        ;; sustained non-critical `hard` pressure (plvl=2), resume 1 suspended request
-        ;; so it completes and releases its pinned KV/SSM slabs (no |active|=0 deadlock).
-        (resume-preempted-reqs-if-headroom! active 1 1))
-       (else active)))))
+    (let ((now (if (>= now-opt 0) now-opt (now-ms))))
+      (when (fx> (memory-governor-budget-mb) 0)
+        ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
+        ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting.
+        (memory-governor-tick! s active now
+          (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
+      ;; Throttle online POO tuner patch derivation to 50 ms cadence during steady
+      ;; `normal/soft` (`plvl < 2`) waves with unchanged batch size; immediate on `hard >= 2`.
+      (let* ((plvl (memory-governor-pressure-code))
+             (n-act (length active)))
+        (if (or (fx>= plvl 2)
+                (not (fx= n-act %last-tuner-active-n))
+                (>= (- now %last-tuner-tick-ms) 50))
+          (begin
+            (set! %last-tuner-tick-ms now)
+            (set! %last-tuner-active-n n-act)
+            (online-profile-tuner-tick! s active now (has-active-vm-programs? s)))
+          (scheduler-fastpath-record-tuner-skip!))
+        (cond
+         ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
+          (preempt-low-priority-reqs-on-pressure! active plvl))
+         ((and (fx< plvl 2) (fx> (online-tuner-preempted-count) 0))
+          (resume-preempted-reqs-if-headroom! active plvl))
+         ((and (null? active) (fx< plvl 3) (fx> (online-tuner-preempted-count) 0)
+               (not (server-shutting-down?)))
+          (resume-preempted-reqs-if-headroom! active 1 1))
+         (else active))))))
 
 (def (scheduler-order-pending-requests (st : server-state) (now : :integer))
   => :list
@@ -253,3 +272,83 @@
             (finish-req! s r 'length)
             (remove-eq r active))
            (else active))))))))
+
+;;; Cold-path sweep invoked only when the zero-alloc pre-scan detects a cancel,
+;;; timeout, or mid-flight fact invalidation. Returns `(values survivors n-act has-fanout? has-need-pf? has-sf-wait?)`.
+(def (scheduler-sweep-dropped-active! (st : server-state) (active : :list) (now-ms-val : :integer))
+  (using (s st :- server-state)
+    (let ((survivors '()) (n-act 0) (has-fanout? #f) (has-need-pf? #f) (has-sf-wait? #f))
+      (for-each
+        (lambda ((r :- gen-req))
+          (let ((dl r.deadline-ms))
+            (cond
+             ((req-cancelled-now? r) (finish-req! s r 'cancelled))
+             ((and dl (>= now-ms-val dl)) (finish-req! s r 'timeout))
+             (else
+              (let ((inv (req-consume-fact-invalidation! r)) (oom? #f))
+                (when (and inv r.contract)
+                  (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
+                  (if (and r.ckpt-saved?
+                           (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
+                    (unless (trigger-plan-rollback! s r inv) (set! oom? #t))
+                    (begin (fact-store-unbind-req! s.facts r.id)
+                           (apply-repair-constraints! s r inv))))
+                (if oom?
+                  (finish-req! s r 'oom)
+                  (begin
+                    (set! n-act (fx+ n-act 1))
+                    (when r.fanout (set! has-fanout? #t))
+                    (when (fx< r.prefill-pos r.plen) (set! has-need-pf? #t))
+                    (when (req-single-flight-waiting? r) (set! has-sf-wait? #t))
+                    (set! survivors (cons r survivors)))))))))
+        active)
+      (values (reverse survivors) n-act has-fanout? has-need-pf? has-sf-wait?))))
+
+;;; Zero-alloc steady-state plain-decode GPU wave executor (overlaps ingress drain
+;;; and Lane-B Tier-3 NVMe prefix hydrate prefetch inside the active GPU shadow window).
+;;; Returns `(values next-active dc-ms)`.
+(def (scheduler-exec-plain-decode-wave! (st : server-state) ds-pipe
+                                        (active : :list) (wlen : :fixnum) (eos : :fixnum))
+  (using (s st :- server-state)
+    (c-kont-batch-reset s.bctx)
+    (let push-lp ((xs active :- :list))
+      (when (pair? xs)
+        (using (r (car xs) :- gen-req)
+          (c-kont-batch-push-unmasked s.bctx r.seq (fx+ r.plen r.decode-step -1) r.last-tok))
+        (push-lp (cdr xs))))
+    (dual-slot-live-begin! ds-pipe 1)
+    (dual-slot-live-exec! ds-pipe 1 #f)
+    (with-catch
+      (lambda (e) (dual-slot-live-abort! ds-pipe 1) (raise e))
+      (lambda ()
+        (let* ((t-sub (now-s))
+               (ticket (c-kont-engine-batch-submit-async
+                         s.engine s.bctx s.deterministic-gemm 1)))
+          (when ticket
+            (when (server-ingress-pending? s)
+              (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+            (when (pair? s.pending-reqs)
+              (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
+          (let* ((ran (if ticket (await-engine-ticket-coop! s ticket s.bctx) 0))
+                 (dc-ms (* (- (now-s) t-sub) 1000.0))
+                 (next-act active))
+            (dual-slot-live-retire! ds-pipe 1)
+            (live-pareto-kdt-observe-wave! wlen (inexact->exact (round (* dc-ms 1000.0))))
+            (if (not (fx= ran wlen))
+              (for-each
+                (lambda ((r :- gen-req))
+                  (set! next-act (remove-eq r next-act))
+                  (finish-req! s r 'oom))
+                active)
+              (begin
+                (record-plain-wave-feedback! wlen dc-ms #t)
+                (let apply-lp ((idx 0 :- :fixnum) (xs active :- :list))
+                  (when (pair? xs)
+                    (let ((r (car xs))
+                          (nt (c-kont-batch-result-token s.bctx idx)))
+                      (set! next-act
+                            (scheduler-apply-decode-result!
+                              s r idx nt #f dc-ms #f eos next-act)))
+                    (apply-lp (fx+ idx 1) (cdr xs))))))
+            (scheduler-fastpath-record-plain-fast!)
+            (values next-act dc-ms)))))))

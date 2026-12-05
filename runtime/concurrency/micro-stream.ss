@@ -67,8 +67,21 @@
 (def (%wsd-pop! dq) (ws-deque-try-pop! dq))
 (def (%wsd-steal! dq) (ws-deque-try-steal! dq))
 
+;; GC-stable lock-free hash for `eq?` sidecar `ConcurrentTable`s:
+;; Avoids Gambit's weak `object->serial-number` table (`eq?-hash`), which can
+;; both acquire the global serial-number mutex on every hot scheduler lookup and
+;; reassign serial numbers across GC cycles on movable structs. Immediate fixnums
+;; and interned symbols remain fully sharded; singleton state structs (`server-state`,
+;; `cluster-state`) compare via wait-free `##eq?` in bucket 0 (~2 ns).
+(def (%stable-eq-hash k)
+  => :fixnum
+  (cond
+   ((fixnum? k) (fxand (:- k :fixnum) #x7fffffff))
+   ((symbol? k) (fxand (:- (equal?-hash k) :fixnum) #x7fffffff))
+   (else 0)))
+
 (def (new-eq-concurrent-table (min-buckets : :fixnum := 64))
-  (make-concurrent-table min-buckets eq? eq?-hash))
+  (make-concurrent-table min-buckets eq? %stable-eq-hash))
 (def (eq-ct-ref ct key)
   (concurrent-table-ref ct key #f))
 (def (eq-ct-get-or-create! ct key ctor)

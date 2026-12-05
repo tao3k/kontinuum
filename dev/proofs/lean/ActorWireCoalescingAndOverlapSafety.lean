@@ -345,10 +345,277 @@ theorem cow_topic_snapshot_linearizable_no_miss
   simp only [hne, ↓reduceIte]
   omega
 
+/-! ## 5. Bit-31 Zero-Serde Raw Binary KV-Slab Framing Disjointness & Round-Trip -/
+
+def wireRawFlag : Nat := 2 ^ 31
+
+structure TaggedFrame where
+  isRaw   : Bool
+  payload : List Nat
+  deriving DecidableEq, Repr
+
+def encodeTaggedHeader (f : TaggedFrame) : Nat :=
+  if f.isRaw then wireRawFlag + f.payload.length else f.payload.length
+
+def coalesceTaggedBatch : List TaggedFrame → List Nat
+  | [] => []
+  | f :: rest => encodeTaggedHeader f :: (f.payload ++ coalesceTaggedBatch rest)
+
+def parseTaggedStream : Nat → List Nat → Option (List TaggedFrame)
+  | 0, [] => some []
+  | 0, _ :: _ => none
+  | _ + 1, [] => some []
+  | fuel + 1, hdr :: rest =>
+      let isRaw := decide (hdr ≥ wireRawFlag)
+      let len := if isRaw then hdr - wireRawFlag else hdr
+      if len ≤ rest.length then
+        match parseTaggedStream fuel (rest.drop len) with
+        | some tl => some ({ isRaw := isRaw, payload := rest.take len } :: tl)
+        | none => none
+      else
+        none
+
+/-- Theorem 5: Bit-31 (`0x80000000`) strictly separates `:std/actor` envelope
+    headers (`len < 2^31`) from zero-serde raw binary KV-slab headers
+    (`2^31 + len`), and every mixed coalesced batch round-trips FIFO identically
+    (`server/actor-protocol/wire-frame-codec.ss`). -/
+theorem tagged_frame_envelope_raw_disjoint_and_roundtrip
+    (fs : List TaggedFrame)
+    (hbound : ∀ f ∈ fs, f.payload.length < wireRawFlag) :
+    (∀ e r, e.isRaw = false → r.isRaw = true → e.payload.length < wireRawFlag →
+      encodeTaggedHeader e ≠ encodeTaggedHeader r) ∧
+    parseTaggedStream fs.length (coalesceTaggedBatch fs) = some fs := by
+  constructor
+  · intro e r he hr hlt
+    simp only [encodeTaggedHeader, he, hr, ↓reduceIte, Bool.false_eq_true]
+    omega
+  · induction fs with
+    | nil => rfl
+    | cons f rest ih =>
+        have hf : f.payload.length < wireRawFlag := hbound f (by simp)
+        have hrest : ∀ g ∈ rest, g.payload.length < wireRawFlag :=
+          fun g hg => hbound g (by simp [hg])
+        have hcb : coalesceTaggedBatch (f :: rest) =
+            encodeTaggedHeader f :: (f.payload ++ coalesceTaggedBatch rest) := rfl
+        rw [hcb]
+        simp only [List.length_cons, parseTaggedStream]
+        cases hraw : f.isRaw with
+        | false =>
+            have hhdr : encodeTaggedHeader f = f.payload.length := by
+              simp [encodeTaggedHeader, hraw]
+            have hflag : decide (f.payload.length ≥ wireRawFlag) = false := by
+              simp only [ge_iff_le, decide_eq_false_iff_not]; omega
+            have hle : f.payload.length ≤ (f.payload ++ coalesceTaggedBatch rest).length := by
+              simp
+            simp only [hhdr, hflag, Bool.false_eq_true, ↓reduceIte, hle,
+              List.drop_left, List.take_left, ih hrest]
+            cases f with
+            | mk r p =>
+                simp only at hraw
+                subst hraw
+                rfl
+        | true =>
+            have hhdr : encodeTaggedHeader f = wireRawFlag + f.payload.length := by
+              simp [encodeTaggedHeader, hraw]
+            have hflag : decide (wireRawFlag + f.payload.length ≥ wireRawFlag) = true := by
+              simp only [ge_iff_le, decide_eq_true_eq]; omega
+            have hsub : wireRawFlag + f.payload.length - wireRawFlag = f.payload.length := by
+              omega
+            have hle : f.payload.length ≤ (f.payload ++ coalesceTaggedBatch rest).length := by
+              simp
+            simp only [hhdr, hflag, ↓reduceIte, hsub, hle,
+              List.drop_left, List.take_left, ih hrest]
+            cases f with
+            | mk r p =>
+                simp only at hraw
+                subst hraw
+                rfl
+
+/-! ## 6. Symmetric 64 KiB Buffered RX Reader Chunk-Split Equivalence -/
+
+structure RxBufState where
+  buf    : List Nat
+  chunks : List (List Nat)
+  deriving DecidableEq, Repr
+
+def RxBufState.flat (s : RxBufState) : List Nat :=
+  s.buf ++ s.chunks.flatten
+
+def rxBufReadExactAux (n : Nat) (buf : List Nat) : List (List Nat) → Option (List Nat × RxBufState)
+  | [] =>
+      if n ≤ buf.length then
+        some (buf.take n, { buf := buf.drop n, chunks := [] })
+      else
+        none
+  | c :: cs =>
+      if n ≤ buf.length then
+        some (buf.take n, { buf := buf.drop n, chunks := c :: cs })
+      else
+        rxBufReadExactAux n (buf ++ c) cs
+
+def rxBufReadExact (n : Nat) (s : RxBufState) : Option (List Nat × RxBufState) :=
+  rxBufReadExactAux n s.buf s.chunks
+
+/-- Theorem 6: Arbitrary TLS `Reader-read` chunk boundaries buffered through
+    `rx-buf-reader` produce the exact same prefix and unconsumed suffix as
+    unbuffered exact-byte reads (`n ≤ flat.length → some (take n flat, s')`
+    with `s'.flat = drop n flat`, and `n > flat.length → none`). -/
+theorem rx_buffered_chunk_split_invariant (n : Nat) (s : RxBufState) :
+    (n ≤ s.flat.length →
+      ∃ s', rxBufReadExact n s = some (s.flat.take n, s') ∧ s'.flat = s.flat.drop n) ∧
+    (n > s.flat.length → rxBufReadExact n s = none) := by
+  cases s with
+  | mk buf chunks =>
+      induction chunks generalizing buf with
+      | nil =>
+          constructor
+          · intro hle
+            have hle' : n ≤ buf.length := by simpa [RxBufState.flat] using hle
+            refine ⟨{ buf := buf.drop n, chunks := [] }, ?_, ?_⟩
+            · simp [rxBufReadExact, rxBufReadExactAux, hle', RxBufState.flat]
+            · simp [RxBufState.flat]
+          · intro hgt
+            have hgt' : ¬ (n ≤ buf.length) := by
+              simp only [RxBufState.flat, List.flatten_nil, List.append_nil] at hgt; omega
+            simp [rxBufReadExact, rxBufReadExactAux, hgt']
+      | cons c cs ih =>
+          by_cases hfit : n ≤ buf.length
+          · constructor
+            · intro _
+              refine ⟨{ buf := buf.drop n, chunks := c :: cs }, ?_, ?_⟩
+              · simp [rxBufReadExact, rxBufReadExactAux, hfit, RxBufState.flat,
+                      List.take_append_of_le_length hfit]
+              · simp [RxBufState.flat, List.drop_append_of_le_length hfit]
+            · intro hgt
+              simp only [RxBufState.flat, List.length_append] at hgt
+              omega
+          · have hflat : ({ buf := buf ++ c, chunks := cs } : RxBufState).flat =
+                ({ buf := buf, chunks := c :: cs } : RxBufState).flat := by
+              simp [RxBufState.flat, List.flatten_cons, List.append_assoc]
+            have hstep : rxBufReadExact n { buf := buf, chunks := c :: cs } =
+                rxBufReadExact n { buf := buf ++ c, chunks := cs } := by
+              simp [rxBufReadExact, rxBufReadExactAux, hfit]
+            rw [hstep, ← hflat]
+            exact ih (buf ++ c)
+
+/-! ## 7. One-Shot Atomic-Claim Async Tier-3 NVMe Hydrate Slab Conservation -/
+
+structure AsyncHydrateState where
+  workerDone    : Bool
+  produced      : Nat   -- 0 or 1 hydrated `kont_seq_t*` written before completion-post
+  claimed       : Bool  -- atomic `claimed-b`: 0 -> 1 one-shot swap
+  ownedByAdmit  : Nat   -- transferred to `admit-req!` via `kv-disk-take-prefetched-prefix!`
+  freedCount    : Nat   -- released via `c-kont-seq-release-all`
+  doubleFrees   : Nat
+  deriving DecidableEq, Repr
+
+def initHydrateState : AsyncHydrateState :=
+  { workerDone := false, produced := 0, claimed := false,
+    ownedByAdmit := 0, freedCount := 0, doubleFrees := 0 }
+
+def AsyncHydrateState.safe (h : AsyncHydrateState) : Prop :=
+  h.produced ≤ 1 ∧
+  h.doubleFrees = 0 ∧
+  (h.workerDone = false → h.claimed = false ∧ h.produced = 0 ∧ h.ownedByAdmit = 0 ∧ h.freedCount = 0) ∧
+  (h.claimed = false → h.ownedByAdmit = 0 ∧ h.freedCount = 0) ∧
+  (h.workerDone = true ∧ h.claimed = true → h.ownedByAdmit + h.freedCount = h.produced)
+
+inductive HydrateOp where
+  | workerFinish (hit : Bool)
+  | consumerTake       -- awaits `workerDone`, then CAS `claimed: false -> true`
+  | consumerDiscard    -- awaits `workerDone`, then CAS `claimed: false -> true` & releases
+  | shutdownDrain      -- identical one-shot CAS + release barrier
+  deriving DecidableEq, Repr
+
+def stepHydrate (h : AsyncHydrateState) (op : HydrateOp) : AsyncHydrateState :=
+  match op with
+  | .workerFinish hit =>
+      if h.workerDone then h
+      else { h with workerDone := true, produced := if hit then 1 else 0 }
+  | .consumerTake =>
+      if h.workerDone && !h.claimed then
+        { h with claimed := true, ownedByAdmit := h.ownedByAdmit + h.produced }
+      else h
+  | .consumerDiscard =>
+      if h.workerDone && !h.claimed then
+        { h with claimed := true, freedCount := h.freedCount + h.produced }
+      else h
+  | .shutdownDrain =>
+      if h.workerDone && !h.claimed then
+        { h with claimed := true, freedCount := h.freedCount + h.produced }
+      else h
+
+def runHydrateOps (ops : List HydrateOp) : AsyncHydrateState :=
+  ops.foldl stepHydrate initHydrateState
+
+private theorem stepHydrate_preserves_safe (h : AsyncHydrateState) (op : HydrateOp)
+    (hs : h.safe) : (stepHydrate h op).safe := by
+  have hs0 := hs
+  rcases hs with ⟨hp, hdf, hnd, hnc, _hdone⟩
+  cases op with
+  | workerFinish hit =>
+      cases hwd : h.workerDone with
+      | false =>
+          have ⟨hcl, _hp0, ho0, hf0⟩ := hnd hwd
+          cases hit <;> simp [stepHydrate, AsyncHydrateState.safe, hwd, hcl, hdf, ho0, hf0]
+      | true =>
+          simpa [stepHydrate, hwd] using hs0
+  | consumerTake =>
+      cases hwd : h.workerDone <;> cases hcl : h.claimed
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · have ⟨ho0, hf0⟩ := hnc hcl
+        simp [stepHydrate, AsyncHydrateState.safe, hwd, hcl, hp, hdf, ho0, hf0]
+      · simpa [stepHydrate, hwd, hcl] using hs0
+  | consumerDiscard =>
+      cases hwd : h.workerDone <;> cases hcl : h.claimed
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · have ⟨ho0, hf0⟩ := hnc hcl
+        simp [stepHydrate, AsyncHydrateState.safe, hwd, hcl, hp, hdf, ho0, hf0]
+      · simpa [stepHydrate, hwd, hcl] using hs0
+  | shutdownDrain =>
+      cases hwd : h.workerDone <;> cases hcl : h.claimed
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · simpa [stepHydrate, hwd, hcl] using hs0
+      · have ⟨ho0, hf0⟩ := hnc hcl
+        simp [stepHydrate, AsyncHydrateState.safe, hwd, hcl, hp, hdf, ho0, hf0]
+      · simpa [stepHydrate, hwd, hcl] using hs0
+
+/-- Theorem 7: Across every interleaving of Lane-B hydrate completion,
+    `admit-req!` take, cancellation discard, and `shutdownDrain`, the one-shot
+    atomic `claimed-b` (`0 -> 1`) swap guarantees zero double-frees, at most one
+    owner, and exact `ownedByAdmit + freedCount = produced` conservation once
+    drained (`server/kv-disk-store.ss`). -/
+theorem async_hydrate_oneshot_claim_no_leak_no_double_free
+    (ops : List HydrateOp) (hit : Bool) :
+    let h1 := runHydrateOps ops
+    let h2 := stepHydrate (stepHydrate h1 (.workerFinish hit)) .shutdownDrain
+    h1.safe ∧ h2.safe ∧ h2.doubleFrees = 0 ∧
+    h2.ownedByAdmit + h2.freedCount = h2.produced := by
+  have hinit : initHydrateState.safe := by
+    simp [initHydrateState, AsyncHydrateState.safe]
+  have hgen : ∀ (st : AsyncHydrateState) (os : List HydrateOp),
+      st.safe → (os.foldl stepHydrate st).safe := by
+    intro st os hst
+    induction os generalizing st with
+    | nil => exact hst
+    | cons o rest ih => exact ih _ (stepHydrate_preserves_safe st o hst)
+  have hs1 : (runHydrateOps ops).safe := hgen initHydrateState ops hinit
+  have hs1' := stepHydrate_preserves_safe _ (.workerFinish hit) hs1
+  have hs2 := stepHydrate_preserves_safe _ .shutdownDrain hs1'
+  refine ⟨hs1, hs2, hs2.2.1, ?_⟩
+  apply hs2.2.2.2.2
+  cases hwd : (runHydrateOps ops).workerDone <;> cases hcl : (runHydrateOps ops).claimed <;>
+    simp [stepHydrate, hwd, hcl]
+
 #print axioms tx_coalescing_roundtrip_fifo
 #print axioms tx_coalescing_split_homomorphism
 #print axioms dekker_wake_no_lost_wakeup
 #print axioms async_cow_persist_conserves_slabs_and_no_uaf
 #print axioms cow_topic_snapshot_linearizable_no_miss
+#print axioms tagged_frame_envelope_raw_disjoint_and_roundtrip
+#print axioms rx_buffered_chunk_split_invariant
+#print axioms async_hydrate_oneshot_claim_no_leak_no_double_free
 
 end Kontinuum.Actor.WireCoalescingAndOverlap

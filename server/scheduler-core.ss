@@ -19,7 +19,9 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/scheduler-credit
+        :tao3k/kontinuum/server/self-spec-core
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/memory-governor
@@ -60,7 +62,15 @@
           (_init-cred  (server-credit-ensure! s))
           (moe-tick 0)
           (next-sweep-ms 0)
-          (eos (c-kont-tok-eos-id s.tok)))
+          (prev-regime #f)
+          (regime-stable 0)
+          (eos (c-kont-tok-eos-id s.tok))
+          (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+          (n-layers (c-kont-model-n-layers s.model))
+          (vocab-size (c-kont-model-vocab-size s.model))
+          (has-async-pipe? (fx> (c-kont-engine-supports-async-pipeline s.engine) 0))
+          (loop-passes (c-kont-model-loop-passes s.model))
+          (pf-chunk-blks (fxquotient s.prefill-chunk (fxmax 1 s.tokens-per-block))))
       (dynamic-wind
         void
         (lambda ()
@@ -68,30 +78,27 @@
             (default-continuation-registry)
             (lambda ()
           (let loop ()
-        ;; Release any completed Lane-B async Tier-3 COW snapshots strictly single-owner (O(1) no-op if empty).
         (kv-disk-drain-completed-snaps!)
-        ;; 0. Reclaim idle decoupled-SSM GPU tail slots `[high..bound)`, `spec_ssm_ring`,
-        ;;    and zero-retention `looped_coda_ssm_buf` once each burst drains to idle —
-        ;;    EVEN when `%sb-cache` keeps slot 0 warm (`ssm_live_slots >= 1`).
         (if (pair? active)
           (begin
             (set! reclaimed-since-active? #f)
             (set! coalesced-this-idle? #f))
           (when (not reclaimed-since-active?)
-            (when (fx= (c-kont-model-ssm-decoupled s.model) 1)
+            (when ssm-decoupled?
               (c-kont-engine-reclaim-idle-gpu-mem s.engine)
               (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
               (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0)))
             (when moe-tbl
               (moe-strata-live-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
             (set! reclaimed-since-active? #t)))
-        (let ((step-t0-s (now-s))
-              (step-gpu-ms 0.0))
-        (set! active (scheduler-governor-and-preemption-tick! s active))
-        ;; 1. Admit pending requests: ZERO-MUTEX wait-free steady-state fast path when
-        ;;    a wave is active and no ingress, exclusive, VM quantum, sweep, or shutdown arrived!
-        (let* ((now-adm (now-ms))
-               (sweep-due? (>= now-adm next-sweep-ms))
+        (let* ((step-t0-s (now-s))
+               (now-step-ms (inexact->exact (floor (* step-t0-s 1000.0))))
+               (step-gpu-ms 0.0)
+               (step-pf-ms 0.0)
+               (pure-dec-wave? #f))
+        (set! active (scheduler-governor-and-preemption-tick! s active now-step-ms))
+        ;; 1. Admit pending requests: ZERO-MUTEX wait-free steady-state fast path.
+        (let* ((sweep-due? (>= now-step-ms next-sweep-ms))
                (skip-q-lock?
                 (and (pair? active)
                      (null? s.pending-reqs)
@@ -129,12 +136,13 @@
                   (mutex-lock! s.q-mutex))
                 (server-ingress-set-sleeping! s #f)
                 (set! step-t0-s (now-s))
+                (set! now-step-ms (inexact->exact (floor (* step-t0-s 1000.0))))
                 (drain-server-ingress! s))
               ;; Bounded pure-condvar idle-wakeup micro-coalescing (<= 8 ms, zero `thread-sleep!`)
               (when (and (not coalesced-this-idle?)
                          (null? active)
                          (pair? s.pending-reqs)
-                         (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                         ssm-decoupled?
                          (not (has-scheduler-exclusive? s))
                          (not (has-scheduler-wave-quantum? s))
                          (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
@@ -232,7 +240,7 @@
                            ((fx< (length active) s.max-batch)
                             (let* ((ssm-ok?
                                     (if (and (pair? active)
-                                             (fx= (c-kont-model-ssm-decoupled s.model) 1))
+                                             ssm-decoupled?)
                                       (let ((hr (memory-governor-hard-headroom-mb)))
                                         (if (not hr)
                                           #t
@@ -282,61 +290,81 @@
                  (not (has-scheduler-wave-quantum? s))
                  (not (has-active-vm-programs? s)))
           (begin
+            (kv-disk-drain-all-prefetches!)
             (kv-disk-drain-all-persists!)
             (atomic-fxbox-set! s.active-reqs 0 (memory-order release))
             (void))
           (begin
+        ;; 2. Single-pass ZERO-ALLOC active sweep: checks cancel/timeout/fact-invalidation
+        ;;    and classifies whether the entire wave qualifies for plain-decode fast path.
+        (let ((any-dropped? #f)
+              (has-fanout? #f)
+              (has-need-pf? #f)
+              (has-sf-wait? #f)
+              (all-plain-dec? (and (pair? active)
+                                   (not moe-tbl)
+                                   (not (server-shutting-down?))
+                                   (not (self-spec-enabled?))
+                                   (fx<= loop-passes 1)
+                                   (fx<= (memory-governor-rolling-cold-layers) 0)))
+              (n-act 0))
+          (let chk-lp ((xs active :- :list))
+            (when (pair? xs)
+              (using (r (car xs) :- gen-req)
+                (let ((dl r.deadline-ms))
+                  (if (or (req-cancelled-now? r)
+                          (and dl (>= now-step-ms dl))
+                          (fx> (atomic-fxbox-ref r.fact-inv-flag (memory-order acquire)) 0))
+                    (begin (set! any-dropped? #t) (set! all-plain-dec? #f))
+                    (begin
+                      (set! n-act (fx+ n-act 1))
+                      (when r.fanout (set! has-fanout? #t))
+                      (when (fx< r.prefill-pos r.plen) (set! has-need-pf? #t))
+                      (when (req-single-flight-waiting? r) (set! has-sf-wait? #t))
+                      (when (and all-plain-dec?
+                                 (not (and r.seq
+                                           (fx>= r.prefill-pos r.plen)
+                                           (fx< (fx+ r.plen r.decode-step -1) s.max-seq-len)
+                                           (not r.contract) (not r.dfa) (not r.bitset)
+                                           (null? r.repair-rules) (not r.fanout)
+                                           (not r.verify-logits?)
+                                           (not (req-needs-host-sampler? r))
+                                           (fx= r.speculative-w 0)
+                                           (fx<= r.spec-branches 1)
+                                           (not (req-single-flight-waiting? r)))))
+                        (set! all-plain-dec? #f))))))
+              (chk-lp (cdr xs))))
+          (when any-dropped?
+            (let-values (((surv na hf hnp hsf) (scheduler-sweep-dropped-active! s active now-step-ms)))
+              (set! active surv) (set! n-act na)
+              (set! has-fanout? hf) (set! has-need-pf? hnp) (set! has-sf-wait? hsf)))
+          (when (fx> n-act 0)
+            (let ((wave-need (fx+ pf-chunk-blks n-act 4)))
+              (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
+                (offload-cold-kv-for-headroom! s wave-need))))
+          (drive-async-prefetches! s active)
+          (atomic-fxbox-set! s.active-reqs n-act (memory-order release))
 
-        ;; Step 1b (ADR-0018): Fan out any newly admitted multi-choice leader that already
-        ;; hit a warm prefix covering `plen - 1`, holding it for 1 tick so siblings lockstep.
-        (let ((just-fanned (if (and (pair? active) (not (server-shutting-down?)))
-                             (fanout-check-leaders! s active finish-req!)
-                             '())))
-
-        ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
-        (let ((now (now-ms))
-              (survivors '()))
-          (for-each
-            (lambda ((r :- gen-req))
-              (let ((dl r.deadline-ms))
-                (cond
-                 ((req-cancelled-now? r) (finish-req! s r 'cancelled))
-                 ((and dl (>= now dl)) (finish-req! s r 'timeout))
-                 (else
-                  (let ((inv (req-consume-fact-invalidation! r))
-                        (oom? #f))
-                    (when (and inv r.contract)
-                      (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
-                      (if (and r.ckpt-saved?
-                               (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
-                        (unless (trigger-plan-rollback! s r inv)
-                          (set! oom? #t))
-                        (begin
-                          (fact-store-unbind-req! s.facts r.id)
-                          (apply-repair-constraints! s r inv))))
-                    (if oom?
-                      (finish-req! s r 'oom)
-                      (set! survivors (cons r survivors))))))))
-            active)
-          (set! active (reverse survivors)))
-        ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
-        (resolve-single-flight-waiters! s active)
-        ;; Phase M1 GPU-quiescent pre-wave offload guard: spill cold cached KV to DRAM if
-        ;; active requests need HBM headroom for the upcoming prefill/decode wave.
-        (when (pair? active)
-          (let ((wave-need (fx+ (fxquotient s.prefill-chunk (fxmax 1 s.tokens-per-block))
-                                (length active) 4)))
-            (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
-              (offload-cold-kv-for-headroom! s wave-need))))
-        ;; Phase N2: drive disjoint-slab async DRAM->HBM prefetches so SMP copies overlap active GPU waves!
-        (drive-async-prefetches! s active)
-        (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-
-        ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
-        ;; On dual-slot async backends (Metal/CUDA), Slot 0 (`compute_logits=2`) overlaps
-        ;; directly with Decode Slot 1 (`compute_logits=1`) with zero `buf_logits` race
-        ;; (Quint Spec #15 & Lean Thm 51). Tracked live via zero-hop SRFI-230 atomic CAS
-        ;; (`server/dual-slot-pipeline.ss`, ADR-0071 Step 1) with `dynamic-wind` unwind.
+        (if (and all-plain-dec? (fx> n-act 0))
+          ;; Ultra-fast zero-alloc plain-decode lane (skips prefill/fanout/mode/dynamic-wind/tuple allocs).
+          (begin
+            (if (and (eq? prev-regime 'decode) (fx>= regime-stable 3))
+              (scheduler-fastpath-record-dag-skip!)
+              (begin
+                (sync-server-dag-regime! s 'decode)
+                (if (eq? prev-regime 'decode)
+                  (set! regime-stable (fx+ regime-stable 1))
+                  (begin (set! prev-regime 'decode) (set! regime-stable 1)))))
+            (let-values (((next-act dc-ms)
+                          (scheduler-exec-plain-decode-wave! s ds-pipe active n-act eos)))
+              (set! active next-act)
+              (set! step-gpu-ms dc-ms)
+              (set! pure-dec-wave? #t)))
+          ;; General continuous-batching lane (prefill, fanout, DFA/contract, spec, MoE, sliced).
+          (let ((just-fanned (if (and has-fanout? (not (server-shutting-down?)))
+                               (fanout-check-leaders! s active finish-req!)
+                               '())))
+            (when has-sf-wait? (resolve-single-flight-waiters! s active))
         (let ((pf-slot-active? #f)
               (dec-slot-active? #f)
               (dec-slot-exec? #f)
@@ -354,7 +382,9 @@
                 (if moe-tbl (moe-strata-current-epoch (:- moe-tbl moe-strata-table)) 0)
                 (lambda ()
               (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
-                            (stage-coalesced-prefill-wave! s active finish-req!)))
+                            (if has-need-pf?
+                              (stage-coalesced-prefill-wave! s active finish-req!)
+                              (values '() 0 #f #f active))))
                 (set! active act-pf)
                 (when pf-ticket
                   (dual-slot-live-begin! ds-pipe 0)
@@ -362,17 +392,19 @@
                   (set! pf-slot-active? #t))
                 (when (and pf-ticket
                            (or (fixnum? pf-ticket)
-                               (and pf-fin-logits?
-                                    (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))))
-                  (set! active
-                        (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
-                                                        finish-req! maybe-pin-radix-ttl!))
+                               (and pf-fin-logits? (not has-async-pipe?))))
+                  (let ((t-pf0 (now-s)))
+                    (set! active
+                          (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                          finish-req! maybe-pin-radix-ttl!))
+                    (set! step-pf-ms (+ step-pf-ms (* (- (now-s) t-pf0) 1000.0))))
                   (when pf-slot-active?
                     (dual-slot-live-retire! ds-pipe 0)
                     (set! pf-slot-active? #f))
                   (resolve-single-flight-waiters! s active)
-                  (let ((nf (fanout-check-leaders! s active finish-req!)))
-                    (when (pair? nf) (set! just-fanned (append nf just-fanned))))
+                  (when has-fanout?
+                    (let ((nf (fanout-check-leaders! s active finish-req!)))
+                      (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
                   (set! pf-entries '())
                   (set! pf-ticket #f))
 
@@ -389,7 +421,7 @@
                        (c-kont-batch-reset s.bctx)
                        (let* ((cand-vec (list->vector cands))
                               (n-cands (vector-length cand-vec))
-                              (V (c-kont-model-vocab-size s.model))
+                              (V vocab-size)
                               (use-smp-bs? (fx>= n-cands (smp-exec-cutoff 'cold-dfa)))
                               (smp-bs-vec (and use-smp-bs? (make-vector n-cands #f)))
                               (smp-pop-vec (and use-smp-bs? (make-s32vector n-cands -1)))
@@ -519,11 +551,13 @@
                                           (else (lp (cdr ws))))))
                                       (want-l (if need-dense? 3 1))
                                       (slice-cuts (and (not pf-ticket)
+                                                       (or (fx> loop-passes 1)
+                                                           (fx> (memory-governor-rolling-cold-layers) 0))
                                                        (active-layer-slice-cuts s.model s.engine))))
                                  (set! dec-retire-thunk
                                        (if (and (list? slice-cuts) (pair? slice-cuts))
                                          (let ((sran (execute-live-sliced-wave!
-                                                       s.engine s.bctx (c-kont-model-n-layers s.model)
+                                                       s.engine s.bctx n-layers
                                                        slice-cuts s.deterministic-gemm want-l 'decode)))
                                            (lambda () (if (fx>= sran 0) sran 0)))
                                          (let ((ticket (c-kont-engine-batch-submit-async
@@ -563,7 +597,13 @@
                                      ((pair? ready)                 'decode)
                                      (else                          #f))))
                   (when wave-regime
-                    (sync-server-dag-regime! s wave-regime)))
+                    (if (and (eq? prev-regime wave-regime) (fx>= regime-stable 3))
+                      (scheduler-fastpath-record-dag-skip!)
+                      (begin
+                        (sync-server-dag-regime! s wave-regime)
+                        (if (eq? prev-regime wave-regime)
+                          (set! regime-stable (fx+ regime-stable 1))
+                          (begin (set! prev-regime wave-regime) (set! regime-stable 1)))))))
                 (when (pair? ready)
                   (dual-slot-live-begin! ds-pipe 1)
                   (set! dec-slot-active? #t))
@@ -581,15 +621,18 @@
 
               ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
               (when pf-ticket
-                (set! active
-                      (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
-                                                      finish-req! maybe-pin-radix-ttl!))
+                (let ((t-pf0 (now-s)))
+                  (set! active
+                        (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                        finish-req! maybe-pin-radix-ttl!))
+                  (set! step-pf-ms (+ step-pf-ms (* (- (now-s) t-pf0) 1000.0))))
                 (when pf-slot-active?
                   (dual-slot-live-retire! ds-pipe 0)
                   (set! pf-slot-active? #f))
                 (resolve-single-flight-waiters! s active)
-                (let ((nf (fanout-check-leaders! s active finish-req!)))
-                  (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
+                (when has-fanout?
+                  (let ((nf (fanout-check-leaders! s active finish-req!)))
+                    (when (pair? nf) (set! just-fanned (append nf just-fanned))))))
 
               ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
               (when (and (pair? pf-entries) (not dec-retire-thunk))
@@ -610,8 +653,11 @@
               ;; Step 4b: Retire Decode Slot 1 via uniform continuation thunk (zero sentinel flags!)
               ;; Overlap lock-free ingress drain strictly inside the GPU-busy shadow window
               ;; before sleeping on `wake-dev` (`T_sync` hidden behind active GPU command buffer!).
-              (when (and dec-async-overlap? (server-ingress-pending? s))
-                (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+              (when dec-async-overlap?
+                (when (server-ingress-pending? s)
+                  (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+                (when (pair? s.pending-reqs)
+                  (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
               (when dec-retire-thunk
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran   (:- (dec-retire-thunk) :fixnum))
@@ -709,12 +755,14 @@
               (when dec-slot-active?
                 (dual-slot-live-abort! ds-pipe 1)
                 (set! dec-slot-active? #f)
-                (set! dec-slot-exec? #f)))))
+                (set! dec-slot-exec? #f)))))))
 
-        (when (and (not (null? active)) (> step-gpu-ms 0.0))
+        (when (and (or (pair? active) pure-dec-wave?) (> step-gpu-ms 0.0))
           (let* ((tot-ms (* (- (now-s) step-t0-s) 1000.0))
-                 (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms)) 1000.0)))))
-            (scheduler-fastpath-record-host-us! host-us)))
+                 (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms step-pf-ms)) 1000.0)))))
+            (scheduler-fastpath-record-host-us! host-us)
+            (when pure-dec-wave?
+              (scheduler-fastpath-record-decode-host-us! host-us))))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop)))))))))
         (lambda ()

@@ -116,22 +116,113 @@
               (completion-wait! all-rx)
               (let* ((dt (- (now-s) t0))
                      (st (ensemble-host-stats c-host))
+                     (wst (ensemble-host-stats w-host))
                      (batches (fxmax 1 (%al st 'tx-batches 1)))
                      (flushed (%al st 'tx-flushed-frames total))
                      (coal    (%al st 'tx-coalesced-frames 0))
                      (skips   (%al st 'tx-wake-skipped 0))
                      (wfast   (%al st 'wire-fastpath-skips 0))
+                     (rx-rds  (fxmax 1 (%al wst 'rx-reads 1)))
+                     (rx-frm  (%al wst 'frames-recv total))
                      (rate    (inexact->exact (round (/ (exact->inexact total) (max 1e-6 dt)))))
-                     (ratio   (%fmt1 (/ (exact->inexact flushed) (exact->inexact batches)))))
+                     (ratio   (%fmt1 (/ (exact->inexact flushed) (exact->inexact batches))))
+                     (rx-rat  (%fmt1 (/ (exact->inexact rx-frm) (exact->inexact rx-rds)))))
                 (displayln "BENCH_MTLS_WIRE_COALESCE | frames=" total
                            " workers=" n-threads
                            " ms=" (%fmt1 (* dt 1000.0))
                            " frames_per_s=" rate
                            " tls_writes=" batches
                            " frames_per_write=" ratio
+                           " rx_reads=" rx-rds
+                           " frames_per_rx_read=" rx-rat
                            " coalesced_frames=" coal
                            " wake_skipped=" skips
                            " zero_clone_hits=" wfast))))
+          (lambda ()
+            (with-catch void (lambda () (ensemble-host-close! c-host)))
+            (with-catch void (lambda () (ensemble-host-close! w-host)))))))))
+
+(def (bench-raw-kv-slab-mtls!)
+  (let* ((expire (+ (current-time-seconds) 3600))
+         (rks (make-memory-keystore %pass))
+         (rdid (Keystore-generate-key! rks))
+         (rcap (open-capability-context ":memory:" rks))
+         (n-slabs 64)
+         (slab-sz 65536)
+         (tot-mb (/ (exact->inexact (fx* n-slabs slab-sz)) 1048576.0))
+         (payload (make-u8vector slab-sz #x5a)))
+    (let-values (((_ck _cc c-did c-host) (%make-host rcap rdid expire))
+                 ((_wk _wc w-did w-host) (%make-host rcap rdid expire)))
+      (let* ((c-ah (ensemble-host-actor-host c-host))
+             (w-ah (ensemble-host-actor-host w-host))
+             (w-addr (ensemble-host-listen! w-host (InetAddress localhost4 0)))
+             (raw-rdy (make-completion 'raw-rdy))
+             (raw-done (make-completion 'raw-done))
+             (ser-rdy (make-completion 'ser-rdy))
+             (ser-done (make-completion 'ser-done)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (spawn/name 'bench-raw-sink
+              (lambda ()
+                (parameterize ((current-actor-host w-ah))
+                  (ActorHost-register! w-ah "raw-sink")
+                  (completion-try-post! raw-rdy #t)
+                  (let lp ((k 0))
+                    (let ((m (thread-receive)))
+                      (if (fx= (fx+ k 1) n-slabs)
+                        (completion-try-post! raw-done #t)
+                        (lp (fx+ k 1))))))))
+            (spawn/name 'bench-ser-sink
+              (lambda ()
+                (parameterize ((current-actor-host w-ah))
+                  (ActorHost-register! w-ah "ser-sink")
+                  (completion-try-post! ser-rdy #t)
+                  (let lp ((k 0))
+                    (<- protocol: %proto-bench
+                        (['slab _s _b _bytes]
+                         (if (fx= (fx+ k 1) n-slabs)
+                           (completion-try-post! ser-done #t)
+                           (lp (fx+ k 1)))))))))
+            (completion-wait! raw-rdy)
+            (completion-wait! ser-rdy)
+            (ensemble-host-connect! c-host w-did (list w-addr))
+            ;; 1. Bit-31 zero-serde raw binary KV slab streaming
+            (let ((tr0 (now-s)))
+              (let lp ((i 0))
+                (when (fx< i n-slabs)
+                  (ensemble-host-send-raw-slab! c-host w-did "raw-sink" "kv-delta" 1 i payload)
+                  (lp (fx+ i 1))))
+              (completion-wait! raw-done)
+              (let* ((dt-raw (max 1e-6 (- (now-s) tr0)))
+                     (raw-mbs (%fmt1 (/ tot-mb dt-raw)))
+                     (raw-rx (%al (ensemble-host-stats w-host) 'rx-reads 0))
+                     ;; 2. `:std/actor/serde` `marshal-envelope` baseline over same mTLS connection
+                     (src (Handle c-did "src"))
+                     (dst (Handle w-did "ser-sink"))
+                     (ts0 (now-s)))
+                (parameterize ((current-actor-host c-ah))
+                  (let lp ((i 0))
+                    (when (fx< i n-slabs)
+                      (send-message!
+                        (Envelope source: src dest: dst
+                                  message: (list 'slab 1 i payload)
+                                  protocol: %proto-bench
+                                  continue: #f options: #f))
+                      (lp (fx+ i 1)))))
+                (completion-wait! ser-done)
+                (let* ((dt-ser (max 1e-6 (- (now-s) ts0)))
+                       (ser-mbs (%fmt1 (/ tot-mb dt-ser)))
+                       (sp (%fmt1 (/ dt-ser dt-raw))))
+                  (displayln "BENCH_RAW_SLAB_MTLS | slabs=" n-slabs
+                             " slab_kb=64"
+                             " total_mb=" (%fmt1 tot-mb)
+                             " raw_ms=" (%fmt1 (* dt-raw 1000.0))
+                             " raw_mb_s=" raw-mbs
+                             " serde_ms=" (%fmt1 (* dt-ser 1000.0))
+                             " serde_mb_s=" ser-mbs
+                             " speedup=" sp "x"
+                             " raw_rx_reads=" raw-rx)))))
           (lambda ()
             (with-catch void (lambda () (ensemble-host-close! c-host)))
             (with-catch void (lambda () (ensemble-host-close! w-host)))))))))
@@ -214,11 +305,17 @@
                      " ws_deque_ms=" (%fmt1 dt-ws)
                      " speedup=" sp "x"))))))
 
-(def (bench-100k-tristate-branch-actors!)
-  (let* ((n 100000)
-         (rss0 (c-kont-process-rss-kb))
+(def (bench-tristate-branch-actors! (n : :fixnum) (label : :string))
+  (let* ((rss0 (c-kont-process-rss-kb))
          (reg (make-parked-continuation-registry))
          (woken (make-atomic-fxbox 0))
+         (fkey-pool (list->vector (map (lambda (k)
+                                         (let ((fk (string-append "f-" (number->string k))))
+                                           (make-frame-demand-descriptor
+                                             (list fk) #f 0 0 0 "bench" 1 '() (list (cons fk 1)))))
+                                       (iota 4096))))
+         (hit-dem (make-frame-demand-descriptor
+                    '("fact-retract-target") #f 0 0 0 "bench" 1 '() '(("fact-retract-target" . 1))))
          (t-reg0 (now-s))
          (noop-st (lambda () +CONT-STATE-PENDING+))
          (noop-inv (lambda () #t))
@@ -228,8 +325,7 @@
     (let lp ((i 0))
       (when (fx< i n)
         (let* ((hit? (fx< i 4))
-               (fkey (if hit? "fact-retract-target" (string-append "f-" (number->string (fxmodulo i 4096)))))
-               (dem  (make-frame-demand-descriptor (list fkey) #f 0 0 0 "bench" 1 '() (list (cons fkey 1))))
+               (dem  (if hit? hit-dem (vector-ref fkey-pool (fxand i 4095))))
                (warm? (fx>= i (fx- n 4)))
                (pe (registry-register! reg i 1 dem noop-st (if hit? hit-inv noop-inv) noop-ab
                                        0 3 -1 #f warm?)))
@@ -248,7 +344,7 @@
            (t-ret0 (now-s)))
       (let-values (((decs immune-n mode) (registry-invalidate-facts-fast! reg '("fact-retract-target") #f)))
         (let ((ret-us (* (- (now-s) t-ret0) 1000000.0)))
-          (displayln "BENCH_100K_TRISTATE_ACTORS | count=" n
+          (displayln label " | count=" n
                      " watch_only=" (registry-watch-only-count reg)
                      " pinned=" (registry-pinned-count reg)
                      " register_ms=" (%fmt1 reg-ms)
@@ -262,8 +358,12 @@
                      " bytes_per_actor=" bytes-per-actor))))))
 
 (def (main . _args)
-  (bench-mtls-wire-coalescing!)
-  (bench-waitfree-topic-fanout!)
-  (bench-skewed-ws-deque-vs-static!)
-  (bench-100k-tristate-branch-actors!)
-  (displayln "ACTOR_ZERO_BUBBLE_BENCH_OK"))
+  (let* ((env-n (getenv "KONTINUUM_BENCH_ACTORS" #f))
+         (scale-n (or (and env-n (string->number env-n)) 1000000)))
+    (bench-mtls-wire-coalescing!)
+    (bench-raw-kv-slab-mtls!)
+    (bench-waitfree-topic-fanout!)
+    (bench-skewed-ws-deque-vs-static!)
+    (bench-tristate-branch-actors! 100000 "BENCH_100K_TRISTATE_ACTORS")
+    (bench-tristate-branch-actors! scale-n "BENCH_1M_TRISTATE_ACTORS")
+    (displayln "ACTOR_ZERO_BUBBLE_BENCH_OK")))

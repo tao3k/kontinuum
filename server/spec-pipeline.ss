@@ -2,15 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0006 Step C & ADR-0008 Serving Pipeline Modules:
-;;;   1. P4 Multi-Core Zero-Bubble True-SMP Post-Step Worker over lock-free
-;;;      Vyukov `:std/sync/channel` (Quint Spec #7 `invSmpFifoTokenOrder`,
-;;;      Lean Theorem 28 `smp_zero_bubble_pipeline_order_conservation`).
-;;;   2. Graph-Guided 0-ULP COW Speculative Decode Step (`kont_spec_propose_ngram`
-;;;      + `kont_engine_spec_verify_step`, Lean Theorems 18 & 26).
-;;;   3. Hierarchical Multi-Stratum C4 Prefix-Tree Token Boundary Extractor
-;;;      (ADR-0008 Model 1 & Lean Theorems 24--25).
-;;; Strictly ZERO `Any` / `:t` types.
+;;; ADR-0006/ADR-0008 Serving Pipeline (`server/spec-pipeline.ss`):
+;;;   Lock-free batch post-step SSE worker, 0-ULP COW speculative decode,
+;;;   and C4 prefix-tree boundary extraction. Strictly ZERO `Any` / `:t`.
 
 (import :std/sync/atomic
         :std/sync/concurrent
@@ -195,10 +189,10 @@
           ("req_wake_signals" (cdr (assq 'wake_signals rs)))
           ("req_wake_skipped_active" (cdr (assq 'wake_skipped_active rs))))))
 
-(def (%dispatch-post-msg! tok msg) => :void
+(def (%dispatch-post-msg! tok msg scratch) => :void
   (when (vector? msg)
     (let ((tag (vector-ref msg 0)) (req (vector-ref msg 1)) (arg (vector-ref msg 2)))
-      (cond ((eq? tag 'token) (%emit-stream-utf8-token! tok req arg))
+      (cond ((eq? tag 'token) (%emit-stream-utf8-token! tok req arg scratch))
             ((eq? tag 'done) (%flush-stream-utf8-tail! req) (req-push-event! req (cons 'done arg)))))))
 
 (def (start-smp-post-worker! (st : server-state)) => :void
@@ -210,28 +204,39 @@
       (set! s.post-chan bk)
       (spawn/name 'kont-post-egress
         (lambda ()
-          (let loop ()
-            (let-values (((ok0? m0) (lf-queue-try-dequeue! bk.q)))
-              (if ok0?
-                (begin (%dispatch-post-msg! s.tok m0)
-                  (let drain ((cnt 1))
-                    (let-values (((okn? mn) (if (fx< cnt 64) (lf-queue-try-dequeue! bk.q) (values #f #f))))
-                      (if okn? (begin (%dispatch-post-msg! s.tok mn) (drain (fx+ cnt 1)))
-                        (begin (atomic-fxbox-fetch-add! *post-batches* 1 (memory-order relaxed))
-                               (when (fx> cnt 1) (atomic-fxbox-fetch-add! *post-coalesced* cnt (memory-order relaxed)))))))
-                  (loop))
-                (begin (mutex-lock! bk.mu)
-                       (atomic-fxbox-set! bk.sleep-b 1 (memory-order sequentially-consistent))
-                       (if (lf-queue-empty? bk.q) (mutex-unlock! bk.mu bk.cv) (mutex-unlock! bk.mu))
-                       (atomic-fxbox-set! bk.sleep-b 0 (memory-order sequentially-consistent))
-                       (loop))))))) (void))))
+          ;; Worker-private reusable 256B decode scratch: zero u8vector alloc per streamed token!
+          (let ((scratch (make-u8vector 256 0)))
+            (let loop ()
+              (let-values (((ok0? m0) (lf-queue-try-dequeue! bk.q)))
+                (if ok0?
+                  (begin (%dispatch-post-msg! s.tok m0 scratch)
+                    (let drain ((cnt 1))
+                      (let-values (((okn? mn) (if (fx< cnt 64) (lf-queue-try-dequeue! bk.q) (values #f #f))))
+                        (if okn? (begin (%dispatch-post-msg! s.tok mn scratch) (drain (fx+ cnt 1)))
+                          (begin (atomic-fxbox-fetch-add! *post-batches* 1 (memory-order relaxed))
+                                 (when (fx> cnt 1) (atomic-fxbox-fetch-add! *post-coalesced* cnt (memory-order relaxed)))))))
+                    (loop))
+                  (begin (mutex-lock! bk.mu)
+                         (atomic-fxbox-set! bk.sleep-b 1 (memory-order sequentially-consistent))
+                         (if (lf-queue-empty? bk.q) (mutex-unlock! bk.mu bk.cv) (mutex-unlock! bk.mu))
+                         (atomic-fxbox-set! bk.sleep-b 0 (memory-order sequentially-consistent))
+                         (loop)))))))) (void))))
 
 (def (%u8-all-ascii? (bv : :u8vector) (n : :fixnum)) => :boolean
   (let lp ((i 0)) => :boolean (or (fx>= i n) (and (fx< (u8vector-ref bv i) #x80) (lp (fx+ i 1))))))
 
-(def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum)) => :void
+(def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum) (scratch #f)) => :void
   (using (r req :- gen-req)
-    (let* ((raw (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector)) (rlen (u8vector-length raw)))
+    (let-values (((raw rlen)
+                  (if (u8vector? scratch)
+                    (let* ((sb (:- scratch :u8vector))
+                           (n (:- (c-kont-tok-decode-piece-into-u8 tok tok-id sb) :fixnum)))
+                      (cond ((fx<= n 0) (values sb 0))
+                            ((fx<= n (u8vector-length sb)) (values sb n))
+                            (else (let ((big (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector)))
+                                    (values big (u8vector-length big))))))
+                    (let ((v (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector)))
+                      (values v (u8vector-length v))))))
       (when (fx> rlen 0)
         (let ((prev (concurrent-table-ref *stream-utf8-tail* r.id #f)))
           (if (and (not prev) (%u8-all-ascii? raw rlen))
@@ -395,31 +400,24 @@
                        (and (fx> target-spine-toks start-pos)
                             (fx>= (fx- target-spine-toks start-pos) s.tokens-per-block)))))
              (disk-hydrated? #f))
-        (when probe-disk?
-          (let-values (((dseq dblocks dms)
-                        (kv-disk-restore-prefix!
-                          s.arena max-blks r.pvec r.plen
-                          (kv-scope-composite-scope-key r.gov))))
-            (let ((cached-toks (if (and dseq (fx> dblocks 0))
-                                 (fx* dblocks s.tokens-per-block)
-                                 0)))
-              (if (and dseq (fx> cached-toks start-pos))
-                (begin
-                  (set! r.seq dseq)
-                  (set! r.prefill-pos cached-toks)
-                  (set! r.ttl-hit? #t)
-                  (set! r.ttl-cached cached-toks)
-                  (set! r.disk-restored? #t)
-                  (set! r.dram-restore-ms dms)
-                  (set! disk-hydrated? #t)
-                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-                  (record-disk-cartridge-hit! cached-toks)
-                  ;; Immediately pin every C4 stratum covered by the hydrated Tier-3
-                  ;; cartridge into `s.spine-seqs` (exact terminal match on decoupled SSM).
-                  (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0)
-                             (fx<= (prefix-stratum-publish-tokens s.model r.spine-tok-len s.tokens-per-block) cached-toks))
-                    (pin-one-prefix-hash! s r r.spine-hash r.spine-tok-len now))
-                  (for-each
+        (if (not probe-disk?)
+          (kv-disk-discard-prefetched-prefix! r.id)
+          (let-values (((pseq pblks pms pkind) (kv-disk-take-prefetched-prefix! r.id)))
+            (let-values (((dseq dblocks dms)
+                          (if (eq? pkind 'none)
+                            (kv-disk-restore-prefix! s.arena max-blks r.pvec r.plen (kv-scope-composite-scope-key r.gov))
+                            (values pseq pblks pms))))
+              (let ((cached-toks (if (and dseq (fx> dblocks 0)) (fx* dblocks s.tokens-per-block) 0)))
+                (if (and dseq (fx> cached-toks start-pos))
+                  (begin (set! r.seq dseq) (set! r.prefill-pos cached-toks)
+                         (set! r.ttl-hit? #t) (set! r.ttl-cached cached-toks)
+                         (set! r.disk-restored? #t) (set! r.dram-restore-ms dms) (set! disk-hydrated? #t)
+                         (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                         (record-disk-cartridge-hit! cached-toks)
+                         (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0)
+                                    (fx<= (prefix-stratum-publish-tokens s.model r.spine-tok-len s.tokens-per-block) cached-toks))
+                           (pin-one-prefix-hash! s r r.spine-hash r.spine-tok-len now))
+                         (for-each
                     (lambda (entry)
                       (when (pair? entry)
                         (let ((ph (car entry))
@@ -428,8 +426,8 @@
                                      (fx<= (prefix-stratum-publish-tokens s.model tl s.tokens-per-block) cached-toks))
                             (pin-one-prefix-hash! s r ph tl now)))))
                     r.prefix-entries))
-                (when dseq
-                  (c-kont-seq-release-all dseq))))))
+                  (when dseq
+                    (c-kont-seq-release-all dseq)))))))
         (unless disk-hydrated?
           ;; Stage XVIII-1/2 (ADR-0069): Exact-prompt sub-block O(1) COW snapshot (`0` prefill waves)
           ;; takes precedence over partial `plen - 1` sub-block Radix seeding; on miss, checks
