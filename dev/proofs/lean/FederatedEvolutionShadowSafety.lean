@@ -285,4 +285,76 @@ theorem named_lane_actuator_dispatch_conservation_and_emergency_yield
   · intro hCrit
     exact dispatchActuatorsFold_crit_zero safeHeadroom hostPressure hCrit ws _
 
+/-- Phase 31: Zero-div bounded COW Prefix Radix LRU target entry cap. -/
+def safeRadixEntryCap (laneBytes bytesPerEntry minEntries maxEntries hostPressure : Nat) : Nat :=
+  let hi := if minEntries ≤ maxEntries then maxEntries else minEntries
+  let raw := if hostPressure ≥ 2 ∨ bytesPerEntry = 0 then 0 else laneBytes / bytesPerEntry
+  let up := if minEntries ≤ raw then raw else minEntries
+  if up ≤ hi then up else hi
+
+/-- Theorem 8 (COW Prefix Radix LRU Actuator Bounded Cap & Non-Underflow Eviction):
+    For ANY `laneBytes`, `bytesPerEntry` (including `0`), `minEntries ≤ maxEntries`,
+    `liveEntries`, and `hostPressure`:
+    1. `minEntries ≤ cap ≤ maxEntries`.
+    2. Under critical host pressure (`hostPressure ≥ 2`), `cap = minEntries`.
+    3. Exact excess eviction `toEvict = liveEntries - cap` never underflows (`toEvict ≤ liveEntries`)
+       and strictly brings residual entries `liveEntries - toEvict ≤ cap`. -/
+theorem cow_prefix_radix_actuator_bounded_eviction_safety
+    (laneBytes bytesPerEntry minEntries maxEntries liveEntries hostPressure : Nat)
+    (hRange : minEntries ≤ maxEntries) :
+    let cap := safeRadixEntryCap laneBytes bytesPerEntry minEntries maxEntries hostPressure
+    let toEvict := liveEntries - cap
+    minEntries ≤ cap ∧
+    cap ≤ maxEntries ∧
+    (hostPressure ≥ 2 → cap = minEntries) ∧
+    toEvict ≤ liveEntries ∧
+    liveEntries - toEvict ≤ cap := by
+  dsimp only [safeRadixEntryCap]
+  generalize hRaw : (if hostPressure ≥ 2 ∨ bytesPerEntry = 0 then 0 else laneBytes / bytesPerEntry) = raw
+  have hCritZero : hostPressure ≥ 2 → raw = 0 := by
+    intro h; rw [← hRaw]; simp [h]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · repeat (first | split | omega)
+  · repeat (first | split | omega)
+  · intro hC
+    have hz := hCritZero hC
+    subst hz
+    repeat (first | split | omega)
+  · omega
+  · omega
+
+/-- Phase 31: Zero-div bounded Speculative Tree Window depth actuator. -/
+def safeSpecWindowCap (laneBytes bytesPerToken minWin maxWin hostPressure : Nat) : Nat :=
+  let lo := if 1 ≤ minWin then minWin else 1
+  let hi := if lo ≤ maxWin then maxWin else lo
+  let raw := if hostPressure ≥ 2 ∨ bytesPerToken = 0 then 0 else laneBytes / bytesPerToken
+  let up := if lo ≤ raw then raw else lo
+  if up ≤ hi then up else hi
+
+/-- Theorem 9 (Speculative Tree Window Actuator Strict Positivity & Pressure Collapse):
+    For ANY `laneBytes`, `bytesPerToken` (including `0`), `1 ≤ minWin ≤ maxWin`, and `hostPressure`:
+    1. Strictly positive & bounded: `1 ≤ minWin ≤ win ≤ maxWin`.
+    2. Under critical host pressure (`hostPressure ≥ 2`), `win = minWin` (immediate collapse). -/
+theorem spec_tree_window_actuator_bounds_and_pressure_collapse
+    (laneBytes bytesPerToken minWin maxWin hostPressure : Nat)
+    (hPos   : 1 ≤ minWin)
+    (hRange : minWin ≤ maxWin) :
+    let win := safeSpecWindowCap laneBytes bytesPerToken minWin maxWin hostPressure
+    1 ≤ win ∧
+    minWin ≤ win ∧
+    win ≤ maxWin ∧
+    (hostPressure ≥ 2 → win = minWin) := by
+  dsimp only [safeSpecWindowCap]
+  generalize hRaw : (if hostPressure ≥ 2 ∨ bytesPerToken = 0 then 0 else laneBytes / bytesPerToken) = raw
+  have hCritZero : hostPressure ≥ 2 → raw = 0 := by
+    intro h; rw [← hRaw]; simp [h]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · repeat (first | split | omega)
+  · repeat (first | split | omega)
+  · repeat (first | split | omega)
+  · intro hC
+    have hz := hCritZero hC
+    subst hz
+    repeat (first | split | omega)
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

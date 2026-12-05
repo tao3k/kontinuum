@@ -17,13 +17,18 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena)
 
 (export LaneActuatorProto.
         compute-safe-kv-dram-cap-blocks
+        compute-safe-radix-entry-cap
+        compute-safe-spec-window-cap
         compute-lane-dispatch-bytes
         dispatch-named-lane-actuators!
-        make-kv-dram-lane-actuator)
+        make-kv-dram-lane-actuator
+        make-cow-prefix-radix-actuator
+        make-spec-tree-budget-actuator)
 
 (.def (LaneActuatorProto. self [])
   lane-id: 'unnamed-lane
@@ -123,4 +128,107 @@
                         ("dram_live_blocks"  (c-kont-arena-dram-live-blocks arena))
                         ("actuate_count"     (atomic-fxbox-ref updates-b (memory-order acquire)))
                         ("trim_count"        (atomic-fxbox-ref trims-b (memory-order acquire))))))
+          LaneActuatorProto.)))
+
+;; Pure zero-div bounded COW Prefix Radix entry cap (`FederatedEvolutionShadowSafety.lean` Thm 8):
+;;   `min_entries <= cap <= max_entries`, collapsing immediately to `min_entries` under `host-pressure >= 2`.
+(def (compute-safe-radix-entry-cap (lane-bytes : :integer)
+                                   (bytes-per-entry : :integer)
+                                   (min-entries : :integer)
+                                   (max-entries : :integer)
+                                   (host-pressure : :fixnum))
+  => :integer
+  (let* ((lo  (if (> min-entries 0) min-entries 0))
+         (hi  (if (>= max-entries lo) max-entries lo))
+         (raw (if (or (fx>= host-pressure 2) (<= lane-bytes 0) (<= bytes-per-entry 0))
+                0
+                (quotient lane-bytes bytes-per-entry)))
+         (up  (if (> raw lo) raw lo)))
+    (if (< up hi) up hi)))
+
+;; Physical C11 COW Prefix Radix LRU Cache Actuator (default lane `'cow-prefix`):
+;; Proactively evicts excess LRU prefix entries via `c-kont-radix-evict-lru` when
+;; C11 lane headroom contracts or host memory pressure rises.
+(def (make-cow-prefix-radix-actuator radix
+                                     (bytes-per-entry : :integer)
+                                     (min-entries : :integer := 0)
+                                     (max-entries : :integer := 256)
+                                     (target-lane-id : :symbol := 'cow-prefix)
+                                     (now-ms-fn #f))
+  (let ((last-cap-b  (make-atomic-fxbox (if (fixnum? max-entries) max-entries 256)))
+        (updates-b   (make-atomic-fxbox 0))
+        (evicted-b   (make-atomic-fxbox 0)))
+    (.mix (.o lane-id: target-lane-id
+              .actuate!:
+                (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
+                  (let* ((cap   (compute-safe-radix-entry-cap
+                                  lane-bytes bytes-per-entry min-entries max-entries host-pressure))
+                         (live  (:- (c-kont-radix-live-entries radix) :integer))
+                         (now-m (if (procedure? now-ms-fn)
+                                  (:- (now-ms-fn) :integer)
+                                  (inexact->exact (floor (* (current-time-seconds) 1000.0))))))
+                    (atomic-fxbox-set! last-cap-b (:- cap :fixnum) (memory-order release))
+                    (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
+                    (when (> live cap)
+                      (let* ((need (:- (- live cap) :fixnum))
+                             (ev   (:- (c-kont-radix-evict-lru radix now-m need) :fixnum)))
+                        (when (fx> ev 0)
+                          (atomic-fxbox-fetch-add! evicted-b ev (memory-order relaxed)))))
+                    cap))
+              .snapshot:
+                (lambda ()
+                  (hash ("lane_id"        (symbol->string target-lane-id))
+                        ("target_entries" (atomic-fxbox-ref last-cap-b (memory-order acquire)))
+                        ("live_entries"   (c-kont-radix-live-entries radix))
+                        ("evicted_total"  (atomic-fxbox-ref evicted-b (memory-order acquire)))
+                        ("actuate_count"  (atomic-fxbox-ref updates-b (memory-order acquire))))))
+          LaneActuatorProto.)))
+
+;; Pure zero-div bounded Speculative Tree Window depth (`FederatedEvolutionShadowSafety.lean` Thm 9):
+;;   `max(1, min_win) <= win <= max_win`, collapsing immediately to `max(1, min_win)` under `host-pressure >= 2`.
+(def (compute-safe-spec-window-cap (lane-bytes : :integer)
+                                   (bytes-per-token : :integer)
+                                   (min-window : :integer)
+                                   (max-window : :integer)
+                                   (host-pressure : :fixnum))
+  => :integer
+  (let* ((lo  (if (> min-window 1) min-window 1))
+         (hi  (if (>= max-window lo) max-window lo))
+         (raw (if (or (fx>= host-pressure 2) (<= lane-bytes 0) (<= bytes-per-token 0))
+                0
+                (quotient lane-bytes bytes-per-token)))
+         (up  (if (> raw lo) raw lo)))
+    (if (< up hi) up hi)))
+
+;; Physical Speculative Decoding Tree Window Actuator (default lane `'spec-tree`):
+;; Expands speculative draft window depth when `'spec-tree` lane headroom grows,
+;; and collapses immediately to `min-window` under critical host pressure (`>= 2`)
+;; via the injected `on-window-update!` callback (preserving `RUNTIME_IMPORTS_SERVER=0`).
+(def (make-spec-tree-budget-actuator (bytes-per-token : :integer)
+                                     (on-window-update! #f)
+                                     (min-window : :integer := 1)
+                                     (max-window : :integer := 15)
+                                     (target-lane-id : :symbol := 'spec-tree))
+  (let ((last-win-b (make-atomic-fxbox (if (fixnum? min-window) (fxmax 1 min-window) 1)))
+        (updates-b  (make-atomic-fxbox 0))
+        (collapses-b (make-atomic-fxbox 0)))
+    (.mix (.o lane-id: target-lane-id
+              .actuate!:
+                (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
+                  (let* ((win  (compute-safe-spec-window-cap
+                                 lane-bytes bytes-per-token min-window max-window host-pressure))
+                         (prev (atomic-fxbox-ref last-win-b (memory-order acquire))))
+                    (atomic-fxbox-set! last-win-b (:- win :fixnum) (memory-order release))
+                    (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
+                    (when (or (fx>= host-pressure 2) (< win prev))
+                      (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))
+                    (when (procedure? on-window-update!)
+                      (on-window-update! (:- win :fixnum)))
+                    win))
+              .snapshot:
+                (lambda ()
+                  (hash ("lane_id"         (symbol->string target-lane-id))
+                        ("spec_window_cap" (atomic-fxbox-ref last-win-b (memory-order acquire)))
+                        ("collapse_count"  (atomic-fxbox-ref collapses-b (memory-order acquire)))
+                        ("actuate_count"   (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

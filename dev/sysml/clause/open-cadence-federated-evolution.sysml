@@ -147,6 +147,40 @@ package OpenCadenceFederatedEvolution {
            (if hostPressure >= 2 ? 0 else lane0Want + lane1Want) == 0)
     }
 
+    // Physical COW Prefix Radix LRU target entry cap (Lean 4 Theorem 8).
+    calc def CowPrefixRadixCap {
+        in rawEntries : Integer;
+        in bytesPerEntry : Integer;
+        in minEntries : Integer;
+        in maxEntries : Integer;
+        in hostPressure : Integer;
+        return : Integer;
+        if (if (if hostPressure >= 2 or bytesPerEntry <= 0 ? 0 else rawEntries) < minEntries ?
+              minEntries
+            else (if hostPressure >= 2 or bytesPerEntry <= 0 ? 0 else rawEntries)) > maxEntries ?
+          maxEntries
+        else (if (if hostPressure >= 2 or bytesPerEntry <= 0 ? 0 else rawEntries) < minEntries ?
+                minEntries
+              else (if hostPressure >= 2 or bytesPerEntry <= 0 ? 0 else rawEntries))
+    }
+
+    // Physical Speculative Tree Window depth cap (Lean 4 Theorem 9).
+    calc def SpecTreeWindowCap {
+        in rawTokens : Integer;
+        in bytesPerToken : Integer;
+        in minWin : Integer;
+        in maxWin : Integer;
+        in hostPressure : Integer;
+        return : Integer;
+        if (if (if hostPressure >= 2 or bytesPerToken <= 0 ? 0 else rawTokens) < minWin ?
+              minWin
+            else (if hostPressure >= 2 or bytesPerToken <= 0 ? 0 else rawTokens)) > maxWin ?
+          maxWin
+        else (if (if hostPressure >= 2 or bytesPerToken <= 0 ? 0 else rawTokens) < minWin ?
+                minWin
+              else (if hostPressure >= 2 or bytesPerToken <= 0 ? 0 else rawTokens))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -184,6 +218,11 @@ package OpenCadenceFederatedEvolution {
         KvDramLaneActuatorCap(99999, 4096, 4, 512, 10) == 512 and
         // 8. Open N-lane actuator dispatch conservation & critical pressure immediate yield
         NamedLaneActuatorDispatchSafe(16384, 0, 6000, 12000) and
-        NamedLaneActuatorDispatchSafe(16384, 2, 6000, 12000)
+        NamedLaneActuatorDispatchSafe(16384, 2, 6000, 12000) and
+        // 9. COW Prefix Radix LRU & Speculative Tree Window actuators bound safely & collapse under CRIT
+        CowPrefixRadixCap(64, 16384, 0, 256, 0) == 64 and
+        CowPrefixRadixCap(64, 16384, 0, 256, 2) == 0 and
+        SpecTreeWindowCap(8, 8192, 1, 15, 0) == 8 and
+        SpecTreeWindowCap(8, 8192, 1, 15, 2) == 1
     }
 }

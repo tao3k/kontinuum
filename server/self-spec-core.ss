@@ -29,6 +29,7 @@
         self-spec-mode
         self-spec-enabled?
         self-spec-window
+        set-self-spec-window-cap!
         self-spec-margin
         self-spec-prob
         record-dynamic-depth-stats!
@@ -153,6 +154,10 @@
   (void))
 
 (def (self-spec-window) => :fixnum %self-spec-window)
+(def (set-self-spec-window-cap! (win : :fixnum)) => :fixnum
+  (let ((clamped (fxmax 1 (fxmin 15 win))))
+    (set! %self-spec-window clamped)
+    clamped))
 (def (self-spec-margin) => :flonum %self-spec-margin)
 (def (self-spec-prob)   => :flonum %self-spec-prob)
 (def (self-spec-target-passes) => :fixnum %self-spec-target-passes)

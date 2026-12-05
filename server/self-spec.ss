@@ -25,6 +25,7 @@
         configure-self-spec!
         self-spec-mode
         self-spec-window
+        set-self-spec-window-cap!
         self-spec-margin
         self-spec-prob
         record-dynamic-depth-stats!

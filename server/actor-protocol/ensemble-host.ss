@@ -47,6 +47,7 @@
         ensemble-host-next-seqno! ensemble-host-send-fast-rpc!
         ensemble-host-call-fast-rpc! ensemble-host-reply-fast-rpc!
         ensemble-host-tx-pool ensemble-host-rx-pool ensemble-host-recycle-rx-slab!
+        ensemble-host-connected-peer-dids
         ensemble-host-stats ensemble-host-close!
         peer-disconnected-reply? peer-disconnected-did
         raw-slab-message? raw-slab-peer-did raw-slab-tag
@@ -733,6 +734,17 @@
           (remove-peer-channel! s c #t)
           (with-catch void (lambda () (Writer-close c.writer)))
           (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))))))
+
+(def (ensemble-host-connected-peer-dids (h : ensemble-actor-host)) => :list
+  (using (s h :- ensemble-actor-host)
+    (let lp ((chs (:- (unbox s.peer-list-box) :list)) (acc '() :- :list))
+      => :list
+      (if (null? chs)
+        (reverse acc)
+        (using (c (car chs) :- peer-channel)
+          (if (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)
+            (lp (cdr chs) (cons c.peer-did acc))
+            (lp (cdr chs) acc)))))))
 
 (def (ensemble-host-stats (h : ensemble-actor-host)) => :list
   (using (s h :- ensemble-actor-host)

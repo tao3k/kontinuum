@@ -31,6 +31,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 
 (export default-live-server-lane-weights
@@ -87,6 +88,13 @@
        reserve-bytes:    (reserve-bytes #f)
        kv-min-blocks:    (kv-min-blocks #f)
        kv-max-blocks:    (kv-max-blocks #f)
+       radix-bytes-per-entry: (radix-bytes-per-entry #f)
+       radix-min-entries:     (radix-min-entries 0)
+       radix-max-entries:     (radix-max-entries 256)
+       spec-bytes-per-token:  (spec-bytes-per-token #f)
+       spec-min-window:       (spec-min-window 1)
+       spec-max-window:       (spec-max-window 15)
+       on-spec-window-update!: (on-spec-window-update! #f)
        probe-fn:         (probe-fn #f)
        usable-bytes-fn:  (usable-bytes-fn #f)
        floor-bytes-fn:   (floor-bytes-fn #f)
@@ -115,6 +123,16 @@
                            (:- kv-max-blocks :integer)
                            (%env-pos-int "KONTINUUM_KV_DRAM_LANE_MAX_BLOCKS"
                                          (max 64 (* 4 s.arena-blocks)))))
+           (eff-radix-bpe (if (and (integer? radix-bytes-per-entry) (> radix-bytes-per-entry 0))
+                            (:- radix-bytes-per-entry :integer)
+                            (max 4096 (* 4 s.bytes-per-block))))
+           (eff-spec-bpt  (if (and (integer? spec-bytes-per-token) (> spec-bytes-per-token 0))
+                            (:- spec-bytes-per-token :integer)
+                            (max 4096 (* 2 s.bytes-per-block))))
+           (eff-spec-cb   (or on-spec-window-update!
+                              (lambda ((w : :fixnum))
+                                (unless (string=? (self-spec-mode) "off")
+                                  (set-self-spec-window-cap! w)))))
            (eff-usable   (or usable-bytes-fn
                              (lambda ()
                                (let ((bmb (memory-governor-budget-mb)))
@@ -153,8 +171,12 @@
                            (lambda () s.linear-0ulp?) 'self-evolution))
            (kv-act       (make-kv-dram-lane-actuator
                            s.arena s.bytes-per-block eff-min-blk eff-max-blk 'kv-paged))
+           (radix-act    (make-cow-prefix-radix-actuator
+                           s.radix eff-radix-bpe radix-min-entries radix-max-entries 'cow-prefix))
+           (spec-act     (make-spec-tree-budget-actuator
+                           eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
            (act-stage    (make-host-lane-actuator-stage
-                           (cons kv-act extra-actuators)
+                           (append (list kv-act radix-act spec-act) extra-actuators)
                            eff-usable eff-floor
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))

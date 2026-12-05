@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 37/37 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 39/39 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -192,7 +192,7 @@ orthogonal formal engines:
      28. =warm_start_lineage_recovery_safety_invariant=
      29. =n_lane_budget_conservation_and_safety=
      30. =composable_guard_conjunction_fail_closed=
-   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=7/7= Theorems, =-DwarningAsError=true=):
+   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=9/9= Theorems, =-DwarningAsError=true=):
      1. =federated_peer_envelope_integrity_and_freshness=
      2. =shadow_eval_non_interference_and_bounded_adoption=
      3. =federated_poisoning_quarantine_and_taboo_convergence=
@@ -200,6 +200,8 @@ orthogonal formal engines:
      5. =open_c11_n_lane_reverse_shed_order_and_floor_invariance=
      6. =lane_actuator_kv_dram_cap_safety_and_non_truncation=
      7. =named_lane_actuator_dispatch_conservation_and_emergency_yield=
+     8. =cow_prefix_radix_actuator_bounded_eviction_safety=
+     9. =spec_tree_window_actuator_bounds_and_pressure_collapse=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -238,7 +240,7 @@ orthogonal formal engines:
     [[file:../../profiles/inference/qwen4-moe.ss][qwen4-moe.ss]] and bind
     dynamically to any =HardwareProfile.= at runtime)
   - [[file:../../runtime/residency/c4-lazy-loader.ss][runtime/residency/c4-lazy-loader.ss]] & [[file:../../runtime/residency/c4-lazy-exporter.ss][runtime/residency/c4-lazy-exporter.ss]] (pure native =:clan/poo/object= prototype hierarchy + modular JSON manifest exporter/rehydrator)
-  - [[file:../../runtime/residency/lane-actuators.ss][runtime/residency/lane-actuators.ss]] (open =LaneActuatorProto.=, non-truncating C11 KV DRAM pool actuator =make-kv-dram-lane-actuator=, and fail-closed budget-conserving N-lane dispatcher =dispatch-named-lane-actuators!=; =FederatedEvolutionShadowSafety.lean= Theorems 6–7, zero =server/= dependency)
+  - [[file:../../runtime/residency/lane-actuators.ss][runtime/residency/lane-actuators.ss]] (open =LaneActuatorProto.= family: non-truncating C11 KV DRAM pool actuator =make-kv-dram-lane-actuator=, C11 COW Prefix Radix LRU actuator =make-cow-prefix-radix-actuator=, Speculative Tree Window actuator =make-spec-tree-budget-actuator=, and fail-closed budget-conserving N-lane dispatcher =dispatch-named-lane-actuators!=; =FederatedEvolutionShadowSafety.lean= Theorems 6–9, zero =server/= dependency)
   - [[file:../../runtime/temporal-causality/expert-trigger.ss][runtime/temporal-causality/expert-trigger.ss]] (standalone Temporal
     Causality x live =:gerbil-ascent= Semi-Naive Datalog expert trigger engine
     with =retracted_cone= early eviction and stratified negation =safe_evict=;
@@ -270,8 +272,8 @@ orthogonal formal engines:
     [[file:../../server/cadence-evolution-bootstrap.ss][server/cadence-evolution-bootstrap.ss]],
     [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], and
     [[file:../../server/actor-protocol/serve-ensemble.ss][server/actor-protocol/serve-ensemble.ss]]
-    (automatic live wave-meter + self-evolution + KV DRAM physical lane actuation + mTLS federated strategy gossip + =/metrics= inbox observer on every running server);
-    =FederatedEvolutionShadowSafety.lean= Theorems 4–7)
+    (automatic live wave-meter + self-evolution + tri-subsystem KV-DRAM / COW-Prefix-Radix / Spec-Tree physical lane actuation + zero-static-config dynamic connected-peer mTLS federated strategy gossip + =/metrics= inbox observer on every running server);
+    =FederatedEvolutionShadowSafety.lean= Theorems 4–9)
   - [[file:../../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (Phase 24 CBMC-verified 3-tier
     adaptive federated transport selector + Prometheus/JSON observability bridge
     wired into [[file:../../server/metrics-routes.ss][server/metrics-routes.ss]];

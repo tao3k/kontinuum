@@ -46,6 +46,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/self-spec-core
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge
@@ -126,7 +127,20 @@
                 (list (mk-spy 'lane-a) (mk-spy 'lane-b)) lw 10000 2)
               (check (unbox seen-bytes) => 0))
 
-            ;; Live production bootstrap wired to real C11 KV Arena
+            ;; Insert 4 real C11 COW blocks into `radix` and drop sequence ownership so ONLY `radix` retains them!
+            (let ((seq (c-kont-seq-create arena 8)))
+              (let lp ((i 0))
+                (when (fx< i 4)
+                  (let ((bid (c-kont-seq-append-new-block seq)))
+                    (check (fx>= bid 0) => #t)
+                    (check (c-kont-radix-insert radix (+ 1001 i) bid 1000) => 1))
+                  (lp (fx+ i 1))))
+              (c-kont-seq-release-all seq))
+            (check (c-kont-radix-live-entries radix) => 4)
+            (check (c-kont-arena-live-blocks arena) => 4)
+
+            ;; Live production bootstrap wired to ALL 3 real physical subsystems
+            ;; (`kv-paged` C11 KV DRAM + `cow-prefix` C11 Radix LRU + `spec-tree` live window!)
             (let-values (((orch _ctrl)
                           (build-live-server-cadence-orchestrator
                             st #f
@@ -135,21 +149,35 @@
                             reserve-bytes: (* 4 mib)
                             kv-min-blocks: 4
                             kv-max-blocks: 512
+                            radix-bytes-per-entry: 16384
+                            radix-min-entries: 0
+                            radix-max-entries: 256
+                            spec-bytes-per-token: 8192
+                            spec-min-window: 1
+                            spec-max-window: 15
+                            on-spec-window-update!: set-self-spec-window-cap!
                             usable-bytes-fn: (lambda () (* 48 mib))
                             floor-bytes-fn:  (lambda () (* 8 mib))
                             probe-fn:        (lambda () (values h-avail h-press)))))
               (dynamic-wind
                 void
                 (lambda ()
-                  ;; Abundant headroom (28 MiB -> 20% = 5.6 MiB -> clamped to max 512 blocks)
+                  ;; Abundant headroom (28 MiB -> kv-paged=512, cow-prefix retains all 4, spec-tree=15!)
                   (.call orch .observe-wave! 4 8000)
                   (let* ((snap (hash-get (hash-get (.call orch .telemetry-snapshot) "stages")
                                          "host-lane-actuators"))
-                         (kv   (hash-get (hash-get snap "actuators") "kv-paged")))
+                         (acts (hash-get snap "actuators"))
+                         (kv   (hash-get acts "kv-paged"))
+                         (rx   (hash-get acts "cow-prefix"))
+                         (sp   (hash-get acts "spec-tree")))
                     (check (hash-get snap "safe_headroom_bytes") => (* 28 mib))
                     (check (hash-get kv "dram_cap_blocks") => 512)
-                    (check (>= (hash-get kv "actuate_count") 1) => #t))
-                  ;; Tight headroom (h-avail=5 MiB, reserve=4 MiB -> safe=1 MiB -> 20% = 204 KiB -> 51 blocks)
+                    (check (>= (hash-get kv "actuate_count") 1) => #t)
+                    (check (>= (hash-get rx "target_entries") 4) => #t)
+                    (check (c-kont-radix-live-entries radix) => 4)
+                    (check (hash-get sp "spec_window_cap") => 15)
+                    (check (self-spec-window) => 15))
+                  ;; Tight headroom (h-avail=5 MiB, reserve=4 MiB -> safe=1 MiB -> kv-paged=51 blocks)
                   (set! h-avail (* 5 mib))
                   (.call orch .observe-wave! 4 8000)
                   (let* ((snap (hash-get (hash-get (.call orch .telemetry-snapshot) "stages")
@@ -158,15 +186,27 @@
                     (check (hash-get snap "safe_headroom_bytes") => (* 1 mib))
                     (check (hash-get kv "dram_cap_blocks") => 51)
                     (check (>= (hash-get kv "trim_count") 1) => #t))
-                  ;; Critical host pressure (level=2) -> immediate emergency yield to min floor (4 blocks) + trim!
+                  ;; Critical host pressure (level=2) -> ALL 3 physical actuators yield simultaneously:
+                  ;; `kv-paged` -> 4 blocks + trim, `cow-prefix` -> evicts all 4 C11 Radix blocks back to arena,
+                  ;; `spec-tree` -> collapses live `self-spec-window` to 1!
                   (set! h-press 2)
                   (.call orch .observe-wave! 4 8000)
                   (let* ((snap (hash-get (hash-get (.call orch .telemetry-snapshot) "stages")
                                          "host-lane-actuators"))
-                         (kv   (hash-get (hash-get snap "actuators") "kv-paged")))
+                         (acts (hash-get snap "actuators"))
+                         (kv   (hash-get acts "kv-paged"))
+                         (rx   (hash-get acts "cow-prefix"))
+                         (sp   (hash-get acts "spec-tree")))
                     (check (hash-get snap "safe_headroom_bytes") => 0)
                     (check (hash-get kv "dram_cap_blocks") => 4)
-                    (check (>= (hash-get kv "trim_count") 2) => #t)))
+                    (check (>= (hash-get kv "trim_count") 2) => #t)
+                    (check (hash-get rx "target_entries") => 0)
+                    (check (hash-get rx "evicted_total") => 4)
+                    (check (c-kont-radix-live-entries radix) => 0)
+                    (check (c-kont-arena-live-blocks arena) => 0)
+                    (check (hash-get sp "spec_window_cap") => 1)
+                    (check (self-spec-window) => 1)
+                    (check (>= (hash-get sp "collapse_count") 1) => #t)))
                 (lambda () (.call orch .shutdown!)))))
             (lambda ()
               (%destroy-live-test-state! arena eng bctx radix m))))))
@@ -218,7 +258,8 @@
                                 usable-bytes-fn: (lambda () (* 48 mib))
                                 floor-bytes-fn:  (lambda () (* 8 mib))
                                 probe-fn:        (lambda () (values (* 7 mib) 0))
-                                peer-dids:       (list did-b)
+                                ;; ZERO static peer DIDs! Relies 100% on dynamic `ensemble-host-connected-peer-dids`!
+                                peer-dids:       '()
                                 epoch-fn:        (lambda () ep-now)
                                 gossip-every:    1))
                              ((orch-b _ctrl-b)
@@ -237,10 +278,13 @@
                   (dynamic-wind
                     void
                     (lambda ()
-                      ;; Both servers expose `federated-inbox-observer`; Node A also has `federated-strategy-gossip`
+                      ;; Dynamic zero-config connected-peer discovery automatically sees Node B!
+                      (check (ensemble-host-connected-peer-dids host-a) => (list did-b))
+                      ;; Both servers expose `federated-inbox-observer` & `federated-strategy-gossip`!
                       (check (not (not (.call orch-a .find-stage 'federated-inbox-observer))) => #t)
                       (check (not (not (.call orch-a .find-stage 'federated-strategy-gossip))) => #t)
                       (check (not (not (.call orch-b .find-stage 'federated-inbox-observer))) => #t)
+                      (check (not (not (.call orch-b .find-stage 'federated-strategy-gossip))) => #t)
 
                       ;; Baseline on Node B: safe headroom = 7 - 4 = 3 MiB, kv-paged = 20% -> 614 KiB -> 153 blocks
                       (.call orch-b .observe-wave! 4 10000)
@@ -348,13 +392,18 @@
                      (wm           (hash-get stages "wave-meter"))
                      (evo          (hash-get stages "self-evolution"))
                      (acts         (hash-get stages "host-lane-actuators"))
-                     (kv-act       (hash-get (hash-get acts "actuators") "kv-paged")))
+                     (act-map      (hash-get acts "actuators"))
+                     (kv-act       (hash-get act-map "kv-paged"))
+                     (rx-act       (hash-get act-map "cow-prefix"))
+                     (sp-act       (hash-get act-map "spec-tree")))
                 (check (hash-get payload "enabled") => #t)
                 (check (hash-get payload "stage_count") => 3)
                 (check (hash-get wm "total_waves") => 2)
                 (check (hash-table? evo) => #t)
                 (check (>= (hash-get acts "dispatch_count") 2) => #t)
-                (check (>= (hash-get kv-act "actuate_count") 2) => #t)))
+                (check (>= (hash-get kv-act "actuate_count") 2) => #t)
+                (check (>= (hash-get rx-act "actuate_count") 2) => #t)
+                (check (>= (hash-get sp-act "actuate_count") 2) => #t)))
             ;; Double idempotent teardown leaves zero dangling hooks or controllers (Lean Thm 4)!
             (shutdown-live-server-cadence-evolution!)
             (shutdown-live-server-cadence-evolution!)

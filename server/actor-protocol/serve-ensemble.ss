@@ -169,10 +169,22 @@
                   (map %trim-ws (string-split s #\,)))
           :list))))
 
+(def (%dedup-peer-dids (xs : :list)) => :list
+  (let ((seen (make-hash-table)))
+    (let lp ((rest xs) (acc '() :- :list))
+      => :list
+      (if (null? rest)
+        (reverse acc)
+        (let ((d (car rest)))
+          (if (and (string? d) (fx> (string-length d) 0) (not (hash-key? seen d)))
+            (begin (hash-put! seen d #t) (lp (cdr rest) (cons d acc)))
+            (lp (cdr rest) acc)))))))
+
 ;; One-call MoE/Dense + Ensemble Federated Self-Evolution bootstrap:
 ;; Couples a live `serve-ensemble-handle`'s encrypted mTLS `ehost` & verified
 ;; `federated-strategy-inbox` directly onto ANY `CausalAscentGovernorProto.` or
 ;; standalone `self-evolution-controller` + `CadenceOrchestratorProto.`.
+;; Dynamically discovers live connected mTLS peers on every broadcast (zero static config!).
 (def (attach-ensemble-federated-evolution! (ens-hdl : serve-ensemble-handle)
                                            gov-or-ctrl
                                            (orch #f)
@@ -189,7 +201,7 @@
                     gov-or-ctrl
                     (:- (.@ gov-or-ctrl evo-controller) self-evolution-controller)))
             (eff-orch (or orch (live-cadence-orchestrator)))
-            (eff-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env))))
+            (static-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env))))
         (self-evolution-register-mutator!
           ctrl (make-federated-shadow-mutator sinbox epoch-fn))
         (when eff-orch
@@ -199,12 +211,16 @@
                              trigger-every: 0
                              .snapshot: (lambda () (inbox-stats sinbox)))
                          CadenceStageProto.)))
-          (when (pair? eff-peers)
+          (unless (.call eff-orch .find-stage 'federated-strategy-gossip)
             (.call eff-orch .register-stage!
                    (make-federated-gossip-stage
                      ctrl did
                      (lambda (prop)
-                       (publish-federated-strategy-over-mesh!
-                         ehost eff-peers "fed-strategy-gossip" prop))
+                       (let ((targets (%dedup-peer-dids
+                                        (append static-peers
+                                                (ensemble-host-connected-peer-dids ehost)))))
+                         (when (pair? targets)
+                           (publish-federated-strategy-over-mesh!
+                             ehost targets "fed-strategy-gossip" prop))))
                      epoch-fn gossip-every-events))))
         #t))))
