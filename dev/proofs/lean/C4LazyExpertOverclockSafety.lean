@@ -618,4 +618,62 @@ theorem self_evolution_regression_rollback_restores_safe_incumbent
     simp only [decide_eq_false_iff_not]
     omega
 
+/-- Phase 25: Lock-Free Sliding-Window Wave Meter Delta & Zero-Div-Safe Throughput (`tok/s`). -/
+def safeCounterDelta (cur prev : Nat) : Nat := cur - prev
+
+def measuredTokS (tokens elapsedUs : Nat) : Nat :=
+  if elapsedUs = 0 then 0 else (tokens * 1000000) / elapsedUs
+
+/-- Theorem 27 (Sliding-Window Wave Meter Zero-Div Safety, Monotonicity & Lossless Delta):
+    1. Zero elapsed time NEVER divides by zero (`measuredTokS tokens 0 = 0`).
+    2. For any `elapsedUs > 0`, `measuredTokS` is monotonic in decoded tokens (`t1 <= t2`).
+    3. For any monotonic C11 counter (`prev <= cur`), `prev + safeCounterDelta cur prev = cur`. -/
+theorem sliding_window_delta_monotonicity_and_zero_div_safety
+    (t1 t2 elapsedUs prev cur : Nat)
+    (hTok : t1 ≤ t2)
+    (hCnt : prev ≤ cur) :
+    measuredTokS t1 0 = 0 ∧
+    measuredTokS t1 elapsedUs ≤ measuredTokS t2 elapsedUs ∧
+    prev + safeCounterDelta cur prev = cur := by
+  unfold measuredTokS safeCounterDelta
+  refine ⟨by simp, ?_, by omega⟩
+  by_cases hz : elapsedUs = 0
+  · simp [hz]
+  · simp only [hz, ↓reduceIte]
+    exact Nat.div_le_div_right (Nat.mul_le_mul_right 1000000 hTok)
+
+/-- Phase 25: Cross-Restart Durable JSON Lineage Warm-Start Recovery Guard. -/
+def warmStartRecoverySafe
+    (fileValid w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp : Nat) : Bool :=
+  decide (fileValid = 1) &&
+    evolvedCandidateValid w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp
+
+/-- Theorem 28 (Warm-Start Lineage Recovery Cross-Machine Fail-Closed Safety):
+    Restoring a persisted strategy across restarts succeeds ONLY when the file is valid
+    AND EVERY invariant holds on the CURRENT host (`is0Ulp = 1`, `cooldown >= minCooldown`,
+    `reserve >= minReserve`, 4-lane conservation `<= hSafe`). Any cross-machine breach
+    (e.g. moving a 64 GiB lineage onto a 32 GiB host with stricter `minReserve`) is
+    unconditionally rejected (`false`), forcing fail-closed fallback to safe baseline. -/
+theorem warm_start_lineage_recovery_safety_invariant
+    (fileValid w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp hSafe : Nat) :
+    (warmStartRecoverySafe fileValid w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp = true →
+      is0Ulp = 1 ∧ minCooldown ≤ cooldown ∧ minReserve ≤ reserve ∧
+      (hSafe * w0) / 100 + (hSafe * w1) / 100 + (hSafe * w2) / 100 + (hSafe * w3) / 100 ≤ hSafe) ∧
+    ((fileValid = 0 ∨ reserve < minReserve ∨ cooldown < minCooldown ∨ is0Ulp = 0) →
+      warmStartRecoverySafe fileValid w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp = false) := by
+  unfold warmStartRecoverySafe
+  constructor
+  · intro hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+    exact self_evolution_monotonic_safety_and_cooldown_bounds
+      w0 w1 w2 w3 cooldown minCooldown reserve minReserve is0Ulp hSafe hOk.2
+  · intro hBad
+    unfold evolvedCandidateValid
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    rcases hBad with hf | hr | hc | hu
+    · left; omega
+    · right; omega
+    · right; omega
+    · right; omega
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

@@ -42,6 +42,8 @@
         pareto-kdt-governor-telemetry
         install-live-pareto-kdt-governor!
         live-pareto-kdt-observe-wave!
+        register-live-wave-observer!
+        pareto-kdt-couple-self-evolution!
         shutdown-live-pareto-kdt-governor!)
 
 (def +KDT-MAX-SRAM-BYTES+ 32768)
@@ -283,6 +285,20 @@
 
 (def *live-kdt-governor* #f)
 (def *pkdt-live-waves* (make-atomic-fxbox 0))
+(def *pkdt-wave-observer* (box #f))
+
+;; Register an optional zero-overhead fast-wave observer (e.g. `ThreeCadenceRuntimeProto.`)
+;; invoked alongside every live `scheduler-core.ss` wave observation.
+(def (register-live-wave-observer! fn) => :void
+  (set-box! *pkdt-wave-observer* fn)
+  (void))
+
+;; Couple live Pareto-KDT kernel custody with Three-Cadence ADR-0074 self-evolution 0-ULP state.
+(def (pareto-kdt-couple-self-evolution! (require-0ulp? : :boolean))
+  (let ((tbl *live-kdt-governor*))
+    (if (pareto-kdt-table? tbl)
+      (governor-switch-custody! tbl require-0ulp?)
+      #f)))
 
 ;; ADR-0071 (`REQ-NO-UNWIRED-HOTPATH-SILOS`): install live Governor-Actor on server startup.
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
@@ -300,6 +316,9 @@
 
 ;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).
 (def (live-pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
+  (let ((obs (unbox *pkdt-wave-observer*)))
+    (when (and (procedure? obs) (fx> batch-size 0) (fx>= wave-us 0))
+      (obs batch-size wave-us)))
   (let ((tbl *live-kdt-governor*))
     (if (and (pareto-kdt-table? tbl) (fx> batch-size 0) (fx>= wave-us 0))
       (begin

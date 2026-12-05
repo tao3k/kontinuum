@@ -10,7 +10,9 @@
 ;;;   - `:tao3k/kontinuum/runtime/evolution/overclock-pareto`
 
 (import :tao3k/kontinuum/runtime/residency/c4-lazy-loader
-        :tao3k/kontinuum/runtime/residency/host-load-balancer)
+        :tao3k/kontinuum/runtime/residency/host-load-balancer
+        :tao3k/kontinuum/runtime/residency/three-cadence-runtime)
 
 (export (import: :tao3k/kontinuum/runtime/residency/c4-lazy-loader)
-        (import: :tao3k/kontinuum/runtime/residency/host-load-balancer))
+        (import: :tao3k/kontinuum/runtime/residency/host-load-balancer)
+        (import: :tao3k/kontinuum/runtime/residency/three-cadence-runtime))

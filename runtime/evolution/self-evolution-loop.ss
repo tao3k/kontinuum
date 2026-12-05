@@ -39,6 +39,7 @@
         self-evolution-controller-snapshot
         self-evolution-save-lineage!
         self-evolution-load-lineage
+        self-evolution-restore-lineage!
         self-evolution-daemon
         self-evolution-daemon?
         start-self-evolution-daemon!
@@ -287,8 +288,11 @@
                   (when (fx> rej 0)
                     (atomic-fxbox-fetch-add! (self-evolution-controller-rejected-unsafe-b ctrl)
                                              rej (memory-order relaxed)))
-                  ;; Anchor incumbent baseline tok/s to live observed tok/s for fair comparison
-                  (let* ((eval-inc (.mix (.o predicted-tok-s: obs-tok) inc))
+                  ;; Anchor incumbent baseline (tok/s, host_avail) to live observed window for fair comparison
+                  (let* ((eval-inc (.mix (.o predicted-tok-s: obs-tok
+                                             predicted-host-avail-bytes:
+                                             (overclock-telemetry-window-host-avail-bytes win))
+                                         inc))
                          (dec      (evolve-overclock-strategy eval-inc (reverse elig) min-res))
                          (gen      (fx+ 1 (atomic-fxbox-fetch-add!
                                             (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
@@ -342,6 +346,70 @@
 (def (self-evolution-load-lineage (path : :string))
   (call-with-input-file path
     (lambda (ip) (read-json ip %evo-json-read-opts))))
+
+;; Cross-restart fail-closed warm-start recovery (Lean 4 Theorem 28):
+;; Reloads persisted strategy & taboo table ONLY if every invariant STILL holds
+;; on the CURRENT host (`0-ULP`, 4-lane sum <= 100, `cooldown >= min-cd`, `reserve >= min-res`).
+;; Returns `#t` if restored, `#f` if missing/corrupt/unsafe (leaving safe baseline active).
+(def (self-evolution-restore-lineage! (ctrl : self-evolution-controller)
+                                      (path : :string)
+                                      (apply-fn! #f))
+  => :boolean
+  (if (not (and (string? path) (file-exists? path)))
+    #f
+    (let ((loaded (with-catch (lambda (_) #f) (lambda () (self-evolution-load-lineage path)))))
+      (if (not (hash-table? loaded))
+        #f
+        (let ((st (hash-get loaded "active_strategy")))
+          (if (not (hash-table? st))
+            #f
+            (let* ((nm-s  (hash-get st "name"))
+                   (w0    (hash-get st "amx_pretrans_pct"))
+                   (w1    (hash-get st "spec_tree_pct"))
+                   (w2    (hash-get st "cow_prefix_pct"))
+                   (w3    (hash-get st "lookahead_ring_pct"))
+                   (cd    (hash-get st "cooldown_epochs"))
+                   (res   (hash-get st "host_reserve_bytes"))
+                   (ptok  (or (hash-get st "predicted_tok_s") 100))
+                   (ulp?  (eq? (hash-get st "ulp0_clean") #t))
+                   (btok  (or (hash-get loaded "baseline_tok_s") ptok))
+                   (taboo (hash-get loaded "taboo_strategies"))
+                   (min-r (self-evolution-controller-min-host-reserve ctrl))
+                   (min-c (self-evolution-controller-min-cooldown ctrl)))
+              (if (not (and (string? nm-s) (fixnum? w0) (fixnum? w1) (fixnum? w2) (fixnum? w3)
+                            (fixnum? cd) (integer? res) ulp?
+                            (>= w0 0) (>= w1 0) (>= w2 0) (>= w3 0)
+                            (<= (+ w0 w1 w2 w3) 100)
+                            (>= cd min-c) (>= res min-r)))
+                #f
+                (let* ((nm       (string->symbol nm-s))
+                       (restored (.mix (.o name: nm
+                                           amx-pretrans-pct: w0
+                                           spec-tree-pct: w1
+                                           cow-prefix-pct: w2
+                                           lookahead-ring-pct: w3
+                                           cooldown-epochs: cd
+                                           host-reserve-bytes: res
+                                           predicted-tok-s: (if (integer? ptok) ptok 100)
+                                           predicted-host-avail-bytes: (max res min-r)
+                                           ulp0-clean?: #t)
+                                       OverclockStrategyCandidate.)))
+                  (mutex-lock! (self-evolution-controller-mu ctrl))
+                  (set-box! (self-evolution-controller-incumbent-b ctrl) restored)
+                  (set-box! (self-evolution-controller-prev-incumbent-b ctrl) restored)
+                  (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                  (set-box! (self-evolution-controller-baseline-tok-s-b ctrl)
+                            (if (integer? btok) btok 100))
+                  (when (list? taboo)
+                    (for-each
+                      (lambda (ts)
+                        (when (string? ts)
+                          (hash-put! (self-evolution-controller-taboo-tbl ctrl)
+                                     (string->symbol ts) #t)))
+                      taboo))
+                  (mutex-unlock! (self-evolution-controller-mu ctrl))
+                  (when (procedure? apply-fn!) (apply-fn! restored))
+                  #t)))))))))
 
 ;;; =========================================================================
 ;;; Background Async Slow-Cadence Self-Evolution Actor Daemon

@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=26/26= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=28/28= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -188,6 +188,8 @@ orthogonal formal engines:
      24. =overclock_telemetry_headroom_invariant=
      25. =self_evolution_monotonic_safety_and_cooldown_bounds=
      26. =self_evolution_regression_rollback_restores_safe_incumbent=
+     27. =sliding_window_delta_monotonicity_and_zero_div_safety=
+     28. =warm_start_lineage_recovery_safety_invariant=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -230,13 +232,21 @@ orthogonal formal engines:
     zero =server/= or C11 dependency)
   - [[file:../../runtime/evolution/overclock-pareto.ss][runtime/evolution/overclock-pareto.ss]] (standalone Slow-Cadence Live
     Evolution Pareto strategy evaluator with fail-closed rollback)
-  - [[file:../../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (Phase 24 complete Slow-Cadence
+  - [[file:../../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (Phases 24–25 complete Slow-Cadence
     Self-Evolution Closed Loop: live telemetry window ingestion, automatic
     bottleneck-driven =:clan/poo/object= strategy mutation synthesis, Pareto
     selection with anti-oscillation taboo memory, post-promotion regression
     watchdog & automatic fail-closed rollback, background SMP actor daemon, and
-    durable =:std/encoding/json= lineage persistence; Lean 4 Theorems 25–26,
-    zero =server/= dependency)
+    durable =:std/encoding/json= lineage save & fail-closed cross-machine
+    warm-start recovery; Lean 4 Theorems 25–28, zero =server/= dependency)
+  - [[file:../../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
+    sliding-window wave meter computing real =measured_tok_s= and lossless C11
+    counter deltas without manual throughput injection; Lean 4 Theorem 27)
+  - [[file:../../runtime/residency/three-cadence-runtime.ss][runtime/residency/three-cadence-runtime.ss]] (Phase 25 autonomous
+    =ThreeCadenceRuntimeProto.= unifying Fast wave metering, Medium Causal-ASCENT
+    reconciliation, Slow background SMP self-evolution daemon, durable warm-start
+    recovery, live =/metrics= provider registration, and =Pareto-KDT= coupling
+    via [[file:../../server/pareto-kdt-governor.ss][server/pareto-kdt-governor.ss]])
   - [[file:../../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (Phase 24 CBMC-verified 3-tier
     adaptive federated transport selector + Prometheus/JSON observability bridge
     wired into [[file:../../server/metrics-routes.ss][server/metrics-routes.ss]];
@@ -308,3 +318,9 @@ orthogonal formal engines:
     anti-oscillation taboo, background SMP actor daemon, durable JSON lineage
     save/reload, adaptive transport selection, Prometheus/=/metrics= export,
     and Apple Silicon Metal =B=1 == B=4= 0-ULP parity).
+  - [[file:../../t/integration/server/autonomous-three-cadence-runtime-test.ss][t/integration/server/autonomous-three-cadence-runtime-test.ss]]
+    (Phase 25 autonomous =ThreeCadenceRuntimeProto.= driven purely by real
+    =live-pareto-kdt-observe-wave!= inference waves, automatic N-wave Slow-Cadence
+    self-evolution, cross-restart warm-start JSON lineage recovery, cross-machine
+    fail-closed guard on stricter host reserve, coupled =Pareto-KDT= custody,
+    live =/metrics= observability, and Apple Metal =B=1 == B=4= 0-ULP parity).
