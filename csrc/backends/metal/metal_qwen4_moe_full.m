@@ -245,6 +245,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
             return NULL;
         }
         kont_metal_qwen4_quant_init(ext, qm); kont_metal_qwen4_layer_init(ext, qm); kont_metal_qwen4_sess_init(ext, qm);
+        kont_metal_qwen4_resident_mtp_attach(ext, qm);
         return ext;
     }
 }
@@ -252,6 +253,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
 void kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext) {
     if (!ext) return;
     @autoreleasepool {
+        kont_metal_qwen4_resident_mtp_detach(ext);
         kont_metal_qwen4_sess_bind_buf(ext, NULL, 0u); kont_metal_qwen4_sess_destroy(ext);
         kont_metal_qwen4_layer_destroy(ext); kont_metal_qwen4_quant_destroy(ext);
         if (ext->w_bufs) {
@@ -478,36 +480,28 @@ static int32_t qwen4_metal_ple_gather_cb(const uint16_t *table_bf16, uint64_t n_
     return 1;
 }
 
-static int32_t qwen4_metal_quant_matvec_cb(const kont_qwen4_quant_mat_t *qmat, const float *f32_w, uint32_t row_off,
-                                           const float *x, float *out, uint32_t N, uint32_t K) {
+static int32_t qwen4_metal_quant_matvec_cb(const kont_qwen4_quant_mat_t *qmat, const float *f32_w, uint32_t row_off, const float *x, float *out, uint32_t N, uint32_t K) {
     return kont_metal_qwen4_quant_matvec_exec(t_active_q4_ext, qmat, f32_w, row_off, x, out, N, K);
 }
-static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *qg, const float *fg, const kont_qwen4_quant_mat_t *qu,
-                                         const float *fu, const kont_qwen4_quant_mat_t *qd, const float *fd, const float *x,
-                                         const uint32_t *ids, const float *w, uint32_t E, uint32_t k, uint32_t H, uint32_t F, float *o) {
+static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *qg, const float *fg, const kont_qwen4_quant_mat_t *qu, const float *fu, const kont_qwen4_quant_mat_t *qd, const float *fd, const float *x, const uint32_t *ids, const float *w, uint32_t E, uint32_t k, uint32_t H, uint32_t F, float *o) {
     return kont_metal_qwen4_moe_routed_exec(t_active_q4_ext, qg, fg, qu, fu, qd, fd, x, ids, w, E, k, H, F, o);
 }
-static int32_t qwen4_metal_gdn_layer_cb(const kont_qwen4_gdn_desc_t *d, float *S, float *c, const float *x, float *o) {
-    return kont_metal_qwen4_gdn_layer_exec(t_active_q4_ext, d, S, c, x, o);
-}
-static int32_t qwen4_metal_qsa_attn_cb(const float *qg, const float *kc, const float *vc, const uint32_t *sel,
-                                       uint32_t n_sel, uint32_t vlen, uint32_t nq, uint32_t nkv, uint32_t hd,
-                                       const kont_qwen4_quant_mat_t *q_o, const float *w_o, uint32_t H, float *o) {
+static int32_t qwen4_metal_gdn_layer_cb(const kont_qwen4_gdn_desc_t *d, float *S, float *c, const float *x, float *o) { return kont_metal_qwen4_gdn_layer_exec(t_active_q4_ext, d, S, c, x, o); }
+static int32_t qwen4_metal_qsa_attn_cb(const float *qg, const float *kc, const float *vc, const uint32_t *sel, uint32_t n_sel, uint32_t vlen, uint32_t nq, uint32_t nkv, uint32_t hd, const kont_qwen4_quant_mat_t *q_o, const float *w_o, uint32_t H, float *o) {
     return kont_metal_qwen4_qsa_sparse_attn_exec(t_active_q4_ext, qg, kc, vc, sel, n_sel, vlen, nq, nkv, hd, q_o, w_o, H, o);
 }
-static int32_t qwen4_metal_moe_full_cb(const kont_qwen4_moe_desc_t *d, const float *x, float *o) {
-    return kont_metal_qwen4_moe_full_exec(t_active_q4_ext, d, x, o);
+static int32_t qwen4_metal_moe_full_cb(const kont_qwen4_moe_desc_t *d, const float *x, float *o) { return kont_metal_qwen4_moe_full_exec(t_active_q4_ext, d, x, o); }
+static void qwen4_metal_bind_sess_cb(void *base, size_t bytes) { kont_metal_qwen4_sess_bind_buf(t_active_q4_ext, base, bytes); }
+static inline int32_t qwen4_note_fused_hc(int32_t r) {
+    if (r == 1) { qwen4_cnt_inc(&g_qwen4_metal_counts.hc_pre_mix); qwen4_cnt_inc(&g_qwen4_metal_counts.hc_post_inject); }
+    return r;
 }
-static void qwen4_metal_bind_sess_cb(void *base, size_t bytes) {
-    kont_metal_qwen4_sess_bind_buf(t_active_q4_ext, base, bytes);
+static int32_t qwen4_metal_gdn_moe_layer_cb(const kont_qwen4_hc_desc_t *ah, const kont_qwen4_gdn_desc_t *g, const kont_qwen4_hc_desc_t *mh, const kont_qwen4_moe_desc_t *m, float *S, float *c, float *h, uint32_t H, uint32_t lr, float eps) {
+    return qwen4_note_fused_hc(kont_metal_qwen4_gdn_moe_full_layer_exec(t_active_q4_ext, ah, g, mh, m, S, c, h, H, lr, eps));
 }
-static int32_t qwen4_metal_gdn_moe_layer_cb(const kont_qwen4_hc_desc_t *ah, const kont_qwen4_gdn_desc_t *g,
-                                            const kont_qwen4_hc_desc_t *mh, const kont_qwen4_moe_desc_t *m,
-                                            float *S, float *c, float *h, uint32_t H, uint32_t lr, float eps) {
-    return kont_metal_qwen4_gdn_moe_full_layer_exec(t_active_q4_ext, ah, g, mh, m, S, c, h, H, lr, eps);
-}
-static int32_t qwen4_metal_gdn_run_cb(const kont_qwen4_gdn_moe_layer_item_t *it, uint32_t n, float *h, uint32_t H, uint32_t lr, float eps) { return kont_metal_qwen4_gdn_moe_layer_run_exec(t_active_q4_ext, it, n, h, H, lr, eps); }
+static int32_t qwen4_metal_gdn_run_cb(const kont_qwen4_gdn_moe_layer_item_t *it, uint32_t n, float *h, uint32_t H, uint32_t lr, float eps) { return qwen4_note_fused_hc(kont_metal_qwen4_gdn_moe_layer_run_exec(t_active_q4_ext, it, n, h, H, lr, eps)); }
 static int32_t qwen4_metal_qsa_prep_cb(const kont_qwen4_qsa_prep_desc_t *d, const float *x, float *qg, float *kc, float *vc, float *iq, float *kt) { return kont_metal_qwen4_qsa_prep_exec(t_active_q4_ext, d, x, qg, kc, vc, iq, kt); }
+static int32_t qwen4_metal_qsa_post_moe_cb(const kont_qwen4_qsa_post_moe_desc_t *d, float *h) { return qwen4_note_fused_hc(kont_metal_qwen4_qsa_post_moe_exec(t_active_q4_ext, d, h)); }
 
 static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .rmsnorm_zc         = qwen4_metal_rmsnorm_zc_cb,
@@ -525,6 +519,7 @@ static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .gdn_moe_full_layer = qwen4_metal_gdn_moe_layer_cb,
     .gdn_moe_layer_run  = qwen4_metal_gdn_run_cb,
     .qsa_prep_fused     = qwen4_metal_qsa_prep_cb,
+    .qsa_post_moe_fused = qwen4_metal_qsa_post_moe_cb,
 };
 
 const kont_qwen4_accel_ops_t *kont_metal_qwen4_get_ops(void) { return &k_q4_metal_ops; }
@@ -786,6 +781,7 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
         kont_qwen4_model_destroy(m);
         if (ok && !kont_metal_qwen4_verify_gguf_zerocopy_and_layer_fuse()) ok = 0;
         if (ok && !kont_metal_qwen4_verify_sess_zerocopy_and_full_layer()) ok = 0;
+        if (ok && !kont_metal_qwen4_verify_phase9_qsa_and_resident_mtp()) ok = 0;
         return ok ? 1 : 0;
     }
 }

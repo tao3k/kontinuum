@@ -154,6 +154,8 @@ typedef struct kont_metal_qwen4_ext {
     id<MTLBuffer>            buf_qsa_k_pos, buf_qsa_v_pos, buf_qsa_iq;
     size_t                   cap_qsa_k_pos, cap_qsa_v_pos, cap_qsa_iq;
     uint64_t                 gpu_gdn_run_super_cb_dispatches, gpu_qsa_prep_fused_dispatches, gpu_mtp_draft_dispatches;
+    struct kont_qwen4_model *owner_qm;
+    uint64_t                 gpu_qsa_post_moe_dispatches;
 } kont_metal_qwen4_ext_t;
 
 kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, struct kont_qwen4_model *qm);
@@ -260,6 +262,17 @@ int32_t                 kont_metal_qwen4_verify_gguf_zerocopy_and_layer_fuse(voi
 int32_t                 kont_metal_qwen4_forward_step_with_ext(kont_metal_qwen4_ext_t *ext,
                                                                kont_qwen4_model_t *m, kont_qwen4_session_t *s,
                                                                int32_t tok, float *hid, float *logits);
+int32_t                 kont_metal_qwen4_qsa_post_moe_exec(kont_metal_qwen4_ext_t *ext,
+                                                           const kont_qwen4_qsa_post_moe_desc_t *d,
+                                                           float *h_4H);
+int32_t                 kont_metal_qwen4_resident_mtp_cb(void *accel_ctx, struct kont_qwen4_model *model,
+                                                         const struct kont_qwen4_session *sess,
+                                                         const float *last_hidden_H, int32_t last_tok,
+                                                         uint32_t K, int32_t *out_draft_toks,
+                                                         uint32_t *out_ple_prefetches);
+void                    kont_metal_qwen4_resident_mtp_attach(kont_metal_qwen4_ext_t *ext, struct kont_qwen4_model *qm);
+void                    kont_metal_qwen4_resident_mtp_detach(kont_metal_qwen4_ext_t *ext);
+int32_t                 kont_metal_qwen4_verify_phase9_qsa_and_resident_mtp(void);
 
 static inline id<MTLBuffer> qwen4_buf_from(id<MTLDevice> dev, const void *src, size_t bytes) {
     return [dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];

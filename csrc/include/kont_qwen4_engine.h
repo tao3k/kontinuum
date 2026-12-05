@@ -145,6 +145,26 @@ void    kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *model,
 int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *model,
                                       const void **out_base, size_t *out_bytes);
 
+struct kont_qwen4_session;
+typedef int32_t (*kont_qwen4_resident_mtp_fn)(void *accel_ctx,
+                                              kont_qwen4_model_t *model,
+                                              const struct kont_qwen4_session *sess,
+                                              const float *last_hidden_H,
+                                              int32_t last_tok, uint32_t K,
+                                              int32_t *out_draft_toks,
+                                              uint32_t *out_ple_prefetches);
+/* Attach/detach a GPU-resident MTP accelerator on `model` (pure C11 hook;
+ * automatically used by `kont_qwen4_mtp_draft_resident_or_cpu`). */
+void kont_qwen4_model_set_resident_mtp(kont_qwen4_model_t *model,
+                                       void *accel_ctx,
+                                       kont_qwen4_resident_mtp_fn fn);
+int32_t kont_qwen4_mtp_draft_resident_or_cpu(kont_qwen4_model_t *model,
+                                             const struct kont_qwen4_session *sess,
+                                             const float *last_hidden_H,
+                                             int32_t last_tok, uint32_t K,
+                                             int32_t *out_draft_toks,
+                                             uint32_t *out_ple_prefetches);
+
 void kont_qwen4_model_destroy(kont_qwen4_model_t *model);
 
 const kont_qwen4_config_t *kont_qwen4_model_config(const kont_qwen4_model_t *model);
@@ -232,6 +252,19 @@ typedef struct {
     float rope_theta, rms_eps;
 } kont_qwen4_qsa_prep_desc_t;
 
+typedef struct {
+    const float *qg_2qd, *kc, *vc;
+    const uint32_t *sel;
+    uint32_t n_sel, vlen, nq, nkv, hd;
+    const kont_qwen4_quant_mat_t *q_o;
+    const float *w_o;
+    const float *alpha_attn_4;
+    kont_qwen4_hc_desc_t  mlp_hc;
+    kont_qwen4_moe_desc_t moe;
+    uint32_t H, lowrank;
+    float eps;
+} kont_qwen4_qsa_post_moe_desc_t;
+
 /* Portable C11 accelerator hook table (zero GPU/platform types). Any non-NULL
  * callback overrides the corresponding primitive in `forward_step_accel_f32`. */
 typedef struct {
@@ -303,6 +336,10 @@ typedef struct {
                               const float *x_H, float *qg_2qd,
                               float *kc_pos, float *vc_pos,
                               float *iq_out, float *kt_pos);
+    /* Optional Phase 9 single-CB QSA post-select + o_proj + attn HC post +
+     * full MoE + MLP HC post fusion (12 kernels in 1 CB, zero KV memcpy). */
+    int32_t (*qsa_post_moe_fused)(const kont_qwen4_qsa_post_moe_desc_t *desc,
+                                  float *h_4H);
 } kont_qwen4_accel_ops_t;
 
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,

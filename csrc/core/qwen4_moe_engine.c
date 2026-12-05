@@ -217,7 +217,7 @@ struct kont_qwen4_model {
     uint16_t *ple_bf16; uint64_t ple_backing_rows;
     q4_layer_t *layers, mtp_layer; q4_hc_w_t final_hc, mtp_final_hc;
     void *loader_owned; void (*loader_cleanup)(void *);
-    const void *mmap_base; size_t mmap_bytes;
+    const void *mmap_base; size_t mmap_bytes; void *resident_mtp_ctx; kont_qwen4_resident_mtp_fn resident_mtp_fn;
 };
 
 typedef struct {
@@ -352,10 +352,8 @@ int32_t kont_qwen4_model_ple_backing(const kont_qwen4_model_t *m, const uint16_t
     *out_bf16 = m->ple_bf16; *out_rows = m->ple_backing_rows; return 1;
 }
 void kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *m, const void *base, size_t bytes) { if (m) { m->mmap_base = base; m->mmap_bytes = bytes; } }
-int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *m, const void **out_base, size_t *out_bytes) {
-    if (!m || !m->mmap_base || !m->mmap_bytes) return 0;
-    if (out_base) *out_base = m->mmap_base; if (out_bytes) *out_bytes = m->mmap_bytes; return 1;
-}
+int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *m, const void **out_base, size_t *out_bytes) { if (!m || !m->mmap_base || !m->mmap_bytes) return 0; if (out_base) *out_base = m->mmap_base; if (out_bytes) *out_bytes = m->mmap_bytes; return 1; }
+void kont_qwen4_model_set_resident_mtp(kont_qwen4_model_t *m, void *ctx, kont_qwen4_resident_mtp_fn fn) { if (m) { m->resident_mtp_ctx = ctx; m->resident_mtp_fn = fn; } }
 kont_qwen4_model_t *kont_qwen4_model_create_from_loader_ex(const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn,
     kont_qwen4_quant_visit_fn qfill_fn, void *ctx, const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows,
     uint64_t ple_hot_cap_bytes, int ple_mmap_fd, void *loader_owned, void (*loader_cleanup)(void *)) {
@@ -371,25 +369,17 @@ kont_qwen4_model_t *kont_qwen4_model_create_from_loader_ex(const kont_qwen4_conf
     }
     m->loader_owned = loader_owned; m->loader_cleanup = loader_cleanup; return m;
 }
-kont_qwen4_model_t *kont_qwen4_model_create_from_loader(const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn,
-    void *ctx, const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows, uint64_t ple_hot_cap_bytes,
-    int ple_mmap_fd, void *loader_owned, void (*loader_cleanup)(void *)) {
+kont_qwen4_model_t *kont_qwen4_model_create_from_loader(const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn, void *ctx, const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows, uint64_t ple_hot_cap_bytes, int ple_mmap_fd, void *loader_owned, void (*loader_cleanup)(void *)) {
     return kont_qwen4_model_create_from_loader_ex(cfg, fill_fn, NULL, ctx, ple_mmap_base, ple_mmap_bytes, ple_rows, ple_hot_cap_bytes, ple_mmap_fd, loader_owned, loader_cleanup);
 }
-void kont_qwen4_model_quant_stats(const kont_qwen4_model_t *m, uint32_t *out_quant_tensors, uint64_t *out_quant_bytes, uint64_t *out_f32_linear_bytes) {
-    if (out_quant_tensors) *out_quant_tensors = m ? m->quant_tensors : 0u;
-    if (out_quant_bytes) *out_quant_bytes = m ? m->quant_resident_bytes : 0ULL;
-    if (out_f32_linear_bytes) *out_f32_linear_bytes = m ? m->f32_linear_bytes : 0ULL;
+void kont_qwen4_model_quant_stats(const kont_qwen4_model_t *m, uint32_t *qt, uint64_t *qb, uint64_t *f32b) {
+    if (qt) *qt = m ? m->quant_tensors : 0u; if (qb) *qb = m ? m->quant_resident_bytes : 0ULL; if (f32b) *f32b = m ? m->f32_linear_bytes : 0ULL;
 }
 int32_t kont_qwen4_model_embed_row_f32(const kont_qwen4_model_t *m, int32_t token_id, float *out_H) {
     if (!m || !out_H || token_id < 0 || (uint32_t)token_id >= m->cfg.vocab_size) return 0;
     q4_dequant_row(m->embed_tokens, &m->q_embed_tokens, (uint32_t)token_id, out_H, m->cfg.hidden_dim); return 1;
 }
-void kont_qwen4_model_destroy(kont_qwen4_model_t *m) {
-    if (!m) return;
-    kont_qwen4_ple_strata_destroy(m->ple_strata); if (m->loader_cleanup) m->loader_cleanup(m->loader_owned);
-    free(m->ple_bf16); free(m->w_slab); free(m->layers); free(m);
-}
+void kont_qwen4_model_destroy(kont_qwen4_model_t *m) { if (!m) return; kont_qwen4_ple_strata_destroy(m->ple_strata); if (m->loader_cleanup) m->loader_cleanup(m->loader_owned); free(m->ple_bf16); free(m->w_slab); free(m->layers); free(m); }
 const kont_qwen4_config_t *kont_qwen4_model_config(const kont_qwen4_model_t *m) { return m ? &m->cfg : NULL; }
 kont_qwen4_ple_strata_t *kont_qwen4_model_ple_strata(kont_qwen4_model_t *m)     { return m ? m->ple_strata : NULL; }
 
@@ -452,10 +442,7 @@ int32_t kont_qwen4_session_rewind_pos(kont_qwen4_session_t *sess, uint32_t p_min
 }
 uint32_t kont_qwen4_session_pos(const kont_qwen4_session_t *s)        { return (s && s->st) ? s->st->pos : 0u; }
 uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *s) { return (s && s->st) ? s->st->qsa_n_blocks : 0u; }
-int32_t kont_qwen4_session_state_backing(const kont_qwen4_session_t *s, void **out_base, size_t *out_bytes) {
-    if (!s || !s->st || !s->st->buf || !s->st->buf_alloc_bytes) return 0;
-    if (out_base) *out_base = s->st->buf; if (out_bytes) *out_bytes = s->st->buf_alloc_bytes; return 1;
-}
+int32_t kont_qwen4_session_state_backing(const kont_qwen4_session_t *s, void **out_base, size_t *out_bytes) { if (!s || !s->st || !s->st->buf || !s->st->buf_alloc_bytes) return 0; if (out_base) *out_base = s->st->buf; if (out_bytes) *out_bytes = s->st->buf_alloc_bytes; return 1; }
 
 /* ---- 4. Core Layer Kernels (GDN, QSA, Sparse MoE, PLE) ---- */
 
@@ -561,7 +548,8 @@ static int q4_qsa_sel(const kont_qwen4_config_t *c, const kont_qwen4_accel_ops_t
 }
 
 static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac,
-                   float *kc, float *vc, float *kb, float *kt, uint32_t pos, const float *x, float *out_H) {
+                   float *kc, float *vc, float *kb, float *kt, uint32_t pos, const float *x, float *out_H,
+                   float *h4_fused, const float *a_attn, int *did_post_moe) {
     const uint32_t H = c->hidden_dim, nq = c->n_q_heads, nkv = c->n_kv_heads, hd = c->head_dim, qd = nq * hd, kvd = nkv * hd;
     const uint32_t iqk = (c->qsa_idx_heads + 1u) * c->qsa_idx_dim, vlen = pos + 1u, grp = nq / nkv;
     float *tmp = (float *)malloc((3u * (size_t)qd + 2u * kvd + iqk + vlen) * sizeof(float));
@@ -587,6 +575,11 @@ static int run_qsa(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont
         else kont_qwen4_qsa_compress_block_f32(k4, L->index_k_ln, c->qsa_idx_dim, c->rotary_dim, bpos, c->rope_theta, c->rms_eps, kout);
     }
     uint32_t n_sel = 0u; if (!q4_qsa_sel(c, ac, iq, kb, vlen, sel, &n_sel)) { free(sel); free(tmp); return 0; }
+    if (h4_fused && a_attn && did_post_moe && ac && ac->qsa_post_moe_fused) {
+        kont_qwen4_gdn_moe_layer_item_t it; q4_fill_gdn_moe_item(c, L, NULL, NULL, &it);
+        const kont_qwen4_qsa_post_moe_desc_t pmd = { qg, kc, vc, sel, n_sel, vlen, nq, nkv, hd, &L->q_o_proj, L->o_proj, a_attn, it.mlp_hc, it.moe, H, c->hc_lowrank, c->rms_eps };
+        if (ac->qsa_post_moe_fused(&pmd, h4_fused) == 1) { *did_post_moe = 1; free(sel); free(tmp); return 1; }
+    }
     if (ac && ac->qsa_sparse_attn && ac->qsa_sparse_attn(qg, kc, vc, sel, n_sel, vlen, nq, nkv, hd, &L->q_o_proj, L->o_proj, H, out_H) == 1) { free(sel); free(tmp); return 1; }
     const float scale = 1.0f / sqrtf((float)hd);
     for (uint32_t h = 0u; h < nq; ++h) {
@@ -659,7 +652,8 @@ static int run_layer_hc(const kont_qwen4_config_t *c, const q4_layer_t *L, const
     if (!L->is_qsa && ac && ac->gdn_moe_full_layer) { kont_qwen4_gdn_moe_layer_item_t it; q4_fill_gdn_moe_item(c, L, p0, p1, &it); if (ac->gdn_moe_full_layer(&it.attn_hc, &it.gdn, &it.mlp_hc, &it.moe, p0, p1, h4, c->hidden_dim, c->hc_lowrank, c->rms_eps) == 1) return 1; }
     float a[KONT_QWEN4_HC_COUNT];
     if (!q4_hc_pre(ac, h4, &L->attn_hc, c, xH, a)) return 0;
-    if (!(L->is_qsa ? run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, ac, p0, p1, xH, yH))) return 0;
+    if (L->is_qsa) { int done_moe = 0; if (!run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH, h4, a, &done_moe)) return 0; if (done_moe) return 1; }
+    else if (!run_gdn(c, L, ac, p0, p1, xH, yH)) return 0;
     if (!q4_hc_post(ac, h4, yH, a, c->hidden_dim) || !q4_hc_pre(ac, h4, &L->mlp_hc, c, xH, a) || !run_moe(c, L, ac, xH, yH)) return 0;
     return q4_hc_post(ac, h4, yH, a, c->hidden_dim);
 }
@@ -763,6 +757,9 @@ int32_t kont_qwen4_mtp_draft_with_ple_prefetch_accel(kont_qwen4_model_t *m, cons
     return (int32_t)K;
 }
 int32_t kont_qwen4_mtp_draft_with_ple_prefetch(kont_qwen4_model_t *m, const kont_qwen4_session_t *sess, const float *last_hidden_H, int32_t last_tok, uint32_t K, int32_t *out_draft_toks, uint32_t *out_ple_prefetches) { return kont_qwen4_mtp_draft_with_ple_prefetch_accel(m, sess, last_hidden_H, last_tok, K, NULL, out_draft_toks, out_ple_prefetches); }
+int32_t kont_qwen4_mtp_draft_resident_or_cpu(kont_qwen4_model_t *m, const kont_qwen4_session_t *s, const float *h, int32_t lt, uint32_t K, int32_t *dt, uint32_t *pr) {
+    return (m && m->resident_mtp_fn) ? m->resident_mtp_fn(m->resident_mtp_ctx, m, s, h, lt, K, dt, pr) : kont_qwen4_mtp_draft_with_ple_prefetch(m, s, h, lt, K, dt, pr);
+}
 
 int32_t kont_qwen4_spec_verify_wave(kont_qwen4_model_t *m, kont_qwen4_session_t *sess, int32_t anchor_tok,
                                     const int32_t *draft_toks, uint32_t W, int32_t *out_accepted_toks, float *out_logits_last_V) {

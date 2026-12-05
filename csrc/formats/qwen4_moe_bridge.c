@@ -196,7 +196,7 @@ int32_t kont_qwen4_mtp_propose_f32(kont_qwen4_model_t *model, const float *last_
     kont_qwen4_session_t *tmp_sess = kont_qwen4_session_create(model, 1u);
     if (!tmp_sess) { free(fallback_hid); return 0; }
     uint32_t pref = 0u;
-    const int32_t n = kont_qwen4_mtp_draft_with_ple_prefetch(model, tmp_sess, hid_ptr, root_tok, max_steps, out_tokens, &pref);
+    const int32_t n = kont_qwen4_mtp_draft_resident_or_cpu(model, tmp_sess, hid_ptr, root_tok, max_steps, out_tokens, &pref);
     kont_qwen4_session_destroy(tmp_sess); free(fallback_hid);
     if (n <= 0) return 0;
     kont_qwen4_ple_strata_t *ps = kont_qwen4_model_ple_strata(model);

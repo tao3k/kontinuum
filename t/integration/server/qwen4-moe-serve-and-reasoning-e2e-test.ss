@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 7 — Track 3 Full Vertical E2E Integration Test:
+;;; ADR-0073 Phase 7 / Phase 9 — Track 3 Full Vertical E2E Integration Test:
 ;;;   1. Modular POO `Profiles.inference` (`Qwen4MoeModelProfile.`,
 ;;;      `Qwen4MoeMxfp4ModelProfile.`, `Qwen4MoeSpecProfile.`, zero redundant
 ;;;      `inference-profiles` namespace) + `+spec-policy-hybrid-ssm-moe+`
@@ -18,10 +18,17 @@
 ;;;      `<think> ... </think> final answer` token streaming, structured
 ;;;      deduction hook execution, forced draft staging, and zero `server/`
 ;;;      import boundary verification.
+;;;   5. OpenAI `/v1/chat/completions` streaming SSE + `qwen4_moe` GGUF +
+;;;      Ascent-Think `<think>` reasoning vs assistant answer delta lifecycle.
 
 (import :std/test
         :std/os/pid
         :std/sync/atomic
+        (only-in :std/io open-buffered-reader open-buffered-writer
+                 BufferedWriter-write-string-utf8 BufferedWriter-flush
+                 get-memory-output-string-utf8)
+        (only-in :std/encoding/json string->json json->string JSONReadOptions)
+        (only-in :std/net/http/server make-Request)
         (only-in :clan/poo/object .get .@ .has? .call)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/csrc/ffi-platform
@@ -82,6 +89,27 @@
           (cond ((eof-object? form) #f)
                 ((and (pair? form) (eq? (car form) 'import) (%datum-mentions-server? (cdr form))) #t)
                 (else (lp))))))))
+
+(def %sse-json-opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%write-sse-reasoning-chunk! writer req-id piece model-name)
+  (let* ((choice (hash ("index" 0) ("delta" (hash ("reasoning_content" piece))) ("finish_reason" #!void)))
+         (chunk  (hash ("id" req-id) ("object" "chat.completion.chunk")
+                       ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice)))))
+    (BufferedWriter-write-string-utf8 writer (string-append "data: " (json->string chunk) "\n\n"))
+    (BufferedWriter-flush writer)))
+
+(def (%split-sse-frames raw)
+  (let ((n (string-length raw)))
+    (let lp ((pos 0) (acc '()))
+      (if (fx>= pos n)
+        (reverse acc)
+        (let find ((i pos))
+          (cond
+           ((fx> (fx+ i 2) n) (reverse (cons (substring raw pos n) acc)))
+           ((and (char=? (string-ref raw i) #\newline) (char=? (string-ref raw (fx+ i 1)) #\newline))
+            (lp (fx+ i 2) (cons (substring raw pos (fx+ i 2)) acc)))
+           (else (find (fx+ i 1)))))))))
 
 (def (%mk-moe-hook-env)
   (let* ((tok-path (string-append "/tmp/kont-q4-e2e-tok-" (number->string (getpid)) "-"
@@ -305,4 +333,125 @@
             (detach-req-ascent-think-stream! nat-req)
             (detach-req-ascent-think-stream! ded-req)
             (shutdown-live-ascent-think-coprocessor!)
-            (set-ascent-think-effect-dispatcher! #f)))))))
+            (set-ascent-think-effect-dispatcher! #f)))))
+
+    (test-case "5. OpenAI /v1/chat/completions Streaming SSE + qwen4_moe GGUF + Ascent-Think Reasoning"
+      (check (canonical-client-route? "/v1/chat/completions") => #t)
+      (check (assert-admitted-server-route! "/v1/chat/completions") => "/v1/chat/completions")
+      (let* ((raw-req
+              (string-append
+                "{\"model\":\"Qwen/Qwen4-35B-A3B\",\"stream\":true,\"max_tokens\":16,"
+                "\"stream_options\":{\"include_usage\":true},\"stop\":[\"<|im_end|>\"],"
+                "\"messages\":[{\"role\":\"system\",\"content\":\"Think in <think>...</think> then answer.\"},"
+                "{\"role\":\"user\",\"content\":\"Verify qwen4_moe GGUF route.\"}]}"))
+             (_ (check (strict-json-object-valid? raw-req) => #t))
+             (http-req (make-Request #f "HTTP/1.1" "POST" '(("Content-Type" . "application/json"))
+                                     (open-buffered-reader raw-req) #f #f))
+             (req-obj (read-request-json http-req))
+             (_ (check (validate-canonical-generate-request req-obj) => #f))
+             (model (json-get req-obj "model"))
+             (stream? (eq? (json-get req-obj "stream") #t))
+             (max-toks (json-get req-obj "max_tokens"))
+             (inc-usage? (eq? (json-get (json-get req-obj "stream_options") "include_usage") #t))
+             (stops (parse-stop-sequences req-obj))
+             (prompt (format-chat-prompt (json-get req-obj "messages") #f "qwen3"))
+             (inf (.get Profiles inference))
+             (q4  (.get inf Qwen4MoeModelProfile.))
+             (q4sp (.get inf Qwen4MoeSpecProfile.))
+             (req-id "chatcmpl-qwen4-moe-sse-e2e")
+             (pieces '#("<think>" "Checking qwen4_moe route: " "fact(q4_moe, routed_ok, true)"
+                        "</think>" "Qwen4-35B-A3B" " GGUF" " verified." "<|im_end|>"))
+             (dec-fn (lambda (tid) (vector-ref pieces tid)))
+             (enc-fn (lambda (_txt) '#(901 902)))
+             (spec (make-ascent-think-spec '() '((routed_ok route_checked)) '() '((q4_moe unresolved true))))
+             (writer (open-buffered-writer #f)))
+        (check model => "Qwen/Qwen4-35B-A3B")
+        (check stream? => #t)
+        (check max-toks => 16)
+        (check inc-usage? => #t)
+        (check stops => '("<|im_end|>"))
+        (check (%str-contains? prompt "<|im_start|>assistant\n") => #t)
+        (check (.@ q4 family) => 'qwen4-moe)
+        (check (fx<= (spec-policy-desc-max-w (.call q4sp .lower)) 6) => #t)
+        (%with-fresh-tmp-dir "sse-q4"
+          (lambda (tmp-dir) (check (c-kont-verify-qwen4-moe-engine-submit-0ulp tmp-dir "cpu") => 1)))
+        (unwind-protect
+          (begin
+            (set-ascent-think-effect-dispatcher! try-perform!)
+            (install-live-ascent-think-coprocessor!)
+            (let ((st (attach-req-ascent-think-stream! req-id spec #f))
+                  (n-gen 0) (flushed-pos 0) (stop-reason 'length))
+              (let lp ((i 0))
+                (when (and (fx< i (vector-length pieces)) (fx< n-gen max-toks))
+                  (let ((piece (vector-ref pieces i)))
+                    (if (find-earliest-stop-index piece stops)
+                      (set! stop-reason 'stop)
+                      (let* ((was-in? (ascent-think-stream-in-think? st))
+                             (was-closed? (ascent-think-stream-closed? st))
+                             (act (ascent-think-observe-live-token! req-id i dec-fn enc-fn))
+                             (_ (when (eq? act 'probe-dispatched)
+                                  (ascent-think-await-pending! req-id enc-fn)))
+                             (now-in? (ascent-think-stream-in-think? st)))
+                        (set! n-gen (fx+ n-gen 1))
+                        (cond
+                         ((and was-in? now-in?)
+                          (%write-sse-reasoning-chunk! writer req-id piece model))
+                         (was-closed?
+                          (write-sse-chunk! writer req-id piece model 0 #t)
+                          (set! flushed-pos (fx+ flushed-pos 1))
+                          (ascent-think-advance-floors! req-id flushed-pos 0)))
+                        (lp (fx+ i 1)))))))
+              (check stop-reason => 'stop)
+              (check (ascent-think-stream-closed? st) => #t)
+              (check (ascent-think-stream-extracted-facts st) => '((q4_moe routed_ok true)))
+              (check (fx> (ascent-think-unified-rewind-floor req-id) 0) => #t)
+              (check (ascent-think-request-rewind! req-id 0) => 'unresolved)
+              (let ((kont-meta (hash ("profile_family" "qwen4-moe") ("extracted_facts" 1)))
+                    (usage-obj (and inc-usage?
+                                    (hash ("prompt_tokens" 12) ("completion_tokens" n-gen)
+                                          ("total_tokens" (fx+ 12 n-gen))))))
+                (write-sse-meta-chunk! writer req-id stop-reason kont-meta model usage-obj 0 #t)
+                (write-sse-done! writer))))
+          (begin
+            (detach-req-ascent-think-stream! req-id)
+            (shutdown-live-ascent-think-coprocessor!)
+            (set-ascent-think-effect-dispatcher! #f)))
+        (let* ((wire (get-memory-output-string-utf8 writer #t))
+               (frames (%split-sse-frames wire))
+               (nf (length frames))
+               (r-buf "") (a-buf "") (saw-answer? #f) (last-obj #f))
+          (check (string-suffix? wire "data: [DONE]\n\n") => #t)
+          (check nf => 7)
+          (check (list-ref frames (fx- nf 1)) => "data: [DONE]\n\n")
+          (let vlp ((xs frames) (idx 0))
+            (when (pair? xs)
+              (let ((fr (car xs)))
+                (check (string-prefix? fr "data: ") => #t)
+                (check (string-suffix? fr "\n\n") => #t)
+                (unless (fx= idx (fx- nf 1))
+                  (let* ((body (substring fr 6 (fx- (string-length fr) 2)))
+                         (_ (check (strict-json-object-valid? body) => #t))
+                         (obj (string->json body %sse-json-opts))
+                         (ch0 (car (json-get obj "choices")))
+                         (delta (json-get ch0 "delta"))
+                         (rc (json-get delta "reasoning_content"))
+                         (ct (json-get delta "content")))
+                    (check (json-get obj "object") => "chat.completion.chunk")
+                    (check (json-get obj "model") => model)
+                    (check (json-get obj "id") => req-id)
+                    (check (and (string? rc) (string? ct)) => #f)
+                    (when (string? rc)
+                      (check saw-answer? => #f)
+                      (set! r-buf (string-append r-buf rc)))
+                    (when (string? ct)
+                      (set! saw-answer? #t)
+                      (set! a-buf (string-append a-buf ct)))
+                    (set! last-obj obj)))
+                (vlp (cdr xs) (fx+ idx 1)))))
+          (check r-buf => "Checking qwen4_moe route: fact(q4_moe, routed_ok, true)")
+          (check a-buf => "Qwen4-35B-A3B GGUF verified.")
+          (check (%str-contains? a-buf "<think>") => #f)
+          (check (%str-contains? a-buf "</think>") => #f)
+          (check (json-get (car (json-get last-obj "choices")) "finish_reason") => "stop")
+          (check (json-get (json-get last-obj "kontinuum") "profile_family") => "qwen4-moe")
+          (check (json-get (json-get last-obj "usage") "completion_tokens") => 7))))))
