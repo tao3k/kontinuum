@@ -36,11 +36,13 @@
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
 
 (export serve-ensemble-handle
+        make-serve-ensemble-handle
         serve-ensemble-handle?
         serve-ensemble-handle-did
         serve-ensemble-handle-listen-addr
         serve-ensemble-handle-ehost
         serve-ensemble-handle-strategy-inbox
+        parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
         stop-serve-ensemble-listener!)
@@ -150,12 +152,29 @@
       (with-catch void (lambda () (Closer-close h.keystore)))))
   (void))
 
-;; One-call MoE + Ensemble Federated Self-Evolution bootstrap:
+(def (%trim-ws (s : :string)) => :string
+  (let* ((n (string-length s))
+         (lo (let lp ((i 0))
+               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
+         (hi (let lp ((j n))
+               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
+    (substring s lo hi)))
+
+;; Parse optional comma-separated peer DIDs from `KONTINUUM_ENSEMBLE_FEDERATED_PEERS`.
+(def (parse-ensemble-federated-peers-env (raw #f)) => :list
+  (let ((s (or raw (getenv "KONTINUUM_ENSEMBLE_FEDERATED_PEERS" #f))))
+    (if (not (and (string? s) (fx> (string-length s) 0)))
+      '()
+      (:- (filter (lambda (x) (fx> (string-length x) 0))
+                  (map %trim-ws (string-split s #\,)))
+          :list))))
+
+;; One-call MoE/Dense + Ensemble Federated Self-Evolution bootstrap:
 ;; Couples a live `serve-ensemble-handle`'s encrypted mTLS `ehost` & verified
-;; `federated-strategy-inbox` directly onto ANY `CausalAscentGovernorProto.` and
-;; `CadenceOrchestratorProto.` (zero edits to core evolution or orchestrator engines).
+;; `federated-strategy-inbox` directly onto ANY `CausalAscentGovernorProto.` or
+;; standalone `self-evolution-controller` + `CadenceOrchestratorProto.`.
 (def (attach-ensemble-federated-evolution! (ens-hdl : serve-ensemble-handle)
-                                           gov
+                                           gov-or-ctrl
                                            (orch #f)
                                            (peer-dids : :list := '())
                                            (epoch-fn (lambda () 0))
@@ -166,16 +185,26 @@
         (did    (serve-ensemble-handle-did ens-hdl)))
     (if (not (federated-strategy-inbox? sinbox))
       #f
-      (let ((ctrl (:- (.@ gov evo-controller) self-evolution-controller))
-            (eff-orch (or orch (live-cadence-orchestrator))))
+      (let ((ctrl (if (self-evolution-controller? gov-or-ctrl)
+                    gov-or-ctrl
+                    (:- (.@ gov-or-ctrl evo-controller) self-evolution-controller)))
+            (eff-orch (or orch (live-cadence-orchestrator)))
+            (eff-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env))))
         (self-evolution-register-mutator!
           ctrl (make-federated-shadow-mutator sinbox epoch-fn))
-        (when (and eff-orch (pair? peer-dids))
-          (.call eff-orch .register-stage!
-                 (make-federated-gossip-stage
-                   gov did
-                   (lambda (prop)
-                     (publish-federated-strategy-over-mesh!
-                       ehost peer-dids "fed-strategy-gossip" prop))
-                   epoch-fn gossip-every-events)))
+        (when eff-orch
+          (unless (.call eff-orch .find-stage 'federated-inbox-observer)
+            (.call eff-orch .register-stage!
+                   (.mix (.o name: 'federated-inbox-observer
+                             trigger-every: 0
+                             .snapshot: (lambda () (inbox-stats sinbox)))
+                         CadenceStageProto.)))
+          (when (pair? eff-peers)
+            (.call eff-orch .register-stage!
+                   (make-federated-gossip-stage
+                     ctrl did
+                     (lambda (prop)
+                       (publish-federated-strategy-over-mesh!
+                         ehost eff-peers "fed-strategy-gossip" prop))
+                     epoch-fn gossip-every-events))))
         #t))))

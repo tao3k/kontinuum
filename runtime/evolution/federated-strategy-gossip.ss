@@ -178,7 +178,7 @@
             (hash-keys lwh))
           (and ok? (lane-weights-valid? lw)
                (make-federated-strategy-proposal
-                 orig ep (string->symbol nms) (reverse lw) cd res tok ulp dig)))))))
+                 orig ep (string->symbol nms) (%sort-lane-alist lw) cd res tok ulp dig)))))))
 
 ;;; =========================================================================
 ;;; Fail-Closed Federated Strategy Inbox (Lean 4 Theorems 1 & 3)
@@ -342,7 +342,9 @@
               should-fire?: trigger-pred
               .on-fire!:
                 (lambda (_ctx)
-                  (let* ((ctrl (:- (.@ gov evo-controller) self-evolution-controller))
+                  (let* ((ctrl (if (self-evolution-controller? gov)
+                                 gov
+                                 (:- (.@ gov evo-controller) self-evolution-controller)))
                          (snap (self-evolution-controller-snapshot ctrl))
                          (gen  (:- (hash-get snap "generation") :fixnum))
                          (pend (hash-get snap "pending_verify"))
@@ -351,8 +353,9 @@
                       (let* ((st   (hash-get snap "active_strategy"))
                              (nm   (string->symbol (:- (hash-get st "name") :string)))
                              (lwh  (hash-get st "lane_weights"))
-                             (lw   (map (lambda (k) (cons (string->symbol k) (hash-get lwh k)))
-                                        (hash-keys lwh)))
+                             (lw   (%sort-lane-alist
+                                     (map (lambda (k) (cons (string->symbol k) (hash-get lwh k)))
+                                          (hash-keys lwh))))
                              (cd   (:- (hash-get st "cooldown_epochs") :fixnum))
                              (res  (:- (hash-get st "host_reserve_bytes") :integer))
                              (ulp? (eq? (hash-get st "ulp0_clean") #t))

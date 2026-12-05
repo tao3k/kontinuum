@@ -227,4 +227,62 @@ theorem lane_actuator_kv_dram_cap_safety_and_non_truncation
   · simp only [hRange, ↓reduceIte]
     by_cases h3 : minBlocks < liveDramBlocks <;> simp only [h3, ↓reduceIte] <;> omega
 
+/-- Phase 30: Per-lane physical byte dispatch with fail-closed critical pressure yield. -/
+def laneDispatchBytes (safeHeadroom weightPct hostPressure : Nat) : Nat :=
+  if hostPressure ≥ 2 then 0
+  else (safeHeadroom * Nat.min weightPct 100) / 100
+
+/-- Fail-closed residual-tracking fold matching `dispatch-named-lane-actuators!` across
+    an arbitrary open list of `N` physical lane actuators. -/
+def dispatchActuatorsFold (safeHeadroom hostPressure : Nat) :
+    List Nat → Nat → Nat
+  | [], _ => 0
+  | w :: ws, rem =>
+    let want := laneDispatchBytes safeHeadroom w hostPressure
+    let give := Nat.min want rem
+    give + dispatchActuatorsFold safeHeadroom hostPressure ws (rem - give)
+
+theorem dispatchActuatorsFold_le_rem
+    (safeHeadroom hostPressure : Nat) (ws : List Nat) :
+    ∀ rem, dispatchActuatorsFold safeHeadroom hostPressure ws rem ≤ rem := by
+  induction ws with
+  | nil => intro rem; simp [dispatchActuatorsFold]
+  | cons w ws ih =>
+    intro rem
+    simp only [dispatchActuatorsFold, Nat.min_def]
+    split
+    · have h := ih (rem - laneDispatchBytes safeHeadroom w hostPressure)
+      omega
+    · have h := ih (rem - rem)
+      omega
+
+theorem dispatchActuatorsFold_crit_zero
+    (safeHeadroom hostPressure : Nat) (hCrit : hostPressure ≥ 2) (ws : List Nat) :
+    ∀ rem, dispatchActuatorsFold safeHeadroom hostPressure ws rem = 0 := by
+  induction ws with
+  | nil => intro rem; simp [dispatchActuatorsFold]
+  | cons w ws ih =>
+    intro rem
+    simp only [dispatchActuatorsFold, laneDispatchBytes, hCrit, ↓reduceIte, Nat.zero_min,
+      Nat.sub_zero, Nat.zero_add]
+    exact ih rem
+
+/-- Theorem 7 (Open N-Lane Actuator Dispatch Conservation & Critical Pressure Yield):
+    For ANY open list of `N` actuator weights `ws` (even unnormalized or duplicate lanes),
+    ANY `safeHeadroom`, and ANY `hostPressure`:
+    1. Total bytes dispatched across all `N` physical actuators NEVER exceeds `safeHeadroom`.
+    2. Under critical host pressure (`hostPressure ≥ 2`), EVERY actuator receives `0` bytes. -/
+theorem named_lane_actuator_dispatch_conservation_and_emergency_yield
+    (safeHeadroom hostPressure : Nat) (ws : List Nat) :
+    let initRem := if hostPressure ≥ 2 then 0 else safeHeadroom
+    dispatchActuatorsFold safeHeadroom hostPressure ws initRem ≤ safeHeadroom ∧
+    (hostPressure ≥ 2 → dispatchActuatorsFold safeHeadroom hostPressure ws initRem = 0) := by
+  dsimp only
+  constructor
+  · have h := dispatchActuatorsFold_le_rem safeHeadroom hostPressure ws
+      (if hostPressure ≥ 2 then 0 else safeHeadroom)
+    by_cases hCrit : hostPressure ≥ 2 <;> simp only [hCrit, ↓reduceIte] at h ⊢ <;> omega
+  · intro hCrit
+    exact dispatchActuatorsFold_crit_zero safeHeadroom hostPressure hCrit ws _
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

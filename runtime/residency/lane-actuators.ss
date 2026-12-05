@@ -15,12 +15,14 @@
 ;;;     + `c-kont-arena-trim-dram-pool`) with zero-div safety and non-truncation of
 ;;;     live pinned DRAM blocks (`FederatedEvolutionShadowSafety.lean` Theorem 6).
 
-(import (only-in :clan/poo/object .def .o .@ .mix)
+(import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena)
 
 (export LaneActuatorProto.
         compute-safe-kv-dram-cap-blocks
+        compute-lane-dispatch-bytes
+        dispatch-named-lane-actuators!
         make-kv-dram-lane-actuator)
 
 (.def (LaneActuatorProto. self [])
@@ -49,6 +51,43 @@
     (if (> live-dram-blocks clamped)
       live-dram-blocks
       clamped)))
+
+;; Pure N-lane physical byte share calculation (`FederatedEvolutionShadowSafety.lean` Thm 7):
+;;   - Returns `0` immediately on critical host pressure (`host-pressure >= 2`) or non-positive inputs.
+;;   - Clamps `weight-pct <= 100` so per-lane share never exceeds `safe-headroom-bytes`.
+(def (compute-lane-dispatch-bytes (safe-headroom-bytes : :integer)
+                                  (weight-pct : :integer)
+                                  (host-pressure : :fixnum))
+  => :integer
+  (if (or (fx>= host-pressure 2) (<= safe-headroom-bytes 0) (<= weight-pct 0))
+    0
+    (let ((w (if (> weight-pct 100) 100 weight-pct)))
+      (quotient (* safe-headroom-bytes w) 100))))
+
+;; Fail-closed budget-conserving dispatcher over ANY open list of `LaneActuatorProto.`:
+;; tracks residual `remaining` headroom so total dispatched bytes across ALL N actuators
+;; strictly obeys `sum(dispatched_bytes) <= max(0, safe-headroom-bytes)` even with
+;; arbitrary user-registered actuators or duplicate lane bindings.
+(def (dispatch-named-lane-actuators! (actuators : :list)
+                                     (lane-weights : :list)
+                                     (safe-headroom-bytes : :integer)
+                                     (host-pressure : :fixnum))
+  (let ((res-map   (make-hash-table))
+        (remaining (if (or (fx>= host-pressure 2) (<= safe-headroom-bytes 0))
+                     0
+                     safe-headroom-bytes)))
+    (for-each
+      (lambda (act)
+        (let* ((lid  (:- (.@ act lane-id) :symbol))
+               (p    (and (list? lane-weights) (assq lid lane-weights)))
+               (pct  (if (and p (integer? (cdr p))) (:- (cdr p) :integer) 0))
+               (want (compute-lane-dispatch-bytes safe-headroom-bytes pct host-pressure))
+               (give (if (< want remaining) want remaining))
+               (out  (.call act .actuate! give host-pressure)))
+          (set! remaining (- remaining give))
+          (hash-put! res-map (symbol->string lid) out)))
+      actuators)
+    res-map))
 
 ;; Physical C11 KV DRAM Pool Lane Actuator:
 ;; Expands `c-kont-arena-set-dram-pool-config` when C11 `lane-id` headroom grows,

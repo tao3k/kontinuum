@@ -19,8 +19,10 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/runtime/residency/c4-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
+        :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/evolution/wave-window-meter)
@@ -31,6 +33,8 @@
         make-cadence-orchestrator
         make-wave-meter-stage
         make-evolution-stage
+        make-controller-evolution-stage
+        make-host-lane-actuator-stage
         make-default-cadence-orchestrator
         install-live-cadence-orchestrator!
         live-cadence-orchestrator
@@ -255,6 +259,123 @@
                   (when (string? persist-path)
                     (with-catch void (lambda () (self-evolution-save-lineage! ctrl persist-path))))
                   (void)))
+          CadenceStageProto.)))
+
+;; Model-agnostic autonomous self-evolution stage driven by ANY `self-evolution-controller`
+;; (works identically on dense AND MoE servers with or without a C4 lazy-slab handle).
+(def (make-controller-evolution-stage (ctrl : self-evolution-controller)
+                                      (wm : wave-window-meter)
+                                      (apply-fn! : :procedure)
+                                      (cadence-events : :fixnum := 8)
+                                      (persist-path #f)
+                                      (probe-fn #f)
+                                      (telemetry-fn #f)
+                                      (ulp0-fn #f)
+                                      (stage-name : :symbol := 'self-evolution)
+                                      (trigger-pred #f))
+  (let* ((warm?  (if (string? persist-path)
+                   (self-evolution-restore-lineage! ctrl persist-path apply-fn!)
+                   #f))
+         (dm     (start-self-evolution-daemon! ctrl apply-fn!))
+         (last-b (box #f))
+         (cad    (if (fx> cadence-events 1) cadence-events 1))
+         (empty-tel (hash)))
+    (.mix (.o name: stage-name
+              trigger-every: cad
+              should-fire?: trigger-pred
+              controller: ctrl
+              meter: wm
+              daemon: dm
+              lineage-path: persist-path
+              warm-started?: warm?
+              last-result-b: last-b
+              .on-fire!:
+                (lambda (ctx)
+                  (let* ((tel   (if (procedure? telemetry-fn) (telemetry-fn) empty-tel))
+                         (ulp?  (if (procedure? ulp0-fn) (and (ulp0-fn) #t) #t))
+                         (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
+                         (mets  (and (hash-table? ctx) (hash-get ctx "extra_metrics"))))
+                    (let-values (((host-avail host-pressure)
+                                  (if (procedure? probe-fn)
+                                    (probe-fn)
+                                    (values (:- (c-kont-hw-available-ram-bytes) :integer)
+                                            (:- (c-kont-hw-vm-pressure-level) :fixnum)))))
+                      (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
+                             (res (trigger-self-evolution-tick! dm win extra mets)))
+                        (set-box! last-b res)
+                        (when (and (string? persist-path)
+                                   (memq (self-evolution-step-result-action res)
+                                         '(pareto-promoted promotion-confirmed regression-rollback)))
+                          (self-evolution-save-lineage! ctrl persist-path))
+                        res))))
+              .snapshot:
+                (lambda ()
+                  (let ((sn (self-evolution-controller-snapshot ctrl)))
+                    (hash-put! sn "warm_started" warm?)
+                    sn))
+              .shutdown!:
+                (lambda ()
+                  (stop-self-evolution-daemon! dm)
+                  (when (string? persist-path)
+                    (with-catch void (lambda () (self-evolution-save-lineage! ctrl persist-path))))
+                  (void)))
+          CadenceStageProto.)))
+
+;; Open host-safe physical lane actuator stage: computes live C11 `host_safe_headroom`
+;; and dispatches conserved byte shares across ALL registered `LaneActuatorProto.`
+;; instances (e.g. `make-kv-dram-lane-actuator` driving live C11 KV Arena DRAM caps).
+(def (make-host-lane-actuator-stage (actuators : :list)
+                                    (usable-bytes-fn : :procedure)
+                                    (floor-bytes-fn : :procedure)
+                                    (lane-weights-fn : :procedure)
+                                    (reserve-bytes-fn : :procedure)
+                                    (probe-fn #f)
+                                    (every-events : :fixnum := 1)
+                                    (stage-name : :symbol := 'host-lane-actuators)
+                                    (trigger-pred #f))
+  (let ((acts-b       (box actuators))
+        (dispatch-b   (make-atomic-fxbox 0))
+        (last-hsafe-b (box 0))
+        (last-avail-b (box 0))
+        (last-press-b (make-atomic-fxbox 0))
+        (cad          (if (fx> every-events 1) every-events 1)))
+    (.mix (.o name: stage-name
+              trigger-every: cad
+              should-fire?: trigger-pred
+              actuators-box: acts-b
+              .on-fire!:
+                (lambda (_ctx)
+                  (let-values (((host-avail host-pressure)
+                                (if (procedure? probe-fn)
+                                  (probe-fn)
+                                  (values (:- (c-kont-hw-available-ram-bytes) :integer)
+                                          (:- (c-kont-hw-vm-pressure-level) :fixnum)))))
+                    (let* ((usable  (:- (usable-bytes-fn) :integer))
+                           (fl      (:- (floor-bytes-fn) :integer))
+                           (res-b   (:- (reserve-bytes-fn) :integer))
+                           (hsafe   (compute-host-safe-headroom-bytes
+                                      usable fl host-avail res-b host-pressure))
+                           (lw      (:- (lane-weights-fn) :list))
+                           (applied (dispatch-named-lane-actuators!
+                                      (unbox acts-b) lw hsafe host-pressure)))
+                      (set-box! last-hsafe-b hsafe)
+                      (set-box! last-avail-b host-avail)
+                      (atomic-fxbox-set! last-press-b (:- host-pressure :fixnum) (memory-order release))
+                      (atomic-fxbox-fetch-add! dispatch-b 1 (memory-order relaxed))
+                      applied)))
+              .snapshot:
+                (lambda ()
+                  (let ((amap (make-hash-table)))
+                    (for-each
+                      (lambda (act)
+                        (hash-put! amap (symbol->string (:- (.@ act lane-id) :symbol))
+                                   (.call act .snapshot)))
+                      (unbox acts-b))
+                    (hash ("dispatch_count"      (atomic-fxbox-ref dispatch-b (memory-order acquire)))
+                          ("safe_headroom_bytes" (unbox last-hsafe-b))
+                          ("host_avail_bytes"    (unbox last-avail-b))
+                          ("host_pressure_level" (atomic-fxbox-ref last-press-b (memory-order acquire)))
+                          ("actuators"           amap)))))
           CadenceStageProto.)))
 
 ;; Convenience builder composing wave-meter + evolution stages; callers freely add/remove

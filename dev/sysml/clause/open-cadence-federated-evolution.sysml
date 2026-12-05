@@ -129,6 +129,24 @@ package OpenCadenceFederatedEvolution {
                     else (if bytesPerBlock <= 0 ? 0 else rawBlocks)))
     }
 
+    // Open N-lane physical actuator dispatch conservation & critical-pressure yield
+    // (mirrors `dispatch-named-lane-actuators!` and Lean 4 Theorem 7).
+    calc def NamedLaneActuatorDispatchSafe {
+        in safeHeadroom : Integer;
+        in hostPressure : Integer;
+        in lane0Want : Integer;
+        in lane1Want : Integer;
+        return : Boolean;
+        (if hostPressure >= 2 ? 0 else
+           (if lane0Want <= safeHeadroom ? lane0Want else safeHeadroom) +
+           (if lane1Want <= (safeHeadroom - (if lane0Want <= safeHeadroom ? lane0Want else safeHeadroom)) ?
+              lane1Want
+            else (safeHeadroom - (if lane0Want <= safeHeadroom ? lane0Want else safeHeadroom))))
+          <= safeHeadroom and
+        (hostPressure < 2 or
+           (if hostPressure >= 2 ? 0 else lane0Want + lane1Want) == 0)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -163,6 +181,9 @@ package OpenCadenceFederatedEvolution {
         KvDramLaneActuatorCap(256, 4096, 4, 512, 10) == 256 and
         KvDramLaneActuatorCap(0, 4096, 4, 512, 10) == 10 and
         KvDramLaneActuatorCap(100, 0, 4, 512, 2) == 4 and
-        KvDramLaneActuatorCap(99999, 4096, 4, 512, 10) == 512
+        KvDramLaneActuatorCap(99999, 4096, 4, 512, 10) == 512 and
+        // 8. Open N-lane actuator dispatch conservation & critical pressure immediate yield
+        NamedLaneActuatorDispatchSafe(16384, 0, 6000, 12000) and
+        NamedLaneActuatorDispatchSafe(16384, 2, 6000, 12000)
     }
 }

@@ -53,12 +53,12 @@
         :tao3k/kontinuum/server/scheduler-core
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/reasoning/ascent-think/objects)
 (export main)
 
@@ -622,10 +622,6 @@
            (evo-engine (make-live-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
-           (_ (unless (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
-                (install-live-cadence-orchestrator!
-                  (make-cadence-orchestrator #f (list (make-wave-meter-stage 'wave-meter)) #t)
-                  register-live-wave-observer!)))
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
            (_ (ensure-default-dual-slot-pipeline!))
@@ -641,7 +637,7 @@
                   (shutdown-default-moe-strata! model)
                   (shutdown-default-dual-slot-pipeline!)
                   (shutdown-live-ascent-think-coprocessor!)
-                  (shutdown-live-cadence-orchestrator!)
+                  (shutdown-live-server-cadence-evolution!)
                   (shutdown-live-pareto-kdt-governor!)
                   (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
                          draft-model-dir))))
@@ -650,6 +646,7 @@
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
            (_ (init-online-cut-solver! st))
            (ens-hdl (start-serve-ensemble-listener! st))
+           (_ (start-live-server-cadence-evolution! st ens-hdl))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st evo-engine)
@@ -704,11 +701,11 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-live-server-cadence-evolution!)
       (shutdown-external-draft!)
       (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-ascent-think-coprocessor!)
-      (shutdown-live-cadence-orchestrator!)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)

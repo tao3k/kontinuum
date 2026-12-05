@@ -253,7 +253,10 @@
          (add!
           (lambda (nm raw-lw new-cd new-res pred-t pred-ha)
             (unless (and taboo-tbl (hash-key? taboo-tbl nm))
-              (let ((nlw (normalize-named-lane-weights raw-lw)))
+              (let ((nlw (if (and (lane-weights-valid? raw-lw)
+                                  (= (apply + (map cdr raw-lw)) 100))
+                           raw-lw
+                           (normalize-named-lane-weights raw-lw))))
                 (set! cands
                   (cons (.mix (.o name: nm
                                   lane-weights: nlw

@@ -18,6 +18,7 @@
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"
+        "cadence-evolution-bootstrap"
         "causal-dispatch"
         "smp-quant"
         "c4-lazy-expert-loader")))
