@@ -13,9 +13,12 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        :std/sync/mutex-guard)
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
 
-(export pd-slab-stage-put!
+(export pd-slab-stage-bind-pool!
+        pd-slab-stage-release-slabs!
+        pd-slab-stage-put!
         pd-slab-stage-try-take-ready!
         pd-slab-stage-take!
         pd-slab-stage-purge-peer!
@@ -41,6 +44,7 @@
   final: #t)
 
 (def %pd-slab-stage-ct     (make-concurrent-table 128 equal? equal?-hash))
+(def %pd-slab-stage-pools  (make-concurrent-table 64 equal? equal?-hash))
 (def %pd-slab-index-mu     (make-mutex 'kont-pd-slab-index))
 (def %pd-slab-keys         (make-hash-table))
 (def *pd-slab-live-count*  (make-atomic-fxbox 0))
@@ -49,6 +53,28 @@
 (def *pd-slab-recv-bytes*  (make-atomic-fxbox 0))
 (def *pd-slab-purged-cnt*  (make-atomic-fxbox 0))
 (def *pd-slab-purged-bts*  (make-atomic-fxbox 0))
+(def *pd-slab-recycled*    (make-atomic-fxbox 0))
+
+(def (pd-slab-stage-bind-pool! (stage-id : :string) (pool :? slab-buffer-pool)) => :void
+  (if pool
+    (concurrent-table-set! %pd-slab-stage-pools stage-id pool)
+    (concurrent-table-delete! %pd-slab-stage-pools stage-id))
+  (void))
+
+(def (pd-slab-stage-release-slabs! (stage-id : :string) (slabs : :list)) => :fixnum
+  (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
+    (if (not (slab-buffer-pool? pool))
+      0
+      (let ((p (:- pool slab-buffer-pool)) (n 0))
+        (for-each
+          (lambda (bp)
+            (when (and (pair? bp) (u8vector? (cdr bp))
+                       (slab-pool-release! p (:- (cdr bp) :u8vector)))
+              (set! n (fx+ n 1))))
+          slabs)
+        (when (fx> n 0)
+          (atomic-fxbox-fetch-add! *pd-slab-recycled* n (memory-order relaxed)))
+        n))))
 
 (def (%pd-slab-key (stage-id : :string) (stream-id : :fixnum)) => :string
   (string-append stage-id ":" (number->string stream-id)))
@@ -85,23 +111,30 @@
   (let ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did))
         (plen (u8vector-length payload)))
     (using (e entry :- %pd-slab-entry)
-      (:- (do-with-lock e.mu
-            (if e.closed?
-              #f
-              (begin
-                (when (and (fx= (string-length e.peer-did) 0) (fx> (string-length peer-did) 0))
-                  (set! e.peer-did peer-did))
-                (set! e.slabs (cons (cons block-idx payload) e.slabs))
-                (set! e.count (fx+ e.count 1))
-                (set! e.bytes (fx+ e.bytes plen))
-                (atomic-fxbox-fetch-add! *pd-slab-live-count* 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *pd-slab-live-bytes* plen (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *pd-slab-recv-total* 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *pd-slab-recv-bytes* plen (memory-order relaxed))
-                (when (and (fx> e.expected 0) (fx>= e.count e.expected))
-                  (condition-variable-broadcast! e.cv))
-                #t)))
-          :boolean))))
+      (let ((kept?
+             (:- (do-with-lock e.mu
+                   (if e.closed?
+                     #f
+                     (begin
+                       (when (and (fx= (string-length e.peer-did) 0) (fx> (string-length peer-did) 0))
+                         (set! e.peer-did peer-did))
+                       (set! e.slabs (cons (cons block-idx payload) e.slabs))
+                       (set! e.count (fx+ e.count 1))
+                       (set! e.bytes (fx+ e.bytes plen))
+                       (atomic-fxbox-fetch-add! *pd-slab-live-count* 1 (memory-order relaxed))
+                       (atomic-fxbox-fetch-add! *pd-slab-live-bytes* plen (memory-order relaxed))
+                       (atomic-fxbox-fetch-add! *pd-slab-recv-total* 1 (memory-order relaxed))
+                       (atomic-fxbox-fetch-add! *pd-slab-recv-bytes* plen (memory-order relaxed))
+                       (when (and (fx> e.expected 0) (fx>= e.count e.expected))
+                         (condition-variable-broadcast! e.cv))
+                       #t)))
+                 :boolean)))
+        (unless kept?
+          (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
+            (when (and (slab-buffer-pool? pool)
+                       (slab-pool-release! (:- pool slab-buffer-pool) payload))
+              (atomic-fxbox-fetch-add! *pd-slab-recycled* 1 (memory-order relaxed)))))
+        kept?))))
 
 (def (%steal-slab-entry-locked! (e : %pd-slab-entry))
   (let ((sl (reverse e.slabs)) (cnt e.count) (bts e.bytes))
@@ -180,7 +213,8 @@
     (for-each
       (lambda (kv)
         (using (e (cdr kv) :- %pd-slab-entry)
-          (let-values (((_sl cnt bts) (do-with-lock e.mu (%steal-slab-entry-locked! e))))
+          (let-values (((sl cnt bts) (do-with-lock e.mu (%steal-slab-entry-locked! e))))
+            (when (pair? sl) (pd-slab-stage-release-slabs! e.stage-id sl))
             (set! tot-c (fx+ tot-c cnt))
             (set! tot-b (fx+ tot-b bts)))))
       victims)
@@ -212,4 +246,5 @@
     (received-total . ,(atomic-fxbox-ref *pd-slab-recv-total* (memory-order acquire)))
     (received-bytes . ,(atomic-fxbox-ref *pd-slab-recv-bytes* (memory-order acquire)))
     (purged-total . ,(atomic-fxbox-ref *pd-slab-purged-cnt* (memory-order acquire)))
-    (purged-bytes . ,(atomic-fxbox-ref *pd-slab-purged-bts* (memory-order acquire)))))
+    (purged-bytes . ,(atomic-fxbox-ref *pd-slab-purged-bts* (memory-order acquire)))
+    (recycled-total . ,(atomic-fxbox-ref *pd-slab-recycled* (memory-order acquire)))))

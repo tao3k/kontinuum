@@ -36,6 +36,15 @@
         cluster-credit-release!
         select-pd-worker!
         takeover-disconnected-node!
+        pd-delta-stream
+        pd-delta-stream?
+        open-pd-delta-stream!
+        pd-delta-stream-push-chunk!
+        pd-delta-stream-count
+        pd-delta-stream-bytes
+        pd-delta-stream-descriptor
+        pd-delta-stream-abort!
+        dispatch-pd-pipelined-handoff!
         dispatch-pd-handoff!
         cluster-pd-stats)
 
@@ -538,3 +547,142 @@
         (takeover-flights-claimed . ,(fx-counter-ref p.stat-takeover-recs-b))
         (credit-ledger . ,(credit-ledger-stats p.ledger))
         (takeover-tracker . ,(takeover-tracker-stats p.tracker))))))
+
+;; --- Pipelined Chunk-Overlap P/D `Delta-KV` Async Streaming ---
+;; Overlaps Bit-31 striped slab emission with ongoing prefill chunk compute:
+;; `T_pipe = t_p + (M - 1) * max(t_p, t_x) + t_x` (saves `(M - 1) * min(t_p, t_x)`).
+;; Grounded in `ActorZeroGcPoolAndStripedMeshSafety.lean` (Thms 6-8).
+
+(defstruct pd-delta-stream
+  ((pd           : cluster-pd-state)
+   (ehost        : ensemble-actor-host)
+   (d-did        : :string)
+   (kv-aname     : :string)
+   (stage-id     : :string)
+   (stream-id    :- :fixnum)
+   (sent-cnt-b   : :object)
+   (sent-bytes-b : :object)
+   (closed-b     : AtomicFxBox))
+  final: #t)
+
+(def (open-pd-delta-stream! (cs : cluster-state) (dw : cluster-worker)
+                            ensemble-host: (ehost-opt #f))
+  => pd-delta-stream
+  (let* ((pd (:- (%get-pd cs) cluster-pd-state))
+         (eh (or ehost-opt (cluster-state-ehost cs)))
+         (pr (cluster-worker-peer dw)))
+    (unless (ensemble-actor-host? eh)
+      (error "open-pd-delta-stream! requires ensemble-actor-host" eh))
+    (unless (Handle? pr)
+      (error "open-pd-delta-stream! requires remote Handle decode worker" pr))
+    (let* ((dh (:- pr Handle))
+           (d-did (Handle-host dh))
+           (d-aname (Handle-actor dh))
+           (sid (fx-counter-add! (cluster-pd-state-next-stream-id-b pd) 1)))
+      (make-pd-delta-stream
+        pd (:- eh ensemble-actor-host) d-did
+        (string-append d-aname "/kv")
+        (string-append d-did "/" d-aname)
+        sid (make-fx-counter 0) (make-fx-counter 0)
+        (make-atomic-fxbox 0)))))
+
+(def (pd-delta-stream-push-chunk! (ds : pd-delta-stream)
+                                  (block-idx : :fixnum)
+                                  (raw-bytes : :u8vector)
+                                  zero-copy?: (zero-copy? : :boolean := #t))
+  => :boolean
+  (if (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
+    #f
+    (begin
+      (ensemble-host-send-raw-slab!
+        ds.ehost ds.d-did ds.kv-aname "delta-kv" ds.stream-id block-idx raw-bytes
+        zero-copy?: zero-copy?)
+      (fx-counter-add! ds.sent-cnt-b 1)
+      (fx-counter-add! ds.sent-bytes-b (u8vector-length raw-bytes))
+      #t)))
+
+(def (pd-delta-stream-count (ds : pd-delta-stream)) => :fixnum
+  (fx-counter-ref ds.sent-cnt-b))
+
+(def (pd-delta-stream-bytes (ds : pd-delta-stream)) => :fixnum
+  (fx-counter-ref ds.sent-bytes-b))
+
+(def (pd-delta-stream-descriptor (ds : pd-delta-stream) (base-desc : :list)) => :list
+  (append `((delta-stream-id . ,ds.stream-id)
+            (delta-slab-count . ,(fx-counter-ref ds.sent-cnt-b)))
+          base-desc))
+
+(def (pd-delta-stream-abort! (ds : pd-delta-stream)) => :fixnum
+  (if (fx= (atomic-fxbox-swap! ds.closed-b 1 (memory-order acquire-release)) 0)
+    (pd-slab-stage-purge-stream! ds.stage-id ds.stream-id)
+    0))
+
+;; Run `chunk-producer` `(lambda (emit-chunk!) ...)` overlapping prefill compute with
+;; async striped Bit-31 `Delta-KV` delivery, then send `pd-decode` on control Lane 0.
+(def (dispatch-pd-pipelined-handoff! (cs : cluster-state)
+                                     (req-id : :string)
+                                     (prompt-hashes : :list)
+                                     need-decode
+                                     (max-toks : :fixnum)
+                                     (chunk-producer : :procedure)
+                                     bytes-per-block: (bpb : :fixnum := 65536)
+                                     priority: (priority : :fixnum := 10)
+                                     timeout-s: (timeout-s : :real := 15.0)
+                                     extra-desc: (extra-desc : :list := '())
+                                     ensemble-host: (ehost-opt #f))
+  => :list
+  (using (s cs :- cluster-state)
+    (let* ((pd (%get-pd cs))
+           (ledger (cluster-pd-state-ledger pd))
+           (digest (%prefix-digest prompt-hashes)))
+      (let-values (((dw dls dhibs dplan dce dcold)
+                    (select-pd-worker! cs 'decode (string-append req-id ":dp") need-decode
+                      prefix-hashes: prompt-hashes bytes-per-block: bpb priority: priority)))
+        (if (not dw)
+          `((error . decode-credit-unavailable) (req-id . ,req-id) (cluster-epoch . ,dce))
+          (let* ((dnode (cluster-worker-node-id dw))
+                 (plan  (:- dplan delta-kv-plan))
+                 (miss  (delta-kv-plan-missing-blocks plan))
+                 (ds    (open-pd-delta-stream! cs dw ensemble-host: ehost-opt))
+                 (base  (let ((b (make-compact-pd-descriptor
+                                   req-id dnode dce (length prompt-hashes) digest
+                                   (if (cluster-worker-linear-0ulp? dw) 'audit-0ulp 'fast-commodity))))
+                          (if (pair? extra-desc) (append b extra-desc) b)))
+                 (ok? #f))
+            (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) 1 (memory-order acquire-release))
+            (unwind-protect
+              (with-catch
+                (lambda (e)
+                  (pd-delta-stream-abort! ds)
+                  `((error . pipelined-handoff-failed) (decode-node . ,dnode)
+                    (detail . ,(error-message e))
+                    (all-conserved . ,(credit-ledger-all-conserved? ledger))))
+                (lambda ()
+                  (chunk-producer
+                    (lambda ((bidx : :fixnum) (u8 : :u8vector) (zc? : :boolean := #t))
+                      (pd-delta-stream-push-chunk! ds bidx u8 zero-copy?: zc?)))
+                  (let* ((scnt (pd-delta-stream-count ds))
+                         (sbts (pd-delta-stream-bytes ds))
+                         (ddesc (if (fx> scnt 0) (pd-delta-stream-descriptor ds base) base))
+                         (r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
+                    (atomic-fxbox-set! (pd-delta-stream-closed-b ds) 1 (memory-order release))
+                    (set! ok? #t)
+                    (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))
+                    (%merge-warm-blocks! pd dnode miss)
+                    (fx-counter-add! (cluster-pd-state-stat-handoffs-b pd) 1)
+                    (fx-counter-add! (cluster-pd-state-stat-raw-slabs-b pd) scnt)
+                    (fx-counter-add! (cluster-pd-state-stat-raw-bytes-b pd) sbts)
+                    `((status . ok)
+                      (mode . pipelined-chunk-overlap)
+                      (req-id . ,req-id)
+                      (decode-node . ,dnode)
+                      (raw-slabs-streamed . ,scnt)
+                      (raw-slab-bytes-streamed . ,sbts)
+                      (cold-expert-misses . ,dcold)
+                      (hibernated-tickets . ,dhibs)
+                      (all-conserved . ,(credit-ledger-all-conserved? ledger))
+                      (decode-reply . ,r)))))
+              (begin
+                (unless ok? (pd-delta-stream-abort! ds))
+                (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) -1 (memory-order acquire-release))
+                (when dls (credit-lease-release! ledger dls))))))))))

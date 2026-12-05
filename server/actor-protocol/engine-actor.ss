@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
+        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/server/actor-protocol/portable-checkpoint-actor
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
@@ -42,6 +43,8 @@
 (export proto:/kontinuum-engine
         enrich-continuation-actor-context
         pd-descriptor-exec-mode
+        pd-slab-stage-bind-pool!
+        pd-slab-stage-release-slabs!
         pd-slab-stage-put!
         pd-slab-stage-take!
         pd-slab-stage-purge-peer!
@@ -182,11 +185,13 @@
 ;;; `:std/ensemble` binary `Envelope` calls without any JSON/HTTP hop.
 (def (start-engine-actor! (st : server-state)
                           actor-host: (host :? ActorHost := #f)
-                          actor-name: (aname : :string := "kontinuum-engine"))
+                          actor-name: (aname : :string := "kontinuum-engine")
+                          rx-pool: (rx-pool :? slab-buffer-pool := #f))
   => Peer
   (using (s st :- server-state)
     (let* ((eff-host (or host (actor-local-host?)))
            (stage-id (if eff-host (string-append (ActorHost-name eff-host) "/" aname) aname))
+           (_ (when rx-pool (pd-slab-stage-bind-pool! stage-id rx-pool)))
            (kv-ready (and eff-host (make-completion 'engine-kv-sink-ready)))
            (kv-th (and eff-host
                        (spawn/name (list 'kont-kv-sink aname)
@@ -526,19 +531,22 @@
                                                      (if (Handle? src) (Handle-host src) ""))))
                                      (if (eq? mode 'descriptor-hash)
                                        (if (and (fx> dsid 0) (fx> dexp 0))
-                                         (let-values (((ready? _sl rcnt rbytes)
+                                         (let-values (((ready? sl rcnt rbytes)
                                                        (pd-slab-stage-try-take-ready! stage-id dsid dexp)))
                                            (if ready?
-                                             (--> (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                            (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                            (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                            (max-toks . ,max-toks) (descriptor . ,desc))
-                                                          (%live-pd-telemetry s)))
+                                             (begin
+                                               (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
+                                               (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                              (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                              (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                              (max-toks . ,max-toks) (descriptor . ,desc))
+                                                            (%live-pd-telemetry s))))
                                              (spawn/name (list 'kont-pd-dc-raw req-id)
                                                (lambda ()
-                                                 (let-values (((_s2 c2 b2)
+                                                 (let-values (((s2 c2 b2)
                                                                (pd-slab-stage-take! stage-id dsid dexp
                                                                  timeout-s: 5.0 peer-did: src-did)))
+                                                   (when (pair? s2) (pd-slab-stage-release-slabs! stage-id s2))
                                                    (let ((rep (append `((status . decoded) (exec-mode . descriptor-hash)
                                                                         (req-id . ,req-id) (received-delta-blocks . ,ndel)
                                                                         (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
@@ -556,11 +564,12 @@
                                          (lambda ()
                                            (let ((run
                                                   (lambda ()
-                                                    (let-values (((_sl rcnt rbytes)
+                                                    (let-values (((sl rcnt rbytes)
                                                                   (if (and (fx> dsid 0) (fx> dexp 0))
                                                                     (pd-slab-stage-take! stage-id dsid dexp
                                                                       timeout-s: 5.0 peer-did: src-did)
                                                                     (values '() 0 0))))
+                                                      (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
                                                       (with-actor-context
                                                         (enrich-continuation-actor-context
                                                           `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
@@ -609,6 +618,7 @@
                                      (with-catch void (lambda () (thread-send-fast! kv-th 'stop)))
                                      (with-catch void (lambda () (thread-join! kv-th 1.0))))
                                    (pd-slab-stage-purge-stage! stage-id)
+                                   (pd-slab-stage-bind-pool! stage-id #f)
                                    (--> 'stopped)))))))
                      (if eff-host
                        (parameterize ((current-actor-host eff-host)) (run-loop))

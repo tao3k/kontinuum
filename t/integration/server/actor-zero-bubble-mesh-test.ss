@@ -41,6 +41,7 @@
         :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/scheduler-core
         :tao3k/kontinuum/server/metrics-routes
+        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
@@ -146,12 +147,13 @@
              (dec   (wire-decode-value enc)))
         (check (equal? dec dirty) => #t))
       (let* ((ps (list (u8vector 1 2 3) (u8vector 9) (u8vector 4 5 6 7 8) (u8vector 42 43)))
-             (buf (coalesce-wire-payloads ps))
+             (pack (lambda (xs) (let-values (((b _n _m) (coalesce-wire-payloads-into! xs #f))) b)))
+             (buf (pack ps))
              (out (%decode-coalesced buf)))
         (check (equal? out ps) => #t)
         ;; Split homomorphism: coalesce(a ++ b) == coalesce(a) ++ coalesce(b)
-        (let* ((ba (coalesce-wire-payloads (list (car ps) (cadr ps))))
-               (bb (coalesce-wire-payloads (cddr ps)))
+        (let* ((ba (pack (list (car ps) (cadr ps))))
+               (bb (pack (cddr ps)))
                (cat (u8vector-append ba bb)))
           (check (equal? buf cat) => #t))))
 
@@ -321,35 +323,65 @@
                 (with-catch void (lambda () (ensemble-host-close! a-host)))
                 (with-catch void (lambda () (ensemble-host-close! b-host)))))))))
 
-    (test-case "reusable TX scratch, pre-framed direct bypass & live P/D Delta-KV streaming + disconnect purge"
-      ;; 1. `coalesce-wire-payloads-into!` scratch reuse with stale tail, direct bypass & raw-parts equiv
+    (test-case "zero-GC slab pool, striped 4-lane mTLS, pipelined P/D Delta-KV & disconnect purge"
+      ;; 0. Lock-free `slab-buffer-pool` cap/conservation & atomic one-shot `slab-lease`
+      (let ((pool (make-slab-pool 256 2)))
+        (let-values (((b1 p1?) (slab-pool-acquire! pool 128))
+                     ((b2 p2?) (slab-pool-acquire! pool 256))
+                     ((b3 p3?) (slab-pool-acquire! pool 256))
+                     ((bo po?) (slab-pool-acquire! pool 512)))
+          (check (and p1? p2? p3? (not po?)) => #t)
+          (check (u8vector-length bo) => 512)
+          (check (slab-pool-release! pool b1) => #t)
+          (let ((ls (new-slab-lease pool b2 256)))
+            (check (slab-lease-release! ls) => #t)
+            ;; One-shot CAS rejects double-release!
+            (check (slab-lease-release! ls) => #f))
+          ;; Third release exceeds cap=2 and drops cleanly
+          (check (slab-pool-release! pool b3) => #f)
+          (let ((pst (slab-pool-stats pool)))
+            (check (%al pst 'pooled -1) => 2)
+            (check (%al pst 'inflight -1) => 0)
+            (check (%al pst 'drops -1) => 1))
+          (let-values (((bh ph?) (slab-pool-acquire! pool 256 exact?: #t)))
+            (check ph? => #t)
+            (check (or (eq? bh b1) (eq? bh b2)) => #t)
+            (check (%al (slab-pool-stats pool) 'hits 0) => 1)
+            (slab-pool-release! pool bh))))
+      ;; 1. `coalesce-wire-payloads-into!` scratch reuse with stale tail, pooled-framed direct & raw-parts equiv
       (let* ((pay (make-u8vector 128 #x3c))
-             (body (encode-raw-slab-body "eng/kv" "delta-kv" 42 3 pay))
              (framed (encode-raw-slab-framed "eng/kv" "delta-kv" 42 3 pay))
              (hdr (encode-raw-slab-header "eng/kv" "delta-kv" 42 3 128))
-             (ref (coalesce-wire-payloads (list (cons 'raw body))))
+             (txp (make-slab-pool 512 4))
              (scratch (make-u8vector 4096 #xee)))
-        (check (equal? framed ref) => #t)
+        (let-values (((pitem plen) (encode-raw-slab-framed-into! "eng/kv" "delta-kv" 42 3 pay txp)))
+          (check plen => (u8vector-length framed))
+          (let-values (((dbuf dtot dmode) (coalesce-wire-payloads-into! (list pitem) scratch)))
+            (check dmode => 'direct)
+            (check dtot => plen)
+            (check (equal? (subu8vector dbuf 0 dtot) framed) => #t))
+          (recycle-tx-item! pitem)
+          (check (%al (slab-pool-stats txp) 'pooled 0) => 1))
         (let-values (((dbuf dtot dmode) (coalesce-wire-payloads-into! (list (cons 'framed framed)) scratch)))
           (check dmode => 'direct)
           (check (eq? dbuf framed) => #t)
-          (check dtot => (u8vector-length ref)))
+          (check dtot => (u8vector-length framed)))
         (let-values (((sbuf stot smode)
                       (coalesce-wire-payloads-into!
                         (list (vector 'raw-parts hdr pay) (cons 'framed framed))
                         scratch)))
           (check smode => 'scratch)
           (check (eq? sbuf scratch) => #t)
-          (check stot => (fx* 2 (u8vector-length ref)))
-          (check (equal? (subu8vector sbuf 0 (u8vector-length ref)) ref) => #t)
-          (check (equal? (subu8vector sbuf (u8vector-length ref) stot) ref) => #t)
+          (check stot => (fx* 2 (u8vector-length framed)))
+          (check (equal? (subu8vector sbuf 0 (u8vector-length framed)) framed) => #t)
+          (check (equal? (subu8vector sbuf (u8vector-length framed) stot) framed) => #t)
           (check (u8vector-ref sbuf stot) => #xee))
         (let-values (((abuf atot amode)
                       (coalesce-wire-payloads-into! (list (vector 'raw-parts hdr pay)) (make-u8vector 16 0))))
           (check amode => 'alloc)
-          (check atot => (u8vector-length ref))
-          (check (equal? abuf ref) => #t)))
-      ;; 2. Live 2-node mTLS `dispatch-pd-handoff!` streaming 3x64 KiB `Delta-KV` raw slabs + disconnect purge
+          (check atot => (u8vector-length framed))
+          (check (equal? abuf framed) => #t)))
+      ;; 2. Live 2-node dual-plane 4-lane striped mTLS + pooled RX + pipelined P/D + disconnect purge
       (let* ((expire (+ (current-time-seconds) 3600))
              (rks (make-memory-keystore %pass))
              (rdid (Keystore-generate-key! rks))
@@ -371,9 +403,14 @@
                   (lambda (dead-did)
                     (let ((n (pd-slab-stage-purge-peer! dead-did)))
                       (completion-try-post! purged-done n))))
-                (set! eng-p (start-engine-actor! st-p actor-host: p-ah actor-name: "eng-p"))
-                (set! eng-d (start-engine-actor! st-d actor-host: d-ah actor-name: "eng-d"))
+                (set! eng-p (start-engine-actor! st-p actor-host: p-ah actor-name: "eng-p"
+                                                 rx-pool: (ensemble-host-rx-pool p-host)))
+                (set! eng-d (start-engine-actor! st-d actor-host: d-ah actor-name: "eng-d"
+                                                 rx-pool: (ensemble-host-rx-pool d-host)))
                 (ensemble-host-connect! p-host d-did (list d-addr))
+                (let ((data-addrs (ensemble-host-listen-data! d-host (InetAddress localhost4 0) 4)))
+                  (check (length data-addrs) => 4)
+                  (ensemble-host-connect-data! p-host d-did data-addrs))
                 (let* ((w-p (make-cluster-worker "node-p" p-did eng-p "fast" #f
                               (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
                               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
@@ -412,8 +449,40 @@
                     (check (%al pst 'raw-slab-bytes-streamed 0) => 196608)
                     (check (%al sst 'live-slabs -1) => 0)
                     (check (%al sst 'live-bytes -1) => 0)
-                    (check (fx>= (%al (ensemble-host-stats d-host) 'rx-raw-direct 0) 3) => #t))
-                  ;; Stage 2 orphan slabs mid-stream, drop peer connection, verify 0 leaked bytes!
+                    (check (fx>= (%al (ensemble-host-stats d-host) 'rx-raw-direct 0) 3) => #t)
+                    (check (fx>= (%al (ensemble-host-stats p-host) 'data-lane-sends 0) 3) => #t)
+                    (check (fx>= (%al sst 'recycled-total 0) 3) => #t))
+                  ;; 2b. Pipelined chunk-overlap P/D handoff (8 x 64 KiB across 4 parallel TLS 1.3 data lanes,
+                  ;; mixing mutation-safe pooled TX + zero-copy TX, plus concurrent Lane-0 control health RPC!)
+                  (let* ((pres (thread-join!
+                                 (spawn/name 'zb-pd-pipe-client
+                                   (lambda ()
+                                     (dispatch-pd-pipelined-handoff! cs "pd-pipe-1"
+                                       '("p0" "p1" "p2" "p3" "p4" "p5" "p6" "p7")
+                                       '((hbm . 1)) 4
+                                       (lambda (emit!)
+                                         (let lp ((i 0))
+                                           (when (fx< i 8)
+                                             (emit! i s1 (even? i))
+                                             (lp (fx+ i 1))))))))))
+                         (pdrep (%al pres 'decode-reply '()))
+                         (pst-rx (%al (ensemble-host-stats d-host) 'rx-pool '())))
+                    (check (if (eq? (%al pres 'status #f) 'ok) 'ok pres) => 'ok)
+                    (check (%al pres 'raw-slabs-streamed 0) => 8)
+                    (check (%al pdrep 'raw-slabs-received 0) => 8)
+                    (check (%al pdrep 'raw-slab-bytes 0) => 524288)
+                    (check (fx>= (%al (ensemble-host-stats p-host) 'data-lane-sends 0) 11) => #t)
+                    (check (fx> (%al pst-rx 'hits 0) 0) => #t)
+                    (check (%al (pd-slab-stage-stats) 'live-slabs -1) => 0))
+                  ;; 2c. Pipelined stream abort purges & recycles staged slabs with zero leak
+                  (let ((ab-ds (open-pd-delta-stream! cs w-d)))
+                    (pd-slab-stage-put! (string-append d-did "/eng-d") p-did
+                                        (%al (pd-delta-stream-descriptor ab-ds '()) 'delta-stream-id 0)
+                                        0 (make-u8vector 65536 #x77))
+                    (check (pd-delta-stream-abort! ab-ds) => 1)
+                    (check (pd-delta-stream-push-chunk! ab-ds 1 s1) => #f)
+                    (check (%al (pd-slab-stage-stats) 'live-slabs -1) => 0))
+                  ;; Stage 2 orphan slabs mid-stream, drop peer connection, verify 0 leaked bytes + RX pool recycle!
                   (ensemble-host-send-raw-slab! p-host d-did "eng-d/kv" "delta-kv" 7777 0 s1 zero-copy?: #t)
                   (ensemble-host-send-raw-slab! p-host d-did "eng-d/kv" "delta-kv" 7777 1 s2 zero-copy?: #t)
                   ;; FIFO barrier via health RPC guarantees both raw slabs crossed TLS ahead of close
