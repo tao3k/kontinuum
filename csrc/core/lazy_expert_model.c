@@ -558,7 +558,7 @@ int32_t kont_model_lazy_sync_hot_pool(kont_model_t *m) {
                     long ps = sysconf(_SC_PAGESIZE);
                     if (ps >= 4096L) align = (size_t)ps;
 #endif
-                    if (posix_memalign(&buf, align, (size_t)sum) == 0 && buf != NULL) {
+                    if (posix_memalign(&buf, align, ((size_t)sum + align - 1u) & ~(align - 1u)) == 0 && buf != NULL) {
                         uint8_t *dst = (uint8_t *)buf;
                         uint64_t cur = 0ULL;
                         for (uint32_t s = 0u; s < ext->count; ++s) {
@@ -690,7 +690,7 @@ int32_t kont_model_lazy_import_expert_from_addr(kont_model_t *m,
             long ps = sysconf(_SC_PAGESIZE);
             if (ps >= 4096L) align = (size_t)ps;
 #endif
-            if (posix_memalign(&buf, align, (size_t)src_len) == 0 && buf != NULL) {
+            if (posix_memalign(&buf, align, ((size_t)src_len + align - 1u) & ~(align - 1u)) == 0 && buf != NULL) {
                 memcpy(buf, src, (size_t)src_len);
                 m->lazy_hot_pool_slabs[idx]     = buf;
                 m->lazy_hot_pool_slab_lens[idx] = src_len;
@@ -703,4 +703,75 @@ int32_t kont_model_lazy_import_expert_from_addr(kont_model_t *m,
         }
     }
     return 1;
+}
+
+int32_t kont_model_lazy_resolve_expert_slab(const kont_model_t *m,
+                                            uint32_t layer, uint32_t expert,
+                                            const void **out_gate, const void **out_up,
+                                            const void **out_down,
+                                            uint64_t *out_gate_len, uint64_t *out_up_len,
+                                            uint64_t *out_down_len) {
+    if (!m || !m->lazy_oc || !m->lazy_oc->hot_pool_flags ||
+        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
+    if (layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
+    if (m->lazy_oc->hot_pool_flags[idx] == 0u || !m->lazy_hot_pool_slabs[idx]) return 0;
+    const kont_lazy_expert_extents_t *ext = model_slot_extents(m, layer, expert);
+    if (!ext || ext->count != 3u) return 0;
+    const uint64_t slen = m->lazy_hot_pool_slab_lens[idx];
+    if (kont_lazy_tier1_offsets_ok(ext->len[0], ext->len[1], ext->len[2], slen) != 1) return 0;
+    const uint8_t *base = (const uint8_t *)m->lazy_hot_pool_slabs[idx];
+    if (out_gate)     *out_gate     = (const void *)base;
+    if (out_up)       *out_up       = (const void *)(base + ext->len[0]);
+    if (out_down)     *out_down     = (const void *)(base + ext->len[0] + ext->len[1]);
+    if (out_gate_len) *out_gate_len = ext->len[0];
+    if (out_up_len)   *out_up_len   = ext->len[1];
+    if (out_down_len) *out_down_len = ext->len[2];
+    KONT_ATOMIC_FETCH_ADD(&((kont_model_t *)m)->lazy_oc->hot_pool_dispatch_hits, 1ULL, memory_order_relaxed);
+    return 1;
+}
+
+int32_t kont_model_lazy_export_expert_slab_bytes(const kont_model_t *m,
+                                                 uint32_t layer, uint32_t expert,
+                                                 uint8_t *dst_buf, uint64_t dst_cap,
+                                                 uint64_t *out_bytes, uint64_t *out_digest) {
+    if (!dst_buf) return 0;
+    return kont_model_lazy_export_expert_to_addr(
+        m, layer, expert, (uint64_t)(uintptr_t)dst_buf, dst_cap, out_bytes, out_digest);
+}
+
+int32_t kont_model_lazy_import_expert_slab_bytes(kont_model_t *m,
+                                                 uint32_t layer, uint32_t expert,
+                                                 const uint8_t *src_buf, uint64_t src_len,
+                                                 uint64_t expected_digest) {
+    if (!src_buf) return 0;
+    return kont_model_lazy_import_expert_from_addr(
+        m, layer, expert, (uint64_t)(uintptr_t)src_buf, src_len, expected_digest);
+}
+
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+extern int32_t kont_metal_verify_nocopy_ptr(void *ptr, uint64_t aligned_len);
+#endif
+
+int32_t kont_model_lazy_hot_slab_metal_nocopy_ok(const kont_model_t *m,
+                                                 uint32_t layer, uint32_t expert) {
+    if (!m || !m->lazy_oc || !m->lazy_oc->hot_pool_flags ||
+        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
+    if (layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
+    const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
+    if (m->lazy_oc->hot_pool_flags[idx] == 0u || !m->lazy_hot_pool_slabs[idx]) return 0;
+    uint64_t align = 16384ULL;
+#if defined(__unix__) || defined(__APPLE__)
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps >= 4096L) align = (uint64_t)ps;
+#endif
+    const uint64_t slen = m->lazy_hot_pool_slab_lens[idx];
+    const uint64_t aligned_len = (slen + align - 1ULL) & ~(align - 1ULL);
+    if ((((uintptr_t)m->lazy_hot_pool_slabs[idx]) & (uintptr_t)(align - 1ULL)) != 0u) return 0;
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    return kont_metal_verify_nocopy_ptr(m->lazy_hot_pool_slabs[idx], aligned_len);
+#else
+    (void)aligned_len;
+    return 1;
+#endif
 }

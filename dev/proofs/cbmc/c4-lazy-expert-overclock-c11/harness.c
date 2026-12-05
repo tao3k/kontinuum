@@ -212,6 +212,16 @@ int main(void) {
     assert(kont_lazy_slab_transfer_admissible(4ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFFULL) == 0);
     assert(kont_lazy_slab_transfer_admissible(0ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFEULL) == 0);
 
+    /* Phase 23: Tier-1 Contiguous Slab Sub-Extent & Cross-Host Raw-Slab Chunk Bounds. */
+    assert(kont_lazy_tier1_offsets_ok(4096ULL, 4096ULL, 4096ULL, 12288ULL) == 1);
+    assert(kont_lazy_tier1_offsets_ok(4096ULL, 4096ULL, 4097ULL, 12288ULL) == 0);
+    assert(kont_lazy_tier1_offsets_ok(0ULL, 4096ULL, 4096ULL, 12288ULL) == 0);
+    assert(kont_lazy_tier1_offsets_ok(UINT64_MAX - 1ULL, 4ULL, 4ULL, UINT64_MAX) == 0);
+    assert(kont_lazy_raw_slab_chunk_ok(0ULL, 65536ULL, 131072ULL) == 1);
+    assert(kont_lazy_raw_slab_chunk_ok(65536ULL, 65536ULL, 131072ULL) == 1);
+    assert(kont_lazy_raw_slab_chunk_ok(65536ULL, 65537ULL, 131072ULL) == 0);
+    assert(kont_lazy_raw_slab_chunk_ok(UINT64_MAX - 10ULL, 20ULL, UINT64_MAX) == 0);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }

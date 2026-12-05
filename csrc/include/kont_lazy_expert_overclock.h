@@ -166,6 +166,7 @@ typedef struct {
     uint64_t hot_pool_bytes;
     uint64_t hot_pool_promotions;
     uint64_t hot_pool_evictions;
+    uint64_t hot_pool_dispatch_hits;
 } kont_lazy_overclock_stats_t;
 
 typedef struct kont_lazy_overclock {
@@ -205,6 +206,7 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t)  hot_pool_bytes;
     KONT_ATOMIC(uint64_t)  hot_pool_promotions;
     KONT_ATOMIC(uint64_t)  hot_pool_evictions;
+    KONT_ATOMIC(uint64_t)  hot_pool_dispatch_hits;
 } kont_lazy_overclock_t;
 
 kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
@@ -457,6 +459,22 @@ int32_t  kont_lazy_cluster_slab_transfer_admissible(uint64_t slab_bytes,
                                                     uint64_t src_digest,
                                                     uint64_t dst_digest);
 
+/* Phase 23: Tier-1 Contiguous Slab Sub-Extent & Cross-Host Raw-Slab Chunk Guards (CBMC-verified). */
+static inline int32_t kont_lazy_tier1_offsets_ok(uint64_t len0, uint64_t len1,
+                                                 uint64_t len2, uint64_t slab_len) {
+    if (len0 == 0ULL || len1 == 0ULL || len2 == 0ULL) return 0;
+    if (len0 > slab_len) return 0;
+    if (len1 > slab_len - len0) return 0;
+    return (len2 <= (slab_len - len0 - len1)) ? 1 : 0;
+}
+
+static inline int32_t kont_lazy_raw_slab_chunk_ok(uint64_t chunk_off,
+                                                  uint64_t chunk_len,
+                                                  uint64_t total_bytes) {
+    if (chunk_len == 0ULL || chunk_off > total_bytes) return 0;
+    return (chunk_len <= (total_bytes - chunk_off)) ? 1 : 0;
+}
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,
@@ -533,6 +551,24 @@ int32_t  kont_model_lazy_import_expert_from_addr(struct kont_model *m,
                                                  uint32_t layer, uint32_t expert,
                                                  uint64_t src_addr, uint64_t src_len,
                                                  uint64_t expected_digest);
+
+/* Phase 23: Live CPU/Metal Tier-1 Contiguous Hot-Slab Dispatch & Cross-Host Raw-Slab Codec. */
+int32_t  kont_model_lazy_resolve_expert_slab(const struct kont_model *m,
+                                             uint32_t layer, uint32_t expert,
+                                             const void **out_gate, const void **out_up,
+                                             const void **out_down,
+                                             uint64_t *out_gate_len, uint64_t *out_up_len,
+                                             uint64_t *out_down_len);
+int32_t  kont_model_lazy_export_expert_slab_bytes(const struct kont_model *m,
+                                                  uint32_t layer, uint32_t expert,
+                                                  uint8_t *dst_buf, uint64_t dst_cap,
+                                                  uint64_t *out_bytes, uint64_t *out_digest);
+int32_t  kont_model_lazy_import_expert_slab_bytes(struct kont_model *m,
+                                                  uint32_t layer, uint32_t expert,
+                                                  const uint8_t *src_buf, uint64_t src_len,
+                                                  uint64_t expected_digest);
+int32_t  kont_model_lazy_hot_slab_metal_nocopy_ok(const struct kont_model *m,
+                                                  uint32_t layer, uint32_t expert);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

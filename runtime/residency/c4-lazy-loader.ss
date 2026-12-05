@@ -97,6 +97,9 @@
         c4-lazy-handle-expert-slab-bytes
         c4-lazy-handle-export-expert-to-addr!
         c4-lazy-handle-import-expert-from-addr!
+        c4-lazy-handle-export-expert-slab-u8
+        c4-lazy-handle-import-expert-slab-u8!
+        c4-lazy-handle-hot-slab-metal-nocopy?
         c4-lazy-handle-telemetry
         c4-lazy-handle-actuator-plan
         c4-lazy-exporter-export-manifest!
@@ -456,6 +459,41 @@
             src-addr src-len expected-digest)
           :fixnum))))
 
+(def (c4-lazy-handle-export-expert-slab-u8 (h : c4-lazy-handle) (id : :symbol))
+  (let* ((sp  (%lookup-spec h id))
+         (len (c4-lazy-handle-expert-slab-bytes h id)))
+    (if (or (not (c4-lazy-handle-model h)) (<= len 0))
+      (values #f 0 0)
+      (let ((buf (make-u8vector len 0))
+            (out (make-u64vector 2 0)))
+        (if (fx= (:- (c-kont-model-lazy-export-expert-slab-u8
+                       (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2) buf out)
+                     :fixnum)
+                 1)
+          (values buf (u64vector-ref out 0) (u64vector-ref out 1))
+          (values #f 0 0))))))
+
+(def (c4-lazy-handle-import-expert-slab-u8! (h : c4-lazy-handle) (id : :symbol)
+                                            (src-u8 : :u8vector)
+                                            (src-len : :integer)
+                                            (expected-digest : :integer))
+  => :fixnum
+  (let ((sp (%lookup-spec h id)))
+    (if (not (c4-lazy-handle-model h))
+      0
+      (:- (c-kont-model-lazy-import-expert-slab-u8
+            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
+            src-u8 src-len expected-digest)
+          :fixnum))))
+
+(def (c4-lazy-handle-hot-slab-metal-nocopy? (h : c4-lazy-handle) (id : :symbol)) => :boolean
+  (let ((sp (%lookup-spec h id)))
+    (and (c4-lazy-handle-model h)
+         (fx= (:- (c-kont-model-lazy-hot-slab-metal-nocopy-ok
+                    (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
+                  :fixnum)
+              1))))
+
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)
               (if (c4-lazy-handle-model h)
@@ -477,7 +515,8 @@
           ("gpu_zero_copy_moe_bytes" (sf 26)) ("gpu_copied_moe_bytes" (sf 27))
           ("gpu_wave_retires"      (sf 28)) ("hot_pool_slots"        (sf 29))
           ("hot_pool_bytes"        (sf 30)) ("hot_pool_promotions"   (sf 31))
-          ("hot_pool_evictions"    (sf 32)) ("hot_pool_cap_slots"    (sf 33)))))
+          ("hot_pool_evictions"    (sf 32)) ("hot_pool_cap_slots"    (sf 33))
+          ("hot_pool_dispatch_hits" (sf 34)))))
 
 (def (c4-lazy-handle-actuator-plan (h : c4-lazy-handle)
                                    (per-expert-bytes : :integer := 4194304)

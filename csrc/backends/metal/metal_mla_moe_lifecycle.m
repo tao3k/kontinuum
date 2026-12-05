@@ -33,6 +33,21 @@ uint64_t kont_metal_mla_moe_shader_digest(const char *family_name) {
     return 0ULL;
 }
 
+/* Phase 23: Verify hardware zero-copy Apple Silicon unified-memory `MTLBuffer` wrapping
+ * (`newBufferWithBytesNoCopy:`) on a 16 KiB page-aligned Tier-1 contiguous hot-expert slab. */
+int32_t kont_metal_verify_nocopy_ptr(void *ptr, uint64_t aligned_len) {
+    if (!ptr || aligned_len == 0ULL) return 0;
+    @autoreleasepool {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        if (!dev) return 0;
+        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:ptr
+                                                   length:(NSUInteger)aligned_len
+                                                  options:MTLResourceStorageModeShared
+                                              deallocator:nil];
+        return (buf != nil && buf.contents == ptr) ? 1 : 0;
+    }
+}
+
 static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                           const kont_weight_tensor_t *wt,
                                           const float *f32_ptr,

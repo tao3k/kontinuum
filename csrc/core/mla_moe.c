@@ -393,18 +393,43 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
         for (uint32_t i = 0u; i < cnt; ++i) {
             memcpy(x_grp + (size_t)i * H, X_in + (size_t)sorted_b[st + i] * H, (size_t)H * sizeof(float));
         }
-        kont_cpu_gemm_nt_weight_slice(h1, x_grp, lw->moe_w_gate, &lw->wt_moe_gate, e * F, cnt, F, H);
-        kont_cpu_gemm_nt_weight_slice(h2, x_grp, lw->moe_w_up,   &lw->wt_moe_up,   e * F, cnt, F, H);
-        size_t total_f = (size_t)cnt * F;
-        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
-            kont_cpu_geglu_inplace_f32(h1, h2, total_f);
-        } else {
-            for (size_t i = 0u; i < total_f; ++i) {
-                float g = h1[i];
-                h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+        /* Phase 23: Direct 16 KiB-aligned contiguous Tier-1 hot-slab execution (0-ULP identical to mmap). */
+        const void *hp_g = NULL, *hp_u = NULL, *hp_d = NULL;
+        uint64_t hp_gl = 0ULL, hp_ul = 0ULL, hp_dl = 0ULL;
+        if (m->lazy_oc &&
+            !lw->wt_moe_gate.scale_inv && !lw->wt_moe_up.scale_inv && !lw->wt_moe_down.scale_inv &&
+            kont_model_lazy_resolve_expert_slab(m, lazy_layer_idx, e,
+                                                &hp_g, &hp_u, &hp_d, &hp_gl, &hp_ul, &hp_dl) == 1) {
+            kont_weight_tensor_t tg = lw->wt_moe_gate, tu = lw->wt_moe_up, td = lw->wt_moe_down;
+            if (tg.data) { tg.data = hp_g; tg.rows = F; tg.cols = H; tg.byte_len = (size_t)hp_gl; }
+            if (tu.data) { tu.data = hp_u; tu.rows = F; tu.cols = H; tu.byte_len = (size_t)hp_ul; }
+            if (td.data) { td.data = hp_d; td.rows = H; td.cols = F; td.byte_len = (size_t)hp_dl; }
+            kont_cpu_gemm_nt_weight_slice(h1, x_grp, (const float *)hp_g, &tg, 0u, cnt, F, H);
+            kont_cpu_gemm_nt_weight_slice(h2, x_grp, (const float *)hp_u, &tu, 0u, cnt, F, H);
+            size_t total_f = (size_t)cnt * F;
+            if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+                kont_cpu_geglu_inplace_f32(h1, h2, total_f);
+            } else {
+                for (size_t i = 0u; i < total_f; ++i) {
+                    float g = h1[i];
+                    h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+                }
             }
+            kont_cpu_gemm_nt_weight_slice(exp_y, h1, (const float *)hp_d, &td, 0u, cnt, H, F);
+        } else {
+            kont_cpu_gemm_nt_weight_slice(h1, x_grp, lw->moe_w_gate, &lw->wt_moe_gate, e * F, cnt, F, H);
+            kont_cpu_gemm_nt_weight_slice(h2, x_grp, lw->moe_w_up,   &lw->wt_moe_up,   e * F, cnt, F, H);
+            size_t total_f = (size_t)cnt * F;
+            if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+                kont_cpu_geglu_inplace_f32(h1, h2, total_f);
+            } else {
+                for (size_t i = 0u; i < total_f; ++i) {
+                    float g = h1[i];
+                    h1[i] = (g / (1.0f + expf(-g))) * h2[i];
+                }
+            }
+            kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_w_down, &lw->wt_moe_down, e * H, cnt, H, F);
         }
-        kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_w_down, &lw->wt_moe_down, e * H, cnt, H, F);
         for (uint32_t i = 0u; i < cnt; ++i) {
             size_t bk = (size_t)sorted_b[st + i] * K + sorted_k[st + i];
             memcpy(out_bk + bk * H, exp_y + (size_t)i * H, (size_t)H * sizeof(float));

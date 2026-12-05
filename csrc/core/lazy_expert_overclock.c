@@ -614,6 +614,7 @@ uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32
     case 31u: return st.hot_pool_promotions;
     case 32u: return st.hot_pool_evictions;
     case 33u: return (uint64_t)st.hot_pool_cap_slots;
+    case 34u: return st.hot_pool_dispatch_hits;
     default:  return 0ULL;
     }
 }
@@ -703,6 +704,7 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     out->hot_pool_bytes          = KONT_ATOMIC_LOAD(&ctx->hot_pool_bytes, memory_order_acquire);
     out->hot_pool_promotions     = KONT_ATOMIC_LOAD(&ctx->hot_pool_promotions, memory_order_relaxed);
     out->hot_pool_evictions      = KONT_ATOMIC_LOAD(&ctx->hot_pool_evictions, memory_order_relaxed);
+    out->hot_pool_dispatch_hits  = KONT_ATOMIC_LOAD(&ctx->hot_pool_dispatch_hits, memory_order_relaxed);
     const uint64_t cap64 = (ctx->expert_bytes > 0ULL)
                                ? (out->oc_lane_bytes[KONT_OC_AMX_PRETRANS] / ctx->expert_bytes)
                                : 0ULL;

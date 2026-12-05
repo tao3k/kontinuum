@@ -153,6 +153,15 @@
       if (___U64VECTORSIZE(out_u64) < 2) return 0;
       uint64_t *p = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
       return kont_model_lazy_export_expert_to_addr(m, l, e, dst_addr, dst_cap, &p[0], &p[1]);
+    }"
+    "static int32_t kont_model_lazy_export_expert_slab_u8_shim(const kont_model_t *m, uint32_t l, uint32_t e, ___SCMOBJ dst_u8, ___SCMOBJ out_u64) {
+      if (___U64VECTORSIZE(out_u64) < 2) return 0;
+      uint64_t *p = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
+      return kont_model_lazy_export_expert_slab_bytes(m, l, e, ___CAST(uint8_t *, ___BODY_AS(dst_u8, ___tU8VECTOR)), (uint64_t)___U8VECTORSIZE(dst_u8), &p[0], &p[1]);
+    }"
+    "static int32_t kont_model_lazy_import_expert_slab_u8_shim(kont_model_t *m, uint32_t l, uint32_t e, ___SCMOBJ src_u8, uint64_t src_len, uint64_t expected_digest) {
+      if (src_len > (uint64_t)___U8VECTORSIZE(src_u8)) return 0;
+      return kont_model_lazy_import_expert_slab_bytes(m, l, e, ___CAST(const uint8_t *, ___BODY_AS(src_u8, ___tU8VECTOR)), src_len, expected_digest);
     }")
   (internal
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
@@ -394,7 +403,11 @@
     (c-kont-lazy-cluster-slab-transfer-admissible    (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_slab_transfer_admissible")
     (c-kont-model-lazy-expert-slab-bytes             (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_slab_bytes")
     (c-kont-model-lazy-export-expert-to-addr         (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_model_lazy_export_expert_to_addr_u64_shim")
-    (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")))
+    (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")
+    ;; Phase 23: Cross-Host Raw-Slab u8 Export/Import & Apple Metal NoCopy Tier-1 Verification
+    (c-kont-model-lazy-export-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_model_lazy_export_expert_slab_u8_shim")
+    (c-kont-model-lazy-import-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_slab_u8_shim")
+    (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

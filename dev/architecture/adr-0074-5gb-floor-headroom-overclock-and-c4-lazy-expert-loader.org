@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=20/20= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=22/22= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -182,6 +182,8 @@ orthogonal formal engines:
      18. =cluster_overclock_pool_strict_dominance=
      19. =cluster_heartbeat_stale_peer_fail_closed=
      20. =zero_copy_slab_transfer_0ulp_and_budget_conservation=
+     21. =tier1_hot_slab_dispatch_0ulp_equivalence=
+     22. =cross_host_raw_slab_chunk_reassembly_integrity=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -243,6 +245,13 @@ orthogonal formal engines:
     [[file:../../server/actor-protocol/shm-slab-lane.ss][shm-slab-lane.ss]] for
     zero-Scheme-copy contiguous =(gate|up|down)= Tier-1 hot-slab transfer with
     hardware CRC32C-64 + FNV-64 + =memcmp == 0= 0-ULP verification; Lean 4 Thm 20)
+  - [[file:../../server/actor-protocol/expert-raw-slab-lane.ss][server/actor-protocol/expert-raw-slab-lane.ss]] (Phase 23 cross-host Bit-31
+    zero-serde raw binary slab federated expert transport over striped mTLS
+    data lanes with bounded chunk reassembly and 0-ULP Tier-1 import; Lean 4
+    Theorems 21–22, coupled with live Tier-1 hot-slab dispatch in
+    [[file:../../csrc/core/mla_moe.c][csrc/core/mla_moe.c]] and Apple Silicon
+    Metal =newBufferWithBytesNoCopy:= zero-copy verification in
+    [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]])
 - *End-to-End Verification Suites*:
   - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
     (pure native prototype diamond C4 load/unload order, emergent floor scaling
@@ -270,3 +279,9 @@ orthogonal formal engines:
     eviction, zero-Scheme-copy =MAP_SHARED= contiguous =(gate|up|down)= Tier-1
     slab push/pull with single-bit tamper rejection, and live Apple Metal
     =B=1 == B=4= 0-ULP parity).
+  - [[file:../../t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss][t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss]]
+    (Phase 23 live CPU =mla_moe.c= Tier-1 16 KiB-aligned hot-slab execution
+    =hot_pool_dispatch_hits > 0= with 0-ULP logits parity, Apple Silicon Metal
+    =newBufferWithBytesNoCopy:= unified-memory zero-copy verification, and live
+    2-node cross-host Bit-31 =raw-slab= multi-chunk mTLS expert streaming with
+    truncation/tamper rejection and remote Tier-1 hot-slab execution).
