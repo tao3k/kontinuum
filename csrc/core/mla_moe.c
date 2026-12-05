@@ -25,6 +25,7 @@
 #include "kont_model_spec.h"
 #include "mla_moe_scratch.h"
 #include "moe_strata_cache.h"
+#include "kont_lazy_expert_overclock.h"
 
 #include <float.h>
 #include <math.h>
@@ -360,17 +361,23 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
         off += counts[e];
         if (counts[e] > 0u) unique_active++;
     }
-    if (m->moe_strata && unique_active > 0u && lw >= m->layers && lw < m->layers + m->n_layers) {
-        const uint32_t layer_idx = (uint32_t)(lw - m->layers);
-        uint32_t active_ids[256];
-        uint32_t na = 0u;
-        for (uint32_t e = 0u; e < E && na < 256u; ++e) {
-            if (counts[e] > 0u) active_ids[na++] = e;
+    uint32_t lazy_wave_ids[256];
+    uint32_t lazy_wave_n = 0u;
+    uint32_t lazy_layer_idx = 0u;
+    if ((m->moe_strata || m->lazy_oc) && unique_active > 0u && lw >= m->layers && lw < m->layers + m->n_layers) {
+        lazy_layer_idx = (uint32_t)(lw - m->layers);
+        for (uint32_t e = 0u; e < E && lazy_wave_n < 256u; ++e) {
+            if (counts[e] > 0u) lazy_wave_ids[lazy_wave_n++] = e;
         }
-        kont_moe_strata_record_wave_access(m->moe_strata, layer_idx, active_ids, na, NULL, NULL);
-        atomic_fetch_add_explicit(&m->moe_strata->coalesced_waves, 1ULL, memory_order_relaxed);
-        atomic_fetch_add_explicit(&m->moe_strata->coalesced_token_expert_pairs, (uint64_t)slots, memory_order_relaxed);
-        atomic_fetch_add_explicit(&m->moe_strata->coalesced_unique_experts, (uint64_t)unique_active, memory_order_relaxed);
+        if (m->moe_strata) {
+            kont_moe_strata_record_wave_access(m->moe_strata, lazy_layer_idx, lazy_wave_ids, lazy_wave_n, NULL, NULL);
+            atomic_fetch_add_explicit(&m->moe_strata->coalesced_waves, 1ULL, memory_order_relaxed);
+            atomic_fetch_add_explicit(&m->moe_strata->coalesced_token_expert_pairs, (uint64_t)slots, memory_order_relaxed);
+            atomic_fetch_add_explicit(&m->moe_strata->coalesced_unique_experts, (uint64_t)unique_active, memory_order_relaxed);
+        }
+        if (m->lazy_oc) {
+            kont_model_lazy_wave_enter((kont_model_t *)m, lazy_layer_idx, lazy_wave_ids, lazy_wave_n);
+        }
     }
     for (uint32_t s = 0u; s < slots; ++s) {
         uint32_t e = top_e[s];
@@ -402,6 +409,9 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
             size_t bk = (size_t)sorted_b[st + i] * K + sorted_k[st + i];
             memcpy(out_bk + bk * H, exp_y + (size_t)i * H, (size_t)H * sizeof(float));
         }
+    }
+    if (m->lazy_oc && lazy_wave_n > 0u) {
+        kont_model_lazy_wave_exit((kont_model_t *)m, lazy_layer_idx, lazy_wave_ids, lazy_wave_n);
     }
 
     /* 4. Canonical ascending rank-order SIMD FMA reduction k = 0..K-1 (0-ULP batch invariance) */

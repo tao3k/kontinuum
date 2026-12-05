@@ -1,9 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Phase 16 (ADR-0074): Live Model Emergent Physical Floor Introspection &
- * Physical `mmap` (`F_RDADVISE` / `MADV_WILLNEED` / `MADV_DONTNEED`) C4 Lazy
- * Expert Loader Binding (`csrc/core/lazy_expert_model.c`).
+ * Phase 16-17 (ADR-0074): Live Model Emergent Physical Floor Introspection,
+ * 3-Segment `(gate, up, down)` Physical `mmap` (`F_RDADVISE` / `MADV_WILLNEED`
+ * / `MADV_DONTNEED`) C4 Lazy Expert Binding, OS `mincore()` Physical RSS Probe,
+ * & Live MoE Inference-Wave Automatic Reconciler (`csrc/core/lazy_expert_model.c`).
  *
  * ZERO hardcoded GiB floor constants: every model's true resident floor is
  * derived directly from its actual loaded tensor byte extents, quantization
@@ -31,7 +32,6 @@ static uint64_t tensor_physical_bytes(const kont_weight_tensor_t *wt,
     if (f32_ptr) return elems * (uint64_t)sizeof(float);
     if (f16_ptr) return elems * (uint64_t)sizeof(uint16_t);
     if (q4_ptr) {
-        /* Q4_0 split-SoA: 18 bytes per 32-element block */
         return ((elems + 31ULL) / 32ULL) * 18ULL;
     }
     return 0ULL;
@@ -50,15 +50,40 @@ static uint64_t ptr_to_mmap_offset(const kont_model_t *m, const void *ptr, uint6
     return kont_lazy_mmap_range_ok(off, span, (uint64_t)m->mmap_size) ? off : UINT64_MAX;
 }
 
+static void record_extent_seg(const kont_model_t *m,
+                              kont_lazy_expert_extents_t *ext,
+                              const kont_weight_tensor_t *wt,
+                              const float *f32_ptr,
+                              uint64_t expert_idx, uint64_t n_slots,
+                              uint64_t f32_elems_per_expert) {
+    if (!ext || ext->count >= KONT_LAZY_MAX_SEGMENTS) return;
+    const uint8_t *base_ptr = NULL;
+    uint64_t stride = 0ULL;
+    if (wt && wt->data && wt->byte_len > 0u && n_slots > 0ULL) {
+        base_ptr = (const uint8_t *)wt->data;
+        stride   = (uint64_t)wt->byte_len / n_slots;
+    } else if (f32_ptr && f32_elems_per_expert > 0ULL) {
+        base_ptr = (const uint8_t *)f32_ptr;
+        stride   = f32_elems_per_expert * (uint64_t)sizeof(float);
+    }
+    if (!base_ptr || stride == 0ULL) return;
+    const uint64_t off = ptr_to_mmap_offset(m, base_ptr + expert_idx * stride, stride);
+    if (off != UINT64_MAX) {
+        const uint32_t s = ext->count++;
+        ext->off[s] = off;
+        ext->len[s] = stride;
+    }
+}
+
 int32_t kont_model_compute_physical_floor(const kont_model_t *m,
                                           uint32_t rolling_window_layers,
                                           uint32_t active_batch_cap,
                                           kont_physical_floor_report_t *out) {
     if (!m || !out || m->n_layers == 0u) return -1;
-    const uint64_t H = (uint64_t)m->hidden_dim;
-    const uint64_t V = (uint64_t)m->vocab_size;
-    const uint64_t F = (uint64_t)m->ffn_dim;
-    const uint64_t E = (uint64_t)m->n_routed_experts;
+    const uint64_t H  = (uint64_t)m->hidden_dim;
+    const uint64_t V  = (uint64_t)m->vocab_size;
+    const uint64_t F  = (uint64_t)m->ffn_dim;
+    const uint64_t E  = (uint64_t)m->n_routed_experts;
     const uint64_t EF = (uint64_t)m->moe_ffn_dim;
     const uint64_t SF = (uint64_t)m->shared_ffn_dim;
 
@@ -70,7 +95,7 @@ int32_t kont_model_compute_physical_floor(const kont_model_t *m,
     }
     embed_head += vec_f32_bytes(m->rms_final, H);
 
-    uint64_t spine_bytes = 0ULL;
+    uint64_t spine_bytes  = 0ULL;
     uint64_t routed_bytes = 0ULL;
 
     for (uint32_t l = 0u; l < m->n_layers; ++l) {
@@ -79,7 +104,6 @@ int32_t kont_model_compute_physical_floor(const kont_model_t *m,
         const uint64_t qd_l  = (uint64_t)kont_model_layer_q_dim(m, l);
         const uint64_t kvd_l = (uint64_t)kont_model_layer_kv_dim(m, l);
 
-        /* Layer norms */
         spine_bytes += vec_f32_bytes(lw->rms_att, H);
         spine_bytes += vec_f32_bytes(lw->rms_ffn, H);
         spine_bytes += vec_f32_bytes(lw->post_att_norm, H);
@@ -88,7 +112,6 @@ int32_t kont_model_compute_physical_floor(const kont_model_t *m,
         spine_bytes += vec_f32_bytes(lw->k_norm, hd_l);
         spine_bytes += vec_f32_bytes(lw->v_norm, hd_l);
 
-        /* Attention / MLA / SSM spine projections */
         spine_bytes += tensor_physical_bytes(&lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, qd_l, H);
         spine_bytes += tensor_physical_bytes(&lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, kvd_l, H);
         spine_bytes += tensor_physical_bytes(&lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, kvd_l, H);
@@ -107,7 +130,6 @@ int32_t kont_model_compute_physical_floor(const kont_model_t *m,
         spine_bytes += tensor_physical_bytes(&lw->wt_ssm_b, lw->ssm_w_b, NULL, NULL, (uint64_t)m->ssm_n_heads, H);
 
         if (E > 0u) {
-            /* MoE router & shared FFN belong to resident spine; routed experts are lazy-streamable! */
             spine_bytes += tensor_physical_bytes(&lw->wt_moe_router, lw->moe_router, NULL, NULL, E, H);
             spine_bytes += vec_f32_bytes(lw->moe_router_bias, E);
             if (SF > 0u) {
@@ -119,14 +141,13 @@ int32_t kont_model_compute_physical_floor(const kont_model_t *m,
             routed_bytes += tensor_physical_bytes(&lw->wt_moe_up,   lw->moe_w_up,   NULL, NULL, E * EF, H);
             routed_bytes += tensor_physical_bytes(&lw->wt_moe_down, lw->moe_w_down, NULL, NULL, E * H, EF);
         } else {
-            /* Dense FFN belongs to layer spine (squeezable via rolling_window_layers). */
             spine_bytes += tensor_physical_bytes(&lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, F, H);
             spine_bytes += tensor_physical_bytes(&lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   F, H);
             spine_bytes += tensor_physical_bytes(&lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, H, F);
         }
     }
 
-    const uint64_t bcap = (active_batch_cap > 0u) ? (uint64_t)active_batch_cap : 1ULL;
+    const uint64_t bcap   = (active_batch_cap > 0u) ? (uint64_t)active_batch_cap : 1ULL;
     const uint64_t kv_blk = (m->hybrid_slab_bytes > 0u)
                                 ? (uint64_t)m->hybrid_slab_bytes
                                 : (uint64_t)kont_model_kv_block_bytes(m);
@@ -171,8 +192,8 @@ void kont_model_detach_lazy_overclock(kont_model_t *m) {
         kont_lazy_overclock_destroy(m->lazy_oc);
         m->lazy_oc = NULL;
     }
-    free(m->lazy_expert_offsets);
-    m->lazy_expert_offsets = NULL;
+    free(m->lazy_expert_extents);
+    m->lazy_expert_extents = NULL;
     m->lazy_expert_span    = 0ULL;
 #if defined(__unix__) || defined(__APPLE__)
     if (m->lazy_mmap_fd_open && m->lazy_mmap_fd >= 0) {
@@ -205,39 +226,33 @@ int32_t kont_model_attach_lazy_overclock(kont_model_t *m,
     if (!ctx) return -1;
 
     const uint64_t total = (uint64_t)m->n_layers * (uint64_t)n_slots;
-    uint64_t *offs = (uint64_t *)malloc((size_t)total * sizeof(uint64_t));
-    if (!offs) {
+    kont_lazy_expert_extents_t *exts =
+        (kont_lazy_expert_extents_t *)calloc((size_t)total, sizeof(kont_lazy_expert_extents_t));
+    if (!exts) {
         kont_lazy_overclock_destroy(ctx);
         return -1;
     }
-    for (uint64_t i = 0ULL; i < total; ++i) offs[i] = UINT64_MAX;
 
-    /* Map physical mmap byte offsets for each `(layer, expert)` (or dense layer) so
-     * load/unload issue real Darwin `F_RDADVISE` / `MADV_WILLNEED` and `MADV_DONTNEED`. */
+    /* Map ALL 3 disjoint physical mmap segments `(gate, up, down)` per `(layer, expert)`
+     * so `F_RDADVISE` / `MADV_WILLNEED` and `MADV_DONTNEED` cover 100% of expert RSS! */
     if (m->mmap_base && m->mmap_size > 0u) {
+        const uint64_t H  = (uint64_t)m->hidden_dim;
+        const uint64_t EF = (uint64_t)m->moe_ffn_dim;
+        const uint64_t F  = (uint64_t)m->ffn_dim;
         for (uint32_t l = 0u; l < m->n_layers; ++l) {
             const kont_layer_weights_t *lw = &m->layers[l];
             if (m->n_routed_experts > 0u) {
-                const uint8_t *base_ptr = NULL;
-                uint64_t exp_stride = 0ULL;
-                if (lw->wt_moe_gate.data && lw->wt_moe_gate.byte_len > 0u) {
-                    base_ptr   = (const uint8_t *)lw->wt_moe_gate.data;
-                    exp_stride = (uint64_t)lw->wt_moe_gate.byte_len / (uint64_t)n_slots;
-                } else if (lw->moe_w_gate) {
-                    base_ptr   = (const uint8_t *)lw->moe_w_gate;
-                    exp_stride = (uint64_t)m->moe_ffn_dim * (uint64_t)m->hidden_dim * (uint64_t)sizeof(float);
-                }
-                if (base_ptr && exp_stride > 0ULL) {
-                    for (uint32_t e = 0u; e < n_slots; ++e) {
-                        offs[(uint64_t)l * n_slots + e] =
-                            ptr_to_mmap_offset(m, base_ptr + (uint64_t)e * exp_stride, exp_stride);
-                    }
+                for (uint32_t e = 0u; e < n_slots; ++e) {
+                    kont_lazy_expert_extents_t *ex = &exts[(uint64_t)l * n_slots + e];
+                    record_extent_seg(m, ex, &lw->wt_moe_gate, lw->moe_w_gate, e, n_slots, EF * H);
+                    record_extent_seg(m, ex, &lw->wt_moe_up,   lw->moe_w_up,   e, n_slots, EF * H);
+                    record_extent_seg(m, ex, &lw->wt_moe_down, lw->moe_w_down, e, n_slots, H * EF);
                 }
             } else {
-                const void *p = lw->wt_gate.data ? lw->wt_gate.data : (const void *)lw->w_gate;
-                uint64_t len  = lw->wt_gate.data ? (uint64_t)lw->wt_gate.byte_len
-                                                 : (uint64_t)m->ffn_dim * (uint64_t)m->hidden_dim * (uint64_t)sizeof(float);
-                offs[(uint64_t)l] = ptr_to_mmap_offset(m, p, len);
+                kont_lazy_expert_extents_t *ex = &exts[(uint64_t)l];
+                record_extent_seg(m, ex, &lw->wt_gate, lw->w_gate, 0u, 1u, F * H);
+                record_extent_seg(m, ex, &lw->wt_up,   lw->w_up,   0u, 1u, F * H);
+                record_extent_seg(m, ex, &lw->wt_down, lw->w_down, 0u, 1u, H * F);
             }
         }
     }
@@ -249,11 +264,32 @@ int32_t kont_model_attach_lazy_overclock(kont_model_t *m,
     }
 #endif
     m->lazy_oc             = ctx;
-    m->lazy_expert_offsets = offs;
+    m->lazy_expert_extents = exts;
     m->lazy_expert_span    = slot_bytes;
     m->lazy_mmap_fd        = fd;
     m->lazy_mmap_fd_open   = (fd >= 0) ? 1u : 0u;
     return 0;
+}
+
+static kont_lazy_expert_extents_t *model_slot_extents_mut(kont_model_t *m,
+                                                          uint32_t layer, uint32_t expert) {
+    if (!m || !m->lazy_oc || !m->lazy_expert_extents ||
+        layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) {
+        return NULL;
+    }
+    kont_lazy_expert_extents_t *exts = (kont_lazy_expert_extents_t *)m->lazy_expert_extents;
+    return &exts[(uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert];
+}
+
+static const kont_lazy_expert_extents_t *model_slot_extents(const kont_model_t *m,
+                                                            uint32_t layer, uint32_t expert) {
+    if (!m || !m->lazy_oc || !m->lazy_expert_extents ||
+        layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) {
+        return NULL;
+    }
+    const kont_lazy_expert_extents_t *exts =
+        (const kont_lazy_expert_extents_t *)m->lazy_expert_extents;
+    return &exts[(uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert];
 }
 
 int32_t kont_model_lazy_set_c4_rank(kont_model_t *m, uint32_t layer, uint32_t expert, uint32_t c4_rank) {
@@ -263,12 +299,26 @@ int32_t kont_model_lazy_set_c4_rank(kont_model_t *m, uint32_t layer, uint32_t ex
 
 int32_t kont_model_lazy_load_expert(kont_model_t *m, uint32_t layer, uint32_t expert) {
     if (!m || !m->lazy_oc || layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
-    const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
-    const uint64_t off = m->lazy_expert_offsets ? m->lazy_expert_offsets[idx] : UINT64_MAX;
-    void *base = (off != UINT64_MAX && kont_lazy_mmap_range_ok(off, m->lazy_oc->expert_bytes, (uint64_t)m->mmap_size))
-                     ? m->mmap_base : NULL;
-    int fd = (base && m->lazy_mmap_fd_open) ? m->lazy_mmap_fd : -1;
-    return kont_lazy_load_expert(m->lazy_oc, layer, expert, fd, base, base ? off : 0ULL);
+    const uint32_t prev_st = kont_lazy_state(kont_lazy_slot_word(m->lazy_oc, layer, expert));
+    const int32_t ok = kont_lazy_load_expert(m->lazy_oc, layer, expert, -1, NULL, 0ULL);
+    if (ok == 1 && prev_st == KONT_LAZY_COLD_MMAP && m->mmap_base && m->mmap_size > 0u) {
+        kont_lazy_expert_extents_t *ext = model_slot_extents_mut(m, layer, expert);
+        int fd = m->lazy_mmap_fd_open ? m->lazy_mmap_fd : -1;
+        kont_lazy_advise_extents_prefetch(fd, m->mmap_base, (uint64_t)m->mmap_size, ext);
+        if (ext && ext->last_reclaimed_bytes > 0ULL) {
+            const uint64_t rel = ext->last_reclaimed_bytes;
+            ext->last_reclaimed_bytes = 0ULL;
+            uint64_t cur = KONT_ATOMIC_LOAD(&m->lazy_oc->reclaimable_mmap_bytes, memory_order_acquire);
+            while (cur > 0ULL) {
+                const uint64_t next = (rel <= cur) ? (cur - rel) : 0ULL;
+                if (KONT_ATOMIC_CAS_WEAK(&m->lazy_oc->reclaimable_mmap_bytes, &cur, next,
+                                         memory_order_acq_rel, memory_order_acquire)) {
+                    break;
+                }
+            }
+        }
+    }
+    return ok;
 }
 
 int32_t kont_model_lazy_pin_expert(kont_model_t *m, uint32_t layer, uint32_t expert) {
@@ -308,13 +358,19 @@ int32_t kont_model_lazy_complete_drain_qsbr(kont_model_t *m,
                                             uint64_t min_parked_epoch,
                                             int32_t export_to_warm) {
     if (!m || !m->lazy_oc || layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
-    const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
-    const uint64_t off = m->lazy_expert_offsets ? m->lazy_expert_offsets[idx] : UINT64_MAX;
-    void *base = (off != UINT64_MAX && kont_lazy_mmap_range_ok(off, m->lazy_oc->expert_bytes, (uint64_t)m->mmap_size))
-                     ? m->mmap_base : NULL;
-    return kont_lazy_complete_drain_qsbr(m->lazy_oc, layer, expert,
-                                         cpu_safe_epoch, gpu_fence_epoch, min_parked_epoch,
-                                         export_to_warm, base, base ? off : 0ULL);
+    const int32_t ok = kont_lazy_complete_drain_qsbr(
+        m->lazy_oc, layer, expert, cpu_safe_epoch, gpu_fence_epoch, min_parked_epoch,
+        export_to_warm, NULL, 0ULL);
+    if (ok == 1 && export_to_warm == 0 && m->mmap_base && m->mmap_size > 0u) {
+        kont_lazy_expert_extents_t *ext = model_slot_extents_mut(m, layer, expert);
+        const uint64_t advised = kont_lazy_advise_extents_dontneed(m->mmap_base, (uint64_t)m->mmap_size, ext);
+        if (ext && advised > 0ULL) {
+            ext->last_reclaimed_bytes = advised;
+            KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->advised_dontneed_bytes, advised, memory_order_relaxed);
+            KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->reclaimable_mmap_bytes, advised, memory_order_release);
+        }
+    }
+    return ok;
 }
 
 uint64_t kont_model_lazy_slot_word(const kont_model_t *m, uint32_t layer, uint32_t expert) {
@@ -328,9 +384,64 @@ uint64_t kont_model_lazy_stat_field(const kont_model_t *m, uint32_t field_id) {
 }
 
 uint64_t kont_model_lazy_expert_mmap_offset(const kont_model_t *m, uint32_t layer, uint32_t expert) {
-    if (!m || !m->lazy_oc || !m->lazy_expert_offsets ||
-        layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) {
-        return UINT64_MAX;
+    return kont_model_lazy_expert_segment_offset(m, layer, expert, 0u);
+}
+
+uint32_t kont_model_lazy_expert_segment_count(const kont_model_t *m, uint32_t layer, uint32_t expert) {
+    const kont_lazy_expert_extents_t *ext = model_slot_extents(m, layer, expert);
+    return ext ? ext->count : 0u;
+}
+
+uint64_t kont_model_lazy_expert_segment_offset(const kont_model_t *m,
+                                               uint32_t layer, uint32_t expert, uint32_t seg) {
+    const kont_lazy_expert_extents_t *ext = model_slot_extents(m, layer, expert);
+    if (!ext || seg >= ext->count) return UINT64_MAX;
+    return ext->off[seg];
+}
+
+uint64_t kont_model_lazy_expert_segment_len(const kont_model_t *m,
+                                            uint32_t layer, uint32_t expert, uint32_t seg) {
+    const kont_lazy_expert_extents_t *ext = model_slot_extents(m, layer, expert);
+    if (!ext || seg >= ext->count) return 0ULL;
+    return ext->len[seg];
+}
+
+uint64_t kont_model_lazy_resident_mmap_bytes(const kont_model_t *m) {
+    if (!m || !m->mmap_base || m->mmap_size == 0u) return 0ULL;
+    const uint64_t raw = kont_mincore_resident_bytes(m->mmap_base, m->mmap_size);
+    if (!m->lazy_oc) return raw;
+    /* Stage XIII XNU active-vs-reclaimable accounting: on unpressured Darwin XNU,
+     * clean file-backed pages stay in UBC `mincore()` after `MADV_DONTNEED` until VM
+     * pressure; on Linux or pressured XNU, `raw` drops directly. `min(raw, peak - recl)`
+     * tracks active non-reclaimable RSS while NEVER double-subtracting! */
+    uint64_t peak = KONT_ATOMIC_LOAD(&m->lazy_oc->peak_mincore_bytes, memory_order_acquire);
+    while (raw > peak) {
+        if (KONT_ATOMIC_CAS_WEAK(&m->lazy_oc->peak_mincore_bytes, &peak, raw,
+                                 memory_order_acq_rel, memory_order_acquire)) {
+            peak = raw;
+            break;
+        }
     }
-    return m->lazy_expert_offsets[(uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert];
+    const uint64_t recl = KONT_ATOMIC_LOAD(&m->lazy_oc->reclaimable_mmap_bytes, memory_order_acquire);
+    const uint64_t bounded_active = (peak > recl) ? (peak - recl) : 0ULL;
+    return (raw < bounded_active) ? raw : bounded_active;
+}
+
+void kont_model_lazy_wave_enter(kont_model_t *m, uint32_t layer,
+                                const uint32_t *expert_ids, uint32_t n_ids) {
+    if (!m || !m->lazy_oc || !expert_ids || n_ids == 0u) return;
+    for (uint32_t i = 0u; i < n_ids; ++i) {
+        const uint32_t e = expert_ids[i];
+        if (kont_model_lazy_load_expert(m, layer, e) == 1) {
+            (void)kont_model_lazy_pin_expert(m, layer, e);
+        }
+    }
+}
+
+void kont_model_lazy_wave_exit(kont_model_t *m, uint32_t layer,
+                               const uint32_t *expert_ids, uint32_t n_ids) {
+    if (!m || !m->lazy_oc || !expert_ids || n_ids == 0u) return;
+    for (uint32_t i = 0u; i < n_ids; ++i) {
+        (void)kont_model_lazy_unpin_expert(m, layer, expert_ids[i]);
+    }
 }

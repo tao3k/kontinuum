@@ -155,6 +155,8 @@ typedef struct {
     uint64_t qsbr_deferred;
     uint64_t oc_shed_events;
     uint64_t oc_shed_bytes;
+    uint64_t advised_dontneed_bytes;
+    uint64_t reclaimable_mmap_bytes;
 } kont_lazy_overclock_stats_t;
 
 typedef struct kont_lazy_overclock {
@@ -181,6 +183,9 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t)  qsbr_deferred;
     KONT_ATOMIC(uint64_t)  oc_shed_events;
     KONT_ATOMIC(uint64_t)  oc_shed_bytes;
+    KONT_ATOMIC(uint64_t)  advised_dontneed_bytes;
+    KONT_ATOMIC(uint64_t)  reclaimable_mmap_bytes;
+    KONT_ATOMIC(uint64_t)  peak_mincore_bytes;
 } kont_lazy_overclock_t;
 
 kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
@@ -278,6 +283,32 @@ static inline int32_t kont_lazy_mmap_range_ok(uint64_t offset, uint64_t len, uin
     return (len <= mmap_size - offset) ? 1 : 0;
 }
 
+/* 3-Segment physical mmap descriptor for one expert (`0=gate`, `1=up`, `2=down`).
+ * Enables 100% physical RSS prefetch (`F_RDADVISE`/`MADV_WILLNEED`) and
+ * 100% physical RSS release (`MADV_DONTNEED`) across disjoint GGUF/Safetensors tensors. */
+#define KONT_LAZY_MAX_SEGMENTS 3u
+
+typedef struct {
+    uint64_t off[KONT_LAZY_MAX_SEGMENTS];
+    uint64_t len[KONT_LAZY_MAX_SEGMENTS];
+    uint32_t count;
+    uint64_t last_reclaimed_bytes;
+} kont_lazy_expert_extents_t;
+
+static inline int32_t kont_lazy_extents_all_in_bounds(const kont_lazy_expert_extents_t *ext,
+                                                      uint64_t mmap_size) {
+    if (!ext || ext->count == 0u || ext->count > KONT_LAZY_MAX_SEGMENTS) return 0;
+    for (uint32_t i = 0u; i < ext->count; ++i) {
+        if (!kont_lazy_mmap_range_ok(ext->off[i], ext->len[i], mmap_size)) return 0;
+    }
+    return 1;
+}
+
+void     kont_lazy_advise_extents_prefetch(int mmap_fd, void *mmap_base, uint64_t mmap_size,
+                                           const kont_lazy_expert_extents_t *ext);
+uint64_t kont_lazy_advise_extents_dontneed(void *mmap_base, uint64_t mmap_size,
+                                           const kont_lazy_expert_extents_t *ext);
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,
@@ -318,6 +349,17 @@ uint64_t kont_model_lazy_slot_word(const struct kont_model *m,
 uint64_t kont_model_lazy_stat_field(const struct kont_model *m, uint32_t field_id);
 uint64_t kont_model_lazy_expert_mmap_offset(const struct kont_model *m,
                                             uint32_t layer, uint32_t expert);
+uint32_t kont_model_lazy_expert_segment_count(const struct kont_model *m,
+                                              uint32_t layer, uint32_t expert);
+uint64_t kont_model_lazy_expert_segment_offset(const struct kont_model *m,
+                                               uint32_t layer, uint32_t expert, uint32_t seg);
+uint64_t kont_model_lazy_expert_segment_len(const struct kont_model *m,
+                                            uint32_t layer, uint32_t expert, uint32_t seg);
+uint64_t kont_model_lazy_resident_mmap_bytes(const struct kont_model *m);
+void     kont_model_lazy_wave_enter(struct kont_model *m, uint32_t layer,
+                                    const uint32_t *expert_ids, uint32_t n_ids);
+void     kont_model_lazy_wave_exit(struct kont_model *m, uint32_t layer,
+                                   const uint32_t *expert_ids, uint32_t n_ids);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

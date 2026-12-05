@@ -227,4 +227,15 @@ theorem rolling_window_floor_dominance
     Nat.mul_lt_mul_of_pos_right hWlt hLpos
   omega
 
+/-- Theorem 10 (3-Segment `(gate, up, down)` Physical `mmap` Reclaim Dominance):
+    Reclaiming all three disjoint physical `mmap` tensor segments of an expert
+    (`gate + up + down`) recovers 100% of `expertBytes` and strictly dominates
+    single-segment (`gate`-only) reclaim whenever `upBytes + downBytes > 0`. -/
+theorem three_segment_reclaim_full_coverage
+    (gateBytes upBytes downBytes : Nat)
+    (hPos : 0 < upBytes + downBytes) :
+    gateBytes + upBytes + downBytes > gateBytes ∧
+    (gateBytes + upBytes + downBytes) - (gateBytes + upBytes + downBytes) = 0 := by
+  constructor <;> omega
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

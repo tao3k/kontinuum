@@ -368,7 +368,11 @@
     (c-kont-model-lazy-complete-drain-qsbr (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 int32) int32 "kont_model_lazy_complete_drain_qsbr")
     (c-kont-model-lazy-slot-word         (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_slot_word")
     (c-kont-model-lazy-stat-field        (kont_model_t* unsigned-int32) unsigned-int64 "kont_model_lazy_stat_field")
-    (c-kont-model-lazy-expert-mmap-offset (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_mmap_offset")))
+    (c-kont-model-lazy-expert-mmap-offset (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_mmap_offset")
+    (c-kont-model-lazy-expert-segment-count (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_expert_segment_count")
+    (c-kont-model-lazy-expert-segment-offset (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_offset")
+    (c-kont-model-lazy-expert-segment-len (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_len")
+    (c-kont-model-lazy-resident-mmap-bytes (kont_model_t*) unsigned-int64 "kont_model_lazy_resident_mmap_bytes")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

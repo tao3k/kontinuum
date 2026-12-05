@@ -44,10 +44,17 @@ static void check_emergent_floor_and_mmap_bounds(void) {
     assert(r_roll.emergent_floor_bytes == 528ULL);
     assert(r_roll.emergent_floor_bytes < r_full.emergent_floor_bytes);
     assert(r_full.per_expert_bytes > 0ULL);
-    /* Overflow-safe mmap range check */
+    /* Overflow-safe mmap range & 3-segment (gate, up, down) bounds check */
     assert(kont_lazy_mmap_range_ok(100ULL, 50ULL, 150ULL) == 1);
     assert(kont_lazy_mmap_range_ok(100ULL, 51ULL, 150ULL) == 0);
     assert(kont_lazy_mmap_range_ok(UINT64_MAX - 10ULL, 20ULL, UINT64_MAX) == 0);
+    kont_lazy_expert_extents_t ext;
+    ext.count = 3u;
+    ext.off[0] = 64ULL;   ext.len[0] = 4096ULL;
+    ext.off[1] = 8192ULL; ext.len[1] = 4096ULL;
+    ext.off[2] = 16384ULL; ext.len[2] = 4096ULL;
+    assert(kont_lazy_extents_all_in_bounds(&ext, 32768ULL) == 1);
+    assert(kont_lazy_extents_all_in_bounds(&ext, 20000ULL) == 0);
 }
 
 int main(void) {

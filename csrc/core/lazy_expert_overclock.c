@@ -45,19 +45,45 @@ static void lazy_advise_prefetch(int mmap_fd, void *mmap_base, uint64_t off, uin
 #endif
 }
 
-static void lazy_advise_dontneed(void *mmap_base, uint64_t off, uint64_t len) {
+static uint64_t lazy_advise_dontneed(void *mmap_base, uint64_t off, uint64_t len) {
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(CBMC)
-    if (!mmap_base || len == 0ULL) return;
+    if (!mmap_base || len == 0ULL) return 0ULL;
     const long psz_l = sysconf(_SC_PAGESIZE);
-    if (psz_l < 4096L) return;
+    if (psz_l < 4096L) return 0ULL;
     const uintptr_t psz = (uintptr_t)psz_l;
     const uintptr_t raw = (uintptr_t)((uint8_t *)mmap_base + off);
     const uintptr_t lo  = (raw + psz - 1u) & ~(psz - 1u);
     const uintptr_t hi  = (raw + (uintptr_t)len) & ~(psz - 1u);
-    if (hi > lo) (void)madvise((void *)lo, (size_t)(hi - lo), MADV_DONTNEED);
+    if (hi > lo && madvise((void *)lo, (size_t)(hi - lo), MADV_DONTNEED) == 0) {
+        return (uint64_t)(hi - lo);
+    }
+    return 0ULL;
 #else
     (void)mmap_base; (void)off; (void)len;
+    return 0ULL;
 #endif
+}
+
+void kont_lazy_advise_extents_prefetch(int mmap_fd, void *mmap_base, uint64_t mmap_size,
+                                       const kont_lazy_expert_extents_t *ext) {
+    if (!ext || ext->count == 0u || ext->count > KONT_LAZY_MAX_SEGMENTS) return;
+    for (uint32_t i = 0u; i < ext->count; ++i) {
+        if (kont_lazy_mmap_range_ok(ext->off[i], ext->len[i], mmap_size)) {
+            lazy_advise_prefetch(mmap_fd, mmap_base, ext->off[i], ext->len[i]);
+        }
+    }
+}
+
+uint64_t kont_lazy_advise_extents_dontneed(void *mmap_base, uint64_t mmap_size,
+                                           const kont_lazy_expert_extents_t *ext) {
+    if (!mmap_base || !ext || ext->count == 0u || ext->count > KONT_LAZY_MAX_SEGMENTS) return 0ULL;
+    uint64_t total = 0ULL;
+    for (uint32_t i = 0u; i < ext->count; ++i) {
+        if (kont_lazy_mmap_range_ok(ext->off[i], ext->len[i], mmap_size)) {
+            total += lazy_advise_dontneed(mmap_base, ext->off[i], ext->len[i]);
+        }
+    }
+    return total;
 }
 
 static inline uint64_t lazy_total_oc_bytes(const kont_lazy_overclock_t *ctx) {
@@ -100,8 +126,9 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
     ctx->cooldown_epochs    = cooldown_epochs;
 
     for (uint64_t i = 0ULL; i < total; ++i) {
-        /* Default rank 128 (non-floor dynamic slot) in COLD_MMAP state. */
-        KONT_ATOMIC_INIT(&ctx->entries[i], kont_lazy_pack(KONT_LAZY_COLD_MMAP, 0u, 128u, 0ULL));
+        /* Default rank 255 (ephemeral unmanaged slot) in COLD_MMAP state so auto-touched
+         * slots outside explicit prototype strata always shed before managed strata (1..254). */
+        KONT_ATOMIC_INIT(&ctx->entries[i], kont_lazy_pack(KONT_LAZY_COLD_MMAP, 0u, 255u, 0ULL));
     }
     KONT_ATOMIC_INIT(&ctx->hot_expert_bytes, 0ULL);
     for (uint32_t l = 0u; l < KONT_OC_LANE_COUNT; ++l) {
@@ -120,6 +147,9 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
     KONT_ATOMIC_INIT(&ctx->qsbr_deferred, 0ULL);
     KONT_ATOMIC_INIT(&ctx->oc_shed_events, 0ULL);
     KONT_ATOMIC_INIT(&ctx->oc_shed_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->advised_dontneed_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->reclaimable_mmap_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->peak_mincore_bytes, 0ULL);
     return ctx;
 }
 
@@ -417,6 +447,8 @@ uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32
     case 20u: return st.qsbr_deferred;
     case 21u: return st.oc_shed_events;
     case 22u: return st.oc_shed_bytes;
+    case 23u: return st.advised_dontneed_bytes;
+    case 24u: return st.reclaimable_mmap_bytes;
     default:  return 0ULL;
     }
 }
@@ -496,4 +528,6 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     out->qsbr_deferred       = KONT_ATOMIC_LOAD(&ctx->qsbr_deferred, memory_order_relaxed);
     out->oc_shed_events      = KONT_ATOMIC_LOAD(&ctx->oc_shed_events, memory_order_relaxed);
     out->oc_shed_bytes       = KONT_ATOMIC_LOAD(&ctx->oc_shed_bytes, memory_order_relaxed);
+    out->advised_dontneed_bytes = KONT_ATOMIC_LOAD(&ctx->advised_dontneed_bytes, memory_order_relaxed);
+    out->reclaimable_mmap_bytes = KONT_ATOMIC_LOAD(&ctx->reclaimable_mmap_bytes, memory_order_acquire);
 }

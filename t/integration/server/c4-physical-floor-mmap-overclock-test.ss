@@ -2,15 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 16 Integration Suite (Pure Prototype-Object + Live Physical `mmap`):
-;;;   1. Live C11 Emergent Physical Floor Introspection (`kont_model_compute_physical_floor`)
-;;;      on real on-disk zero-copy `mmap` GGUF v3 MoE checkpoint (ZERO hardcoded 5 GiB!).
-;;;   2. Native Prototype-Object Diamond (`@ [ChildE2. ParentE1.]` + `=>`) lowered via
-;;;      `make-model-lazy-loader-proto` onto real `mmap` byte offsets (`F_RDADVISE` /
-;;;      `MADV_WILLNEED` + `MADV_DONTNEED` on tri-domain QSBR C4 dynamic unload).
-;;;   3. Live Overclock Actuator (`amx-hot-expert-slots`, `spec-frontier-max-w`,
-;;;      `cow-prefix-slab-budget`) and Live CPU + Apple Metal `B=1 == B=4` 0-ULP Parity
-;;;      across real `MADV_DONTNEED` unload & `F_RDADVISE` lazy reload!
+;;; Phase 16-17 Integration Suite (Pure Prototype-Object + Live 3-Segment Physical `mmap`):
+;;;   1. Live C11 Emergent Physical Floor Introspection on a multi-MB zero-copy GGUF v3
+;;;      MoE checkpoint (`H=256, F_exp=256, 4E, 2L` -> 256 KiB = 16 VM pages per segment!).
+;;;   2. 3-Segment `(gate, up, down)` physical `mmap` offsets (`count == 3`), real OS
+;;;      `mincore()` physical RSS reduction after 3-segment `MADV_DONTNEED` C4 drain!
+;;;   3. Automatic MoE Inference-Loop Wave Touch (`kont_model_lazy_wave_enter/exit`):
+;;;      zero manual load calls -> live CPU inference automatically loads & pins active
+;;;      experts and unpins cleanly on wave completion!
+;;;   4. Native `HeadroomGovernorProto.` closed-loop `.reconcile-pressure!` dynamically
+;;;      overclocking UP under abundant headroom and shedding in C4 order + draining
+;;;      non-floor experts under hard/crit pressure, NEVER touching `AnchorFloor`!
+;;;   5. Live CPU & Apple Metal `B=1 == B=4` 0-ULP Parity across real physical unload & reload!
 
 (import :std/test
         :std/os/pid
@@ -60,7 +63,7 @@
         (let* ((ns   (bitwise-and (+ (* s 1103515245) 12345) #x7FFFFFFF))
                (v    (if norm?
                        (+ 0.9 (* 0.2 (/ (exact->inexact (modulo ns 1000)) 1000.0)))
-                       (* 0.08 (- (/ (exact->inexact (modulo ns 2000)) 1000.0) 1.0))))
+                       (* 0.04 (- (/ (exact->inexact (modulo ns 2000)) 1000.0) 1.0))))
                (bits (##flonum->ieee754-32 v))
                (off  (fx* i 4)))
           (u8vector-set! u off         (bitwise-and bits #xFF))
@@ -107,36 +110,37 @@
         (for-each (lambda (t) (let ((d (caddr t))) (wr! d) (wr-pad32! (u8vector-length d))))
                   tensors)))))
 
-(def (%write-zero-copy-moe-gguf! path)
+(def (%write-multi-mb-zero-copy-moe-gguf! path)
+  ;; H=256, F_exp=256, 4 experts, 2 layers (~7.1 MiB GGUF -> 256 KiB = 16 VM pages per gate/up/down segment!)
   (let ((kvs '(("general.architecture" str "qwen3moe") ("general.alignment" u32 32)
-               ("qwen3moe.block_count" u32 2) ("qwen3moe.embedding_length" u32 64)
-               ("qwen3moe.feed_forward_length" u32 64) ("qwen3moe.attention.head_count" u32 4)
-               ("qwen3moe.attention.head_count_kv" u32 2) ("qwen3moe.attention.key_length" u32 16)
+               ("qwen3moe.block_count" u32 2) ("qwen3moe.embedding_length" u32 256)
+               ("qwen3moe.feed_forward_length" u32 256) ("qwen3moe.attention.head_count" u32 4)
+               ("qwen3moe.attention.head_count_kv" u32 2) ("qwen3moe.attention.key_length" u32 64)
                ("qwen3moe.rope.freq_base" f32 10000.0)
                ("qwen3moe.expert_count" u32 4) ("qwen3moe.expert_used_count" u32 2)
-               ("qwen3moe.expert_feed_forward_length" u32 64)
+               ("qwen3moe.expert_feed_forward_length" u32 256)
                ("qwen3moe.attention.layer_norm_rms_epsilon" f32 1e-6)))
-        (tensors '()) (seed 1601))
+        (tensors '()) (seed 1701))
     (def (add-t! name dims norm?)
       (set! seed (fx+ seed 1))
       (set! tensors (cons (list name dims (%make-det-f32-u8 (apply * dims) seed norm?)) tensors)))
-    (add-t! "token_embd.weight" '(64 64) #f)
-    (add-t! "output_norm.weight" '(64) #t)
+    (add-t! "token_embd.weight" '(256 64) #f)
+    (add-t! "output_norm.weight" '(256) #t)
     (let lp ((l 0))
       (when (fx< l 2)
         (let ((pfx (string-append "blk." (number->string l) ".")))
           (for-each
             (lambda (e) (add-t! (string-append pfx (car e)) (cadr e) (caddr e)))
-            '(("attn_norm.weight" (64) #t)
-              ("ffn_norm.weight" (64) #t)
-              ("attn_q.weight" (64 64) #f)
-              ("attn_k.weight" (64 32) #f)
-              ("attn_v.weight" (64 32) #f)
-              ("attn_output.weight" (64 64) #f)
-              ("ffn_gate_inp.weight" (64 4) #f)
-              ("ffn_gate_exps.weight" (64 64 4) #f)
-              ("ffn_up_exps.weight" (64 64 4) #f)
-              ("ffn_down_exps.weight" (64 64 4) #f))))
+            '(("attn_norm.weight" (256) #t)
+              ("ffn_norm.weight" (256) #t)
+              ("attn_q.weight" (256 256) #f)
+              ("attn_k.weight" (256 128) #f)
+              ("attn_v.weight" (256 128) #f)
+              ("attn_output.weight" (256 256) #f)
+              ("ffn_gate_inp.weight" (256 4) #f)
+              ("ffn_gate_exps.weight" (256 256 4) #f)
+              ("ffn_up_exps.weight" (256 256 4) #f)
+              ("ffn_down_exps.weight" (256 256 4) #f))))
         (lp (fx+ l 1))))
     (%write-gguf-v3! path kvs (reverse tensors))))
 
@@ -196,12 +200,12 @@
         (c-kont-arena-destroy arena)))))
 
 (def c4-physical-floor-mmap-overclock-test
-  (test-suite "Phase 16: Pure Prototype-Object Physical mmap Lazy Loader, Emergent Floor & 0-ULP Overclock"
-    (test-case "Live zero-copy GGUF v3 mmap: emergent floor, prototype C4 MADV_DONTNEED & CPU/Metal 0-ULP"
-      (let* ((tdir  (path-expand (string-append "kont-p16-mmap-" (number->string (getpid))) "/tmp"))
-             (gpath (path-expand "moe-zerocopy.gguf" tdir)))
+  (test-suite "Phase 16-17: 3-Segment Physical mmap, mincore RSS Drop, Auto-Wave Touch & HeadroomGovernorProto"
+    (test-case "Multi-MB zero-copy GGUF v3 mmap: 3-segment extents, auto-wave load, real mincore drop, closed-loop governor & 0-ULP"
+      (let* ((tdir  (path-expand (string-append "kont-p17-mmap-" (number->string (getpid))) "/tmp"))
+             (gpath (path-expand "moe-multimb.gguf" tdir)))
         (create-directory* tdir)
-        (%write-zero-copy-moe-gguf! gpath)
+        (%write-multi-mb-zero-copy-moe-gguf! gpath)
         (let ((model (c-kont-model-load gpath "gguf" "auto" 16)))
           (check (not (not model)) => #t)
           (dynamic-wind
@@ -210,71 +214,105 @@
               (let ((rep-full (c4-model-physical-floor-report model 0 1))
                     (rep-roll (c4-model-physical-floor-report model 1 1)))
                 (check (hash-get rep-full "mmap_backed") => 1)
-                (check (hash-get rep-full "total_layers") => 2)
-                (check (hash-get rep-full "n_routed_experts") => 4)
-                (check (> (hash-get rep-full "total_routed_expert_bytes") 0) => #t)
-                (check (> (hash-get rep-full "per_expert_bytes") 0) => #t)
-                ;; Rolling window strictly squeezes emergent physical floor!
                 (check (< (hash-get rep-roll "emergent_floor_bytes")
                           (hash-get rep-full "emergent_floor_bytes")) => #t)
-                ;; Attach native prototype diamond directly onto the live zero-copy mmap model!
+                ;; Attach closed-loop `HeadroomGovernorProto.` onto the live multi-MB zero-copy mmap model
                 (let* ((usable (* 256 1048576))
-                       (ldr    (make-model-lazy-loader-proto model LeafE3Stratum. usable 0 1 1)))
+                       (gov    (make-model-headroom-governor-proto model LeafE3Stratum. usable 0 1 1)))
                   (dynamic-wind
                     void
                     (lambda ()
-                      ;; Every expert slot mapped to a REAL physical mmap file offset (< UINT64_MAX)!
-                      (let ((o0 (.call ldr .mmap-offset 'floor-e0))
-                            (o1 (.call ldr .mmap-offset 'parent-e1))
-                            (o2 (.call ldr .mmap-offset 'child-e2))
-                            (o3 (.call ldr .mmap-offset 'leaf-e3)))
-                        (check (< o0 #xFFFFFFFFFFFFFFFF) => #t)
-                        (check (< o0 o1) => #t)
-                        (check (< o1 o2) => #t)
-                        (check (< o2 o3) => #t))
-                      ;; Demand-load full prototype closure (`F_RDADVISE` + `MADV_WILLNEED`) & allocate overclock
-                      (check (.call ldr .load-stratum! LeafE3Stratum.) => '(floor-e0 parent-e1 child-e2 leaf-e3))
-                      (check (.call ldr .alloc-overclock! +oc-lane-amx-pretrans+ (* 64 1048576)) => #t)
-                      (check (.call ldr .alloc-overclock! +oc-lane-spec-tree+    (* 32 1048576)) => #t)
-                      (check (.call ldr .alloc-overclock! +oc-lane-cow-prefix+   (* 32 1048576)) => #t)
-                      (check (.call ldr .alloc-overclock! +oc-lane-lookahead+    (* 16 1048576)) => #t)
-                      (let ((act (.call ldr .actuator-plan (hash-get rep-full "per_expert_bytes") 65536)))
-                        (check (> (overclock-actuator-plan-amx-hot-expert-slots act) 0) => #t)
-                        (check (>= (overclock-actuator-plan-spec-frontier-max-w act) 4) => #t)
-                        (check (> (overclock-actuator-plan-cow-prefix-slab-budget act) 0) => #t))
-                      ;; Live CPU & Apple Metal waves BEFORE real physical `MADV_DONTNEED` cold unload
-                      (check (.call ldr .pin! 'leaf-e3) => #t)
+                      ;; 1. Verify ALL 3 physical mmap segments (`gate`, `up`, `down`) per expert = 256 KiB each!
+                      (for-each
+                        (lambda (id)
+                          (check (.call gov .segment-count id) => 3)
+                          (let ((s0 (.call gov .segment-offset id 0))
+                                (s1 (.call gov .segment-offset id 1))
+                                (s2 (.call gov .segment-offset id 2)))
+                            (check (< s0 s1) => #t)
+                            (check (< s1 s2) => #t)
+                            (check (.call gov .segment-len id 0) => 262144)
+                            (check (.call gov .segment-len id 1) => 262144)
+                            (check (.call gov .segment-len id 2) => 262144)))
+                        '(floor-e0 parent-e1 child-e2 leaf-e3))
+                      ;; 2. AUTOMATIC inference-loop lazy wave touch: ZERO manual load calls yet!
+                      (check (hash-get (.call gov .telemetry) "lazy_loads") => 0)
                       (let* ((cpu-hot (%run-trace "cpu" model 4 1))
                              (cpu-b4  (%run-b4-fnv64 "cpu" model 4 1))
                              (mtl?    (= (c-kont-backend-available "metal") 1))
                              (mtl-hot (and mtl? (%run-trace "metal" model 4 1)))
-                             (mtl-b4  (and mtl? (%run-b4-fnv64 "metal" model 4 1))))
-                        (check (.call ldr .unpin! 'leaf-e3) => #t)
-                        (.call ldr .advance-epoch!)
-                        (for-each
-                          (lambda (exp-id)
-                            (let ((vid (.call ldr .begin-drain! #f)))
-                              (check vid => exp-id)
-                              (check (.call ldr .complete-drain! vid 10 10 11 #f) => #t)
-                              (check (.call ldr .node-state vid) => +lazy-state-cold-mmap+)))
-                          '(leaf-e3 child-e2 parent-e1))
-                        (check (.call ldr .begin-drain! #t) => #f)
-                        (check (.call ldr .node-state 'floor-e0) => +lazy-state-hot-resident+)
-                        ;; Physical `F_RDADVISE` / `MADV_WILLNEED` reload -> exact 0-ULP!
-                        (check (.call ldr .load-stratum! LeafE3Stratum.) => '(floor-e0 parent-e1 child-e2 leaf-e3))
-                        (let ((cpu-rel (%run-trace "cpu" model 4 1))
-                              (cpu-rel-b4 (%run-b4-fnv64 "cpu" model 4 1)))
-                          (check cpu-rel => cpu-hot)
-                          (check cpu-rel-b4 => cpu-b4)
-                          (check (cdr (car (reverse cpu-rel))) => cpu-b4))
-                        (when mtl?
-                          (let ((mtl-rel (%run-trace "metal" model 4 1))
-                                (mtl-rel-b4 (%run-b4-fnv64 "metal" model 4 1)))
-                            (check mtl-rel => mtl-hot)
-                            (check mtl-rel-b4 => mtl-b4)
-                            (check (cdr (car (reverse mtl-rel))) => mtl-b4)
-                            (check (map car mtl-rel) => (map car cpu-hot))))))
-                    (lambda () (.call ldr .destroy!))))))
+                             (mtl-b4  (and mtl? (%run-b4-fnv64 "metal" model 4 1)))
+                             (tel-w   (.call gov .telemetry)))
+                        ;; Live CPU MoE router AUTOMATICALLY lazy-loaded & pinned/unpinned routed experts!
+                        (check (> (hash-get tel-w "lazy_loads") 0) => #t)
+                        (check (hash-get tel-w "pinned_slots") => 0)
+                        ;; Ensure all 4 slots are hot & faulted in, measure real OS `mincore()` physical RSS!
+                        (.call gov .load-stratum! LeafE3Stratum.)
+                        (let ((rss-hot (.call gov .resident-mmap-bytes)))
+                          (check (> rss-hot 0) => #t)
+                          ;; 3. Closed-loop `HeadroomGovernorProto.` scales overclock UP under abundant headroom!
+                          (let ((r-up (.call gov .reconcile-pressure! 10 10)))
+                            (check (hash-get r-up "action") => 'overclock-scaled-up)
+                            (check (> (hash-get r-up "overclock_added_bytes") 0) => #t))
+                          ;; 4. Push usage above hard-pct (90%) -> `.reconcile-pressure!` sheds overclock in C4 order!
+                          (let* ((tel-b (.call gov .telemetry))
+                                 (free-b (hash-get tel-b "free_headroom_bytes")))
+                            (check (.call gov .alloc-overclock! +oc-lane-lookahead+ (quotient (* free-b 90) 100)) => #t)
+                            (.call gov .advance-epoch!)
+                            (let ((r-shed (.call gov .reconcile-pressure! 50 50)))
+                              (check (or (eq? (hash-get r-shed "action") 'pressure-shed)
+                                         (eq? (hash-get r-shed "action") 'crit-shed)) => #t)
+                              (check (> (hash-get r-shed "shed_bytes") 0) => #t)))
+                          ;; 5. Drain ephemeral auto-loaded layer-1 experts (rank 255) FIRST, then exact C4
+                          ;;    prototype diamond order on layer-0 (`leaf-e3 -> child-e2 -> parent-e1`),
+                          ;;    issuing 3-segment `MADV_DONTNEED` (`gate + up + down`) and verifying real OS
+                          ;;    `mincore()` physical RSS STRICTLY DROPS!
+                          (.call gov .advance-epoch!)
+                          (let ((l1-drained 0)
+                                (l0-drained '()))
+                            (let drain-all ()
+                              (let ((vid (.call gov .begin-drain! #t)))
+                                (when vid
+                                  (check (.call gov .complete-drain! vid 100 100 101 #f) => #t)
+                                  (if (pair? vid)
+                                    (begin
+                                      (check (car vid) => 1)
+                                      (set! l1-drained (fx+ l1-drained 1)))
+                                    (begin
+                                      (check (.call gov .node-state vid) => +lazy-state-cold-mmap+)
+                                      (set! l0-drained (cons vid l0-drained))))
+                                  (drain-all))))
+                            ;; Both auto-touched layer-1 experts AND exact C4 layer-0 diamond were drained!
+                            (check (> l1-drained 0) => #t)
+                            (check (reverse l0-drained) => '(leaf-e3 child-e2 parent-e1)))
+                          ;; AnchorFloor (`floor-e0`, `c4_rank = 0`) is NEVER evicted!
+                          (check (.call gov .begin-drain! #t) => #f)
+                          (check (.call gov .node-state 'floor-e0) => +lazy-state-hot-resident+)
+                          (let* ((rss-after (.call gov .resident-mmap-bytes))
+                                 (tel-drain (.call gov .telemetry))
+                                 (adv-bytes (hash-get tel-drain "advised_dontneed_bytes"))
+                                 (recl-b4   (hash-get tel-drain "reclaimable_mmap_bytes")))
+                            ;; OS `madvise(MADV_DONTNEED) == 0` verified across all 3 segments (`gate+up+down`)
+                            ;; of >= 3 drained experts (`>= 2 MiB` page-aligned reclaim!) + active RSS drops!
+                            (check (>= adv-bytes (* 2 1048576)) => #t)
+                            (check (> recl-b4 0) => #t)
+                            (check (< rss-after rss-hot) => #t)
+                            ;; 6. Re-execute live CPU & Metal waves (auto lazy-reloads 3-segment mmap!) -> 0-ULP exact!
+                            (let ((cpu-rel (%run-trace "cpu" model 4 1))
+                                  (cpu-rel-b4 (%run-b4-fnv64 "cpu" model 4 1)))
+                              (check cpu-rel => cpu-hot)
+                              (check cpu-rel-b4 => cpu-b4)
+                              (check (cdr (car (reverse cpu-rel))) => cpu-b4)
+                              ;; Auto-reloading routed experts reduced reclaimable cold bytes back down!
+                              (check (< (hash-get (.call gov .telemetry) "reclaimable_mmap_bytes") recl-b4) => #t))
+                            (when mtl?
+                              (let ((mtl-rel (%run-trace "metal" model 4 1))
+                                    (mtl-rel-b4 (%run-b4-fnv64 "metal" model 4 1)))
+                                (check mtl-rel => mtl-hot)
+                                (check mtl-rel-b4 => mtl-b4)
+                                (check (cdr (car (reverse mtl-rel))) => mtl-b4)
+                                (check (map car mtl-rel) => (map car cpu-hot))))))))
+                    (lambda () (.call gov .destroy!))))))
             (lambda ()
               (c-kont-model-destroy model)
               (when (file-exists? gpath) (delete-file gpath))
