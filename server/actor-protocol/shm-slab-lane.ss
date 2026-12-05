@@ -40,6 +40,7 @@
         shm-ring-publish-pattern!
         shm-ring-publish-and-notify!
         shm-ring-publish-pattern-and-notify!
+        shm-ring-seal-raw!
         shm-ring-seal-raw-and-notify!
         shm-ring-try-pin!
         shm-ring-unpin!
@@ -202,6 +203,19 @@
                                          audit-0ulp?: audit-0ulp? scratch: scratch)))
     (and desc (%notify-desc! ehost peer-did actor-name (:- desc :vector) seqno))))
 
+;; Seal an already-populated off-heap `MAP_SHARED` slot without sending an mTLS frame.
+(def (shm-ring-seal-raw! (r : shm-slab-ring) (slot-idx : :fixnum) epoch (len : :fixnum)
+                         stream-id: (stream-id : :fixnum := 0)
+                         block-idx: (block-idx : :fixnum := 0)
+                         audit-0ulp?: (audit-0ulp? : :boolean := #f)
+                         scratch: (scratch :? :t := #f))
+  (let* ((ptr (%assert-open-ring r))
+         (out (or scratch (make-u64vector 2))))
+    (if (fx= (c-kont-shm-ring-seal-raw ptr slot-idx epoch len stream-id block-idx
+                                       (if audit-0ulp? 1 0) out) 1)
+      (vector epoch r.region-id slot-idx 0 len (u64vector-ref out 0) stream-id block-idx)
+      (begin (c-kont-shm-ring-abort-write ptr slot-idx epoch) #f))))
+
 ;; Seal an already-populated off-heap `MAP_SHARED` slot (zero byte copy: e.g. written
 ;; in-place by C11 KV arena / Metal DMA) and send its 40B Bit-30 descriptor over mTLS.
 (def (shm-ring-seal-raw-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
@@ -212,14 +226,10 @@
                                     audit-0ulp?: (audit-0ulp? : :boolean := #f)
                                     seqno: (seqno : :fixnum := 0)
                                     scratch: (scratch :? :t := #f))
-  (let* ((ptr (%assert-open-ring r))
-         (out (or scratch (make-u64vector 2))))
-    (if (fx= (c-kont-shm-ring-seal-raw ptr slot-idx epoch len stream-id block-idx
-                                       (if audit-0ulp? 1 0) out) 1)
-      (%notify-desc! ehost peer-did actor-name
-                     (vector epoch r.region-id slot-idx 0 len (u64vector-ref out 0) stream-id block-idx)
-                     seqno)
-      (begin (c-kont-shm-ring-abort-write ptr slot-idx epoch) #f))))
+  (let ((desc (shm-ring-seal-raw! r slot-idx epoch len
+                                  stream-id: stream-id block-idx: block-idx
+                                  audit-0ulp?: audit-0ulp? scratch: scratch)))
+    (and desc (%notify-desc! ehost peer-did actor-name (:- desc :vector) seqno))))
 
 (def (shm-ring-try-pin! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch) => :boolean
   (fx= (c-kont-shm-ring-try-pin (%assert-open-ring r) slot-idx want-epoch) 1))

@@ -729,3 +729,27 @@ uint64_t kont_lazy_cluster_total_safe_headroom(uint64_t local_safe_headroom,
                                                uint64_t peer_safe_headroom) {
     return kont_lazy_cluster_safe_headroom(local_safe_headroom, peer_safe_headroom);
 }
+
+int32_t kont_lazy_cluster_peer_heartbeat_fresh(uint64_t now_epoch,
+                                               uint64_t peer_epoch,
+                                               uint64_t max_stale_epochs) {
+    return kont_lazy_peer_heartbeat_fresh(now_epoch, peer_epoch, max_stale_epochs);
+}
+
+uint64_t kont_lazy_cluster_effective_peer_safe_headroom(uint64_t peer_safe_headroom,
+                                                        uint32_t peer_vm_pressure,
+                                                        uint64_t now_epoch,
+                                                        uint64_t peer_epoch,
+                                                        uint64_t max_stale_epochs) {
+    return kont_lazy_effective_peer_safe_headroom(
+        peer_safe_headroom, peer_vm_pressure, now_epoch, peer_epoch, max_stale_epochs);
+}
+
+int32_t kont_lazy_cluster_slab_transfer_admissible(uint64_t slab_bytes,
+                                                   uint64_t oc_amx_bytes,
+                                                   uint64_t hot_pool_bytes,
+                                                   uint64_t src_digest,
+                                                   uint64_t dst_digest) {
+    return kont_lazy_slab_transfer_admissible(
+        slab_bytes, oc_amx_bytes, hot_pool_bytes, src_digest, dst_digest);
+}

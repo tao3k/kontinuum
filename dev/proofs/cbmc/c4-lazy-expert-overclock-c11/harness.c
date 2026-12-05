@@ -200,6 +200,18 @@ int main(void) {
     assert(kont_lazy_cluster_safe_headroom(18ULL, 20ULL) == 38ULL);
     assert(kont_lazy_cluster_safe_headroom(UINT64_MAX - 5ULL, 10ULL) == UINT64_MAX);
 
+    /* Phase 22: Decentralized Heartbeat Freshness & Zero-Copy Slab Transfer 0-ULP Guards. */
+    assert(kont_lazy_peer_heartbeat_fresh(10ULL, 8ULL, 5ULL) == 1);
+    assert(kont_lazy_peer_heartbeat_fresh(10ULL, 4ULL, 5ULL) == 0);
+    assert(kont_lazy_peer_heartbeat_fresh(10ULL, 11ULL, 5ULL) == 0);
+    assert(kont_lazy_effective_peer_safe_headroom(20ULL, 0u, 10ULL, 8ULL, 5ULL) == 20ULL);
+    assert(kont_lazy_effective_peer_safe_headroom(20ULL, 0u, 10ULL, 3ULL, 5ULL) == 0ULL);
+    assert(kont_lazy_effective_peer_safe_headroom(20ULL, 1u, 10ULL, 9ULL, 5ULL) == 0ULL);
+    assert(kont_lazy_slab_transfer_admissible(4ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFEULL) == 1);
+    assert(kont_lazy_slab_transfer_admissible(5ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFEULL) == 0);
+    assert(kont_lazy_slab_transfer_admissible(4ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFFULL) == 0);
+    assert(kont_lazy_slab_transfer_admissible(0ULL, 12ULL, 8ULL, 0xCAFEULL, 0xCAFEULL) == 0);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }

@@ -3,21 +3,26 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Cluster Actor-Protocol Residency Mesh Bridge
-;;; (`server/actor-protocol/residency-mesh-bridge.ss`, ADR-0074 Phase 21).
+;;; (`server/actor-protocol/residency-mesh-bridge.ss`, ADR-0074 Phases 21–22).
 ;;;
 ;;; Cleanly bridges standalone runtime residency/causality engines:
 ;;;   - `runtime/residency/c4-lazy-loader`
 ;;;   - `runtime/residency/host-load-balancer` (`CausalAscentGovernorProto.`)
 ;;;   - `runtime/residency/cluster-overclock-planner` (`:gerbil-ascent` offload planner)
-;;; with the cluster P2P Bit-30 `EXPERT_HINT` gossip directory:
-;;;   - `server/actor-protocol/expert-mesh-directory`
+;;;   - `runtime/residency/cluster-capacity-gossip` (fail-closed heartbeat capacity mesh)
+;;; with cluster actor-protocol zero-copy transport & gossip:
+;;;   - `server/actor-protocol/expert-mesh-directory` (Bit-30 `EXPERT_HINT` 6-state mesh)
+;;;   - `server/actor-protocol/shm-slab-lane` (off-heap `MAP_SHARED` 0-ULP slab ring)
 ;;; preserving strict layering (`RUNTIME_IMPORTS_SERVER=0`, zero flat files in `server/`).
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/residency/c4-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner
-        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory)
+        :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
+        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
 (export ClusterResidencyMeshBridgeProto.
         make-cluster-residency-mesh-bridge)
@@ -42,15 +47,98 @@
 (.def (ClusterResidencyMeshBridgeProto. self [])
   governor:            #f
   mesh-dir:            #f
+  capacity-dir:        #f
+  shm-ring:            #f
+  warm-shm-slabs:      #f
   model-id:            "default-moe"
   expert-bytes:        4194304
   peer-bandwidth-mbps: 10000
   peer-rtt-us:         40
   nvme-bandwidth-mbps: 3500
   nvme-lat-us:         120
+  max-stale-epochs:    5
   ehost:               #f
   peer-dids:           '()
   mesh-actor-name:     "expert-mesh-directory"
+  shm-slab-actor-name: "expert-slab-sink"
+
+  ;; Publish local OS host headroom + VM pressure heartbeat into `capacity-dir`.
+  .publish-local-heartbeat!:
+    (lambda (now-epoch)
+      (let-values (((host-avail host-pressure) (.call (.@ self governor) .probe-host)))
+        (let* ((gov      (.@ self governor))
+               (h        (.@ gov handle))
+               (d        (:- (.@ self mesh-dir) expert-mesh-directory))
+               (cap-dir  (.@ self capacity-dir))
+               (tel      (c4-lazy-handle-telemetry h))
+               (usable   (hash-get tel "usable_bytes"))
+               (floor-b  (hash-get tel "floor_bytes"))
+               (res-b    (:- (.@ gov host-reserve-bytes) :integer))
+               (local-id (:- (cdr (assq 'local-node-id (expert-mesh-stats d))) :string))
+               (h-safe   (compute-host-safe-headroom-bytes
+                           usable floor-b host-avail res-b host-pressure)))
+          (when cap-dir
+            (cluster-capacity-update!
+              (:- cap-dir cluster-capacity-directory)
+              local-id usable floor-b host-avail res-b host-pressure now-epoch))
+          (cons h-safe host-pressure))))
+
+  ;; Zero-Scheme-copy push of contiguous `(gate|up|down)` expert slab into `MAP_SHARED` SHM
+  ;; with hardware CRC32C-64 `Audit0ULP` seal and optional mTLS 40-byte `SHM_SLAB_DESC` notify.
+  ;; Returns `#(desc nbytes fnv64)` on success, `#f` on failure.
+  .push-expert-slab-shm!:
+    (lambda (id (target-peer-did #f))
+      (let ((ring (.@ self shm-ring)))
+        (if (not ring)
+          #f
+          (let* ((r      (:- ring shm-slab-ring))
+                 (gov    (.@ self governor))
+                 (h      (.@ gov handle))
+                 (coords (c4-lazy-handle-node-coords h id))
+                 (layer  (:- (car coords) :fixnum))
+                 (expert (:- (cdr coords) :fixnum))
+                 (ehost  (.@ self ehost))
+                 (pdids  (:- (.@ self peer-dids) :list))
+                 (pdid   (or target-peer-did (and (pair? pdids) (car pdids))))
+                 (sact   (:- (.@ self shm-slab-actor-name) :string)))
+            (let-values (((sl ep) (shm-ring-acquire-write! r)))
+              (if (not sl)
+                #f
+                (let ((addr (shm-ring-slot-ptr-addr r sl))
+                      (cap  (shm-slab-ring-slot-bytes r)))
+                  (let-values (((nbytes fnv64)
+                                (c4-lazy-handle-export-expert-to-addr! h id addr cap)))
+                    (if (<= nbytes 0)
+                      (begin (shm-ring-abort-write! r sl ep) #f)
+                      (let ((desc (if (and ehost pdid)
+                                    (shm-ring-seal-raw-and-notify!
+                                      r ehost pdid sact sl ep nbytes
+                                      stream-id: layer block-idx: expert audit-0ulp?: #t)
+                                    (shm-ring-seal-raw!
+                                      r sl ep nbytes
+                                      stream-id: layer block-idx: expert audit-0ulp?: #t))))
+                        (and desc (vector desc nbytes fnv64))))))))))))
+
+  ;; Zero-Scheme-copy verified 0-ULP pull from `MAP_SHARED` SHM directly into 16 KiB-aligned
+  ;; Tier-1 `oc_amx_pretrans` hot-expert slab (hardware CRC32C-64 + FNV-64 + `memcmp == 0`).
+  ;; Returns `2` (imported into Tier-1 hot pool), `1` (verified HOT_RESIDENT), or `0` (rejected).
+  .pull-expert-slab-shm!:
+    (lambda (id desc expected-fnv64 (recycle? #t))
+      (let ((ring (.@ self shm-ring)))
+        (if (not ring)
+          0
+          (let* ((r   (:- ring shm-slab-ring))
+                 (gov (.@ self governor))
+                 (h   (.@ gov handle)))
+            (let-values (((ok? res)
+                          (shm-ring-with-pinned-desc
+                            r (:- desc :vector)
+                            (lambda (rr sl _ep blen)
+                              (c4-lazy-handle-import-expert-from-addr!
+                                h id (shm-ring-slot-ptr-addr rr sl) blen expected-fnv64))
+                            audit-0ulp?: #t
+                            auto-recycle?: recycle?)))
+              (if ok? (:- res :fixnum) 0))))))
 
   ;; Publish every managed C4 stratum's exact Plane-3 6-state ADR-0074 residency
   ;; into `expert-mesh-directory` (and optional Bit-30 `EXPERT_HINT` mTLS peers).
@@ -74,34 +162,49 @@
           (c4-lazy-handle-load-order h))
         synced))
 
-  ;; Full Phase 21 closed-loop cluster cycle:
-  ;;   1. Query local OS host headroom + `:gerbil-ascent` causal trigger plan.
-  ;;   2. Inspect `expert-mesh-directory` for warm peers & evaluate Lean Thm 10 ROI gate.
-  ;;   3. Run `:gerbil-ascent` `ascent-plan-cluster-offload` (Lean Thms 17–18).
+  ;; Full Phases 21–22 closed-loop cluster cycle:
+  ;;   1. Resolve fresh peer capacities (from `peer-capacities` OR fail-closed `capacity-dir`).
+  ;;   2. Inspect `expert-mesh-directory` for warm peers + Lean Thm 10 ROI gate + Datalog plan.
+  ;;   3. If `shm-ring` attached, stage offloaded experts' contiguous slabs into off-heap SHM
+  ;;      BEFORE local 3-segment `MADV_DONTNEED` drain (zero cold disk read!).
   ;;   4. Execute local `CausalAscentGovernorProto.` host-yield / causal-evict / rebalance.
-  ;;   5. Record offloaded `EXPORTED_WARM` peers & updated local 6-state residency in mesh.
+  ;;   5. Record `EXPORTED_WARM` peers (recycling any un-evicted staged SHM slots -> 0 leaks)
+  ;;      and zero-Scheme-copy import pulled warm SHM slabs directly into Tier-1 AMX hot pool!
   .reconcile-cluster-cycle!:
     (lambda (cpu-ep gpu-ep pinned-ids causal-edges active-seeds retracted-seeds
-             stable-hot-ids workload-scores peer-capacities (min-pk +lazy-no-parked-epoch+))
+             stable-hot-ids workload-scores (peer-capacities #f)
+             (min-pk +lazy-no-parked-epoch+) (now-epoch #f))
       (let-values (((host-avail host-pressure) (.call (.@ self governor) .probe-host)))
         (let* ((gov       (.@ self governor))
                (h         (.@ gov handle))
                (d         (:- (.@ self mesh-dir) expert-mesh-directory))
+               (cap-dir   (.@ self capacity-dir))
+               (ring      (.@ self shm-ring))
+               (slab-tbl  (.@ self warm-shm-slabs))
                (mid       (:- (.@ self model-id) :string))
                (exp-b     (:- (.@ self expert-bytes) :integer))
                (p-mbps    (:- (.@ self peer-bandwidth-mbps) :integer))
                (p-rtt     (:- (.@ self peer-rtt-us) :integer))
                (n-mbps    (:- (.@ self nvme-bandwidth-mbps) :integer))
                (n-lat     (:- (.@ self nvme-lat-us) :integer))
+               (max-stale (:- (.@ self max-stale-epochs) :integer))
                (ehost     (.@ self ehost))
                (pdids     (:- (.@ self peer-dids) :list))
                (aname     (:- (.@ self mesh-actor-name) :string))
                (tel0      (c4-lazy-handle-telemetry h))
+               (cur-ep    (or now-epoch (hash-get tel0 "epoch_clock")))
                (usable    (hash-get tel0 "usable_bytes"))
                (floor-b   (hash-get tel0 "floor_bytes"))
                (reserve-b (:- (.@ gov host-reserve-bytes) :integer))
                (h-safe    (compute-host-safe-headroom-bytes
                             usable floor-b host-avail reserve-b host-pressure))
+               (eff-peers (cond
+                           ((list? peer-capacities) peer-capacities)
+                           (cap-dir
+                            (.call self .publish-local-heartbeat! cur-ep)
+                            (cluster-capacity-fresh-peers
+                              (:- cap-dir cluster-capacity-directory) cur-ep max-stale))
+                           (else '())))
                (trig      (.call gov .analyze-causal-triggers
                                  pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids))
                (pref-ids  (causal-expert-trigger-report-trigger-prefetch trig))
@@ -110,7 +213,6 @@
                (roi-ok?   (should-pull-peer-expert-bytes? exp-b p-mbps p-rtt n-mbps n-lat))
                (warm-prs  '())
                (roi-prs   '()))
-          ;; Query wait-free `expert-mesh-directory` for warm peers of every prefetch candidate
           (for-each
             (lambda (eid)
               (when (c4-lazy-handle-has-node? h eid)
@@ -125,59 +227,117 @@
                           (set! roi-prs (cons pair roi-prs)))))
                     peers))))
             pref-ids)
-          (let* ((plan     (ascent-plan-cluster-offload
-                             h-safe exp-b evict-ids pref-ids pin-ids
-                             peer-capacities (reverse warm-prs) (reverse roi-prs)))
-                 ;; Execute local Three-Cadence governor cycle (physical MADV_DONTNEED + prefetch + Tier-1 sync)
-                 (local-r  (.call gov .reconcile-causal-cycle!
-                                  cpu-ep gpu-ep pinned-ids causal-edges active-seeds
-                                  retracted-seeds stable-hot-ids workload-scores min-pk))
-                 (evicted  (hash-get local-r "early_evicted_ids"))
-                 (loaded   (hash-get local-r "prefetched_ids"))
-                 (tel1     (c4-lazy-handle-telemetry h))
-                 (ep1      (+ 1 (hash-get tel1 "epoch_clock")))
-                 (off-map  (make-hash-table-eq))
-                 (pull-map (make-hash-table-eq))
-                 (offloaded-live '())
-                 (pulled-live    '()))
+          (let* ((plan       (ascent-plan-cluster-offload
+                               h-safe exp-b evict-ids pref-ids pin-ids
+                               eff-peers (reverse warm-prs) (reverse roi-prs)))
+                 (off-map    (make-hash-table-eq))
+                 (pull-map   (make-hash-table-eq))
+                 (staged-shm (make-hash-table-eq))
+                 (shm-imported '())
+                 (pulled-live  '())
+                 (will-evict? (or (pair? retracted-seeds)
+                                  (> (+ (hash-get tel0 "hot_expert_bytes")
+                                        (hash-get tel0 "overclock_total_bytes"))
+                                     h-safe))))
             (for-each (lambda (pr) (hash-put! off-map (car pr) (cdr pr)))
                       (cluster-offload-plan-offload-to-peer plan))
             (for-each (lambda (pr) (hash-put! pull-map (car pr) (cdr pr)))
                       (cluster-offload-plan-pull-from-warm-peer plan))
-            ;; Record warm-exported peers in `expert-mesh-directory` for every locally yielding evicted expert
-            (for-each
-              (lambda (eid)
-                (let ((peer-nid (and (symbol? eid) (hash-get off-map eid))))
-                  (when (and peer-nid (c4-lazy-handle-has-node? h eid))
-                    (let* ((coords (c4-lazy-handle-node-coords h eid))
-                           (l      (:- (car coords) :fixnum))
-                           (e      (:- (cdr coords) :fixnum)))
-                      (expert-mesh-update! d mid l e +adr74-exported-warm+ ep1 peer-nid)
-                      (%broadcast-hint-if-attached!
-                        ehost pdids aname mid l e +adr74-exported-warm+ ep1 peer-nid)
-                      (set! offloaded-live (cons (cons eid peer-nid) offloaded-live))))))
-              evicted)
-            ;; Track which prefetched experts were backed by ROI-positive warm peers
-            (for-each
-              (lambda (eid)
-                (let ((peer-nid (and (symbol? eid) (hash-get pull-map eid))))
-                  (when peer-nid
-                    (set! pulled-live (cons (cons eid peer-nid) pulled-live)))))
-              loaded)
-            ;; Sync all updated local ADR-0074 6-state residency entries into `expert-mesh-directory`
-            (.call self .sync-local-residency! ep1)
-            (hash ("local_report"                local-r)
-                  ("action"                      (hash-get local-r "action"))
-                  ("local_safe_headroom"         h-safe)
-                  ("cluster_safe_headroom"       (cluster-offload-plan-cluster-safe-headroom-bytes plan))
-                  ("healthy_peer_count"          (cluster-offload-plan-healthy-peer-count plan))
-                  ("peer_pull_roi_ok"            roi-ok?)
-                  ("offload_plan"                (cluster-offload-plan-offload-to-peer plan))
-                  ("offloaded_to_peers"          (reverse offloaded-live))
-                  ("pull_from_warm_peer_plan"    (cluster-offload-plan-pull-from-warm-peer plan))
-                  ("pulled_from_warm_peers"      (reverse pulled-live))
-                  ("reclaim_cold_local_plan"     (cluster-offload-plan-reclaim-cold-local plan))
-                  ("mesh_stats"                  (expert-mesh-stats d))))))))
+            ;; Pre-gov zero-Scheme-copy SHM pull for ROI-positive warm peers (skips cold NVMe fault!)
+            (when (and ring slab-tbl (> h-safe 0) (fx= host-pressure 0))
+              (for-each
+                (lambda (pr)
+                  (let* ((eid      (car pr))
+                         (peer-nid (cdr pr))
+                         (entry    (hash-get slab-tbl eid)))
+                    (when (and entry
+                               (c4-lazy-handle-has-node? h eid)
+                               (not (fx= (c4-lazy-handle-node-state h eid) +lazy-state-hot-resident+)))
+                      (let* ((tc     (c4-lazy-handle-telemetry h))
+                             (uh     (+ (hash-get tc "hot_expert_bytes")
+                                        (hash-get tc "overclock_total_bytes")))
+                             (oc-amx (hash-get tc "oc_amx_pretrans_bytes"))
+                             (hp-b   (hash-get tc "hot_pool_bytes"))
+                             (need   (max 0 (- (+ hp-b exp-b) oc-amx))))
+                        ;; Reserve Tier-1 AMX lane headroom inside `h-safe` so import lands straight in Tier-1!
+                        (when (and (> need 0) (<= (+ uh exp-b need) h-safe))
+                          (c4-lazy-handle-alloc-overclock! h +oc-lane-amx-pretrans+ need))
+                        (when (<= (+ uh exp-b) h-safe)
+                          (let ((rc (.call self .pull-expert-slab-shm!
+                                           eid (vector-ref entry 0) (vector-ref entry 1) #t)))
+                            (when (> rc 0)
+                              (hash-remove! slab-tbl eid)
+                              (set! shm-imported (cons (cons eid rc) shm-imported))
+                              (set! pulled-live  (cons (cons eid peer-nid) pulled-live)))))))))
+                (cluster-offload-plan-pull-from-warm-peer plan)))
+            ;; Pre-drain zero-Scheme-copy SHM export while experts are still hot in local RAM!
+            (when (and ring will-evict?)
+              (for-each
+                (lambda (pr)
+                  (let ((eid (car pr)))
+                    (when (and (c4-lazy-handle-has-node? h eid)
+                               (fx= (c4-lazy-handle-node-state h eid) +lazy-state-hot-resident+))
+                      (let ((res (.call self .push-expert-slab-shm! eid)))
+                        (when res
+                          (hash-put! staged-shm eid res))))))
+                (cluster-offload-plan-offload-to-peer plan)))
+            (let* ((local-r        (.call gov .reconcile-causal-cycle!
+                                          cpu-ep gpu-ep pinned-ids causal-edges active-seeds
+                                          retracted-seeds stable-hot-ids workload-scores min-pk))
+                   (evicted        (hash-get local-r "early_evicted_ids"))
+                   (loaded         (hash-get local-r "prefetched_ids"))
+                   (tel1           (c4-lazy-handle-telemetry h))
+                   (ep1            (+ 1 (hash-get tel1 "epoch_clock")))
+                   (evicted-set    (make-hash-table-eq))
+                   (offloaded-live '())
+                   (shm-pushed     '()))
+              (for-each
+                (lambda (eid)
+                  (when (symbol? eid) (hash-put! evicted-set eid #t))
+                  (let ((peer-nid (and (symbol? eid) (hash-get off-map eid))))
+                    (when (and peer-nid (c4-lazy-handle-has-node? h eid))
+                      (let* ((coords (c4-lazy-handle-node-coords h eid))
+                             (l      (:- (car coords) :fixnum))
+                             (e      (:- (cdr coords) :fixnum))
+                             (st-v   (hash-get staged-shm eid)))
+                        (expert-mesh-update! d mid l e +adr74-exported-warm+ ep1 peer-nid)
+                        (%broadcast-hint-if-attached!
+                          ehost pdids aname mid l e +adr74-exported-warm+ ep1 peer-nid)
+                        (when (and st-v slab-tbl)
+                          (hash-put! slab-tbl eid (vector (vector-ref st-v 0) (vector-ref st-v 2) peer-nid))
+                          (set! shm-pushed (cons (cons eid (vector-ref st-v 1)) shm-pushed)))
+                        (set! offloaded-live (cons (cons eid peer-nid) offloaded-live))))))
+                evicted)
+              ;; Recycle any speculatively staged SHM slot that was NOT evicted (0 leaks!)
+              (when ring
+                (hash-for-each
+                  (lambda (eid st-v)
+                    (unless (hash-key? evicted-set eid)
+                      (shm-ring-try-recycle! (:- ring shm-slab-ring)
+                                             (shm-desc-slot-idx (:- (vector-ref st-v 0) :vector)))))
+                  staged-shm))
+              ;; Record any remaining ROI-positive warm peer pulls satisfied during local prefetch
+              (for-each
+                (lambda (eid)
+                  (let ((peer-nid (and (symbol? eid) (hash-get pull-map eid))))
+                    (when (and peer-nid (not (assq eid pulled-live)))
+                      (set! pulled-live (cons (cons eid peer-nid) pulled-live)))))
+                loaded)
+              (.call self .sync-local-residency! ep1)
+              (hash ("local_report"                local-r)
+                    ("action"                      (hash-get local-r "action"))
+                    ("local_safe_headroom"         h-safe)
+                    ("cluster_safe_headroom"       (cluster-offload-plan-cluster-safe-headroom-bytes plan))
+                    ("healthy_peer_count"          (cluster-offload-plan-healthy-peer-count plan))
+                    ("peer_pull_roi_ok"            roi-ok?)
+                    ("offload_plan"                (cluster-offload-plan-offload-to-peer plan))
+                    ("offloaded_to_peers"          (reverse offloaded-live))
+                    ("pull_from_warm_peer_plan"    (cluster-offload-plan-pull-from-warm-peer plan))
+                    ("pulled_from_warm_peers"      (reverse pulled-live))
+                    ("reclaim_cold_local_plan"     (cluster-offload-plan-reclaim-cold-local plan))
+                    ("shm_slabs_pushed"            (reverse shm-pushed))
+                    ("shm_slabs_imported"          (reverse shm-imported))
+                    ("mesh_stats"                  (expert-mesh-stats d)))))))))
 
 (def (make-cluster-residency-mesh-bridge gov
                                          (dir : expert-mesh-directory)
@@ -188,15 +348,23 @@
                                          (nvme-mbps : :integer := 3500)
                                          (nvme-lat : :integer := 120)
                                          (ensemble-host #f)
-                                         (target-peer-dids : :list := '()))
-  (.mix (.o governor: gov
-            mesh-dir: dir
-            model-id: model-name
-            expert-bytes: exp-bytes
-            peer-bandwidth-mbps: peer-mbps
-            peer-rtt-us: peer-rtt
-            nvme-bandwidth-mbps: nvme-mbps
-            nvme-lat-us: nvme-lat
-            ehost: ensemble-host
-            peer-dids: target-peer-dids)
-        ClusterResidencyMeshBridgeProto.))
+                                         (target-peer-dids : :list := '())
+                                         (cap-dir #f)
+                                         (ring #f)
+                                         (stale-limit : :integer := 5))
+  (let ((slab-tbl (make-hash-table-eq)))
+    (.mix (.o governor: gov
+              mesh-dir: dir
+              capacity-dir: cap-dir
+              shm-ring: ring
+              warm-shm-slabs: slab-tbl
+              model-id: model-name
+              expert-bytes: exp-bytes
+              peer-bandwidth-mbps: peer-mbps
+              peer-rtt-us: peer-rtt
+              nvme-bandwidth-mbps: nvme-mbps
+              nvme-lat-us: nvme-lat
+              max-stale-epochs: stale-limit
+              ehost: ensemble-host
+              peer-dids: target-peer-dids)
+          ClusterResidencyMeshBridgeProto.)))

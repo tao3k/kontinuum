@@ -94,6 +94,9 @@
         c4-lazy-handle-in-hot-pool?
         c4-lazy-handle-sync-hot-pool!
         c4-lazy-handle-verify-hot-pool-0ulp?
+        c4-lazy-handle-expert-slab-bytes
+        c4-lazy-handle-export-expert-to-addr!
+        c4-lazy-handle-import-expert-from-addr!
         c4-lazy-handle-telemetry
         c4-lazy-handle-actuator-plan
         c4-lazy-exporter-export-manifest!
@@ -414,6 +417,44 @@
   (if (c4-lazy-handle-model h)
     (fx= (:- (c-kont-model-lazy-hot-pool-verify-0ulp (c4-lazy-handle-model h)) :fixnum) 1)
     #t))
+
+(def (c4-lazy-handle-expert-slab-bytes (h : c4-lazy-handle) (id : :symbol)) => :integer
+  (let ((sp (%lookup-spec h id)))
+    (if (c4-lazy-handle-model h)
+      (:- (c-kont-model-lazy-expert-slab-bytes
+            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
+          :integer)
+      0)))
+
+;; Zero-Scheme-copy contiguous `(gate|up|down)` export straight into off-heap memory (e.g. MAP_SHARED SHM).
+;; Returns `(values bytes fnv64-digest)` on success, or `(values 0 0)` on failure.
+(def (c4-lazy-handle-export-expert-to-addr! (h : c4-lazy-handle) (id : :symbol)
+                                            (dst-addr : :integer) (dst-cap : :integer))
+  (let ((sp (%lookup-spec h id)))
+    (if (not (c4-lazy-handle-model h))
+      (values 0 0)
+      (let ((out (make-u64vector 2 0)))
+        (if (fx= (:- (c-kont-model-lazy-export-expert-to-addr
+                       (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
+                       dst-addr dst-cap out)
+                     :fixnum)
+                 1)
+          (values (u64vector-ref out 0) (u64vector-ref out 1))
+          (values 0 0))))))
+
+;; Zero-Scheme-copy verified 0-ULP contiguous slab import straight from off-heap memory (e.g. MAP_SHARED SHM).
+;; Returns `2` if promoted directly into 16 KiB-aligned Tier-1 AMX hot pool, `1` if verified HOT_RESIDENT, `0` if rejected.
+(def (c4-lazy-handle-import-expert-from-addr! (h : c4-lazy-handle) (id : :symbol)
+                                              (src-addr : :integer) (src-len : :integer)
+                                              (expected-digest : :integer))
+  => :fixnum
+  (let ((sp (%lookup-spec h id)))
+    (if (not (c4-lazy-handle-model h))
+      0
+      (:- (c-kont-model-lazy-import-expert-from-addr
+            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
+            src-addr src-len expected-digest)
+          :fixnum))))
 
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)

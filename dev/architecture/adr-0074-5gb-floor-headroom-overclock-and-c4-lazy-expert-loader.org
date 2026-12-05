@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=18/18= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=20/20= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -180,6 +180,8 @@ orthogonal formal engines:
      16. =ascent_causal_trigger_safety_and_retraction_evict=
      17. =cluster_host_yield_offload_safety=
      18. =cluster_overclock_pool_strict_dominance=
+     19. =cluster_heartbeat_stale_peer_fail_closed=
+     20. =zero_copy_slab_transfer_0ulp_and_budget_conservation=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -231,10 +233,16 @@ orthogonal formal engines:
     =:gerbil-ascent= Semi-Naive Datalog cluster host-yield offload planner &
     federated unified-memory overclock pool; Lean 4 Theorems 17–18, zero
     =server/= dependency)
-  - [[file:../../server/actor-protocol/residency-mesh-bridge.ss][server/actor-protocol/residency-mesh-bridge.ss]] (Phase 21 actor-protocol
-    bridge wiring =CausalAscentGovernorProto.= + =cluster-overclock-planner= to
-    live Bit-30 =EXPERT_HINT= [[file:../../server/actor-protocol/expert-mesh-directory.ss][expert-mesh-directory.ss]] with anti-negative-ROI
-    warm peer pulls and host-yield =EXPORTED_WARM= peer offload)
+  - [[file:../../runtime/residency/cluster-capacity-gossip.ss][runtime/residency/cluster-capacity-gossip.ss]] (Phase 22 pure runtime
+    lock-free decentralized cluster capacity heartbeat directory with fail-closed
+    stale-peer TTL eviction; Lean 4 Theorem 19, zero =server/= dependency)
+  - [[file:../../server/actor-protocol/residency-mesh-bridge.ss][server/actor-protocol/residency-mesh-bridge.ss]] (Phases 21–22 actor-protocol
+    bridge wiring =CausalAscentGovernorProto.= + =cluster-overclock-planner= +
+    =cluster-capacity-gossip= to live Bit-30 =EXPERT_HINT=
+    [[file:../../server/actor-protocol/expert-mesh-directory.ss][expert-mesh-directory.ss]] and off-heap =MAP_SHARED=
+    [[file:../../server/actor-protocol/shm-slab-lane.ss][shm-slab-lane.ss]] for
+    zero-Scheme-copy contiguous =(gate|up|down)= Tier-1 hot-slab transfer with
+    hardware CRC32C-64 + FNV-64 + =memcmp == 0= 0-ULP verification; Lean 4 Thm 20)
 - *End-to-End Verification Suites*:
   - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
     (pure native prototype diamond C4 load/unload order, emergent floor scaling
@@ -256,3 +264,9 @@ orthogonal formal engines:
     Pool, =expert-mesh-directory= Bit-30 6-state sync, anti-negative-ROI pull
     guard, and live Apple Metal =B=1 == B=4= 0-ULP parity across cluster yield,
     offload, and warm-peer rebound).
+  - [[file:../../t/integration/server/cluster-slab-transfer-and-gossip-test.ss][t/integration/server/cluster-slab-transfer-and-gossip-test.ss]]
+    (Phase 22 live 2-node encrypted mTLS =ensemble-actor-host= Bit-30
+    =EXPERT_HINT= + 40-byte =SHM_SLAB_DESC= delivery, fail-closed stale-heartbeat
+    eviction, zero-Scheme-copy =MAP_SHARED= contiguous =(gate|up|down)= Tier-1
+    slab push/pull with single-bit tamper rejection, and live Apple Metal
+    =B=1 == B=4= 0-ULP parity).

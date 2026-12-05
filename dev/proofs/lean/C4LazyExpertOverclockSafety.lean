@@ -415,4 +415,60 @@ theorem cluster_overclock_pool_strict_dominance
       (host_coexistence_headroom_safety uA fA availA resA pA).2.2 hCrit
     omega
 
+/-- Phase 22: Decentralized Peer Heartbeat Freshness Predicate (rejects stale or future-skewed epochs). -/
+def peerHeartbeatFresh (nowEpoch peerEpoch maxStaleEpochs : Nat) : Bool :=
+  decide (peerEpoch ≤ nowEpoch ∧ nowEpoch - peerEpoch ≤ maxStaleEpochs)
+
+/-- Phase 22: Fail-Closed Effective Peer Safe Headroom (`0` if stale or pressured). -/
+def effectivePeerSafeHeadroom (peerSafe peerPressure nowEpoch peerEpoch maxStaleEpochs : Nat) : Nat :=
+  if peerHeartbeatFresh nowEpoch peerEpoch maxStaleEpochs && decide (peerPressure = 0)
+  then peerSafe else 0
+
+/-- Theorem 19 (Decentralized Heartbeat Stale-Peer Fail-Closed Safety):
+    1. Any stale peer (`nowEpoch - peerEpoch > maxStaleEpochs`) or pressured peer (`peerPressure > 0`)
+       contributes `0` to effective federated safe headroom (fail-closed crash safety).
+    2. Any fresh healthy peer (`peerHeartbeatFresh = true ∧ peerPressure = 0`) retains its full `peerSafe`. -/
+theorem cluster_heartbeat_stale_peer_fail_closed
+    (peerSafe peerPressure nowEpoch peerEpoch maxStaleEpochs : Nat) :
+    ((peerEpoch > nowEpoch ∨ nowEpoch - peerEpoch > maxStaleEpochs ∨ peerPressure > 0) →
+      effectivePeerSafeHeadroom peerSafe peerPressure nowEpoch peerEpoch maxStaleEpochs = 0) ∧
+    ((peerEpoch ≤ nowEpoch ∧ nowEpoch - peerEpoch ≤ maxStaleEpochs ∧ peerPressure = 0) →
+      effectivePeerSafeHeadroom peerSafe peerPressure nowEpoch peerEpoch maxStaleEpochs = peerSafe) := by
+  unfold effectivePeerSafeHeadroom peerHeartbeatFresh
+  constructor
+  · intro hBad
+    by_cases hC : peerEpoch ≤ nowEpoch ∧ nowEpoch - peerEpoch ≤ maxStaleEpochs ∧ peerPressure = 0
+    · omega
+    · simp only [Bool.and_eq_true, decide_eq_true_eq, ite_eq_right_iff]
+      intro hT
+      omega
+  · intro hGood
+    simp only [Bool.and_eq_true, decide_eq_true_eq, ite_eq_left_iff]
+    intro hNot
+    omega
+
+/-- Phase 22: Zero-Copy Contiguous Expert Slab Transfer Admission Gate (Budget + 0-ULP Digest). -/
+def slabTransferAdmissible (slabBytes ocAmxBytes hotPoolBytes srcDigest dstDigest : Nat) : Bool :=
+  decide (0 < slabBytes ∧ hotPoolBytes + slabBytes ≤ ocAmxBytes ∧ srcDigest = dstDigest)
+
+/-- Theorem 20 (Zero-Copy Expert Slab Transfer 0-ULP Integrity & Tier-1 Budget Conservation):
+    1. Any admitted contiguous `(gate|up|down)` slab import preserves `hotPoolBytes + slabBytes <= ocAmxBytes`
+       and guarantees bit-exact digest equality (`srcDigest = dstDigest`).
+    2. Any single-bit corruption (`srcDigest != dstDigest`) is unconditionally rejected (`false`). -/
+theorem zero_copy_slab_transfer_0ulp_and_budget_conservation
+    (slabBytes ocAmxBytes hotPoolBytes srcDigest dstDigest : Nat) :
+    (slabTransferAdmissible slabBytes ocAmxBytes hotPoolBytes srcDigest dstDigest = true →
+      hotPoolBytes + slabBytes ≤ ocAmxBytes ∧ srcDigest = dstDigest) ∧
+    (srcDigest ≠ dstDigest →
+      slabTransferAdmissible slabBytes ocAmxBytes hotPoolBytes srcDigest dstDigest = false) := by
+  unfold slabTransferAdmissible
+  constructor
+  · intro hAdm
+    simp only [decide_eq_true_eq] at hAdm
+    exact ⟨hAdm.2.1, hAdm.2.2⟩
+  · intro hNe
+    simp only [decide_eq_false_iff_not]
+    intro hAll
+    exact hNe hAll.2.2
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

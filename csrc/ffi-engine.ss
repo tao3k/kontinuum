@@ -148,6 +148,11 @@
     "static int32_t kont_model_moe_strata_stats_u64_shim(const kont_model_t *m, ___SCMOBJ out_u64) {
       if (___U64VECTORSIZE(out_u64) < 15) return 0;
       return kont_model_moe_strata_stats_flat(m, ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR)));
+    }"
+    "static int32_t kont_model_lazy_export_expert_to_addr_u64_shim(const kont_model_t *m, uint32_t l, uint32_t e, uint64_t dst_addr, uint64_t dst_cap, ___SCMOBJ out_u64) {
+      if (___U64VECTORSIZE(out_u64) < 2) return 0;
+      uint64_t *p = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
+      return kont_model_lazy_export_expert_to_addr(m, l, e, dst_addr, dst_cap, &p[0], &p[1]);
     }")
   (internal
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
@@ -382,7 +387,14 @@
     (c-kont-lazy-host-safe-headroom      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32) unsigned-int64 "kont_lazy_host_safe_headroom")
     ;; Phase 21: Cluster Host-Yield Offload Gate & Federated Safe Overclock Pool
     (c-kont-lazy-cluster-peer-can-accept-offload (unsigned-int64 unsigned-int32 unsigned-int64) int32 "kont_lazy_cluster_peer_can_accept_offload")
-    (c-kont-lazy-cluster-total-safe-headroom     (unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_total_safe_headroom")))
+    (c-kont-lazy-cluster-total-safe-headroom     (unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_total_safe_headroom")
+    ;; Phase 22: Heartbeat Freshness, Zero-Copy Contiguous Slab Transfer & 0-ULP Import
+    (c-kont-lazy-cluster-peer-heartbeat-fresh        (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_peer_heartbeat_fresh")
+    (c-kont-lazy-cluster-effective-peer-safe-headroom (unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_effective_peer_safe_headroom")
+    (c-kont-lazy-cluster-slab-transfer-admissible    (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_slab_transfer_admissible")
+    (c-kont-model-lazy-expert-slab-bytes             (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_slab_bytes")
+    (c-kont-model-lazy-export-expert-to-addr         (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_model_lazy_export_expert_to_addr_u64_shim")
+    (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

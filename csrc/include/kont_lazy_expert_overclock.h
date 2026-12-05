@@ -415,6 +415,48 @@ int32_t  kont_lazy_cluster_peer_can_accept_offload(uint64_t peer_safe_headroom,
 uint64_t kont_lazy_cluster_total_safe_headroom(uint64_t local_safe_headroom,
                                                uint64_t peer_safe_headroom);
 
+/* Phase 22: Decentralized Heartbeat Freshness & Zero-Copy Slab Transfer Guards (CBMC-verified). */
+static inline int32_t kont_lazy_peer_heartbeat_fresh(uint64_t now_epoch,
+                                                     uint64_t peer_epoch,
+                                                     uint64_t max_stale_epochs) {
+    if (peer_epoch > now_epoch) return 0;
+    return ((now_epoch - peer_epoch) <= max_stale_epochs) ? 1 : 0;
+}
+
+static inline uint64_t kont_lazy_effective_peer_safe_headroom(uint64_t peer_safe_headroom,
+                                                              uint32_t peer_vm_pressure,
+                                                              uint64_t now_epoch,
+                                                              uint64_t peer_epoch,
+                                                              uint64_t max_stale_epochs) {
+    if (peer_vm_pressure != 0u) return 0ULL;
+    if (!kont_lazy_peer_heartbeat_fresh(now_epoch, peer_epoch, max_stale_epochs)) return 0ULL;
+    return peer_safe_headroom;
+}
+
+static inline int32_t kont_lazy_slab_transfer_admissible(uint64_t slab_bytes,
+                                                         uint64_t oc_amx_bytes,
+                                                         uint64_t hot_pool_bytes,
+                                                         uint64_t src_digest,
+                                                         uint64_t dst_digest) {
+    if (slab_bytes == 0ULL || src_digest != dst_digest) return 0;
+    if (hot_pool_bytes > oc_amx_bytes) return 0;
+    return (slab_bytes <= (oc_amx_bytes - hot_pool_bytes)) ? 1 : 0;
+}
+
+int32_t  kont_lazy_cluster_peer_heartbeat_fresh(uint64_t now_epoch,
+                                                uint64_t peer_epoch,
+                                                uint64_t max_stale_epochs);
+uint64_t kont_lazy_cluster_effective_peer_safe_headroom(uint64_t peer_safe_headroom,
+                                                        uint32_t peer_vm_pressure,
+                                                        uint64_t now_epoch,
+                                                        uint64_t peer_epoch,
+                                                        uint64_t max_stale_epochs);
+int32_t  kont_lazy_cluster_slab_transfer_admissible(uint64_t slab_bytes,
+                                                    uint64_t oc_amx_bytes,
+                                                    uint64_t hot_pool_bytes,
+                                                    uint64_t src_digest,
+                                                    uint64_t dst_digest);
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,
@@ -479,6 +521,18 @@ uint64_t kont_model_lazy_slot_hits(const struct kont_model *m, uint32_t layer, u
 uint32_t kont_model_lazy_slot_in_hot_pool(const struct kont_model *m, uint32_t layer, uint32_t expert);
 int32_t  kont_model_lazy_sync_hot_pool(struct kont_model *m);
 int32_t  kont_model_lazy_hot_pool_verify_0ulp(const struct kont_model *m);
+
+/* Phase 22: Zero-Scheme-copy contiguous `(gate|up|down)` expert slab export/import (SHM/mTLS). */
+uint64_t kont_model_lazy_expert_slab_bytes(const struct kont_model *m,
+                                           uint32_t layer, uint32_t expert);
+int32_t  kont_model_lazy_export_expert_to_addr(const struct kont_model *m,
+                                               uint32_t layer, uint32_t expert,
+                                               uint64_t dst_addr, uint64_t dst_cap,
+                                               uint64_t *out_bytes, uint64_t *out_digest);
+int32_t  kont_model_lazy_import_expert_from_addr(struct kont_model *m,
+                                                 uint32_t layer, uint32_t expert,
+                                                 uint64_t src_addr, uint64_t src_len,
+                                                 uint64_t expected_digest);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);
