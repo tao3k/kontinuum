@@ -12,6 +12,7 @@
         "actor-protocol/serve-ensemble"
         "actor-protocol/cluster-router"
         "actor-protocol/shm-slab-lane"
+        "actor-protocol/offheap-data-lane"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"

@@ -25,6 +25,7 @@
         +shm-unpin-recycle+
         shm-slab-ring
         shm-slab-ring?
+        shm-slab-ring-ptr
         shm-slab-ring-path
         shm-slab-ring-region-id
         shm-slab-ring-n-slots
@@ -42,6 +43,11 @@
         shm-ring-publish-pattern-and-notify!
         shm-ring-seal-raw!
         shm-ring-seal-raw-and-notify!
+        shm-ring-acquire-seal-raw-batch!
+        shm-ring-fill-seal-batch!
+        shm-ring-seal-raw-batch-and-notify!
+        shm-ring-fill-batch-and-notify!
+        shm-ring-consume-batch!
         shm-ring-try-pin!
         shm-ring-unpin!
         shm-ring-try-recycle!
@@ -230,6 +236,71 @@
                                   stream-id: stream-id block-idx: block-idx
                                   audit-0ulp?: audit-0ulp? scratch: scratch)))
     (and desc (%notify-desc! ehost peer-did actor-name (:- desc :vector) seqno))))
+
+;; --- Lever H10a: Single-FFI-crossing batch seal / notify / consume ---
+
+(def (shm-ring-acquire-seal-raw-batch! (r : shm-slab-ring) (count : :fixnum) (byte-len : :fixnum)
+                                       stream-id: (stream-id : :fixnum := 0)
+                                       base-block-idx: (b0 : :fixnum := 0)
+                                       audit-0ulp?: (audit? : :boolean := #f)
+                                       out-u64: (out-opt :? :t := #f))
+  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
+    (and (fx= (c-kont-shm-seal-raw-batch (%assert-open-ring r) count byte-len stream-id b0
+                                         (if audit? 1 0) out) 1)
+         out)))
+
+(def (shm-ring-fill-seal-batch! (r : shm-slab-ring) (count : :fixnum)
+                                (seed-base : :fixnum) (byte-len : :fixnum)
+                                stream-id: (stream-id : :fixnum := 0)
+                                base-block-idx: (b0 : :fixnum := 0)
+                                audit-0ulp?: (audit? : :boolean := #t)
+                                out-u64: (out-opt :? :t := #f))
+  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
+    (and (fx= (c-kont-shm-fill-batch (%assert-open-ring r) count seed-base byte-len stream-id b0
+                                     (if audit? 1 0) out) 1)
+         out)))
+
+(def (shm-ring-seal-raw-batch-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
+                                          (peer-did : :string) (actor-name : :string)
+                                          (count : :fixnum) (byte-len : :fixnum)
+                                          stream-id: (stream-id : :fixnum := 0)
+                                          base-block-idx: (b0 : :fixnum := 0)
+                                          audit-0ulp?: (audit? : :boolean := #f)
+                                          out-u64: (out-opt :? :t := #f))
+  (let ((out (shm-ring-acquire-seal-raw-batch! r count byte-len stream-id: stream-id
+                                               base-block-idx: b0 audit-0ulp?: audit? out-u64: out-opt)))
+    (when out
+      (ensemble-host-send-fast-rpc!
+        ehost peer-did
+        (encode-fast-rpc-shm-desc-batch actor-name r.region-id stream-id count out)))
+    out))
+
+(def (shm-ring-fill-batch-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
+                                      (peer-did : :string) (actor-name : :string)
+                                      (count : :fixnum) (seed-base : :fixnum) (byte-len : :fixnum)
+                                      stream-id: (stream-id : :fixnum := 0)
+                                      base-block-idx: (b0 : :fixnum := 0)
+                                      audit-0ulp?: (audit? : :boolean := #t)
+                                      out-u64: (out-opt :? :t := #f))
+  (let ((out (shm-ring-fill-seal-batch! r count seed-base byte-len stream-id: stream-id
+                                        base-block-idx: b0 audit-0ulp?: audit? out-u64: out-opt)))
+    (when out
+      (ensemble-host-send-fast-rpc!
+        ehost peer-did
+        (encode-fast-rpc-shm-desc-batch actor-name r.region-id stream-id count out)))
+    out))
+
+;; Single FFI call: pins, verifies 4-lane hardware CRC32C-64 (if `audit-0ulp?`),
+;; and unpins/recycles all `count` slots in a decoded opcode-10 batch payload.
+(def (shm-ring-consume-batch! (r : shm-slab-ring) (batch : :vector)
+                              audit-0ulp?: (audit? : :boolean := #t)
+                              auto-recycle?: (rec? : :boolean := #t)) => :fixnum
+  (if (not (fx= (shm-batch-region-id batch) r.region-id))
+    0
+    (:- (c-kont-shm-consume-batch (%assert-open-ring r) (shm-batch-count batch)
+                                  (shm-batch-u64 batch) (if audit? 1 0)
+                                  (if rec? +shm-unpin-recycle+ +shm-unpin-only+))
+        :fixnum)))
 
 (def (shm-ring-try-pin! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch) => :boolean
   (fx= (c-kont-shm-ring-try-pin (%assert-open-ring r) slot-idx want-epoch) 1))

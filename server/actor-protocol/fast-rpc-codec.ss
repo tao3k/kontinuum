@@ -31,11 +31,15 @@
         +frpc-op-expert-hint+
         +frpc-op-reply-ok+
         +frpc-op-reply-err+
+        +frpc-op-shm-slab-desc-batch+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
         +frpc-hdr-bytes+
         +shm-slab-desc-bytes+
+        +shm-batch-hdr-bytes+
+        +shm-batch-entry-bytes+
+        +shm-max-batch+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -59,6 +63,11 @@
         encode-fast-rpc-expert-hint
         encode-fast-rpc-reply-ok
         encode-fast-rpc-reply-err
+        encode-fast-rpc-shm-desc-batch
+        shm-batch-region-id
+        shm-batch-stream-id
+        shm-batch-count
+        shm-batch-u64
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -71,13 +80,17 @@
 (def +frpc-op-expert-hint+       7)
 (def +frpc-op-reply-ok+          8)
 (def +frpc-op-reply-err+         9)
+(def +frpc-op-shm-slab-desc-batch+ 10) ;; H10a: compact 28 B/slot batched SHM descriptors
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
 (def +frpc-flag-oneway+          2)
 
 (def +frpc-hdr-bytes+            10)
-(def +shm-slab-desc-bytes+       40) ;; exact O(1) wire descriptor size (Lean 4 Thm 5)
+(def +shm-slab-desc-bytes+       40)  ;; exact O(1) wire descriptor size (Lean 4 Thm 5)
+(def +shm-batch-hdr-bytes+       10)  ;; [4B region_id][4B stream_id][2B count]
+(def +shm-batch-entry-bytes+     28)  ;; [8B ep][4B sl][4B len][8B digest64][4B bidx]
+(def +shm-max-batch+             256)
 
 ;; --- Decoded message & 40-byte SHM descriptor accessors ---
 
@@ -97,6 +110,11 @@
 (def (shm-desc-digest64 (d : :vector)) (vector-ref d 5))
 (def (shm-desc-stream-id (d : :vector)) => :fixnum (:- (vector-ref d 6) :fixnum))
 (def (shm-desc-block-idx (d : :vector)) => :fixnum (:- (vector-ref d 7) :fixnum))
+
+(def (shm-batch-region-id (b : :vector)) => :fixnum (:- (vector-ref b 0) :fixnum))
+(def (shm-batch-stream-id (b : :vector)) => :fixnum (:- (vector-ref b 1) :fixnum))
+(def (shm-batch-count (b : :vector)) => :fixnum (:- (vector-ref b 2) :fixnum))
+(def (shm-batch-u64 (b : :vector)) (vector-ref b 3))
 
 ;; --- Internal pre-framed Bit-30 header builder ---
 
@@ -235,6 +253,36 @@
       (when (fx> ml 0) (subu8vector-move! mb 0 ml buf (fx+ off 4)))
       (cons 'framed buf))))
 
+;; H10a: Pack `count` (1..256) flat `u64vector[4*count]` SHM descriptors straight
+;; into ONE Bit-30 opcode-10 frame (10B header + 28B/slot, zero per-slot Scheme allocs!).
+(def (encode-fast-rpc-shm-desc-batch (actor-name : :string) (region-id : :fixnum)
+                                     (stream-id : :fixnum) (count : :fixnum) entries-u64
+                                     (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
+  (when (or (fx<= count 0) (fx> count +shm-max-batch+))
+    (error "shm-desc-batch count out of range" count))
+  (let ((plen (fx+ +shm-batch-hdr-bytes+ (fx* count +shm-batch-entry-bytes+))))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-shm-slab-desc-batch+ flags seqno 0
+                                               actor-name plen)))
+      (write-u32-be! buf off region-id)
+      (write-u32-be! buf (fx+ off 4) stream-id)
+      (write-u16-be! buf (fx+ off 8) count)
+      (let lp ((i 0) (p (fx+ off +shm-batch-hdr-bytes+)))
+        (when (fx< i count)
+          (let* ((k    (fx* i 4))
+                 (ep   (u64vector-ref entries-u64 k))
+                 (slbl (u64vector-ref entries-u64 (fx+ k 1)))
+                 (dig  (u64vector-ref entries-u64 (fx+ k 2)))
+                 (bidx (:- (bitwise-and (u64vector-ref entries-u64 (fx+ k 3)) #xffffffff) :fixnum))
+                 (sl   (:- (bitwise-and (arithmetic-shift slbl -32) #xffffffff) :fixnum))
+                 (bl   (:- (bitwise-and slbl #xffffffff) :fixnum)))
+            (write-u64-be! buf p ep)
+            (write-u32-be! buf (fx+ p 8) sl)
+            (write-u32-be! buf (fx+ p 12) bl)
+            (write-u64-be! buf (fx+ p 16) dig)
+            (write-u32-be! buf (fx+ p 24) bidx)
+            (lp (fx+ i 1) (fx+ p +shm-batch-entry-bytes+)))))
+      (cons 'framed buf))))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -320,6 +368,26 @@
                     (ml   (decode-u16-be buf (fx+ p-pos 2))))
                 (unless (fx= (fx+ 4 ml) plen) (error "corrupt reply-err len" ml plen))
                 (vector code (utf8->string buf (fx+ p-pos 4) end))))
+             ((fx= op +frpc-op-shm-slab-desc-batch+)
+              (when (fx< plen +shm-batch-hdr-bytes+) (error "truncated shm-desc-batch" plen))
+              (let* ((rid (decode-u32-be buf p-pos))
+                     (sid (decode-u32-be buf (fx+ p-pos 4)))
+                     (cnt (decode-u16-be buf (fx+ p-pos 8)))
+                     (want (fx+ +shm-batch-hdr-bytes+ (fx* cnt +shm-batch-entry-bytes+))))
+                (when (or (fx<= cnt 0) (fx> cnt +shm-max-batch+) (not (fx= plen want)))
+                  (error "corrupt shm-desc-batch len" cnt plen))
+                (let ((out (make-u64vector (fx* cnt 4))))
+                  (let lp ((i 0) (p (fx+ p-pos +shm-batch-hdr-bytes+)))
+                    (when (fx< i cnt)
+                      (let* ((k  (fx* i 4))
+                             (sl (decode-u32-be buf (fx+ p 8)))
+                             (bl (decode-u32-be buf (fx+ p 12))))
+                        (u64vector-set! out k (decode-u64-be buf p))
+                        (u64vector-set! out (fx+ k 1) (bitwise-ior (arithmetic-shift sl 32) bl))
+                        (u64vector-set! out (fx+ k 2) (decode-u64-be buf (fx+ p 16)))
+                        (u64vector-set! out (fx+ k 3) (decode-u32-be buf (fx+ p 24)))
+                        (lp (fx+ i 1) (fx+ p +shm-batch-entry-bytes+)))))
+                  (vector rid sid cnt out))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 
