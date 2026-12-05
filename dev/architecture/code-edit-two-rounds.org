@@ -23,7 +23,7 @@ two slots into the last four-slot page. Drop an aligned prefix of =H= full
 pages from the drawing. The following two draft blocks are illustrative and
 adjacent. The fixture fixes the rename and input bytes; it does not establish
 that the model reaches the identifier or mismatches in its first two rounds.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit_bench.c#L405-L450][Actual prefill and decode calls]]
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit_bench.c][Actual prefill and decode calls]]
 
 | Stage | Target inputs and next cursor | Physical table and allocation |
 |-------+-------------------------------+-------------------------------|
@@ -79,7 +79,7 @@ completion of their previous consumer. Durable accepted rows must survive
 any slot reuse. Share the request page table independently of command slots.
 The proposed shader interface takes a request-row index or descriptor for
 each token and applies the new position and causal bound.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::sl->buf_in_tokens][Existing Metal buffers]] · [[file:../../csrc/metal/kontinuum_shaders_attn.h::page_table[b * p.max_blocks_per_seq][Current per-token row ABI]]
+[[file:../../csrc/backends/metal/metal_exec.m::sl->buf_in_tokens][Existing Metal buffers]] · [[file:../../csrc/backends/metal/shaders_attn.h::page_table[b * p.max_blocks_per_seq][Current per-token row ABI]]
 
 | Source-level operation, one request | Current Kontinuum Metal submit | Proposed resident row | vLLM V1 GPU, ordinary dense prepare |
 |------------------------------------+--------------------------------+-----------------------+-----------------------------------|
@@ -95,7 +95,7 @@ zero on the matched second round. In Kontinuum the native pin clone and
 row-by-row memcpy are independent concrete opportunities. Both engines
 still submit the second target forward. These are counts derived from code
 and specified geometry, not timings.
-[[file:../../csrc/kontinuum_arena.c::kont_seq_t *kont_seq_fork][Native sequence fork]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][Metal pin and table fill]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/single_type_kv_cache_manager.py#L524-L538][vLLM page growth]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/block_pool.py#L788-L839][Block refs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1376-L1392][Append new block IDs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1701-L1721][Attention preparation]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/block_table.py#L335-L349][Gather loads and stores]]
+[[file:../../csrc/core/arena.c::kont_seq_t *kont_seq_fork][Native sequence fork]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Metal pin and table fill]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/core/single_type_kv_cache_manager.py][vLLM page growth]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/core/block_pool.py][Block refs]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/model_runner.py][Append new block IDs]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/model_runner.py][Attention preparation]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/block_table.py][Gather loads and stores]]
 
 Skip page publication only for the exact live root, native row/backing,
 arena/profile, device namespace and ABI. An immediate append-only successor
@@ -116,14 +116,14 @@ classes before committing. Forking a sequence explicitly pins its block
 IDs. These distinctions make reuse practical while keeping memory pressure
 visible. The one-spare policy and transitive command pin above are
 Kontinuum proposals.
-[[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L135-L141][Sequence admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L189-L192][Descriptor capacity]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/sequence.hpp#L291-L298][In-flight and speculative demand]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L816-L827][Decode growth and shrink]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/block_manager.hpp#L216-L238][Joint admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L1102-L1115][Fork pins]]
+[[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Sequence admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Descriptor capacity]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/sequence.hpp][In-flight and speculative demand]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Decode growth and shrink]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/block_manager.hpp][Joint admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Fork pins]]
 
 DeepInfer's CUDA graph runner also takes appropriately sized views of
 input and output buffers and retains them with each captured graph.
 Depending on input placement, replay still needs fresh input metadata.
 That is the same distinction between reusing storage and reusing its values
 that matters for the second Metal submission.
-[[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/worker/cuda_graph_runner.py#L54-L65][Conditional input copy]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/worker/cuda_graph_runner.py#L100-L141][Captured buffer views]]
+[[https://github.com/deepseek-ai/DeepInfer/blob/main/deepinfer/worker/cuda_graph_runner.py][Conditional input copy]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/deepinfer/worker/cuda_graph_runner.py][Captured buffer views]]
 
 Gerbil applies that design at the lifetime of a branch. The same actor can
 carry one descriptor from prefill to decode, park it during a device wait,

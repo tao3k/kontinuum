@@ -16,7 +16,7 @@
 
 * Context: Current Local =std/ensemble= Capability Audit
 
-Auditing our local =gerbil-smp= toolchain worktree (=008972c8e= + unified thread nursery) clarifies why
+Auditing our local =gerbil-smp= toolchain worktree with the unified thread nursery clarifies why
 single-node concurrency is already complete while multi-node cluster serving
 must wait cleanly for PR #1502 rather than building a throwaway custom layer:
 

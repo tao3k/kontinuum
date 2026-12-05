@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0065: Stage XV — Real 27B Roofline Extreme Convergence, Full-Framework Lever Unification & Multi-Session Parallel Execution Roadmap
+#+STATUS: Implemented & Verified (All 3 Tracks: Stage XV-1, XV-2 + Objectified KernelProfile & Live GPU-DSL Promotion, Stage XV-3)
+#+DATE: 2026-12-03
+
+* 1. Context: Real Official 27B Silicon Baseline
+
+With Stage XIV-C, Kontinuum achieved verified end-to-end serving on
+real official 27B weights on *Apple M2 Pro (32 GB Unified Memory, 200 GB/s peak
+DRAM bandwidth)* with *zero =.q2t= sidecar* (=weight_mem=mmap=, =-768 MiB=):
+- *Base =T=1= (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 5.58 GiB, 64L)*:
+  - Direct C11 Metal: =Audit0ULP= *=9.30 / 14.31 / 16.48 tok/s=* (=B=1/4/8=,
+    literal =memcmp == 0=); =FastCommodity= *=11.56 / 14.65 / 16.90 tok/s=*;
+    64L dual-window slice =(48, 56)= =memcmp == 0=.
+  - Live HTTP =kontinuum-serve=:
+    - Strict *4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= (=rolling=22=): 3/3
+      HTTP 200, =phys = 263--264 MiB=, =true_uni = 4,203--4,204 MiB= (*4.10 GiB*,
+      =soft=), =crit_rej = 0=, =SHUTDOWN_OK (0, 0, 0)=.
+    - Strict *5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= (=rolling=18=): 3/3 HTTP
+      200 (100% identical outputs), =phys = 260--261 MiB=, =true_uni = 4,523--4,524 MiB=
+      (*4.42 GiB*, =soft=), warm-cache idle auto-evict broke 503 deadlock.
+- *Primary Target =Looped-Qwen3.8-27B= (=v3.1/ckpt_200.safetensors=, 239.8 MiB, =T=3= -> 96L + =LoopCD=)*:
+  - Direct C11 Metal: =Audit0ULP= *=6.62 / 9.32 / 10.30 tok/s=* (=B=1/4/8=,
+    =memcmp == 0=, =B=4/8= beats =FastCommodity= =8.65 / 10.06=), active
+    =phys = 365--378 MiB= (*2.67x* smaller / *-631 MiB* vs prior =1,009 MiB=).
+  - Live HTTP =kontinuum-serve=: 3/3 HTTP 200, =phys = 446 MiB= (*0 MiB drift*),
+    =true_uni = 4,545 / 5,120 MiB= (*4.44 GiB*, =soft=), =SHUTDOWN_OK (0, 0, 0)=.
+
+* 2. Forensic Audit: Six Structural Gaps Between Real Baseline and Hardware Roofline
+
+Comparing live HTTP latencies against direct C11 and Apple M2 Pro's 200 GB/s
+hardware roofline (~160 GB/s cold DRAM ceiling) exposed *six concrete,
+line-verified architectural gaps*:
+
+** Gap 1 (P0 — 3.0--3.8x Hidden Live HTTP Tax): Unthrottled =soft= Governor + Per-Token GPU Drain & Double =5.58 GiB= =mincore()=
+- *Source*: =server/memory-governor.ss:295-325= & =csrc/backends/metal/metal_mmap_pool.m:222-240=.
+- *Root Cause*: =memory-governor-tick!= only applies =interval= throttling when
+  =(fx= cur-lvl 0)= (=normal=). Because a 5.58 GiB 27B model inside a 4.5--5.0 GB
+  envelope operates in *steady-state =lvl = 1 (soft)=* (=4.10--4.44 GiB=), every
+  single scheduler iteration (every decoded token!) executes:
+  1. Two full =5.58 GiB= =mincore()= scans (~365,000 16 KB pages each), AND
+  2. =c-kont-engine-advise-cold-weights(s.engine, 1)= -> =kont_metal_reclaim_idle_gpu_mem()=
+     + =os_unfair_lock= + full-slot =[mc->slots[s].cb waitUntilCompleted]=,
+     stalling the entire Metal command pipeline on every token!
+- *Observed Impact*: Live HTTP ran at =~2.7--3.0 tok/s= (Base) and =~2.4 tok/s=
+  (Looped =T=3=) vs =9.30--11.56 tok/s= and =6.62--7.03 tok/s= direct C11 (*3x--3.8x* tax).
+
+** Gap 2 (P0 — Serialized Slice I/O): SRFI-226 Slice Prefetch Runs *After* Hot Slice Finishes
+- *Source*: =server/layer-slice-continuation.ss:331-390=.
+- *Root Cause*: =make-sliced-step-fiber-thunk= executes =c-kont-engine-batch-exec=
+  synchronously for =seg[i]=, and only *after* GPU completion submits Lane B
+  =F_RDADVISE= for =seg[i+1]= and blocks on =completion-wait!=. Thus NVMe/page-cache
+  prefetch never overlaps with =seg[i]='s ~60 ms GPU execution, and every slice
+  segment incurs a synchronous GPU barrier.
+
+** Gap 3 (P0 — Unclaimed Raw =PTQ1_0= =Audit0ULP= Fusion & AST Emission): Fused SwiGLU/Multi-Proj Gated Off for =det=1= + AST Still Promotes =Q2T=
+- *Source*: =csrc/backends/metal/metal_hybrid_ssm.m:150-160,370-410,488-505=,
+  =server/kernel-staging.ss:87-115=, =kernel/tile-pipeline/cross-backend-ast.ss=.
+- *Root Cause*:
+  1. Stage XIV-A landed bit-exact strict =Audit0ULP= raw =PTQ1_0= =half4= TG-LUT
+     fused encoders (=kont_metal_ptq1_x3_encode_strict_{swiglu,multi}_raw= in
+     =metal_q2t.m=), yet =metal_hybrid_ssm.m= still gates fused SwiGLU and fused
+     Multi-Proj on =kont_dag_metal_fast_b1_allowed= (=det=0=), forcing =Audit0ULP=
+     =B=1= to issue 192 extra unfused dispatches + DRAM round-trips per token
+     (=9.30= vs =11.56 tok/s=).
+  2. =server/kernel-staging.ss= promotes AST-generated =Q2T= kernels (requiring a
+     =.q2t= sidecar), whereas zero-sidecar raw =PTQ1_0= (=1.75 bpw=) =half4=
+     TG-LUT (=BM=1/4/8= GEMM, Fused SwiGLU, Fused Multi-Proj) is not yet emitted
+     from =cross-backend-ast.ss= (one S-expr prototype -> Metal MSL + CUDA C++).
+
+** Gap 4 (P1 — Primary Target A27B Looped =T=3= Outside Plan VM): Hardcoded C Loop Blocks Semantic 3-Stage Slicing & 4-Lever Compounding
+- *Source*: =csrc/backends/metal/metal_hybrid_ssm.m:662-740= &
+  =server/layer-slice-continuation.ss= (=engine-supports-layer-slice?=).
+- *Root Cause*: =metal_hybrid_ssm.m:662= branches around =kont_plan_vm_exec_range=
+  into an 80-line hardcoded C loop whenever =m->loop_adapter != NULL=. This
+  prevents =Looped-Qwen3.8-27B= (=T=3=) from:
+  1. Using Plan-VM declarative slicing (locking the 3x-reused =Core [24..40)=
+     =~1.25 GiB= hot in RAM while rolling =Coda [40..64)= inside a strict 4.5 GB
+     envelope), and
+  2. Composing all four A27B multiplicative levers inside one unified Plan VM:
+     =Raw PTQ1_0 TG-LUT (zero .q2t) x BF16 ZC LoRA x 0-ULP Prelude+Core0 Skip (-41.7% layers) x (Dynamic Depth / w=4 Spec-Slice 5x Amortization)=.
+
+** Gap 5 (P1 — Residual C Batch Heuristics & Manual =rolling_cold_layers= Tuning): Incomplete Convergence Onto =kont_profile_bundle_t=
+- *Source*: =csrc/include/kont_profile_bundle.h=, =csrc/backends/metal/{metal_hybrid_ssm.m,metal_q2t.m}=,
+  =server/online-profile-tuner.ss=, =server/memory-governor.ss=.
+- *Root Cause*:
+  1. Operators currently must pass explicit =KONTINUUM_ROLLING_COLD_LAYERS=22=
+     (4.5 GB) or =18= (5.0 GB) instead of deriving =rc*= analytically from live
+     =(phys, mmap_total, n_layers, budget, crit_pct)= so startup admission is
+     guaranteed by construction for *any* budget.
+  2. =metal_hybrid_ssm.m= and =metal_q2t.m= retain residual hardcoded batch
+     thresholds (=B >= 5u=, =B <= 8u=, =B >= 25u && B <= 256u=, =B <= 48u=)
+     rather than 100% lookup through =kont_kdt_select= inside =kont_profile_bundle_t=.
+
+** Gap 6 (P2 — Formal Verification Must Cover All New Async & Looped Protocols)
+- *Source*: =dev/proofs/lean/LayerSliceContinuationSafety.lean=,
+  =dev/proofs/quint/layer-slice-continuation-yield/*.qnt=.
+- *Requirement*: Every new concurrency/scheduling/budget invariant MUST be
+  machine-checked before claiming closure:
+  1. Analytic =rolling_cold_layers= construction theorem (Lean 4);
+  2. Lookahead Prefetch vs Post-Retirement Evict race-freedom & async ticket
+     liveness (Lean 4 + Quint Apalache + adversarial mutant);
+  3. Looped =T=3= semantic 3-stage slicing (=Prelude / Hot Core x 3 / Rolling Coda=)
+     + Prelude+Core0 Skip state isolation (Lean 4 + Quint + adversarial mutants).
+
+* 3. Multi-Session Parallel Execution Matrix (Zero-Conflict Ownership)
+
+To allow multiple concurrent sessions on =feat/inward-convergence-v2= to execute
+in parallel without merge conflicts, Stage XV is partitioned into *three strictly
+disjoint tracks*:
+
+| Track | Status / Owner | Scope & Concrete Deliverables | Exclusive File Ownership (Zero Overlap) | Target M2 Pro 27B Roofline |
+|-------+----------------+-------------------------------+-----------------------------------------+----------------------------|
+| *Stage XV-1* | *IMPLEMENTED & VERIFIED* | 1. Fixed =memory-governor.ss= =soft= throttling + eliminated hot-path =waitUntilCompleted= GPU drain in =metal_mmap_pool.m= + active single-probe fast path;<br>2. Added analytic =compute-analytic-rolling-cold-layers= + monotonic =%gov-analytic-floor= + proactive =t=0= cold-tail eviction (zero manual =KONTINUUM_ROLLING_COLD_LAYERS= flag);<br>3. Upgraded =layer-slice-continuation.ss= to Lookahead =F_RDADVISE= Prefetch overlapped with GPU execution + Looped reclaim guard;<br>4. Lean 4 Theorems 9--10 (10/10) + Quint Apalache =invAll= (8 VCs =NoError=) + Mutant 8 (=8 passing=);<br>5. Real 27B 3-mode zero-config, zero-sleep SSE E2E verified (=STAGE15_1_ALL_3_ZERO_CONFIG_ZERO_SLEEP_OK=). | =server/memory-governor.ss= (=463L=), =server/layer-slice-continuation.ss= (=526L=), =csrc/backends/metal/metal_mmap_pool.m= (=446L=), =t/integration/server/stage13-27b-5lever-audit-test.ss= (=276L=), =dev/proofs/lean/LayerSliceContinuationSafety.lean= (=233L=), =dev/proofs/quint/layer-slice-continuation-yield/*= | *VERIFIED (Apple M2 Pro, Zero =.q2t=, Zero Config, Zero Sleep)*:<br>- S1 Strict 4.5 GB =FastCommodity=: *=3.87 GiB=* (=3,961/4,608 MiB=, =phys=263 MiB=), TTFT =236 ms=, *=9.67--11.16 tok/s=* (*3.5x--4.1x* vs XIV-C);<br>- S2 Strict 5.0 GB =Audit0ULP=: *=4.34 GiB=* (=4,442/5,120 MiB=, =phys=261 MiB=), TTFT =324 ms=, *=9.77--12.38 tok/s=* (*3.7x* vs XIV-C);<br>- S3 Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) Strict 5.0 GB =Audit0ULP=: *=4.44 GiB=* (=4,544/5,120 MiB=, =phys=445 MiB=), TTFT =402--480 ms=, *=7.76 tok/s=* (*3.2x* vs XIV-C, *+42%* vs prior =.q2t= =5.45 tok/s=);<br>- 3/3 =crit_rej=0=, =SHUTDOWN_OK (0,0,0)=, 8/8 True-SMP Metal suites =OK=. |
+| *Stage XV-2* | *IMPLEMENTED & VERIFIED* | 1. Unlocked zero-=.q2t= Raw =PTQ1_0= =Audit0ULP= (=det=1=) Fused SwiGLU & Fused Multi-Proj (GDN =QKV+Z= & GQA =Q_gate+K+V=/=QKV=) across all =B >= 1= in =metal_hybrid_ssm.m= & =metal_q2t.m= (=fastMathEnabled = NO=, literal =B=1 == B=4 == B=8 memcmp == 0=);<br>2. Unified compile-time hygienic GPU-DSL emitting all 7 cross-backend 27B kernels (incl. raw 1.75 bpw =ptq1_gemm_bm_0ulp= & =ptq1_fused_swiglu_bm_0ulp=, MSL + CUDA C++17 =-Werror=) with isolated Metal 0-ULP qualification (=metal_eval_ptq1.h=, =kontinuum-metal-eval-worker=) & live atomic PSO promotion (=pso_ptq1_{gemm,swiglu}_staged_0ulp=);<br>3. Objectified =KernelProfile.= via native Gerbil-POO =@ [KernelProfile.]= delta inheritance in =profiles/platforms/{objects,types,interface}.ss= (=Profiles.platforms=) + pure immutable POO-lowered AOT overlays in =profiles/platforms/{macos-apple-silicon,cuda-nvidia}.ss= (neutral hardware-agnostic =configs.ss=, zero imperative loaders), refactoring =server/kernel-staging.ss= to 100% profile-driven =stage-and-promote-kernel-profile!=;<br>4. Migrated remaining C batch heuristics into =kont_kernel_dispatch_active_select= (=KONT_KOP_FUSED_MULTI= + 12 certified slots =124..135= in =kont_profile_dispatch.h= / =runtime-core.ss=). | =csrc/include/kont_profile_dispatch.h=, =csrc/core/{profile_dispatch.c,topology.c}=, =csrc/backends/metal/{metal_internal.h,shaders_ptq1_x3_strict.h,metal_hybrid_ssm.m,metal_q2t.m,metal_eval_ptq1.h,metal_eval_pso.m,kontinuum_metal_eval_worker.c}=, =profiles/inference/{kernel-profile,runtime-core,types,configs,objects,interface}.ss=, =profiles/platforms/{macos-apple-silicon,cuda-nvidia,types,objects,interface}.ss=, =server/kernel-staging.ss=, =t/integration/server/runtime-profile-framework-test.ss= | *VERIFIED (Apple M2 Pro Real 27B + Live GPU-DSL Promotion + CUDA C++17 CI)*:<br>- Base =T=1= =Audit0ULP= FUSED+KDT: *=12.74--13.43 / 16.34 / 17.90 tok/s=* (=B=1/4/8=, *=+37%--+44.4%=* vs XIV-C =9.30=, beats =FastCommodity= =11.56= by up to =+16.2%= at 0-ULP; =fnv64=0xede68b1efd5ced9a=, =eq4=1, eq8=1=, =phys=88 MiB=);<br>- Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) =Audit0ULP= FUSED+KDT: *=8.47--9.25 / 10.89 / 11.42 tok/s=* (=B=1/4/8=, *=+28%--+39.7%=* vs XIV-C =6.62=, =fnv64=0x9a1666d638bcd9e1=, =eq4=1, eq8=1=, =phys=277 MiB=);<br>- Live isolated Apple Metal 0-ULP promotion of =ptq1_gemm_bm_0ulp= & =ptq1_fused_swiglu_bm_0ulp= (=promoted=2, rejected=0=); CUDA SM89/SM90 =-Wall -Wextra -Werror= C++17 =OK=; Yuanxu POO =profiles-test.ss= =OK=. |
+| *Stage XV-3* | *IMPLEMENTED & VERIFIED* | 1. Promoted =Looped-Qwen3.8-27B= (=T=3=) into unified Plan Bytecode VM (=kont_plan_vm_exec_looped_range=) via 4 stateless opcodes (=LOOP_ANCHOR_SAVE=, =LOOP_WORKSPACE_ENTER=, =LOOP_CROSS_PASS_MIX=, =LOOP_CD_HIDDEN=), retiring duplicated hardcoded C loops in =metal_hybrid_ssm.m= & =hybrid_ssm_cpu.c= and emitting all 20 Looped meta-ops in =compiler/graph-ir/plan-bytecode.ss= (=436= raw -> =390= fused ops, =Plan: 3 (406 ops)= live);<br>2. Unlocked Semantic 3-Stage Slicing (=Prelude [0..24) / Hot Core [24..40) x 3 pinned / Rolling Coda [40..64)= tri-window =(40, 48, 56)=) across Metal/CPU/Scheme (=compute-looped-3stage-cuts= + Hot-Core-pin eviction guard in =memory-governor.ss=);<br>3. Slimmed 3 cliff files well below 1,000L (=looped_depth.c= =975L -> 642L= via =looped_depth_loader.c=, =smp-prep.ss= =980L -> 776L= via =smp-prep-batch.ss=, =msl-staging.ss= =981L -> 480L= via =msl-staging-{core,fwht}.ss=);<br>4. Verified 4-lever A27B compounding + Lean 4 (=LoopedPlanVmSlicingSafety.lean=, 6/6 theorems, 0 =sorry=) & Quint Apalache (=looped_plan_vm_slicing.qnt=, 7 VCs =NoError=, 5/5 mutants caught). | =csrc/include/{kont_plan_bytecode,kont_abi}.h=, =csrc/core/{plan_bytecode,looped_depth,looped_depth_loader,hybrid_ssm_cpu}.c=, =csrc/ffi-looped.ss=, =csrc/backends/metal/metal_hybrid_ssm.m= (=775L=), =compiler/graph-ir/plan-bytecode.ss= (=555L=), =server/{layer-slice-continuation,memory-governor,smp-prep,smp-prep-batch}.ss=, =kernel/tile-pipeline/msl-staging*.ss=, =t/integration/server/{layer-slice-continuation,plan-bytecode-and-msl-staging,stage15-kernel-profile-and-looped-plan-vm}-test.ss=, =dev/proofs/lean/LoopedPlanVmSlicingSafety.lean=, =dev/proofs/quint/looped-plan-vm-slicing/*= | *VERIFIED (Apple M2 Pro, Real =Looped-Qwen3.8-27B T=3= =ckpt_200=, Zero =.q2t=, Zero Manual =rolling=)*:<br>- Plan VM 3-Stage Slicing =(40,48,56)=: literal 0-ULP =fnv64=0x9a1666d638bcd9e1= (=exact=1= vs unsliced);<br>- 4-Lever Dynamic Depth (=T=1/T=3 + Prelude+Core0 Skip, w=4=): *=9.18 tok/s=* (=Audit0ULP=) / *=9.44 tok/s=* (=FastCommodity= =Q8_0= SSM, =phys=429 MiB=, *1.69x* BW-norm =mlx-serve T=3= with zero MTP);<br>- Live HTTP *Strict 4.5 GB (=4608 MiB=)* =Looped T=3= S3A: *=4.14 GiB=* (=4,236/4,608 MiB=, =sliced_waves=35=, =lookahead=103=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)=);<br>- Live HTTP *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= S3B (*=4.38 GiB=*) & =SelfSpec: dynamic= S3C (*=4.34 GiB=*), 39/39 parallel True-SMP server suites =OK=. |
+
+* 4. Shared Non-Negotiable Verification Gates (All Tracks)
+
+Every track MUST pass before pushing to =feat/inward-convergence-v2=:
+1. =just --quiet verify-portable-c11= (=PORTABLE_POSIX_C11_SUBSTRATE_OK=,
+   =CUDA kernels=93= unless explicitly expanded with CUDA CI proof,
+   =-Wall -Wextra -Werror= zero warnings).
+2. Parallel =just build-serve= (NEVER =KONTINUUM_BUILD_PARALLEL=0=).
+3. All modified source files strictly =< 1,000L=, zero =(thread-sleep!= in
+   =server/=, zero =getenv()= in =csrc/backends/= or =csrc/core/=.
+4. Formal gates: =lean -DwarningAsError=true= (0 =sorry=), Apalache =quint verify=
+   (=NoError=) + =quint test= adversarial mutants (100% caught; delete
+   =_apalache-out= afterward).
+5. Real official 27B weights (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= +
+   =v3.1/ckpt_200.safetensors=) silicon verification with =SHUTDOWN_OK (0, 0, 0)=.

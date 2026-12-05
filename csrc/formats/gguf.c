@@ -1,12 +1,15 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Zero-Copy POSIX `mmap` GGUF v2/v3 Reader, GGUF v3 Multi-Quant Writer,
- * Model-Family Metadata Decoder (`qwen2`, `qwen3`, `llama`, `deepseek2`),
- * Roundtrip Verifier, and Qwen3 QK-Norm Parity Verifier (ADR-0006 Step B).
+ * Zero-Copy POSIX `mmap` GGUF v2/v3 Reader, Orthogonal Frontier Metadata
+ * Decoder (GQA / QK-Norm / MLA / DSA Sparse-MLA / Sparse MoE 3D Stacked
+ * `[K, N, E]` Experts & Merged `attn_kv_b.weight`), and Format Registry
+ * Plugin (ADR-0006, ADR-0020 & ADR-0023).
  */
 
-#include "kont_internal.h"
+#include "gguf_internal.h"
+#include "kont_container_bounds.h"
+#include "kont_weight_binding.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -17,270 +20,40 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define KONT_GGUF_MAGIC 0x46554747u /* "GGUF" LE */
+#include "gguf_tensors.h"
+#include "gguf_qwen35.h"
 
-enum {
-    GGUF_TYPE_UINT8   = 0,
-    GGUF_TYPE_INT8    = 1,
-    GGUF_TYPE_UINT16  = 2,
-    GGUF_TYPE_INT16   = 3,
-    GGUF_TYPE_UINT32  = 4,
-    GGUF_TYPE_INT32   = 5,
-    GGUF_TYPE_FLOAT32 = 6,
-    GGUF_TYPE_BOOL    = 7,
-    GGUF_TYPE_STRING  = 8,
-    GGUF_TYPE_ARRAY   = 9,
-    GGUF_TYPE_UINT64  = 10,
-    GGUF_TYPE_INT64   = 11,
-    GGUF_TYPE_FLOAT64 = 12
-};
-
-enum {
-    GGML_TYPE_F32      = 0,
-    GGML_TYPE_F16      = 1,
-    GGML_TYPE_Q4_0     = 2,
-    GGML_TYPE_Q8_0     = 8,
-    GGML_TYPE_Q4_K     = 12,
-    GGML_TYPE_Q6_K     = 14,
-    GGML_TYPE_BF16     = 30,
-    GGML_TYPE_FP8_E4M3 = 35 /* Kontinuum OCP FP8 E4M3 extension */
-};
-
-typedef struct {
-    const uint8_t *base;
-    size_t         size;
-    size_t         pos;
-} gguf_cursor_t;
-
-static int rd_bytes(gguf_cursor_t *c, void *dst, size_t n) {
-    if (c->pos + n > c->size) return 0;
-    memcpy(dst, c->base + c->pos, n);
-    c->pos += n;
-    return 1;
-}
-
-static int rd_u32(gguf_cursor_t *c, uint32_t *out) { return rd_bytes(c, out, 4u); }
-static int rd_u64(gguf_cursor_t *c, uint64_t *out) { return rd_bytes(c, out, 8u); }
-static int rd_f32(gguf_cursor_t *c, float *out)    { return rd_bytes(c, out, 4u); }
-
-static int rd_str(gguf_cursor_t *c, char *out, size_t cap) {
-    uint64_t len = 0;
-    if (!rd_u64(c, &len) || c->pos + (size_t)len > c->size) return 0;
-    size_t copy = ((size_t)len < cap - 1u) ? (size_t)len : (cap - 1u);
-    if (out && cap > 0u) {
-        memcpy(out, c->base + c->pos, copy);
-        out[copy] = '\0';
-    }
-    c->pos += (size_t)len;
-    return 1;
-}
-
-static size_t gguf_scalar_size(uint32_t vtype) {
-    switch (vtype) {
-        case GGUF_TYPE_UINT8:
-        case GGUF_TYPE_INT8:
-        case GGUF_TYPE_BOOL:    return 1u;
-        case GGUF_TYPE_UINT16:
-        case GGUF_TYPE_INT16:   return 2u;
-        case GGUF_TYPE_UINT32:
-        case GGUF_TYPE_INT32:
-        case GGUF_TYPE_FLOAT32: return 4u;
-        case GGUF_TYPE_UINT64:
-        case GGUF_TYPE_INT64:
-        case GGUF_TYPE_FLOAT64: return 8u;
-        default:                return 0u;
-    }
-}
-
-static int skip_gguf_value(gguf_cursor_t *c, uint32_t vtype) {
-    if (vtype == GGUF_TYPE_STRING) {
-        uint64_t len = 0;
-        if (!rd_u64(c, &len) || c->pos + (size_t)len > c->size) return 0;
-        c->pos += (size_t)len;
-        return 1;
-    }
-    if (vtype == GGUF_TYPE_ARRAY) {
-        uint32_t elem_type = 0;
-        uint64_t count = 0;
-        if (!rd_u32(c, &elem_type) || !rd_u64(c, &count)) return 0;
-        size_t ssz = gguf_scalar_size(elem_type);
-        if (ssz > 0u) {
-            if (count > (c->size - c->pos) / ssz) return 0;
-            c->pos += (size_t)count * ssz;
-            return 1;
-        }
-        for (uint64_t i = 0; i < count; ++i) {
-            if (!skip_gguf_value(c, elem_type)) return 0;
-        }
-        return 1;
-    }
-    size_t sz = gguf_scalar_size(vtype);
-    if (sz == 0u || c->pos + sz > c->size) return 0;
-    c->pos += sz;
-    return 1;
-}
-
-static int rd_gguf_uint_scalar(gguf_cursor_t *c, uint32_t vtype, uint64_t *out) {
-    if (vtype == GGUF_TYPE_UINT32 || vtype == GGUF_TYPE_INT32) {
-        uint32_t v = 0;
-        if (!rd_u32(c, &v)) return 0;
-        *out = (uint64_t)v;
-        return 1;
-    }
-    if (vtype == GGUF_TYPE_UINT64 || vtype == GGUF_TYPE_INT64) return rd_u64(c, out);
-    if (vtype == GGUF_TYPE_UINT16 || vtype == GGUF_TYPE_INT16) {
-        uint16_t v = 0;
-        if (!rd_bytes(c, &v, 2u)) return 0;
-        *out = (uint64_t)v;
-        return 1;
-    }
-    if (vtype == GGUF_TYPE_UINT8 || vtype == GGUF_TYPE_INT8 || vtype == GGUF_TYPE_BOOL) {
-        uint8_t v = 0;
-        if (!rd_bytes(c, &v, 1u)) return 0;
-        *out = (uint64_t)v;
+static int rd_gguf_float_scalar(gguf_cursor_t *c, uint32_t vtype, float *out) {
+    if (vtype == GGUF_TYPE_FLOAT32) return rd_f32(c, out);
+    if (vtype == GGUF_TYPE_FLOAT64) {
+        double d = 0.0;
+        if (!rd_bytes(c, &d, 8u)) return 0;
+        *out = (float)d;
         return 1;
     }
     return 0;
 }
 
-static int ggml_type_to_kont_dtype(uint32_t ggml_t, kont_dtype_t *out) {
-    switch (ggml_t) {
-        case GGML_TYPE_F32:      *out = KONT_DTYPE_F32;      return 1;
-        case GGML_TYPE_F16:      *out = KONT_DTYPE_F16;      return 1;
-        case GGML_TYPE_Q4_0:     *out = KONT_DTYPE_Q4_0;     return 1;
-        case GGML_TYPE_Q8_0:     *out = KONT_DTYPE_Q8_0;     return 1;
-        case GGML_TYPE_Q4_K:     *out = KONT_DTYPE_Q4_K_M;   return 1;
-        case GGML_TYPE_Q6_K:     *out = KONT_DTYPE_Q6_K;     return 1;
-        case GGML_TYPE_BF16:     *out = KONT_DTYPE_BF16;     return 1;
-        case GGML_TYPE_FP8_E4M3: *out = KONT_DTYPE_FP8_E4M3; return 1;
-        default:                 return 0;
-    }
-}
-
-static int kont_dtype_to_ggml_type(kont_dtype_t dt, uint32_t *out) {
-    switch (dt) {
-        case KONT_DTYPE_F32:      *out = GGML_TYPE_F32;      return 1;
-        case KONT_DTYPE_F16:      *out = GGML_TYPE_F16;      return 1;
-        case KONT_DTYPE_Q4_0:     *out = GGML_TYPE_Q4_0;     return 1;
-        case KONT_DTYPE_Q8_0:     *out = GGML_TYPE_Q8_0;     return 1;
-        case KONT_DTYPE_Q4_K_M:   *out = GGML_TYPE_Q4_K;     return 1;
-        case KONT_DTYPE_Q6_K:     *out = GGML_TYPE_Q6_K;     return 1;
-        case KONT_DTYPE_BF16:     *out = GGML_TYPE_BF16;     return 1;
-        case KONT_DTYPE_FP8_E4M3: *out = GGML_TYPE_FP8_E4M3; return 1;
-        default:                  return 0;
-    }
-}
-
-typedef struct {
-    char         name[128];
-    uint32_t     n_dims;
-    uint64_t     dims[4];
-    uint32_t     ggml_type;
-    kont_dtype_t kont_dtype;
-    uint64_t     offset;
-} gguf_tensor_desc_t;
-
-static const gguf_tensor_desc_t *find_gguf_tensor(const gguf_tensor_desc_t *ts, uint64_t n, const char *name) {
-    for (uint64_t i = 0; i < n; ++i) {
-        if (strcmp(ts[i].name, name) == 0) return &ts[i];
-    }
-    return NULL;
-}
-
-static int load_gguf_vec_f32(float *dst, uint32_t count, const gguf_tensor_desc_t *td,
-                             const uint8_t *data_base, size_t data_size) {
-    if (!dst || !td) return 0;
-    if (td->offset >= data_size) return 0;
-    const uint8_t *src = data_base + td->offset;
-    size_t rem = data_size - (size_t)td->offset;
-    if (td->kont_dtype == KONT_DTYPE_F32) {
-        if (rem < (size_t)count * 4u) return 0;
-        memcpy(dst, src, (size_t)count * 4u);
-        return 1;
-    }
-    if (td->kont_dtype == KONT_DTYPE_F16) {
-        if (rem < (size_t)count * 2u) return 0;
-        const uint16_t *h = (const uint16_t *)src;
-        for (uint32_t i = 0; i < count; ++i) dst[i] = kont_f16_to_f32(h[i]);
-        return 1;
-    }
-    if (td->kont_dtype == KONT_DTYPE_BF16) {
-        if (rem < (size_t)count * 2u) return 0;
-        const uint16_t *b = (const uint16_t *)src;
-        for (uint32_t i = 0; i < count; ++i) dst[i] = kont_bf16_to_f32(b[i]);
-        return 1;
-    }
-    return 0;
-}
-
-/* Convert standard GGML interleaved Q4_0 (18B/32: f16 d + 16B lo/hi nibbles) into
- * Kontinuum's 16B-aligned split-SoA Q4_0 layout for Metal 5-tile 0-ULP GEMM. */
-static uint8_t *unpack_ggml_q4_0_to_soa(const uint8_t *src, size_t avail, uint32_t rows, uint32_t cols) {
-    if ((cols & 31u) != 0u) return NULL;
-    uint32_t nb = cols / 32u;
-    size_t need = (size_t)rows * nb * 18u;
-    if (avail < need) return NULL;
-    size_t out_bytes = kont_q4_matrix_bytes(rows, cols);
-    uint8_t *dst = kont_alloc_aligned_u8(out_bytes);
-    if (!dst) return NULL;
-    size_t qs_off = kont_q4_qs_bytes(rows, cols);
-    uint32_t *qs_u32 = (uint32_t *)dst;
-    uint16_t *scales = (uint16_t *)(dst + qs_off);
-
-    for (uint32_t r = 0; r < rows; ++r) {
-        for (uint32_t b = 0; b < nb; ++b) {
-            const uint8_t *blk = src + ((size_t)r * nb + b) * 18u;
-            uint16_t d16 = 0;
-            memcpy(&d16, blk, 2u);
-            scales[(size_t)r * nb + b] = d16;
-            const uint8_t *q = blk + 2u;
-            uint8_t nibs[32];
-            for (uint32_t i = 0; i < 16u; ++i) {
-                nibs[i]       = q[i] & 0xFu;
-                nibs[i + 16u] = q[i] >> 4u;
-            }
-            uint32_t *out4 = qs_u32 + ((size_t)r * nb + b) * 4u;
-            for (uint32_t w = 0; w < 4u; ++w) {
-                uint32_t packed = 0u;
-                for (uint32_t j = 0; j < 8u; ++j) {
-                    packed |= ((uint32_t)(nibs[w * 8u + j] & 0xFu)) << (j * 4u);
-                }
-                out4[w] = packed;
-            }
+/* Table-driven GGUF tensor resolver backed by Scheme POO `kont_weight_binding_table_t`.
+ * Walks all priority-ordered bindings & aliases for `(role_id, lmask)` using CBMC-verified
+ * `kont_weight_binding_format2` (zero hardcoded tensor name ladders). */
+static const gguf_tensor_desc_t *gguf_resolve_role(const kont_weight_binding_table_t *wb,
+                                                   uint16_t role_id,
+                                                   uint32_t lmask,
+                                                   uint32_t layer_idx,
+                                                   const gguf_tensor_desc_t *ts,
+                                                   uint64_t tensor_count) {
+    char tname[128];
+    for (uint32_t k = 0u; ; ++k) {
+        const kont_weight_binding_entry_t *e =
+            kont_weight_binding_nth_match(wb, role_id, lmask, 0, k);
+        if (!e) return NULL;
+        if (!kont_weight_binding_format2(e->gguf_pat, layer_idx, 0u, tname, sizeof(tname))) {
+            continue;
         }
+        const gguf_tensor_desc_t *td = find_gguf_tensor(ts, tensor_count, tname);
+        if (td) return td;
     }
-    return dst;
-}
-
-/* Bind one 2D matrix from zero-copy GGUF mmap into `kont_weight_tensor_t` (and
- * optionally populate legacy typed pointers if uniformly F32/F16/Q4_0). */
-static int bind_gguf_matrix(kont_weight_tensor_t *wt, const gguf_tensor_desc_t *td,
-                            uint32_t rows, uint32_t cols,
-                            const uint8_t *data_base, size_t data_size) {
-    if (!wt || !td || td->offset >= data_size) return 0;
-    const uint8_t *src = data_base + td->offset;
-    size_t rem = data_size - (size_t)td->offset;
-    if (td->kont_dtype == KONT_DTYPE_Q4_0) {
-        uint8_t *soa = unpack_ggml_q4_0_to_soa(src, rem, rows, cols);
-        if (!soa) return 0;
-        wt->data     = soa;
-        wt->byte_len = kont_q4_matrix_bytes(rows, cols);
-        wt->rows     = rows;
-        wt->cols     = cols;
-        wt->dtype    = KONT_DTYPE_Q4_0;
-        wt->owned    = 1u;
-        return 1;
-    }
-    size_t need = kont_dtype_matrix_bytes(td->kont_dtype, rows, cols);
-    if (need == 0u || rem < need) return 0;
-    /* True zero-copy view directly into POSIX mmap! */
-    wt->data     = src;
-    wt->byte_len = need;
-    wt->rows     = rows;
-    wt->cols     = cols;
-    wt->dtype    = td->kont_dtype;
-    wt->owned    = 0u;
-    return 1;
 }
 
 static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opts_t *opts) {
@@ -300,13 +73,28 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
     if (!rd_u32(&cur, &magic) || magic != KONT_GGUF_MAGIC ||
         !rd_u32(&cur, &version) || (version != 2u && version != 3u) ||
         !rd_u64(&cur, &tensor_count) || !rd_u64(&cur, &kv_count) ||
-        tensor_count == 0u || tensor_count > 65536u) {
+        tensor_count == 0u || tensor_count > KONT_GGUF_MAX_TENSOR_COUNT ||
+        kv_count > KONT_GGUF_MAX_KV_COUNT) {
         munmap(mapped, file_size);
         return NULL;
     }
 
     char arch[32] = "llama";
+    char gname[128] = "";
     uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0;
+    uint32_t mla_kv_lora_rank = 0, mla_qk_nope_dim = 0, mla_qk_rope_dim = 0, mla_sparse_topk = 0;
+    uint32_t ssm_n_heads = 0, ssm_n_k_heads = 0, ssm_head_k_dim = 0, ssm_head_v_dim = 0, ssm_conv_kernel = 0;
+    uint32_t ssm_inner_size = 0, full_attn_interval = 0, explicit_head_dim = 0, rope_dim = 0;
+    uint32_t sliding_window = 0, global_head_dim = 0, attn_k_eq_v = 0, swa_pattern = 0, global_rope_dim = 0;
+    uint32_t ffn_act_kind = KONT_ACT_SWIGLU;
+    int      has_k_eq_v = 0, has_ffn_act = 0;
+    float    global_rope_theta = 0.0f, embed_scale = 0.0f, attn_logit_softcap = 0.0f, final_logit_softcap = 0.0f;
+    char    *ssm_layer_kinds_str = NULL;
+    gguf_prism_hadamard_meta_t hadamard_meta;
+    memset(&hadamard_meta, 0, sizeof(hadamard_meta));
+    uint32_t n_routed_experts = 0, n_experts_per_tok = 0, moe_ffn_dim = 0, shared_ffn_dim = 0, moe_routing_kind = 0;
+    int      has_rope_neox = 0;
+    uint32_t rope_neox_val = 0;
     uint32_t alignment = 32u;
     float rms_eps = 1e-6f, rope_theta = 10000.0f;
 
@@ -318,13 +106,31 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
             return NULL;
         }
         if (strcmp(key, "general.architecture") == 0 && vtype == GGUF_TYPE_STRING) {
-            if (!rd_str(&cur, arch, sizeof(arch))) { munmap(mapped, file_size); return NULL; }
+            if (!rd_str(&cur, arch, sizeof(arch))) {
+                gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str);
+                munmap(mapped, file_size); return NULL;
+            }
+            if (strcmp(arch, "qwen4moe") == 0 || strcmp(arch, "qwen4_moe") == 0) {
+                gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str);
+                munmap(mapped, file_size);
+                return kont_gguf_load_qwen4_moe(path, opts);
+            }
+            continue;
+        }
+        if (strcmp(key, "general.name") == 0 && vtype == GGUF_TYPE_STRING) {
+            if (!rd_str(&cur, gname, sizeof(gname))) { munmap(mapped, file_size); return NULL; }
             continue;
         }
         if (strcmp(key, "general.alignment") == 0) {
             uint64_t v = 32u;
-            if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
-            if (v >= 1u && v <= 4096u) alignment = (uint32_t)v;
+            if (!rd_gguf_uint_scalar(&cur, vtype, &v) ||
+                v == 0u || v > 4096u || (v & (v - 1u)) != 0u) {
+                gguf_prism_meta_free(&hadamard_meta);
+                free(ssm_layer_kinds_str);
+                munmap(mapped, file_size);
+                return NULL;
+            }
+            alignment = (uint32_t)v;
             continue;
         }
         if (strcmp(key, "tokenizer.ggml.tokens") == 0 && vtype == GGUF_TYPE_ARRAY) {
@@ -371,47 +177,339 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
                 if (!rd_f32(&cur, &rope_theta)) { munmap(mapped, file_size); return NULL; }
                 continue;
             }
+            if (strcmp(suf, "rope.neox") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                has_rope_neox = 1; rope_neox_val = v ? 1u : 0u; continue;
+            }
+            if (strcmp(suf, "attention.kv_lora_rank") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                mla_kv_lora_rank = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.qk_nope_head_dim") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                mla_qk_nope_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.qk_rope_head_dim") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                mla_qk_rope_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.sparse_topk_blocks") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                mla_sparse_topk = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "expert_count") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                n_routed_experts = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "expert_used_count") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                n_experts_per_tok = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "expert_feed_forward_length") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                moe_ffn_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "expert_shared_feed_forward_length") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { munmap(mapped, file_size); return NULL; }
+                shared_ffn_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "expert_routing_kind") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                moe_routing_kind = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.head_count") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_n_heads = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.head_k_dim") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_head_k_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.head_v_dim") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_head_v_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.conv_kernel") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_conv_kernel = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.layer_kinds") == 0 && vtype == GGUF_TYPE_STRING) {
+                free(ssm_layer_kinds_str);
+                ssm_layer_kinds_str = rd_str_alloc(&cur);
+                if (!ssm_layer_kinds_str) { gguf_prism_meta_free(&hadamard_meta); munmap(mapped, file_size); return NULL; }
+                continue;
+            }
+            if (strcmp(suf, "attention.key_length") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                explicit_head_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "rope.dimension_count") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                rope_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "full_attention_interval") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                full_attn_interval = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.group_count") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_n_k_heads = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.time_step_rank") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                if (ssm_n_heads == 0u) ssm_n_heads = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.state_size") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                if (ssm_head_k_dim == 0u) ssm_head_k_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ssm.inner_size") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                ssm_inner_size = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.sliding_window") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                sliding_window = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.global_head_dim") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                global_head_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "attention.k_eq_v") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                has_k_eq_v = 1; attn_k_eq_v = v ? 1u : 0u; continue;
+            }
+            if (strcmp(suf, "attention.sliding_window_pattern") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                swa_pattern = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "rope.freq_base_global") == 0) {
+                float v = 0.0f; if (!rd_gguf_float_scalar(&cur, vtype, &v) || !isfinite(v) || v < 0.0f) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                global_rope_theta = v; continue;
+            }
+            if (strcmp(suf, "rope.dimension_count_global") == 0) {
+                uint64_t v = 0; if (!rd_gguf_uint_scalar(&cur, vtype, &v)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                global_rope_dim = (uint32_t)v; continue;
+            }
+            if (strcmp(suf, "ffn.activation") == 0 && vtype == GGUF_TYPE_STRING) {
+                char act[32] = "";
+                if (!rd_str(&cur, act, sizeof(act))) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                if (strcmp(act, "gelu") == 0 || strcmp(act, "geglu") == 0 || strcmp(act, "gelu_pytorch_tanh") == 0) {
+                    has_ffn_act = 1; ffn_act_kind = KONT_ACT_GEGLU_TANH;
+                } else if (strcmp(act, "silu") == 0 || strcmp(act, "swiglu") == 0) {
+                    has_ffn_act = 1; ffn_act_kind = KONT_ACT_SWIGLU;
+                }
+                continue;
+            }
+            if (strcmp(suf, "embedding_scale") == 0) {
+                float v = 0.0f; if (!rd_gguf_float_scalar(&cur, vtype, &v) || !isfinite(v) || v < 0.0f) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                embed_scale = v; continue;
+            }
+            if (strcmp(suf, "attn_logit_softcapping") == 0) {
+                float v = 0.0f; if (!rd_gguf_float_scalar(&cur, vtype, &v) || !isfinite(v) || v < 0.0f) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                attn_logit_softcap = v; continue;
+            }
+            if (strcmp(suf, "final_logit_softcapping") == 0) {
+                float v = 0.0f; if (!rd_gguf_float_scalar(&cur, vtype, &v) || !isfinite(v) || v < 0.0f) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+                final_logit_softcap = v; continue;
+            }
         }
-        if (!skip_gguf_value(&cur, vtype)) { munmap(mapped, file_size); return NULL; }
+        int hm_rc = gguf_try_parse_prism_hadamard_kv(&cur, key, vtype, &hadamard_meta);
+        if (hm_rc < 0) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
+        if (hm_rc > 0) continue;
+        if (!skip_gguf_value(&cur, vtype)) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
     }
 
     gguf_tensor_desc_t *ts = (gguf_tensor_desc_t *)calloc((size_t)tensor_count, sizeof(gguf_tensor_desc_t));
-    if (!ts) { munmap(mapped, file_size); return NULL; }
+    if (!ts) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); munmap(mapped, file_size); return NULL; }
     for (uint64_t i = 0; i < tensor_count; ++i) {
         if (!rd_str(&cur, ts[i].name, sizeof(ts[i].name)) ||
             !rd_u32(&cur, &ts[i].n_dims) || ts[i].n_dims == 0u || ts[i].n_dims > 4u) {
-            free(ts); munmap(mapped, file_size); return NULL;
+            gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
         }
         for (uint32_t d = 0; d < ts[i].n_dims; ++d) {
-            if (!rd_u64(&cur, &ts[i].dims[d])) { free(ts); munmap(mapped, file_size); return NULL; }
+            if (!rd_u64(&cur, &ts[i].dims[d])) {
+                gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+            }
         }
         if (!rd_u32(&cur, &ts[i].ggml_type) || !rd_u64(&cur, &ts[i].offset) ||
             !ggml_type_to_kont_dtype(ts[i].ggml_type, &ts[i].kont_dtype)) {
-            free(ts); munmap(mapped, file_size); return NULL;
+            gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
         }
     }
 
-    size_t data_off = (cur.pos + (size_t)alignment - 1u) & ~((size_t)alignment - 1u);
-    if (data_off > file_size) { free(ts); munmap(mapped, file_size); return NULL; }
+    size_t data_off = 0u;
+    if (!kont_gguf_align_data_offset(cur.pos, (uint64_t)alignment, file_size, &data_off)) {
+        gguf_prism_meta_free(&hadamard_meta);
+        free(ssm_layer_kinds_str);
+        free(ts);
+        munmap(mapped, file_size);
+        return NULL;
+    }
     const uint8_t *data_base = (const uint8_t *)mapped + data_off;
     size_t data_size = file_size - data_off;
 
-    const gguf_tensor_desc_t *td_emb = find_gguf_tensor(ts, tensor_count, "token_embd.weight");
+    const kont_weight_binding_table_t *wb = kont_weight_binding_active_get();
+    const uint32_t wmf = wb ? wb->meta_flags : 0u;
+
+    const gguf_tensor_desc_t *td_emb = gguf_resolve_role(wb, KONT_WROLE_TOK_EMBED, KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
     if (vocab_size == 0u && td_emb && td_emb->n_dims >= 2u) vocab_size = (uint32_t)td_emb->dims[1];
     if (n_kv_heads == 0u) n_kv_heads = n_heads;
 
-    kont_model_t *m = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
-                                             ffn_dim, vocab_size, opts->tokens_per_block);
-    if (!m) { free(ts); munmap(mapped, file_size); return NULL; }
-    m->mmap_base  = mapped;
-    m->mmap_size  = file_size;
-    m->rms_eps    = rms_eps;
-    m->rope_theta = rope_theta;
-    m->rope_neox  = (strcmp(arch, "qwen2") == 0 || strcmp(arch, "qwen3") == 0) ? 1u : 0u;
-    snprintf(m->arch_name, sizeof(m->arch_name), "%s", arch);
+    if (ssm_n_heads > 0u && ssm_head_v_dim == 0u && ssm_inner_size > 0u && (ssm_inner_size % ssm_n_heads) == 0u) {
+        ssm_head_v_dim = ssm_inner_size / ssm_n_heads;
+    }
+    if (ssm_n_heads > 0u && !ssm_layer_kinds_str && full_attn_interval > 0u && n_layers > 0u) {
+        ssm_layer_kinds_str = (char *)malloc((size_t)n_layers + 1u);
+        if (ssm_layer_kinds_str) {
+            for (uint32_t l = 0u; l < n_layers; ++l) {
+                ssm_layer_kinds_str[l] = (((l + 1u) % full_attn_interval) == 0u) ? 'A' : 'S';
+            }
+            ssm_layer_kinds_str[n_layers] = '\0';
+        }
+    }
 
-    const gguf_tensor_desc_t *td_norm = find_gguf_tensor(ts, tensor_count, "output_norm.weight");
-    const gguf_tensor_desc_t *td_out  = find_gguf_tensor(ts, tensor_count, "output.weight");
+    const int is_mla = (mla_kv_lora_rank > 0u);
+    const int is_ssm = (ssm_n_heads > 0u);
+    const int is_moe = (n_routed_experts > 0u);
+    const int is_qwen35 = (strcmp(arch, "qwen35") == 0);
+    /* Fail-closed metadata soundness checks (Lean Thms 99 & 111; Quint Specs #28 & #31) */
+    if (is_mla && is_ssm) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL; }
+    if (mla_sparse_topk == 1u) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL; }
+    if (is_mla && (mla_qk_nope_dim == 0u || mla_qk_rope_dim == 0u || (mla_qk_rope_dim % 2u) != 0u)) {
+        gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+    }
+    if (is_ssm && (ssm_head_k_dim == 0u || ssm_head_v_dim == 0u || ssm_conv_kernel < 2u ||
+                   !ssm_layer_kinds_str || strlen(ssm_layer_kinds_str) != (size_t)n_layers)) {
+        gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+    }
+    if (is_moe && (n_experts_per_tok == 0u || n_experts_per_tok > n_routed_experts ||
+                   moe_ffn_dim == 0u || moe_routing_kind > (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS)) {
+        gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+    }
+    if (global_head_dim > 512u || (global_head_dim > 0u && (global_head_dim & 31u) != 0u)) {
+        gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+    }
+    if (global_rope_dim > 0u) {
+        uint32_t eff_ghd = (global_head_dim > 0u) ? global_head_dim
+            : (explicit_head_dim > 0u ? explicit_head_dim : (n_heads > 0u ? hidden_dim / n_heads : 0u));
+        if ((global_rope_dim & 1u) != 0u || global_rope_dim > eff_ghd) {
+            gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+        }
+    }
+    if (!has_ffn_act && (wmf & KONT_WBT_META_FFN_GEGLU)) ffn_act_kind = KONT_ACT_GEGLU_TANH;
+    if (!has_k_eq_v  && (wmf & KONT_WBT_META_ATTN_K_EQ_V)) attn_k_eq_v = 1u;
+    if (embed_scale == 0.0f && (wmf & KONT_WBT_META_EMBED_SQRT_H) && hidden_dim > 0u) {
+        embed_scale = sqrtf((float)hidden_dim);
+    }
+    if (ffn_dim == 0u && is_moe) ffn_dim = moe_ffn_dim;
+
+    kont_model_t *m = kont_alloc_empty_model_ex(n_layers, hidden_dim, n_heads, n_kv_heads,
+                                                explicit_head_dim,
+                                                ffn_dim, vocab_size, opts->tokens_per_block);
+    if (!m) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL; }
+    m->mmap_base   = mapped;
+    m->mmap_size   = file_size;
+    if (path && path[0]) {
+        size_t plen = strlen(path) + 1u;
+        m->source_path = (char *)malloc(plen);
+        if (m->source_path) memcpy(m->source_path, path, plen);
+    }
+    m->rms_eps             = rms_eps;
+    m->rope_theta          = rope_theta;
+    m->rope_dim            = rope_dim;
+    m->ffn_act_kind        = ffn_act_kind;
+    m->sliding_window      = sliding_window;
+    m->global_head_dim     = global_head_dim;
+    m->attention_k_eq_v    = attn_k_eq_v ? 1u : 0u;
+    m->global_rope_theta   = global_rope_theta;
+    m->global_rope_dim     = global_rope_dim;
+    m->embed_scale         = embed_scale;
+    m->attn_logit_softcap  = attn_logit_softcap;
+    m->final_logit_softcap = final_logit_softcap;
+    if (!is_ssm && !is_mla && (sliding_window > 0u || global_head_dim > 0u || attn_k_eq_v > 0u)) {
+        m->layer_attn_flags = (uint8_t *)calloc(n_layers, sizeof(uint8_t));
+        if (!m->layer_attn_flags) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); kont_model_destroy(m); return NULL; }
+        const uint32_t g_per = (swa_pattern > 0u) ? swa_pattern : full_attn_interval;
+        for (uint32_t l = 0u; l < n_layers; ++l) {
+            uint8_t f = 0u;
+            if (g_per > 0u) {
+                if (((l + 1u) % g_per) == 0u) {
+                    if (global_head_dim > 0u) f |= (uint8_t)KONT_ALAYER_GLOBAL;
+                    if (attn_k_eq_v)          f |= (uint8_t)KONT_ALAYER_K_EQ_V;
+                } else if (sliding_window > 0u) {
+                    f |= (uint8_t)KONT_ALAYER_SWA;
+                }
+            } else {
+                if (sliding_window > 0u)  f |= (uint8_t)KONT_ALAYER_SWA;
+                if (global_head_dim > 0u) f |= (uint8_t)KONT_ALAYER_GLOBAL;
+                if (attn_k_eq_v)          f |= (uint8_t)KONT_ALAYER_K_EQ_V;
+            }
+            m->layer_attn_flags[l] = f;
+        }
+    }
+    m->rope_neox  = has_rope_neox
+        ? rope_neox_val
+        : ((wmf & KONT_WBT_META_EXPLICIT_ROPE)
+               ? ((wmf & KONT_WBT_META_ROPE_NEOX) ? 1u : 0u)
+               : ((strcmp(arch, "qwen2") == 0 || strcmp(arch, "qwen3") == 0 || strcmp(arch, "qwen3next") == 0 || is_qwen35) ? 1u : 0u));
+    snprintf(m->arch_name, sizeof(m->arch_name), "%s", arch);
+    if (gname[0] != '\0') {
+        snprintf(m->model_name, sizeof(m->model_name), "%s", gname);
+    } else {
+        snprintf(m->model_name, sizeof(m->model_name), "%s-%uL-%ud", arch, n_layers, hidden_dim);
+    }
+    if (is_mla) {
+        m->state_kind             = (uint32_t)KONT_STATE_MLA_LATENT;
+        m->mla_kv_lora_rank       = mla_kv_lora_rank;
+        m->mla_qk_nope_dim        = mla_qk_nope_dim;
+        m->mla_qk_rope_dim        = mla_qk_rope_dim;
+        m->mla_v_head_dim         = hidden_dim / n_heads;
+        m->mla_latent_dim         = mla_kv_lora_rank + mla_qk_rope_dim;
+        m->mla_sparse_topk_blocks = mla_sparse_topk;
+    }
+    if (is_ssm) {
+        m->state_kind           = (uint32_t)KONT_STATE_SSM_SNAPSHOT;
+        m->ssm_n_heads          = ssm_n_heads;
+        m->ssm_n_k_heads        = (ssm_n_k_heads > 0u) ? ssm_n_k_heads : ssm_n_heads;
+        m->ssm_head_k_dim       = ssm_head_k_dim;
+        m->ssm_head_v_dim       = ssm_head_v_dim;
+        m->ssm_conv_kernel      = ssm_conv_kernel;
+        m->ssm_q_scale_inv_sqrt = (wmf & KONT_WBT_META_EXPLICIT_SSM_QS)
+            ? ((wmf & KONT_WBT_META_SSM_Q_INV_SQRT) ? 1u : 0u)
+            : (is_qwen35 ? 1u : 0u);
+        m->layer_kinds     = (uint8_t *)calloc(n_layers, sizeof(uint8_t));
+        uint32_t n_ssm_chk = 0u;
+        int sched_ok = (m->layer_kinds != NULL);
+        for (uint32_t l = 0u; sched_ok && l < n_layers; ++l) {
+            char c = ssm_layer_kinds_str[l];
+            if (c == 'S' || c == 's') {
+                m->layer_kinds[l] = (uint8_t)KONT_LAYER_DELTANET_SSM;
+                n_ssm_chk++;
+            } else if (c == 'A' || c == 'a') {
+                m->layer_kinds[l] = (uint8_t)KONT_LAYER_ATTN_GQA;
+            } else {
+                sched_ok = 0;
+            }
+        }
+        free(ssm_layer_kinds_str);
+        ssm_layer_kinds_str = NULL;
+        if (!sched_ok || n_ssm_chk == 0u) {
+            free(ts); kont_model_destroy(m); return NULL;
+        }
+    }
+    free(ssm_layer_kinds_str);
+    if (is_moe) {
+        m->n_routed_experts   = n_routed_experts;
+        m->n_experts_per_tok  = n_experts_per_tok;
+        m->moe_ffn_dim        = moe_ffn_dim;
+        m->shared_ffn_dim     = shared_ffn_dim;
+        m->moe_norm_topk_prob = 1u;
+        m->moe_routing_kind   = moe_routing_kind;
+    }
+
+    const gguf_tensor_desc_t *td_norm = gguf_resolve_role(wb, KONT_WROLE_RMS_FINAL, KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
+    const gguf_tensor_desc_t *td_out  = gguf_resolve_role(wb, KONT_WROLE_LM_HEAD,   KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
     m->rms_final = kont_alloc_aligned_f32(hidden_dim);
 
     int ok = (td_emb && td_norm && m->rms_final &&
@@ -429,382 +527,215 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
     }
 
     kont_dtype_t primary_dtype = KONT_DTYPE_F16;
-    char tname[128];
+    const uint32_t q_hd     = mla_qk_nope_dim + mla_qk_rope_dim;
+    const uint32_t ssm_nk   = kont_model_ssm_n_k_heads(m);
+    const uint32_t ssm_dk   = ssm_nk * ssm_head_k_dim;
+    const uint32_t ssm_dv   = ssm_n_heads * ssm_head_v_dim;
+    const uint32_t ssm_dqkv = 2u * ssm_dk + ssm_dv;
     for (uint32_t l = 0; ok && l < n_layers; ++l) {
         kont_layer_weights_t *lw = &m->layers[l];
+        const int is_ssm_layer = (is_ssm && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+        const uint32_t lmask = (is_ssm_layer ? KONT_WLMASK_SSM : (is_mla ? KONT_WLMASK_MLA : KONT_WLMASK_GQA))
+                             | (is_moe ? KONT_WLMASK_MOE : KONT_WLMASK_DENSE_FFN);
+        const uint32_t hd_l     = kont_model_layer_head_dim(m, l);
+        const uint32_t q_dim_l  = kont_model_layer_q_dim(m, l);
+        const uint32_t kv_dim_l = kont_model_layer_kv_dim(m, l);
+        const uint32_t k_eq_v_l = kont_model_layer_k_eq_v(m, l);
         lw->rms_att = kont_alloc_aligned_f32(hidden_dim);
         lw->rms_ffn = kont_alloc_aligned_f32(hidden_dim);
         if (!lw->rms_att || !lw->rms_ffn) { ok = 0; break; }
 
-        snprintf(tname, sizeof(tname), "blk.%u.attn_norm.weight", l);
-        if (!load_gguf_vec_f32(lw->rms_att, hidden_dim, find_gguf_tensor(ts, tensor_count, tname), data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.ffn_norm.weight", l);
-        if (!load_gguf_vec_f32(lw->rms_ffn, hidden_dim, find_gguf_tensor(ts, tensor_count, tname), data_base, data_size)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "blk.%u.attn_q.weight", l);
-        const gguf_tensor_desc_t *tq = find_gguf_tensor(ts, tensor_count, tname);
-        if (!bind_gguf_matrix(&lw->wt_q, tq, hidden_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        if (l == 0u) primary_dtype = lw->wt_q.dtype;
-
-        snprintf(tname, sizeof(tname), "blk.%u.attn_k.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_k, find_gguf_tensor(ts, tensor_count, tname), m->kv_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.attn_v.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_v, find_gguf_tensor(ts, tensor_count, tname), m->kv_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.attn_output.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_o, find_gguf_tensor(ts, tensor_count, tname), hidden_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.ffn_gate.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_gate, find_gguf_tensor(ts, tensor_count, tname), ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.ffn_up.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_up, find_gguf_tensor(ts, tensor_count, tname), ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "blk.%u.ffn_down.weight", l);
-        if (!bind_gguf_matrix(&lw->wt_down, find_gguf_tensor(ts, tensor_count, tname), hidden_dim, ffn_dim, data_base, data_size)) { ok = 0; break; }
-
-        /* Optional Qwen2 QKV bias */
-        snprintf(tname, sizeof(tname), "blk.%u.attn_q.bias", l);
-        const gguf_tensor_desc_t *tbq = find_gguf_tensor(ts, tensor_count, tname);
-        if (tbq) {
-            m->has_qkv_bias = 1u;
-            lw->bq = kont_alloc_aligned_f32(hidden_dim);
-            lw->bk = kont_alloc_aligned_f32(m->kv_dim);
-            lw->bv = kont_alloc_aligned_f32(m->kv_dim);
-            snprintf(tname, sizeof(tname), "blk.%u.attn_k.bias", l);
-            const gguf_tensor_desc_t *tbk = find_gguf_tensor(ts, tensor_count, tname);
-            snprintf(tname, sizeof(tname), "blk.%u.attn_v.bias", l);
-            const gguf_tensor_desc_t *tbv = find_gguf_tensor(ts, tensor_count, tname);
-            if (!lw->bq || !lw->bk || !lw->bv ||
-                !load_gguf_vec_f32(lw->bq, hidden_dim, tbq, data_base, data_size) ||
-                !load_gguf_vec_f32(lw->bk, m->kv_dim, tbk, data_base, data_size) ||
-                !load_gguf_vec_f32(lw->bv, m->kv_dim, tbv, data_base, data_size)) { ok = 0; break; }
+        if (!load_gguf_vec_f32(lw->rms_att, hidden_dim,
+                               gguf_resolve_role(wb, KONT_WROLE_RMS_ATT, lmask, l, ts, tensor_count),
+                               data_base, data_size)) { ok = 0; break; }
+        if (!load_gguf_vec_f32(lw->rms_ffn, hidden_dim,
+                               gguf_resolve_role(wb, KONT_WROLE_RMS_FFN, lmask, l, ts, tensor_count),
+                               data_base, data_size)) { ok = 0; break; }
+        const gguf_tensor_desc_t *td_pan = gguf_resolve_role(wb, KONT_WROLE_POST_ATTN_NORM, lmask, l, ts, tensor_count);
+        if (td_pan) {
+            lw->post_att_norm = kont_alloc_aligned_f32(hidden_dim);
+            if (!lw->post_att_norm || !load_gguf_vec_f32(lw->post_att_norm, hidden_dim, td_pan, data_base, data_size)) { ok = 0; break; }
         }
-        /* Optional Qwen3 QK-RMSNorm */
-        snprintf(tname, sizeof(tname), "blk.%u.attn_q_norm.weight", l);
-        const gguf_tensor_desc_t *tqn = find_gguf_tensor(ts, tensor_count, tname);
-        if (tqn) {
-            m->has_qk_norm = 1u;
-            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
-            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
-            snprintf(tname, sizeof(tname), "blk.%u.attn_k_norm.weight", l);
-            const gguf_tensor_desc_t *tkn = find_gguf_tensor(ts, tensor_count, tname);
-            if (!lw->q_norm || !lw->k_norm ||
-                !load_gguf_vec_f32(lw->q_norm, m->head_dim, tqn, data_base, data_size) ||
-                !load_gguf_vec_f32(lw->k_norm, m->head_dim, tkn, data_base, data_size)) { ok = 0; break; }
+        const gguf_tensor_desc_t *td_pfn = gguf_resolve_role(wb, KONT_WROLE_POST_FFN_NORM, lmask, l, ts, tensor_count);
+        if (td_pfn) {
+            lw->post_ffn_norm = kont_alloc_aligned_f32(hidden_dim);
+            if (!lw->post_ffn_norm || !load_gguf_vec_f32(lw->post_ffn_norm, hidden_dim, td_pfn, data_base, data_size)) { ok = 0; break; }
+        }
+        const gguf_tensor_desc_t *td_wo = gguf_resolve_role(
+            wb, is_ssm_layer ? KONT_WROLE_SSM_OUT : KONT_WROLE_ATTN_O, lmask, l, ts, tensor_count);
+        if (!bind_gguf_matrix(&lw->wt_o, td_wo, hidden_dim, is_ssm_layer ? ssm_dv : (is_mla ? hidden_dim : q_dim_l), data_base, data_size)) { ok = 0; break; }
+        if (l == 0u) primary_dtype = lw->wt_o.dtype;
+
+        if (is_ssm_layer) {
+            lw->ssm_conv_w = kont_alloc_aligned_f32((size_t)ssm_dqkv * ssm_conv_kernel);
+            lw->ssm_a_bias = kont_alloc_aligned_f32(ssm_n_heads);
+            lw->ssm_norm_w = kont_alloc_aligned_f32(ssm_head_v_dim);
+            if (!lw->ssm_conv_w || !lw->ssm_a_bias || !lw->ssm_norm_w) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_ssm_qkv, gguf_resolve_role(wb, KONT_WROLE_SSM_QKV, lmask, l, ts, tensor_count), ssm_dqkv, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_ssm_z,   gguf_resolve_role(wb, KONT_WROLE_SSM_Z,   lmask, l, ts, tensor_count), ssm_dv,   hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_ssm_a,   gguf_resolve_role(wb, KONT_WROLE_SSM_A,   lmask, l, ts, tensor_count), ssm_n_heads, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_ssm_b,   gguf_resolve_role(wb, KONT_WROLE_SSM_B,   lmask, l, ts, tensor_count), ssm_n_heads, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!load_gguf_vec_f32(lw->ssm_conv_w, ssm_dqkv * ssm_conv_kernel, gguf_resolve_role(wb, KONT_WROLE_SSM_CONV1D, lmask, l, ts, tensor_count), data_base, data_size)) { ok = 0; break; }
+            if (!load_gguf_vec_f32(lw->ssm_a_bias, ssm_n_heads, gguf_resolve_role(wb, KONT_WROLE_SSM_A_BIAS, lmask, l, ts, tensor_count), data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *td_as = gguf_resolve_role(wb, KONT_WROLE_SSM_A_SCALE, lmask, l, ts, tensor_count);
+            if (td_as) {
+                lw->ssm_a_scale = kont_alloc_aligned_f32(ssm_n_heads);
+                if (!lw->ssm_a_scale || !load_gguf_vec_f32(lw->ssm_a_scale, ssm_n_heads, td_as, data_base, data_size)) { ok = 0; break; }
+            }
+            if (!load_gguf_vec_f32(lw->ssm_norm_w, ssm_head_v_dim, gguf_resolve_role(wb, KONT_WROLE_SSM_NORM, lmask, l, ts, tensor_count), data_base, data_size)) { ok = 0; break; }
+        } else if (is_mla) {
+            lw->mla_kv_norm = kont_alloc_aligned_f32(mla_kv_lora_rank);
+            if (!lw->mla_kv_norm) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_mla_q,   gguf_resolve_role(wb, KONT_WROLE_MLA_Q,    lmask, l, ts, tensor_count), n_heads * q_hd,   hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_mla_dkv, gguf_resolve_role(wb, KONT_WROLE_MLA_KV_A, lmask, l, ts, tensor_count), mla_kv_lora_rank, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!load_gguf_vec_f32(lw->mla_kv_norm, mla_kv_lora_rank, gguf_resolve_role(wb, KONT_WROLE_MLA_KV_A_NORM, lmask, l, ts, tensor_count), data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_mla_kr,  gguf_resolve_role(wb, KONT_WROLE_MLA_K_ROPE, lmask, l, ts, tensor_count), mla_qk_rope_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *td_kb = gguf_resolve_role(wb, KONT_WROLE_MLA_K_B, lmask, l, ts, tensor_count);
+            const gguf_tensor_desc_t *td_vb = gguf_resolve_role(wb, KONT_WROLE_MLA_V_B, lmask, l, ts, tensor_count);
+            if (td_kb && td_vb) {
+                if (!bind_gguf_matrix(&lw->wt_mla_uk, td_kb, n_heads * mla_qk_nope_dim, mla_kv_lora_rank, data_base, data_size) ||
+                    !bind_gguf_matrix(&lw->wt_mla_uv, td_vb, n_heads * m->mla_v_head_dim, mla_kv_lora_rank, data_base, data_size)) {
+                    ok = 0; break;
+                }
+            } else {
+                const gguf_tensor_desc_t *td_kvb = gguf_resolve_role(wb, KONT_WROLE_MLA_KV_B_MERGED, lmask, l, ts, tensor_count);
+                if (!split_merged_kv_b_tensor(&lw->wt_mla_uk, &lw->wt_mla_uv, td_kvb,
+                                              n_heads, mla_qk_nope_dim, m->mla_v_head_dim,
+                                              mla_kv_lora_rank, data_base, data_size)) {
+                    ok = 0; break;
+                }
+            }
+        } else {
+            const gguf_tensor_desc_t *td_q = gguf_resolve_role(wb, KONT_WROLE_ATTN_Q, lmask, l, ts, tensor_count);
+            uint32_t q_rows = q_dim_l;
+            if ((wmf & KONT_WBT_META_FORCE_Q_GATE) ||
+                (td_q && td_q->n_dims == 2u && (uint32_t)td_q->dims[1] == 2u * q_dim_l)) {
+                q_rows = 2u * q_dim_l;
+                m->has_attn_q_gate = 1u;
+            }
+            if (!bind_gguf_matrix(&lw->wt_q, td_q, q_rows, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_k, gguf_resolve_role(wb, KONT_WROLE_ATTN_K, lmask, l, ts, tensor_count), kv_dim_l, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *td_v = gguf_resolve_role(wb, KONT_WROLE_ATTN_V, lmask, l, ts, tensor_count);
+            if (!k_eq_v_l || td_v) {
+                if (!bind_gguf_matrix(&lw->wt_v, td_v, kv_dim_l, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            }
+
+            /* Optional QKV bias */
+            const gguf_tensor_desc_t *tbq = gguf_resolve_role(wb, KONT_WROLE_ATTN_BQ, lmask, l, ts, tensor_count);
+            if (tbq) {
+                m->has_qkv_bias = 1u;
+                lw->bq = kont_alloc_aligned_f32(q_dim_l);
+                lw->bk = kont_alloc_aligned_f32(kv_dim_l);
+                lw->bv = kont_alloc_aligned_f32(kv_dim_l);
+                const gguf_tensor_desc_t *tbk = gguf_resolve_role(wb, KONT_WROLE_ATTN_BK, lmask, l, ts, tensor_count);
+                const gguf_tensor_desc_t *tbv = gguf_resolve_role(wb, KONT_WROLE_ATTN_BV, lmask, l, ts, tensor_count);
+                if (!lw->bq || !lw->bk || !lw->bv ||
+                    !load_gguf_vec_f32(lw->bq, q_dim_l, tbq, data_base, data_size) ||
+                    !load_gguf_vec_f32(lw->bk, kv_dim_l, tbk, data_base, data_size) ||
+                    ((!k_eq_v_l || tbv) && !load_gguf_vec_f32(lw->bv, kv_dim_l, tbv, data_base, data_size))) { ok = 0; break; }
+            }
+            /* Optional per-head QK-RMSNorm & V-RMSNorm */
+            const gguf_tensor_desc_t *tqn = gguf_resolve_role(wb, KONT_WROLE_ATTN_Q_NORM, lmask, l, ts, tensor_count);
+            if (tqn) {
+                m->has_qk_norm = 1u;
+                lw->q_norm = kont_alloc_aligned_f32(hd_l);
+                lw->k_norm = kont_alloc_aligned_f32(hd_l);
+                const gguf_tensor_desc_t *tkn = gguf_resolve_role(wb, KONT_WROLE_ATTN_K_NORM, lmask, l, ts, tensor_count);
+                if (!lw->q_norm || !lw->k_norm ||
+                    !load_gguf_vec_f32(lw->q_norm, hd_l, tqn, data_base, data_size) ||
+                    !load_gguf_vec_f32(lw->k_norm, hd_l, tkn, data_base, data_size)) { ok = 0; break; }
+            }
+            const gguf_tensor_desc_t *tvn = gguf_resolve_role(wb, KONT_WROLE_ATTN_V_NORM, lmask, l, ts, tensor_count);
+            if (tvn) {
+                m->has_qk_norm = 1u;
+                lw->v_norm = kont_alloc_aligned_f32(hd_l);
+                if (!lw->v_norm || !load_gguf_vec_f32(lw->v_norm, hd_l, tvn, data_base, data_size)) { ok = 0; break; }
+            }
+        }
+
+        if (is_moe) {
+            if (!bind_gguf_matrix(&lw->wt_moe_router, gguf_resolve_role(wb, KONT_WROLE_MOE_ROUTER, lmask, l, ts, tensor_count), n_routed_experts, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *tbias = gguf_resolve_role(wb, KONT_WROLE_MOE_ROUTER_BIAS, lmask, l, ts, tensor_count);
+            if (tbias) {
+                lw->moe_router_bias = kont_alloc_aligned_f32(n_routed_experts);
+                if (!lw->moe_router_bias ||
+                    !load_gguf_vec_f32(lw->moe_router_bias, n_routed_experts, tbias, data_base, data_size)) { ok = 0; break; }
+            }
+            const gguf_tensor_desc_t *td_mg = gguf_resolve_role(wb, KONT_WROLE_MOE_GATE, lmask, l, ts, tensor_count);
+            const gguf_tensor_desc_t *td_mu = gguf_resolve_role(wb, KONT_WROLE_MOE_UP,   lmask, l, ts, tensor_count);
+            if (td_mg && td_mu) {
+                if (!bind_gguf_expert_tensor(&lw->wt_moe_gate, td_mg, n_routed_experts, moe_ffn_dim, hidden_dim, data_base, data_size) ||
+                    !bind_gguf_expert_tensor(&lw->wt_moe_up,   td_mu, n_routed_experts, moe_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            } else {
+                const gguf_tensor_desc_t *td_mgu = gguf_resolve_role(wb, KONT_WROLE_MOE_GATE_UP, lmask, l, ts, tensor_count);
+                uint32_t two_f = 0u, tot_f = 0u;
+                if (!td_mgu || !kont_mul_u32_checked(2u, moe_ffn_dim, &two_f) ||
+                    !kont_mul_u32_checked(n_routed_experts, two_f, &tot_f) ||
+                    !split_merged_kv_b_tensor(&lw->wt_moe_gate, &lw->wt_moe_up, td_mgu,
+                                              n_routed_experts, moe_ffn_dim, moe_ffn_dim, hidden_dim,
+                                              data_base, data_size)) { ok = 0; break; }
+            }
+            if (!bind_gguf_expert_tensor(&lw->wt_moe_down, gguf_resolve_role(wb, KONT_WROLE_MOE_DOWN, lmask, l, ts, tensor_count), n_routed_experts, hidden_dim, moe_ffn_dim, data_base, data_size)) { ok = 0; break; }
+            if (shared_ffn_dim > 0u) {
+                if (!bind_gguf_matrix(&lw->wt_moe_sh_gate, gguf_resolve_role(wb, KONT_WROLE_MOE_SH_GATE, lmask, l, ts, tensor_count), shared_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+                if (!bind_gguf_matrix(&lw->wt_moe_sh_up,   gguf_resolve_role(wb, KONT_WROLE_MOE_SH_UP,   lmask, l, ts, tensor_count), shared_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+                if (!bind_gguf_matrix(&lw->wt_moe_sh_down, gguf_resolve_role(wb, KONT_WROLE_MOE_SH_DOWN, lmask, l, ts, tensor_count), hidden_dim, shared_ffn_dim, data_base, data_size)) { ok = 0; break; }
+            }
+        } else {
+            if (!bind_gguf_matrix(&lw->wt_gate, gguf_resolve_role(wb, KONT_WROLE_FFN_GATE, lmask, l, ts, tensor_count), ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_up,   gguf_resolve_role(wb, KONT_WROLE_FFN_UP,   lmask, l, ts, tensor_count), ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_matrix(&lw->wt_down, gguf_resolve_role(wb, KONT_WROLE_FFN_DOWN, lmask, l, ts, tensor_count), hidden_dim, ffn_dim, data_base, data_size)) { ok = 0; break; }
         }
     }
 
     m->weight_dtype = (uint32_t)primary_dtype;
+    if (ok && hadamard_meta.block_size > 0u) {
+        ok = gguf_install_prism_hadamard(m, &hadamard_meta);
+        if (ok && is_ssm && m->layers[0].wt_ssm_a.dtype == KONT_DTYPE_F32) {
+            m->hadamard_skip_ssm_ab = 1u;
+        }
+    }
+    gguf_prism_meta_free(&hadamard_meta);
+    if (ok) {
+        /* Optional zero-copy MTP head detection via weight-binding table.
+         * Leaves `m->mtp_head == NULL` cleanly when checkpoint carries no MTP tensors. */
+        const gguf_tensor_desc_t *td_mtp_fc = gguf_resolve_role(wb, KONT_WROLE_MTP_FC, KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
+        if (td_mtp_fc) {
+            struct kont_mtp_head *mh = (struct kont_mtp_head *)calloc(1, sizeof(struct kont_mtp_head));
+            if (mh) {
+                mh->n_mtp_layers = 1u;
+                mh->hidden_dim   = hidden_dim;
+                const gguf_tensor_desc_t *td_ne = gguf_resolve_role(wb, KONT_WROLE_MTP_NORM_EMB,   KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
+                const gguf_tensor_desc_t *td_nh = gguf_resolve_role(wb, KONT_WROLE_MTP_NORM_HID,   KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
+                const gguf_tensor_desc_t *td_nf = gguf_resolve_role(wb, KONT_WROLE_MTP_NORM_FINAL, KONT_WLMASK_GLOBAL, 0u, ts, tensor_count);
+                int mtp_ok = bind_gguf_matrix(&mh->wt_fc, td_mtp_fc, hidden_dim, 2u * hidden_dim, data_base, data_size);
+                if (mtp_ok && td_ne) {
+                    mh->pre_fc_norm_emb = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->pre_fc_norm_emb && load_gguf_vec_f32(mh->pre_fc_norm_emb, hidden_dim, td_ne, data_base, data_size));
+                }
+                if (mtp_ok && td_nh) {
+                    mh->pre_fc_norm_hid = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->pre_fc_norm_hid && load_gguf_vec_f32(mh->pre_fc_norm_hid, hidden_dim, td_nh, data_base, data_size));
+                }
+                if (mtp_ok && td_nf) {
+                    mh->final_norm = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->final_norm && load_gguf_vec_f32(mh->final_norm, hidden_dim, td_nf, data_base, data_size));
+                }
+                if (mtp_ok) m->mtp_head = mh;
+                else kont_mtp_head_destroy(mh);
+            }
+        }
+    }
+    if (ok && is_ssm && !kont_hybrid_ssm_recompute_slab_layout(m)) {
+        ok = 0;
+    }
+    if (ok && !is_ssm && !is_mla && m->global_head_dim > 0u &&
+        !kont_model_recompute_gqa_slab_layout(m)) {
+        ok = 0;
+    }
     free(ts);
     if (!ok) { kont_model_destroy(m); return NULL; }
     return m;
-}
-
-/* =========================================================================
- * GGUF v3 Multi-Quant Writer & Bit-Exact / Multi-Dtype Roundtrip Verifier
- * ========================================================================= */
-
-static int wr_u32(FILE *fp, uint32_t v) { return fwrite(&v, 4u, 1u, fp) == 1u; }
-static int wr_u64(FILE *fp, uint64_t v) { return fwrite(&v, 8u, 1u, fp) == 1u; }
-static int wr_f32(FILE *fp, float v)    { return fwrite(&v, 4u, 1u, fp) == 1u; }
-static int wr_str(FILE *fp, const char *s) {
-    uint64_t len = (uint64_t)strlen(s);
-    return wr_u64(fp, len) && (len == 0u || fwrite(s, 1u, (size_t)len, fp) == (size_t)len);
-}
-static int wr_kv_str(FILE *fp, const char *k, const char *v) {
-    return wr_str(fp, k) && wr_u32(fp, GGUF_TYPE_STRING) && wr_str(fp, v);
-}
-static int wr_kv_u32(FILE *fp, const char *k, uint32_t v) {
-    return wr_str(fp, k) && wr_u32(fp, GGUF_TYPE_UINT32) && wr_u32(fp, v);
-}
-static int wr_kv_f32(FILE *fp, const char *k, float v) {
-    return wr_str(fp, k) && wr_u32(fp, GGUF_TYPE_FLOAT32) && wr_f32(fp, v);
-}
-
-typedef struct {
-    char     name[128];
-    uint32_t n_dims;
-    uint64_t dims[2];
-    uint32_t ggml_type;
-    uint8_t *buf;
-    size_t   nbytes;
-    uint64_t offset;
-} gguf_write_entry_t;
-
-static int push_gguf_vec(gguf_write_entry_t *arr, size_t *idx, const char *name, const float *src, uint32_t len) {
-    gguf_write_entry_t *e = &arr[*idx];
-    snprintf(e->name, sizeof(e->name), "%s", name);
-    e->n_dims = 1u; e->dims[0] = len; e->dims[1] = 0u;
-    e->ggml_type = GGML_TYPE_F32;
-    e->nbytes = (size_t)len * sizeof(float);
-    e->buf = (uint8_t *)malloc(e->nbytes);
-    if (!e->buf) return 0;
-    memcpy(e->buf, src, e->nbytes);
-    (*idx)++;
-    return 1;
-}
-
-static int push_gguf_mat(gguf_write_entry_t *arr, size_t *idx, const char *name,
-                         const float *src, uint32_t rows, uint32_t cols, kont_dtype_t dt) {
-    uint32_t gt = 0u;
-    if (!kont_dtype_to_ggml_type(dt, &gt)) return 0;
-    size_t nb = kont_dtype_matrix_bytes(dt, rows, cols);
-    if (nb == 0u) return 0;
-    gguf_write_entry_t *e = &arr[*idx];
-    snprintf(e->name, sizeof(e->name), "%s", name);
-    e->n_dims = 2u; e->dims[0] = cols; e->dims[1] = rows; /* GGML dims[0]=inner(K), dims[1]=outer(N) */
-    e->ggml_type = gt;
-    e->nbytes = nb;
-    e->buf = (uint8_t *)malloc(nb);
-    if (!e->buf) return 0;
-    if (!kont_quantize_f32_to_dtype(src, rows, cols, dt, e->buf)) { free(e->buf); e->buf = NULL; return 0; }
-    (*idx)++;
-    return 1;
-}
-
-static int push_gguf_mat_or_wt(gguf_write_entry_t *arr, size_t *idx, const char *name,
-                               const float *src, const kont_weight_tensor_t *wt,
-                               uint32_t rows, uint32_t cols, kont_dtype_t dt) {
-    if (wt && wt->data && wt->byte_len > 0u) {
-        uint32_t gt = 0u;
-        if (!kont_dtype_to_ggml_type(wt->dtype, &gt)) return 0;
-        gguf_write_entry_t *e = &arr[*idx];
-        snprintf(e->name, sizeof(e->name), "%s", name);
-        e->n_dims = 2u; e->dims[0] = cols; e->dims[1] = rows;
-        e->ggml_type = gt;
-        e->nbytes = wt->byte_len;
-        e->buf = (uint8_t *)malloc(wt->byte_len);
-        if (!e->buf) return 0;
-        memcpy(e->buf, wt->data, wt->byte_len);
-        (*idx)++;
-        return 1;
-    }
-    return push_gguf_mat(arr, idx, name, src, rows, cols, dt);
-}
-
-int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t target_dtype) {
-    if (!m || !path || !m->rms_final) return 0;
-    int has_f32 = (m->tok_embed != NULL && m->lm_head != NULL);
-    int has_wt  = (m->wt_tok_embed.data != NULL);
-    if (!has_f32 && !has_wt) return 0;
-    kont_dtype_t dt = (kont_dtype_t)target_dtype;
-    if ((uint32_t)dt >= (uint32_t)KONT_DTYPE_COUNT || dt == KONT_DTYPE_Q4_0) return 0;
-
-    size_t max_e = 3u + (size_t)m->n_layers * 14u;
-    gguf_write_entry_t *entries = (gguf_write_entry_t *)calloc(max_e, sizeof(gguf_write_entry_t));
-    if (!entries) return 0;
-    size_t ne = 0u;
-    int ok = 1;
-    ok = ok && push_gguf_mat_or_wt(entries, &ne, "token_embd.weight", m->tok_embed, &m->wt_tok_embed, m->vocab_size, m->hidden_dim, dt);
-    ok = ok && push_gguf_vec(entries, &ne, "output_norm.weight", m->rms_final, m->hidden_dim);
-    if (!m->tie_word_embeddings || (has_f32 && m->lm_head != m->tok_embed) ||
-        (has_wt && m->wt_lm_head.data && m->wt_lm_head.data != m->wt_tok_embed.data)) {
-        ok = ok && push_gguf_mat_or_wt(entries, &ne, "output.weight", m->lm_head, &m->wt_lm_head, m->vocab_size, m->hidden_dim, dt);
-    }
-
-    char nm[128];
-    for (uint32_t l = 0; ok && l < m->n_layers; ++l) {
-        const kont_layer_weights_t *lw = &m->layers[l];
-        snprintf(nm, sizeof(nm), "blk.%u.attn_norm.weight", l);   ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_att, m->hidden_dim);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_norm.weight", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_ffn, m->hidden_dim);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wq,     &lw->wt_q,    m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_k.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wk,     &lw->wt_k,    m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_v.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wv,     &lw->wt_v,    m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo,     &lw->wt_o,    m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_gate.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_gate, &lw->wt_gate, m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_up.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_up,   &lw->wt_up,   m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_down.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_down, &lw->wt_down, m->hidden_dim, m->ffn_dim,    dt);
-        if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
-            snprintf(nm, sizeof(nm), "blk.%u.attn_q.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bq, m->hidden_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_k.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bk, m->kv_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_v.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bv, m->kv_dim);
-        }
-        if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
-            snprintf(nm, sizeof(nm), "blk.%u.attn_q_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->q_norm, m->head_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_k_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->k_norm, m->head_dim);
-        }
-    }
-
-    uint64_t off = 0u;
-    for (size_t i = 0; i < ne; ++i) {
-        entries[i].offset = off;
-        off = (off + (uint64_t)entries[i].nbytes + 31u) & ~31ULL;
-    }
-
-    const char *arch = m->arch_name[0] ? m->arch_name : "llama";
-    FILE *fp = ok ? fopen(path, "wb") : NULL;
-    if (!fp) ok = 0;
-    if (ok) {
-        char kbuf[96];
-        ok = wr_u32(fp, KONT_GGUF_MAGIC) && wr_u32(fp, 3u) &&
-             wr_u64(fp, (uint64_t)ne) && wr_u64(fp, 10u) &&
-             wr_kv_str(fp, "general.architecture", arch) &&
-             wr_kv_u32(fp, "general.alignment", 32u);
-        snprintf(kbuf, sizeof(kbuf), "%s.block_count", arch);                      ok = ok && wr_kv_u32(fp, kbuf, m->n_layers);
-        snprintf(kbuf, sizeof(kbuf), "%s.embedding_length", arch);                 ok = ok && wr_kv_u32(fp, kbuf, m->hidden_dim);
-        snprintf(kbuf, sizeof(kbuf), "%s.attention.head_count", arch);             ok = ok && wr_kv_u32(fp, kbuf, m->n_heads);
-        snprintf(kbuf, sizeof(kbuf), "%s.attention.head_count_kv", arch);          ok = ok && wr_kv_u32(fp, kbuf, m->n_kv_heads);
-        snprintf(kbuf, sizeof(kbuf), "%s.feed_forward_length", arch);              ok = ok && wr_kv_u32(fp, kbuf, m->ffn_dim);
-        snprintf(kbuf, sizeof(kbuf), "%s.vocab_size", arch);                       ok = ok && wr_kv_u32(fp, kbuf, m->vocab_size);
-        snprintf(kbuf, sizeof(kbuf), "%s.attention.layer_norm_rms_epsilon", arch); ok = ok && wr_kv_f32(fp, kbuf, m->rms_eps);
-        snprintf(kbuf, sizeof(kbuf), "%s.rope.freq_base", arch);                   ok = ok && wr_kv_f32(fp, kbuf, m->rope_theta);
-
-        for (size_t i = 0; ok && i < ne; ++i) {
-            ok = wr_str(fp, entries[i].name) && wr_u32(fp, entries[i].n_dims);
-            for (uint32_t d = 0; ok && d < entries[i].n_dims; ++d) ok = wr_u64(fp, entries[i].dims[d]);
-            ok = ok && wr_u32(fp, entries[i].ggml_type) && wr_u64(fp, entries[i].offset);
-        }
-        if (ok) {
-            long cur_pos = ftell(fp);
-            size_t pad = ((size_t)cur_pos + 31u) & ~(size_t)31u;
-            uint8_t zeros[32] = {0};
-            if (pad > (size_t)cur_pos) ok = fwrite(zeros, 1u, pad - (size_t)cur_pos, fp) == (pad - (size_t)cur_pos);
-            for (size_t i = 0; ok && i < ne; ++i) {
-                ok = fwrite(entries[i].buf, 1u, entries[i].nbytes, fp) == entries[i].nbytes;
-                size_t rem = (32u - (entries[i].nbytes & 31u)) & 31u;
-                if (ok && rem > 0u) ok = fwrite(zeros, 1u, rem, fp) == rem;
-            }
-        }
-        fclose(fp);
-    }
-    for (size_t i = 0; i < ne; ++i) free(entries[i].buf);
-    free(entries);
-    return ok ? 1 : 0;
-}
-
-int32_t kont_verify_gguf_roundtrip(const char *path, int32_t target_dtype) {
-    if (!path) return 0;
-    /* Use 256 hidden / 512 ffn so Q4_K_M / Q6_K (256-elem superblocks) and all other dtypes work identically! */
-    kont_model_t *m_ref = kont_model_create(2, 256, 4, 2, 512, 64, 16, 4242ULL);
-    if (!m_ref) return 0;
-    snprintf(m_ref->arch_name, sizeof(m_ref->arch_name), "llama");
-    if (!kont_model_save_gguf(m_ref, path, target_dtype)) {
-        kont_model_destroy(m_ref);
-        return 0;
-    }
-    kont_model_t *m_gguf = kont_model_load(path, "auto", "auto", 16);
-    unlink(path);
-    if (!m_gguf) {
-        kont_model_destroy(m_ref);
-        return 0;
-    }
-    int ok = (m_gguf->n_layers == 2u && m_gguf->hidden_dim == 256u &&
-              m_gguf->weight_dtype == (uint32_t)target_dtype &&
-              m_gguf->mmap_base != NULL && m_gguf->layers[0].wt_q.owned == 0u);
-    if (ok) {
-        /* Execute 4 tokens on CPU and verify B=1 vs B=4 0-ULP invariance! */
-        kont_arena_t *a = kont_arena_create(16, kont_model_kv_block_bytes(m_gguf));
-        kont_engine_t *cpu_eng = kont_engine_create("cpu", m_gguf, a, 4, 32);
-        kont_batch_ctx_t *bc = kont_batch_ctx_create(m_gguf, 4, 32);
-        kont_seq_t *s0 = kont_seq_create(a, 4);
-        kont_seq_t *s1 = kont_seq_create(a, 4);
-        kont_seq_t *s2 = kont_seq_create(a, 4);
-        if (cpu_eng && bc && s0 && s1 && s2) {
-            kont_batch_reset(bc);
-            kont_batch_push(bc, s0, 0, 5, NULL);
-            int32_t r1 = kont_engine_batch_exec(cpu_eng, bc, 1, 1);
-            int32_t tok_cpu1 = kont_batch_result_token(bc, 0);
-            uint64_t h_cpu1 = kont_engine_batch_logits_fnv64(cpu_eng, 0);
-
-            kont_batch_reset(bc);
-            kont_batch_push(bc, s1, 0, 5, NULL);
-            kont_batch_push(bc, s2, 0, 17, NULL);
-            int32_t r2 = kont_engine_batch_exec(cpu_eng, bc, 1, 1);
-            int32_t tok_cpu2 = kont_batch_result_token(bc, 0);
-            uint64_t h_cpu2 = kont_engine_batch_logits_fnv64(cpu_eng, 0);
-
-            if (r1 != 1 || r2 != 2 || tok_cpu1 < 0 || tok_cpu1 != tok_cpu2 || h_cpu1 != h_cpu2) ok = 0;
-
-            /* If Metal GPU is available, also verify Metal B=1 vs B=4 0-ULP AND argmax parity with CPU! */
-            if (ok && kont_backend_available("metal")) {
-                kont_engine_t *m_eng = kont_engine_create("metal", m_gguf, a, 4, 32);
-                kont_seq_t *m0 = kont_seq_create(a, 4);
-                kont_seq_t *m1 = kont_seq_create(a, 4);
-                kont_seq_t *m2 = kont_seq_create(a, 4);
-                if (!m_eng || !m0 || !m1 || !m2) {
-                    ok = 0;
-                } else {
-                    kont_batch_reset(bc);
-                    kont_batch_push(bc, m0, 0, 5, NULL);
-                    int32_t mr1 = kont_engine_batch_exec(m_eng, bc, 1, 1);
-                    int32_t tok_m1 = kont_batch_result_token(bc, 0);
-                    uint64_t h_m1 = kont_engine_batch_logits_fnv64(m_eng, 0);
-
-                    kont_batch_reset(bc);
-                    kont_batch_push(bc, m1, 0, 5, NULL);
-                    kont_batch_push(bc, m2, 0, 17, NULL);
-                    int32_t mr2 = kont_engine_batch_exec(m_eng, bc, 1, 1);
-                    int32_t tok_m2 = kont_batch_result_token(bc, 0);
-                    uint64_t h_m2 = kont_engine_batch_logits_fnv64(m_eng, 0);
-
-                    if (mr1 != 1 || mr2 != 2 || tok_m1 != tok_m2 || h_m1 != h_m2 || tok_m1 != tok_cpu1) {
-                        ok = 0;
-                    }
-                }
-                kont_seq_release_all(m0); kont_seq_release_all(m1); kont_seq_release_all(m2);
-                kont_engine_destroy(m_eng);
-            }
-        } else {
-            ok = 0;
-        }
-        kont_seq_release_all(s0); kont_seq_release_all(s1); kont_seq_release_all(s2);
-        kont_batch_ctx_destroy(bc);
-        kont_engine_destroy(cpu_eng);
-        if (ok && kont_arena_live_blocks(a) != 0u) ok = 0;
-        kont_arena_destroy(a);
-    }
-    kont_model_destroy(m_gguf);
-    kont_model_destroy(m_ref);
-    return ok ? 1 : 0;
-}
-
-int32_t kont_verify_qwen3_qk_norm_parity(const char *backend_name) {
-    kont_model_t *m = kont_model_create(2, 256, 4, 2, 512, 64, 16, 7777ULL);
-    if (!m) return 0;
-    snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
-    m->has_qk_norm = 1u;
-    m->rope_neox   = 1u;
-    for (uint32_t l = 0; l < m->n_layers; ++l) {
-        m->layers[l].q_norm = kont_alloc_aligned_f32(m->head_dim);
-        m->layers[l].k_norm = kont_alloc_aligned_f32(m->head_dim);
-        if (!m->layers[l].q_norm || !m->layers[l].k_norm) { kont_model_destroy(m); return 0; }
-        for (uint32_t d = 0; d < m->head_dim; ++d) {
-            m->layers[l].q_norm[d] = 0.85f + 0.01f * (float)(d % 13u);
-            m->layers[l].k_norm[d] = 1.15f - 0.01f * (float)(d % 11u);
-        }
-    }
-    const char *tmp = "/tmp/kontinuum_qwen3_qknorm_verify.gguf";
-    if (!kont_model_save_gguf(m, tmp, (int32_t)KONT_DTYPE_BF16)) { kont_model_destroy(m); return 0; }
-    kont_model_t *mg = kont_model_load(tmp, "gguf", "auto", 16);
-    unlink(tmp);
-    kont_model_destroy(m);
-    if (!mg || !mg->has_qk_norm || strcmp(mg->arch_name, "qwen3") != 0) {
-        kont_model_destroy(mg);
-        return 0;
-    }
-
-    kont_arena_t *a = kont_arena_create(16, kont_model_kv_block_bytes(mg));
-    kont_engine_t *cpu = kont_engine_create("cpu", mg, a, 2, 32);
-    kont_engine_t *tgt = kont_engine_create(backend_name ? backend_name : "auto", mg, a, 2, 32);
-    kont_batch_ctx_t *bc = kont_batch_ctx_create(mg, 2, 32);
-    kont_seq_t *sc = kont_seq_create(a, 4);
-    kont_seq_t *st = kont_seq_create(a, 4);
-    int ok = (a && cpu && tgt && bc && sc && st);
-    int32_t tok_c = 3, tok_t = 3;
-    for (uint32_t p = 0; ok && p < 4u; ++p) {
-        kont_batch_reset(bc); kont_batch_push(bc, sc, p, tok_c, NULL);
-        if (kont_engine_batch_exec(cpu, bc, 1, 1) != 1) { ok = 0; break; }
-        tok_c = kont_batch_result_token(bc, 0);
-
-        kont_batch_reset(bc); kont_batch_push(bc, st, p, tok_t, NULL);
-        if (kont_engine_batch_exec(tgt, bc, 1, 1) != 1) { ok = 0; break; }
-        tok_t = kont_batch_result_token(bc, 0);
-        if (tok_c < 0 || tok_c != tok_t) ok = 0;
-    }
-    kont_seq_release_all(sc); kont_seq_release_all(st);
-    kont_batch_ctx_destroy(bc);
-    kont_engine_destroy(cpu); kont_engine_destroy(tgt);
-    if (ok && kont_arena_live_blocks(a) != 0u) ok = 0;
-    kont_arena_destroy(a);
-    kont_model_destroy(mg);
-    return ok ? 1 : 0;
 }
 
 static int32_t gguf_probe(const char *path) {

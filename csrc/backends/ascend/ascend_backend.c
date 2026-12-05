@@ -10,6 +10,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_model_spec.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -18,8 +19,12 @@
 #include <string.h>
 
 #if defined(KONT_ENABLE_ASCEND)
+#if defined(KONT_ASCEND_CI_HOST_HARNESS)
+#include "accel_ci_stubs.h"
+#else
 #include <acl/acl.h>
 #include <acl/acl_rt.h>
+#endif
 
 #define KONT_ASCEND_SLOTS 2u
 
@@ -33,6 +38,7 @@ typedef struct {
 
 typedef struct {
     const kont_model_t *model;
+    kont_model_spec_t   spec;
     kont_arena_t       *arena;
     uint32_t            max_batch;
     uint32_t            max_seq_len;
@@ -101,6 +107,11 @@ static void *ascend_ctx_create(const kont_model_t *model, kont_arena_t *arena,
         return NULL;
     }
     ac->model          = model;
+    if (!kont_model_spec_derive(model, &ac->spec)) {
+        aclrtDestroyStream(ac->stream);
+        free(ac);
+        return NULL;
+    }
     ac->arena          = arena;
     ac->max_batch      = max_batch;
     ac->max_seq_len    = max_seq_len;
@@ -182,6 +193,11 @@ static int32_t ascend_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx
     return 0;
 }
 
+static const float *ascend_logits_ptr(const void *ctx, uint32_t batch_idx) {
+    (void)ctx; (void)batch_idx;
+    return NULL;
+}
+
 static int32_t ascend_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
                                   uint32_t dim, uint32_t batch_size) {
     (void)op_kind; (void)w_dtype; (void)dim; (void)batch_size;
@@ -206,10 +222,13 @@ static const kont_backend_ops_t g_ascend_backend_ops = {
     .inflight_slots      = ascend_inflight_slots,
     .batch_logits_fnv64  = ascend_logits_fnv64,
     .batch_logits_equal  = ascend_logits_equal,
+    .batch_logits_ptr    = ascend_logits_ptr,
     .verify_0ulp         = ascend_verify_0ulp,
     .bench_bitset_152k   = ascend_bench_bitset_152k,
     .gpu_timeline_stats  = NULL,
-    .gpu_timeline_reset  = NULL
+    .gpu_timeline_reset  = NULL,
+    .set_wake_fd         = NULL,
+    .ticket_status       = NULL
 };
 
 void kont_ascend_backend_register(void) {
@@ -217,11 +236,13 @@ void kont_ascend_backend_register(void) {
     /* Registered with det_0ulp_certified=0u so require_0ulp=1 strictly fails closed
      * until physical AscendC kernels pass hardware 0-ULP qualification (Lean Thm 15). */
     const kont_kernel_entry_t entries[] = {
-        { { KONT_BACKEND_ASCEND, KONT_OP_RMSNORM, KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_rmsnorm_f32",   0u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,    KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_f16",      0u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,    KONT_DTYPE_BF16, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_bf16",     0u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,    KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_q4_0",     0u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_ASCEND, KONT_OP_ATTN,    KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_flash_gqa_f16", 0u, 1u, 0u, 10u, NULL }
+        { { KONT_BACKEND_ASCEND, KONT_OP_RMSNORM,      KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_rmsnorm_f32",         0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_RMSNORM,      KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_head_rmsnorm_f32",    0u, 1u, 0u,  8u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_rope_kv_scatter_f16", 0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,         KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_f16",            0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,         KONT_DTYPE_BF16, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_bf16",           0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_GEMM,         KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicube_gemm_q4_0",           0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ASCEND, KONT_OP_ATTN,         KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "ascend_aicore_flash_gqa_f16",       0u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0u; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+# Portable POSIX C11 Substrate & Formal Verification CI (ADR-0009, ADR-0034).
+# Delegates exclusively to `just` as the single stable build/verify interface so
+# new C modules, Lean 4 proofs, and Quint specs are auto-discovered without
+# editing workflow YAML.
+
+name: Portable POSIX C11 Substrate & Formal Verification
+
+on:
+  push:
+    branches: ["main", "feat/*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  portable-c11-substrate:
+    name: "${{ matrix.label }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: "Linux x86_64 (AVX2/FMA SIMD)"
+            os: ubuntu-latest
+            cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -mavx2 -mfma -mf16c"
+            expected_isa: "x86_64-avx2-fma"
+          - label: "Linux x86_64 (Portable C11 Scalar)"
+            os: ubuntu-latest
+            cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
+            expected_isa: "c11-scalar"
+          - label: "macOS ARM64 (NEON SIMD, zero Metal/Accelerate)"
+            os: macos-14
+            cflags: "-O3 -std=c11 -Wall -Wextra -Werror"
+            expected_isa: "arm64-neon"
+          - label: "macOS ARM64 (Portable C11 Scalar)"
+            os: macos-14
+            cflags: "-O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
+            expected_isa: "c11-scalar"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
+      - name: Verify portable C11 substrate, CUDA 70-kernel CI & accelerator backends
+        env:
+          KONTINUUM_CPU_CFLAGS: ${{ matrix.cflags }}
+          KONTINUUM_EXPECTED_ISA: ${{ matrix.expected_isa }}
+          KONTINUUM_VERIFY_SCALAR: "0"
+        run: just verify-portable-c11
+
+  lean4-formal-proofs:
+    name: "Lean 4 Formal Proofs (auto-discovered, -DwarningAsError=true)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
+      - name: Install elan & Lean 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Verify all standalone Lean 4 proof suites via just
+        run: just verify-lean
+
+  quint-formal-specs:
+    name: "Quint Formal Specs (auto-discovered typecheck, adversarial & sim)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Quint CLI
+        shell: bash
+        run: npm install -g @informalsystems/quint@0.33.0
+      - name: Verify all Quint specs & adversarial suites via just
+        run: just verify-quint

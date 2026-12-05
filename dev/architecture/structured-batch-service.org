@@ -107,10 +107,10 @@ copy or transfer. A per-carrier result spanning a yield still admits the torn
 read above when the carrier is reused. The current entry seeds an empty
 vector with the tokenizer's EOS ID. The qualified policy must distinguish a
 successful empty encoding from an error before selecting a seed.
-[[file:../../server/http-gateway/scheduler-loop.ss::(def (encode-prompt-safe!][Serving mutex and input policy]] ·
-[[file:../../server/http-gateway/http-json.ss::(def (encode-to-vector][Indexed copy]] ·
-[[file:../../csrc/kontinuum_bpe_loader.c::t->ffi_buf_cap = 8192][Buffer allocation]] ·
-[[file:../../csrc/kontinuum_bpe_encode.c::int32_t kont_tok_encode(][Length, capacity and emission]]
+[[file:../../server/scheduler-core.ss::(def (encode-prompt-safe!][Serving mutex and input policy]] ·
+[[file:../../server/http-json.ss::(def (encode-to-vector][Indexed copy]] ·
+[[file:../../csrc/tokenizers/hf_bpe_loader.c::t->ffi_buf_cap = 8192][Buffer allocation]] ·
+[[file:../../csrc/tokenizers/hf_bpe_encode.c::int32_t kont_tok_encode(][Length, capacity and emission]]
 
 ** Sharing an unfinished BPE chunk across actor waits
 
@@ -120,7 +120,7 @@ The native merge loop rescans adjacent pairs, applies the lowest numbered
 rank, breaks ties on the left, and repeats. Encoding the prefix to EOF at
 the fork can change both the IDs and the KV that the engine later reads.
 All token numbers below belong to the synthetic dictionary.
-[[file:../../csrc/kontinuum_bpe_encode.c::if (r < best_rank)][Native selection and single replacement]]
+[[file:../../csrc/tokenizers/hf_bpe_encode.c::if (r < best_rank)][Native selection and single replacement]]
 
 | Owner | Decision and evidence |
 |-------+-----------------------|
@@ -141,7 +141,7 @@ before consuming a resume right. Multiple subscribers require distinct
 live waits for one immutable value.
 [[file:../proofs/lean/RankedPrompt.lean::theorem replay_suffix][Greedy equivalence and native restart]] ·
 [[file:../proofs/lean/PromptAdmission.lean::def rankedProvider][Composition with the engine's original prompt wait]] ·
-[[file:../../../../dev/refactoring/modern-c/models/lean4/GerbilStdControlC51C52ParityRefinement.lean][Gambit/Gerbil pre-claim proof]]
+=Gambit/Gerbil pre-claim proof=
 
 In the fixture =zzab= at EOF encodes to =[122,122,171]=. At the fork only
 =[122,122]= is settled. Adding =c7= yields =[122,122,172,55]= and adding
@@ -449,7 +449,7 @@ and private result storage for the claimed horizon. The
 [[file:lineage-attention.org::*Who wakes, who resumes, who submits][Gerbil actor and Gambit effect/fiber handoff]] traces a published mask or timer
 through owner recognition and one-shot entry to B's second sealed token.
 [[file:../sysml/clause/structured-batch.sysml][Cross-module handoff]] ·
-[[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml][Worker permits and wakes]] ·
+=Worker permits and wakes= ·
 [[file:../sysml/compiler/contract-decoder/reads.sysml][Mask adoption]] ·
 [[file:../sysml/runtime/batch-coalescer/region-admission.sysml][Wave admission]] ·
 [[file:../sysml/runtime/inference-engine/region-return.sysml][Actor and stream ownership]]
@@ -638,7 +638,7 @@ next append. [[file:../proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
 
 ** A full Step C post queue at stream completion
 
-At Step C commit =67b950af9446= the ordinary token path and all =done=
+In Step C the ordinary token path and all =done=
 messages use blocking =channel-put= on a shared 4,096-entry post queue.
 One worker takes each item and appends an event to the destination's list.
 The connection handler pops from that list before writing to its socket.
@@ -647,9 +647,9 @@ appends its pieces directly to the request's list. =finish-req!= then sends
 =done= through the shared queue. The private list has no independent byte
 credit. With an initial backlog of =a=, appending =n= events with no pops
 traverses =n*a + n*(n-1)/2= old cons cells, counted by =Terminal.append_cost=.
-[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/spec-pipeline.ss::(def (start-smp-post-worker!][Post worker]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/serve-types.ss::(def (req-push-event!][Event list]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(def (finish-req!][Finalization]]
+[[file:../../server/spec-pipeline.ss::(def (start-smp-post-worker!][Post worker]] ·
+[[file:../../server/serve-types.ss::(def (req-push-event!][Event list]] ·
+[[file:../../bin/kontinuum-serve.ss::(def (finish-req!][Finalization]]
 
 A can stop reading while the worker continues draining into request lists.
 The source counterexample fills the shared queue with older ordinary traffic,
@@ -714,9 +714,8 @@ this trace A has yet to publish that sequence. The delay models an OS/carrier
 interleaving inside the primitive. The public Gerbil wrapper also
 retries after the inner 64-attempt CAS budget and can signal a waiting receiver
 under a mutex. Charge the notification worker until it returns.
-[[file:../../../worktrees/gerbil-smp/src/std/sync/channel.ss::(def (%ch-vyukov-try-push!][Gerbil push and pop]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/sync/channel.ss::(def (channel-try-put][Gerbil try-put wrapper]].
-Inspected Gerbil revision =eff01ce600aa=, channel blob =2dea0ce74dff=.
+=Gerbil push and pop= ·
+=Gerbil try-put wrapper=.
 
 The service uses its existing reserved control turn =2 mod 8= to acquire-read
 the admitted row cells directly. A consumed hint can trigger an earlier scan.
@@ -761,7 +760,7 @@ bits and candidate set stay fixed. This gives the scheduler a choice when a
 peer retains worker credits after publishing its mask. The decision covers
 the time to B's sealed cut, including the worker that reviews its GPU result.
 
-At Gerbil revision =eff01ce600aa01e0b5de71f099a2c4e5f6988aa8=,
+In the inspected Gerbil source,
 =parallel-for= runs the caller as worker zero, takes a serial path at width
 one, and spawns at most =min(width,length)−1= helpers. At length three the
 parallel path uses a fetch-add cursor with chunk size one. The caller joins
@@ -771,8 +770,8 @@ scan, submit and retire while a row's caller waits. Each row has its own
 scope for failure and cleanup. The physical grant is charged through the
 last exit and the original join acknowledgement. A final worker may already
 have published the full mask when it pauses in the channel notification.
-[[file:../../../worktrees/gerbil-smp/src/std/sync/nursery.ss::(def (parallel-for (start][Gerbil caller, range claim and join]] ·
-[[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml::calc def GrantMaskCrew][Worker grant]]
+=Gerbil caller, range claim and join= ·
+=Worker grant=
 
 The branch actor retains its wait, root and one-shot while the row job runs.
 Where delivery uses a Gambit fiber, the existing effect/fiber model routes
@@ -951,11 +950,10 @@ same object. The payload storage stays immutable from publication through the
 last reader. The C11 release sequence ending at the observed RMW then extends
 back to each contributing writer. This supplies the ordering for the ordinary
 payload reads. A numeric flag copied into another cell carries no such evidence.
-[[file:../../../worktrees/gerbil-smp/src/std/sync/atomic.ss::(def (atomic-fxbox-fetch-ior!][Gerbil SRFI-230 operations]] ·
-[[file:../../../worktrees/gerbil-smp/src/gerbil/runtime/util.ss::(def (__atomic-fx-fetch-ior!][Native bridge]] ·
-[[file:../../../../vendor/gambit/include/_gambit/activity_log.h.in::__atomic_fetch_or (up, m, __ATOMIC_RELEASE)][Gambit builtin order]] ·
+=Gerbil SRFI-230 operations= ·
+=Native bridge= ·
+=Gambit builtin order= ·
 [[https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=36][WG14 N1570 §5.1.2.4 ¶10–11]].
-Source revisions were Gerbil =eff01ce600aa= and vendor Gambit =7b88fb938e3f=.
 
 The herd7 7.58 =c11_orig.cat= checks filter for an actor observing both bits
 set. Each writer stores a distinct payload before its OR. Relaxed atomic
@@ -1027,8 +1025,8 @@ captured fence. The native await checks its ticket and FIFO position before
 permitting slot reuse. An old notice grants no write access to the new image.
 [[https://developer.apple.com/documentation/metal/synchronizing-cpu-and-gpu-work][Apple's CPU/GPU handoff]] ·
 [[https://developer.apple.com/documentation/metal/mtlstoragemode/shared][Shared storage synchronization]] ·
-[[file:../../csrc/kontinuum_transformer.c::int32_t kont_batch_push][FFI pointer lifetime]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static kont_metal_ticket_t submit_locked][Native staging, commit and await]].
+[[file:../../csrc/backends/cpu/cpu_backend.c::int32_t kont_batch_push][FFI pointer lifetime]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static kont_metal_ticket_t submit_locked][Native staging, commit and await]].
 
 The shader addresses token =t= at word =(b*W)+(t/64)=, bit =t mod 64=.
 The mask and logits row-base products use 32-bit unsigned arithmetic. The
@@ -1041,7 +1039,7 @@ The proof accepts arbitrary batch order, vocabulary width and rank function.
 The production gate must still reject a missing or short source before the
 native encoder can clear =has_mask= and run an unmasked head.
 [[file:../proofs/lean/DenseMaskHandoff.lean::theorem device_winner][Word packing, row bases and winner equality]] ·
-[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_bitset_argmax][Device bindings and lane scan]] ·
+[[file:../../csrc/backends/metal/shaders_attn.h::kernel void kont_msl_bitset_argmax][Device bindings and lane scan]] ·
 [[file:../sysml/clause/structured-batch.sysml::calc def CommitPreparedDenseWave][Precommit contract]].
 
 Quint starts from four acquired shards for A and three for B. In the 73-ID
@@ -1073,9 +1071,6 @@ replay or another host read. The device holds the slot copy. A design that
 writes final words into the slot directly needs the early reservation described
 below. Native FFI lease enforcement, the actual binary/resource bindings and
 elapsed pack, queue and callback times remain open.
-For source comparison, the inspected SHA-256 prefixes are =044adf6cf0d1=
-for the batch pointer table, =c24b1f4287a2= for the Metal submitter and
-=2e3d42467a65= for the dense shader header.
 
 ** Reserving a slot for direct mask writes
 
@@ -1115,7 +1110,7 @@ lease across a suspended worker. Holding the substrate submit lock across that
 suspension would prevent the independent B submission. Serialization is needed
 for ownership transitions and queue epoch assignment. A deployment certificate
 also needs the ordered CPU handoff and shared-storage commit guarantees above.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static kont_metal_ticket_t submit_locked][Current allocator and queue epoch]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static kont_metal_ticket_t submit_locked][Current allocator and queue epoch]] ·
 [[file:../sysml/clause/structured-batch.sysml::calc def CommitDirectDenseWave][Direct commit contract]].
 
 Let =R= be the time B's inputs and worker grant can be ready, =S= the
@@ -1221,7 +1216,7 @@ The [[file:lineage-attention.org::*From a ready actor and two tickets to B's sea
 phase. It accounts for both occupied slots, worker checks and alternating
 branch actors before the already scheduled B writer visit.
 [[file:../proofs/lean/StructuredBatchService.lean::theorem rotation_delivers][Byte refinement and writer rotation]] ·
-[[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml::calc def VisitStreamWriter][Per-row IO service]]
+=Per-row IO service=
 
 The current HTTP code pops an event, calls =BufferedWriter-write-string-utf8=
 and then =BufferedWriter-flush=. A write exception cancels the request. A
@@ -1231,9 +1226,9 @@ successful flush's local sink boundary, and show that a blocked writer yields
 its host permit. If the buffered API hides partial progress on error, abandon
 that connection without replay. Native quiescence, memory bounds and client
 delivery still require integration evidence.
-[[file:../../bin/lib/http-json.ss::(def (write-sse-chunk!][HTTP bytes and flush]] ·
+[[file:../../server/http-json.ss::(def (write-sse-chunk!][HTTP bytes and flush]] ·
 [[file:../../bin/kontinuum-serve.ss::(let ((writer (begin-sse-stream! resp)))][HTTP stream lifecycle]] ·
-[[file:../../bin/lib/serve-types.ss::(def (req-pop-event-timeout!][Event dequeue]]
+[[file:../../server/serve-types.ss::(def (req-pop-event-timeout!][Event dequeue]]
 
 This settlement rule is shared by all admitted model bindings. The pinned
 Gerbil HTTP adapter selects chunked transfer and negotiates identity, gzip
@@ -1249,9 +1244,9 @@ still use its own writer and credit under the service assumptions above.
 Compression, sink service bounds and serialized byte identity require evidence
 for their respective adapters. These obligations apply once per transport
 profile across all models that serve it.
-[[file:../../../worktrees/gerbil-smp/src/std/net/http/server/request.ss::(response-handler-act! self 'begin!)][Gerbil response negotiation]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/io/bio/srcsnk.ss::(defrule (__sink-drain!][Gerbil buffered drain]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/net/http/common/chunked.ss::(def (chunked-writer-write][Gerbil chunk write at eff01ce600aa]]
+=Gerbil response negotiation= ·
+=Gerbil buffered drain= ·
+=Gerbil chunk write in the channel implementation=
 
 * Checked properties and scope
 
@@ -1280,8 +1275,8 @@ the optional base, then clears banned IDs. A compiler substituting an
 intersection for the former can remove a legal token. Preserve the observed
 operator order and price the existing route including its required buffer
 work. A candidate list needs complete support for the specific contract.
-[[file:../../server/http-gateway/main.ss::(def (effective-step-bitset!][Gateway, blob c1fbac3ce1ac]] ·
-[[file:../../server/http-gateway/plan-repair.ss::(def (apply-contextual-digit-mask!][Digit repair, blob 8310de6f3aba]]
+[[file:../../bin/kontinuum-serve.ss::(def (effective-step-bitset!][Gateway]] ·
+[[file:../../server/plan-repair.ss::(def (apply-contextual-digit-mask!][Digit repair]]
 
 For one eligible group let =d_i= be its cheapest qualified private cost,
 =b_i= its own finishing, rerouting and materialization cost, and =F= the
@@ -1335,7 +1330,7 @@ original exit probe, B's scan and B's timeout at the common eligible turn
 in all 120 orders, followed by original scope exit when still pending.
 [[file:../proofs/quint/async-metal-pipeline/shared_syntax_mask.qnt][Independent scalar oracle, deadlines, writer traces and permutations]]
 
-For a generator-backed producer, Gambit SMP C57 (=fad925fb=) distinguishes
+For a generator-backed producer, Gambit SMP C57 distinguishes
 an outer effect that suspends caller winding from a terminal winding fault.
 The former retains the running generator and nursery. A non-suspending
 caller abort ends the generator. When the original scope unwinds and joins,
@@ -1446,8 +1441,8 @@ its rows. This supplies the one-step comparison. Enabling feedback requires
 an executable that actually consumes the selected device word and orders its
 KV writes inside the ticket. The model establishes no Metal timing or native
 qualification for that entry.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::populate per-slot Metal input metadata][Host operands, working blob 2018c5a6cfd7]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::memcpy(bc->out_tokens][Original result return]]
+[[file:../../csrc/backends/metal/metal_exec.m::populate per-slot Metal input metadata][Host operands]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::memcpy(bc->out_tokens][Original result return]]
 
 ** Retiring an independent peer before the selected child
 
@@ -1459,7 +1454,7 @@ committing host-driven two-ticket schedule. If the API promises joint failure,
 keep its common fence. A root that has already filled its output buffer can
 still fail. Publishing the observed bytes in that interval leaks an 11-byte
 SSE frame in the finite example. The current Metal await returns zero rows
-on command error. [[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t ran = had_err][Native await]]
+on command error. [[file:../../csrc/backends/metal/metal_exec.m::int32_t ran = had_err][Native await]]
 
 | Physical plan | Target rows through the first two A decisions and B's cut | Submissions | When B can seal | When A's child can start |
 |---------------+----------------+--------------+-----------------+------------------------------|
@@ -1533,7 +1528,7 @@ entry, or binding an immutable table version, suffices for the two named
 operands under those conditions. An independently retained KV allocation by
 itself leaves the mutable page directory exposed. Other buffers and byte
 ranges need the same last-read analysis.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::memcpy(page_table +][Native host writes at pack time]]
+[[file:../../csrc/backends/metal/metal_exec.m::memcpy(page_table +][Native host writes at pack time]]
 
 Let =r= be root time, =c= child time, =s= extra up-front setup and =e= the
 added device gap. Let =h= cover B review, flush and the next pack, =f= its
@@ -1730,7 +1725,7 @@ profile uses single-line ASCII deltas and reserves envelope space separately.
 Continuing service requires a valid successor and a permitted cut within the
 reserved capacity. A grammar with no such continuation can reject or stop.
 [[file:../../compiler/contract-decoder/objects.ss::(def (token-allowed-by-lr?][Current terminal filter]] ·
-[[file:../../csrc/kontinuum_bpe_loader.c::const char *kont_tok_decode_piece][Native decode-piece surface]]
+[[file:../../csrc/tokenizers/hf_bpe_loader.c::const char *kont_tok_decode_piece][Native decode-piece surface]]
 
 ** Qualifying the tokenizer byte view
 
@@ -1742,11 +1737,11 @@ appends those Scheme strings. For source bytes =C3 A9=, the resulting string
 contains U+00C3 and U+00A9. Encoding that content as UTF-8 yields =C3 83 C2 A9=.
 This affects both complete non-ASCII pieces and pieces split across tokens.
 The input =41 00 42= reaches the string consumer as =41=.
-[[file:../../csrc/kontinuum_bpe_loader.c::const char *kont_tok_decode_piece][Native lookup]] ·
+[[file:../../csrc/tokenizers/hf_bpe_loader.c::const char *kont_tok_decode_piece][Native lookup]] ·
 [[file:../../csrc/ffi.ss::(define c-kont-tok-decode-piece][FFI result type]] ·
-[[file:../../bin/lib/http-json.ss::(def (decode-token-list][String assembly]] ·
-[[https://github.com/tao3k/gambit/blob/7b88fb938e3fee0dfc8f488024b87d3a96907ef5/lib/c_intf.c#L5648-L5672][Gambit native string conversion]] ·
-[[https://github.com/tao3k/gambit/blob/7b88fb938e3fee0dfc8f488024b87d3a96907ef5/lib/os.h#L2100-L2107][Octet to scalar mapping]]
+[[file:../../server/http-json.ss::(def (decode-token-list][String assembly]] ·
+[[https://github.com/tao3k/gambit/blob/HEAD/lib/c_intf.c][Gambit native string conversion]] ·
+[[https://github.com/tao3k/gambit/blob/HEAD/lib/os.h][Octet to scalar mapping]]
 
 | Adapter | Exactness and admission |
 |---------+-------------------------|
@@ -1762,7 +1757,7 @@ result. =ascii_capacity= derives the bound for arbitrary starting offset,
 capacity and direct-ASCII length. The admission model rejects a slot whose
 bytes differ from the independent spelling, even when its pointer and stored
 length agree with one another.
-[[file:../../csrc/kontinuum_bpe_loader.c::static size_t decode_byte_level_str][Source loop]] ·
+[[file:../../csrc/tokenizers/hf_bpe_loader.c::static size_t decode_byte_level_str][Source loop]] ·
 [[file:../proofs/lean/TokenizerByteView.lean][Source-order bound, ByteLevel alphabet and view qualification]]
 
 For the ByteLevel alphabet Lean proves a left inverse for every octet and
@@ -1885,9 +1880,9 @@ is for the two source orders under declared rounding. Compiler flags, emitted
 device instructions, supported model shapes and hardware behavior still need
 qualification.
 [[file:../proofs/lean/MaskedHeadLowering.lean::f16_source_order_changes_token][Lean counterexample]] ·
-[[file:../../csrc/metal/kontinuum_shaders_gemm.h::kernel void kont_msl_gemv_f16_0ulp][Dense F16 GEMV]] ·
-[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][Sparse F16 head]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static int try_prepare_sparse_lm_head][Current dispatch guard]]
+[[file:../../csrc/backends/metal/shaders_gemm.h::kernel void kont_msl_gemv_f16_0ulp][Dense F16 GEMV]] ·
+[[file:../../csrc/backends/metal/shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][Sparse F16 head]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static int try_prepare_sparse_lm_head][Current dispatch guard]]
 
 Current source exposes three native conformance cases.
 
@@ -1905,10 +1900,10 @@ Current source exposes three native conformance cases.
   the dense ordering on the retained IDs. The certificate also needs to bind
   mask order and row order to the exact kernel and return buffer.
 
-[[file:../../csrc/kontinuum_arena.c::int32_t kont_bitset_apply_and_argmax_f32][CPU selection]] ·
-[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_bitset_argmax][Dense Metal selection]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static int try_prepare_sparse_lm_head][Sparse eligibility and physical bindings]] ·
-[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][Sparse head arithmetic]]
+[[file:../../csrc/core/arena.c::int32_t kont_bitset_apply_and_argmax_f32][CPU selection]] ·
+[[file:../../csrc/backends/metal/shaders_attn.h::kernel void kont_msl_bitset_argmax][Dense Metal selection]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static int try_prepare_sparse_lm_head][Sparse eligibility and physical bindings]] ·
+[[file:../../csrc/backends/metal/shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][Sparse head arithmetic]]
 
 ** Binding quantized weights to a structured output head
 
@@ -1932,8 +1927,8 @@ also derives the same nibble from a little-endian 32-bit component of a
 =uint4= fetch. The reference begins at normalized quantized operands.
 Qualifying a converter from higher-precision weights requires its own
 rounding and saturation law. [[file:../proofs/lean/QuantizedWeightView.lean::theorem exact_operands][Byte and vector read proofs]] ·
-[[file:../../csrc/kontinuum_internal.h::kont_q4_qs_bytes][Native layout]] ·
-[[file:../../csrc/kontinuum_q4_loader.c::static void *q4_quantize_worker][Code and scale producer]]
+[[file:../../csrc/core/kont_internal.h::kont_q4_qs_bytes][Native layout]] ·
+[[file:../../csrc/formats/quant_pack.c::static void *q4_quantize_worker][Code and scale producer]]
 
 Two decoders can qualify against the same matrix even when their arithmetic
 differs elsewhere. =agreement_iff= gives an exact test for equality of
@@ -1963,9 +1958,9 @@ round-to-nearest-even example isolates dequantization with one nonzero input.
 The native sparse dispatch checks type and candidate counts. Linking the
 actual compiled binary's conversions, reduction and storage lifetime to the
 plan remains open. [[file:../proofs/lean/QuantizedWeightView.lean::theorem unpack_changes_winner][Lean counterexample]] ·
-[[file:../../csrc/metal/kontinuum_shaders_gemm.h::inline void q4_unpack_h4][Dense Q4 unpack]] ·
-[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_q4][Sparse Q4 head]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static int try_prepare_sparse_lm_head][Native dispatch guard]]
+[[file:../../csrc/backends/metal/shaders_gemm.h::inline void q4_unpack_h4][Dense Q4 unpack]] ·
+[[file:../../csrc/backends/metal/shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_q4][Sparse Q4 head]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static int try_prepare_sparse_lm_head][Native dispatch guard]]
 
 Quint uses two anonymous bindings of that graph. On the first matrix it
 refuses the float-product entry and selects the qualified dense fallback.
@@ -2016,11 +2011,10 @@ successful prefill with a non-null destination also writes =ran= zero words.
 The current serving loop uses separate prefill and decode host batches in one
 context. The two-context policy is a formal service profile. Production needs
 evidence for the lifetime of the captured host batch and the shared service
-budget. Source blobs for the Metal encoder, runtime and serving loop are
-=2018c5a6cfd7=, =c406dd167bbc= and =0166b0c9ac1f= respectively.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static kont_metal_ticket_t submit_locked][Context-bound encoding]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Retirement and host copy]] ·
-[[file:../../csrc/metal/kontinuum_metal_runtime.m::newCommandQueue][Physical queue]] ·
+budget.
+[[file:../../csrc/backends/metal/metal_exec.m::static kont_metal_ticket_t submit_locked][Context-bound encoding]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::int32_t kont_metal_batch_await_ticket][Retirement and host copy]] ·
+[[file:../../csrc/backends/metal/metal_runtime.m::newCommandQueue][Physical queue]] ·
 [[file:../../bin/kontinuum-serve.ss::c-kont-metal-batch-await s.mctx pf-ticket][Serving await]]
 
 The service model gives the shared queue one serial GPU budget. With one older
@@ -2102,9 +2096,9 @@ push to =ordered-wave=. If a push returns a refusal, the length mismatch
 takes the whole-wave error path. The formal coalescer requires the actual
 push ordinal. Revocation coverage governs host token delivery. Other effects
 such as first-step checkpoint publication need their own authority check.
-[[file:../../csrc/kontinuum_transformer.c::int32_t kont_batch_push][Native push]] ·
+[[file:../../csrc/backends/cpu/cpu_backend.c::int32_t kont_batch_push][Native push]] ·
 [[file:../../bin/kontinuum-serve.ss::(let ((stage-decode!][Decode staging]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Full-width Metal copy]]
+[[file:../../csrc/backends/metal/metal_exec.m::int32_t kont_metal_batch_await_ticket][Full-width Metal copy]]
 
 ** One projection across different branch masks
 
@@ -2258,8 +2252,8 @@ the same buffer for input at index 0. The two dispatches use the same
 =active_enc= in one command, with no intervening end of the pass. The
 default compute encoder dispatches serially. This path needs no extra
 host callback between the two dispatches.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::static void encode_rmsnorm][RMS dispatch]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (use_sparse_lm)][Sparse head binding]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::static void encode_rmsnorm][RMS dispatch]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::if (use_sparse_lm)][Sparse head binding]] ·
 [[https://developer.apple.com/documentation/metal/mtlcommandbuffer/makecomputecommandencoder()][Apple compute encoder contract]]
 
 For reuse across commands, the qualifier checks the last reader of A
@@ -2292,8 +2286,8 @@ The RMS address proof checks 32-bit index arithmetic, the 256-lane loop
 and unique lane coverage. The column group must divide =H= for this F16
 or Q4 source loop to consume every column (groups of 4 or 32 respectively).
 These obligations are independent of the checkpoint name.
-[[file:../../csrc/metal/kontinuum_shaders_gemm.h::kernel void kont_msl_rmsnorm_0ulp][Writer addressing]] ·
-[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][F16 and Q4 consumer addressing]] ·
+[[file:../../csrc/backends/metal/shaders_gemm.h::kernel void kont_msl_rmsnorm_0ulp][Writer addressing]] ·
+[[file:../../csrc/backends/metal/shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_f16][F16 and Q4 consumer addressing]] ·
 [[file:../proofs/lean/EncodedProjection.lean::theorem encoded_lane][Layout and physical read proof]]
 
 | Head execution for the finite two-row example | Hidden rows read | Score dot products | Signed outputs for B,A |
@@ -2321,9 +2315,7 @@ B's own mask, state and ticket. Both state laws exercise this path.
 The host bindings, allocation, default encoder, submit lock and branch
 structure above were checked in the Objective-C syntax tree with Apple
 Clang 21.0.0. To inspect the selected branch, run the following from the
-repository root. The source snapshot SHA-256 prefixes are
-=c24b1f4287a2= (executor), =8adbbcb5a399= (runtime),
-=5c6a5a0584dc= (RMS shader source) and =f3316c701dcf= (sparse shaders).
+repository root.
 This source evidence establishes the layout verdict for the inspected
 route. Binary/driver identity, dispatch success, numerical equivalence
 and cost bounds remain native qualification obligations.
@@ -2464,8 +2456,8 @@ host token output. It supplies no immutable hidden-state handle at that
 interface. A native provider still owes the state lifetime, numerical
 qualification, and service costs for the actual graph and mask sizes.
 [[file:../proofs/quint/async-metal-pipeline/late_mask_head.qnt][Selector and dual-slot actor adversaries]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (use_sparse_lm)][Sparse and dense native dispatch]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::memcpy(bc->out_tokens][Original result copy]]
+[[file:../../csrc/backends/metal/metal_exec.m::if (use_sparse_lm)][Sparse and dense native dispatch]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::memcpy(bc->out_tokens][Original result copy]]
 
 Eager also groups peers already ready together. A simultaneous union
 scores four IDs in both fixtures. When A arrives later, compare what
@@ -2505,8 +2497,8 @@ for B's *value* therefore requires a qualified immutable destination used
 by B's original projection, or a copy before overwrite. The native
 headless path already saves its last attention/FFN; charging that saving
 again would inflate the comparison.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::const bool kv_only][Last-layer lowering]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (use_sparse_lm)][Normalized head operand]]
+[[file:../../csrc/backends/metal/metal_exec.m::const bool kv_only][Last-layer lowering]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::if (use_sparse_lm)][Normalized head operand]]
 
 | Owner | Evidence at the handoff |
 |-------+-------------------------|
@@ -2658,7 +2650,7 @@ winner ID. Their binary and numerical policy require their own
 qualification for this proposed entry.
 [[file:../proofs/lean/RankedHeadReceipt.lean::theorem codec][Codec round trip]] ·
 [[file:../proofs/lean/RankedHeadReceipt.lean::theorem one_signed_slot][Width boundary]] ·
-[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_bitset_argmax][Existing Metal return]]
+[[file:../../csrc/backends/metal/shaders_attn.h::kernel void kont_msl_bitset_argmax][Existing Metal return]]
 
 *** Can B issue at the original protected turn?
 
@@ -2875,10 +2867,10 @@ command and zero-fills on a state-only command. Only a qualified logits
 command can carry the typed score ABI. Device word production, numerical
 flags, result-buffer bounds and per-row error propagation still require
 qualification of the actual executable.
-[[file:../../csrc/kontinuum_arena.c::int32_t kont_bitset_apply_and_argmax_f32][CPU scan]] ·
-[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_bitset_argmax][Dense Metal reducer]] ·
-[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_q4][Sparse Metal reducer]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Metal ticket owner]]
+[[file:../../csrc/core/arena.c::int32_t kont_bitset_apply_and_argmax_f32][CPU scan]] ·
+[[file:../../csrc/backends/metal/shaders_attn.h::kernel void kont_msl_bitset_argmax][Dense Metal reducer]] ·
+[[file:../../csrc/backends/metal/shaders_f16_gemm.h::kernel void kont_msl_lm_head_sparse_q4][Sparse Metal reducer]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::int32_t kont_metal_batch_await_ticket][Metal ticket owner]]
 
 Quint packs =[B,A]=. The second return =[2,-2]= releases only A's tentative
 cut. B seals two tokens, flushes their SSE frame locally, then uses the
@@ -2978,8 +2970,8 @@ The inspected CPU and Metal heads return masked argmax IDs. Native sampling
 still needs a qualified score conversion, generator, mass-image lifetime and
 service costs at the target width. Temperature, top-p and each floating-point
 sampling convention require their own numerical contract.
-[[file:../../csrc/kontinuum_transformer.c::kont_bitset_apply_and_argmax_f32][CPU head]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::rt->pso_bitset_argmax][Metal head]]
+[[file:../../csrc/backends/cpu/cpu_backend.c::kont_bitset_apply_and_argmax_f32][CPU head]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::rt->pso_bitset_argmax][Metal head]]
 
 ** From the masked projection to the sampling distribution
 
@@ -3093,7 +3085,7 @@ current Metal submit exposes a command-wide =compute_logits= flag.
 [[file:../proofs/lean/ForcedDecodeSpan.lean][Serial comparison and recoverable prefixes]] ·
 [[file:../proofs/quint/async-metal-pipeline/forced_span.qnt][Matched ticket and rollback traces]] ·
 [[file:../sysml/clause/forced-decode-span.sysml][Compiler, coalescer and actor handoff]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m][Current Metal submit]]
+[[file:../../csrc/backends/metal/metal_exec.m][Current Metal submit]]
 
 ** Mixed tool prefill through a structured decode and local flush
 
@@ -3156,7 +3148,7 @@ layout, destination lifetime, synchronization and cost bound through B's
 fence. The finite schedule counts protocol transitions and local flushes.
 Device time and remote receipt require separate evidence.
 [[file:../../bin/kontinuum-serve.ss::c-kont-metal-batch-await s.mctx pf-ticket][Gerbil retirement paths]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Metal await]]
+[[file:../../csrc/backends/metal/metal_exec.m::int32_t kont_metal_batch_await_ticket][Metal await]]
 
 ** Sharing the reference reduction across candidate rows
 
@@ -3192,7 +3184,7 @@ original weight rows directly. The counted saving is =(V−C)H= logical weight c
 for =C= eligible rows. Physical traffic and elapsed time require separate evidence.
 [[file:../proofs/lean/MetalRowOrder.lean][Reference lane order and coordinate bounds]] ·
 [[file:../proofs/lean/MaskedHeadLowering.lean::theorem worker_to_output][Candidate-group and owner refinement]] ·
-[[file:../../csrc/metal/kontinuum_shaders_gemm.h::kernel void kont_msl_gemv_f16_0ulp][Strict GEMV source]]
+[[file:../../csrc/backends/metal/shaders_gemm.h::kernel void kont_msl_gemv_f16_0ulp][Strict GEMV source]]
 
 ** Choosing a head for two ready actors
 
@@ -3276,7 +3268,7 @@ window. A spare slot by itself therefore supplies no progress guarantee.
 [[file:../proofs/lean/StructuredBatchService.lean][Word ownership and conditional service theorem]] ·
 [[file:../proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Cancellation and ticket reuse]] ·
 [[file:../../bin/kontinuum-serve.ss::(def (encode-prompt-safe!][Current encode entry]] ·
-[[file:../../bin/lib/serve-types.ss::(def (req-push-event!][Current stream queue]]
+[[file:../../server/serve-types.ss::(def (req-push-event!][Current stream queue]]
 
 #+begin_src sh
 sysml -strict -no-record-cache -validate -calc 'StructuredServingBatch::EightCoreBatch()' -calc 'StructuredServingBatch::FullStreamIsolation()' -calc 'StructuredServingBatch::FrozenRows()' -calc 'StructuredServingBatch::SparseBatchBoundary()' -calc 'StructuredServingBatch::SparseHeadLowering()' -calc 'StructuredServingBatch::MixedHeadOrders()' -calc 'StructuredServingBatch::LocalWriterIsolation()' -calc 'StructuredServingBatch::TokenPieceBoundary()' project.sysml dev/sysml
@@ -3311,5 +3303,5 @@ The engine service checks above use anonymous descriptors. To reproduce this
 separate geometry check, run
 =quint test --backend=typescript --match '^wideDescriptorTest$' dev/proofs/quint/async-metal-pipeline/output_geometry_witness.qnt=.
 [[file:../proofs/quint/async-metal-pipeline/output_geometry_witness.qnt][Wide geometry witness]] ·
-[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/a306ca65c69cb09b9ce8ae8396fd529d509d872e/config.json][Checkpoint configuration]] ·
-[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/a306ca65c69cb09b9ce8ae8396fd529d509d872e/tokenizer.json][Pinned tokenizer mapping]]
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/config.json][Checkpoint configuration]] ·
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/tokenizer.json][Pinned tokenizer mapping]]

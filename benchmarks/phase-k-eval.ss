@@ -321,10 +321,6 @@
          (root (current-directory))
          (serve-bin (path-expand ".gerbil/bin/kontinuum-serve" root)))
     (displayln "Host load before Phase K: " (host-uptime))
-    (when (or (string=? sel "0.5b") (string=? sel "both"))
-      (run-model-suite serve-bin "Qwen2.5-0.5B-F16"
-                       (path-expand ".cache/models/Qwen2.5-0.5B-Instruct" root) "f16" 128 #f))
-    (when (or (string=? sel "3b") (string=? sel "both"))
-      (run-model-suite serve-bin "Qwen2.5-3B-Q4_0"
-                       (path-expand ".cache/models/Qwen2.5-3B-Instruct" root) "q4_0" 64 #t))
+    (run-model-suite serve-bin "Qwen2.5-3B-Q4_0"
+                     (path-expand ".cache/models/Qwen2.5-3B-Instruct" root) "q4_0" 64 #t)
     (displayln "\nHost load after Phase K: " (host-uptime))))

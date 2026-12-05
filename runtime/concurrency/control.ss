@@ -2,8 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Delimited control prompts, composable continuations, continuation marks,
-;;; and continuation barriers backed directly by Gerbil `:std/control`.
+;;; Delimited control prompts, composable & native atomic one-shot continuations,
+;;; continuation marks, continuation barriers, and unbypassable commit barriers
+;;; backed directly by Gerbil `:std/control` (`runtime/concurrency/control.ss`).
+;;;
+;;; Formal grounding: `ContinuationFrameSafety.lean` (C5 Thms 1-4) &
+;;; `EscapeVelocityComposition.lean` (C5 x C8 Thm 4).
 
 (export control-runtime-kind
         with-cleanup
@@ -11,14 +15,44 @@
         call-with-control-prompt
         abort-to-control-prompt
         shift-to-control-prompt
+        shift-one-shot-to-control-prompt
         call-with-control-barrier
         with-control-mark
-        current-control-marks)
+        with-control-mark-frame
+        current-control-marks
+        current-control-marks-until
+        (struct-out commit-barrier-error)
+        with-commit-barrier-sentinel
+        with-commit-barrier
+        current-commit-barrier-depth
+        find-crossed-commit-barrier)
 
+(def %non-tail-guard (list 'kont-non-tail-guard))
+(def %commit-barrier-mark-key 'kontinuum/control/commit-barrier)
+(def %commit-barrier-depth (make-parameter 0))
+
+;; Structured error raised whenever `shift`, `abort`, or `clone` attempts to
+;; cross an enclosing commit barrier (flushed SSE or committed external write).
+(defstruct commit-barrier-error
+  ((reason       : :symbol)
+   (operation    : :symbol)
+   target)
+  final: #t
+  id: tao3k/kontinuum#commit-barrier-error)
+
+;; Suspension-transparent cleanup bracket: runs `cleanup` on normal return or
+;; exception/abort unwind, NEVER on delimited continuation `shift` suspension.
+;; Uses `with-exception-handler` (NOT `with-catch`) so there is zero captured
+;; undelimited `call/cc` to time-travel across resumed / multi-shot continuations.
 (def (with-cleanup (cleanup : :procedure) (thunk : :procedure))
-  (let ((res (with-catch (lambda (e) (cleanup) (raise e)) thunk)))
-    (cleanup)
-    res))
+  (let ((prev (current-exception-handler)))
+    (let ((res (with-exception-handler
+                 (lambda (e)
+                   (with-exception-handler prev (lambda () (cleanup)))
+                   (prev e))
+                 thunk)))
+      (cleanup)
+      res)))
 
 (cond-expand
  (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/control) #t))
@@ -59,6 +93,30 @@
                          (lambda () (raw-k v))
                          outer-handler))))
                 (receiver delimited-k)))))
+        tag)))
+
+  ;; Native atomic one-shot composable capture:
+  ;; invokes `(receiver delimited-k promote-fn)` where `raw-k` automatically
+  ;; clears captured marks/stops/prefix boxes on single-shot consumption, and
+  ;; `(promote-fn)` atomically upgrades `raw-k` to COW multi-shot on demand.
+  (def (shift-one-shot-to-control-prompt token (receiver : :procedure))
+    (let ((tag (cdr token)))
+      (ctrl.call-with-one-shot-composable-continuation
+        (lambda (raw-k)
+          (ctrl.abort-current-continuation
+            tag
+            'raw-shift
+            (lambda (outer-handler)
+              (let ((delimited-k
+                     (lambda (v)
+                       (call-with-control-prompt
+                         token
+                         (lambda () (raw-k v))
+                         outer-handler)))
+                    (promote-fn
+                     (lambda ()
+                       (ctrl.promote-one-shot-continuation! raw-k))))
+                (receiver delimited-k promote-fn)))))
         tag)))
 
   (def (call-with-control-barrier (thunk : :procedure))
@@ -135,6 +193,12 @@
               (%p-mark-stack saved-marks)
               (exit-k (handler (receiver delimited-k)))))))))
 
+  (def (shift-one-shot-to-control-prompt token (receiver : :procedure))
+    (shift-to-control-prompt
+      token
+      (lambda (delimited-k)
+        (receiver delimited-k (lambda () #t)))))
+
   (def (call-with-control-barrier (thunk : :procedure))
     (parameterize ((%p-barrier-depth (fx+ (%p-barrier-depth) 1)))
       (thunk)))
@@ -148,3 +212,52 @@
     (foldr (lambda (entry acc) (if (eq? (car entry) key) (cons (cdr entry) acc) acc))
            '()
            (%p-mark-stack)))))
+
+;; Guaranteed non-tail continuation mark frame so nested marks under the same
+;; `key` are NEVER coalesced/overwritten by tail-call mark replacement.
+(def (with-control-mark-frame (key : :symbol) val (thunk : :procedure))
+  (with-control-mark key val
+    (lambda ()
+      (let ((res (thunk)))
+        (if (eq? res %non-tail-guard) #f res)))))
+
+;; Slice continuation marks for `key` innermost-first strictly up to `sentinel`
+;; (`eq?`), excluding any outer enclosing frames beyond the delimited prompt.
+(def (current-control-marks-until (key : :symbol) sentinel)
+  => :list
+  (let lp ((xs (current-control-marks key)) (acc '()))
+    (cond
+     ((null? xs) (reverse acc))
+     ((eq? (car xs) sentinel) (reverse acc))
+     (else (lp (cdr xs) (cons (car xs) acc))))))
+
+;; Mark a prompt boundary for O(1)-fast-path exact commit-barrier slicing.
+(def (with-commit-barrier-sentinel sentinel (thunk : :procedure))
+  (with-control-mark-frame %commit-barrier-mark-key sentinel thunk))
+
+(def (current-commit-barrier-depth)
+  => :fixnum
+  (:- (%commit-barrier-depth) :fixnum))
+
+;; Unbypassable commit barrier (`C5` Thm 4): blocks BOTH raw `:std/control`
+;; `shift`/`call-with-composable-continuation` AND exception-based
+;; `abort-effect-handler` escapes targeting any prompt outside this frame.
+(def (with-commit-barrier (reason : :symbol) (thunk : :procedure))
+  (parameterize ((%commit-barrier-depth (fx+ (current-commit-barrier-depth) 1)))
+    (call-with-control-barrier
+      (lambda ()
+        (with-control-mark-frame %commit-barrier-mark-key (cons 'commit-barrier reason) thunk)))))
+
+;; Returns the innermost crossed commit-barrier reason symbol if ANY
+;; `with-commit-barrier` frame sits strictly between the current call site and
+;; prompt `sentinel`; otherwise `#f`. O(1) when no barrier is active on thread.
+(def (find-crossed-commit-barrier sentinel)
+  (if (fx<= (current-commit-barrier-depth) 0)
+    #f
+    (let lp ((xs (current-control-marks %commit-barrier-mark-key)))
+      (cond
+       ((null? xs) #f)
+       ((eq? (car xs) sentinel) #f)
+       ((and (pair? (car xs)) (eq? (caar xs) 'commit-barrier))
+        (cdar xs))
+       (else (lp (cdr xs)))))))

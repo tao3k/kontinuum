@@ -1,109 +1,70 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-
+;;;
 ;;; Platform Hardware Taxonomy, Portable CPU SIMD Introspection, and
 ;;; Isolated Live-Evolution Metal PSO Qualification FFI bindings (ADR-0009).
 ;;; Re-exported transparently by `:tao3k/kontinuum/csrc/ffi`.
 
-(export
-  ;; OS & Hardware Backend Taxonomy (ADR-0009)
-  c-kont-host-os-name
-  c-kont-host-arch-name
-  c-kont-backend-count
-  c-kont-backend-vendor
-  c-kont-backend-runtime-api
-  c-kont-backend-device-class
-  c-kont-backend-os-mask
-  ;; Portable CPU SIMD Q4_0 & Pthread Pool Introspection / Verifier
-  c-kont-cpu-simd-isa-name
-  c-kont-cpu-pool-thread-count
-  c-kont-verify-cpu-simd-q4-parity
-  ;; Isolated Live-Evolution Metal PSO Qualification (macOS-only when enabled)
-  c-kont-metal-eval-reset-worker
-  c-kont-metal-eval-is-healthy
-  c-kont-metal-eval-last-compile-us
-  c-kont-metal-eval-last-baseline-us
-  c-kont-metal-eval-last-candidate-us
-  c-kont-metal-eval-rmsnorm-candidate-0ulp
-  c-kont-metal-eval-q4-gemm-candidate-0ulp
-  c-kont-metal-eval-flash-gqa-candidate-0ulp
-  c-kont-metal-promote-certified-pso
-  c-kont-metal-pso-generation
-  c-kont-metal-rollback-psos)
+(import :tao3k/kontinuum/csrc/ffi-syntax)
 
-(extern
-  c-kont-host-os-name
-  c-kont-host-arch-name
-  c-kont-backend-count
-  c-kont-backend-vendor
-  c-kont-backend-runtime-api
-  c-kont-backend-device-class
-  c-kont-backend-os-mask
-  c-kont-cpu-simd-isa-name
-  c-kont-cpu-pool-thread-count
-  c-kont-verify-cpu-simd-q4-parity
-  c-kont-metal-eval-reset-worker
-  c-kont-metal-eval-is-healthy
-  c-kont-metal-eval-last-compile-us
-  c-kont-metal-eval-last-baseline-us
-  c-kont-metal-eval-last-candidate-us
-  c-kont-metal-eval-rmsnorm-candidate-0ulp
-  c-kont-metal-eval-q4-gemm-candidate-0ulp
-  c-kont-metal-eval-flash-gqa-candidate-0ulp
-  c-kont-metal-promote-certified-pso
-  c-kont-metal-pso-generation
-  c-kont-metal-rollback-psos)
-
-(begin-foreign
-  (c-declare "#include \"kont_abi.h\"")
-  (c-declare "static char *kont_host_os_name_shim(void) { return (char *)kont_host_os_name(); }")
-  (c-declare "static char *kont_host_arch_name_shim(void) { return (char *)kont_host_arch_name(); }")
-  (c-declare "static char *kont_backend_vendor_shim(const char *nm) { return (char *)kont_backend_vendor(nm); }")
-  (c-declare "static char *kont_backend_runtime_api_shim(const char *nm) { return (char *)kont_backend_runtime_api(nm); }")
-  (c-declare "static char *kont_cpu_simd_isa_name_shim(void) { return (char *)kont_cpu_simd_isa_name(); }")
-
-  (namespace ("tao3k/kontinuum/csrc/ffi-platform#"
-              c-kont-host-os-name
-              c-kont-host-arch-name
-              c-kont-backend-count
-              c-kont-backend-vendor
-              c-kont-backend-runtime-api
-              c-kont-backend-device-class
-              c-kont-backend-os-mask
-              c-kont-cpu-simd-isa-name
-              c-kont-cpu-pool-thread-count
-              c-kont-verify-cpu-simd-q4-parity
-              c-kont-metal-eval-reset-worker
-              c-kont-metal-eval-is-healthy
-              c-kont-metal-eval-last-compile-us
-              c-kont-metal-eval-last-baseline-us
-              c-kont-metal-eval-last-candidate-us
-              c-kont-metal-eval-rmsnorm-candidate-0ulp
-              c-kont-metal-eval-q4-gemm-candidate-0ulp
-              c-kont-metal-eval-flash-gqa-candidate-0ulp
-              c-kont-metal-promote-certified-pso
-              c-kont-metal-pso-generation
-              c-kont-metal-rollback-psos))
-
-  (define c-kont-host-os-name (c-lambda () nonnull-char-string "kont_host_os_name_shim"))
-  (define c-kont-host-arch-name (c-lambda () nonnull-char-string "kont_host_arch_name_shim"))
-  (define c-kont-backend-count (c-lambda () unsigned-int32 "kont_backend_count"))
-  (define c-kont-backend-vendor (c-lambda (nonnull-char-string) nonnull-char-string "kont_backend_vendor_shim"))
-  (define c-kont-backend-runtime-api (c-lambda (nonnull-char-string) nonnull-char-string "kont_backend_runtime_api_shim"))
-  (define c-kont-backend-device-class (c-lambda (nonnull-char-string) int32 "kont_backend_device_class"))
-  (define c-kont-backend-os-mask (c-lambda (nonnull-char-string) unsigned-int32 "kont_backend_os_mask"))
-  (define c-kont-cpu-simd-isa-name (c-lambda () nonnull-char-string "kont_cpu_simd_isa_name_shim"))
-  (define c-kont-cpu-pool-thread-count (c-lambda () unsigned-int32 "kont_cpu_pool_thread_count"))
-  (define c-kont-verify-cpu-simd-q4-parity (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_verify_cpu_simd_q4_parity"))
-  (define c-kont-metal-eval-reset-worker (c-lambda () void "kont_metal_eval_reset_worker"))
-  (define c-kont-metal-eval-is-healthy (c-lambda () int32 "kont_metal_eval_is_healthy"))
-  (define c-kont-metal-eval-last-compile-us (c-lambda () unsigned-int64 "kont_metal_eval_last_compile_us"))
-  (define c-kont-metal-eval-last-baseline-us (c-lambda () unsigned-int64 "kont_metal_eval_last_baseline_us"))
-  (define c-kont-metal-eval-last-candidate-us (c-lambda () unsigned-int64 "kont_metal_eval_last_candidate_us"))
-  (define c-kont-metal-eval-rmsnorm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp"))
-  (define c-kont-metal-eval-q4-gemm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp"))
-  (define c-kont-metal-eval-flash-gqa-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp"))
-  (define c-kont-metal-promote-certified-pso (c-lambda (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso"))
-  (define c-kont-metal-pso-generation (c-lambda () unsigned-int64 "kont_metal_pso_generation"))
-  (define c-kont-metal-rollback-psos (c-lambda () void "kont_metal_rollback_psos")))
+(define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
+  (headers "kont_abi.h")
+  (fns
+    ;; OS & Hardware Backend Taxonomy (ADR-0009)
+    (c-kont-host-os-name              ()                     nonnull-char-string "___return((char *)kont_host_os_name());")
+    (c-kont-host-arch-name            ()                     nonnull-char-string "___return((char *)kont_host_arch_name());")
+    (c-kont-backend-count             ()                     unsigned-int32      "kont_backend_count")
+    (c-kont-backend-vendor            (nonnull-char-string)  nonnull-char-string "___return((char *)kont_backend_vendor(___arg1));")
+    (c-kont-backend-runtime-api       (nonnull-char-string)  nonnull-char-string "___return((char *)kont_backend_runtime_api(___arg1));")
+    (c-kont-backend-device-class      (nonnull-char-string)  int32               "kont_backend_device_class")
+    (c-kont-backend-os-mask           (nonnull-char-string)  unsigned-int32      "kont_backend_os_mask")
+    ;; Portable CPU SIMD Q4_0 & Pthread Pool Introspection / Verifier
+    (c-kont-cpu-simd-isa-name         ()                     nonnull-char-string "___return((char *)kont_cpu_simd_isa_name());")
+    (c-kont-cpu-pool-thread-count     ()                     unsigned-int32      "kont_cpu_pool_thread_count")
+    (c-kont-verify-cpu-simd-q4-parity (unsigned-int32 unsigned-int32) int32      "kont_verify_cpu_simd_q4_parity")
+    ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
+    (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
+    (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")
+    (c-kont-metal-eval-last-compile-us   ()                  unsigned-int64      "kont_metal_eval_last_compile_us")
+    (c-kont-metal-eval-last-baseline-us  ()                  unsigned-int64      "kont_metal_eval_last_baseline_us")
+    (c-kont-metal-eval-last-candidate-us ()                  unsigned-int64      "kont_metal_eval_last_candidate_us")
+    (c-kont-metal-verify-msl-compiles
+      (nonnull-char-string nonnull-char-string) int32 "kont_metal_verify_msl_compiles")
+    (c-kont-metal-eval-rmsnorm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp")
+    (c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_candidate_0ulp")
+    (c-kont-metal-eval-head-rmsnorm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_head_rmsnorm_candidate_0ulp")
+    (c-kont-metal-eval-rmsnorm-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_fwht_candidate_0ulp")
+    (c-kont-metal-eval-residual-rmsnorm-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp")
+    (c-kont-metal-eval-gdn-v-perm-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp")
+    (c-kont-metal-eval-sigmoid-gate-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp")
+    (c-kont-metal-eval-fwht-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_fwht_candidate_0ulp")
+    (c-kont-metal-eval-q4-gemm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp")
+    (c-kont-metal-eval-flash-gqa-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp")
+    (c-kont-metal-eval-q2t-gemm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q2t_gemm_candidate_0ulp")
+    (c-kont-metal-eval-q2t-swiglu-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q2t_swiglu_candidate_0ulp")
+    (c-kont-metal-eval-ptq1-gemm-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_gemm_candidate_0ulp")
+    (c-kont-metal-eval-ptq1-swiglu-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_swiglu_candidate_0ulp")
+    (c-kont-metal-eval-ptq1-multi-candidate-0ulp
+      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_multi_candidate_0ulp")
+    (c-kont-metal-eval-candidate-0ulp
+      (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_candidate_0ulp")
+    (c-kont-metal-promote-certified-pso
+      (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso")
+    (c-kont-metal-pso-generation         ()                  unsigned-int64      "kont_metal_pso_generation")
+    (c-kont-metal-rollback-psos          ()                  void                "kont_metal_rollback_psos")
+    (c-kont-metal-generated-shader-digest (nonnull-char-string) unsigned-int64   "kont_metal_generated_shader_digest")))

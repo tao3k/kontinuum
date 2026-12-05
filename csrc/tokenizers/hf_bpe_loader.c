@@ -52,26 +52,38 @@ static uint32_t encode_utf8_cp(uint32_t cp, char out[4]) {
 }
 
 uint32_t kont_bpe_decode_utf8_cp(const char *s, size_t len, size_t *consumed) {
+    size_t dummy = 0u;
+    if (!consumed) consumed = &dummy;
+    if (!s || len == 0u) {
+        *consumed = 0u;
+        return 0u;
+    }
     unsigned char c0 = (unsigned char)s[0];
-    if (c0 < 0x80u) { *consumed = 1; return c0; }
-    if ((c0 & 0xE0u) == 0xC0u && len >= 2) {
-        *consumed = 2;
+    if (c0 < 0x80u) { *consumed = 1u; return c0; }
+    if ((c0 & 0xE0u) == 0xC0u && len >= 2u &&
+        (((unsigned char)s[1] & 0xC0u) == 0x80u)) {
+        *consumed = 2u;
         return ((uint32_t)(c0 & 0x1Fu) << 6) | (uint32_t)((unsigned char)s[1] & 0x3Fu);
     }
-    if ((c0 & 0xF0u) == 0xE0u && len >= 3) {
-        *consumed = 3;
+    if ((c0 & 0xF0u) == 0xE0u && len >= 3u &&
+        (((unsigned char)s[1] & 0xC0u) == 0x80u) &&
+        (((unsigned char)s[2] & 0xC0u) == 0x80u)) {
+        *consumed = 3u;
         return ((uint32_t)(c0 & 0x0Fu) << 12) |
                ((uint32_t)((unsigned char)s[1] & 0x3Fu) << 6) |
                (uint32_t)((unsigned char)s[2] & 0x3Fu);
     }
-    if ((c0 & 0xF8u) == 0xF0u && len >= 4) {
-        *consumed = 4;
+    if ((c0 & 0xF8u) == 0xF0u && len >= 4u &&
+        (((unsigned char)s[1] & 0xC0u) == 0x80u) &&
+        (((unsigned char)s[2] & 0xC0u) == 0x80u) &&
+        (((unsigned char)s[3] & 0xC0u) == 0x80u)) {
+        *consumed = 4u;
         return ((uint32_t)(c0 & 0x07u) << 18) |
                ((uint32_t)((unsigned char)s[1] & 0x3Fu) << 12) |
                ((uint32_t)((unsigned char)s[2] & 0x3Fu) << 6) |
                (uint32_t)((unsigned char)s[3] & 0x3Fu);
     }
-    *consumed = 1;
+    *consumed = 1u;
     return c0;
 }
 
@@ -91,7 +103,7 @@ static void init_byte_level_tables(kont_tokenizer_t *t) {
 }
 
 static char *arena_strdup_n(kont_tokenizer_t *t, const char *s, size_t len) {
-    if (t->str_arena_used + len + 1u > t->str_arena_cap) return NULL;
+    if (len >= t->str_arena_cap || t->str_arena_used > t->str_arena_cap - len - 1u) return NULL;
     char *dst = t->str_arena + t->str_arena_used;
     memcpy(dst, s, len);
     dst[len] = '\0';
@@ -100,55 +112,67 @@ static char *arena_strdup_n(kont_tokenizer_t *t, const char *s, size_t len) {
 }
 
 static void vocab_ht_put(kont_tokenizer_t *t, char *key, uint32_t key_len, uint32_t id) {
-    uint32_t idx = (uint32_t)fnv1a_bytes(key, key_len) & t->vocab_ht_mask;
-    while (t->vocab_ht[idx].key != NULL) {
+    uint32_t mask = t->vocab_ht_mask;
+    uint32_t idx = (uint32_t)fnv1a_bytes(key, key_len) & mask;
+    for (uint32_t probe = 0u; probe <= mask; ++probe) {
+        if (t->vocab_ht[idx].key == NULL) {
+            t->vocab_ht[idx].key = key;
+            t->vocab_ht[idx].key_len = key_len;
+            t->vocab_ht[idx].id = id;
+            return;
+        }
         if (t->vocab_ht[idx].key_len == key_len &&
             memcmp(t->vocab_ht[idx].key, key, key_len) == 0) {
             t->vocab_ht[idx].id = id;
             return;
         }
-        idx = (idx + 1u) & t->vocab_ht_mask;
+        idx = (idx + 1u) & mask;
     }
-    t->vocab_ht[idx].key = key;
-    t->vocab_ht[idx].key_len = key_len;
-    t->vocab_ht[idx].id = id;
 }
 
 int32_t kont_bpe_vocab_ht_get(const kont_tokenizer_t *t, const char *key, uint32_t key_len) {
-    uint32_t idx = (uint32_t)fnv1a_bytes(key, key_len) & t->vocab_ht_mask;
-    while (t->vocab_ht[idx].key != NULL) {
+    uint32_t mask = t->vocab_ht_mask;
+    uint32_t idx = (uint32_t)fnv1a_bytes(key, key_len) & mask;
+    for (uint32_t probe = 0u; probe <= mask; ++probe) {
+        if (t->vocab_ht[idx].key == NULL) return -1;
         if (t->vocab_ht[idx].key_len == key_len &&
             memcmp(t->vocab_ht[idx].key, key, key_len) == 0) {
             return (int32_t)t->vocab_ht[idx].id;
         }
-        idx = (idx + 1u) & t->vocab_ht_mask;
+        idx = (idx + 1u) & mask;
     }
     return -1;
 }
 
 static void merge_ht_put(kont_tokenizer_t *t, uint32_t a, uint32_t b, uint32_t rank, uint32_t merged_id) {
     uint64_t pk = ((uint64_t)a << 32) | (uint64_t)b;
-    uint32_t idx = (uint32_t)hash_u64(pk) & t->merge_ht_mask;
-    while (t->merge_ht[idx].rank != TOK_HASH_EMPTY) {
+    uint32_t mask = t->merge_ht_mask;
+    uint32_t idx = (uint32_t)hash_u64(pk) & mask;
+    for (uint32_t probe = 0u; probe <= mask; ++probe) {
+        if (t->merge_ht[idx].rank == TOK_HASH_EMPTY) {
+            t->merge_ht[idx].pair_key = pk;
+            t->merge_ht[idx].rank = rank;
+            t->merge_ht[idx].merged_id = merged_id;
+            return;
+        }
         if (t->merge_ht[idx].pair_key == pk) return;
-        idx = (idx + 1u) & t->merge_ht_mask;
+        idx = (idx + 1u) & mask;
     }
-    t->merge_ht[idx].pair_key = pk;
-    t->merge_ht[idx].rank = rank;
-    t->merge_ht[idx].merged_id = merged_id;
 }
 
 int kont_bpe_merge_ht_get(const kont_tokenizer_t *t, uint32_t a, uint32_t b,
                           uint32_t *rank_out, uint32_t *merged_out) {
     uint64_t pk = ((uint64_t)a << 32) | (uint64_t)b;
-    uint32_t idx = (uint32_t)hash_u64(pk) & t->merge_ht_mask;
-    while (t->merge_ht[idx].rank != TOK_HASH_EMPTY) {
+    uint32_t mask = t->merge_ht_mask;
+    uint32_t idx = (uint32_t)hash_u64(pk) & mask;
+    for (uint32_t probe = 0u; probe <= mask; ++probe) {
+        if (t->merge_ht[idx].rank == TOK_HASH_EMPTY) return 0;
         if (t->merge_ht[idx].pair_key == pk) {
             *rank_out = t->merge_ht[idx].rank;
             *merged_out = t->merge_ht[idx].merged_id;
             return 1;
         }
-        idx = (idx + 1u) & t->merge_ht_mask;
+        idx = (idx + 1u) & mask;
     }
     return 0;
 }
@@ -337,6 +361,7 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
 
     char tmp[4096], raw[4096];
     uint32_t max_id = 0;
+    int eos_prio = 0;
 
     const char *at = strstr(buf, "\"added_tokens\"");
     if (at) {
@@ -364,11 +389,23 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
                                 t->specials[t->num_specials].content = stored;
                                 t->specials[t->num_specials].len = (uint32_t)clen;
                                 t->specials[t->num_specials].id = id;
+                                if (clen > 0u) {
+                                    kont_bpe_mark_special_first_byte(t, (unsigned char)stored[0]);
+                                }
                                 t->num_specials++;
                                 t->id_to_utf8[id] = stored;
                                 t->id_to_utf8_len[id] = (uint32_t)clen;
                                 if ((uint32_t)id > max_id) max_id = (uint32_t)id;
-                                if (strcmp(stored, "<|im_end|>") == 0) t->eos_id = id;
+                                if (strcmp(stored, "<|im_end|>") == 0 || strcmp(stored, "<|eot_id|>") == 0) {
+                                    t->eos_id = id;
+                                    eos_prio = 2;
+                                } else if (eos_prio < 1 &&
+                                           (strcmp(stored, "<|end_of_text|>") == 0 ||
+                                            strcmp(stored, "<|endoftext|>") == 0 ||
+                                            strcmp(stored, "</s>") == 0)) {
+                                    t->eos_id = id;
+                                    eos_prio = 1;
+                                }
                             }
                         }
                     }
@@ -465,6 +502,9 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
     }
 
     t->num_tokens = max_id + 1u;
+    if (eos_prio == 0 && t->num_tokens > 0u && (uint32_t)t->eos_id >= t->num_tokens) {
+        t->eos_id = (int32_t)(t->num_tokens - 1u);
+    }
     free(buf);
     return t;
 }
@@ -483,4 +523,50 @@ int32_t kont_tok_eos_id(const kont_tokenizer_t *t) {
 
 const char *kont_tok_decode_piece(const kont_tokenizer_t *t, int32_t token_id) {
     return (t && t->ops && t->ops->decode_piece) ? t->ops->decode_piece(t, token_id) : "";
+}
+
+uint32_t kont_bpe_decode_utf8_cp_packed(const uint8_t *buf, uint32_t len) {
+    size_t consumed = 0u;
+    uint32_t cp = kont_bpe_decode_utf8_cp((const char *)buf, (size_t)len, &consumed);
+    return (cp << 3u) | (uint32_t)(consumed & 7u);
+}
+
+static void register_synthetic_special(kont_tokenizer_t *t, uint32_t id, const char *s) {
+    size_t slen = strlen(s);
+    if (!t || slen == 0u || t->num_specials >= 256u) return;
+    char *copy = arena_strdup_n(t, s, slen);
+    if (!copy) return;
+    t->specials[t->num_specials].content = copy;
+    t->specials[t->num_specials].len = (uint32_t)slen;
+    t->specials[t->num_specials].id = (int32_t)id;
+    t->num_specials++;
+    kont_bpe_mark_special_first_byte(t, (unsigned char)s[0]);
+    kont_bpe_register_token(t, id, s, slen);
+}
+
+kont_tokenizer_t *kont_tok_create_synthetic_bpe(void) {
+    kont_tokenizer_t *t = kont_bpe_alloc_empty();
+    if (!t) return NULL;
+    for (uint32_t b = 0u; b < 256u; ++b) {
+        kont_bpe_register_token(t, b, t->byte_to_utf8[b], (size_t)t->byte_to_utf8_len[b]);
+    }
+    kont_bpe_register_token(t, 256u, "th", 2u);
+    kont_bpe_register_token(t, 257u, "the", 3u);
+    kont_bpe_register_token(t, 258u, "an", 2u);
+    kont_bpe_register_token(t, 259u, "in", 2u);
+    kont_bpe_register_merge(t, "t", 1u, "h", 1u, 0u);
+    kont_bpe_register_merge(t, "th", 2u, "e", 1u, 1u);
+    kont_bpe_register_merge(t, "a", 1u, "n", 1u, 2u);
+    kont_bpe_register_merge(t, "i", 1u, "n", 1u, 3u);
+    register_synthetic_special(t, 260u, "<|im_end|>");
+    register_synthetic_special(t, 261u, "[INST]");
+    register_synthetic_special(t, 262u, "[/INST]");
+    register_synthetic_special(t, 263u, "<s>");
+    register_synthetic_special(t, 264u, "</s>");
+    register_synthetic_special(t, 265u, "<|im_start|>");
+    register_synthetic_special(t, 266u, "[BOS]");
+    register_synthetic_special(t, 267u, "[EOS]");
+    t->eos_id = 260;
+    t->num_tokens = 268u;
+    return t;
 }

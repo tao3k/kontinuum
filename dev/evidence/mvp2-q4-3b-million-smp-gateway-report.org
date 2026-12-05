@@ -72,8 +72,8 @@ collector:
      *live 151,936-vocab Metal GPU bitset masking* (=ban_substr: "Paris"= ->
      ="The capital of France is Lyon."=).
 5. *MVP-2D Gate G1 Audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 Backend*
-   ([[file:../../csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]], =just build-cuda=):
-   - Drop-in 1:1 ABI counterpart to [[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]] implementing CUDA
+   ([[file:../../csrc/backends/cuda/cuda_backend.cu][csrc/backends/cuda/cuda_backend.cu]], =just build-cuda=):
+   - Drop-in 1:1 ABI counterpart to [[file:../../csrc/backends/metal/metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]] implementing CUDA
      Driver VMM (=cuMemCreate= / =cuMemAddressReserve= / =cuMemMap= /
      =cuMemSetAccess=), 5-step =__shfl_down_sync= 0-ULP FP16 & Q4_0 kernels,
      and on-GPU 151,936-vocab bitset argmax, with clean non-CUDA host stub
@@ -239,9 +239,9 @@ RFC-8259 JSON parser).
 
 * 6. MVP-2D: Gate G1 NVIDIA CUDA VMM + 0-ULP Backend Architecture
 
-[[file:../../csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]] + =just build-cuda arch=sm_90= provides direct Linux +
+[[file:../../csrc/backends/cuda/cuda_backend.cu][csrc/backends/cuda/cuda_backend.cu]] + =just build-cuda arch=sm_90= provides direct Linux +
 NVCC compilation for NVIDIA H100/B200 with 1:1 ABI compatibility to
-[[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]]:
+[[file:../../csrc/backends/metal/metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]]:
 
 - *CUDA Driver Virtual Memory Management (VMM)*: =cuMemCreate= +
   =cuMemAddressReserve= + =cuMemMap= + =cuMemSetAccess= over Kontinuum's C11

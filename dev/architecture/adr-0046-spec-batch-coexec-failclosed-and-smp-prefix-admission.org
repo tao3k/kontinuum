@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0046 — Coalesced Spec-Batch Fail-Closed C11 Hardening, Persistent-Pool SMP Prefix Admission & CBMC Harness #20
+#+OPTIONS: toc:2
+
+* Status
+Accepted and implemented on =feat/inward-convergence-v2=.
+
+* Context
+Following ADR-0045's Interface-Mounted Declarative Functional FunFlow and
+native Yuanxu =.make-spec-without mounts: '(Proofs)= production build pruning,
+auditing the remaining unverified C11 hot-path subsystem
+(=csrc/core/spec_batch.c=) uncovered three latent soundness bugs and one
+host-admission performance gap:
+1. *Cross-Request Stale Draft Leakage (=kont_spec_wave_push_coexec=)*:
+   Passing =drafts == NULL= with =draft_len > 0= stored =wave->draft_lens[idx] = draft_len=
+   without overwriting =wave->draft_tokens=, silently speculating on stale draft
+   tokens left over from a previous wave after =kont_spec_wave_reset=.
+2. *Silent Byte-DFA Grammar Bypass (=spec_batch_verify_core=)*:
+   When =cx->dfa && cx->tok && cur_s >= 0= was active and
+   =kont_dfa_get_state_mask= returned =NULL=, Pass 1 silently fell back to
+   unconstrained =base_m= instead of failing closed.
+3. *Silent =Audit0ULP= Penalty/Bias Drop on OOM & =uint32_t= Arithmetic*:
+   =hist_buf= / =bias_id_buf= / =bias_val_buf= allocation failure returned
+   success without penalties/logit_bias; =draft_stride == UINT32_MAX= and
+   32-bit =keep_blks= arithmetic lacked overflow guards.
+4. *Multi-Request Prefix-Block Hashing Admission*:
+   Legacy boxed Scheme bignum FNV-1a (=hash-bytes-fnv1a-salted=) allocated
+   bignums per token on every incoming prompt burst instead of dispatching
+   through stateless C11 + persistent Gambit-SMP =smp-pool-hash-prefix-blocks!=.
+
+* Decision
+1. *Fail-Closed C11 Hardening (=csrc/core/spec_batch.c=)*:
+   - Clamp =if (!drafts) draft_len = 0u;= before storing =wave->draft_lens[idx]=.
+   - Fail closed (=goto fail=) if active Byte-DFA root mask lookup returns =NULL=,
+     and prune (=break=) if stepped =next_s= mask lookup returns =NULL=.
+   - Fail closed (=return -1= without advancing =wave->count=) on =hist_buf= /
+     =bias_id_buf= / =bias_val_buf= OOM.
+   - Reject =draft_stride == UINT32_MAX= and compute =keep_blks= in 64-bit
+     unsigned arithmetic.
+2. *Pure-Scheme Reference Oracles (=models/oracles/spec-batch-oracles.ss=)*:
+   - Add zero-=:clan/poo= =oracle-spec-batch-pack-wave=,
+     =oracle-spec-batch-keep-blks=, =oracle-prefix-block-lcp-blocks=, and
+     =oracle-prefix-scope-salt-u64= shared across Yuanxu and AOT
+     =kontinuum-serve= (=dev/build-smp-serve.ss=).
+3. *Adaptive Persistent-Pool Gambit-SMP Batch Prefix Admission (=server/smp-prep.ss=, =benchmarks/smp-prefix-admission-bench.ss=)*:
+   - Add =smp-parallel-hash-prefix-batch!= using persistent
+     =ensure-default-smp-pool!= for =R >= 2 && total_tokens >= 2048= and inline
+     C11 leaf below threshold.
+   - Real Apple M2 Pro M16 AOT ABBA benchmark (64 reqs x 4,096 toks x 20 waves =
+     5.24M tokens / 327,680 KV blocks):
+
+   | Regime | Median (ms) | Best (ms) | Speedup vs Scheme Bignum | Checksum (=bit_exact=#t=) |
+   |--------+-------------+-----------+--------------------------+---------------------------|
+   | =scheme-bignum= (20w) | 1,446.72 | -- | 1.00x | -- |
+   | =c11-serial-w1= | 11.12 | -- | 130.1x | =8307242109089499136= |
+   | *=smp-pool-w4=* | *8.65* | *6.48* | *167.3x* (*223.3x* best) | *=8307242109089499136=* |
+
+4. *Four-Pillar Formal Assurance (Interface-Mounted FunFlow from Day 1)*:
+   - *CBMC Harness #20* (=dev/proofs/cbmc/spec-batch-coexec-c11/harness.c=,
+     =--bounds-check --signed-overflow-check --unsigned-overflow-check --pointer-check=):
+     proves NULL-drafts sanitization, active Byte-DFA fail-closed enforcement,
+     =Audit0ULP= OOM fail-closed staging, bounded row packing, 64-bit
+     =keep_blks= tight cover, and zero =scratches=/=tmp_masks= leaks + 4
+     negative-control mutants (=MUTANT_STALE_NULL_DRAFTS=,
+     =MUTANT_DFA_NULL_MASK_FALLBACK=, =MUTANT_DROP_OOM_COEXEC=,
+     =MUTANT_SKIP_TMP_MASK_CLEANUP=) -> *20 CBMC harnesses / 70 negative mutants caught*.
+   - *Lean 4 Suite* (=dev/proofs/lean/SpecBatchCoexecAndPrefixHashSafety.lean=,
+     4 theorems, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
+     =spec_batch_pack_within_max_batch_and_reserves_rest=,
+     =spec_batch_null_drafts_zero_eff_w_and_root_only=,
+     =spec_batch_keep_blks_tight_cover=, and
+     =prefix_block_merkle_lcp_bounds_and_scope_isolation=.
+   - *Quint Spec #55 + Interface-Mounted =PureCAS.= FunFlow*
+     (=dev/proofs/quint/spec-batch-coexec-packing/=, 5 adversarial mutants +
+     sealed =Proofs.Funflow= scope contract; =just verify-formal-unit
+     spec-batch-coexec-packing= and =--changed-files csrc/core/spec_batch.c=
+     resolve to identical 8-node DAG digest in 4.0--5.1s).
+   - *Official =:clan/poo/testing/property= PBT* (=t/yanxu/Models/spec/spec-test.ss=):
+     +160 PBT cases (80 spec-batch packing/NULL-draft/keep_blks + 80 prefix-block
+     Merkle LCP & cross-scope isolation & SMP =W1==W4= parity -> *1,840 total
+     official PBT cases*).
+
+* Consequences
+- Eliminates 3 real C11 soundness bugs in =csrc/core/spec_batch.c= with
+  bit-accurate CBMC + negative-control mutant proof coverage.
+- Cuts multi-request prompt prefix-hashing cost by *167x--223x* vs legacy boxed
+  Scheme bignum FNV-1a while keeping 100% bit-exact parity.
+- Demonstrates end-to-end Interface-Mounted FunFlow authoring for every new ADR.

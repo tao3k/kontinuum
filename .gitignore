@@ -6,6 +6,7 @@
 .cache/
 .state/
 .venv/
+dist/
 *.o1
 *.scm
 *.ssi
@@ -17,3 +18,4 @@
 __pycache__/
 manifest.ss
 .data
+.env

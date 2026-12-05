@@ -2,13 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Yuanxu qualification test for `Runtime.temporal-causality`.
+;;; Yuanxu qualification test for `Runtime.temporal-causality` (directly backed
+;;; by upstream `tao3k/agentic-ai-lab` bi-temporal cone & truth-maintenance).
 (import :std/test
         "../../../../runtime/temporal-causality/store.ss")
 (export temporal-causality-test)
 
 (def temporal-causality-test
-  (test-suite "Runtime.temporal-causality bi-temporal fact store and causal cone"
+  (test-suite "Runtime.temporal-causality bi-temporal fact store, cone receipt and TMS closure"
     (test-case "bi-temporal cone stays clean on unrelated key and turns dirty on late knowledge_time retraction"
       (let ((fs (make-live-fact-store)))
         (fact-store-upsert! fs "101" #t #f #f 10 5)
@@ -17,4 +18,43 @@
         (fact-store-upsert! fs "102" #f #f #f 10 7)
         (check (fact-store-cone-dirty? fs '(101 102) 10 5 10 7) => #t)
         (fact-store-reset! fs #t)
-        (check (fact-store-cone-dirty? fs '(101 102) 10 5 10 7) => #f)))))
+        (check (fact-store-cone-dirty? fs '(101 102) 10 5 10 7) => #f)))
+
+    (test-case "clock-domain mismatch & non-observed modality fail closed with SHA-256 cone receipt"
+      (let* ((fs (make-live-fact-store))
+             (sa (make-live-temporal-axes "sealed-1" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
+             (qa-ok (make-live-temporal-axes "query-ok" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
+             (qa-diff-dom (make-live-temporal-axes "query-dom" 10 5 "broker-clock" "knowledge-clock" 'observed 'observed))
+             (qa-decl (make-live-temporal-axes "query-decl" 10 5 "valid-clock" "knowledge-clock" 'declared 'observed)))
+        (fact-store-upsert! fs "F1" #t #f #f 10 5)
+        (let ((r-ok (fact-store-assess-bitemporal-cone fs "rcpt-ok" '("F1") sa qa-ok)))
+          (check (hash-get r-ok "kind") => "agentic-ai-lab.temporal-causality.bitemporal-cone-receipt")
+          (check (hash-get r-ok "cone_dirty") => #f)
+          (check (hash-get r-ok "incomparable_or_unknown") => #f)
+          (check (string-prefix? "sha256:" (hash-get r-ok "semantic_digest")) => #t))
+        ;; Distinct clock domain -> fail closed
+        (let ((r-dom (fact-store-assess-bitemporal-cone fs "rcpt-dom" '("F1") sa qa-diff-dom)))
+          (check (hash-get r-dom "cone_dirty") => #t)
+          (check (hash-get r-dom "incomparable_or_unknown") => #t))
+        ;; Non-observed modality -> fail closed
+        (let ((r-decl (fact-store-assess-bitemporal-cone fs "rcpt-decl" '("F1") sa qa-decl)))
+          (check (hash-get r-decl "cone_dirty") => #t)
+          (check (hash-get r-decl "incomparable_or_unknown") => #t))))
+
+    (test-case "upstream truth-maintenance transitive closure propagates retraction & supersession"
+      (let ((fs (make-live-fact-store)))
+        (fact-store-upsert! fs "F-BASE" #t #f #f 10 5)
+        (fact-store-upsert! fs "F-DERIVED" #t #f #f 10 5 #f #f #f #f #f '("F-BASE"))
+        (fact-store-upsert! fs "F-CONCL" #t #f #f 10 5 #f #f #f #f #f '("F-DERIVED"))
+        (check (fact-store-reverse-dependency-closure fs '("F-BASE")) => '("F-CONCL" "F-DERIVED"))
+        (let* ((res (fact-store-upsert! fs "F-BASE" #f #f #f 10 6))
+               (plan (hash-get res "invalidation_plan"))
+               (retracted (fact-store-retracted-ids fs)))
+          (check (hash-get plan "kind") => "agentic-ai-lab.temporal-causality.invalidation-plan")
+          (check (string-prefix? "sha256:" (hash-get plan "index_digest")) => #t)
+          (check (hash-get plan "affected_conclusion_identities") => '("F-CONCL" "F-DERIVED"))
+          (check (and (member "F-BASE" retracted)
+                      (member "F-DERIVED" retracted)
+                      (member "F-CONCL" retracted) #t) => #t)
+          ;; Evidence depending ONLY on F-CONCL is now bi-temporally dirty!
+          (check (fact-store-cone-dirty? fs '("F-CONCL") 10 5 10 6) => #t))))))

@@ -10,9 +10,7 @@
 
 (define-type Qwen2ScopeType
   (.cc (Record Qwen2Spec.: [Object]
-               Qwen25-0.5B-Instruct.: [Object]
                Qwen25-3B-Instruct.: [Object]
-               qwen25-0.5b-config: [(.cc Function. inputs: [] outputs: [ModelArchConfigType])]
                qwen25-3b-config: [(.cc Function. inputs: [] outputs: [ModelArchConfigType])])
        identity: 'models-qwen2/scope
        sealed: #t))

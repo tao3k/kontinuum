@@ -4,9 +4,91 @@
 
 (import :std/test
         :clan/poo/object
+        (prefix-in :clan/poo/testing/property pbt.)
+        (prefix-in :clan/poo/testing/property/generator gen.)
+        (prefix-in :clan/poo/testing/property/model model.)
+        (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export substrate-test)
+
+;;; Pure reference model for C11 COW Arena sequences (Official :clan/poo/testing/property/model PBT, ADR-0037).
+(def (cow-list-set-at xs idx val)
+  (let loop ((i 0) (rest xs))
+    (if (= i idx) (cons val (cdr rest)) (cons (car rest) (loop (+ i 1) (cdr rest))))))
+
+(def (cow-list-drop-at xs idx)
+  (let loop ((i 0) (rest xs))
+    (if (= i idx) (cdr rest) (cons (car rest) (loop (+ i 1) (cdr rest))))))
+
+(def (cow-list-take-n xs n)
+  (if (or (<= n 0) (null? xs)) '() (cons (car xs) (cow-list-take-n (cdr xs) (- n 1)))))
+
+(def (cow-unique-block-count seq-lists)
+  (let ((seen (make-hash-table)))
+    (for-each (lambda (bs) (for-each (lambda (b) (hash-put! seen b #t)) bs)) seq-lists)
+    (hash-length seen)))
+
+(def (cow-arena-model)
+  (model.make-model
+    (lambda () (cons 1 (list (list 0))))
+    (lambda (st cmd)
+      (let* ((seqs (cdr st)) (ns (length seqs))
+             (op (car cmd)) (idx (cadr cmd)) (arg (caddr cmd)))
+        (and (> ns 0) (>= idx 0) (< idx ns)
+             (let ((nb (length (list-ref seqs idx))))
+               (case op
+                 ((append)   (< nb 10))
+                 ((fork)     (< ns 8))
+                 ((cow-tail) (> nb 0))
+                 ((cow-hist) (> nb 1))
+                 ((rewind)   (and (> nb 1) (< ns 8) (>= arg 1) (< arg nb)))
+                 ((release)  (> ns 1))
+                 (else #f))))))
+    (lambda (st cmd)
+      (let* ((nid (car st)) (seqs (cdr st))
+             (op (car cmd)) (idx (cadr cmd)) (arg (caddr cmd))
+             (blks (list-ref seqs idx)) (nb (length blks)))
+        (case op
+          ((append)
+           (values (cons (+ nid 1) (cow-list-set-at seqs idx (append blks (list nid)))) 'ok))
+          ((fork)
+           (values (cons nid (append seqs (list (append blks '())))) 'ok))
+          ((cow-tail)
+           (let* ((tid (list-ref blks (- nb 1)))
+                  (owners (length (filter (lambda (bs) (member tid bs)) seqs))))
+             (if (> owners 1)
+               (values (cons (+ nid 1) (cow-list-set-at seqs idx (cow-list-set-at blks (- nb 1) nid))) 'cow-split)
+               (values st 'in-place))))
+          ((cow-hist)
+           (let* ((bi (modulo arg (- nb 1))) (hid (list-ref blks bi))
+                  (owners (length (filter (lambda (bs) (member hid bs)) seqs))))
+             (if (> owners 1)
+               (values (cons (+ nid 1) (cow-list-set-at seqs idx (cow-list-set-at blks bi nid))) 'cow-split)
+               (values st 'in-place))))
+          ((rewind)
+           (values (cons nid (append seqs (list (cow-list-take-n blks arg)))) 'ok))
+          ((release)
+           (values (cons nid (cow-list-drop-at seqs idx)) 'ok)))))
+    (lambda (st) (cons (length (cdr st)) (cow-unique-block-count (cdr st))))
+    (lambda (cmd)
+      (and (list? cmd) (= (length cmd) 3)
+           (pair? (memq (car cmd) '(append fork cow-tail cow-hist rewind release)))
+           (exact-integer? (cadr cmd)) (exact-integer? (caddr cmd))))
+    identity))
+
+(def (draw-cow-cmd st random _size)
+  (let* ((seqs (cdr st)) (ns (length seqs)) (idx (random ns))
+         (nb (length (list-ref seqs idx)))
+         (cands
+          (filter identity
+            (list (and (< nb 10)          (list 'append idx 0))
+                  (and (< ns 8)           (list 'fork idx 0))
+                  (and (> nb 0)           (list 'cow-tail idx 0))
+                  (and (> nb 1)           (list 'cow-hist idx (random (- nb 1))))
+                  (and (> nb 1) (< ns 8)  (list 'rewind idx (+ 1 (random (- nb 1)))))
+                  (and (> ns 1)           (list 'release idx 0))))))
+    (if (null? cands) (values #f #f) (values #t (list-ref cands (random (length cands)))))))
 
 (def substrate-test
   (test-suite "Kernel.substrate"
@@ -102,12 +184,14 @@
         (check (c-kont-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
         ;; Uncertified MXFP4 kernel on Metal is rejected under require_0ulp=1
         (check (c-kont-registry-lookup-name 1 3 10 0 0 1 1) => "")
-        ;; Certified BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels are admitted (kv_dtype=F16=1)
-        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_0ulp"))
+        ;; Certified ADR-0019 parametric AMX tiled BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels (kv_dtype=F16=1)
+        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_tiled")
+        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_tiled")
+        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_tiled")
+        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_tiled")
+        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled")
+        ;; ADR-0019 Quint #27 & Lean Thms 90-92: 5 dtypes x 11 batch sizes x aligned/unaligned N + fail-closed K
+        (check (c-kont-verify-ext-quant-tiled-0ulp) => 1))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.
@@ -161,7 +245,7 @@
         (c-kont-bitset-ban bs 151645)
         (check (c-kont-bitset-popcount bs) => 151934)
         (c-kont-bitset-destroy bs))
-      (let ((tok-path ".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json"))
+      (let ((tok-path ".cache/models/Qwen2.5-3B-Instruct/tokenizer.json"))
         (when (file-exists? tok-path)
           (let* ((tok (c-kont-tok-load tok-path))
                  (prompt (string-append
@@ -411,7 +495,7 @@
       (let* ((env-dir (getenv "KONTINUUM_PARITY_MODEL_DIR" #f))
              (mdir (if (and env-dir (file-exists? (string-append env-dir "/config.json")))
                      env-dir
-                     ".cache/models/Qwen2.5-0.5B-Instruct")))
+                     ".cache/models/Qwen2.5-3B-Instruct")))
         (when (and (= (c-kont-backend-available "metal") 1)
                    (file-exists? (string-append mdir "/config.json"))
                    (file-exists? (string-append mdir "/tokenizer.json")))
@@ -490,4 +574,171 @@
         (check (c-kont-backend-available "cuda") => 0)
         (check (c-kont-backend-available "rocm") => 0))
       (when (string=? (c-kont-host-os-name) "linux")
-        (check (c-kont-backend-available "metal") => 0)))))
+        (check (c-kont-backend-available "metal") => 0)))
+
+    (test-case "CPU backend real 0-ULP quantized GEMM verification across all 8 dtypes (no stub)"
+      ;; KONT_OP_GEMM = 3; implemented dtypes: 0=F32, 1=F16, 2=Q4_0, 3=BF16, 4=FP8_E4M3, 6=Q8_0, 7=Q4_K_M, 8=Q6_K
+      ;; Exercises 4-way oracle + 1-row==4-row (N=dim+3) + B=1==B=8 + forced multi-thread invariance.
+      (for-each
+        (lambda (dt)
+          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 8) => 1))
+        '(0 1 2 3 4 6 7 8))
+      ;; Verify non-multiple-of-4/8 SIMD remainder tails (K=19) for elementwise dtypes
+      (for-each
+        (lambda (dt)
+          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 19 4) => 1))
+        '(0 1 3 4))
+      ;; Unimplemented dtype (5=FP8_E5M2) must fail closed with 0
+      (check (c-kont-backend-verify-0ulp "cpu" 3 5 256 4) => 0))
+
+    (test-case "Phase 1 portable C11 deterministic sampler: seed invariance, mask, repetition_penalty, top_k/top_p & calibrated logprobs"
+      ;; 1. SplitMix64 uniform reproducibility & range [0, 1)
+      (let ((u1 (c-kont-sampler-uniform 42 0))
+            (u2 (c-kont-sampler-uniform 42 0))
+            (u3 (c-kont-sampler-uniform 42 1)))
+        (check (= u1 u2) => #t)
+        (check (and (>= u1 0.0) (< u1 1.0)) => #t)
+        (check (not (= u1 u3)) => #t))
+      ;; 2. Synthetic 4-token logits: [1.0, 3.0, 2.0, 3.0] -> lowest-id tie break picks token 1
+      (let ((lg (f32vector 1.0 3.0 2.0 3.0))
+            (hist (s32vector 1))
+            (meta (make-f64vector 2 0.0))
+            (tids (make-s32vector 20 0))
+            (tlps (make-f64vector 20 0.0)))
+        (let ((tok (c-kont-sample-logits-f32 lg 4 #f hist 0 0.0 1.0 0 1.0 42 0 4 meta tids tlps)))
+          (check tok => 1)
+          (check (s32vector-ref tids 0) => 1)
+          (check (s32vector-ref tids 1) => 3)
+          (check (= (inexact->exact (floor (f64vector-ref meta 1))) 4) => #t)
+          (let ((psum (+ (exp (f64vector-ref tlps 0)) (exp (f64vector-ref tlps 1))
+                         (exp (f64vector-ref tlps 2)) (exp (f64vector-ref tlps 3)))))
+            (check (< (abs (- psum 1.0)) 1e-6) => #t)))
+        ;; 3. Repetition penalty on token 1 (3.0 / 2.0 = 1.5) -> token 3 wins!
+        (let ((tok-rp (c-kont-sample-logits-f32 lg 4 #f hist 1 0.0 1.0 0 2.0 42 0 2 meta tids tlps)))
+          (check tok-rp => 3))
+        ;; 4. Bitset mask banning tokens 1 and 3 -> token 2 wins and top_logprobs excludes banned!
+        (let ((bs (c-kont-bitset-create 4)))
+          (c-kont-bitset-clear-all bs)
+          (c-kont-bitset-allow bs 0)
+          (c-kont-bitset-allow bs 2)
+          (let ((tok-m (c-kont-sample-logits-f32 lg 4 bs hist 0 0.0 1.0 0 1.0 42 0 4 meta tids tlps)))
+            (check tok-m => 2)
+            (check (= (inexact->exact (floor (f64vector-ref meta 1))) 2) => #t)
+            (check (s32vector-ref tids 0) => 2)
+            (check (s32vector-ref tids 1) => 0))
+          (c-kont-bitset-destroy bs))
+        ;; 5. Stochastic sampling: same seed gives identical draw; top_k=1 forces greedy; diverse seeds cover both tied peaks
+        (let ((s-a (c-kont-sample-logits-f32 lg 4 #f hist 0 1.0 1.0 0 1.0 777 5 0 meta tids tlps))
+              (s-b (c-kont-sample-logits-f32 lg 4 #f hist 0 1.0 1.0 0 1.0 777 5 0 meta tids tlps))
+              (s-k1 (c-kont-sample-logits-f32 lg 4 #f hist 0 1.5 1.0 1 1.0 777 5 0 meta tids tlps)))
+          (check s-a => s-b)
+          (check s-k1 => 1))))
+
+    (test-case "Phase Q1 (ADR-0012) COW-deduplicated HBM<->DRAM offload, reconvergent restore & write-split 0-ULP"
+      ;; Verify K=2, 4, 8 sibling swarms across multi-cycle sync + concurrent pthread restore,
+      ;; write-split isolation, exact refcount conservation, and zero-leak idle OS pool trim.
+      (check (c-kont-verify-cow-dram-dedup-0ulp 2 32 4 4096 3) => 1)
+      (check (c-kont-verify-cow-dram-dedup-0ulp 4 64 8 4096 3) => 1)
+      (check (c-kont-verify-cow-dram-dedup-0ulp 8 24 2 2048 2) => 1)
+      ;; Exact checksum parity between flat (dedup=0) and COW-dedup (dedup=1) micro-benchmark.
+      (let ((cs-flat (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 0))
+            (cs-dedup (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 1)))
+        (check (> cs-flat 0) => #t)
+        (check cs-dedup => cs-flat)))
+
+    (test-case "ADR-0013 Stage 2 Unified Speculative Co-Execution (Byte-DFA + Seeded Sampling + Calibrated Logprobs + Unsat 0-ULP)"
+      (for-each
+        (lambda (dt)
+          (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "cpu" dt) => 1)
+          (when (= (c-kont-backend-available "metal") 1)
+            (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "metal" dt) => 1)))
+        '(0 1 2 6)))
+
+    (test-case "ADR-0013 Stage 3A Sliced Pipelined HBM<->DRAM Offload/Restore, Partial-Abort Conservation & 0-ULP"
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 2 17 5 4096 4) => 1)
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 4 33 7 4096 8) => 1)
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 6 19 3 2048 5) => 1))
+
+    (test-case "ADR-0013 Stage 4A Multi-Architecture (Qwen3 QK-RMSNorm & Llama-3) Safetensors+GGUF 0-ULP Parity"
+      (check (c-kont-verify-multiarch-qwen3-llama3-0ulp "cpu") => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-multiarch-qwen3-llama3-0ulp "metal") => 1)))
+
+    (test-case "ADR-0037 Official :clan/poo/testing/property Negative-Control Shrinking & Replay"
+      (let* ((gen-n  (gen.generator-integer-range 0 1000))
+             (spec-n (pbt.make-specification
+                       (lambda (x) (and (exact-integer? x) (>= x 0) (<= x 1000)))
+                       (lambda (x) x)))
+             (rep    (pbt.check-property gen-n (lambda (x) (< x 17)) spec-n
+                                         name: 'neg-control-shrink cases: 200 seed: 42)))
+        (check (pbt.report-status rep) => 'failed)
+        (check (pbt.report-counterexample rep) => 17)
+        (check (pbt.report-minimal? rep) => #t)
+        (check (pbt.replay-counterexample rep) => #f)))
+
+    (test-case "ADR-0037 Official :clan/poo/testing/property/model Stateful PBT (80 traces x 20 live C11 COW ops)"
+      (let* ((mod (.get Kernel substrate))
+             (mdl (cow-arena-model))
+             (tgen (model.trace-generator mdl draw-cow-cmd (lambda (_) '()) 20))
+             (tspec (pbt.make-specification
+                      (lambda (cmds) (model.valid-trace? mdl cmds))
+                      (lambda (cmds) (length cmds))))
+             (rep
+              (pbt.check-property tgen
+                (lambda (cmds)
+                  (let* ((arena ((.get mod arena-create) 256 64))
+                         (root  ((.get mod seq-create) arena 32))
+                         (b0    (c-kont-seq-append-new-block root))
+                         (live-seqs (box (list root))))
+                    (try
+                      (let ((tr
+                             (model.check-trace mdl cmds
+                               (lambda (run)
+                                 (run
+                                   (model.make-system
+                                     (list root)
+                                     (lambda (seqs cmd)
+                                       (let* ((op  (car cmd)) (idx (cadr cmd)) (arg (caddr cmd))
+                                              (seq (list-ref seqs idx))
+                                              (nb  (c-kont-seq-block-count seq)))
+                                         (case op
+                                           ((append)
+                                            (let ((bid (c-kont-seq-append-new-block seq)))
+                                              (values seqs (if (>= bid 0) 'ok 'err))))
+                                           ((fork)
+                                            (let* ((ch ((.get mod seq-fork) seq))
+                                                   (nxt (append seqs (list ch))))
+                                              (set-box! live-seqs nxt)
+                                              (values nxt (if ch 'ok 'err))))
+                                           ((cow-tail)
+                                            (let* ((old-id (c-kont-seq-block-at seq (- nb 1)))
+                                                   (new-id (c-kont-seq-ensure-writable-block seq (- nb 1))))
+                                              (values seqs (if (< new-id 0) 'err (if (= new-id old-id) 'in-place 'cow-split)))))
+                                           ((cow-hist)
+                                            (let* ((bi (modulo arg (- nb 1)))
+                                                   (old-id (c-kont-seq-block-at seq bi))
+                                                   (new-id (c-kont-seq-ensure-writable-block seq bi)))
+                                              (values seqs (if (< new-id 0) 'err (if (= new-id old-id) 'in-place 'cow-split)))))
+                                           ((rewind)
+                                            (let* ((rw (c-kont-seq-fork-prefix seq arg))
+                                                   (nxt (append seqs (list rw))))
+                                              (set-box! live-seqs nxt)
+                                              (values nxt (if rw 'ok 'err))))
+                                           ((release)
+                                            ((.get mod seq-release-all!) seq)
+                                            (let ((nxt (cow-list-drop-at seqs idx)))
+                                              (set-box! live-seqs nxt)
+                                              (values nxt 'ok))))))
+                                     (lambda (seqs)
+                                       (cons (length seqs) ((.get mod arena-live-blocks) arena)))))))))
+                        (for-each (lambda (s) ((.get mod seq-release-all!) s)) (unbox live-seqs))
+                        (set-box! live-seqs '())
+                        (let ((end-live ((.get mod arena-live-blocks) arena)))
+                          (and (>= b0 0) (model.trace-report-matched? tr) (= end-live 0))))
+                      (finally
+                        (for-each (lambda (s) ((.get mod seq-release-all!) s)) (unbox live-seqs))
+                        ((.get mod arena-destroy!) arena)))))
+                tspec
+                name: 'c11-cow-arena-stateful-model
+                cases: 80 seed: 20260437)))
+        (require-passed rep)))))

@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0047 — Lock-Free Stateless Byte-Level BPE Fail-Closed C11 Hardening, Persistent-Pool SMP Batch Tokenization & CBMC #23
+#+OPTIONS: toc:2
+
+* Status
+Implemented and verified on =feat/inward-convergence-v2=.
+
+* Context
+Kontinuum's lock-free stateless Byte-Level BPE tokenizer (=csrc/tokenizers/{bpe_internal.h,hf_bpe_loader.c,hf_bpe_encode.c,gguf_vocab.c}=) is shared read-only across all Gambit-SMP worker threads with zero locks (=REQ-ZERO-MUTEX-SMP-PIPELINE=). Deep adversarial C11 source auditing uncovered five genuine defects that violated fail-closed guarantees on malformed UTF-8, saturated hash tables, non-='<'= special tokens (such as Llama/Mistral =[INST]= / =[/INST]=), and embedded GGUF BOS tokens:
+
+1. *Silent non-='<'= special-token fragmentation* (=csrc/tokenizers/hf_bpe_encode.c=): =kont_hf_bpe_encode_into= gated special-token matching with =if (text[i] == '<')=, silently splitting =[INST]=, =[/INST]=, and any other special token not beginning with ='<'= into ordinary BPE subwords.
+2. *Unvalidated UTF-8 continuation bytes & missing =len == 0= guard* (=csrc/tokenizers/hf_bpe_loader.c=): =kont_bpe_decode_utf8_cp= lacked a =len == 0= empty guard and accepted multi-byte sequences without verifying =((unsigned char)s[k] & 0xC0u) == 0x80u=, silently swallowing corrupted bytes into bogus code points.
+3. *Unbounded open-addressing probe loops* (=csrc/tokenizers/hf_bpe_loader.c=): =vocab_ht_put=, =kont_bpe_vocab_ht_get=, =merge_ht_put=, and =kont_bpe_merge_ht_get= used =for (;;)= linear probing, causing an infinite hang on a 100%-full table; additionally =arena_strdup_n= tested =used + len + 1u > cap= instead of overflow-safe subtraction.
+4. *Unreachable 3-byte ="<s>"= control check in GGUF vocab loader* (=csrc/tokenizers/gguf_vocab.c=): =gguf_looks_like_control_token= rejected =len < 4u= before checking =len == 3u && memcmp(s, "<s>", 3u) == 0=, making the 3-byte BOS check dead code.
+5. *Unchecked =max_ids <= 0= and =size_t= narrowing in =bpe_encode_chunk=* (=csrc/tokenizers/hf_bpe_encode.c=): omitted fail-closed guards on =max_ids <= 0=, =len > UINT32_MAX - 4u=, and zero-progress =chunk_len == 0= in =encode_plain_span=.
+
+Simultaneously, multi-request prompt ingestion can run lock-free across the persistent zero-allocation Gambit-SMP worker pool (=server/smp-pool.ss= / =server/smp-prep.ss=) by encoding each request =r= strictly into disjoint flat =s32vector= slice =[r * tok_stride, (r + 1) * tok_stride)=.
+
+* Decision
+1. *C11 Fail-Closed Hardening (=csrc/tokenizers/*=)*:
+   - Added an O(1) 256-bit =uint64_t special_first_byte[4]= dispatch bitset (=kont_bpe_mark_special_first_byte= / =kont_bpe_has_special_first_byte=) populated by both HuggingFace JSON and GGUF loaders, replacing the hardcoded =text[i] == '<'= guard.
+   - Hardened =kont_bpe_decode_utf8_cp= with null/empty guards and strict continuation-byte validation =(b & 0xC0u) == 0x80u= for 2-, 3-, and 4-byte UTF-8 sequences; exported =kont_bpe_decode_utf8_cp_packed= and =kont_tok_create_synthetic_bpe= in =csrc/include/kont_abi.h= and =csrc/ffi-verify.ss= (plus bounds-checked =c-kont-tok-encode-into-s32-off=).
+   - Bounded all four open-addressing hash-table probe loops to =probe <= mask=, switched =arena_strdup_n= to overflow-safe subtraction =len >= cap || used > cap - len - 1u=, fixed =gguf_looks_like_control_token= so ="<s>"= (=len == 3=) is reachable while =<|...|>= guards =len >= 4=, and added fail-closed =max_ids <= 0= / =chunk_len == 0= guards in =hf_bpe_encode.c=.
+2. *Pure-Scheme Oracles & Persistent-Pool SMP Batch Tokenization*:
+   - Extended POO-lowered AOT =models/oracles/spec-batch-oracles.ss= with =oracle-utf8-decode-cp= and =oracle-bpe-greedy-merge=.
+   - Added adaptive =smp-parallel-tokenize-batch!= and =smp-parallel-tokenize-waves-count= in =server/smp-prep.ss=, dispatching batches with =R >= 2 && total_bytes >= 1024= across =ensure-default-smp-pool!= (=smp-pool-for-each-range!=) with zero locks and zero per-wave allocation.
+3. *Day-1 Interface-Mounted Four-Pillar Formal Assurance*:
+   - *CBMC #23* (=dev/proofs/cbmc/bpe-tokenizer-c11/harness.c=): verifies empty/malformed UTF-8 bounds, bounded probing on a 100%-full table, 256-bit special dispatch (=<= and =[= + GGUF ="<s>"=), =emitted <= max_ids= output clamping, and overflow-safe arena capacity checks across 4 negative mutants (=MUTANT_UTF8_SKIP_CONT_CHECK=, =MUTANT_HT_UNBOUNDED_PROBE=, =MUTANT_SPECIAL_LT_ONLY=, =MUTANT_BPE_SKIP_MAX_IDS_CLAMP=) -> *23 CBMC harnesses / 82 negative mutants caught*.
+   - *Lean 4* (=dev/proofs/lean/BpeTokenizerUtf8AndSmpSafety.lean=, zero imports, =-DwarningAsError=true=, 0 =sorry=): 4 theorems (=utf8_decode_progress_and_bounds=, =open_addr_probe_terminates_bounded=, =bpe_greedy_merge_strictly_decreases_len=, =smp_tokenize_flat_slices_disjoint=).
+   - *Quint + Interface-Mounted =PureCAS.= FunFlow* (=dev/proofs/quint/bpe-tokenizer-utf8-and-smp/=, 5 adversarial mutants + =t/yanxu/Proofs.Quint/bpe-tokenizer-utf8-and-smp/bpe-tokenizer-utf8-and-smp-test.ss=): both =just verify-formal-unit bpe-tokenizer-utf8-and-smp= and =just verify-formal --changed-files csrc/tokenizers/hf_bpe_encode.c= execute the identical 8-node DAG.
+   - *Official PBT* (=t/yanxu/Models/spec/spec-test.ss=): +160 =:clan/poo/testing/property= cases (80 bidirectional Scheme-vs-C11 UTF-8 decode cases + 80 synthetic BPE =[INST]=/=<|im_end|>= special dispatch, greedy merge oracle & SMP =W=1 == W=4= parity cases -> *2,200 total official PBT cases*).
+
+* Empirical Verification (Apple M2 Pro, AOT True-SMP M16)
+=just verify-script benchmarks/smp-tokenize-batch-bench.ss= on the real 151,665-vocab =Qwen2.5-3B-Instruct= =tokenizer.json= (=64= concurrent prompts x =4= waves = =1,203,408= UTF-8 bytes / =349,392= tokens per trial, 7 interleaved ABBA trials):
+- =c11_serial_w1_med_ms=: *29.55 ms*
+- =smp_pool_w4_med_ms=: *16.98 ms* (=best_ms = 12.96 ms=)
+- Speedup: *1.74x* median (*2.28x* best vs =W=1= median), sustaining *67.61 MB/s* (*20.58M tok/s*, peak *88.5 MB/s* / *26.96M tok/s*) under real 16 MB shared-L2 151k-vocab hash-table working set
+- Parity: =bit_exact=#t=, =ck=322607402=, =smp_waves=29=.
+
+* Consequences
+- Zero-mutex BPE tokenization is now fail-closed across malformed UTF-8, full hash tables, non-='<'= chat-template specials, GGUF ="<s>"= BOS tokens, and caller buffer bounds.
+- Production builds remain cleanly pruned of =dev/proofs/*= via Yuanxu's native =.make-spec-without mounts: '(Proofs)= in =build.ss=.

@@ -125,4 +125,4 @@ contract-gated, four-plane Live Evolution*.
    relies on static CUDA Graphs, full-graph recapture cost remains a hardware
    cost; Kontinuum's long-term advantage on CUDA comes from combining data-driven
    region descriptors with persistent megakernel / ring-buffer dispatch
-   ([[file:../../docs/kernel-moat-roadmap.org][kernel-moat-roadmap.org]]).
+   ([[file:../../../docs/kernel-moat-roadmap.org][kernel-moat-roadmap.org]]).

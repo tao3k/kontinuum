@@ -1,0 +1,280 @@
+#+title: What survives a visual document edit?
+#+language: en
+#+date: 2026-12-04
+
+* Decision
+
+Keep the full-page encoder for readers who need page context. When a reader
+asks for a particular region, make that region an explicit input to both the
+renderer and the encoder. Cache the output under the complete input of that
+observation. Keep the right to deliver it with each reader. This distinction
+changes which GPU work, rendering work and resource transitions can be skipped.
+
+| Observation requested by the caller | What survived in the two histories | Decision |
+|-------------------------------------+------------------------------------+----------|
+| A local 16 by 16 patch projection at its original position | All 14,361 equal-input patches had identical embedding bytes | Equality is useful before global attention. Retaining the projection alone still leaves twelve transformer blocks to evaluate. |
+| A token from the final whole-page grid | On edited inputs, all 5,345 patches with unchanged pixels changed their final vector | A local pixel match gives insufficient evidence. Retain the complete page input and all 197 output tokens, including CLS, when it pays. |
+| The CLS of one independently framed quadrant | 49 of 107 PDF requests and 1 of 8 chart requests hit a bounded cache | Move the requested framing into the public operation. Qualify any rewrite at the rendering boundary as well. |
+| Delivery to another reader of the same result | A shared immutable value can outlive either reader's grant | Validate scope and incarnation on delivery. Two authorized readers can share one value. Revoking one leaves the other eligible. |
+
+* Why this matters to a serving engine
+
+PolyStrata already normalizes an image, hashes the result, promotes a hit in
+its cache and retains the embedding through a reference-counted shared memory
+object on the supported transport. Preserve that design as a comparator.
+Issue 368 describes active text requests having to drain before an on-demand
+GPU vision encoder can reclaim memory on a 16 GB card with batch size four.
+The associated change was merged. The issue establishes a resource transition
+worth avoiding. It provides no measurement of repeated region requests.
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/terminal/serve/server.py#L3997-L4011][Normalized input cache]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/terminal/serve/server_parts/vision_shm.py][Embedding transport and ownership]] ·
+[[https://github.com/simplexai-labs/PolyStrata/issues/368][Batch drain and vision admission]].
+
+Kontinuum's existing Scheme scheduler checks cancellation, tracks waiters and
+can preempt at memory pressure. The proposed addition is a reader operation
+specifying the edition, scope, view, numerical contract and output. A POO
+profile can supply those definitions. An ASCENT relation can join a sealed
+input identity to an already completed value and the current grant. A fiber
+that misses can await a shared producer. When the GPU transition is elective,
+perform this lookup before initiating a drain. Keep native code responsible
+for command completion, buffer lifetime and arithmetic. Remote workers could
+share the same immutable input identity once transfer, failure and revocation
+are accounted for. The executable rule coalesces two authorized readers of the same missing
+value into one native demand.
+It produces no native demand on a hit or an unresolved lookup. The owner
+supplies a single status per key at a sealed snapshot and must revalidate
+before making an irreversible device transition.
+The scheduler change and a distributed service remain design proposals.
+[[file:../../server/scheduler-core.ss::preempt-low-priority-reqs-on-pressure!][Existing scheduler owner]] ·
+[[file:../proofs/ascent/vision-editions.ss][Executable two-reader rule]].
+
+* Experiment and falsification
+
+The freeze selected every page from all seven public editions of
+/Attention Is All You Need/ and every first-parent edition of PolyStrata's
+=docs/media/speed.svg= in the pinned interval. That is 107 PDF pages and
+eight chart instances. The PDF gained one page in v2 and lost one in v4.
+The comparison pairs pages by ordinal within adjacent editions. Content
+addressing can find an exact match at other positions. Every edition includes
+all of its current pages in its service cost. The retired ordinal is removed
+from the previous-position cache. Per-request timers omit this one deletion
+and the edition-level loop bookkeeping. The page count is a census of
+these histories. The quadrant requests (zero-based page index modulo four)
+are a controlled workload. Production request frequencies and recognition
+quality need independent evidence.
+[[https://arxiv.org/abs/1706.03762][Public PDF version history]] ·
+[[https://github.com/simplexai-labs/PolyStrata/commits/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/media/speed.svg][Chart source history]].
+
+Poppler 26.04.0 rendered the full PDF MediaBox at 72 dpi. The archive stamps
+are visible. librsvg 2.63.4 rendered each complete SVG on white, at its own
+size. Resize the complete RGB page or the requested nonoverlapping quadrant
+to 224 by 224 with Pillow bicubic. Divide by 255 and use the model's ImageNet
+mean and standard deviation. This geometry preserves the entire requested
+view and differs from the classifier's usual evaluation crop. Run the
+published ImageNet weights of DeiT tiny, patch size 16, on M2 Pro under
+timm 1.0.22, Torch 2.14.0, FP32, inference mode, batch one. An independent
+native forward call supplies reference bytes for every delivered output.
+The separately computed batch-four outputs matched all 460 single-crop
+CLS vectors bit for bit on this machine. Requalify on a different backend,
+model, geometry or arithmetic contract. Approximation methods such as
+Eventful Transformers address a different accuracy and work tradeoff.
+[[https://huggingface.co/timm/deit_tiny_patch16_224.fb_in1k/tree/80e968688553f219e4a86f940ed945a23709c16f][Pinned model]] ·
+[[https://openaccess.thecvf.com/content/ICCV2023/papers/Dutson_Eventful_Transformers_Leveraging_Temporal_Redundancy_in_Vision_Transformers_ICCV_2023_paper.pdf][Eventful Transformers]].
+
+| Adjacent same-position observations | PDF | Chart |
+|-------------------------------------+-----+-------|
+| Compared page pairs | 91 | 7 |
+| Pairs with all 196 resized RGB patches equal | 46 | 0 |
+| Equal patches, including complete matches | 13,738 | 623 |
+| Equal patches on changed pages | 4,722 | 623 |
+| Of those, changed after patch projection | 0 | 0 |
+| Of those, changed after the first global block | 4,722 | 623 |
+| Of those, changed after the final normalization | 4,722 | 623 |
+| Changed page CLS | 45 | 7 |
+
+On the first page of PDF v1 to v2, 144 of 196 patches were identical.
+The upper-left patch had identical RGB and projection bytes. Coordinate 53
+of its final vector moved from 0.31093621 to 0.87746155. The chart's first
+transition left ten patches unchanged. On patch 7, coordinate 77 moved from
+-1.20379424 to 3.78669572. Lean gives an independent impossibility proof.
+With two equal attention logits the output is the average of two values.
+Keeping the first value at 1 while moving the second from 3 to 5 changes
+that output from 2 to 3. No function of the first token alone agrees with
+both. This establishes a counterexample to a universal reuse rule. Particular
+models with a local mask or a proved sufficient statistic can admit other rules.
+[[file:../proofs/lean/VisionEditions.lean][Attention counterexample and laws]].
+
+* Cost on the M2 Pro
+
+Every cell below is a median over five rotated traversals. Each empty cache
+builds in edition one and persists through later editions. The comparison
+covers crop/resize, exact byte-key checks where applicable, normalization and
+host-to-device transfer on a miss, synchronized CPU delivery and the current
+grant check. Oracle comparisons are outside the clock. Timings start with RGB
+pages in host memory and a warmed model. The separate model construction,
+weight load, device transfer and synchronization took 351 ms, excluding
+process startup and first-use kernel compilation. The archive records each
+request duration, edition, setup, preprocessing and retained state.
+
+| Contract and route | PDF first / later editions combined (ms) | SVG first / later editions combined (ms) | PDF / SVG cache hits |
+|--------------------+-------------------------------------------+-------------------------------------------+----------------------|
+| Whole page, dense | 519 / 2,858 | 29 / 220 | 0 / 0 |
+| Whole page, same position in preceding edition | 522 / 1,397 | 24 / 258 | 46 / 0 |
+| Whole page, 32-entry content cache | 430 / 2,205 | 24 / 236 | 46 / 0 |
+| One quadrant returned, four eager calls | 2,153 / 10,299 | 94 / 902 | 0 / 0 |
+| One quadrant returned, native batch of four | 641 / 6,486 | 64 / 296 | 0 / 0 |
+| One quadrant computed on demand | 359 / 3,525 | 25 / 155 | 0 / 0 |
+| One quadrant on demand, 32-entry content cache | 423 / 1,207 | 27 / 167 | 49 / 1 |
+
+Across the PDF history the previous-page plan issued 61 native calls against
+107 for dense. The requested-quadrant cache issued 58, against 107 batches
+of four or 428 eager single-crop calls. On the chart these counts were eight
+whole-page calls and seven single-crop misses across eight editions.
+
+The PDF same-position plan reached 1.49x against fresh full-page encoding
+over all editions, using up to 4,829,184 bytes of input and output payload.
+The 32-entry plan reached 1.29x with up to 9,658,368 bytes and exactly the
+same number of hits. This trace gives no reason to buy the extra capacity
+for that output. On the chart, the two ratios were 0.86x and 0.89x. Use the
+dense route for that history. The crop cache peaked at 4,841,472 payload
+bytes for the PDFs and 1,059,072 for the charts. Peak RSS for the entire
+reference and benchmark process was 773,668,864 bytes. Retained payload
+excludes container metadata, temporary inputs and allocator overhead.
+The raw times varied across the rotated trials on a shared host. Ratios are
+medians of within-trial ratios. The quotient of two displayed medians can differ.
+
+For a reader asking for one quadrant, demand plus reuse gave 7.44x against
+four serial calls on the PDFs, 3.60x against the native batch, and 1.56x
+against computing only that quadrant. The chart ratios were 5.62x, 1.97x
+and 0.80x. The choice to compute what was requested mattered more than the
+cache on these charts. These are local DeiT comparisons. PolyStrata's chart
+is an input document to the experiment.
+
+The frozen PNG acquisition pipeline spent 20.442 s rendering the PDF editions
+and 0.628 s decoding and verifying RGB. The chart figures were 9.402 s and
+0.065 s. Charging that shared acquisition once per history to both routes
+reduces the PDF batch-versus-cached-demand ratio to 1.23x and the chart ratio
+to 1.02x. These are cost compositions from a single measured acquisition and
+five service runs. This pipeline includes PNG serialization. The separate
+native test below avoids that intermediate format. Even making whole-page encoding free caps that pipeline at
+1.15x on the PDFs and 1.03x on the charts. This observation motivated the
+separate resident-renderer challenge below.
+
+* Pushing the same requested view into the renderer
+
+The follow-up kept all 107 PDF page instances and the original per-page
+quadrant. A small native adapter calls Poppler's page renderer with a
+rectangle supplied by the caller. It returns packed RGB to caller-owned
+storage. Compare rendering the complete page then extracting the rectangle,
+rendering only that rectangle, and expanding it by a fixed 16 pixels on each
+available edge before extracting the requested pixels. Count opening and
+closing each document, page construction, rendering, copying, delivery and
+bicubic resize. All page boxes and rotations in this trace use the geometry
+recorded in the manifest. Other documents can depend on transparency groups,
+filters, external resources or different page boxes. Qualification needs a
+renderer guarantee for the input class or a complete reference check.
+
+| Native route, 5 rotated trials | Pages differing before / after resize from frozen CLI, font hinting on | Same checks, font hinting off | Time with hinting off, seven editions (s) |
+|---------------------------------+-----------------------------------------------------------------------+-------------------------------+------------------------------------------|
+| Full page then crop | 107 / 107 | 0 / 0 | 14.667 |
+| Render requested quadrant | 107 / 107 | 0 / 0 | 9.230 |
+| Render quadrant plus 16 pixels | 107 / 107 | 0 / 0 | 7.856 |
+
+The three hinting-on routes agreed with one another on every resized view.
+All three failed the independent CLI reference. Changing only the font
+hinting flag restored byte equality over every native RGB crop and every
+resized input in five further rotations. Relative to native full with
+hinting off, the paired speedups were 1.50x for the direct slice and 1.54x
+with a halo. Neither timing establishes a benefit of expanding the region.
+Hardware timings varied across trials. The raw controls support the narrower
+claim that the renderer can accept the requested observation earlier on these
+pages while preserving its original pixels. They also explain why backend
+configuration belongs in the identity, even before model inference begins.
+
+* Joint PDF source-to-feature measurement
+
+The final replay places document open, actual native rendering, packed RGB
+delivery, crop and resize, cache lookup, MPS misses, host readback, grant
+validation and document close on one clock. Each route serves exactly the
+same one-quadrant request from the original source PDFs. Each delivered CLS
+is compared byte for byte with an independently recomputed single-item
+oracle whose fingerprint also matches the first study. The filesystem and
+model are warm. Source downloads, weight loading, validation timing and
+contention from a live text serving queue are outside this joint measurement.
+
+| Native route over all 107 page instances | First edition (s) | Six later editions combined (s) | Complete history (s) | GPU calls per traversal |
+|------------------------------------------+-------------------+--------------------------------+----------------------+-------------------------|
+| Render full page, four crops in one batch, return requested CLS | 2.612 | 15.177 | 18.280 | 107 batch-four |
+| Render full page, compute requested CLS on bounded-cache miss | 2.198 | 13.366 | 15.564 | 58 batch-one |
+| Render requested quadrant, compute requested CLS on bounded-cache miss | 1.664 | 8.476 | 10.166 | 58 batch-one |
+
+Across 1,605 deliveries there were zero byte mismatches. The paired
+full-batch to direct-region speedups in run order were 1.95x, 3.61x, 1.88x,
+1.43x and 1.50x. The median was 1.88x. Against an incumbent that already
+encodes only the requested crop and caches it, pushing the same request into
+the renderer still yielded 1.44x at the median. Both cached routes had 49
+hits and identical numbers of device calls. That comparison isolates where
+the additional opportunity lies. Timing dispersion on this shared machine
+makes a more precise prediction for a deployment unjustified.
+[[file:../../benchmarks/vision-editions-joint.py][Joint PDF-to-MPS replay]].
+
+* Where the owner can change the cost
+
+Let a native miss cost M, a full key check cost V, a hit delivery cost H,
+and the observed hit fraction be h. With fixed common work and a check on
+every request, reuse pays when h(M-H) exceeds V plus the amortized cost of
+retaining state. A drain or device wake belongs in M only when a miss actually
+causes it. If rendering is shared work S, removing all inference work D
+can reach 10x only if D is at least 9S. The Lean ceiling proves the converse
+for nonnegative costs. A speedup claim requires a workload and ownership
+boundary on which the targeted work dominates.
+
+The next architectural experiment is to make a document writer publish
+immutable page or independently framed figure identities at each edition.
+A reader can ask for a function of several named figures. The Lean
+=sameRequestedReport= theorem permits sharing any deterministic late
+aggregation once every demanded view agrees. This admits change-aware
+figure comparison and subscriptions to a particular chart. The writer
+must bind font resources, geometry, rendering, transform, model and
+arithmetic or supply a verified equivalent identity. Identical object names
+and unchanged PDF page ordinals are insufficient.
+
+A decisive service test would give a text batch and a vision reader the
+same memory budget, change one figure, revoke one of two readers mid-flight,
+and measure whether a certified hit avoids an actual batch drain. Compare
+against an already warmed normalized-input cache with shared leases. Count
+all raster work and the publisher's cost of creating identities, number of
+drains, foreground text p95, vision p95 and bytes held per reader. Adopt
+the route only with byte-identical authorized observations and lower total
+service or a measured foreground latency improvement under the same budget.
+Neither corpus records reader arrivals for this operation. No competitive
+tokens-per-second claim follows from these runs.
+[[file:../sysml/clause/policy-panel.sysml::requirement def ScopedVisualReport][System requirement]] ·
+[[file:rank-history-m2-pro.org][Preceding public-issue demand experiment]].
+
+* Replay
+
+The archive carries the protocols frozen before each experiment, input and
+RGB SHA-256s, output
+digests, each paired patch count, numerical witnesses, per-request times
+and per-edition renderer records. Source assets and pretrained weights are
+fetched by immutable identifier and checked by the drivers. The replay
+uses a local PolyStrata clone containing commit
+=4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e=. On Apple Silicon with Homebrew
+Poppler and librsvg, supply the seven published PDFs and weights as follows.
+
+#+begin_src sh
+mkdir -p .cache/vision-editions
+for v in 1 2 3 4 5 6 7; do
+  curl -fL "https://arxiv.org/pdf/1706.03762v${v}" -o ".cache/vision-editions/1706.03762v${v}.pdf"
+done
+curl -fL https://huggingface.co/timm/deit_tiny_patch16_224.fb_in1k/resolve/80e968688553f219e4a86f940ed945a23709c16f/model.safetensors -o .cache/vision-editions/model.safetensors
+just bench-vision-editions
+python3 benchmarks/vision-editions-report.py .cache/vision-editions dev/evidence/artifacts/vision-editions-m2-pro.zip
+python3 benchmarks/vision-editions-report.py dev/evidence/artifacts/vision-editions-m2-pro.zip
+ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0 just verify-policy-panel
+#+end_src
+
+[[file:artifacts/vision-editions-m2-pro.zip][Frozen replay and raw observations]] ·
+[[file:../../benchmarks/vision-editions.py][Exact model replay]] ·
+[[file:../../benchmarks/vision-editions-slice.py][Native renderer challenge]].

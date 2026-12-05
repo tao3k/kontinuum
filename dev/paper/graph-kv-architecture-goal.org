@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Where can Graph KV eliminate computation, data movement or waiting in an agent task?
+#+language: en
+#+date: 2026-12-04
+#+options: toc:2
+
+* Research objective and null hypothesis
+
+For tasks with tool calls, revised inputs and parallel branches, identify at least one class of requests where information available at decision time removes computation, movement or waiting from the critical path. Match arrival sequence, resource limits and output contract. Locate the other end of the operating range, where the existing system wins. Graph KV names the research question at this stage. A node might represent an unfinished check, a document representation, device-resident state or a tool operation that has already taken effect.
+
+The null hypothesis is that prefix sharing, ordinary futures, durable workflows, load-aware routing and application-side precomputation already suffice when given the same information. Each study must identify the decision that changed, the work that disappeared and the owner that paid for the additional information. Viable conclusions include an application-only change, a model-only change, retaining the current engine or abandoning a direction.
+
+The working tree already contains an index of 18 mechanism families and 42 papers, plus studies of recovery, early reads and residual dispatch. This study derives five decisions from issue reports, including cases where an existing approach worked, upstream shipped a fix or a reporter withdrew the original diagnosis. The source baseline is =f98f94fbd06d84eb683a1882223da016c79305af=. Uncommitted research from the same date provides additional design context. [[file:graph-kv-cache-literature.org][Existing mechanism index]] · [[file:graph-kv-recovery-demand.org][Recovery and retention]] · [[file:graph-kv-early-signal.org][Early reads]] · [[file:graph-kv-residual-dispatch.org][Residual dispatch]]
+
+* Experiments motivated by reported user problems
+
+The measurements below come from reporters or other investigators in the issue threads. They identify outcomes to explain. They do not estimate incidence in the Kontinuum user population.
+
+| Use case | Observation and source | Consequence for the experiment |
+|----------+----------------+--------------|
+| Only one branch depends on a fast tool | In a LangGraph trace, the fast branch finished at 0.104 s and its slow sibling at 1.307 s. The fast branch's successor ran at 1.308 s. A maintainer expressed the requested dependency with a subgraph, and the reporter acknowledged the explanation. [[https://github.com/langchain-ai/langgraph/issues/6320][LangGraph #6320]] | Measure time to the first useful successor separately from time to complete the task. Include a hand-written subgraph and a direct wait on the required future. |
+| Change the question before an otherwise identical document | LMCache reported 24/2451 token hits on the second turn. A later CPU-path investigation at =34d8027= found the 2300-token document key present while the interface still returned a contiguous prefix of 24 tokens. The thread also isolated an empty-segment issue. [[https://github.com/LMCache/LMCache/issues/3238][LMCache #3238]] | Count segments found by lookup, segments admitted by the executor, operators actually skipped and answer quality separately. A key match cannot establish equality of deep KV state after a question changes. |
+| Multiple sessions read a long prefix concurrently | A vLLM reporter tested two L40S GPUs, Qwen3-8B and a shared 10K-token prefix. Relative to no offload at the same concurrency, throughput changed by −20.5% with the original policy and −38.0% with a simple wait bypass at concurrency 20. At concurrency 50 the respective changes were −40.7% and −33.8%. A follow-up qualified the pressure, reload cost and conditions for comparing versions. [[https://github.com/vllm-project/vllm/issues/44294][vLLM #44294, especially the June 8 update]] | Both unconditional waiting and unconditional bypass can lose. Match capacity, pressure and concurrency. Include no offload where feasible. |
+| An agent and a background job alternate while idle slots hold device memory | A llama.cpp report described a session in RAM failing to restore while another held idle KV. The prompt then underwent full prefill. Upstream merged changes to preserve the recovery source, clear idle slots and retry. The llm-d deployment guide separately describes routing and peer fetch when a hot prefix saturates its owner. [[https://github.com/ggml-org/llama.cpp/issues/30961][llama.cpp #30961]] · [[https://github.com/ggml-org/llama.cpp/pull/30997][Merged recovery fix]] · [[https://github.com/llm-d/llm-d/blob/main/docs/well-lit-paths/foundations/enable-p2p-prefix-cache-sharing.md][llm-d deployment scenario]] | Give the local baseline the upstream retry. In a separate multi-owner topology compare whole-request routing, page fetch and sending an operator. The local failure alone establishes no need for distribution. |
+| A subagent resumes two parallel approvals separately | Independent verification at LangGraph =07b33185= found the final state correct although an external counter recorded A twice and B once. A candidate fix gave one execution each. In a separate timeout report a maintainer confirmed failed-node replay and explained the need for an external idempotency key. [[https://github.com/langchain-ai/langgraph/issues/9106][LangGraph #9106]] · [[https://github.com/langchain-ai/langgraph/issues/9185][LangGraph #9185]] | Check pure results, external commits and unknown outcomes separately. Give the baseline completed sibling writes and provider-supported idempotency. |
+| Repeated digits disappear in a long conversation, suggesting hybrid-state drift | The reporter replayed the original bytes, traced the loss to erroneous deduplication in a client SSE parser and withdrew the model/server diagnosis. [[https://github.com/ggml-org/llama.cpp/issues/21681][llama.cpp #21681 resolution]] | Align server tokens, raw stream events and assembled client text. Retain this as a negative control and exclude it from evidence of damaged model state. |
+
+* Five independently falsifiable designs
+
+** 1. Resume a branch when its required result is determined
+
+Suppose three independent tools each emit one irrevocable pass or fail record at a fixed revision. A continuation that asks whether at least two checks passed can resume as soon as two passes arrive. A consumer that needs all three original texts for the model, or needs an affirmative answer to whether exactly two passed, can still depend on the third result. Two continuations may choose the same branch and still compute different logits from different evidence. Saving time on an observation improves task latency only if the wait lies on the critical path.
+
+CALM relates the extension of inputs to the stability of observations. Naiad tracks whether messages can still arrive at a logical time. In the proposed design the application declares the observation it needs, POO describes the input and observation contracts, and ASCENT compiles sufficient conditions and closure conditions for a bounded set of operators. An Actor collects records from distinct issuers at one revision. Scheme resumes the pure successor. Replaying one issuer's receipt contributes one vote. Revocation, expiry or changing permissions require a frozen revision or evidence of closure. Silence at a timeout cannot establish the absence of a third record. Publication requires a determined observation and current consumer authority. [[https://arxiv.org/abs/2602.09435v6][Complete CALM, 2026 preprint]] · [[https://www.microsoft.com/en-us/research/publication/naiad-a-timely-dataflow-system-2/][Naiad, SOSP]]
+
+Replay the same delays and outcomes against a hand-written threshold accumulator, exact future dependencies, an upstream subgraph and a whole-batch barrier. A barrier-only baseline inflates the apparent benefit. Vary consumer count, requested observations, issuer membership and revision rate. If the native accumulator wakes a single reader equally early, attribute zero incremental single-reader speedup to the graph. Multiple readers may amortize a paid evidence check, or a compiler may recover exact dependencies after a rule change. Count eliminated checks, wakeup overhead and time from tool start to final commit. One prematurely published claim that a later admissible result can reverse falsifies the associated exact path.
+
+** 2. Let the model define a reusable document representation
+
+When the same passage follows two different questions, the deep state of an ordinary causal model can depend on the question. A more radical model interface separates document-only encoding from an online reader that combines the question with one or more document representations. LUMEN studied this division between precomputed passage representations and question-conditioned encoding. CacheBlend selectively recomputes parts of an existing model and supplies a different cost and quality baseline. [[https://proceedings.mlr.press/v202/de-jong23a][LUMEN, ICML]] · [[https://arxiv.org/abs/2405.16444][CacheBlend, EuroSys]]
+
+The potential saving comes from amortizing encoding of a document revision across readers. Let n be reads per revision, F the full online cost per read, L the online cost with the split, and P the total offline construction, maintenance and invalidation cost for that revision, all in one cost unit. The split has room to save only if n(F−L)>P. Measure actual rereads and revision rates, including constructed versions with zero readers. Report training, adaptation and index-rebuild costs separately. A proposed ModelSpec would declare the actual eligible layer boundary. Graph KV would publish a versioned document object, and the live reader would retain access to the question, document order and cross-document evidence.
+
+Compare the original dense model, document-first prefix caching where reordering is permitted, selective repair on the same backbone and a full recomputation by the split model. Within the split model, test equivalence of precomputation. Across models, evaluate multi-hop questions, contradictory sources, order permutations and citations after revisions. Use the simpler path if prompt reordering already satisfies the task or the new reader makes worse cross-document judgments at the same budget. Requests requiring token-for-token agreement with the original model retain that contract. [[https://github.com/LMCache/LMCache/issues/3238][Two-turn question change]] · [[https://aclanthology.org/2026.acl-long.327/][Sensitivity of multi-candidate judgments to cross-candidate interactions]]
+
+** 3. Execute a read where KV resides
+
+Let a resident KV region expose a scoped attention operation. The caller sends the current layer's query. The holder scans the eligible pages and returns a local softmax maximum, normalization sum and weighted value sum. The caller rescales each segment to a common maximum and merges them. Fully masked segments make an empty contribution. The segments must cover the request's legal attention domain without overlap. Positions, mask, producer, precision, reduction tree and page generations participate in admission. Mathematical equivalence alone cannot establish bitwise GPU agreement.
+
+A cross-instance MLA study compared routing queries, moving KV and executing locally on an H100 network. The Kontinuum question concerns a branch that may finish or migrate soon. One policy serves its first read at the holder, then uses observed cumulative cost to decide whether to move pages. Include whole-request routing to the warm replica, native decode context parallelism, fetching once from a peer and reusing the pages, idle-slot recovery with retry, and local recomputation where feasible. Give competing policies equal information and the ability to switch online. D256 already has a local split reduction. A numerical protocol across Actors remains a proposal. [[https://arxiv.org/abs/2606.01502][Cross-instance MLA transport study]] · [[https://docs.vllm.ai/en/latest/serving/context_parallel_deployment/][vLLM context parallelism]] · [[file:../../csrc/backends/metal/shaders_lineage_gqa_d256.h][Local D256 reduction]]
+
+Separate short branches, long branches, repeated reads of one generation and congestion across holders. A remote read pays for issuance, lookup, holder queues, the local scan, return traffic and reduction. Charge fetch for compressed bytes actually moved, later reuse and residency time. Use zero remote pages as a control. Keep the local path wherever direct unified-memory access wins or round trips across many layers miss the deadline. The byte example below isolates the effect of the number of reads.
+
+** 4. Share work in flight and let readers leave
+
+Several authorized consumers can need an operation before its first execution finishes. QPipe shared overlapping work across concurrent queries, and Parrot exposed dependencies among LLM requests. Kontinuum already has C4 prefix leaders, waiters, partial publication and cancellation handling. The proposed extension asks whether readers with different prefixes can share a pure operation, such as encoding one document version or loading one page, and when an individual reader should execute independently. Attaching requires equivalent inputs, producer version, access scope and requested observation. Cancellation removes that reader's subscription. After the final reader leaves, reclamation still waits for a submitted command to finish or acknowledge cancellation. [[https://pdl.cmu.edu/PDL-FTP/Database/qpipe_abs.shtml][QPipe, SIGMOD]] · [[https://www.usenix.org/conference/osdi24/presentation/lin-chaofan][Parrot, OSDI]] · [[file:../../server/prefill-coalescer.ss][Existing prefix coalescer]]
+
+Compare independent execution, native prefix coalescing and direct exact-key coalescing at the operation owner, all with the same information. Sweep simultaneous reader count, arrival spacing, memory pressure, cancellations and remaining holder service time. Measure launched operations, waiter latency and delay imposed on other sessions. Where direct exact-key coalescing suffices, incremental graph value requires identifying a previously hidden, verifiably common operation. Report the operating ranges if the advantage reverses under load. A fall in command count accompanied by worse task latency defeats the latency claim. [[https://github.com/vllm-project/vllm/issues/44294][Concurrency-dependent reversal for waiting and bypass]]
+
+** 5. Recover the identity of an external operation
+
+If a tool commits and loses its reply, committed and uncommitted histories can leave identical engine checkpoints. Replaying every model token cannot distinguish the histories. Beldi logs operations and transactions across stores and functions that participate in its protocol. An arbitrary external tool's recovery options depend on durable idempotency, authoritative readback or atomic commit. The workflow owns intent, receipts and reconciliation. The inference engine can hold a reference and suspend the branch. Two branches that produce identical arguments may intend two separate operations. [[https://www.usenix.org/conference/osdi20/presentation/zhang-haoran][Beldi, OSDI]] · [[https://github.com/langchain-ai/langgraph/issues/9185][Recovery semantics after a tool timeout]]
+
+Test two parallel approvals, process restarts, reply loss after remote commit and an explicitly new branch. Count external logical commits, missing commits, unresolved outcomes, reconciliation time and repeated inference. Compare a native workflow with pending writes and stable operation keys. Without idempotency or authoritative readback, two indistinguishable histories call for different execution decisions. Keep the outcome unresolved and return control to its owner. If the workflow already supplies equivalent records at the same cost, keep only the engine's reference to them. [[https://github.com/langchain-ai/langgraph/issues/9106][Parallel resume with equal final state and different external counts]] · [[file:../../server/actor-protocol/portable-checkpoint-actor.ss][Existing engine checkpoint validation]]
+
+* Architectural interfaces and an end-to-end scenario
+
+| Component | Capability located in source | Proposed research use |
+|------+--------------------+----------------------|
+| ASCENT | C4 uses Datalog to derive invalidation, cycles and sharing relations, and memoizes identical relational inputs. [[file:../../compiler/c4-graph-kv/ascent-live.ss][Rule definitions]] | Derive sufficient conditions for a specific operator to resume a consumer. Charge collection, withdrawal and validation of shared evidence. |
+| Gerbil-POO | C4GraphKv exposes view compilation, dependency analysis and transition selection through an object interface. [[file:../../compiler/c4-graph-kv/interface.ss][C4GraphKv interface]] | Compose reader contracts and model-specific operators. Name each operation's inputs, visible outputs and version. The backend still qualifies numerical behavior. |
+| POPO | The package declaration and inspected source did not identify an independent module named POPO. [[file:../../gerbil.pkg][Dependency entry point]] | Reserve the separate name supplied by the user. Map responsibilities when a definition is available. The five hypotheses can be tested independently of this mapping. |
+| Scheme, SMP and Actors | Scheme provides delimited continuations, the SMP executor provides parallel ranges and I/O channels, and the engine actor accepts generation, reclamation and checkpoint messages. [[file:../../runtime/concurrency/control.ss][Continuations]] · [[file:../../server/smp-executor.ss][SMP]] · [[file:../../server/actor-protocol/engine-actor.ss][Actor protocol]] | Scheme describes suspension and resumption. SMP performs admitted work. The Actor holding the page or operation owns generations, waiters and completion. Waking a consumer, placing work and reclaiming state are separate decisions. |
+| Graph KV service interface | The session compiler already accounts for scope, producer and version, and chooses among prefix reuse, rollback and rebuilding. [[file:../../server/graph-kv-serve.ss][Session compilation]] · [[file:../../server/kv-scope.ss][Sharing scope]] | Use this implementation as a baseline. Keep information at its current owner unless an experiment shows that a missing fact across a boundary materially changes a decision. |
+
+Consider a constructed combination. Two agents ask different questions about the same document revision. Both attach to a qualified producer while encoding is in flight (design 4). Once ready, each reads the same representation at the model's declared boundary (design 2) and continues its own question-conditioned computation. One branch can start a pure successor when two valid checks arrive (design 1). The other needs an attention read on the remote page holder (design 3). Cancelling the first branch leaves the second subscription and page generation valid. If an outstanding tool request times out, the operation identity at the tool owner determines what can be recovered (design 5). Count the shared encoding once. Any I/O eliminated with it also counts only once.
+
+* Counting document rereads in two public datasets
+
+Design 2 needs the number of distinct readers per revision. Count the opportunity directly by traversing a dataset once, using the known relevant documents for each question. How many distinct questions can reuse a document after its first construction? Deduplicate (object, question ID) pairs. Assume a single immutable version, unlimited retention and free retrieval. This measures reread opportunities. Retrieval candidates, question-conditioned work, token boundaries, cross-session authorization and service arrival times each need separate measurement.
+
+| Dataset and object identity | Distinct questions | Distinct objects | Median questions per object | Object–question pairs after the first read |
+|----------------+----------+----------+--------------------+------------------------|
+| SQuAD 1.1 official dev set, exact full-passage text | 10,570 | 2,067 | 5 | 8,503 / 10,570 (80.44%) |
+| InfoVQA ColQwen2 test set, positively labeled page and query IDs | 494 | 500 | 1 | 0 / 500 |
+
+SQuAD annotators wrote questions for passages, deliberately producing multiple questions about one passage. If an application may place the passage before the question, ordinary prefix caching can encounter those repeats too. In InfoVQA's 500 positive pairs, each relevant page has one distinct question, although one question can have several relevant pages. A retriever that scores the entire corpus for every query creates a different population of readers. Counting known relevant pages and counting all scored candidates can yield opposite conclusions on the same dataset. Choosing design 2 therefore needs observed document versions, the candidate sets actually processed and prompt-order constraints. These two datasets alone do not identify additional Graph KV hits. [[https://aclanthology.org/D16-1264/][SQuAD collection design]] · [[https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json][Official development data]] · [[file:../evidence/image-page-maxsim-m2-pro.org][Pinned InfoVQA inputs and full-corpus scoring protocol]]
+
+The counts require Python 3 and PyArrow. Set =SQUAD_DEV= to the linked JSON and =INFOVQA_QRELS= to =data/qrels/test.parquet= at the pinned revision. The digests check the bytes actually read for each input.
+
+#+begin_src python :results output
+import hashlib
+import json
+import os
+import statistics
+from collections import defaultdict
+from pathlib import Path
+import pyarrow.parquet as pq
+
+def checked_path(variable, digest):
+    path = Path(os.environ[variable])
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    return path
+
+def inventory(groups):
+    counts = [len(ids) for ids in groups.values()]
+    pairs = sum(counts)
+    return (len(set().union(*groups.values())), len(groups),
+            statistics.median(counts), pairs - len(groups), pairs)
+
+squad = checked_path("SQUAD_DEV",
+    "95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9")
+passages = defaultdict(set)
+for article in json.loads(squad.read_bytes())["data"]:
+    for passage in article["paragraphs"]:
+        passages[passage["context"]].update(q["id"] for q in passage["qas"])
+
+qrels = checked_path("INFOVQA_QRELS",
+    "0ca92bd81953935a0ea88f647f68b7a3e969ebc0c6b16397117e4ee0f98aa568")
+pages = defaultdict(set)
+for row in pq.read_table(qrels).to_pylist():
+    if row["score"] > 0:
+        pages[row["corpus-id"]].add(row["query-id"])
+
+assert inventory(passages) == (10570, 2067, 5, 8503, 10570)
+assert inventory(pages) == (494, 500, 1, 0, 500)
+print(inventory(passages), inventory(pages))
+#+end_src
+
+* Two reproducible discriminating cases
+
+The first example enumerates 48 histories with three distinct issuers, each returning once with a Boolean value. A successor may publish either true or false. At the second return, consider every completion of the observed prefix and publish only if all agree. The second example counts GQA payload for one layer with one remote holder of all pages, no replicas and no compression. Fetch BF16 K and V once for 4096 positions, 8 KV heads and dimension 128. For each decode read, send 32 BF16 query heads and receive 128 FP32 weighted components plus two FP32 statistics per head. Both examples run under Python 3 in Org Babel.
+
+#+begin_src python :results output
+from itertools import permutations, product
+
+def classify(predicate):
+    early = early_true = wrong_eager_true = 0
+    for votes in product((0, 1), repeat=3):
+        for arrival in permutations(range(3)):
+            seen = sum(votes[i] for i in arrival[:2])
+            possible = {predicate(seen + last) for last in (0, 1)}
+            final = predicate(sum(votes))
+            if len(possible) == 1:
+                assert possible == {final}
+                early += 1
+                early_true += int(final)
+            wrong_eager_true += int(predicate(seen) and not final)
+    return early, early_true, wrong_eager_true
+
+threshold = classify(lambda count: count >= 2)
+exact = classify(lambda count: count == 2)
+assert threshold == (24, 12, 0) and exact == (12, 0, 6)
+print("stable / stable true / wrong eager true:", threshold, exact)
+
+page_bytes = 4096 * 8 * 128 * 2 * 2
+routed_bytes = 32 * (128 * 2 + 128 * 4 + 2 * 4)
+last_smaller = (page_bytes - 1) // routed_bytes
+assert last_smaller * routed_bytes < page_bytes <= (last_smaller + 1) * routed_bytes
+print("page bytes / bytes per read / last smaller read count:",
+      page_bytes, routed_bytes, last_smaller)
+#+end_src
+
+The two examples give different limits. For “at least two”, the second return determines the result on 24/48 histories, including 12 early affirmative decisions. For “exactly two”, 12 histories admit an early negative decision and none admits an early affirmative decision. Declaring “exactly two” as soon as the second pass arrives is wrong on 6 histories. Equal-weight enumeration tests logic. Production frequencies need observation. For the transport example, a full fetch costs 16,777,216 bytes and each routed read costs 24,832 bytes. Routing remains smaller through 675 reads and crosses the fetch total on read 676. The arithmetic excludes network latency, holder computation, actual numerical precision and local capacity. Neither example measures device acceleration.
+
+* Formal evidence for conditional resume at a page owner
+
+For candidate families certified to be contiguous in a stable order, a successor query on the complete stage-change index can establish uniformity across overlapping ranges. A point binding edit affects at most the two adjacent logical boundaries. Existing certificate holders, physical index writes and source reordering have separate costs. [[file:graph-kv-conditional-resume.org::*One change index for overlapping structural intervals][Structural interval proof and price threshold]]
+
+The first and third designs meet at an unresolved tool address. The new study gives native subgraphs, promise pipelining and packed or incremental tables the same rights and deadline. If two remaining tails each require r early steps and only s slots will remain after a class certificate arrives, at least max(0,2r−s) tail steps must precede that certificate. The three possible class publications require different maintenance histories across edits. In the twelve-wave example the existing packed classification costs 564 units, a new count costs 628 and blind two-tail preparation costs 630. The timing and prevalence of eligible observations remain open field questions. [[file:graph-kv-conditional-resume.org][Contracts, proofs, counterexamples and Dev.paper entry]]
+
+* Earliest source cut and the continuations an edit must wake
+
+The cross-repository Marlin query admits a narrow early decision. Two scoped locators in the same Git common directory settle a private rejection. A native predicate sees the same contradiction at that cut. For a prefix of L unit steps, E extra usable slots before native eligibility and N remaining slots before the deadline, the exact additional work completed by that deadline is =min(E,max(0,L-N))=. The protected positive path still needs both checked bindings, current grants and its original receipt. The pinned source gives event order and records no device slot lead. [[file:graph-kv-structural-wake.org::*One source-addressed task][Query, source pins and custody boundaries]]
+
+After a selected target changes, exact Boolean observers with stable guards can be updated from the old and new key buckets. Receipt observers and revoked grants have their own triggers. At the constructed price of maintaining an additional index for 1,024 subscribers and four changes per wave, the strict crossover against flat words is 25 waves. Against an already resident directory of occupied words it is 95 waves for four occupied words or 2,073 for one. A native owner already holding exact posting lists wins throughout. The research priority is to locate a real continuation consuming this smaller observation and count its useful service slots and marginal owner cost. [[file:graph-kv-structural-wake.org::*Charging the native and proposed alternatives][Work ledger, falsification conditions and formal evidence]]
+
+* Evidence that would justify an architectural change
+
+1. Capture complete tasks without conditioning on success or resumption. Record arrivals and pauses, revisions, operator input versions, published observations, dependency owners, device submission and completion, cancellations and termination per session. Charge abandoned and failed tasks. Distinguish time to the first useful successor, first token, final commit and externally visible effects. Public issue logs can calibrate a scenario. This sample cannot estimate the production mix.
+2. Give independent futures or hand-written subgraphs, current C4 prefix coalescing and the upstream RAM recovery retry the opportunity to win in their respective use cases. Also give each design its specialized controls listed above. All online policies receive only the information available at decision time. A policy with access to the entire future trace supplies an upper bound.
+3. Screen designs 1 and 2 first. The first can reveal false publication on a CPU. The second tests whether a model interface change is necessary. Replay the same tool arrivals and outcomes and compare time to useful branch readiness with time to final commit. Independently sweep read/write ratios on repeated questions per document, one question per revision and contradictory cross-document evidence. Design 3 needs two physical holders and a real link for its first hardware test. Design 4 needs changes in both pressure and concurrency. Design 5 can be evaluated with process termination and an independent durable tool ledger.
+4. Report device time per task, end-to-end p50/p95, tasks completed at a common SLO, link bytes, peak memory and byte-time separately. Include the worst subgroup and rates of unresolved outcomes and fallback. For exact paths on a fixed arithmetic plan, compare outputs, branch selections, operation sequences and the promised numerical precision against the reference. One counterexample withdraws the corresponding exactness claim. For a model change, declare task-quality tolerances and hard subgroups in advance. Until tolerances are agreed, publish the quality/cost curves.
+5. Split calibration and held-out sets by independent session, and resample paired results at session level to give intervals for gains and regressions. Flag insufficient samples for p95. Advance a runtime interface only if the held-out group shows a reproducible net advantage over the strongest eligible baseline selected in advance under equal quality, capacity and service constraints. If gains occur only within one operating range, record an observable switching condition. If current mechanisms cover every measured range, the study still has a definite conclusion.

@@ -2,349 +2,659 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Where Kontinuum can reduce the cost of a verified agent task
-#+DATE: 2026-11-28
+#+TITLE: Kontinuum Engine Leverage & Engine-to-Agent Architecture Audit
+#+DATE: 2026-12-01
 
-* Product decision
+* Ecosystem separation: Inference Engine -> Agent Core | Agent Gateway & WEAVER
+:PROPERTIES:
+:CUSTOM_ID: ecosystem-separation
+:END:
 
-Start with tool plans that reference earlier results and carry a shared budget.
-Sell the ability to finish a valid plan with less regeneration and to explain
-which part changed. A customer can count accepted plans, inspect executed tool
-calls and measure GPU time. One workload exercises Gerbil-Parser, Gerbil-POO,
-Gerbil-Ascent and native KV ownership through a public serving entry point.
-For long-lived sessions the opportunity grows with the amount of reusable
-application state. POO can keep an indexed dependency graph across requests,
-Ascent can answer which branches a changed fact affects, and a Scheme
-continuation can preserve the model and parser position for the repair.
-Measure how much work a change causes per accepted task.
+Following the architecture simplification, *Governance has been removed from
+Kontinuum and Marlin*. Responsibilities are separated cleanly across three
+independent layers:
 
-For example, after a search and a quote, an agent proposes a reservation with
-a stale quote ID or a price over budget. The application can identify the
-invalid argument. The engine would preserve the validated prefix, restore
-the parser and model to the start of the affected clause, and sample a new
-suffix. A tool that has already performed a write needs a durable receipt and
-an application-defined retry policy. Restoring an inference continuation alone
-cannot undo an external write. This is a proposed acceptance scenario.
+| Layer | Repository | Owned Responsibilities | Explicitly Out of Scope |
+|-------+------------+------------------------+-------------------------|
+| *Inference Engine* | =Kontinuum= | *Core moat*: Gerbil Actor distributed & concurrent protocol (=:std/actor=, =:std/ensemble=) over Gambit SMP foundation (SRFI-226 delimited continuations, SRFI-230 lock-free atomics, Fiber/SMP saturation); *owned GPU/memory levers*: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclaim, Byte-DFA + sparse LM-head, DAG-Attention; *commodity linear substrate*: pluggable bare-device-pointer zero-Python C/C++ linear backend (=csrc/backends/linear/=) with default =FastCommodity= (=\kappa \to 1.0=) and explicit fail-closed =Audit0ULP= mode. | Wrapping vLLM/SGLang, Python / heavy =libtorch= glue, hand-writing unleveraged commodity GEMMs outside =Audit0ULP=, Agent routing/search, Governance, Frontier gateway. |
+| *Agent Core* | =Marlin= (=marlin-agent-core=) | Scheme-first agent core: Open-EDB structural search, Org context projection, dual-digest evidence chains, Scheme policy (=scheme/policy/graph-kv-routing.ss=), thin zero-JSON Rust value projection & native effect boundary. | GPU inference kernels, KV slab custody, Governance, provider/budget gateway. |
+| *Agent Gateway & WEAVER* | =WEAVER= / Agent Gateway | Governance (Cedar Zero-Trust policy, profiles), provider configuration & routing, retries, shared budgets, and Frontier model dispatch. | Local GPU KV custody, SRFI-226 inference continuations, local Open-EDB structural search. |
 
-* Audit basis and measured envelope
+Kontinuum directly replaces vLLM/SGLang with a Gerbil Actor + Gambit SMP native
+engine. Every self-built layer MUST hold a formally verified architectural lever
+(=REQ-LEVERAGE-GATED-ARCHITECTURE=, =LeverageGatedSubstrate.lean=);
+commodity linear math is decoupled behind bare device pointers (=MTLBuffer= /
+=CUdeviceptr=) so raw kernel ratio =\kappa = \text{kappa10} / 10 \to 1.0=.
 
-Kontinuum reference revision =b5d8662a9da32c4f74359a0b45f08023d861d5d1=.
-The checkout also had concurrent Metal and evidence work. The SGMM-series
-figures below are archived local observations on M2 Pro with Qwen2.5-3B
-Q4_0. FlashGQA-series observations are identified separately. Relating either
-set of logs to an exact binary would require a source and artifact digest.
-The repository describes the protocols in its [[file:../evidence/m2-3b-competitive-evaluation.org][M2 evaluation]] and implements the
-repair comparison in the [[file:../../benchmarks/exp2-rollback-decomp-bench.ss][three-strategy benchmark]].
+* Native Gerbil =:std/ensemble/network= distributed Actor cluster
+:PROPERTIES:
+:CUSTOM_ID: distributed-actor-cluster
+:END:
 
-| SGMM experiment | Observation | What the comparison measures |
-|-----------------+-------------+------------------------------|
-| 4,096 prompt tokens, 64 branches | Peak live KV 180.00 MiB, including the shared prefix. The one-branch row used 145.12 MiB. | Real Metal inference with short generated suffixes and pruning. The in-process alternative copies the prefix eagerly. Other serving engines also share KV. |
-| Repair after rejection, 2,048 prompt tokens | Warm prompt 1,360.97 ms and 26 recomputed tokens. Clause checkpoint 668.59 ms and 12 recomputed tokens. | Three trials per strategy. Only the input prompt is cached for the warm comparator. The verifier tests absence of a forbidden substring. |
-| Complete episode for those same rows | Warm prompt 2,708.11 ms. Native checkpoint 10,537.92 ms. Full resubmission 19,789.50 ms. | The native arm pays cold prefill. Warm prompt plus native checkpoint needs a measured fourth arm. |
-| HTTP at concurrency 16 | 23 expected completions, 5 cancels, 4 timeouts. TTFT p99 21.81 s. Live slabs returned to zero for this workload. | A small mixed-load sample. It establishes cancellation/drain behavior for this trace and exposes queueing latency. |
+The distributed Actor layer extends Kontinuum's native =:std/actor= engine protocol across
+independent OS processes and cluster nodes over Gerbil v0.19's native
+=:std/ensemble/network= (Ed25519 DID + UCAN capability delegation + Mutual TLS
++ persistent full-duplex framed streams) and binary DAG =:std/actor/serde=
+=Envelope= serialization (zero HTTP, zero JSON, zero Python/Ray, zero
+=thread-sleep!=):
 
-The FlashGQA candidate log records 12.55 s for 4K prefill versus 23.37 s in
-the SGMM run. Its 2K repair / complete-episode timings are 589.95 / 7,359.85
-ms for native resume and 1,227.39 / 2,428.45 ms for warm prompt. These series
-support the same distinction between repair cost and episode cost. The 0.5B
-MPS fast path also has a useful result at batch 32, 741.5 tokens/s versus
-595.3 for local mlx-lm. The same comparison favors MLX at batch 8, and the
-Kontinuum deterministic batch-32 row records 360.3 tokens/s. Each figure needs
-its mode and comparator. [[file:../../.cache/exp1-kont-3b-q4-sgmm.log][Branch sweep]] · [[file:../../.cache/exp2-kont-3b-q4-sgmm.log][SGMM repair rows]] · [[file:../../.cache/exp3-kont-3b-q4-sgmm.log][HTTP rows]] · [[file:../../.cache/exp1-kont-3b-q4-flashgqa.log][Candidate branch sweep]] · [[file:../../.cache/exp2-kont-3b-q4-flashgqa.log][Candidate repair rows]] · [[file:../evidence/mvp1-real-qwen25-metal-report.org][MLX comparison]]
+- *Formal verification triad*:
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]]): locks
+    =REQ-DISTRIBUTED-ACTOR-CLUSTER= across =EnsembleActorHost=,
+    KV-affinity pinned routing, fail-closed =Audit0ULP= node custody,
+    monotonic =clusterEpoch= failover fencing, and zero-orphan cross-node
+    =with-actor-nursery= fan-out (=70/70 -validate -strict=,
+    =UnifiedSystemBoundary() = true=).
+  - *Lean 4* ([[file:../proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]]): proves
+    =cluster_audit0ulp_fail_closed=, =no_eligible_audit_worker_fails_closed=,
+    =kv_affinity_eliminates_remote_prefill=, =epoch_fence_rejects_stale_route=,
+    and =binary_ensemble_hop_dominates_http_json= (=-DwarningAsError=true=,
+    =0 sorry=).
+  - *Quint* ([[file:../proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt][distributed_actor_cluster.qnt]]): verifies full cluster
+    pinning, KV-affinity routing, cross-node nursery fan-out, failover,
+    zero-sleep COW reclaim, and catches silent =Audit0ULP= downgrade &
+    stale-epoch split-brain mutants (=3/3= tests + =2,000= traces, 0 violations).
+- *Native distributed implementation* (all files strictly =< 1,000= lines):
+  - =server/actor-protocol/ensemble-host.ss= (485 lines): implements Gerbil's
+    official =interface ActorHost= directly over =:std/ensemble/network=
+    (=proto:/tao3k/kontinuum/actor-envelope/v1=), with lossless binary DAG
+    =Envelope= framing (including nested alists), graceful initiator-first
+    =Writer-close= / =Connection-close= TLS shutdown, and disconnect hooks.
+  - =server/actor-protocol/cluster-router.ss= (414 lines): native
+    =proto:/tao3k/kontinuum/cluster/v1= Coordinator Actor with deterministic
+    KV-affinity directory, SRFI-230 lock-free worker health/load tracking,
+    fail-closed =Audit0ULP= shard admission, monotonic =cluster-epoch= fencing,
+    parallel cross-node =with-actor-nursery= branch fan-out & COW reclaim.
+  - =server/actor-protocol/engine-actor.ss= (170 lines): propagates
+    =current-actor-host= into spawned generation/reclaim workers and registers
+    ="kontinuum-engine"= natively on =EnsembleActorHost=.
+- *Verified live Apple M2 Pro multi-process cluster results* (=just verify-distributed-cluster=,
+  =3/3= consecutive exit-0 runs across *2 separate OS worker processes*
+  +=Qwen2.5-0.5B-Instruct Q4_0= Metal + 1 Coordinator process):
+  - =DISTRIBUTED_CLUSTER_E2E_OK=: real Mutual-TLS + Ed25519 DID + UCAN + binary
+    DAG =Envelope= (=24/24= frames), steady-state cross-process binary RTT
+    =1.22–1.81 ms= (=1,224–1,809 \mu s= under load), *100% KV-affinity*
+    (=affinity_hits=4=, =remote_ttl_hits=(2,2)=), *cross-process 0-ULP exact
+    parity* (=parity=EXACT=), parallel cross-node zero-sleep COW reclaim
+    =1.84–3.27 ms= (=live_cow_slabs=(0,0)= across both OS processes),
+    =audit_fail_closed=OK= (stopping =worker-a= rejects =Audit0ULP= without
+    downgrading to =FastCommodity= =worker-b=), =failover=OK=, and
+    =stale_epoch_rejected=OK=.
 
-The 18 Gerbil loader/module test files passed using existing build products.
-The plan fixture reported 44 wasted tokens for whole-plan retry and 10 with
-local repair. The two Quint specifications passed typechecking and randomized
-simulation at 500 samples and 15 steps each. Lean checked the refcount
-conservation lemma. The models assume atomic actions and place GPU completion
-outside their transition system. The declared Lab dependency is =1d822fd8=,
-while the active shared package tag and checkout were =976b5c8e=. The Gerbil
-test result qualifies that local environment. A clean build from the declared
-pin and an NVIDIA hardware run remain open. [[file:../../gerbil.pkg][Dependency root]] · [[file:../../justfile][Recipes]] · [[file:../proofs/README.org][Model assumptions]] · [[file:../proofs/lean/ContinuationKV.lean][Lean lemma]]
+* Native Gerbil Actor protocol & Gambit SMP zero-sleep engine
+:PROPERTIES:
+:CUSTOM_ID: gerbil-actor-smp-engine
+:END:
 
-* Integration leverage
+The native Actor/SMP engine eliminates every legacy =thread-sleep!= polling loop and raw
+=mutex=/=condvar= wait path in =server/=, fully embracing native Gerbil
+=:std/actor= + Gambit SMP (=##wait-for-io!=, =:std/sync/completion=, SRFI-226
+continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
 
-| Owner | Implementation today | Next integration and verification |
-|-------+----------------------+-----------------------------------|
-| Gerbil-Parser | The Plan DSL uses a compiled LR machine. The adapter joins prefix strings, lexes from the beginning and tests candidates containing precisely one significant lexical token. The installed parser exposes checkpoint feed and prefix snapshot operations. | Carry the parser checkpoint and unfinished lexer bytes per branch. Test tokenizer pieces spanning terminals, split UTF-8, whitespace and EOS. Compare accepted output against an independent full parse and time mask construction. |
-| Gerbil-POO | The library provides graph partitions, reverse dependency traversal, persistent indexes, guarded slot access, lazy cells and construction caches. Kontinuum's Plan validator currently checks an ObjectContract, then scans costs and names. | Share a versioned fact snapshot across branches. Index quote IDs and dependent steps. Use a change to locate the first invalid clause, then check the incremental answer against full validation. Store parsed spans, tokenizer positions and sampler state with the repair boundary. |
-| Gerbil-Ascent | The library supports retained rule evaluation, bound graph queries and compact closure representations. Kontinuum's retained scheduling session derives runnable, offload, prefetch, reclaim and routing rows. The adapter currently requests all six outputs. | Use a bound query for continuations affected by one changed fact. Let the runtime act on a decision after checking live owners, device work and generation. Measure the incremental cost against a hand-indexed implementation of the same rules. |
-| POO Flow | The separate project has a journal-backed agenda and a trajectory/clue interface. Its application owns evidence, review and tool outcomes. | Make it the first consumer. Return contract identity, clause, diagnostic, parent branch, output and action receipt. Test a failed retry after a recorded tool write. Keep the generic relation engine independent of the application vocabulary. |
-| Kontinuum native runtime | The Metal path executes a real model. Native fork retains each prefix block and stores its ID. An append to a shared partial tail copies that slab. Release walks the block list. | Pair a native KV handle, position and model configuration with parser and contract state. Publish validated output to SSE at a commit boundary so recovery cannot invalidate previously emitted application data. |
-| Scheme Tile IR and kernel registry | The IR records device, dependencies and effect kind. Target methods map operators to symbols. Registry examples have built-in capability and verification fields. Real Metal executes through native dispatch. | Start with one replay-sensitive operator and compare it against an optimized backend. Bind eligibility to artifact digest, shapes, hardware and a measured numerical result. The ADR already permits an offline TileLang kernel behind the C ABI. |
+- *Formal verification triad*:
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]]): locks
+    =REQ-GERBIL-ACTOR-GAMBIT-SMP= across =server/actor-protocol/engine-actor.ss=,
+    hardware-fence =wake_fd= -> Gambit =##wait-for-io!=, lock-free =Completion=
+    delivery, zero-sleep COW reclaim, and P-core QoS pinning (=69/69 -validate -strict=,
+    =UnifiedSystemBoundary() = true=).
+  - *Lean 4* ([[file:../proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]]): proves
+    =event_pipe_no_lost_wakeup=, =buggy_check_before_drain_loses_wakeup=,
+    =zero_sleep_strictly_reduces_host_wait=, and =measured_m2_pro_host_wait_witness=
+    (=>22\times= host wakeup reduction; =-DwarningAsError=true=, =0 sorry=).
+  - *Quint* ([[file:../proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]]): verifies drain-before-recheck
+    event-pipe wakeup, catches the check-before-drain lost-wakeup mutant
+    (=worstCaseRaceNoLostWakeupTest= & =lostWakeupMutantCaughtTest= PASS), and
+    checks =noDeadlockOrRaceInv= across =2,000= traces (0 violations).
+- *Native implementation* (all files strictly =< 1,000= lines; =0= =thread-sleep!= calls in =server/=):
+  - =server/actor-protocol/engine-actor.ss= (124 lines): native
+    =proto:/tao3k/kontinuum/engine/v1= via =:std/actor= (zero-hop =LocalActor= /
+    =DirectReplyPeer= and remote =:std/ensemble= =Handle=) + =actor-fanout-branches!=
+    over =with-actor-context= (SRFI-226 marks) & =with-actor-nursery= (zero orphans).
+  - Hardware-fenced =wake_fd= -> Gambit SMP =##wait-for-io!= (=csrc/kontinuum_device.{h,c}=,
+    =csrc/metal/exec/{context,forward,ticket}.m=, =server/http-gateway/scheduler-loop.ss=):
+    release-store =_signaled=1= -> =dispatch_group_leave= -> non-blocking 1-byte
+    pipe write (=~46.7–50.2 \mu s= wakeup), eliminating redundant =[cb waitUntilCompleted]=
+    with =cb_drain_group=-guarded async GPU timing and P-core =QOS_CLASS_USER_INTERACTIVE=.
+  - Lock-free =:std/sync/completion= (=done-compl=) delivery for all non-streaming
+    requests and completion-fenced =release-sessions-and-await!= COW slab reclamation.
+- *Verified live Apple M2 Pro results*:
+  - =just verify-actor-protocol= (8-core SMP): =ENGINE_ACTOR_PROTOCOL_E2E_OK=,
+    zero-hop =DirectReplyPeer= sync + async fan-out, =srfi226_ctx=OK=, zero-sleep
+    COW reclaim *=64 \mu s=* (vs =>=5,000 \mu s= polling, =>78\times=),
+    =parity=EXACT=, =live_cow_slabs=0=.
+  - Live =kontinuum-serve= =Qwen2.5-0.5B Q4_0= (3,385-tok COW root): =B=1= Wall
+    =575.6 -> 349.9 ms= (*111.2 -> 182.9 tok/s*, *1.65×*), host overhead
+    =120.0 -> 38.5 ms= (*3.11×* faster host, *0.60 ms/tok*), =Tree8= =242.5 -> 208.2 ms=
+    (*1.17×*), =io_wakes=261/261= (exact =1.000= wake/wave), =0-ULP= exact.
+  - C-direct =Qwen2.5-3B Q4_0= (=MTLSharedEvent= + =wake_fd= + P-core QoS):
+    *51.9 tok/s* (*0.79 ms/tok* host overhead = 95.9% of raw 54.2 tok/s GPU).
+  - Live =Qwen2.5-3B Q4_0= HTTP suites + concurrency & Metal gates:
+    =test_backpressure_and_0ulp.py= (=B=[1..64]= 0-ULP PASS, 24-way burst
+    *=3.67 ms=* median 503 vs 17.38 ms in Phase 13, 8-tree *=2.82 ms=*),
+    =test_tree_serve.py= (8/8 TTL hits, 3,088 COW tok, *2.43×* early prune),
+    =test_tree_search.py= (Depth-2 =:std/actor= search, 7,092 COW tok, 8 subtrees
+    avoided, *1.72×* prune, =winner_0ulp_parity=True=), =just verify-concurrency-runtime=
+    (=CONCURRENCY_RUNTIME_VERIFY_OK=), and =just test-metal-ticket= (=OK=), all
+    with =live_cow_slabs=0=.
 
-Implementation references are [[file:../../compiler/contract-decoder/objects.ss][decoder and contracts]], [[file:../../compiler/contract-decoder/funcs.ss][domain examples]], [[file:../../runtime/recurrent-state/objects.ss][Scheme state]], [[file:../../compiler/ascent-scheduler/objects.ss][relational policies]], [[file:../../bin/kontinuum-serve.ss][HTTP loop]], [[file:../../csrc/kontinuum_arena.c][native KV]], [[file:../../kernel/tile-pipeline/objects.ss][tile lowering]], [[file:../../compiler/extension-registry/objects.ss][extension selection]] and [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003]].
+* Leverage-gated architecture & bare-pointer linear backend
+:PROPERTIES:
+:CUSTOM_ID: leverage-gated-substrate
+:END:
 
-One correctness prerequisite for multi-turn evaluation is the lifetime of the
-session KV. The HTTP session entry stores a sequence and length. Admission
-looks up the incoming prompt hash separately in the global cache. The session
-entry needs a verified association with the reused prefix. The server also
-needs to release its sequence when the retention policy evicts or closes the
-session. The current stress trace omits session retention. Exercise changing
-prompts and session churn and count slabs retained after eviction. [[file:../../bin/kontinuum-serve.ss][Admission and session pins]] · [[file:../../csrc/kontinuum_scheduler.c][Cache lookup and eviction]] · [[file:../../benchmarks/eval_http_sse_stress.py][Stress workload]]
+- *Formal build-vs-reuse law*:
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]]): locks the 4-layer
+    boundary (Gerbil Actor protocol core -> Gambit SMP runtime -> owned KV/Attention
+    levers -> pluggable bare-pointer linear backend) and rejects unleveraged
+    hand-written commodity GEMMs, Python/vLLM wrappers, heavy =libtorch= glue,
+    and unverified =Audit0ULP= downgrades (=69/69 -validate -strict=,
+    =UnifiedSystemBoundary() = true=).
+  - *Lean 4* ([[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]): proves
+    =fast_commodity_forbids_handwritten_gemm=, =audit_mode_admits_verified_0ulp_iff=,
+    =lower_kappa_enlarges_victory_region=, and =zero_thrash_commodity_beats_python_vllm=
+    (at =\kappa = 1.0\times=, Gambit SMP host latency strictly beats Python-hosted
+    vLLM/SGLang even with zero HBM thrashing, and clears =>17\times= under HBM
+    thrashing; =-DwarningAsError=true=, =0 sorry=).
+  - *Quint* ([[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]]): checks concurrent
+    =FastCommodity= / =Audit0ULP= switching, safe-point external bare-pointer C
+    provider registration (=ggml= / =mlx-c= / =CUTLASS=), zero-copy COW KV slab
+    pointer stability, and catches silent audit downgrade mutants (=10,000= test
+    samples + =2,000= invariant traces, 0 violations).
+- *Bare-device-pointer C ABI & =kontinuum-serve= wiring*
+  (=csrc/backends/linear/kontinuum_linear_{backend.h,registry.c}=):
+  - Exposes fail-closed =KONTINUUM_LINEAR_MODE= (=fast|commodity= default vs
+    =audit|0ulp= explicit audit mode; unknown modes exit fail-closed).
+  - Passes bare =MTLBuffer= / =CUdeviceptr= handles with zero intermediate tensor
+    copies (=kont_linear_register_external= for runtime C/C++ plugins; Apple FP16
+    =fast -> metal-mps-bareptr=, =audit -> metal-0ulp-native=; verified live via
+    =kont_linear_backend_self_test() == 1= and =/health= =linear_mode= / =linear_provider=).
+  - *Verified live concurrency & HTTP gates*: =just verify-concurrency-runtime=
+    (8-core Gambit SMP: =unified-threads=, =native-control= SRFI-226, 64-contender
+    SRFI-230 atomic CAS, 32-actor =ActorNursery= 256 RPCs, =0= orphans, =0= leaked
+    slabs), =31/31= Metal C 0-ULP, =test_backpressure_and_0ulp.py= (=7.46 ms= /
+    =2.37 ms= median 503), and =test_tree_serve.py= (=2.35\times= early prune).
 
-* Where competitors set the baseline
+* Pure inference-engine silicon status (Apple M2 Pro, Q4_0 0-ULP)
+:PROPERTIES:
+:CUSTOM_ID: engine-silicon-status
+:END:
 
-- vLLM supplies shared KV, continuous scheduling, structured output and a
-  batch-invariance mode on supported configurations. Use its published
-  measurements with their recorded workload and cache settings.
-  [[https://arxiv.org/abs/2309.06180][PagedAttention]] · [[https://docs.vllm.ai/en/stable/usage/v1_guide/][V1 scheduling]] · [[https://docs.vllm.ai/en/latest/features/structured_outputs/][Structured output]] · [[https://docs.vllm.ai/en/latest/features/batch_invariance/][Batch invariance]]
-- SGLang provides generation and parallelism primitives, RadixAttention and
-  session-aware cache retention. Use the upstream trace, including its
-  accepted prefix and documented cache conditions, when testing Kontinuum
-  against a published result. [[https://arxiv.org/abs/2312.07104][SGLang paper]] · [[https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/session_radix_cache.mdx][Session-aware cache]]
-- XGrammar-2 supports dynamic grammar switching and cross-grammar caching.
-  ChopChop addresses programmable semantic constraints. For each constraint
-  both systems can express, compare early rejection with Kontinuum repair.
-  Some errors can be cheaply prevented before sampling. Other errors depend on
-  a late tool result and make recovery more valuable. [[https://arxiv.org/abs/2601.04426][XGrammar-2]] · [[https://arxiv.org/abs/2509.00360][ChopChop]]
-- Continuum already schedules tool-aware KV retention. FlashInfer already
-  optimizes attention across shared prefixes. TileLang supplies kernel
-  compilation, target backends and autotuning. Each sets a baseline for a
-  specific optimization. The additional information Kontinuum can supply is
-  which clauses are committed, which branches remain runnable and which effects
-  are replayable. [[https://arxiv.org/abs/2511.02230][Continuum]] · [[https://flashinfer.ai/2024/02/02/cascade-inference.html][FlashInfer Cascade]] · [[https://tilelang.com/][TileLang]]
+All measurements below run live on *Apple M2 Pro (12 CPU cores, 19-core Metal
+GPU, 32 GB unified memory, 200 GB/s DRAM)* using the same =kontinuum-serve=
+binary back-to-back across Phase 12 vs. Phase 13 =libkontinuum_substrate.dylib=.
+In Phase 13, =csrc/metal/= was also modularized into clean domain namespaces
+(=shaders/=, =runtime/=, =exec/=) with every source file strictly =< 900= lines
+(max 878 lines).
 
-* Investment order and decision criteria
+** Phase 12–13 0-ULP Metal silicon breakthroughs, modularization & UI-QoS fence
 
-The next engineering milestone is the [[file:../../docs/architecture-rfc.org::#revisable-plan][cross-request plan revision in the architecture RFC]].
-The workload becomes meaningful when a client can close the first response,
-change one fact, and retrieve which accepted decision was revised. The device
-timings below are historical evidence for individual operations.
+- *Key Apple Silicon finding*: empirical bit-exact probing (=opts.fastMathEnabled = NO=)
+  established that Apple M2 Pro hardware =simdgroup_multiply_accumulate(float8x8,
+  half8x8, half8x8, float8x8)= executes strict sequential IEEE-754 FMA order
+  (=max_ulp = 0=) for both Q4_0 GEMM and Split-32 FlashGQA. Gated by a `<0.5 ms`
+  startup probe (=probe_seqfma_0ulp_parity= in =csrc/metal/runtime/init.m=),
+  zero-MMA sequential-FMA kernels preserve =memcmp == 0= parity with hardware MMA.
+- *Phase 12 landed*: Zero-TG SeqFMA =B=1= Q4_0 GEMV & 2-phase SwiGLU
+  (=1.56×–2.24×=, =101–165 GB/s=), direct-FP16IO fused SwiGLU (=1sg_8x16_f16io=,
+  =64x32_f16io=), and 4-in-1 fused epilogues (=-288= Metal dispatches/wave on 36L 3B).
+- *Phase 13 landed (verified =31/31= Metal C =memcmp == 0= across =B=1..64= & =D=64,128=)*:
+  1. *Bank-conflict-free Zero-MMA SeqFMA FlashGQA* (=csrc/metal/shaders/flash_gqa_seqfma.h=):
+     =1row_4sg_seqfma_d128= (=MaxThr=1024=, =4.19×= =B=1= / =1.63×= =B=3= full-DRAM
+     attention), =cow2_8sg_seqfma_d128= (2 COW peers/TG, 1 peer/thread -> zero
+     register spill, =3.38×= =B=2=, =1.65×= =B=4=, =1.72×= =B=8=, =1.74×= =B=16=),
+     and =1row_4sg_seqfma_d64= (=5.5 KB= TG, =2.92×= =B=1=, =1.93×= =B=4=, =1.58×= =B=8=),
+     keeping uniform chunked prefill (=B>=3=) on hardware MMA (=uni4_d128= / =2slab_d64=).
+  2. *Hardware =MTLSharedEvent= (=QOS_CLASS_USER_INTERACTIVE=) fence + unretained CBs*
+     (=csrc/metal/exec/{context,forward,ticket}.m=): cuts completion tail wakeup
+     jitter from =+1.28–7.16 ms= (=addCompletedHandler:=) to =+0.12 ms= avg / =+0.23 ms=
+     max, with atomic single-leave fallback on error and strictly non-blocking
+     =kont_metal_ticket_status= (preserving Gambit SMP GC safepoints & =<50 ms= 503 SLO).
+  3. *Pruned after empirical M2 Pro silicon ablation*: multi-peer register-stacked
+     =cow4_seqfma= (=0.81×=), =cow4_16sg_d128= (=0.75×–0.93×=), =cow8_16sg_d128=
+     (=0.68×–0.86×=), =seqfma_b1_2row= (=0.96×=), =1sg_8x16_bk64= (=0.75×=),
+     =4sg_64x64_bk64_pipe= (=0.96×=), and blocking =50 ms= =ticket_status= (tripped
+     the 24-way burst 503 SLO at =142.49 ms= due to Gambit SMP GC safepoint stall).
 
-1. *Verified tool plans on one device.* Connect one Plan grammar and contract
-   to the real Qwen HTTP path. Expose a contract identifier through the existing
-   API. Buffer tentative clauses until committed. Store checkpoint identity
-   and actual repair cost. Include paired prompts that succeed first time,
-   fail locally, fail after a late result, or cannot be repaired. Use an
-   independent oracle for tool references, budget and task completion.
-2. *Attribute the win.* Run full retry, grammar plus best reusable prefix,
-   warm-prefix-plus-native-checkpoint, and that same native arm with Ascent.
-   Give each arm identical constraints and repair information. An additional
-   native KV plus explicit-state-machine control isolates the contribution of
-   delimited continuations. Use fixed weights, tokenizer, precision, hardware,
-   cache budget, request arrivals and seeds. Pair runs and report intervals.
-   Measure GPU-ms per valid task (all work including failures divided by
-   accepted tasks), accepted tasks per hour, semantic success including
-   unrepaired cases, committed-output p95, p99 TTFT, and peak KV. Publish
-   error-rate strata so the checkpoint overhead on clean traffic stays visible.
-3. *Test adoption outside the native engine.* Package each domain's grammar,
-   contract, verifier and anonymized repair traces together. Reusing a package
-   across checkpoints and engines makes a second customer or model cheaper to
-   onboard and yields a regression corpus that grows with real failures.
-   Use the two upstream projects' official benchmark results. Run only
-   Kontinuum on any matching published corpus and hardware. Offer
-   externally validated repair to users of either engine. An OpenAI-compatible
-   endpoint can submit an accepted prefix. A native checkpoint handle requires
-   a backend-specific interface. Compare the incremental benefit of owning KV
-   before funding another native backend.
-4. *Expand after the workload selects a bottleneck.* If live sibling branches
-   dominate KV reads, test a tree-attention kernel against optimized shared-prefix
-   attention on the same device. If tool waits dominate, test Ascent retention
-   against TTL under pressure. If replay quality drives adoption, separately
-   qualify logits and sampled trajectories under fixed hardware, kernels,
-   sampler and seeds. General-purpose CUDA serving, distributed tier movement
-   and verified RL rollout claims each require their own hardware evidence.
+** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity (3,385-tok COW root)
 
-For a planning estimate, a 2K repair saved about 692 ms in the SGMM trace.
-If 5% of requests experience exactly one such recoverable rejection, the
-expected saving is about 35 ms per request before checkpoint, parsing and
-scheduling costs. This provides a measurable break-even budget. A distinct
-product claim becomes defensible when the workload clears it at the same task
-quality and service latency on a real competing engine.
+| Metric (Apple M2 Pro Metal, 3,385-tok COW root) | Phase 12 Baseline | Phase 13 Modular | Speedup | 0-ULP Check |
+|-------------------------------------------------+-------------------+------------------+---------+-------------|
+| *Qwen2.5-3B Q4_0*: Prefill GPU (3,385 tok) | 7,283.5 ms (464.7 tok/s) | *7,115.1 ms (475.7 tok/s)* | *1.02×* | =memcmp==0= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 23.61 ms/tok (42.4 tok/s) | *20.07 ms/tok (49.8 tok/s)* | *1.18×* | =B=1==B=4= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode Wall (64 tok) | 2,148.1 ms (29.8 tok/s) | *1,964.9 ms (32.6 tok/s)* | *1.09×* | =B=4==B=8= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 38.09 ms/w (105.0 agg tok/s) | *35.39 ms/w (113.0 agg tok/s)* | *1.08×* | =P12==P13= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode Wall (128 tok) | 1,916.0 ms (66.8 agg tok/s) | *1,784.2 ms (71.7 agg tok/s)* | *1.07×* | =P12==P13= |
+| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 45.95 ms/w (174.1 agg tok/s) | *42.09 ms/w (190.1 agg tok/s)* | *1.09×* | =P12==P13= |
+| *Qwen2.5-0.5B Q4_0*: =B=1= Decode GPU (64 tok) | 6.64 ms/tok (150.5 tok/s) | *5.40 ms/tok (185.1 tok/s)* | *1.23×* | odd =nb=28= OK |
+| *Qwen2.5-0.5B Q4_0*: =B=4= COW GPU / Wall | 10.84 ms/w / 615.2 ms | *9.77 ms/w (409.3 agg) / 520.3 ms* | *1.11× / 1.18×* | =P12==P13= |
 
-* SonicBoom and the opportunity in the Scheme compiler
+- *Native Metal 0-ULP gate*: =31/31= exact =memcmp == 0= (=14/14= Q4_0 =dim=896,2048 × B=1..64=,
+  =12/12= FlashGQA =D=64,128 × B=1..16= incl. =1row_4sg_seqfma= & =cow2_8sg_seqfma=,
+  =5/5= RMSNorm/FP32/FP16); =just test-metal-ticket= OK.
+- *Live COW tree serving, early pruning & backpressure (=Qwen2.5-3B Q4_0=)*:
+  - =test_tree_serve.py=: 8/8 TTL hits (=3,088= shared COW tok), early-cancel
+    pruning =3,807.62 ms -> 1,593.43 ms= (*2.39×*, 7/8 cancelled early, 364 tok
+    saved), =0ulp_parity=True=, =live_cow_slabs=0=.
+  - =test_backpressure_and_0ulp.py=: =B=[1,7,8,16,31,32,64]= 0-ULP OK, 503
+    rejection median =17.38 ms= (24-way burst) / =6.28 ms= (8-tree burst), =live_cow_slabs=0=.
+- *Hardware boundaries*: NVIDIA CUDA VMM (=csrc/kontinuum_cuda.cu=) is
+  syntax-checked only (not yet benchmarked on NVIDIA hardware). Earlier
+  archived single-node evaluation series live in
+  [[file:../evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]] and
+  [[file:../evidence/mvp1-real-qwen25-metal-report.org][MVP-1 MLX Report]].
 
-This follow-up compares SonicBoom master =1d562cc643ac2277d77c1034a1350123d352692f=
-with Kontinuum =ebdf477b703df1a003d9af2a4fb0063ebaa9452b=. The local Gerbil SMP
-tree is based on =008972c8= with concurrent changes. Its Gambit gitlink is
-=3e54e5d4=. A concurrent Kontinuum worktree change adds an HTTP tool-plan
-route and a text-based repair validator. That route is a candidate consumer
-for the experiments below. Its end-to-end behavior was outside this follow-up.
+* Engine-to-Agent boundary & current end-to-end evidence
+:PROPERTIES:
+:CUSTOM_ID: engine-to-agent-evidence
+:END:
 
-** What runs today
+Kontinuum exposes a thin, domain-agnostic Graph-KV custody endpoint
+(=/v1/graph-kv/{epoch,consult,reconcile}=) backed by single-writer C11
+=kont_arena_t= + =kont_radix_t= COW slabs. Marlin (=marlin-agent-core=) owns
+all routing, grounding, EDB connected-component partitioning, bounded
+global-coupling fallback, and =R*= compaction policy in one Scheme module
+(=scheme/policy/graph-kv-routing.ss=), with Rust strictly a thin zero-JSON
+=RootedSchemeObject= projection and Tokio effect pool.
 
-SonicBoom exposes C++/CUDA inference through a C ABI and Guile. Its Boom IR
-represents the generation loop, including sampling, emission and the
-draft/verify/accept sequence. The Guile tracer can also resume a delimited
-continuation twice to discover and merge both sides of a tensor branch. A
-forward-op subset already lowers to the CPU library. Whole-model tracing,
-control-flow lowering and the production CUDA inference route have different
-coverage. The reported 471.1 tokens/s came from ten greedy code-edit turns on
-Qwen2.5-7B Q4_K_M, RTX 3050 8 GB. The same report gives 40.6 tokens/s for
-ordinary 512-context decode versus 43.3 for llama.cpp. Those numbers quantify
-the upstream workload and carry no cross-hardware ranking. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/README.md#L22-L47][Benchmark conditions]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/boom-ir.md#L102-L119][Generation IR]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/scheme/sonicboom/trace/lower.scm#L6-L30][Guile lowering coverage]]
+** Verified engine-to-agent leverage mechanisms
 
-Two upstream suites were run locally with Guile 3.0.11 and guile-json 4.7.3.
-The trace suite passed 49 checks and the macro suite passed 40. On their
-loop fixture the macro join produced 7, 14, 21 and 28 graph nodes at depths
-1–4. Exploring both paths by multi-resume produced 7, 21, 49 and 105 with
-the test's generous branch budget. This counts nodes produced while tracing.
-It demonstrates why a compiler should join visible pure branches early and
-budget dynamic exploration. It does not measure native continuation latency.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/tests/trace/test-trace.scm#L161-L203][Graph break and resume tests]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/tests/trace/test-trace-macro.scm#L136-L166][Node-count fixture]]
+| Mechanism | Verified Behavior & Honest Falsifier |
+|-----------+--------------------------------------|
+| *Frozen =L0/L1= + Chronological Delta-Tail (=R*=)* | Under dense-causal weights (=NonPrefixKvAdmitted(0) == false=), appending scoped deltas chronologically for =delta_count < R*= preserves 100% prefix identity (=c2.startswith(c1)=#t=, =ttl_hit=#t=, =1.07–2.07 s= local delta primes vs =9.19 s= rebuild) and compacts at =R*= with Anti-LWW stale-epoch fencing (=rejected_stale_epoch=). Collapses to =R*=1= under root churn (=A·dScope >= P=). |
+| *GPU-Fenced Proactive Zombie-KV Reclaim (Lever B)* | Native C11 arena benchmark (=M=256, Z=256, cap=384=): *5,120 / 5,120* hits (257 peak slabs) vs LRU *0 / 5,120* (384 peak slabs), with GPU-fence & COW refcount custody preventing UAF. Over-provisioned control (=cap=128, M=Z=64=) yields 1.0× hit parity. |
+| *Scheme-First Grounding, Pipelined Escalation & Bounded Fallback* | Deterministic metadata bypasses neural inference; missing critical facts escalate asynchronously with immutable raw evidence spans (hiding *82.4%* of Cloud wait behind local waves). Marlin Open-EDB partitions parallel deep audits across connected components (3.2× faster, 0 ms join wait), while bounded global-coupling fallback rescues hidden runtime edges missing from static EDB. |
+| *Explicit =ModelSpec= DAG-Attention (Lever A, Model-Conditional)* | Proved in Lean 4 (=dag_nonprefix_kv_exact=, =dag_warm_tenfold_iff=): clears 10× iff =20·c̄ <= N=; fails on dense SCC cliques and is forbidden on standard dense-causal checkpoints (=dense_causal_forbids_skip=). |
 
-On the local Gerbil SMP build a two-processor smoke run executed one Fiber
-calling a local Actor with 10. After the reply the Fiber captured a choice
-and resumed its arithmetic suffix twice, with 2 and 5. The two results summed
-to 27 and the Actor counted one application request. This tests the placement
-of the effect outside replay. Cross-worker migration, cancellation races,
-durability and GPU execution each need their own test.
+** Current end-to-end campaign snapshot (Apple M2 Pro =Qwen2.5-3B Q4_0= + Marlin Scheme + live =deepseek-flash=)
 
-** Compiler changes worth trying
+Reference run =benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss=
+(=run=1796101170254=, direct per-request wall timestamps, USD 0.28 / 0.028 /
+0.42 per 1M tokens, =W=8= waves + 3-hop defects + 2 clean decoys + live
+missing-edge fallback):
 
-1. *Describe effects before specializing a suspension.* SonicBoom makes KV
-   handles visible to the IR verifier and treats unknown effects conservatively.
-   In Gerbil, start after macro expansion with a small set of known primitives.
-   Classify direct tail calls, one-shot suspension, multishot capture and
-   externally visible actions. Use the existing same-thread rewind and checked
-   fallback. Unknown higher-order calls, FFI, handler scope changes and
-   externally visible sends constrain motion and replay. Keep bound checks,
-   prompt marks, dynamic-wind obligations, GC roots and one-shot consumption
-   intact. Instrument capture size, allocation and fast-path hits first.
-   SonicBoom's graph break exports all values defined in a segment because a
-   library tracer cannot see what the suffix uses. A compiler can test a
-   smaller live-out set when it proves what the suffix can observe.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/lib/BoomVerify.cpp#L17-L43][KV verifier]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/scheme/sonicboom/trace/tracer.scm#L350-L370][Graph-break live outputs]]
-2. *Use valid token IDs to reduce model work.* SonicBoom propagates observed
-   rows backward and can gather the allowed output-head rows for narrow
-   grammars. Kontinuum's Metal path currently projects across the vocabulary
-   then masks the argmax. Feed sound tokenizer-aware candidate IDs from the
-   parser into a row-gather path. POO can further narrow the set only when a
-   constraint establishes that an alternative is impossible. Compare against
-   dense masked execution across candidate widths, mixed batches and ties.
-   Preserve full logits when requested. Include CPU mask construction, transfer
-   and GPU work in the measured cost. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/include/sonicboom/compiler/BoomDemand.h#L18-L53][Backward demand]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3567-L3575][Gather and dense paths]] · [[file:../../csrc/metal/kontinuum_metal_exec.m][Kontinuum LM head]]
-3. *Give the scheduler an explicit device-completion boundary.* The Metal
-   dispatch commits and waits on its command buffer. An asynchronous variant
-   could park the waiting Fiber and permit other ready work. A native completion
-   ticket can notify a Scheme-owned worker queue. An Actor or another single
-   owner serializes commit, cancellation and release. The in-flight submission
-   retains its buffers and KV until completion. Pool submission-specific
-   buffers before overlapping waves. Let Ascent choose among legally runnable
-   branches. The scheduler/runtime still owns GC, delivery order and resource
-   release. This is a design for measurement, and more overlapping work may
-   raise memory pressure. [[file:../../csrc/metal/kontinuum_metal_exec.m][Metal submission]] · [[file:../../bin/kontinuum-serve.ss][Serving loop]]
-4. *Compare one change at a time.* Hold kernels, model, precision and request
-   trace fixed. Compare the existing generic runtime, an explicit state
-   machine and compiler-specialized direct-style Scheme. Include same-worker
-   reply, stolen work, cancel versus late reply, GC pressure, nested prompts
-   and branch rejection. Use a serial implementation as the semantic oracle.
-   Record committed token IDs, application effect counts, retain/release
-   balance, allocation per suspension, p99 wake-to-resume and GPU-ms per
-   accepted task. Preserve ordering required by each actor protocol, while
-   allowing independent tasks to finish in different orders. Report SMP at
-   1, 2 and multiple physical cores. Keep policy/kernel choices fixed during
-   paired runs, following SonicBoom's reference and measured tuning modes.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/reproducibility.md#L19-L52][Reproducibility and tuning]]
+| Arm (W=8 interactive audit + E2 supersession) | Benchmark Defect Recall / Decoy FP | Interactive Wall (ms) | Total USD @ =$0.50/GPU-hr= | Total USD @ =$2.00/GPU-hr= |
+|-----------------------------------------------+------------------------------------+-----------------------+----------------------------+----------------------------|
+| *Arm 2-InPlace* (All-Cloud, in-place edit) | 4/4 / 0/2 | 105,180 ms | $0.022797 | $0.022797 |
+| *Arm 2-Delta-Tail* (All-Cloud strongest control) | 4/4 / 0/2 | 79,599 ms | $0.019833 | $0.019833 |
+| *Hybrid 3B + Marlin Scheme* (Pipelined + Fallback) | *4/4 / 0/2* | *36,367 ms* (-54.3% vs DT) | *$0.008738* (-55.9% vs DT) | *$0.022233* (+12.1% vs DT; -2.5% vs IP) |
 
-The first end-to-end experiment should place one recorded Actor result before
-a recoverable model clause. Fork two suffixes, reject one, and cancel while a
-device submission is outstanding. Require the expected committed output, a
-single tool effect and full release after the GPU fence. Run that case through
-the existing server and an explicit state machine before enabling a compiler
-pass. The incremental change in cost under the same semantics is the value
-attributable to maintaining the compiler and SMP runtime.
+- *Disposition & honest bounds*:
+  - *Qwen2.5-0.5B*: *REJECT* as full autonomous path (earlier campaign recall
+    3/32); restrict strictly to source-verified candidate extraction.
+  - *Qwen2.5-3B + Marlin Scheme*: *CONDITIONAL ADOPT* — clears 4/4 benchmark
+    defects with 0/2 decoy FPs and beats both All-Cloud baselines by >2.1× on
+    interactive wall time (=W=2,4,8=), saving 55.9%–61.4% at =$0.50/GPU-hr=.
+    At =$2.00/GPU-hr= it still beats Arm 2-InPlace across all waves, while
+    crossing above Arm 2-Delta-Tail for =W=4,8= (break-even =$1.73–$1.86/GPU-hr=)
+    because local Metal GPU time dominates (~82%) at =$2.00/hr= — directly
+    motivating Phase 11+ pure inference-engine kernel acceleration.
 
-* What large resident graphs buy during inference
+* Formal verification triad & engine-first roadmap
+:PROPERTIES:
+:CUSTOM_ID: formal-triad-and-roadmap
+:END:
 
-** Capacity and cost by operation
+Verification uses a strict non-overlapping triad:
 
-On 2026-11-28 the three POO capacity suites passed locally against the shared
-installed graph library. Its package checkout was =49f9c308= (v0.1.3.1).
-The measurement and test modules were compiled with Gerbil =1cfb032= on Gambit
-=ea114fc=, Gerbil optimization and C =-O2=. Each shape ran once in a fresh
-native arm64 process with a 2 GiB heap ceiling and a 180 s timeout. Cold wall
-time includes owner symbols, packed CSR encoding, admission and SCC partition.
-Each run also verified 100,000 group-size queries. The symbols have deterministic
-hashes and structural admission makes zero business-provider calls.
-[[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/benchmarks/graph-capacity-test.ss][Capacity fixture]] · [[https://github.com/tao3k/gerbil-poo/pull/17#issuecomment-7104861923][Upstream independent process runs]]
+- *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]], [[file:../sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]], [[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+  module ownership, leverage-gated build-vs-reuse boundaries, native Gerbil
+  Actor + Gambit SMP wakeup laws, distributed =:std/ensemble= cluster custody,
+  and cross-plane admission predicates (=sysml -validate -strict=,
+  =UnifiedSystemBoundary() = true=).
+- *Lean 4* ([[file:../proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]],
+  [[file:../proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]],
+  [[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]],
+  [[file:../proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
+  [[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
+  [[file:../proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]],
+  [[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]):
+  distributed cluster =Audit0ULP= fail-closed custody & KV-affinity dominance,
+  event-pipe zero-lost-wakeup & host latency dominance, leverage-gated build
+  calculus, unbounded static Split-K batch invariance, =R*= amortization,
+  Anti-LWW monotonicity, DAG-KV exactness, and =\kappa=-debited phase diagram
+  (=lean -DwarningAsError=true=, 0 =sorry=).
+- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt][distributed_actor_cluster.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]):
+  distributed KV-affinity/epoch/audit cluster safety, drain-before-recheck
+  wakeup & lost-wakeup mutant detection, linear mode/provider custody,
+  GPU-fenced slab custody, single-writer scheduler handoff, and negative mutants.
 
-| Shape, 10,000,000 owners each | Input edges | Strongly connected components | Cold wall | 100K group-size queries, wall |
-|-------------------------------+-------------+-------------------------------+-----------+-------------------------------|
-| Chain | 9,999,999 | 10,000,000 | 2.328 s | 28.93 ms |
-| Ring | 10,000,000 | 1 | 2.650 s | 29.91 ms |
-| Mixed cyclic groups | 10,000,014 | 10 | 4.590 s | 32.42 ms |
+** Engine-first next priorities (strict leverage order)
 
-Native runner logs for these three observations are retained locally.
-[[file:../../.cache/graph-leverage-20261128/chain.log][Chain]] · [[file:../../.cache/graph-leverage-20261128/ring.log][Ring]] · [[file:../../.cache/graph-leverage-20261128/mixed.log][Mixed]]
+1. *Declarative =ModelSpec= graph IR & pluggable bare-pointer linear providers (=\kappa \to 1.0=)*:
+   decouple model-family topology (Qwen/Llama/DeepSeek-MLA/MoE) into
+   a declarative =ModelSpec= descriptor independent of C/Metal kernels, and wire
+   external zero-Python C/C++ bare-pointer linear providers (=cuBLASLt=/=CUTLASS=,
+   =ggml=/=mlx-c=) via =kont_linear_register_external=.
+2. *Model-conditional DAG-Attention + live parser/Byte-DFA SRFI-226 COW repair*:
+   carry live =gerbil-parser= checkpoints and Byte-DFA masks per COW branch for
+   zero-resubmit semantic repair across local and distributed Actor shards.
+3. *Cross-node KV slab prefix migration & speculative draft/verify ensemble*:
+   pair small draft shards and larger verifier shards over
+   =proto:/tao3k/kontinuum/engine/v1= with zero-JSON binary =Envelope= streaming.
 
-An order-preserving one-row edit on the admitted chain took 0.125 ms wall,
-checked two ranks and visited zero region owners. The complete ordered member
-walk visited all 10M owners of the ring in 74.05 ms wall. A separate upstream
-study on a 1M-owner graph with 15,999,864 edges shows the cost of a prepared
-reverse index. Preparation took 352.482 ms CPU. A resumed walk expanded 66
-buckets and 920 edges in 0.029 ms CPU. Walking the whole inverse graph took
-1,007.204 ms CPU. The public typed-source partition of the 1M band graph also
-charges declaration getters and certification and took 28.487 s wall.
-[[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/graph-benchmark.org#L113-L149][Prepared inverse queries and typed-source costs]]
+* Stage IV through ADR-0062 source audit, 2026-12-03
+:PROPERTIES:
+:CUSTOM_ID: stage-iv-source-audit
+:END:
 
-The local Ascent package is =4a6a0e35=. PR #2 head =e3ac7e3c= retains the
-following upstream studies. Each number comes from its recorded experiment
-revision. A fresh local run of the global bridge suite passed 32 delete/restore
-cycles. At 10,240,000 restored logical rows, the first query by target returned
-all 3,200 matching rows in 83.79 µs p95. Publishing the restored version took
-3.754 ms p95. Only the candidate ran locally. [[file:../../.cache/graph-leverage-20261128/ascent-bridge.log][Local bridge run]]
+The Stage IV designation in ADR-0054 names =feat/inward-convergence-v2=.
+The formal checkout at the time of the audit was 154 commits behind that development branch. This audit
+reads the named Git objects and aligns the models in the formal checkout.
+ADR-0062 introduced resumable layer slices during the audit. Its changes
+affect the lifetime of host planning data across submissions.
+[[https://github.com/tao3k/kontinuum/tree/feat/inward-convergence-v2][Audited branch snapshot]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0062-stage-x2-stateless-layer-slice-and-delimited-continuation-yield.org][ADR-0062 layer slices]]
 
-The installed Ascent package also passed shard 0 of each ten-million-row
-paging workload in a fresh process per width. Each of the 25 timed requests
-replaced the source cut and checked every output pair in order. Together the
-timed requests delivered 503,788,800 verified rows. The clock includes source
-replacement, the session run, paged delivery and the independent check.
+The formal checkout's =verify-graph-kv-slot-edit= gate compiled both
+new Lean modules and ran all five new Quint checks using the existing
+LeanPOO and ASCENT dependencies. Both SysML calculations returned true
+in the formal checkout and in focused validation of the two added module
+files over the pinned snapshot. For the separate full-tree command
+=sysml -strict -no-record-cache -validate project.sysml dev/sysml=, the
+pinned snapshot has 13 unresolved references, including
+=kontinuumEngine::runtimePlane::threadScheduler=. Adding the two modules
+leaves the same 13 diagnostics. The local formal checkout passed this
+full-tree command. The upstream command and local gate have distinct
+evidence scopes.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/sysml/clause/allocation.sysml][Upstream allocation references]]
 
-| Vertices per chain | Source facts per cut | Result rows per request | Verified rows/s | Complete request p95 |
-|--------------------+----------------------+-------------------------+-----------------+----------------------|
-| 128 | 157,480 | 10,078,720 | 56.95M | 255.96 ms |
-| 512 | 39,347 | 10,072,832 | 132.71M | 127.45 ms |
+| Existing lever | What the source and published evidence cover | Work still exposed |
+|----------------+---------------------------------------------+--------------------|
+| C4 tail compaction and cartridge reuse, ADR-0052 | The coding-agent control reports 929/975 reused blocks and 79/79 output checks. It includes rebuilding or hydrating a prefix. | More prefix-hit accounting alone would repeat that control. |
+| Compiled ASCENT rules and whole-input memo, ADR-0054/55 | The live request builds a key from all seven EDB relations. The 64-entry memo returns stored answers on a hit. The published 77.30–151.96× cold/warm ratios time graph compilation on repeated inputs. The benchmark compares invalidated and PIC lists and checks hit/miss counts. | A change to peer membership or mutation seeds can provoke a full run with the same parent graph. Even a hit pays for key construction. |
+| Shared-prefix attention, ADR-0060 | D256 LIN4 and FastCommodity SUPER32 are dispatched in the Metal path. The published K=32, two-repo Q8 control reports 3.174 and 2.551 ms per layer respectively. LIN4 has bitwise checks; the SUPER32 torture suite reports a small nonzero error. | The D256 encoder still sorts row IDs and scans physical page tables for common prefixes on each qualifying GQA layer. |
+| Three-lane control and sliced execution, ADR-0059/62 | The hybrid layer loop passes each GQA layer to the common encoder within the submitted slice. The 4–5 GB envelope and 2× comparison in ADR-0059 are engine targets. | A release, resume or re-batch can change the mapping. Per-command savings must be charged separately for each slice. |
 
-Both local rates were below the upstream 40-shard rates in the table below.
-A regression comparison requires matched revisions, loaded build products,
-system load and sample populations. [[file:../../.cache/graph-leverage-20261128/ascent-pages-128.log][Width 128 run]] · [[file:../../.cache/graph-leverage-20261128/ascent-pages-512.log][Width 512 run]]
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][Compaction evidence]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/benchmarks/bench-ascent-cas-memo.ss][Exact benchmark timer and parity fields]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0055-backend-defaults-interface-macro-and-ascent-cas-memo.org][Published ASCENT control]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0060-27b-lineage-and-super32-cascade-gqa-d256.org][Published GQA controls]]
 
-| Ascent operation | Observed workload and result |
-|------------------+------------------------------|
-| Graph rules queried by target | For the restored global bridge, the reference visited 10,240,000 closure rows and took 130.619 ms p95 for the first target query. The reverse selector returned the same 3,200 rows in 40.458 µs p95. Publication of the restored version separately took 0.545 ms p95 in the candidate. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/development/scc-right-selection.org#L55-L92][Native paired queries and publication]] |
-| Complete result delivery | Two chain workloads with 157,480 and 39,347 source facts produced 10,078,720 and 10,072,832 closure rows per request. The paging study checked 1,000 requests per width and recorded 210M and 242M verified result rows/s. A separate million-row projection-list arm in that study took 115.98 ms p95 against a 100 ms target. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/benchmarks/README.org#L284-L301][Inputs and outputs]] · [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/development/scc-right-selection.org#L94-L110][Delivery study]] |
-| Equality closure | The historical OpenJDK member-partition check covered 51,022 active members in 12,688 components, representing 440,438,706 logical pairs. The independent check compares member partitions. This result measures represented cardinality. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/scheme-paper-closure.org#L244-L258][OpenJDK partition evidence]] |
+** Compile cycle detection against a checked parent rank
 
-** What to keep in the serving process
+On a certified whole-input miss, the first three ASCENT rules normally
+materialize all nonempty ancestor paths as distinct endpoint pairs and
+select the diagonal for =cycle_node=. The five decoded relations contain
+no other consumer of =ancestor=. With a strict rank on every normalized
+parent edge, every nonempty path strictly decreases rank. The diagonal is
+therefore empty. The compiler can omit precisely these ancestor/cycle rules
+and run ordinary invalidation, coupling/PIC, override and peer discovery.
+Gerbil keeps the ordinary result decoding, ordering and EDB occurrence
+count. It also keeps C4 precedence, suffix and rendering checks.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Live ASCENT dependencies and limits]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/graph-kv-serve.ss][Post-rebase and post-compaction call site]]
 
-POO can own the snapshot of application objects and the links between them.
-Its large symbolic owner index stores compact 32-bit positions, checks symbol
-identity after hashing and provides a collision fallback. Index forks share
-the admitted base and path-copy sparse edits. Unique and grouped secondary
-indexes support lookup by business key. Ordered backends also support ranges.
-A lazy slot computes on first demand and retains a successful value for its
-receiver. ConstructionCache uses declared dependencies to rebuild dirty
-computations and skip clean builders. Changed source capture and snapshot
-copies can still visit all supported keys. Charge these costs in the serving
-benchmark. [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/support/index.ss#L14-L59][Hash and persistent index]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/table-indexes.md#L9-L49][Secondary indexes]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/representation.md#L558-L566][Lazy cells]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/construction-cache.org#L17-L60][Construction and invalidation]]
+POO supplies a checked rank for the entire immutable parent relation,
+including detached nodes. The model imports =LeanPoo.C4.Ranked= and its
+=parentLower= evidence. The bridge must establish that the normalized
+names and flattened parent edges are exactly those inserted by the live
+adapter. Reuse the rank for an identical parent root. At an authoritative
+old-to-new publication, deletions preserve strict descent and each inserted
+edge must descend. Check node-domain coverage and current budgets anew.
+An unverified delta, stale snapshot, backwards insertion (even on an
+acyclic graph), unknown reference or an additional consumer of =ancestor=
+selects the ordinary evaluator. A bad rank alone cannot reject a request.
+Rank generation is charged separately: LeanPOO's reference =inferRanked=
+searches a list of remaining nodes and uses =idxOf=. Only per-edge checking
+with indexed rank lookup has the proposed linear inspection cost.
+The native memo key sorts and joins text fields. A content hash or an
+unqualified delimiter encoding cannot serve as independent proof of the
+typed parent relation. The proposal needs an authoritative version or
+exact typed equality.
+[[file:../proofs/lean/AscentParentRank.lean::theorem from_leanpoo][Actual LeanPOO certificate]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem repair][Deletion and checked insertion]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Input serialization and lookup]]
 
-For example, two pending reservations use quote Q and a third uses quote R.
-On a Q price update, a POO grouped index finds the two direct users. Ascent
-can follow dependencies through their plans and recheck the budget rule.
-Only branches whose prior clauses become invalid need a parser/model resume.
-A Fiber waiting on R can keep its checkpoint. An Actor publishes the chosen
-version and checks completed tool receipts before issuing another command.
-Demand expensive diagnostics only for a rejected branch. At the compiler
-boundary, reuse of a pure slot read requires its dependencies and version to
-match. A version-changing receive or an external write bounds that reuse.
-This is a proposed integration. Today the Plan validator sums the step list
-and collects its names, and the scheduler adapter exports whole result
-relations. [[file:../../compiler/contract-decoder/objects.ss][Plan validator]] · [[file:../../compiler/ascent-scheduler/objects.ss][Scheduler adapter]]
+For a universe of U distinct parent endpoints the original positive closure
+has at most U² distinct pairs. Let I count submitted EDB occurrences and R
+bound all remaining derived tuples, including the internal =coupled= relation.
+R can be a validated bound or a count obtained by finishing the residual
+program privately. Admission requires I ≤ 2048, R + U² ≤ 16384 and
+I + R + U² ≤ 65536, with ordinary input validation preserved. If that
+sufficient bound or private evaluation fails, run the ordinary evaluator
+to preserve its original result or error. Charge any discarded evaluation.
+On a 256-node chain, 32,640 reachable pairs already exceed the original
+derived limit. Silently returning an empty cycle list would change the API.
+[[file:../proofs/lean/AscentParentRank.lean::theorem ordinary_limits][Reference-budget implication]] ·
+[[file:../sysml/compiler/ascent-scheduler/parent-rank.sysml::calc def StageIVParentAudit][Admission contract]]
 
-Run the same update trace on a cold full validator, a resident hand-indexed
-validator, and POO with a retained Ascent session and branch checkpoints.
-Include independent branches, shared dependencies, a high-fanout price change
-and a change whose value preserves validity. Compare the affected branches,
-committed plans and tool effects against full recomputation. Charge cold
-build and resident memory separately. For each update record index probes,
-dependency edges visited, lazy slots forced, allocated bytes, update-to-decision
-p95/p99, regenerated tokens and GPU-ms per accepted task. The upstream
-comparison uses published vLLM and SGLang rows. A directly comparable result
-requires the same changed facts, indexes, verification policy and accepted
-prefix. The experiment below uses Kontinuum for both local strategies.
+A 64-node chain with 63 parent edges produces exactly 2,016 ancestor pairs.
+An accepted rank eliminates those 2,016 materializations on a qualifying
+whole-input miss. A cold check inspects the nodes and edges and pays rank
+construction if no rank exists yet. An exact whole-input hit already runs
+zero ancestor rules. For Rm qualifying misses, charge one-time construction,
+per-version upkeep, guard checks and fallback work against Rm times the
+avoided relation work. A small graph or mostly identical requests can lose.
+The checked units are distinct relation rows and rank inspections; the ratio
+between these different units cannot be read as a speedup.
+[[file:../proofs/lean/AscentParentRank.lean::theorem chain_exact][Characterization of the chain rows]] ·
+[[file:../proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt::run allGraphsTest][512 parent graphs with two residual inputs, plus edit and budget controls]]
 
-The [[file:../evidence/fact-change-gambit-smp.org][fact-change experiment and compiler assessment]] records the
-executed three-branch trace, per-command GPU times, public HTTP validation
-results and the conditions of the published vLLM and SGLang comparisons.
+** Reuse D256 prefix geometry within one command
+
+The D256 encoder sorts the physical rows, builds maximal clusters, scans
+each cluster against its first row and, on LIN4, rescans each four-row group.
+Only full blocks below the row cursor participate. A negative page ID ends
+the common prefix even when both rows contain the same sentinel. After the
+native permutation is fixed, compute each adjacent pair's longest common
+prefix (LCP) once. The minimum on a consecutive interval of at least two
+rows equals the common length of that whole group. Preserve the source's
+zero convention for singleton groups. A linear pass can accumulate minima
+for clusters and their disjoint LIN4 groups. Keep exactly the native
+permutation, including the longer-first tie and original row-ID tie-break.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][Native ordering, valid page prefixes and cluster construction]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem adjacent_exact][Adjacent-prefix equivalence at every length]]
+
+Freeze this geometry for the original command while row order, physical page
+mappings, visible block counts and geometry parameters stay fixed. Every
+layer still uses its own offset, Q, kernel policy, numerical mode, output
+and counters. A new ticket, COW or changed visible bounds needs fresh
+qualification. In one unsliced command with 16 eligible GQA layers and
+one 32-row homogeneous LIN4 cluster, the source makes 31 cluster membership
+LCP calls, 31 cluster-minimum calls and 24 LIN4-minimum calls per layer.
+That is 1,376 host LCP calls over the command. The candidate needs 31
+adjacent LCP calls and one sort, plus interval minima, storage, binding
+and all per-layer dispatch. With four separately qualified commands the
+same scenario needs 124 adjacent LCP calls. No target pass, attention
+output or kernel dispatch is removed. Qualification still needs equality
+of native launch metadata, ordinary fallback, on-device output and
+per-layer accounting on the pinned revision. Kernel time, bandwidth
+and end-to-end throughput have not been measured for either proposal.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][Native LIN4 subgroup calls]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem encode_each_layer][Layer-local evaluation under frozen geometry]] ·
+[[file:../proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt::run allIntervalsTest][All intervals of 343 row triples, with COW, partial-page and sentinel controls]] ·
+[[file:../sysml/kernel/tile-pipeline/lineage-prefix-geometry.sysml::calc def SharedGeometryAudit][Command qualification]]
+
+* Formal optimization acceptance on the Stage XI source, 2026-12-03
+:PROPERTIES:
+:CUSTOM_ID: formal-leverage-acceptance
+:END:
+
+The goal for this slice is observational equivalence to the existing bounded
+C4 evaluator and D256 host planner, with less work on explicitly admitted
+inputs. The comparator gets the same immutable input, cache hit status,
+resource limits and layer policy. An ordinary error turning into success, a
+different kernel choice or a different physical row binding falsifies the
+corresponding specialization.
+
+The Stage IV development branch advanced through ADR-0062 to Stage XI. The live C4 rules
+and D256 helper are byte-identical to the earlier Stage IV audit. The two
+intervening commits add slice evidence and pressure-driven suspend/resume.
+Their input to this proof is the command lifetime. A resumed request can
+receive a fresh submission even with the same Scheme continuation. The audit read the upstream Git
+objects without merging into the shared worktree.
+[[https://github.com/tao3k/kontinuum/commits/feat/inward-convergence-v2/][Development branch history]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/online-profile-tuner.ss][Stage XI pressure and resume boundary]]
+
+** ASCENT can price the eliminated closure without constructing it
+
+Let E count distinct normalized parent edges. Let C and P count distinct
+IDs in the child and parent columns and U count their union. POO must bind
+the rank and ID mapping to the complete parent publication, including
+detached components. ASCENT must establish that =cycle_node= is the sole
+consumer of =ancestor=. Strict descent excludes diagonal pairs.
+
+| Condition on the same parent root | Safe number H of original ancestor rows | Reason |
+|-----------------------------------+-----------------------------------------+--------|
+| C + P = U | E, exactly | The columns are disjoint. A second edge on any path would require a middle vertex in both columns. |
+| Otherwise, every edge descends | min(U(U−1)/2, C·P) | Each path uses one ordered orientation of two distinct endpoints, starts in the child column and ends in the parent column. |
+| Unqualified rank, publication or rule consumer | Run the original bounded evaluator | A bad rank can occur even on an acyclic graph. A stale rank can hide a real cycle. |
+
+Apply the guard to an exact-EDB memo miss. With I submitted occurrences
+and R a sound upper bound on all other derived rows (including =coupled=),
+require I ≤ 2,048, H+R ≤ 16,384 and I+H+R ≤ 65,536. Obtain R from a checked
+bound or complete the unchanged residual evaluator privately. Pass through
+the ordinary decoder, four remaining answer lists and raw occurrence count.
+On any qualification, validation or private evaluation failure, delegate to
+the original evaluator on the *same* input. Lean proves equality of the
+budgeted observation for arbitrary sound, duplicate-free ancestor rows.
+Quint independently constructs the least closure and all five public
+relations on its finite universe. Native error payloads are delegated;
+resource checks in these models cover relation rows.
+[[file:../proofs/lean/AscentParentRank.lean::theorem no_middle_exact][One-level closure]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem disjoint_from_counts][Column cardinality certificate]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem same_observation][Guarded observation equivalence]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Live occurrence count and sorted answer decoder]]
+
+| Parent input | Previous U² guard | New H | Decision at the derived limit |
+|--------------+-------------------+-------+-------------------------------|
+| 511 leaves pointing to one root | 262,144 | 511 | Fits with up to 15,873 residual rows. |
+| 256 independent edges over 512 IDs | 262,144 | 256 | The product bound alone gives 65,536 and would decline this input. |
+| Chain of 181 nodes | 32,761 | 16,290 | Fits at R=94. At R=95 delegate. |
+| Chain of 182 nodes | 33,124 | 16,471 | Delegate even at R=0. The ordinary closure itself exceeds 16,384. |
+
+The rank and ID namespace belongs to the publisher. Each distinct edge
+insertion/deletion updates its endpoints' in/out degrees, the three column
+counts, E and the number of non-descending edges on one new root. Duplicate
+occurrences still contribute to I. A drop removes the edge only when its last
+source occurrence disappears. The model takes authoritative set-membership
+deltas as input. An unqualified edit stream needs a rebuild. A consumer pins
+the root, presents an expected scope/epoch and reads the owner's counters.
+Colliding bounds, caller-supplied statistics and delayed publications have
+no authority. A stale writer must re-read the owner before a further update.
+Quint compares each of the 512 three-ID graphs under each of nine edge
+toggles with a full reconstruction, including self-loops. The stale-root
+control keeps the same pair bound while introducing a two-node cycle.
+On a two-edge chain the shortcut “always charge E” undercounts three
+ancestor rows as two.
+[[file:../proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt::run publicationTest][Incremental versus rebuilt publication]] ·
+[[file:../sysml/compiler/ascent-scheduler/parent-rank.sysml::calc def IndexedParentAudit][Compiler acceptance cases]]
+
+Cold construction pays for EDB normalization, rank construction or checking,
+and distinct-column inventories. The Lean list specification uses duplicate
+elimination. An indexed publisher retains O(U) degree entries plus its
+parent relation and rank. Each distinct delta touches at most two vertices,
+with dictionary and root-publication costs. The warm guard reads fixed-size
+counters. No ancestor pair inventory is materialized by the guard. Charge
+discarded private evaluations, ineligible misses and index maintenance.
+The adoption criterion is that the cost of eliminated closure work across
+qualifying misses exceeds all these incremental costs. On an exact memo hit
+there is already zero closure work to eliminate.
+
+** D256 can share physical descriptors and recompute the choice per layer
+
+Kernel.TilePipeline owns the source's signed-page ordering, longer-first
+and original-row-ID ties, full-block crop, first-negative LCP cut and
+singleton convention. The reference scans from cluster/subgroup anchors.
+The candidate makes one adjacent-LCP vector on the same permutation.
+Lean proves every cluster boundary and every interval minimum agree for
+arbitrary row lists. Quint materializes both descriptor families and compares
+cluster spans, LIN4 lane order/padding and subgroup minima, SUPER32 query
+tiles, the row-indexed shared lengths and both saved-slab counts. A LIN4
+subgroup can share more pages than its parent cluster.
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem boundaries_exact][Cluster boundary proof]] ·
+[[file:../proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt::run mixedGroupsTest][Physical descriptor controls]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][D256 comparator, clusters and native launch arrays]]
+
+For each original row with shared extent sh, page size tpb (a positive
+multiple of 16) and zero-based cursor p, the private tile count is
+max(0, floor(p/16) − sh·(tpb/16) + 1). Lean proves the exact SUPER32 row
+test p < sh·tpb + 512. The maximum private count over the pinned positions
+can be computed once for the command. Every launch still applies its
+current selection table, numerical policy, pipeline and buffer gates.
+Quint uses the caller's resolved FA2 override and buffer/pipeline
+availability. Its descriptor fixtures lie within the native bounds
+(D=256, 4 ≤ B ≤ 256, 1 ≤ kv_mul ≤ 8 and admitted cursor arithmetic).
+
+| Witness on 12 rows, 8 shared 64-token pages, 6 queries per KV head | Observable decision |
+|-------------------------------------------------------------------+---------------------|
+| All cursors 1023, Fast default, required pipelines present | Three SUPER32 tiles with query offsets 0, 32, 64. Largest private tail 32. |
+| One cursor moves to 1024 on a fresh ticket | Same 16 full blocks for that row and same cluster geometry. Tail 33 selects LIN4. Freezing the earlier mode incorrectly selects SUPER32. |
+| Same image, Audit or LIN4 table override | LIN4. The reference counts 72 saved slabs, versus 88 for SUPER32 on the Fast fixture. |
+| Rebound slot and first-page COW on original row 0 | Rebuild in native order. Row 0 has shared length zero, its singleton has three inactive lanes. |
+| Earlier generic planner already counted the batch | This helper adds zero to the counters. Active layer offset and buffers are still bound. |
+
+The owner seals the page table and positions after COW/pinning and before
+planning. Predicate =SameCommandImage= includes backend, queue, slot,
+submit epoch, plan ID and the held geometry image. The immutable image
+includes row identities/order, page and cursor projections, page width and
+query multiplier. A validated handle avoids rescanning all page IDs to
+prove the cache hit. Its construction, lifetime and non-reuse are runtime
+obligations. Until those hold, use the ordinary planner. Check all five
+fields for this candidate cache; the pinned Metal await routine checks
+backend, queue, slot and FIFO epoch. A resumed Scheme request qualifies
+the new ticket again. The generic command-level lineage plan and fallback
+chain still run under their existing guards.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/include/kont_backend.h][Native five-field ticket]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_exec.m][Page pinning, positions and the generic planner]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem select_with_max][One maximum for all rows]] ·
+[[file:../sysml/kernel/tile-pipeline/lineage-prefix-geometry.sysml::calc def CommandDispatchAudit][Kernel acceptance cases]]
+
+For one 32-row homogeneous LIN4 cluster over 16 eligible layers in one
+command, the source calls its LCP helper 16·(31+31+24) = 1,376 times.
+The candidate calls it 31 times and does one native-order sort. Charge
+the 31 adjacent integers, interval-minimum comparisons, retained descriptors,
+the maximum-tail pass if SUPER32 is considered, and all per-layer bindings,
+uploads and counter updates. Descriptor memory is O(B) on the admitted
+query multiplier. A lazy builder can materialize each selected descriptor
+family on first use. The executable oracle constructs both for comparison.
+Four independently qualified slices in the same fixture cost 124 adjacent
+LCP calls. A single layer with disjoint rows can cost as many calls as the
+original and require extra storage. These counts exclude sort comparisons,
+page-table filling, GPU reads and attention arithmetic. Separate measurements
+would be needed for wall time, bandwidth and capacity.
+
+** Reproducing the formal acceptance
+
+Run from the formal checkout with the LeanPOO, ASCENT and Gambit-SMP trees
+supplied to the existing gate. The local check used Lean 4.34.0, Quint
+0.33.0 and sysml v0.10.1.
+
+#+begin_src sh
+just verify-graph-kv-slot-edit "$LEAN_POO_DIR" "$ASCENT_DIR" "$GAMBIT_SMP_DIR"
+sysml -strict -no-record-cache -validate \
+  -calc 'AscentParentRank::StageIVParentAudit()' \
+  -calc 'AscentParentRank::IndexedParentAudit()' \
+  -calc 'LineagePrefixGeometry::SharedGeometryAudit()' \
+  -calc 'LineagePrefixGeometry::CommandDispatchAudit()' project.sysml dev/sysml
+#+end_src
+
+The two Lean modules check the parametric results. The two Quint modules
+expose seven parent checks and six geometry/dispatch checks. The enumerations
+inside these tests are deterministic, including all intervals of 343 physical
+row triples. The formal worktree's strict whole-tree SysML validation passes
+and all four calculations return true. In a clean extraction of the Stage XI source, the two added modules also validate and both new calculations
+return true. Whole-tree validation of that upstream extraction reports 13
+pre-existing unresolved references. Its diagnostic output is byte-identical
+before and after overlaying the two modules. This closes the formal slice;
+native index publication, launch-record conformance and hardware output
+qualification remain obligations of the whole-engine goal.
+
+The combined Just gate exited successfully with 13 checks in the two
+models and 69 existing SMP/receipt checks. Three isolated Quint mutations
+also typechecked. Each made its designated test exit 1 with =QNT508=
+(assertion failure). To reproduce, apply a single row's change in a
+temporary copy of the named model, then run =quint typecheck= and
+=quint test --backend=typescript --max-samples=1 --match '^TEST$'= on
+that copy, substituting its test name.
+
+| Model and change | Failing test | First violated condition |
+|------------------+--------------+--------------------------|
+| Parent =boundFor= returns the edge count on every graph | =noMiddleTest= | Two edges joined at a middle vertex produce a third ancestor pair. |
+| D256 =choose= allows 33 private tiles | =scopeTest= | The rebound 1024 cursor takes SUPER32, whose cap is 32. |
+| D256 =admits= compares a ticket with its plan ID overwritten by the cached plan ID | =scopeTest= | A foreign plan qualifies under an otherwise identical handle. |

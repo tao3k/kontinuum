@@ -56,7 +56,7 @@ six positions.
   coordinator. When that path returns an interior hit it allocates a private
   block and the worker copies a scheduler block. That path has different
   admission conditions from single-group Qwen.
-  [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/kv_cache_coordinator.py#L525-L555][Lookup alignment]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/kv_cache_coordinator.py#L855-L878][Group selection]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/single_type_kv_cache_manager.py#L510-L538][Growth and partial-hit COW]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/utils.py#L1023-L1099][Worker copy]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/block_table.py#L400-L432][Position mapping]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/sched/scheduler.py#L2506-L2532][Rejection accounting]]
+  [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/kv_cache_coordinator.py][Lookup alignment]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/kv_cache_coordinator.py][Group selection]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/single_type_kv_cache_manager.py][Growth and partial-hit COW]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/worker/utils.py][Worker copy]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/worker/gpu/block_table.py][Position mapping]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py][Rejection accounting]]
 - *SGLang.* Ordinary radix lookup rounds down to a page. The unfinished
   page stays in the request row. The paged allocator can extend from
   =last_loc=. NGRAM verifies in the slots beginning at the old sequence
@@ -71,8 +71,8 @@ six positions.
   indexing. Actual HBM traffic depends on the hardware. Noncontiguous tree
   acceptance can require a real gather. Physical reservation can outlive
   the new logical end.
-  [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/mem_cache/radix_cache.py#L405-L416][Radix hit]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/mem_cache/radix_cache.py#L530-L547][Partial page ownership]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/mem_cache/allocator/paged.py#L55-L99][Page extension]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/speculative/ngram_worker.py#L367-L383][Verify slots]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/speculative/ngram_worker.py#L485-L512][Commit and mover call]]
-  [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/speculative/ngram_info.py#L49-L60][NGRAM depth]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/speculative/eagle_utils.py#L945-L953][Index width]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/speculative/spec_utils.py#L1045-L1081][Index vectors]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/kernels/ops/speculative/eagle.py#L56-L71][Pack accepted sources]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/kernels/ops/speculative/cache_locs.py#L765-L793][Pack destinations]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/srt/mem_cache/memory_pool.py#L3478-L3512][Pool dispatch]] · [[https://github.com/sgl-project/sglang/blob/2800baa29705614c459de217df489b11d13da70b/python/sglang/kernels/ops/kvcache/cache_move.py#L146-L179][Tiled loads and stores]]
+  [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py][Radix hit]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py][Partial page ownership]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/allocator/paged.py][Page extension]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_worker.py][Verify slots]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_worker.py][Commit and mover call]]
+  [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_info.py][NGRAM depth]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/eagle_utils.py][Index width]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/spec_utils.py][Index vectors]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/speculative/eagle.py][Pack accepted sources]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/speculative/cache_locs.py][Pack destinations]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/memory_pool.py][Pool dispatch]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/kvcache/cache_move.py][Tiled loads and stores]]
 
 * One Scheme interface for a writable verification window
 
@@ -85,7 +85,7 @@ six positions.
    reserved capacity are independent. Scheme holds a small descriptor
    with arena identity, execution profile, page mapping, extent and branch
    incarnation. The native arena holds the K/V arrays.
-   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::OpenEmptyEditCache][Empty request view]] · [[file:../../csrc/kontinuum_arena.c::kont_arena_create][Arena initialization]] · [[file:../../csrc/kontinuum_transformer.c::kont_model_kv_block_bytes][Slab size]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::mc->slab_buf =][Metal buffer]]
+   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::OpenEmptyEditCache][Empty request view]] · [[file:../../csrc/core/arena.c::kont_arena_create][Arena initialization]] · [[file:../../csrc/backends/cpu/cpu_backend.c::kont_model_kv_block_bytes][Slab size]] · [[file:../../csrc/backends/metal/metal_exec.m::mc->slab_buf =][Metal buffer]]
 2. *Reserve once per proposal.* The inference actor freezes the ordered
    draft and wait. Recurrent-state secures all pages for the pending input
    and draft in one grant, including any COW destination. For 6→13 at
@@ -98,7 +98,7 @@ six positions.
    strides. Today's native COW copies the *whole* slab (4R = 224 KiB in
    the drawing). The proposed protected-tail path saves 2R against that
    implementation. Metadata and multiple short transfers can affect latency.
-   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::EditWriteWindow][Reservation]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml::availableWindow][Admission]] · [[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_ensure_writable_block][Current COW]]
+   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::EditWriteWindow][Reservation]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml::availableWindow][Admission]] · [[file:../../csrc/core/arena.c::int32_t kont_seq_ensure_writable_block][Current COW]]
 3. *Verify and publish.* Pass the grant and positions across the native
    boundary once for the block. The branch actor receives the original
    device result, adopts the exact leading rows already in their final
@@ -113,7 +113,7 @@ six positions.
    a Scheme-managed KV array in the per-row GPU loop. Current Metal also
    fills a page table for each batch row, so count descriptor writes and
    native pin operations separately.
-   [[file:../sysml/kernel/substrate/edit-verifier.sysml::PreparedEditWindow][FFI contract]] · [[file:../sysml/clause/code-edit.sysml::availableWindow][Composition]] · [[file:../../runtime/recurrent-state/objects.ss::(def (state-append-token][Current Scheme state]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][Current native pins]]
+   [[file:../sysml/kernel/substrate/edit-verifier.sysml::PreparedEditWindow][FFI contract]] · [[file:../sysml/clause/code-edit.sysml::availableWindow][Composition]] · [[file:../../runtime/recurrent-state/objects.ss::(def (state-append-token][Current Scheme state]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Current native pins]]
 
 On edit 00 the concrete opportunity relative to the selected SGLang mover
 is eliminating its index preparation and identity copy. The vLLM live

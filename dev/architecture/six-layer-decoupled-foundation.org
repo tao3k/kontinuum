@@ -9,8 +9,10 @@
 * Governing Principle
 
 #+begin_quote
-No monolithic inference engine. Stable semantic contracts, independently
-evolvable compiler extensions, and a unified true-SMP programmable runtime.
+No monolithic inference engine — and no gateway/governance control plane inside
+the inference engine. Stable semantic contracts, independently evolvable
+compiler extensions, a unified true-SMP programmable runtime, and strict
+separation from the external Weaver Agent Gateway ([[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 #+end_quote
 
 With [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] (zero Rust
@@ -55,6 +57,47 @@ $$C_{\text{token}} = C_{\text{compute}} + C_{\text{mem}} + C_{\text{launch}} + C
   and regime-shift boundaries (zero per-token hot-path tax).
 - The empirical cost model selects the lowest-$C_{\text{token}}$ admissible
   extension from measured receipts.
+
+* Binding Charter: Scheme Compute DAG Sovereignty & Zero-Legacy C-ABI Boundary
+
+Enforced structurally in [[file:../../project.sysml][project.sysml]]
+(=REQ-SCHEME-DAG-SOVEREIGNTY=) and mechanized in
+[[file:../proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]],
+[[file:../proofs/quint/scheme-dag-lowering/scheme_dag_lowering.qnt][scheme_dag_lowering.qnt]],
+and [[file:../proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11/harness.c]]
+(detailed charter in [[file:runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][scheme-dag-sovereignty-and-zero-legacy-lowering.org]]):
+
+1. *Compiled Gerbil Scheme Is the Sole Authoritative Control Plane & DAG Compiler*:
+   Because Gerbil compiles via Gambit (=gsc -O=) to native C with zero-overhead
+   embedded =c-lambda= calls, *all* Compute DAG construction, declarative fusion,
+   incremental regime repair, silicon threshold calibration, custody gating, and
+   one-time startup operator overrides live in compiled Gerbil Scheme
+   ([[file:../../compiler/graph-ir/dag-lowerer.ss][compiler/graph-ir/dag-lowerer.ss]]
+   + [[file:../../server/dag-compiler.ss][server/dag-compiler.ss]]), lowering
+   into the 64-byte cacheline-aligned C11 descriptor
+   ([[file:../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]]) installed
+   atomically via =kont_engine_install_scheme_dag=.
+2. *Strict Four-Role Ceiling on Native =csrc/=* (zero legacy carve-outs):
+   Native C11 / Objective-C Metal / CUDA code under =csrc/= is strictly bounded to:
+   (a) GPU shaders (MSL/CUDA) and CPU SIMD inner microkernels (NEON/AVX2/Scalar),
+   (b) off-heap zero-GC physical COW/tiering slab arenas,
+   (c) zero-copy =mmap= weight views and OS/driver ABI handles, and
+   (d) thin stateless executors consuming the Scheme-lowered =kont_dag_desc_t=.
+3. *Zero Shadow C Policy Engines & Zero Hot-Loop =getenv()=*:
+   Hardcoded per-backend dispatch heuristics bypassing the Scheme-lowered DAG,
+   unlinked Scheme DAG compilers, and per-layer/per-batch =getenv()= scans in
+   =csrc/= are *prohibited*. The sole permitted =getenv()= in =csrc/= is the
+   one-time =pthread_once= thread-pool width initializer (=KONTINUUM_CPU_THREADS=
+   in [[file:../../csrc/backends/cpu/cpu_simd_q4.h][cpu_simd_q4.h]]).
+4. *Zero Shadow Hand-Written Shaders, Single SpecFrontier & No Unwired Silos ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+   Migrated GPU shader headers MUST be emitted at build time from the single
+   authoritative Scheme AST under =kernel/tile-pipeline/= and their hand-written
+   =csrc/backends/metal/shaders_*.h= counterparts physically deleted (zero dual
+   maintenance). Speculative execution converges onto one forest-shaped
+   =SpecFrontier= kernel (replacing 6 legacy C verifiers). Runtime modules may
+   be reported as live server features only when called on the active HTTP
+   execution path (=hot_path_callers >= 1=), never when imported solely by
+   =server/metrics-routes.ss= or unit tests.
 
 * Verified Closed Loop (=Compiler.graph-ir= -> =Compiler.extension-registry= -> C11/AMX)
 

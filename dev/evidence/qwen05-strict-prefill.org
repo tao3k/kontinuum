@@ -20,7 +20,7 @@ response, use greedy generation and have zero cached prompt tokens.
 | Kontinuum original substrate, fixed server, two runs | M2 Pro, 19 GPU cores, 32 GB | FP16 | 4.066, 4.125 |
 | Kontinuum optimized substrate, same server, two runs | M2 Pro, 19 GPU cores, 32 GB | FP16 | 1.981, 2.036 |
 | Kontinuum optimized substrate, current standard server | M2 Pro, 19 GPU cores, 32 GB | FP16 | 1.924 |
-| SGLang MLX main at 6103a8c, upstream report | M2 | BF16 | 1.40 |
+| SGLang MLX main, upstream report | M2 | BF16 | 1.40 |
 | SGLang MLX proposed change in the same report | M2 | BF16 | 1.14 |
 
 Every local run started a fresh server, warmed it once, and measured five
@@ -48,9 +48,8 @@ the rotated keys and values. Attention keeps the softmax probabilities in FP32
 and expands the FP16 values before the FP32 matrix products. The explicit MPS
 branch continues to be opt-in for this workload.
 
-The reference probe was rebuilt from the Metal sources at =a20bf4b=. The
-candidate was built with =just build-substrate= on a working tree based on
-=b50c32229b91=. Independent contexts generated 24 greedy outputs with fresh KV.
+The reference probe was rebuilt from the Metal sources from the Gerbil v0.19 HTTP/JSON migration. The
+candidate was built with =just build-substrate= on the working tree. Independent contexts generated 24 greedy outputs with fresh KV.
 The tests compared every finite FP32 logit as a 32-bit word, verified each
 native argmax, counted actual tile/MPS dispatches, and checked zero live KV
 blocks after releasing the sequences. Across 20 workloads the comparison
@@ -131,7 +130,7 @@ and prefix cache. Use a fresh output directory for each invocation.
 out=$(mktemp -d)
 GERBIL_PATH="$PWD/.gerbil" just build-substrate
 mkdir -p "$out/original"
-git archive a20bf4b csrc/metal | tar -x -C "$out/original"
+git archive ':/^feat[(]serve,mop[)]: migrate to Gerbil v0[.]19 HTTP/JSON' csrc/metal | tar -x -C "$out/original"
 python3 benchmarks/fact-change/build_metal_observer.py --logits-probe --metal-dir "$out/original/csrc/metal" "$out/ref"
 python3 benchmarks/fact-change/build_metal_observer.py --logits-probe "$out/candidate"
 python3 benchmarks/qualify_strict_prefill.py "$out/ref/libkontinuum_substrate.dylib" "$out/candidate/libkontinuum_substrate.dylib" "$out/grid.jsonl"

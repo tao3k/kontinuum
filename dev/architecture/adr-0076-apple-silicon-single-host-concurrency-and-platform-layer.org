@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0076 — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency & Byte-DFA x Memo-Tree Compaction
+#+STATUS: Accepted & Implemented (Round 13: M1/M2/M3a + H22 Cluster Closeout; M4--M6 roadmap active)
+#+OPTIONS: toc:2
+
+* 1. Context & Strategic Pivot
+
+With the distributed zero-copy off-heap actor transport fabric ([[file:adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]],
+Rounds 5--12, opcodes =1..15=) sealed via the =H22= unified 4-stage request
+cascade (=cluster-request-cascade.ss=), engineering priority shifts to
+maximizing *single-host concurrency* on macOS Apple Silicon (M-series SoCs:
+M1/M2/M3/M4) across the flagship model matrix (*=Qwen4-35B-A3B=*,
+*=Gemma-4-26B-A4B-it=*, *=Gemma-4-31B-it=*).
+
+Direct =sysctl= profiling on our reference *Apple M2 Pro* (`32 GiB` Unified
+Memory, `~28 GiB` usable, `148.9 GB/s` DRAM) plus a repo-wide C11/Scheme
+concurrency audit exposed three hardware-geometry mismatches:
+
+| Property | Measured M2 Pro Value | Prior Code Defect |
+|----------+-----------------------+-------------------|
+| Cacheline size | *=128 B=* (=hw.cachelinesize=) | Zero =_Alignas(128)=; =kont_bs_slot_t= (`88 B`) & contiguous counters suffered cross-cluster false sharing |
+| Performance cluster (=perflevel0=) | *=8= P-cores = =2 x 4= L2 clusters* (`16 MiB` L2 each, `128 KiB` L1D) | =spec_memo_tree.c= =pthread_rwlock_rdlock= bounced a shared lock word on every read: =10.80M/s= 1T collapsed to *=2.35M/s= 8T (`0.22x`!)* |
+| Efficiency cluster (=perflevel1=) | *=4= E-cores = =1 x 4= L2 cluster* (`4 MiB` L2, `64 KiB` L1D) | Persistent workers ran at =QOS_CLASS_DEFAULT=, letting XNU schedule sync hot-path workers onto slower E-cores |
+| Hardware VM page | *=16,384 B= (`16 KiB`)* (=hw.pagesize=) | Generic =4 KiB= assumption vs native Mach / =MTLBuffer(bytesNoCopy:)= `16 KiB` page boundary |
+
+* 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
+(=package KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-1..4=,
+*14 executable witnesses: 6 admitted + 8 rejected*, =Audit() = true=, 0 errors).
+Combined with =ADR-0075='s two SysML v2 packages (`26 + 30`), all three packages
+stay strictly =< 800L= and total *70 mechanized witnesses*.
+
+** 2.1 Platform Header Hierarchy (=csrc/include/platform/=)
+
+All target-architecture constants, spin-wait pause hints, and alignment macros
+are organized cleanly under =csrc/include/platform/= (automatically resolved by
+the existing =-Icsrc/include= flag with zero build-script changes):
+- =csrc/include/platform/platform.h= (`50L`): single dispatch header exposing
+  =KONT_ALIGN_CACHELINE=, =KONT_PLATFORM_MAX_CACHELINE_BYTES= (`128`), portable
+  lane IDs (=KONT_LANE_HOT_P_CORE=, =KONT_LANE_BG_E_CORE=, =KONT_LANE_ALL_ASYNC=),
+  =kont_platform_name()=, and overflow-safe =kont_platform_align_up()=.
+- =csrc/include/platform/apple_silicon.h= (`51L`): macOS ARM64 Apple M-series
+  (M1/M2/M3/M4) definitions (`128 B` cacheline, `16 KiB` VM page, `16` telemetry
+  stripes, asymmetric P/E & Mach QoS capability flags, ARM64 =yield= pause).
+- =csrc/include/platform/posix_generic.h= (`45L`): portable Linux/BSD/x86_64/non-Apple
+  ARM64 fallback (`64 B` cacheline, `4 KiB` VM page, =pause=/=yield=/fence).
+
+** 2.2 =M1= (=H19b=): Boehm C11 Wait-Free Seqlock & 128B Sharded Telemetry (=REQ-SHSC-1=)
+
+- =csrc/core/spec_memo_tree.c= replaces =pthread_rwlock_t= + contiguous counters
+  with a strict *Boehm (2012) C11 optimistic seqlock*:
+  - All shared =hdrs=, =buckets=, =tok_pool=, =dirty_mask=, and =max_valid_kt=
+    slots are C11 =_Atomic= accessed with =memory_order_relaxed= (100% C11
+    data-race free, zero UB on ARM64).
+  - Writer (serialized by =wr_mu= on its own =KONT_ALIGN_CACHELINE= line):
+    publishes odd =seq = 2k+1=, executes =atomic_thread_fence(memory_order_release)=
+    (preventing ARM64 hoisting data stores ahead of odd =seq=), writes data,
+    then publishes even =seq = 2k+2= with =memory_order_release=.
+  - Reader (*zero shared cacheline writes!*): loads =s0= (=acquire=), rejects
+    odd =s0=, copies candidate tokens into stack-local =tmp[63]= (`252 B`),
+    executes =atomic_thread_fence(memory_order_acquire)=, verifies =s0 == s1=
+    (=kont_seqlock_snapshot_valid=), bounded to `64` retries (wait-free safe miss).
+  - Per-thread telemetry uses *16 x =KONT_ALIGN_CACHELINE= (`128 B`)* stripes
+    (`2 KiB` total, collision-free across all 12 M2 Pro cores) summed in
+    =kont_smt_stats()=.
+- =csrc/core/branch_steal_ops.c= pads =kont_bs_slot_t= (`88 B -> 128 B`,
+  =_Static_assert= verified, allocated via =posix_memalign=) and isolates
+  =local_qsbr_pins= onto its own cacheline.
+
+** 2.3 =M3a=: Asymmetric P/E-Core L2-Cluster Budgeting & Mach QoS (=REQ-SHSC-2=)
+
+- =csrc/include/kont_silicon_concurrency.h= + =csrc/core/silicon_concurrency.c=
+  (pure C11 + macOS =libSystem=, zero Metal/Accelerate link deps) expose
+  runtime =sysctlbyname= probing and =pthread_set_qos_class_self_np=:
+  - =HOT_P_CORE= (=QOS_CLASS_USER_INTERACTIVE=): caps sync workers at =<= p_cores=
+    (`8` on M2 Pro); clamps L2-resident small waves (`working_bytes <= p_l2_bytes`
+    and `tasks <= 2 * p_cpus_per_l2`) within *one* 4-P-core L2 cluster (`<= 4`).
+  - =BG_E_CORE= (=QOS_CLASS_BACKGROUND=): isolates async Ascent Datalog, TMS
+    retraction, cold =F_RDADVISE= prefetch, and eviction to =<= e_cores= (`4`).
+  - =ALL_ASYNC= (=QOS_CLASS_USER_INITIATED=): permits all `p + e` cores (`12`)
+    for zero-barrier cold batch work.
+- Live-wired into =csrc/core/shm_batch_ops.c= persistent pthread worker startup
+  (+ =KONT_ALIGN_CACHELINE= on =next_idx= and =stat_dispatches=).
+- Zero-FFI Scheme wrapper: =server/actor-protocol/silicon-concurrency.ss= (`127L`).
+
+** 2.4 =M2= (=H21=): Proof-Carrying =Byte-DFA x H19= Draft Compaction (=REQ-SHSC-3=)
+
+- =kont_h21_compact_draft= / =h21-compact-draft-wave= fuse contiguous active
+  =|legal| == 1= Byte-DFA singleton forced spans with =H19= grafted =<think>=
+  continuations inside a single =W <= 63= wave plus =uint64_t forced_mask=.
+- Valid forced prefixes incur *zero speculative rejections* while preserving
+  bit-exact serial greedy output (*=0.0000%= decay* under =Audit0ULP=).
+
+** 2.5 =H22=: Unified 4-Stage Actor Request Cascade (=REQ-SHSC-4=, Sealing ADR-0075)
+
+- =server/actor-protocol/cluster-request-cascade.ss= (`123L`, zero new wire
+  opcode, zero direct FFI) composes:
+  =1=H17 SingleFlight (op 14) > 2=H19 MemoGraft (+H21, op 15) > 3=H14b/H20a PrefixRoute (op 12, >=512 tok) > 4=H15 BranchSteal (op 13, queue >= 2) > 0=LocalExec=.
+
+* 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHSC-1..4=, 6 admitted + 8 rejected | =Audit() = true= (0 errors) |
+| [[file:../proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean][SingleHostSiliconConcurrencyAndCascadeSafety.lean]] | Lean 4 =-DwarningAsError=true= | Seqlock, 128B stripes, sum conservation, P/E L2 budget, =H21=, =H22= | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c][silicon-concurrency-and-cascade-c11/harness.c]] | CBMC =6.11.0 --z3= | Seqlock, alignment, M2 topo, =H21= verify, =H22= order | =0/127=, =8/8= mutants |
+
+*(Cumulative ADR-0075 + ADR-0076 baseline: *90/90* Lean 4 theorems, *59/59* CBMC
+negative mutants, *70* executable SysML v2 witnesses across 3 strict packages.)*
+
+* 4. Empirical Verification (=Apple M2 Pro, AOT gxc -O, -:p8,max-heap=6G, 5 trials, OTHER_QUINT_PROCS=0=)
+
+| Workload | Baseline (R12) | R13 Median (Min--Max) | Draft tok/s | Scaling / Ratio | GC |
+|----------+----------------+-----------------------+-------------+-----------------+----|
+| =M1= Seqlock =t=1= (`50K`) | =10.80M/s= (`92.57 ns`) | *9.43M grafts/s* (`9.21--9.60`) | =594.3M/s= | =1.00x= | *=0= (5/5)* |
+| =M1= Seqlock =t=2= (`100K`) | — | *18.59M grafts/s* (`18.11--19.51`) | =1.17B/s= | *=2.00x=* | *=0= (5/5)* |
+| =M1= Seqlock =t=4= (`200K`, 1 P-L2) | — | *38.08M grafts/s* (`19.14--39.04`)[fn:1] | =2.40B/s= | *=4.11x=* | *=0= (5/5)* |
+| =M1= Seqlock =t=6= (`300K`, 2 P-L2) | — | *=53.83M med / 56.81M peak=* | *=3.39B / 3.58B/s=* | *=5.77x= / 6.04x* (*=22.9x--24.2x= vs R12 8T!*) | *=0= (5/5)* |
+| =M1= Seqlock =t=8= (`400K`) | *=2.35M/s= (`0.22x`!)* | *=36.26M med / 40.69M peak=* | *=2.28B / 2.56B/s=* | *=3.89x=* (*=15.4x--17.3x= vs R12 8T!*) | =1= (5/5)[fn:2] |
+| =M2= (=H21=) 63-tok wave compaction | N/A | *153.72 ns/wave* (`151.36--157.50`) | =409.8M/s= | =0-ULP= | *=0= (5/5)* |
+| =H22= cascade Stage 1 (=H17= hit) | =683.7 ns= (interp.) | *207.90 ns* (`204.42--211.24`) | — | AOT | *=0= (5/5)* |
+| =H22= cascade Stage 2 (=H19+H21=) | N/A | *424.88 ns* (`420.21--436.03`) | =148.3M/s= | 4 forced + 59 memo | *=0= (5/5)* |
+| =M3a= 4 P-hot vs 4 E-bg simultaneous | Unpinned | P: *3.59 ms* (`3.50--4.36`) vs E: *6.51 ms* (`4.38--8.73`) | — | *=1.82x= med / =2.39x= peak* | =0= |
+
+[fn:1] One outlier trial (`19.14M/s` in Trial 4) occurred when two Gambit green
+threads temporarily co-scheduled on one VP OS thread; the other 4 trials hit
+`33.01 / 38.08 / 38.84 / 39.04M/s`.
+
+[fn:2] All 20/20 sub-runs at =t=1,2,4,6= recorded =gc=0=. At =t=8= (`400,000`
+calls), 5/5 trials triggered exactly 1 minor STW GC because =(values got ov)= in
+=spec-memo-graft!= allocates a 2-word Gambit =##values= tuple per call
+(`~9.6 MB` nursery churn) — targeted directly by Round 14 =M6a= single-fixnum
+=spec-memo-graft-into!= (`0` tuple boxing!).
+
+Gates: =C11_R13_STRICT_OK= (incl. standalone =platform/posix_generic.h=),
+=PORTABLE_POSIX_C11_SUBSTRATE_OK=, 8/8 targeted True-SMP suites,
+=SERVER_UNIT_PARALLEL_OK (suites=79 workers=8)=,
+=R13_STRESS_8X_PARALLEL_OK=, AOT =kontinuum-serve= (=80M=,
+=OTOOL_ZERO_CRYPTO_SSL_OK=).
+
+* 5. Next Single-Host M-Series Roadmap (=M4--M6=)
+
+1. *=M4= Zero-Syscall Adaptive Spin-Barrier & L2-Clustered Stealing*: replace
+   =pthread_cond_broadcast= short-wave kernel traps in =shm_batch_ops.c= with
+   bounded ARM64 =yield= spin-then-sleep; stamp =QOS_CLASS_USER_INTERACTIVE= on
+   =server/smp-pool.ss= workers; prefer intra-cluster =P0..P3= work stealing
+   before crossing L2 to =P4..P7=.
+2. *=M6a= Zero-Box Hot-Path Returns*: add single-fixnum =spec-memo-graft-into!=
+   and =h21-compact-into!= (eliminating =##values= heap tuples to unlock
+   `>70M grafts/s` / `>4.4B tok/s` at =t=8= with =gc=0=).
+3. *=M5= 16 KiB-Aligned =MTLBuffer(bytesNoCopy:)= Ring & Triple-Overlap*: align
+   same-host unified rings to =KONT_PLATFORM_VM_PAGE_BYTES= (`16,384 B`) to
+   overlap Metal GPU Wave =t= + P-core =Byte-DFA x H19= Wave =t+1= + E-core
+   Ascent/=F_RDADVISE= cold PLE prefetch simultaneously across all 12 cores.
+4. *=M6b= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be= & Flagship Live
+   Matrix Validation* (=Qwen4-35B-A3B=, =Gemma-4-26B-A4B-it=, =Gemma-4-31B-it=).

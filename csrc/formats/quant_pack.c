@@ -6,128 +6,16 @@
  */
 
 #include "kont_internal.h"
+#include "safetensors_common.h"
 
 #include <math.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-typedef struct {
-    uint8_t       *dst_q4;
-    const uint8_t *src;
-    uint32_t       N;
-    uint32_t       K;
-    uint32_t       r0;
-    uint32_t       r1;
-    int            src_kind; /* 0 = BF16, 1 = F16, 2 = F32 */
-} kont_q4_job_t;
-
-static void *q4_quantize_worker(void *arg) {
-    kont_q4_job_t *job = (kont_q4_job_t *)arg;
-    const uint32_t nb = job->K / 32u;
-    const size_t qs_off = kont_q4_qs_bytes(job->N, job->K);
-    uint32_t *qs_u32 = (uint32_t *)job->dst_q4;
-    uint16_t *scales = (uint16_t *)(job->dst_q4 + qs_off);
-
-    float vals[32];
-    for (uint32_t r = job->r0; r < job->r1; ++r) {
-        const size_t row_elem_off = (size_t)r * job->K;
-        for (uint32_t b = 0; b < nb; ++b) {
-            const size_t base = row_elem_off + (size_t)b * 32u;
-            float amax = 0.0f;
-            if (job->src_kind == 0) {
-                const uint16_t *s16 = (const uint16_t *)job->src + base;
-                for (uint32_t i = 0; i < 32u; ++i) {
-                    float v = kont_bf16_to_f32(s16[i]);
-                    vals[i] = v;
-                    float av = fabsf(v);
-                    if (av > amax) amax = av;
-                }
-            } else if (job->src_kind == 1) {
-                const uint16_t *s16 = (const uint16_t *)job->src + base;
-                for (uint32_t i = 0; i < 32u; ++i) {
-                    float v = kont_f16_to_f32(s16[i]);
-                    vals[i] = v;
-                    float av = fabsf(v);
-                    if (av > amax) amax = av;
-                }
-            } else {
-                const float *sf = (const float *)job->src + base;
-                for (uint32_t i = 0; i < 32u; ++i) {
-                    float v = sf[i];
-                    vals[i] = v;
-                    float av = fabsf(v);
-                    if (av > amax) amax = av;
-                }
-            }
-
-            float d = amax / 7.0f;
-            float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
-            scales[(size_t)r * nb + b] = kont_pack_f16(d);
-
-            uint32_t *out4 = qs_u32 + ((size_t)r * nb + b) * 4u;
-            for (uint32_t w = 0; w < 4u; ++w) {
-                uint32_t packed = 0u;
-                for (uint32_t j = 0; j < 8u; ++j) {
-                    float qf = vals[w * 8u + j] * inv_d + 8.5f;
-                    int qi = (int)floorf(qf);
-                    if (qi < 0) qi = 0;
-                    if (qi > 15) qi = 15;
-                    packed |= ((uint32_t)qi) << (j * 4u);
-                }
-                out4[w] = packed;
-            }
-        }
-    }
-    return NULL;
-}
-
-static int load_tensor_q4_from_mmap(uint8_t *dst_q4, uint32_t N, uint32_t K,
-                                    const uint8_t *data_base, size_t data_size,
-                                    const char *dtype, size_t s0, size_t s1) {
-    if ((K & 31u) != 0u || s1 < s0 || s1 > data_size) return 0;
-    size_t nbytes = s1 - s0;
-    size_t count = (size_t)N * K;
-    int src_kind = -1;
-    if (strcmp(dtype, "BF16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
-        src_kind = 0;
-    } else if (strcmp(dtype, "F16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
-        src_kind = 1;
-    } else if (strcmp(dtype, "F32") == 0) {
-        if (nbytes != count * sizeof(float)) return 0;
-        src_kind = 2;
-    } else {
-        return 0;
-    }
-
-    const uint8_t *src = data_base + s0;
-    uint32_t pcores = kont_hw_pcore_count();
-    uint32_t max_t = (pcores >= 8u) ? 8u : (pcores > 0u ? pcores : 1u);
-    uint32_t n_threads = (N >= 1024u) ? max_t : ((N >= 256u && max_t >= 4u) ? 4u : 1u);
-    if (n_threads == 1u) {
-        kont_q4_job_t job = {dst_q4, src, N, K, 0, N, src_kind};
-        q4_quantize_worker(&job);
-        return 1;
-    }
-    pthread_t tids[8];
-    kont_q4_job_t jobs[8];
-    uint32_t chunk = (N + n_threads - 1u) / n_threads;
-    uint32_t launched = 0;
-    for (uint32_t t = 0; t < n_threads; ++t) {
-        uint32_t r0 = t * chunk;
-        uint32_t r1 = r0 + chunk;
-        if (r0 >= N) break;
-        if (r1 > N) r1 = N;
-        jobs[launched] = (kont_q4_job_t){dst_q4, src, N, K, r0, r1, src_kind};
-        pthread_create(&tids[launched], NULL, q4_quantize_worker, &jobs[launched]);
-        launched++;
-    }
-    for (uint32_t t = 0; t < launched; ++t) pthread_join(tids[t], NULL);
-    return 1;
+static inline const uint8_t *q4_wt_bytes(const kont_weight_tensor_t *wt, const uint8_t *legacy) {
+    return (wt && wt->data) ? (const uint8_t *)wt->data : legacy;
 }
 
 typedef struct {
@@ -152,14 +40,26 @@ static int q4_cache_try_load(kont_model_t *m, const char *cache_path) {
     if (!fp) return 0;
     kont_q4_cache_hdr_t h;
     if (fread(&h, sizeof(h), 1, fp) != 1 ||
-        h.magic != KONT_Q4_CACHE_MAGIC || h.version != 1u ||
+        h.magic != KONT_Q4_CACHE_MAGIC || (h.version != 1u && h.version != 2u) ||
         h.n_layers != m->n_layers || h.hidden_dim != m->hidden_dim ||
         h.ffn_dim != m->ffn_dim || h.vocab_size != m->vocab_size) {
         fclose(fp);
         return 0;
     }
+    uint32_t has_qk_norm = 0u;
+    if (h.version == 2u) {
+        if (fread(&has_qk_norm, sizeof(uint32_t), 1, fp) != 1) {
+            fclose(fp);
+            return 0;
+        }
+    } else if (strcmp(m->arch_name, "qwen3") == 0) {
+        /* Reject legacy v1 Q4 cache for Qwen3 so QK-RMSNorm weights are never skipped. */
+        fclose(fp);
+        return 0;
+    }
     m->tie_word_embeddings = h.tie_emb;
     m->has_qkv_bias = h.has_qkv_bias;
+    m->has_qk_norm = has_qk_norm;
     m->rms_eps = h.rms_eps;
     m->rope_theta = h.rope_theta;
 
@@ -213,6 +113,13 @@ static int q4_cache_try_load(kont_model_t *m, const char *cache_path) {
                  fread(lw->bk, sizeof(float), m->kv_dim, fp) == m->kv_dim &&
                  fread(lw->bv, sizeof(float), m->kv_dim, fp) == m->kv_dim;
         }
+        if (ok && m->has_qk_norm) {
+            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
+            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
+            ok = lw->q_norm && lw->k_norm &&
+                 fread(lw->q_norm, sizeof(float), m->head_dim, fp) == m->head_dim &&
+                 fread(lw->k_norm, sizeof(float), m->head_dim, fp) == m->head_dim;
+        }
     }
     fclose(fp);
     return ok;
@@ -224,36 +131,54 @@ static void q4_cache_save(const kont_model_t *m, const char *cache_path) {
     FILE *fp = fopen(tmp_path, "wb");
     if (!fp) return;
     kont_q4_cache_hdr_t h = {
-        KONT_Q4_CACHE_MAGIC, 1u, m->n_layers, m->hidden_dim, m->n_heads,
+        KONT_Q4_CACHE_MAGIC, 2u, m->n_layers, m->hidden_dim, m->n_heads,
         m->n_kv_heads, m->ffn_dim, m->vocab_size, m->tie_word_embeddings,
         m->has_qkv_bias, m->rms_eps, m->rope_theta
     };
+    uint32_t has_qk_norm = m->has_qk_norm ? 1u : 0u;
     size_t emb_b  = kont_q4_matrix_bytes(m->vocab_size, m->hidden_dim);
     size_t wq_b   = kont_q4_matrix_bytes(m->hidden_dim, m->hidden_dim);
     size_t wkv_b  = kont_q4_matrix_bytes(m->kv_dim, m->hidden_dim);
     size_t wffn_b = kont_q4_matrix_bytes(m->ffn_dim, m->hidden_dim);
     size_t wdn_b  = kont_q4_matrix_bytes(m->hidden_dim, m->ffn_dim);
-    int ok = fwrite(&h, sizeof(h), 1, fp) == 1 &&
-             fwrite(m->tok_embed_q4, 1, emb_b, fp) == emb_b &&
+    const uint8_t *emb_p = q4_wt_bytes(&m->wt_tok_embed, m->tok_embed_q4);
+    const uint8_t *lm_p  = q4_wt_bytes(&m->wt_lm_head, m->lm_head_q4);
+    int ok = emb_p != NULL &&
+             fwrite(&h, sizeof(h), 1, fp) == 1 &&
+             fwrite(&has_qk_norm, sizeof(uint32_t), 1, fp) == 1 &&
+             fwrite(emb_p, 1, emb_b, fp) == emb_b &&
              fwrite(m->rms_final, sizeof(float), m->hidden_dim, fp) == m->hidden_dim;
     if (ok && !m->tie_word_embeddings) {
-        ok = fwrite(m->lm_head_q4, 1, emb_b, fp) == emb_b;
+        ok = lm_p != NULL && fwrite(lm_p, 1, emb_b, fp) == emb_b;
     }
     for (uint32_t l = 0; ok && l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
-        ok = fwrite(lw->rms_att, sizeof(float), m->hidden_dim, fp) == m->hidden_dim &&
+        const uint8_t *pq = q4_wt_bytes(&lw->wt_q, lw->wq_q4);
+        const uint8_t *pk = q4_wt_bytes(&lw->wt_k, lw->wk_q4);
+        const uint8_t *pv = q4_wt_bytes(&lw->wt_v, lw->wv_q4);
+        const uint8_t *po = q4_wt_bytes(&lw->wt_o, lw->wo_q4);
+        const uint8_t *pg = q4_wt_bytes(&lw->wt_gate, lw->w_gate_q4);
+        const uint8_t *pu = q4_wt_bytes(&lw->wt_up, lw->w_up_q4);
+        const uint8_t *pd = q4_wt_bytes(&lw->wt_down, lw->w_down_q4);
+        ok = pq && pk && pv && po && pg && pu && pd &&
+             fwrite(lw->rms_att, sizeof(float), m->hidden_dim, fp) == m->hidden_dim &&
              fwrite(lw->rms_ffn, sizeof(float), m->hidden_dim, fp) == m->hidden_dim &&
-             fwrite(lw->wq_q4, 1, wq_b, fp) == wq_b &&
-             fwrite(lw->wk_q4, 1, wkv_b, fp) == wkv_b &&
-             fwrite(lw->wv_q4, 1, wkv_b, fp) == wkv_b &&
-             fwrite(lw->wo_q4, 1, wq_b, fp) == wq_b &&
-             fwrite(lw->w_gate_q4, 1, wffn_b, fp) == wffn_b &&
-             fwrite(lw->w_up_q4, 1, wffn_b, fp) == wffn_b &&
-             fwrite(lw->w_down_q4, 1, wdn_b, fp) == wdn_b;
+             fwrite(pq, 1, wq_b, fp) == wq_b &&
+             fwrite(pk, 1, wkv_b, fp) == wkv_b &&
+             fwrite(pv, 1, wkv_b, fp) == wkv_b &&
+             fwrite(po, 1, wq_b, fp) == wq_b &&
+             fwrite(pg, 1, wffn_b, fp) == wffn_b &&
+             fwrite(pu, 1, wffn_b, fp) == wffn_b &&
+             fwrite(pd, 1, wdn_b, fp) == wdn_b;
         if (ok && m->has_qkv_bias) {
             ok = fwrite(lw->bq, sizeof(float), m->hidden_dim, fp) == m->hidden_dim &&
                  fwrite(lw->bk, sizeof(float), m->kv_dim, fp) == m->kv_dim &&
                  fwrite(lw->bv, sizeof(float), m->kv_dim, fp) == m->kv_dim;
+        }
+        if (ok && m->has_qk_norm) {
+            ok = lw->q_norm && lw->k_norm &&
+                 fwrite(lw->q_norm, sizeof(float), m->head_dim, fp) == m->head_dim &&
+                 fwrite(lw->k_norm, sizeof(float), m->head_dim, fp) == m->head_dim;
         }
     }
     fclose(fp);
@@ -269,137 +194,28 @@ kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_blo
                               &ffn_dim, &vocab_size, &tie_emb, &rms_eps, &rope_theta)) return NULL;
     if ((hidden_dim & 31u) != 0u || (ffn_dim & 31u) != 0u) return NULL;
 
-    kont_model_t *m = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
-                                             ffn_dim, vocab_size, tokens_per_block);
-    if (!m) return NULL;
-    m->weight_dtype = 2u;
-    m->tie_word_embeddings = tie_emb;
-    m->rope_neox = 1u;
-    m->rms_eps = rms_eps;
-    m->rope_theta = rope_theta;
-    kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
-
     char cache_path[1024];
     snprintf(cache_path, sizeof(cache_path), "%s/kontinuum_q4_0.bin", model_dir);
-    if (q4_cache_try_load(m, cache_path)) return m;
+    kont_model_t *cached = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
+                                                  ffn_dim, vocab_size, tokens_per_block);
+    if (cached) {
+        cached->weight_dtype = (uint32_t)KONT_DTYPE_Q4_0;
+        cached->tie_word_embeddings = tie_emb;
+        cached->rope_neox = 1u;
+        cached->rms_eps = rms_eps;
+        cached->rope_theta = rope_theta;
+        kont_parse_hf_arch_name(model_dir, cached->arch_name, sizeof(cached->arch_name));
+        kont_parse_hf_model_name(model_dir, cached->arch_name, cached->n_layers, cached->hidden_dim,
+                                 cached->model_name, sizeof(cached->model_name));
+        if (q4_cache_try_load(cached, cache_path)) return cached;
+        kont_model_destroy(cached);
+    }
 
-    kont_model_destroy(m);
-    m = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads, ffn_dim, vocab_size, tokens_per_block);
+    kont_model_t *m = kont_load_hf_dir_profile(model_dir, KONT_DTYPE_Q4_0, tokens_per_block, 0u);
     if (!m) return NULL;
-    m->weight_dtype = 2u;
-    m->tie_word_embeddings = tie_emb;
-    m->rope_neox = 1u;
-    m->rms_eps = rms_eps;
-    m->rope_theta = rope_theta;
-    kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
-
-    kont_hf_shards_t hs;
-    if (!kont_hf_shards_open(&hs, model_dir)) { kont_model_destroy(m); return NULL; }
-
-    int ok = 1;
-    uint32_t sh = 0;
-    char dtype[16], tname[128];
-    size_t s0 = 0, s1 = 0;
-
-    size_t emb_b  = kont_q4_matrix_bytes(vocab_size, hidden_dim);
-    size_t wq_b   = kont_q4_matrix_bytes(hidden_dim, hidden_dim);
-    size_t wkv_b  = kont_q4_matrix_bytes(m->kv_dim, hidden_dim);
-    size_t wffn_b = kont_q4_matrix_bytes(ffn_dim, hidden_dim);
-    size_t wdn_b  = kont_q4_matrix_bytes(hidden_dim, ffn_dim);
-
-    m->tok_embed_q4 = kont_alloc_aligned_u8(emb_b);
-    m->rms_final    = kont_alloc_aligned_f32(hidden_dim);
-    if (!m->tok_embed_q4 || !m->rms_final) ok = 0;
-
-    if (ok && (!kont_hf_shards_find(&hs, "model.embed_tokens.weight", &sh, dtype, &s0, &s1) ||
-               !load_tensor_q4_from_mmap(m->tok_embed_q4, vocab_size, hidden_dim,
-                                         hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1))) ok = 0;
-    if (ok && (!kont_hf_shards_find(&hs, "model.norm.weight", &sh, dtype, &s0, &s1) ||
-               !kont_load_tensor_f32_from_mmap(m->rms_final, hidden_dim,
-                                               hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1))) ok = 0;
-    if (ok) {
-        if (kont_hf_shards_find(&hs, "lm_head.weight", &sh, dtype, &s0, &s1)) {
-            m->lm_head_q4 = kont_alloc_aligned_u8(emb_b);
-            if (!m->lm_head_q4 ||
-                !load_tensor_q4_from_mmap(m->lm_head_q4, vocab_size, hidden_dim,
-                                          hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) ok = 0;
-            m->tie_word_embeddings = 0u;
-        } else {
-            m->lm_head_q4 = m->tok_embed_q4;
-            m->tie_word_embeddings = 1u;
-        }
+    if (m->state_kind == (uint32_t)KONT_STATE_PAGED_KV && m->n_routed_experts == 0u) {
+        q4_cache_save(m, cache_path);
     }
-
-    for (uint32_t l = 0; ok && l < n_layers; ++l) {
-        kont_layer_weights_t *lw = &m->layers[l];
-        lw->rms_att   = kont_alloc_aligned_f32(hidden_dim);
-        lw->rms_ffn   = kont_alloc_aligned_f32(hidden_dim);
-        lw->wq_q4     = kont_alloc_aligned_u8(wq_b);
-        lw->wk_q4     = kont_alloc_aligned_u8(wkv_b);
-        lw->wv_q4     = kont_alloc_aligned_u8(wkv_b);
-        lw->wo_q4     = kont_alloc_aligned_u8(wq_b);
-        lw->w_gate_q4 = kont_alloc_aligned_u8(wffn_b);
-        lw->w_up_q4   = kont_alloc_aligned_u8(wffn_b);
-        lw->w_down_q4 = kont_alloc_aligned_u8(wdn_b);
-        if (!lw->rms_att || !lw->rms_ffn || !lw->wq_q4 || !lw->wk_q4 || !lw->wv_q4 ||
-            !lw->wo_q4 || !lw->w_gate_q4 || !lw->w_up_q4 || !lw->w_down_q4) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.input_layernorm.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !kont_load_tensor_f32_from_mmap(lw->rms_att, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.post_attention_layernorm.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !kont_load_tensor_f32_from_mmap(lw->rms_ffn, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->wq_q4, hidden_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->wk_q4, m->kv_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->wv_q4, m->kv_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.o_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->wo_q4, hidden_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.gate_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->w_gate_q4, ffn_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.up_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->w_up_q4, ffn_dim, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.down_proj.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !load_tensor_q4_from_mmap(lw->w_down_q4, hidden_dim, ffn_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.bias", l);
-        if (kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1)) {
-            m->has_qkv_bias = 1u;
-            lw->bq = kont_alloc_aligned_f32(hidden_dim);
-            lw->bk = kont_alloc_aligned_f32(m->kv_dim);
-            lw->bv = kont_alloc_aligned_f32(m->kv_dim);
-            if (!lw->bq || !lw->bk || !lw->bv ||
-                !kont_load_tensor_f32_from_mmap(lw->bq, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.bias", l);
-            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-                !kont_load_tensor_f32_from_mmap(lw->bk, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.bias", l);
-            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-                !kont_load_tensor_f32_from_mmap(lw->bv, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-        }
-    }
-
-    kont_hf_shards_close(&hs);
-    if (!ok) { kont_model_destroy(m); return NULL; }
-    q4_cache_save(m, cache_path);
     return m;
 }
 
@@ -429,6 +245,9 @@ int kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
     if (dtype == KONT_DTYPE_FP8_E4M3) {
         for (size_t i = 0; i < total; ++i) dst_buf[i] = kont_pack_fp8_e4m3(src[i]);
         return 1;
+    }
+    if (dtype == KONT_DTYPE_Q4_0) {
+        return kont_st_quantize_f32_to_split_soa_q4(src, rows, cols, dst_buf);
     }
     if (dtype == KONT_DTYPE_Q8_0) {
         if ((cols & 31u) != 0u) return 0;
@@ -577,135 +396,33 @@ int kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
         }
         return 1;
     }
+    if (dtype == KONT_DTYPE_MXFP4) {
+        if ((cols & 31u) != 0u) return 0;
+        uint32_t nb = cols / 32u;
+        uint8_t *p = dst_buf;
+        for (uint32_t r = 0u; r < rows; ++r) {
+            for (uint32_t b = 0u; b < nb; ++b) {
+                kont_quantize_f32_to_mxfp4_block(src + (size_t)r * cols + (size_t)b * 32u, p);
+                p += 17u;
+            }
+        }
+        return 1;
+    }
+    if (dtype == KONT_DTYPE_PTQ1_0) {
+        if ((cols & 127u) != 0u) return 0;
+        uint32_t nb = cols / 128u;
+        uint8_t *p = dst_buf;
+        for (uint32_t r = 0u; r < rows; ++r) {
+            for (uint32_t b = 0u; b < nb; ++b) {
+                kont_quantize_f32_to_ptq1_0_block(src + (size_t)r * cols + (size_t)b * 128u, p);
+                p += 28u;
+            }
+        }
+        return 1;
+    }
     return 0;
 }
 
-static int load_hf_matrix_typed(kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols,
-                                kont_dtype_t target_dtype, const kont_hf_shards_t *hs,
-                                const char *tname) {
-    uint32_t sh = 0;
-    char dtype[16];
-    size_t s0 = 0, s1 = 0;
-    if (!kont_hf_shards_find(hs, tname, &sh, dtype, &s0, &s1)) return 0;
-    /* Fall back cleanly to Q8_0 for tensors whose K is not 256-aligned under Q4_K_M/Q6_K. */
-    kont_dtype_t eff_dt = target_dtype;
-    if ((eff_dt == KONT_DTYPE_Q4_K_M || eff_dt == KONT_DTYPE_Q6_K) && (cols & 255u) != 0u) {
-        eff_dt = KONT_DTYPE_Q8_0;
-    }
-    size_t out_bytes = kont_dtype_matrix_bytes(eff_dt, rows, cols);
-    if (out_bytes == 0u) return 0;
-    uint8_t *dst = kont_alloc_aligned_u8(out_bytes);
-    if (!dst) return 0;
-    /* Direct copy fast-path when source is already BF16 and target is BF16! */
-    if (eff_dt == KONT_DTYPE_BF16 && strcmp(dtype, "BF16") == 0 && (s1 - s0) == out_bytes) {
-        memcpy(dst, hs->shards[sh].data_base + s0, out_bytes);
-    } else {
-        size_t count = (size_t)rows * cols;
-        float *tmp = (float *)malloc(count * sizeof(float));
-        if (!tmp) { free(dst); return 0; }
-        int ok = kont_load_tensor_f32_from_mmap(tmp, count, hs->shards[sh].data_base,
-                                                hs->shards[sh].data_size, dtype, s0, s1) &&
-                 kont_quantize_f32_to_dtype(tmp, rows, cols, eff_dt, dst);
-        free(tmp);
-        if (!ok) { free(dst); return 0; }
-    }
-    wt->data = dst; wt->byte_len = out_bytes;
-    wt->rows = rows; wt->cols = cols;
-    wt->dtype = eff_dt; wt->owned = 1u;
-    return 1;
-}
-
 kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block) {
-    if (!model_dir || tokens_per_block == 0u) return NULL;
-    uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0, tie_emb = 0;
-    float rms_eps = 1e-6f, rope_theta = 1000000.0f;
-    if (!kont_parse_hf_config(model_dir, &n_layers, &hidden_dim, &n_heads, &n_kv_heads,
-                              &ffn_dim, &vocab_size, &tie_emb, &rms_eps, &rope_theta)) return NULL;
-    kont_hf_shards_t hs;
-    if (!kont_hf_shards_open(&hs, model_dir)) return NULL;
-
-    kont_model_t *m = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
-                                             ffn_dim, vocab_size, tokens_per_block);
-    if (!m) { kont_hf_shards_close(&hs); return NULL; }
-    m->weight_dtype = (uint32_t)target_dtype;
-    m->tie_word_embeddings = tie_emb;
-    m->rope_neox = 1u;
-    m->rms_eps = rms_eps;
-    m->rope_theta = rope_theta;
-    snprintf(m->arch_name, sizeof(m->arch_name), "qwen2");
-    kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
-
-    uint32_t sh = 0; char dtype[16], tname[128]; size_t s0 = 0, s1 = 0;
-    m->rms_final = kont_alloc_aligned_f32(hidden_dim);
-    int ok = (m->rms_final &&
-              load_hf_matrix_typed(&m->wt_tok_embed, vocab_size, hidden_dim, target_dtype, &hs, "model.embed_tokens.weight") &&
-              kont_hf_shards_find(&hs, "model.norm.weight", &sh, dtype, &s0, &s1) &&
-              kont_load_tensor_f32_from_mmap(m->rms_final, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1));
-    if (ok) {
-        if (kont_hf_shards_find(&hs, "lm_head.weight", &sh, dtype, &s0, &s1)) {
-            ok = load_hf_matrix_typed(&m->wt_lm_head, vocab_size, hidden_dim, target_dtype, &hs, "lm_head.weight");
-            m->tie_word_embeddings = 0u;
-        } else {
-            m->wt_lm_head = m->wt_tok_embed;
-            m->wt_lm_head.owned = 0u;
-            m->tie_word_embeddings = 1u;
-        }
-    }
-    for (uint32_t l = 0; ok && l < n_layers; ++l) {
-        kont_layer_weights_t *lw = &m->layers[l];
-        lw->rms_att = kont_alloc_aligned_f32(hidden_dim);
-        lw->rms_ffn = kont_alloc_aligned_f32(hidden_dim);
-        if (!lw->rms_att || !lw->rms_ffn) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.input_layernorm.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !kont_load_tensor_f32_from_mmap(lw->rms_att, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.post_attention_layernorm.weight", l);
-        if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-            !kont_load_tensor_f32_from_mmap(lw->rms_ffn, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_q, hidden_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_k, m->kv_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_v, m->kv_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.o_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_o, hidden_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.gate_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_gate, ffn_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.up_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_up, ffn_dim, hidden_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.down_proj.weight", l);
-        if (!load_hf_matrix_typed(&lw->wt_down, hidden_dim, ffn_dim, target_dtype, &hs, tname)) { ok = 0; break; }
-
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.bias", l);
-        if (kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1)) {
-            m->has_qkv_bias = 1u;
-            lw->bq = kont_alloc_aligned_f32(hidden_dim);
-            lw->bk = kont_alloc_aligned_f32(m->kv_dim);
-            lw->bv = kont_alloc_aligned_f32(m->kv_dim);
-            if (!lw->bq || !lw->bk || !lw->bv ||
-                !kont_load_tensor_f32_from_mmap(lw->bq, hidden_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.bias", l);
-            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-                !kont_load_tensor_f32_from_mmap(lw->bk, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.bias", l);
-            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-                !kont_load_tensor_f32_from_mmap(lw->bv, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-        }
-        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_norm.weight", l);
-        if (kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1)) {
-            m->has_qk_norm = 1u;
-            snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
-            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
-            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
-            if (!lw->q_norm || !lw->k_norm ||
-                !kont_load_tensor_f32_from_mmap(lw->q_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_norm.weight", l);
-            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
-                !kont_load_tensor_f32_from_mmap(lw->k_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
-        }
-    }
-    kont_hf_shards_close(&hs);
-    if (!ok) { kont_model_destroy(m); return NULL; }
-    return m;
+    return kont_load_hf_dir_profile(model_dir, target_dtype, tokens_per_block, 0u);
 }

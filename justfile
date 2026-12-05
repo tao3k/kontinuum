@@ -2,25 +2,33 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
 
 # Auto-detect optimal build parallelism for the host (P-cores on Apple Silicon, nproc on Linux).
 export GERBIL_BUILD_CORES := env_var_or_default("GERBIL_BUILD_CORES", `sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4`)
+test_workers := env_var_or_default("KONTINUUM_TEST_WORKERS", GERBIL_BUILD_CORES)
+e2e_workers := env_var_or_default("KONTINUUM_E2E_WORKERS", "4")
 gerbil_max_heap := env_var_or_default("KONTINUUM_MAX_HEAP", "2G")
 gerbil_runtime_opts := "-:max-heap=" + gerbil_max_heap + ",debug=q"
 export GAMBOPT := env_var_or_default("GAMBOPT", "max-heap=" + gerbil_max_heap + ",debug=q")
 
 gerbil_path := env_var_or_default("GERBIL_PATH", justfile_directory() + "/.gerbil")
+ghq_root := env_var_or_default("GHQ_ROOT", env_var_or_default("HOME", ".") + "/ghq")
+worktrees_root := parent_directory(justfile_directory())
 
 # Treat upstream tao3k/agentic-ai-lab (PR #34) as a live library on loadpath when built,
 # falling back to the pre-built deterministic-engineering-qnt cohort or local .gerbil.
-upstream_lab_root := env_var_or_default("AGENTIC_AI_LAB_UPSTREAM_ROOT", "/Users/guangtao/ghq/github.com/tao3k/agentic-ai-lab/.gerbil")
-default_lab_root := if path_exists("/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil/pkg/github.com/tao3k/agentic-ai-lab.tag") == "true" { "/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil" } else { gerbil_path }
+upstream_lab_root := env_var_or_default("AGENTIC_AI_LAB_UPSTREAM_ROOT", ghq_root + "/github.com/tao3k/agentic-ai-lab/.gerbil")
+default_lab_root := if path_exists(ghq_root + "/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil/pkg/github.com/tao3k/agentic-ai-lab.tag") == "true" { ghq_root + "/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil" } else { gerbil_path }
 lab_cohort_root := env_var_or_default("AGENTIC_AI_LAB_GERBIL_PATH", default_lab_root)
 upstream_lab_lib := if path_exists(upstream_lab_root + "/lib/tao3k/agentic-ai-lab") == "true" { upstream_lab_root + "/lib:" } else { "" }
 kontinuum_loadpath := gerbil_path + "/lib:" + upstream_lab_lib + lab_cohort_root + "/lib:" + justfile_directory()
 
-# Optional true-SMP Gerbil toolchain (:std/sync/nursery, :std/sync/channel, :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic).
-default_smp_bin := if path_exists("/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin/gxc") == "true" { "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin" } else { "" }
+# Framework-pure portable True-SMP Gerbil toolchain discovery (:std/sync/nursery, :std/sync/channel,
+# :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic) synced via `just sync-gerbil-smp`.
+smp_upstream_worktree := env_var_or_default("KONTINUUM_SMP_UPSTREAM_WORKTREE", worktrees_root + "/gerbil-smp")
+smp_kontinuum_worktree := env_var_or_default("KONTINUUM_SMP_KONTINUUM_WORKTREE", worktrees_root + "/gerbil-smp-kontinuum")
+default_smp_bin := if path_exists(smp_kontinuum_worktree + "/build/bin/gxi") == "true" { smp_kontinuum_worktree + "/build/bin" } else if path_exists(smp_upstream_worktree + "/build/bin/gxi") == "true" { smp_upstream_worktree + "/build/bin" } else { "" }
 smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin)
 smp_gerbil_home := if smp_gerbil_bin != "" { parent_directory(smp_gerbil_bin) } else { "" }
 smp_gsc_bin := if smp_gerbil_bin != "" { smp_gerbil_bin + "/gsc" } else { "" }

@@ -1,0 +1,289 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Cross-Process `WSDeque` Speculative Branch Stealing Mesh
+;;; (`server/actor-protocol/branch-steal-mesh.ss`, Lever H15).
+;;;
+;;; Enables lock-free, at-most-once stealing of parked delimited-continuation
+;;; `BranchActor` slots across OS processes / TB5 peers over authenticated
+;;; Lane-0 mTLS using a fixed **96-byte** Bit-30 opcode-13 (`STEAL_BRANCH`)
+;;; frame (fits 42x inside `rx-rpc-scratch`, zero Scheme heap serialization).
+;;; Backed by `csrc/core/branch_steal_ops.c` single-winner 64-bit `acq_rel` CAS
+;;; (`[state:3 | dirty:1 | gen:16 | race_epoch:44]`):
+;;;   - Winning steal immediately detaches local slot to `WATCH-ONLY` (`pins - 1`)
+;;;     so 4-domain QSBR never stalls behind a remotely executing thief.
+;;;   - Disconnect-mid-steal lease expiry (`STOLEN_REMOTE -> ABORTED, gen+1`)
+;;;     and monotonic `race_epoch` fences permanently reject late thief results.
+;;;   - Composes directly with `merkle-kv-prefix.ss` (`H14a/H14b`) so the thief
+;;;     pulls strictly missing KV suffix blocks `[start..total)`.
+;;;
+;;; Zero direct FFI imports (layers cleanly over `shm-slab-lane`).
+;;; Grounded in `ActorBranchStealAndPrefixHandoffSafety.lean` (10/10) & CBMC (8/8).
+
+(import :std/actor
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/threads
+        :std/time/time
+        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/server/actor-protocol/merkle-kv-prefix)
+
+(export branch-steal-victim
+        branch-steal-victim?
+        spawn-branch-steal-actor!
+        stop-branch-steal-actor!
+        victim-park-branch!
+        victim-mark-branch-dirty!
+        victim-try-local-resume!
+        victim-advance-race-epoch!
+        victim-reclaim-expired!
+        victim-slot-word-parts
+        victim-local-qsbr-pins
+        victim-stats
+        stolen-lease-slot
+        stolen-lease-branch-id
+        stolen-lease-gen
+        stolen-lease-race-epoch
+        stolen-lease-park-kt
+        stolen-lease-min-cut-pos
+        stolen-lease-block-count
+        stolen-lease-root32
+        stolen-lease-word
+        steal-branch-from-peer!
+        steal-branch-with-prefix-plan!
+        report-stolen-branch-result!
+        cancel-peer-branch-race!)
+
+(def +zero-root32+ (make-u8vector 32 0))
+
+(def (%now-ns)
+  (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
+
+(defstruct branch-steal-victim
+  ((ehost         : ensemble-actor-host)
+   (actor-name    : :string)
+   (table         : branch-lease-table)
+   (default-lease : :fixnum)
+   (race-epoch-b  : :t)     ;; atomic-fxbox (or boxed monotonic u64)
+   (mu            : :mutex) ;; guards >fixnum race-epoch update if needed
+   (race-epoch    : :t)
+   (on-result     : :t)     ;; optional callback `(slot branch-id rval rdigest)`
+   (thread        : :t)
+   (closed-b      : :t))
+  final: #t)
+
+(def (stolen-lease-slot        (v : :vector)) => :fixnum   (:- (vector-ref v 0) :fixnum))
+(def (stolen-lease-branch-id   (v : :vector))              (vector-ref v 1))
+(def (stolen-lease-gen         (v : :vector)) => :fixnum   (:- (vector-ref v 2) :fixnum))
+(def (stolen-lease-race-epoch  (v : :vector))              (vector-ref v 3))
+(def (stolen-lease-park-kt     (v : :vector))              (vector-ref v 4))
+(def (stolen-lease-min-cut-pos (v : :vector)) => :fixnum   (:- (vector-ref v 5) :fixnum))
+(def (stolen-lease-block-count (v : :vector)) => :fixnum   (:- (vector-ref v 6) :fixnum))
+(def (stolen-lease-root32      (v : :vector)) => :u8vector (:- (vector-ref v 7) :u8vector))
+(def (stolen-lease-word        (v : :vector))              (vector-ref v 8))
+
+(def (%handle-steal-msg! (v : branch-steal-victim) (tbl : branch-lease-table) (msg : :vector))
+  (let* ((seq  (fast-rpc-seqno msg))
+         (pl   (:- (fast-rpc-payload msg) :vector))
+         (slot (:- (bitwise-and (bs-frame-branch-id pl) #xffff) :fixnum))
+         (verb (bs-frame-verb pl))
+         (req-ep (bs-frame-race-epoch pl))
+         (cur-ep (max v.race-epoch req-ep)))
+    (cond
+     ((fx= verb +bs-verb-steal+)
+      (let* ((lms (let ((x (bs-frame-lease-ms pl))) (if (fx> x 0) x v.default-lease)))
+             (dl  (+ (%now-ns) (* lms 1000000))))
+        (let-values (((rc w bid pkt mcp bc r32)
+                      (branch-lease-try-steal! tbl slot cur-ep dl)))
+          (if (fx= rc +bs-st-ok+)
+            (let-values (((_st _d gen ep) (branch-lease-word-parts w)))
+              (ensemble-host-reply-fast-rpc!
+                v.ehost msg
+                (encode-fast-rpc-steal-branch "" bid ep pkt w gen mcp bc lms
+                                              +bs-verb-steal+ +bs-st-ok+ 0 r32 0
+                                              seq +frpc-flag-reply+)))
+            (ensemble-host-reply-fast-rpc!
+              v.ehost msg
+              (encode-fast-rpc-steal-branch "" slot cur-ep 0 w 0 0 0 0
+                                            +bs-verb-steal+ rc 0 +zero-root32+ 0
+                                            seq +frpc-flag-reply+))))))
+     ((fx= verb +bs-verb-result+)
+      (let ((cg   (bs-frame-gen pl))
+            (ce   (bs-frame-race-epoch pl))
+            (rval (bs-frame-result-val pl))
+            (rdig (bs-frame-result-digest pl)))
+        (let-values (((rc w) (branch-lease-accept-result! tbl slot cg ce v.race-epoch rval rdig)))
+          (when (and (fx= rc +bs-st-ok+) (procedure? v.on-result))
+            (with-catch void (lambda () (v.on-result slot cg rval rdig))))
+          (ensemble-host-reply-fast-rpc!
+            v.ehost msg
+            (encode-fast-rpc-steal-branch "" slot ce 0 w cg 0 0 0
+                                          +bs-verb-result+ rc rval +zero-root32+ rdig
+                                          seq +frpc-flag-reply+)))))
+     ((fx= verb +bs-verb-cancel+)
+      (let ((rc (branch-lease-cancel-race! tbl slot req-ep)))
+        (when (> req-ep v.race-epoch)
+          (set! v.race-epoch req-ep))
+        (ensemble-host-reply-fast-rpc!
+          v.ehost msg
+          (encode-fast-rpc-steal-branch "" slot req-ep 0 0 0 0 0 0
+                                        +bs-verb-cancel+ rc 0 +zero-root32+ 0
+                                        seq +frpc-flag-reply+))))
+     (else
+      (ensemble-host-reply-fast-rpc!
+        v.ehost msg
+        (encode-fast-rpc-steal-branch "" slot v.race-epoch 0 0 0 0 0 0
+                                      verb +bs-st-not-found+ 0 +zero-root32+ 0
+                                      seq +frpc-flag-reply+))))))
+
+(def (spawn-branch-steal-actor! (ehost : ensemble-actor-host)
+                                actor-name: (aname : :string := "kontinuum-branch/steal")
+                                n-slots: (n-slots : :fixnum := 256)
+                                default-lease-ms: (lease-ms : :fixnum := 5000)
+                                initial-race-epoch: (init-ep 0)
+                                on-result: (on-result #f))
+  => branch-steal-victim
+  (let* ((tbl (open-branch-lease-table! n-slots))
+         (v   (make-branch-steal-victim ehost aname tbl lease-ms
+                                        (make-atomic-fxbox 0)
+                                        (make-mutex 'kont-bs-victim)
+                                        init-ep on-result #f (make-atomic-fxbox 0)))
+         (ah  (ensemble-host-actor-host ehost))
+         (rdy (make-completion 'bs-victim-rdy))
+         (th  (spawn/name (list 'kont-bs-steal aname)
+                (lambda ()
+                  (parameterize ((current-actor-host ah))
+                    (ActorHost-register! ah aname)
+                    (completion-try-post! rdy #t)
+                    (let lp ()
+                      (let ((msg (thread-receive)))
+                        (unless (eq? msg 'stop)
+                          (when (and (fast-rpc-message? msg)
+                                     (fx= (fast-rpc-opcode msg) +frpc-op-steal-branch+)
+                                     (fx= (fast-rpc-flags msg) +frpc-flag-req+))
+                            (%handle-steal-msg! v tbl msg))
+                          (lp)))))))))
+    (completion-wait! rdy)
+    (set! (branch-steal-victim-thread v) th)
+    v))
+
+(def (stop-branch-steal-actor! (v : branch-steal-victim)) => :void
+  (when (fx= (atomic-fxbox-swap! v.closed-b 1 (memory-order acquire-release)) 0)
+    (when v.thread
+      (with-catch void (lambda () (thread-send v.thread 'stop)))
+      (with-catch void (lambda () (thread-join! v.thread 2.0))))
+    (close-branch-lease-table! v.table))
+  (void))
+
+(def (victim-park-branch! (v : branch-steal-victim) (slot : :fixnum)
+                          branch-id race-epoch park-kt
+                          (min-cut-pos : :fixnum) (block-count : :fixnum)
+                          (root32 : :u8vector))
+  (branch-lease-park! v.table slot branch-id race-epoch park-kt min-cut-pos block-count root32))
+
+(def (victim-mark-branch-dirty! (v : branch-steal-victim) (slot : :fixnum)) => :fixnum
+  (branch-lease-mark-dirty! v.table slot))
+
+(def (victim-try-local-resume! (v : branch-steal-victim) (slot : :fixnum))
+  (branch-lease-try-local-resume! v.table slot v.race-epoch))
+
+(def (victim-advance-race-epoch! (v : branch-steal-victim) new-epoch
+                                 cancel-slots: (slots : :list := '())) => :fixnum
+  (when (> new-epoch v.race-epoch)
+    (set! v.race-epoch new-epoch))
+  (let lp ((xs slots) (n 0))
+    (if (null? xs) n
+        (let ((rc (branch-lease-cancel-race! v.table (:- (car xs) :fixnum) new-epoch)))
+          (lp (cdr xs) (if (fx= rc +bs-st-ok+) (fx+ n 1) n))))))
+
+(def (victim-reclaim-expired! (v : branch-steal-victim) (now-ns #f)) => :fixnum
+  (branch-lease-reclaim-expired! v.table (or now-ns (%now-ns))))
+
+(def (victim-slot-word-parts (v : branch-steal-victim) (slot : :fixnum))
+  (branch-lease-word-parts (branch-lease-slot-word v.table slot)))
+
+(def (victim-local-qsbr-pins (v : branch-steal-victim)) => :fixnum
+  (let ((p (assq 'local-qsbr-pins (branch-lease-stats v.table))))
+    (if p (:- (cdr p) :fixnum) 0)))
+
+(def (victim-stats (v : branch-steal-victim)) => :list
+  (branch-lease-stats v.table))
+
+;; --- Thief-Side 1-RTT 96-Byte RPC Clients ---
+
+(def (%call-steal! (ehost : ensemble-actor-host) (peer-did : :string) (aname : :string)
+                   slot race-epoch gen lease-ms verb rval rdig)
+  (let ((rep (ensemble-host-call-fast-rpc!
+               ehost peer-did
+               (lambda (sq)
+                 (encode-fast-rpc-steal-branch aname slot race-epoch 0 0 gen 0 0 lease-ms
+                                               verb 0 rval +zero-root32+ rdig
+                                               sq +frpc-flag-req+)))))
+    (unless (and (fast-rpc-message? rep)
+                 (fx= (fast-rpc-opcode rep) +frpc-op-steal-branch+))
+      (error "steal-branch transport failure" peer-did rep))
+    (:- (fast-rpc-payload rep) :vector)))
+
+(def (steal-branch-from-peer! (ehost : ensemble-actor-host) (peer-did : :string)
+                              (slot : :fixnum)
+                              actor-name: (aname : :string := "kontinuum-branch/steal")
+                              min-race-epoch: (min-ep 0)
+                              lease-ms: (lease-ms : :fixnum := 5000))
+  (let* ((pl (:- (%call-steal! ehost peer-did aname slot min-ep 0 lease-ms +bs-verb-steal+ 0 0) :vector))
+         (st (bs-frame-status pl)))
+    (if (fx= st +bs-st-ok+)
+      (values st (vector slot
+                         (bs-frame-branch-id pl)
+                         (bs-frame-gen pl)
+                         (bs-frame-race-epoch pl)
+                         (bs-frame-park-kt pl)
+                         (bs-frame-min-cut-pos pl)
+                         (bs-frame-block-count pl)
+                         (bs-frame-root32 pl)
+                         (bs-frame-lease-word pl)))
+      (values st #f))))
+
+;; Composed H15 + H14b: steal parked branch in 96 B, then compute exact missing
+;; KV suffix against the thief's local `merkle-kv-index` (if `candidate-chain`
+;; is supplied) or `full-missing` when thief holds none of the chain locally.
+(def (steal-branch-with-prefix-plan! (ehost : ensemble-actor-host) (peer-did : :string)
+                                     (slot : :fixnum) (thief-index : merkle-kv-index)
+                                     (candidate-chain :? :t := #f)
+                                     actor-name: (aname : :string := "kontinuum-branch/steal")
+                                     min-race-epoch: (min-ep 0)
+                                     lease-ms: (lease-ms : :fixnum := 5000))
+  (let-values (((st lease) (steal-branch-from-peer! ehost peer-did slot actor-name: aname
+                                                    min-race-epoch: min-ep lease-ms: lease-ms)))
+    (if (not (fx= st +bs-st-ok+))
+      (values st #f 'none 0 0)
+      (let* ((lv (:- lease :vector))
+             (bc (stolen-lease-block-count lv)))
+        (if (and candidate-chain (fx> bc 0))
+          (let-values (((pst ml) (merkle-kv-match-local thief-index (:- candidate-chain :u8vector)
+                                                        count: bc)))
+            (let-values (((start miss) (merkle-kv-plan-suffix bc ml)))
+              (values st lv pst start miss)))
+          (values st lv 'miss 0 bc))))))
+
+(def (report-stolen-branch-result! (ehost : ensemble-actor-host) (peer-did : :string)
+                                   (lease : :vector) (result-val : :fixnum) result-digest64
+                                   actor-name: (aname : :string := "kontinuum-branch/steal"))
+  => :fixnum
+  (let ((pl (:- (%call-steal! ehost peer-did aname
+                              (stolen-lease-slot lease)
+                              (stolen-lease-race-epoch lease)
+                              (stolen-lease-gen lease)
+                              0 +bs-verb-result+ result-val result-digest64)
+                :vector)))
+    (bs-frame-status pl)))
+
+(def (cancel-peer-branch-race! (ehost : ensemble-actor-host) (peer-did : :string)
+                               (slot : :fixnum) fence-epoch
+                               actor-name: (aname : :string := "kontinuum-branch/steal"))
+  => :fixnum
+  (let ((pl (:- (%call-steal! ehost peer-did aname slot fence-epoch 0 0 +bs-verb-cancel+ 0 0)
+                :vector)))
+    (bs-frame-status pl)))

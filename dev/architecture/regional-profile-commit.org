@@ -1,0 +1,222 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Buying shared repair before a tool branch resolves
+
+* Result and scope
+
+A regional repair can belong to a cheapest complete plan on *every* allowed
+tool outcome even when the outcomes have no reader in common. The decision
+needs three facts. The continuation contract describes which demands can occur
+together. The structural graph identifies work an outside request could also
+pay for. The pool owner knows which purchases are already irrevocable. Together
+these determine a price at which the engine can begin regional work early.
+
+The previous study proved a common purchase optimal after five distinct
+private obligations became firm. Here the candidate serves only one region of
+the shared Marlin Context. Other regions can need additional work. We require
+the same repair to belong to *some* optimum for each allowed outcome. The
+remaining purchases can differ by outcome. The result applies to additive
+repair work over a fixed, governed catalog with reusable successful results.
+Scheduling deadlines, parallel resource interference and numerical KV reuse
+each have their own admission conditions.
+[[file:profile-demand-repair.org][Firm demand and the previous online policy]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem indexed_exchange][Global exchange from the structural index]] ·
+[[file:../sysml/clause/regional-repair.sysml][End-to-end acceptance]]
+
+* One shared choice on an Org, ASP and GQL context
+
+Start with the existing Org element =decision=. Suppose a tool reply selects
+one resolution of its scheduling Profile. The Org projection and the code
+consumer query both read that same finite-choice identity. ASP identifies a
+consumer by its module, syntax path and binding. GQL identifies the governed
+query and its membership at the source cut. A row below denotes a request for
+a current scheduling conclusion. Row numbers are fixture ids. An edit that
+adds a consumer, a negative dependency or a grant changes what must be
+certified. One agent taking both paths over time and many agents sharing the
+Context have the same coverage problem.
+[[file:org-context-profile-pricing.org::*Three plans selected by one inherited value][Existing decision-element example]] ·
+[[file:marlin-retrieval-graph-kv.org][Structural retrieval contracts]] ·
+[[file:../proofs/lean/GraphKvChoiceRelations.lean::theorem reads_exact][Grounded Dusa offer and policy intersection]]
+
+| Tool choice | Org-side demands | Code and query demands | Demands left if crossing job J is free |
+|-------------+------------------+------------------------+----------------------------------------|
+| A | 0 and 1 | 3 | 0 and 3 |
+| B | 2 | 4 and 5 | 4 and 5 |
+
+Each private repair costs two units. Regional repair G covers rows 0 through 5.
+Crossing job J costs three, serves rows 1 and 2, and also serves outside row 8.
+A valid input contract requires one of the two rows of this table to execute.
+The two sets of readers are disjoint. Give J's coverage away on both outcomes.
+Both still need four units of private work. Four is the exact maximum bid
+certified for G under this boundary, for every nonnegative integer bid.
+
+Preserving the shared choice key matters. Treating the two reads as independent
+admits a fictitious outcome containing only rows 2 and 3. J then leaves one
+private row. This conservative approximation loses the four-unit certificate.
+Dropping a legal outcome can instead accept a false certificate. If both
+continuations may cancel before either owes work, include the empty outcome.
+Any positive lower bound fails. Fencing on a subsequent cancellation cannot
+recover work already spent. A reader registered with a home actor can still
+cancel unless the actual service contract says otherwise.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem projected_floor][Checking projected choice variables]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem exact_bid][Exact bid for all prices]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem empty_exit_blocks][Cancellation boundary]]
+
+* Why the decision survives unrelated future work
+
+POO resolves the regional job, its inherited Profile, eligible alternatives and
+governance scope. The model can propose a region, a repair id, a choice
+projection and witness rows. ASCENT validates incidence in the full eligible
+catalog. A crossing job touches both this region and any possible outside
+demand. The checker gives all such jobs and all sunk purchases their regional
+coverage for free. It considers each admitted choice and prices the remaining
+private work. Model-supplied prices or guessed omissions cannot authorize a
+ticket. The current C4 engine has dependency and supersession invalidation.
+Extracting the proposed incidence and all legal cancellation exits from real
+programs remains an engine integration obligation.
+[[file:../../compiler/c4-graph-kv/ascent-live.ss::(rule (invalidated ?n)][Existing graph invalidation]] ·
+[[file:../../profiles/inference/interface.ss][Existing POO Interface]] ·
+[[file:../sysml/compiler/ascent-scheduler/regional-repair.sysml][Proposed ASCENT contract]]
+
+Take any feasible complete portfolio without G. Keep all prepaid jobs and
+all jobs that can serve outside rows. Remove the remaining private jobs and
+insert G. Outside obligations stay served and G covers the inside. If the
+verified residual floor is L and G costs C, the replacement adds at most
+=max(0, C - L)= units. When C is at most L, a cheapest original plan has an
+equally cheap completion containing G. A complete exterior bound can contain
+arbitrarily many future requests. An untracked outside consumer of a removed job
+breaks the exchange. With missing coverage the owner takes the earlier
+demand-driven path or validates a complete current snapshot.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem exchange_at_floor][Additive bound]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem preserves_optimum][Zero-premium optimum]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem indexed_exchange][Incidence-derived frame conditions]]
+
+At a bid of five, if only J can discharge outside row 8, the cheapest complete
+plan costs seven. Forcing G costs eight. This attains the one-unit premium.
+If outside row 8 has its own two-unit private provider, forcing G can still tie
+the optimum at seven. Failure of the conservative boundary check therefore
+justifies waiting, or a more specific proof about the actual exterior. It does
+not establish that immediate purchase loses on the observed trace. The
+modeled issue gate admits zero-premium purchases. A positive bound gives a
+model proposal a price for evaluation, without granting permission to spend it.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem pinned_loss][Failure at a pinned boundary]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt::run regionalPremiumTest][Two exteriors and nine prices]]
+
+* What a certificate costs
+
+The exact checker asks if any allowed outcome can be covered more cheaply
+than G, with all crossing coverage granted. For this catalog, looping over two
+outcomes, two boundary subsets and 64 private portfolios yields 256 coverage
+cases. Monotonicity removes the boundary-subset loop. Lean's generator prunes
+the include branch as soon as it would exhaust the strict price budget. At a
+bid of four it emits seven portfolios, so a full scan has fourteen coverage
+cases. A bid of five emits 22 portfolios. Generation, set operations, incidence
+lookups and source validation each cost additional work. Quint independently
+enumerates complete portfolios including exterior purchases for its optimum.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem cheaper_exact][Price-pruned enumeration]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem checker_exact][Exact local decision]] ·
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem fewer_bridges][Single maximal boundary suffices]]
+
+A model can supply the two residual rows in each table entry. Give each row
+weight two. Check that both are demanded, neither is covered for free, and
+every eligible private alternative costs at least the sum of the weights it
+covers. Four units are then necessary. A two-unit repair serving both rows
+invalidates the certificate. A four-unit repair serving both is admissible.
+With complete reverse postings the verifier can inspect the union of the two
+postings per outcome. In the six-private fixture this is four private
+incidences across both outcomes, plus the checks on choice membership,
+crossing coverage, and index completeness. The independent Quint verifier
+scans the catalog when checking capacities. A missing posting for a new
+two-row repair would make a faster unchecked lookup unsound. Families with
+many projected choices or dense overlaps can make generation and validation
+more expensive than waiting.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem two_row_certificate][Weighted residual evidence]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt::run regionalPairProofTest][New overlapping alternative and omitted choice]]
+
+For distinct qualified episodes let M have no independently purchased J and
+let K already have J. A private-only policy pays 6M + 4K for regional work.
+A four-unit G pays 4M + 4K. The regional policy wins exactly when all
+differential overhead H is below 2M. Charge generating the model proposal,
+checking it, keeping the boundary index complete, budget publication, and
+work abandoned after publication. A baseline with the same structural
+certificate can buy G just as early. Earlier overlap, end-to-end latency and
+KV capacity each require their own measurements. No wall-clock speedup
+follows from a count of coverage cases.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem pays][Break-even inequality]]
+
+* When two Gerbil carriers propose at once
+
+Two distinct regional repairs G and T may each cost four and serve the same
+rows. Either individually belongs to an optimum. Buying both for eight
+demonstrates the failure of independently committing two individually valid
+certificates. The second exchange must retain the first purchase. In this
+case repricing its residual at zero rejects the second proposal.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem serial_extensions][Composition conditional on paid work]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt::run regionalTwinTest][Competing same-region purchases]]
+
+| Owner or event | Required handoff |
+|----------------+------------------|
+| ASCENT returns the checked proposal | Bind the governed family, price table, projected choice frame, source head and paid snapshot. The proof establishes a price bound. It reserves zero work credits or slots. |
+| Another purchase appears | Carry the price proof if the prior paid set survives and every newly purchased hit inside the region was already free in its proof. A bridge bought for outside work satisfies this. A rival G, or a newly paid private row affecting the floor, requires a new check. |
+| Gerbil pool owner issues | Check current scope, grant, index, paid plan, funds and free slot. Prepare the next ledger with one original ticket, one debit and one slot reservation. Publish against the sampled pool identity and root revision. |
+| A carrier loses publication | Discard its prepared ledger. Re-evaluate against the current root. An unchanged regional floor can be reused while money or capacity requires waiting. |
+| Original ticket retires | Match scope, plan, serial and charge. Release its slot once. Already spent work stays charged. A late old ticket cannot release a newer same-plan slot. Per-reader grant and registration checks still govern dispatch. |
+
+Lean proves the coverage-containment condition for reusing the old floor.
+Quint splits sampling from publication, races two sampled roots, and exercises
+a spent budget, occupied slot, missed edit, tariff change, grant ABA and stale
+retirement. The model assumes a linearizable pool-root publication, unique
+revisions, immutable owner-issued quotes and no epoch reuse during outstanding
+tickets. Progress needs an owner opportunity, sufficient capacity and a long
+enough authorized interval. The existing prefill owner and waiter model
+provide integration points. This study changes no service path.
+[[file:../proofs/lean/ProfileRegionalCommit.lean::theorem carry_across_purchase][Proof carry criterion]] ·
+[[file:../sysml/runtime/thread-scheduler/regional-repair.sysml][Runtime ownership]] ·
+[[file:../proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt::run regionalPublishRaceTest][Sample, losing publication and retry]] ·
+[[file:profile-demand-repair.org::*Receipt and continuation schedules][Existing home protocol]] ·
+[[file:../../server/prefill-coalescer.ss::(def (resolve-single-flight-waiters!][Current prefill owner]]
+
+* Research comparison and evidence
+
+Partial optimality has an established mathematical basis. Shekhovtsov uses
+improving mappings to identify parts of an optimal discrete labeling. The
+repair exchange here preserves outside work and sunk purchases in a governed
+set-cover instance. Finite-choice logic gives a principled source for shared
+choice identities. Bucket elimination explains why conditioning on the
+variables shared across factors matters. Our support projection assumes
+complete reachable valuations or a conservative superset. It gives no
+uniform polynomial bound for enumerating the remaining choices.
+[[https://openaccess.thecvf.com/content_cvpr_2014/papers/Shekhovtsov_Maximum_Persistency_in_2014_CVPR_paper.pdf][Shekhovtsov, CVPR]] ·
+[[https://popl25.sigplan.org/details/POPL-2025-popl-research-papers/13/Finite-Choice-Logic-Programming][Martens, Simmons and Arntzenius, POPL]] ·
+[[https://doi.org/10.1016/S0004-3702(99)00059-4][Dechter, Artificial Intelligence]]
+
+SGLang issue 48963 reports same-prompt parallel sampling arriving in one
+batch before shared prefill becomes visible. It supplies a real fan-out
+workload and a reason to distinguish discovery from publication. A fair
+comparison credits upstream in-batch and hierarchical sharing wherever
+available. This study keeps physical prefix hits equal and asks what work
+can begin when *future requests differ* but share a scheduling obligation.
+The issue's reported timings establish no performance result for this model.
+[[https://github.com/sgl-project/sglang/issues/48963][SGLang user case]] ·
+[[https://docs.sglang.io/docs/advanced_features/hicache_design][SGLang HiCache]] ·
+[[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM block reuse]]
+
+* Reproduction
+
+#+begin_src sh
+just verify-lean-suite ProfileRegionalCommit --no-cache
+just verify-quint-spec profile_regional_commit --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --regional-commit
+sysml -strict -no-record-cache -validate -calc 'RegionalRepairClause::Acceptance()' project.sysml dev/sysml
+#+end_src
+
+The cold focused Lean and Quint suites passed. Nine Quint cases passed.
+Fourteen independent mutants failed their designated assertions. Strict SysML
+returned true with zero errors and fourteen duplicate-import warnings in the
+existing tree-pruning package. The proofs quantify over finite qualified
+catalogs or explicit fixtures. Production coverage extraction, crash durability,
+actual model-proposal fees and service performance remain unmeasured.
+
+The continuation demand study derives the residual coverage query from an
+exit-indexed effect contract and prices evaluation across proposed Profiles.
+[[file:continuation-demand-summary.org][Compiling continuation demand for dynamic Profiles]]

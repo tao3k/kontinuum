@@ -180,12 +180,12 @@ bit-exact 0-ULP parity and zero slab leaks.
 * 5. Live Online Integration in =Server.http-gateway= (=kontinuum-serve=)
 
 The serving stack was reorganized out of =bin/= into a Yuanxu-managed module
-[[file:../../server/http-gateway/interface.ss][server/http-gateway/]] mounted under =Server= in [[file:../../init.ss][init.ss]] with a canonical
-Yuanxu build role [[file:../../server/http-gateway/build.ss][server/http-gateway/build.ss]] declaring =(.def Build defbuild-script: (.o spec: ...))=
+=server/http-gateway/= mounted under =Server= in [[file:../../init.ss][init.ss]] with a canonical
+Yuanxu build role =server/http-gateway/build.ss= declaring =(.def Build defbuild-script: (.o spec: ...))=
 (including =(exe: "main" bin: "kontinuum-serve")=).
 
-[[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]] wires all three co-design mechanisms into the live
-continuous-batching HTTP/Metal loop ([[file:../../server/http-gateway/main.ss][main.ss]]):
+=joint-scheduler.ss= wires all three co-design mechanisms into the live
+continuous-batching HTTP/Metal loop ([[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
 1. *Online Prefix-Lineage Packing* (=pack-decode-candidates=, toggleable via
    =KONTINUUM_PREFIX_PACK=1|0=);
 2. *Budget-Aware Joint Cut Admission* (=choose-cut-policy=, toggleable via
@@ -252,25 +252,25 @@ Verified live results:
 
 =server/http-gateway/main.ss= was decomposed from a 989-line monolith into focused
 modules with clear ownership boundaries:
-- [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]:
+- [[file:../../server/scheduler-core.ss][scheduler-core.ss]]:
   continuous-batching Metal scheduler loop, COW Radix-TTL session admission/sweep,
   and per-request submission helpers (=make-pending-gen-req=, =submit-req-and-await!=,
   =release-session-now!=).
-- [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]]:
+- =tree-orchestrator.ss=:
   =execute-tree-generate!= — pins the shared prefix once into C11 COW Radix-TTL slabs,
   fans out all =N= branches concurrently through =:std/sync/nursery= (=parallel-map=),
   activates Exo-style prefix-lineage FlashGQA packing (=pack-decode-candidates=),
   scores and selects the winning accepted branch, and deterministically releases
   temporary COW prefix sessions.
-- [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]:
+- [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]:
   HTTP/SSE route handlers and router (=POST /v1/tree/generate=, =POST /v1/chat/completions=,
   =POST /v1/plan/generate=, =GET /health= advertising ="tree_orchestration": true=).
-- [[file:../../server/http-gateway/main.ss][main.ss]] (77 lines) and
-  [[file:../../server/http-gateway/build.ss][build.ss]] (pure Gerbil =cond-expand=
+- [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]] (77 lines) and
+  =build.ss= (pure Gerbil =cond-expand=
   module-resolution targets, zero =.ssi= build-artifact probing).
 - Deterministic radix teardown primitive =kont_radix_release= added to
-  [[file:../../csrc/kontinuum_scheduler.c][kontinuum_scheduler.c]],
-  [[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]], and
+  [[file:../../csrc/core/scheduler.c][scheduler.c]],
+  [[file:../../csrc/include/kont_abi.h][kont_abi.h]], and
   [[file:../../csrc/ffi.ss][ffi.ss]] so explicitly released temporary tree sessions
   reclaim block-0 radix references without disturbing unrelated active TTL pins.
 
@@ -295,7 +295,7 @@ just test
 
 * 8. Online First-Accept Tree Pruning & Formal Closure (Quint + Lean 4 + SysML v2)
 
-[[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]] was extended
+=tree-orchestrator.ss= was extended
 with lock-free first-accept / =K=-accept mid-stream sibling cancellation
 (=stop_on_first_accept=, =target_accepts=) backed by =:std/sync/atomic=
 (=atomic-fxbox-fetch-add!= + =atomic-fxbox-compare-and-swap!= =0 -> 1=), pre-registered
@@ -327,13 +327,13 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, asymmetric 8-branch tree:
 
 * 9. Multi-Level Recursive Continuation-Tree Search (=POST /v1/tree/search=) & BPE-Boundary COW Reuse
 
-[[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] adds depth >= 2 recursive
+=tree-search.ss= adds depth >= 2 recursive
 continuation-tree beam search (=POST /v1/tree/search=) with hierarchical parent-child COW
 Radix-TTL inheritance, mid-tree beam pruning, heterogeneous multi-family FlashGQA packing,
 and bottom-up nested session teardown:
 - *Hierarchical =parent-session-id= COW Inheritance*:
-  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]] and
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] allow child
+  [[file:../../server/serve-types.ss][serve-types.ss]] and
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]] allow child
   frontier pins to fork ancestor KV slabs in O(1), prefilling only incremental delta tokens
   (0 root tokens recomputed).
 - *Empirical Discovery & Fix — BPE-Boundary-Resilient Partial-Prefix COW Reuse*:
@@ -351,7 +351,7 @@ and bottom-up nested session teardown:
   =MultiLevelTreeSearch= in [[file:../sysml/runtime/continuation/tree-pruning.sysml][tree-pruning.sysml]].
 
 Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
-([[file:../../t/integration/http/test_tree_search.py][test_tree_search.py]]):
+(=test_tree_search.py=):
 
 | Verification Gate | Measured Result |
 |-------------------+-----------------|
@@ -363,23 +363,23 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
 * 10. Multi-Sequence Coalesced Suffix Prefill, Depth-2 Contract Rollback & 32-Branch Scaling
 
 Profiling high-concurrency COW trees exposed two structural scheduling improvements:
-1. *Multi-Sequence Coalesced Suffix Prefill* ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+1. *Multi-Sequence Coalesced Suffix Prefill* ([[file:../../server/scheduler-core.ss][scheduler-core.ss]]):
    Packs short suffixes from multiple COW-hit sibling branches into a single =s.bctx-pf=
    Metal prefill wave (up to =prefill-chunk=64= rows instead of 1 sequence per Q4_0 weight
    sweep), then releases all newly-ready branches together into =stage-decode!= for exact
    synchronized wave alignment.
-2. *Hierarchical Multi-Depth Prefix-Lineage Packing* ([[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]]):
+2. *Hierarchical Multi-Depth Prefix-Lineage Packing* (=joint-scheduler.ss=):
    Upgrades =req-prefix-lineage-key= from =(blk0 . blk1)= to =(blk0 blk1 blk-deep)= where
    =blk-deep= is the deepest COW-cached frontier slab, grouping root families and nested
    depth-1 frontier sub-families contiguously inside 8-row Split-8 FlashGQA tiles.
 3. *Contract-Repair Telemetry & Lean 4 Proof*:
-   [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] surfaces per-branch
+   =tree-search.ss= surfaces per-branch
    =plan_verification= receipts and =branches_repaired_and_survived=; Theorem 6
    (=coalesced_suffix_prefill_wave_optimum=) added to
    [[file:../proofs/lean/MultiLevelTreeRefinement.lean][MultiLevelTreeRefinement.lean]].
 
 Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
-([[file:../../t/integration/http/test_tree_scale_and_contract.py][test_tree_scale_and_contract.py]]
+(=test_tree_scale_and_contract.py=
 + full regression across =test_tree_search.py=, =test_tree_serve.py=, =test_joint_serve.py=):
 
 | Verification Gate | Measured Result |
@@ -396,15 +396,15 @@ Profiling the 4-client 32-branch scaling workload showed that simultaneous tenan
 identical system prompt previously performed 4 redundant cold root prefills (allocating 4x
 duplicate root slabs). Three complementary upgrades closed this gap:
 1. *Single-Flight Leader Coalescing + Content-Addressed Cross-Tenant COW Fork*
-   ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+   ([[file:../../server/scheduler-core.ss][scheduler-core.ss]]):
    =in-flight-pin-leader?= defers duplicate-=phash= root pins until the active leader pins
    =s.session-seqs=; =find-cross-tenant-session= then forks the leader's physical root slabs
    in O(1) across distinct tenant sessions (=cross_tenant_cow_hits=).
 2. *Microsecond Metal Stage Profiling & Streaming SSE Tree Search*:
-   [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-   [[file:../../server/http-gateway/http-json.ss][http-json.ss]],
-   [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]], and
-   [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]] expose
+   [[file:../../server/serve-types.ss][serve-types.ss]],
+   [[file:../../server/http-json.ss][http-json.ss]],
+   =tree-search.ss=, and
+   [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]] expose
    =prefill_ms= / =prefill_waves=, =decode_ms= / =decode_waves=, =cross_tenant_cow_hits=,
    =single_flight_defers=, and real-time =POST /v1/tree/search= (=stream: true= ->
    =event: round=, =event: winner=, =[DONE]=).
@@ -430,8 +430,8 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification:
 * 12. Native =:std/sync/nursery= Restoration & Full 5-Arm RFC 0002 End-to-End Ablation
 
 Following upstream =gambit-SMP= Section 72 fix verification (5/5 =status=OK= on
-=gerbil-std-nursery-tgroup-detach-repro.ss=), [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]]
-and [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] were restored directly
+=gerbil-std-nursery-tgroup-detach-repro.ss=), =tree-orchestrator.ss=
+and =tree-search.ss= were restored directly
 onto upstream native =:std/sync/nursery= (=parallel-map=), and the full 5-arm RFC 0002
 co-design ablation ([[file:../../benchmarks/rfc0002-online-tree-ablation.py][rfc0002-online-tree-ablation.py]])
 was executed on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 4 concurrent clients):
@@ -533,11 +533,11 @@ branch decodes onto one physical GPU task:
 
 ** 13.4 Live Mid-Tree Selective Fact Invalidation, Zero-Warning Build & Formal Closure
 
-- *Live Mid-Tree Selective Fact Invalidation* ([[file:../../t/integration/http/test_tree_live_fact_invalidation.py][test_tree_live_fact_invalidation.py]]):
+- *Live Mid-Tree Selective Fact Invalidation* (=test_tree_live_fact_invalidation.py=):
   =LIVE_TREE_FACT_INVALIDATION_OK= (=q1_invs=2=, =q2_invs=0=, =q2_repairs=0=, =total_repairs=2=,
   =selective_invs=2=, =d1_pin_hits=2/2=, =d1_hits=8/8=, =wall_ms=3,531.43=, =live_cow_slabs=0=).
 - *Zero-Warning `:std/make` Build Closure*: removed stray `"-O"` flags forwarded to Gambit `gsc`
-  in [[file:../../justfile][justfile]] and [[file:../../server/http-gateway/build.ss][build.ss]]
+  in [[file:../../justfile][justfile]] and =build.ss=
   in favor of `optimize: #t`, verified with `ZERO_GSC_O_WARNINGS_OK`.
 - *Lean 4 Formal Contract* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
   7 unbounded theorems (=merge_key_soundness=, =effect_or_fact_mismatch_blocks_merge=,
@@ -549,13 +549,13 @@ branch decodes onto one physical GPU task:
 
 To separate *host-measured stage wall-time coverage* from *true hardware GPU device active time*,
 extend single-flight coalescing to staggered arrivals, and keep every file strictly under 1,000 LOC:
-1. *Modular Extraction* ([[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]], 249 lines):
+1. *Modular Extraction* (=merge-contract.ss=, 249 lines):
    extracted the 4-tier Continuation Execution Tree Optimization Contract out of
-   [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] (now 798 lines) and
+   [[file:../../server/scheduler-core.ss][scheduler-core.ss]] (now 798 lines) and
    added Tier-4 bounded TTL immutable result memoization guarded by =fact-store-epoch= and
    exact token-vector comparison (=result-cache-lookup= / =result-cache-store!= / =result-cache-sweep!=).
-2. *Hardware Metal Device Timestamps* ([[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]],
-   [[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]], [[file:../../csrc/ffi.ss][ffi.ss]]):
+2. *Hardware Metal Device Timestamps* ([[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]],
+   [[file:../../csrc/include/kont_abi.h][kont_abi.h]], [[file:../../csrc/ffi.ss][ffi.ss]]):
    accumulates hardware =MTLCommandBuffer.GPUEndTime - GPUStartTime= into
    =kont_metal_ctx_gpu_prefill_us= / =kont_metal_ctx_gpu_decode_us=, exposed in =/metrics= as
    =gpu_prefill_ms=, =gpu_decode_ms=, and =gpu_active_ms= alongside host =prefill_ms= / =decode_ms=.
@@ -583,7 +583,7 @@ extend single-flight coalescing to staggered arrivals, and keep every file stric
   -> =C0= (=53,996.47 ms=, *=1.51x=* policy reduction) -> =C5= (=4,668.40 ms=, *=11.57x=* pure task-equivalent
   systems speedup) -> combined *=17.41x=* (=1.51x * 11.57x= exact product), with hardware Metal
   =GpuCov = 97.5%--98.9%= confirming only ~1.6% Metal command-queue overhead and ~0.8% host scheduler overhead.
-- *Negative-Control & Staggered Result-Cache Audit* ([[file:../../t/integration/http/test_merge_contract_adversarial.py][test_merge_contract_adversarial.py]]):
+- *Negative-Control & Staggered Result-Cache Audit* (=test_merge_contract_adversarial.py=):
   =MERGE_CONTRACT_ADVERSARIAL_OK= (=cold_a_ms=718.71= -> =staggered_cache_b_ms=1.16= [*=617.8x=*],
   =cache_hits=1=, =epoch_block=OK=, =ban_block=OK=, =contract_block=OK=,
   =gpu_pf_ms=461.86 [host=558.02]=, =gpu_dec_ms=2125.07 [host=2980.56]=, =live_cow_slabs=0=).
@@ -594,7 +594,7 @@ extend single-flight coalescing to staggered arrivals, and keep every file stric
 * 15. Phase C Closure: Long-Context Scaling (512--3,072 tok), Interleaved Thermal Audit, Arena Budget Pressure & Mixed Read/Write DAG
 
 Using [[file:../../benchmarks/rfc0002-long-context-scaling.py][rfc0002-long-context-scaling.py]]
-(=just bench-rfc0002-scaling=) and [[file:../../t/integration/http/test_mixed_rw_dag.py][test_mixed_rw_dag.py]]
+(=just bench-rfc0002-scaling=) and =test_mixed_rw_dag.py=
 on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, exact Q4_0 weights =1.561 GB= layer /
 =1.736 GB= decode), we measured context-length scaling, interleaved 3-trial thermal variance,
 hardware effective bandwidth/TFLOPs, tight-arena cut-policy fallback, and mixed read/write
@@ -645,7 +645,7 @@ linear tool DAG safety:
   hit =112/112= (100%) slab ceiling, dynamically flipped =choose-cut-policy= from =keep -> replay=
   (=joint_cuts_kept=8=, *=joint_cuts_replayed=2=*), cleanly rejected excess branches (=oom_rejected=8=),
   and reclaimed all slabs (*=live_cow_slabs=0=*).
-- *Mixed Read/Write Multi-Tenant DAG* ([[file:../../t/integration/http/test_mixed_rw_dag.py][test_mixed_rw_dag.py]]):
+- *Mixed Read/Write Multi-Tenant DAG* (=test_mixed_rw_dag.py=):
   =MIXED_RW_DAG_OK= (=pure_saved=2 [coal=2]=, =q1_invs=1=, =q2_invs=0=, =writes_preserved=1=,
   =gpu_active_ms=2,944.25=, =live_cow_slabs=0=), proving pure read-only coalescing, idempotent linear
   write preservation across rollbacks, and selective fact invalidation coexist safely.
@@ -675,24 +675,24 @@ on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =1.561 GB= layer / =1.73
   shipping noisy micro-tweaks.
 - *Modularization (< 1,000 LOC Discipline)*: extracted =struct kont_metal_ctx=, zero-copy buffer
   uploaders, MPS cache, hardware GPU timestamp getters, and logits-hash helpers from
-  [[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]] into
-  [[file:../../csrc/metal/kontinuum_metal_helpers.h][kontinuum_metal_helpers.h]] (=210= lines),
+  [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]] into
+  [[file:../../csrc/backends/metal/metal_internal.h][metal_internal.h]] (=210= lines),
   reducing =kontinuum_metal_exec.m= from =1,060 -> 869= lines (*0 =-Wall -Wextra= warnings*,
   *0 Gambit =-O= warnings*; every file in =csrc/metal/= and =server/http-gateway/= strictly =< 920= LOC).
 
 ** 16.2 Cooperative Metal Ticket Await & Linearizable HTTP 503 Queue Backpressure
 
-- *Cooperative Ticket Await* ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+- *Cooperative Ticket Await* ([[file:../../server/scheduler-core.ss][scheduler-core.ss]]):
   added =await-metal-ticket-coop!= polling =c-kont-metal-ticket-status= with 1 ms cooperative
   =(thread-sleep! 0.001)= while =KONT_TICKET_PENDING= before calling =c-kont-metal-batch-await=,
   eliminating Gambit OS-thread blocking inside C =dispatch_semaphore_wait= during GPU waves.
-- *Linearizable Queue Backpressure* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/main.ss][main.ss]], [[file:../../server/http-gateway/http-json.ss][http-json.ss]],
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+- *Linearizable Queue Backpressure* ([[file:../../server/serve-types.ss][serve-types.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], [[file:../../server/http-json.ss][http-json.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
   added =KONTINUUM_MAX_QUEUE= (default =256=), =KONTINUUM_HTTP_TIMEOUT_S= (default =300=),
   fast-path overload check + mutex-serialized =try-enqueue-request!=, structured HTTP =503 Service Unavailable=
   with =Retry-After: 1=, and =queue_rejected_requests= telemetry in =/metrics= (=max_queue= in =/health=).
-- *Live Adversarial Verification* ([[file:../../t/integration/http/test_backpressure_and_0ulp.py][test_backpressure_and_0ulp.py]],
+- *Live Adversarial Verification* (=test_backpressure_and_0ulp.py=,
   wired into =just verify-tree-serving=):
   - Sub-test A: =kont_metal_verify_0ulp_gemm_q4(256, B)= passes for all aligned and unaligned tail
     batches =B in {1, 7, 8, 16, 31, 32, 64}=.
@@ -758,19 +758,19 @@ every layout):
 
 ** 17.2 Adaptive Cooperative Await, Linearizable Tree Admission Reservation & Lean Theorem 9
 
-- *Adaptive Cooperative Ticket Await* ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+- *Adaptive Cooperative Ticket Await* ([[file:../../server/scheduler-core.ss][scheduler-core.ss]]):
   upgraded =await-metal-ticket-coop!= from fixed 1 ms yield to exponential backoff
   =200 us -> 400 us -> 800 us -> 1 ms=. On =Qwen2.5-0.5B=, short-wave hardware =GpuCov= rose on
   =C1= (=89.8% -> 93.2%=, +3.4 pp), =C3= (=85.4% -> 91.2%=, +5.8 pp), and =C4= (=89.3% -> 90.8%=),
   while =LIVE_32BRANCH_DEDUP_OK= reached =4,582.80 ms= (*=104.7 agg tok/s=*) and staggered result
   cache hit latency dropped to *=0.62 ms=* (*=1,039.9x=* vs cold =645.19 ms=).
-- *Linearizable Tree Admission Budget Reservation* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/main.ss][main.ss]], [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+- *Linearizable Tree Admission Budget Reservation* ([[file:../../server/serve-types.ss][serve-types.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
   added =reserved-queue= (=reserved_queue_slots= in =/metrics=), =try-reserve-tree-admission!=,
   and =release-tree-admission!= under =s.q-mutex= enforcing =queued + reserved <= max_queue= for
   both single requests and multi-branch =POST /v1/tree/generate= & =POST /v1/tree/search=
   (all-or-nothing reservation with exception-safe release).
-- *Live Adversarial Verification* ([[file:../../t/integration/http/test_backpressure_and_0ulp.py][test_backpressure_and_0ulp.py]]):
+- *Live Adversarial Verification* (=test_backpressure_and_0ulp.py=):
   - Sub-test B (24 concurrent single requests, =max_queue=4, max_batch=2=): =ok_200=5=, =rej_503=19=,
     median 503 latency *=2.85 ms=*, max 503 latency *=4.94 ms=* (*101x* lower worst-case latency
     than pre-cooperative =500.71 ms=), =live_cow_slabs = 0=.
@@ -790,18 +790,18 @@ every layout):
 
 ** 18.1 Atomic Reservation-to-Queue Conversion & Queue-Wait Percentiles (=F1=)
 
-- *Zero-Double-Counting Slot Conversion* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]],
-  [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]],
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+- *Zero-Double-Counting Slot Conversion* ([[file:../../server/serve-types.ss][serve-types.ss]],
+  =tree-orchestrator.ss=,
+  =tree-search.ss=,
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
   replaced raw integer tree reservations with typed =tree-budget= handles and
   =enqueue-reserved-request!=, which atomically converts 1 reserved slot into 1 queued slot
   under =s.q-mutex= (=reserved -= 1, queued += 1=, keeping =queued + reserved= strictly invariant
   with zero transient double-counting) and idempotently releases only unused remainder slots on
   tree exit or early cancellation.
-- *Exact Queue-Wait Latency Ring Buffer* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+- *Exact Queue-Wait Latency Ring Buffer* ([[file:../../server/serve-types.ss][serve-types.ss]],
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
   added a bounded 512-sample queue-wait ring buffer recording exact enqueue-to-admission latency
   in microseconds and exposing =queue_wait_samples=, =queue_wait_p50_ms=, =queue_wait_p95_ms=,
   and =queue_wait_p99_ms= in =/metrics=.
@@ -810,7 +810,7 @@ every layout):
   *0 warnings*), verifying exact sum invariance
   =(convertReservedToQueued st).queued + (convertReservedToQueued st).reserved = st.queued + st.reserved=
   and unconditional preservation of =queued + reserved <= maxQueue=.
-- *Live Verification* ([[file:../../t/integration/http/test_backpressure_and_0ulp.py][test_backpressure_and_0ulp.py]]):
+- *Live Verification* (=test_backpressure_and_0ulp.py=):
   - Sub-test B (24-way single-request burst, =max_queue=4=): =ok_200=5=, =rej_503=19=,
     median *=2.38 ms=*, max *=4.70 ms=*, =live_cow_slabs=0=.
   - Sub-test C (8-way 4-branch =/v1/tree/generate= burst, =max_queue=4=): =ok_200=1= (4/4 branches),
@@ -857,17 +857,17 @@ To eliminate multi-tenant Head-of-Line blocking when short interactive agent tur
 queued monolithic completions, we wired a starvation-free PLAS (Program-Level Attained Service /
 SRPT with linear aging: =score = max(0, est_pf + 8 * max_tokens - floor(age_ms / 20))=) admission
 policy (=KONTINUUM_ADMISSION_POLICY=plas|fifo=, default =plas=) directly into
-[[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
-[[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-[[file:../../server/http-gateway/main.ss][main.ss]], and
-[[file:../../server/http-gateway/http-routes.ss][http-routes.ss]] (also upgrading
+[[file:../../server/scheduler-core.ss][scheduler-core.ss]],
+[[file:../../server/serve-types.ss][serve-types.ss]],
+[[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], and
+[[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]] (also upgrading
 =/v1/tree/search= admission reservation from first-round width to exact multi-round
 =max-round-width=).
 
 Measured live on Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, 8 long monoliths
 [=max_tokens=36=, ~240-tok distinct prompts] submitted 60 ms before 8 short interactive turns
 [=max_tokens=6=, ~40-tok distinct prompts]) via
-[[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]]:
+=test_plas_hol_fairness.py=:
 
 | Admission Policy | Short Agent p50 (ms) | Short Agent p95 (ms) | Long Monolith Max (ms) | PLAS Reorders | 16/16 0-ULP Parity | Live Slabs |
 |------------------+----------------------+----------------------+------------------------+---------------+--------------------+------------|
@@ -896,11 +896,11 @@ Measured live on Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, 
 Adding configurable aging (=KONTINUUM_PLAS_AGE_MS=, default =20=) and active-batch fast-lane
 headroom (=KONTINUUM_SHORT_RESERVE_SLOTS=, default =0=; caps un-aged monoliths at
 =max_batch - reserve= while keeping =reserve= open for short interactive turns and fully-aged
-monoliths) in [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-[[file:../../server/http-gateway/main.ss][main.ss]],
-[[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]], and
-[[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], we ran the extended 3-way
-suite [[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]] on
+monoliths) in [[file:../../server/serve-types.ss][serve-types.ss]],
+[[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]],
+[[file:../../server/scheduler-core.ss][scheduler-core.ss]], and
+[[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], we ran the extended 3-way
+suite =test_plas_hol_fairness.py= on
 live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, covering both 16 mixed flat
 requests and 5 mixed 4-branch COW continuation trees = 36 logical completions):
 
@@ -930,10 +930,10 @@ requests and 5 mixed 4-branch COW continuation trees = 36 logical completions):
 
 ** 21.1 Modularization & Shortest-Remaining-Prefill-First (SRPF) Chunk Packing
 
-To keep [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] compact and
+To keep [[file:../../server/scheduler-core.ss][scheduler-core.ss]] compact and
 maintainable (=889 -> 839= LOC, strictly =< 1,000= LOC), we extracted all PLAS scheduling logic
 into a dedicated 103-LOC module
-[[file:../../server/http-gateway/plas-scheduler.ss][plas-scheduler.ss]] exporting
+=plas-scheduler.ss= exporting
 =plas-est-work=, =plas-priority-score=, =order-pending-for-admission=,
 =can-admit-with-fastlane?=, and =order-prefillers-srpf=. We also made the fast-lane work
 threshold runtime-configurable via =KONTINUUM_SHORT_WORK_THRESH= (default =200=, exposed in
@@ -946,7 +946,7 @@ prefill in 1 wave while the remaining =prefill_chunk= budget continues advancing
 
 Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=,
 =prefill_chunk=128=, =plas_age_ms=20=, =short_work_thresh=200=) via
-[[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]]
+=test_plas_hol_fairness.py=
 (52 total logical completions across Sub-tests 1--3; Sub-test 3 uses a deterministic =/metrics=
 saturation barrier waiting until =active_requests >= 9 = max_batch - 3= before releasing the
 6 short agents):
@@ -990,28 +990,28 @@ saturation barrier waiting until =active_requests >= 9 = max_batch - 3= before r
 Moving beyond greedy-only decoding, we landed full production sampling, exact log-probability
 accounting, stop-sequence truncation, and logprob-guided tree search vertically across all engine
 layers:
-- *Metal GPU Sampler* ([[file:../../csrc/metal/kontinuum_shaders_sample.h][kontinuum_shaders_sample.h]],
-  270 LOC; [[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]], 903 LOC):
+- *Metal GPU Sampler* (=kontinuum_shaders_sample.h=,
+  270 LOC; [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], 903 LOC):
   implements =kont_msl_bitset_sample= over full 151,936-vocab logits with fixed-stride deterministic
   tree reductions for exact masked FP32 =log P(tok | prefix)=, bit-exact greedy fast-path (=T = 0=),
   associative/commutative =atomic_uint= 256-bin Top-K/Top-P logit cutoff, and stateless SplitMix64
   counter-based inverse-CDF sampling keyed solely by =(seed, pos)= (zero batch-size or row-slot
   dependence -> *strict 0-ULP batch invariance even when =temperature > 0=*).
-- *C11 Substrate & FFI* ([[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]],
-  [[file:../../csrc/kontinuum_transformer.c][kontinuum_transformer.c]],
+- *C11 Substrate & FFI* ([[file:../../csrc/include/kont_abi.h][kont_abi.h]],
+  [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]],
   [[file:../../csrc/ffi.ss][ffi.ss]]): exposes =kont_batch_push_sampled= and
   =kont_batch_result_logprob= with 100% backwards compatibility for existing greedy callers.
 - *Runtime, OpenAI API & Axis-5 =ContinuationMergeKey=*
-  ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]],
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]): parses =temperature=,
+  ([[file:../../server/serve-types.ss][serve-types.ss]],
+  =merge-contract.ss=,
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]): parses =temperature=,
   =top_p=, =top_k=, =seed=, =stop=, and =logprobs=; trims stop delimiters cleanly with
   =finish_reason="stop"=; enforces exact Axis-5 =(temperature, top_p, top_k, seed, stop)= equality
   in both single-flight coalescing and epoch-guarded result memoization.
 - *Seeded Diverse COW Trees & Logprob-Guided Beam Search*
-  ([[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]],
-  [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]]): auto-derives distinct
+  (=tree-orchestrator.ss=,
+  =tree-search.ss=): auto-derives distinct
   deterministic per-branch seeds when =temperature > 0= (allowing =N= diverse trajectories to share
   100% COW root prefix KV slabs) and upgrades beam/winner scoring from length-only ties to real
   length-normalized GPU log-probability (=avg_logprob - 0.5 * repairs=).
@@ -1019,7 +1019,7 @@ layers:
 ** 22.2 Live Apple M2 Pro Metal Verification (=test_sampling_logprobs_and_stop.py= & 14/14 Gate)
 
 Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=) via
-[[file:../../t/integration/http/test_sampling_logprobs_and_stop.py][test_sampling_logprobs_and_stop.py]]
+=test_sampling_logprobs_and_stop.py=
 and [[file:../../benchmarks/rfc0002-reproduce-all.py][rfc0002-reproduce-all.py]]:
 
 | Verification Sub-Test | Measured Live M2 Pro Metal Result (=Qwen2.5-3B-Instruct Q4_0=) |
@@ -1046,15 +1046,15 @@ To ensure macOS development never couples Kontinuum's serving engine to Apple Me
 Linux CPU, NVIDIA CUDA, and Huawei Ascend CANN/ACL NPU backends a first-class, uniform pluggable
 contract (documented in [[file:../architecture/hardware-backends.org][hardware-backends.org]]),
 we introduced a 3-layer native separation:
-- *Hardware-Agnostic VTable ABI* ([[file:../../csrc/kontinuum_device.h][kontinuum_device.h]], 96 LOC;
-  [[file:../../csrc/kontinuum_device.c][kontinuum_device.c]], 135 LOC): exposes =kont_backend_ops_t=
+- *Hardware-Agnostic VTable ABI* ([[file:../../csrc/include/kont_backend.h][kont_backend.h]], 96 LOC;
+  [[file:../../csrc/core/registry.c][registry.c]], 135 LOC): exposes =kont_backend_ops_t=
   and runtime selection via =KONTINUUM_BACKEND=auto|cuda|ascend|metal|cpu= (auto priority:
   CUDA -> Ascend NPU -> Metal -> portable CPU).
 - *Pluggable Hardware Backends* (=csrc/backends/{cpu,metal,cuda,ascend}/=):
-  [[file:../../csrc/backends/cpu/kontinuum_backend_cpu.c][kontinuum_backend_cpu.c]],
-  [[file:../../csrc/backends/metal/kontinuum_backend_metal.c][kontinuum_backend_metal.c]],
-  [[file:../../csrc/backends/cuda/kontinuum_backend_cuda.c][kontinuum_backend_cuda.c]], and
-  [[file:../../csrc/backends/ascend/kontinuum_backend_ascend.c][kontinuum_backend_ascend.c]].
+  [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]],
+  [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]],
+  [[file:../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]], and
+  [[file:../../csrc/backends/ascend/ascend_backend.c][ascend_backend.c]].
   Verified under strict non-Metal portable C11 (=cc -O3 -std=c11 -Wall -Wextra -Werror -fsyntax-only=
   without =-DKONT_ENABLE_METAL= or =-DKONT_ENABLE_ACCELERATE= -> =PORTABLE_NON_METAL_C11_ZERO_WARNINGS_OK=).
 - *Zero Metal Coupling in =server/http-gateway/=* (=ZERO_METAL_COUPLING_IN_GATEWAY_OK=): replaced
@@ -1063,9 +1063,9 @@ we introduced a 3-layer native separation:
 
 ** 23.2 Two-Tier HBM<->Host DRAM KV Offload/Restore, Post-Decode Pinning & SSE Holdback Stop
 
-- *C11 Two-Tier Offload/Restore* ([[file:../../csrc/kontinuum_arena.c][kontinuum_arena.c]], 593 LOC;
-  [[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]], 475 LOC;
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]], 846 LOC):
+- *C11 Two-Tier Offload/Restore* ([[file:../../csrc/core/arena.c][arena.c]], 593 LOC;
+  =merge-contract.ss=, 475 LOC;
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]], 846 LOC):
   implements =kont_seq_offload_to_dram= / =kont_seq_restore_from_dram= / =kont_offload_seq_destroy=
   with atomic =dram_live_blocks=, =offloaded_blocks=, and =restored_blocks= accounting. Under HBM
   arena pressure, oldest idle pinned sessions offload transparently to Host DRAM (releasing both
@@ -1078,7 +1078,7 @@ we introduced a 3-layer native separation:
 
 Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=,
 deliberately tight =KONTINUUM_ARENA_BLOCKS=64=) via
-[[file:../../t/integration/http/test_kv_offload_and_multiturn_sse.py][test_kv_offload_and_multiturn_sse.py]]:
+=test_kv_offload_and_multiturn_sse.py=:
 
 | Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=, =arena_blocks=64=) |
 |-----------------------+----------------------------------------------------------------------|
@@ -1101,8 +1101,8 @@ deliberately tight =KONTINUUM_ARENA_BLOCKS=64=) via
 Closing the offline-compiler vs. online-serving split without adding a single new HTTP route,
 we wired real byte-level finite-automaton constrained decoding across C11, =compiler/contract-decoder=,
 and =server/http-gateway=:
-- *Portable C11 Byte-Level DFA Engine* ([[file:../../csrc/kontinuum_dfa.h][kontinuum_dfa.h]], 65 LOC;
-  [[file:../../csrc/kontinuum_dfa.c][kontinuum_dfa.c]], 207 LOC):
+- *Portable C11 Byte-Level DFA Engine* ([[file:../../csrc/include/kont_dfa.h][kont_dfa.h]], 65 LOC;
+  [[file:../../csrc/core/dfa.c][dfa.c]], 207 LOC):
   zero Metal/Accelerate dependency (passes strict non-Metal =cc -O3 -std=c11 -Wall -Wextra -Werror -fsyntax-only=
   across all 14 portable C11 substrate files -> =PORTABLE_NON_METAL_C11_14FILES_ZERO_WARNINGS_OK=).
   Computes and lazily caches per-state 151,936-token =kont_bitset_t= masks with byte-0 fast reject,
@@ -1116,10 +1116,10 @@ and =server/http-gateway=:
   canonical sorted-key schema representation in =server-state.dfa-cache= (64-entry bounded cap,
   with safe per-request ownership fallback beyond cap).
 - *Serving Hot-Path, Rollback Synchronization & Axis-5 MergeKey Isolation*:
-  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], and
-  [[file:../../server/http-gateway/main.ss][main.ss]] bind =response_format= on standard
+  [[file:../../server/serve-types.ss][serve-types.ss]],
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], and
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]] bind =response_format= on standard
   =/v1/completions= & =/v1/chat/completions= (returning clean HTTP =400= on malformed schemas/regexes),
   include canonical =rf-spec.key= in Axis-5 =sample-cfg-merge-key=, synchronize =r.dfa-state=
   across =save-clause-checkpoint!= / =trigger-plan-rollback!=, and preserve
@@ -1128,7 +1128,7 @@ and =server/http-gateway=:
 ** 24.2 Live Metal Verification (=test_dfa_structured_outputs.py=), Lean Theorem 16 & 16/16 Gate
 
 Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
-[[file:../../t/integration/http/test_dfa_structured_outputs.py][test_dfa_structured_outputs.py]]:
+=test_dfa_structured_outputs.py=:
 
 | Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
 |-----------------------+---------------------------------------------------|
@@ -1154,7 +1154,7 @@ Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
 
 ** 25.1 Closing the Offline-Compiler vs. Online-Server Split (ZERO New =/v1/*= Endpoints)
 
-Eliminating the last ad-hoc heuristic in [[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]],
+Eliminating the last ad-hoc heuristic in =joint-scheduler.ss=,
 we compiled [[file:../../kernel/tile-schedule/funcs.ss][kernel/tile-schedule/funcs.ss]]
 (=evaluate-layout-trace=, mirroring =ContinuationSchedule.lean= / =OnlineContinuationSchedule.lean=)
 and a new hardware-agnostic online solver module
@@ -1164,7 +1164,7 @@ zero =:clan/poo= / zero Metal dependency) directly into =kontinuum-serve=:
   (=metal= / =cuda= / =ascend= -> =pack_group_width=8=; portable =cpu= -> =pack_group_width=4=)
   and budget-validated =prefill_chunk= from the active =kont_exec_*= device backend.
 - *Per-Cut Online Joint Solver (=solve-online-cut-plan=)*: invoked live at every clause cut inside
-  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] (=save-clause-checkpoint!=),
+  [[file:../../server/scheduler-core.ss][scheduler-core.ss]] (=save-clause-checkpoint!=),
   evaluating =('keep, 'replay) x ('serial, 'adaptive-best)= via =evaluate-layout-trace= using
   live measured GPU prefill/decode telemetry (=live_prefill_us_per_tok=, =live_decode_us_per_wave=),
   live KV slab residency, active branch width, and async in-flight orphan slots.
@@ -1177,7 +1177,7 @@ zero =:clan/poo= / zero Metal dependency) directly into =kontinuum-serve=:
 ** 25.2 Live Metal Verification (=test_tile_schedule_online_solver.py=), Lean Theorem 17 & 17/17 Gate
 
 Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
-[[file:../../t/integration/http/test_tile_schedule_online_solver.py][test_tile_schedule_online_solver.py]]:
+=test_tile_schedule_online_solver.py=:
 
 | Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
 |-----------------------+---------------------------------------------------|
@@ -1198,7 +1198,7 @@ Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
 
 ** 26.1 Full Portable C11 =Q4_0 / F16 / F32= Execution Backend (ZERO Metal / Accelerate Dependencies)
 
-Upgraded [[file:../../csrc/backends/cpu/kontinuum_backend_cpu.c][kontinuum_backend_cpu.c]] (742 LOC)
+Upgraded [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] (742 LOC)
 from an F32-only wrapper into a complete, 100% portable C11 + POSIX =pthread= inference backend
 capable of running real HuggingFace =Q4_0= / =F16= / =F32= models identically on Linux and macOS:
 - *Persistent Row-Parallel =pthread= Worker Pool (up to 8 threads)*: fixed left-to-right block-by-block
@@ -1217,7 +1217,7 @@ capable of running real HuggingFace =Q4_0= / =F16= / =F32= models identically on
 ** 26.2 Live End-to-End =KONTINUUM_BACKEND=cpu= & Cross-Backend Parity Verification (=test_cpu_backend_q4_and_parity.py=)
 
 Measured on real HuggingFace =Qwen2.5-0.5B-Instruct Q4_0= weights via
-[[file:../../t/integration/http/test_cpu_backend_q4_and_parity.py][test_cpu_backend_q4_and_parity.py]]:
+=test_cpu_backend_q4_and_parity.py=:
 
 | Verification Sub-Test | Measured Live Result (=Qwen2.5-0.5B-Instruct Q4_0=) |
 |-----------------------+-----------------------------------------------------|
@@ -1248,9 +1248,9 @@ adding a single new HTTP route or touching =csrc/=:
   (=const= single-tool schema for forced calls, =anyOf= union schema across all declared tools
   for =required=), guarantees 100% declared tool-name membership and strict JSON Schema argument
   validity, and extracts standard OpenAI =message.tool_calls= with =finish_reason="tool_calls"=.
-- *Canonical Multi-Turn ChatML Formatting* ([[file:../../server/http-gateway/http-json.ss][http-json.ss]], 311 LOC;
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], 571 LOC;
-  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]], 752 LOC):
+- *Canonical Multi-Turn ChatML Formatting* ([[file:../../server/http-json.ss][http-json.ss]], 311 LOC;
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], 571 LOC;
+  [[file:../../server/serve-types.ss][serve-types.ss]], 752 LOC):
   keeps the rendered tools system-prompt block invariant across =tool_choice= transitions
   (Turn 0 =required=/forced -> Turn 1 =none=/=auto= with =assistant.tool_calls= + =role="tool"=
   responses) so multi-turn agentic tool loops automatically achieve zero-copy COW KV prefix reuse
@@ -1259,7 +1259,7 @@ adding a single new HTTP route or touching =csrc/=:
 ** 27.2 Live Metal Verification (=test_openai_tool_calling_dfa.py=), Lean Theorem 19 & 19/19 Gate
 
 Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
-[[file:../../t/integration/http/test_openai_tool_calling_dfa.py][test_openai_tool_calling_dfa.py]]:
+=test_openai_tool_calling_dfa.py=:
 
 | Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
 |-----------------------+---------------------------------------------------|
@@ -1296,8 +1296,8 @@ existing compiler and gateway modules with zero new HTTP routes and zero C subst
   sorted-key =canonical-json-string= to guarantee byte-for-byte streaming/non-streaming parity and
   stable multi-turn COW prefix hashing.
 - *Zero-Leak OpenAI Streaming SSE =delta.tool_calls= & Multi-Call History Formatting*
-  ([[file:../../server/http-gateway/http-json.ss][http-json.ss]], 385 LOC;
-  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], 606 LOC):
+  ([[file:../../server/http-json.ss][http-json.ss]], 385 LOC;
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]], 606 LOC):
   added =write-sse-tool-call-deltas!= emitting standard OpenAI header + incremental 24-byte
   =function.arguments= chunks + =finish_reason="tool_calls"= with zero raw JSON leakage into
   =delta.content=, and updated =format-chat-prompt= to serialize multi-element =assistant.tool_calls=

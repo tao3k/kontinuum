@@ -6,10 +6,11 @@
 ;;; (`server/online-cut-policy.ss`, bridging `kernel/tile-schedule/online-solver.ss`
 ;;; — Lean 4 Theorems 17-19 — directly into PR #1's SMP serving scheduler).
 ;;;
-;;; Strictly ZERO `:clan/poo`, ZERO `Any` types, and ZERO Metal coupling.
+;;; Typed AOT policy module: ZERO `Any` types and ZERO Metal coupling.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -174,13 +175,13 @@
                               s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
                             (push-lp (fx+ j 1))))
                         ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
-                        (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 0)))
+                        (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
                           (if (not ticket)
                             (begin
                               (c-kont-seq-release-all new-seq)
                               (set! r.seq #f)
                               #f)
-                            (let ((ran (c-kont-engine-batch-await s.engine ticket s.bctx-pf)))
+                            (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
                               (if (fx= ran take)
                                 (step-lp (fx+ pos take))
                                 (begin

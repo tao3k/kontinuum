@@ -1,0 +1,207 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Production `kontinuum-serve` Live Open-Cadence Self-Evolution, Physical
+;;; KV-DRAM Lane Actuator & Ensemble mTLS Federated Bootstrap
+;;; (`server/cadence-evolution-bootstrap.ss`, ADR-0074 Phase 30).
+;;;
+;;; Unifies on EVERY running `kontinuum-serve` instance (dense OR MoE):
+;;;   1. Lock-free `wave-meter` receiving every decode wave from `scheduler-core.ss`
+;;;      via `register-live-wave-observer!`.
+;;;   2. Autonomous `self-evolution` stage (`make-controller-evolution-stage`) with
+;;;      optional cross-restart fail-closed JSON lineage recovery
+;;;      (`KONTINUUM_EVOLUTION_LINEAGE_PATH`).
+;;;   3. Open `host-lane-actuators` stage (`make-host-lane-actuator-stage`) wired
+;;;      to live C11 KV Arena (`make-kv-dram-lane-actuator`) scaling DRAM KV block
+;;;      caps dynamically from evolved `'kv-paged` weights & host-safe headroom.
+;;;   4. Optional encrypted mTLS federated strategy shadow-eval + gossip stage
+;;;      when a `serve-ensemble-handle` is active (`attach-ensemble-federated-evolution!`).
+;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
+
+(import (only-in :clan/poo/object .o .@ .mix)
+        :std/time/time
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
+        :tao3k/kontinuum/runtime/residency/lane-actuators
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/self-spec-core
+        :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
+
+(export default-live-server-lane-weights
+        compute-dynamic-host-reserve-bytes
+        build-live-server-cadence-orchestrator
+        start-live-server-cadence-evolution!
+        live-server-evolution-controller
+        shutdown-live-server-cadence-evolution!)
+
+;; Open baseline 5-lane allocation including physical `'kv-paged` lane (sums to 100).
+(def default-live-server-lane-weights
+  '((amx-pretrans   . 35)
+    (spec-tree      . 15)
+    (cow-prefix     . 20)
+    (lookahead-ring . 10)
+    (kv-paged       . 20)))
+
+(def *live-server-evo-ctrl* (box #f))
+
+(def (live-server-evolution-controller)
+  (unbox *live-server-evo-ctrl*))
+
+(def (%env-pos-int (name : :string) (fallback : :integer)) => :integer
+  (let* ((s (getenv name #f))
+         (n (and (string? s) (string->number s))))
+    (if (and (integer? n) (exact? n) (> n 0))
+      (:- n :integer)
+      fallback)))
+
+;; Hardware-derived default host reserve (15% of live detected unified RAM,
+;; or explicit `KONTINUUM_HOST_RESERVE_MB` override — ZERO hardcoded GiB floor!).
+(def (compute-dynamic-host-reserve-bytes (override-mb : :integer := 0)) => :integer
+  (let* ((env-mb (if (> override-mb 0)
+                   override-mb
+                   (%env-pos-int "KONTINUUM_HOST_RESERVE_MB" 0)))
+         (mib    1048576))
+    (if (> env-mb 0)
+      (* env-mb mib)
+      (let* ((ram-mb (:- (c-kont-hw-ram-mb) :integer))
+             (eff-mb (if (> ram-mb 0) ram-mb 4096))
+             (min-b  (* 256 mib))
+             (pct-b  (quotient (* eff-mb mib 15) 100)))
+        (if (> pct-b min-b) pct-b min-b)))))
+
+;; Construct an autonomous, zero-hardcode `CadenceOrchestratorProto.` +
+;; `self-evolution-controller` bound to a live `server-state` (or explicit arena
+;; + probes for isolated multi-instance tests). Returns `(values orch ctrl)`.
+(def (build-live-server-cadence-orchestrator
+       (st : server-state)
+       (ens-hdl #f)
+       cadence-waves:    (cadence-waves #f)
+       actuator-every:   (actuator-every 1)
+       lineage-path:     (lineage-path #f)
+       reserve-bytes:    (reserve-bytes #f)
+       kv-min-blocks:    (kv-min-blocks #f)
+       kv-max-blocks:    (kv-max-blocks #f)
+       radix-bytes-per-entry: (radix-bytes-per-entry #f)
+       radix-min-entries:     (radix-min-entries 0)
+       radix-max-entries:     (radix-max-entries 256)
+       spec-bytes-per-token:  (spec-bytes-per-token #f)
+       spec-min-window:       (spec-min-window 1)
+       spec-max-window:       (spec-max-window 15)
+       on-spec-window-update!: (on-spec-window-update! #f)
+       probe-fn:         (probe-fn #f)
+       usable-bytes-fn:  (usable-bytes-fn #f)
+       floor-bytes-fn:   (floor-bytes-fn #f)
+       mutators:         (mutators default-evolution-mutators)
+       guards:           (guards '())
+       extra-actuators:  (extra-actuators '())
+       peer-dids:        (peer-dids '())
+       epoch-fn:         (epoch-fn #f)
+       gossip-every:     (gossip-every 1)
+       wire-metrics?:    (wire-metrics? #f))
+  (using (s st :- server-state)
+    (let* ((mib          1048576)
+           (min-res      (if (and (integer? reserve-bytes) (> reserve-bytes 0))
+                           (:- reserve-bytes :integer)
+                           (compute-dynamic-host-reserve-bytes)))
+           (eff-cad      (if (and (fixnum? cadence-waves) (fx> cadence-waves 0))
+                           cadence-waves
+                           (:- (%env-pos-int "KONTINUUM_EVOLUTION_CADENCE_WAVES" 8) :fixnum)))
+           (eff-lin      (or lineage-path
+                             (let ((p (getenv "KONTINUUM_EVOLUTION_LINEAGE_PATH" #f)))
+                               (and (string? p) (fx> (string-length p) 0) p))))
+           (eff-min-blk  (if (and (integer? kv-min-blocks) (> kv-min-blocks 0))
+                           (:- kv-min-blocks :integer)
+                           (%env-pos-int "KONTINUUM_KV_DRAM_LANE_MIN_BLOCKS" 4)))
+           (eff-max-blk  (if (and (integer? kv-max-blocks) (> kv-max-blocks 0))
+                           (:- kv-max-blocks :integer)
+                           (%env-pos-int "KONTINUUM_KV_DRAM_LANE_MAX_BLOCKS"
+                                         (max 64 (* 4 s.arena-blocks)))))
+           (eff-radix-bpe (if (and (integer? radix-bytes-per-entry) (> radix-bytes-per-entry 0))
+                            (:- radix-bytes-per-entry :integer)
+                            (max 4096 (* 4 s.bytes-per-block))))
+           (eff-spec-bpt  (if (and (integer? spec-bytes-per-token) (> spec-bytes-per-token 0))
+                            (:- spec-bytes-per-token :integer)
+                            (max 4096 (* 2 s.bytes-per-block))))
+           (eff-spec-cb   (or on-spec-window-update!
+                              (lambda ((w : :fixnum))
+                                (unless (string=? (self-spec-mode) "off")
+                                  (set-self-spec-window-cap! w)))))
+           (eff-usable   (or usable-bytes-fn
+                             (lambda ()
+                               (let ((bmb (memory-governor-budget-mb)))
+                                 (if (fx> bmb 0)
+                                   (* bmb mib)
+                                   (* (max 1024 (:- (c-kont-hw-ram-mb) :integer)) mib))))))
+           (eff-floor    (or floor-bytes-fn
+                             (lambda ()
+                               (+ (* (c-kont-process-rss-kb) 1024)
+                                  (if s.engine
+                                    (* (c-kont-engine-mmap-resident-kb s.engine) 1024)
+                                    0)))))
+           (eff-epoch    (or epoch-fn
+                             (lambda () (inexact->exact (floor (current-time-seconds))))))
+           (active-lw-b  (box default-live-server-lane-weights))
+           (active-res-b (box min-res))
+           (init-strat   (.mix (.o name: 'live-server-baseline
+                                   lane-weights: default-live-server-lane-weights
+                                   cooldown-epochs: 2
+                                   host-reserve-bytes: min-res
+                                   predicted-host-avail-bytes: (max min-res (eff-usable)))
+                               OverclockStrategyCandidate.))
+           (ctrl         (new-self-evolution-controller init-strat min-res 1 mutators guards))
+           (apply-fn!    (lambda (strat)
+                           (let ((nr (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
+                                 (lw (strategy-lane-weights strat)))
+                             (set-box! active-res-b nr)
+                             (when (pair? lw) (set-box! active-lw-b lw))
+                             (hash ("applied_name"       (:- (.@ strat name) :symbol))
+                                   ("host_reserve_bytes" nr)
+                                   ("lane_weights"       lw)))))
+           (wm-stage     (make-wave-meter-stage 'wave-meter))
+           (evo-stage    (make-controller-evolution-stage
+                           ctrl (:- (.@ wm-stage meter) wave-window-meter)
+                           apply-fn! eff-cad eff-lin probe-fn #f
+                           (lambda () s.linear-0ulp?) 'self-evolution))
+           (kv-act       (make-kv-dram-lane-actuator
+                           s.arena s.bytes-per-block eff-min-blk eff-max-blk 'kv-paged))
+           (radix-act    (make-cow-prefix-radix-actuator
+                           s.radix eff-radix-bpe radix-min-entries radix-max-entries 'cow-prefix))
+           (spec-act     (make-spec-tree-budget-actuator
+                           eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
+           (act-stage    (make-host-lane-actuator-stage
+                           (append (list kv-act radix-act spec-act) extra-actuators)
+                           eff-usable eff-floor
+                           (lambda () (unbox active-lw-b))
+                           (lambda () (unbox active-res-b))
+                           probe-fn actuator-every 'host-lane-actuators))
+           (orch         (make-cadence-orchestrator
+                           #f (list wm-stage evo-stage act-stage) wire-metrics?)))
+      (when (serve-ensemble-handle? ens-hdl)
+        (attach-ensemble-federated-evolution!
+          ens-hdl ctrl orch peer-dids eff-epoch gossip-every))
+      (values orch ctrl))))
+
+;; Production `bin/kontinuum-serve.ss` startup hook: installs live wave-meter +
+;; self-evolution + KV DRAM physical lane actuator + optional mTLS federation,
+;; and binds `register-live-wave-observer!` + `/metrics` atomically.
+(def (start-live-server-cadence-evolution! (st : server-state) (ens-hdl #f))
+  (if (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
+    #f
+    (let-values (((orch ctrl)
+                  (build-live-server-cadence-orchestrator st ens-hdl wire-metrics?: #t)))
+      (set-box! *live-server-evo-ctrl* ctrl)
+      (install-live-cadence-orchestrator! orch register-live-wave-observer!)
+      orch)))
+
+;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
+(def (shutdown-live-server-cadence-evolution!) => :void
+  (set-box! *live-server-evo-ctrl* #f)
+  (shutdown-live-cadence-orchestrator!)
+  (void))

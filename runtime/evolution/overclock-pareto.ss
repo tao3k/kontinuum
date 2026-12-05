@@ -1,0 +1,190 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Standalone Evolution Pareto Overclock Strategy Evaluator
+;;; (`runtime/evolution/overclock-pareto.ss`).
+;;;
+;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO C11 dependency):
+;;;   - Evaluates native `:clan/poo/object` overclock strategy prototypes along
+;;;     the `(throughput, host_safety_margin)` Pareto frontier.
+;;;   - Open N-lane headroom budget model (`lane-weights:` alist of
+;;;     `((lane-id . pct) ...)` for ANY `N >= 1` named lanes, Lean 4 Theorem 29),
+;;;     with zero hardcoded lane count limits.
+;;;   - Rejects fail-closed any candidate violating `0-ULP` custody, N-lane sum
+;;;     `<= 100%`, or workstation `min-host-reserve-bytes`, rolling back safely
+;;;     to the incumbent strategy when no safe candidate dominates.
+
+(import (only-in :clan/poo/object .def .@))
+
+(export (struct-out evolution-pareto-decision)
+        OverclockStrategyCandidate.
+        strategy-lane-weights
+        lane-weights-valid?
+        normalize-named-lane-weights
+        adjust-named-lane-weight
+        evolve-overclock-strategy)
+
+(defstruct evolution-pareto-decision
+  ((promoted?       : :boolean)
+   (selected-name   : :symbol)
+   selected-strategy
+   (rejected-unsafe : :fixnum)
+   (pareto-count    : :fixnum)
+   (reason          : :symbol))
+  final: #t
+  id: tao3k/kontinuum#evolution-pareto-decision)
+
+(.def (OverclockStrategyCandidate. @ [])
+  name: 'baseline
+  ;; Open N-lane alist `((lane-id . pct) ...)` — takes precedence when non-#f.
+  ;; Any number of named lanes (`2`, `4`, `6`, `N`) may be declared here.
+  lane-weights: #f
+  amx-pretrans-pct: 45
+  spec-tree-pct: 20
+  cow-prefix-pct: 25
+  lookahead-ring-pct: 10
+  cooldown-epochs: 2
+  host-reserve-bytes: (* 4 1024 1048576)
+  predicted-tok-s: 100
+  predicted-host-avail-bytes: (* 8 1024 1048576)
+  ulp0-clean?: #t)
+
+;; Extract canonical N-lane alist `((lane-id . pct) ...)` from any strategy prototype.
+(def (strategy-lane-weights cand) => :list
+  (let ((lw (.@ cand lane-weights)))
+    (if (and (pair? lw) (pair? (car lw)))
+      (:- lw :list)
+      (list (cons 'amx-pretrans   (:- (.@ cand amx-pretrans-pct) :fixnum))
+            (cons 'spec-tree      (:- (.@ cand spec-tree-pct) :fixnum))
+            (cons 'cow-prefix     (:- (.@ cand cow-prefix-pct) :fixnum))
+            (cons 'lookahead-ring (:- (.@ cand lookahead-ring-pct) :fixnum))))))
+
+;; Verify Lean 4 Theorem 29 precondition: non-empty N-lane alist with every
+;; weight `>= 0` and total sum `<= 100`.
+(def (lane-weights-valid? lw) => :boolean
+  (if (not (pair? lw))
+    #f
+    (let ((ok?
+           (let lp ((xs lw) (sum 0))
+             (if (null? xs)
+               (<= sum 100)
+               (let ((e (car xs)))
+                 (if (and (pair? e) (symbol? (car e)) (integer? (cdr e)) (>= (cdr e) 0))
+                   (lp (cdr xs) (+ sum (:- (cdr e) :integer)))
+                   #f))))))
+      (if ok? #t #f))))
+
+;; Normalize ANY `N >= 1` named lane scores into integer percentages summing to 100,
+;; preserving a safe per-lane floor `min(min-floor, floor(100 / N))` (Lean 4 Theorem 29).
+(def (normalize-named-lane-weights (scores-alist : :list) (min-floor : :fixnum := 5)) => :list
+  (if (null? scores-alist)
+    '()
+    (let* ((n     (length scores-alist))
+           (cap-b (quotient 100 n))
+           (base  (if (fx< min-floor cap-b)
+                    (if (fx> min-floor 0) min-floor 0)
+                    cap-b))
+           (dist  (- 100 (* n base)))
+           (clean (map (lambda (e)
+                         (let ((v (cdr e)))
+                           (cons (car e) (if (and (integer? v) (> v 0)) v 0))))
+                       scores-alist))
+           (tot   (let lp ((xs clean) (s 0))
+                    (if (null? xs) s (lp (cdr xs) (+ s (cdr (car xs))))))))
+      (if (<= tot 0)
+        (let* ((eq-d (quotient dist n))
+               (rem  (- dist (* n eq-d))))
+          (:- (let lp ((xs clean) (first? #t) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (lp (cdr xs) #f
+                      (cons (cons (car (car xs))
+                                  (+ base eq-d (if first? rem 0)))
+                            acc))))
+              :list))
+        (let* ((raw-d (map (lambda (e) (cons (car e) (quotient (* (cdr e) dist) tot))) clean))
+               (d-sum (let lp ((xs raw-d) (s 0))
+                        (if (null? xs) s (lp (cdr xs) (+ s (cdr (car xs)))))))
+               (rem   (- dist d-sum)))
+          (:- (let lp ((xs raw-d) (first? #t) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (lp (cdr xs) #f
+                      (cons (cons (car (car xs))
+                                  (+ base (cdr (car xs)) (if first? rem 0)))
+                            acc))))
+              :list))))))
+
+;; Adjust a single named lane by `delta` (clamped `>= 0`) and re-normalize N lanes to 100%.
+(def (adjust-named-lane-weight (lw : :list) (lane-id : :symbol) (delta : :fixnum)
+                               (min-floor : :fixnum := 5))
+  => :list
+  (let* ((found? #f)
+         (updated
+          (map (lambda (e)
+                 (if (eq? (car e) lane-id)
+                   (begin
+                     (set! found? #t)
+                     (let ((nv (+ (cdr e) delta)))
+                       (cons (car e) (if (> nv 0) nv 0))))
+                   e))
+               lw))
+         (with-new (if found?
+                     updated
+                     (append updated (list (cons lane-id (if (> delta 0) delta 0)))))))
+    (normalize-named-lane-weights with-new min-floor)))
+
+(def (%candidate-safe? cand (min-host-reserve : :integer)) => :boolean
+  (let ((lw (strategy-lane-weights cand))
+        (ha (:- (.@ cand predicted-host-avail-bytes) :integer))
+        (ok (:- (.@ cand ulp0-clean?) :boolean)))
+    (and ok
+         (lane-weights-valid? lw)
+         (>= ha min-host-reserve))))
+
+(def (%pareto-dominates? a b) => :boolean
+  (let ((ta (:- (.@ a predicted-tok-s) :integer))
+        (tb (:- (.@ b predicted-tok-s) :integer))
+        (ha (:- (.@ a predicted-host-avail-bytes) :integer))
+        (hb (:- (.@ b predicted-host-avail-bytes) :integer)))
+    (and (>= ta tb) (>= ha hb) (or (> ta tb) (> ha hb)))))
+
+(def (evolve-overclock-strategy current-strat
+                                (candidates : :list)
+                                (min-host-reserve-bytes : :integer))
+  => evolution-pareto-decision
+  (let* ((safe   '())
+         (unsafe 0))
+    (for-each
+      (lambda (c)
+        (if (%candidate-safe? c min-host-reserve-bytes)
+          (set! safe (cons c safe))
+          (set! unsafe (fx+ unsafe 1))))
+      candidates)
+    (if (null? safe)
+      (make-evolution-pareto-decision
+        #f (:- (.@ current-strat name) :symbol) current-strat unsafe 0 'fail-closed-rollback)
+      (let* ((front
+              (filter
+                (lambda (c)
+                  (not (ormap (lambda (other) (and (not (eq? other c)) (%pareto-dominates? other c)))
+                              safe)))
+                safe))
+             (best
+              (let lp ((xs (cdr front)) (cur (car front)))
+                (if (null? xs)
+                  cur
+                  (let ((nx (car xs)))
+                    (if (> (:- (.@ nx predicted-tok-s) :integer)
+                           (:- (.@ cur predicted-tok-s) :integer))
+                      (lp (cdr xs) nx)
+                      (lp (cdr xs) cur))))))
+             (cur-tok (:- (.@ current-strat predicted-tok-s) :integer))
+             (bst-tok (:- (.@ best predicted-tok-s) :integer))
+             (cur-safe? (%candidate-safe? current-strat min-host-reserve-bytes)))
+        (if (or (not cur-safe?) (> bst-tok cur-tok))
+          (make-evolution-pareto-decision
+            #t (:- (.@ best name) :symbol) best unsafe (length front) 'pareto-promoted)
+          (make-evolution-pareto-decision
+            #f (:- (.@ current-strat name) :symbol) current-strat unsafe (length front) 'keep-incumbent))))))

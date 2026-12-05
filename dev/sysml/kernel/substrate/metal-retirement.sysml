@@ -28,6 +28,26 @@ package MetalRetirement {
             HeadEvidence::pending else if status == CommandObservation::failed ? HeadEvidence::hasFailure else
             if status == CommandObservation::succeeded and hostReadable ? HeadEvidence::hasResult else HeadEvidence::pending
     }
+    calc def AcquireFirstReadResult {
+        doc /* The queue owner samples the original command and destination.
+           A failed row publishes a typed error. Only a successful row needs
+           an acquired word from the original effect and backing generation. */
+        in creditReserved : Boolean; in exactEntry : Boolean; in item bound : ReceiptRow; in item observed : ReceiptRow;
+        in status : CommandObservation; in sameReadAndGeneration : Boolean;
+        in destinationGen : Integer; in observedGen : Integer; in readable : Boolean;
+        return : HeadEvidence;
+        if not exactEntry or not SealReceipt(creditReserved,bound,observed,status) ? HeadEvidence::pending else
+          ObserveOriginalHead(bound.command,observed.command,destinationGen,
+            if status==CommandObservation::failed ? destinationGen else observedGen,
+            true,status,readable and sameReadAndGeneration)
+    }
+    calc def CanReleaseReadResult {
+        doc /* The result cell has its own lifetime across physical slot reuse.
+           The native drain and the stable home adoption refer to this exact cell. */
+        in evidence : HeadEvidence; in exactDrained : Boolean; in exactAdopted : Boolean;
+        return : Boolean;
+        evidence!=HeadEvidence::pending and exactDrained and exactAdopted
+    }
     item def QueuePredecessor {
         doc /* One irrevocable physical position in the queue owner's reserved chain. Several context-local ticket namespaces may share that queue. The bracket surrounds the actual commit. Elapsed bounds start at max(commit, physical predecessor finish) and cover dispatch, stalls and all admitted outcomes. */
         attribute physicalQueue : Integer; attribute position : Integer;
@@ -198,4 +218,109 @@ package MetalRetirement {
     item pendingVerification : VerificationTicket[0..*];
     dependency retireMatchesOriginalCommand from RetireGpuFence to AcceptMetalRetirement;
     dependency deviceRetirementUsesGuard from RetireGpuFence to MayReleaseDeviceKv;
+
+    calc def MayShareDirectoryPin {
+        doc /* One command fence can own one hold on the same qualified
+           read-only backing. Rows keep separate outputs, masks and tails. */
+        in item a : MetalSubmissionKey; in item b : MetalSubmissionKey;
+        in sameVersionedBacking : Boolean; in immutableRead : Boolean; return : Boolean;
+        sameVersionedBacking and immutableRead and SameMetalSubmission(
+            a.queueInstance,a.slotId,a.submitEpoch,b.queueInstance,b.slotId,b.submitEpoch)
+    }
+    item def SegmentedPageBinding {
+        doc /* Sealed at submit. The resident directory and all row-version records and
+           reachable mappings stay addressable at these device offsets until the original fence. */
+        item original : MetalSubmissionKey;
+        attribute directoryOffset : Integer;
+        attribute prefixBlocks : Integer;
+        attribute packedRowHandles : Integer[1..*] ordered; /* Logical order oracle. */
+        attribute templateOffset : Integer[0..1];
+        attribute changedOrdinal : Integer[0..1]; attribute replacementRow : Integer[0..1];
+    }
+    calc def MayBindSegmentedTable {
+        doc /* Residency includes initialization ordered before device reads. Every selected
+           scatter, attention and flash variant must use the same checked address function. */
+        in sameQualifiedDirectory : Boolean; in residentVisible : Boolean; in sealedOrdinalBindings : Boolean;
+        in reachableStorageHeld : Boolean; in compatibleKernels : Boolean; return : Boolean;
+        sameQualifiedDirectory and residentVisible and sealedOrdinalBindings and reachableStorageHeld and compatibleKernels
+    }
+    calc def MayPatchPackedOrder {
+        in originalOrderGeneration : Integer; in requestedOrderGeneration : Integer;
+        in uniqueIncarnations : Boolean; in completeEditCoverage : Boolean;
+        in changedOrdinals : Integer; return : Boolean;
+        originalOrderGeneration >= 0 and originalOrderGeneration == requestedOrderGeneration and
+          uniqueIncarnations and completeEditCoverage and changedOrdinals >= 0 and changedOrdinals <= 1
+    }
+    calc def FrozenOrdinalHandle {
+        doc /* The packed variant binds an immutable order template and a certified edit to at most
+           one ordinal. A new packing or incomplete edit coverage uses the explicit ordinal vector. */
+        in indexInCommand : Integer; in rowCount : Integer; in oldHandle : Integer;
+        in changedOrdinal : Integer; in newHandle : Integer; in certifiedOrder : Boolean;
+        return : Integer;
+        if not certifiedOrder or indexInCommand < 0 or indexInCommand >= rowCount or changedOrdinal < -1 or
+          changedOrdinal >= rowCount ? -1 else if indexInCommand == changedOrdinal ? newHandle else oldHandle
+    }
+    item def PackedRowReplacement {
+        attribute ordinal : Integer; attribute immutableRowHandle : Integer;
+    }
+    item def TwoEditCommandBinding {
+        doc /* Capability distinct from the one-exception ABI. Retain the template and selected
+           versions for the original ticket. The packed owner supplies a sealed root revision. */
+        item templateBinding : SegmentedPageBinding;
+        item replacements : PackedRowReplacement[0..2] ordered;
+    }
+    calc def TwoEditHandle {
+        in ordinal : Integer; in size : Integer; in baseHandle : Integer;
+        in i : Integer; in atI : Integer; in j : Integer; in atJ : Integer; return : Integer;
+        if ordinal < 0 or ordinal >= size or i < 0 or i >= size or j < 0 or j >= size or i == j ? -1
+        else if ordinal == i ? atI else if ordinal == j ? atJ else baseHandle
+    }
+    calc def MayRetireSegmentedBinding {
+        in item original : MetalSubmissionKey; in item notice : MetalSubmissionKey;
+        in terminal : Boolean; in firstRetirement : Boolean; in fifoHead : Boolean; return : Boolean;
+        fifoHead and AcceptMetalRetirement(notice.queueInstance,notice.slotId,notice.submitEpoch,
+          original.queueInstance,original.slotId,original.submitEpoch,terminal,firstRetirement)
+    }
+    item def ReceiptRow {
+        item command : MetalSubmissionKey;
+        attribute ordinal : Integer; attribute maskVersion : Integer; attribute attempt : Integer;
+    }
+    calc def SameReceiptRow {
+        in item a : ReceiptRow; in item b : ReceiptRow; return : Boolean;
+        SameMetalSubmission(a.command.queueInstance,a.command.slotId,a.command.submitEpoch,
+            b.command.queueInstance,b.command.slotId,b.command.submitEpoch) and
+            a.ordinal == b.ordinal and a.maskVersion == b.maskVersion and a.attempt == b.attempt
+    }
+    calc def ReserveReceipt {
+        doc /* Queue owner reserves a cell indexed by the original pool ticket before publishing its command.
+           An outstanding cell consumes credit through collection. */
+        in liveOriginal : Boolean; in vacant : Boolean; in credit : Boolean; return : Boolean;
+        liveOriginal and vacant and credit
+    }
+    calc def SealReceipt {
+        doc /* Only the queue owner samples the retained original command. Publish the terminal value
+           before notifying the recipient. A successful callback alone does not finish the FIFO drain. */
+        in outstandingCell : Boolean; in item bound : ReceiptRow; in item observed : ReceiptRow;
+        in status : CommandObservation; return : Boolean;
+        outstandingCell and SameReceiptRow(bound,observed) and status != CommandObservation::running
+    }
+    calc def CanReadForSettlement {
+        in sealed : Boolean; in drainedAtFifoHead : Boolean; return : Boolean;
+        sealed and drainedAtFifoHead
+    }
+    calc def FirstReadyOrdinal {
+        doc /* One producer's first-drain sequence. With two native queues this is
+           local to the queue instance. Pool order is assigned by the merge owner.
+           A retained duplicate keeps its ordinal. Zero denotes no ready record. */
+        in retained : Boolean; in drained : Boolean; in existing : Integer;
+        in lastAssigned : Integer; return : Integer;
+        if not retained or not drained ? 0 else if existing > 0 ? existing else lastAssigned+1
+    }
+    calc def CanExportNextDrained {
+        in retainedCredit : Boolean; in drained : Boolean; in item bound : ReceiptRow;
+        in item observed : ReceiptRow; in selectedQueue : Integer;
+        in cursor : Integer; in sourcePosition : Integer; return : Boolean;
+        retainedCredit and drained and SameReceiptRow(bound,observed) and
+            bound.command.queueInstance == selectedQueue and cursor >= 0 and sourcePosition == cursor+1
+    }
 }

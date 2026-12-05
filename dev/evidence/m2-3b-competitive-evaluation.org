@@ -98,16 +98,16 @@ major Metal 0-ULP kernel optimization leaps:
    Adding =tok-mutex= in [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] and strict =chunks > 0= client
    checks eliminated the concurrency-16 BPE race completely (=0= rejections
    across 64 stress requests).
-5. *Stage 1 Kernel Leap (=b5d8662=) — Cross-Kernel 0-ULP =simdgroup_matrix= Q4_0 GEMM + FP16 KV Slabs*:
+5. *Stage 1 Kernel Leap — Cross-Kernel 0-ULP =simdgroup_matrix= Q4_0 GEMM + FP16 KV Slabs*:
    Replaced scalar =Q4_0= GEMV/GEMM with a 5-tile cross-kernel 0-ULP
    =simdgroup_half8x8 x simdgroup_half8x8 -> simdgroup_float8x8= family
    (=8x32=, =8x64=, =16x64=, =32x64=, =64x64= with =BK=64= coalesced threadgroup
-   unpacking in [[file:../../csrc/metal/kontinuum_shaders_gemm.h][kontinuum_shaders_gemm.h]]), reaching *3.45 TFLOP/s* on M2 Pro
+   unpacking in [[file:../../csrc/backends/metal/shaders_gemm.h][shaders_gemm.h]]), reaching *3.45 TFLOP/s* on M2 Pro
    and verified bit-exact across all 5 tiles, =B=1..128=, and arbitrary row
    permutations. Upgraded =Q4_0=/=FP16= KV slabs to FP16 (=576 KB/block=,
    =36 KB/token=, *2.0x* smaller KV footprint and DRAM traffic).
 6. *Stage 2 Kernel Leap — Split-8 COW-Coalesced Register-Resident 0-ULP FlashGQA*:
-   Added [[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h][kontinuum_shaders_flash_gqa.h]] (=D=128= and =D=64= compile-time
+   Added [[file:../../csrc/backends/metal/shaders_flash_gqa.h][shaders_flash_gqa.h]] (=D=128= and =D=64= compile-time
    unrolled templates, zero register spills):
    - Holds =Q[8xD]= (=simdgroup_half8x8=) and =O[8xD]= (=simdgroup_float8x8=)
      100% in hardware registers across the KV slab loop, using hardware
@@ -127,7 +127,7 @@ major Metal 0-ULP kernel optimization leaps:
 
 ** Three-Stage Metal Kernel Progression (Same 36L =Qwen2.5-3B Q4_0=, 0-ULP Active)
 
-| Workload / Metric | Stage 0 (=3e642d2=, Scalar Q4 + FP32 KV) | Stage 1 (=b5d8662=, SGMM Q4 + FP16 KV) | Stage 2 (Split-8 COW FlashGQA + =8x32= SGMM) | Total Speedup / Savings |
+| Workload / Metric | Stage 0 (Scalar Q4 + FP32 KV) | Stage 1 (SGMM Q4 + FP16 KV) | Stage 2 (Split-8 COW FlashGQA + =8x32= SGMM) | Total Speedup / Savings |
 |-------------------+------------------------------------------+----------------------------------------+----------------------------------------------+-------------------------|
 | Exp 1: =ctx=512= Prefill | 9,976.86 ms | 1,372.56 ms | *1,275.88 ms* (401 tok/s) | *7.82x faster* |
 | Exp 1: =ctx=2048= Prefill | 52,226.35 ms | 8,296.51 ms | *5,679.01 ms* (361 tok/s) | *9.20x faster* |
@@ -383,7 +383,7 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
   and append-only idempotent write receipts on =POST /v1/writes/commit=).
 - *Reproducible Live 3B =Q4_0= Adversarial Suite*:
   =python3 -u benchmarks/eval_p0_transactional_adversarial.py=
-  ([[file:../../benchmarks/eval_p0_transactional_adversarial.py][eval_p0_transactional_adversarial.py]]).
+  (=eval_p0_transactional_adversarial.py=).
 
 | Adversarial Live 3B =Q4_0= Test | Verified Formal Invariant | Measured Result |
 |---------------------------------+---------------------------+-----------------|
@@ -427,7 +427,7 @@ and timing disclosure, it is *not* a same-host comparison and Kontinuum does
     =single_wave_padded_batch_invariance=, and
     =vec4_ksplit_lm_head_batch_invariance=).
 - *P1 & P2 Kernel & Runtime Engineering*:
-  - [[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][csrc/metal/kontinuum_shaders_f16_gemm.h]]:
+  - [[file:../../csrc/backends/metal/shaders_f16_gemm.h][csrc/backends/metal/shaders_f16_gemm.h]]:
     5-tile Cross-Kernel 0-ULP FP16-weight x FP32-activation =simdgroup_float8x8=
     GEMM family (=8x32=, =8x64=, =16x64=, =32x64=, =64x64_dirA= with zero-barrier
     direct interior =simdgroup_store=, measuring *409.56 ms* on 24L =B=2048=
@@ -436,7 +436,7 @@ and timing disclosure, it is *not* a same-host comparison and Kontinuum does
     (=1 <= count <= 2048=), and P2 32-lane =vec4= streaming 0-ULP LM-Head
     (=kont_msl_lm_head_f16_vec4_0ulp=, measuring *1.44 ms = 189.0 GB/s*, *94.5%*
     of M2 Pro's 200 GB/s DRAM bandwidth peak).
-  - [[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h][csrc/metal/kontinuum_shaders_flash_gqa.h]]:
+  - [[file:../../csrc/backends/metal/shaders_flash_gqa.h][csrc/backends/metal/shaders_flash_gqa.h]]:
     P2 *2-Barrier In-Register Softmax FlashGQA* (=kont_flash_sg_attend_slab_reg=)
     using the verified Apple8 =simdgroup_float8x8= 4-lane butterfly reduction
     (=lane ^ 1= / =lane ^ 8=), eliminating =sP[8][8][16]= (4.1 KB), =sScale=/=sMax=/=sSum=,
@@ -445,12 +445,12 @@ and timing disclosure, it is *not* a same-host comparison and Kontinuum does
     threads/core*, *1.71x* faster prefill and *1.17x* faster decode vs P1 with
     exact =max_ulp=0= / =memcmp==0=) alongside 32-thread 1-simdgroup =1row_s8=
     decode specialization.
-  - [[file:../../csrc/metal/kontinuum_shaders_attn.h][csrc/metal/kontinuum_shaders_attn.h]]:
+  - [[file:../../csrc/backends/metal/shaders_attn.h][csrc/backends/metal/shaders_attn.h]]:
     P2 *Fused 0-ULP ResidualAdd + RMSNorm* (=kont_msl_residual_add_rmsnorm_0ulp=,
     exact =memcmp==0= on both mutated residual =X= and normalized =Out=),
     eliminating 47 kernel dispatches & 47 full hidden-buffer DRAM round trips
     per forward pass on both =FP16= and =Q4_0=.
-  - [[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_exec.m]] +
+  - [[file:../../csrc/backends/metal/metal_exec.m][csrc/backends/metal/metal_exec.m]] +
     [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]:
     Quint-verified double-buffered asynchronous Metal command slots
     (=KONT_METAL_SLOTS=2=, =kont_metal_batch_submit_async= /
@@ -468,7 +468,7 @@ and timing disclosure, it is *not* a same-host comparison and Kontinuum does
 | Kontinuum baseline (scalar GEMV prefill) | M2 Pro (19-core) | FP16 weights, FP32 act | Yes | *5.174 s* (4.17 s prior tree) | Historical baseline |
 | *Kontinuum current strict 0-ULP HTTP default (audited 20 calls / 4 procs)* | M2 Pro (19-core) | *FP16 weights, full FP32 act* | *Yes (24×151,936 FP32 0-ULP)* | *2.281 s* (=2.139--2.670 s=) | *Canonical audited release* ([[file:qwen05-sglang-matrix.org][matrix]]) |
 | Kontinuum optional MPS prefill (non-0-ULP) | M2 Pro (19-core) | FP16 weights, MPS prefill | No | *1.541 s* | Controlled matrix ([[file:qwen05-mps-prefill.org][mps-prefill]]) |
-| SGLang MLX main (=6103a8c=, upstream report, *not* same-host) | M2 | BF16 weights, BF16 act | No | *1.40 s* (upstream) | Different HW/precision/timer boundaries |
+| SGLang MLX main (upstream report, *not* same-host) | M2 | BF16 weights, BF16 act | No | *1.40 s* (upstream) | Different HW/precision/timer boundaries |
 | SGLang MLX PR #41264 (upstream report, *not* same-host) | M2 | BF16 weights, BF16 act | No | *1.14 s* (upstream) | Different HW/precision/timer boundaries |
 | Kontinuum P2 historical probe (superseded pre-ABI-matrix) | M2 Pro (19-core) | FP16 / Q4_0, FP32 act | Yes | 1.137 s (FP16) / 1.005 s (Q4_0) | *Superseded by 2.281 s audited matrix above* |
 

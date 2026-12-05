@@ -314,13 +314,13 @@
 ;;; ── 3. Lock-Free SRFI-230 Epoch Store & SRFI-226 Actor Safe-Point Turn ───
 
 (defstruct %epoch-store
-  ((epoch-counter    : :t)         ; SRFI-230 atomic fixnum epoch id
-   (health-flag      : :t)         ; SRFI-230 atomic fixnum: 1 = healthy, 0 = broken latch
+  (epoch-counter                    ; SRFI-230 atomic fixnum epoch id
+   health-flag                      ; SRFI-230 atomic fixnum: 1 = healthy, 0 = broken latch
    (peer-b-reserve   : :fixnum)
    (free-cells       : :fixnum)
    (current-handle   : epoch-handle)
-   (eval-active-sha  : :t)         ; #f or sha256 string in isolated eval worker
-   (publish-mutex    : :t))
+   (eval-active-sha  :? :string)    ; #f or sha256 string in isolated eval worker
+   (publish-mutex    : :mutex))
   final: #t
   id: tao3k/kontinuum#epoch-store)
 

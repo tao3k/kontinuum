@@ -8,10 +8,13 @@
 
 (import :std/sync/atomic
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
@@ -20,8 +23,17 @@
         destroy-owned-dfa!
         canonical-contract-digest
         dfa-cache-metrics
+        smp-dfa-precompile-waves-count
+        smp-parallel-precompile-dfa-states!
+        smp-parallel-precompile-dfa-all-states!
+        record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
+        dfa-state-allowed-tokens
+        dfa-ple-safe-max-span
+        dfa-jump-forward-span!
+        dfa-jump-forward-subwaves!
+        dfa-jump-forward-spec-drafts!
         req-dfa-meta-alist
         attach-dfa-meta!
         attach-dfa-meta-from-bypass!
@@ -35,12 +47,167 @@
 (def %dfa-cache-hits-cnt (make-atomic-fxbox 0))
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
 (def %dfa-empty-intersections-cnt (make-atomic-fxbox 0))
+(def %dfa-smp-precompile-waves-cnt (make-atomic-fxbox 0))
+(def %dfa-jump-forward-waves-cnt (make-atomic-fxbox 0))
+(def %dfa-jump-forward-tokens-cnt (make-atomic-fxbox 0))
+
+(def (smp-dfa-precompile-waves-count)
+  => :fixnum
+  (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
 
 (def (dfa-cache-metrics)
   (hash ("dfa_schemas_compiled" (atomic-fxbox-ref %dfa-compiled-cnt (memory-order acquire)))
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
-        ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))))
+        ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))
+        ("smp_dfa_precompile_waves" (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
+        ("dfa_jump_forward_waves" (atomic-fxbox-ref %dfa-jump-forward-waves-cnt (memory-order acquire)))
+        ("dfa_jump_forward_tokens" (atomic-fxbox-ref %dfa-jump-forward-tokens-cnt (memory-order acquire)))))
+
+;;; ADR-0073 Plane C: Enumerate up to `max-k` ascending legal token IDs from DFA
+;;; `state`. Returns total legal popcount (or -1 on fail-closed error).
+(def (dfa-state-allowed-tokens dfa tok (vocab-size : :fixnum)
+                               (state : :fixnum) (max-k : :fixnum)
+                               (out-s32 : :s32vector))
+  => :fixnum
+  (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< state 0) (fx< max-k 0))
+    -1
+    (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size state max-k out-s32)))
+
+;;; C2 x C1 Forced-Decode PLE Burst Chunking (`EscapeVelocityComposition.lean` Seam C2 x C1):
+;;; Bounds forced-span chunk length `L_c <= floor(PREFETCH_Q_CAP / coldPerTok)` so cold PLE
+;;; bursts remain within the Lane-B prefetch queue while keeping `L_c >= 1`.
+(def (dfa-ple-safe-max-span (req-max-len : :fixnum)
+                            (prefetch-q-cap : :fixnum)
+                            (cold-per-tok : :fixnum))
+  => :fixnum
+  (let* ((base (fxmin 63 (fxmax 0 req-max-len))))
+    (if (or (fx<= base 0) (fx<= prefetch-q-cap 0) (fx<= cold-per-tok 0))
+      base
+      (fxmin base (fxmax 1 (fxquotient prefetch-q-cap cold-per-tok))))))
+
+;;; ADR-0073 Plane A: Active Byte-DFA Deterministic Jump-Forward (0-ULP exact).
+;;; Greedily collects up to `max-len` (<= 63) consecutive uniquely-forced tokens
+;;; (`out_degree == 1`), returning `(values count end-state hit-eos?)`.
+(def (dfa-jump-forward-span! dfa tok (vocab-size : :fixnum)
+                             (state : :fixnum) (max-len : :fixnum)
+                             (out-s32 : :s32vector))
+  (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< state 0) (fx<= max-len 0))
+    (values 0 state #f)
+    (let* ((cap  (fxmin (fxmin max-len 63) (s32vector-length out-s32)))
+           (meta (make-s32vector 2 0))
+           (k    (if (fx> cap 0)
+                   (c-kont-dfa-jump-forward-s32 dfa tok vocab-size state cap out-s32 meta)
+                   0)))
+      (values k (s32vector-ref meta 0) (not (fx= (s32vector-ref meta 1) 0))))))
+
+;;; C2 x C1 Forced-Decode Sub-Wave Chunker (`EscapeVelocityComposition.lean` Seam C2 x C1):
+;;; Splits a uniquely-forced DFA span (total length <= `max-total`) into bounded sub-wave
+;;; vectors each of length `L_c <= floor(prefetch-q-cap / cold-per-tok)` so cold PLE bursts
+;;; never overflow the Lane-B prefetch queue. Returns `(values chunks end-state hit-eos?)`.
+(def (dfa-jump-forward-subwaves! dfa tok (vocab-size : :fixnum)
+                                 (state : :fixnum) (max-total : :fixnum)
+                                 (prefetch-q-cap : :fixnum)
+                                 (cold-per-tok : :fixnum))
+  (let* ((lim (fxmin 63 (fxmax 0 max-total)))
+         (chunk-cap (dfa-ple-safe-max-span lim prefetch-q-cap cold-per-tok)))
+    (if (or (fx<= lim 0) (fx<= chunk-cap 0))
+      (values '() state #f)
+      (let ((tmp (make-s32vector lim 0)))
+        (let-values (((k end-s hit-eos?)
+                      (dfa-jump-forward-span! dfa tok vocab-size state lim tmp)))
+          (let ((non-eos (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+            (let lp ((off 0) (acc '()))
+              (if (fx>= off non-eos)
+                (values (reverse acc) end-s hit-eos?)
+                (let* ((take (fxmin chunk-cap (fx- non-eos off)))
+                       (sub  (make-s32vector take 0)))
+                  (let cp ((i 0))
+                    (when (fx< i take)
+                      (s32vector-set! sub i (s32vector-ref tmp (fx+ off i)))
+                      (cp (fx+ i 1))))
+                  (lp (fx+ off take) (cons sub acc)))))))))))
+
+;;; ADR-0073 Plane A: Return exact count `dlen` of non-EOS forced draft tokens
+;;; (`100%` guaranteed acceptance under Byte-DFA contract) for `SpecFrontier` /
+;;; `spec-batch` coalesced AMX verification, optionally bounded by C2 x C1 PLE
+;;; burst chunking (`L_c <= floor(prefetch-q-cap / cold-per-tok)`).
+(def (dfa-jump-forward-spec-drafts! dfa tok (vocab-size : :fixnum)
+                                    (state : :fixnum) (max-w : :fixnum)
+                                    (out-s32 : :s32vector)
+                                    (prefetch-q-cap : :fixnum := 0)
+                                    (cold-per-tok : :fixnum := 0))
+  => :fixnum
+  (let ((eff-w (dfa-ple-safe-max-span max-w prefetch-q-cap cold-per-tok)))
+    (let-values (((k _end-s hit-eos?)
+                  (dfa-jump-forward-span! dfa tok vocab-size state eff-w out-s32)))
+      (let ((dlen (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+        (when (fx> dlen 0)
+          (atomic-fxbox-fetch-add! %dfa-jump-forward-waves-cnt 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! %dfa-jump-forward-tokens-cnt dlen (memory-order relaxed)))
+        dlen))))
+
+;;; Persistent-pool True-SMP lock-free shared-DFA multi-state pre-compilation.
+;;; Compiles all cold states listed in `states-vec` on ONE shared `kont_dfa_t*`
+;;; concurrently across persistent OS worker threads with ZERO mutex
+;;; serialization during the 152k/248k-token vocab scan (using C11 CAS
+;;; publication in `kont_dfa_get_state_mask`). Writes each state's allowed
+;;; popcount (or -1 on fail-closed rejection) into disjoint `out-popcounts-s32[i]`.
+(def (smp-parallel-precompile-dfa-states! dfa
+                                          tok
+                                          (vocab-size : :fixnum)
+                                          (states-vec : :vector)
+                                          (out-popcounts-s32 : :s32vector)
+                                          (min-parallel : :fixnum := -1)
+                                          (workers : :fixnum := -1))
+  => :fixnum
+  (let ((n (vector-length states-vec)))
+    (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx<= n 0))
+      0
+      (let* ((eff-min (if (fx> min-parallel 0) min-parallel (fxmin 2 (smp-exec-cutoff 'cold-dfa))))
+             (eff-w   (if (fx> workers 0) workers (smp-exec-pool-workers)))
+             (compile-one!
+              (lambda (idx)
+                (let* ((st (:- (vector-ref states-vec idx) :fixnum))
+                       (bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
+                  (s32vector-set! out-popcounts-s32 idx
+                    (if bs (c-kont-bitset-popcount bs) -1)))))
+             (ran-parallel?
+              (smp-exec-parallel-range!
+                'cold-dfa n
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (compile-one! idx)
+                      (lp (fx+ idx 1)))))
+                eff-min eff-w)))
+        (when ran-parallel?
+          (atomic-fxbox-fetch-add! %dfa-smp-precompile-waves-cnt 1 (memory-order relaxed)))
+        n))))
+
+;;; Pre-compile states `0 .. min(num_states, max-states) - 1` of a shared Byte-DFA
+;;; in parallel across persistent True-SMP P-core workers.
+(def (smp-parallel-precompile-dfa-all-states! dfa
+                                              tok
+                                              (vocab-size : :fixnum)
+                                              (max-states : :fixnum := 64)
+                                              (workers : :fixnum := -1))
+  => :s32vector
+  (let* ((nst (if dfa (c-kont-dfa-num-states dfa) 0))
+         (lim (if (and (fx> max-states 0) (fx< max-states nst)) max-states nst))
+         (states (make-vector lim 0))
+         (pops   (make-s32vector lim 0)))
+    (let lp ((i 0))
+      (when (fx< i lim)
+        (vector-set! states i i)
+        (lp (fx+ i 1))))
+    (smp-parallel-precompile-dfa-states! dfa tok vocab-size states pops 2 workers)
+    pops))
+
+(def (record-dfa-empty-intersection!)
+  => :void
+  (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed))
+  (void))
 
 ;;; Returns `(values c-dfa owned?)`. When `%dfa-cache` is full (`>= 64` entries),
 ;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`
@@ -153,7 +320,10 @@
             (when (fx= (c-kont-bitset-popcount sbs) 0)
               (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
             sbs)
-          (or dfa-bs base-bs)))
+          (begin
+            (when (and dfa-bs (fx= (c-kont-bitset-popcount dfa-bs) 0))
+              (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
+            (or dfa-bs base-bs))))
       base-bs)))
 
 (def (advance-req-dfa! (st : server-state) (req : gen-req) (tok-id : :fixnum))
@@ -190,6 +360,42 @@
                      ("from_causal_bypass" #t))))
   kont-meta)
 
+(def %auto-tool-open-tag "<tool_call>")
+
+;;; Classify accumulated prefix under `tool_choice="auto"` SSE streaming:
+;;;   'matching -> still whitespace or strict prefix of "<tool_call>" (hold back)
+;;;   'tool     -> starts with "<tool_call>" (buffer & emit zero-leak delta.tool_calls)
+;;;   'prose    -> diverged from "<tool_call>" (flush immediately & stream delta.content)
+(def (%auto-tool-prefix-state (s : :string))
+  => :symbol
+  (let* ((n (string-length s))
+         (i (let lp ((k 0 :- :fixnum))
+              (if (and (fx< k n)
+                       (let ((c (string-ref s k)))
+                         (or (char=? c #\space) (char=? c #\newline)
+                             (char=? c #\return) (char=? c #\tab))))
+                (lp (fx+ k 1))
+                k)))
+         (rem-len (fx- n i))
+         (tag-len (string-length %auto-tool-open-tag)))
+    (cond
+     ((fx= rem-len 0) 'matching)
+     ((fx>= rem-len tag-len)
+      (if (string=? (substring s i (fx+ i tag-len)) %auto-tool-open-tag)
+        'tool
+        'prose))
+     ((string=? (substring s i n) (substring %auto-tool-open-tag 0 rem-len))
+      'matching)
+     (else 'prose))))
+
+(def (%max-stop-holdback (stops : :list))
+  => :fixnum
+  (let lp ((xs stops :- :list) (mx 0 :- :fixnum))
+    => :fixnum
+    (if (null? xs)
+      (fxmax 0 (fx- mx 1))
+      (lp (cdr xs) (fxmax mx (string-length (:- (car xs) :string)))))))
+
 (def (serve-sse-req! (st : server-state)
                      (resp : ResponseHandler)
                      (is-chat? : :boolean)
@@ -198,51 +404,107 @@
                      (plen : :fixnum)
                      c4-receipt
                      tool-spec
-                     rf-spec)
+                     rf-spec
+                     (include-usage? #f)
+                     (stop-seqs '()))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
-          (stream-tools? (and is-chat? tool-spec
-                              (memq (tool-call-spec-mode tool-spec) '(required forced))))
+          (init-mode
+           (cond
+            ((and is-chat? tool-spec
+                  (memq (tool-call-spec-mode tool-spec) '(required forced)))
+             'tool)
+            ((and is-chat? tool-spec (eq? (tool-call-spec-mode tool-spec) 'auto))
+             'matching)
+            (else 'prose)))
+          (holdback (if (pair? stop-seqs) (%max-stop-holdback stop-seqs) 0))
           (sse-ms 0.0))
+      (def (%emit-prose-chunk! txt)
+        (when (fx> (string-length txt) 0)
+          (let ((tw0 (now-s)))
+            (write-sse-chunk! writer req-id txt s.model-name)
+            (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0))))))
       (with-catch
         (lambda (_e)
           (req-cancel! req)
           (void))
         (lambda ()
-          (let sloop ((buf-pieces '()))
+          (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list)
+                      (pending "" :- :string) (stopped? #f :- :boolean))
             (let ((ev (req-pop-event-timeout! req 0.25)))
               (when ev
                 (cond
                  ((eq? (car ev) 'timeout)
                   (write-sse-keepalive! writer)
-                  (sloop buf-pieces))
+                  (sloop mode buf-pieces pending stopped?))
                  ((eq? (car ev) 'token)
-                  (if stream-tools?
-                    (sloop (cons (cdr ev) buf-pieces))
-                    (let ((tw0 (now-s)))
-                      (write-sse-chunk! writer req-id (cdr ev))
-                      (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
-                      (sloop buf-pieces))))
+                  (let ((piece (:- (cdr ev) :string)))
+                    (cond
+                     (stopped?
+                      (sloop mode buf-pieces "" #t))
+                     ((eq? mode 'tool)
+                      (sloop 'tool (cons piece buf-pieces) pending #f))
+                     ((eq? mode 'matching)
+                      (let* ((nbuf (cons piece buf-pieces))
+                             (joined (apply string-append (reverse nbuf)))
+                             (st-sym (%auto-tool-prefix-state joined)))
+                        (if (eq? st-sym 'prose)
+                          (if (pair? stop-seqs)
+                            (let ((sidx (find-earliest-stop-index joined stop-seqs)))
+                              (if sidx
+                                (begin (%emit-prose-chunk! (substring joined 0 sidx))
+                                       (sloop 'prose '() "" #t))
+                                (let ((jlen (string-length joined)))
+                                  (if (fx> jlen holdback)
+                                    (begin (%emit-prose-chunk! (substring joined 0 (fx- jlen holdback)))
+                                           (sloop 'prose '() (substring joined (fx- jlen holdback) jlen) #f))
+                                    (sloop 'prose '() joined #f)))))
+                            (begin
+                              (%emit-prose-chunk! joined)
+                              (sloop 'prose '() "" #f)))
+                          (sloop st-sym nbuf "" #f))))
+                     ((pair? stop-seqs)
+                      (let* ((comb (string-append pending piece))
+                             (sidx (find-earliest-stop-index comb stop-seqs)))
+                        (if sidx
+                          (begin (%emit-prose-chunk! (substring comb 0 sidx))
+                                 (sloop 'prose '() "" #t))
+                          (let ((clen (string-length comb)))
+                            (if (fx> clen holdback)
+                              (begin (%emit-prose-chunk! (substring comb 0 (fx- clen holdback)))
+                                     (sloop 'prose '() (substring comb (fx- clen holdback) clen) #f))
+                              (sloop 'prose '() comb #f))))))
+                     (else
+                      (%emit-prose-chunk! piece)
+                      (sloop 'prose buf-pieces "" #f)))))
                  ((eq? (car ev) 'done)
                   (let* ((info (cdr ev))
                          (reason (cdr (assq 'reason info)))
                          (text (cdr (assq 'text info)))
+                         (n-gen (cdr (assq 'n-gen info)))
+                         (usage-obj (and include-usage?
+                                         (hash ("prompt_tokens" plen)
+                                               ("completion_tokens" n-gen)
+                                               ("total_tokens" (fx+ plen n-gen)))))
                          (kont-meta (attach-dfa-meta!
                                       (build-kont-response-meta info plen c4-receipt sse-ms)
                                       info rf-spec)))
-                    (if stream-tools?
-                      (let* ((full-text (if (and (string? text) (fx> (string-length text) 0))
-                                          text
-                                          (apply string-append (reverse buf-pieces))))
+                    (if (or (eq? mode 'tool) (eq? mode 'matching))
+                      (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
+                                         text
+                                         (apply string-append (reverse buf-pieces))))
+                             (full-text (trim-at-stop-sequences raw-text stop-seqs))
                              (tcalls (extract-openai-tool-calls tool-spec req-id full-text)))
                         (if tcalls
-                          (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta)
+                          (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
                           (begin
-                            (when (fx> (string-length full-text) 0)
-                              (write-sse-chunk! writer req-id full-text))
-                            (write-sse-meta-chunk! writer req-id reason kont-meta))))
-                      (write-sse-meta-chunk! writer req-id reason kont-meta))
+                            (%emit-prose-chunk! full-text)
+                            (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj))))
+                      (begin
+                        (when (and (not stopped?) (fx> (string-length pending) 0))
+                          (%emit-prose-chunk! (trim-at-stop-sequences pending stop-seqs)))
+                        (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
                     (write-sse-done! writer))))))))))))
 
 (def (serve-sync-req! (st : server-state)
@@ -260,7 +522,10 @@
       (let ((ev (req-pop-event! req)))
         (cond
          ((not ev)
-          (write-json-response! resp Internal-Server-Error (hash ("error" "aborted"))))
+          (write-openai-error! resp Internal-Server-Error
+            "Request aborted before completion"
+            "server_error"
+            "aborted"))
          ((eq? (car ev) 'done)
           (let* ((info (cdr ev))
                  (reason (cdr (assq 'reason info)))
@@ -270,7 +535,10 @@
                               (build-kont-response-meta info plen c4-receipt 0.0)
                               info rf-spec))
                  (tcalls (and is-chat? tool-spec
-                              (extract-openai-tool-calls tool-spec req-id text))))
+                              (extract-openai-tool-calls tool-spec req-id text)))
+                 (lp-p (assq 'logprob-entries info))
+                 (lp-obj (and lp-p (pair? (cdr lp-p))
+                              (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
             (write-completion-response! resp is-chat? req-id s.model-name
-                                        reason text plen n-gen kont-meta tcalls)))
+                                        reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

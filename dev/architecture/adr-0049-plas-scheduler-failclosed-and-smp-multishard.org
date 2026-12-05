@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0049 — Autellix PLAS Scheduler & Radix LRU Fail-Closed C11 Hardening, Zero-Alloc Multi-Shard True-SMP Scheduling (3.62x) & CBMC #29
+#+OPTIONS: toc:2
+
+* Status
+Implemented and verified on =feat/inward-convergence-v2=.
+
+* Context
+Kontinuum's fast-path C11 RadixTree prefix cache and Autellix PLAS (Program-Level Attained Service) scheduler (=csrc/core/scheduler.c=) govern prefix-block eviction and multi-tenant short-agent fairness under monolith load. Deep adversarial auditing uncovered four genuine correctness, determinism, and allocation defects:
+
+1. *Duplicate active =prog_id= submission corruption* (=csrc/core/scheduler.c:212-225=): =kont_plas_submit= inserted into the first inactive slot without checking whether =prog_id= was already active, allowing duplicate active entries to be co-scheduled in the same step and corrupting attained-service accounting.
+2. *Per-step heap allocation, non-deterministic tie-breaking & =attained_tokens= wraparound* (=csrc/core/scheduler.c:227-262=): =kont_plas_step= called =calloc=/=free= on every single scheduling step (risking silent OOM stalls), broke equal =(attained_tokens, arrival_step)= ties by physical slot index rather than deterministic =prog_id=, and incremented =attained_tokens++= without saturating at =UINT32_MAX=.
+3. *Integer overflow in =run_plas_sim_p95=* (=csrc/core/scheduler.c:281-315=): =n_monoliths + n_short_agents + 8= and =(n_short_agents * 95u) / 100u= lacked 64-bit overflow guards.
+4. *Radix LRU =last_access_ms == UINT64_MAX= eviction starvation* (=csrc/core/scheduler.c:124-135=): initializing =oldest = UINT64_MAX= and testing =e->last_access_ms < oldest= prevented an unpinned entry at =last_access_ms == UINT64_MAX= from ever being selected as victim.
+
+* Decision
+1. *C11 Fail-Closed Scheduler & Radix Hardening (=csrc/core/scheduler.c=)*:
+   - Fixed =kont_radix_evict_lru= victim scan to =if (victim < 0 || e->last_access_ms < oldest)=.
+   - Pre-allocated =chosen_scratch= once in =kont_plas_create= (freed in =kont_plas_destroy=), eliminating all per-step heap allocations in =kont_plas_step=.
+   - Enforced fail-closed duplicate active =prog_id= rejection in =kont_plas_submit=, strict lexicographic total order =(attained_tokens, arrival_step, prog_id)= under PLAS (and =(arrival_step, prog_id)= under FIFO), saturating =attained_tokens= at =UINT32_MAX=, and 64-bit overflow guards in =run_plas_sim_p95=.
+   - Added lock-free stateless =kont_plas_step_arrays= (=csrc/core/scheduler.c=, =csrc/include/kont_abi.h=, bounds-checked =c-kont-plas-step-arrays= in =csrc/ffi-verify.ss=) with stack scratch for =n_progs <= 1024=.
+2. *Pure-Scheme Oracle & Persistent-Pool Multi-Shard True-SMP*:
+   - Extended POO-lowered AOT =models/oracles/spec-batch-oracles.ss= with =oracle-plas-step=.
+   - Added adaptive =smp-parallel-plas-schedule-shards!= and =smp-parallel-plas-waves-count= in =server/smp-prep.ss=, scheduling independent tenant queues concurrently across =ensure-default-smp-pool!= with disjoint flat =out_picked_u32= slices.
+3. *Day-1 Interface-Mounted Four-Pillar Formal Assurance*:
+   - *CBMC #29* (=dev/proofs/cbmc/plas-scheduler-c11/harness.c=, 4 negative mutants: =MUTANT_PLAS_ALLOW_DUP_PROG=, =MUTANT_PLAS_ATTN_WRAP=, =MUTANT_PLAS_WRONG_ORDER=, =MUTANT_RADIX_U64MAX_UNEVICTABLE=) -> *29 CBMC harnesses*.
+   - *Lean 4* (=dev/proofs/lean/PlasSchedulerAndFairnessSafety.lean=, zero imports, =-DwarningAsError=true=, 0 =sorry=): 4 theorems (=plas_remaining_token_conservation=, =plas_attained_saturating_monotone=, =plas_lex_key_irrefl_and_trans=, =smp_plas_shard_slices_disjoint=).
+   - *Quint + Composable Multi-Unit Interface-Mounted =PureCAS.= FunFlow* (=dev/proofs/quint/plas-scheduler-fairness/=, 5 adversarial mutants + =t/yanxu/Proofs.Quint/plas-scheduler-fairness/plas-scheduler-fairness-test.ss=): =just verify-formal-unit plas-scheduler-fairness= verifies 8/8 nodes, and =just verify-formal --changed-files csrc/core/scheduler.c= automatically composes BOTH =radix-ttl-lru-eviction= and =plas-scheduler-fairness= into a 16-node unified =PureCAS.= DAG.
+   - *Official PBT* (=t/yanxu/Models/spec/spec-test.ss=): +160 =:clan/poo/testing/property= cases (80 bidirectional Scheme-vs-C11 PLAS/FIFO + dup-prog reject + Radix =UINT64_MAX= evict cases; 80 multi-shard SMP =W=1 == W=4= parity cases).
+
+* Empirical Verification (Apple M2 Pro, AOT True-SMP M16)
+=just verify-script benchmarks/smp-plas-shards-bench.ss= (=64= shards x =512= programs x =budget=32= x =20= steps = =40,960= scheduling decisions/trial, 7 interleaved ABBA trials):
+- =c11_serial_w1_med_ms=: *30.70 ms*
+- =smp_pool_w4_med_ms=: *8.47 ms* (=best_ms = 8.27 ms=)
+- Speedup: *3.62x* median (*3.71x* best, *90.6%* parallel efficiency), sustaining *4.84M scheduling decisions/sec*
+- Fairness gain: =plas_vs_fifo_p95_x100=587= (*5.87x* short-agent p95 latency reduction vs FIFO)
+- Parity: =bit_exact=#t=, =ck=367507328=, =plas_waves=160=.

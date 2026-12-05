@@ -2,661 +2,65 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Kontinuum True-SMP OpenAI HTTP/1.1 + SSE + C4 Graph-KV Inference Server
-;;; (ADR-0005..0008): continuous batching, 0-ULP chunked prefill, hierarchical
-;;; C4 Prefix-Tree COW sharing, Graph-Guided 0-ULP speculative COW verify,
-;;; P4 Vyukov SMP post-step pipeline, and SRFI-226 verified plan rollback.
+;;; Kontinuum True-SMP OpenAI HTTP/1.1 + SSE + C4 Graph-KV Inference Server:
+;;; continuous batching, 0-ULP chunked prefill, hierarchical C4 Prefix-Tree
+;;; COW sharing, opaque 4-tuple KV scope isolation, Graph-Guided 0-ULP
+;;; speculative COW verify, Vyukov SMP post-step pipeline, and SRFI-226
+;;; verified plan rollback.
 
-(import :std/control
-        :std/sync/atomic
+(import :std/sync/atomic
+        :std/os/device
+        :std/os/fcntl
+        :std/os/pipe
+        :std/os/signal
+        :std/os/signal-handler
         :std/net/http/server
-        :std/net/url
         :std/time/timeout
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/mode-selector
-        :tao3k/kontinuum/server/spec-batch
-        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/hw-calibration
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/causal-dispatch
         :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/server/runtime-profile
+        :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/kernel-staging
+        :tao3k/kontinuum/server/dual-slot-pipeline
+        :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/moe-strata-cache
+        :tao3k/kontinuum/server/external-draft
+        :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/metrics-routes
-        :tao3k/kontinuum/kernel/tile-schedule/online-solver
+        :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/cadence-evolution-bootstrap
+        :tao3k/kontinuum/server/actor-protocol/serve-ensemble
+        :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
-        :tao3k/kontinuum/runtime/evolution/engine)
+        :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/reasoning/ascent-think/objects)
 (export main)
-
-(def %eff-serve-rollback (make-effect 'kont-serve-rollback))
-
-(def (finish-req! (st : server-state) (req : gen-req) (reason : :symbol))
-  => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (fact-store-unbind-req! s.facts r.id)
-    (cleanup-req-mode-state! r.id)
-    (release-single-flight-req! r)
-    (when r.in-repair?
-      (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
-      (set! r.in-repair? #f))
-    (when (and r.contract (fx> r.repairs-used 0))
-      (set! r.cow-copy-delta
-            (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) r.cow-copy-base))))
-    (when (and r.stream? r.contract (pair? r.sse-buf))
-      (if (and r.accepted? (not (memq reason '(cancelled timeout oom))))
-        (flush-sse-buf! r)
-        (discard-sse-buf! s r)))
-    (let* ((ordered (reverse r.gen-ids))
-           (n-gen (length ordered))
-           (text (if r.stream? "" (decode-token-list s.tok ordered)))
-           (dfa-meta (req-dfa-meta-alist r))
-           (t-rel0 (now-s)))
-      (let ((receipt-obj
-             (and r.contract
-                  (let* ((used-rb? (fx> r.repairs-used 0))
-                         (rep-step (if used-rb? r.rb-ckpt-step r.ckpt-step))
-                         (prefix-ids (reverse (if used-rb? r.rb-ckpt-gen-ids r.ckpt-gen-ids)))
-                         (k (length prefix-ids))
-                         (suffix-ids (let drop ((xs ordered :- :list) (i 0 :- :fixnum))
-                                       => :list
-                                       (if (or (null? xs) (fx>= i k)) xs (drop (cdr xs) (fx+ i 1)))))
-                         (prefix-str (decode-token-list s.tok prefix-ids))
-                         (suffix-str (decode-token-list s.tok suffix-ids)))
-                    (reclaim-req-resources! r)
-                    (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0)))
-                    (build-repair-receipt-obj
-                      `((accepted? . ,r.accepted?)
-                        (repairs . ,r.repairs-used)
-                        (ckpt-step . ,rep-step)
-                        (prefix-preserved . ,prefix-str)
-                        (repaired-suffix . ,suffix-str)
-                        (violations . ,(reverse r.violations))
-                        (plen . ,r.plen)
-                        (n-gen . ,n-gen)
-                        (recompute-toks . ,r.recompute-toks)
-                        (cow-copy-blocks . ,r.cow-copy-delta)
-                        (check-ms . ,r.check-ms)
-                        (restore-ms . ,r.restore-ms)
-                        (recompute-ms . ,r.recompute-ms)
-                        (release-ms . ,r.release-ms)
-                        (sse-transactional . ,r.stream?)
-                        (sse-discarded-tokens . ,r.sse-discarded)
-                        (fact-invalidations . ,r.fact-inv-count)
-                        (external-writes-preserved . ,(fact-store-write-count s.facts))
-                        (cut-policy . ,r.ckpt-cut-policy)))))))
-        (unless r.contract
-          (reclaim-req-resources! r))
-        (publish-req-trajectory! r ordered reason)
-        (cond
-         ((eq? reason 'cancelled)
-          (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
-         ((eq? reason 'timeout)
-          (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed)))
-         ((eq? reason 'oom)
-          (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
-         (else
-          (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
-        (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
-        (let* ((gpu-act (max 0.0 (- (c-kont-engine-gpu-active-ms-total s.engine) r.gpu-active-base)))
-               (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
-               (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
-               (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
-               (peak-slabs (c-kont-arena-peak-live-blocks s.arena)))
-          (smp-post-emit-done! s r
-            (append
-              dfa-meta
-              `((req-id . ,r.id)
-              (reason . ,reason)
-              (text . ,text)
-              (plen . ,r.plen)
-              (n-gen . ,n-gen)
-              (ttl-hit? . ,r.ttl-hit?)
-              (ttl-cached . ,r.ttl-cached)
-              (dram-restored? . ,r.dram-restored?)
-              (dram-restore-ms . ,r.dram-restore-ms)
-              (global-spine-hit? . ,r.global-spine-hit?)
-              (producer-key . ,r.producer-key)
-              (spec-w . ,r.speculative-w)
-              (spec-branches . ,r.spec-branches)
-              (adaptive-cutoff . ,r.adaptive-cutoff)
-              (spec-drafted . ,r.spec-drafted)
-              (spec-accepted . ,r.spec-accepted)
-              (spec-rejects . ,r.spec-rejects)
-              (spec-passes . ,r.spec-passes)
-              (spec-tree-hits . ,r.spec-tree-hits)
-              (spec-throttled . ,r.spec-throttled)
-              (spec-propose-us . ,r.spec-propose-us)
-              (spec-propose-calls . ,r.spec-propose-calls)
-              (verify-logits? . ,r.verify-logits?)
-              (logits-chain . ,r.logits-chain)
-              (queue-wait-ms . ,r.queue-wait-ms)
-              (prefill-ms . ,r.prefill-ms)
-              (decode-ms . ,r.decode-ms)
-              (pin-ms . ,r.pin-ms)
-              (spec-verify-ms . ,r.spec-verify-ms)
-              (gpu-active-ms . ,gpu-act)
-              (gpu-union-ms . ,gpu-uni)
-              (gpu-gap-ms . ,gpu-gap)
-              (gpu-cmds . ,gpu-cmds)
-              (cpu-sched-ms . ,r.cpu-sched-ms)
-              (peak-slabs . ,peak-slabs)
-              (receipt-obj . ,receipt-obj)))))))))
-
-(def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
-  => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (when (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
-      (let ((t-pin0 (now-s))
-            (bid (c-kont-seq-block-at r.seq 0)))
-        (when (fx>= bid 0)
-          (let ((now (now-ms)))
-            (c-kont-radix-insert s.radix r.phash bid now)
-            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
-            (let ((old (hash-get s.session-seqs r.session-id)))
-              (when old
-                (release-pinned-entry! s old #t)))
-            (let ((forked (c-kont-seq-fork r.seq)))
-              (when forked
-                (hash-put! s.session-seqs r.session-id
-                           (make-hbm-pinned-session forked
-                                                    r.pvec
-                                                    r.phash
-                                                    (+ now r.tool-ttl-ms)
-                                                    r.producer-key
-                                                    now
-                                                    (c-kont-seq-block-count forked)))))
-            (pin-global-spine! s r now)
-            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
-        (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
-
-(def (save-clause-checkpoint! (st : server-state) (req : gen-req)
-                              (pos : :fixnum) (tok-id : :fixnum)
-                              (active-count : :fixnum))
-  => :void
-  (using (r req :- gen-req)
-    (let* ((plan (solve-clause-cut-policy! st req active-count))
-           (pol (online-exec-plan-cut-policy plan)))
-      (when r.ckpt-seq
-        (c-kont-seq-release-all r.ckpt-seq)
-        (set! r.ckpt-seq #f))
-      (when (eq? pol 'keep)
-        (set! r.ckpt-seq (and r.seq (c-kont-seq-fork r.seq))))
-      (set! r.ckpt-saved? #t)
-      (set! r.ckpt-cut-policy pol)
-      (set! r.ckpt-step r.decode-step)
-      (set! r.ckpt-pos pos)
-      (set! r.ckpt-last-tok tok-id)
-      (set! r.ckpt-gen-ids r.gen-ids)
-      (set! r.ckpt-dfa-state r.dfa-state))))
-
-(def (effective-step-bitset! (st : server-state) (req : gen-req))
-  => (Maybe :foreign)
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let ((base-bs
-           (if (null? r.repair-rules)
-             r.bitset
-             (let* ((tail (decode-token-list s.tok (take-recent-ids r.gen-ids 16)))
-                    (banned-digits (compute-contextual-banned-digits r.repair-rules tail)))
-               (if (null? banned-digits)
-                 r.bitset
-                 (let ((sbs (or r.step-bitset
-                                (let ((created (c-kont-bitset-create (c-kont-model-vocab-size s.model))))
-                                  (set! r.step-bitset created)
-                                  created))))
-                   (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
-      (apply-dfa-to-step-bitset! s r base-bs))))
-
-(def (apply-repair-constraints! (st : server-state) (req : gen-req) (violation : :list))
-  => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let* ((V (c-kont-model-vocab-size s.model))
-           (bans (cdr (assq 'bans violation)))
-           (ctx-rule (and r.contract (make-contextual-rule violation r.contract)))
-           (t-bs0 (now-s)))
-      (unless r.bitset
-        (let ((bs (c-kont-bitset-create V)))
-          (c-kont-bitset-set-all bs)
-          (set! r.bitset bs)
-          (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (when r.bitset
-        (apply-repair-bans! s.tok r.bitset bans))
-      (when ctx-rule
-        (set! r.repair-rules (cons ctx-rule r.repair-rules)))
-      (set! r.check-ms (+ r.check-ms (* (- (now-s) t-bs0) 1000.0))))))
-
-(def (validate-clause-full! (st : server-state) (req : gen-req) (txt : :string))
-  => :pair
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let ((inv (req-consume-fact-invalidation! r)))
-      (if inv
-        (begin
-          (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
-          (cons #f inv))
-        (let ((vres (validate-plan-text r.contract txt)))
-          (if (not (car vres))
-            vres
-            (if (and r.contract (plan-contract-use-live-facts? r.contract))
-              (let ((fres (fact-store-check-snapshot!
-                            s.facts r.id (extract-quote-ids txt)
-                            (plan-contract-max-budget r.contract))))
-                (unless (car fres)
-                  (set! r.fact-inv-count (fx+ r.fact-inv-count 1)))
-                fres)
-              vres)))))))
-
-(def (trigger-plan-rollback! (st : server-state) (req : gen-req) (violation : :list))
-  => :boolean
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let ((rule (cdr (assq 'rule violation)))
-          (off (cdr (assq 'offending violation))))
-      (when r.in-repair?
-        (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0))))
-      (when (fx= r.repairs-used 0)
-        (set! r.cow-copy-base (c-kont-arena-cow-copy-blocks s.arena)))
-      ;; 0. Discard buffered tentative SSE tokens & clear tentative fact deps (never leak!)
-      (discard-sse-buf! s r)
-      (fact-store-unbind-req! s.facts r.id)
-      (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order release))
-      ;; 1. Compile/update static + contextual 151,936-vocab GPU repair bitset
-      (apply-repair-constraints! s r violation)
-      ;; 2. Release invalid suffix COW slabs
-      (let ((t-rel0 (now-s)))
-        (when r.seq
-          (c-kont-seq-release-all r.seq)
-          (set! r.seq #f))
-        (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
-      ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
-      ;;    'keep -> O(1) COW fork restore; 'replay -> exact 0-ULP KV prefix rebuild.
-      (let* ((t-rst0 (now-s))
-             (had-ckpt-seq? (and r.ckpt-seq #t))
-             (resumed
-              (with-handler
-                (((%eff-serve-rollback k payload)
-                  (if payload
-                    (resume-multishot k (c-kont-seq-fork payload))
-                    (let ((ok? (replay-checkpoint-prefix! s r)))
-                      (resume-multishot k (if ok? r.seq #f)))))
-                 (return: (v) v))
-                (perform %eff-serve-rollback r.ckpt-seq))))
-        (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
-        (if (not resumed)
-          (begin
-            (set! r.seq #f)
-            #f)
-          (begin
-            (set! r.seq resumed)
-            (set! r.decode-step r.ckpt-step)
-            (set! r.last-tok r.ckpt-last-tok)
-            (set! r.gen-ids r.ckpt-gen-ids)
-            (set! r.dfa-state r.ckpt-dfa-state)
-            (set! r.rb-ckpt-step r.ckpt-step)
-            (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
-            (set! r.prefill-pos
-                  (cond
-                   ((fx> r.ckpt-step 0) r.plen)
-                   (had-ckpt-seq? (fxmax 0 (fx- r.plen 1)))
-                   (else 0)))
-            (set! r.repairs-used (fx+ r.repairs-used 1))
-            (set! r.violations
-                  (cons `((rule . ,rule)
-                          (offending . ,off)
-                          (rollback-step . ,r.ckpt-step))
-                        r.violations))
-            (set! r.in-repair? #t)
-            (set! r.repair-t0 (now-s))
-            (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
-            #t))))))
-
-(def (scheduler-loop! (st : server-state))
-  => :void
-  (using (s st :- server-state)
-    (let ((active '())
-          (eos (c-kont-tok-eos-id s.tok)))
-      (let loop ()
-        ;; 1. Admit pending requests (wait on condvar if completely idle)
-        (mutex-lock! s.q-mutex)
-        (when (and (null? active)
-                   (null? s.pending-reqs)
-                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
-          (mutex-unlock! s.q-mutex s.q-cv)
-          (mutex-lock! s.q-mutex))
-        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)))
-          (when force-clear?
-            (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
-            (when (null? active) (reset-prefill-coalescer-state!)))
-          (sweep-expired-sessions! s force-clear?))
-        (let ((now (now-ms))
-              (still-pending '()))
-          (for-each
-            (lambda ((r :- gen-req))
-              (let ((dl r.deadline-ms))
-                (cond
-                 ((req-cancelled-now? r)
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'cancelled))
-                 ((and dl (>= now dl))
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'timeout))
-                 ((fx>= r.plen s.max-seq-len)
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'oom))
-                 ((fx< (length active) s.max-batch)
-                  (let ((decision (admit-headroom-check! s r active now
-                                    (current-active-wave-ms (length active))
-                                    (current-itl-budget-ms))))
-                    (cond
-                     ((eq? decision 'admit)
-                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                      (admit-req-single-flight! s r)
-                      (set! active (append active (list r))))
-                     ((eq? decision 'oom)
-                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                      (finish-req! s r 'oom))
-                     (else
-                      (set! still-pending (append still-pending (list r)))))))
-                 (else
-                  (set! still-pending (append still-pending (list r)))))))
-            s.pending-reqs)
-          (set! s.pending-reqs still-pending))
-        (mutex-unlock! s.q-mutex)
-
-        ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
-        (let ((now (now-ms))
-              (survivors '()))
-          (for-each
-            (lambda ((r :- gen-req))
-              (let ((dl r.deadline-ms))
-                (cond
-                 ((req-cancelled-now? r) (finish-req! s r 'cancelled))
-                 ((and dl (>= now dl)) (finish-req! s r 'timeout))
-                 (else
-                  (let ((inv (req-consume-fact-invalidation! r))
-                        (oom? #f))
-                    (when (and inv r.contract)
-                      (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
-                      (if (and r.ckpt-saved?
-                               (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
-                        (unless (trigger-plan-rollback! s r inv)
-                          (set! oom? #t))
-                        (begin
-                          (fact-store-unbind-req! s.facts r.id)
-                          (apply-repair-constraints! s r inv))))
-                    (if oom?
-                      (finish-req! s r 'oom)
-                      (set! survivors (cons r survivors))))))))
-            active)
-          (set! active (reverse survivors)))
-        ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
-        (resolve-single-flight-waiters! s active)
-        ;; Phase M1 GPU-quiescent pre-wave offload guard: spill cold cached KV to DRAM if
-        ;; active requests need HBM headroom for the upcoming prefill/decode wave.
-        (when (pair? active)
-          (let ((wave-need (fx+ (fxquotient s.prefill-chunk (fxmax 1 s.tokens-per-block))
-                                (length active) 4)))
-            (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
-              (offload-cold-kv-for-headroom! s wave-need))))
-        ;; Phase N2: drive disjoint-slab async DRAM->HBM prefetches so SMP copies overlap active GPU waves!
-        (drive-async-prefetches! s active)
-        (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-
-        ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
-        ;; On dual-slot async backends (Metal/CUDA), Slot 0 (`compute_logits=2`) overlaps
-        ;; directly with Decode Slot 1 (`compute_logits=1`) with zero `buf_logits` race
-        ;; (Quint Spec #15 & Lean Thm 51). Single-slot synchronous CPU retires Slot 0 first.
-        (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
-                      (stage-coalesced-prefill-wave! s active finish-req!)))
-          (set! active act-pf)
-          (when (and pf-ticket pf-fin-logits?
-                     (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))
-            (set! active
-                  (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
-                                                  finish-req! maybe-pin-radix-ttl!))
-            (resolve-single-flight-waiters! s active)
-            (set! pf-entries '())
-            (set! pf-ticket #f))
-
-          (let ((ordered-wave '())
-                (wlen 0)
-                (dec-ticket #f)
-                (dec-submit-s 0.0)
-                (dec-submit-failed? #f))
-            ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
-            (let ((stage-decode!
-                   (lambda ((cands :- :list))
-                     (when (pair? cands)
-                       (c-kont-batch-reset s.bctx)
-                       (let ((wave '()))
-                         (for-each
-                           (lambda ((r :- gen-req))
-                             (let* ((first-step? (fx< r.prefill-pos r.plen))
-                                    (pos (if first-step?
-                                           (fx- r.plen 1)
-                                           (fx+ r.plen r.decode-step -1)))
-                                    (in-tok (if first-step?
-                                              (vector-ref r.pvec (fx- r.plen 1))
-                                              r.last-tok))
-                                    (bs (effective-step-bitset! s r)))
-                               (cond
-                                ((or (fx>= pos s.max-seq-len) (not r.seq))
-                                 (set! active (remove-eq r active))
-                                 (finish-req! s r 'length))
-                                ((and bs (fx= (c-kont-bitset-popcount bs) 0))
-                                 ;; Unsatisfiable constraint intersection (popcount == 0): fail closed
-                                 ;; before dispatching GPU work (identical across Metal/CUDA/Ascend/CPU).
-                                 (when r.contract
-                                   (discard-sse-buf! s r)
-                                   (set! r.accepted? #f))
-                                 (set! active (remove-eq r active))
-                                 (finish-req! s r 'constraint_unsat))
-                                (else
-                                 (if bs
-                                   (c-kont-batch-push s.bctx r.seq pos in-tok bs)
-                                   (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
-                                 (set! wave (cons (cons r first-step?) wave))))))
-                           cands)
-                         (let* ((ow (reverse wave))
-                                (wl (length ow)))
-                           (when (fx> wl 0)
-                             (set! ordered-wave ow)
-                             (set! wlen wl)
-                             (set! dec-submit-s (now-s))
-                             (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
-                               (if ticket
-                                 (set! dec-ticket ticket)
-                                 (set! dec-submit-failed? #t))))))))))
-
-              ;; Step 4a: Unified Phase G/I Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
-              (let ((in-pf?
-                     (lambda (r)
-                       (let lp ((es pf-entries :- :list))
-                         => :boolean
-                         (cond
-                          ((null? es) #f)
-                          ((eq? (vector-ref (car es) 0) r) #t)
-                          (else (lp (cdr es)))))))
-                    (ready '()))
-                (for-each
-                  (lambda ((r :- gen-req))
-                    (let ((lim (if (or r.contract r.dfa) (fx- r.plen 1) r.plen)))
-                      (when (and r.seq
-                                 (not (req-single-flight-waiting? r))
-                                 (not (in-pf? r))
-                                 (fx>= r.prefill-pos lim))
-                        (set! ready (cons r ready)))))
-                  active)
-                (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!))
-                (when (and pf-ticket pf-fin-logits? dec-ticket)
-                  (record-dual-slot-logits-overlap!)))
-
-              ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
-              (when pf-ticket
-                (set! active
-                      (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
-                                                      finish-req! maybe-pin-radix-ttl!))
-                (resolve-single-flight-waiters! s active))
-
-              ;; Contract/DFA fast-path: if masked prefill just reached final prompt token with no decode wave.
-              (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
-                (let ((c-ready '()))
-                  (for-each
-                    (lambda (e)
-                      (let ((r (vector-ref e 0)))
-                        (when (and (memq r active)
-                                   (using (rr r :- gen-req)
-                                     (and (or rr.contract rr.dfa) (fx>= rr.prefill-pos (fx- rr.plen 1)))))
-                          (set! c-ready (cons r c-ready)))))
-                    pf-entries)
-                  (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
-
-              ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
-            (when (or dec-ticket dec-submit-failed?)
-              (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
-                     (ran (if dec-ticket
-                            (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
-                            0))
-                     (dc-ms (* (- (now-s) t-dc0) 1000.0)))
-                (if (not (fx= ran wlen))
-                  (for-each
-                    (lambda (pair)
-                      (let ((r (car pair)))
-                        (set! active (remove-eq r active))
-                        (finish-req! s r 'oom)))
-                    ordered-wave)
-                  (begin
-                    (record-plain-wave-feedback! wlen dc-ms (not pf-ticket))
-                    (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
-                    (when (pair? ws)
-                      (using (r (caar ws) :- gen-req)
-                        (let* ((first-step? (cdar ws))
-                               (nt (c-kont-batch-result-token s.bctx idx))
-                               (contract r.contract))
-                          (set! r.decode-ms (+ r.decode-ms dc-ms))
-                          (set! r.spec-passes (fx+ r.spec-passes 1))
-                          (when first-step?
-                            (set! r.prefill-pos r.plen)
-                            (maybe-pin-radix-ttl! s r)
-                            (when (and contract (not r.ckpt-saved?))
-                              (save-clause-checkpoint! s r (fx- r.plen 1)
-                                                       (vector-ref r.pvec (fx- r.plen 1))
-                                                       (length active))))
-                          (when r.in-repair?
-                            (set! r.recompute-toks (fx+ r.recompute-toks 1)))
-                          (cond
-                           ((req-cancelled-now? r)
-                            (set! active (remove-eq r active))
-                            (finish-req! s r 'cancelled))
-                           ((fx< nt 0)
-                            ;; Unsatisfiable constraint intersection (empty bitset -> argmax -1):
-                            ;; fail closed immediately without pushing -1 or feeding OOB token to GPU.
-                            (when contract
-                              (discard-sse-buf! s r)
-                              (set! r.accepted? #f))
-                            (set! active (remove-eq r active))
-                            (finish-req! s r 'constraint_unsat))
-                           ((fx= nt eos)
-                            (if contract
-                              (let* ((t-c0 (now-s))
-                                     (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                     (vres (validate-clause-full! s r txt)))
-                                (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
-                                (if (car vres)
-                                  (begin
-                                    (flush-sse-buf! r)
-                                    (set! r.accepted? #t)
-                                    (set! active (remove-eq r active))
-                                    (finish-req! s r 'stop))
-                                  (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                    (unless (trigger-plan-rollback! s r (cdr vres))
-                                      (set! active (remove-eq r active))
-                                      (finish-req! s r 'oom))
-                                    (begin
-                                      (discard-sse-buf! s r)
-                                      (set! r.accepted? #f)
-                                      (set! active (remove-eq r active))
-                                      (finish-req! s r 'stop)))))
-                              (begin
-                                (set! active (remove-eq r active))
-                                (finish-req! s r 'stop))))
-                           (else
-                            (when r.verify-logits?
-                              (set! r.logits-chain
-                                    (fnv64-chain r.logits-chain
-                                                 (c-kont-engine-batch-logits-fnv64 s.engine idx))))
-                            (set! r.gen-ids (cons nt r.gen-ids))
-                            (set! r.last-tok nt)
-                            (set! r.decode-step (fx+ r.decode-step 1))
-                            (advance-req-dfa! s r nt)
-                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                  (piece (and contract
-                                              (c-kont-tok-decode-piece s.tok nt))))
-                              (unless (or contract hit-len?)
-                                (maybe-publish-stream-chunk! r))
-                              (when r.stream?
-                                (if contract
-                                  ;; Transactional SSE: buffer tentative piece until commit boundary!
-                                  (when piece (set! r.sse-buf (cons piece r.sse-buf)))
-                                  ;; P4 True-SMP Zero-Bubble offload: decode & dispatch on worker core!
-                                  (smp-post-emit-token! s r nt)))
-                              ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
-                              (when (and contract piece (plan-contract-use-live-facts? contract)
-                                         (or (string-contains? piece "\"")
-                                             (string-contains? piece ",")
-                                             (string-contains? piece "}")
-                                             (string-contains? piece "\n")))
-                                (let ((recent-txt (decode-token-list s.tok (take-recent-ids r.gen-ids 12))))
-                                  (for-each
-                                    (lambda ((qid :- :string))
-                                      (when (fact-store-get s.facts qid)
-                                        (bind-req-fact-dep! s r qid)))
-                                    (extract-quote-ids recent-txt))))
-                              (cond
-                               ((and contract (or hit-len?
-                                                  (and (fx>= r.decode-step 4)
-                                                       piece
-                                                       (clause-boundary-piece? piece))))
-                                (let* ((t-c0 (now-s))
-                                       (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                       (vres (validate-clause-full! s r txt)))
-                                  (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
-                                  (cond
-                                   ((not (car vres))
-                                    (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                      (unless (trigger-plan-rollback! s r (cdr vres))
-                                        (set! active (remove-eq r active))
-                                        (finish-req! s r 'oom))
-                                      (when hit-len?
-                                        (discard-sse-buf! s r)
-                                        (set! r.accepted? #f)
-                                        (set! active (remove-eq r active))
-                                        (finish-req! s r 'length))))
-                                   (else
-                                    (flush-sse-buf! r)
-                                    (fact-store-unbind-req! s.facts r.id)
-                                    (bind-contract-watch-facts! s r)
-                                    (save-clause-checkpoint!
-                                      s r (fx+ r.plen r.decode-step -1) nt (length active))
-                                    (when hit-len?
-                                      (set! r.accepted? #t)
-                                      (set! active (remove-eq r active))
-                                      (finish-req! s r 'length))))))
-                               (hit-len?
-                                (set! active (remove-eq r active))
-                                (finish-req! s r 'length))))))))
-                      (res-loop (fx+ idx 1) (cdr ws)))))))))))
-
-        (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop)))))
 
 (def (gkv-receipt-opt? x)
   => :boolean
@@ -684,26 +88,34 @@
                         (tool-spec #f)
                         (rf-spec #f)
                         (cdfa #f)
-                        (dfa-owned? #f))
+                        (dfa-owned? #f)
+                        (stop-seqs '())
+                        (include-usage? #f)
+                        (sampling #f)
+                        (priority-boost 0)
+                        (scope-in #f))
   => :void
   (using (s st :- server-state)
-    ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
-    (unless disable-sharing?
-      (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-        (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) producer-key)))
-    (let-values (((req plen)
-                  (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
-                                 tool-ttl-ms timeout-ms contract c4-receipt producer-key
-                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?)))
-      (enqueue-request! s req)
-      (if stream?
-        (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)
-        (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)))))
+    (let* ((scope (if (kv-scope? scope-in)
+                    scope-in
+                    (default-kv-scope producer-key)))
+           (scope-key (kv-scope-composite-scope-key scope)))
+      (unless disable-sharing?
+        (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+          (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) scope-key)))
+      (let-values (((req plen)
+                    (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
+                                   tool-ttl-ms timeout-ms contract c4-receipt producer-key
+                                   spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
+                                   stop-seqs sampling priority-boost scope)))
+        (enqueue-request! s req)
+        (if stream?
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec))))))
 
-(def (make-http-router (st : server-state))
+(def (make-http-router (st : server-state) (evo-engine : evolution-engine))
   => ServerMux
   (using (s st :- server-state)
-    (def evo-engine (make-live-evolution-engine 16 4))
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
     (def (handle-health (_req : Request) (resp : ResponseHandler))
@@ -725,99 +137,181 @@
     (def (apply-fact-updates! items)
       (if (list? items) (apply-server-fact-updates! s items) '()))
 
-    (def (compile-context-graph! graph-obj ep)
+    (def (compile-context-graph! graph-obj ep scope)
       (let* ((ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
-             (prod-key (epoch->producer-key ep))
+             (prod-key (epoch->producer-key ep (c-kont-dtype-name (c-kont-model-kv-dtype s.model))))
              (healthy? (eq? (json-get ep "worker_healthy") #t))
              (retracted (fact-store-retracted-ids s.facts)))
         (graph-kv-compile-request!
-          s.graph-kv graph-obj ep-id prod-key healthy? retracted)))
+          s.graph-kv graph-obj ep-id prod-key healthy? retracted scope)))
 
     ;; Sole Canonical Client Entrypoint (`POST /v1/chat/completions` & `POST /v1/completions`):
-    ;; Unifies standard OpenAI generation, bi-temporal `fact_updates`, C4 `context_graph`
-    ;; KV compilation, and `causal_context` Tier-0 Zero-Thinking Bypass behind a fail-closed
-    ;; typed contract (`validate-canonical-generate-request`).
+    ;; serves OpenAI generation, bi-temporal `fact_updates`, C4 `context_graph`
+    ;; KV compilation, opaque `kv_scope` isolation, and `causal_context` Tier-0
+    ;; Zero-Thinking Bypass behind a fail-closed typed contract.
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
-        (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
-               (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
-          (if (not worker-healthy?)
-            (write-json-response! resp Service-Unavailable
-              (hash ("error" "evolution_worker_unhealthy_fail_closed") ("epoch_id" (json-get ep "epoch_id"))))
-            (let* ((obj (read-request-json req))
-                   (contract-err (validate-canonical-generate-request obj)))
-              (if contract-err
-                (write-json-response! resp Bad-Request
-                  (hash ("error" "canonical_entrypoint_contract_violation") ("detail" contract-err)))
-                (let* ((live-prod-key (epoch->producer-key ep))
-                       (fact-updates-raw (json-get obj "fact_updates"))
-                       (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
-                       (ctx-graph (json-get obj "context_graph"))
-                       (msgs (json-get obj "messages"))
-                       (raw-prompt (json-get obj "prompt"))
-                       (mt-raw (json-get obj "max_tokens"))
-                       (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
-                       (stream? (eq? (json-get obj "stream") #t))
-                       (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
-                       (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
-                       (ttl-raw (json-get obj "tool_ttl_ms"))
-                       (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
-                       (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
-                       (contract (parse-plan-contract (json-get obj "plan_contract")))
-                       (causal-ctx (json-get obj "causal_context"))
-                       (custom-rid (json-get obj "request_id"))
-                       (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
-                       (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
-                                 custom-rid
-                                 (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-                  (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
-                                (parse-dfa-and-tools-for-request obj is-chat? contract)))
-                    (if dfa-err-tag
-                      (write-json-response! resp Bad-Request
-                        (hash ("error" dfa-err-tag) ("message" dfa-err-msg)))
-                      (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
-                             (contract-dig (canonical-contract-digest tool-spec rf-spec))
-                             (base-prompt (cond ((list? msgs) (format-chat-prompt msgs tools-block))
-                                                ((string? raw-prompt) raw-prompt)
-                                                (else "")))
-                             (dfa-handed-off? #f))
-                        (with-catch
-                          (lambda (e)
-                            (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
-                            (write-json-response! resp Bad-Request
-                              (hash ("error" "canonical_entrypoint_compile_error")
-                                    ("detail" (call-with-output-string (lambda (p) (display-exception e p)))))))
-                          (lambda ()
-                            (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
-                                          (if (hash-table? ctx-graph)
-                                            (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep)))
-                                              (values
-                                                (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
-                                                g-rcpt
-                                                (or session-id (json-get g-rcpt "session_id"))
-                                                (or tool-ttl-ms 600000)
-                                                (eq? (json-get g-rcpt "producer_contaminated") #t)))
-                                            (values base-prompt #f session-id tool-ttl-ms #f)))
-                                         ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
-                                          (parse-spec-options obj req-id)))
-                              (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
-                                (if (hash-table? causal-ctx)
-                                  (begin
-                                    (set! dfa-handed-off? #t)
-                                    (serve-causal-req!
-                                      s resp ev-store causal-bypass-hits ep causal-ctx
-                                      is-chat? stream? req-id prompt-str max-toks
-                                      ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                      live-prod-key contaminated? applied-facts
-                                      spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                      tool-spec rf-spec cdfa dfa-owned? contract-dig))
-                                  (begin
-                                    (set! dfa-handed-off? #t)
-                                    (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                                       live-prod-key spec-w spec-b ad-cut verify-logits?
-                                                       eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?)))))))))))))))))
+        (cond
+         ((server-shutting-down?)
+          (write-openai-error! resp Service-Unavailable
+            "Server is shutting down and draining active requests"
+            "server_error"
+            "server_shutting_down"))
+         ((not (memory-governor-admit-allowed?))
+          (memory-governor-record-reject!)
+          (write-openai-error! resp Service-Unavailable
+            "Unified memory budget critically saturated; failing closed to prevent OOM/Jetsam"
+            "server_error"
+            "memory_budget_exceeded"
+            #f
+            `(("budget_mb" . ,(memory-governor-budget-mb))
+              ("pressure_level" . ,(memory-governor-pressure-level)))))
+         (else
+          (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
+                 (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
+            (if (not worker-healthy?)
+              (write-openai-error! resp Service-Unavailable
+                "Evolution worker unhealthy; failing closed"
+                "server_error"
+                "evolution_worker_unhealthy_fail_closed"
+                #f
+                `(("epoch_id" . ,(json-get ep "epoch_id"))))
+              (let* ((obj (read-request-json req))
+                     (contract-err (or (validate-canonical-generate-request obj)
+                                       (validate-sampling-request obj))))
+                (if contract-err
+                  (write-openai-error! resp Bad-Request
+                    contract-err
+                    "invalid_request_error"
+                    "canonical_entrypoint_contract_violation")
+                  (let* ((live-prod-key (epoch->producer-key ep (c-kont-dtype-name (c-kont-model-kv-dtype s.model))))
+                         (scope (parse-kv-scope obj live-prod-key))
+                         (fact-updates-raw (json-get obj "fact_updates"))
+                         (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
+                         (ctx-graph (json-get obj "context_graph"))
+                         (msgs (json-get obj "messages"))
+                         (raw-prompt (json-get obj "prompt"))
+                         (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
+                         (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
+                         (n-raw (json-get obj "n"))
+                         (n-choices (if (and (integer? n-raw) (exact? n-raw) (> n-raw 1)) n-raw 1))
+                         (stream? (eq? (json-get obj "stream") #t))
+                         (stream-opts (json-get obj "stream_options"))
+                         (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
+                         (stop-seqs (parse-stop-sequences obj))
+                         (sampling (parse-sampling-params obj (now-ms)))
+                         (prio-raw (json-get obj "priority"))
+                         (prio-boost (cond ((and (string? prio-raw) (string=? prio-raw "high")) 1)
+                                           ((and (string? prio-raw) (string=? prio-raw "low")) -1)
+                                           ((fixnum? prio-raw) (fxmax -2 (fxmin 2 prio-raw)))
+                                           (else 0)))
+                         (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
+                         (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
+                         (ttl-raw (json-get obj "tool_ttl_ms"))
+                         (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
+                         (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+                         (contract (parse-plan-contract (json-get obj "plan_contract")))
+                         (causal-ctx (json-get obj "causal_context"))
+                         (custom-rid (json-get obj "request_id"))
+                         (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+                         (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                                   custom-rid
+                                   (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
+                    (let-values (((eff-obj reordered-tools?)
+                                  (prepare-agent-shield-tools-obj obj is-chat?)))
+                      (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
+                                    (parse-dfa-and-tools-for-request eff-obj is-chat? contract)))
+                        (if dfa-err-tag
+                          (write-openai-error! resp Bad-Request
+                            dfa-err-msg
+                            "invalid_request_error"
+                            dfa-err-tag)
+                          (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
+                                 (contract-dig (canonical-contract-digest tool-spec rf-spec))
+                                 (shield-on? (agent-shield-enabled-for-request? eff-obj is-chat?))
+                                 (arch-name (c-kont-model-arch-name s.model))
+                                 (base-prompt (cond (shield-on? "")
+                                                    ((list? msgs)
+                                                     (format-chat-prompt msgs tools-block arch-name))
+                                                    ((string? raw-prompt) raw-prompt)
+                                                    (else "")))
+                                 (dfa-handed-off? #f))
+                            (with-catch
+                              (lambda (e)
+                                (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
+                                (write-openai-error! resp Bad-Request
+                                  (call-with-output-string (lambda (p) (display-exception e p)))
+                                  "invalid_request_error"
+                                  "canonical_entrypoint_compile_error"))
+                              (lambda ()
+                                (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
+                                              (cond
+                                               ((hash-table? ctx-graph)
+                                                (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep scope)))
+                                                  (values
+                                                    (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
+                                                    g-rcpt
+                                                    (or session-id (json-get g-rcpt "session_id"))
+                                                    (or tool-ttl-ms 600000)
+                                                    (eq? (json-get g-rcpt "producer_contaminated") #t))))
+                                               (shield-on?
+                                                (let-values (((s-prompt s-rcpt s-ttl)
+                                                              (compile-agent-shield-request!
+                                                                eff-obj msgs tools-block arch-name scope
+                                                                reordered-tools? tool-ttl-ms)))
+                                                  (values s-prompt s-rcpt session-id s-ttl #f)))
+                                               (else
+                                                (values base-prompt #f session-id tool-ttl-ms #f))))
+                                             ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
+                                              (parse-spec-options eff-obj req-id)))
+                                  (let ((eff-disable-sharing? (or disable-sharing? contaminated?))
+                                        (inf-prog-obj (json-get eff-obj "inference_program"))
+                                        (rlvr-obj (json-get eff-obj "rlvr_rollout")))
+                                    (cond
+                                     ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
+                                      (let ((pspec
+                                             (if (hash-table? inf-prog-obj)
+                                               (parse-inference-program-spec
+                                                 inf-prog-obj
+                                                 (sampling-params-temperature sampling)
+                                                 (sampling-params-top-p sampling)
+                                                 (sampling-params-seed sampling))
+                                               (parse-rlvr-rollout->program-spec
+                                                 rlvr-obj
+                                                 max-toks
+                                                 n-choices
+                                                 (sampling-params-temperature sampling)
+                                                 (sampling-params-top-p sampling)
+                                                 (sampling-params-seed sampling)))))
+                                        (set! dfa-handed-off? #t)
+                                        (serve-continuation-program!
+                                          s resp is-chat? req-id prompt-str pspec c4-receipt
+                                          live-prod-key scope cdfa dfa-owned?)))
+                                     ((hash-table? causal-ctx)
+                                      (set! dfa-handed-off? #t)
+                                      (serve-causal-req!
+                                        s resp ev-store causal-bypass-hits ep causal-ctx
+                                        is-chat? stream? req-id prompt-str max-toks
+                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                        live-prod-key contaminated? applied-facts
+                                        spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
+                                     (else
+                                      (set! dfa-handed-off? #t)
+                                      (if (fx> n-choices 1)
+                                        (submit-and-serve-multi!
+                                          s resp is-chat? req-id prompt-str max-toks stream? n-choices
+                                          ban-substr eff-sid eff-ttl timeout-ms c4-receipt
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope)
+                                        (submit-and-serve!
+                                          s resp is-chat? req-id prompt-str max-toks stream?
+                                          ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope)))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
@@ -828,14 +322,59 @@
 
 (def (main . _args)
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
-         (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+         (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen4-35B-A3B"))
          (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
+         (linear-mode-req (or (getenv "KONTINUUM_LINEAR_MODE" #f) "audit"))
          (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
          (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
+         (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
+         (weight-mem-req (or (getenv "KONTINUUM_WEIGHT_MEM" #f) "auto"))
+         (ssm-decoupled-req (or (getenv "KONTINUUM_SSM_DECOUPLED" #f) "auto"))
+         (ssm-state-req (or (getenv "KONTINUUM_SSM_STATE" #f) "auto"))
+         (ssm-slots-env (getenv "KONTINUUM_SSM_SLOTS" #f))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
-         (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
-         (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
+         (tpb-env (getenv "KONTINUUM_TOKENS_PER_BLOCK" #f))
+         (tpb (if (and tpb-env (fx> (string-length tpb-env) 0))
+                (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16)
+                (if (or (string=? dtype-req "ptq1_0") (string=? dtype-req "bonsai")) 64 16)))
+         (arena-blocks-env (getenv "KONTINUUM_ARENA_BLOCKS" #f))
+         (max-mem-mb (env-int "KONTINUUM_MAX_MEM_MB" 0))
+         (loop-overlay (getenv "KONTINUUM_LOOP_OVERLAY" #f))
+         (loop-core-start (env-int "KONTINUUM_LOOP_CORE_START" 24))
+         (loop-core-end (env-int "KONTINUUM_LOOP_CORE_END" 40))
+         (loop-max-passes (env-int "KONTINUUM_LOOP_MAX_PASSES" 3))
+         (loop-passes (env-int "KONTINUUM_LOOP_PASSES" 3))
+         (loop-coda-layers (env-int "KONTINUUM_LOOP_CODA_LAYERS" 12))
+         (loop-lora-alpha (let* ((s (getenv "KONTINUUM_LOOP_LORA_ALPHA" #f))
+                                 (n (and s (string->number s))))
+                            (if (real? n) (exact->inexact n) 32.0)))
+         (loop-omega (let* ((s (getenv "KONTINUUM_LOOP_OMEGA" #f))
+                            (n (and s (string->number s))))
+                       (if (real? n) (exact->inexact n) 0.5)))
+         (draft-model-dir (getenv "KONTINUUM_DRAFT_MODEL_DIR" #f))
+         (has-draft-dir? (and (string? draft-model-dir) (fx> (string-length draft-model-dir) 0)))
+         (draft-format (or (getenv "KONTINUUM_DRAFT_FORMAT" #f) "auto"))
+         (draft-dtype (or (getenv "KONTINUUM_DRAFT_DTYPE" #f) "auto"))
+         (draft-k (fxmax 1 (fxmin 4 (env-int "KONTINUUM_DRAFT_K" 1))))
+         (draft-arena-blks (fxmax 32 (env-int "KONTINUUM_DRAFT_ARENA_BLOCKS" 256)))
+         (self-spec-env (getenv "KONTINUUM_SELF_SPEC" #f))
+         (self-spec-req (cond
+                          ((and self-spec-env (not (string=? self-spec-env "auto"))) self-spec-env)
+                          (has-draft-dir? "tree")
+                          (else "off")))
+         (dd-margin (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_MARGIN" #f))
+                           (n (and s (string->number s))))
+                      (if (real? n) (exact->inexact n) 1.5)))
+         (dd-prob (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_PROB" #f))
+                         (n (and s (string->number s))))
+                    (if (real? n) (exact->inexact n) 0.70)))
+         (self-spec-win (env-int "KONTINUUM_SELF_SPEC_WINDOW"
+                                 (cond
+                                   ((and has-draft-dir? (string=? self-spec-req "tree")) 5)
+                                   ((or (string=? self-spec-req "looped")
+                                        (string=? self-spec-req "tree")) 4)
+                                   (else 1))))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
          (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
@@ -845,24 +384,207 @@
          (tok-path (or (getenv "KONTINUUM_TOKENIZER_PATH" #f)
                        (if (= (c-kont-format-probe model-dir) 2)
                          model-dir
-                         (string-append model-dir "/tokenizer.json"))))
-         (model-name (detect-model-name model-dir)))
+                         (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
-    (displayln "=== Kontinuum Backend-Agnostic True-SMP Inference Server ===")
-    (displayln "  Loading " model-name " (format=" format-req " dtype=" dtype-req " backend=" backend-req
+    (displayln "=== Kontinuum True-SMP Inference Server ===")
+    (displayln "  Loading (format=" format-req " dtype=" dtype-req " backend=" backend-req
                ") from " model-dir
                " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len
-               " arena_blocks=" arena-blocks " tpb=" tpb)
+               " tpb=" tpb
+               (if (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
+                 (string-append " | loop_overlay=" loop-overlay " T=" (number->string loop-passes)
+                                " omega=" (number->string loop-omega))
+                 ""))
+    (force-output)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
+           (_ (unless tok
+                (error "Failed to load tokenizer (for weight-only GGUF set KONTINUUM_TOKENIZER_PATH)" tok-path)))
            (model (c-kont-model-load model-dir format-req dtype-req tpb))
+           (_ (unless model
+                (error "Failed to load model" model-dir format-req dtype-req)))
+           (_ (when (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
+                (unless (fx= (c-kont-model-load-looped-adapter
+                               model loop-overlay loop-core-start loop-core-end
+                               loop-max-passes loop-passes loop-lora-alpha
+                               loop-coda-layers loop-omega) 1)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Failed to attach KONTINUUM_LOOP_OVERLAY" loop-overlay))))
+           (_ (cond
+               ((or (string=? self-spec-req "off") (string=? self-spec-req "auto"))
+                (configure-self-spec! "off" dd-margin dd-prob self-spec-win 1))
+               ((or (string=? self-spec-req "looped")
+                    (string=? self-spec-req "dynamic")
+                    (string=? self-spec-req "tree"))
+                (when (and (not (string=? self-spec-req "tree"))
+                           (not (fx> (c-kont-model-loop-max-passes model) 1)))
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Fail-closed KONTINUUM_SELF_SPEC requires KONTINUUM_LOOP_OVERLAY with max_passes > 1"
+                         self-spec-req))
+                (configure-self-spec! self-spec-req dd-margin dd-prob self-spec-win
+                                      (c-kont-model-loop-passes model)))
+               (else
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic|tree)"
+                       self-spec-req))))
+           (model-name (resolve-model-identity model))
+           (w-dtype (c-kont-model-weight-dtype model))
+           (backend-canon (if (string=? backend-req "auto")
+                            (cond ((= (c-kont-backend-available "metal") 1) "metal")
+                                  ((= (c-kont-backend-available "cuda") 1) "cuda")
+                                  (else "cpu"))
+                            backend-req))
+           (det-flag (c-kont-linear-resolve-det-flag backend-canon linear-mode-req w-dtype))
+           (_ (when (fx< det-flag 0)
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
+                       linear-mode-req backend-canon (c-kont-dtype-name w-dtype))))
+           ;; Wave B1: Zero-copy single-buffer mmap Metal weight views (default on >= 2 GiB mmap models).
+           (mmap-bytes (c-kont-model-mmap-bytes model))
+           (wmem-mode (cond ((string=? weight-mem-req "mmap") 1)
+                            ((string=? weight-mem-req "q2t") 2)
+                            ((or (string=? weight-mem-req "q2t-mmap")
+                                 (string=? weight-mem-req "q2t_mmap")) 3)
+                            ((and (string=? weight-mem-req "auto")
+                                  (> mmap-bytes 0)
+                                  (or (fx= w-dtype 11) (>= mmap-bytes 2147483648)))
+                             1)
+                            (else 0)))
+           (_ (when (fx> wmem-mode 0)
+                (unless (fx= (c-kont-model-set-weight-mem-mode model wmem-mode) 0)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Unsupported KONTINUUM_WEIGHT_MEM for model" weight-mem-req))))
+           ;; Wave B1: Decoupled O(1) COW Hybrid-SSM State Pool (F32 / F16 / Split-SoA Q8_0).
+           (is-hybrid-ssm? (fx= (c-kont-model-state-kind model) 2))
+           (ssm-decoupled
+            (if (not is-hybrid-ssm?)
+              0
+              (cond ((string=? ssm-decoupled-req "1") 1)
+                    ((string=? ssm-decoupled-req "0") 0)
+                    ((>= (c-kont-model-ssm-snapshot-bytes model) 1048576) 1)
+                    (else 0))))
+           (ssm-state-mode
+            (if (not is-hybrid-ssm?)
+              0
+              (cond ((string=? ssm-state-req "f32") 0)
+                    ((string=? ssm-state-req "f16") 1)
+                    ((or (string=? ssm-state-req "q8") (string=? ssm-state-req "q8_0")) 2)
+                    ((fx= det-flag 1) 0)
+                    ((and (fx= ssm-decoupled 1) (fx= (c-kont-model-ssm-head-k-dim model) 128)) 2)
+                    ((fx= ssm-decoupled 1) 1)
+                    (else 0))))
+           (_ (when (and is-hybrid-ssm? (fx= det-flag 1) (fx> ssm-state-mode 0))
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_SSM_STATE shrunk F16/Q8_0 slab disallowed in Audit0ULP mode"
+                       ssm-state-req)))
+           (_ (when is-hybrid-ssm?
+                (unless (fx= (c-kont-model-set-ssm-pool-config model ssm-state-mode ssm-decoupled) 0)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Unsupported KONTINUUM_SSM_STATE / KONTINUUM_SSM_DECOUPLED for model"
+                         ssm-state-req ssm-decoupled))))
+           (_ (if (string=? kv-dtype-req "auto")
+                (when (and is-hybrid-ssm? (fx= ssm-decoupled 1) (fx= det-flag 0))
+                  (let ((q8-id (c-kont-dtype-parse "q8_0")))
+                    (when (fx>= q8-id 0)
+                      (c-kont-model-set-kv-dtype model q8-id))))
+                (let ((kv-dt-id (c-kont-dtype-parse kv-dtype-req)))
+                  (when (or (fx< kv-dt-id 0)
+                            (not (fx= (c-kont-model-set-kv-dtype model kv-dt-id) 0)))
+                    (c-kont-model-destroy model)
+                    (c-kont-tok-destroy tok)
+                    (error "Unsupported or incompatible KONTINUUM_KV_DTYPE for model" kv-dtype-req)))))
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
+           (ssm-slot-bytes (c-kont-model-ssm-pool-slot-bytes model))
+           ;; Declarative fail-closed physical memory budget governance:
+           ;; demand-paged virtual arena + prefix-bound decoupled SSM pool.
+           (min-ctx-blks (fxmax 16 (fx+ (fxquotient (fx+ max-seq-len tpb -1) tpb) 8)))
+           (arena-blocks-raw (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
+                               (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
+                               (if (fx= ssm-decoupled 1)
+                                 (fxmin 1024 (fxmax min-ctx-blks (quotient (* 512 1024 1024) (fxmax 1 kv-bytes))))
+                                 (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes)))))))
+           (ssm-slots-raw (if (fx= ssm-decoupled 1)
+                            (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
+                              (env-int "KONTINUUM_SSM_SLOTS" 12)
+                              (fxmax 8 (fxmin 32 (fx* max-batch 2))))
+                            0))
+           ;; When `KONTINUUM_MAX_MEM_MB` is set (e.g. 4096--5120 MB for 27B 4G--5G deployment)
+           ;; and the caller did not explicitly pin pool capacities, auto-cap dynamic KV+SSM pools.
+           (caps-pair (let-values (((ca cs) (compute-budgeted-pool-caps
+                                              max-mem-mb ssm-decoupled kv-bytes ssm-slot-bytes
+                                              arena-blocks-raw ssm-slots-raw min-ctx-blks)))
+                        (cons (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
+                                arena-blocks-raw ca)
+                              (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
+                                ssm-slots-raw cs))))
+           (arena-blocks (car caps-pair))
+           (ssm-slots (cdr caps-pair))
+           (min-commit-mb (if (fx= ssm-decoupled 1)
+                            (quotient (+ (* (fxmin arena-blocks 8) kv-bytes) ssm-slot-bytes) (* 1024 1024))
+                            (quotient (* arena-blocks kv-bytes) (* 1024 1024))))
+           (_ (when (and (fx> max-mem-mb 0) (> min-commit-mb max-mem-mb))
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_MAX_MEM_MB budget exceeded before arena creation"
+                       min-commit-mb max-mem-mb arena-blocks kv-bytes ssm-slot-bytes)))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
-           (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
-           (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
-           (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
+           (_ (when (and (fx= ssm-decoupled 1) (fx> ssm-slots 0) (fx> ssm-slot-bytes 0))
+                (unless (fx= (c-kont-arena-attach-ssm-pool arena ssm-slots ssm-slot-bytes) 0)
+                  (c-kont-arena-destroy arena)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Failed to attach decoupled SSM pool" ssm-slots ssm-slot-bytes))))
+           (eff-gpu-batch (if is-hybrid-ssm?
+                            gpu-batch
+                            (fxmax gpu-batch (env-int "KONTINUUM_SPEC_VERIFY_ROWS" 384))))
+           (engine (c-kont-engine-create backend-req model arena eff-gpu-batch max-seq-len))
+           (rss-after-init-mb (quotient (c-kont-process-rss-kb) 1024))
+           (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
+                (c-kont-engine-destroy engine)
+                (c-kont-arena-destroy arena)
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_MAX_MEM_MB physical footprint budget exceeded"
+                       rss-after-init-mb max-mem-mb)))
+           (active-backend (c-kont-engine-backend-name engine))
+           (linear-mode-canon (if (fx= det-flag 1) "audit" "fast"))
+           (_ (when (and (string=? linear-mode-canon "fast")
+                         (string=? active-backend "metal")
+                         (or (fx= w-dtype 0) (fx= w-dtype 1)))
+                (c-kont-linear-mps-register-external)))
+           (_ (when (and (string=? linear-mode-canon "fast")
+                         (string=? active-backend "cuda"))
+                (let ((lt-so (getenv "KONTINUUM_CUDA_CUBLASLT_SO" #f)))
+                  (when (and (string? lt-so) (fx> (string-length lt-so) 0))
+                    (c-kont-linear-cuda-cublaslt-register-dynamic
+                      (if (string=? lt-so "auto") "" lt-so))))))
+           (_ (let ((plugs (getenv "KONTINUUM_PROVIDER_PLUGINS" #f)))
+                (when (and (string? plugs) (fx> (string-length plugs) 0))
+                  (when (fx< (c-kont-provider-load-plugin-list plugs 1) 0)
+                    (c-kont-engine-destroy engine)
+                    (c-kont-arena-destroy arena)
+                    (c-kont-model-destroy model)
+                    (c-kont-tok-destroy tok)
+                    (error "Fail-closed rejection loading KONTINUUM_PROVIDER_PLUGINS" plugs)))))
+           (linear-provider (c-kont-linear-active-provider-name active-backend linear-mode-canon w-dtype))
+           (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp active-backend linear-mode-canon w-dtype) 1))
+           (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)
+                        (let-values (((idev ofd) (pipe 'in)))
+                          (fcntl-setfl! ofd O_NONBLOCK)
+                          (c-kont-engine-set-wake-fd engine ofd)
+                          (cons idev ofd))
+                        (cons #f -1)))
+           (bctx (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
+           (bctx-pf (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
@@ -878,28 +600,138 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 linear-mode-canon linear-provider linear-0ulp? det-flag
+                 '() '() (make-atomic-fxbox 0)
+                 (car wake-pair) (cdr wake-pair) #f
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+           (_ (configure-memory-governor! max-mem-mb))
            (_ (start-smp-post-worker! st))
            (_ (configure-kv-dram-pool! st))
+           (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
+                    (disk-mb  (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024))
+                    (disk-fs  (fx> (env-int "KONTINUUM_KV_DISK_FSYNC" 0) 0)))
+                (when (and (string? disk-dir) (fx> (string-length disk-dir) 0))
+                  (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
+                    (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
+           (_ (set-server-gpu-batch-cap! eff-gpu-batch))
+           (_ (install-server-runtime-profile! st))
            (_ (start-kv-prefetch-worker!))
+           (_ (install-server-dag! st))
+           (evo-engine (make-live-evolution-engine 16 4))
+           (staged-info (stage-server-kernels! st evo-engine))
+           (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (set-ascent-think-effect-dispatcher! try-perform!))
+           (_ (install-live-ascent-think-coprocessor!))
+           (_ (ensure-default-dual-slot-pipeline!))
+           (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
+           (_ (when has-draft-dir?
+                (unless (attach-external-draft-model!
+                          (:- draft-model-dir :string) draft-format draft-dtype
+                          active-backend tpb
+                          (c-kont-model-vocab-size model)
+                          (c-kont-tok-eos-id tok)
+                          draft-arena-blks max-seq-len
+                          (fxmax 64 prefill-chunk) draft-k det-flag)
+                  (shutdown-default-moe-strata! model)
+                  (shutdown-default-dual-slot-pipeline!)
+                  (shutdown-live-ascent-think-coprocessor!)
+                  (shutdown-live-server-cadence-evolution!)
+                  (shutdown-live-pareto-kdt-governor!)
+                  (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
+                         draft-model-dir))))
            (_ (calibrate-hardware-wave-curve! st))
+           (_ (unless (fx= (hw-b-ridge) 16)
+                (hotswap-server-dag! st 'mixed (hw-b-ridge))))
            (_ (init-online-cut-solver! st))
+           (ens-hdl (start-serve-ensemble-listener! st))
+           (_ (start-live-server-cadence-evolution! st ens-hdl))
            (httpd (new-http-server
                     (ServerConfig
-                      mux: (make-http-router st)
+                      mux: (make-http-router st evo-engine)
                       log: (make-quiet-http-log-sink)
                       listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
                       max-connections: 512
                       request-timeout: (IOTimeout 30)
                       response-timeout: (IOTimeout 300)))))
+      (reset-server-shutdown!)
+      (add-signal-handler! SIGINT (lambda () (request-server-shutdown! st)))
+      (add-signal-handler! SIGTERM (lambda () (request-server-shutdown! st)))
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
                  " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
+                 " | Model: " model-name
                  " | Backend: " (c-kont-engine-backend-name engine)
                  " | Device: " (c-kont-engine-device-name engine)
                  " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))
+                 " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
-                 " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
-                 " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
+                 " (" (c-kont-engine-active-plan-op-count engine) " ops)"
+                 " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)
+                 (if (fx> (or (hash-get staged-info "promoted") 0) 0)
+                   (string-append " | StagedMSL: " (number->string (hash-get staged-info "promoted"))
+                                  " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")")
+                   "")
+                 " | Footprint: " (quotient (c-kont-process-rss-kb) 1024) " MB"
+                 " | MmapRes: " (quotient (c-kont-engine-mmap-resident-kb engine) 1024) "/"
+                 (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
+                 (if (fx> max-mem-mb 0)
+                   (string-append " | MemGov: " (number->string max-mem-mb) " MB")
+                   "")
+                 (if (fx= (c-kont-model-ssm-decoupled model) 1)
+                   (string-append " | DecoupledSSM: "
+                                  (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
+                                        ((fx= (c-kont-model-ssm-state-mode model) 1) "f16")
+                                        (else "f32"))
+                                  "x" (number->string (c-kont-arena-ssm-capacity arena)))
+                   "")
+                 (if (not (string=? (self-spec-mode) "off"))
+                   (string-append " | SelfSpec: " (self-spec-mode))
+                   "")
+                 " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
+                 (if (serve-ensemble-handle? ens-hdl)
+                   (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl)
+                                  " @ " (serve-ensemble-handle-listen-addr ens-hdl))
+                   ""))
       (force-output)
-      (scheduler-loop! st))))
+      (scheduler-loop! st)
+      ;; Graceful SIGINT/SIGTERM drain completed: stop HTTP listener, close Ensemble
+      ;; actor host BEFORE arena teardown (`ProductionServeEnsembleDualPlane.lean`),
+      ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
+      (with-catch void (lambda () (Server-stop! httpd)))
+      (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-live-server-cadence-evolution!)
+      (shutdown-external-draft!)
+      (shutdown-default-moe-strata! model)
+      (shutdown-default-dual-slot-pipeline!)
+      (shutdown-live-ascent-think-coprocessor!)
+      (shutdown-live-pareto-kdt-governor!)
+      (shutdown-spec-actor-pool!)
+      (smp-exec-shutdown!)
+      (sweep-expired-sessions! st #t)
+      (c-kont-engine-reclaim-idle-gpu-mem engine)
+      (c-kont-arena-trim-dram-pool arena)
+      (shutdown-kv-disk-store!)
+      (clear-lineage-pool!)
+      (let ((live-hbm (c-kont-arena-live-blocks arena))
+            (live-ssm (c-kont-arena-ssm-live-slots arena))
+            (live-dram (c-kont-arena-dram-live-blocks arena)))
+        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm
+                   " ssm_live_slots=" live-ssm
+                   " dram_live_slabs=" live-dram)
+        (force-output)
+        (c-kont-engine-set-wake-fd engine -1)
+        (when (car wake-pair)
+          (with-catch void (lambda () (device-close (car wake-pair)))))
+        (c-kont-radix-destroy radix)
+        (c-kont-batch-ctx-destroy bctx-pf)
+        (c-kont-batch-ctx-destroy bctx)
+        (c-kont-engine-destroy engine)
+        (c-kont-arena-destroy arena)
+        (c-kont-model-destroy model)
+        (c-kont-tok-destroy tok)
+        (c-kont-provider-unload-all-plugins)
+        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0))
+          (exit 2)))
+      (void))))

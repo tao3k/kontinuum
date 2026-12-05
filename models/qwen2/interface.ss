@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export Qwen2Model)
@@ -14,9 +15,8 @@
   (.o admissions: (.o)
       scope-contract: Qwen2ScopeType
       exports:
-      (.o Qwen2Spec.: impl.Qwen2Spec.
-          Qwen25-0.5B-Instruct.: impl.Qwen25-0.5B-Instruct.
-          Qwen25-3B-Instruct.: impl.Qwen25-3B-Instruct.
-          qwen25-0.5b-config: impl.qwen25-0.5b-config
-          qwen25-3b-config: impl.qwen25-3b-config))
+      (export-impl-slots impl.
+        Qwen2Spec.
+        Qwen25-3B-Instruct.
+        qwen25-3b-config))
   features: (.o))

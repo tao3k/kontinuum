@@ -95,8 +95,6 @@ of a forbidden string and has a single logical branch. [[file:../../.cache/fact-
 ** Serving acceptance
 
 The separate isolated HTTP build used a frozen working-tree snapshot.
-The SHA-256 of its server source starts =d19fbc65=, its plan-repair source
-=d22881c0=, and its executable =3fcca6d3=. Kontinuum HEAD was =ebdf477b=.
 The measurements include local changes and the seven source inputs are
 retained in the evidence directory.
 
@@ -133,7 +131,7 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    fork. Keep multi-shot capability for true sibling forks, and the checked
    fallback for a stolen Fiber, dynamic-wind, marks and nested handlers.
    Measure allocations, actual rewind hits and p99 resume latency before
-   specializing GSC. [[file:../../.cache/fact-change-smp-20261128/source/bin/kontinuum-serve.ss][Tested checkpoint handler]] · [[file:../../../worktrees/gerbil-smp/src/std/control/effect.ss][Gerbil one-shot and multi-shot dispatch]] · [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Gambit C-target lowering]] · [[file:../../../worktrees/gerbil-smp/src/gambit/lib/_kernel.scm][Native rewind primitive]]
+   specializing GSC. [[file:../../.cache/fact-change-smp-20261128/source/bin/kontinuum-serve.ss][Tested checkpoint handler]] · =Gerbil one-shot and multi-shot dispatch= · =Gambit C-target lowering= · =Native rewind primitive=
 2. *Use suspension-point liveness for expensive retained frames.* The C
    target already computes frame and GC maps. At recognized suspension
    sites record frame words, actual stack/heap bytes and pinned foreign
@@ -141,7 +139,7 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    the layout while retaining the runtime's dynamic-environment and GC roots.
    Keep native KV and in-flight device lifetimes explicit through completion.
    Compare live bytes and GC pauses at 1, 32 and 256 suspended siblings.
-   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Return-label GC maps and capture]]
+   =Return-label GC maps and capture=
 3. *Restrict reuse across effects to checked, versioned reads.* Begin at the
    Gerbil expansion of a known pure fact accessor. A published snapshot token
    can justify reusing a read while its dependencies agree. Treat actor
@@ -150,12 +148,12 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    the read. Evaluate a GSC effect summary only if instrumentation shows
    repeated lookups survive macro specialization. Use a late reply, a
    version change under suspension and equal-price writes as controls.
-   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_ptree2.scm][Existing side-effect analysis]] · [[file:../../../worktrees/gerbil-smp/src/std/sync/fiber/state.ss][Fiber wake and ownership]]
+   =Existing side-effect analysis= · =Fiber wake and ownership=
 
 * Published Qwen comparison
 
 SGLang PR #41264 reports single-request latency for Qwen2.5-0.5B-Instruct
-on Apple M2, including a measurement of the main branch at =6103a8c=. The
+on Apple M2, including a measurement of the main branch. The
 PR remained open when checked on 2026-11-28. The author's speed table
 includes 2,048 input tokens, 24 output tokens and a prefill chunk limit of
 2,048. We ran that shape through Kontinuum's HTTP completions route on an
@@ -164,7 +162,7 @@ Apple M2 Pro with 19 GPU cores, 32 GB unified memory and macOS 26.6.1.
 
 | Engine and measurement                               | Device | Weight path          | Request latency |
 |------------------------------------------------------+--------+----------------------+-----------------|
-| SGLang main =6103a8c=, as reported by PR author       | M2     | BF16                 |          1.40 s |
+| SGLang main, as reported by PR author       | M2     | BF16                 |          1.40 s |
 | SGLang PR #41264, as reported by PR author           | M2     | BF16                 |          1.14 s |
 | Kontinuum working build, median of five HTTP requests | M2 Pro | BF16 loaded into FP16 |         5.141 s |
 
@@ -179,18 +177,16 @@ The local timer runs from the HTTP client sending the nonstreaming request
 until it reads the full response body. The local prompt repeats the string
 =" red"= 2,048 times. Hugging Face's tokenizer independently encodes this
 as 2,048 copies of token 2518. The primary weight SHA-256 and tokenizer Git
-blob match Qwen's snapshot =7ae55760=. Upstream gives the checkpoint name.
+blob match Qwen's published snapshot. Upstream gives the checkpoint name.
 Both runs use unquantized weights. SGLang specifies greedy sampling with
 log probabilities for its accuracy checks. Its speed table omits the prompt
 IDs, checkpoint revision, cache hits, repetition count, aggregation and exact
 timer boundaries. Kontinuum uses greedy selection and returns text and usage.
 This shape fixes the output length and measures serving latency. It contains
 no changed fact, regenerated branch, answer-quality oracle or device timer.
-[[https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775][Qwen snapshot]] · [[file:../../benchmarks/sglang_qwen_request.py][Kontinuum driver]] · [[file:../../.cache/sglang-qwen-2048-24/requests.jsonl][Requests, build digests and counters]]
+[[https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main][Qwen snapshot]] · [[file:../../benchmarks/sglang_qwen_request.py][Kontinuum driver]] · [[file:../../.cache/sglang-qwen-2048-24/requests.jsonl][Requests, build digests and counters]]
 
-The local build includes working-tree changes on =ebdf477b=. The measured
-executable SHA-256 starts =3b7fc309a4ac= and the Metal library SHA-256 starts
-=5d568fb9b706=. To repeat with the currently built server and local model,
+The local build includes working-tree changes. To repeat with the currently built server and local model,
 run =python3 benchmarks/sglang_qwen_request.py "$(mktemp -d)"= from the
 checkout. The driver saves copies of the binaries it executes.
 
@@ -240,7 +236,7 @@ all decode steps keep the same dispatch. All four runs returned identical
 comparison across 13 workloads found FP32 logit differences on every real MPS
 dispatch workload. [[file:qwen05-mps-prefill.org][MPS qualification and formal HTTP result]]. SGLang's
 published total has no corresponding phase trace.
-[[file:../../bin/kontinuum-serve.ss::534][Prefill dispatch]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::334][FP16 routing]] · [[file:../../benchmarks/fact-change/build_request_observer.py][Timing build]]
+[[file:../../bin/kontinuum-serve.ss::534][Prefill dispatch]] · [[file:../../csrc/backends/metal/metal_exec.m::334][FP16 routing]] · [[file:../../benchmarks/fact-change/build_request_observer.py][Timing build]]
 
 ** One changed quote on the same 0.5B FP16 model
 

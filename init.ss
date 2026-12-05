@@ -31,6 +31,14 @@
     :profiles (exec.phase0-sim assurance.contract-verified)
     :test-dir "./t"
 
+  ;; ── Neuro-Symbolic Reasoning & Ascent In-Flight Deduction Plane (ADR-0073) ──
+  :load-modules "./reasoning"
+    mode: auto
+    mount: Reasoning
+    export: ReasoningSource
+    :profiles (exec.phase0-sim assurance.contract-verified)
+    :test-dir "./t"
+
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"
     mode: auto
@@ -53,6 +61,30 @@
     mount: Scenarios
     export: ScenariosSource
     :test-dir "./t"
+
+  ;; ── Declarative Functional Formal Proof FunFlow Contract ──
+  :load-modules "./dev/proofs/funflow"
+    mode: auto
+    mount: Proofs.Funflow
+    export: ProofsFunflowSource
+    :profiles (assurance.formal-bounded)
+    :test-dir "./t"
+
+  ;; Research ideas and their evidence are owned by Dev.paper.
+  :load-modules "./dev"
+    mode: explicit
+    mount: Dev
+    export: DevSource
+    :test-dir "./t"
+    (paper)
+
+  ;; ── True-SMP Continuous-Batching HTTP/SSE Server Plane ──
+  :load-modules "."
+    mode: explicit
+    mount: Server
+    export: ServerSource
+    :test-dir "./t"
+    (server)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"

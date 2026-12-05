@@ -261,7 +261,7 @@
 ;;; Arm B: Native SRFI-226 Delimited Continuation captured at original cut
 ;;; -------------------------------------------------------------------------
 
-(def (run-clause-episode-srfi226 model tok arena mctx bctx cached-seq pvec cut-step total-gen natural-fail?)
+(def (run-clause-episode-continuation model tok arena mctx bctx cached-seq pvec cut-step total-gen natural-fail?)
   (let* ((V (c-kont-model-vocab-size model))
          (eos (c-kont-tok-eos-id tok))
          (plen (vector-length pvec))
@@ -377,7 +377,7 @@
               (percentile-us restore-samples 99.0)
               total-leaves total-cancelled live))))
 
-(def (bench-nested-depth-srfi226 arena root depth iters cancel-half?)
+(def (bench-nested-depth-continuation arena root depth iters cancel-half?)
   (let ((restore-samples '())
         (total-leaves 0)
         (total-cancelled 0)
@@ -430,7 +430,7 @@
       (let lp ((i 0))
         (when (fx< i trials)
           (let ((rf (run-clause-episode-fsm model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?))
-                (rk (run-clause-episode-srfi226 model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?)))
+                (rk (run-clause-episode-continuation model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?)))
             (when (vector-ref rf 0) (set! fsm-ok (fx+ fsm-ok 1)))
             (set! fsm-tot (+ fsm-tot (vector-ref rf 2)))
             (set! fsm-rst (cons (vector-ref rf 3) fsm-rst))
@@ -469,7 +469,7 @@
                    " | live_slabs=" live)))))
 
 (def (main . _args)
-  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
          (quant (getenv "KONTINUUM_QUANT" "q4"))
          (use-q4? (string=? quant "q4"))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
@@ -505,9 +505,9 @@
           (lambda (depth)
             (let ((iters (if (fx>= depth 8) (max 4 (quotient nest-iters 8)) nest-iters)))
               (let ((rf (bench-nested-depth-fsm arena root depth iters #f))
-                    (rk (bench-nested-depth-srfi226 arena root depth iters #f))
+                    (rk (bench-nested-depth-continuation arena root depth iters #f))
                     (rfc (bench-nested-depth-fsm arena root depth iters #t))
-                    (rkc (bench-nested-depth-srfi226 arena root depth iters #t)))
+                    (rkc (bench-nested-depth-continuation arena root depth iters #t)))
                 (displayln "H2_NESTED | depth=" depth " | mode=full-tree | iters=" iters
                            " | FSM_wall_ms=" (fmt2 (vector-ref rf 0))
                            " | FSM_p50_us=" (fmt2 (vector-ref rf 1))

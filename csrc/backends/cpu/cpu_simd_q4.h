@@ -84,10 +84,11 @@ static inline float kont_cpu_f16_lut_read(uint16_t h) {
 typedef void (*kont_cpu_row_fn_t)(void *arg, uint32_t row_lo, uint32_t row_hi);
 
 typedef struct {
-    kont_cpu_row_fn_t fn;
-    void             *arg;
-    uint32_t          total_rows;
-    uint32_t          active_threads;
+    kont_cpu_row_fn_t  fn;
+    kont_cpu_task_fn_t task_fn;
+    void              *arg;
+    uint32_t           total_rows;
+    uint32_t           active_threads;
 } kont_cpu_job_t;
 
 typedef struct {
@@ -140,9 +141,15 @@ static void *kont_cpu_pool_worker_main(void *raw_arg) {
         pthread_mutex_unlock(&pool->mu);
 
         if (tid < job.active_threads) {
-            uint32_t lo = 0u, hi = 0u;
-            kont_cpu_compute_slice(job.total_rows, job.active_threads, tid, &lo, &hi);
-            if (lo < hi) job.fn(job.arg, lo, hi);
+            if (job.task_fn) {
+                uint32_t lo = (uint32_t)(((uint64_t)tid * (uint64_t)job.total_rows) / (uint64_t)job.active_threads);
+                uint32_t hi = (uint32_t)(((uint64_t)(tid + 1u) * (uint64_t)job.total_rows) / (uint64_t)job.active_threads);
+                if (lo < hi) job.task_fn(job.arg, tid, lo, hi);
+            } else {
+                uint32_t lo = 0u, hi = 0u;
+                kont_cpu_compute_slice(job.total_rows, job.active_threads, tid, &lo, &hi);
+                if (lo < hi) job.fn(job.arg, lo, hi);
+            }
         }
 
         pthread_mutex_lock(&pool->mu);
@@ -157,6 +164,13 @@ static void *kont_cpu_pool_worker_main(void *raw_arg) {
     return NULL;
 }
 
+static uint32_t g_kont_cpu_pool_cfg_threads = 0u;
+
+static inline void kont_cpu_pool_set_max_threads(uint32_t n) {
+    if (n > KONT_CPU_POOL_MAX_THREADS) n = KONT_CPU_POOL_MAX_THREADS;
+    __atomic_store_n(&g_kont_cpu_pool_cfg_threads, n, __ATOMIC_RELEASE);
+}
+
 static void kont_cpu_pool_init_once(void) {
     memset(&g_kont_cpu_pool, 0, sizeof(g_kont_cpu_pool));
     pthread_mutex_init(&g_kont_cpu_pool.submit_mu, NULL);
@@ -167,13 +181,9 @@ static void kont_cpu_pool_init_once(void) {
     uint32_t n_threads = kont_hw_pcore_count();
     if (n_threads < 1u) n_threads = 1u;
     if (n_threads > 8u) n_threads = 8u;
-    const char *env = getenv("KONTINUUM_CPU_THREADS");
-    if (env && env[0] != '\0') {
-        int parsed = atoi(env);
-        if (parsed >= 1) {
-            n_threads = (uint32_t)parsed;
-            if (n_threads > KONT_CPU_POOL_MAX_THREADS) n_threads = KONT_CPU_POOL_MAX_THREADS;
-        }
+    uint32_t cfg = __atomic_load_n(&g_kont_cpu_pool_cfg_threads, __ATOMIC_ACQUIRE);
+    if (cfg >= 1u) {
+        n_threads = (cfg > KONT_CPU_POOL_MAX_THREADS) ? KONT_CPU_POOL_MAX_THREADS : cfg;
     }
 
     uint32_t spawned = 0u;
@@ -236,6 +246,7 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
 
     pthread_mutex_lock(&g_kont_cpu_pool.mu);
     g_kont_cpu_pool.job.fn = fn;
+    g_kont_cpu_pool.job.task_fn = NULL;
     g_kont_cpu_pool.job.arg = arg;
     g_kont_cpu_pool.job.total_rows = total_rows;
     g_kont_cpu_pool.job.active_threads = active;
@@ -255,6 +266,75 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
     pthread_mutex_unlock(&g_kont_cpu_pool.mu);
 
     pthread_mutex_unlock(&g_kont_cpu_pool.submit_mu);
+}
+
+/* Task-granular 1-unit balanced parallel_for on the persistent POSIX CPU pool
+ * with explicit `worker_id` in [0 .. active - 1] and Scheme-lowered `min_work_ops`
+ * (`Kontinuum.Compiler.SchemeDagLowering`, `Kontinuum.HybridSsm.SimdLineageRollback`). */
+void kont_cpu_pool_parallel_for_tasks_ex(kont_cpu_task_fn_t fn, void *arg,
+                                         uint32_t total_tasks, uint64_t work_ops,
+                                         uint64_t min_work_ops,
+                                         uint32_t max_threads, int force_parallel) {
+    if (!fn || total_tasks == 0u) return;
+    pthread_once(&g_kont_cpu_pool_once, kont_cpu_pool_init_once);
+
+    uint32_t avail = g_kont_cpu_pool.num_threads;
+    uint32_t active = (max_threads > 0u && max_threads < avail) ? max_threads : avail;
+    if (active > total_tasks) active = total_tasks;
+    uint64_t thresh = (min_work_ops > 0ULL) ? min_work_ops : 786432ULL;
+
+    if (!force_parallel) {
+        /* Skip pthread condvar barrier when inline NEON/AVX2 beats wakeup latency (~50us). */
+        if (active <= 1u || total_tasks < 2u || work_ops < thresh) {
+            fn(arg, 0u, 0u, total_tasks);
+            return;
+        }
+        uint64_t half_thresh = (thresh >= 2ULL) ? (thresh / 2ULL) : 1ULL;
+        uint64_t ideal = work_ops / half_thresh;
+        if (ideal < 2ULL) {
+            fn(arg, 0u, 0u, total_tasks);
+            return;
+        }
+        if (ideal < (uint64_t)active) active = (uint32_t)ideal;
+    }
+    if (active <= 1u) {
+        fn(arg, 0u, 0u, total_tasks);
+        return;
+    }
+
+    if (pthread_mutex_trylock(&g_kont_cpu_pool.submit_mu) != 0) {
+        fn(arg, 0u, 0u, total_tasks);
+        return;
+    }
+
+    pthread_mutex_lock(&g_kont_cpu_pool.mu);
+    g_kont_cpu_pool.job.fn = NULL;
+    g_kont_cpu_pool.job.task_fn = fn;
+    g_kont_cpu_pool.job.arg = arg;
+    g_kont_cpu_pool.job.total_rows = total_tasks;
+    g_kont_cpu_pool.job.active_threads = active;
+    g_kont_cpu_pool.pending_workers = g_kont_cpu_pool.num_threads - 1u;
+    g_kont_cpu_pool.generation++;
+    pthread_cond_broadcast(&g_kont_cpu_pool.cv_work);
+    pthread_mutex_unlock(&g_kont_cpu_pool.mu);
+
+    uint32_t hi0 = (uint32_t)((uint64_t)total_tasks / (uint64_t)active);
+    if (hi0 > 0u) fn(arg, 0u, 0u, hi0);
+
+    pthread_mutex_lock(&g_kont_cpu_pool.mu);
+    while (g_kont_cpu_pool.pending_workers > 0u) {
+        pthread_cond_wait(&g_kont_cpu_pool.cv_done, &g_kont_cpu_pool.mu);
+    }
+    pthread_mutex_unlock(&g_kont_cpu_pool.mu);
+
+    pthread_mutex_unlock(&g_kont_cpu_pool.submit_mu);
+}
+
+void kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
+                                      uint32_t total_tasks, uint64_t work_ops,
+                                      uint32_t max_threads, int force_parallel) {
+    kont_cpu_pool_parallel_for_tasks_ex(fn, arg, total_tasks, work_ops,
+                                        786432ULL, max_threads, force_parallel);
 }
 
 /* =========================================================================
@@ -540,6 +620,7 @@ typedef struct {
     const float   *x;
     const uint8_t *w_q4;
     size_t         qs_off;
+    uint32_t       row_off;
     uint32_t       B;
     uint32_t       N;
     uint32_t       K;
@@ -550,13 +631,14 @@ static void kont_q4_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const uint32_t B = t->B;
     const uint32_t N = t->N;
     const uint32_t K = t->K;
+    const uint32_t row_off = t->row_off;
     uint32_t r = r_lo;
 
     /* 4-row outer tile keeps 4 Q4_0 rows L1-resident across all batch items b=0..B-1. */
     for (; r + 4u <= r_hi; r += 4u) {
         for (uint32_t b = 0u; b < B; ++b) {
             float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
-            dot_f32_q4_4rows_simd(t->x + (size_t)b * K, t->w_q4, t->qs_off, r, K,
+            dot_f32_q4_4rows_simd(t->x + (size_t)b * K, t->w_q4, t->qs_off, row_off + r, K,
                                   &o0, &o1, &o2, &o3);
             float *yb = t->y + (size_t)b * N + r;
             yb[0] = o0;
@@ -568,18 +650,25 @@ static void kont_q4_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     for (; r < r_hi; ++r) {
         for (uint32_t b = 0u; b < B; ++b) {
             t->y[(size_t)b * N + r] = dot_f32_q4_1row_simd(t->x + (size_t)b * K,
-                                                           t->w_q4, t->qs_off, r, K);
+                                                           t->w_q4, t->qs_off, row_off + r, K);
         }
     }
+}
+
+static void kont_gemm_nt_q4_slice_simd_ex(float *y, const float *x, const uint8_t *w_q4,
+                                          uint32_t total_rows, uint32_t row_off,
+                                          uint32_t B, uint32_t N, uint32_t K,
+                                          uint32_t max_threads, int force_parallel) {
+    kont_cpu_f16_lut_ensure();
+    kont_q4_gemm_task_t task = { y, x, w_q4, kont_q4_qs_bytes(total_rows, K), row_off, B, N, K };
+    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K;
+    kont_cpu_pool_parallel_for_ex(kont_q4_gemm_row_slice, &task, N, work_ops, max_threads, force_parallel);
 }
 
 static void kont_gemm_nt_q4_simd_ex(float *y, const float *x, const uint8_t *w_q4,
                                     uint32_t B, uint32_t N, uint32_t K,
                                     uint32_t max_threads, int force_parallel) {
-    kont_cpu_f16_lut_ensure();
-    kont_q4_gemm_task_t task = { y, x, w_q4, kont_q4_qs_bytes(N, K), B, N, K };
-    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K;
-    kont_cpu_pool_parallel_for_ex(kont_q4_gemm_row_slice, &task, N, work_ops, max_threads, force_parallel);
+    kont_gemm_nt_q4_slice_simd_ex(y, x, w_q4, N, 0u, B, N, K, max_threads, force_parallel);
 }
 
 int32_t kont_verify_cpu_simd_q4_parity(uint32_t dim, uint32_t batch_size) {

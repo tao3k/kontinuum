@@ -8,17 +8,112 @@
 (export make-fx-counter
         fx-counter-ref
         fx-counter-set!
+        fx-counter-ref-sc
+        fx-counter-set-sc!
         fx-counter-cas!
         fx-counter-add!
         fx-counter-max!
         make-oneshot-cell
         oneshot-cell-state
         oneshot-cell-claim!
-        oneshot-cell-promote!)
+        oneshot-cell-promote!
+        ;; Unified 60-bit inline atomic continuation header word
+        ;; (`state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`, fits Gambit fixnum < 2^60;
+        ;; bit-16 epoch offset & 44-bit mask match C6 `moe-strata-cache.ss`!).
+        +CONT-STATE-PENDING+
+        +CONT-STATE-RESUMED+
+        +CONT-STATE-ABORTED+
+        +CONT-STATE-CLONING+
+        +CONT-MODE-ONE-SHOT+
+        +CONT-MODE-MULTI-SHOT+
+        +CONT-GEN-MASK+
+        +CONT-EPOCH-MASK+
+        cont-word-pack
+        cont-word-state
+        cont-word-mode
+        cont-word-dirty?
+        cont-word-gen
+        cont-word-epoch
+        cont-word-next-gen
+        cont-word-with-state
+        cont-word-mark-dirty
+        cont-word-promote-pending
+        ;; Tri-domain QSBR reclamation gate (`C5 x C6`: CPU + GPU + parked continuations)
+        qsbr-tri-domain-reclaimable?)
 
 (def +CELL-LIVE+      0)
 (def +CELL-CONSUMED+  1)
 (def +CELL-MULTISHOT+ 2)
+
+(def +CONT-STATE-PENDING+    0)
+(def +CONT-STATE-RESUMED+    1)
+(def +CONT-STATE-ABORTED+    2)
+(def +CONT-STATE-CLONING+    3)
+(def +CONT-MODE-ONE-SHOT+    0)
+(def +CONT-MODE-MULTI-SHOT+  1)
+(def +CONT-GEN-MASK+         #xFFF)
+(def +CONT-EPOCH-MASK+       #xFFFFFFFFFFF)
+
+;; Exact 60-bit unboxed header codec (verified by `ContinuationEpochHeaderSafety.lean` Thm 1).
+(def (cont-word-pack (state : :fixnum)
+                     (mode : :fixnum)
+                     (dirty? : :boolean)
+                     (gen : :fixnum)
+                     (epoch : :fixnum))
+  => :fixnum
+  (fxior (fxand state 3)
+         (fxarithmetic-shift-left (fxand mode 1) 2)
+         (if dirty? 8 0)
+         (fxarithmetic-shift-left (fxand gen +CONT-GEN-MASK+) 4)
+         (fxarithmetic-shift-left (fxand epoch +CONT-EPOCH-MASK+) 16)))
+
+(def (cont-word-state (w : :fixnum)) => :fixnum
+  (fxand w 3))
+
+(def (cont-word-mode (w : :fixnum)) => :fixnum
+  (fxand (fxarithmetic-shift-right w 2) 1))
+
+(def (cont-word-dirty? (w : :fixnum)) => :boolean
+  (not (fx= (fxand w 8) 0)))
+
+(def (cont-word-gen (w : :fixnum)) => :fixnum
+  (fxand (fxarithmetic-shift-right w 4) +CONT-GEN-MASK+))
+
+(def (cont-word-epoch (w : :fixnum)) => :fixnum
+  (fxand (fxarithmetic-shift-right w 16) +CONT-EPOCH-MASK+))
+
+(def (cont-word-next-gen (w : :fixnum)) => :fixnum
+  (fxand (fx+ (cont-word-gen w) 1) +CONT-GEN-MASK+))
+
+(def (cont-word-with-state (w : :fixnum) (state : :fixnum)) => :fixnum
+  (fxior (fxand w (fxnot 3)) (fxand state 3)))
+
+(def (cont-word-mark-dirty (w : :fixnum)) => :fixnum
+  (cont-word-pack (cont-word-state w)
+                  (cont-word-mode w)
+                  #t
+                  (cont-word-next-gen w)
+                  (cont-word-epoch w)))
+
+(def (cont-word-promote-pending (w : :fixnum) (mode-after : :fixnum)) => :fixnum
+  (cont-word-pack +CONT-STATE-PENDING+
+                  mode-after
+                  (cont-word-dirty? w)
+                  (cont-word-next-gen w)
+                  (cont-word-epoch w)))
+
+;; Tri-domain QSBR reclamation (`C5 x C6`, `ContinuationEpochHeaderSafety.lean` Thm 3):
+;; strict `>` across CPU safepoint, GPU fence, AND minimum live parked continuation epoch
+;; (`min-parked-ep` is `#f` when no continuations are currently parked).
+(def (qsbr-tri-domain-reclaimable? (retire-ep : :fixnum)
+                                   (cpu-safe-ep : :fixnum)
+                                   (gpu-fence-ep : :fixnum)
+                                   (min-parked-ep :? :fixnum := #f))
+  => :boolean
+  (and (fx> cpu-safe-ep retire-ep)
+       (fx> gpu-fence-ep retire-ep)
+       (or (not min-parked-ep)
+           (fx> min-parked-ep retire-ep))))
 
 (def (%code->cell-state (code : :fixnum))
   => :symbol
@@ -40,6 +135,13 @@
 
   (def (fx-counter-set! b (v : :fixnum))
     (atomic-fxbox-set! b v (memory-order release)))
+
+  (def (fx-counter-ref-sc b)
+    => :fixnum
+    (atomic-fxbox-ref b (memory-order sequentially-consistent)))
+
+  (def (fx-counter-set-sc! b (v : :fixnum))
+    (atomic-fxbox-set! b v (memory-order sequentially-consistent)))
 
   (def (fx-counter-cas! b (exp : :fixnum) (des : :fixnum))
     => :fixnum
@@ -88,6 +190,13 @@
 
   (def (fx-counter-set! (b :- %PortableFxCounter) (v : :fixnum))
     (mutex-lock! b.mx) (set! b.val v) (mutex-unlock! b.mx))
+
+  (def (fx-counter-ref-sc (b :- %PortableFxCounter))
+    => :fixnum
+    (fx-counter-ref b))
+
+  (def (fx-counter-set-sc! (b :- %PortableFxCounter) (v : :fixnum))
+    (fx-counter-set! b v))
 
   (def (fx-counter-cas! (b :- %PortableFxCounter) (exp : :fixnum) (des : :fixnum))
     => :fixnum

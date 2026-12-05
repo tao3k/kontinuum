@@ -88,16 +88,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    int32_t rc = -1;
-    if (strcmp(op, "rmsnorm_f32") == 0) {
-        rc = kont_metal_eval_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "gemm_q4_0") == 0) {
-        rc = kont_metal_eval_q4_gemm_candidate_0ulp(src, fn_name, dim, batch);
-    } else if (strcmp(op, "flash_gqa_s8_merge") == 0) {
-        rc = kont_metal_eval_flash_gqa_candidate_0ulp(src, fn_name, dim, batch);
-    } else {
-        rc = -1;
-    }
+    int32_t rc = kont_metal_eval_candidate_0ulp(op, src, fn_name, dim, batch);
     free(src);
 
     int healthy = kont_metal_eval_is_healthy() ? 1 : 0;

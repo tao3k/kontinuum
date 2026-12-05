@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0044 — Multi-Caller Hardened SMP Worker Pool, Pure-Scheme Q8_0 / FP8 E4M3FN Oracles & HBM<->DRAM PSO Self-Deadlock Fix
+#+OPTIONS: toc:2
+
+* Status
+Accepted and implemented on =feat/inward-convergence-v2=.
+
+* Context
+ADR-0043's persistent zero-allocation Gambit-SMP worker pool eliminated 5.47x
+worst-case tail latency (=23.31 -> 4.26 ms=), while self-reflection identified
+two production hardening gaps (multi-caller concurrent access on shared
+=ensure-default-smp-pool!= and graceful =SIGTERM= thread drain in
+=bin/kontinuum-serve.ss=). Simultaneously, pure-Scheme bidirectional =c-lambda=
+oracle coverage needed extension from MXFP4 and core numerical ops to Split-SoA
+=Q8_0= KV and OCP =FP8 E4M3FN= codecs, and two-tier HBM<->DRAM COW
+re-convergent restore required a weak-memory CBMC =--mm pso= proof.
+
+* Decision
+1. *Multi-Caller Serialization, Fault Drain & =SIGTERM= Shutdown (=server/smp-pool.ss=, =bin/kontinuum-serve.ss=)*:
+   - Add =dispatch-mu= inside =smp-worker-pool= serializing both
+     =smp-pool-for-each-range!= and =smp-worker-pool-close!= while keeping zero
+     per-wave heap allocation on the uncontended fast path.
+   - Catch worker exceptions inside persistent worker loops and ALWAYS drain all
+     =dispatched= completion tokens before propagating lane-0 or worker faults
+     and releasing =dispatch-mu=, preventing =done-ch= deadlocks and leaving the
+     pool reusable after caught faults.
+   - Wire =(shutdown-default-smp-pool!)= into =bin/kontinuum-serve.ss= graceful
+     =SIGINT=/=SIGTERM= teardown before lineage-pool and arena destruction so
+     zero persistent Gambit-SMP OS threads leak on server exit.
+2. *Pure-Scheme IEEE-754 FP16, OCP FP8 E4M3FN & Split-SoA Q8_0 KV Oracles (=models/oracles/core-oracles.ss=)*:
+   - Add zero-=:clan/poo= pure-Scheme =oracle-f16-to-f32=, =oracle-f16-pack=,
+     =oracle-fp8-e4m3-to-f32=, =oracle-fp8-e4m3-pack=,
+     =oracle-q8-0-quantize-block=, and =oracle-q8-0-dequant-block=.
+   - Expose thin stateless C-ABI bridges (=kont_q8_0_kv_quantize_dequant_f32=,
+     =kont_fp8_e4m3_pack_dequant_f32=, =kont_fp8_e4m3_dequant_u8_f32=) in
+     =csrc/include/kont_abi.h=, =csrc/verify/verify_kv_quant.c=, and
+     =csrc/ffi-verify.ss=.
+   - Cross-validate exhaustively over all 256 =uint8_t= FP8 E4M3FN encodings
+     (=0/256= mismatches, exact NaN isolation on =0x7F=/=0xFF=) plus 220
+     randomized FP8/Q8_0 blocks and 40 multi-caller concurrent pool stress
+     traces via official =:clan/poo/testing/property= PBT (*1,100 total official
+     PBT cases* in =t/yanxu/Compiler/graph-ir/graph-ir-test.ss=).
+3. *Latent Two-Tier HBM<->DRAM Non-Recursive Mutex Self-Deadlock Fix (=csrc/core/arena_dram.c=)*:
+   - Formal weak-memory modeling of =kont_seq_reserve_for_restore= uncovered a
+     latent non-recursive =pthread_mutex_t= self-deadlock: holding
+     =arena->dram_pool_mu= across =kont_slab_retain_if_live_gen= could re-enter
+     =kont_slab_release -> kont_arena_clear_hbm_dram_link -> pthread_mutex_lock(dram_pool_mu)=
+     on post-CAS generation mismatch!
+   - Fix =kont_seq_reserve_for_restore= to snapshot =(dram_to_hbm_bid, dram_to_hbm_gen)=
+     under =dram_pool_mu=, release =dram_pool_mu=, and THEN run lock-free
+     =kont_slab_retain_if_live_gen= outside the mutex (eliminating the
+     self-deadlock and shrinking the critical section).
+4. *Four-Pillar Formal Assurance*:
+   - *CBMC Harness #12* (=dev/proofs/cbmc/kv-tier-dram-hbm-pso/harness.c=,
+     =--mm pso=): proves zero ABA payload aliasing, zero non-recursive
+     =dram_pool_mu= self-deadlock, and exact HBM+DRAM zero-leak conservation +
+     4 negative-control mutants (=MUTANT_SKIP_GEN_BUMP_BEFORE_RELEASE=,
+     =MUTANT_NO_GEN_RECHECK_AFTER_CAS=, =MUTANT_HOLD_MU_ACROSS_RETAIN=,
+     =MUTANT_DROP_DRAM_LIVE_DEC=) -> *12 CBMC harnesses / 39 negative mutants caught*.
+   - *Lean 4 Suite* (=dev/proofs/lean/SmpMultiCallerPoolAndKvCodecSafety.lean=,
+     Theorems 185--188, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
+     =multi_caller_serialized_epoch_strict_monotone=,
+     =fp8_e4m3_code_domain_and_nan_isolation=,
+     =q8_0_kv_slot_exact_compression_and_clamp=, and
+     =hbm_dram_tier_gen_aba_exclusion_and_conservation=.
+   - *Quint Spec #50* (=dev/proofs/quint/kv-tier-dram-hbm-aba/=, 5 adversarial
+     mutants + sealed POO descriptor + Yuanxu test).
+
+* Consequences
+- =ensure-default-smp-pool!= is safe under arbitrary concurrent callers,
+  fault-resilient without barrier deadlock, and cleanly drained on server
+  =SIGINT=/=SIGTERM=.
+- Pure-Scheme reference oracles now cross-validate =MXFP4=, =Q8_0= KV, =FP8
+  E4M3FN=, 5 core numerical ops, and speculative n-gram/tree logic directly
+  against native C11 kernels via =c-lambda= PBT.
+- Eliminates a real latent HBM<->DRAM mutex self-deadlock proven absent under
+  weak-memory PSO CBMC.

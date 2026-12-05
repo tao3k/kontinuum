@@ -1,0 +1,354 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Stage XIX-1 (ADR-0070): True-SMP Trinity Dual-Slot Async Wave Pipeline
+;;; (`server/dual-slot-pipeline.ss`) — SRFI-226 (Delimited Algebraic Effects)
+;;; x SRFI-230 (`:std/sync/atomic` Lock-Free Packed CAS) x Gerbil `:std/actor`
+;;; (Supervised Lane-A GPU Actor & Lane-B CPU Prep/Lookahead/Retire Actor).
+;;;
+;;; Formal grounding:
+;;;   - Lean 4: `dev/proofs/lean/DualSlotAsyncPipelineSafety.lean` (5/5 theorems)
+;;;   - Quint Apalache: `dev/proofs/quint/dual-slot-async-pipeline/` (NoError + 5 mutants)
+;;;
+;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+
+(import :std/sync/atomic
+        :std/sync/completion
+        :std/actor
+        :tao3k/kontinuum/server/effect-handlers)
+
+(export +SLOT-IDLE+ +SLOT-PREP+ +SLOT-READY+ +SLOT-GPU-EXEC+ +SLOT-RETIRE+
+        pipe-pack-word pipe-word-state pipe-word-slot pipe-word-epoch
+        (struct-out dual-slot-pipeline)
+        create-dual-slot-pipeline
+        dual-slot-pipeline-slot-state
+        dual-slot-pipeline-epoch
+        dual-slot-pipeline-telemetry
+        proto:/kontinuum-dual-slot
+        start-dual-slot-actors!
+        stop-dual-slot-actors!
+        dual-slot-run-overlapped-waves!
+        ensure-default-dual-slot-pipeline!
+        shutdown-default-dual-slot-pipeline!
+        dual-slot-live-begin!
+        dual-slot-live-exec!
+        dual-slot-live-retire!
+        dual-slot-live-abort!)
+
+(def +SLOT-IDLE+     0)
+(def +SLOT-PREP+     1)
+(def +SLOT-READY+    2)
+(def +SLOT-GPU-EXEC+ 3)
+(def +SLOT-RETIRE+   4)
+
+;; SRFI-230 Packed Atomic Pipeline Word (`state:3 | slot:1 | epoch:28`, Lean Thm 2 bijection)
+(def (pipe-pack-word (st : :fixnum) (slot : :fixnum) (epoch : :fixnum)) => :fixnum
+  (fxior (fxand st 7)
+         (fxarithmetic-shift-left (fxand slot 1) 3)
+         (fxarithmetic-shift-left epoch 4)))
+
+(def (pipe-word-state (w : :fixnum)) => :fixnum (fxand w 7))
+(def (pipe-word-slot  (w : :fixnum)) => :fixnum (fxand (fxarithmetic-shift-right w 3) 1))
+(def (pipe-word-epoch (w : :fixnum)) => :fixnum (fxarithmetic-shift-right w 4))
+
+(def (pipe-cas-ok? box (exp : :fixnum) (des : :fixnum)) => :boolean
+  (fx= (atomic-fxbox-compare-and-swap! box exp des (memory-order acquire-release)) exp))
+
+(def *ds-waves-completed*   (make-atomic-fxbox 0))
+(def *ds-overlapped-waves*  (make-atomic-fxbox 0))
+(def *ds-cas-transitions*   (make-atomic-fxbox 0))
+(def *ds-slot-flips*        (make-atomic-fxbox 0))
+(def *ds-aborted-unwinds*   (make-atomic-fxbox 0))
+(def *ds-default-timeout-s* 120.0)
+(def *ds-default-pipe-mu*   (make-mutex 'dual-slot-default-pipe))
+
+;; Disjoint Double-Buffered Slot Pipeline (ZERO mutexes — 100% SRFI-230 atomics!)
+(defstruct dual-slot-pipeline
+  ((slot-words   : :vector)   ;; vector[2] of SRFI-230 atomic-fxbox (packed state|slot|epoch)
+   (slot-payload : :vector)   ;; vector[2] of disjoint wave payloads (slot 0 vs slot 1)
+   gpu-slot                   ;; atomic-fxbox (0 or 1)
+   epoch-clock                ;; atomic-fxbox (monotonic)
+   lane-a-peer                ;; Peer | #f (Lane-A GPU execution actor)
+   lane-b-peer)               ;; Peer | #f (Lane-B CPU prep/lookahead/retire actor)
+  final: #t)
+
+(def *ds-default-pipe*      #f)
+
+(def (pipe-force-reset-slot! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
+  (let* ((s (fxand slot 1))
+         (box (vector-ref (dual-slot-pipeline-slot-words p) s))
+         (ep (pipe-word-epoch (atomic-fxbox-ref box (memory-order acquire)))))
+    (vector-set! (dual-slot-pipeline-slot-payload p) s #f)
+    (atomic-fxbox-set! box (pipe-pack-word +SLOT-IDLE+ s ep) (memory-order release))
+    (atomic-fxbox-fetch-add! *ds-aborted-unwinds* 1 (memory-order relaxed))
+    (void)))
+
+(def (create-dual-slot-pipeline) => dual-slot-pipeline
+  (let ((sw (vector (make-atomic-fxbox (pipe-pack-word +SLOT-IDLE+ 0 0))
+                    (make-atomic-fxbox (pipe-pack-word +SLOT-IDLE+ 1 0))))
+        (sp (vector #f #f)))
+    (make-dual-slot-pipeline
+      sw sp
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      #f #f)))
+
+(def (dual-slot-pipeline-slot-state (p : dual-slot-pipeline) (slot : :fixnum)) => :fixnum
+  (pipe-word-state
+    (atomic-fxbox-ref (vector-ref (dual-slot-pipeline-slot-words p) (fxand slot 1))
+                      (memory-order acquire))))
+
+(def (dual-slot-pipeline-epoch (p : dual-slot-pipeline)) => :fixnum
+  (atomic-fxbox-ref (dual-slot-pipeline-epoch-clock p) (memory-order acquire)))
+
+;; Linearizable SRFI-230 CAS state transition on slot `s` (`exp-st -> next-st`).
+(def (pipe-slot-transition! (p : dual-slot-pipeline) (slot : :fixnum)
+                            (exp-st : :fixnum) (next-st : :fixnum)
+                            (bump-epoch? : :boolean)) => :boolean
+  (let* ((s (fxand slot 1))
+         (box (vector-ref (dual-slot-pipeline-slot-words p) s)))
+    (let lp ()
+      (let* ((w  (atomic-fxbox-ref box (memory-order acquire)))
+             (st (pipe-word-state w)))
+        (if (not (fx= st exp-st))
+          #f
+          (let* ((ep (if bump-epoch?
+                       (fx+ (atomic-fxbox-fetch-add! (dual-slot-pipeline-epoch-clock p) 1 (memory-order acquire-release)) 1)
+                       (pipe-word-epoch w)))
+                 (nw (pipe-pack-word next-st s ep)))
+            (if (pipe-cas-ok? box w nw)
+              (begin
+                (atomic-fxbox-fetch-add! *ds-cas-transitions* 1 (memory-order relaxed))
+                #t)
+              (lp))))))))
+
+;;; ── Supervised Gerbil `:std/actor` Lane-A (GPU) & Lane-B (CPU Prep/Retire) ─
+
+(def proto:/kontinuum-dual-slot "/tao3k/kontinuum/dual-slot-pipeline/v1")
+
+(def (ds-err-reply e)
+  (list 'dual-slot-error (if (error? e) (error-message e) "dual-slot actor error")))
+
+(def (ds-unwrap-reply! v)
+  (if (and (pair? v) (eq? (car v) 'dual-slot-error))
+    (error (cadr v))
+    v))
+
+(def (start-dual-slot-actors! (p : dual-slot-pipeline)) => dual-slot-pipeline
+  (let* ((r-a (make-completion 'dual-slot-lane-a-ready))
+         (r-b (make-completion 'dual-slot-lane-b-ready))
+         (th-a
+          (spawn/name 'kont-dual-slot-lane-a-gpu
+            (lambda ()
+              (completion-try-post! r-a #t)
+              (let lp ()
+                (<- protocol: proto:/kontinuum-dual-slot
+                    (['gpu-exec slot gpu-fn]
+                     (with-catch
+                       (lambda (e) (--> (ds-err-reply e)))
+                       (lambda ()
+                         (let* ((s (fxand (:- slot :fixnum) 1))
+                                (peer-st (dual-slot-pipeline-slot-state p (fx- 1 s)))
+                                (done? #f))
+                           ;; Strictly enforce Lean Theorem 3: peer slot MUST NOT be in GPU_EXEC!
+                           (when (fx= peer-st +SLOT-GPU-EXEC+)
+                             (error "dual-slot double-gpu-exec invariant violation" s))
+                           (unless (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)
+                             (error "dual-slot lane-a expected READY slot" s))
+                           ;; BUG D fix (ADR-0071 Step 1): dynamic-wind resets slot to IDLE on throw.
+                           (dynamic-wind
+                             void
+                             (lambda ()
+                               (atomic-fxbox-set! (dual-slot-pipeline-gpu-slot p) s (memory-order release))
+                               (atomic-fxbox-fetch-add! *ds-slot-flips* 1 (memory-order relaxed))
+                               (let* ((payload (vector-ref (dual-slot-pipeline-slot-payload p) s))
+                                      (out ((:- gpu-fn :procedure) s payload)))
+                                 (vector-set! (dual-slot-pipeline-slot-payload p) s out)
+                                 (unless (pipe-slot-transition! p s +SLOT-GPU-EXEC+ +SLOT-RETIRE+ #t)
+                                   (error "dual-slot lane-a failed GPU_EXEC->RETIRE transition" s))
+                                 (set! done? #t)
+                                 (--> out)))
+                             (lambda ()
+                               (unless done?
+                                 (pipe-force-reset-slot! p s)))))))
+                     (lp))
+                    ('stop
+                     (--> 'stopped)))))))
+         (th-b
+          (spawn/name 'kont-dual-slot-lane-b-prep
+            (lambda ()
+              (completion-try-post! r-b #t)
+              (let lp ()
+                (<- protocol: proto:/kontinuum-dual-slot
+                    (['prep-slot slot wave-idx prep-fn]
+                     (with-catch
+                       (lambda (e) (--> (ds-err-reply e)))
+                       (lambda ()
+                         (let ((s (fxand (:- slot :fixnum) 1))
+                               (done? #f))
+                           (unless (pipe-slot-transition! p s +SLOT-IDLE+ +SLOT-PREP+ #f)
+                             (error "dual-slot lane-b expected IDLE slot" s))
+                           (dynamic-wind
+                             void
+                             (lambda ()
+                               (let ((prepared ((:- prep-fn :procedure) s (:- wave-idx :fixnum))))
+                                 (vector-set! (dual-slot-pipeline-slot-payload p) s prepared)
+                                 (unless (pipe-slot-transition! p s +SLOT-PREP+ +SLOT-READY+ #t)
+                                   (error "dual-slot lane-b failed PREP->READY transition" s))
+                                 (set! done? #t)
+                                 (--> prepared)))
+                             (lambda ()
+                               (unless done?
+                                 (pipe-force-reset-slot! p s)))))))
+                     (lp))
+                    (['retire-slot slot retire-fn]
+                     (with-catch
+                       (lambda (e) (--> (ds-err-reply e)))
+                       (lambda ()
+                         (let ((s (fxand (:- slot :fixnum) 1))
+                               (done? #f))
+                           ;; BUG D fix (ADR-0071 Step 1): verify slot is in RETIRE before reading payload!
+                           (unless (fx= (dual-slot-pipeline-slot-state p s) +SLOT-RETIRE+)
+                             (error "dual-slot lane-b expected RETIRE slot" s))
+                           (dynamic-wind
+                             void
+                             (lambda ()
+                               (let* ((res (vector-ref (dual-slot-pipeline-slot-payload p) s))
+                                      (out ((:- retire-fn :procedure) s res)))
+                                 (vector-set! (dual-slot-pipeline-slot-payload p) s #f)
+                                 (unless (pipe-slot-transition! p s +SLOT-RETIRE+ +SLOT-IDLE+ #f)
+                                   (error "dual-slot lane-b failed RETIRE->IDLE transition" s))
+                                 (atomic-fxbox-fetch-add! *ds-waves-completed* 1 (memory-order relaxed))
+                                 (set! done? #t)
+                                 (--> out)))
+                             (lambda ()
+                               (unless done?
+                                 (pipe-force-reset-slot! p s)))))))
+                     (lp))
+                    ('stop
+                     (--> 'stopped))))))))
+    (completion-wait! r-a)
+    (completion-wait! r-b)
+    (set! (dual-slot-pipeline-lane-a-peer p) (LocalActor th-a))
+    (set! (dual-slot-pipeline-lane-b-peer p) (LocalActor th-b))
+    p))
+
+(def (stop-dual-slot-actors! (p : dual-slot-pipeline)) => :void
+  (let ((pa (dual-slot-pipeline-lane-a-peer p))
+        (pb (dual-slot-pipeline-lane-b-peer p)))
+    (when pa
+      (with-catch (lambda (_) 'stopped)
+        (lambda () (actor-call (:- pa Peer) 'stop proto:/kontinuum-dual-slot timeout: 5.0)))
+      (set! (dual-slot-pipeline-lane-a-peer p) #f))
+    (when pb
+      (with-catch (lambda (_) 'stopped)
+        (lambda () (actor-call (:- pb Peer) 'stop proto:/kontinuum-dual-slot timeout: 5.0)))
+      (set! (dual-slot-pipeline-lane-b-peer p) #f))
+    (void)))
+
+;; Execute `n-waves` with true Dual-Slot Async Overlap:
+;; While Lane-A GPU Actor executes Wave `k` on slot `s`, Lane-B CPU Actor concurrently
+;; runs Wave `k+1` Prep (Tree-Draft + Lookahead Prefetch) on disjoint slot `1 - s`!
+;; Emits SRFI-226 `'dual-slot-wave-overlapped` algebraic effect on every overlapped step.
+(def (dual-slot-run-overlapped-waves! (p : dual-slot-pipeline) (n-waves : :fixnum)
+                                      (prep-fn : :procedure)
+                                      (gpu-fn : :procedure)
+                                      (retire-fn : :procedure))
+  (let ((pa (:- (dual-slot-pipeline-lane-a-peer p) Peer))
+        (pb (:- (dual-slot-pipeline-lane-b-peer p) Peer))
+        (results '()))
+    (when (fx> n-waves 0)
+      ;; Prime slot 0 with Wave 0 Prep
+      (ds-unwrap-reply!
+        (completion-wait!
+          (actor-call-async pb ['prep-slot 0 0 prep-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*)))
+      (let lp ((k 0))
+        (when (fx< k n-waves)
+          (let* ((s    (fxand k 1))
+                 (next (fx- 1 s))
+                 ;; Launch Lane-A GPU Wave `k` on slot `s` ASYNCHRONOUSLY!
+                 (c-gpu (actor-call-async pa ['gpu-exec s gpu-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))
+                 ;; CONCURRENTLY overlap Lane-B Prep for Wave `k+1` on disjoint slot `1 - s`!
+                 (c-prep (if (fx< (fx+ k 1) n-waves)
+                           (begin
+                             (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed))
+                             (try-perform! 'dual-slot-wave-overlapped (cons k next) (lambda () #f))
+                             (actor-call-async pb ['prep-slot next (fx+ k 1) prep-fn]
+                                               proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))
+                           #f)))
+            (ds-unwrap-reply! (completion-wait! c-gpu))
+            (when c-prep (ds-unwrap-reply! (completion-wait! c-prep)))
+            ;; Retire slot `s` cleanly back to IDLE before next reuse on wave `k+2`
+            (let ((r (ds-unwrap-reply!
+                       (completion-wait!
+                         (actor-call-async pb ['retire-slot s retire-fn]
+                                           proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*)))))
+              (set! results (cons r results))))
+          (lp (fx+ k 1)))))
+    (reverse results)))
+
+;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (ADR-0071 Step 1) ──
+
+(def (ensure-default-dual-slot-pipeline!) => dual-slot-pipeline
+  (mutex-lock! *ds-default-pipe-mu*)
+  (let ((p (or *ds-default-pipe*
+               (let ((np (create-dual-slot-pipeline)))
+                 (set! *ds-default-pipe* np)
+                 np))))
+    (mutex-unlock! *ds-default-pipe-mu*)
+    p))
+
+(def (shutdown-default-dual-slot-pipeline!) => :void
+  (mutex-lock! *ds-default-pipe-mu*)
+  (let ((p *ds-default-pipe*))
+    (set! *ds-default-pipe* #f)
+    (mutex-unlock! *ds-default-pipe-mu*)
+    (when p
+      (stop-dual-slot-actors! p)
+      (when (not (fx= (dual-slot-pipeline-slot-state p 0) +SLOT-IDLE+))
+        (pipe-force-reset-slot! p 0))
+      (when (not (fx= (dual-slot-pipeline-slot-state p 1) +SLOT-IDLE+))
+        (pipe-force-reset-slot! p 1))))
+  (void))
+
+(def (dual-slot-live-begin! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
+  (let ((s (fxand slot 1)))
+    (and (pipe-slot-transition! p s +SLOT-IDLE+ +SLOT-PREP+ #f)
+         (pipe-slot-transition! p s +SLOT-PREP+ +SLOT-READY+ #t))))
+
+(def (dual-slot-live-exec! (p : dual-slot-pipeline) (slot : :fixnum) (overlapped? : :boolean)) => :boolean
+  (let* ((s (fxand slot 1))
+         (ok? (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)))
+    (when ok?
+      (atomic-fxbox-set! (dual-slot-pipeline-gpu-slot p) s (memory-order release))
+      (atomic-fxbox-fetch-add! *ds-slot-flips* 1 (memory-order relaxed))
+      (when overlapped?
+        (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed))))
+    ok?))
+
+(def (dual-slot-live-retire! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
+  (let ((s (fxand slot 1)))
+    (if (and (pipe-slot-transition! p s +SLOT-GPU-EXEC+ +SLOT-RETIRE+ #t)
+             (pipe-slot-transition! p s +SLOT-RETIRE+ +SLOT-IDLE+ #f))
+      (begin
+        (vector-set! (dual-slot-pipeline-slot-payload p) s #f)
+        (atomic-fxbox-fetch-add! *ds-waves-completed* 1 (memory-order relaxed))
+        #t)
+      (begin
+        (pipe-force-reset-slot! p s)
+        #f))))
+
+(def (dual-slot-live-abort! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
+  (let ((s (fxand slot 1)))
+    (unless (fx= (dual-slot-pipeline-slot-state p s) +SLOT-IDLE+)
+      (pipe-force-reset-slot! p s)))
+  (void))
+
+(def (dual-slot-pipeline-telemetry)
+  (hash ("waves_completed"  (atomic-fxbox-ref *ds-waves-completed* (memory-order acquire)))
+        ("overlapped_waves" (atomic-fxbox-ref *ds-overlapped-waves* (memory-order acquire)))
+        ("cas_transitions"  (atomic-fxbox-ref *ds-cas-transitions* (memory-order acquire)))
+        ("slot_flips"       (atomic-fxbox-ref *ds-slot-flips* (memory-order acquire)))
+        ("aborted_unwinds"  (atomic-fxbox-ref *ds-aborted-unwinds* (memory-order acquire)))
+        ("hot_path_wired"   #t)))

@@ -1,16 +1,7 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-aot_bench_bin := gerbil_path + "/bin/kontinuum-aot-bench"
-smp_bench_bin := gerbil_path + "/bin/kontinuum-smp-fiber-bench"
-smp_coalesced_bin := gerbil_path + "/bin/kontinuum-smp-coalesced-bench"
-smp_compare_bin := gerbil_path + "/bin/kontinuum-smp-compare-bench"
-smp_metal_bin := gerbil_path + "/bin/kontinuum-smp-metal-bench"
-smp_qwen25_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-bench"
-smp_qwen25_q4_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-q4-bench"
-smp_million_bin := gerbil_path + "/bin/kontinuum-smp-million-bench"
-smp_exp1_bin := gerbil_path + "/bin/kontinuum-exp1-branching-bench"
-smp_exp2_bin := gerbil_path + "/bin/kontinuum-exp2-rollback-bench"
+# Unified benchmark entrypoints (zero per-experiment copy-paste recipes).
 
 # Compile and run the AOT -O native hot-path benchmark executable (ADR-0002 proof).
 [group('benchmark')]
@@ -19,96 +10,122 @@ bench-aot: build
       gxc {{ gerbil_runtime_opts }} -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      -o "{{ aot_bench_bin }}" benchmarks/aot-hotpath-bench.ss
-    "{{ aot_bench_bin }}"
+      -o "{{ gerbil_path }}/bin/kontinuum-aot-bench" benchmarks/aot-hotpath-bench.ss
+    "{{ gerbil_path }}/bin/kontinuum-aot-bench"
 
-# Compile and run the multi-core True-SMP Unified-Thread Nursery / Actor / SRFI-226 + C11/Accelerate inference benchmark.
+# Compile and run any True-SMP Scheme benchmark under benchmarks/ (single unified runner).
+# Canonical real-model target (ADR-0073): Qwen/Qwen4-35B-A3B.
 [group('benchmark')]
-bench-smp-fiber workers="8": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+bench-smp script workers="8" model_dir=".cache/models/Qwen4-35B-A3B" dtype="q4_0" backend="auto": build-smp-libs
+    @name=$(basename "{{ script }}" .ss); \
+    out_bin="{{ gerbil_path }}/bin/kontinuum-${name}"; \
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_bench_bin }}" benchmarks/smp-fiber-inference-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_bench_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "$out_bin" "{{ script }}"; \
+    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
+      KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" \
+      "$out_bin" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
-# Compile and run the True-SMP Coalesced GEMM Batching, PLAS, 152k Bitset & safetensors benchmark.
+# Canonical scenario-driven pure-Scheme live HTTP/SSE benchmark suite (ADR-0013 Stage 3B; zero Python).
+# Scenarios: all | single-req | spec-coexec | cpu-vs-metal | multi-choice | quant-tiled | tiering-13k.
 [group('benchmark')]
-bench-smp-coalesced workers="8": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_coalesced_bin }}" benchmarks/smp-coalesced-batch-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_coalesced_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+bench-suite scenario="all" model="qwen4-35b-a3b" dtype="": build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi {{ gerbil_runtime_opts }} benchmarks/kontinuum-suite.ss "{{ scenario }}" "{{ model }}" "{{ dtype }}"
 
-# Compile and run the True-SMP SRFI-226 Delimited Continuation vs. vLLM/SGLang head-to-head evidence suite.
+# The pinned PolyStrata checkout supplies the original Metal sampler and runtime.
 [group('benchmark')]
-bench-smp-compare workers="8": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_compare_bin }}" benchmarks/smp-continuation-vs-vllm-sglang-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_compare_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+bench-policy-panel-metal model=".cache/models/Qwen4-35B-A3B" mode="panel":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    poly=.data/PolyStrata
+    test "$(git -C "$poly" rev-parse HEAD)" = 4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e
+    git -C "$poly" diff --quiet HEAD -- engine/metal
+    test -r "{{model}}"
+    build="$PWD/.cache/policy-panel"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    src="$poly/engine/metal/src"
+    sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -fobjc-arc -DSTRATA_GGML_COMMON_DEFAULT='""' -DSTRATA_METAL_KERNELS_DEFAULT='""' -c "$src/mtl_rt.mm" -o "$build/mtl_rt.o"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -I"$src" -Icsrc/include benchmarks/policy-panel-metal.cpp "$build/mtl_rt.o" "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -framework Foundation -framework Metal -o "$build/policy-panel"
+    if [[ "{{mode}}" == delivery ]]; then
+      export STRATA_METAL_KERNELS="$PWD/$poly/engine/metal/kernels"
+      export GERBIL_HOME="{{smp_gerbil_home}}"
+      export GERBIL_LOADPATH="{{smp_gerbil_path}}/lib:{{smp_lib_dir}}${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}"
+      exec "{{smp_gerbil_bin}}/gxi" -:p4 benchmarks/policy-panel-delivery.ss --delivery "$build/policy-panel" "{{model}}"
+    fi
+    args=("{{model}}")
+    case "{{mode}}" in thresholds) args+=(thresholds) ;; panel) ;; *) exit 2 ;; esac
+    STRATA_METAL_KERNELS="$PWD/$poly/engine/metal/kernels" "$build/policy-panel" "${args[@]}"
 
-# Compile and run the True-SMP + Unified Engine MVP-0 benchmark suite.
 [group('benchmark')]
-bench-smp-metal workers="12": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_metal_bin }}" benchmarks/smp-metal-gpu-mvp0-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_metal_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+bench-conditional-labels-metal model=".cache/models/Qwen4-35B-A3B" tokenizer=".cache/models/Qwen4-35B-A3B/tokenizer.json" mode="fixed" ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build="$PWD/.cache/policy-panel"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    /usr/bin/clang -isysroot "$sdk" -O3 -fobjc-arc -DKONT_ENABLE_METAL -Icsrc/core -Icsrc/include -Icsrc/backends/metal -c benchmarks/conditional-labels-replay.m -o "$build/label-replay.o"
+    /usr/bin/clang -isysroot "$sdk" -O3 -fobjc-arc -DKONT_ENABLE_METAL -Icsrc/core -Icsrc/include -Icsrc/backends/metal -c benchmarks/position-panel.m -o "$build/position-panel.o"
+    /usr/bin/clang++ -isysroot "$sdk" -std=c++20 -O3 -Icsrc/core -Icsrc/include benchmarks/conditional-labels-metal.cpp benchmarks/position-panel.cpp benchmarks/first-layout.cpp benchmarks/layout-edits.cpp "$build/label-replay.o" "$build/position-panel.o" -framework Foundation -framework Metal "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/conditional-labels"
+    plan_args=()
+    if [[ "{{mode}}" == positions || "{{mode}}" == first-layout || "{{mode}}" == first-layout-switch || "{{mode}}" == layout-edits ]]; then plan_args+=(--positions); fi
+    if [[ "{{mode}}" == teacher-rows ]]; then plan_args+=(--teacher-rows); fi
+    GERBIL_LOADPATH="{{ascent_dir}}/.gerbil/lib${GERBIL_LOADPATH:+:$GERBIL_LOADPATH}" gxi dev/proofs/ascent/conditional-labels.ss --write-plan "$build/conditional-labels.plan" ${plan_args[@]+"${plan_args[@]}"}
+    args=()
+    case "{{mode}}" in fixed) ;; adaptive|global|global-edits|positions|first-layout|first-layout-switch|layout-edits|teacher-rows) args+=("{{mode}}") ;; *) exit 2 ;; esac
+    "$build/conditional-labels" "{{model}}" "{{tokenizer}}" "$build/conditional-labels.plan" ${args[@]+"${args[@]}"}
 
-# Compile and run the MVP-1 real HuggingFace Qwen2.5-0.5B-Instruct FP16 + C11 BPE + Semantic Rollback suite.
 [group('benchmark')]
-bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_qwen25_bin }}" benchmarks/smp-qwen25-metal-mvp1-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+bench-choice-prefix-metal model=".cache/models/Qwen4-35B-A3B" tokenizer=".cache/models/Qwen4-35B-A3B/tokenizer.json":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build="$PWD/.cache/choice-prefix"
+    GERBIL_PATH="$build/native" just build-native-lib >&2
+    rt="$build/native/runtime"
+    /usr/bin/clang++ -isysroot "$(/usr/bin/xcrun --sdk macosx --show-sdk-path)" -std=c++20 -O3 -Icsrc/include benchmarks/choice-prefix-metal.cpp "$rt/libkontinuum_substrate.dylib" -Wl,-rpath,"$rt" -o "$build/worker"
+    gxi benchmarks/choice-prefix.ss --measure "$build/worker" "{{model}}" "{{tokenizer}}"
 
-# Compile and run the MVP-2A real HuggingFace Q4_0 (0.5B / 3B / 7B) 0-ULP GPU suite.
 [group('benchmark')]
-bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_qwen25_q4_bin }}" benchmarks/smp-qwen25-q4-3b-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_q4_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+bench-image-page-maxsim data=".cache/page-maxsim" mode="main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    case "{{mode}}" in main) ;; control|owner|smoke|replacement) args+=("--{{mode}}");; streams) args+=(--control --streams);; *) exit 2;; esac
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-maxsim.py "{{data}}" ${args[@]+"${args[@]}"}
 
-# Compile and run the Hardware-Adaptive True-SMP Unified-Thread, Actor & Multi-Baseline Continuation suite.
 [group('benchmark')]
-bench-smp-adaptive workers=GERBIL_BUILD_CORES budget_ms="450": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_million_bin }}" benchmarks/smp-million-scale-bench.ss
-    MIN_KB=$(( {{ workers }} * 32000 )); [ "$MIN_KB" -gt 256000 ] && MIN_KB=256000; [ "$MIN_KB" -lt 32000 ] && MIN_KB=32000; \
-    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_BUDGET_MS="{{ budget_ms }}" "{{ smp_million_bin }}" "-:p{{ workers }},m${MIN_KB},max-heap=4G"
+bench-image-page-frontier data=".cache/page-maxsim":
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-frontier.py "{{data}}"
 
-# Experiment 1: Branching efficiency, COW scaling & memory ceiling probe on real Qwen2.5 (3B Q4_0 default).
 [group('benchmark')]
-bench-exp1 model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" workers="8": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_exp1_bin }}" benchmarks/exp1-branching-cow-bench.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" "{{ smp_exp1_bin }}" "-:p{{ workers }},max-heap=4G"
+bench-image-page-revision data=".cache/page-maxsim":
+    uv run --no-project --python 3.11 --with pyarrow==26.0.1 --with numpy==2.4.6 --with mlx==0.32.5 python benchmarks/image-page-revision.py "{{data}}"
 
-# Experiment 2: Rollback benefit & exact 4-bucket cost decomposition (check/restore/recompute/release).
 [group('benchmark')]
-bench-exp2 model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" workers="8": build-smp-libs
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_exp2_bin }}" benchmarks/exp2-rollback-decomp-bench.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" "{{ smp_exp2_bin }}" "-:p{{ workers }},max-heap=4G"
+bench-vision-editions data=".cache/vision-editions" repo=".data/PolyStrata" poppler="/opt/homebrew/opt/poppler":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    run=(uv run --no-project --python 3.12 --with torch==2.14.0 --with torchvision==0.29.2 --with timm==1.0.22 --with pillow==13.0.0 --with safetensors==0.8.0 --with numpy==2.4.6 python)
+    "${run[@]}" benchmarks/vision-editions-render.py "{{data}}" "{{repo}}" --pdftoppm "{{poppler}}/bin/pdftoppm"
+    "${run[@]}" benchmarks/vision-editions.py "{{data}}"
+    c++ -std=c++17 -Wall -Wextra -Werror -dynamiclib -I"{{poppler}}/include" -L"{{poppler}}/lib" -lpoppler-cpp benchmarks/vision-editions-poppler.cpp -o "{{data}}/poppler-view.dylib"
+    "${run[@]}" benchmarks/vision-editions-slice.py "{{data}}"
+    "${run[@]}" benchmarks/vision-editions-slice.py "{{data}}" --no-hinting
+    "${run[@]}" benchmarks/vision-editions-joint.py "{{data}}"
+
+[group('benchmark')]
+bench-rank-history repo=".data/PolyStrata" mode="main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    if [[ "{{mode}}" == idle ]]; then
+        exec python3.11 benchmarks/rank-history-idle.py "{{repo}}" dev/evidence/artifacts/rank-history-m2-pro.zip
+    fi
+    case "{{mode}}" in main) ;; fragments) args+=(--fragments);; *) exit 2;; esac
+    python3.11 benchmarks/rank-history.py "{{repo}}" dev/evidence/artifacts/rank-history-m2-pro.zip ${args[@]+"${args[@]}"}

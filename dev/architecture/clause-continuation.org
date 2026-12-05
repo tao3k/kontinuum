@@ -31,7 +31,7 @@ The supporting contracts follow the same allocation.
 
 - [[file:../sysml/compiler/contract-decoder/reads.sysml][Compiler.contract-decoder]] records the clause's observed inputs, keys and relation queries.
   The engine issues the [[file:../sysml/runtime/inference-engine/branch-identity.sysml][branch instance key]] carried across these interfaces.
-- [[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml][Runtime.fiber-scheduler]] delivers wakes through Gerbil's thread/actor protocol.
+- =Runtime.fiber-scheduler= delivers wakes through Gerbil's thread/actor protocol.
   The inference-engine actor claims the wait once. [[file:../sysml/runtime/continuation/resumption.sysml][Runtime.continuation]] invokes the delimited suffix with that grant.
 - [[file:../sysml/runtime/recurrent-state/host-kv.sysml][Runtime.recurrent-state]] owns host KV custody and safe detach.
   [[file:../sysml/kernel/substrate/metal-retirement.sysml][Kernel.substrate]] owns Metal completion and retirement of the original submission's pins.
@@ -119,9 +119,9 @@ The current [[file:../../runtime/continuation/objects.ss][Kontinuum control obje
 =trigger-plan-rollback!= performs the capture and resume later in the rollback
 handler. Moving capture into the original clause extent and joining it to the
 owned state is the first implementation change implied by this design.
-The [[file:../../csrc/kontinuum_arena.c][arena]] retains each referenced slab at fork, so fork cost includes this
+The [[file:../../csrc/core/arena.c][arena]] retains each referenced slab at fork, so fork cost includes this
 walk. The existing =REQ-CONT-COW= constant-time performance target remains
-open for the complete operation. [[file:../../csrc/metal/kontinuum_metal_exec.m][Metal]] has submit/await and per-submission pins.
+open for the complete operation. [[file:../../csrc/backends/metal/metal_exec.m][Metal]] has submit/await and per-submission pins.
 The [[file:../evidence/fact-change-gambit-smp.org::*Compiler priorities][Gambit/Gerbil source audit]] identifies the guarded rewind and compiler
 entry points. Existing implementations establish these individual capabilities.
 Their composition at the original clause boundary remains open.
@@ -166,10 +166,10 @@ index, incomplete footprint, rule change, or untracked provider read requires
 full evaluation of the uncertain scope. Release retained graph versions when
 their last reader finishes. GPU leases have their own lifetime.
 
-Existing measurements support this design choice. POO at =49f9c308= admitted
+Existing measurements support this design choice. POO admitted
 10 million owners on each of three packed graph shapes. On the chain its
 100,000 group-size lookups took 28.93 ms wall in one native run. With the
-local Ascent build at =4a6a0e35= the restored 10,240,000-row logical closure
+local Ascent build the restored 10,240,000-row logical closure
 returned all 3,200 rows for one target in 83.79 microseconds p95 over 32
 cycles. Restoring and publishing the version took 3.754 ms p95 separately.
 Cold construction, high fan-out traversals and materializing a complete
@@ -288,7 +288,7 @@ can issue a receipt immediately. A parked or running thread with a borrow
 must finish using its handles, including unwind handlers that access them. Physical slab
 reuse becomes possible only after the last retain across all holders drops.
 
-The current [[file:../../csrc/metal/kontinuum_metal_exec.m::kont_metal_batch_await_ticket][Metal submit/await code]] pins each distinct sequence in a batch.
+The current [[file:../../csrc/backends/metal/metal_exec.m::kont_metal_batch_await_ticket][Metal submit/await code]] pins each distinct sequence in a batch.
 Its callback captures a submission-specific fence with an immutable ticket
 and signals that fence's semaphore. FIFO await reads the completed command
 buffer's status, copies successful output and releases the submission's pins.
@@ -485,13 +485,13 @@ that do not depend on the number of events or branch/ticket identities.
   held with zero debits. Duplicate deliveries and other owners' events can
   occur anywhere. Safe CPU drain and completed device retirement are premises
   of those event constructors.
-- The publication guard instantiates the actual [[https://github.com/tao3k/lean-poo/blob/fdf5d860a9d75b0ba68ab48ef2cafe15b88a169a/LeanPoo/Functional/ComponentPublication.lean][LeanPoo component publication]].
+- The publication guard instantiates the actual [[https://github.com/tao3k/lean-poo/blob/feat/generalized-prototype-protocol/LeanPoo/Functional/ComponentPublication.lean][LeanPoo component publication]].
   =revoked_refuses= and =stale_refuses= preserve the existing published value.
   =accepted_requires_live_head= requires matching head, live branch and valid
   ticket/clause approval. These theorems assume the inputs were read inside
   one conditional publication.
 
-Run the bridge against a built LeanPoo checkout at =fdf5d860= using its Lean
+Run the bridge against a built LeanPoo checkout using its Lean
 4.34.0 toolchain. Kontinuum's existing conservation proof uses Lean 4.36.0.
 The bridge has a separate entry point to use the library's compiled environment.
 

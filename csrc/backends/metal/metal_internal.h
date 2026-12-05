@@ -15,8 +15,12 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dispatch/dispatch.h>
 #import <os/lock.h>
+#include <stdatomic.h>
 
 #include "kont_internal.h"
+#include "kont_dtype_matrix_gen.h"
+#include "kont_model_spec.h"
+#include "kont_frontier_fusion.h"
 
 typedef struct {
     id<MTLDevice>               device;
@@ -29,18 +33,87 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed_q8_0;
     id<MTLComputePipelineState> pso_embed_q4_k;
     id<MTLComputePipelineState> pso_embed_q6_k;
+    id<MTLComputePipelineState> pso_embed_mxfp4;
+    id<MTLComputePipelineState> pso_embed_ptq1_0;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
+    id<MTLComputePipelineState> pso_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_residual_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_gdn_v_perm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_sigmoid_gate_fwht_0ulp;
+    id<MTLComputePipelineState> pso_fwht_0ulp;
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
-    id<MTLComputePipelineState> pso_gemm_bf16_0ulp;
-    id<MTLComputePipelineState> pso_gemm_fp8_e4m3_0ulp;
-    id<MTLComputePipelineState> pso_gemm_q8_0_0ulp;
-    id<MTLComputePipelineState> pso_gemm_q8_0_b8_0ulp;
-    id<MTLComputePipelineState> pso_gemm_q4_k_0ulp;
-    id<MTLComputePipelineState> pso_gemm_q6_k_0ulp;
+    /* Single-source generated Frontier / Quantized Weight Dtype Capability Matrix
+     * (`csrc/include/kont_dtype_matrix_gen.h`, `KONT_EXT_DTYPE_COUNT` slots; zero hardcoded `[7]`). */
+    id<MTLComputePipelineState> pso_ext_tiled[KONT_EXT_DTYPE_COUNT][5];
+    /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x64]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
+    id<MTLComputePipelineState> pso_ext_fused_swiglu[KONT_EXT_DTYPE_COUNT][2];
+    id<MTLComputePipelineState> pso_ext_fused_multi[KONT_EXT_DTYPE_COUNT][3];
+    /* ADR-0038 Direct-A Zero-Copy `64x64` (`BK=64`, `16.0 KB`, 0-ULP) & `FastCommodity` 0-SRAM decode (`B == 1`). */
+    id<MTLComputePipelineState> pso_ext_64x64_dirA[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_gemv[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_swiglu[KONT_EXT_DTYPE_COUNT];
+    id<MTLComputePipelineState> pso_ext_fast_multi[KONT_EXT_DTYPE_COUNT];
+    /* Pure float-pipe algebraic-collapse 0-ULP PTQ1_0 (1.75 bpw) microkernel family: [0:b1, 1:b4, 2:b8]
+     * + ADR-0038 FastCommodity byte-owning BK=128 AMX half prefill (`deterministic_gemm == 0` ONLY). */
+    id<MTLComputePipelineState> pso_ptq1_fast[3];
+    id<MTLComputePipelineState> pso_ptq1_fused_swiglu_fast[3];
+    id<MTLComputePipelineState> pso_ptq1_fused_multi_fast[3];
+    id<MTLComputePipelineState> pso_ptq1_amx_half_8x16;
+    id<MTLComputePipelineState> pso_ptq1_amx_half_16x64;
+    id<MTLComputePipelineState> pso_ptq1_amx_half_64x64;
+    id<MTLComputePipelineState> pso_ptq1_amx_half_64x64_dirA;
+    /* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime kernels (`shaders_q2t.h`). */
+    id<MTLComputePipelineState> pso_ptq1_to_q2t_repack;
+    id<MTLComputePipelineState> pso_f32_to_f16_pad;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_nr4;
+    id<MTLComputePipelineState> pso_q2t_gemm_0ulp_b4;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_b1;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_0ulp_b4;
+    id<MTLComputePipelineState> pso_q2t_gemm_staged_0ulp;
+    id<MTLComputePipelineState> pso_q2t_swiglu_staged_0ulp;
+    uint32_t                    staged_q2t_gemm_bm;
+    uint32_t                    staged_q2t_swiglu_bm;
+    id<MTLComputePipelineState> pso_ptq1_gemm_staged_0ulp;
+    id<MTLComputePipelineState> pso_ptq1_swiglu_staged_0ulp;
+    id<MTLComputePipelineState> pso_ptq1_multi_staged_0ulp;
+    uint32_t                    staged_ptq1_gemm_bm;
+    uint32_t                    staged_ptq1_swiglu_bm;
+    uint32_t                    staged_ptq1_multi_bm;
+    /* Stage XVIII: Pure-AST POO-promoted 27B Hybrid-SSM / Qwen3.5 0-ULP + Raw PTQ1_0 AMX PSOs */
+    id<MTLComputePipelineState> pso_ssm_f32_ab_bm8_staged_0ulp;
+    id<MTLComputePipelineState> pso_ssm_conv1d_d4_par_staged_0ulp;
+    id<MTLComputePipelineState> pso_qwen35_split_qg_staged_0ulp;
+    id<MTLComputePipelineState> pso_qwen35_sigmoid_gate_staged_0ulp;
+    id<MTLComputePipelineState> pso_qwen35_gdn_v_perm_staged_0ulp;
+    id<MTLComputePipelineState> pso_ptq1_amx_gemm_staged[3];
+    id<MTLComputePipelineState> pso_ptq1_amx_swiglu_staged[3];
+    /* Stage XIX: POO-promoted Stage XVIII-1 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline PSOs */
+    id<MTLComputePipelineState> pso_ptq1_s18_amx_gemm_clut_staged[3];
+    id<MTLComputePipelineState> pso_ptq1_s18_amx_swiglu_clut_staged[2];
+    id<MTLComputePipelineState> pso_ptq1_s18_b1_nr4_staged[3];
+    /* Stage XX: POO/MOP Method-Combination Fast PTQ1_0 Pareto KDT PSOs (slots 109..114) */
+    id<MTLComputePipelineState> pso_ptq1_x3_fast_staged[6];
+    id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
+    id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
+    id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
+    id<MTLComputePipelineState> pso_q2t_amx_8x16_bk64_1sg;
+    id<MTLComputePipelineState> pso_q2t_amx_16x16_bk64_1sg;
+    /* Wave B4 FastCommodity-only (`fastMathEnabled = YES`, KONT_DAG_METAL_FAST_B1_DECODE)
+     * B=1 TG-LUT roofline kernels (`shaders_ptq1_b1_fast.h`, strictly forbidden under Audit0ULP). */
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_tglut_2sg_nr4;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_b1_tglut_4sg_nr4;
+    id<MTLComputePipelineState> pso_q2t_fused_multi_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_gemv_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_fused_multi_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemm_bm4_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -62,19 +135,37 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_q4_64x64;
     id<MTLComputePipelineState> pso_rope_scatter;
     id<MTLComputePipelineState> pso_rope_scatter_f16;
+    id<MTLComputePipelineState> pso_rope_scatter_q8_0;
     id<MTLComputePipelineState> pso_paged_gqa;
     id<MTLComputePipelineState> pso_paged_gqa_f16;
+    id<MTLComputePipelineState> pso_paged_gqa_q8_0;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s8_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s8_1row_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s8_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_0sram_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_0sram_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s32_0sram_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_q8_s32_0sram_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_merge;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow4_d128;
     id<MTLComputePipelineState> pso_flash_gqa_lineage_cow4_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_q8_cow8_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_q8_cow8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_q8_cow4_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_q8_cow4_d64;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
+    id<MTLComputePipelineState> pso_geglu;
+    id<MTLComputePipelineState> pso_scale_inplace_f32;
+    id<MTLComputePipelineState> pso_softcap_inplace_f32;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_8x32;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_16x32;
@@ -88,8 +179,26 @@ typedef struct {
     id<MTLComputePipelineState> pso_gather_rows_f32;
     /* Immutable genesis certified baselines (0-ULP diff reference + rollback target) */
     id<MTLComputePipelineState> base_pso_rmsnorm_0ulp;
+    id<MTLComputePipelineState> base_pso_residual_add_rmsnorm_0ulp;
+    id<MTLComputePipelineState> base_pso_head_rmsnorm_0ulp;
+    id<MTLComputePipelineState> base_pso_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_residual_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_gdn_v_perm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_sigmoid_gate_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gemm_q4_8x64;
     id<MTLComputePipelineState> base_pso_flash_gqa_f16_s8_merge;
+    id<MTLComputePipelineState> base_pso_ssm_f32_ab_bm8_0ulp;
+    id<MTLComputePipelineState> base_pso_ssm_conv1d_d4_par_0ulp;
+    id<MTLComputePipelineState> base_pso_qwen35_split_qg_0ulp;
+    id<MTLComputePipelineState> base_pso_qwen35_sigmoid_gate_0ulp;
+    id<MTLComputePipelineState> base_pso_qwen35_gdn_v_perm_0ulp;
+    id<MTLComputePipelineState> base_pso_ptq1_amx_gemm_8x32;
+    id<MTLComputePipelineState> base_pso_ptq1_amx_swiglu_8x32;
+    id<MTLComputePipelineState> base_pso_ptq1_s18_amx_gemm_clut[3];
+    id<MTLComputePipelineState> base_pso_ptq1_s18_amx_swiglu_clut[2];
+    id<MTLComputePipelineState> base_pso_ptq1_s18_b1_nr4[3];
+    id<MTLComputePipelineState> base_pso_ptq1_x3_fast[6];
     os_unfair_lock              pso_swap_lock;
     char                        dev_name[128];
     int32_t                     unified_memory;
@@ -98,25 +207,99 @@ typedef struct {
 } kont_metal_runtime_t;
 
 /* ARC-safe atomic PSO snapshot helpers for live certified Metal hot-swap. */
+static inline id<MTLComputePipelineState> kont_metal_snapshot_pso(kont_metal_runtime_t *rt,
+                                                                  id<MTLComputePipelineState> __strong *slot,
+                                                                  id<MTLComputePipelineState> fallback) {
+    if (!rt) return fallback;
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = *slot;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p ? p : fallback;
+}
 static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_rmsnorm_0ulp;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_rmsnorm_0ulp, nil);
 }
-
+static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm(kont_metal_runtime_t *rt) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_residual_add_rmsnorm_0ulp, nil);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_head_rmsnorm(kont_metal_runtime_t *rt) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_head_rmsnorm_0ulp, nil);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm_fwht(kont_metal_runtime_t *rt,
+                                                                              id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_rmsnorm_fwht_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm_fwht(kont_metal_runtime_t *rt,
+                                                                                       id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_residual_rmsnorm_fwht_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_gdn_v_perm_fwht(kont_metal_runtime_t *rt,
+                                                                                 id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_gdn_v_perm_fwht_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_sigmoid_gate_fwht(kont_metal_runtime_t *rt,
+                                                                                   id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_sigmoid_gate_fwht_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_fwht(kont_metal_runtime_t *rt,
+                                                                     id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_fwht_0ulp, fallback);
+}
 static inline id<MTLComputePipelineState> kont_metal_active_pso_gemm_q4_8x64(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_gemm_q4_8x64;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_gemm_q4_8x64, nil);
 }
-
 static inline id<MTLComputePipelineState> kont_metal_active_pso_flash_gqa_merge(kont_metal_runtime_t *rt) {
-    os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> p = rt->pso_flash_gqa_f16_s8_merge;
-    os_unfair_lock_unlock(&rt->pso_swap_lock);
-    return p;
+    return kont_metal_snapshot_pso(rt, &rt->pso_flash_gqa_f16_s8_merge, nil);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ssm_ab_bm8(kont_metal_runtime_t *rt,
+                                                                           id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_ssm_f32_ab_bm8_staged_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ssm_conv1d_par(kont_metal_runtime_t *rt,
+                                                                               id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_ssm_conv1d_d4_par_staged_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_qwen35_split_qg(kont_metal_runtime_t *rt,
+                                                                                id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_qwen35_split_qg_staged_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_qwen35_sigmoid_gate(kont_metal_runtime_t *rt,
+                                                                                    id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_qwen35_sigmoid_gate_staged_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_qwen35_gdn_v_perm(kont_metal_runtime_t *rt,
+                                                                                  id<MTLComputePipelineState> fallback) {
+    return kont_metal_snapshot_pso(rt, &rt->pso_qwen35_gdn_v_perm_staged_0ulp, fallback);
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_amx_gemm(kont_metal_runtime_t *rt,
+                                                                              uint32_t idx,
+                                                                              id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_amx_gemm_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_amx_swiglu(kont_metal_runtime_t *rt,
+                                                                                uint32_t idx,
+                                                                                id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_amx_swiglu_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_gemm_clut(kont_metal_runtime_t *rt,
+                                                                                   uint32_t idx,
+                                                                                   id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_amx_gemm_clut_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_swiglu_clut(kont_metal_runtime_t *rt,
+                                                                                     uint32_t idx,
+                                                                                     id<MTLComputePipelineState> fallback) {
+    return (idx < 2u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_amx_swiglu_clut_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_s18_b1_nr4(kont_metal_runtime_t *rt,
+                                                                                uint32_t idx,
+                                                                                id<MTLComputePipelineState> fallback) {
+    return (idx < 3u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_s18_b1_nr4_staged[idx], fallback) : fallback;
+}
+static inline id<MTLComputePipelineState> kont_metal_active_pso_ptq1_x3_fast(kont_metal_runtime_t *rt,
+                                                                             uint32_t idx,
+                                                                             id<MTLComputePipelineState> fallback) {
+    return (idx < 6u) ? kont_metal_snapshot_pso(rt, &rt->pso_ptq1_x3_fast_staged[idx], fallback) : fallback;
 }
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
@@ -129,7 +312,14 @@ typedef struct {
     uint32_t B, H, KV, n_heads, n_kv_heads, head_dim, layer, tokens_per_block,
              block_stride_elems, max_blocks_per_seq, has_bias, rope_neox;
     float    rope_theta;
+    uint32_t rope_dim;
+    uint32_t swa_window;
+    uint32_t k_eq_v;
+    float    attn_softcap;
+    uint32_t _pad_sc;
 } host_rope_params_t;
+typedef struct { uint32_t len; float scale; } host_scale_params_t;
+typedef struct { uint32_t len; float cap; } host_softcap_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
 typedef struct { uint32_t K; uint32_t H; } host_gather_rows_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_cands; uint32_t _pad; } host_sparse_lm_params_t;
@@ -155,18 +345,26 @@ typedef struct {
     kont_lineage_group_t groups[KONT_LINEAGE_MAX_GROUPS];
 } kont_lineage_plan_t;
 
-/* Retained independently by the slot and completion block so delayed delivery
- * never dereferences reusable slot storage. */
-@interface KontMetalFence : NSObject
+/* Retained independently by the slot and completion/MTLSharedEvent block so
+ * delayed delivery never dereferences reusable slot storage. */
+@interface KontMetalFence : NSObject {
+    _Atomic int32_t _signaled;
+}
 @property(nonatomic, readonly) kont_exec_ticket_t ticket;
 @property(nonatomic, readonly, strong) dispatch_semaphore_t done;
-- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket;
+@property(nonatomic, readonly) int32_t wakeFd;
+- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket wakeFd:(int32_t)wakeFd;
+- (int32_t)isSignaled;
+- (void)signalDoneOnce;
 @end
 
 typedef struct {
     id<MTLBuffer> rms_att;
     id<MTLBuffer> q_norm;
     id<MTLBuffer> k_norm;
+    id<MTLBuffer> v_norm;
+    id<MTLBuffer> post_att_norm;
+    id<MTLBuffer> post_ffn_norm;
     id<MTLBuffer> wq;
     id<MTLBuffer> wk;
     id<MTLBuffer> wv;
@@ -185,6 +383,31 @@ typedef struct {
     kont_dtype_t  w_gate_dt;
     kont_dtype_t  w_up_dt;
     kont_dtype_t  w_down_dt;
+    uint64_t      wq_scale_off;
+    uint64_t      wk_scale_off;
+    uint64_t      wv_scale_off;
+    uint64_t      wo_scale_off;
+    uint64_t      w_gate_scale_off;
+    uint64_t      w_up_scale_off;
+    uint64_t      w_down_scale_off;
+    /* Zero-copy file-backed mmap byte offsets inside `mc->mmap_weights_buf` (0 for standalone buffers). */
+    uint64_t      rms_att_off;
+    uint64_t      q_norm_off;
+    uint64_t      k_norm_off;
+    uint64_t      v_norm_off;
+    uint64_t      post_att_norm_off;
+    uint64_t      post_ffn_norm_off;
+    uint64_t      wq_off;
+    uint64_t      wk_off;
+    uint64_t      wv_off;
+    uint64_t      bq_off;
+    uint64_t      bk_off;
+    uint64_t      bv_off;
+    uint64_t      wo_off;
+    uint64_t      rms_ffn_off;
+    uint64_t      w_gate_off;
+    uint64_t      w_up_off;
+    uint64_t      w_down_off;
 } kont_metal_layer_t;
 
 typedef struct {
@@ -200,6 +423,7 @@ typedef struct {
     id<MTLBuffer>        buf_in_tokens;
     id<MTLBuffer>        buf_positions;
     id<MTLBuffer>        buf_page_table;
+    id<MTLBuffer>        buf_ssm_slots;
     id<MTLBuffer>        buf_has_mask;
     id<MTLBuffer>        buf_mask_words;
     id<MTLBuffer>        buf_out_tokens;
@@ -222,9 +446,14 @@ typedef struct {
     uint32_t             pinned_count;
     int32_t              batch_len;
     int32_t              compute_logits;
+    uint8_t              looped_stage_mode;
+    uint32_t             moe_slice_ls;
+    uint32_t             moe_slice_le;
     int32_t              in_flight;
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
+
+struct kont_metal_prim_exec;
 
 typedef struct kont_metal_ctx {
     const kont_model_t *model;
@@ -238,15 +467,24 @@ typedef struct kont_metal_ctx {
     int32_t             zero_copy_arena;
     uint32_t            weight_dtype;
 
+    id<MTLBuffer>       mmap_weights_buf;
+    size_t              mmap_weights_len;
     id<MTLBuffer>       tok_embed;
     id<MTLBuffer>       rms_final;
     id<MTLBuffer>       lm_head;
     id<MTLBuffer>       dummy_bias;
     kont_dtype_t        tok_embed_dt;
     kont_dtype_t        lm_head_dt;
+    uint64_t            tok_embed_scale_off;
+    uint64_t            lm_head_scale_off;
+    uint64_t            tok_embed_off;
+    uint64_t            rms_final_off;
+    uint64_t            lm_head_off;
     kont_metal_layer_t *layers;
 
     id<MTLBuffer>       slab_buf;
+    id<MTLBuffer>       ssm_slab_buf;
+    uint32_t            ssm_slab_bound_slots;
 
     kont_mps_cache_entry_t mps_cache[KONT_MPS_CACHE_CAP];
     uint32_t               mps_cache_len;
@@ -256,6 +494,10 @@ typedef struct kont_metal_ctx {
     uint64_t               queue_instance;
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
+    id<MTLSharedEvent>     shared_event;
+    MTLSharedEventListener *event_listener;
+    dispatch_queue_t       event_queue;
+    _Atomic int32_t        wake_fd;
 
     /* Hardware Metal GPU command-time coverage accumulators (`cb.GPUStartTime`/`GPUEndTime`, interval union). */
     uint64_t               gpu_cmd_count;
@@ -276,6 +518,9 @@ typedef struct kont_metal_ctx {
     uint64_t               lineage_kv_bytes_saved;
 
     id<MTLBuffer>       buf_X;
+    const void         *buf_x_owner_bc;
+    uint32_t            buf_x_owner_b;
+    uint8_t             buf_x_resident;
     id<MTLBuffer>       buf_XB;
     id<MTLBuffer>       buf_XB2;
     id<MTLBuffer>       buf_Q;
@@ -286,64 +531,33 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_A_f16;
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
+    void               *mla_moe_ext;
+    void               *hybrid_ssm_ext;
+    void               *looped_ext;
+    void               *q2t_ext;
+    struct kont_metal_prim_exec *prim_exec;
+    kont_model_spec_t   spec;
+    uint64_t            spec_op_dispatches;
+    /* Lowered 64-byte Scheme Compute DAG descriptor stamped on submit (zero getenv()). */
+    kont_dag_desc_t     active_dag;
 } kont_metal_ctx_t;
 
-kont_metal_runtime_t       *kont_metal_rt_get(void);
-id<MTLComputePipelineState> kont_metal_compile_pso(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *name);
-int                   kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
-void                  kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                              kont_metal_ctx_t *mc, id<MTLBuffer> buf_in_tokens,
-                                              uint32_t B, uint32_t H, uint32_t V);
-int                   kont_metal_encode_gemm_ext(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                                 id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
-                                                 kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
-void                  kont_metal_encode_head_rmsnorm(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                                     id<MTLBuffer> bufX, id<MTLBuffer> bufW,
-                                                     uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps);
-int                   kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                                             id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
-                                                             id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
-                                                             kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H);
-int                   kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufWq, id<MTLBuffer> bufWk,
-                                                  id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
-                                                  id<MTLBuffer> bufV, kont_dtype_t w_dt,
-                                                  uint32_t B, uint32_t H, uint32_t KV);
-int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
+#include "metal_ops_decl.h"
 
-/* Internal Metal backend plugin entry points wired by `metal_runtime.m`. */
-void              *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
-                                                uint32_t max_batch, uint32_t max_seq_len);
-void               kont_metal_plugin_ctx_destroy(void *ctx);
-int32_t            kont_metal_plugin_zero_copy_arena(const void *ctx);
-kont_exec_ticket_t kont_metal_plugin_submit_ticket(void *ctx, kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
-                                                   int32_t deterministic_gemm, int32_t compute_logits);
-int32_t            kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batch_ctx_t *bc);
-int32_t            kont_metal_plugin_inflight_slots(void *ctx);
-uint64_t           kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx);
-int32_t            kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b);
-int32_t            kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out);
-void               kont_metal_plugin_gpu_timeline_reset(void *ctx);
-
-/* Phase E1: Lineage-Driven Shared-Prefix Batched Attention (`metal_lineage_gqa.m`). */
-int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc, uint32_t tpb, uint32_t head_dim,
-                                      uint32_t *out_lineage_rows, uint32_t *out_row_shared_blks,
-                                      kont_lineage_plan_t *plan);
-void    kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                      kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
-                                      const host_rope_params_t *rp, const kont_lineage_plan_t *plan);
-
-/* Phase J2: Selective Final-Token Logits & Sparse LM-Head Helpers (`metal_quant_dispatch.m`). */
-int      kont_metal_prepare_sparse_lm_head(kont_metal_ctx_t *mc, const kont_batch_ctx_t *bc,
-                                           kont_metal_cmd_slot_t *slot, uint32_t B, uint32_t V);
-uint32_t kont_metal_prepare_selective_rows(const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot, uint32_t B);
-void     kont_metal_populate_selective_masks(kont_metal_ctx_t *mc, const kont_batch_ctx_t *bc,
-                                             kont_metal_cmd_slot_t *slot, uint32_t K);
-void     kont_metal_encode_gather_rows(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                       id<MTLBuffer> src, id<MTLBuffer> dst, id<MTLBuffer> idx_buf,
-                                       uint32_t K, uint32_t H);
-void     kont_metal_unpack_selective_results(kont_metal_ctx_t *mc, kont_metal_cmd_slot_t *slot,
-                                             int32_t slot_id, kont_batch_ctx_t *bc, int32_t ran);
+struct kont_metal_prim_exec *kont_metal_prim_exec_create(id<MTLDevice> dev,
+                                                         struct kont_qwen4_model *qm);
+void                         kont_metal_prim_exec_destroy(struct kont_metal_prim_exec *exec);
+kont_exec_ticket_t           kont_metal_prim_submit_slot(kont_metal_runtime_t *rt,
+                                                         kont_metal_ctx_t *mc,
+                                                         kont_metal_cmd_slot_t *slot,
+                                                         int32_t slot_id,
+                                                         kont_exec_plan_t *plan,
+                                                         kont_batch_ctx_t *bc,
+                                                         kont_exec_ticket_t ticket,
+                                                         KontMetalFence *fence,
+                                                         id<MTLCommandBuffer> cb,
+                                                         int32_t deterministic_gemm,
+                                                         int eff_logits);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

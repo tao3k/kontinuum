@@ -2,58 +2,55 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+title: Kontinuum Kernel Moat Research Roadmap
-#+startup: overview
+#+TITLE: Kontinuum Kernel & Neuro-Symbolic Moat Roadmap (ADR-0073)
+#+DATE: 2026-12-04
+#+STATUS: Authoritative
+#+OPTIONS: toc:2
 
-* Strategic Principle: Asymmetric Co-Design, Not Rewriting cuBLAS
+* 1. Strategic Principle: Escape-Velocity Co-Design
 
-Building a general-purpose MLIR/PTX compiler from scratch to compete with
-NVIDIA's dense GEMM and standard FlashAttention teams is a 3–5 year trap.
-Kontinuum separates *engineering velocity (Tier-1 Backend)* from *long-term
-hardware moat (Tier-2 Asymmetric Kernels)*:
+Kontinuum achieves single-workstation =100--400+ tok/s= (0-ULP) and
+=500--1,200+ effective task-tok/s= on Apple M2 Pro (=148.9 GB/s= DRAM,
+=3.56--5.08 TFLOPS= FP16 AMX, =32 GiB= Unified RAM) by unifying three
+asymmetric pillars ([[file:../dev/architecture/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073]]):
 
-- *Tier-1 (Immediate)*: Bind FlashInfer / CUTLASS / CuTe-DSL / NVIDIA TileIR +
-  CUDA Graphs so MVP and early production workloads run at full hardware
-  utilization from day one.
-- *Tier-2 (Research Moat)*: Focus exclusively on three hardware-software
-  co-design frontiers where standard serving engines have structural blind
-  spots.
+- *=C4-Tile= (Certifying Tile Algebra) — Single-Source Scheme =c/tree= CST Codegen*:
+  Every Metal and CUDA kernel is synthesized from validated Gerbil Scheme CSTs
+  (=HANDWRITTEN_METAL_SHADERS == 0=, =CUDA kernels=95=), governed by 8-axis
+  POO/=:clan/poo/mop= =KernelCapabilityMatrix.=, zero-pad bitwise XOR swizzling,
+  =S >= 2= minimal-barrier pipelines, and structural =RedTree= =Audit0ULP=
+  non-downgrade (=C4= =CertifyingTileAlgebra.lean=).
+- *Neuro-Symbolic Compute Bypass*: True-SMP Gambit/Gerbil Scheme (8 P-cores) +
+  SRFI-226/230 + Ascent Datalog + Byte-DFA execute deterministic spans,
+  receipt-based choice elimination, and =<think>= short-circuits off the GPU.
+- *Sole Canonical Frontier Model (=Qwen/Qwen4-35B-A3B=)*: Stratified
+  Bucket-Major PLE Cold-Strata (=<= 256 MiB= Hot RAM for =20.5B= PLE), =30L=
+  GDN SSM + =10L= QSA Sparse Attention, =256E Top-8= MoE, and native =2B= MTP.
 
-* Three Asymmetric Kernel Frontiers
+* 2. Four Asymmetric Kernel & Runtime Moats
 
-** Track A — Ascent-Synthesized Persistent Megakernels
-- *Problem*: Decode steps launch dozens of small CUDA kernels per token,
-  incurring host launch overhead and redundant HBM round-trips between layers.
-- *Approach*: Compile fused decode subgraphs into a single GPU-resident
-  *Persistent Megakernel* pulling micro-tasks from a lock-free pinned host ring
-  buffer written directly by Gambit-SMP.
-- *Kontinuum Edge*: Lower tile ops to CuTe-DSL / TileIR / CUTLASS primitives
-  while =gerbil-ascent= computes warp-specialization assignment, cross-tile
-  dependency barriers, and SM work schedules with full derivation provenance.
+** Track A — Zero-Compute Deterministic Bypass & In-Flight Ascent Co-Execution
+Active *Byte-DFA Jump-Forward Decoding* (=out_degree == 1= zero-GPU emission +
+batched =B=L= AMX KV/SSM sync, 0-ULP exact) paired with a *Lane-B In-Flight
+Ascent Datalog Co-Processor* emitting SRFI-226 effects (='ascent-subgoal-solved=
+early =</think>= closure, ='ascent-contradiction= O(1)
+=vm-rewind-with-constraint!=).
 
-** Track B — Continuation-Tree & Hybrid-State Attention Kernels
-- *Problem*: Tree search (MCTS, speculative trees, contract-backtracking
-  branches) and hybrid architectures (MLA + Mamba/SSM) exhibit irregular DAG
-  prefix sharing and fixed-size recurrent state snapshots that standard
-  paged-KV kernels handle suboptimally.
-- *Approach*: Co-design *DAG-Aware Tree Attention* (single HBM pass over shared
-  ancestor KV blocks serving N active continuation branches) and fused *COW
-  Recurrent-State Snapshot/Advance* kernels directly driven by Kontinuum's
-  =RecurrentState.= metadata.
+** Track B — Unified =SpecFrontier= Forest & Depth-Parallel Hybrid-SSM Kernels
+One unified forest primitive (=SpecFrontier=, =parent[i] < i=), zero-clone
+depth-parallel Gated DeltaNet SSM kernels, Adaptive Stride-S sparse SSM
+checkpoint rings, and =d_k=128/256= ancestor-masked quantized GQA/QSA
+Flash-Attention.
 
-** Track C — Batch-Invariant Deterministic Kernels (RLVR / GRPO Moat)
-- *Problem*: Floating-point reduction order shifts across dynamic batch sizes
-  cause logprob drift between rollout generation and RL policy updates.
-- *Approach*: Fixed-reduction-tree deterministic variants of RMSNorm, Attention
-  reduction, and GEMM epilogues, gated by =InferLab + Lambda-Aitia= bit-exact /
-  bounded-error evidence receipts.
+** Track C — Stratified =Qwen4-35B-A3B= Substrate (=PLE Cold-Strata= + =QSA= + Grouped AMX MoE)
+Bucket-Major =[ngram_bucket][layer=0..39]= PLE Cold-Strata =mmap= + Zipf
+=<= 256 MiB= Hot-Set + Token-ID-only Lane-B =F_RDADVISE= lookahead (=0 ms=
+critical stall), wide zero-SRAM =B=1= MoE GEMV (=KontFastQ40= / =MXFP4= /
+=PTQ1_0=), Expert-Centric Coalesced Grouped AMX, 4-stream Hyper-Connections,
+and QSA 4-token compressed-key Sink+Window+Top-K sparse attention.
 
-* Phase-0 Minimal Kernel Experiment (First 4 Weeks Parallel Track)
-
-1. Define a minimal POO =TileTaskDescriptor.= schema and Ascent
-   dependency-barrier Datalog program for a 2-op fused RMSNorm + QKV projection
-   micro-graph.
-2. Benchmark host-launch CUDA Graph vs. pinned-ringbuffer persistent kernel
-   dispatch latency on target Hopper/Blackwell hardware.
-3. Gate numerical parity against FP32 reference with an =InferLab= determinism
-   receipt.
+** Track D — Dual-Custody 0-ULP Batch-Invariant Kernels & Mechanized Proofs
+Mandatory CLOS =Audit0ULP= non-downgrade across all 8 quantized dtypes
+(=B=1 == B=N= bit-exact), =HANDWRITTEN_METAL_SHADERS == 0=, and Lean 4 + Quint
++ Apalache + CBMC proofs verifying every occupancy, memory, causality, and
+custody invariant.

@@ -4,24 +4,47 @@
 ;;;
 ;;; Top-Level Domain Module: `Modules.temporal-causality` (`store.ss`)
 ;;;
-;;; Live Resident POO-Style Indexed Bi-Temporal Fact Store, Selective Mid-Flight
-;;; Branch Invalidation Engine, Bi-Temporal Causal Cone Dirtiness Evaluator, and
-;;; Monotonic Idempotent External-Write Ledger.
+;;; Live Resident Bi-Temporal Fact Store, Selective Mid-Flight Branch
+;;; Invalidation Engine, and Monotonic Idempotent External-Write Ledger,
+;;; directly powered by upstream `tao3k/agentic-ai-lab` (ASCENT + POO):
+;;;   - `modules/temporal-causality/time/{objects,funs,bitemporal-cone}`
+;;;   - `modules/temporal-causality/truth-maintenance/{objects,funs}`
 ;;;
-;;; Pure domain module — zero HTTP or JSON-library coupling. Transport gateways
-;;; (`server/http-gateway/`) wrap these operations thinly.
+;;; Pure domain module — zero HTTP or JSON-library coupling.
 ;;;
 ;;; Formally aligned with:
 ;;;   - `dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt`
 ;;;   - `dev/proofs/lean/ContinuationKV.lean`
 ;;;   - `dev/proofs/lean/MarlinCausalBypass.lean`
 
+(import (only-in :clan/poo/object .ref)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/objects
+                 agentic-ai-lab-temporal-instant
+                 agentic-ai-lab-temporal-axes)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/funs
+                 agentic-ai-lab-temporal-compare)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/bitemporal-cone
+                 agentic-ai-lab-bitemporal-mutation
+                 agentic-ai-lab-bitemporal-cone-assess)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/objects
+                 agentic-ai-lab-temporal-derivation)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/funs
+                 agentic-ai-lab-temporal-dependency-index
+                 agentic-ai-lab-temporal-reverse-dependency-plan))
+
 (export (struct-out fact-entry)
         (struct-out write-receipt)
         (struct-out fact-store)
+        default-valid-time-domain
+        default-knowledge-time-domain
+        normalize-temporal-modality
+        make-live-temporal-axes
+        temporal-axes->hash
         make-live-fact-store
         canon-fact-id
         canon-dep-key
+        fact-store-register-derivation!
+        fact-store-reverse-dependency-closure
         fact-store-upsert!
         fact-store-get
         fact-store-bind-req-dep!
@@ -37,12 +60,72 @@
         fact-store-temporal-log-snapshot
         event-invalidates-since?
         temporal-cone-dirty?
+        fact-store-assess-bitemporal-cone
         fact-store-cone-dirty?
         fact-store-reset!)
+
+(def default-valid-time-domain "valid-clock")
+(def default-knowledge-time-domain "knowledge-clock")
 
 (def (%now-ms)
   => :integer
   (:- (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))) :integer))
+
+(def (%dedup-strings (xs : :list))
+  => :list
+  (let ((seen (make-hash-table)))
+    (let lp ((rest xs :- :list) (acc '() :- :list))
+      => :list
+      (if (null? rest)
+        (reverse acc)
+        (let ((s (car rest)))
+          (if (or (not (string? s)) (= (string-length s) 0) (hash-get seen s))
+            (lp (cdr rest) acc)
+            (begin
+              (hash-put! seen s #t)
+              (lp (cdr rest) (cons s acc)))))))))
+
+(def (normalize-temporal-modality m)
+  => :symbol
+  (cond
+   ((or (not m) (eq? m 'observed)) 'observed)
+   ((eq? m 'declared) 'declared)
+   ((eq? m 'inferred) 'inferred)
+   ((eq? m 'estimated) 'estimated)
+   ((eq? m 'unknown) 'unknown)
+   ((string? m)
+    (cond
+     ((string=? m "observed") 'observed)
+     ((string=? m "declared") 'declared)
+     ((string=? m "inferred") 'inferred)
+     ((string=? m "estimated") 'estimated)
+     (else 'unknown)))
+   (else 'unknown)))
+
+;;; Construct a real upstream `AgenticAILabTemporalAxes` POO object.
+(def (make-live-temporal-axes (identity : :string)
+                              (vt : :fixnum)
+                              (kt : :fixnum)
+                              (vt-domain : :string := default-valid-time-domain)
+                              (kt-domain : :string := default-knowledge-time-domain)
+                              (vt-modality : :symbol := 'observed)
+                              (kt-modality : :symbol := 'observed))
+  (let* ((ev (agentic-ai-lab-temporal-instant
+               (string-append identity ":vt") vt-domain vt "kontinuum-live" vt-modality))
+         (ig (agentic-ai-lab-temporal-instant
+               (string-append identity ":kt") kt-domain kt "kontinuum-live" kt-modality)))
+    (agentic-ai-lab-temporal-axes identity ev ig #f)))
+
+(def (temporal-axes->hash axes)
+  (let ((ev (.ref axes 'event-instant))
+        (ig (.ref axes 'ingress-instant)))
+    (hash ("identity" (.ref axes 'identity))
+          ("valid_time" (.ref ev 'coordinate))
+          ("valid_time_domain" (.ref ev 'domain-identity))
+          ("valid_time_modality" (symbol->string (.ref ev 'modality)))
+          ("knowledge_time" (.ref ig 'coordinate))
+          ("knowledge_time_domain" (.ref ig 'domain-identity))
+          ("knowledge_time_modality" (symbol->string (.ref ig 'modality))))))
 
 (defstruct fact-entry
   ((id      :  :string)
@@ -71,7 +154,10 @@
    (write-order             :- :list)
    (mutation-count          :- :fixnum)
    (selective-invalidations :- :fixnum)
-   (temporal-log            :- :list))
+   (temporal-log            :- :list)
+   ;; conclusion-id -> list of canonical premise IDs (consumed by upstream TMS index)
+   (derivation-premises     :~ hash-table?)
+   (invalidated-conclusions :~ hash-table?))
   final: #t)
 
 (def (canon-fact-id (fid : :string))
@@ -103,7 +189,102 @@
     '()
     0
     0
-    '()))
+    '()
+    (make-hash-table)
+    (make-hash-table)))
+
+(def (%register-derivation-locked! (s : fact-store) (conclusion-id : :string) (premise-ids : :list))
+  => :void
+  (using (st s :- fact-store)
+    (let ((conc (canon-dep-key conclusion-id))
+          (norm-ps (%dedup-strings (map canon-dep-key premise-ids))))
+      (when (and (fx> (string-length conc) 0) (pair? norm-ps))
+        (hash-remove! st.invalidated-conclusions conc)
+        (let* ((cur (or (hash-get st.derivation-premises conc) '()))
+               (merged (%dedup-strings (append cur norm-ps))))
+          (hash-put! st.derivation-premises conc merged))))
+    (void)))
+
+(def (fact-store-register-derivation! (fs : fact-store) (conclusion-id : :string) (premise-ids : :list))
+  => :void
+  (using (s fs :- fact-store)
+    (mutex-lock! s.mu)
+    (%register-derivation-locked! s conclusion-id premise-ids)
+    (mutex-unlock! s.mu)
+    (void)))
+
+;;; Compute reverse-dependency invalidation plan directly via upstream
+;;; `agentic-ai-lab-temporal-dependency-index` +
+;;; `agentic-ai-lab-temporal-reverse-dependency-plan`.
+;;; Returns `(values affected-conclusions plan-hash)`.
+(def (%compute-upstream-tms-plan-locked (s : fact-store)
+                                        (changed-keys : :list)
+                                        (epoch : :fixnum)
+                                        (reason : :string))
+  (using (st s :- fact-store)
+    (let ((sorted-changed (list-sort string<? (%dedup-strings changed-keys))))
+      (if (or (null? sorted-changed) (fx= (hash-length st.derivation-premises) 0))
+        (values '()
+                (hash ("kind" "agentic-ai-lab.temporal-causality.invalidation-plan")
+                      ("changed_subject_identities" sorted-changed)
+                      ("affected_conclusion_identities" '())
+                      ("scheduled_for_reevaluation_identities" '())
+                      ("reason" reason)
+                      ("status" "scoped-complete")
+                      ("runtime_executed" #f)))
+        (let* ((old-cut (string-append "cut:epoch-" (number->string (fxmax 0 (fx- epoch 1)))))
+               (new-cut (string-append "cut:epoch-" (number->string epoch)))
+               (proj    "projection:kontinuum-live")
+               (known-concs st.derivation-premises)
+               (derivs '()))
+          (hash-for-each
+            (lambda (conc premises)
+              (let lp ((ps premises) (subjs '()) (cprems '()))
+                (if (null? ps)
+                  (let* ((s-list (%dedup-strings (reverse subjs)))
+                         (c-list (%dedup-strings (reverse cprems)))
+                         ;; If a changed base fact is ALSO a registered conclusion, include it
+                         ;; in subject-premises too so upstream reverse-dependency-plan triggers.
+                         (s-final (if (and (null? s-list) (null? c-list)) (list conc) s-list)))
+                    (set! derivs
+                          (cons (agentic-ai-lab-temporal-derivation
+                                  conc old-cut proj "kontinuum-tms-policy" s-final c-list)
+                                derivs)))
+                  (let ((p (car ps)))
+                    (if (and (hash-get known-concs p) (not (string=? p conc)))
+                      (lp (cdr ps) (cons p subjs) (cons p cprems))
+                      (lp (cdr ps) (cons p subjs) cprems))))))
+            known-concs)
+          (let* ((idx  (agentic-ai-lab-temporal-dependency-index
+                         (string-append "tms-idx-" (number->string epoch))
+                         old-cut proj #t derivs))
+                 (plan (agentic-ai-lab-temporal-reverse-dependency-plan
+                         idx new-cut proj sorted-changed))
+                 (affected (.ref plan 'affected-conclusion-identities))
+                 (sched    (.ref plan 'scheduled-for-reevaluation-identities)))
+            (values affected
+                    (hash ("kind" (symbol->string (.ref plan 'kind)))
+                          ("index_identity" (.ref plan 'index-identity))
+                          ("index_digest" (.ref plan 'index-digest))
+                          ("previous_cut_digest" (.ref plan 'previous-cut-digest))
+                          ("revised_cut_digest" (.ref plan 'revised-cut-digest))
+                          ("changed_subject_identities" (.ref plan 'changed-subject-identities))
+                          ("affected_conclusion_identities" affected)
+                          ("scheduled_for_reevaluation_identities" sched)
+                          ("status" (symbol->string (.ref plan 'status)))
+                          ("trigger" (symbol->string (.ref plan 'trigger)))
+                          ("reason" reason)
+                          ("runtime_executed" (.ref plan 'runtime-executed?))))))))))
+
+(def (fact-store-reverse-dependency-closure (fs : fact-store) (changed-ids : :list))
+  => :list
+  (using (s fs :- fact-store)
+    (let ((norm (map canon-dep-key changed-ids)))
+      (mutex-lock! s.mu)
+      (let-values (((affected _plan)
+                    (%compute-upstream-tms-plan-locked s norm (fx+ s.mutation-count 1) "query")))
+        (mutex-unlock! s.mu)
+        (:- affected :list)))))
 
 (def (fact-store-get (fs : fact-store) (fid : :string))
   => (Maybe fact-entry)
@@ -215,19 +396,50 @@
       qs)))
 
 ;;; Seed or mutate a live bi-temporal fact.
-;;; Atomically bumps `factVersion[fid]`, updates `valid?`/`price`, appends any
-;;; bi-temporal event to `s.temporal-log`, and selectively invalidates ONLY
-;;; active requests in `rev-deps[fid]`.
+;;; Directly delegates transitive reverse-dependency invalidation to upstream
+;;; `agentic-ai-lab-temporal-reverse-dependency-plan`, records clock-domain-typed
+;;; bi-temporal events in `s.temporal-log`, and selectively invalidates active
+;;; requests bound to `fid`, superseded facts, and all derived conclusions.
 (def (fact-store-upsert! (fs : fact-store)
                          (fid : :string)
                          (valid? : :boolean)
                          (price :? :real)
                          (label :? :string)
                          (valid-time #f)
-                         (knowledge-time #f))
+                         (knowledge-time #f)
+                         (valid-time-domain #f)
+                         (knowledge-time-domain #f)
+                         (modality #f)
+                         (supersedes #f)
+                         (derivations #f)
+                         (derived-from #f))
   (using (s fs :- fact-store)
-    (let ((key (canon-fact-id fid)))
+    (let ((key (canon-fact-id fid))
+          (vt-dom (if (and (string? valid-time-domain) (fx> (string-length valid-time-domain) 0))
+                    valid-time-domain
+                    default-valid-time-domain))
+          (kt-dom (if (and (string? knowledge-time-domain) (fx> (string-length knowledge-time-domain) 0))
+                    knowledge-time-domain
+                    default-knowledge-time-domain))
+          (mod-sym (normalize-temporal-modality modality))
+          (sup-key (and (string? supersedes)
+                        (fx> (string-length supersedes) 0)
+                        (canon-fact-id supersedes))))
       (mutex-lock! s.mu)
+      (when (list? derived-from)
+        (%register-derivation-locked! s key derived-from))
+      (when (list? derivations)
+        (for-each
+          (lambda (d)
+            (cond
+             ((string? d)
+              (%register-derivation-locked! s d (list key)))
+             ((hash-table? d)
+              (let ((c (hash-get d "conclusion"))
+                    (ps (hash-get d "premises")))
+                (when (and (string? c) (list? ps))
+                  (%register-derivation-locked! s c ps))))))
+          derivations))
       (let* ((old (hash-get s.facts key))
              (entry
               (if old
@@ -242,49 +454,113 @@
                   created)))
              (new-ver (fact-entry-version entry))
              (cur-price (fact-entry-price entry))
-             (deps (or (hash-get s.rev-deps key) '()))
+             (changed-subjects (if sup-key (%dedup-strings (list key sup-key)) (list key)))
              (affected-ids '())
              (unaffected-ids '()))
+        (if valid?
+          (hash-remove! s.invalidated-conclusions key)
+          (hash-put! s.invalidated-conclusions key #t))
+        (when sup-key
+          (let ((sup-old (hash-get s.facts sup-key)))
+            (if sup-old
+              (using (sfe sup-old :- fact-entry)
+                (set! sfe.version (fx+ sfe.version 1))
+                (set! sfe.valid? #f))
+              (hash-put! s.facts sup-key (make-fact-entry sup-key 1 #f #f #f))))
+          (hash-put! s.invalidated-conclusions sup-key #t))
         (set! s.mutation-count (fx+ s.mutation-count 1))
-        (when (or (fixnum? valid-time) (fixnum? knowledge-time) (not valid?))
-          (let ((vt (if (fixnum? valid-time) valid-time s.mutation-count))
-                (kt (if (fixnum? knowledge-time) knowledge-time s.mutation-count)))
-            (set! s.temporal-log
-                  (cons (vector key vt kt (not valid?)) s.temporal-log))))
-        (for-each
-          (lambda (dep)
-            (let ((rid (vector-ref dep 0))
-                  (cb (vector-ref dep 1))
-                  (max-b (vector-ref dep 2)))
-              (when (fact-invalidates-branch? valid? cur-price max-b)
-                (set! affected-ids (cons rid affected-ids))
-                (set! s.selective-invalidations (fx+ s.selective-invalidations 1))
-                (cb key new-ver valid? cur-price
-                    (live-valid-quotes-locked s max-b)))))
-          deps)
-        (hash-for-each
-          (lambda (rid _fids)
-            (unless (member rid affected-ids)
-              (set! unaffected-ids (cons rid unaffected-ids))))
-          s.req-deps)
-        (let ((resp (hash ("id" key)
-                          ("version" new-ver)
-                          ("valid" valid?)
-                          ("affected_requests" (reverse affected-ids))
-                          ("unaffected_active_requests" (reverse unaffected-ids))
-                          ("mutation_count" s.mutation-count)
-                          ("selective_invalidations_total" s.selective-invalidations)
-                          ("temporal_log_len" (length s.temporal-log)))))
-          (when (fixnum? valid-time)
-            (hash-put! resp "valid_time" valid-time))
-          (when (fixnum? knowledge-time)
-            (hash-put! resp "knowledge_time" knowledge-time))
-          (when cur-price
-            (hash-put! resp "price" cur-price))
-          (when (fact-entry-label entry)
-            (hash-put! resp "label" (fact-entry-label entry)))
-          (mutex-unlock! s.mu)
-          resp)))))
+        (let* ((vt (if (fixnum? valid-time) valid-time s.mutation-count))
+               (kt (if (fixnum? knowledge-time) knowledge-time s.mutation-count))
+               (mut-id (string-append "mut-" (number->string s.mutation-count) "-" key))
+               (log-event? (or (fixnum? valid-time) (fixnum? knowledge-time) (not valid?)
+                               valid-time-domain knowledge-time-domain modality sup-key))
+               (propagate-retract? (or (not valid?) (and sup-key #t))))
+          (let-values (((affected-conclusions inv-plan)
+                        (%compute-upstream-tms-plan-locked
+                          s changed-subjects s.mutation-count
+                          (if sup-key "fact-supersession" "premise-delta"))))
+            (when log-event?
+              (set! s.temporal-log
+                    (cons (vector key vt kt (not valid?) mut-id vt-dom kt-dom mod-sym mod-sym)
+                          s.temporal-log)))
+            (when sup-key
+              (let ((sup-mut-id (string-append "mut-" (number->string s.mutation-count) "-sup-" sup-key)))
+                (set! s.temporal-log
+                      (cons (vector sup-key vt kt #t sup-mut-id vt-dom kt-dom mod-sym mod-sym)
+                            s.temporal-log))))
+            (for-each
+              (lambda (conc-id)
+                (when propagate-retract?
+                  (hash-put! s.invalidated-conclusions conc-id #t)
+                  (let ((cfe (hash-get s.facts conc-id)))
+                    (when cfe
+                      (using (fe cfe :- fact-entry)
+                        (set! fe.version (fx+ fe.version 1))
+                        (set! fe.valid? #f)))))
+                (when (or log-event? propagate-retract?)
+                  (let ((prop-id (string-append "mut-" (number->string s.mutation-count) "-tms-" conc-id)))
+                    (set! s.temporal-log
+                          (cons (vector conc-id vt kt propagate-retract? prop-id vt-dom kt-dom mod-sym mod-sym)
+                                s.temporal-log))))
+                (let ((cdeps (or (hash-get s.rev-deps conc-id) '())))
+                  (for-each
+                    (lambda (dep)
+                      (let ((rid (vector-ref dep 0))
+                            (cb (vector-ref dep 1))
+                            (max-b (vector-ref dep 2)))
+                        (when (and propagate-retract? (not (member rid affected-ids)))
+                          (set! affected-ids (cons rid affected-ids))
+                          (set! s.selective-invalidations (fx+ s.selective-invalidations 1))
+                          (cb conc-id new-ver #f #f (live-valid-quotes-locked s max-b)))))
+                    cdeps)))
+              affected-conclusions)
+            (for-each
+              (lambda (subj-k)
+                (let ((deps (or (hash-get s.rev-deps subj-k) '()))
+                      (subj-valid? (if (string=? subj-k key) valid? #f))
+                      (subj-price (if (string=? subj-k key) cur-price #f)))
+                  (for-each
+                    (lambda (dep)
+                      (let ((rid (vector-ref dep 0))
+                            (cb (vector-ref dep 1))
+                            (max-b (vector-ref dep 2)))
+                        (when (and (fact-invalidates-branch? subj-valid? subj-price max-b)
+                                   (not (member rid affected-ids)))
+                          (set! affected-ids (cons rid affected-ids))
+                          (set! s.selective-invalidations (fx+ s.selective-invalidations 1))
+                          (cb subj-k new-ver subj-valid? subj-price
+                              (live-valid-quotes-locked s max-b)))))
+                    deps)))
+              changed-subjects)
+            (hash-for-each
+              (lambda (rid _fids)
+                (unless (member rid affected-ids)
+                  (set! unaffected-ids (cons rid unaffected-ids))))
+              s.req-deps)
+            (let ((resp (hash ("id" key)
+                              ("version" new-ver)
+                              ("valid" valid?)
+                              ("affected_requests" (reverse affected-ids))
+                              ("unaffected_active_requests" (reverse unaffected-ids))
+                              ("mutation_count" s.mutation-count)
+                              ("selective_invalidations_total" s.selective-invalidations)
+                              ("temporal_log_len" (length s.temporal-log))
+                              ("valid_time_domain" vt-dom)
+                              ("knowledge_time_domain" kt-dom)
+                              ("modality" (symbol->string mod-sym))
+                              ("invalidation_plan" inv-plan))))
+              (when (fixnum? valid-time)
+                (hash-put! resp "valid_time" valid-time))
+              (when (fixnum? knowledge-time)
+                (hash-put! resp "knowledge_time" knowledge-time))
+              (when sup-key
+                (hash-put! resp "supersedes" sup-key))
+              (when cur-price
+                (hash-put! resp "price" cur-price))
+              (when (fact-entry-label entry)
+                (hash-put! resp "label" (fact-entry-label entry)))
+              (mutex-unlock! s.mu)
+              resp)))))))
 
 (def (fact-store-check-snapshot! (fs : fact-store)
                                  (req-id : :string)
@@ -383,8 +659,13 @@
           (unless fe.valid?
             (set! out (cons fe.id out))))
         s.facts)
+      (hash-for-each
+        (lambda (cid _v)
+          (unless (member cid out)
+            (set! out (cons cid out))))
+        s.invalidated-conclusions)
       (mutex-unlock! s.mu)
-      out)))
+      (list-sort string<? out))))
 
 (def (fact-store-list-writes (fs : fact-store))
   => :list
@@ -420,9 +701,7 @@
       (mutex-unlock! s.mu)
       tlog)))
 
-;;; Pure Bi-Temporal Causal Invalidation Predicate (`MarlinCausalBypass.lean`):
-;;; An event `(ev-vt, ev-kt)` invalidates evidence sealed at `(sv, sk)` for a
-;;; query cut `(qv, qk)` iff `ev-vt <= qv && ev-kt <= qk && (sv < ev-vt || sk < ev-kt)`.
+;;; Pure Bi-Temporal Causal Invalidation Predicate (`MarlinCausalBypass.lean`).
 (def (event-invalidates-since? (sv : :fixnum) (sk : :fixnum)
                                (qv : :fixnum) (qk : :fixnum)
                                (ev-vt : :fixnum) (ev-kt : :fixnum))
@@ -432,8 +711,113 @@
        (or (fx< sv ev-vt)
            (fx< sk ev-kt))))
 
-;;; Pure check over an explicit list of event vectors `#(key vt kt retracted?)`
-;;; or event hashes `{"subject_key"|"id", "valid_time", "knowledge_time"}`.
+(def (%event->upstream-entry ev (idx : :fixnum))
+  ;; Returns `(values subj-key mut-id axes observed?)`
+  (cond
+   ((vector? ev)
+    (let ((len (vector-length ev)))
+      (if (fx>= len 9)
+        (let* ((ek (vector-ref ev 0))
+               (ev-vt (vector-ref ev 1))
+               (ev-kt (vector-ref ev 2))
+               (mid-raw (vector-ref ev 4))
+               (mid (if (and (string? mid-raw) (fx> (string-length mid-raw) 0))
+                      mid-raw (string-append "mut-" (number->string idx))))
+               (vdom (vector-ref ev 5))
+               (kdom (vector-ref ev 6))
+               (vmod (vector-ref ev 7))
+               (kmod (vector-ref ev 8)))
+          (values ek mid
+                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
+                  (and (eq? vmod 'observed) (eq? kmod 'observed))))
+        (let* ((ek (vector-ref ev 0))
+               (ev-vt (vector-ref ev 1))
+               (ev-kt (vector-ref ev 2))
+               (mid (string-append "mut-" (number->string idx))))
+          (values ek mid
+                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt)
+                  #t)))))
+   ((hash-table? ev)
+    (let* ((raw-k (or (hash-get ev "id") (hash-get ev "subject_key")))
+           (ek (canon-dep-key raw-k))
+           (vt-raw (hash-get ev "valid_time"))
+           (kt-raw (hash-get ev "knowledge_time"))
+           (ev-vt (if (fixnum? vt-raw) vt-raw 0))
+           (ev-kt (if (fixnum? kt-raw) kt-raw 0))
+           (mid-raw (or (hash-get ev "mutation_id") (hash-get ev "identity")))
+           (mid (if (and (string? mid-raw) (fx> (string-length mid-raw) 0))
+                  mid-raw (string-append "mut-" (number->string idx))))
+           (vdom-raw (hash-get ev "valid_time_domain"))
+           (kdom-raw (hash-get ev "knowledge_time_domain"))
+           (vdom (if (and (string? vdom-raw) (fx> (string-length vdom-raw) 0))
+                   vdom-raw default-valid-time-domain))
+           (kdom (if (and (string? kdom-raw) (fx> (string-length kdom-raw) 0))
+                   kdom-raw default-knowledge-time-domain))
+           (vmod (normalize-temporal-modality (or (hash-get ev "valid_time_modality")
+                                                  (hash-get ev "modality"))))
+           (kmod (normalize-temporal-modality (or (hash-get ev "knowledge_time_modality")
+                                                  (hash-get ev "modality")))))
+      (values ek mid
+              (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
+              (and (eq? vmod 'observed) (eq? kmod 'observed)))))
+   (else (values #f #f #f #f))))
+
+;;; Authoritative Bi-Temporal Cone Assessment directly invoking upstream
+;;; `agentic-ai-lab-bitemporal-cone-assess` + `agentic-ai-lab-temporal-compare`:
+;;;   - Emits authentic SHA-256 `AgenticAILabBitemporalConeReceipt` wire hashes.
+;;;   - Strictly fails closed (`cone_dirty: #t`, `incomparable_or_unknown: #t`)
+;;;     whenever `(sealed-axes vs query-axes)` or any matching dependency mutation
+;;;     has distinct clock domains (`'incomparable`) or non-`'observed` modality (`'unknown`).
+(def (fact-store-assess-bitemporal-cone (fs : fact-store)
+                                        (receipt-id : :string)
+                                        dep-keys
+                                        sealed-axes
+                                        query-axes
+                                        (events-override #f))
+  (let* ((ordered-deps (list-sort string<? (%dedup-strings (map canon-dep-key dep-keys))))
+         (events (if (list? events-override)
+                   events-override
+                   (fact-store-temporal-log-snapshot fs)))
+         (cut-cv (agentic-ai-lab-temporal-compare
+                   (.ref sealed-axes 'event-instant)
+                   (.ref query-axes 'event-instant)))
+         (cut-ck (agentic-ai-lab-temporal-compare
+                   (.ref sealed-axes 'ingress-instant)
+                   (.ref query-axes 'ingress-instant)))
+         (cut-uncertain? (if (or (memq cut-cv '(incomparable unknown))
+                                 (memq cut-ck '(incomparable unknown)))
+                           #t #f)))
+    (let loop ((rest events :- :list) (idx 0 :- :fixnum) (obs-muts '()) (unobs-hits '()))
+      (if (null? rest)
+        (let* ((rcpt (agentic-ai-lab-bitemporal-cone-assess
+                       receipt-id ordered-deps sealed-axes query-axes obs-muts))
+               (up-inv (.ref rcpt 'invalidating-mutation-ids))
+               (up-unc (.ref rcpt 'incomparable-or-unknown?))
+               (inv-ids (list-sort string<? (%dedup-strings (append up-inv unobs-hits))))
+               (unc? (or up-unc cut-uncertain? (pair? unobs-hits)))
+               (dirty? (or (.ref rcpt 'cone-dirty?) unc? (pair? inv-ids))))
+          (hash ("kind" (symbol->string (.ref rcpt 'kind)))
+                ("identity" (.ref rcpt 'identity))
+                ("semantic_digest" (.ref rcpt 'semantic-digest))
+                ("sealed_axes" (temporal-axes->hash sealed-axes))
+                ("query_axes" (temporal-axes->hash query-axes))
+                ("dependency_subjects" (.ref rcpt 'dependency-subjects))
+                ("invalidating_mutation_ids" inv-ids)
+                ("cone_dirty" dirty?)
+                ("incomparable_or_unknown" unc?)
+                ("runtime_executed" (.ref rcpt 'runtime-executed?))))
+        (let-values (((ek mid maxes obs?) (%event->upstream-entry (car rest) idx)))
+          (cond
+           ((and (string? ek) (fx> (string-length ek) 0) maxes obs?)
+            (loop (cdr rest) (fx+ idx 1)
+                  (cons (agentic-ai-lab-bitemporal-mutation mid ek maxes) obs-muts)
+                  unobs-hits))
+           ((and (string? ek) (member ek ordered-deps) maxes (not obs?))
+            ;; Non-observed mutation on a dependency fails closed as unknown.
+            (loop (cdr rest) (fx+ idx 1) obs-muts (cons mid unobs-hits)))
+           (else
+            (loop (cdr rest) (fx+ idx 1) obs-muts unobs-hits))))))))
+
 (def (temporal-cone-dirty? dep-keys
                            (sealed-vt : :fixnum)
                            (sealed-kt : :fixnum)
@@ -441,33 +825,11 @@
                            (query-kt : :fixnum)
                            (events : :list))
   => :boolean
-  (let ((norm-deps (map canon-dep-key dep-keys)))
-    (let lp ((xs events))
-      (cond
-       ((null? xs) #f)
-       (else
-        (let ((ev (car xs)))
-          (cond
-           ((vector? ev)
-            (let ((ek (vector-ref ev 0))
-                  (ev-vt (vector-ref ev 1))
-                  (ev-kt (vector-ref ev 2)))
-              (if (and (member ek norm-deps)
-                       (event-invalidates-since? sealed-vt sealed-kt query-vt query-kt ev-vt ev-kt))
-                #t
-                (lp (cdr xs)))))
-           ((hash-table? ev)
-            (let* ((raw-k (or (hash-get ev "id") (hash-get ev "subject_key")))
-                   (ek (canon-dep-key raw-k))
-                   (vt-raw (hash-get ev "valid_time"))
-                   (kt-raw (hash-get ev "knowledge_time"))
-                   (ev-vt (if (fixnum? vt-raw) vt-raw 0))
-                   (ev-kt (if (fixnum? kt-raw) kt-raw 0)))
-              (if (and (member ek norm-deps)
-                       (event-invalidates-since? sealed-vt sealed-kt query-vt query-kt ev-vt ev-kt))
-                #t
-                (lp (cdr xs)))))
-           (else (lp (cdr xs))))))))))
+  (let* ((s-ax (make-live-temporal-axes "sealed" sealed-vt sealed-kt))
+         (q-ax (make-live-temporal-axes "query" query-vt query-kt))
+         (dummy (make-live-fact-store))
+         (rcpt (fact-store-assess-bitemporal-cone dummy "cone-pure" dep-keys s-ax q-ax events)))
+    (eq? (hash-get rcpt "cone_dirty") #t)))
 
 (def (fact-store-cone-dirty? (fs : fact-store)
                              dep-keys
@@ -476,14 +838,18 @@
                              (query-vt : :fixnum)
                              (query-kt : :fixnum))
   => :boolean
-  (temporal-cone-dirty? dep-keys sealed-vt sealed-kt query-vt query-kt
-                        (fact-store-temporal-log-snapshot fs)))
+  (let* ((s-ax (make-live-temporal-axes "sealed" sealed-vt sealed-kt))
+         (q-ax (make-live-temporal-axes "query" query-vt query-kt))
+         (rcpt (fact-store-assess-bitemporal-cone fs "cone-live" dep-keys s-ax q-ax)))
+    (eq? (hash-get rcpt "cone_dirty") #t)))
 
 (def (fact-store-reset! (fs : fact-store) (clear-writes? : :boolean))
   => :void
   (using (s fs :- fact-store)
     (mutex-lock! s.mu)
     (hash-clear! s.facts)
+    (hash-clear! s.derivation-premises)
+    (hash-clear! s.invalidated-conclusions)
     (set! s.temporal-log '())
     (when clear-writes?
       (hash-clear! s.writes)

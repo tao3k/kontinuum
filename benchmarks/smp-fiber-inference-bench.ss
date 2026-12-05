@@ -138,7 +138,7 @@
 ;;; -------------------------------------------------------------------------
 (def %eff-fork (make-effect 'kont-fork))
 
-(def (bench-srfi226-and-lexa workers)
+(def (bench-continuation-and-lexa workers)
   ;; Part 2A: Native SRFI-226 multi-shot delimited continuation COW tree fork
   (let* ((arena (c-kont-arena-create 4096 256))
          (root (c-kont-seq-create arena 8))
@@ -384,7 +384,7 @@
     (displayln "=== Kontinuum Phase-1B True-SMP Unified-Thread Nursery / Actor / SRFI-226 + C11/Accelerate Benchmark ===")
     (displayln "  VM processors: " procs " | Active SMP workers: " workers " | Native backend: " backend)
     (bench-100k-cow-fibers workers)
-    (bench-srfi226-and-lexa workers)
+    (bench-continuation-and-lexa workers)
     (bench-fiber-actor-rpc workers)
     (bench-multicore-c11-rings workers)
     (bench-multicore-cow-transformer workers)

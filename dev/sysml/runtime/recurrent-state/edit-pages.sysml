@@ -239,4 +239,36 @@ package EditKvPages {
         if width < 1 or cursor < 0 ? false else
             cursor < position and position < cursor - (cursor % width) + width and not sameEncodedWord
     }
+
+    calc def MayWriteSlabInPlace {
+        doc /* A sealed shared directory owns a leaf even if the native leaf
+           count is one. A writer detaches into its own overlay. A private
+           writable page also requires a current exclusive access lease. */
+        in sealedLeaf : Boolean; in directRefs : Integer; in exclusiveLease : Boolean; return : Boolean;
+        not sealedLeaf and directRefs == 1 and exclusiveLease
+    }
+    calc def MayDetachDirectoryPages {
+        in exactGeneration : Boolean; in activeLease : Boolean; in otherBranches : Integer;
+        in parkedHolders : Integer; in deviceHolders : Integer; return : Boolean;
+        exactGeneration and activeLease and otherBranches == 0 and parkedHolders == 0 and deviceHolders == 0
+    }
+    calc def PageTableSegment {
+        doc /* Logical block within this frozen row. -1 is invisible, 0 shared base, 1 private suffix,
+           2 the optional row-local prefix exception. The row token cursor still guards partial pages. */
+        in block : Integer; in visible : Integer; in baseLength : Integer; in tailLength : Integer;
+        in exceptionIndex : Integer; return : Integer;
+        if block < 0 or block >= visible or visible > baseLength+tailLength or baseLength < 0 or tailLength < 0 or
+          exceptionIndex < -1 or exceptionIndex >= baseLength ? -1
+        else if block >= baseLength ? 1 else if block == exceptionIndex ? 2 else 0
+    }
+    calc def CanPublishDetachedRow {
+        doc /* The actor compares branch incarnation and expected revision under its owner turn.
+           Fresh physical storage is disjoint from all live pins. Visibility includes completion
+           of the copy, and no outstanding writer may still change the source. */
+        in expectedBranchVersion : Boolean; in freshRecordAndSlab : Boolean; in addressRepresentable : Boolean;
+        in sourceReadOnly : Boolean; in sourceCompletedVisible : Boolean; in copyVisible : Boolean;
+        return : Boolean;
+        expectedBranchVersion and freshRecordAndSlab and addressRepresentable and
+          (sourceReadOnly or sourceCompletedVisible) and copyVisible
+    }
 }

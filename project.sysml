@@ -3,16 +3,22 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 System Architecture Model for Kontinuum.
-// Declares the decoupled full-engine foundation (ADR-0002..0007), orthogonal
+// Declares the decoupled full-engine foundation (ADR-0002..0015), orthogonal
 // Format/Dtype/ModelSpec/Backend extension axes, Agent-Core C4 Graph-Native KV
-// compilation, Yuanxu mount boundaries, dependency edges, and formal invariants.
+// compilation, Yuanxu mount boundaries, strict Weaver (Agent Gateway) <->
+// Kontinuum (Inference Engine) separation, dependency edges, and formal invariants.
 package 'Kontinuum' {
-    doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006). */
+    doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006; strict separation from Weaver Agent Gateway per ADR-0015). */
 
     part def 'ArchitecturalPlane';
     part def 'YuanxuModule';
     part def 'FormalArtifact';
     part def 'SubstrateAbi';
+    part def 'ExternalSystem';
+
+    part <'EXT-GW'> 'externalAgentGateway' : 'ExternalSystem' {
+        doc /* External Policy-Governed AI Agent Gateway (Weaver, github.com/tao3k/weaver). Strictly owns routing, virtual models, Cedar policy evaluation/publication, Zero-Trust admission/FinalUse, authority ledgers, shared budgets, durable workflow recovery, protocol-person promotion, and multi-actor/tool orchestration. Invokes Kontinuum exclusively over the sealed 5-route OpenAI HTTP/SSE seam with opaque `kv_scope` isolation keys (ADR-0015). */
+    }
 
     part <'KONT-SYS'> 'kontinuumEngine' {
         part 'profilesPlane' : 'ArchitecturalPlane' {
@@ -21,19 +27,24 @@ package 'Kontinuum' {
         }
 
         part 'modelsPlane' : 'ArchitecturalPlane' {
-            doc /* Declarative POO C4 ModelSpec & StateLayout plane (ADR-0006 Step B, strictly zero Any types): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), and LlamaSpec. with HF<->GGUF tensor mapping and exact 64B KV slab sizing. */
+            doc /* Declarative POO C4 ModelSpec & Orthogonal Frontier Capability plane (ADR-0006 Step B, ADR-0018, strictly zero Any types, zero hardcoded model-version presets): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), LlamaSpec., and version-agnostic orthogonal Attention (GQA+QK-Norm | MLA | DSA Sparse-MLA) x FFN (Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias) mixins (`models/mla-moe/`). */
             part 'spec' : 'YuanxuModule';
             part 'qwen2' : 'YuanxuModule';
             part 'qwen3' : 'YuanxuModule';
             part 'llama' : 'YuanxuModule';
+            part 'mlaMoe' : 'YuanxuModule';
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
-            doc /* Unified True-SMP Execution Plane (backend- and format-agnostic): SRFI-226 continuations, unified N:M thread nurseries (:std/sync/nursery, Vyukov :std/sync/channel, zero-hop :std/actor/nursery), Continuous Batching Coalescer (PLAS + Radix-TTL + COW speculative tree), and off-heap linear COW KV/MLA/SSM arenas. */
+            doc /* Unified True-SMP Execution, Modular Residency, Temporal-Causality & Open Multi-Cadence Self-Evolution Plane (backend- and format-agnostic, RUNTIME_IMPORTS_SERVER=0): SRFI-226 delimited continuations, unified N:M thread nurseries, emergent-floor unified-memory headroom governor, open N-stage CadenceOrchestratorProto., Temporal Causality x Gerbil-Ascent causal expert trigger engine, open N-lane pluggable-mutator/guard self-evolution & fail-closed federated strategy shadow-evaluation, Continuous Batching Coalescer, and off-heap linear COW KV/MLA/SSM arenas. */
             part 'continuation' : 'YuanxuModule';
             part 'fiberScheduler' : 'YuanxuModule';
             part 'batchCoalescer' : 'YuanxuModule';
             part 'recurrentState' : 'YuanxuModule';
+            part 'memoryGovernor' : 'YuanxuModule';
+            part 'residency' : 'YuanxuModule';
+            part 'temporalCausality' : 'YuanxuModule';
+            part 'evolution' : 'YuanxuModule';
             part 'inferenceEngine' : 'YuanxuModule';
         }
 
@@ -61,7 +72,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 20 Quint protocol models (with 117 adversarial fault-injection mutants) and 68 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010, ADR-0011). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 33 Quint protocol models (with 202 adversarial fault-injection mutants) and 119 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010..0025). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -83,6 +94,23 @@ package 'Kontinuum' {
             part 'quintAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
             part 'quintCostGatedPrefetchLongCtx' : 'FormalArtifact';
             part 'quintDramSlabPoolLifecycle' : 'FormalArtifact';
+            part 'quintCowDramDedupTiering' : 'FormalArtifact';
+            part 'quintSpecCoexecDfaSampling' : 'FormalArtifact';
+            part 'quintSlicedPipelinedKvTiering' : 'FormalArtifact';
+            part 'quintKvQuantCompression' : 'FormalArtifact';
+            part 'quintTier3DiskKvStore' : 'FormalArtifact';
+            part 'quintMultiChoiceCowFanout' : 'FormalArtifact';
+            part 'quintMlaLatentSparseMoe' : 'FormalArtifact';
+            part 'quintQuantizedMlaMoeDsa' : 'FormalArtifact';
+            part 'quintParametricQuantTileDispatch' : 'FormalArtifact';
+            part 'quintGroupedAmxMlaMoe' : 'FormalArtifact';
+            part 'quintFrontierGgufCudaMlaMoe' : 'FormalArtifact';
+            part 'quintSafetensorsMlaCudaExec' : 'FormalArtifact';
+            part 'quintHybridSsmCowCheckpoint' : 'FormalArtifact';
+            part 'quintSpeculativeHybridSsmRing' : 'FormalArtifact';
+            part 'quintFp8BlockscaleCudaAsyncMoe' : 'FormalArtifact';
+            part 'quintCudaTiledWakeFdFp8E2e' : 'FormalArtifact';
+            part 'quintHybridSsmFp8CudaTimeline' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -90,6 +118,47 @@ package 'Kontinuum' {
             part 'leanAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
             part 'leanCostGatedPrefetchLongCtx' : 'FormalArtifact';
             part 'leanDramSlabPoolLifecycle' : 'FormalArtifact';
+            part 'leanCowDramDedupTiering' : 'FormalArtifact';
+            part 'leanSpecCoexecDfaSampling' : 'FormalArtifact';
+            part 'leanSlicedPipelinedKvTiering' : 'FormalArtifact';
+            part 'leanKvQuantCompression' : 'FormalArtifact';
+            part 'leanTier3DiskKvPersistence' : 'FormalArtifact';
+            part 'leanMultiChoiceCowFanout' : 'FormalArtifact';
+            part 'leanMlaLatentSparseMoe' : 'FormalArtifact';
+            part 'leanQuantizedMlaMoeDsa' : 'FormalArtifact';
+            part 'leanParametricQuantTileInvariance' : 'FormalArtifact';
+            part 'leanGroupedAmxMlaMoeInvariance' : 'FormalArtifact';
+            part 'leanFrontierGgufAndCudaMlaMoe' : 'FormalArtifact';
+            part 'leanSafetensorsMlaMoeAndCudaExec' : 'FormalArtifact';
+            part 'leanHybridSsmCowCheckpoint' : 'FormalArtifact';
+            part 'leanSpeculativeHybridSsmConvergence' : 'FormalArtifact';
+            part 'leanBlockScaledFp8AndCudaAsyncGroupedMoe' : 'FormalArtifact';
+            part 'leanCudaTiledGemmAndWakeFdFp8E2e' : 'FormalArtifact';
+            part 'leanHybridSsmFp8AndCudaTimelineUnion' : 'FormalArtifact';
+
+            part 'gambitActorHandoffProof' : 'FormalArtifact';
+            part 'treeCancelRadixProof' : 'FormalArtifact';
+            part graphHandoffModel : 'FormalArtifact';
+            part graphCancelCustodyProof : 'FormalArtifact';
+            part paper : 'YuanxuModule';
+            part clauseSuffixRejoinProof : 'FormalArtifact';
+            part capabilitySharingProof : 'FormalArtifact';
+            part ascentWaveCutsProof : 'FormalArtifact';
+            part policyPanelProof : 'FormalArtifact';
+            part conditionalLabelProof : 'FormalArtifact';
+            part choicePrefixProof : 'FormalArtifact';
+            part pageMaxSimProof : 'FormalArtifact';
+            part visionEditionsProof : 'FormalArtifact';
+            part rankHistoryProof : 'FormalArtifact';
+            part entropyBranchGovernorProof : 'FormalArtifact';
+            part structuralContextReadsProof : 'FormalArtifact';
+            part sharedOrgEpochAmortizationProof : 'FormalArtifact';
+            part structuralSemanticRouterProof : 'FormalArtifact';
+            part graphKvLeveragePhaseDiagramProof : 'FormalArtifact';
+            part quintC4LazyExpertOverclock : 'FormalArtifact';
+            part leanC4LazyExpertOverclock : 'FormalArtifact';
+            part leanFederatedEvolutionShadowSafety : 'FormalArtifact';
+            part cbmcC4LazyExpertOverclock : 'FormalArtifact';
         }
     }
 
@@ -193,9 +262,28 @@ package 'Kontinuum' {
     dependency 'proofs-verify-dram-slab-pool-lifecycle'
         from 'kontinuumEngine'::'verificationPlane'::'quintDramSlabPoolLifecycle'
         to 'kontinuumEngine'::'kernelPlane'::'substrate';
+    dependency 'proofs-verify-cow-dram-dedup-tiering'
+        from 'kontinuumEngine'::'verificationPlane'::'quintCowDramDedupTiering'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
+
+    dependency 'scheme-compiler-lowers-compute-dag'
+        from 'kontinuumEngine'::'compilerPlane'::'graphIr'
+        to 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi';
+    dependency 'gateway-invokes-engine-sealed-seam'
+        from 'externalAgentGateway'
+        to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-residency-and-evolution'
+        from 'kontinuumEngine'::'verificationPlane'::'leanC4LazyExpertOverclock'
+        to 'kontinuumEngine'::'runtimePlane'::'residency';
+    dependency 'proofs-verify-federated-shadow-evolution'
+        from 'kontinuumEngine'::'verificationPlane'::'leanFederatedEvolutionShadowSafety'
+        to 'kontinuumEngine'::'runtimePlane'::'evolution';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
+    requirement <'REQ-GATEWAY-ENGINE-SEPARATION'> 'strictGatewayInferenceSeparation' : 'KontinuumInvariant' {
+        doc /* Kontinuum is strictly an LLM inference engine and MUST maintain hard separation of concerns from the external Agent Gateway (Weaver, ADR-0015). Routing, virtual models, Cedar policy evaluation/minting, Trust Lattice endorsement/escalation, Zero-Trust authority ledgers, shared budgets, durable workflow recovery, protocol-person promotion, memory promotion banks, epistemic consolidation, and multi-actor/tool/sandbox orchestration belong exclusively in Weaver or the upstream Agent Runtime and are FORBIDDEN inside Kontinuum `server/`, `bin/`, and `runtime/`. Kontinuum exposes only the sealed 5-route OpenAI HTTP/SSE surface plus thin physical enforcement primitives co-located with KV slabs and weights (opaque 4-tuple `kv_scope` physical KV non-aliasing, C4 Graph-KV, bi-temporal `fact_updates` KV invalidation, Tier-0 `causal_context` cache, `ProducerDigest` weight/PSO epoch fencing, and Byte-DFA logit masking). */
+    }
     requirement <'REQ-CONT-COW'> 'zeroCopyContinuationFork' : 'KontinuumInvariant' {
         doc /* Multi-shot continuation fork, speculative COW tree verification, and structured thread-nursery cancellation MUST share/reclaim ancestor KV/MLA/SSM blocks in O(1) with exact C11 atomic refcount conservation. */
     }
@@ -215,7 +303,10 @@ package 'Kontinuum' {
         doc /* Under assurance.batch-invariant, the 6-tuple kernel registry MUST admit only 0-ULP certified kernels across all backends and dtypes, gated by reproducible bit-exact evidence. */
     }
     requirement <'REQ-ORTHOGONAL-PLUGINS'> 'orthogonalFormatDtypeModelBackend' : 'KontinuumInvariant' {
-        doc /* Adding a weight format (GGUF/safetensors), dtype/quantization (FP16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), model family (Qwen/Llama/DeepSeek/SSM), or accelerator backend (CPU/Metal/CUDA/ROCm) MUST occur via registered vtables/descriptors with ZERO edits to serving or scheduler loops (ADR-0006). */
+        doc /* Adding a weight format (GGUF/safetensors), dtype/quantization (FP16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), orthogonal attention/FFN capability (GQA+QK-Norm/MLA/DSA Sparse-MLA/Sparse MoE/SSM), or accelerator backend (CPU/Metal/CUDA/ROCm/Vulkan/Ascend) MUST occur via registered vtables/descriptors with ZERO edits to serving or scheduler loops (ADR-0006, ADR-0018). */
+    }
+    requirement <'REQ-ORTHOGONAL-CAPABILITY-AXES'> 'zeroHardcodedModelVersionPresets' : 'KontinuumInvariant' {
+        doc /* Engine primitives MUST expose model-version-agnostic orthogonal capability axes (Attention: GQA+QK-Norm | MLA | DSA Sparse-MLA x FFN: Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias) with ZERO hardcoded model-version presets and ZERO fixed-size expert/rank/block stack limits; all geometry parameters flow dynamically from model metadata or caller-supplied descriptors (ADR-0018). */
     }
     requirement <'REQ-ZERO-MUTEX-SMP-PIPELINE'> 'lockFreeMultiCoreControlPlane' : 'KontinuumInvariant' {
         doc /* Tokenization MUST be stateless and thread-local (zero global tokenizer mutex), and post-step validation, 152k bitset compilation, and SSE dispatch MUST overlap with async GPU slots across SMP cores via :std/sync/nursery and lock-free Vyukov :std/sync/channel. */
@@ -224,17 +315,48 @@ package 'Kontinuum' {
         doc /* Agent-Core DAG views MUST compile via native Gerbil c4-linearize* with a single-chain suffix spine (pinning Stratum-0 Attention-Sink Anchor at index 0) and (stratum, birth_epoch, content_hash)-ordered mixins, decoupling internal Canonical S-expr AST from model-in-distribution wire rendering, enforcing zero Stale State Poisoning under Tier-1 0-ULP selective rollback, gating Tier-2 PIC strictly on DAG causal independence, and bounding Context Rot via lossless Epoch Rebase with exact COW slab conservation (ADR-0007). */
     }
 
+    requirement <'REQ-DECLARATIVE-FUSION-MLIR-BOUNDARY'> 'schemeGraphFusionAndOfflineMlirCAbiGate' : 'KontinuumInvariant' {
+        doc /* High-level graph fusion and incremental regime repair MUST remain in Kontinuum's lightweight Scheme Graph/Tile IR (`Compiler.graph-ir` + `Kernel.tile-pipeline`) with ZERO mandatory LLVM/MLIR C++ monolith in `csrc/`. Offline MLIR / SonicBoom / CuTe-DSL artifacts MAY enter exclusively at Layer 4 through the pure C ABI (`kont_linear_ops_t`) under a fail-closed admission gate enforcing backend match, zero `fast-math`, valid 0-ULP receipt under `Audit0ULP`, zero continuation-boundary crossing, and zero COW-refcount mutation (ADR-0036). */
+    }
+    requirement <'REQ-SCHEME-DAG-SOVEREIGNTY'> 'schemeComputeDagControlPlaneAndZeroLegacyCAbi' : 'KontinuumInvariant' {
+        doc /* Compute DAG construction, operator fusion, O(1) incremental regime repair, closed-loop hysteresis-guarded live hot-swapping (`sync-server-dag-regime!`), hardware-calibrated thresholds (including CUDA Split-8 Flash-Decoding GQA `KONT_DAG_CUDA_SPLITK_GQA`, CUDA algebraic-collapse `PTQ1_0` `KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE`, CUDA selective final-token logits compaction `KONT_DAG_CUDA_SELECTIVE_LOGITS`, CUDA Looped Recurrent Depth / Signed FWHT `KONT_DAG_CUDA_LOOPED_DEPTH`, CUDA Split-SoA 2-Bit Ternary `Q2T` `KONT_DAG_CUDA_PTQ1_Q2T`, fail-closed FastCommodity-only CUDA FP16 Gated DeltaNet state `KONT_DAG_CUDA_GDN_STATE_F16`, Audit0ULP-safe CUDA Lineage-Batched Shared-Prefix Flash-GQA `KONT_DAG_CUDA_LINEAGE_GQA`, Audit0ULP-safe CUDA 2-Pass Split-8 Bounded-SMEM Flash-MLA `KONT_DAG_CUDA_SPLITK_MLA`, fail-closed FastCommodity-only CUDA Split-SoA Q8_0 Gated DeltaNet state `KONT_DAG_CUDA_GDN_STATE_Q8`, and Audit0ULP-safe CUDA Bounded-SMEM Lineage-Batched Shared-Prefix Flash-MLA `KONT_DAG_CUDA_LINEAGE_MLA`), Audit0ULP custody gating, and atomic hot-swapping MUST remain compiled-Gerbil-Scheme-owned (`compiler/graph-ir/dag-lowerer.ss` + `server/dag-compiler.ss`) lowered into the 64-byte FNV-64-verified `kont_dag_desc_t` descriptor inside refcounted `kont_exec_plan_t` via direct Gambit `c-lambda` (`kont_engine_install_scheme_dag`). C/Obj-C/CUDA hot loops and verifiers MUST perform ZERO `getenv()`/`setenv()`/`unsetenv()` calls and ZERO shadow policy heuristics, restricting `csrc/` strictly to silicon kernels, off-heap zero-GC arenas, fail-closed zero-copy format/OS views (`kont_container_bounds.h`, `kont_sha256.h`), and thin stateless DAG executors (`Kontinuum.Compiler.SchemeDagLowering`, `Kontinuum.Runtime.ClosedLoopDagAndSplitK`, `Kontinuum.Runtime.SmpBatchSamplerAndCudaPtq1`, `Kontinuum.Runtime.SmpSpecCoexecAndCudaLoopedSelective`, `Kontinuum.Runtime.SmpTokenizerAndCudaQ2tGdn`, `Kontinuum.Runtime.ContainerSafetyCudaLineageAndSmpC4`, `Kontinuum.Runtime.FrontierLoadersTier3SmpAndCudaSplitMlaQ8`, `Kontinuum.Runtime.DfaLockFreeCasLineageMlaAndFormatBounds`). */
+    }
+    requirement <'REQ-TRUE-SMP-CONCURRENT-COMPUTE'> 'gambitSmpConcurrentComputeAndSchemeOracles' : 'KontinuumInvariant' {
+        doc /* True Gambit-SMP (`-:pN`) multi-core concurrent compute (`:std/sync/nursery`, persistent zero-alloc `server/smp-pool.ss` with multi-caller `dispatch-mu` serialization, fault-safe barrier drain, parallel batch FNV-64 prefix hashing & `SIGTERM` shutdown in `bin/kontinuum-serve.ss`, lock-free Vyukov `:std/sync/channel`, silicon-calibrated parallel 152k/248k batch sampling (`smp-parallel-sample-batch!`), zero-alloc persistent-pool lock-free BPE batch tokenization + prefix-block Merkle hashing (`smp-parallel-tokenize-and-hash-batch!` over `UTF-8-string` FFI), persistent-pool parallel batch C4 Graph-KV linearization + lossless Epoch Rebase + wire compilation (`smp-parallel-compile-c4-dags!`), persistent-pool parallel Tier-3 FIPS 180-4 SHA-256 disk persist & speculative zero-leak hydrate (`smp-parallel-disk-persist-prefix!`, `smp-parallel-disk-hydrate-prefix!` in `server/kv-disk-store.ss`), lock-free CAS shared-DFA multi-state pre-compilation (`smp-parallel-precompile-dfa-states!`, `smp-parallel-precompile-dfa-all-states!` in `server/dfa-tools.ss` over Release-Acquire CAS `csrc/core/dfa.c`), Scheme-owned 3-pass coalesced speculative co-execution (`server/smp-spec-verify.ss`: parallel Byte-DFA pruning, cooperative async dispatch, persistent-pool per-lane verification & O(1) COW adopt), cold 152k Byte-DFA & speculative draft staging in `server/smp-prep.ss`, ~2.6 us `gsc -O` `c-lambda` hot-swap transitions, and zero-`:clan/poo` Scheme reference oracles (`models/oracles/core-oracles.ss`, `models/oracles/spec-and-looped-oracles.ss`, `models/oracles/tokenizer-and-q2t-oracles.ss`, `models/oracles/container-and-lineage-oracles.ss`, `models/oracles/frontier-tier3-and-cuda-oracles.ss`, `models/oracles/dfa-and-lineage-mla-oracles.ss`) covering lock-free CAS Byte-DFA bounds/specials bijection, CUDA Lineage-Batched Flash-MLA, frontier MLA/SSM/MXFP4/2D-FP8 bounds, FIPS 180-4 SHA-256, Tier-3 speculative prefix assembly, CUDA Split-8 Flash-MLA & Split-SoA Q8_0 GDN, zero-copy container bounds, cross-backend COW lineage clustering, Byte-Level BPE bijection, strict RFC 3629 UTF-8 fallback, 256-bit special-token masks, `0x6400` Q2T magic unpack, 64B-aligned Hybrid GDN slab layout, MXFP4, FP8 E4M3FN, 2D-FP8 GCD refinement, Split-SoA Q8_0 KV, PTQ1_0, Signed FWHT, LoopCD-Hidden, selective logits compaction, deterministic multi-mode sampler, fail-closed masked argmax, Split-K online-softmax, Byte-DFA bitset popcount, prefix hashing, core numerical ops & speculative logic shared across Yuanxu and `kontinuum-serve`) MUST be preserved as a core architectural invariant; refactors MUST NOT regress Scheme into single-threaded glue or duplicate policy/oracle logic into C. */
+    }
+    requirement <'REQ-COMPOSABLE-CONTINUATION-PROGRAM'> 'composableBranchStateAndBoundedProgramIr' : 'KontinuumInvariant' {
+        doc /* Every executing inference branch MUST treat `(Continuation_k, COW_KV_MLA_SSM, ByteDFA_State, Sampler_RNG, CausalGraph_C4, ProducerDigest)` as ONE atomic composable algebraic state tuple (`Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr`): fork, algebraic-effect suspension (`gen-until`), rollback (`rewind-with-constraint`), and sibling cancellation (`race-verified`) MUST update or reclaim all coupled sub-states atomically with zero Hybrid-SSM/DFA desync, zero cross-request leakage, zero linear external-effect replay, and strict compliance with hard `(max_tokens, max_branches, max_rewinds, max_wall_ms)` Program IR budgets (never executing arbitrary untrusted `eval`, preserving `REQ-GATEWAY-ENGINE-SEPARATION`). */
+    }
+    requirement <'REQ-SCHEME-PLAN-BYTECODE-AND-STAGING'> 'schemePlanBytecodeStagingAndProviderBoundary' : 'KontinuumInvariant' {
+        doc /* Compute graph lowering MUST transition beyond the fixed 32-bit `kont_dag_desc_t` flag mask into unbounded Scheme-compiled `Plan Bytecode` (`kont_plan_op_t[]`) derived from live `models/*.ss` + `compiler/graph-ir/` with static scratch-slot non-aliasing coloring and per-op fail-closed `Audit0ULP` custody verification (`Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr`). Apple Silicon kernel specialization MUST converge onto Scheme Staging MSL generation verified through isolated 0-ULP qualification (`runtime/evolution/engine.ss`), while NVIDIA CUDA MUST freeze unprofiled naive handwritten kernel expansion and consume vendor libraries (FlashInfer/cuBLASLt/CUTLASS) via the Layer-4 Pure-C Provider ABI (`REQ-DECLARATIVE-FUSION-MLIR-BOUNDARY`). */
+    }
+    requirement <'REQ-PROFILE-DRIVEN-MODULAR-FRAMEWORK'> 'profileDrivenModelKernelRuntimeFramework' : 'KontinuumInvariant' {
+        doc /* Onboarding a new model family or retuning an existing model for a hardware/memory tier MUST occur exclusively by authoring or composing declarative Scheme Profiles extending Kontinuum's existing Gerbil-POO C4 object hierarchies (`ModelSpec.`, `DequantProto./AccumProto./EpilogueProto./SiliconTargetProto.`, `BaseTileTarget.`, and `KontinuumProfileRegistry`) lowered at compile/startup time into one FNV-64-signed, ticket-pinned `kont_profile_bundle_t` (weight-binding table, Plan Bytecode, flat kernel dispatch policy table, and bounded runtime policy) executed by a model-blind C11/Metal/CUDA substrate with ZERO `strcmp(arch, ...)` compute switches, ZERO weakening of the Band-5 monotonic governance floor, fail-closed `Audit0ULP` / SRAM / SSM-ring-budget bounds, and strict preservation of `REQ-GATEWAY-ENGINE-SEPARATION` (`Kontinuum.Architecture.ProfileDrivenModelKernelFramework`). */
+    }
+    requirement <'REQ-27B-4G-5G-UNIFIED-ENVELOPE'> 'twentySevenBUnifiedMemoryEnvelope' : 'KontinuumInvariant' {
+        doc /* 27B deployment on Apple Silicon macOS Metal MUST sustain long-horizon serving strictly inside a 4.0--5.0 GB (4096--5120 MiB) total unified RAM envelope (`phys_footprint + POSIX mincore() resident mmap pages`) via zero-copy `mmap` Raw `PTQ1_0` (`1.75 bpw`), zero-copy page-aligned Looped overlays, budget-capped decoupled `Q8_0` SSM + `Q8_0` KV pools, closed-loop 3-tier `soft(80%)/hard(92%)/critical(98%)` reclamation (`madvise(MADV_DONTNEED)` with 0-ULP invariance + fail-closed HTTP `503`), and optional overlapped `F_RDADVISE` rolling cold-layer windows (ADR-0059). */
+    }
+    requirement <'REQ-27B-2X-SGLANG-VLLM-METAL'> 'twentySevenBTwoXCompetitiveRoofline' : 'KontinuumInvariant' {
+        doc /* 27B serving on macOS Metal MUST sustain >= 2.0x effective throughput over bandwidth-normalized SGLang/vLLM macOS baselines (`vllm-metal`, `mlx-serve`) by compounding zero-extra-RAM 0-ULP speculation (`tau >= 2.6` via O(1) decoupled-SSM rewind, C4 Lineage draft pool, and Looped Self-Spec) with `BM=4/8` fused `PTQ1_0`/`Q2T` verification, Chunkwise-16 WY AMX DeltaNet, 2-SG `d=256` Flash-GQA, and pure-AST Metal PSO specialization (ADR-0059). */
+    }
+    requirement <'REQ-DELIMITED-CONTINUATION-CONTROL-FLOW'> 'delimitedContinuationControlSovereignty' : 'KontinuumInvariant' {
+        doc /* All non-trivial inference control flow (`if/else` retry/branch, speculative verify/rewind, semantic contract rollback, memory-pressure preemption/suspend/resume, async `F_RDADVISE` cold-layer yield/resume, and multi-branch agent fork/join) MUST be owned exclusively by Scheme SRFI-226 Delimited Continuations (`shift`/`reset` prompts) governed by open Gerbil-POO C4 Profiles, keeping `csrc/` a thin, stateless, table-driven numeric substrate with ZERO hardcoded business control-flow heuristics (ADR-0059). */
+    }
+    requirement <'REQ-UNIFIED-SCHEME-SMP-CONCURRENCY'> 'unifiedSchemeSmpConcurrencyPlane' : 'KontinuumInvariant' {
+        doc /* All Scheme True-SMP concurrent workloads (persistent worker pool, BPE tokenization, C4 DAG compilation, 152k/248k Byte-DFA masking, parallel host sampling, coalesced speculative verification, HBM<->DRAM sliced migration, async `F_RDADVISE` cold-weight prefetch, and Continuation VM wave quanta) MUST be unified under one POO-governed `ConcurrencyProfile.` and Delimited-Continuation cooperative fiber/SMP executor with live hot-swappable policy tuning and zero scattered hardcoded thresholds (ADR-0059). */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
-        part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
-        part 'models' { doc /* models/{spec,qwen2,qwen3,llama}/ (Mount: Models — declarative POO C4 ModelSpecs, zero Any types) */ }
-        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
-        part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
-        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,kv-tiering,spec-pipeline,mode-selector,spec-batch,prefill-coalescer,metrics-routes}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Two-Tier HBM<->DRAM Offload + Closed-Loop ITL Adaptive Prefill + Single-Flight Coalesced Prefill + Mode Selector) */ }
+        part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }
+        part 'models' { doc /* models/{spec,qwen2,qwen3,llama,mla-moe,looped-depth,oracles}/ (Mount: Models — declarative POO C4 ModelSpecs, orthogonal MLA/DSA/Sparse-MoE mixins, and zero-POO pure Scheme reference oracles, zero Any types, zero hardcoded version presets) */ }
+        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine,residency,temporal-causality,evolution,evidence}/ (Mount: Runtime; strict RUNTIME_IMPORTS_SERVER=0) */ }
+        part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler — includes zero-POO `graph-ir/dag-lowerer.ss` shared between Yuanxu and AOT True-SMP `kontinuum-serve`) */ }
+        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, 64B `kont_dag_desc_t` Core Registry, MLA/DSA/MoE, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
+        part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,dag-compiler,runtime-profile,memory-governor,kernel-staging,smp-pool,smp-prep,smp-spec-verify,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,self-spec,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core,continuation-vm}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + POO Runtime Profile & 4--5 GB closed-loop memory governor + pure-AST Metal PSO staging + unified Delimited-Continuation & True-SMP concurrent host/spec/tiering substrate; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0010, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
-        part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (six-layer foundation, Weaver-Kontinuum boundary, Scheme Compute DAG sovereignty & zero-legacy C-ABI, ADR-0002..0038 + ADR-0040..0043 True Gambit-SMP host prep, persistent zero-alloc worker pool & 5.47x tail elimination, pure-Scheme core oracles, portable SMP toolchain sync, live spec-batch parallel staging, shared-reader RWLock lineage pool, direct Scheme-vs-C11 MXFP4/core-ops oracle parity & CBMC 11 harnesses/35 mutants, runtime convergence specs, hybrid SSM SIMD/lineage/rollback, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devProofs' { doc /* dev/proofs/{funflow,quint,lean,cbmc}/ (Mounts: Proofs.Funflow + Proofs.Quint — filtered out of production build.ss — plus Lean 4 + CBMC C11/PSO + Interface-Mounted PureCAS FunFlow DAG verification) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }
 }

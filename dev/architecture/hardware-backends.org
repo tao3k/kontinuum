@@ -16,32 +16,34 @@ alongside *macOS Apple Silicon Metal* workstations.
 Kontinuum enforces a strict *3-layer native separation* in =csrc/=:
 
 #+begin_example
-server/http-gateway/ (Gerbil-SMP: ZERO Metal/CUDA/Ascend calls — calls ONLY `c-kont-exec-*`)
+bin/kontinuum-serve.ss + server/* (Gerbil-SMP: ZERO Metal/CUDA/Ascend calls — calls ONLY `c-kont-engine-*`)
         │
         ▼
-Layer 2: Hardware-Agnostic Device Execution VTable ABI (`csrc/kontinuum_device.{h,c}`)
-         Runtime selection via `KONTINUUM_BACKEND=auto|cuda|ascend|metal|cpu`
-         Auto priority: CUDA (Linux) -> Ascend NPU (Linux) -> Metal (macOS) -> CPU (Any OS)
+Layer 2: Hardware-Agnostic Device Execution VTable ABI (`csrc/include/kont_backend.h`, `csrc/core/registry.c`)
+         Runtime selection via `KONTINUUM_BACKEND=auto|cuda|ascend|rocm|metal|vulkan|cpu`
+         Auto priority: CUDA (Linux) -> Ascend NPU (Linux) -> ROCm (Linux) -> Metal (macOS) -> Vulkan (Linux) -> CPU (POSIX)
         │
-        ├── csrc/backends/cpu/kontinuum_backend_cpu.c       (Linux & macOS portable C11 pthread Q4_0/F16/F32 golden reference)
-        ├── csrc/backends/cuda/kontinuum_backend_cuda.c     (Linux NVIDIA CUDA, `-DKONT_ENABLE_CUDA`)
-        ├── csrc/backends/ascend/kontinuum_backend_ascend.c (Linux Huawei Ascend CANN/ACL, `-DKONT_ENABLE_ASCEND`)
-        └── csrc/backends/metal/kontinuum_backend_metal.c   (macOS Apple Silicon Metal, `-DKONT_ENABLE_METAL`)
+        ├── csrc/backends/cpu/cpu_{kernels,backend}.c (Linux & macOS portable C11 SIMD + pthread 0-ULP reference)
+        ├── csrc/backends/cuda/cuda_backend.cu       (Linux NVIDIA CUDA VMM + 0-ULP, `-DKONT_ENABLE_CUDA`, CI-verified)
+        ├── csrc/backends/ascend/ascend_backend.c    (Linux Huawei Ascend CANN/ACL, `-DKONT_ENABLE_ASCEND`, CI-verified)
+        ├── csrc/backends/rocm/rocm_backend.c        (Linux AMD ROCm/HIP, `-DKONT_ENABLE_ROCM`, CI-verified)
+        ├── csrc/backends/vulkan/vulkan_backend.c    (Linux Khronos Vulkan Compute, `-DKONT_ENABLE_VULKAN`, CI-verified)
+        └── csrc/backends/metal/metal_exec.m         (macOS Apple Silicon Metal, `-DKONT_ENABLE_METAL`)
         │
         ▼
-Layer 1: OS-Portable Core C11 Substrate (`csrc/kontinuum_*.c`)
-         - `kontinuum_topology.c`   : macOS & Linux CPU/RAM/RSS probes
-         - `kontinuum_arena.c`      : C11 atomic COW slab arena + Two-Tier HBM<->Host DRAM offload/restore
-         - `kontinuum_scheduler.c`  : Radix-TTL prefix cache + PLAS
-         - `kontinuum_dfa.c`        : Portable Byte-Level DFA lazy 152k vocabulary bitset mask cache
-         - `kontinuum_transformer.c`: Portable batch context (`kont_batch_ctx_t`) & F32 reference path
-         - `kontinuum_safetensors.c`, `kontinuum_q4_loader.c`, `kontinuum_bpe_*.c`: Zero-copy model & BPE loaders
+Layer 1: OS-Portable Core C11 Substrate (`csrc/core/`, `csrc/formats/`, `csrc/tokenizers/`)
+         - `core/topology.c` & `core/platform_catalog.c`: Linux & macOS CPU/RAM/RSS + 6-backend OS taxonomy
+         - `core/arena.c` & `core/arena_dram.c`         : C11 atomic COW slab arena + Two-Tier HBM<->Host DRAM offload/restore
+         - `core/scheduler.c`                           : Radix-TTL prefix cache + PLAS
+         - `core/dfa.c` & `core/sampler.c`              : Portable Byte-Level DFA bitset masks & SplitMix64 sampler
+         - `core/model.c`, `core/speculative.c`, `core/spec_batch.c`, `core/lineage_pool.c`: Portable engine & speculation
+         - `formats/{safetensors,quant_pack,gguf,gguf_writer}.c`, `tokenizers/{hf_bpe_*,gguf_vocab}.c`: Zero-copy model & BPE loaders
 #+end_example
 
 * 2. Pluggable Backend VTable Contract (=kont_backend_ops_t=)
 
 Every hardware accelerator backend registers a static =kont_backend_ops_t= table
-([[file:../../csrc/kontinuum_device.h][csrc/kontinuum_device.h]]) implementing:
+([[file:../../csrc/include/kont_backend.h][csrc/include/kont_backend.h]]) implementing:
 
 | VTable Method | Required Invariant / Contract |
 |---------------+-------------------------------|
@@ -66,14 +68,17 @@ it must pass all four Kontinuum substrate contracts:
    =cudaMemcpyAsync= on CUDA or =aclrtMemcpyAsync= on Ascend) preserving 0-ULP
    parity and =live_cow_slabs == 0 && dram_live_slabs == 0= upon reclamation.
 4. *Zero Serving-Layer Edits*: Activating a new backend requires *zero changes*
-   in =server/http-gateway/=—only registering =kont_backend_<name>_ops()= in
-   =csrc/kontinuum_device.c= and selecting =KONTINUUM_BACKEND=<name>=.
+   in =server/*= or =bin/kontinuum-serve.ss=—only registering its
+   =kont_backend_ops_t= table in =csrc/core/registry.c= and selecting
+   =KONTINUUM_BACKEND=<name>=.
 
 * 4. Platform Build Matrix
 
 | Target OS | Accelerator | Compile Flag | Native Backend Module | Runtime Selection |
 |-----------+-------------+--------------+-----------------------+-------------------|
-| Linux (x86_64 / ARM64) | Portable CPU | (default) | =csrc/backends/cpu/kontinuum_backend_cpu.c= | =KONTINUUM_BACKEND=cpu= (or =auto=) |
-| Linux (x86_64 / ARM64) | NVIDIA CUDA GPU | =-DKONT_ENABLE_CUDA= | =csrc/backends/cuda/kontinuum_backend_cuda.c= + =csrc/kontinuum_cuda.cu= | =KONTINUUM_BACKEND=cuda= (or =auto=) |
-| Linux (ARM64 / x86_64) | Huawei Ascend NPU (CANN/ACL) | =-DKONT_ENABLE_ASCEND= | =csrc/backends/ascend/kontinuum_backend_ascend.c= | =KONTINUUM_BACKEND=ascend= (or =auto=) |
-| macOS (Apple Silicon) | Apple Metal GPU | =-DKONT_ENABLE_METAL= | =csrc/backends/metal/kontinuum_backend_metal.c= + =csrc/metal/= | =KONTINUUM_BACKEND=metal= (or =auto=) |
+| Linux / macOS | Portable CPU | (default) | =csrc/backends/cpu/cpu_{kernels,backend}.c= | =KONTINUUM_BACKEND=cpu= (or =auto=) |
+| Linux (x86_64 / ARM64) | NVIDIA CUDA GPU | =-DKONT_ENABLE_CUDA= | =csrc/backends/cuda/cuda_backend.cu= (CI: =verify_cuda_vmm_ci.cc=) | =KONTINUUM_BACKEND=cuda= (or =auto=) |
+| Linux (ARM64 / x86_64) | Huawei Ascend NPU (CANN/ACL) | =-DKONT_ENABLE_ASCEND= | =csrc/backends/ascend/ascend_backend.c= (CI: =verify_accel_backends_ci.c=) | =KONTINUUM_BACKEND=ascend= (or =auto=) |
+| Linux (x86_64) | AMD ROCm / HIP GPU | =-DKONT_ENABLE_ROCM= | =csrc/backends/rocm/rocm_backend.c= (CI: =verify_accel_backends_ci.c=) | =KONTINUUM_BACKEND=rocm= (or =auto=) |
+| Linux (x86_64 / ARM64) | Khronos Vulkan Compute | =-DKONT_ENABLE_VULKAN= | =csrc/backends/vulkan/vulkan_backend.c= (CI: =verify_accel_backends_ci.c=) | =KONTINUUM_BACKEND=vulkan= (or =auto=) |
+| macOS (Apple Silicon) | Apple Metal GPU | =-DKONT_ENABLE_METAL= | =csrc/backends/metal/metal_{runtime,ctx,exec,quant_dispatch,lineage_gqa}.m= | =KONTINUUM_BACKEND=metal= (or =auto=) |

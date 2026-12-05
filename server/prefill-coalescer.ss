@@ -19,11 +19,18 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/mode-selector)
+        :tao3k/kontinuum/server/multi-choice
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/layer-slice-continuation)
 
 (export reset-prefill-coalescer-state!
         admit-req-single-flight!
@@ -41,6 +48,10 @@
 ;; `*sf-waiters*`: `req-id -> (cons stratum-hash target-tlen)` waiting with `r.seq == #f`.
 (def *sf-leaders* (make-hash-table))
 (def *sf-waiters* (make-hash-table))
+;; Stage XVII-3: auto-seeded sub-block (< tpb) spines pinned transiently ONLY to
+;; wake active Single-Flight followers under tight 4.5 GB budgets, then immediately
+;; unpinned so the extra SSM slot never tips unified RAM across the 92% hard cap.
+(def *sf-transient-spines* (make-hash-table))
 
 ;; Atomic telemetry counters exported on `GET /metrics`.
 (def *pf-sf-follower-forks* (make-atomic-fxbox 0))
@@ -66,6 +77,46 @@
   => :void
   (set! *sf-leaders* (make-hash-table))
   (set! *sf-waiters* (make-hash-table))
+  (set! *sf-transient-spines* (make-hash-table))
+  (void))
+
+(def (%has-sf-waiter-for? (ph : :integer))
+  => :boolean
+  (let ((found? #f))
+    (hash-for-each
+      (lambda (_rid wt)
+        (when (and (pair? wt) (= (car wt) ph))
+          (set! found? #t)))
+      *sf-waiters*)
+    found?))
+
+(def (%auto-subblock-pin-fits? (st : server-state) (req : gen-req) (tl : :fixnum))
+  => :boolean
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (or (> r.spine-hash 0)
+            (fx>= tl s.tokens-per-block)
+            (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+      #t
+      (let ((hr (memory-governor-hard-headroom-mb)))
+        (if (not hr)
+          #t
+          (let* ((slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
+                 (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
+            ;; Reserve 1x SSM slot + 32 MiB margin below `hard` (retains cache on 5.0 GB,
+            ;; uses transient Single-Flight-only pinning on tight 4.5 GB).
+            (>= hr (fx+ slot-mb 32))))))))
+
+(def (%release-transient-spine-if-unwaited! (st : server-state) (ph : :integer))
+  => :void
+  (using (s st :- server-state)
+    (when (and (hash-get *sf-transient-spines* ph)
+               (not (%has-sf-waiter-for? ph)))
+      (hash-remove! *sf-transient-spines* ph)
+      (let ((entry (hash-get s.spine-seqs ph)))
+        (when entry
+          (release-pinned-entry! s entry #t)
+          (hash-remove! s.spine-seqs ph)))))
   (void))
 
 (def (req-single-flight-waiting? (req : gen-req))
@@ -73,22 +124,25 @@
   (using (r req :- gen-req)
     (if (hash-get *sf-waiters* r.id) #t #f)))
 
-;; Collect all valid `(stratum-hash . tok-len)` entries for `req` in ascending `tok-len` order,
-;; strictly bounded to `1 <= tlen < r.plen` so every request computes at least its final token.
-(def (req-sorted-strata (req : gen-req))
+;; Collect all valid `(stratum-hash . aligned-tok-len)` entries for `req` in ascending
+;; `tok-len` order, aligned via `kont_model_prefix_publish_tokens` (ADR-0030 Lean Thm 137)
+;; and strictly bounded to `1 <= eff-tl < r.plen` so leader, publisher & waiters agree.
+(def (req-sorted-strata (st : server-state) (req : gen-req))
   => :list
-  (using (r req :- gen-req)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
     (let ((raw '())
           (max-t (fx- r.plen 1)))
       (def (add-entry! ph tl)
-        (when (and (> ph 0) (fx> tl 0) (fx<= tl max-t))
-          (unless (let dup? ((xs raw :- :list))
-                    => :boolean
-                    (cond
-                     ((null? xs) #f)
-                     ((= (caar xs) ph) #t)
-                     (else (dup? (cdr xs)))))
-            (set! raw (cons (cons ph tl) raw)))))
+        (let ((eff-tl (prefix-stratum-publish-tokens s.model tl s.tokens-per-block)))
+          (when (and (> ph 0) (fx> eff-tl 0) (fx<= eff-tl max-t))
+            (unless (let dup? ((xs raw :- :list))
+                      => :boolean
+                      (cond
+                       ((null? xs) #f)
+                       ((= (caar xs) ph) #t)
+                       (else (dup? (cdr xs)))))
+              (set! raw (cons (cons ph eff-tl) raw))))))
       (for-each
         (lambda (e)
           (when (pair? e) (add-entry! (car e) (cdr e))))
@@ -116,29 +170,43 @@
           (r req :- gen-req))
     (if r.disable-sharing?
       0
-      (let* ((reused (and r.session-id (hash-get s.session-seqs r.session-id)))
+      (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (reused (and r.session-id (hash-get s.session-seqs r.session-id)))
              (lcp-sess
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
-                              (string=? ps.producer-key r.producer-key)
-                              (or ps.offload
+                              (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f))) ok?)
+                              (or (and (not decoupled-ssm?) ps.offload)
                                   (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
-                (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
+                (using (ps reused :- pinned-session)
+                  (let ((m (shared-prefix-len ps.pvec r.pvec)))
+                    (if decoupled-ssm?
+                      (if (and (fx= m (vector-length ps.pvec)) (fx< m r.plen)) m 0)
+                      m)))
                 0))
              (g-spine (lookup-longest-shared-prefix s r now))
              (lcp-glob
               (if (and g-spine
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
-                              (or gp.seq gp.offload)
-                              (string=? gp.producer-key r.producer-key))))
-                (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
+                              (or gp.seq (and (not decoupled-ssm?) gp.offload))
+                              (let-values (((ok? _rsn) (kv-scope-admit-prefix gp.gov r.gov "" "" #f))) ok?))))
+                (using (gp g-spine :- pinned-session)
+                  (let ((m (shared-prefix-len gp.pvec r.pvec)))
+                    (if decoupled-ssm?
+                      (if (and (fx= m (vector-length gp.pvec)) (fx< m r.plen)) m 0)
+                      m)))
                 0)))
-        (fxmax lcp-sess lcp-glob)))))
+        (let ((raw-lcp (fxmax lcp-sess lcp-glob)))
+          (cond
+           (decoupled-ssm? raw-lcp)
+           ((fx> raw-lcp 0) (c-kont-model-prefix-align-pos s.model raw-lcp r.plen))
+           (else 0)))))))
 
 ;; Find the DEEPEST uncached stratum `(ph . tlen)` (> `cached-lcp`) that already has an
-;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`.
+;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`
+;; AND whose 4-tuple KV isolation context is admitted by upstream `kv-prefix-admit`.
 (def (find-matching-inflight-leader (req : gen-req) (strata : :list) (cached-lcp : :fixnum))
   => (Maybe :pair)
   (using (r req :- gen-req)
@@ -153,7 +221,7 @@
                    (not (eq? ld r))
                    (using (lreq ld :- gen-req)
                      (and (not lreq.disable-sharing?)
-                          (string=? lreq.producer-key r.producer-key)
+                          (let-values (((ok? _rsn) (kv-scope-admit-prefix lreq.gov r.gov "" "" #f))) ok?)
                           (fx>= (shared-prefix-len lreq.pvec r.pvec) tl))))
             (lp (cdr xs) entry)
             (lp (cdr xs) best)))))))
@@ -198,24 +266,26 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let ((strata (if r.disable-sharing? '() (req-sorted-strata r))))
-      (if (null? strata)
-        (admit-req! s r)
-        (let* ((now (now-ms))
-               (lcp (current-cached-lcp s r now))
-               (wait-target (find-matching-inflight-leader r strata lcp)))
-          (if wait-target
-            (begin
-              ;; Zero-slab follower wait (Quint Spec #14 `invCrossTenantSingleFlightIsolated`).
-              (set! r.queue-wait-ms (max 0.0 (* (- (now-s) r.t-enqueue-s) 1000.0)))
-              (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
-              (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
-              (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
-              (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
-              (hash-put! *sf-waiters* r.id wait-target))
-            (begin
-              (admit-req! s r)
-              (register-leader-strata! r strata))))))))
+    (if (fanout-req-is-follower? r)
+      (fanout-admit-follower! s r)
+      (let ((strata (if r.disable-sharing? '() (req-sorted-strata s r))))
+        (if (null? strata)
+          (admit-req! s r)
+          (let* ((now (now-ms))
+                 (lcp (current-cached-lcp s r now))
+                 (wait-target (find-matching-inflight-leader r strata lcp)))
+            (if wait-target
+              (begin
+                ;; Zero-slab follower wait (Quint Spec #14 `invCrossTenantSingleFlightIsolated`).
+                (set! r.queue-wait-ms (max 0.0 (* (- (now-s) r.t-enqueue-s) 1000.0)))
+                (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
+                (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
+                (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
+                (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
+                (hash-put! *sf-waiters* r.id wait-target))
+              (begin
+                (admit-req! s r)
+                (register-leader-strata! r strata)))))))))
 
 ;; Mid-Prefill COW Spine Publishing (J1): immediately publishes an O(1) COW fork for
 ;; every C4 stratum `(ph . tlen)` crossed by `req.prefill-pos` (`>= tlen`), releasing
@@ -226,17 +296,60 @@
           (r req :- gen-req))
     (when (and (not r.disable-sharing?) r.seq (fx> r.prefill-pos 0))
       (let ((now (now-ms))
-            (strata (req-sorted-strata r)))
+            (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+            (strata (req-sorted-strata s r)))
         (for-each
           (lambda (entry)
             (let ((ph (car entry))
                   (tl (:- (cdr entry) :fixnum)))
+              (when (if decoupled-ssm? (fx= r.prefill-pos tl) (fx>= r.prefill-pos tl))
+                (let* ((fits?   (%auto-subblock-pin-fits? s r tl))
+                       (waited? (and (not fits?) (%has-sf-waiter-for? ph))))
+                  (when (or fits? waited?)
+                    (let ((existed? (and (hash-get s.spine-seqs ph) #t)))
+                      (pin-one-prefix-hash! s r ph tl now)
+                      (when (and waited? (not existed?) (hash-get s.spine-seqs ph))
+                        (hash-put! *sf-transient-spines* ph #t)))))
+                (when (and decoupled-ssm? (kv-disk-store-enabled?)
+                           (fx>= tl s.tokens-per-block)
+                           (fx= (fxmodulo tl s.tokens-per-block) 0))
+                  (let ((written (kv-disk-persist-prefix!
+                                   r.seq r.pvec tl (kv-scope-composite-scope-key r.gov))))
+                    (when (fx> written 0)
+                      (record-disk-cartridge-persist!)))))
               (when (fx>= r.prefill-pos tl)
-                (pin-one-prefix-hash! s r ph tl now)
                 (let ((ld (hash-get *sf-leaders* ph)))
                   (when (eq? ld r)
                     (hash-remove! *sf-leaders* ph))))))
           strata)))))
+
+;; For decoupled SSM pools, return the smallest uncached C4 stratum token boundary
+;; strictly greater than `ppos` so the prefill chunk halts at exact recurrent state.
+(def (%next-decoupled-stratum-boundary (s : server-state) (r : gen-req)
+                                       (ppos : :fixnum) (now : :integer))
+  => :fixnum
+  (if (or r.disable-sharing? (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+    0
+    (let lp ((xs (req-sorted-strata s r) :- :list))
+      => :fixnum
+      (if (null? xs)
+        0
+        (let* ((e (car xs))
+               (ph (car e))
+               (tl (:- (cdr e) :fixnum)))
+          (if (fx<= tl ppos)
+            (lp (cdr xs))
+            (let* ((ex (hash-get s.spine-seqs ph))
+                   (cached? (and ex
+                                 (using (ps ex :- pinned-session)
+                                   (and (< now ps.expire-ms) ps.seq
+                                        (fx= (vector-length ps.pvec) tl)
+                                        (let-values (((ok? _rsn)
+                                                      (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
+                                          ok?))))))
+              (if (and cached? (not (eq? (hash-get *sf-leaders* ph) r)))
+                (lp (cdr xs))
+                tl))))))))
 
 ;; Resolve waiting single-flight followers after mid-prefill publications or leader cancels:
 ;;   - If waited stratum is now published (or a deeper matching stratum has an active leader),
@@ -245,42 +358,48 @@
 ;;     to leader so progress is guaranteed (`invNoLeaderCancelDeadlock`).
 (def (resolve-single-flight-waiters! (st : server-state) (active : :list))
   => :void
-  (when (fx> (hash-length *sf-waiters*) 0)
+  (when (or (fx> (hash-length *sf-waiters*) 0)
+            (fx> (hash-length *sf-transient-spines*) 0))
     (using (s st :- server-state)
-      (let ((now (now-ms)))
-        (for-each
-          (lambda ((r :- gen-req))
-            (let ((wt (hash-get *sf-waiters* r.id)))
-              (when wt
-                (let* ((w-ph (car wt))
-                       (w-tl (:- (cdr wt) :fixnum))
-                       (strata (req-sorted-strata r))
-                       (lcp (current-cached-lcp s r now))
-                       (has-leader? (and (hash-get *sf-leaders* w-ph) #t)))
-                  (cond
-                   ;; Stratum published (cached LCP now covers `w-tl`): check if a deeper
-                   ;; uncached stratum has an active leader (hierarchical 2-stage handoff!).
-                   ((fx>= lcp w-tl)
-                    (let ((deeper (find-matching-inflight-leader r strata lcp)))
-                      (if deeper
-                        (hash-put! *sf-waiters* r.id deeper)
-                        (begin
-                          (hash-remove! *sf-waiters* r.id)
-                          (admit-req! s r)
-                          (register-leader-strata! r strata)
-                          (atomic-fxbox-fetch-add! *pf-sf-follower-forks* 1 (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! *pf-sf-dedup-tokens* r.ttl-cached (memory-order relaxed))))))
-                   ;; Leader cancelled / timed-out / OOM'd before publishing -> promote immediately!
-                   ((not has-leader?)
-                    (let ((alt (find-matching-inflight-leader r strata lcp)))
-                      (if alt
-                        (hash-put! *sf-waiters* r.id alt)
-                        (begin
-                          (hash-remove! *sf-waiters* r.id)
-                          (admit-req! s r)
-                          (register-leader-strata! r strata)
-                          (atomic-fxbox-fetch-add! *pf-sf-promotions* 1 (memory-order relaxed)))))))))))
-          active)))))
+      (when (fx> (hash-length *sf-waiters*) 0)
+        (let ((now (now-ms)))
+          (for-each
+            (lambda ((r :- gen-req))
+              (let ((wt (hash-get *sf-waiters* r.id)))
+                (when wt
+                  (let* ((w-ph (car wt))
+                         (w-tl (:- (cdr wt) :fixnum))
+                         (strata (req-sorted-strata s r))
+                         (lcp (current-cached-lcp s r now))
+                         (has-leader? (and (hash-get *sf-leaders* w-ph) #t)))
+                    (cond
+                     ;; Stratum published (cached LCP now covers `w-tl`): check if a deeper
+                     ;; uncached stratum has an active leader (hierarchical 2-stage handoff!).
+                     ((fx>= lcp w-tl)
+                      (let ((deeper (find-matching-inflight-leader r strata lcp)))
+                        (if deeper
+                          (hash-put! *sf-waiters* r.id deeper)
+                          (begin
+                            (hash-remove! *sf-waiters* r.id)
+                            (admit-req! s r)
+                            (register-leader-strata! r strata)
+                            (atomic-fxbox-fetch-add! *pf-sf-follower-forks* 1 (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! *pf-sf-dedup-tokens* r.ttl-cached (memory-order relaxed))))))
+                     ;; Leader cancelled / timed-out / OOM'd before publishing -> promote immediately!
+                     ((not has-leader?)
+                      (let ((alt (find-matching-inflight-leader r strata lcp)))
+                        (if alt
+                          (hash-put! *sf-waiters* r.id alt)
+                          (begin
+                            (hash-remove! *sf-waiters* r.id)
+                            (admit-req! s r)
+                            (register-leader-strata! r strata)
+                            (atomic-fxbox-fetch-add! *pf-sf-promotions* 1 (memory-order relaxed)))))))))))
+            active)))
+      (when (fx> (hash-length *sf-transient-spines*) 0)
+        (let ((phs '()))
+          (hash-for-each (lambda (ph _v) (set! phs (cons ph phs))) *sf-transient-spines*)
+          (for-each (lambda (ph) (%release-transient-spine-if-unwaited! s ph)) phs))))))
 
 ;; ============================================================================
 ;; J2. Coalesced Multi-Request Chunked Prefill & Selective Final-Token Logits
@@ -347,7 +466,9 @@
              (if (null? xs)
                (reverse acc)
                (using (r (car xs) :- gen-req)
-                 (let ((lim (if (or r.contract r.dfa) (fx- r.plen 1) r.plen)))
+                 (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r))
+                              (fx- r.plen 1)
+                              r.plen)))
                    (lp (cdr xs)
                        (if (and r.seq (not (req-single-flight-waiting? r)) (fx< r.prefill-pos lim))
                          (cons r acc)
@@ -360,15 +481,20 @@
                (now (now-ms))
                (r-dec 0)
                (urgent-dec? #f)
+               (stream-dec? #f)
                (ctx-sum 0)
                (pf-cnt 0)
                (_ (for-each
                     (lambda ((r :- gen-req))
-                      (let ((lim (if r.contract (fx- r.plen 1) r.plen)))
+                      (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r))
+                                   (fx- r.plen 1)
+                                   r.plen)))
                         (when (and r.seq (not (req-single-flight-waiting? r)))
                           (if (fx>= r.prefill-pos lim)
                             (begin
                               (set! r-dec (fx+ r-dec 1))
+                              (when r.stream?
+                                (set! stream-dec? #t))
                               (when (and r.deadline-ms (<= (- r.deadline-ms now) 500))
                                 (set! urgent-dec? #t)))
                             (begin
@@ -379,7 +505,7 @@
                (live-blks (c-kont-arena-live-blocks s.arena))
                (free-slabs (fxmax 0 (fx- s.arena-blocks live-blks))))
           (let-values (((budget clamped-itl? wide-chunk?)
-                        (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs)))
+                        (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs stream-dec?)))
             (atomic-fxbox-fetch-add! *pf-adp-waves-total* 1 (memory-order relaxed))
             (atomic-fxbox-set! *pf-adp-chunk-last* budget (memory-order relaxed))
             (when wide-chunk?
@@ -395,11 +521,17 @@
             (when (and (pair? xs) (fx< total-rows budget))
               (using (r (car xs) :- gen-req)
                 (let* ((ppos r.prefill-pos)
-                       (step-masked? (or r.contract r.dfa))
+                       ;; ADR-0030 (Quint #38): Multi-choice leader MUST stop strictly at `plen - 1`
+                       ;; before `fanout-maybe-snapshot-and-enqueue!` snapshots `[0..plen-2]`.
+                       (step-masked? (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r)))
                        (lim (if step-masked? (fx- r.plen 1) r.plen))
                        (rem (fx- lim ppos))
                        (room (fx- budget total-rows))
-                       (take (fxmin rem room))
+                       (stop-tl (%next-decoupled-stratum-boundary s r ppos now))
+                       (raw-take (fxmin rem room))
+                       (take (if (and (fx> stop-tl ppos) (fx< (fx- stop-tl ppos) raw-take))
+                               (fx- stop-tl ppos)
+                               raw-take))
                        (reaches-end? (and (not step-masked?) (fx= (fx+ ppos take) r.plen))))
                   ;; Respect compact selective logits capacity (`invCoalescedPrefillBudgetSafe`).
                   (let* ((eff-take (if (and reaches-end? (fx>= logits-k max-logits-k))
@@ -429,8 +561,15 @@
               (values '() 0 #f #f active)
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
+                     (slice-cuts (active-layer-slice-cuts s.model s.engine))
                      (_ (set! *pf-wave-submit-s* (now-s)))
-                     (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 c-flag)))
+                     (ticket
+                      (if (pair? slice-cuts)
+                        (let ((sran (execute-live-sliced-wave!
+                                      s.engine s.bctx-pf (c-kont-model-n-layers s.model)
+                                      slice-cuts s.deterministic-gemm c-flag 'prefill)))
+                          (if (fx>= sran 0) sran #f))
+                        (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm c-flag))))
                 (atomic-fxbox-fetch-add! *pf-adp-tokens-sum* total-rows (memory-order relaxed))
                 (when (fx>= (length entries) 2)
                   (atomic-fxbox-fetch-add! *pf-coalesced-waves* 1 (memory-order relaxed)))
@@ -446,16 +585,19 @@
                       entries)
                     (values '() 0 #f #f act-next)))))))))))))
 
-;; Retire an in-flight coalesced prefill wave, advance `prefill-pos`, immediately publish
-;; crossed C4 strata mid-prefill, and commit any fused final-token outputs (`want_logits = 1`).
+;; Retire an in-flight coalesced prefill wave (async foreign ticket OR already-executed
+;; sliced fixnum row count), advance `prefill-pos`, immediately publish crossed C4 strata
+;; mid-prefill, and commit any fused final-token outputs (`want_logits = 1`).
 (def (retire-coalesced-prefill-wave! (st : server-state) (entries : :list)
-                                     (total-rows : :fixnum) (pf-ticket : :foreign)
+                                     (total-rows : :fixnum) pf-ticket
                                      (active : :list) (eos : :fixnum)
                                      (finish-fn : :procedure) (pin-ttl-fn : :procedure))
   => :list
   (using (s st :- server-state)
     (let* ((t-pf0 (if (> *pf-wave-submit-s* 0.0) *pf-wave-submit-s* (now-s)))
-           (ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf))
+           (ran-pf (if (fixnum? pf-ticket)
+                     pf-ticket
+                     (await-engine-ticket-coop! s pf-ticket s.bctx-pf)))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
       (set! *pf-wave-submit-s* 0.0)
       (if (not (fx= ran-pf total-rows))
@@ -489,6 +631,27 @@
                     (let ((nt (c-kont-batch-result-token s.bctx-pf fin-row)))
                       (set! rr.spec-passes (fx+ rr.spec-passes 1))
                       (pin-ttl-fn s rr)
+                      ;; Stage XVIII: On tight decoupled SSM pools (`cap <= 7`), release any
+                      ;; redundant auto-seeded `(plen - 1)` sub-block spine with no active
+                      ;; Single-Flight waiter right before storing the full `(plen + first-tok)`
+                      ;; snapshot in `%sb-cache` — 1 slot (74.8 MiB) instead of 2 (149.6 MiB)!
+                      (when (and (= rr.spine-hash 0)
+                                 (not rr.verify-logits?)
+                                 (fx<= rr.plen s.tokens-per-block)
+                                 (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                                 (fx<= (c-kont-arena-ssm-capacity s.arena) 7)
+                                 (pair? rr.prefix-entries))
+                        (let* ((e0 (car rr.prefix-entries))
+                               (ph (and (pair? e0) (car e0)))
+                               (tl (and (pair? e0) (cdr e0))))
+                          (when (and (integer? ph) (> ph 0) (fixnum? tl) (fx= tl (fx- rr.plen 1))
+                                     (not (%has-sf-waiter-for? ph)))
+                            (hash-remove! *sf-transient-spines* ph)
+                            (let ((sp-ent (hash-get s.spine-seqs ph)))
+                              (when sp-ent
+                                (release-pinned-entry! s sp-ent #t)
+                                (hash-remove! s.spine-seqs ph))))))
+                      (store-subblock-prompt-prefix! s rr nt eos)
                       (cond
                        ((req-cancelled-now? rr)
                         (set! act (remove-eq rr act))

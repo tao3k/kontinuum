@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: State-Aware Portable Checkpoint Migration, Zero-Churn Parallel CPU MLA/MoE, Metal 4-Simdgroup 8x64 Grouped AMX MoE & Parallel CUDA Core Kernels
+#+OPTIONS: toc:2
+
+* 1. Context & Architectural Motivation
+
+A follow-up deep architectural audit across cross-node checkpoint migration,
+portable CPU MLA/MoE execution, Apple Metal Sparse MoE AMX dispatch, NVIDIA
+CUDA non-GEMM core kernels, and C11 storage modularity surfaced four concrete
+convergence and performance gaps:
+
+1. *Hardcoded ='paged-kv= in Cross-Node Portable Checkpoint Migration*:
+   - =server/actor-protocol/portable-checkpoint-actor.ss= hardcoded
+     =state-kind: 'paged-kv= on both descriptor export and destination local
+     capture, ignoring =(c-kont-model-state-kind s.model)= (='mla-latent= and
+     ='ssm-snapshot=).
+   - =portable-checkpoint-validate= in =server/checkpoint-protocol.ss= did not
+     enforce =expected-state-kind:= before HBM allocation or Tier-3 disk reads.
+2. *Single-Threaded CPU MLA Attention & Per-Step =calloc/free= Churn*:
+   - =csrc/core/mla_moe.c= executed =kont_mla_attend_row_absorbed= serially on
+     1 CPU core across all =(b, h)= pairs, while allocating 9 heap buffers per
+     step plus 15 heap buffers per MoE layer (=calloc/free= per layer!).
+3. *1-Simdgroup (=8x16=) Activation Bandwidth Amplification in Metal Grouped MoE*:
+   - =kont_msl_moe_grouped_gate_up_swiglu_amx_8x16_<dt>= and
+     =kont_msl_moe_grouped_amx_8x16_<dt>= ran only 32 threads (=1= simdgroup)
+     per threadgroup, causing every 16 output columns to redundantly reload
+     =sA[8][36]= from global memory (128 redundant loads per expert tile at
+     =H = 2048=).
+4. *Remaining Serial =<<<1, 1>>>= & =dim3(1, 1, 1)= CUDA Core Kernels + =arena_disk.c= Ceiling*:
+   - =csrc/backends/cuda/cuda_exec.cuh= still launched =kont_cu_embed_8dt_0ulp=,
+     =kont_cu_rmsnorm_row_0ulp=, =kont_cu_gqa_rope_scatter_0ulp=,
+     =kont_cu_swiglu_row_0ulp=, and =kont_cu_residual_add_row_0ulp= with 1 thread
+     per row (or 1 thread for the entire =[B, H]= tensor!).
+   - =csrc/core/arena_disk.c= grew to 919 lines (largest file in the repository)
+     by hosting the standalone POSIX atomic coordinator epoch ledger.
+
+* 2. Design Decisions
+
+** 2.1 State-Aware Cross-Node Portable Checkpoint Migration
+
+- Extend =portable-checkpoint-validate= in =server/checkpoint-protocol.ss= with
+  =expected-state-kind:= (fail-closed ='state-kind-mismatch= BEFORE allocating
+  any HBM slab or probing Tier-3 disk; validates =valid-state-kind?= on every
+  descriptor).
+- Wire =server/actor-protocol/portable-checkpoint-actor.ss= to live
+  =(model-state-kind->symbol (c-kont-model-state-kind s.model))=, passing
+  =expected-state-kind:= to BOTH =portable-checkpoint-validate= and
+  =restore-unified-checkpoint!=, and exposing =(state-kind . ,state-kind)= in
+  migration telemetry.
+
+** 2.2 Zero-Churn Lazy Scratch & Two-Phase Parallel SIMD CPU MLA/MoE
+
+- Add lazy zero-churn =kont_mla_moe_cpu_scratch_t= attached to
+  =kont_batch_ctx_t= (=0= bytes on Metal/CUDA; =realloc_count == 1= in steady
+  state across layers and steps; zero per-layer =calloc/free=).
+- Execute absorbed MLA attention in two deadlock-free stages without nested
+  thread-pool acquisition:
+  - *Parallel Latent Attention Stage*: disjoint =(b, h)= task-parallel dispatch
+    on the persistent POSIX CPU pool (=kont_cpu_pool_parallel_for_tasks= over
+    =B * n_heads= tasks with 64B-padded per-worker scratch and calibrated
+    =work_ops= guarding tiny =B=1= short-context steps from pthread wakeup
+    overhead).
+  - *Batched =W_uv= Projection Stage*: batched per-head =W_uv= GEMM across all
+    =B= rows simultaneously, eliminating =B=-way redundant =W_uv= weight
+    streaming.
+- Vectorize =Q8_0= latent loads, =q_abs= FMA accumulation, online softmax value
+  combines, and canonical ascending-rank MoE reduction via ARM64 NEON
+  (=vfmaq_f32=), x86-64 AVX2+FMA (=_mm256_fmadd_ps=), and C11 scalar (=fmaf=),
+  guaranteeing literal =memcmp == 0= across ISA, thread count, and
+  =KONTINUUM_CPU_MLA_MOE_OPT=0/1=.
+
+** 2.3 Apple Metal 4-Simdgroup (=128= Threads, =8x64=) Grouped AMX Sparse MoE
+
+- Add 4-simdgroup (=128= threads, =BN = 64=) grouped AMX templates in
+  [[file:../../../csrc/backends/metal/shaders_moe_fused.h][shaders_moe_fused.h]]
+  across all 9 weight dtypes:
+  - =kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_<dt>=
+  - =kont_msl_moe_grouped_amx_8x64_<dt>=
+- Cooperative =sA[8][36]= load across 128 threads cuts activation gather loads
+  and threadgroup count by *4x* while each simdgroup =sg in {0..3}= owns a
+  disjoint 16-row slice =sW[sg][16][36]= (=10,368 B <= 32,768 B= TG SRAM) with
+  the exact same =BK = 32=, step-8 =simdgroup_float8x8= reduction order ->
+  *literal =memcmp == 0= 0-ULP parity* vs =8x16= (kill-switch
+  =KONTINUUM_METAL_MOE_4SG=0/1=).
+- Silicon-calibrated dispatch predicate (=B >= 16 && N_per_exp >= 512=) engages
+  =8x64= once threadgroup count saturates all 19 M2 Pro GPU cores, retaining
+  higher-occupancy =8x16= at small =B= / small =N_per_exp=.
+- Emit 4-slot indirect dispatch args (=ind_args[0..3]=, =64 B= buffer) in
+  =kont_msl_moe_build_group_plan= for both =BN=16= and =BN=64= geometries with
+  zero CPU-GPU synchronization.
+
+** 2.4 Parallel Warp-Tree CUDA Core Kernels & Modular =epoch_ledger.c=
+
+- Eliminate every remaining =<<<1, 1>>>= and =dim3(1, 1, 1)= thread-block launch
+  across =csrc/backends/cuda/cuda_exec.cuh= (=754L=), =cuda_tiled_gemm.cuh=
+  (=419L=), =cuda_flash_attn.cuh= (=699L=), and =cuda_mla_moe.cuh=:
+  - 256-thread coalesced =kont_cu_embed_8dt_0ulp=, =kont_cu_swiglu_row_0ulp=,
+    =kont_cu_residual_add_row_0ulp=, and parallel zero-init in
+    =kont_cu_moe_build_group_plan=.
+  - 256-thread fixed binary-tree =kont_cu_rmsnorm_row_0ulp= and single-pass
+    fused =kont_cu_residual_add_rmsnorm_0ulp= (=1,024 B <= 48 KiB= constant
+    SMEM, halving residual+RMSNorm passes and DRAM re-reads, literal
+    =memcmp == 0= vs unfused =residual_add + rmsnorm=).
+  - Parallel 256-thread =kont_cu_gqa_rope_scatter_0ulp= across bias, QK-norm
+    heads, RoPE pairs, and =Q8_0=/=F16=/=F32= KV scatter.
+- Extract =kont_epoch_ledger_read= / =kont_epoch_ledger_persist= out of
+  =csrc/core/arena_disk.c= (=919L -> 824L=) into dedicated
+  =csrc/core/epoch_ledger.c= (=138L=), keeping every repository source file
+  strictly below =1,000= lines.
+
+* 3. Formal Verification Triad
+
+- *Lean 4*: [[file:../../proofs/lean/PortableStateMoeAndCudaParallel.lean][PortableStateMoeAndCudaParallel.lean]]
+  (=namespace Kontinuum.Runtime.PortableStateMoeParallel=, 5 unbounded theorems,
+  =-DwarningAsError=true=, 0 warnings, 0 placeholders).
+- *Quint*: [[file:../../proofs/quint/portable-state-moe-parallel/portable_state_moe_parallel.qnt][portable_state_moe_parallel.qnt]]
+  & [[file:../../proofs/quint/portable-state-moe-parallel/portable_state_moe_parallel_adversarial.qnt][portable_state_moe_parallel_adversarial.qnt]]
+  (7 invariants, 7 adversarial negative-control mutants + 1 clean trace),
+  mounted in Yuanxu as =Proofs.Quint/portable-state-moe-parallel=.
+
+* 4. Empirical Verification Summary (Apple M2 Pro, 10-Trial Interleaved ABBA)
+
+All 16 measured configurations passed literal =memcmp == 0= (=0ulp=PASS=) across
+10 interleaved ABBA trials (=5x A,B,B,A= after warmup) on Apple M2 Pro (12 CPU
+cores, 19-core Metal GPU, 32 GB unified memory), with zero regressions:
+
+** 4.1 CPU Zero-Churn Parallel SIMD MLA+MoE (=H=512, r_kv=128, 8h, E=8, K=2, F=256, Q8_0= KV, 4 steps)
+
+| Context | Batch | Baseline (=OPT=0=) Median (sd) | Optimized (=OPT=1=) Median (sd) | Speedup | Parity |
+|---------+-------+--------------------------------+---------------------------------+---------+--------|
+| =ctx=128= | =B=1= | =1.82 ms= (=0.09=) | =1.76 ms= (=0.09=) | *1.035x* | =memcmp == 0= |
+| =ctx=128= | =B=4= | =6.48 ms= (=0.56=) | =5.14 ms= (=1.25=) | *1.260x* | =memcmp == 0= |
+| =ctx=128= | =B=8= | =11.11 ms= (=2.62=) | =8.82 ms= (=2.51=) | *1.260x* | =memcmp == 0= |
+| =ctx=128= | =B=16= | =18.96 ms= (=0.96=) | =12.69 ms= (=0.75=) | *1.493x* | =memcmp == 0= |
+| =ctx=512= | =B=1= | =3.24 ms= (=0.09=) | =2.19 ms= (=0.12=) | *1.481x* | =memcmp == 0= |
+| =ctx=512= | =B=4= | =11.61 ms= (=1.49=) | =5.81 ms= (=0.36=) | *1.999x* | =memcmp == 0= |
+| =ctx=512= | =B=8= | =22.17 ms= (=1.83=) | =10.45 ms= (=2.64=) | *2.121x* | =memcmp == 0= |
+| =ctx=512= | =B=16= | =42.28 ms= (=3.82=) | =17.52 ms= (=1.77=) | *2.413x* | =memcmp == 0= |
+
+** 4.2 Metal 4-Simdgroup (=8x64=) vs 1-Simdgroup (=8x16=) Grouped AMX Sparse MoE (4 steps, =Q8_0= KV)
+
+| Architecture & Dtype | Batch | =1sg 8x16= Median (sd) | =4sg 8x64= Median (sd) | Speedup | Parity |
+|----------------------+-------+------------------------+------------------------+---------+--------|
+| =GQA+MoE Q4_K_M= (=2L, H=2048, F=1024, E=16, K=4=) | =B=16= | =15.33 ms= (=0.30=) | =14.12 ms= (=0.24=) | *1.086x* | =memcmp == 0= |
+| =GQA+MoE Q4_K_M= (=2L, H=2048, F=1024, E=16, K=4=) | =B=32= | =20.74 ms= (=0.47=) | =18.42 ms= (=0.43=) | *1.126x* | =memcmp == 0= |
+| =GQA+MoE MXFP4= (=2L, H=2048, F=1024, E=16, K=4=) | =B=16= | =13.26 ms= (=0.60=) | =12.40 ms= (=0.48=) | *1.069x* | =memcmp == 0= |
+| =GQA+MoE MXFP4= (=2L, H=2048, F=1024, E=16, K=4=) | =B=32= | =17.71 ms= (=0.23=) | =15.59 ms= (=0.15=) | *1.136x* | =memcmp == 0= |
+| =MLA+MoE MXFP4= (=2L, H=1024, F=512, E=16, K=4=) | =B=16= | =6.81 ms= (=0.11=) | =6.61 ms= (=0.12=) | *1.030x* | =memcmp == 0= |
+| =MLA+MoE MXFP4= (=2L, H=1024, F=512, E=16, K=4=) | =B=32= | =9.63 ms= (=0.13=) | =8.94 ms= (=0.18=) | *1.076x* | =memcmp == 0= |
+| =Hybrid-SSM+MoE Q4_K_M= (=4L, H=2048, F=1024, E=16, K=4=) | =B=16= | =37.85 ms= (=0.45=) | =34.95 ms= (=0.65=) | *1.083x* | =memcmp == 0= |
+| =Hybrid-SSM+MoE Q4_K_M= (=4L, H=2048, F=1024, E=16, K=4=) | =B=32= | =50.63 ms= (=0.28=) | =45.00 ms= (=0.23=) | *1.125x* | =memcmp == 0= |
+
+See [[file:../../../benchmarks/README.org][benchmarks/README.org]] for the full cross-runtime evidence table.

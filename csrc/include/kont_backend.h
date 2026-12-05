@@ -11,6 +11,8 @@
 #ifndef KONT_BACKEND_H
 #define KONT_BACKEND_H
 
+#include "kont_dag_desc.h"
+#include "kont_plan_bytecode.h"
 #include "kont_tensor.h"
 
 #include <stddef.h>
@@ -108,7 +110,9 @@ typedef struct kont_exec_plan {
     kont_exec_regime_t regime;
     uint8_t            require_0ulp;
     uint32_t           _reserved;
-    void              *backend_data;
+    kont_dag_desc_t      dag;               /* Scheme-lowered immutable Compute DAG descriptor */
+    kont_plan_program_t *plan_bytecode;     /* Optional Scheme-compiled unbounded Plan Bytecode */
+    void                *backend_data;
     void             (*destroy_backend_data)(void *data);
     void              *_refcount_storage; /* opaque internal atomic refcount */
 } kont_exec_plan_t;
@@ -167,11 +171,14 @@ typedef struct kont_backend_ops {
     int32_t         (*inflight_slots)(void *ctx);
     uint64_t        (*batch_logits_fnv64)(const void *ctx, uint32_t batch_idx);
     int32_t         (*batch_logits_equal)(const void *ctx, uint32_t idx_a, uint32_t idx_b);
+    const float    *(*batch_logits_ptr)(const void *ctx, uint32_t batch_idx);
     int32_t         (*verify_0ulp)(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
                                    uint32_t dim, uint32_t batch_size);
     uint64_t        (*bench_bitset_152k)(uint32_t batch_size, uint32_t iters);
     int32_t         (*gpu_timeline_stats)(const void *ctx, kont_gpu_timeline_stats_t *out);
     void            (*gpu_timeline_reset)(void *ctx);
+    void            (*set_wake_fd)(void *ctx, int32_t wake_fd);
+    int32_t         (*ticket_status)(void *ctx, kont_exec_ticket_t ticket);
 } kont_backend_ops_t;
 
 /* Backend & 6-Tuple Kernel Registry API. */
@@ -216,17 +223,57 @@ uint32_t            kont_engine_working_set_mb(const kont_engine_t *eng);
 int32_t             kont_engine_supports_async_pipeline(const kont_engine_t *eng);
 int32_t             kont_engine_zero_copy_arena(const kont_engine_t *eng);
 int32_t             kont_engine_hotswap_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp);
+int32_t             kont_engine_install_dag(kont_engine_t *eng, int32_t regime,
+                                            int32_t require_0ulp,
+                                            const kont_dag_desc_t *dag);
+int32_t             kont_engine_install_scheme_dag(kont_engine_t *eng,
+                                                   int32_t regime,
+                                                   int32_t require_0ulp,
+                                                   uint64_t dag_digest_fnv64,
+                                                   uint32_t flags,
+                                                   uint32_t cpu_gqa_min_ops,
+                                                   uint32_t cpu_mla_min_ops,
+                                                   uint32_t cpu_ssm_min_ops,
+                                                   uint32_t metal_moe_4sg_min_batch,
+                                                   uint32_t metal_moe_4sg_min_dim,
+                                                   uint32_t metal_moe_rms_min_batch,
+                                                   uint32_t metal_fused_swiglu_max_b,
+                                                   uint32_t metal_multi_proj_max_b,
+                                                   uint32_t cuda_graph_max_batch,
+                                                   uint32_t generation);
+uint64_t            kont_engine_active_dag_digest(const kont_engine_t *eng);
+uint32_t            kont_engine_active_dag_flags(const kont_engine_t *eng);
+uint32_t            kont_engine_active_dag_generation(const kont_engine_t *eng);
+int32_t             kont_engine_active_dag_copy(const kont_engine_t *eng, kont_dag_desc_t *out);
+int32_t             kont_engine_install_plan_bytecode(kont_engine_t *eng,
+                                                      int32_t regime,
+                                                      int32_t require_0ulp,
+                                                      const uint32_t *words,
+                                                      uint32_t op_count,
+                                                      uint32_t n_layers,
+                                                      uint32_t generation,
+                                                      uint32_t fused_saved_ops,
+                                                      uint64_t expected_digest);
+uint64_t            kont_engine_active_plan_digest(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_op_count(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_scheme_owned(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_ext_provider_ops(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_unrolled_layers(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_fused_saved_ops(const kont_engine_t *eng);
 uint64_t            kont_engine_active_plan_id(const kont_engine_t *eng);
 uint32_t            kont_engine_active_plan_refcount(const kont_engine_t *eng);
 kont_exec_ticket_t  kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx_t *bctx,
                                               int32_t deterministic_gemm, int32_t compute_logits);
 int32_t             kont_engine_await_ticket(kont_engine_t *eng, kont_exec_ticket_t ticket,
                                              kont_batch_ctx_t *bctx);
+void                kont_engine_set_wake_fd(kont_engine_t *eng, int32_t wake_fd);
+int32_t             kont_engine_ticket_status(kont_engine_t *eng, kont_exec_ticket_t ticket);
 int32_t             kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t *bctx,
                                            int32_t deterministic_gemm, int32_t compute_logits);
 int32_t             kont_engine_inflight_slots(kont_engine_t *eng);
 uint64_t            kont_engine_batch_logits_fnv64(const kont_engine_t *eng, uint32_t batch_idx);
 int32_t             kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a, uint32_t idx_b);
+const float        *kont_engine_batch_logits_ptr(const kont_engine_t *eng, uint32_t batch_idx);
 int32_t             kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kont_gpu_timeline_stats_t *out);
 void                kont_engine_gpu_timeline_reset(kont_engine_t *eng);
 uint64_t            kont_engine_gpu_cmd_count(const kont_engine_t *eng);

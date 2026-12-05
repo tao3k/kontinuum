@@ -35,11 +35,11 @@ The [[file:engine-verification.org::*Integration witness for one checkpoint on C
 exercises this split with Scheme plan records and two prepared adapters.
 The current native surface includes =kontinuum_substrate.h= and the Metal value-ticket
 submit/await pair. The unified =kont_abi.h= and backend vtable in this design are target
-interfaces. [[file:../../csrc/kontinuum_substrate.h][Current native ABI]]
+interfaces. [[file:../../csrc/include/kont_abi.h][Current native ABI]]
 
 | Producer → consumer | Algorithm or optimization | Property and evidence |
 |---------------------+---------------------------+-----------------------|
-| ModelSpec, weight and tokenizer plugins → Graph IR | Normalize model operators, tensors and token IDs before selecting an executable. | A loader conformance case must compare tensor values or declared quantization, axes, scales, special tokens and ordered token IDs against the same logical model. A format change can preserve the plan if the normalized identity and lowering stay equal. Current concrete inputs include the [[file:../../csrc/kontinuum_q4_loader.c][Q4 loader]] and [[file:../../csrc/kontinuum_bpe_loader.c][BPE loader]]. Lock freedom and concurrent progress require a separate tokenizer proof. |
+| ModelSpec, weight and tokenizer plugins → Graph IR | Normalize model operators, tensors and token IDs before selecting an executable. | A loader conformance case must compare tensor values or declared quantization, axes, scales, special tokens and ordered token IDs against the same logical model. A format change can preserve the plan if the normalized identity and lowering stay equal. Current concrete inputs include the [[file:../../csrc/formats/quant_pack.c][Q4 loader]] and [[file:../../csrc/tokenizers/hf_bpe_loader.c][BPE loader]]. Lock freedom and concurrent progress require a separate tokenizer proof. |
 | POO Graph IR and Ascent → selected plan | Cache a legal lowering or replace a region by fused operations. | Compare reference and fused outputs, effects, state writes and allowed reduction order at the selected precision. Key the choice by normalized graph, weights, regime, target and state layout. The current Ascent gate checks batch range, device, determinism, KV tier and protocol evidence. A cost ranking orders admitted candidates. [[file:../../compiler/graph-ir/types.ss][IR revision and sensitive dimensions]] · [[file:../../compiler/extension-registry/objects.ss][Registry rules]] |
 | Selected plan → Gerbil serving actor | Reserve the minimum KV arena and co-batch or split a tool suffix without starving B. | =PlanAdmission.admits_iff= composes exact plan/evidence matching with =Suffix.capacity_iff=. The actor supplies live cursors, retained pages, grants, queue and budget. Changing the backend, compiled executable, layout or path requires matching evidence for the new plan. The proof below covers all legal service readings. |
 | Recurrent-state and actor nursery → command submission and SSE | Fork or restore a continuation, retain COW pages and publish committed output once. | Check original branch incarnation, command ticket, pin lifetime and committed prefix across cancellation and reuse. The branch/slot Quint model checks delayed callbacks and safe-point receipts. Lean checks refcount and rollback laws. Worker count, Vyukov queue progress and SMP throughput require their own evidence. [[file:../proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Reuse and cancellation]] · [[file:../proofs/lean/ContinuationKV.lean][COW and SSE laws]] |
@@ -84,20 +84,20 @@ composition. Its truth on a device is a property of that backend's implementatio
 | [[https://www.usenix.org/conference/nsdi26/presentation/luo][Agentix, NSDI 2026]] | The scheduler uses each program's service history across LLM calls. Its scheduling study identifies cumulative queueing and starvation. | Carry program identity across waits and forks. Charge work across siblings. Give newly ready programs an admission opportunity at each bounded batch. Evaluate program completion time alongside token throughput. |
 | [[https://arxiv.org/html/2501.01005v1][FlashInfer, MLSys 2025, §3.3–3.4]] | A compiled attention kernel uses persistent workspace. A CPU plan assigns work using current sequence lengths. Layers with the same geometry reuse that step's plan. | Cache the executable by model and target. Give the request a stable table backing. At each batch validate row order, lengths and page bindings, and rebuild the affected execution metadata. |
 | [[https://www.usenix.org/conference/osdi26/presentation/cheng][MPK, OSDI 2026]] | A compiler lowers tensor operations into a dependency graph scheduled inside a persistent CUDA kernel. | Give the tile backend the numerical region for a forward pass. Let each target choose conventional kernels or fusion. A Metal command may contain multiple kernels. Its value here is one host handoff for the region. |
-| [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/sequence.hpp#L291-L298][DeepInfer block demand]] and [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L815-L829][decode admission]] | The demand includes live, in-flight and speculative positions. The scheduler grows or shrinks the sequence table against demand. | Reserve the writable extent before offering a row. Charge retained spare pages to the branch, and let the same actor carry its table handle through a wait. This applies to Qwen dense KV independently of DeepSeek's model-specific attention. |
+| [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/sequence.hpp][DeepInfer block demand]] and [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][decode admission]] | The demand includes live, in-flight and speculative positions. The scheduler grows or shrinks the sequence table against demand. | Reserve the writable extent before offering a row. Charge retained spare pages to the branch, and let the same actor carry its table handle through a wait. This applies to Qwen dense KV independently of DeepSeek's model-specific attention. |
 
 SGLang already represents structured generation, parallel branches and prefix sharing. Both
 SGLang and vLLM have integrated FlashInfer. Program visibility, continuous batching and reusable
 attention kernels are therefore part of the comparison baseline. The research question is
 whether carrying a typed wait, execution plan and resident state through the same Scheme program
 reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang]] ·
-[[https://proceedings.mlsys.org/paper_files/paper/2025/hash/dbf02b21d77409a2db30e56866a8ab3a-Abstract-Conference.html][FlashInfer proceedings]]
+[[https://arxiv.org/abs/2501.01005][FlashInfer paper]]
 
 * Module handoffs
 
 1. *Declare the work.* A vertical application supplies its format or grammar, model profile and
    any host callbacks. =compiler/contract-decoder= exposes the allowed terminals.
-   =profiles/inference-profiles= and =compiler/extension-registry= identify eligible numerical
+   =profiles/inference= and =compiler/extension-registry= identify eligible numerical
    implementations. The registry runs its Ascent kernel-admission rules at regime changes.
    =compiler/ascent-scheduler= derives runnable and placement decisions. An arbitrary Scheme
    predicate or tool call ends the region before the next dependent
@@ -118,7 +118,7 @@ reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang
    Independent owners can prepare rows concurrently. An owner serializes changes to its own
    branch. A parked tool call consumes no GPU row. SRFI-226 control and SRFI-230 atomics remain
    behind those interfaces.
-   [[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml][Wake ownership]] ·
+   =Wake ownership= ·
    [[file:../sysml/runtime/inference-engine/region-return.sysml][Actor's wait]]
 4. *Admit and submit.* =runtime/recurrent-state= supplies a retained table root and bounded,
    exclusive writable extent. =runtime/batch-coalescer= checks readiness, compatible executable,
@@ -210,7 +210,7 @@ match, including relevant row geometry, lengths, layout and mask form. If B is s
 or the pair exceeds the budget, A can use an admissible singleton or wait for capacity.
 [[file:../sysml/runtime/batch-coalescer/region-admission.sysml][Frozen row bindings]] ·
 [[file:../sysml/clause/tool-reentry.sysml][Composed return path]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::memcpy(page_table][Current Metal table fill]]
+[[file:../../csrc/backends/metal/metal_exec.m::memcpy(page_table][Current Metal table fill]]
 
 ** Mixing A's tool prefill with B's decode
 
@@ -238,7 +238,7 @@ extra logits must still respect the output contract and charge the actual cost.
 [[file:../sysml/compiler/graph-ir/inference-region.sysml][POO region family]] ·
 [[file:../sysml/compiler/extension-registry/region-selection.sysml][Shape and output admission]] ·
 [[file:../../compiler/extension-registry/objects.ss::(def (make-admissibility-program][Existing gate]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (compute_logits)][Current Metal submit]]
+[[file:../../csrc/backends/metal/metal_exec.m::if (compute_logits)][Current Metal submit]]
 
 For this streaming profile a candidate is timely when its conservative predicted time through
 B's publication fits the remaining inter-token budget. Include queued device work, the entire
@@ -341,8 +341,8 @@ With logits enabled the command-wide flag keeps the head path active. Moving
 from four query rows to two can also switch the Flash GQA binary. A selective
 mixed entry therefore needs its own dispatch and numerical evidence. A
 tokenizer, model name or parameter count cannot certify that entry.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::const bool kv_only][Projection and final-layer dispatch]] ·
-[[file:../../csrc/metal/kontinuum_shaders_attn.h::for (uint t = sg; t <= pos; t += 8u)][Causal read and page address]]
+[[file:../../csrc/backends/metal/metal_exec.m::const bool kv_only][Projection and final-layer dispatch]] ·
+[[file:../../csrc/backends/metal/shaders_attn.h::for (uint t = sg; t <= pos; t += 8u)][Causal read and page address]]
 
 **** Flash GQA when four queries become two
 
@@ -355,8 +355,8 @@ The current submit exposes a single batch width. A compact query entry also
 needs separate Q, positions, page-table and output ordinals while the KV
 scatter still sees all four rows. Other attention providers keep their own
 qualification laws.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (B <= 2u)][Dispatch by query width]] ·
-[[file:../../csrc/metal/kontinuum_metal_runtime.m::static id<MTLComputePipelineState> compile_flash_pso][Function-constant binding]]
+[[file:../../csrc/backends/metal/metal_exec.m::if (B <= 2u)][Dispatch by query width]] ·
+[[file:../../csrc/backends/metal/metal_runtime.m::static id<MTLComputePipelineState> compile_flash_pso][Function-constant binding]]
 
 Both entries call =kont_flash_sg_attend_slab=. Within split =s= each selected
 query processes blocks =s, s+8, …= through its own cursor. COW8 stages each
@@ -368,8 +368,8 @@ same order accumulates scaled mass and output. It reads O only when the
 split's sum is positive. Consequently the unused O words can differ after
 slot reuse. The candidate must use its compact scratch ordinal in both
 passes and retain the original row identity through publication.
-[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::inline void kont_flash_sg_attend_slab][Shared tile arithmetic]] ·
-[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::kernel void kont_msl_flash_gqa_f16_s8_merge][Ordered merge and read guard]]
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::inline void kont_flash_sg_attend_slab][Shared tile arithmetic]] ·
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::kernel void kont_msl_flash_gqa_f16_s8_merge][Ordered merge and read guard]]
 
 | Frozen query set | Full COW8 slab stagings | Selected queries with COW8 | Selected queries with one-row |
 |------------------+-------------------------+----------------------------+-------------------------------|
@@ -416,7 +416,7 @@ earlier grant. A candidate can prove an invariant on the stored words or neutral
 inactive operands before arithmetic and qualify that expression's bit
 semantics. The floating-point witness establishes the missing premise;
 device behavior for this input remains unmeasured.
-[[file:../../csrc/kontinuum_arena.c::int32_t kont_slab_alloc][Arena allocation and reuse]] ·
+[[file:../../csrc/core/arena.c::int32_t kont_slab_alloc][Arena allocation and reuse]] ·
 [[file:../proofs/lean/FlashRowPacking.lean::theorem padding_independent][Padding independence under canonicalization]]
 
 =selected_tail= composes the regrouped split trace with the existing
@@ -425,9 +425,7 @@ per-tile compiled arithmetic, the compact gathers and the remaining row
 operators are qualification premises. The finite witness crosses the split
 wrap at block 8, distinguishes stale empty scratch from observed output and
 rejects gathering A's Q or its result from the wrong ordinal. Source
-correspondence is to the inspected working files at base =b50c322=. The
-SHA-256 prefixes of the Flash shader, Metal executor and PSO builder were
-=4821cca5e449=, =c24b1f4287a2= and =8adbbcb5a399= respectively.
+correspondence is to the inspected working Flash shader, Metal executor and PSO builder.
 [[file:../proofs/lean/FlashRowPacking.lean][Row projection, merge, composition and staging count]] ·
 [[file:../proofs/quint/async-metal-pipeline/flash_row_packing.qnt][Mixed row and scratch witnesses]]
 
@@ -525,7 +523,7 @@ A separate witness removes the opportunity guarantee. The prior single-command m
 callback orders abstracted by each accepted edge. Neither scheduler model establishes GPU cost
 bounds on hardware. [[file:../proofs/quint/async-metal-pipeline/continuous_decode.qnt][Quint cycles and bounded service]]
 
-The proofs use LeanPoo revision =fdf5d860= and its Lean 4.34.0 toolchain.
+The proofs use LeanPoo and its Lean 4.34.0 toolchain.
 
 #+begin_src sh
 just verify-lean-poo-service "$LEAN_POO_DIR"

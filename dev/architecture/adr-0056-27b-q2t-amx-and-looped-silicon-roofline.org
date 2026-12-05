@@ -1,0 +1,141 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0056: Stage VI 27B Main-Battlefield Q2T AMX & Looped-Qwen3.8 Silicon Roofline Convergence
+#+DATE: 2026-12-03
+#+STATUS: Accepted
+
+* Context
+
+On the 27B main battlefield (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 64 layers,
+48 Gated DeltaNet + 16 output-gated GQA, =H=5120=, =F=17408=, =V=248320=,
+=d_k=d_v=128=; and =Looped-Qwen3.8-27B= =v3.1/ckpt_200.safetensors=, =T=3= ->
+96 effective layers), empirical Apple M2 Pro Metal silicon profiling identified
+four concrete, high-leverage bottlenecks and one hidden numerical-accuracy bug
+in the =Q2T= and =Looped-Qwen3.8= shader suites:
+
+1. *FP16 Catastrophic Cancellation Bug in =8x16= / =16x16= =Q2T= AMX (=B=2..24=)*:
+   =q2t_u8_to_h4_scaled= in =shaders_q2t.h= computed
+   =fma(as_type<half4>(u | 0x6400u), s, half(-1025.0f * float(s)))=. Because
+   =1025 * s= around =20..90= has FP16 ULP =0.0156..0.0625=, non-power-of-2
+   scales (standard in real 27B weights, e.g. =0.023..0.086=) suffered
+   catastrophic cancellation on every zero ternary weight (=q=1=), injecting up
+   to *=0.8904=* output error on a single =5120x5120= projection while ALSO
+   running slower due to the per-block branch and scale pre-computation. Prior
+   unit verification missed this because it only tested exact power-of-2 scales
+   (=0.25=, =0.5=).
+2. *27B Prefill =64x64= AMX Bank Conflicts & Redundant FFN DRAM Traffic (=P=64..2048=)*:
+   =kont_msl_q2t_amx_64x64_dirA= used unpadded =sB[64][128]= (256-byte row
+   stride = 8-way threadgroup SRAM bank conflicts on transposed
+   =simdgroup_load=), recomputed per-byte shift/mask/subtract unpack ALU on
+   every block, and bounced interior tiles through =16 KB= =sOut[64][64]=.
+   Furthermore, every prefill layer executed =W_gate=, =W_up=, and =SwiGLU= in
+   three separate dispatches, writing and re-reading =buf_gate= and =buf_up=
+   (=1.7--6.8 GB= across 64 layers at =P=128..512=).
+3. *27B =Looped-Qwen3.8-27B= (=ckpt_200=, =T=3=) Single-Thread Serial Reductions & Strided LoRA-B Matvec*:
+   =kont_msl_looped_ws_prep_0ulp=, =kont_msl_looped_mixer_prep_0ulp= (called
+   32x/tok in =T=3=), and =kont_msl_looped_cd_hidden_0ulp= ran single-lane
+   =if (tid == 0u) for (i = 0..5120)= loops (leaving 255/256 GPU threads idle
+   and issuing =mem_device= fences), consuming *>16 ms/tok* on =B=1= decode and
+   *>40 ms* on =B=128= prefill. Simultaneously, =kont_msl_looped_matvec_f32_0ulp=
+   (called for all low-rank =K < 256= LoRA-B / Mixer-B / Entry-B projections)
+   reloaded =A= per thread and performed strided scalar =W= loads, while
+   =kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp= (48x/tok Base, 72x/tok Looped)
+   and =kont_msl_looped_fwht_f32_0ulp= (64--96x/tok) executed integer =/= and
+   =%= inside the butterfly loop without Radix-4 =h=256+512= register fusion.
+4. *=Audit0ULP= =Q2T= Pointer Hoisting & Batch-Invariant Parity*:
+   Hoisting row/scale base pointers outside the =K= loop in
+   =kont_msl_q2t_gemm_0ulp_b4= reduces per-iteration 64-bit address arithmetic
+   while preserving literal =memcmp == 0= parity both across =B=1..2048= and
+   against the pre-Stage VI and pure-AST baselines.
+
+* Decision
+
+Land a strictly zero-conflict Stage VI 27B Metal substrate upgrade reconciled
+cleanly onto the pure-AST promotion (8/8 pure-AST PSOs + deduplicated =Q2T=
+templates) and scoped exclusively to =csrc/backends/metal/shaders_q2t.h=,
+=csrc/backends/metal/metal_q2t.m=, and
+=csrc/backends/metal/shaders_looped_depth.h=:
+
+1. *Fix =8x16= / =16x16= =Q2T= AMX Catastrophic Cancellation + Permanent Non-Pow2 Gate*:
+   - Remove =q2t_u8_to_h4_scaled= and use exact =q2t_u8_to_h4(x) * s= inside
+     =kont_q2t_amx_1sg_impl<BM_TILES>= (backing =kont_msl_q2t_amx_8x16_bk64_1sg=
+     and =kont_msl_q2t_amx_16x16_bk64_1sg=).
+   - Upgrade =kont_metal_verify_q2t_0ulp()= in =metal_q2t.m= to generate
+     non-power-of-2 realistic FP16 scales (=0.023f + 0.007f * (blk % 9)=) so
+     catastrophic-cancellation regressions fail closed in CI forever.
+2. *11 KB Bank-Conflict-Free =64x64= AMX + Pareto Fused =64x32= AMX =Gate+Up+SwiGLU= Prefill*:
+   - Upgrade =kont_msl_q2t_amx_64x64_dirA= to =BK=64= stride-72 bank-conflict-free
+     =sB[64][72]= (=9.0 KB=) + =2.0 KB= =threadgroup half4 lut[256]= + direct
+     interior =simdgroup_store= to =C= + 2-pass =sOut[32][64]= edge fallback
+     (=11.0 KB= total TG SRAM vs =16.0 KB= prior).
+   - Add =kont_msl_q2t_amx_fused_swiglu_64x32_dirA= (=sBg[32][72]= +
+     =sBu[32][72]= = =9.0 KB= + =2.0 KB= =lut[256]=), privately compiled once
+     inside =metal_q2t.m= (=dispatch_once=, =fastMathEnabled=YES=, zero
+     =metal_internal.h= / =metal_runtime.m= ABI edits) and Pareto-dispatched
+     for =FastCommodity= =B in [25..256]= (above =B=256=, 2x =64x64= AMX wins
+     via 2x =A_f16= tile reuse). Verified in =kont_metal_verify_q2t_0ulp()= at
+     =B=65=, unaligned =N=273=, with =0xDEADBEEF= OOB sentinels and fail-closed
+     =Audit0ULP= rejection.
+3. *27B =Looped-Qwen3.8-27B= (=ckpt_200=, =T=3=) & 48L/72L FWHT Optimization*:
+   - Replace single-thread =tid == 0= loops and =mem_device= fences in
+     =kont_msl_looped_ws_prep_0ulp=, =kont_msl_looped_mixer_prep_0ulp=, and
+     =kont_msl_looped_cd_hidden_0ulp= with fixed-width 256-thread deterministic
+     SIMD-tree reductions (0-ULP batch-invariant =B=1 == B=N= =memcmp == 0=,
+     =<= 2.74e-6= vs CPU sequential).
+   - Upgrade =kont_msl_looped_matvec_f32_0ulp= to TG-cached =sA[256]= +
+     =float4= coalesced =W= reads using Metal non-uniform =dispatchThreads=
+     exact active-thread stride (=tgdim.x=), verified 20/20 on unaligned
+     =N in {13,37,100,273}= x =K in {16,17,32,64,255}= with literal
+     =memcmp == 0=.
+   - Add division-free bitmask indexing and Radix-4 =h=256+512= direct-output
+     fusion to =kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp= and
+     =kont_msl_looped_fwht_f32_0ulp= (literal =memcmp == 0=).
+
+* Empirical Verification (Apple M2 Pro, Thermally-Interleaved ABBA against the pre-Stage VI baseline)
+
+Note: Local =/tmp/wt-pr2-converge/.cache/models/looped-qwen38-27b/= was purged
+by macOS reboot prior to this run; all measurements below were taken directly
+on Apple M2 Pro Metal silicon at exact 27B dimensions (=H=5120=, =F=17408=,
+=n_k=16=, =n_v=48=, =d_k=d_v=128=, =V=248320=, =64L= / =96L=) with valid
+ternary codes (=q in {0,1,2}=) and realistic non-power-of-2 FP16 scales, using
+thermally-interleaved ABBA (=A -> B -> B -> A=) GPU hardware timestamps.
+
+| 27B Workload (Apple M2 Pro Metal, ABBA) | Baseline | Stage VI (ADR-0056) | Speedup / Delta | Exactness / Parity |
+|-----------------------------------------+----------------------+---------------------+-----------------+--------------------|
+| =AMX 8x16= (=B=8=, =5120x5120=) | =0.243 ms= (=err=0.8904=) | =0.225 ms= (=err=0.000617=) | *1.08x*, *1,443x* lower err | Non-pow2 FP16 exact |
+| =AMX 16x16= (=B=16=, =5120x5120=) | =0.391 ms= (=err=0.8904=) | =0.367 ms= (=err=0.000617=) | *1.07x*, *1,443x* lower err | Non-pow2 FP16 exact |
+| =FFN Gate+Up+SwiGLU= (=P=128=, =17408x5120=) | =12.256 ms= (2xAMX+SwiGLU) | =10.812 ms= (fused =64x32=) | *1.13x* (*-92 ms* / 64L) | =max_d = 0.00e+00= |
+| =AMX 64x64 GEMM= (=P=128= / =P=512=) | =6.057= / =22.816 ms= | =5.580= / =20.599 ms= | *1.09x* / *1.11x* | =max_d = 0.00e+00= |
+| =Audit0ULP Q2T= 64L (=B=1= / =B=4=) | =108.56= / =337.28 ms= | =106.68= / =331.00 ms= | *1.02x* / *1.02x* (*-6.28 ms*) | Literal =memcmp == 0= |
+| =Looped T=3= =ws_prep= (2x, =B=1= / =B=128=) | =0.8045= / =1.5102 ms= | =0.0258= / =0.0710 ms= | *31.17x* / *21.27x* | =max_d <= 2.38e-6= |
+| =Looped T=3= =mixer_prep= (32x, =B=1= / =B=128=) | =0.4582= / =1.1779 ms= | =0.0168= / =0.0428 ms= | *27.25x* / *27.50x* (*-14.12* / *-36.32 ms*) | =max_d <= 2.38e-6= |
+| =Looped T=3= =cd_hidden= (1x, =B=1= / =B=128=) | =0.4303= / =0.8426 ms= | =0.0159= / =0.0329 ms= | *27.11x* / *25.65x* | =max_d <= 2.74e-6= |
+| =Looped T=3= =LoRA-B 17408x32= (48x, =B=1= / =B=128=) | =0.0494= / =4.0383 ms= | =0.0205= / =0.9431 ms= | *2.41x* / *4.28x* (*-148.57 ms*) | Literal =memcmp == 0= |
+| =GDN-V-Perm-FWHT= (72x, =B=1= / =B=128=) | =0.0149= / =0.1076 ms= | =0.0123= / =0.0417 ms= | *1.21x* / *2.58x* (*-4.75 ms*) | Literal =memcmp == 0= |
+| =FWHT 17408= (96x, =B=1= / =B=128=) | =0.0162= / =0.0999 ms= | =0.0112= / =0.0685 ms= | *1.45x* / *1.46x* (*-3.01 ms*) | Literal =memcmp == 0= |
+| *Total =Looped T=3= Overlay+FWHT (=B=1= / =B=128=)* | *=21.70= / =252.73 ms=* | *=3.54= / =56.40 ms=* | **6.12x (-18.16 ms/tok)** / **4.48x (-196.33 ms)** | 20/20 edge-TG =memcmp == 0= |
+
+* Rejected Hypotheses (Documented for Future Work)
+
+Three plausible hypotheses were benchmarked on M2 Pro silicon and explicitly
+rejected to prevent regressions:
+1. *FP32 =0x4B000000= direct magic unpack in =Audit0ULP= =Q2T=*: stalled Apple8's
+   32-bit ALU pipe compared to 16-bit =ushort4 | 0x6400 - 1025.0h=, regressing
+   =B=4= by =0.83x=. Reverted to 16-bit pipe.
+2. *=uint2= 32-weight stride in =Audit0ULP= =B=4=*: doubled activation stride
+   to 128 B/lane, regressing =B=4= to =0.85x--0.93x=. Reverted to coalesced
+   =uint= stride.
+3. *5-barrier =d128= Gated DeltaNet with all-thread transcendental gates*:
+   evaluating =exp/softplus/sigmoid= across all 256 threads instead of =tid==0=
+   saturated Apple8 SFUs and regressed =B=1= GDN by =0.41x=. Rejected.
+
+* Consequences
+
+- Zero ABI or header changes outside =shaders_q2t.h=, =metal_q2t.m=, and
+  =shaders_looped_depth.h=; strictly disjoint from parallel sibling worktrees.
+- =kont_metal_verify_q2t_0ulp=, =kont_verify_looped_ptq1_0ulp("metal")=,
+  =kont_verify_looped_ptq1_0ulp("cpu")=, and =just verify-portable-c11= all
+  pass cleanly, permanently guarding against non-power-of-2 FP16 cancellation
+  and OOB writes.
