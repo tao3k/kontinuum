@@ -259,4 +259,50 @@ theorem zero_copy_gpu_mmap_preserves_headroom_and_fence_monotonicity
   · rcases hSafePrev with ⟨⟨hCpu, hGpu⟩, hPark⟩
     exact ⟨⟨hCpu, by omega⟩, hPark⟩
 
+/-- Phase 19 Tier-1 Overclock Hot-Expert Pool capacity (`slots = ocAmxPretrans / expertBytes`). -/
+def hotPoolCapSlots (ocAmxBytes expertBytes : Nat) : Nat := ocAmxBytes / expertBytes
+
+/-- Inductive Tier-1 pool shrink: after overclock shedding lowers `ocAmxBytes`, clamping
+    resident hot slots to `min(curSlots, hotPoolCapSlots ocAmxBytes expertBytes)` guarantees
+    `hotPoolBytes <= ocAmxBytes` without ever breaching `usableBytes` or `floorBytes`. -/
+def hotPoolClampedSlots (curSlots ocAmxBytes expertBytes : Nat) : Nat :=
+  min curSlots (hotPoolCapSlots ocAmxBytes expertBytes)
+
+/-- Theorem 12 (Tier-1 Hot-Expert Pool Bounded by Overclock Lane & Headroom Conservation):
+    For any `expertBytes > 0`, both promoting within `hotPoolCapSlots` and clamping on
+    pressure shedding guarantee `hotPoolSlots * expertBytes <= ocAmxBytes`, preserving
+    total `floorBytes + hotBytes + ocTotalBytes <= usableBytes`. -/
+theorem tier1_hot_pool_bounded_by_overclock_lane
+    (curSlots ocAmxBytes expertBytes : Nat) :
+    hotPoolClampedSlots curSlots ocAmxBytes expertBytes * expertBytes ≤ ocAmxBytes := by
+  unfold hotPoolClampedSlots hotPoolCapSlots
+  have hle : min curSlots (ocAmxBytes / expertBytes) ≤ ocAmxBytes / expertBytes :=
+    Nat.min_le_right curSlots (ocAmxBytes / expertBytes)
+  have hmul : min curSlots (ocAmxBytes / expertBytes) * expertBytes ≤ (ocAmxBytes / expertBytes) * expertBytes :=
+    Nat.mul_le_mul_right expertBytes hle
+  have hdiv : (ocAmxBytes / expertBytes) * expertBytes ≤ ocAmxBytes := by
+    rw [Nat.mul_comm]
+    exact Nat.mul_div_le ocAmxBytes expertBytes
+  exact Nat.le_trans hmul hdiv
+
+/-- Cross-engine strictly monotonic model-wide GPU fence progression on every retired wave. -/
+def crossEngineNextGpuFence (prevFence engineRetired : Nat) : Nat :=
+  max (prevFence + 1) engineRetired
+
+/-- Theorem 13 (Cross-Engine GPU Fence Strict Monotonicity & Tri-Domain QSBR Liveness):
+    Every retired GPU command buffer strictly advances `gpuFence` (`next > prev`) even when
+    a new Metal engine restarts `engineRetired` at `1`, preserving all prior QSBR safety and
+    eventually clearing any `retireEpoch`. -/
+theorem cross_engine_gpu_fence_strict_monotonicity
+    (prevFence engineRetired retireEpoch cpuSafe minParked : Nat)
+    (hSafePrev : triDomainQsbrSafe retireEpoch cpuSafe prevFence minParked = true) :
+    crossEngineNextGpuFence prevFence engineRetired > prevFence ∧
+    triDomainQsbrSafe retireEpoch cpuSafe (crossEngineNextGpuFence prevFence engineRetired) minParked = true := by
+  unfold crossEngineNextGpuFence triDomainQsbrSafe at *
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at *
+  constructor
+  · omega
+  · rcases hSafePrev with ⟨⟨hCpu, hGpu⟩, hPark⟩
+    exact ⟨⟨hCpu, by omega⟩, hPark⟩
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

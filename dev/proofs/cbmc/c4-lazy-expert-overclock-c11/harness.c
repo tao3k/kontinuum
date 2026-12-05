@@ -146,11 +146,37 @@ int main(void) {
     assert(st.floor_bytes == 5ULL);
     assert(st.floor_bytes + st.hot_expert_bytes + st.overclock_total_bytes <= st.usable_bytes);
 
-    /* Phase 18: Hardware GPU fence epoch monotonicity (stale epochs NEVER regress QSBR). */
+    /* Phase 18-19: Cross-engine strict GPU fence monotonicity & Tier-1 Hot-Expert Pool conservation. */
     assert(kont_lazy_record_gpu_fence(ctx, 5ULL) == 5ULL);
     assert(kont_lazy_record_gpu_fence(ctx, 3ULL) == 5ULL);
     assert(kont_lazy_record_gpu_fence(ctx, 9ULL) == 9ULL);
-    assert(kont_lazy_overclock_stat_field(ctx, 25u) == 9ULL);
+    /* New engine restarts at retired_epoch=1 -> wave fence strictly advances 9 -> 10! */
+    assert(kont_lazy_record_gpu_fence_wave(ctx, 1ULL) == 10ULL);
+    assert(kont_lazy_overclock_stat_field(ctx, 25u) == 10ULL);
+
+    /* Allocate 8 units to Tier-1 AMX lane (`cap = 8 / 4 = 2` hot-pool slots), record Zipfian hits,
+     * promote 2 hottest slots, then shed Tier-1 to 4 units (`cap = 1`) and prove C4-order shrink! */
+    assert(kont_lazy_load_expert(ctx, 0u, 1u, -1, NULL, 0ULL) == 1);
+    assert(kont_lazy_load_expert(ctx, 0u, 2u, -1, NULL, 0ULL) == 1);
+    assert(kont_lazy_alloc_overclock(ctx, KONT_OC_AMX_PRETRANS, 6ULL) == 1); /* 2 + 6 = 8 -> cap 2 */
+    assert(kont_lazy_record_slot_hits(ctx, 0u, 1u, 10ULL) == 10ULL);
+    assert(kont_lazy_record_slot_hits(ctx, 0u, 2u, 20ULL) == 20ULL);
+    int32_t act = 0; uint32_t pl = 0u, pe = 0u;
+    assert(kont_lazy_hot_pool_sync_step(ctx, &act, &pl, &pe) == 1 && act == 1 && pe == 2u);
+    assert(kont_lazy_hot_pool_sync_step(ctx, &act, &pl, &pe) == 1 && act == 1 && pe == 1u);
+    assert(kont_lazy_hot_pool_sync_step(ctx, &act, &pl, &pe) == 0);
+    kont_lazy_overclock_get_stats(ctx, &st);
+    assert(st.hot_pool_slots == 2u);
+    assert(st.hot_pool_bytes <= st.oc_lane_bytes[KONT_OC_AMX_PRETRANS]);
+    /* Shed 4 units from Tier-1 AMX (8 -> 4 -> cap=1) -> MUST evict higher C4 rank e2 (rank 20) before e1 (rank 10)! */
+    assert(kont_lazy_shed_overclock(ctx, 4ULL) == 4ULL);
+    assert(kont_lazy_hot_pool_sync_step(ctx, &act, &pl, &pe) == 1 && act == -1 && pe == 2u);
+    assert(kont_lazy_hot_pool_sync_step(ctx, &act, &pl, &pe) == 0);
+    kont_lazy_overclock_get_stats(ctx, &st);
+    assert(st.hot_pool_slots == 1u);
+    assert(st.hot_pool_bytes <= st.oc_lane_bytes[KONT_OC_AMX_PRETRANS]);
+    assert(kont_lazy_slot_in_hot_pool(ctx, 0u, 1u) == 1u);
+    assert(kont_lazy_slot_in_hot_pool(ctx, 0u, 2u) == 0u);
 
     kont_lazy_overclock_destroy(ctx);
     return 0;

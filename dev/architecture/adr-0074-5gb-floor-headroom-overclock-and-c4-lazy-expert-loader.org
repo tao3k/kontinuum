@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 11/11 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 13/13 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=11/11= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=13/13= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -173,6 +173,8 @@ orthogonal formal engines:
      9. =rolling_window_floor_dominance=
      10. =three_segment_reclaim_full_coverage=
      11. =zero_copy_gpu_mmap_preserves_headroom_and_fence_monotonicity=
+     12. =tier1_hot_pool_bounded_by_overclock_lane=
+     13. =cross_engine_gpu_fence_strict_monotonicity=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -191,7 +193,10 @@ orthogonal formal engines:
     zero-sync Metal GPU wave retirement + hardware =gpu_fence_epoch= publisher
     wired directly from [[file:../../csrc/backends/metal/metal_ticket.m][metal_ticket.m]]
     and zero-copy offset-bound [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]] /
-    [[file:../../csrc/backends/metal/metal_mla_moe.m][metal_mla_moe.m]])
+    [[file:../../csrc/backends/metal/metal_mla_moe.m][metal_mla_moe.m]], plus
+    Phase 19 Tier-1 Overclock Zipfian Hot-Expert Contiguous Slab Pool driven
+    directly by =oc_amx_pretrans_bytes= with =memcmp == 0= 0-ULP verification
+    and cross-engine strictly monotonic hardware GPU fence advancement)
   - FFI bindings in [[file:../../csrc/ffi-engine.ss][csrc/ffi-engine.ss]]
 - *Scheme Prototype-Object C4 Residency, Governor & Headroom Overclocking Engine*:
   - [[file:../../profiles/inference/headroom-overclock.ss][profiles/inference/headroom-overclock.ss]] (100% hardware-blind, model-blind,

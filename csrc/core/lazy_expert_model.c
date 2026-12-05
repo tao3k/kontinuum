@@ -19,6 +19,7 @@
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 
@@ -186,8 +187,33 @@ uint64_t kont_model_physical_floor_field(const kont_model_t *m,
     }
 }
 
+static void hot_pool_free_slab_idx(kont_model_t *m, uint64_t idx) {
+    if (!m || !m->lazy_hot_pool_slabs) return;
+    void *p = m->lazy_hot_pool_slabs[idx];
+    if (!p) return;
+    const uint64_t len = m->lazy_hot_pool_slab_lens ? m->lazy_hot_pool_slab_lens[idx] : 0ULL;
+#if defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+    if (len >= 4096ULL) (void)madvise(p, (size_t)len, MADV_FREE_REUSABLE);
+#elif defined(__unix__) && defined(MADV_DONTNEED)
+    if (len >= 4096ULL) (void)madvise(p, (size_t)len, MADV_DONTNEED);
+#else
+    (void)len;
+#endif
+    free(p);
+    m->lazy_hot_pool_slabs[idx] = NULL;
+    if (m->lazy_hot_pool_slab_lens) m->lazy_hot_pool_slab_lens[idx] = 0ULL;
+}
+
 void kont_model_detach_lazy_overclock(kont_model_t *m) {
     if (!m) return;
+    if (m->lazy_oc && m->lazy_hot_pool_slabs) {
+        const uint64_t total = (uint64_t)m->lazy_oc->n_layers * (uint64_t)m->lazy_oc->n_experts;
+        for (uint64_t i = 0ULL; i < total; ++i) hot_pool_free_slab_idx(m, i);
+    }
+    free(m->lazy_hot_pool_slabs);
+    free(m->lazy_hot_pool_slab_lens);
+    m->lazy_hot_pool_slabs     = NULL;
+    m->lazy_hot_pool_slab_lens = NULL;
     if (m->lazy_oc) {
         kont_lazy_overclock_destroy(m->lazy_oc);
         m->lazy_oc = NULL;
@@ -228,7 +254,12 @@ int32_t kont_model_attach_lazy_overclock(kont_model_t *m,
     const uint64_t total = (uint64_t)m->n_layers * (uint64_t)n_slots;
     kont_lazy_expert_extents_t *exts =
         (kont_lazy_expert_extents_t *)calloc((size_t)total, sizeof(kont_lazy_expert_extents_t));
-    if (!exts) {
+    void **slabs = (void **)calloc((size_t)total, sizeof(void *));
+    uint64_t *slab_lens = (uint64_t *)calloc((size_t)total, sizeof(uint64_t));
+    if (!exts || !slabs || !slab_lens) {
+        free(exts);
+        free(slabs);
+        free(slab_lens);
         kont_lazy_overclock_destroy(ctx);
         return -1;
     }
@@ -263,9 +294,11 @@ int32_t kont_model_attach_lazy_overclock(kont_model_t *m,
         fd = open(m->source_path, O_RDONLY);
     }
 #endif
-    m->lazy_oc             = ctx;
-    m->lazy_expert_extents = exts;
-    m->lazy_expert_span    = slot_bytes;
+    m->lazy_oc                 = ctx;
+    m->lazy_expert_extents     = exts;
+    m->lazy_hot_pool_slabs     = slabs;
+    m->lazy_hot_pool_slab_lens = slab_lens;
+    m->lazy_expert_span        = slot_bytes;
     m->lazy_mmap_fd        = fd;
     m->lazy_mmap_fd_open   = (fd >= 0) ? 1u : 0u;
     if (m->gpu_zero_copy_moe_bytes > 0ULL || m->gpu_copied_moe_bytes > 0ULL) {
@@ -352,7 +385,15 @@ uint64_t kont_model_lazy_advance_epoch(kont_model_t *m) {
 
 int64_t kont_model_lazy_begin_drain_c4_packed(kont_model_t *m, int32_t emergency_crit) {
     if (!m || !m->lazy_oc) return -1LL;
-    return kont_lazy_begin_drain_c4_packed(m->lazy_oc, emergency_crit);
+    const int64_t packed = kont_lazy_begin_drain_c4_packed(m->lazy_oc, emergency_crit);
+    if (packed >= 0LL) {
+        const uint32_t l = (uint32_t)((uint64_t)packed >> 32u);
+        const uint32_t e = (uint32_t)((uint64_t)packed & 0xFFFFFFFFULL);
+        const uint64_t idx = (uint64_t)l * (uint64_t)m->lazy_oc->n_experts + (uint64_t)e;
+        hot_pool_free_slab_idx(m, idx);
+        (void)kont_lazy_hot_pool_evict_slot(m->lazy_oc, l, e);
+    }
+    return packed;
 }
 
 int32_t kont_model_lazy_complete_drain_qsbr(kont_model_t *m,
@@ -436,6 +477,7 @@ void kont_model_lazy_wave_enter(kont_model_t *m, uint32_t layer,
     if (!m || !m->lazy_oc || !expert_ids || n_ids == 0u) return;
     for (uint32_t i = 0u; i < n_ids; ++i) {
         const uint32_t e = expert_ids[i];
+        (void)kont_lazy_record_slot_hits(m->lazy_oc, layer, e, 1ULL);
         if (kont_model_lazy_load_expert(m, layer, e) == 1) {
             (void)kont_model_lazy_pin_expert(m, layer, e);
         }
@@ -469,7 +511,7 @@ void kont_model_lazy_gpu_wave_retire(kont_model_t *m,
                                      uint32_t counts_stride,
                                      uint32_t ls, uint32_t le) {
     if (!m || !m->lazy_oc) return;
-    (void)kont_lazy_record_gpu_fence(m->lazy_oc, retired_epoch);
+    (void)kont_lazy_record_gpu_fence_wave(m->lazy_oc, retired_epoch);
     KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->gpu_wave_retires, 1ULL, memory_order_relaxed);
     if (!layer_counts || n_layers == 0u || n_experts == 0u || counts_stride < n_experts) return;
     if (le == 0u || le > n_layers) le = n_layers;
@@ -478,8 +520,87 @@ void kont_model_lazy_gpu_wave_retire(kont_model_t *m,
         const uint32_t *row = layer_counts + (size_t)l * (size_t)counts_stride;
         for (uint32_t e = 0u; e < n_experts; ++e) {
             if (row[e] > 0u) {
+                (void)kont_lazy_record_slot_hits(m->lazy_oc, l, e, (uint64_t)row[e]);
                 (void)kont_model_lazy_load_expert(m, l, e);
             }
         }
     }
+}
+
+uint64_t kont_model_lazy_slot_hits(const kont_model_t *m, uint32_t layer, uint32_t expert) {
+    if (!m || !m->lazy_oc) return 0ULL;
+    return kont_lazy_slot_hits(m->lazy_oc, layer, expert);
+}
+
+uint32_t kont_model_lazy_slot_in_hot_pool(const kont_model_t *m, uint32_t layer, uint32_t expert) {
+    if (!m || !m->lazy_oc) return 0u;
+    return kont_lazy_slot_in_hot_pool(m->lazy_oc, layer, expert);
+}
+
+int32_t kont_model_lazy_sync_hot_pool(kont_model_t *m) {
+    if (!m || !m->lazy_oc) return 0;
+    int32_t total_actions = 0;
+    int32_t act = 0;
+    uint32_t l = 0u, e = 0u;
+    while (kont_lazy_hot_pool_sync_step(m->lazy_oc, &act, &l, &e) == 1) {
+        const uint64_t idx = (uint64_t)l * (uint64_t)m->lazy_oc->n_experts + (uint64_t)e;
+        if (act < 0) {
+            hot_pool_free_slab_idx(m, idx);
+        } else if (act > 0 && m->lazy_hot_pool_slabs && m->mmap_base && m->mmap_size > 0u) {
+            const kont_lazy_expert_extents_t *ext = model_slot_extents(m, l, e);
+            if (ext && kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) {
+                uint64_t sum = 0ULL;
+                for (uint32_t s = 0u; s < ext->count; ++s) sum += ext->len[s];
+                if (sum > 0ULL && !m->lazy_hot_pool_slabs[idx]) {
+                    void *buf = NULL;
+                    size_t align = 16384u;
+#if defined(__unix__) || defined(__APPLE__)
+                    long ps = sysconf(_SC_PAGESIZE);
+                    if (ps >= 4096L) align = (size_t)ps;
+#endif
+                    if (posix_memalign(&buf, align, (size_t)sum) == 0 && buf != NULL) {
+                        uint8_t *dst = (uint8_t *)buf;
+                        uint64_t cur = 0ULL;
+                        for (uint32_t s = 0u; s < ext->count; ++s) {
+                            memcpy(dst + cur, (const uint8_t *)m->mmap_base + ext->off[s], (size_t)ext->len[s]);
+                            cur += ext->len[s];
+                        }
+                        m->lazy_hot_pool_slabs[idx]     = buf;
+                        m->lazy_hot_pool_slab_lens[idx] = sum;
+                    }
+                }
+            }
+        }
+        total_actions++;
+    }
+    return total_actions;
+}
+
+int32_t kont_model_lazy_hot_pool_verify_0ulp(const kont_model_t *m) {
+    if (!m || !m->lazy_oc) return 0;
+    kont_lazy_overclock_stats_t st;
+    kont_lazy_overclock_get_stats(m->lazy_oc, &st);
+    if (st.hot_pool_bytes > st.oc_lane_bytes[KONT_OC_AMX_PRETRANS]) return 0;
+    const uint64_t total = (uint64_t)m->lazy_oc->n_layers * (uint64_t)m->lazy_oc->n_experts;
+    uint32_t checked = 0u;
+    for (uint64_t i = 0ULL; i < total; ++i) {
+        if (m->lazy_oc->hot_pool_flags[i] == 0u) continue;
+        checked++;
+        if (m->mmap_base && m->mmap_size > 0u && m->lazy_hot_pool_slabs && m->lazy_hot_pool_slabs[i]) {
+            const uint32_t l = (uint32_t)(i / m->lazy_oc->n_experts);
+            const uint32_t e = (uint32_t)(i % m->lazy_oc->n_experts);
+            const kont_lazy_expert_extents_t *ext = model_slot_extents(m, l, e);
+            if (!ext || !kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) return 0;
+            const uint8_t *slab = (const uint8_t *)m->lazy_hot_pool_slabs[i];
+            uint64_t cur = 0ULL;
+            for (uint32_t s = 0u; s < ext->count; ++s) {
+                if (cur + ext->len[s] > m->lazy_hot_pool_slab_lens[i]) return 0;
+                if (memcmp(slab + cur, (const uint8_t *)m->mmap_base + ext->off[s], (size_t)ext->len[s]) != 0) {
+                    return 0;
+                }
+                cur += ext->len[s];
+            }
+        }
+    }
+    return (checked == st.hot_pool_slots) ? 1 : 0;
 }

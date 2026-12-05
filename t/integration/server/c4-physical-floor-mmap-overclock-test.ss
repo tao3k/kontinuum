@@ -402,4 +402,69 @@
               (lambda ()
                 (c-kont-model-destroy model)
                 (when (file-exists? gpath) (delete-file gpath))
+                (when (file-exists? tdir) (delete-directory tdir))))))))
+
+    (test-case "Phase 19: Tier-1 Hot-Expert Contiguous Pool Actuator, C4 Pressure Shrink & Cross-Engine Strict GPU Fence"
+      (when (= (c-kont-backend-available "metal") 1)
+        (let* ((tdir  (path-expand (string-append "kont-p19-hotpool-" (number->string (getpid))) "/tmp"))
+               (gpath (path-expand "moe-hotpool.gguf" tdir)))
+          (create-directory* tdir)
+          (%write-multi-mb-zero-copy-moe-gguf! gpath)
+          (let ((model (c-kont-model-load gpath "gguf" "auto" 16)))
+            (check (not (not model)) => #t)
+            (dynamic-wind
+              void
+              (lambda ()
+                ;; Tight 32 MiB usable budget so Tier-1 AMX lane holds a bounded number of 768 KiB hot slabs
+                (let* ((usable (* 32 1048576))
+                       (gov    (make-model-headroom-governor-proto model LeafE3Stratum. usable 0 1 1)))
+                  (dynamic-wind
+                    void
+                    (lambda ()
+                      ;; 1. Live Metal waves automatically accumulate real GPU routing hit counts!
+                      (let* ((mtl-hot (%run-trace "metal" model 3 1))
+                             (mtl-b4  (%run-b4-fnv64 "metal" model 3 1))
+                             (hits-sum (+ (.call gov .slot-hits 'floor-e0)
+                                          (.call gov .slot-hits 'parent-e1)
+                                          (.call gov .slot-hits 'child-e2)
+                                          (.call gov .slot-hits 'leaf-e3))))
+                        (check (> hits-sum 0) => #t)
+                        ;; 2. Closed-loop `.reconcile-pressure!` scales Tier-1 UP AND promotes contiguous slabs!
+                        (let* ((r-up   (.call gov .reconcile-pressure! 999999 #f))
+                               (tel-up (.call gov .telemetry)))
+                          (check (hash-get r-up "action") => 'overclock-scaled-up)
+                          (check (> (hash-get r-up "hot_pool_slots") 0) => #t)
+                          (check (> (hash-get tel-up "hot_pool_promotions") 0) => #t)
+                          (check (<= (hash-get tel-up "hot_pool_bytes")
+                                     (hash-get tel-up "oc_amx_pretrans_bytes")) => #t)
+                          ;; Bit-exact 0-ULP `memcmp == 0` audit of every promoted contiguous slab vs source mmap!
+                          (check (.call gov .verify-hot-pool-0ulp) => #t)
+                          ;; 3. Shed Tier-1 AMX overclock all the way down -> `.sync-overclock-actuators!`
+                          ;;    evicts contiguous hot slabs in strict C4 order & preserves `pool <= oc_amx`!
+                          (let ((oc-tot (hash-get tel-up "overclock_total_bytes")))
+                            (check (> (.call gov .shed-overclock! oc-tot) 0) => #t)
+                            (check (> (.call gov .sync-overclock-actuators!) 0) => #t)
+                            (let ((tel-sh (.call gov .telemetry)))
+                              (check (hash-get tel-sh "oc_amx_pretrans_bytes") => 0)
+                              (check (hash-get tel-sh "hot_pool_slots") => 0)
+                              (check (hash-get tel-sh "hot_pool_bytes") => 0)
+                              (check (> (hash-get tel-sh "hot_pool_evictions") 0) => #t)
+                              (check (.call gov .verify-hot-pool-0ulp) => #t)))
+                          ;; 4. Cross-engine strict GPU fence monotonicity: a brand-new 2nd Metal engine
+                          ;;    submitting step 1 (`submit_epoch = 1`) MUST strictly advance `gpu_fence_epoch`!
+                          (let ((ep-before (hash-get (.call gov .telemetry) "gpu_fence_epoch")))
+                            (check (> ep-before 1) => #t)
+                            (%run-trace "metal" model 1 1)
+                            (let ((ep-after (hash-get (.call gov .telemetry) "gpu_fence_epoch")))
+                              (check ep-after => (+ ep-before 1))))
+                          ;; 5. Live Metal `B=1 == B=4` 0-ULP parity across promotion, shrink & engine restart!
+                          (let ((mtl-rel    (%run-trace "metal" model 3 1))
+                                (mtl-rel-b4 (%run-b4-fnv64 "metal" model 3 1)))
+                            (check mtl-rel => mtl-hot)
+                            (check mtl-rel-b4 => mtl-b4)
+                            (check (cdr (car (reverse mtl-rel))) => mtl-b4)))))
+                    (lambda () (.call gov .destroy!)))))
+              (lambda ()
+                (c-kont-model-destroy model)
+                (when (file-exists? gpath) (delete-file gpath))
                 (when (file-exists? tdir) (delete-directory tdir))))))))))

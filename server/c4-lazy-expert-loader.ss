@@ -370,6 +370,28 @@
     (:- (c-kont-model-lazy-resident-mmap-bytes (c4-lazy-handle-model h)) :integer)
     0))
 
+(def (c4-lazy-handle-slot-hits (h : c4-lazy-handle) (id : :symbol)) => :integer
+  (let ((sp (%lookup-spec h id)))
+    (if (c4-lazy-handle-model h)
+      (:- (c-kont-model-lazy-slot-hits (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :integer)
+      0)))
+
+(def (c4-lazy-handle-in-hot-pool? (h : c4-lazy-handle) (id : :symbol)) => :boolean
+  (let ((sp (%lookup-spec h id)))
+    (and (c4-lazy-handle-model h)
+         (fx= (:- (c-kont-model-lazy-slot-in-hot-pool (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :fixnum)
+              1))))
+
+(def (c4-lazy-handle-sync-hot-pool! (h : c4-lazy-handle)) => :fixnum
+  (if (c4-lazy-handle-model h)
+    (:- (c-kont-model-lazy-sync-hot-pool (c4-lazy-handle-model h)) :fixnum)
+    0))
+
+(def (c4-lazy-handle-verify-hot-pool-0ulp? (h : c4-lazy-handle)) => :boolean
+  (if (c4-lazy-handle-model h)
+    (fx= (:- (c-kont-model-lazy-hot-pool-verify-0ulp (c4-lazy-handle-model h)) :fixnum) 1)
+    #t))
+
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)
               (if (c4-lazy-handle-model h)
@@ -389,7 +411,9 @@
           ("oc_shed_bytes"         (sf 22)) ("advised_dontneed_bytes" (sf 23))
           ("reclaimable_mmap_bytes" (sf 24)) ("gpu_fence_epoch"      (sf 25))
           ("gpu_zero_copy_moe_bytes" (sf 26)) ("gpu_copied_moe_bytes" (sf 27))
-          ("gpu_wave_retires"      (sf 28)))))
+          ("gpu_wave_retires"      (sf 28)) ("hot_pool_slots"        (sf 29))
+          ("hot_pool_bytes"        (sf 30)) ("hot_pool_promotions"   (sf 31))
+          ("hot_pool_evictions"    (sf 32)) ("hot_pool_cap_slots"    (sf 33)))))
 
 (def (c4-lazy-handle-actuator-plan (h : c4-lazy-handle)
                                    (per-expert-bytes : :integer := 4194304)
@@ -495,9 +519,13 @@
   .mmap-offset:         (lambda (id) (c4-lazy-handle-mmap-offset (.@ self handle) id))
   .segment-count:       (lambda (id) (c4-lazy-handle-segment-count (.@ self handle) id))
   .segment-offset:      (lambda (id seg) (c4-lazy-handle-segment-offset (.@ self handle) id seg))
-  .segment-len:         (lambda (id seg) (c4-lazy-handle-segment-len (.@ self handle) id seg))
-  .resident-mmap-bytes: (lambda () (c4-lazy-handle-resident-mmap-bytes (.@ self handle)))
-  .telemetry:           (lambda () (c4-lazy-handle-telemetry (.@ self handle)))
+  .segment-len:              (lambda (id seg) (c4-lazy-handle-segment-len (.@ self handle) id seg))
+  .resident-mmap-bytes:      (lambda () (c4-lazy-handle-resident-mmap-bytes (.@ self handle)))
+  .slot-hits:                (lambda (id) (c4-lazy-handle-slot-hits (.@ self handle) id))
+  .hot-pool-resident?:       (lambda (id) (c4-lazy-handle-in-hot-pool? (.@ self handle) id))
+  .sync-overclock-actuators!: (lambda () (c4-lazy-handle-sync-hot-pool! (.@ self handle)))
+  .verify-hot-pool-0ulp:     (lambda () (c4-lazy-handle-verify-hot-pool-0ulp? (.@ self handle)))
+  .telemetry:                (lambda () (c4-lazy-handle-telemetry (.@ self handle)))
   .actuator-plan:    (lambda (per-exp-bytes kv-slab-bytes)
                        (c4-lazy-handle-actuator-plan (.@ self handle) per-exp-bytes kv-slab-bytes))
   .destroy!:         (lambda () (c4-lazy-handle-destroy! (.@ self handle))))
@@ -565,14 +593,18 @@
               shares)
             (when (> added 0)
               (set! action 'overclock-scaled-up)))))
-        (let* ((t-end (c4-lazy-handle-telemetry h))
-               (u-end (+ (hash-get t-end "floor_bytes")
-                         (hash-get t-end "hot_expert_bytes")
-                         (hash-get t-end "overclock_total_bytes"))))
+        (let* ((sync-n (c4-lazy-handle-sync-hot-pool! h))
+               (t-end  (c4-lazy-handle-telemetry h))
+               (u-end  (+ (hash-get t-end "floor_bytes")
+                          (hash-get t-end "hot_expert_bytes")
+                          (hash-get t-end "overclock_total_bytes"))))
           (hash ("action"                  action)
                 ("os_mincore_bytes"        (c4-lazy-handle-resident-mmap-bytes h))
                 ("gpu_fence_epoch"         (hash-get t-end "gpu_fence_epoch"))
                 ("gpu_zero_copy_moe_bytes" (hash-get t-end "gpu_zero_copy_moe_bytes"))
+                ("hot_pool_sync_actions"   sync-n)
+                ("hot_pool_slots"          (hash-get t-end "hot_pool_slots"))
+                ("hot_pool_bytes"          (hash-get t-end "hot_pool_bytes"))
                 ("overclock_added_bytes"   added)
                 ("shed_bytes"              shed)
                 ("drained_ids"             (reverse drained))
@@ -585,11 +617,10 @@
                              (usable-bytes : :integer)
                              (floor-bytes : :integer)
                              (cooldown-epochs : :fixnum))
-  (.mix (.o stratum: stratum-proto
-            handle: (c4-lazy-handle-create
-                      stratum-proto n-layers n-experts expert-bytes
-                      usable-bytes floor-bytes cooldown-epochs))
-        LazyExporterProto.))
+  (let ((h (c4-lazy-handle-create
+             stratum-proto n-layers n-experts expert-bytes
+             usable-bytes floor-bytes cooldown-epochs)))
+    (.mix (.o stratum: stratum-proto handle: h) LazyExporterProto.)))
 
 (def (make-model-lazy-loader-proto model
                                    stratum-proto
@@ -597,11 +628,10 @@
                                    (rolling-window-layers : :fixnum := 0)
                                    (active-batch-cap : :fixnum := 1)
                                    (cooldown-epochs : :fixnum := 2))
-  (.mix (.o stratum: stratum-proto
-            handle: (c4-model-lazy-attach-stratum!
-                      model stratum-proto usable-bytes
-                      rolling-window-layers active-batch-cap cooldown-epochs))
-        LazyExporterProto.))
+  (let ((h (c4-model-lazy-attach-stratum!
+             model stratum-proto usable-bytes
+             rolling-window-layers active-batch-cap cooldown-epochs)))
+    (.mix (.o stratum: stratum-proto handle: h) LazyExporterProto.)))
 
 (def (make-model-headroom-governor-proto model
                                          stratum-proto
@@ -609,8 +639,7 @@
                                          (rolling-window-layers : :fixnum := 0)
                                          (active-batch-cap : :fixnum := 1)
                                          (cooldown-epochs : :fixnum := 2))
-  (.mix (.o stratum: stratum-proto
-            handle: (c4-model-lazy-attach-stratum!
-                      model stratum-proto usable-bytes
-                      rolling-window-layers active-batch-cap cooldown-epochs))
-        HeadroomGovernorProto.))
+  (let ((h (c4-model-lazy-attach-stratum!
+             model stratum-proto usable-bytes
+             rolling-window-layers active-batch-cap cooldown-epochs)))
+    (.mix (.o stratum: stratum-proto handle: h) HeadroomGovernorProto.)))

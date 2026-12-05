@@ -372,7 +372,12 @@
     (c-kont-model-lazy-expert-segment-count (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_expert_segment_count")
     (c-kont-model-lazy-expert-segment-offset (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_offset")
     (c-kont-model-lazy-expert-segment-len (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_len")
-    (c-kont-model-lazy-resident-mmap-bytes (kont_model_t*) unsigned-int64 "kont_model_lazy_resident_mmap_bytes")))
+    (c-kont-model-lazy-resident-mmap-bytes (kont_model_t*) unsigned-int64 "kont_model_lazy_resident_mmap_bytes")
+    ;; Phase 19: Tier-1 Overclock Hot-Expert Contiguous Pool & Zipfian Routing Telemetry
+    (c-kont-model-lazy-slot-hits         (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_slot_hits")
+    (c-kont-model-lazy-slot-in-hot-pool  (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_slot_in_hot_pool")
+    (c-kont-model-lazy-sync-hot-pool     (kont_model_t*) int32 "kont_model_lazy_sync_hot_pool")
+    (c-kont-model-lazy-hot-pool-verify-0ulp (kont_model_t*) int32 "kont_model_lazy_hot_pool_verify_0ulp")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

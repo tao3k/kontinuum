@@ -161,6 +161,11 @@ typedef struct {
     uint64_t gpu_zero_copy_moe_bytes;
     uint64_t gpu_copied_moe_bytes;
     uint64_t gpu_wave_retires;
+    uint32_t hot_pool_slots;
+    uint32_t hot_pool_cap_slots;
+    uint64_t hot_pool_bytes;
+    uint64_t hot_pool_promotions;
+    uint64_t hot_pool_evictions;
 } kont_lazy_overclock_stats_t;
 
 typedef struct kont_lazy_overclock {
@@ -172,6 +177,8 @@ typedef struct kont_lazy_overclock {
     uint64_t          headroom_cap_bytes;
     uint64_t          cooldown_epochs;
     KONT_ATOMIC(uint64_t) *entries;         /* [n_layers * n_experts] packed atomic residency words */
+    KONT_ATOMIC(uint64_t) *hit_counts;      /* [n_layers * n_experts] live CPU+GPU routing hit histogram */
+    uint8_t               *hot_pool_flags;  /* [n_layers * n_experts] 1 iff resident in Tier-1 AMX hot pool */
     KONT_ATOMIC(uint64_t)  hot_expert_bytes;
     KONT_ATOMIC(uint64_t)  oc_lane_bytes[KONT_OC_LANE_COUNT];
     KONT_ATOMIC(uint32_t)  hot_slots;
@@ -194,6 +201,10 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t)  gpu_zero_copy_moe_bytes;
     KONT_ATOMIC(uint64_t)  gpu_copied_moe_bytes;
     KONT_ATOMIC(uint64_t)  gpu_wave_retires;
+    KONT_ATOMIC(uint32_t)  hot_pool_slots;
+    KONT_ATOMIC(uint64_t)  hot_pool_bytes;
+    KONT_ATOMIC(uint64_t)  hot_pool_promotions;
+    KONT_ATOMIC(uint64_t)  hot_pool_evictions;
 } kont_lazy_overclock_t;
 
 kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
@@ -206,6 +217,19 @@ void kont_lazy_overclock_destroy(kont_lazy_overclock_t *ctx);
 
 /* Advance hardware GPU fence epoch monotonically (never regresses on out-of-order reports). */
 uint64_t kont_lazy_record_gpu_fence(kont_lazy_overclock_t *ctx, uint64_t retired_epoch);
+
+/* Cross-engine strictly monotonic hardware GPU wave fence (`max(prev + 1, retired_epoch)`). */
+uint64_t kont_lazy_record_gpu_fence_wave(kont_lazy_overclock_t *ctx, uint64_t retired_epoch);
+
+/* Phase 19 Tier-1 Overclock Hot-Expert Pool: hit recording & C4-ordered capacity sync. */
+uint64_t kont_lazy_record_slot_hits(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert, uint64_t delta);
+uint64_t kont_lazy_slot_hits(const kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert);
+uint32_t kont_lazy_slot_in_hot_pool(const kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert);
+int32_t  kont_lazy_hot_pool_sync_step(kont_lazy_overclock_t *ctx,
+                                      int32_t *action_out,
+                                      uint32_t *layer_out,
+                                      uint32_t *expert_out);
+int32_t  kont_lazy_hot_pool_evict_slot(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert);
 
 /* Advance monotonic wave epoch clock and return the new 40-bit epoch. */
 uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx);
@@ -380,6 +404,10 @@ void     kont_model_lazy_gpu_wave_retire(struct kont_model *m,
                                          uint32_t n_layers, uint32_t n_experts,
                                          uint32_t counts_stride,
                                          uint32_t ls, uint32_t le);
+uint64_t kont_model_lazy_slot_hits(const struct kont_model *m, uint32_t layer, uint32_t expert);
+uint32_t kont_model_lazy_slot_in_hot_pool(const struct kont_model *m, uint32_t layer, uint32_t expert);
+int32_t  kont_model_lazy_sync_hot_pool(struct kont_model *m);
+int32_t  kont_model_lazy_hot_pool_verify_0ulp(const struct kont_model *m);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

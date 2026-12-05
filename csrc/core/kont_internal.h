@@ -383,6 +383,8 @@ struct kont_model {
     struct kont_moe_strata_cache *moe_strata; /* Optional Stage XVIII-2 Lookahead 3-Tier MoE Strata Cache */
     struct kont_lazy_overclock   *lazy_oc;    /* Optional ADR-0074 Physical-mmap C4 Lazy Expert Loader */
     void     *lazy_expert_extents;            /* [n_layers * n_slots] kont_lazy_expert_extents_t (gate/up/down) */
+    void    **lazy_hot_pool_slabs;            /* Phase 19: [n_layers * n_slots] 16KiB-aligned contiguous Tier-1 slabs */
+    uint64_t *lazy_hot_pool_slab_lens;        /* Phase 19: [n_layers * n_slots] byte len of each Tier-1 slab */
     uint64_t  lazy_expert_span;
     uint64_t  gpu_zero_copy_moe_bytes;        /* Phase 18: verified zero-copy Metal mmap MoE bytes */
     uint64_t  gpu_copied_moe_bytes;           /* Phase 18: fallback copied Metal MoE bytes (0 on zero-copy mmap) */
