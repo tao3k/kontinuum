@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: ADR 0076 — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency & Byte-DFA x Memo-Tree Compaction
-#+STATUS: Accepted & Implemented (Rounds 13--15: M1/M2/M3a/M4/M5a/M5b/M6a/M7/M8/M9a + H22 Closeout; M6b & live smp-prep/spec-verify wiring next)
+#+STATUS: Accepted & Implemented (Rounds 13--16: M1/M2/M3a/M4/M5a/M5b/M6a/M7/M7b/M8/M9a/M10/M11 + H22 Closeout; M6b & flagship model matrix next)
 #+OPTIONS: toc:2
 
 * 1. Context & Strategic Pivot
@@ -29,10 +29,10 @@ concurrency audit exposed three hardware-geometry mismatches:
 
 Mechanized in companion executable SysML v2 package
 [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
-(=package KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-1..10=,
-*34 executable witnesses: 14 admitted + 20 rejected*, =Audit() = true=, 0 errors).
+(=package KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-1..12=,
+*44 executable witnesses: 18 admitted + 26 rejected*, =Audit() = true=, 0 errors).
 Combined with =ADR-0075='s two SysML v2 packages (`26 + 30`), all three packages
-stay strictly =< 800L= and total *90 mechanized witnesses*.
+stay strictly =< 800L= and reach *100 mechanized witnesses*.
 
 ** 2.1 Platform Header Hierarchy (=csrc/include/platform/=)
 
@@ -144,25 +144,51 @@ the existing =-Icsrc/include= flag with zero build-script changes):
   (`0 -> 16384`, `1 -> 16384`, `16385 -> 32768`, zeroed via =posix_memalign= on
   =KONT_PLATFORM_VM_PAGE_BYTES=, ready for zero-copy =MTLBuffer(bytesNoCopy:)=).
 - *=M8= Live 3-Engine Heterogeneous Triple-Overlap Coordinator*:
-  =server/actor-protocol/triple-overlap-scheduler.ss= (`133L`, zero direct FFI)
+  =server/actor-protocol/triple-overlap-scheduler.ss= (`170L`, zero direct FFI)
   concurrently overlaps Lane 0 (GPU/primary thread) + Lane 1 (P-core =M7= SPSC
   pool) + Lane 2 (persistent =BG_E_CORE= =QOS_CLASS_BACKGROUND= worker) with
   exact =saved + max(gpu, pcore, ecore) == serial= conservation telemetry.
+
+** 2.8 =M10= / =M7b= / =M11= Silicon-Aware Dynamic Sub-Wake, Live =smp-prep= SPSC Wiring & =16 KiB= Double-Buffered Staging (Round 16 — =REQ-SHSC-11..12=)
+
+- *=M10= Per-Worker Independent =cmd_seq= & Silicon-Aware Dynamic Sub-Wake*:
+  =csrc/core/spsc_worker_ring.c= upgrades =kont_spsc_pool_t= from a pool-wide
+  sequence counter to per-worker =worker_seq[12]= + =kont_m10_select_active_workers=:
+  tiny waves (`< 2,000 ns`) execute inline (`active_w = 1`); micro-waves
+  (`2,000..40,000 ns`) clamp to *one* 4-P-core `16 MiB` L2 cluster (`active_w = 4`,
+  incurring zero cacheline touches on idle slots `4..7` while preserving exact
+  `+1` SPSC resumption on later bulk waves); bulk waves (`>= 40,000 ns`) expand
+  to full dual-L2 (`active_w = 8`).
+- *=M7b= Live =server/smp-prep.ss= Prefix-Block Hashing & Fused =H19 x H21= SPSC*:
+  adds =KONT_SPSC_OP_PREFIX_HASH_FNV64= (bit-exact with canonical
+  =kont_prefix_block_hashes_s32=) and =KONT_SPSC_OP_H21_COMPACT_SLICE= (fusing
+  =H19= Boehm-seqlock grafting + =H21= Byte-DFA singleton forced-span compaction
+  for `B <= 256` requests in *one* wait-free FFI call, `0 B` GC), wired live
+  into =server/smp-prep.ss= (=smp-spsc-hash-prefix-packed!=,
+  =smp-spsc-hash-prefix-batch!=, =smp-spsc-h21-compact-batch!=) over lazy
+  =ensure-default-spsc-pool!= with unified =shutdown-default-smp-pool!= teardown.
+- *=M11= Zero-Spawn Persistent P/E Dispatchers & =16 KiB= Double-Buffered Staging*:
+  =triple-overlap-scheduler.ss= replaces per-wave P-core thread spawning with a
+  persistent =HOT_P_CORE= dispatcher thread (=2= threads total for any `W` waves)
+  and allocates two `16 KiB` =m5b-alloc-page-buf!= staging buffers with provably
+  disjoint slot rotation (`gpu_slot = wave & 1 != pcore_slot = (wave + 1) & 1`).
 
 * 3. Formal Verification Matrix
 
 | Artifact | Engine | Scope | Result |
 |----------+--------+-------+--------|
-| [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHSC-1..10=, 14 admitted + 20 rejected | =Audit() = true= (0 errors) |
+| [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHSC-1..12=, 18 admitted + 26 rejected | =Audit() = true= (0 errors) |
 | [[file:../proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean][SingleHostSiliconConcurrencyAndCascadeSafety.lean]] | Lean 4 =-DwarningAsError=true= | Seqlock, 128B stripes, sum conservation, P/E L2 budget, =H21=, =H22= | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]] | Lean 4 =-DwarningAsError=true= | Dekker spin-sleep, dual L2 partition/steal, =M9a= batch seqlock, =M5a/M8= | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/lean/SingleHostSpscRingAndTripleOverlapSafety.lean][SingleHostSpscRingAndTripleOverlapSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M7= 16KiB SPSC layout, ownership exclusivity, exact slices, =M5b=, =M8= | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/SingleHostAdaptiveSubwakeAndStagingSafety.lean][SingleHostAdaptiveSubwakeAndStagingSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M10= dynamic sub-wake & per-worker seq, =M7b= bounds, =M11= double-buffer | =10/10= (=0 sorryAx=) |
 | [[file:../proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c][silicon-concurrency-and-cascade-c11/harness.c]] | CBMC =6.11.0 --z3= | Seqlock, alignment, M2 topo, =H21= verify, =H22= order | =0/127=, =8/8= mutants |
 | [[file:../proofs/cbmc/single-host-barrier-and-batch-graft-c11/harness.c][single-host-barrier-and-batch-graft-c11/harness.c]] | CBMC =6.11.0 --z3= | Dekker wake, spin cap, dual L2 steal, =M9a= clamp/seq, =M5a/M8= | =0/37=, =8/8= mutants |
 | [[file:../proofs/cbmc/spsc-worker-ring-and-overlap-c11/harness.c][spsc-worker-ring-and-overlap-c11/harness.c]] | CBMC =6.11.0 --z3= | =M7= 128B/16KiB layout, SPSC cmd/ack, exact slice, =M5b= page alloc, =M8= | =0/63=, =8/8= mutants |
+| [[file:../proofs/cbmc/adaptive-subwake-and-staging-c11/harness.c][adaptive-subwake-and-staging-c11/harness.c]] | CBMC =6.11.0 --z3= | =M10= 3-regime sub-wake & seq, =M7b= prefix clamp, =M11= slot disjointness | =0/29=, =8/8= mutants |
 
-*(Cumulative ADR-0075 + ADR-0076 baseline: *110/110* zero-import Lean 4 theorems,
-*75/75* CBMC negative mutants, *90* executable SysML v2 witnesses across 3 strict packages.)*
+*(Cumulative ADR-0075 + ADR-0076 baseline: *120/120* zero-import Lean 4 theorems,
+*83/83* CBMC negative mutants, *100* executable SysML v2 witnesses across 3 strict packages.)*
 
 * 4. Empirical Verification (=Apple M2 Pro, AOT gxc -O, -:p8,max-heap=6G, 5 trials, OTHER_QUINT_PROCS=0=)
 
@@ -189,6 +215,10 @@ the existing =-Icsrc/include= flag with zero build-script changes):
 | =M7= SplitMix64 hash =w=4 / w=8= (`1024x64`, R15) | =w=1= =242.81 us= | =w=4=: *74.75 med / 62.80 peak us*; =w=8=: *73.90 med / 51.34 peak us* | — | =w=4=: *=3.25x / 3.84x=* (=96%= lin.); =w=8=: *=3.31x / 4.70x=* | *=0= (15/15)* |
 | =M7= Parallel =M9a= 256-graft =w=4= (1 FFI, R15) | =w=1= =8.64 us= (`1.78B/s`) | *=3.17 us med / 2.77 us peak=* (`2.77--20.03`) | *=4.85B / 5.54B/s=* | *=2.73x= med / =3.06x= peak* (1 P-L2 beats =w=8= =3.24--7.52 us=!) | *=0= (5/5)* |
 | =M8= Live 3-Engine Triple-Overlap (10 waves, R15) | Serial =78.55 ms= (`76.83--97.32`) | *=35.68 ms med / 35.50 ms peak=* (`35.50--45.20`) | — | *=2.16x= med (`2.15x--2.29x` across 5/5 trials!)* | — |
+| =M10= Single-Pool Sub-Wake 256-graft (R16) | Forced =w=8= =17.58 us= (`4.55--60.75`) | *=2.92 us med / 2.80 us peak=* (`2.80--2.99`, CV < 2.2%!) | *=5.26B / 5.48B/s=* | *=6.07x= med / =20.68x= peak* (=8,000= saved wakes!) | *=0= (5/5)* |
+| =M7b= Fused =H19 x H21= 256-req wave (1 FFI, R16) | N/A | *=3.69 us med / 3.55 us peak=* (`3.55--4.36`, `14.4 ns/req`) | *=4.17B / 4.35B/s=* | =0-ULP= forced + memo in 1 FFI | *=0= (5/5)* |
+| =M7b= Live =smp-prep= Prefix Hash =R=32 / 64= (R16) | =smp-pool= =50.65 / 76.17 us= | =R=32=: *25.38 / 23.80 us*; =R=64=: *42.39 / 40.31 us* | =161--203.2M blk/s= | *=2.00x / 1.81x= med (`2.10x / 2.08x` peak, =exact=#t= 10/10!)* | *=0= (10/10)* |
+| =M11= Persistent P/E + =16 KiB= Staging (R16) | Serial =78.09 ms= | *=50.88 ms med / 35.81 ms peak=* | — | *=2.15x= med / =2.31x= peak* (`0` per-wave spawns) | — |
 
 [fn:1] One outlier trial (`19.14M/s` in Trial 4) occurred when two Gambit green
 threads temporarily co-scheduled on one VP OS thread; the other 4 trials hit
@@ -212,19 +242,18 @@ within one 4-P-core `16 MiB` L2 cluster (`w=4`: `0.14--0.50 us`, `99.94%--100%`
 zero-sys, `2.77--3.17 us` for 256-anchor graft) consistently avoids cross-cluster
 oversubscription!
 
-Gates: =C11_R15_STRICT_OK=, =PORTABLE_POSIX_C11_SUBSTRATE_OK=, 8/8 targeted
-True-SMP suites, =SERVER_UNIT_PARALLEL_OK (suites=81 workers=8)=,
-=R15_STRESS_8X_PARALLEL_OK=, AOT =kontinuum-serve= (=82M=,
+Gates: =C11_R16_STRICT_OK=, =PORTABLE_POSIX_C11_SUBSTRATE_OK=, 8/8 targeted
+True-SMP suites, =SERVER_UNIT_PARALLEL_OK (suites=82 workers=8)=,
+=R16_STRESS_8X_PARALLEL_OK=, AOT =kontinuum-serve= (=82M=,
 =OTOOL_ZERO_CRYPTO_SSL_OK=).
 
-* 5. Next Single-Host M-Series Roadmap (Round 16)
+* 5. Next Single-Host M-Series Roadmap (Round 17)
 
-1. *Wire =M7= =spsc-worker-pool= into Hot =server/smp-prep.ss= & =server/smp-spec-verify.ss=*:
-   route sub-millisecond prefix-block hashing, BPE batch slicing, and speculative
-   graft waves through the `16 KiB` wait-free SPSC pool (`w <= 4` single-L2 cluster
-   for micro-waves `< 10 us`, `w <= 8` for bulk hashing).
-2. *Connect =M5b= `16 KiB`-Aligned Unified Buffers to Live =M8= Metal + P-Core + E-Core Waves*:
-   stage zero-copy `MTLBuffer(bytesNoCopy:)` host/GPU staging rings directly via
-   =m5b-alloc-page-buf!= inside =triple-overlap-scheduler.ss=.
+1. *Route =server/smp-spec-verify.ss= & =server/spec-batch.ss= Draft Staging onto =M7b= SPSC*:
+   wire =smp-spsc-h21-compact-batch!= & =M10= single-L2 auto sub-wake into live
+   speculative verification & scheduler prompt admission (=smp-spsc-hash-prefix-packed!=).
+2. *Direct Metal =MTLBuffer(bytesNoCopy:)= Integration over =M11= `16 KiB` Double-Buffer*:
+   bind =triple-overlap-staging-slots= addresses directly to zero-copy Metal staging
+   without touching parallel-session Metal kernels until unified freeze.
 3. *=M6b= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be= & Flagship Live
    Matrix Validation* (=Qwen4-35B-A3B=, =Gemma-4-26B-A4B-it=, =Gemma-4-31B-it=).

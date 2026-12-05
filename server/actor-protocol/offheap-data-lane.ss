@@ -103,9 +103,19 @@
         spsc-dispatch-hash-u32!
         spsc-dispatch-memo-graft-batch!
         spsc-pool-stats
+        spsc-pool-stats-ex
+        m10-select-active-workers
+        spsc-dispatch-noop-subwake!
+        spsc-dispatch-memo-graft-batch-ex!
+        spsc-dispatch-prefix-hash-s32!
+        spsc-dispatch-h21-compact-batch!
+        ensure-default-spsc-pool!
+        shutdown-default-spsc-pool!
         m5b-alloc-page-buf!
         m5b-free-page-buf!
-        m8-overlap-saved-ns)
+        m8-overlap-saved-ns
+        m11-staging-slot
+        m11-slots-disjoint?)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -582,3 +592,91 @@
 
 (def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)
   (c-kont-m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns))
+
+;; --- Levers M10 (Dynamic Sub-Wake), M7b (Prefix/H21 SPSC) & M11 Staging ---
+
+(def (m10-select-active-workers (work-units : :fixnum) (est-ns : :fixnum)
+                                (p-cpus-per-l2 : :fixnum) (max-workers : :fixnum)) => :fixnum
+  (:- (c-kont-m10-select-active-workers work-units est-ns p-cpus-per-l2 max-workers) :fixnum))
+
+(def (spsc-dispatch-noop-subwake! (p : spsc-worker-pool) (active-w : :fixnum)) => :boolean
+  (fx= (c-kont-spsc-dispatch-noop-subwake (%assert-open-spsc p) active-w) 1))
+
+(def (spsc-dispatch-memo-graft-batch-ex! (p : spsc-worker-pool) (idx : spec-memo-index)
+                                         model-digest (quant-mode : :fixnum)
+                                         tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
+                                         (active-w : :fixnum) out-toks-u32 out-lens-u32) => :fixnum
+  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
+    (:- (c-kont-spsc-dispatch-memo-batch-ex (%assert-open-spsc p) (%assert-open-smt idx)
+                                            model-digest quant-mode tails-4b-u32
+                                            batch-size (fxmin max-w +smt-max-draft+) active-w
+                                            out-toks-u32 out-lens-u32)
+        :fixnum)))
+
+(def (spsc-dispatch-prefix-hash-s32! (p : spsc-worker-pool)
+                                     all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+                                     (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
+                                     out-hashes-u64 out-counts-s32
+                                     active-w: (aw : :fixnum := 0)) => :boolean
+  (if (or (fx<= n-reqs 0) (fx<= tpb 0) (fx<= blk-stride 0)) #f
+    (fx= (c-kont-spsc-dispatch-prefix-hash (%assert-open-spsc p)
+                                           all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+                                           n-reqs tpb blk-stride aw out-hashes-u64 out-counts-s32)
+         1)))
+
+(def (spsc-dispatch-h21-compact-batch! (p : spsc-worker-pool) (idx : spec-memo-index)
+                                       model-digest (quant-mode : :fixnum)
+                                       tails-4b-u32 forced-toks-u32 forced-lens-u32
+                                       (forced-stride : :fixnum) (batch-size : :fixnum)
+                                       (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
+                                       active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
+    (:- (c-kont-spsc-dispatch-h21-batch (%assert-open-spsc p) (%assert-open-smt idx)
+                                        model-digest quant-mode tails-4b-u32
+                                        forced-toks-u32 forced-lens-u32 forced-stride
+                                        batch-size (fxmin max-w +smt-max-draft+) aw
+                                        out-toks-u32 out-lens-u32 out-masks-u64)
+        :fixnum)))
+
+(def (spsc-pool-stats-ex (p : spsc-worker-pool)) => :list
+  (let ((out (make-u64vector 6 0)))
+    (c-kont-spsc-pool-stats-ex (%assert-open-spsc p) out)
+    `((waves . ,(u64vector-ref out 0))
+      (zero-syscall-wakes . ,(u64vector-ref out 1))
+      (cond-wakes . ,(u64vector-ref out 2))
+      (worker-acks . ,(u64vector-ref out 3))
+      (subwake-waves . ,(u64vector-ref out 4))
+      (saved-wakes . ,(u64vector-ref out 5)))))
+
+(def (m11-staging-slot wave-id) => :fixnum
+  (:- (c-kont-m11-staging-slot wave-id) :fixnum))
+
+(def (m11-slots-disjoint? gpu-wave pcore-wave) => :boolean
+  (fx= (c-kont-m11-slots-disjoint gpu-wave pcore-wave) 1))
+
+;; Process-global lazy default SPSC pool (`n-workers: 8`, M10 auto sub-wakes 1/4/8!).
+(def *default-spsc-pool-mu* (make-mutex 'kont-default-spsc-pool))
+(def *default-spsc-pool* #f)
+
+(def (ensure-default-spsc-pool! (n-workers : :fixnum := 8)
+                                (spin-iters : :fixnum := 4096)) => spsc-worker-pool
+  (mutex-lock! *default-spsc-pool-mu*)
+  (let ((p *default-spsc-pool*))
+    (if (and (spsc-worker-pool? p)
+             (fx= (atomic-fxbox-ref (spsc-worker-pool-closed-b p) (memory-order acquire)) 0))
+      (begin
+        (mutex-unlock! *default-spsc-pool-mu*)
+        (:- p spsc-worker-pool))
+      (let ((np (open-spsc-worker-pool! n-workers lane-kind: +lane-hot-p-core+ spin-iters: spin-iters)))
+        (set! *default-spsc-pool* np)
+        (mutex-unlock! *default-spsc-pool-mu*)
+        np))))
+
+(def (shutdown-default-spsc-pool!) => :void
+  (mutex-lock! *default-spsc-pool-mu*)
+  (let ((p *default-spsc-pool*))
+    (set! *default-spsc-pool* #f)
+    (mutex-unlock! *default-spsc-pool-mu*)
+    (when (spsc-worker-pool? p)
+      (close-spsc-worker-pool! (:- p spsc-worker-pool))))
+  (void))

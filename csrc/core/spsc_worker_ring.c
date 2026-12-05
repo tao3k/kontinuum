@@ -1,18 +1,15 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Lever M7 (`16 KiB`-Page Wait-Free `128 B`-Padded SPSC Worker Command Ring)
- * & Lever M5b (Native `16 KiB` VM-Page Unified Buffer Allocator)
+ * Lever M7 (`16 KiB`-Page Wait-Free `128 B`-Padded SPSC Worker Command Ring),
+ * Lever M5b (Native `16 KiB` VM-Page Unified Buffer Allocator),
+ * Lever M10 (Silicon-Aware Dynamic Sub-Wake & Per-Worker Independent `cmd_seq`),
+ * & Lever M7b (Parallel Canonical FNV-64 Prefix Hash + Fused `H19 x H21` Wave)
  * (`csrc/core/spsc_worker_ring.c`).
- *
- * All per-worker command slots (`12 x 128 B`) and per-worker ack slots
- * (`12 x 128 B`) live inside ONE `KONT_PLATFORM_VM_PAGE_BYTES` (`16 KiB` on
- * Apple M-series) page-aligned allocation (`3,072 B <= 16,384 B`), giving zero
- * false sharing, zero mutexes/syscalls on active micro-waves, and guaranteed
- * `kont_m5_bytes_nocopy_eligible == 1`.
  */
 
 #include "kont_spsc_worker_ring.h"
+#include "kont_abi.h"
 #include "kont_silicon_concurrency.h"
 #include "kont_single_host_barrier.h"
 
@@ -58,6 +55,31 @@ _Static_assert(sizeof(kont_spsc_mailbox_page_t) <= KONT_PLATFORM_VM_PAGE_BYTES |
                "M7 mailbox fits in one native VM page");
 
 typedef struct {
+    const int32_t  *all_toks;
+    const uint32_t *req_offsets;
+    const uint32_t *req_lens;
+    const uint64_t *req_salts;
+    uint32_t        tpb;
+    uint32_t        blk_stride;
+    uint64_t       *out_hashes;
+    int32_t        *out_counts;
+} spsc_prefix_hash_desc_t;
+
+typedef struct {
+    kont_smt_index_t *idx;
+    uint64_t          model_digest;
+    uint32_t          quant_mode;
+    const uint32_t   *tails_4b;
+    const uint32_t   *forced_toks;
+    const uint32_t   *forced_lens;
+    uint32_t          forced_stride;
+    uint32_t          cap_w;
+    uint32_t         *out_toks;
+    uint32_t         *out_lens;
+    uint64_t         *out_forced_masks;
+} spsc_h21_desc_t;
+
+typedef struct {
     kont_spsc_pool_t *pool;
     uint32_t          wid;
 } spsc_worker_arg_t;
@@ -67,7 +89,8 @@ struct kont_spsc_pool {
     uint32_t                  n_workers;
     uint32_t                  lane_kind;
     uint32_t                  spin_iters;
-    uint64_t                  next_seq;
+    uint32_t                  p_cpus_per_l2;
+    uint64_t                  worker_seq[KONT_SPSC_MAX_WORKERS];
     pthread_mutex_t           call_mu;
     pthread_mutex_t           wake_mu;
     pthread_cond_t            wake_cv;
@@ -77,6 +100,8 @@ struct kont_spsc_pool {
     _Atomic uint64_t          stat_zero_sys;
     _Atomic uint64_t          stat_cond_wakes;
     _Atomic uint64_t          stat_worker_acks;
+    _Atomic uint64_t          stat_subwake_waves;
+    _Atomic uint64_t          stat_saved_wakes;
 };
 
 static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
@@ -110,6 +135,57 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
             tails + (size_t)c->lo * 4u, cnt, cap_w,
             out_toks + (size_t)c->lo * (size_t)cap_w,
             out_lens + c->lo);
+    }
+    case KONT_SPSC_OP_PREFIX_HASH_FNV64: {
+        const spsc_prefix_hash_desc_t *d = (const spsc_prefix_hash_desc_t *)c->ptr0;
+        uint64_t done = 0ULL;
+        for (uint32_t i = c->lo; i < c->hi; ++i) {
+            uint32_t nb_cap = kont_m7b_clamped_prefix_blocks(d->req_lens[i], d->tpb, d->blk_stride);
+            int32_t nb = 0;
+            if (nb_cap > 0u) {
+                nb = kont_prefix_block_hashes_s32(
+                    d->all_toks + (size_t)d->req_offsets[i],
+                    nb_cap * d->tpb, d->tpb, d->req_salts[i],
+                    d->out_hashes + (size_t)i * (size_t)d->blk_stride);
+                if (nb < 0) nb = 0;
+            }
+            d->out_counts[i] = nb;
+            ++done;
+        }
+        return done;
+    }
+    case KONT_SPSC_OP_H21_COMPACT_SLICE: {
+        const spsc_h21_desc_t *d = (const spsc_h21_desc_t *)c->ptr0;
+        uint32_t cap_w = d->cap_w;
+        uint64_t total_toks = 0ULL;
+        uint32_t memo_toks[16u * KONT_M9_MAX_DRAFT];
+        uint32_t memo_lens[16u];
+        uint32_t pos = c->lo;
+        while (pos < c->hi) {
+            uint32_t chunk = c->hi - pos;
+            if (chunk > 16u) chunk = 16u;
+            (void)kont_smt_graft_batch(
+                d->idx, d->model_digest, d->quant_mode,
+                d->tails_4b + (size_t)pos * 4u, chunk, cap_w,
+                memo_toks, memo_lens);
+            for (uint32_t j = 0u; j < chunk; ++j) {
+                uint32_t i = pos + j;
+                uint32_t flen = d->forced_lens ? d->forced_lens[i] : 0u;
+                const uint32_t *ftoks = (d->forced_toks && d->forced_stride > 0u)
+                    ? (d->forced_toks + (size_t)i * (size_t)d->forced_stride) : NULL;
+                if (flen > d->forced_stride) flen = d->forced_stride;
+                kont_h21_compact_plan_t wres = kont_h21_compact_draft(
+                    ftoks, flen,
+                    memo_toks + (size_t)j * (size_t)cap_w, memo_lens[j],
+                    cap_w,
+                    d->out_toks + (size_t)i * (size_t)cap_w);
+                d->out_lens[i] = wres.wave_len;
+                d->out_forced_masks[i] = wres.forced_mask;
+                total_toks += (uint64_t)wres.wave_len;
+            }
+            pos += chunk;
+        }
+        return total_toks;
     }
     default:
         return 0ULL;
@@ -159,19 +235,24 @@ static void *spsc_worker_main(void *arg) {
 }
 
 static uint64_t spsc_dispatch_locked(kont_spsc_pool_t *p, uint32_t op_code,
-                                     uint32_t count, uint32_t aux0, uint32_t aux1,
+                                     uint32_t count, uint32_t active_w,
+                                     uint32_t aux0, uint32_t aux1,
                                      uint64_t arg0, uint64_t arg1,
                                      const void *ptr0, const void *ptr1,
                                      void *out0, void *out1) {
     uint32_t nw = p->n_workers;
-    uint64_t seq = ++p->next_seq;
+    uint32_t aw = (op_code == KONT_SPSC_OP_SHUTDOWN || active_w == 0u || active_w > nw)
+        ? nw : active_w;
     uint32_t any_sleeping = 0u;
 
-    /* Populate & release SPSC command slots for helper workers 1..nw-1. */
-    for (uint32_t k = 1u; k < nw; ++k) {
+    /* Populate & release SPSC command slots ONLY for active helpers 1..aw-1!
+     * Idle workers `aw..nw-1` experience ZERO cacheline touches & keep prev_seq. */
+    for (uint32_t k = 1u; k < aw; ++k) {
         kont_spsc_cmd_slot_t *c = &p->page->cmds[k];
         uint32_t lo = 0u, hi = 0u;
-        kont_spsc_slice_bounds(count, nw, k, &lo, &hi);
+        kont_spsc_slice_bounds(count, aw, k, &lo, &hi);
+        uint64_t seq_k = kont_m10_worker_next_seq(p->worker_seq[k], k, aw);
+        p->worker_seq[k] = seq_k;
         c->op_code = op_code;
         c->lo = lo;
         c->hi = hi;
@@ -183,15 +264,15 @@ static uint64_t spsc_dispatch_locked(kont_spsc_pool_t *p, uint32_t op_code,
         c->ptr1 = ptr1;
         c->out0 = out0;
         c->out1 = out1;
-        atomic_store_explicit(&c->cmd_seq, seq, memory_order_seq_cst);
+        atomic_store_explicit(&c->cmd_seq, seq_k, memory_order_seq_cst);
     }
-    for (uint32_t k = 1u; k < nw; ++k) {
+    for (uint32_t k = 1u; k < aw; ++k) {
         if (atomic_load_explicit(&p->page->cmds[k].sleeping, memory_order_seq_cst) != 0u) {
             any_sleeping = 1u;
             break;
         }
     }
-    if (nw > 1u) {
+    if (aw > 1u) {
         if (kont_m4_should_signal_cond(any_sleeping)) {
             pthread_mutex_lock(&p->wake_mu);
             pthread_cond_broadcast(&p->wake_cv);
@@ -207,7 +288,7 @@ static uint64_t spsc_dispatch_locked(kont_spsc_pool_t *p, uint32_t op_code,
     if (op_code != KONT_SPSC_OP_SHUTDOWN) {
         kont_spsc_cmd_slot_t *c0 = &p->page->cmds[0];
         uint32_t lo0 = 0u, hi0 = 0u;
-        kont_spsc_slice_bounds(count, nw, 0u, &lo0, &hi0);
+        kont_spsc_slice_bounds(count, aw, 0u, &lo0, &hi0);
         c0->op_code = op_code;
         c0->lo = lo0;
         c0->hi = hi0;
@@ -222,11 +303,12 @@ static uint64_t spsc_dispatch_locked(kont_spsc_pool_t *p, uint32_t op_code,
         total_res = spsc_exec_cmd(c0);
     }
 
-    /* Wait-free per-worker SPSC ack join (0 mutex!). */
-    for (uint32_t k = 1u; k < nw; ++k) {
+    /* Wait-free per-worker SPSC ack join ONLY for active helpers 1..aw-1 (0 mutex!). */
+    for (uint32_t k = 1u; k < aw; ++k) {
         kont_spsc_ack_slot_t *a = &p->page->acks[k];
+        uint64_t want_k = p->worker_seq[k];
         uint32_t sp = 0u;
-        while (atomic_load_explicit(&a->ack_seq, memory_order_acquire) < seq) {
+        while (atomic_load_explicit(&a->ack_seq, memory_order_acquire) < want_k) {
             if (sp < KONT_M4_MAX_SPIN_CAP) {
                 kont_platform_cpu_pause();
                 ++sp;
@@ -238,7 +320,11 @@ static uint64_t spsc_dispatch_locked(kont_spsc_pool_t *p, uint32_t op_code,
     }
     if (op_code != KONT_SPSC_OP_SHUTDOWN) {
         atomic_fetch_add_explicit(&p->stat_waves, 1ULL, memory_order_relaxed);
-        atomic_fetch_add_explicit(&p->stat_worker_acks, (uint64_t)(nw - 1u), memory_order_relaxed);
+        atomic_fetch_add_explicit(&p->stat_worker_acks, (uint64_t)(aw - 1u), memory_order_relaxed);
+        if (aw < nw) {
+            atomic_fetch_add_explicit(&p->stat_subwake_waves, 1ULL, memory_order_relaxed);
+            atomic_fetch_add_explicit(&p->stat_saved_wakes, (uint64_t)(nw - aw), memory_order_relaxed);
+        }
     }
     return total_res;
 }
@@ -264,6 +350,9 @@ kont_spsc_pool_t *kont_spsc_pool_create(uint32_t n_workers, uint32_t lane_kind,
     p->lane_kind = lane_kind;
     p->spin_iters = (spin_iters == 0u) ? KONT_PLATFORM_BARRIER_SPIN_ITERS
                   : ((spin_iters > KONT_M4_MAX_SPIN_CAP) ? KONT_M4_MAX_SPIN_CAP : spin_iters);
+    kont_silicon_topo_t topo;
+    kont_silicon_probe_topology(&topo);
+    p->p_cpus_per_l2 = (topo.p_cpus_per_l2 > 0u) ? topo.p_cpus_per_l2 : KONT_PLATFORM_DEFAULT_P_CPUS_PER_L2;
     if (pthread_mutex_init(&p->call_mu, NULL) != 0 ||
         pthread_mutex_init(&p->wake_mu, NULL) != 0 ||
         pthread_cond_init(&p->wake_cv, NULL) != 0) {
@@ -287,8 +376,8 @@ void kont_spsc_pool_destroy(kont_spsc_pool_t *p) {
     if (!p) return;
     if (p->n_workers > 1u) {
         pthread_mutex_lock(&p->call_mu);
-        (void)spsc_dispatch_locked(p, KONT_SPSC_OP_SHUTDOWN, 0u, 0u, 0u, 0ULL, 0ULL,
-                                   NULL, NULL, NULL, NULL);
+        (void)spsc_dispatch_locked(p, KONT_SPSC_OP_SHUTDOWN, 0u, p->n_workers,
+                                   0u, 0u, 0ULL, 0ULL, NULL, NULL, NULL, NULL);
         pthread_mutex_unlock(&p->call_mu);
         for (uint32_t k = 1u; k < p->n_workers; ++k) {
             pthread_join(p->threads[k], NULL);
@@ -309,23 +398,52 @@ uint32_t kont_spsc_pool_n_workers(const kont_spsc_pool_t *p) {
     return p ? p->n_workers : 0u;
 }
 
-int32_t kont_spsc_dispatch_noop(kont_spsc_pool_t *p) {
+int32_t kont_spsc_dispatch_noop_subwake(kont_spsc_pool_t *p, uint32_t active_w) {
     if (!p) return 0;
+    uint32_t aw = (active_w == 0u || active_w > p->n_workers) ? p->n_workers : active_w;
     pthread_mutex_lock(&p->call_mu);
-    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_NOOP, p->n_workers,
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_NOOP, aw, aw,
                                       0u, 0u, 0ULL, 0ULL, NULL, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
-    return (r == (uint64_t)p->n_workers) ? 1 : 0;
+    return (r == (uint64_t)aw) ? 1 : 0;
+}
+
+int32_t kont_spsc_dispatch_noop(kont_spsc_pool_t *p) {
+    return kont_spsc_dispatch_noop_subwake(p, 0u);
 }
 
 int32_t kont_spsc_dispatch_hash_u32(kont_spsc_pool_t *p, const uint32_t *in_u32,
                                     uint32_t count, uint32_t block_u32, uint64_t *out_u64) {
     if (!p || !in_u32 || !out_u64 || count == 0u || block_u32 == 0u) return 0;
+    uint32_t aw = kont_m10_select_active_workers(count, (block_u32 * 4u > 0u) ? (block_u32 * 4u) : 1u,
+                                                 p->p_cpus_per_l2, p->n_workers);
     pthread_mutex_lock(&p->call_mu);
-    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_HASH_U32, count,
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_HASH_U32, count, aw,
                                       block_u32, 0u, 0ULL, 0ULL, in_u32, NULL, out_u64, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (r == (uint64_t)count) ? 1 : 0;
+}
+
+uint32_t kont_spsc_dispatch_memo_graft_batch_ex(kont_spsc_pool_t *p,
+                                                kont_smt_index_t *idx,
+                                                uint64_t model_digest, uint32_t quant_mode,
+                                                const uint32_t *tails_4b, uint32_t batch_size,
+                                                uint32_t max_w, uint32_t active_w,
+                                                uint32_t *out_toks, uint32_t *out_lens) {
+    if (!p || !idx || !tails_4b || !out_toks || !out_lens ||
+        batch_size == 0u || batch_size > KONT_M9_MAX_BATCH || max_w == 0u) {
+        return 0u;
+    }
+    uint32_t cap_w = kont_m9_clamp_batch_w(max_w);
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(batch_size, 35u, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_MEMO_GRAFT_SLICE, batch_size, aw,
+                                      quant_mode, cap_w, model_digest, (uint64_t)(uintptr_t)idx,
+                                      tails_4b, NULL, out_toks, out_lens);
+    pthread_mutex_unlock(&p->call_mu);
+    return (uint32_t)r;
 }
 
 uint32_t kont_spsc_dispatch_memo_graft_batch(kont_spsc_pool_t *p,
@@ -334,15 +452,88 @@ uint32_t kont_spsc_dispatch_memo_graft_batch(kont_spsc_pool_t *p,
                                              const uint32_t *tails_4b, uint32_t batch_size,
                                              uint32_t max_w, uint32_t *out_toks,
                                              uint32_t *out_lens) {
-    if (!p || !idx || !tails_4b || !out_toks || !out_lens ||
+    return kont_spsc_dispatch_memo_graft_batch_ex(p, idx, model_digest, quant_mode,
+                                                  tails_4b, batch_size, max_w, 0u,
+                                                  out_toks, out_lens);
+}
+
+int32_t kont_spsc_dispatch_prefix_hash_s32(kont_spsc_pool_t *p,
+                                           const int32_t *all_toks,
+                                           const uint32_t *req_offsets,
+                                           const uint32_t *req_lens,
+                                           const uint64_t *req_salts,
+                                           uint32_t n_reqs, uint32_t tpb,
+                                           uint32_t blk_stride, uint32_t active_w,
+                                           uint64_t *out_hashes, int32_t *out_counts) {
+    if (!p || !all_toks || !req_offsets || !req_lens || !req_salts ||
+        !out_hashes || !out_counts || n_reqs == 0u || tpb == 0u || blk_stride == 0u) {
+        return 0;
+    }
+    uint32_t aw = active_w;
+    if (aw == 0u) {
+        uint64_t total_toks = 0ULL;
+        for (uint32_t i = 0u; i < n_reqs; ++i) {
+            uint32_t nb = kont_m7b_clamped_prefix_blocks(req_lens[i], tpb, blk_stride);
+            total_toks += (uint64_t)nb * (uint64_t)tpb;
+        }
+        uint32_t avg_ns = (uint32_t)((total_toks * 2ULL) / (uint64_t)n_reqs);
+        if (avg_ns == 0u) avg_ns = 1u;
+        aw = kont_m10_select_active_workers(n_reqs, avg_ns, p->p_cpus_per_l2, p->n_workers);
+    } else if (aw > p->n_workers) {
+        aw = p->n_workers;
+    }
+    spsc_prefix_hash_desc_t desc;
+    desc.all_toks = all_toks;
+    desc.req_offsets = req_offsets;
+    desc.req_lens = req_lens;
+    desc.req_salts = req_salts;
+    desc.tpb = tpb;
+    desc.blk_stride = blk_stride;
+    desc.out_hashes = out_hashes;
+    desc.out_counts = out_counts;
+
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_PREFIX_HASH_FNV64, n_reqs, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
+    pthread_mutex_unlock(&p->call_mu);
+    return (r == (uint64_t)n_reqs) ? 1 : 0;
+}
+
+uint32_t kont_spsc_dispatch_h21_compact_batch(kont_spsc_pool_t *p,
+                                              kont_smt_index_t *idx,
+                                              uint64_t model_digest, uint32_t quant_mode,
+                                              const uint32_t *tails_4b,
+                                              const uint32_t *forced_toks,
+                                              const uint32_t *forced_lens,
+                                              uint32_t forced_stride,
+                                              uint32_t batch_size, uint32_t max_w,
+                                              uint32_t active_w,
+                                              uint32_t *out_toks, uint32_t *out_lens,
+                                              uint64_t *out_forced_masks) {
+    if (!p || !idx || !tails_4b || !out_toks || !out_lens || !out_forced_masks ||
         batch_size == 0u || batch_size > KONT_M9_MAX_BATCH || max_w == 0u) {
         return 0u;
     }
     uint32_t cap_w = kont_m9_clamp_batch_w(max_w);
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(batch_size, 55u, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+    spsc_h21_desc_t desc;
+    desc.idx = idx;
+    desc.model_digest = model_digest;
+    desc.quant_mode = quant_mode;
+    desc.tails_4b = tails_4b;
+    desc.forced_toks = forced_toks;
+    desc.forced_lens = forced_lens;
+    desc.forced_stride = forced_stride;
+    desc.cap_w = cap_w;
+    desc.out_toks = out_toks;
+    desc.out_lens = out_lens;
+    desc.out_forced_masks = out_forced_masks;
+
     pthread_mutex_lock(&p->call_mu);
-    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_MEMO_GRAFT_SLICE, batch_size,
-                                      quant_mode, cap_w, model_digest, (uint64_t)(uintptr_t)idx,
-                                      tails_4b, NULL, out_toks, out_lens);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_H21_COMPACT_SLICE, batch_size, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (uint32_t)r;
 }
@@ -353,6 +544,14 @@ int32_t kont_spsc_pool_stats(const kont_spsc_pool_t *p, uint64_t out4[4]) {
     out4[1] = atomic_load_explicit(&p->stat_zero_sys, memory_order_acquire);
     out4[2] = atomic_load_explicit(&p->stat_cond_wakes, memory_order_acquire);
     out4[3] = atomic_load_explicit(&p->stat_worker_acks, memory_order_acquire);
+    return 1;
+}
+
+int32_t kont_spsc_pool_stats_ex(const kont_spsc_pool_t *p, uint64_t out6[6]) {
+    if (!p || !out6) return 0;
+    (void)kont_spsc_pool_stats(p, out6);
+    out6[4] = atomic_load_explicit(&p->stat_subwake_waves, memory_order_acquire);
+    out6[5] = atomic_load_explicit(&p->stat_saved_wakes, memory_order_acquire);
     return 1;
 }
 

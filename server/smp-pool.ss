@@ -22,6 +22,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
 
 (export (struct-out smp-worker-pool)
@@ -287,4 +288,5 @@
     (set! *default-smp-pool* #f)
     (mutex-unlock! *default-smp-pool-mu*)
     (when p
-      (smp-worker-pool-close! p))))
+      (smp-worker-pool-close! p))
+    (shutdown-default-spsc-pool!)))

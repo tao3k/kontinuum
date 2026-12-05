@@ -611,7 +611,7 @@ and mechanized in
 Active concurrency execution prioritizes single-host macOS Apple M-series ceilings
 under [[file:adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]]
 and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
-(=REQ-SHSC-1..10=, 34 witnesses, =Audit() = true=; combined *90 witnesses*, *110/110* Lean 4, *75/75* CBMC mutants):
+(=REQ-SHSC-1..12=, 44 witnesses, =Audit() = true=; combined *100 witnesses*, *120/120* Lean 4, *83/83* CBMC mutants):
 - *Platform Header Layer (=csrc/include/platform/=)*: =platform.h= dispatches
   =apple_silicon.h= (`128 B` cacheline, `16 KiB` VM page, ARM64 =isb= pause, Mach QoS)
   vs =posix_generic.h= (`64 B` cacheline, `4 KiB` page) with zero build-file churn.
@@ -644,6 +644,14 @@ and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-
   =M9a= batch grafting (`3.17 us med / 2.77 us peak = 5.54B draft-tok/s` @ `w=4`);
   =triple-overlap-scheduler.ss= concurrently overlaps GPU/Lane-0 + 4-P-core SPSC +
   E-core =QOS_BACKGROUND= for *=2.16x= med (`2.15x--2.29x`)* live wall-time speedup.
+- *Silicon Dynamic Sub-Wake (=M10=), Live =smp-prep= SPSC (=M7b=) & =16 KiB= Double-Buffer (=M11=)*:
+  per-worker =worker_seq[12]= + 3-regime =kont_m10_select_active_workers= (`1/4/8`)
+  keeps 256-anchor grafting inside ONE 4-P-core L2 cluster (*2.92 us med / 2.80 us peak =
+  5.26B--5.48B draft-tok/s*, *=6.07x--20.68x=* faster than forced `w=8`, `gc=0`); fused
+  1-FFI =H19 x H21= 256-req compaction hits *3.69 us med / 3.55 us peak (=4.35B/s=, gc=0)*;
+  live =smp-spsc-hash-prefix-packed!= beats mutex =smp-pool= *=2.00x / 1.81x=* med
+  (*203.2M peak blocks/s*, `exact=#t`); persistent P/E + `16 KiB` double-buffered
+  =M11= staging sustains *2.15x med / 2.31x peak* with `0` per-wave spawns.
 
 * 4. Execution Plan & Anti-Cheat Verification Gates
 

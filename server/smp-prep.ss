@@ -13,6 +13,7 @@
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/smp-prep-batch
         :tao3k/kontinuum/server/smp-prep-core
+        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-verify)
@@ -30,6 +31,9 @@
         smp-parallel-sample-waves-count
         smp-pool-hash-prefix-blocks!
         smp-parallel-hash-prefix-batch!
+        smp-spsc-hash-prefix-packed!
+        smp-spsc-hash-prefix-batch!
+        smp-spsc-h21-compact-batch!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-u8-batch!
@@ -273,6 +277,77 @@
                 (s32vector-set! out-counts-s32 i (if (fx< nb 0) 0 nb)))))
           (lp (fx+ i 1))))
       n))))
+
+;; Lever M7b + M10: Zero-GC single-FFI wait-free 16KiB SPSC parallel canonical
+;; FNV-64 prefix-block hashing (auto-sizes `active-w` via M10 when `active-w = 0`,
+;; bit-exact with `smp-parallel-hash-prefix-batch!`).
+(def (smp-spsc-hash-prefix-packed! all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+                                   (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
+                                   out-hashes-u64 out-counts-s32
+                                   active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-reqs 0) (fx<= tpb 0) (fx<= blk-stride 0)) 0
+    (begin
+      (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
+      (if (spsc-dispatch-prefix-hash-s32!
+            (ensure-default-spsc-pool! 8 4096)
+            all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+            n-reqs tpb blk-stride out-hashes-u64 out-counts-s32 active-w: aw)
+        n-reqs
+        0))))
+
+;; Convenience adapter accepting the same `#(tok-s32vec n-toks scope-salt)` job
+;; vector as `smp-parallel-hash-prefix-batch!`, dispatching via wait-free M7b SPSC.
+(def (smp-spsc-hash-prefix-batch! (jobs : :vector)
+                                  (tpb : :fixnum)
+                                  (out-hashes-u64 : :u64vector)
+                                  (out-counts-s32 : :s32vector)
+                                  (blk-stride : :fixnum)
+                                  active-w: (aw : :fixnum := 0)) => :fixnum
+  (let ((n (vector-length jobs)))
+    (if (fx<= n 0) 0
+      (let* ((offs  (make-u32vector n 0))
+             (lens  (make-u32vector n 0))
+             (salts (make-u64vector n 0))
+             (total
+              (let lp ((i 0) (acc 0))
+                (if (fx>= i n) acc
+                  (let ((j (vector-ref jobs i)))
+                    (if (not j)
+                      (lp (fx+ i 1) acc)
+                      (let ((len (:- (vector-ref j 1) :fixnum)))
+                        (u32vector-set! offs i acc)
+                        (u32vector-set! lens i len)
+                        (u64vector-set! salts i (vector-ref j 2))
+                        (lp (fx+ i 1) (fx+ acc len))))))))
+             (flat (make-s32vector (fxmax 1 total) 0)))
+        (let cp ((i 0))
+          (when (fx< i n)
+            (let ((j (vector-ref jobs i)))
+              (when j
+                (let ((src (:- (vector-ref j 0) :s32vector))
+                      (len (u32vector-ref lens i))
+                      (off (u32vector-ref offs i)))
+                  (let k-lp ((k 0))
+                    (when (fx< k len)
+                      (s32vector-set! flat (fx+ off k) (s32vector-ref src k))
+                      (k-lp (fx+ k 1)))))))
+            (cp (fx+ i 1))))
+        (smp-spsc-hash-prefix-packed! flat offs lens salts n tpb blk-stride
+                                      out-hashes-u64 out-counts-s32 active-w: aw)))))
+
+;; Lever M7b + M10: Single-FFI fused parallel `H19` Boehm-seqlock + `H21` Byte-DFA
+;; singleton wave compaction across `batch-size <= 256` requests over default SPSC pool.
+(def (smp-spsc-h21-compact-batch! (idx : spec-memo-index)
+                                  model-digest (quant-mode : :fixnum)
+                                  tails-4b-u32 forced-toks-u32 forced-lens-u32
+                                  (forced-stride : :fixnum) (batch-size : :fixnum)
+                                  (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
+                                  active-w: (aw : :fixnum := 0)) => :fixnum
+  (spsc-dispatch-h21-compact-batch!
+    (ensure-default-spsc-pool! 8 4096)
+    idx model-digest quant-mode tails-4b-u32 forced-toks-u32 forced-lens-u32
+    forced-stride batch-size max-w out-toks-u32 out-lens-u32 out-masks-u64
+    active-w: aw))
 
 ;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):
 ;; Encodes `R` independent prompt strings in `texts-vec` directly into caller-owned

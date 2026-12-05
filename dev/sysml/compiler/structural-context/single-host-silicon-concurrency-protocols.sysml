@@ -106,6 +106,19 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
              * `savedNs + max(gpu, pcore, ecore) == gpu + pcore + ecore`. */
     }
 
+    requirement <'REQ-SHSC-11'> siliconAdaptiveSubwakeAndPerWorkerSeqSafety : 'KontinuumInvariant' {
+        doc /* Dynamic SPSC sub-wake (`M10`) MUST clamp micro-waves (`2000 <= estNs < 40000`)
+             * to one P-core L2 cluster (`activeW <= pCpusPerL2`), keep tiny waves inline
+             * (`activeW == 1`), and preserve per-worker independent `cmdSeq` so idle
+             * workers incur zero cacheline traffic and resume with exact `+1`. */
+    }
+
+    requirement <'REQ-SHSC-12'> boundedPrefixHashFusedH21AndDoubleBufferedStaging : 'KontinuumInvariant' {
+        doc /* Parallel prefix-block hashing (`M7b`) MUST clamp written blocks `<= blkStride`,
+             * fused `H19 x H21` compaction stays `<= 63`, and `16 KiB` double-buffered
+             * unified staging (`M11`) MUST keep `gpuSlot != pcoreSlot` (`wave & 1`). */
+    }
+
     // =========================================================================
     // Executable Contract Definitions & Admission Predicates
     // =========================================================================
@@ -543,6 +556,107 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
         attribute :>> waveMaxNs = 1000; attribute :>> savedNs = 2000; // MUTANT_M8_WRONG_SAVED_SUM
     }
 
+    part def AdaptiveSubwakeAndStagingContract {
+        attribute maxWorkers : Integer;
+        attribute pCpusPerL2 : Integer;
+        attribute estNs : Integer;
+        attribute activeW : Integer;
+        attribute idlePrevSeq : Integer;
+        attribute idleNextSeq : Integer;
+        attribute prefixBlocksWritten : Integer;
+        attribute blkStride : Integer;
+        attribute gpuSlot : Integer;
+        attribute pcoreSlot : Integer;
+    }
+
+    calc def AdaptiveSubwakeAndStagingAdmitted {
+        in s : AdaptiveSubwakeAndStagingContract;
+        return ok : Boolean =
+            (s.activeW >= 1) and
+            (s.activeW <= s.maxWorkers) and
+            ((s.estNs >= 2000 and s.estNs < 40000) implies (s.activeW <= s.pCpusPerL2)) and
+            ((s.estNs < 2000) implies (s.activeW == 1)) and
+            (s.idleNextSeq == s.idlePrevSeq) and
+            (s.prefixBlocksWritten >= 0) and
+            (s.prefixBlocksWritten <= s.blkStride) and
+            (s.gpuSlot >= 0 and s.gpuSlot <= 1) and
+            (s.pcoreSlot >= 0 and s.pcoreSlot <= 1) and
+            (s.gpuSlot != s.pcoreSlot);
+    }
+
+    part admittedM10InlineTinyWave : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 800;
+        attribute :>> activeW = 1; attribute :>> idlePrevSeq = 5; attribute :>> idleNextSeq = 5;
+        attribute :>> prefixBlocksWritten = 8; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part admittedM10SingleL2MicroWave : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 8960;
+        attribute :>> activeW = 4; attribute :>> idlePrevSeq = 12; attribute :>> idleNextSeq = 12;
+        attribute :>> prefixBlocksWritten = 64; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 1; attribute :>> pcoreSlot = 0;
+    }
+
+    part admittedM10DualL2BulkWave : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 245760;
+        attribute :>> activeW = 8; attribute :>> idlePrevSeq = 20; attribute :>> idleNextSeq = 20;
+        attribute :>> prefixBlocksWritten = 128; attribute :>> blkStride = 256;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part admittedM11AlternatingOddWave : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 16000;
+        attribute :>> activeW = 4; attribute :>> idlePrevSeq = 0; attribute :>> idleNextSeq = 0;
+        attribute :>> prefixBlocksWritten = 32; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 1; attribute :>> pcoreSlot = 0;
+    }
+
+    part rejectedM10ZeroActiveWorkers : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 800;
+        attribute :>> activeW = 0; // MUTANT_M10_ALLOW_ZERO_WORKERS
+        attribute :>> idlePrevSeq = 0; attribute :>> idleNextSeq = 0;
+        attribute :>> prefixBlocksWritten = 8; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part rejectedM10MicroWaveSpillsSecondL2 : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 8960;
+        attribute :>> activeW = 8; // MUTANT_M10_IGNORE_L2_CLUSTER_CAP
+        attribute :>> idlePrevSeq = 12; attribute :>> idleNextSeq = 12;
+        attribute :>> prefixBlocksWritten = 64; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part rejectedM10ExceedMaxWorkers : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 100000;
+        attribute :>> activeW = 9; // MUTANT_M10_EXCEED_MAX_WORKERS
+        attribute :>> idlePrevSeq = 0; attribute :>> idleNextSeq = 0;
+        attribute :>> prefixBlocksWritten = 64; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part rejectedM10IdleWorkerSeqDrifts : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 8960;
+        attribute :>> activeW = 4; attribute :>> idlePrevSeq = 12; attribute :>> idleNextSeq = 13; // MUTANT_M10_ADVANCE_IDLE_WORKER_SEQ
+        attribute :>> prefixBlocksWritten = 64; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part rejectedM7bPrefixOverflowStride : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 50000;
+        attribute :>> activeW = 8; attribute :>> idlePrevSeq = 3; attribute :>> idleNextSeq = 3;
+        attribute :>> prefixBlocksWritten = 65; attribute :>> blkStride = 64; // MUTANT_M7B_UNBOUNDED_PREFIX_BLOCKS
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 1;
+    }
+
+    part rejectedM11AliasedStagingSlots : AdaptiveSubwakeAndStagingContract {
+        attribute :>> maxWorkers = 8; attribute :>> pCpusPerL2 = 4; attribute :>> estNs = 8960;
+        attribute :>> activeW = 4; attribute :>> idlePrevSeq = 3; attribute :>> idleNextSeq = 3;
+        attribute :>> prefixBlocksWritten = 32; attribute :>> blkStride = 64;
+        attribute :>> gpuSlot = 0; attribute :>> pcoreSlot = 0; // MUTANT_M11_ALIAS_STAGING_SLOTS
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockCachelineAdmitted(admittedSeqlock128B) and
@@ -578,6 +692,16 @@ package KontinuumSingleHostSiliconConcurrencyProtocols {
             not SpscRingAndOverlapAdmitted(rejectedSpscStaleWorkerCmd) and
             not SpscRingAndOverlapAdmitted(rejectedSpscSliceDrop) and
             not SpscRingAndOverlapAdmitted(rejectedM5bZeroPageAlloc) and
-            not SpscRingAndOverlapAdmitted(rejectedM8WrongSavedSum);
+            not SpscRingAndOverlapAdmitted(rejectedM8WrongSavedSum) and
+            AdaptiveSubwakeAndStagingAdmitted(admittedM10InlineTinyWave) and
+            AdaptiveSubwakeAndStagingAdmitted(admittedM10SingleL2MicroWave) and
+            AdaptiveSubwakeAndStagingAdmitted(admittedM10DualL2BulkWave) and
+            AdaptiveSubwakeAndStagingAdmitted(admittedM11AlternatingOddWave) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM10ZeroActiveWorkers) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM10MicroWaveSpillsSecondL2) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM10ExceedMaxWorkers) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM10IdleWorkerSeqDrifts) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM7bPrefixOverflowStride) and
+            not AdaptiveSubwakeAndStagingAdmitted(rejectedM11AliasedStagingSlots);
     }
 }
