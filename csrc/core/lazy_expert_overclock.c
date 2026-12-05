@@ -128,7 +128,7 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
     ctx->usable_bytes       = usable_bytes;
     ctx->floor_bytes        = floor_bytes;
     ctx->headroom_cap_bytes = usable_bytes - floor_bytes;
-    ctx->cooldown_epochs    = cooldown_epochs;
+    KONT_ATOMIC_INIT(&ctx->cooldown_epochs, cooldown_epochs);
 
     for (uint64_t i = 0ULL; i < total; ++i) {
         /* Default rank 255 (ephemeral unmanaged slot) in COLD_MMAP state so auto-touched
@@ -498,7 +498,8 @@ int32_t kont_lazy_begin_drain_c4(kont_lazy_overclock_t *ctx,
 #ifndef MUTANT_EVICT_ANCHOR_FLOOR
         if (rank == 0u) continue; /* AnchorFloor (`suffix: #t`) NEVER evicted! */
 #endif
-        if (!kont_lazy_hysteresis_cooled(cur_ep, ep, ctx->cooldown_epochs, emergency_crit)) {
+        const uint64_t cd_ep = KONT_ATOMIC_LOAD(&ctx->cooldown_epochs, memory_order_acquire);
+        if (!kont_lazy_hysteresis_cooled(cur_ep, ep, cd_ep, emergency_crit)) {
             KONT_ATOMIC_FETCH_ADD(&ctx->hysteresis_skips, 1ULL, memory_order_relaxed);
             continue;
         }
@@ -754,4 +755,25 @@ int32_t kont_lazy_cluster_slab_transfer_admissible(uint64_t slab_bytes,
                                                    uint64_t dst_digest) {
     return kont_lazy_slab_transfer_admissible(
         slab_bytes, oc_amx_bytes, hot_pool_bytes, src_digest, dst_digest);
+}
+
+uint32_t kont_lazy_cluster_select_transport(uint32_t same_host_shm_ok,
+                                            uint64_t shm_cost_ns,
+                                            uint32_t cross_host_roi_ok,
+                                            uint64_t net_cost_ns,
+                                            uint64_t nvme_cost_ns) {
+    return kont_lazy_select_expert_transport(
+        same_host_shm_ok, shm_cost_ns, cross_host_roi_ok, net_cost_ns, nvme_cost_ns);
+}
+
+uint64_t kont_lazy_set_cooldown_epochs(kont_lazy_overclock_t *ctx, uint64_t new_cooldown) {
+    if (!ctx) return 0ULL;
+    const uint64_t eff = (new_cooldown > 0ULL) ? new_cooldown : 1ULL;
+    KONT_ATOMIC_STORE(&ctx->cooldown_epochs, eff, memory_order_release);
+    return eff;
+}
+
+uint64_t kont_lazy_get_cooldown_epochs(const kont_lazy_overclock_t *ctx) {
+    if (!ctx) return 0ULL;
+    return KONT_ATOMIC_LOAD(&ctx->cooldown_epochs, memory_order_acquire);
 }

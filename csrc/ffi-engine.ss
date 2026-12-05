@@ -407,7 +407,13 @@
     ;; Phase 23: Cross-Host Raw-Slab u8 Export/Import & Apple Metal NoCopy Tier-1 Verification
     (c-kont-model-lazy-export-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_model_lazy_export_expert_slab_u8_shim")
     (c-kont-model-lazy-import-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_slab_u8_shim")
-    (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")))
+    (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")
+    ;; Phase 24: Transport-Adaptive 3-Tier Carrier Selector & Live Self-Evolution Cooldown Tuning
+    (c-kont-lazy-cluster-select-transport            (unsigned-int32 unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64) unsigned-int32 "kont_lazy_cluster_select_transport")
+    (c-kont-lazy-set-cooldown-epochs                 (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_set_cooldown_epochs")
+    (c-kont-lazy-get-cooldown-epochs                 (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_get_cooldown_epochs")
+    (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
+    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

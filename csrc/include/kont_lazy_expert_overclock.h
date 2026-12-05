@@ -176,7 +176,7 @@ typedef struct kont_lazy_overclock {
     uint64_t          usable_bytes;
     uint64_t          floor_bytes;
     uint64_t          headroom_cap_bytes;
-    uint64_t          cooldown_epochs;
+    KONT_ATOMIC(uint64_t) cooldown_epochs;
     KONT_ATOMIC(uint64_t) *entries;         /* [n_layers * n_experts] packed atomic residency words */
     KONT_ATOMIC(uint64_t) *hit_counts;      /* [n_layers * n_experts] live CPU+GPU routing hit histogram */
     uint8_t               *hot_pool_flags;  /* [n_layers * n_experts] 1 iff resident in Tier-1 AMX hot pool */
@@ -235,6 +235,10 @@ int32_t  kont_lazy_hot_pool_evict_slot(kont_lazy_overclock_t *ctx, uint32_t laye
 
 /* Advance monotonic wave epoch clock and return the new 40-bit epoch. */
 uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx);
+
+/* Phase 24: Lock-free Slow-Cadence Self-Evolution live cooldown tuning (clamped >= 1). */
+uint64_t kont_lazy_set_cooldown_epochs(kont_lazy_overclock_t *ctx, uint64_t new_cooldown);
+uint64_t kont_lazy_get_cooldown_epochs(const kont_lazy_overclock_t *ctx);
 
 /* Stamp C4 linearization precedence ranks (`0 = AnchorFloor`, `1..255` higher = unload first). */
 int32_t kont_lazy_set_c4_rank(kont_lazy_overclock_t *ctx,
@@ -475,6 +479,31 @@ static inline int32_t kont_lazy_raw_slab_chunk_ok(uint64_t chunk_off,
     return (chunk_len <= (total_bytes - chunk_off)) ? 1 : 0;
 }
 
+/* Phase 24: Transport-Adaptive 3-Tier Federated Expert Carrier Selector (CBMC-verified). */
+#define KONT_LAZY_XFER_LOCAL_NVME          0u
+#define KONT_LAZY_XFER_SAME_HOST_SHM       1u
+#define KONT_LAZY_XFER_CROSS_HOST_RAW_SLAB 2u
+
+static inline uint32_t kont_lazy_select_expert_transport(uint32_t same_host_shm_ok,
+                                                         uint64_t shm_cost_ns,
+                                                         uint32_t cross_host_roi_ok,
+                                                         uint64_t net_cost_ns,
+                                                         uint64_t nvme_cost_ns) {
+    if (same_host_shm_ok != 0u && shm_cost_ns < nvme_cost_ns) {
+        return KONT_LAZY_XFER_SAME_HOST_SHM;
+    }
+    if (cross_host_roi_ok != 0u && net_cost_ns < nvme_cost_ns) {
+        return KONT_LAZY_XFER_CROSS_HOST_RAW_SLAB;
+    }
+    return KONT_LAZY_XFER_LOCAL_NVME;
+}
+
+uint32_t kont_lazy_cluster_select_transport(uint32_t same_host_shm_ok,
+                                            uint64_t shm_cost_ns,
+                                            uint32_t cross_host_roi_ok,
+                                            uint64_t net_cost_ns,
+                                            uint64_t nvme_cost_ns);
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,
@@ -569,6 +598,8 @@ int32_t  kont_model_lazy_import_expert_slab_bytes(struct kont_model *m,
                                                   uint64_t expected_digest);
 int32_t  kont_model_lazy_hot_slab_metal_nocopy_ok(const struct kont_model *m,
                                                   uint32_t layer, uint32_t expert);
+uint64_t kont_model_lazy_set_cooldown_epochs(struct kont_model *m, uint64_t new_cooldown);
+uint64_t kont_model_lazy_get_cooldown_epochs(const struct kont_model *m);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

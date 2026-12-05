@@ -34,6 +34,8 @@
   spec-tree-pct: 20
   cow-prefix-pct: 25
   lookahead-ring-pct: 10
+  cooldown-epochs: 2
+  host-reserve-bytes: (* 4 1024 1048576)
   predicted-tok-s: 100
   predicted-host-avail-bytes: (* 8 1024 1048576)
   ulp0-clean?: #t)

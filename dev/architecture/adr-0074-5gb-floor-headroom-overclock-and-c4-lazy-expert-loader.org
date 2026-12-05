@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=22/22= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=26/26= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -184,6 +184,10 @@ orthogonal formal engines:
      20. =zero_copy_slab_transfer_0ulp_and_budget_conservation=
      21. =tier1_hot_slab_dispatch_0ulp_equivalence=
      22. =cross_host_raw_slab_chunk_reassembly_integrity=
+     23. =adaptive_transport_strict_latency_dominance=
+     24. =overclock_telemetry_headroom_invariant=
+     25. =self_evolution_monotonic_safety_and_cooldown_bounds=
+     26. =self_evolution_regression_rollback_restores_safe_incumbent=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -226,6 +230,17 @@ orthogonal formal engines:
     zero =server/= or C11 dependency)
   - [[file:../../runtime/evolution/overclock-pareto.ss][runtime/evolution/overclock-pareto.ss]] (standalone Slow-Cadence Live
     Evolution Pareto strategy evaluator with fail-closed rollback)
+  - [[file:../../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (Phase 24 complete Slow-Cadence
+    Self-Evolution Closed Loop: live telemetry window ingestion, automatic
+    bottleneck-driven =:clan/poo/object= strategy mutation synthesis, Pareto
+    selection with anti-oscillation taboo memory, post-promotion regression
+    watchdog & automatic fail-closed rollback, background SMP actor daemon, and
+    durable =:std/encoding/json= lineage persistence; Lean 4 Theorems 25–26,
+    zero =server/= dependency)
+  - [[file:../../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (Phase 24 CBMC-verified 3-tier
+    adaptive federated transport selector + Prometheus/JSON observability bridge
+    wired into [[file:../../server/metrics-routes.ss][server/metrics-routes.ss]];
+    Lean 4 Theorems 23–24, zero =server/= dependency)
   - [[file:../../runtime/residency/host-load-balancer.ss][runtime/residency/host-load-balancer.ss]] (Two-Level Host-Safe Overclock
     Load Balancer: Outer Loop =H_safe(t)= via =kont_hw_available_ram_bytes= /
     =kont_hw_vm_pressure_level= + Inner Loop 4-Lane marginal-return rebalancer
@@ -285,3 +300,11 @@ orthogonal formal engines:
     =newBufferWithBytesNoCopy:= unified-memory zero-copy verification, and live
     2-node cross-host Bit-31 =raw-slab= multi-chunk mTLS expert streaming with
     truncation/tamper rejection and remote Tier-1 hot-slab execution).
+  - [[file:../../t/integration/server/three-cadence-self-evolution-loop-test.ss][t/integration/server/three-cadence-self-evolution-loop-test.ss]]
+    (Phase 24 end-to-end Three-Cadence Self-Evolution Closed Loop: Fast CPU/Metal
+    MoE -> Medium =CausalAscentGovernorProto.= -> Slow auto-synthesis, Pareto
+    promotion, live Plane-3 C11 =cooldown_epochs= + host-reserve + 4-lane
+    actuation, post-promotion regression watchdog fail-closed rollback +
+    anti-oscillation taboo, background SMP actor daemon, durable JSON lineage
+    save/reload, adaptive transport selection, Prometheus/=/metrics= export,
+    and Apple Silicon Metal =B=1 == B=4= 0-ULP parity).

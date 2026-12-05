@@ -44,6 +44,7 @@
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/continuation-vm
         :tao3k/kontinuum/server/smp-executor
+        :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/server/smp-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
@@ -348,7 +349,8 @@
             ("est_total_ram_mb" (+ (quotient (c-kont-process-rss-kb) 1024)
                                    (max (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024))
                                         (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))))
-            ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
+            ("peak_rss_kb" (c-kont-process-peak-rss-kb))
+            ("adr74_overclock" (current-overclock-telemetry-payload))))))
 
 (def (apply-fact-update-one! (st : server-state) (obj :~ hash-table?))
   (using (s st :- server-state)

@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Residency Domain Module: Two-Level Host-Safe Overclock Load
-;;; Balancer & Three-Cadence Causal-ASCENT-Evolution Governor
+;;; Balancer & Live Three-Cadence Causal-ASCENT-Self-Evolution Governor
 ;;; (`runtime/residency/host-load-balancer.ss`).
 ;;;
 ;;; Cleanly composes three independent runtime domain modules:
-;;;   1. `:tao3k/kontinuum/runtime/residency/c4-lazy-loader` (Fast/C4 substrate)
+;;;   1. `:tao3k/kontinuum/runtime/residency/c4-lazy-loader` (Fast C11/Metal substrate)
 ;;;   2. `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger` (Medium Cadence)
-;;;   3. `:tao3k/kontinuum/runtime/evolution/overclock-pareto` (Slow Cadence)
+;;;   3. `:tao3k/kontinuum/runtime/evolution/self-evolution-loop` (Slow Self-Evolution)
 ;;; ZERO HTTP/SSE/server coupling!
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
@@ -17,10 +17,12 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/residency/c4-lazy-loader)
 
 (export (import: :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)
         (import: :tao3k/kontinuum/runtime/evolution/overclock-pareto)
+        (import: :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
         rebalance-overclock-lanes
         compute-host-safe-headroom-bytes
         CausalAscentGovernorProto.
@@ -70,10 +72,25 @@
 (def (%all-ids-from-stratum stratum-proto) => :list
   (map car (:- (.call stratum-proto .load-plan) :list)))
 
+(def (%blend-scores (workload : :list) (evolved-bias : :list)) => :list
+  (if (and (list? evolved-bias) (= (length evolved-bias) 4))
+    (list (+ (list-ref workload 0) (list-ref evolved-bias 0))
+          (+ (list-ref workload 1) (list-ref evolved-bias 1))
+          (+ (list-ref workload 2) (list-ref evolved-bias 2))
+          (+ (list-ref workload 3) (list-ref evolved-bias 3)))
+    workload))
+
 (.def (CausalAscentGovernorProto. self [HeadroomGovernorProto.])
   host-reserve-bytes: (* 4 1024 1048576)
+  host-reserve-box: #f
+  lane-bias-box: #f
+  evo-controller: #f
   host-probe: #f
   active-strategy: OverclockStrategyCandidate.
+  .current-host-reserve:
+    (lambda ()
+      (let ((rb (.@ self host-reserve-box)))
+        (if (box? rb) (:- (unbox rb) :integer) (:- (.@ self host-reserve-bytes) :integer))))
   .probe-host:
     (lambda ()
       (let ((p (.@ self host-probe)))
@@ -96,7 +113,65 @@
       (evolve-overclock-strategy
         (.@ self active-strategy)
         candidates
-        (:- (.@ self host-reserve-bytes) :integer)))
+        (.call self .current-host-reserve)))
+  ;; Live Slow-Cadence Actuator: commits evolved strategy directly into Plane-3 C11
+  ;; `cooldown_epochs` + live `host-reserve-box` (clamped >= floor) + live 4-lane bias!
+  .apply-evolved-strategy!:
+    (lambda (strat)
+      (let* ((h       (.@ self handle))
+             (min-res (:- (.@ self host-reserve-bytes) :integer))
+             (new-cd  (max 1 (:- (.@ strat cooldown-epochs) :fixnum)))
+             (new-res (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
+             (new-lb  (list (:- (.@ strat amx-pretrans-pct) :fixnum)
+                            (:- (.@ strat spec-tree-pct) :fixnum)
+                            (:- (.@ strat cow-prefix-pct) :fixnum)
+                            (:- (.@ strat lookahead-ring-pct) :fixnum))))
+        (c4-lazy-handle-set-cooldown-epochs! h new-cd)
+        (let ((rb (.@ self host-reserve-box)))
+          (when (box? rb) (set-box! rb new-res)))
+        (let ((lb (.@ self lane-bias-box)))
+          (when (box? lb) (set-box! lb new-lb)))
+        (hash ("applied_name"       (:- (.@ strat name) :symbol))
+              ("cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
+              ("host_reserve_bytes" new-res)
+              ("lane_bias_pct"      new-lb))))
+  ;; Build a real live Fast+Medium `overclock-telemetry-window` directly from Plane-3 C11 + OS host probe!
+  .sample-telemetry-window:
+    (lambda ((obs-tok-s : :integer) (override-ulp0? 'auto))
+      (let-values (((host-avail host-pressure) (.call self .probe-host)))
+        (let* ((h    (.@ self handle))
+               (tel  (c4-lazy-handle-telemetry h))
+               (ulp? (if (eq? override-ulp0? 'auto)
+                       (c4-lazy-handle-verify-hot-pool-0ulp? h)
+                       (and override-ulp0? #t))))
+          (make-overclock-telemetry-window
+            obs-tok-s
+            (hash-get tel "hot_pool_dispatch_hits")
+            (hash-get tel "hot_pool_evictions")
+            (hash-get tel "lazy_loads")
+            (hash-get tel "hysteresis_skips")
+            (hash-get tel "oc_shed_events")
+            host-avail
+            host-pressure
+            ulp?))))
+  ;; Execute one full Slow-Cadence Self-Evolution closed-loop step against live Plane-3 C11!
+  .run-self-evolution-step!:
+    (lambda ((obs-tok-s : :integer) (extra-candidates : :list := '()) (override-ulp0? 'auto))
+      (let* ((ctrl (:- (.@ self evo-controller) self-evolution-controller))
+             (win  (.call self .sample-telemetry-window obs-tok-s override-ulp0?)))
+        (self-evolution-step!
+          ctrl win extra-candidates
+          (lambda (s) (.call self .apply-evolved-strategy! s)))))
+  .evolution-snapshot:
+    (lambda ()
+      (let* ((ctrl (:- (.@ self evo-controller) self-evolution-controller))
+             (h    (.@ self handle))
+             (snap (self-evolution-controller-snapshot ctrl)))
+        (hash-put! snap "live_c11_cooldown_epochs" (c4-lazy-handle-cooldown-epochs h))
+        (hash-put! snap "live_host_reserve_bytes"  (.call self .current-host-reserve))
+        (hash-put! snap "live_lane_bias_pct"       (let ((lb (.@ self lane-bias-box)))
+                                                     (if (box? lb) (unbox lb) '(45 20 25 10))))
+        snap))
   .reconcile-causal-cycle!:
     (lambda (cpu-ep gpu-ep pinned-ids causal-edges active-seeds retracted-seeds
              stable-hot-ids workload-scores (min-pk +lazy-no-parked-epoch+))
@@ -108,15 +183,16 @@
                (floor-b     (hash-get tel0 "floor_bytes"))
                (hot0        (hash-get tel0 "hot_expert_bytes"))
                (oc0         (hash-get tel0 "overclock_total_bytes"))
-               (reserve-b   (:- (.@ self host-reserve-bytes) :integer))
-               ;; 1. Outer Loop: Host-Coexistence Safe Overclock Headroom `H_safe(t)`
+               (reserve-b   (.call self .current-host-reserve))
+               (lb-box      (.@ self lane-bias-box))
+               (eff-scores  (if (and (box? lb-box) (list? (unbox lb-box)))
+                              (%blend-scores workload-scores (unbox lb-box))
+                              workload-scores))
                (h-safe      (compute-host-safe-headroom-bytes
                               usable floor-b host-avail reserve-b host-pressure))
-               ;; 2. Inner Loop: 4-Lane Marginal-Return Load Balancing
                (lane-pcts   (rebalance-overclock-lanes
-                              (list-ref workload-scores 0) (list-ref workload-scores 1)
-                              (list-ref workload-scores 2) (list-ref workload-scores 3)))
-               ;; 3. Medium Cadence: Live `:gerbil-ascent` Temporal Causality Datalog Trigger
+                              (list-ref eff-scores 0) (list-ref eff-scores 1)
+                              (list-ref eff-scores 2) (list-ref eff-scores 3)))
                (trig        (.call self .analyze-causal-triggers
                                    pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids))
                (prefetched  '())
@@ -124,13 +200,10 @@
                (shed-b      0)
                (added-b     0)
                (action      'steady))
-          ;; A. Host coexistence yield: if `hot + oc > H_safe(t)`, immediately shed overclock in C4 order!
           (let ((used-hd (+ hot0 oc0)))
             (when (> used-hd h-safe)
               (set! shed-b (c4-lazy-handle-shed-overclock! h (- used-hd h-safe)))
               (set! action (if (>= host-pressure 2) 'host-crit-yield 'host-yield))))
-          ;; B. Early bi-temporal eviction for `safe_evict` experts with C11 atomic `PINNED_ACTIVE`
-          ;;    guards protecting all `causal_active` + `must_pin` slots (Lean Thm 2 + Thm 16).
           (let ((safe-set  (make-hash-table-eq))
                 (temp-pins '()))
             (for-each (lambda (id) (hash-put! safe-set id #t))
@@ -157,7 +230,6 @@
                           (evict-lp))))))
                 (lambda ()
                   (for-each (lambda (id) (c4-lazy-handle-unpin! h id)) temp-pins)))))
-          ;; C. Proactive Lane-B prefetch for `trigger_prefetch` causally active experts within `H_safe(t)`
           (for-each
             (lambda (id)
               (let* ((tc   (c4-lazy-handle-telemetry h))
@@ -168,7 +240,6 @@
                   (when (c4-lazy-handle-load-node! h id)
                     (set! prefetched (cons id prefetched))))))
             (causal-expert-trigger-report-trigger-prefetch trig))
-          ;; D. Scale overclock UP into remaining `H_safe(t)` using inner-loop rebalanced 4-lane weights!
           (let* ((tc   (c4-lazy-handle-telemetry h))
                  (uh   (+ (hash-get tc "hot_expert_bytes") (hash-get tc "overclock_total_bytes")))
                  (room (max 0 (- h-safe uh))))
@@ -185,26 +256,28 @@
                   lanes))
               (when (and (> added-b 0) (eq? action 'steady))
                 (set! action 'balanced-overclock-up))))
-          ;; E. Synchronize Tier-1 contiguous hot-expert slabs strictly within updated `oc_amx_pretrans_bytes`!
           (let* ((sync-n (c4-lazy-handle-sync-hot-pool! h))
                  (t-end  (c4-lazy-handle-telemetry h)))
-            (hash ("action"                action)
-                  ("host_avail_bytes"      host-avail)
-                  ("host_pressure_level"   host-pressure)
-                  ("host_safe_headroom"    h-safe)
-                  ("lane_weights_pct"      lane-pcts)
-                  ("prefetched_ids"        (reverse prefetched))
-                  ("early_evicted_ids"     (reverse evicted))
-                  ("trigger_prefetch_plan" (causal-expert-trigger-report-trigger-prefetch trig))
-                  ("promote_tier1_plan"    (causal-expert-trigger-report-promote-tier1 trig))
-                  ("safe_evict_plan"       (causal-expert-trigger-report-safe-evict trig))
-                  ("retracted_cone"        (causal-expert-trigger-report-retracted-cone trig))
-                  ("shed_bytes"            shed-b)
-                  ("overclock_added_bytes" added-b)
-                  ("hot_pool_sync_actions" sync-n)
-                  ("hot_pool_slots"        (hash-get t-end "hot_pool_slots"))
-                  ("hot_pool_bytes"        (hash-get t-end "hot_pool_bytes"))
-                  ("overclock_total_bytes" (hash-get t-end "overclock_total_bytes"))))))))
+            (hash ("action"                 action)
+                  ("host_avail_bytes"       host-avail)
+                  ("host_pressure_level"    host-pressure)
+                  ("host_safe_headroom"     h-safe)
+                  ("host_reserve_bytes"     reserve-b)
+                  ("c11_cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
+                  ("lane_weights_pct"       lane-pcts)
+                  ("prefetched_ids"         (reverse prefetched))
+                  ("early_evicted_ids"      (reverse evicted))
+                  ("trigger_prefetch_plan"  (causal-expert-trigger-report-trigger-prefetch trig))
+                  ("promote_tier1_plan"     (causal-expert-trigger-report-promote-tier1 trig))
+                  ("safe_evict_plan"        (causal-expert-trigger-report-safe-evict trig))
+                  ("retracted_cone"         (causal-expert-trigger-report-retracted-cone trig))
+                  ("shed_bytes"             shed-b)
+                  ("overclock_added_bytes"  added-b)
+                  ("hot_pool_sync_actions"  sync-n)
+                  ("hot_pool_slots"         (hash-get t-end "hot_pool_slots"))
+                  ("hot_pool_bytes"         (hash-get t-end "hot_pool_bytes"))
+                  ("hot_pool_dispatch_hits" (hash-get t-end "hot_pool_dispatch_hits"))
+                  ("overclock_total_bytes"  (hash-get t-end "overclock_total_bytes"))))))))
 
 (def (make-causal-ascent-governor-proto model
                                         stratum-proto
@@ -214,11 +287,24 @@
                                         (rolling-window-layers : :fixnum := 0)
                                         (active-batch-cap : :fixnum := 1)
                                         (cooldown-epochs : :fixnum := 2))
-  (let ((h (c4-model-lazy-attach-stratum!
-             model stratum-proto usable-bytes
-             rolling-window-layers active-batch-cap cooldown-epochs)))
+  (let* ((h     (c4-model-lazy-attach-stratum!
+                  model stratum-proto usable-bytes
+                  rolling-window-layers active-batch-cap cooldown-epochs))
+         (init-cd (max 1 cooldown-epochs))
+         (init  (.mix (.o name: 'baseline
+                          cooldown-epochs: init-cd
+                          host-reserve-bytes: reserve-bytes
+                          predicted-host-avail-bytes: (max reserve-bytes usable-bytes))
+                      OverclockStrategyCandidate.))
+         (ctrl  (new-self-evolution-controller init reserve-bytes 1))
+         (rbox  (box reserve-bytes))
+         (lbbox (box #f)))
     (.mix (.o stratum: stratum-proto
               handle: h
               host-reserve-bytes: reserve-bytes
+              host-reserve-box: rbox
+              lane-bias-box: lbbox
+              evo-controller: ctrl
+              active-strategy: init
               host-probe: probe-fn)
           CausalAscentGovernorProto.)))

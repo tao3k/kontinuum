@@ -775,3 +775,13 @@ int32_t kont_model_lazy_hot_slab_metal_nocopy_ok(const kont_model_t *m,
     return 1;
 #endif
 }
+
+uint64_t kont_model_lazy_set_cooldown_epochs(kont_model_t *m, uint64_t new_cooldown) {
+    if (!m || !m->lazy_oc) return 0ULL;
+    return kont_lazy_set_cooldown_epochs(m->lazy_oc, new_cooldown);
+}
+
+uint64_t kont_model_lazy_get_cooldown_epochs(const kont_model_t *m) {
+    if (!m || !m->lazy_oc) return 0ULL;
+    return kont_lazy_get_cooldown_epochs(m->lazy_oc);
+}

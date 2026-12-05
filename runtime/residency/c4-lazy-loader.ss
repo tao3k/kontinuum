@@ -100,6 +100,8 @@
         c4-lazy-handle-export-expert-slab-u8
         c4-lazy-handle-import-expert-slab-u8!
         c4-lazy-handle-hot-slab-metal-nocopy?
+        c4-lazy-handle-set-cooldown-epochs!
+        c4-lazy-handle-cooldown-epochs
         c4-lazy-handle-telemetry
         c4-lazy-handle-actuator-plan
         c4-lazy-exporter-export-manifest!
@@ -493,6 +495,18 @@
                     (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
                   :fixnum)
               1))))
+
+(def (c4-lazy-handle-set-cooldown-epochs! (h : c4-lazy-handle) (new-cd : :integer)) => :integer
+  (:- (if (c4-lazy-handle-model h)
+        (c-kont-model-lazy-set-cooldown-epochs (c4-lazy-handle-model h) (max 1 new-cd))
+        (c-kont-lazy-set-cooldown-epochs (c4-lazy-handle-ctx h) (max 1 new-cd)))
+      :integer))
+
+(def (c4-lazy-handle-cooldown-epochs (h : c4-lazy-handle)) => :integer
+  (:- (if (c4-lazy-handle-model h)
+        (c-kont-model-lazy-get-cooldown-epochs (c4-lazy-handle-model h))
+        (c-kont-lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)))
+      :integer))
 
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)

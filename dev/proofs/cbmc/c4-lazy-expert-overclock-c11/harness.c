@@ -222,6 +222,17 @@ int main(void) {
     assert(kont_lazy_raw_slab_chunk_ok(65536ULL, 65537ULL, 131072ULL) == 0);
     assert(kont_lazy_raw_slab_chunk_ok(UINT64_MAX - 10ULL, 20ULL, UINT64_MAX) == 0);
 
+    /* Phase 24: Transport-Adaptive 3-Tier Carrier Selector (SHM > Bit-31 Raw-Slab > Local NVMe). */
+    assert(kont_lazy_select_expert_transport(1u, 100ULL, 1u, 300ULL, 1000ULL) == KONT_LAZY_XFER_SAME_HOST_SHM);
+    assert(kont_lazy_select_expert_transport(0u, 100ULL, 1u, 300ULL, 1000ULL) == KONT_LAZY_XFER_CROSS_HOST_RAW_SLAB);
+    assert(kont_lazy_select_expert_transport(0u, 100ULL, 1u, 1200ULL, 1000ULL) == KONT_LAZY_XFER_LOCAL_NVME);
+    assert(kont_lazy_select_expert_transport(1u, 1500ULL, 0u, 300ULL, 1000ULL) == KONT_LAZY_XFER_LOCAL_NVME);
+    /* Live Self-Evolution cooldown tuning MUST clamp 0 -> 1 (NEVER weakens hysteresis!). */
+    assert(kont_lazy_set_cooldown_epochs(ctx, 0ULL) == 1ULL);
+    assert(kont_lazy_get_cooldown_epochs(ctx) == 1ULL);
+    assert(kont_lazy_set_cooldown_epochs(ctx, 5ULL) == 5ULL);
+    assert(kont_lazy_get_cooldown_epochs(ctx) == 5ULL);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }
