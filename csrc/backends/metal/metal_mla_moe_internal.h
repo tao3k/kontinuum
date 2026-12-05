@@ -10,20 +10,20 @@
 #include "metal_internal.h"
 
 typedef struct {
-    id<MTLBuffer> w_q;            uint32_t dt_q;       uint64_t q4_off_q;
-    id<MTLBuffer> w_dkv;          uint32_t dt_dkv;     uint64_t q4_off_dkv;
-    id<MTLBuffer> kv_norm;
-    id<MTLBuffer> w_kr;           uint32_t dt_kr;      uint64_t q4_off_kr;
-    id<MTLBuffer> w_uk;           uint32_t dt_uk;      uint64_t q4_off_uk;
-    id<MTLBuffer> w_uv;           uint32_t dt_uv;      uint64_t q4_off_uv;
-    id<MTLBuffer> moe_router;     uint32_t dt_router;  uint64_t q4_off_router;
-    id<MTLBuffer> moe_router_bias;
-    id<MTLBuffer> moe_w_gate;     uint32_t dt_gate;    uint64_t q4_off_gate;
-    id<MTLBuffer> moe_w_up;       uint32_t dt_up;      uint64_t q4_off_up;
-    id<MTLBuffer> moe_w_down;     uint32_t dt_down;    uint64_t q4_off_down;
-    id<MTLBuffer> moe_sh_gate;    uint32_t dt_sh_gate; uint64_t q4_off_sh_gate;
-    id<MTLBuffer> moe_sh_up;      uint32_t dt_sh_up;   uint64_t q4_off_sh_up;
-    id<MTLBuffer> moe_sh_down;    uint32_t dt_sh_down; uint64_t q4_off_sh_down;
+    id<MTLBuffer> w_q;            uint32_t dt_q;       uint64_t q4_off_q;       uint64_t off_w_q;
+    id<MTLBuffer> w_dkv;          uint32_t dt_dkv;     uint64_t q4_off_dkv;     uint64_t off_w_dkv;
+    id<MTLBuffer> kv_norm;                                                      uint64_t off_kv_norm;
+    id<MTLBuffer> w_kr;           uint32_t dt_kr;      uint64_t q4_off_kr;      uint64_t off_w_kr;
+    id<MTLBuffer> w_uk;           uint32_t dt_uk;      uint64_t q4_off_uk;      uint64_t off_w_uk;
+    id<MTLBuffer> w_uv;           uint32_t dt_uv;      uint64_t q4_off_uv;      uint64_t off_w_uv;
+    id<MTLBuffer> moe_router;     uint32_t dt_router;  uint64_t q4_off_router;  uint64_t off_moe_router;
+    id<MTLBuffer> moe_router_bias;                                              uint64_t off_moe_router_bias;
+    id<MTLBuffer> moe_w_gate;     uint32_t dt_gate;    uint64_t q4_off_gate;    uint64_t off_moe_w_gate;
+    id<MTLBuffer> moe_w_up;       uint32_t dt_up;      uint64_t q4_off_up;      uint64_t off_moe_w_up;
+    id<MTLBuffer> moe_w_down;     uint32_t dt_down;    uint64_t q4_off_down;    uint64_t off_moe_w_down;
+    id<MTLBuffer> moe_sh_gate;    uint32_t dt_sh_gate; uint64_t q4_off_sh_gate; uint64_t off_moe_sh_gate;
+    id<MTLBuffer> moe_sh_up;      uint32_t dt_sh_up;   uint64_t q4_off_sh_up;   uint64_t off_moe_sh_up;
+    id<MTLBuffer> moe_sh_down;    uint32_t dt_sh_down; uint64_t q4_off_sh_down; uint64_t off_moe_sh_down;
 } kont_metal_mla_layer_t;
 
 /* Canonical 10-dtype slot index for grouped AMX MoE PSO table (Lean Thms 106 & 139). */
@@ -78,7 +78,11 @@ typedef struct {
     id<MTLBuffer>               buf_moe_probs;
     id<MTLBuffer>               buf_moe_sel;
     id<MTLBuffer>               buf_moe_used;
-    id<MTLBuffer>               buf_moe_counts;
+    id<MTLBuffer>               buf_moe_counts; /* [n_layers * moe_counts_stride] zero-sync per-layer histogram */
+    uint32_t                    moe_counts_stride;
+    uint32_t                    moe_n_experts;
+    uint64_t                    zero_copy_moe_bytes;
+    uint64_t                    copied_moe_bytes;
     id<MTLBuffer>               buf_moe_cursors;
     id<MTLBuffer>               buf_moe_sorted_b;
     id<MTLBuffer>               buf_moe_sorted_k;

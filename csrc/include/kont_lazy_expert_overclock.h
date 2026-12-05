@@ -157,6 +157,10 @@ typedef struct {
     uint64_t oc_shed_bytes;
     uint64_t advised_dontneed_bytes;
     uint64_t reclaimable_mmap_bytes;
+    uint64_t gpu_fence_epoch;
+    uint64_t gpu_zero_copy_moe_bytes;
+    uint64_t gpu_copied_moe_bytes;
+    uint64_t gpu_wave_retires;
 } kont_lazy_overclock_stats_t;
 
 typedef struct kont_lazy_overclock {
@@ -186,6 +190,10 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t)  advised_dontneed_bytes;
     KONT_ATOMIC(uint64_t)  reclaimable_mmap_bytes;
     KONT_ATOMIC(uint64_t)  peak_mincore_bytes;
+    KONT_ATOMIC(uint64_t)  gpu_fence_epoch;
+    KONT_ATOMIC(uint64_t)  gpu_zero_copy_moe_bytes;
+    KONT_ATOMIC(uint64_t)  gpu_copied_moe_bytes;
+    KONT_ATOMIC(uint64_t)  gpu_wave_retires;
 } kont_lazy_overclock_t;
 
 kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
@@ -195,6 +203,9 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
                                                   uint64_t floor_bytes,
                                                   uint64_t cooldown_epochs);
 void kont_lazy_overclock_destroy(kont_lazy_overclock_t *ctx);
+
+/* Advance hardware GPU fence epoch monotonically (never regresses on out-of-order reports). */
+uint64_t kont_lazy_record_gpu_fence(kont_lazy_overclock_t *ctx, uint64_t retired_epoch);
 
 /* Advance monotonic wave epoch clock and return the new 40-bit epoch. */
 uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx);
@@ -360,6 +371,15 @@ void     kont_model_lazy_wave_enter(struct kont_model *m, uint32_t layer,
                                     const uint32_t *expert_ids, uint32_t n_ids);
 void     kont_model_lazy_wave_exit(struct kont_model *m, uint32_t layer,
                                    const uint32_t *expert_ids, uint32_t n_ids);
+void     kont_model_lazy_record_gpu_backing(struct kont_model *m,
+                                            uint64_t zero_copy_bytes,
+                                            uint64_t copied_bytes);
+void     kont_model_lazy_gpu_wave_retire(struct kont_model *m,
+                                         uint64_t retired_epoch,
+                                         const uint32_t *layer_counts,
+                                         uint32_t n_layers, uint32_t n_experts,
+                                         uint32_t counts_stride,
+                                         uint32_t ls, uint32_t le);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

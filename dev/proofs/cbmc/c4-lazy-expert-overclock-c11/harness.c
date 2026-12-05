@@ -146,6 +146,12 @@ int main(void) {
     assert(st.floor_bytes == 5ULL);
     assert(st.floor_bytes + st.hot_expert_bytes + st.overclock_total_bytes <= st.usable_bytes);
 
+    /* Phase 18: Hardware GPU fence epoch monotonicity (stale epochs NEVER regress QSBR). */
+    assert(kont_lazy_record_gpu_fence(ctx, 5ULL) == 5ULL);
+    assert(kont_lazy_record_gpu_fence(ctx, 3ULL) == 5ULL);
+    assert(kont_lazy_record_gpu_fence(ctx, 9ULL) == 9ULL);
+    assert(kont_lazy_overclock_stat_field(ctx, 25u) == 9ULL);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }

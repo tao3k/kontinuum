@@ -158,6 +158,8 @@ void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ct
                                          kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
 
 /* ADR-0025: Hybrid Gated DeltaNet SSM + GQA + Sparse MoE (`metal_hybrid_ssm.m`). */
+void     kont_metal_mla_moe_wave_retire(kont_metal_ctx_t *mc, uint64_t retired_epoch,
+                                        uint32_t ls, uint32_t le);
 int      kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
 int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,

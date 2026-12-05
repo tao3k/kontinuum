@@ -238,4 +238,25 @@ theorem three_segment_reclaim_full_coverage
     (gateBytes + upBytes + downBytes) - (gateBytes + upBytes + downBytes) = 0 := by
   constructor <;> omega
 
+/-- Theorem 11 (Zero-Copy GPU `mmap` Offset Binding Dominance & Hardware GPU Fence Monotonicity):
+    1. Zero-copy GPU offset binding (`gpuCopiedBytes = 0`) strictly dominates eager GPU weight
+       duplication (`gpuCopiedBytes = routedBytes > 0`) by preserving the full unified-memory
+       overclock headroom `usable - floor` instead of losing `routedBytes` to wired GPU copies.
+    2. Monotonic hardware GPU command-buffer fence advancement (`gpuNext >= gpuPrev`) preserves
+       tri-domain QSBR safety for every already-reclaimable retired slot. -/
+theorem zero_copy_gpu_mmap_preserves_headroom_and_fence_monotonicity
+    (usableBytes floorBytes routedBytes retireEpoch cpuSafe gpuPrev gpuNext minParked : Nat)
+    (hFit : floorBytes + routedBytes ≤ usableBytes)
+    (hRoutedPos : 0 < routedBytes)
+    (hMono : gpuPrev ≤ gpuNext)
+    (hSafePrev : triDomainQsbrSafe retireEpoch cpuSafe gpuPrev minParked = true) :
+    headroomCap usableBytes floorBytes > headroomCap usableBytes (floorBytes + routedBytes) ∧
+    triDomainQsbrSafe retireEpoch cpuSafe gpuNext minParked = true := by
+  unfold headroomCap triDomainQsbrSafe at *
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at *
+  constructor
+  · omega
+  · rcases hSafePrev with ⟨⟨hCpu, hGpu⟩, hPark⟩
+    exact ⟨⟨hCpu, by omega⟩, hPark⟩
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

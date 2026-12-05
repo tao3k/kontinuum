@@ -268,6 +268,10 @@ int32_t kont_model_attach_lazy_overclock(kont_model_t *m,
     m->lazy_expert_span    = slot_bytes;
     m->lazy_mmap_fd        = fd;
     m->lazy_mmap_fd_open   = (fd >= 0) ? 1u : 0u;
+    if (m->gpu_zero_copy_moe_bytes > 0ULL || m->gpu_copied_moe_bytes > 0ULL) {
+        KONT_ATOMIC_STORE(&ctx->gpu_zero_copy_moe_bytes, m->gpu_zero_copy_moe_bytes, memory_order_release);
+        KONT_ATOMIC_STORE(&ctx->gpu_copied_moe_bytes,    m->gpu_copied_moe_bytes,    memory_order_release);
+    }
     return 0;
 }
 
@@ -443,5 +447,39 @@ void kont_model_lazy_wave_exit(kont_model_t *m, uint32_t layer,
     if (!m || !m->lazy_oc || !expert_ids || n_ids == 0u) return;
     for (uint32_t i = 0u; i < n_ids; ++i) {
         (void)kont_model_lazy_unpin_expert(m, layer, expert_ids[i]);
+    }
+}
+
+void kont_model_lazy_record_gpu_backing(kont_model_t *m,
+                                        uint64_t zero_copy_bytes,
+                                        uint64_t copied_bytes) {
+    if (!m) return;
+    m->gpu_zero_copy_moe_bytes = zero_copy_bytes;
+    m->gpu_copied_moe_bytes    = copied_bytes;
+    if (m->lazy_oc) {
+        KONT_ATOMIC_STORE(&m->lazy_oc->gpu_zero_copy_moe_bytes, zero_copy_bytes, memory_order_release);
+        KONT_ATOMIC_STORE(&m->lazy_oc->gpu_copied_moe_bytes,    copied_bytes,    memory_order_release);
+    }
+}
+
+void kont_model_lazy_gpu_wave_retire(kont_model_t *m,
+                                     uint64_t retired_epoch,
+                                     const uint32_t *layer_counts,
+                                     uint32_t n_layers, uint32_t n_experts,
+                                     uint32_t counts_stride,
+                                     uint32_t ls, uint32_t le) {
+    if (!m || !m->lazy_oc) return;
+    (void)kont_lazy_record_gpu_fence(m->lazy_oc, retired_epoch);
+    KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->gpu_wave_retires, 1ULL, memory_order_relaxed);
+    if (!layer_counts || n_layers == 0u || n_experts == 0u || counts_stride < n_experts) return;
+    if (le == 0u || le > n_layers) le = n_layers;
+    if (ls >= le) return;
+    for (uint32_t l = ls; l < le; ++l) {
+        const uint32_t *row = layer_counts + (size_t)l * (size_t)counts_stride;
+        for (uint32_t e = 0u; e < n_experts; ++e) {
+            if (row[e] > 0u) {
+                (void)kont_model_lazy_load_expert(m, l, e);
+            }
+        }
     }
 }

@@ -387,7 +387,9 @@
           ("exports_to_warm"       (sf 18)) ("hysteresis_skips"      (sf 19))
           ("qsbr_deferred"         (sf 20)) ("oc_shed_events"        (sf 21))
           ("oc_shed_bytes"         (sf 22)) ("advised_dontneed_bytes" (sf 23))
-          ("reclaimable_mmap_bytes" (sf 24)))))
+          ("reclaimable_mmap_bytes" (sf 24)) ("gpu_fence_epoch"      (sf 25))
+          ("gpu_zero_copy_moe_bytes" (sf 26)) ("gpu_copied_moe_bytes" (sf 27))
+          ("gpu_wave_retires"      (sf 28)))))
 
 (def (c4-lazy-handle-actuator-plan (h : c4-lazy-handle)
                                    (per-expert-bytes : :integer := 4194304)
@@ -515,9 +517,10 @@
   crit-pct: 96
   overclock-policy: MoeHeadroomOverclockPolicy.
   .reconcile-pressure!:
-    (lambda (cpu-ep gpu-ep (min-pk +lazy-no-parked-epoch+))
+    (lambda (cpu-ep (gpu-ep #f) (min-pk +lazy-no-parked-epoch+))
       (let* ((h          (.@ self handle))
              (tel        (c4-lazy-handle-telemetry h))
+             (eff-gpu-ep (if (and gpu-ep (>= gpu-ep 0)) gpu-ep (hash-get tel "gpu_fence_epoch")))
              (usable     (hash-get tel "usable_bytes"))
              (floor      (hash-get tel "floor_bytes"))
              (hot        (hash-get tel "hot_expert_bytes"))
@@ -544,7 +547,7 @@
               (when (> u2 soft-b)
                 (let ((vid (c4-lazy-handle-begin-drain! h (>= used crit-b))))
                   (when vid
-                    (when (c4-lazy-handle-complete-drain! h vid cpu-ep gpu-ep min-pk #f)
+                    (when (c4-lazy-handle-complete-drain! h vid cpu-ep eff-gpu-ep min-pk #f)
                       (set! drained (cons vid drained))
                       (drain-lp))))))))
          ((< used soft-b)
@@ -566,12 +569,14 @@
                (u-end (+ (hash-get t-end "floor_bytes")
                          (hash-get t-end "hot_expert_bytes")
                          (hash-get t-end "overclock_total_bytes"))))
-          (hash ("action"                action)
-                ("os_mincore_bytes"      (c4-lazy-handle-resident-mmap-bytes h))
-                ("overclock_added_bytes" added)
-                ("shed_bytes"            shed)
-                ("drained_ids"           (reverse drained))
-                ("used_after_bytes"      u-end))))))
+          (hash ("action"                  action)
+                ("os_mincore_bytes"        (c4-lazy-handle-resident-mmap-bytes h))
+                ("gpu_fence_epoch"         (hash-get t-end "gpu_fence_epoch"))
+                ("gpu_zero_copy_moe_bytes" (hash-get t-end "gpu_zero_copy_moe_bytes"))
+                ("overclock_added_bytes"   added)
+                ("shed_bytes"              shed)
+                ("drained_ids"             (reverse drained))
+                ("used_after_bytes"        u-end))))))
 
 (def (make-lazy-loader-proto stratum-proto
                              (n-layers : :fixnum)

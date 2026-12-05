@@ -384,6 +384,8 @@ struct kont_model {
     struct kont_lazy_overclock   *lazy_oc;    /* Optional ADR-0074 Physical-mmap C4 Lazy Expert Loader */
     void     *lazy_expert_extents;            /* [n_layers * n_slots] kont_lazy_expert_extents_t (gate/up/down) */
     uint64_t  lazy_expert_span;
+    uint64_t  gpu_zero_copy_moe_bytes;        /* Phase 18: verified zero-copy Metal mmap MoE bytes */
+    uint64_t  gpu_copied_moe_bytes;           /* Phase 18: fallback copied Metal MoE bytes (0 on zero-copy mmap) */
     int       lazy_mmap_fd;
     uint8_t   lazy_mmap_fd_open;
     struct kont_qwen4_model *qwen4_model; /* Optional ADR-0073 Qwen4-MoE native engine handle */

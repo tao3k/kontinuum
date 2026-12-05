@@ -109,17 +109,17 @@ int32_t kont_metal_verify_moe_grouped_fused_0ulp(void) {
             }
             id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
             id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            encode_moe_grouped_indirect(ext, enc, bufA, bufWG, ext->buf_moe_hb_gate, (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u, 0);
-            encode_moe_grouped_indirect(ext, enc, bufA, bufWU, ext->buf_moe_hb_up,   (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u, 0);
+            encode_moe_grouped_indirect(ext, enc, bufA, bufWG, 0ULL, ext->buf_moe_hb_gate, (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u, 0);
+            encode_moe_grouped_indirect(ext, enc, bufA, bufWU, 0ULL, ext->buf_moe_hb_up,   (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u, 0);
             uint32_t bk_f = total_slots * F_exp;
             [enc setComputePipelineState:rt->pso_swiglu];
             [enc setBuffer:ext->buf_moe_hb_gate offset:0 atIndex:0];
             [enc setBuffer:ext->buf_moe_hb_up   offset:0 atIndex:1];
             [enc setBytes:&bk_f length:sizeof(bk_f) atIndex:2];
             [enc dispatchThreads:MTLSizeMake(bk_f, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            if (!encode_moe_grouped_fused_indirect(ext, enc, bufA, bufWG, bufWU, bufFus,
+            if (!encode_moe_grouped_fused_indirect(ext, enc, bufA, bufWG, 0ULL, bufWU, 0ULL, bufFus,
                                                    (uint32_t)dt, qoff, (uint32_t)dt, qoff, F_exp, H, E, K, 32u, 0) ||
-                !encode_moe_grouped_fused_indirect(ext, enc, bufA, bufWG, bufWU, bufFus4,
+                !encode_moe_grouped_fused_indirect(ext, enc, bufA, bufWG, 0ULL, bufWU, 0ULL, bufFus4,
                                                    (uint32_t)dt, qoff, (uint32_t)dt, qoff, F_exp, H, E, K, 32u, 1)) {
                 [enc endEncoding]; ok = 0; break;
             }

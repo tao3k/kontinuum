@@ -9,6 +9,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_mla_moe_internal.h"
+#include "kont_lazy_expert_overclock.h"
 #include "shaders_dequant_traits.gen.h"
 #include "shaders_mla_moe.gen.h"
 #include "shaders_moe_router.gen.h"
@@ -32,37 +33,42 @@ uint64_t kont_metal_mla_moe_shader_digest(const char *family_name) {
     return 0ULL;
 }
 
-static id<MTLBuffer> mla_wrap_or_copy(id<MTLDevice> dev, const void *ptr, size_t nbytes) {
-    if (!ptr || nbytes == 0u) return nil;
-    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
-    if (page_sz >= 4096u && (((uintptr_t)ptr) & (page_sz - 1u)) == 0u) {
-        size_t aligned = (nbytes + page_sz - 1u) & ~(page_sz - 1u);
-        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)ptr
-                                                   length:aligned
-                                                  options:MTLResourceStorageModeShared
-                                              deallocator:nil];
-        if (buf) return buf;
-    }
-    return [dev newBufferWithBytes:ptr length:nbytes options:MTLResourceStorageModeShared];
-}
-
-static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev,
+static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                           const kont_weight_tensor_t *wt,
                                           const float *f32_ptr,
                                           uint32_t rows, uint32_t cols,
-                                          uint32_t *dt_out, uint64_t *q4_off_out) {
+                                          uint32_t *dt_out, uint64_t *q4_off_out,
+                                          uint64_t *buf_off_out,
+                                          uint64_t *zc_bytes_acc, uint64_t *cp_bytes_acc) {
+    if (buf_off_out) *buf_off_out = 0ULL;
+    size_t nbytes = 0u;
+    id<MTLBuffer> buf = nil;
     if (wt && wt->data && wt->byte_len > 0u) {
         *dt_out = (uint32_t)wt->dtype;
+        nbytes  = wt->byte_len;
         if (wt->dtype == KONT_DTYPE_FP8_E4M3 && wt->scale_inv &&
             wt->scale_block_r > 0u && wt->scale_block_c > 0u) {
-            return kont_metal_pack_fp8_block_scaled(dev, wt, q4_off_out);
+            buf = kont_metal_pack_fp8_block_scaled(dev, wt, q4_off_out);
+            if (cp_bytes_acc && buf) *cp_bytes_acc += (uint64_t)nbytes;
+            return buf;
         }
         *q4_off_out = (wt->dtype == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, cols) : 0ULL;
-        return mla_wrap_or_copy(dev, wt->data, wt->byte_len);
+        buf = kont_metal_wrap_mmap_or_copy(dev, mc, wt->data, wt->byte_len, buf_off_out);
+    } else {
+        *dt_out     = (uint32_t)KONT_DTYPE_F32;
+        *q4_off_out = 0ULL;
+        nbytes      = (size_t)rows * cols * sizeof(float);
+        buf = kont_metal_wrap_mmap_or_copy(dev, mc, f32_ptr, nbytes, buf_off_out);
     }
-    *dt_out     = (uint32_t)KONT_DTYPE_F32;
-    *q4_off_out = 0ULL;
-    return mla_wrap_or_copy(dev, f32_ptr, (size_t)rows * cols * sizeof(float));
+    if (buf && nbytes > 0u) {
+        const int is_zc = (mc && mc->mmap_weights_buf && buf == mc->mmap_weights_buf) ? 1 : 0;
+        if (is_zc) {
+            if (zc_bytes_acc) *zc_bytes_acc += (uint64_t)nbytes;
+        } else {
+            if (cp_bytes_acc) *cp_bytes_acc += (uint64_t)nbytes;
+        }
+    }
+    return buf;
 }
 
 static id<MTLBuffer> mla_alloc_shared(id<MTLDevice> dev, size_t nbytes, int *ok) {
@@ -170,41 +176,48 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
         memset(ext->buf_zero_bias.contents, 0, (size_t)E * sizeof(float));
     }
 
+    uint64_t zc_moe_bytes = 0ULL;
+    uint64_t cp_moe_bytes = 0ULL;
     for (uint32_t l = 0u; l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         kont_metal_mla_layer_t *ml = &ext->layers[l];
         if (is_mla) {
-            ml->w_q     = mla_upload_wt_or_f32(dev, &lw->wt_mla_q,   lw->mla_w_q,   n_h * q_hd, H,    &ml->dt_q,   &ml->q4_off_q);
-            ml->w_dkv   = mla_upload_wt_or_f32(dev, &lw->wt_mla_dkv, lw->mla_w_dkv, r_kv,       H,    &ml->dt_dkv, &ml->q4_off_dkv);
-            ml->kv_norm = mla_wrap_or_copy(dev, lw->mla_kv_norm, (size_t)r_kv * sizeof(float));
-            ml->w_kr    = mla_upload_wt_or_f32(dev, &lw->wt_mla_kr,  lw->mla_w_kr,  d_rp,       H,    &ml->dt_kr,  &ml->q4_off_kr);
-            ml->w_uk    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uk,  lw->mla_w_uk,  n_h * d_np, r_kv, &ml->dt_uk,  &ml->q4_off_uk);
-            ml->w_uv    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uv,  lw->mla_w_uv,  n_h * d_v,  r_kv, &ml->dt_uv,  &ml->q4_off_uv);
+            ml->w_q     = mla_upload_wt_or_f32(dev, mc, &lw->wt_mla_q,   lw->mla_w_q,   n_h * q_hd, H,    &ml->dt_q,   &ml->q4_off_q,   &ml->off_w_q,   NULL, NULL);
+            ml->w_dkv   = mla_upload_wt_or_f32(dev, mc, &lw->wt_mla_dkv, lw->mla_w_dkv, r_kv,       H,    &ml->dt_dkv, &ml->q4_off_dkv, &ml->off_w_dkv, NULL, NULL);
+            ml->kv_norm = kont_metal_wrap_mmap_or_copy(dev, mc, lw->mla_kv_norm, (size_t)r_kv * sizeof(float), &ml->off_kv_norm);
+            ml->w_kr    = mla_upload_wt_or_f32(dev, mc, &lw->wt_mla_kr,  lw->mla_w_kr,  d_rp,       H,    &ml->dt_kr,  &ml->q4_off_kr,  &ml->off_w_kr,  NULL, NULL);
+            ml->w_uk    = mla_upload_wt_or_f32(dev, mc, &lw->wt_mla_uk,  lw->mla_w_uk,  n_h * d_np, r_kv, &ml->dt_uk,  &ml->q4_off_uk,  &ml->off_w_uk,  NULL, NULL);
+            ml->w_uv    = mla_upload_wt_or_f32(dev, mc, &lw->wt_mla_uv,  lw->mla_w_uv,  n_h * d_v,  r_kv, &ml->dt_uv,  &ml->q4_off_uv,  &ml->off_w_uv,  NULL, NULL);
             if (!ml->w_q || !ml->w_dkv || !ml->kv_norm || !ml->w_kr || !ml->w_uk || !ml->w_uv) {
                 kont_metal_mla_moe_destroy(ext); return 0;
             }
         }
         if (E > 0u) {
-            ml->moe_router      = mla_upload_wt_or_f32(dev, &lw->wt_moe_router, lw->moe_router, E,         H,     &ml->dt_router, &ml->q4_off_router);
+            ml->moe_router      = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_router, lw->moe_router, E,         H,     &ml->dt_router, &ml->q4_off_router, &ml->off_moe_router, NULL, NULL);
             ml->moe_router_bias = lw->moe_router_bias
-                                ? mla_wrap_or_copy(dev, lw->moe_router_bias, (size_t)E * sizeof(float))
+                                ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->moe_router_bias, (size_t)E * sizeof(float), &ml->off_moe_router_bias)
                                 : ext->buf_zero_bias;
-            ml->moe_w_gate      = mla_upload_wt_or_f32(dev, &lw->wt_moe_gate, lw->moe_w_gate, E * F_exp, H,     &ml->dt_gate, &ml->q4_off_gate);
-            ml->moe_w_up        = mla_upload_wt_or_f32(dev, &lw->wt_moe_up,   lw->moe_w_up,   E * F_exp, H,     &ml->dt_up,   &ml->q4_off_up);
-            ml->moe_w_down      = mla_upload_wt_or_f32(dev, &lw->wt_moe_down, lw->moe_w_down, E * H,     F_exp, &ml->dt_down, &ml->q4_off_down);
+            ml->moe_w_gate      = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_gate, lw->moe_w_gate, E * F_exp, H,     &ml->dt_gate, &ml->q4_off_gate, &ml->off_moe_w_gate, &zc_moe_bytes, &cp_moe_bytes);
+            ml->moe_w_up        = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_up,   lw->moe_w_up,   E * F_exp, H,     &ml->dt_up,   &ml->q4_off_up,   &ml->off_moe_w_up,   &zc_moe_bytes, &cp_moe_bytes);
+            ml->moe_w_down      = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_down, lw->moe_w_down, E * H,     F_exp, &ml->dt_down, &ml->q4_off_down, &ml->off_moe_w_down, &zc_moe_bytes, &cp_moe_bytes);
             if (!ml->moe_router || !ml->moe_router_bias ||
                 !ml->moe_w_gate || !ml->moe_w_up || !ml->moe_w_down) {
                 kont_metal_mla_moe_destroy(ext); return 0;
             }
             if (F_sh > 0u) {
-                ml->moe_sh_gate = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_gate, lw->moe_sh_gate, F_sh, H,    &ml->dt_sh_gate, &ml->q4_off_sh_gate);
-                ml->moe_sh_up   = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_up,   lw->moe_sh_up,   F_sh, H,    &ml->dt_sh_up,   &ml->q4_off_sh_up);
-                ml->moe_sh_down = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_down, lw->moe_sh_down, H,    F_sh, &ml->dt_sh_down, &ml->q4_off_sh_down);
+                ml->moe_sh_gate = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_sh_gate, lw->moe_sh_gate, F_sh, H,    &ml->dt_sh_gate, &ml->q4_off_sh_gate, &ml->off_moe_sh_gate, NULL, NULL);
+                ml->moe_sh_up   = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_sh_up,   lw->moe_sh_up,   F_sh, H,    &ml->dt_sh_up,   &ml->q4_off_sh_up,   &ml->off_moe_sh_up,   NULL, NULL);
+                ml->moe_sh_down = mla_upload_wt_or_f32(dev, mc, &lw->wt_moe_sh_down, lw->moe_sh_down, H,    F_sh, &ml->dt_sh_down, &ml->q4_off_sh_down, &ml->off_moe_sh_down, NULL, NULL);
                 if (!ml->moe_sh_gate || !ml->moe_sh_up || !ml->moe_sh_down) {
                     kont_metal_mla_moe_destroy(ext); return 0;
                 }
             }
         }
+    }
+    ext->zero_copy_moe_bytes = zc_moe_bytes;
+    ext->copied_moe_bytes    = cp_moe_bytes;
+    if (E > 0u) {
+        kont_model_lazy_record_gpu_backing((kont_model_t *)m, zc_moe_bytes, cp_moe_bytes);
     }
 
     int alloc_ok = 1;
@@ -227,7 +240,11 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
         ext->buf_moe_probs      = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
         ext->buf_moe_sel        = mla_alloc_shared(dev, (size_t)B * E * sizeof(float), &alloc_ok);
         ext->buf_moe_used       = mla_alloc_shared(dev, (size_t)B * E * sizeof(uint8_t), &alloc_ok);
-        ext->buf_moe_counts     = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
+        ext->moe_n_experts      = E;
+        ext->moe_counts_stride  = (E + 3u) & ~3u;
+        size_t counts_bytes     = (size_t)m->n_layers * (size_t)ext->moe_counts_stride * sizeof(uint32_t);
+        ext->buf_moe_counts     = mla_alloc_shared(dev, counts_bytes, &alloc_ok);
+        if (ext->buf_moe_counts) memset(ext->buf_moe_counts.contents, 0, counts_bytes);
         ext->buf_moe_cursors    = mla_alloc_shared(dev, (size_t)E * sizeof(uint32_t), &alloc_ok);
         ext->buf_moe_sorted_b   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
         ext->buf_moe_sorted_k   = mla_alloc_shared(dev, max_slots * sizeof(uint32_t), &alloc_ok);
@@ -290,6 +307,22 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
     ext->buf_sh_hb = nil; ext->buf_sh_hb2 = nil; ext->buf_sh_out = nil;
     ext->buf_zero_bias = nil;
     free(ext);
+}
+
+void kont_metal_mla_moe_wave_retire(kont_metal_ctx_t *mc, uint64_t retired_epoch,
+                                    uint32_t ls, uint32_t le) {
+    if (!mc || !mc->model) return;
+    kont_model_t *m = (kont_model_t *)mc->model;
+    if (!m->lazy_oc) return;
+    const kont_metal_mla_moe_ext_t *ext = (const kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
+    const uint32_t *counts = (ext && ext->buf_moe_counts && ext->moe_n_experts > 0u)
+                                 ? (const uint32_t *)ext->buf_moe_counts.contents
+                                 : NULL;
+    kont_model_lazy_gpu_wave_retire(m, retired_epoch, counts,
+                                    ext ? ext->n_layers : m->n_layers,
+                                    ext ? ext->moe_n_experts : 0u,
+                                    ext ? ext->moe_counts_stride : 0u,
+                                    ls, le);
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

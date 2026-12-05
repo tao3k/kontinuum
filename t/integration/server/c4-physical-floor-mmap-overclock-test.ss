@@ -316,4 +316,90 @@
             (lambda ()
               (c-kont-model-destroy model)
               (when (file-exists? gpath) (delete-file gpath))
-              (when (file-exists? tdir) (delete-directory tdir)))))))))
+              (when (file-exists? tdir) (delete-directory tdir)))))))
+
+    (test-case "Phase 18: Metal-First Zero-Copy mmap MoE (0 copied bytes), Hardware GPU Fence QSBR & Auto GPU Wave Reload 0-ULP"
+      (when (= (c-kont-backend-available "metal") 1)
+        (let* ((tdir  (path-expand (string-append "kont-p18-metal-zc-" (number->string (getpid))) "/tmp"))
+               (gpath (path-expand "moe-metal-zc.gguf" tdir)))
+          (create-directory* tdir)
+          (%write-multi-mb-zero-copy-moe-gguf! gpath)
+          (let ((model (c-kont-model-load gpath "gguf" "auto" 16)))
+            (check (not (not model)) => #t)
+            (dynamic-wind
+              void
+              (lambda ()
+                (let* ((rep    (c4-model-physical-floor-report model 0 1))
+                       (routed (hash-get rep "total_routed_expert_bytes"))
+                       (usable (* 256 1048576))
+                       (gov    (make-model-headroom-governor-proto model LeafE3Stratum. usable 0 1 1)))
+                  (dynamic-wind
+                    void
+                    (lambda ()
+                      ;; ZERO CPU calls! Run Metal-only B=1 & B=4 waves on zero-copy mmap MoE weights!
+                      (check (hash-get (.call gov .telemetry) "lazy_loads") => 0)
+                      (check (hash-get (.call gov .telemetry) "gpu_fence_epoch") => 0)
+                      (let* ((mtl-hot (%run-trace "metal" model 2 1))
+                             (mtl-b4  (%run-b4-fnv64 "metal" model 2 1))
+                             (tel1    (.call gov .telemetry)))
+                        ;; 1. PROVE 100% Zero-Copy Metal mmap binding: ZERO copied MoE bytes!
+                        (check (hash-get tel1 "gpu_copied_moe_bytes") => 0)
+                        (check (hash-get tel1 "gpu_zero_copy_moe_bytes") => routed)
+                        ;; 2. PROVE Metal-only waves automatically populated GPU fence & lazy_loads!
+                        (check (> (hash-get tel1 "gpu_fence_epoch") 0) => #t)
+                        (check (>= (hash-get tel1 "gpu_wave_retires") 4) => #t)
+                        (check (> (hash-get tel1 "lazy_loads") 0) => #t)
+                        ;; Ensure all layer-0 strata loaded & measure hot active RSS
+                        (.call gov .load-stratum! LeafE3Stratum.)
+                        (let ((rss-hot (.call gov .resident-mmap-bytes))
+                              (ep-gpu0 (hash-get (.call gov .telemetry) "gpu_fence_epoch")))
+                          ;; 3. Advance epoch_clock PAST current hardware `gpu_fence_epoch` to test
+                          ;;    fail-closed hardware GPU fence QSBR guard!
+                          (let lp-ep ((i 0))
+                            (when (< i (+ ep-gpu0 2))
+                              (.call gov .advance-epoch!)
+                              (lp-ep (fx+ i 1))))
+                          (let ((vid (.call gov .begin-drain! #t)))
+                            (check (not (not vid)) => #t)
+                            ;; Real hardware `gpu_fence_epoch <= retire_epoch` MUST defer drain fail-closed!
+                            (check (.call gov .complete-drain! vid 999999 ep-gpu0 +lazy-no-parked-epoch+ #f) => #f)
+                            (check (> (hash-get (.call gov .telemetry) "qsbr_deferred") 0) => #t)
+                            ;; Run a fresh Metal engine wave sequence whose hardware `mc->retired_epoch`
+                            ;; strictly surpasses `retire_epoch` (`retire-need + 2` steps)!
+                            (let ((retire-need (hash-get (.call gov .telemetry) "epoch_clock")))
+                              (%run-trace "metal" model (+ retire-need 2) 1)
+                              (let ((hw-gpu-ep (hash-get (.call gov .telemetry) "gpu_fence_epoch")))
+                                (check (> hw-gpu-ep retire-need) => #t)
+                                ;; Now complete drain using REAL hardware `gpu_fence_epoch`!
+                                (check (.call gov .complete-drain! vid 999999 hw-gpu-ep +lazy-no-parked-epoch+ #f) => #t)
+                                ;; Drain all remaining non-floor slots using REAL hardware `hw-gpu-ep`!
+                                (let drain-rest ()
+                                  (let ((v2 (.call gov .begin-drain! #t)))
+                                    (when v2
+                                      (check (.call gov .complete-drain! v2 999999 hw-gpu-ep +lazy-no-parked-epoch+ #f) => #t)
+                                      (drain-rest))))))
+                            ;; AnchorFloor never evicted, verified 3-segment MADV_DONTNEED & RSS drop!
+                            (check (.call gov .begin-drain! #t) => #f)
+                            (check (.call gov .node-state 'floor-e0) => +lazy-state-hot-resident+)
+                            (let* ((tel-d (.call gov .telemetry))
+                                   (recl0 (hash-get tel-d "reclaimable_mmap_bytes"))
+                                   (rss-after (.call gov .resident-mmap-bytes)))
+                              (check (>= (hash-get tel-d "advised_dontneed_bytes") (* 2 1048576)) => #t)
+                              (check (> recl0 0) => #t)
+                              (check (< rss-after rss-hot) => #t)
+                              ;; 4. Re-execute Metal-only waves -> auto GPU reload + 0-ULP B=1 == B=4 exact!
+                              (let ((mtl-rel    (%run-trace "metal" model 2 1))
+                                    (mtl-rel-b4 (%run-b4-fnv64 "metal" model 2 1)))
+                                (check mtl-rel => mtl-hot)
+                                (check mtl-rel-b4 => mtl-b4)
+                                (check (cdr (car (reverse mtl-rel))) => mtl-b4)
+                                (check (< (hash-get (.call gov .telemetry) "reclaimable_mmap_bytes") recl0) => #t)
+                                ;; Closed-loop governor auto-reads real hardware GPU fence epoch (`#f`)!
+                                (let ((r-auto (.call gov .reconcile-pressure! 999999 #f)))
+                                  (check (> (hash-get r-auto "gpu_fence_epoch") 0) => #t)
+                                  (check (hash-get r-auto "gpu_zero_copy_moe_bytes") => routed))))))))
+                    (lambda () (.call gov .destroy!)))))
+              (lambda ()
+                (c-kont-model-destroy model)
+                (when (file-exists? gpath) (delete-file gpath))
+                (when (file-exists? tdir) (delete-directory tdir))))))))))

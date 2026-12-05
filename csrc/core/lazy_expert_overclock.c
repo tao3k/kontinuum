@@ -150,6 +150,10 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
     KONT_ATOMIC_INIT(&ctx->advised_dontneed_bytes, 0ULL);
     KONT_ATOMIC_INIT(&ctx->reclaimable_mmap_bytes, 0ULL);
     KONT_ATOMIC_INIT(&ctx->peak_mincore_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->gpu_fence_epoch, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->gpu_zero_copy_moe_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->gpu_copied_moe_bytes, 0ULL);
+    KONT_ATOMIC_INIT(&ctx->gpu_wave_retires, 0ULL);
     return ctx;
 }
 
@@ -157,6 +161,18 @@ void kont_lazy_overclock_destroy(kont_lazy_overclock_t *ctx) {
     if (!ctx) return;
     free(ctx->entries);
     free(ctx);
+}
+
+uint64_t kont_lazy_record_gpu_fence(kont_lazy_overclock_t *ctx, uint64_t retired_epoch) {
+    if (!ctx) return 0ULL;
+    uint64_t cur = KONT_ATOMIC_LOAD(&ctx->gpu_fence_epoch, memory_order_acquire);
+    while (retired_epoch > cur) {
+        if (KONT_ATOMIC_CAS_WEAK(&ctx->gpu_fence_epoch, &cur, retired_epoch,
+                                 memory_order_acq_rel, memory_order_acquire)) {
+            return retired_epoch;
+        }
+    }
+    return cur;
 }
 
 uint64_t kont_lazy_advance_epoch(kont_lazy_overclock_t *ctx) {
@@ -449,6 +465,10 @@ uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32
     case 22u: return st.oc_shed_bytes;
     case 23u: return st.advised_dontneed_bytes;
     case 24u: return st.reclaimable_mmap_bytes;
+    case 25u: return st.gpu_fence_epoch;
+    case 26u: return st.gpu_zero_copy_moe_bytes;
+    case 27u: return st.gpu_copied_moe_bytes;
+    case 28u: return st.gpu_wave_retires;
     default:  return 0ULL;
     }
 }
@@ -530,4 +550,8 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     out->oc_shed_bytes       = KONT_ATOMIC_LOAD(&ctx->oc_shed_bytes, memory_order_relaxed);
     out->advised_dontneed_bytes = KONT_ATOMIC_LOAD(&ctx->advised_dontneed_bytes, memory_order_relaxed);
     out->reclaimable_mmap_bytes = KONT_ATOMIC_LOAD(&ctx->reclaimable_mmap_bytes, memory_order_acquire);
+    out->gpu_fence_epoch        = KONT_ATOMIC_LOAD(&ctx->gpu_fence_epoch, memory_order_acquire);
+    out->gpu_zero_copy_moe_bytes = KONT_ATOMIC_LOAD(&ctx->gpu_zero_copy_moe_bytes, memory_order_acquire);
+    out->gpu_copied_moe_bytes    = KONT_ATOMIC_LOAD(&ctx->gpu_copied_moe_bytes, memory_order_acquire);
+    out->gpu_wave_retires        = KONT_ATOMIC_LOAD(&ctx->gpu_wave_retires, memory_order_relaxed);
 }

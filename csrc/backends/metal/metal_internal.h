@@ -447,6 +447,8 @@ typedef struct {
     int32_t              batch_len;
     int32_t              compute_logits;
     uint8_t              looped_stage_mode;
+    uint32_t             moe_slice_ls;
+    uint32_t             moe_slice_le;
     int32_t              in_flight;
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
