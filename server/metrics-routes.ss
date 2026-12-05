@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
@@ -337,6 +338,8 @@
                                   (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024)))
             ("looped_zero_copy_mb" (quotient (c-kont-engine-looped-zero-copy-bytes s.engine) (* 1024 1024)))
             ("memory_governor" (memory-governor-metrics s))
+            ("credit_stock" (server-credit-metrics s))
+            ("actor_ingress" (server-actor-ingress-metrics s))
             ("q2t_mmap_bytes" (c-kont-engine-q2t-mmap-bytes s.engine))
             ("q2t_mmap_mb" (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))

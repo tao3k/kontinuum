@@ -19,6 +19,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/spec-pipeline
@@ -55,6 +56,7 @@
           (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
           (_attach-reg (moe-strata-attach-continuation-registry! (default-continuation-registry)))
           (_attach-fib (moe-strata-attach-fiber-min-epoch-probe! live-slice-fiber-min-parked-epoch))
+          (_init-cred  (server-credit-ensure! s))
           (moe-tick 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (dynamic-wind
@@ -223,9 +225,16 @@
                                        'defer)))
                       (cond
                        ((eq? decision 'admit)
-                        (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                        (admit-req-single-flight! s r)
-                        (set! active (append active (list r))))
+                        ;; 4D `Stock` credit gate (`REQ-ANIP-6/7`): atomically debit
+                        ;; `(hostMB, deviceMB, batchSlots, kvPages)` and offload low-priority
+                        ;; `WARM-PINNED` waiters to `COLD-HIBERNATED` before deferring.
+                        (let-values (((cred-ok? _hibs) (server-credit-admit-req! s r)))
+                          (if cred-ok?
+                            (begin
+                              (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                              (admit-req-single-flight! s r)
+                              (set! active (append active (list r))))
+                            (set! still-pending (append still-pending (list r))))))
                        ((eq? decision 'oom)
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                         (finish-req! s r 'oom))

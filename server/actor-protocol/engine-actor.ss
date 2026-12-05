@@ -31,6 +31,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
@@ -39,6 +40,7 @@
 
 (export proto:/kontinuum-engine
         enrich-continuation-actor-context
+        pd-descriptor-exec-mode
         submit-actor-req-and-await!
         start-engine-actor!
         engine-actor-call
@@ -46,6 +48,45 @@
         actor-fanout-branches!)
 
 (def proto:/kontinuum-engine "/tao3k/kontinuum/engine/v1")
+
+(def (%ea-al al k (defval #f))
+  (let ((p (and (list? al) (assq k al))))
+    (if p (cdr p) defval)))
+
+;; Classify incoming binary P/D descriptor into its live execution mode (`REQ-ANIP-2/6`).
+(def (pd-descriptor-exec-mode desc (phase : :symbol := 'prefill)) => :symbol
+  (let ((pr (%ea-al desc 'prompt #f))
+        (rx (%ea-al desc 'dfa-regex #f))
+        (pd (%ea-al desc 'portable-desc #f))
+        (sc (%ea-al desc 'schema #f)))
+    (cond
+     ((and (eq? phase 'decode)
+           (or (list? pd) (eq? sc 'unified-portable-checkpoint-v1)))
+      'portable-checkpoint)
+     ((and (eq? phase 'prefill)
+           (string? pr) (fx> (string-length pr) 0)
+           (string? rx) (fx> (string-length rx) 0))
+      'portable-checkpoint)
+     ((and (string? pr) (fx> (string-length pr) 0))
+      'live-generate)
+     (else 'descriptor-hash))))
+
+(def (%live-pd-telemetry (st : server-state)) => :list
+  (using (s st :- server-state)
+    (let* ((live (c-kont-arena-live-blocks s.arena))
+           (free (fxmax 0 (fx- s.arena-blocks live)))
+           (dm   (kv-disk-store-metrics))
+           (kt   (registry-kt-epoch (default-continuation-registry))))
+      `((arena-live-blocks . ,live)
+        (arena-free-blocks . ,free)
+        (arena-capacity . ,s.arena-blocks)
+        (kt-epoch . ,kt)
+        (disk-enabled . ,(kv-disk-store-enabled?))
+        (disk-put-blocks . ,(hash-ref dm "put_blocks" 0))
+        (disk-hit-blocks . ,(hash-ref dm "hit_blocks" 0))
+        (credit-conserved . ,(server-credit-conserved? st))
+        (linear-mode . ,s.linear-mode)
+        (linear-0ulp . ,s.linear-0ulp?)))))
 
 ;; Propagate `(continuation-epoch, kt-epoch, continuation-demand)` automatically across
 ;; spawned `:std/actor` workers via continuation marks (Wave D3, `REQ-ANIP-2/4`).
@@ -397,25 +438,110 @@
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (--> (registry-watches-fact? (default-continuation-registry) key))
                                    (serve))
-                                  ;; Wave D5 binary P/D disaggregated prefill/decode handoff verbs (`REQ-ANIP-2/6`).
+                                  ;; Binary P/D disaggregated prefill/decode handlers (`REQ-ANIP-2/6`):
+                                  ;; routes `'portable-checkpoint` -> capture/resume actor, `'live-generate` ->
+                                  ;; continuous-batching scheduler, `'descriptor-hash` -> live arena/disk/kt receipt.
                                   (['pd-prefill req-id prompt-hashes desc]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (--> `((status . prefilled)
-                                          (req-id . ,req-id)
-                                          (blocks . ,(if (list? prompt-hashes) (length prompt-hashes) 0))
-                                          (linear-mode . ,s.linear-mode)
-                                          (linear-0ulp . ,s.linear-0ulp?)
-                                          (descriptor . ,desc)))
+                                   (let ((mode (pd-descriptor-exec-mode desc 'prefill))
+                                         (nblk (if (list? prompt-hashes) (length prompt-hashes) 0)))
+                                     (if (eq? mode 'descriptor-hash)
+                                       (--> (append `((status . prefilled) (exec-mode . descriptor-hash)
+                                                      (req-id . ,req-id) (blocks . ,nblk) (descriptor . ,desc))
+                                                    (%live-pd-telemetry s)))
+                                       (let ((in-reply @envelope))
+                                         (spawn/name (list 'kont-pd-pf req-id)
+                                           (lambda ()
+                                             (let ((run
+                                                    (lambda ()
+                                                      (with-actor-context
+                                                        (enrich-continuation-actor-context
+                                                          `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
+                                                        (lambda ()
+                                                          (let ((out
+                                                                 (with-catch
+                                                                   (lambda (e) `((status . error) (exec-mode . ,mode)
+                                                                                 (error . ,(error-message e))))
+                                                                   (lambda ()
+                                                                     (if (eq? mode 'portable-checkpoint)
+                                                                       (let ((cap (capture-portable-checkpoint-actor!
+                                                                                    s req-id
+                                                                                    (%ea-al desc 'prompt "")
+                                                                                    (%ea-al desc 'dfa-regex ".*")
+                                                                                    (%ea-al desc 'ckpt-delim #f)
+                                                                                    (%ea-al desc 'prefix-max-steps 8))))
+                                                                         `((status . prefilled) (exec-mode . portable-checkpoint)
+                                                                           (req-id . ,req-id) (blocks . ,nblk)
+                                                                           (portable-desc . ,cap) (descriptor . ,desc)))
+                                                                       (let ((info (submit-actor-req-and-await!
+                                                                                     s req-id (%ea-al desc 'prompt "") 1 #f
+                                                                                     (%ea-al desc 'session-id #f)
+                                                                                     (%ea-al desc 'tool-ttl-ms 30000)
+                                                                                     (%ea-al desc 'timeout-ms 15000)
+                                                                                     #f (%ea-al desc 'parent-sid #f)
+                                                                                     (%ea-al desc 'sampling #f))))
+                                                                         `((status . prefilled) (exec-mode . live-generate)
+                                                                           (req-id . ,req-id) (blocks . ,nblk)
+                                                                           (gen-info . ,info) (descriptor . ,desc))))))))
+                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply)))))))
+                                               (if eff-host
+                                                 (parameterize ((current-actor-host eff-host)) (run))
+                                                 (run))))))))
                                    (serve))
                                   (['pd-decode req-id desc missing-blocks max-toks]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (--> `((status . decoded)
-                                          (req-id . ,req-id)
-                                          (received-delta-blocks . ,(if (list? missing-blocks) (length missing-blocks) 0))
-                                          (max-toks . ,max-toks)
-                                          (linear-mode . ,s.linear-mode)
-                                          (linear-0ulp . ,s.linear-0ulp?)
-                                          (descriptor . ,desc)))
+                                   (let ((mode (pd-descriptor-exec-mode desc 'decode))
+                                         (ndel (if (list? missing-blocks) (length missing-blocks) 0)))
+                                     (if (eq? mode 'descriptor-hash)
+                                       (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                      (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                      (max-toks . ,max-toks) (descriptor . ,desc))
+                                                    (%live-pd-telemetry s)))
+                                       (let ((in-reply @envelope))
+                                         (spawn/name (list 'kont-pd-dc req-id)
+                                           (lambda ()
+                                             (let ((run
+                                                    (lambda ()
+                                                      (with-actor-context
+                                                        (enrich-continuation-actor-context
+                                                          `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
+                                                        (lambda ()
+                                                          (let ((out
+                                                                 (with-catch
+                                                                   (lambda (e) `((status . error) (exec-mode . ,mode)
+                                                                                 (error . ,(error-message e))))
+                                                                   (lambda ()
+                                                                     (if (eq? mode 'portable-checkpoint)
+                                                                       (let* ((pdesc (or (%ea-al desc 'portable-desc #f) desc))
+                                                                              (res (resume-portable-checkpoint-actor!
+                                                                                     s pdesc max-toks
+                                                                                     (%ea-al desc 'forbidden-substr #f)
+                                                                                     (and (%ea-al desc 'retract-first? #f) #t)
+                                                                                     (%ea-al desc 'max-repairs 0)
+                                                                                     (%ea-al desc 'cur-fact-rev 0)
+                                                                                     (%ea-al desc 'cur-committed-pos 0)
+                                                                                     (%ea-al desc 'cur-receipts 0)
+                                                                                     (%ea-al desc 'next-gen 2))))
+                                                                         `((status . decoded) (exec-mode . portable-checkpoint)
+                                                                           (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                           (max-toks . ,max-toks) (resume-info . ,res)
+                                                                           (descriptor . ,desc)))
+                                                                       (let ((info (submit-actor-req-and-await!
+                                                                                     s req-id (%ea-al desc 'prompt "") max-toks
+                                                                                     (%ea-al desc 'ban-substr #f)
+                                                                                     (%ea-al desc 'session-id #f)
+                                                                                     (%ea-al desc 'tool-ttl-ms 30000)
+                                                                                     (%ea-al desc 'timeout-ms 15000)
+                                                                                     #f (%ea-al desc 'parent-sid #f)
+                                                                                     (%ea-al desc 'sampling #f))))
+                                                                         `((status . decoded) (exec-mode . live-generate)
+                                                                           (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                           (max-toks . ,max-toks) (gen-info . ,info)
+                                                                           (descriptor . ,desc))))))))
+                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply)))))))
+                                               (if eff-host
+                                                 (parameterize ((current-actor-host eff-host)) (run))
+                                                 (run))))))))
                                    (serve))
                                   ('stop
                                    (--> 'stopped)))))))

@@ -317,7 +317,8 @@
                            require-0ulp?: (require-0ulp? : :boolean := #f)
                            auto-hibernate?: (auto-hibernate? : :boolean := #t)
                            priority: (priority : :fixnum := 10)
-                           timeout-s: (timeout-s : :real := 15.0))
+                           timeout-s: (timeout-s : :real := 15.0)
+                           extra-desc: (extra-desc : :list := '()))
   => :list
   (using (s cs :- cluster-state)
     (let* ((pd     (%get-pd cs))
@@ -346,9 +347,10 @@
               (all-conserved . ,(credit-ledger-all-conserved? ledger)))
             (let* ((pnode (cluster-worker-node-id pw))
                    (pfid  (string-append req-id ":pf:" (number->string (fx-counter-add! (cluster-pd-state-next-flight-b pd) 1))))
-                   (pdesc (make-compact-pd-descriptor
-                            req-id pnode pce (length prompt-hashes) digest
-                            (if (cluster-worker-linear-0ulp? pw) 'audit-0ulp 'fast-commodity))))
+                   (pdesc (let ((base (make-compact-pd-descriptor
+                                        req-id pnode pce (length prompt-hashes) digest
+                                        (if (cluster-worker-linear-0ulp? pw) 'audit-0ulp 'fast-commodity))))
+                            (if (pair? extra-desc) (append base extra-desc) base))))
               (set! hib-all (append hib-all phibs))
               (flight-register! tr pfid pnode pce pdesc)
               (atomic-fxbox-fetch-add! (cluster-worker-inflight-b pw) 1 (memory-order acquire-release))
@@ -395,9 +397,14 @@
                         (let* ((dnode (cluster-worker-node-id dw))
                                (dfid  (string-append req-id ":dc:" (number->string (fx-counter-add! (cluster-pd-state-next-flight-b pd) 1))))
                                (plan  (:- dplan delta-kv-plan))
-                               (miss  (delta-kv-plan-missing-blocks plan)))
+                               (miss  (delta-kv-plan-missing-blocks plan))
+                               (ddesc (let* ((pr (cdr pout))
+                                             (cp (and (list? pr) (assq 'portable-desc pr))))
+                                        (if (and cp (list? (cdr cp)))
+                                          (cons cp pdesc)
+                                          pdesc))))
                           (set! hib-all (append hib-all dhibs))
-                          (flight-register! tr dfid dnode dce pdesc)
+                          (flight-register! tr dfid dnode dce ddesc)
                           (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) 1 (memory-order acquire-release))
                           (let ((dout
                                  (unwind-protect
@@ -406,7 +413,7 @@
                                        (mark-worker-down! cs dnode)
                                        (cons 'err (error-message e)))
                                      (lambda ()
-                                       (let ((r (%call-engine cs dw ['pd-decode req-id pdesc miss max-toks] timeout-s)))
+                                       (let ((r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
                                          (if (flight-try-complete! tr dfid dnode)
                                            (begin
                                              (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))

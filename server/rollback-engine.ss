@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/external-draft
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
@@ -46,6 +47,7 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
+    (server-credit-release-req! s r.id)
     (cleanup-req-mode-state! r.id)
     (release-external-draft-req! r.id)
     (release-single-flight-req! r)
