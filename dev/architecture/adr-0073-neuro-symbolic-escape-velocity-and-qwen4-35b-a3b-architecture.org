@@ -516,7 +516,7 @@ the physical ceiling that no actor protocol reduces single-token DRAM reads
    experts =U= below the =C1= DRAM break-even threshold.
 6. *=REQ-ANIP-6= (Law 6 — 4D Credit Backpressure & Failure Recovery, attacks =T_sync= tail)*:
    Dispatch MUST debit conserved 4D =Stock = (hostMB, deviceMB, batchSlots, kvPages)=
-   before execution, demote excess waiters to =COLD-HIBERNATED= under overload,
+   before execution, offload excess waiters to =COLD-HIBERNATED= under overload,
    forbid =thread-sleep!= in wake paths, and execute =TimeoutHomeTakeover= /
    =TimerParkTransfer= on peer disconnect.
 7. *=REQ-ANIP-7= (Tri-State QSBR Lease Anti-Starvation Invariant, preserves =C1 x C6=)*:

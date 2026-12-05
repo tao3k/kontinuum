@@ -38,50 +38,18 @@
         epoch-tracker-distinct-count-locked
         make-mailbox-wake-fn)
 
-(cond-expand
- (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/sync/concurrent) #t))
-  (import :std/sync/concurrent)
+(import :std/sync/concurrent)
 
-  (def (%make-ct (buckets : :fixnum))
-    (make-concurrent-table buckets equal? equal?-hash))
-  (def (%ct-ref ct key)
-    (concurrent-table-ref ct key #f))
-  (def (%ct-set! ct key val)
-    (concurrent-table-set! ct key val))
-  (def (%ct-delete! ct key) => :boolean
-    (concurrent-table-delete! ct key))
-  (def (%ct-size ct) => :fixnum
-    (concurrent-table-size ct)))
-
- (else
-  (defstruct %PortableCt ((mu :- :mutex) (tbl :- :object)) final: #t)
-  (def (%make-ct (_buckets : :fixnum))
-    (make-%PortableCt (make-mutex 'kont-watch-ct) (make-hash-table)))
-  (def (%ct-ref ct key)
-    (using (c ct :- %PortableCt)
-      (mutex-lock! c.mu)
-      (let ((v (hash-get c.tbl key)))
-        (mutex-unlock! c.mu)
-        v)))
-  (def (%ct-set! ct key val)
-    (using (c ct :- %PortableCt)
-      (mutex-lock! c.mu)
-      (hash-put! c.tbl key val)
-      (mutex-unlock! c.mu)
-      val))
-  (def (%ct-delete! ct key) => :boolean
-    (using (c ct :- %PortableCt)
-      (mutex-lock! c.mu)
-      (let ((ok? (hash-key? c.tbl key)))
-        (when ok? (hash-remove! c.tbl key))
-        (mutex-unlock! c.mu)
-        ok?)))
-  (def (%ct-size ct) => :fixnum
-    (using (c ct :- %PortableCt)
-      (mutex-lock! c.mu)
-      (let ((n (hash-length c.tbl)))
-        (mutex-unlock! c.mu)
-        n)))))
+(def (%make-ct (buckets : :fixnum))
+  (make-concurrent-table buckets equal? equal?-hash))
+(def (%ct-ref ct key)
+  (concurrent-table-ref ct key #f))
+(def (%ct-set! ct key val)
+  (concurrent-table-set! ct key val))
+(def (%ct-delete! ct key) => :boolean
+  (concurrent-table-delete! ct key))
+(def (%ct-size ct) => :fixnum
+  (concurrent-table-size ct))
 
 (def +WATCH-STRIPE-COUNT+ 64)
 

@@ -49,50 +49,18 @@
 ;; Fits comfortably in 60-bit signed Gambit fixnum (`< 2^59`).
 (def +RACE-CANCEL-ANY-EPOCH+ #xFFFFFFFFFFFFF)
 
-(cond-expand
- (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/sync/concurrent) #t))
-  (import :std/sync/concurrent)
+(import :std/sync/concurrent)
 
-  (def (%make-rc-ct (buckets : :fixnum))
-    (make-concurrent-table buckets equal? equal?-hash))
-  (def (%rc-ref ct key) (concurrent-table-ref ct key #f))
-  (def (%rc-get-or-create! ct key ctor)
-    (or (concurrent-table-ref ct key #f)
-        (let ((fresh (ctor)))
-          (concurrent-table-update! ct key
-            (lambda (found? old) (if found? old fresh))))))
-  (def (%rc-delete! ct key) => :boolean (concurrent-table-delete! ct key))
-  (def (%rc-size ct) => :fixnum (concurrent-table-size ct)))
-
- (else
-  (defstruct %PortRcCt ((mu :- :mutex) (tbl :- :object)) final: #t)
-  (def (%make-rc-ct (_buckets : :fixnum))
-    (make-%PortRcCt (make-mutex 'kont-rc-ct) (make-hash-table)))
-  (def (%rc-ref ct key)
-    (using (c ct :- %PortRcCt)
-      (mutex-lock! c.mu)
-      (let ((v (hash-get c.tbl key))) (mutex-unlock! c.mu) v)))
-  (def (%rc-get-or-create! ct key ctor)
-    (using (c ct :- %PortRcCt)
-      (mutex-lock! c.mu)
-      (let ((cur (hash-get c.tbl key)))
-        (if cur
-          (begin (mutex-unlock! c.mu) cur)
-          (let ((fresh (ctor)))
-            (hash-put! c.tbl key fresh)
-            (mutex-unlock! c.mu)
-            fresh)))))
-  (def (%rc-delete! ct key) => :boolean
-    (using (c ct :- %PortRcCt)
-      (mutex-lock! c.mu)
-      (let ((ok? (hash-key? c.tbl key)))
-        (when ok? (hash-remove! c.tbl key))
-        (mutex-unlock! c.mu)
-        ok?)))
-  (def (%rc-size ct) => :fixnum
-    (using (c ct :- %PortRcCt)
-      (mutex-lock! c.mu)
-      (let ((n (hash-length c.tbl))) (mutex-unlock! c.mu) n)))))
+(def (%make-rc-ct (buckets : :fixnum))
+  (make-concurrent-table buckets equal? equal?-hash))
+(def (%rc-ref ct key) (concurrent-table-ref ct key #f))
+(def (%rc-get-or-create! ct key ctor)
+  (or (concurrent-table-ref ct key #f)
+      (let ((fresh (ctor)))
+        (concurrent-table-update! ct key
+          (lambda (found? old) (if found? old fresh))))))
+(def (%rc-delete! ct key) => :boolean (concurrent-table-delete! ct key))
+(def (%rc-size ct) => :fixnum (concurrent-table-size ct))
 
 ;; ============================================================================
 ;; 1. Monotonic Epoch-Fenced Cancellation Registry (`REQ-ANIP-3`)

@@ -46,39 +46,14 @@
         worker-expert-bitmap-ref
         select-expert-affinity-node)
 
-(cond-expand
- (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/sync/concurrent) #t))
-  (import :std/sync/concurrent)
+(import :std/sync/concurrent)
 
-  (def (%make-str-ct (buckets : :fixnum))
-    (make-concurrent-table buckets equal? equal?-hash))
-  (def (%sct-ref ct key) (concurrent-table-ref ct key #f))
-  (def (%sct-set! ct key val) (concurrent-table-set! ct key val))
-  (def (%sct-delete! ct key) => :boolean (concurrent-table-delete! ct key))
-  (def (%sct-size ct) => :fixnum (concurrent-table-size ct)))
-
- (else
-  (defstruct %PortStrCt ((mu :- :mutex) (tbl :- :object)) final: #t)
-  (def (%make-str-ct (_buckets : :fixnum))
-    (make-%PortStrCt (make-mutex 'kont-topic-ct) (make-hash-table)))
-  (def (%sct-ref ct key)
-    (using (c ct :- %PortStrCt)
-      (mutex-lock! c.mu)
-      (let ((v (hash-get c.tbl key))) (mutex-unlock! c.mu) v)))
-  (def (%sct-set! ct key val)
-    (using (c ct :- %PortStrCt)
-      (mutex-lock! c.mu) (hash-put! c.tbl key val) (mutex-unlock! c.mu) val))
-  (def (%sct-delete! ct key) => :boolean
-    (using (c ct :- %PortStrCt)
-      (mutex-lock! c.mu)
-      (let ((ok? (hash-key? c.tbl key)))
-        (when ok? (hash-remove! c.tbl key))
-        (mutex-unlock! c.mu)
-        ok?)))
-  (def (%sct-size ct) => :fixnum
-    (using (c ct :- %PortStrCt)
-      (mutex-lock! c.mu)
-      (let ((n (hash-length c.tbl))) (mutex-unlock! c.mu) n)))))
+(def (%make-str-ct (buckets : :fixnum))
+  (make-concurrent-table buckets equal? equal?-hash))
+(def (%sct-ref ct key) (concurrent-table-ref ct key #f))
+(def (%sct-set! ct key val) (concurrent-table-set! ct key val))
+(def (%sct-delete! ct key) => :boolean (concurrent-table-delete! ct key))
+(def (%sct-size ct) => :fixnum (concurrent-table-size ct))
 
 ;; ============================================================================
 ;; 1. Partitioned Remote Fact-Retraction Topic Directory (`REQ-ANIP-4`)

@@ -191,4 +191,4 @@
   (%bench-scale 10000 4 50)
   (%bench-scale 50000 4 50)
   (%bench-live-actors 4000 4)
-  (displayln "=== WAVE_D1_ACTOR_WATCH_BENCH_OK ==="))
+  (displayln "=== ACTOR_WATCH_BENCH_OK ==="))

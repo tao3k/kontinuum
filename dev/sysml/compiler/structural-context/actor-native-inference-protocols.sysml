@@ -65,7 +65,7 @@ package KontinuumActorNativeInferenceProtocols {
 
     requirement <'REQ-ANIP-6'> fourDimCreditBackpressure : 'KontinuumInvariant' {
         doc /* Law 6: Dispatch MUST debit conserved 4D `Stock = (hostMB, deviceMB,
-             * batchSlots, kvPages)` before execution, demote excess waiters to
+             * batchSlots, kvPages)` before execution, offload excess waiters to
              * `COLD-HIBERNATED` under overload, forbid `thread-sleep!`, and run
              * `TimeoutHomeTakeover` on peer disconnect. */
     }
