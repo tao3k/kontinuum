@@ -494,3 +494,12 @@ int32_t kont_verify_qwen4_moe_engine_submit_0ulp(const char *tmp_dir, const char
     if (created_root) (void)rmdir(tmp_dir);
     return ok ? 1 : 0;
 }
+
+#if !defined(KONT_ENABLE_METAL) || !defined(__APPLE__)
+int32_t kont_qwen4_mtp_draft_metal_with_ple_prefetch(kont_qwen4_model_t *model, const kont_qwen4_session_t *sess,
+                                                     const float *last_hidden_H, int32_t last_tok, uint32_t K,
+                                                     int32_t *out_draft_toks, uint32_t *out_ple_prefetches) {
+    (void)model; (void)sess; (void)last_hidden_H; (void)last_tok; (void)K; (void)out_draft_toks; (void)out_ple_prefetches;
+    return -1;
+}
+#endif

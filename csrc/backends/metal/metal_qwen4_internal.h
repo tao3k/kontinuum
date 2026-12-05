@@ -54,6 +54,7 @@ typedef struct { uint32_t nq, nkv, hd, n_sel; float scale; uint32_t _p0, _p1, _p
 typedef struct { uint32_t E, K, _p0, _p1; } kont_qwen4_moe_router_params_t;
 typedef struct { uint32_t N, _p0, _p1, _p2; } kont_qwen4_silu_mul_params_t;
 typedef struct { uint32_t H, _p0, _p1, _p2; } kont_qwen4_moe_shared_accum_params_t;
+typedef struct { uint32_t n_heads, head_dim, head_stride, rotary_dim, pos; float rope_theta, eps; uint32_t _p0; } kont_qwen4_qsa_head_norm_rope_params_t;
 
 typedef struct {
     id<MTLDevice>               device;
@@ -74,6 +75,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_moe_router_topk;
     id<MTLComputePipelineState> pso_silu_mul;
     id<MTLComputePipelineState> pso_moe_shared_accum;
+    id<MTLComputePipelineState> pso_qsa_head_norm_rope;
     int                         ready;
 } kont_qwen4_metal_ctx_t;
 
@@ -149,6 +151,9 @@ typedef struct kont_metal_qwen4_ext {
     id<MTLBuffer>            buf_sess_state;
     uint64_t                 gpu_sess_zero_copy_hits;
     uint64_t                 gpu_gdn_moe_full_layer_dispatches;
+    id<MTLBuffer>            buf_qsa_k_pos, buf_qsa_v_pos, buf_qsa_iq;
+    size_t                   cap_qsa_k_pos, cap_qsa_v_pos, cap_qsa_iq;
+    uint64_t                 gpu_gdn_run_super_cb_dispatches, gpu_qsa_prep_fused_dispatches, gpu_mtp_draft_dispatches;
 } kont_metal_qwen4_ext_t;
 
 kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, struct kont_qwen4_model *qm);
@@ -224,6 +229,8 @@ int                     kont_metal_qwen4_encode_gdn_body(kont_metal_qwen4_ext_t 
 int                     kont_metal_qwen4_encode_moe_body(kont_metal_qwen4_ext_t *ext, const kont_qwen4_metal_ctx_t *ctx,
                                                          id<MTLComputeCommandEncoder> enc, const kont_qwen4_moe_desc_t *d,
                                                          id<MTLBuffer> bx, id<MTLBuffer> bout);
+void                    kont_metal_qwen4_sess_init(kont_metal_qwen4_ext_t *ext, struct kont_qwen4_model *qm);
+void                    kont_metal_qwen4_sess_destroy(kont_metal_qwen4_ext_t *ext);
 void                    kont_metal_qwen4_sess_bind_buf(kont_metal_qwen4_ext_t *ext, void *base, size_t bytes);
 int                     kont_metal_qwen4_resolve_sess_slice(kont_metal_qwen4_ext_t *ext, const void *ptr, size_t bytes,
                                                             id<MTLBuffer> __strong *out_buf, NSUInteger *out_off);
@@ -234,6 +241,18 @@ int32_t                 kont_metal_qwen4_gdn_moe_full_layer_exec(kont_metal_qwen
                                                                  const kont_qwen4_moe_desc_t *moe,
                                                                  float *S_all, float *conv_buf, float *h_4H,
                                                                  uint32_t H, uint32_t lowrank, float eps);
+int32_t                 kont_metal_qwen4_gdn_moe_layer_run_exec(kont_metal_qwen4_ext_t *ext,
+                                                                const kont_qwen4_gdn_moe_layer_item_t *items,
+                                                                uint32_t n_layers, float *h_4H,
+                                                                uint32_t H, uint32_t lowrank, float eps);
+int32_t                 kont_metal_qwen4_qsa_prep_exec(kont_metal_qwen4_ext_t *ext,
+                                                       const kont_qwen4_qsa_prep_desc_t *d,
+                                                       const float *x_H, float *qg_2qd,
+                                                       float *kc_pos, float *vc_pos,
+                                                       float *iq_out, float *kt_pos);
+const kont_qwen4_accel_ops_t *kont_metal_qwen4_get_ops(void);
+kont_metal_qwen4_ext_t *kont_metal_qwen4_get_active_ext(void);
+void                    kont_metal_qwen4_set_active_ext(kont_metal_qwen4_ext_t *ext);
 void                    kont_metal_qwen4_ext_sess_stats(const kont_metal_qwen4_ext_t *ext,
                                                         uint64_t *out_sess_zc_hits, uint64_t *out_gdn_moe_full);
 int32_t                 kont_metal_qwen4_verify_sess_zerocopy_and_full_layer(void);

@@ -215,6 +215,23 @@ typedef struct {
     uint32_t H, E, K, mf, sf;
 } kont_qwen4_moe_desc_t;
 
+typedef struct {
+    kont_qwen4_hc_desc_t  attn_hc;
+    kont_qwen4_gdn_desc_t gdn;
+    kont_qwen4_hc_desc_t  mlp_hc;
+    kont_qwen4_moe_desc_t moe;
+    float *S_all;
+    float *conv_buf;
+} kont_qwen4_gdn_moe_layer_item_t;
+
+typedef struct {
+    const kont_qwen4_quant_mat_t *q_q, *q_k, *q_v, *q_iqk;
+    const float *w_q, *w_k, *w_v, *w_iqk;
+    const float *q_norm, *k_norm, *index_q_ln;
+    uint32_t H, nq, nkv, hd, rotary_dim, idx_heads, idx_dim, pos;
+    float rope_theta, rms_eps;
+} kont_qwen4_qsa_prep_desc_t;
+
 /* Portable C11 accelerator hook table (zero GPU/platform types). Any non-NULL
  * callback overrides the corresponding primitive in `forward_step_accel_f32`. */
 typedef struct {
@@ -277,6 +294,15 @@ typedef struct {
                                   const kont_qwen4_moe_desc_t *moe,
                                   float *S_all, float *conv_buf, float *h_4H,
                                   uint32_t H, uint32_t lowrank, float eps);
+    /* Optional Phase 8 multi-layer consecutive GDN+MoE super-CB (e.g. 3xGDN
+     * keeping h_4H GPU-resident across layers) & single-CB QSA front-end prep. */
+    int32_t (*gdn_moe_layer_run)(const kont_qwen4_gdn_moe_layer_item_t *items,
+                                 uint32_t n_layers, float *h_4H,
+                                 uint32_t H, uint32_t lowrank, float eps);
+    int32_t (*qsa_prep_fused)(const kont_qwen4_qsa_prep_desc_t *desc,
+                              const float *x_H, float *qg_2qd,
+                              float *kc_pos, float *vc_pos,
+                              float *iq_out, float *kt_pos);
 } kont_qwen4_accel_ops_t;
 
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,
@@ -320,6 +346,23 @@ int32_t kont_qwen4_forward_batch_f32(kont_qwen4_model_t *model,
  * mutating `sess`, computing and issuing `kont_qwen4_ple_strata_prefetch()` for
  * every drafted token's 16 PLE rows so cold strata warm before verification.
  * Returns number of drafted tokens (`K`) on success, or -1 on error. */
+int32_t kont_qwen4_mtp_draft_with_ple_prefetch_accel(kont_qwen4_model_t *model,
+                                                     const kont_qwen4_session_t *sess,
+                                                     const float *last_hidden_H,
+                                                     int32_t last_tok,
+                                                     uint32_t K,
+                                                     const kont_qwen4_accel_ops_t *accel,
+                                                     int32_t *out_draft_toks,
+                                                     uint32_t *out_ple_prefetches);
+
+int32_t kont_qwen4_mtp_draft_metal_with_ple_prefetch(kont_qwen4_model_t *model,
+                                                     const kont_qwen4_session_t *sess,
+                                                     const float *last_hidden_H,
+                                                     int32_t last_tok,
+                                                     uint32_t K,
+                                                     int32_t *out_draft_toks,
+                                                     uint32_t *out_ple_prefetches);
+
 int32_t kont_qwen4_mtp_draft_with_ple_prefetch(kont_qwen4_model_t *model,
                                                const kont_qwen4_session_t *sess,
                                                const float *last_hidden_H,

@@ -80,6 +80,7 @@ const kont_qwen4_metal_ctx_t *kont_qwen4_metal_get_ctx(void) {
             s_ctx.pso_moe_router_topk  = qwen4_compile_pso(dev, lib, @"kont_msl_qwen4_moe_router_topk_f32");
             s_ctx.pso_silu_mul         = qwen4_compile_pso(dev, lib, @"kont_msl_qwen4_silu_mul_f32");
             s_ctx.pso_moe_shared_accum = qwen4_compile_pso(dev, lib, @"kont_msl_qwen4_moe_shared_accum_f32");
+            s_ctx.pso_qsa_head_norm_rope = qwen4_compile_pso(dev, lib, @"kont_msl_qwen4_qsa_head_norm_rope_f32");
             s_ctx.ready = (s_ctx.pso_rmsnorm_zc && s_ctx.pso_hc_pre_mix &&
                            s_ctx.pso_hc_post_inject && s_ctx.pso_qsa_compress &&
                            s_ctx.pso_qsa_score && s_ctx.pso_ple_gather &&
@@ -87,7 +88,8 @@ const kont_qwen4_metal_ctx_t *kont_qwen4_metal_get_ctx(void) {
                            s_ctx.pso_moe_down_accum && s_ctx.pso_gdn_conv_silu &&
                            s_ctx.pso_gdn_l2norm && s_ctx.pso_gdn_recurrence &&
                            s_ctx.pso_qsa_sparse_attn && s_ctx.pso_moe_router_topk &&
-                           s_ctx.pso_silu_mul && s_ctx.pso_moe_shared_accum) ? 1 : 0;
+                           s_ctx.pso_silu_mul && s_ctx.pso_moe_shared_accum &&
+                           s_ctx.pso_qsa_head_norm_rope) ? 1 : 0;
         }
     });
     return s_ctx.ready ? &s_ctx : NULL;

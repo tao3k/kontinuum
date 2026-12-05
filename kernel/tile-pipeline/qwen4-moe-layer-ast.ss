@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 6 (Track 2): C4-Tile Single-Source Pure `compiler/abi/c/tree`
+;;; ADR-0073 Phase 6 & Phase 8 (Track 2): C4-Tile Single-Source Pure `compiler/abi/c/tree`
 ;;; CST Apple Silicon Metal Layer-Fusion Kernels for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`):
-;;;   Zero hand-written MSL strings — all 7 layer-fusion kernels are authored purely
+;;;   Zero hand-written MSL strings — all 8 layer-fusion kernels are authored purely
 ;;;   via `compiler/abi/gpu-dsl` -> `compiler/abi/c/tree` CST, verified Audit0ULP-clean
 ;;;   and strictly <= 16 KiB static threadgroup SRAM:
 ;;;     10. `kont_msl_qwen4_gdn_conv_silu_f32`       (0 B SRAM, 64t GDN depthwise conv1d + SiLU)
@@ -14,6 +14,7 @@
 ;;;     14. `kont_msl_qwen4_moe_router_topk_f32`     (0 B SRAM, 32t deterministic softmax + Top-K)
 ;;;     15. `kont_msl_qwen4_silu_mul_f32`            (0 B SRAM, 128t fused SiLU(gate) * up)
 ;;;     16. `kont_msl_qwen4_moe_shared_accum_f32`    (16 B SRAM, 128t shared-expert gate + accum)
+;;;     17. `kont_msl_qwen4_qsa_head_norm_rope_f32`  (16 B SRAM, 128t 1TG/h QSA RMSNorm + M-RoPE)
 ;;;
 ;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
 
@@ -30,6 +31,7 @@
         stage-msl-qwen4-moe-router-topk
         stage-msl-qwen4-silu-mul
         stage-msl-qwen4-moe-shared-accum
+        stage-msl-qwen4-qsa-head-norm-rope
         stage-msl-qwen4-moe-layer-suite
         qwen4-moe-layer-ast-forms
         qwen4-moe-layer-tile-specs)
@@ -379,6 +381,66 @@
     (%qwen4-layer-finalize "qwen4_moe_shared_accum_f32" fn-name dim cst)))
 
 ;;; =========================================================================
+;;; 8. QSA Head Zero-Centered RMSNorm + Half-Split M-RoPE
+;;;    (128 threads = 1 TG/head, 16 B SRAM)
+;;; =========================================================================
+
+(def (stage-msl-qwen4-qsa-head-norm-rope (dim : :fixnum := 256)) => staged-msl-kernel
+  (let* ((fn-name "kont_msl_qwen4_qsa_head_norm_rope_f32")
+         (cst
+           (gpu-dsl-unit msl #f
+             (include <metal_stdlib>)
+             (using metal)
+             (struct Qwen4QsaHeadNormRopeParams
+               (uint n_heads) (uint head_dim) (uint head_stride) (uint rotary_dim)
+               (uint pos) (float rope_theta) (float eps) (uint _p0))
+             (kernel ,fn-name
+               (((device float*)                        x (buffer 0))
+                ((device const float*)                  w (buffer 1))
+                ((constant Qwen4QsaHeadNormRopeParams&) p (buffer 2))
+                (uint3 gid threadgroup_position_in_grid)
+                (uint  tid thread_index_in_threadgroup))
+               (const-decl uint h (field gid x))
+               (when (or (>= h (field p n_heads)) (== (field p head_dim) 0)) (return))
+               (const-decl uint base (* h (field p head_stride)))
+               (decl float local_ss (f 0.0))
+               (for (decl uint d tid) (< d (field p head_dim)) (+= d 128)
+                 (const-decl float v (ref x (+ base d)))
+                 (+= local_ss (* v v)))
+               (tg-array float sm 4)
+               (const-decl uint sg (shr tid 5))
+               (const-decl uint lane (bit-and tid 31))
+               (const-decl float sg_ss (call simd_sum local_ss))
+               (when (== lane 0)
+                 (set! (ref sm sg) sg_ss))
+               (tg-barrier)
+               (const-decl float tot_ss (+ (ref sm 0) (ref sm 1) (ref sm 2) (ref sm 3)))
+               (const-decl float ir
+                 (/ (f 1.0) (sqrtf (+ (/ tot_ss (call float (field p head_dim))) (field p eps)))))
+               (for (decl uint d tid) (< d (field p head_dim)) (+= d 128)
+                 (set! (ref x (+ base d))
+                       (* (* (ref x (+ base d)) ir) (+ (f 1.0) (ref w d)))))
+               (dev-barrier)
+               (const-decl uint rdim
+                 (?: (< (field p rotary_dim) (field p head_dim))
+                     (field p rotary_dim)
+                     (field p head_dim)))
+               (const-decl uint half_r (shr rdim 1))
+               (when (and (> half_r 0) (> (field p rope_theta) (f 0.0)))
+                 (const-decl float log_theta (call log (field p rope_theta)))
+                 (for (decl uint i tid) (< i half_r) (+= i 128)
+                   (const-decl float ang
+                     (* (call float (field p pos))
+                        (expf (* (neg log_theta) (/ (* (f 2.0) (call float i)) (call float rdim))))))
+                   (const-decl float cv (call cos ang))
+                   (const-decl float sv (call sin ang))
+                   (const-decl float x0 (ref x (+ base i)))
+                   (const-decl float x1 (ref x (+ base i half_r)))
+                   (set! (ref x (+ base i)) (- (* x0 cv) (* x1 sv)))
+                   (set! (ref x (+ base i half_r)) (+ (* x0 sv) (* x1 cv)))))))))
+    (%qwen4-layer-finalize "qwen4_qsa_head_norm_rope_f32" fn-name dim cst)))
+
+;;; =========================================================================
 ;;; Layer-Fusion Suite Exports (`c4-tile-certify-kernel-suite!` ready)
 ;;; =========================================================================
 
@@ -390,7 +452,8 @@
     (stage-msl-qwen4-qsa-sparse-attn)
     (stage-msl-qwen4-moe-router-topk)
     (stage-msl-qwen4-silu-mul)
-    (stage-msl-qwen4-moe-shared-accum)))
+    (stage-msl-qwen4-moe-shared-accum)
+    (stage-msl-qwen4-qsa-head-norm-rope)))
 
 (def (qwen4-moe-layer-tile-specs) => :list
   (stage-msl-qwen4-moe-layer-suite))

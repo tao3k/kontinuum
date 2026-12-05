@@ -173,11 +173,10 @@ static int q4_name_is_gpu_resident_weight(const char *name) {
     return name && (strstr(name, ".hc_attn_") || strstr(name, ".hc_moe_") ||
                     strstr(name, "hyper_connection_mixer.") || strstr(name, ".q_norm.weight") ||
                     strstr(name, ".k_norm.weight") || strstr(name, ".index_q_ln.weight") ||
-                    strstr(name, ".index_k_ln.weight") || strstr(name, "mtp.norm_") ||
+                    strstr(name, ".index_k_ln.weight") || strstr(name, "mtp.") ||
                     strstr(name, ".linear_attn.") || strstr(name, ".shared_expert_gate.weight") ||
                     strstr(name, "_proj.weight") || strstr(name, ".proj.weight") ||
-                    strstr(name, ".router.weight") || strstr(name, "lm_head.weight") ||
-                    strstr(name, "mtp.fc.weight"));
+                    strstr(name, ".router.weight") || strstr(name, "lm_head.weight"));
 }
 
 static int32_t q4_visit_upload_cb(void *ctx, const char *name, float *data,
@@ -245,7 +244,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
             kont_metal_qwen4_ext_destroy(ext);
             return NULL;
         }
-        kont_metal_qwen4_quant_init(ext, qm); kont_metal_qwen4_layer_init(ext, qm);
+        kont_metal_qwen4_quant_init(ext, qm); kont_metal_qwen4_layer_init(ext, qm); kont_metal_qwen4_sess_init(ext, qm);
         return ext;
     }
 }
@@ -253,7 +252,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
 void kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext) {
     if (!ext) return;
     @autoreleasepool {
-        kont_metal_qwen4_sess_bind_buf(ext, NULL, 0u);
+        kont_metal_qwen4_sess_bind_buf(ext, NULL, 0u); kont_metal_qwen4_sess_destroy(ext);
         kont_metal_qwen4_layer_destroy(ext); kont_metal_qwen4_quant_destroy(ext);
         if (ext->w_bufs) {
             for (uint32_t i = 0u; i < ext->w_buf_count; ++i) ext->w_bufs[i] = nil;
@@ -507,6 +506,8 @@ static int32_t qwen4_metal_gdn_moe_layer_cb(const kont_qwen4_hc_desc_t *ah, cons
                                             float *S, float *c, float *h, uint32_t H, uint32_t lr, float eps) {
     return kont_metal_qwen4_gdn_moe_full_layer_exec(t_active_q4_ext, ah, g, mh, m, S, c, h, H, lr, eps);
 }
+static int32_t qwen4_metal_gdn_run_cb(const kont_qwen4_gdn_moe_layer_item_t *it, uint32_t n, float *h, uint32_t H, uint32_t lr, float eps) { return kont_metal_qwen4_gdn_moe_layer_run_exec(t_active_q4_ext, it, n, h, H, lr, eps); }
+static int32_t qwen4_metal_qsa_prep_cb(const kont_qwen4_qsa_prep_desc_t *d, const float *x, float *qg, float *kc, float *vc, float *iq, float *kt) { return kont_metal_qwen4_qsa_prep_exec(t_active_q4_ext, d, x, qg, kc, vc, iq, kt); }
 
 static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .rmsnorm_zc         = qwen4_metal_rmsnorm_zc_cb,
@@ -522,7 +523,13 @@ static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .moe_full_fused     = qwen4_metal_moe_full_cb,
     .bind_session_state = qwen4_metal_bind_sess_cb,
     .gdn_moe_full_layer = qwen4_metal_gdn_moe_layer_cb,
+    .gdn_moe_layer_run  = qwen4_metal_gdn_run_cb,
+    .qsa_prep_fused     = qwen4_metal_qsa_prep_cb,
 };
+
+const kont_qwen4_accel_ops_t *kont_metal_qwen4_get_ops(void) { return &k_q4_metal_ops; }
+kont_metal_qwen4_ext_t *kont_metal_qwen4_get_active_ext(void) { return t_active_q4_ext; }
+void kont_metal_qwen4_set_active_ext(kont_metal_qwen4_ext_t *ext) { t_active_q4_ext = ext; }
 
 int32_t kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *model, kont_qwen4_session_t *sess,
                                           int32_t token_id, float *out_hidden_H, float *out_logits_V) {
@@ -726,7 +733,7 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
         if (ok) {
             int32_t mtp_draft[4];
             uint32_t mtp_pref = 0u;
-            if (kont_qwen4_mtp_draft_with_ple_prefetch(m, sess_gpu1, h_g1, last_gpu_tok, 4u, mtp_draft, &mtp_pref) != 4 ||
+            if (kont_qwen4_mtp_draft_metal_with_ple_prefetch(m, sess_gpu1, h_g1, last_gpu_tok, 4u, mtp_draft, &mtp_pref) != 4 ||
                 mtp_pref == 0u || kont_qwen4_session_pos(sess_gpu1) != 20u) {
                 fprintf(stderr, "[qwen4_metal_full] 1L MTP draft + PLE prefetch check failed\n");
                 ok = 0;
