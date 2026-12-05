@@ -377,7 +377,9 @@
     (c-kont-model-lazy-slot-hits         (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_slot_hits")
     (c-kont-model-lazy-slot-in-hot-pool  (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_slot_in_hot_pool")
     (c-kont-model-lazy-sync-hot-pool     (kont_model_t*) int32 "kont_model_lazy_sync_hot_pool")
-    (c-kont-model-lazy-hot-pool-verify-0ulp (kont_model_t*) int32 "kont_model_lazy_hot_pool_verify_0ulp")))
+    (c-kont-model-lazy-hot-pool-verify-0ulp (kont_model_t*) int32 "kont_model_lazy_hot_pool_verify_0ulp")
+    ;; Phase 20: Host-Coexistence Safe Overclock Headroom Calculator
+    (c-kont-lazy-host-safe-headroom      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32) unsigned-int64 "kont_lazy_host_safe_headroom")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

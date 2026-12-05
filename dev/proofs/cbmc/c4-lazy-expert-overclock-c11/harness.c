@@ -178,6 +178,18 @@ int main(void) {
     assert(kont_lazy_slot_in_hot_pool(ctx, 0u, 1u) == 1u);
     assert(kont_lazy_slot_in_hot_pool(ctx, 0u, 2u) == 0u);
 
+    /* Phase 20: Host-Coexistence Safe Overclock Headroom & 4-Lane Load Balancer Conservation. */
+    assert(kont_lazy_compute_host_safe_headroom(28ULL, 5ULL, 24ULL, 6ULL, 0u) == 18ULL);
+    assert(kont_lazy_compute_host_safe_headroom(28ULL, 5ULL, 24ULL, 6ULL, 1u) == 9ULL);
+    assert(kont_lazy_compute_host_safe_headroom(28ULL, 5ULL, 24ULL, 6ULL, 2u) == 0ULL);
+    assert(kont_lazy_compute_host_safe_headroom(28ULL, 5ULL, 4ULL, 6ULL, 0u) == 0ULL);
+    uint32_t pcts[KONT_OC_LANE_COUNT];
+    kont_lazy_rebalance_lane_weights(70u, 10u, 15u, 5u, pcts);
+    assert(pcts[0] + pcts[1] + pcts[2] + pcts[3] == 100u);
+    assert(pcts[0] > pcts[1] && pcts[2] > pcts[3]);
+    kont_lazy_rebalance_lane_weights(0u, 0u, 0u, 0u, pcts);
+    assert(pcts[0] + pcts[1] + pcts[2] + pcts[3] == 100u);
+
     kont_lazy_overclock_destroy(ctx);
     return 0;
 }

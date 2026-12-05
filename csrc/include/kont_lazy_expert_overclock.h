@@ -344,6 +344,56 @@ void     kont_lazy_advise_extents_prefetch(int mmap_fd, void *mmap_base, uint64_
 uint64_t kont_lazy_advise_extents_dontneed(void *mmap_base, uint64_t mmap_size,
                                            const kont_lazy_expert_extents_t *ext);
 
+/* Phase 20: Two-Level Host-Safe Overclock Load Balancer (CBMC-verified, overflow-safe). */
+static inline uint64_t kont_lazy_compute_host_safe_headroom(uint64_t usable_bytes,
+                                                            uint64_t floor_bytes,
+                                                            uint64_t host_avail_bytes,
+                                                            uint64_t host_reserve_bytes,
+                                                            uint32_t vm_pressure_level) {
+    if (vm_pressure_level >= 2u) return 0ULL;
+    const uint64_t model_free = (usable_bytes > floor_bytes) ? (usable_bytes - floor_bytes) : 0ULL;
+    const uint64_t host_free  = (host_avail_bytes > host_reserve_bytes)
+                                    ? (host_avail_bytes - host_reserve_bytes)
+                                    : 0ULL;
+    const uint64_t raw = (model_free < host_free) ? model_free : host_free;
+    return (vm_pressure_level == 1u) ? (raw / 2ULL) : raw;
+}
+
+static inline void kont_lazy_rebalance_lane_weights(uint32_t amx_score,
+                                                    uint32_t spec_score,
+                                                    uint32_t prefix_score,
+                                                    uint32_t miss_score,
+                                                    uint32_t out_pct[KONT_OC_LANE_COUNT]) {
+    if (!out_pct) return;
+    /* Reserve 5% base floor per lane (20% total) and allocate remaining 80% strictly
+     * proportional to marginal-return telemetry scores (sum == 100%, zero overflow). */
+    const uint64_t s0 = (uint64_t)amx_score;
+    const uint64_t s1 = (uint64_t)spec_score;
+    const uint64_t s2 = (uint64_t)prefix_score;
+    const uint64_t s3 = (uint64_t)miss_score;
+    const uint64_t tot = s0 + s1 + s2 + s3;
+    if (tot == 0ULL) {
+        out_pct[0] = 45u; out_pct[1] = 20u; out_pct[2] = 25u; out_pct[3] = 10u;
+        return;
+    }
+    const uint32_t d0 = (uint32_t)((s0 * 80ULL) / tot);
+    const uint32_t d1 = (uint32_t)((s1 * 80ULL) / tot);
+    const uint32_t d2 = (uint32_t)((s2 * 80ULL) / tot);
+    const uint32_t d3 = (uint32_t)((s3 * 80ULL) / tot);
+    const uint32_t rem = 80u - (d0 + d1 + d2 + d3);
+    out_pct[0] = 5u + d0 + rem;
+    out_pct[1] = 5u + d1;
+    out_pct[2] = 5u + d2;
+    out_pct[3] = 5u + d3;
+}
+
+/* C11 FFI-callable wrapper for host-safe headroom calculation. */
+uint64_t kont_lazy_host_safe_headroom(uint64_t usable_bytes,
+                                      uint64_t floor_bytes,
+                                      uint64_t host_avail_bytes,
+                                      uint64_t host_reserve_bytes,
+                                      uint32_t vm_pressure_level);
+
 /* Live model-attached physical mmap & emergent-floor C4 Lazy Loader API (`csrc/core/lazy_expert_model.c`). */
 struct kont_model;
 int32_t  kont_model_compute_physical_floor(const struct kont_model *m,

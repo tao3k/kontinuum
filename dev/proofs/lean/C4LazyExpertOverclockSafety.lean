@@ -305,4 +305,66 @@ theorem cross_engine_gpu_fence_strict_monotonicity
   · rcases hSafePrev with ⟨⟨hCpu, hGpu⟩, hPark⟩
     exact ⟨⟨hCpu, by omega⟩, hPark⟩
 
+/-- Phase 20 Outer Loop: Host-Coexistence Safe Overclock Headroom (`pressureLevel`: 0=NORMAL, 1=WARN, 2+=CRIT). -/
+def hostSafeHeadroom (usableBytes floorBytes hostAvailBytes hostReserveBytes pressureLevel : Nat) : Nat :=
+  let raw := min (usableBytes - floorBytes) (hostAvailBytes - hostReserveBytes)
+  if pressureLevel ≥ 2 then 0
+  else if pressureLevel = 1 then raw / 2
+  else raw
+
+/-- Theorem 14 (Host-Coexistence Headroom Safety & Immediate Critical Yield):
+    Overclock headroom NEVER exceeds `usableBytes - floorBytes`, NEVER encroaches on
+    `hostReserveBytes` reserved for other workstation apps, and immediately yields to `0`
+    under critical OS memory pressure (`pressureLevel >= 2`). -/
+theorem host_coexistence_headroom_safety
+    (usableBytes floorBytes hostAvailBytes hostReserveBytes pressureLevel : Nat) :
+    hostSafeHeadroom usableBytes floorBytes hostAvailBytes hostReserveBytes pressureLevel ≤ usableBytes - floorBytes ∧
+    hostSafeHeadroom usableBytes floorBytes hostAvailBytes hostReserveBytes pressureLevel ≤ hostAvailBytes - hostReserveBytes ∧
+    (pressureLevel ≥ 2 → hostSafeHeadroom usableBytes floorBytes hostAvailBytes hostReserveBytes pressureLevel = 0) := by
+  unfold hostSafeHeadroom
+  have hm1 : min (usableBytes - floorBytes) (hostAvailBytes - hostReserveBytes) ≤ usableBytes - floorBytes :=
+    Nat.min_le_left _ _
+  have hm2 : min (usableBytes - floorBytes) (hostAvailBytes - hostReserveBytes) ≤ hostAvailBytes - hostReserveBytes :=
+    Nat.min_le_right _ _
+  by_cases hCrit : pressureLevel ≥ 2
+  · simp [hCrit]
+  · by_cases hWarn : pressureLevel = 1
+    · simp [hWarn]
+      omega
+    · simp [hCrit, hWarn]
+      omega
+
+/-- Theorem 15 (Inner Loop 4-Lane Marginal-Return Load Balancing Conservation):
+    For any dynamic 4-lane weight vector `(w1, w2, w3, w4)` with `w1 + w2 + w3 + w4 <= 100`,
+    integer floor allocations `(hSafe * wi) / 100` NEVER exceed `hSafe`. -/
+theorem four_lane_rebalance_budget_conservation
+    (hSafe w1 w2 w3 w4 : Nat)
+    (hSum : w1 + w2 + w3 + w4 ≤ 100) :
+    (hSafe * w1) / 100 + (hSafe * w2) / 100 + (hSafe * w3) / 100 + (hSafe * w4) / 100 ≤ hSafe := by
+  have hTotal : hSafe * w1 + hSafe * w2 + hSafe * w3 + hSafe * w4 ≤ hSafe * 100 := by
+    have hmul : hSafe * (w1 + w2 + w3 + w4) ≤ hSafe * 100 := Nat.mul_le_mul_left hSafe hSum
+    simp only [Nat.mul_add] at hmul
+    omega
+  omega
+
+/-- Phase 20 ASCENT Datalog Stratified-Negation Safe-Evict Predicate. -/
+def ascentSafeEvict (isNode isFloor isPinned isCausalActive : Bool) : Bool :=
+  isNode && !isFloor && !isPinned && !isCausalActive
+
+/-- Theorem 16 (ASCENT Causal Trigger Safety & Bi-Temporal Retraction Early Reclaim):
+    1. Any `AnchorFloor` expert, active/parked `must_pin` expert, or causally active expert
+       is NEVER marked `safe_evict`.
+    2. When a non-floor, unpinned expert's causal branch is retracted (`isCausalActive = false`),
+       it becomes immediately eligible for proactive C4 reclaim (`safe_evict = true`). -/
+theorem ascent_causal_trigger_safety_and_retraction_evict
+    (isNode isFloor isPinned isCausalActive : Bool) :
+    ((isFloor = true ∨ isPinned = true ∨ isCausalActive = true) →
+      ascentSafeEvict isNode isFloor isPinned isCausalActive = false) ∧
+    (ascentSafeEvict true false false false = true) := by
+  unfold ascentSafeEvict
+  constructor
+  · intro h
+    rcases h with rfl | rfl | rfl <;> cases isNode <;> simp
+  · rfl
+
 end Kontinuum.Adr0074.C4LazyExpertOverclockSafety

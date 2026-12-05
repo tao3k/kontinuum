@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 13/13 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (Quint 6/6 Mutants + Lean 4 16/16 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -159,7 +159,7 @@ orthogonal formal engines:
      headroom overclock exceeds =usable_bytes=, =M5= =MADV_DONTNEED= reclaim
      with off-by-one =qsbr >= retire=, =M6= premature thrash bypassing cooldown
      hysteresis.
-2. *Lean 4 Zero-Import Mechanized Proofs (=13/13= Theorems, =-DwarningAsError=true=)*:
+2. *Lean 4 Zero-Import Mechanized Proofs (=16/16= Theorems, =-DwarningAsError=true=)*:
    - [[file:../proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
    - Theorems:
      1. =headroom_conservation=
@@ -175,6 +175,9 @@ orthogonal formal engines:
      11. =zero_copy_gpu_mmap_preserves_headroom_and_fence_monotonicity=
      12. =tier1_hot_pool_bounded_by_overclock_lane=
      13. =cross_engine_gpu_fence_strict_monotonicity=
+     14. =host_coexistence_headroom_safety=
+     15. =four_lane_rebalance_budget_conservation=
+     16. =ascent_causal_trigger_safety_and_retraction_evict=
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
    - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
@@ -206,11 +209,22 @@ orthogonal formal engines:
     [[file:../../profiles/inference/gemma4.ss][gemma4.ss]] and
     [[file:../../profiles/inference/qwen4-moe.ss][qwen4-moe.ss]] and bind
     dynamically to any =HardwareProfile.= at runtime)
-  - [[file:../../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]] (pure native =:clan/poo/object= prototype
+  - [[file:../../runtime/residency/c4-lazy-loader.ss][runtime/residency/c4-lazy-loader.ss]] (pure native =:clan/poo/object= prototype
     hierarchy: =ResidencyStratum.=, =LazyLoaderProto.=, =LazyExporterProto.=,
     and closed-loop =HeadroomGovernorProto.= with =.reconcile-pressure!=,
     JSON export/rehydrate via =:std/encoding/json= + =path-expand=, zero manual
     =c4-linearize*= and zero external DAG tables)
+  - [[file:../../runtime/temporal-causality/expert-trigger.ss][runtime/temporal-causality/expert-trigger.ss]] (standalone Temporal
+    Causality x live =:gerbil-ascent= Semi-Naive Datalog expert trigger engine
+    with =retracted_cone= early eviction and stratified negation =safe_evict=;
+    zero =server/= or C11 dependency)
+  - [[file:../../runtime/evolution/overclock-pareto.ss][runtime/evolution/overclock-pareto.ss]] (standalone Slow-Cadence Live
+    Evolution Pareto strategy evaluator with fail-closed rollback)
+  - [[file:../../runtime/residency/host-load-balancer.ss][runtime/residency/host-load-balancer.ss]] (Two-Level Host-Safe Overclock
+    Load Balancer: Outer Loop =H_safe(t)= via =kont_hw_available_ram_bytes= /
+    =kont_hw_vm_pressure_level= + Inner Loop 4-Lane marginal-return rebalancer
+    + =CausalAscentGovernorProto.=; thin re-export facade in
+    [[file:../../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]])
 - *End-to-End Verification Suites*:
   - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
     (pure native prototype diamond C4 load/unload order, emergent floor scaling
@@ -221,4 +235,9 @@ orthogonal formal engines:
     (multi-MB zero-copy GGUF v3 =mmap= 3-segment extents, automatic MoE
     inference-loop lazy wave touch, closed-loop =HeadroomGovernorProto.=
     scale-up & shedding, real OS =mincore()= physical RSS reduction after
-    3-segment =MADV_DONTNEED= drain, and CPU + Metal =B=1 == B=4= 0-ULP parity).
+    3-segment =MADV_DONTNEED= drain, Tier-1 hot-expert contiguous pool, and
+    CPU + Metal =B=1 == B=4= 0-ULP parity).
+  - [[file:../../t/integration/server/causal-ascent-overclock-load-balance-test.ss][t/integration/server/causal-ascent-overclock-load-balance-test.ss]]
+    (Phase 20 Three-Cadence Control Loop end-to-end verification across
+    standalone =runtime/temporal-causality=, =runtime/evolution=, and
+    =runtime/residency= modules).

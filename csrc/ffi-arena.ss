@@ -32,6 +32,8 @@
     (c-kont-hw-ecore-count         () unsigned-int32 "kont_hw_ecore_count")
     (c-kont-hw-total-cores         () unsigned-int32 "kont_hw_total_cores")
     (c-kont-hw-ram-mb              () unsigned-int32 "kont_hw_ram_mb")
+    (c-kont-hw-available-ram-bytes () unsigned-int64 "kont_hw_available_ram_bytes")
+    (c-kont-hw-vm-pressure-level   () unsigned-int32 "kont_hw_vm_pressure_level")
     (c-kont-hw-cacheline-bytes     () unsigned-int32 "kont_hw_cacheline_bytes")
     (c-kont-hw-l2-cache-kb         () unsigned-int32 "kont_hw_l2_cache_kb")
     (c-kont-process-rss-kb         () unsigned-int64 "kont_process_rss_kb")

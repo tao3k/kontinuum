@@ -71,6 +71,8 @@ uint32_t kont_hw_pcore_count(void);
 uint32_t kont_hw_ecore_count(void);
 uint32_t kont_hw_total_cores(void);
 uint32_t kont_hw_ram_mb(void);
+uint64_t kont_hw_available_ram_bytes(void);
+uint32_t kont_hw_vm_pressure_level(void);
 uint32_t kont_hw_cacheline_bytes(void);
 uint32_t kont_hw_l2_cache_kb(void);
 uint64_t kont_process_rss_kb(void);

@@ -107,6 +107,56 @@ uint32_t kont_hw_ram_mb(void) {
     return 4096u;
 }
 
+uint64_t kont_hw_available_ram_bytes(void) {
+#if defined(__APPLE__)
+    vm_size_t psz = 0;
+    mach_port_t host = mach_host_self();
+    if (host_page_size(host, &psz) == KERN_SUCCESS && psz >= 4096u) {
+        vm_statistics64_data_t vm;
+        mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+        if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS) {
+            const uint64_t avail_pages = (uint64_t)vm.free_count +
+                                         (uint64_t)vm.inactive_count +
+                                         (uint64_t)vm.speculative_count +
+                                         (uint64_t)vm.purgeable_count;
+            return avail_pages * (uint64_t)psz;
+        }
+    }
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            unsigned long long kb = 0ULL;
+            if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) {
+                fclose(f);
+                return (uint64_t)kb * 1024ULL;
+            }
+        }
+        fclose(f);
+    }
+#endif
+    return (uint64_t)kont_hw_ram_mb() * 524288ULL; /* conservative 50% fallback */
+}
+
+uint32_t kont_hw_vm_pressure_level(void) {
+#if defined(__APPLE__)
+    uint64_t raw = 0ULL;
+    if (sysctl_read_u64("kern.memorystatus_vm_pressure_level", &raw)) {
+        if (raw >= 4ULL) return 2u; /* CRITICAL */
+        if (raw >= 2ULL) return 1u; /* WARN */
+        return 0u;                  /* NORMAL */
+    }
+#endif
+    const uint64_t tot = (uint64_t)kont_hw_ram_mb() * 1048576ULL;
+    const uint64_t avail = kont_hw_available_ram_bytes();
+    if (tot > 0ULL) {
+        if (avail * 100ULL < tot * 10ULL) return 2u;
+        if (avail * 100ULL < tot * 22ULL) return 1u;
+    }
+    return 0u;
+}
+
 uint32_t kont_hw_cacheline_bytes(void) {
 #if defined(__APPLE__)
     uint64_t v = 0;

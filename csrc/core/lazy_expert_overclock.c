@@ -709,3 +709,12 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     const uint64_t tot64 = (uint64_t)ctx->n_layers * (uint64_t)ctx->n_experts;
     out->hot_pool_cap_slots = (uint32_t)((cap64 < tot64) ? cap64 : tot64);
 }
+
+uint64_t kont_lazy_host_safe_headroom(uint64_t usable_bytes,
+                                      uint64_t floor_bytes,
+                                      uint64_t host_avail_bytes,
+                                      uint64_t host_reserve_bytes,
+                                      uint32_t vm_pressure_level) {
+    return kont_lazy_compute_host_safe_headroom(
+        usable_bytes, floor_bytes, host_avail_bytes, host_reserve_bytes, vm_pressure_level);
+}
