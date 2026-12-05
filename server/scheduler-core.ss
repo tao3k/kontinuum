@@ -192,7 +192,9 @@
                 (if run-sweep?
                   (begin
                     (sweep-expired-sessions! s force-clear?)
-                    (set! next-sweep-ms (+ now-sw 250))
+                    (set! next-sweep-ms
+                          (+ now-sw (if (and (fx= (hash-length s.session-seqs) 0)
+                                             (fx= (hash-length s.spine-seqs) 0)) 500 250)))
                     (scheduler-fastpath-record-sweep! #f))
                   (scheduler-fastpath-record-sweep! #t))
                 (when (pair? pending-waiters)
@@ -715,35 +717,40 @@
                             (smp-parallel-sample-batch!
                               s.engine s-jobs smp-toks smp-clps smp-tcnts smp-tids smp-tlps
                               (smp-exec-cutoff 'sample) (smp-exec-pool-workers))))
-                      (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
-                        (when (pair? ws)
-                          (let ((wv (car ws)))
-                            (using (r (vector-ref wv 0) :- gen-req)
-                              (let* ((first-step? (vector-ref wv 1))
-                                     (step-bs (vector-ref wv 2))
-                                     (pslot (if use-smp-sample? (s32vector-ref smp-row-slot idx) -1)))
-                                (let-values (((nt lp-entry)
-                                              (cond
-                                                ((fx>= pslot 0)
-                                                 (let ((ptok (s32vector-ref smp-toks pslot)))
-                                                   (using (p r.sampling :- sampling-params)
-                                                     (if (or (fx< ptok 0) (not p.logprobs?))
-                                                       (values ptok #f)
-                                                       (values ptok
-                                                               (build-logprob-entry-from-arrays
-                                                                 s.tok ptok
-                                                                 (f64vector-ref smp-clps pslot)
-                                                                 (s32vector-ref smp-tcnts pslot)
-                                                                 smp-tids smp-tlps (fx* pslot 20)))))))
-                                                ((req-needs-host-sampler? r)
-                                                 (sample-engine-batch-row!
-                                                   s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step))
-                                                (else
-                                                 (values (c-kont-batch-result-token s.bctx idx) #f)))))
-                                  (set! active
-                                        (scheduler-apply-decode-result!
-                                          s r idx nt lp-entry dc-ms first-step? eos active))))))
-                          (res-loop (fx+ idx 1) (cdr ws))))))))))))
+                      (let ((streamed? #f))
+                        (dynamic-wind void
+                          (lambda ()
+                            (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
+                              (when (pair? ws)
+                                (let ((wv (car ws)))
+                                  (using (r (vector-ref wv 0) :- gen-req)
+                                    (let* ((first-step? (vector-ref wv 1))
+                                           (step-bs (vector-ref wv 2))
+                                           (pslot (if use-smp-sample? (s32vector-ref smp-row-slot idx) -1)))
+                                      (let-values (((nt lp-entry)
+                                                    (cond
+                                                      ((fx>= pslot 0)
+                                                       (let ((ptok (s32vector-ref smp-toks pslot)))
+                                                         (using (p r.sampling :- sampling-params)
+                                                           (if (or (fx< ptok 0) (not p.logprobs?))
+                                                             (values ptok #f)
+                                                             (values ptok
+                                                                     (build-logprob-entry-from-arrays
+                                                                       s.tok ptok
+                                                                       (f64vector-ref smp-clps pslot)
+                                                                       (s32vector-ref smp-tcnts pslot)
+                                                                       smp-tids smp-tlps (fx* pslot 20)))))))
+                                                      ((req-needs-host-sampler? r)
+                                                       (sample-engine-batch-row!
+                                                         s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step))
+                                                      (else
+                                                       (values (c-kont-batch-result-token s.bctx idx) #f)))))
+                                        (when (and r.stream? (not r.contract)) (set! streamed? #t))
+                                        (set! active
+                                              (scheduler-apply-decode-result!
+                                                s r idx nt lp-entry dc-ms first-step? eos active batch-emit?: #t))))))
+                                (res-loop (fx+ idx 1) (cdr ws)))))
+                          (lambda () (when streamed? (smp-post-egress-flush-signal! s)))))))))))))
               (set! moe-completed? #t))))
             (lambda ()
               (when (and moe-tbl moe-pinned-ev)

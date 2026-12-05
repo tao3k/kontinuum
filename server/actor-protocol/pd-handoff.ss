@@ -21,6 +21,7 @@
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
 
 (export cluster-credit-ledger
@@ -44,9 +45,12 @@
    (warm-kv-ct           : :object)   ;; ConcurrentTable[node-id -> list-of-block-hashes]
    (tracker              : takeover-tracker)
    (next-flight-b        : :object)
+   (next-stream-id-b     : :object)
    (stat-handoffs-b      : :object)
    (stat-delta-saved-b   : :object)
    (stat-delta-sent-b    : :object)
+   (stat-raw-slabs-b     : :object)
+   (stat-raw-bytes-b     : :object)
    (stat-zero-copy-hits-b : :object)
    (stat-takeover-runs-b : :object)
    (stat-takeover-recs-b : :object)
@@ -65,6 +69,9 @@
             (make-concurrent-table 64 equal? equal?-hash)
             (new-takeover-tracker 128)
             (make-fx-counter 1)
+            (make-fx-counter 1)
+            (make-fx-counter 0)
+            (make-fx-counter 0)
             (make-fx-counter 0)
             (make-fx-counter 0)
             (make-fx-counter 0)
@@ -259,16 +266,23 @@
   (using (s cs :- cluster-state)
     (let* ((pd (%get-pd cs))
            (tr (cluster-pd-state-tracker pd)))
-      (let-values (((ce survivors)
+      (let-values (((ce survivors dead-did)
                     (do-with-lock s.mu
-                      (let ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                      (let ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                            (dw (find-worker-by-id s.workers dead-node-id)))
                         (values ep
                                 (filter
                                   (lambda (w)
                                     (and (worker-admitted? ep require-0ulp? w)
                                          (not (equal? (cluster-worker-node-id w) dead-node-id))))
-                                  s.workers))))))
-        (let* ((rr (make-fx-counter 0))
+                                  s.workers)
+                                (and dw (cluster-worker-did (:- dw cluster-worker))))))))
+        (let* ((purged-slabs
+                (fx+ (pd-slab-stage-purge-peer! dead-node-id)
+                     (if (and dead-did (not (equal? dead-did dead-node-id)))
+                       (pd-slab-stage-purge-peer! (:- dead-did :string))
+                       0)))
+               (rr (make-fx-counter 0))
                (svec (list->vector survivors))
                (sn (vector-length svec))
                (pick-target
@@ -288,6 +302,7 @@
               (surviving-workers . ,sn)
               (claimed-count . ,(length claimed))
               (skipped-count . ,skipped)
+              (purged-raw-slabs . ,purged-slabs)
               (claimed . ,claimed))))))))
 
 (def (cluster-install-takeover-hook! (cs : cluster-state)) => :void
@@ -301,6 +316,17 @@
       (parameterize ((current-actor-host ahost))
         (engine-actor-call (cluster-worker-peer w) msg timeout: timeout-s))
       (engine-actor-call (cluster-worker-peer w) msg timeout: timeout-s))))
+
+(def (%resolve-delta-slabs (miss : :list) (delta-slabs : :list)) => :list
+  (let ((alist? (and (pair? delta-slabs) (pair? (car delta-slabs)))))
+    (let lp ((ms miss) (ds delta-slabs) (idx 0) (acc '()))
+      (if (null? ms)
+        (reverse acc)
+        (let ((u (if alist?
+                   (let ((p (assoc (car ms) delta-slabs))) (and p (cdr p)))
+                   (and (pair? ds) (car ds)))))
+          (lp (cdr ms) (if (and (not alist?) (pair? ds)) (cdr ds) ds) (fx+ idx 1)
+              (if (u8vector? u) (cons (cons idx (:- u :u8vector)) acc) acc)))))))
 
 ;; Full disaggregated `PrefillActor -> DecodeActor` binary `:std/actor` handoff
 ;; (`REQ-ANIP-2` data plane + `REQ-ANIP-5` MoE affinity + `REQ-ANIP-6` 4D `Stock` credit
@@ -318,7 +344,9 @@
                            auto-hibernate?: (auto-hibernate? : :boolean := #t)
                            priority: (priority : :fixnum := 10)
                            timeout-s: (timeout-s : :real := 15.0)
-                           extra-desc: (extra-desc : :list := '()))
+                           extra-desc: (extra-desc : :list := '())
+                           delta-slabs: (delta-slabs : :list := '())
+                           ensemble-host: (ehost-opt #f))
   => :list
   (using (s cs :- cluster-state)
     (let* ((pd     (%get-pd cs))
@@ -398,30 +426,68 @@
                                (dfid  (string-append req-id ":dc:" (number->string (fx-counter-add! (cluster-pd-state-next-flight-b pd) 1))))
                                (plan  (:- dplan delta-kv-plan))
                                (miss  (delta-kv-plan-missing-blocks plan))
-                               (ddesc (let* ((pr (cdr pout))
-                                             (cp (and (list? pr) (assq 'portable-desc pr))))
-                                        (if (and cp (list? (cdr cp)))
-                                          (cons cp pdesc)
-                                          pdesc))))
+                               (base-ddesc (let* ((pr (cdr pout))
+                                                  (cp (and (list? pr) (assq 'portable-desc pr))))
+                                             (if (and cp (list? (cdr cp)))
+                                               (cons cp pdesc)
+                                               pdesc)))
+                               (eff-ehost (or ehost-opt s.ehost))
+                               (dpeer (cluster-worker-peer dw))
+                               (raw-sid 0)
+                               (raw-cnt 0)
+                               (raw-bytes 0)
+                               (d-stage-id #f))
                           (set! hib-all (append hib-all dhibs))
-                          (flight-register! tr dfid dnode dce ddesc)
+                          (flight-register! tr dfid dnode dce base-ddesc)
                           (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) 1 (memory-order acquire-release))
                           (let ((dout
                                  (unwind-protect
                                    (with-catch
                                      (lambda (e)
+                                       (when (and d-stage-id (fx> raw-sid 0))
+                                         (pd-slab-stage-purge-stream! d-stage-id raw-sid))
                                        (mark-worker-down! cs dnode)
                                        (cons 'err (error-message e)))
                                      (lambda ()
-                                       (let ((r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
-                                         (if (flight-try-complete! tr dfid dnode)
-                                           (begin
-                                             (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))
-                                             (%merge-warm-blocks! pd dnode miss)
-                                             (affinity-put! (cluster-affinity-directory cs)
-                                                            req-id dnode dce (length prompt-hashes) "")
-                                             (cons 'ok r))
-                                           (cons 'err "taken-over-before-decode-complete")))))
+                                       (let ((ddesc
+                                              (if (and (pair? miss) (pair? delta-slabs)
+                                                       (ensemble-actor-host? eff-ehost) (Handle? dpeer))
+                                                (let ((resolved (%resolve-delta-slabs miss delta-slabs)))
+                                                  (if (null? resolved)
+                                                    base-ddesc
+                                                    (let* ((eh (:- eff-ehost ensemble-actor-host))
+                                                           (dh (:- dpeer Handle))
+                                                           (d-did (Handle-host dh))
+                                                           (d-aname (Handle-actor dh))
+                                                           (kv-aname (string-append d-aname "/kv"))
+                                                           (sid (fx-counter-add! (cluster-pd-state-next-stream-id-b pd) 1)))
+                                                      (set! d-stage-id (string-append d-did "/" d-aname))
+                                                      (set! raw-sid sid)
+                                                      (for-each
+                                                        (lambda (bp)
+                                                          (let ((bidx (:- (car bp) :fixnum))
+                                                                (u8   (:- (cdr bp) :u8vector)))
+                                                            (ensemble-host-send-raw-slab!
+                                                              eh d-did kv-aname "delta-kv" sid bidx u8 zero-copy?: #t)
+                                                            (set! raw-cnt (fx+ raw-cnt 1))
+                                                            (set! raw-bytes (fx+ raw-bytes (u8vector-length u8)))))
+                                                        resolved)
+                                                      (append `((delta-stream-id . ,sid)
+                                                                (delta-slab-count . ,raw-cnt))
+                                                              base-ddesc))))
+                                                base-ddesc)))
+                                         (let ((r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
+                                           (if (flight-try-complete! tr dfid dnode)
+                                             (begin
+                                               (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))
+                                               (%merge-warm-blocks! pd dnode miss)
+                                               (affinity-put! (cluster-affinity-directory cs)
+                                                              req-id dnode dce (length prompt-hashes) "")
+                                               (cons 'ok r))
+                                             (begin
+                                               (when (and d-stage-id (fx> raw-sid 0))
+                                                 (pd-slab-stage-purge-stream! d-stage-id raw-sid))
+                                               (cons 'err "taken-over-before-decode-complete")))))))
                                    (begin
                                      (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) -1 (memory-order acquire-release))
                                      (when dls (credit-lease-release! ledger dls))))))
@@ -434,6 +500,9 @@
                                 (fx-counter-add! (cluster-pd-state-stat-handoffs-b pd) 1)
                                 (fx-counter-add! (cluster-pd-state-stat-delta-saved-b pd) (delta-kv-plan-bytes-saved plan))
                                 (fx-counter-add! (cluster-pd-state-stat-delta-sent-b pd) (delta-kv-plan-bytes-to-stream plan))
+                                (when (fx> raw-cnt 0)
+                                  (fx-counter-add! (cluster-pd-state-stat-raw-slabs-b pd) raw-cnt)
+                                  (fx-counter-add! (cluster-pd-state-stat-raw-bytes-b pd) raw-bytes))
                                 (when (fx= (delta-kv-plan-missing-count plan) 0)
                                   (fx-counter-add! (cluster-pd-state-stat-zero-copy-hits-b pd) 1))
                                 `((status . ok)
@@ -445,6 +514,8 @@
                                   (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))
                                   (descriptor . ,pdesc)
                                   (delta-kv . ,(delta-kv-plan->alist plan))
+                                  (raw-slabs-streamed . ,raw-cnt)
+                                  (raw-slab-bytes-streamed . ,raw-bytes)
                                   (cold-expert-misses . ,dcold)
                                   (hibernated-tickets . ,hib-all)
                                   (recovered-takeover . ,recovered?)
@@ -459,6 +530,8 @@
       `((pd-handoffs . ,(fx-counter-ref p.stat-handoffs-b))
         (delta-bytes-saved . ,(fx-counter-ref p.stat-delta-saved-b))
         (delta-bytes-streamed . ,(fx-counter-ref p.stat-delta-sent-b))
+        (raw-slabs-streamed . ,(fx-counter-ref p.stat-raw-slabs-b))
+        (raw-slab-bytes-streamed . ,(fx-counter-ref p.stat-raw-bytes-b))
         (zero-byte-prefix-hits . ,(fx-counter-ref p.stat-zero-copy-hits-b))
         (credit-rejects . ,(fx-counter-ref p.stat-credit-rejects-b))
         (takeover-runs . ,(fx-counter-ref p.stat-takeover-runs-b))

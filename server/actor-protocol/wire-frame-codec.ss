@@ -30,12 +30,17 @@
         decode-u16-be
         write-u32-be!
         decode-u32-be
+        tx-item-framed-bytes
+        coalesce-wire-payloads-into!
         coalesce-wire-payloads
+        encode-raw-slab-header
+        encode-raw-slab-framed
         encode-raw-slab-body
         decode-raw-slab-body
         rx-buf-reader
         make-rx-buf
-        rx-buf-read-exact-or-eof!)
+        rx-buf-read-exact-or-eof!
+        rx-read-raw-slab-direct!)
 
 (def max-wire-frame-bytes 16777216) ;; 16 MiB safety cap per frame (< 2^31)
 (def +wire-raw-flag+      #x80000000)
@@ -139,33 +144,135 @@
          (fxarithmetic-shift-left (u8vector-ref buf (fx+ off 2)) 8)
          (u8vector-ref buf (fx+ off 3))))
 
-;; Pack a list of payloads into ONE contiguous framed `u8vector`.
-;; Each item is either a raw `:u8vector` (envelope frame, bit 31 = 0) or
-;; `(cons 'raw :u8vector)` (zero-serde raw binary slab frame, bit 31 = 1).
+;; Wire TX queue item variants:
+;;   - `:u8vector`                        -> standard envelope body (adds 4B len hdr, bit 31 = 0)
+;;   - `(cons 'raw :u8vector)`            -> raw slab body (adds 4B len hdr, bit 31 = 1)
+;;   - `(cons 'framed :u8vector)`         -> pre-framed bytes including 4B hdr (zero-copy when cnt=1)
+;;   - `#(raw-parts hdr-u8 payload-u8)`   -> pre-framed header + immutable payload (single copy!)
+(def (tx-item-framed-bytes it) => :fixnum
+  (cond
+   ((pair? it)
+    (let ((u (:- (cdr it) :u8vector)))
+      (if (eq? (car it) 'framed)
+        (u8vector-length u)
+        (fx+ 4 (u8vector-length u)))))
+   ((vector? it)
+    (let ((v (:- it :vector)))
+      (fx+ (u8vector-length (:- (vector-ref v 1) :u8vector))
+           (u8vector-length (:- (vector-ref v 2) :u8vector)))))
+   (else
+    (fx+ 4 (u8vector-length (:- it :u8vector))))))
+
+(def (%copy-tx-item-into! (buf : :u8vector) (off : :fixnum) it) => :fixnum
+  (cond
+   ((pair? it)
+    (let* ((tag (car it))
+           (p   (:- (cdr it) :u8vector))
+           (len (u8vector-length p)))
+      (if (eq? tag 'framed)
+        (begin
+          (when (fx> len 0) (subu8vector-move! p 0 len buf off))
+          (fx+ off len))
+        (let ((hdr (if (eq? tag 'raw) (fxior +wire-raw-flag+ len) len)))
+          (write-u32-be! buf off hdr)
+          (when (fx> len 0) (subu8vector-move! p 0 len buf (fx+ off 4)))
+          (fx+ off 4 len)))))
+   ((vector? it)
+    (let* ((v  (:- it :vector))
+           (hb (:- (vector-ref v 1) :u8vector))
+           (pb (:- (vector-ref v 2) :u8vector))
+           (hl (u8vector-length hb))
+           (pl (u8vector-length pb)))
+      (when (fx> hl 0) (subu8vector-move! hb 0 hl buf off))
+      (when (fx> pl 0) (subu8vector-move! pb 0 pl buf (fx+ off hl)))
+      (fx+ off hl pl)))
+   (else
+    (let* ((p   (:- it :u8vector))
+           (len (u8vector-length p)))
+      (write-u32-be! buf off len)
+      (when (fx> len 0) (subu8vector-move! p 0 len buf (fx+ off 4)))
+      (fx+ off 4 len)))))
+
+;; Pack `payloads` into caller-owned reusable `scratch` when it fits, or return a
+;; single pre-framed `u8vector` directly with zero copy (`mode = 'direct | 'scratch | 'alloc`).
+;; Only `[0..tot)` is valid; stale trailing bytes in `scratch` are never transmitted.
+(def (coalesce-wire-payloads-into! (payloads : :list)
+                                   (scratch :? :u8vector := #f)
+                                   (total-bytes : :fixnum := -1))
+  (if (and (pair? payloads) (null? (cdr payloads))
+           (pair? (car payloads)) (eq? (caar payloads) 'framed))
+    (let ((u (:- (cdar payloads) :u8vector)))
+      (values u (u8vector-length u) 'direct))
+    (let* ((tot (if (fx>= total-bytes 0)
+                  total-bytes
+                  (let lp ((ps payloads) (acc 0))
+                    (if (null? ps)
+                      acc
+                      (lp (cdr ps) (fx+ acc (tx-item-framed-bytes (car ps))))))))
+           (use-scratch? (and scratch (fx<= tot (u8vector-length (:- scratch :u8vector)))))
+           (buf (if use-scratch? (:- scratch :u8vector) (make-u8vector tot))))
+      (let lp ((ps payloads) (off 0))
+        (when (pair? ps)
+          (lp (cdr ps) (%copy-tx-item-into! buf off (car ps)))))
+      (values buf tot (if use-scratch? 'scratch 'alloc)))))
+
+;; Pack a list of payloads into ONE contiguous freshly-sized framed `u8vector`.
 (def (coalesce-wire-payloads (payloads : :list) (total-bytes : :fixnum := -1))
   => :u8vector
-  (let* ((tot (if (fx>= total-bytes 0)
-                total-bytes
-                (let lp ((ps payloads) (acc 0))
-                  (if (null? ps)
-                    acc
-                    (let* ((it (car ps))
-                           (u (:- (if (pair? it) (cdr it) it) :u8vector)))
-                      (lp (cdr ps) (fx+ acc 4 (u8vector-length u))))))))
-         (buf (make-u8vector tot)))
-    (let lp ((ps payloads) (off 0))
-      (when (pair? ps)
-        (let* ((it (car ps))
-               (raw? (and (pair? it) (eq? (car it) 'raw)))
-               (p (:- (if raw? (cdr it) it) :u8vector))
-               (len (u8vector-length p))
-               (hdr (if raw? (fxior +wire-raw-flag+ len) len)))
-          (write-u32-be! buf off hdr)
-          (subu8vector-move! p 0 len buf (fx+ off 4))
-          (lp (cdr ps) (fx+ off 4 len)))))
-    buf))
+  (let-values (((buf _tot _mode) (coalesce-wire-payloads-into! payloads #f total-bytes)))
+    (:- buf :u8vector)))
 
 ;; --- Zero-serde raw binary KV-slab codec (bit 31 = 1) ---
+
+;; Pre-framed Bit-31 header `[4B bit31|body-len][2B al][2B tl][4B sid][4B bidx][actor][tag]`.
+(def (encode-raw-slab-header (actor-name : :string)
+                             (tag : :string)
+                             (stream-id : :fixnum)
+                             (block-idx : :fixnum)
+                             (payload-len : :fixnum))
+  => :u8vector
+  (let* ((ab (string->utf8 actor-name))
+         (tb (string->utf8 tag))
+         (al (u8vector-length ab))
+         (tl (u8vector-length tb))
+         (body-len (fx+ 12 al tl payload-len)))
+    (when (or (fx< payload-len 0) (fx> al 65535) (fx> tl 65535) (fx> body-len max-wire-frame-bytes))
+      (error "raw slab frame out of bounds" al tl payload-len))
+    (let ((hdr (make-u8vector (fx+ 16 al tl))))
+      (write-u32-be! hdr 0 (fxior +wire-raw-flag+ body-len))
+      (write-u16-be! hdr 4 al)
+      (write-u16-be! hdr 6 tl)
+      (write-u32-be! hdr 8 (fxand stream-id #xffffffff))
+      (write-u32-be! hdr 12 (fxand block-idx #xffffffff))
+      (when (fx> al 0) (subu8vector-move! ab 0 al hdr 16))
+      (when (fx> tl 0) (subu8vector-move! tb 0 tl hdr (fx+ 16 al)))
+      hdr)))
+
+;; Single-copy mutation-safe pre-framed Bit-31 raw slab (includes 4B length header).
+(def (encode-raw-slab-framed (actor-name : :string)
+                             (tag : :string)
+                             (stream-id : :fixnum)
+                             (block-idx : :fixnum)
+                             (raw-bytes : :u8vector))
+  => :u8vector
+  (let* ((ab (string->utf8 actor-name))
+         (tb (string->utf8 tag))
+         (al (u8vector-length ab))
+         (tl (u8vector-length tb))
+         (rl (u8vector-length raw-bytes))
+         (body-len (fx+ 12 al tl rl)))
+    (when (or (fx> al 65535) (fx> tl 65535) (fx> body-len max-wire-frame-bytes))
+      (error "raw slab frame out of bounds" al tl rl))
+    (let ((out (make-u8vector (fx+ 4 body-len))))
+      (write-u32-be! out 0 (fxior +wire-raw-flag+ body-len))
+      (write-u16-be! out 4 al)
+      (write-u16-be! out 6 tl)
+      (write-u32-be! out 8 (fxand stream-id #xffffffff))
+      (write-u32-be! out 12 (fxand block-idx #xffffffff))
+      (when (fx> al 0) (subu8vector-move! ab 0 al out 16))
+      (when (fx> tl 0) (subu8vector-move! tb 0 tl out (fx+ 16 al)))
+      (when (fx> rl 0) (subu8vector-move! raw-bytes 0 rl out (fx+ 16 al tl)))
+      out)))
 
 (def (encode-raw-slab-body (actor-name : :string)
                            (tag : :string)
@@ -277,3 +384,38 @@
                   (set! br.pos 0)
                   (set! br.end 0)
                   (loop (fx+ off n))))))))))))))
+
+;; Direct two-stage Bit-31 raw-slab RX decoder: reads fixed 12B header and small
+;; UTF-8 metadata into actor-private reusable scratch buffers, then reads the raw
+;; payload straight into its final `u8vector` (zero intermediate full-frame copy!).
+(def (rx-read-raw-slab-direct! (br : rx-buf-reader)
+                               (peer-did : :string)
+                               (body-len : :fixnum)
+                               (hdr12 : :u8vector)
+                               (meta-scratch : :u8vector))
+  (when (fx< body-len 12)
+    (error "truncated raw slab frame header" body-len))
+  (unless (rx-buf-read-exact-or-eof! br hdr12 12)
+    (error "unexpected EOF in raw slab header" body-len))
+  (let* ((al (decode-u16-be hdr12 0))
+         (tl (decode-u16-be hdr12 2))
+         (sid (decode-u32-be hdr12 4))
+         (bidx (decode-u32-be hdr12 8))
+         (mlen (fx+ al tl))
+         (hdr-end (fx+ 12 mlen)))
+    (when (fx> hdr-end body-len)
+      (error "corrupt raw slab frame lengths" al tl body-len))
+    (let ((mbuf (if (fx<= mlen (u8vector-length meta-scratch))
+                  meta-scratch
+                  (make-u8vector mlen))))
+      (when (fx> mlen 0)
+        (unless (rx-buf-read-exact-or-eof! br mbuf mlen)
+          (error "unexpected EOF in raw slab metadata" mlen body-len)))
+      (let* ((actor-name (utf8->string mbuf 0 al))
+             (tag        (utf8->string mbuf al mlen))
+             (rl         (fx- body-len hdr-end))
+             (payload    (make-u8vector rl)))
+        (when (fx> rl 0)
+          (unless (rx-buf-read-exact-or-eof! br payload rl)
+            (error "unexpected EOF in raw slab payload" rl body-len)))
+        (values actor-name (vector 'kont-raw-slab peer-did tag sid bidx payload))))))

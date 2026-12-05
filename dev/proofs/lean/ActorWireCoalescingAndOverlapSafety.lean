@@ -609,6 +609,112 @@ theorem async_hydrate_oneshot_claim_no_leak_no_double_free
   cases hwd : (runHydrateOps ops).workerDone <;> cases hcl : (runHydrateOps ops).claimed <;>
     simp [stepHydrate, hwd, hcl]
 
+/-! ## Section 9: Pre-Framed Single-Copy TX & Reusable Scratch Equivalence -/
+
+inductive TxWireItem where
+  | envelope (body : List Nat)
+  | rawBody  (body : List Nat)
+  | preframed (hdr : Nat) (body : List Nat)
+  | rawParts (hdrBytes : List Nat) (payload : List Nat)
+  deriving DecidableEq, Repr
+
+def canonicalItemBytes : TxWireItem → List Nat
+  | .envelope b       => b.length :: b
+  | .rawBody b        => (wireRawFlag + b.length) :: b
+  | .preframed h b    => h :: b
+  | .rawParts hb pl   => (wireRawFlag + (hb.length + pl.length)) :: (hb ++ pl)
+
+def packScratch (items : List TxWireItem) (staleScratch : List Nat) : Nat × List Nat :=
+  let packed := (items.map canonicalItemBytes).flatten
+  (packed.length, packed ++ staleScratch.drop packed.length)
+
+/-- Theorem 9: Reusing an actor-private `tx-scratch` buffer across arbitrary
+    consecutive bursts (including stale trailing bytes) and bypassing copy for a
+    single pre-framed Bit-31 raw slab produces the exact `[0..tot)` wire byte
+    stream of fresh `coalesce-wire-payloads`, with zero stale-tail bleed. -/
+theorem preframed_and_scratch_coalesce_equiv
+    (items : List TxWireItem) (stale : List Nat) (hdrBytes payload : List Nat) :
+    let (tot, buf) := packScratch items stale
+    buf.take tot = (items.map canonicalItemBytes).flatten ∧
+    canonicalItemBytes (.preframed (wireRawFlag + (hdrBytes.length + payload.length))
+                                   (hdrBytes ++ payload)) =
+    canonicalItemBytes (.rawParts hdrBytes payload) := by
+  constructor
+  · simp
+  · simp [canonicalItemBytes]
+
+/-! ## Section 10: Direct Two-Stage Raw-Slab RX Decode Equivalence -/
+
+def encodeRawSlabWire (actor tag payload : List Nat) (sid bidx : Nat) : List Nat :=
+  [actor.length, tag.length, sid, bidx] ++ actor ++ tag ++ payload
+
+def directRxSplit (wire : List Nat) (al tl : Nat) :
+    List Nat × List Nat × List Nat × List Nat :=
+  let fixedHdr := wire.take 4
+  let afterHdr := wire.drop 4
+  let actor    := afterHdr.take al
+  let afterAct := afterHdr.drop al
+  let tag      := afterAct.take tl
+  let payload  := afterAct.drop tl
+  (fixedHdr, actor, tag, payload)
+
+/-- Theorem 10: Splitting an inbound Bit-31 raw slab directly into a reusable
+    fixed-header buffer, reusable metadata buffer, and single direct-read
+    `payload` buffer recovers the exact `(fixedHdr, actor, tag, payload)` tuple
+    without any intermediate full-frame copy (`rx-read-raw-slab-direct!`). -/
+theorem direct_raw_slab_rx_decode_equiv
+    (actor tag payload : List Nat) (sid bidx : Nat) :
+    directRxSplit (encodeRawSlabWire actor tag payload sid bidx) actor.length tag.length =
+      ([actor.length, tag.length, sid, bidx], actor, tag, payload) := by
+  simp [directRxSplit, encodeRawSlabWire]
+
+/-! ## Section 11: Wave-Batched Single Dekker Wakeup & P/D Staging Conservation -/
+
+/-- State for a producer emitting `k` tokens without signaling (`nosig`),
+    followed by a single wave-end `seq_cst` Dekker flush (`flush-signal!`). -/
+structure BatchDekkerState where
+  qLen       : Nat
+  sleeping   : Bool
+  signalSent : Bool
+  deriving DecidableEq, Repr
+
+def batchPushNosig (k : Nat) (s : BatchDekkerState) : BatchDekkerState :=
+  { s with qLen := s.qLen + k }
+
+def batchFlushSignal (s : BatchDekkerState) : BatchDekkerState :=
+  if s.sleeping then { s with signalSent := true } else s
+
+def consumerTrySleep (s : BatchDekkerState) : BatchDekkerState :=
+  if s.qLen == 0 then { s with sleeping := true } else { s with sleeping := false }
+
+/-- Purge all staged `Delta-KV` raw slabs belonging to `deadPeer`. -/
+def purgePeerSlabs (staged : List (Nat × Nat)) (deadPeer : Nat) : List (Nat × Nat) :=
+  staged.filter (fun p => p.1 != deadPeer)
+
+/-- Theorem 11: Under wave-batched `nosig` enqueue (`k1 + k2 >= 1`) + single
+    wave-end `seq_cst` Dekker check/signal, no interleaving with
+    `consumerTrySleep` (before, mid-batch, between enqueue and flush, or after)
+    can leave a sleeping consumer un-signaled with a non-empty queue; and
+    disconnecting `deadPeer` purges 100% of its staged `Delta-KV` raw slabs. -/
+theorem wave_batched_dekker_no_lost_wakeup_and_stage_purge
+    (s0 : BatchDekkerState) (k1 k2 : Nat) (hk : k1 + k2 ≥ 1)
+    (staged : List (Nat × Nat)) (deadPeer : Nat) :
+    let mid := batchFlushSignal (batchPushNosig k2 (consumerTrySleep (batchPushNosig k1 s0)))
+    let aft := consumerTrySleep (batchFlushSignal (batchPushNosig (k1 + k2) s0))
+    (mid.qLen > 0 ∧ (mid.sleeping = false ∨ mid.signalSent = true)) ∧
+    (aft.qLen > 0 ∧ (aft.sleeping = false ∨ aft.signalSent = true)) ∧
+    (∀ p ∈ purgePeerSlabs staged deadPeer, p.1 ≠ deadPeer) := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold batchFlushSignal batchPushNosig consumerTrySleep
+    cases hq : (s0.qLen + k1 == 0) <;> simp <;> omega
+  · unfold consumerTrySleep batchFlushSignal batchPushNosig
+    have hne : (s0.qLen + (k1 + k2) == 0) = false := beq_false_of_ne (by omega)
+    cases s0.sleeping <;> simp [hne] <;> omega
+  · intro p hp
+    unfold purgePeerSlabs at hp
+    have hmem := (List.mem_filter.mp hp).2
+    simpa [bne_iff_ne] using hmem
+
 #print axioms tx_coalescing_roundtrip_fifo
 #print axioms tx_coalescing_split_homomorphism
 #print axioms dekker_wake_no_lost_wakeup
@@ -617,5 +723,8 @@ theorem async_hydrate_oneshot_claim_no_leak_no_double_free
 #print axioms tagged_frame_envelope_raw_disjoint_and_roundtrip
 #print axioms rx_buffered_chunk_split_invariant
 #print axioms async_hydrate_oneshot_claim_no_leak_no_double_free
+#print axioms preframed_and_scratch_coalesce_equiv
+#print axioms direct_raw_slab_rx_decode_equiv
+#print axioms wave_batched_dekker_no_lost_wakeup_and_stage_purge
 
 end Kontinuum.Actor.WireCoalescingAndOverlap

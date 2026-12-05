@@ -80,13 +80,13 @@
         ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting.
         (memory-governor-tick! s active now
           (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
-      ;; Throttle online POO tuner patch derivation to 50 ms cadence during steady
-      ;; `normal/soft` (`plvl < 2`) waves with unchanged batch size; immediate on `hard >= 2`.
+      ;; Throttle online POO tuner patch derivation to 200 ms cadence during steady
+      ;; `normal/soft` (`plvl < 2`) decode with unchanged active count; immediate on `hard >= 2`.
       (let* ((plvl (memory-governor-pressure-code))
              (n-act (length active)))
         (if (or (fx>= plvl 2)
                 (not (fx= n-act %last-tuner-active-n))
-                (>= (- now %last-tuner-tick-ms) 50))
+                (>= (- now %last-tuner-tick-ms) 200))
           (begin
             (set! %last-tuner-tick-ms now)
             (set! %last-tuner-active-n n-act)
@@ -140,7 +140,8 @@
                                      (dc-ms : :flonum)
                                      (first-step? : :boolean)
                                      (eos : :fixnum)
-                                     (active : :list))
+                                     (active : :list)
+                                     batch-emit?: (batch-emit? : :boolean := #f))
   => :list
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -215,8 +216,10 @@
             (if contract
               ;; Transactional SSE: buffer tentative piece until commit boundary!
               (when piece (set! r.sse-buf (cons piece r.sse-buf)))
-              ;; P4 True-SMP Zero-Bubble offload: decode & dispatch on worker core!
-              (smp-post-emit-token! s r nt)))
+              ;; True-SMP Zero-Bubble offload: decode & dispatch on worker core!
+              (if batch-emit?
+                (smp-post-emit-token-nosig! s r nt)
+                (smp-post-emit-token! s r nt))))
           ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
           (when (and contract piece (plan-contract-use-live-facts? contract)
                      (or (string-contains? piece "\"")
@@ -340,15 +343,22 @@
                   (set! next-act (remove-eq r next-act))
                   (finish-req! s r 'oom))
                 active)
-              (begin
+              (let ((streamed? #f))
                 (record-plain-wave-feedback! wlen dc-ms #t)
-                (let apply-lp ((idx 0 :- :fixnum) (xs active :- :list))
-                  (when (pair? xs)
-                    (let ((r (car xs))
-                          (nt (c-kont-batch-result-token s.bctx idx)))
-                      (set! next-act
-                            (scheduler-apply-decode-result!
-                              s r idx nt #f dc-ms #f eos next-act)))
-                    (apply-lp (fx+ idx 1) (cdr xs))))))
+                (dynamic-wind void
+                  (lambda ()
+                    (let apply-lp ((idx 0 :- :fixnum) (xs active :- :list))
+                      (when (pair? xs)
+                        (let ((r (car xs))
+                              (nt (c-kont-batch-result-token s.bctx idx)))
+                          (using (rr r :- gen-req)
+                            (when (and rr.stream? (not rr.contract))
+                              (set! streamed? #t)))
+                          (set! next-act
+                                (scheduler-apply-decode-result!
+                                  s r idx nt #f dc-ms #f eos next-act batch-emit?: #t)))
+                        (apply-lp (fx+ idx 1) (cdr xs)))))
+                  (lambda ()
+                    (when streamed? (smp-post-egress-flush-signal! s))))))
             (scheduler-fastpath-record-plain-fast!)
             (values next-act dc-ms)))))))

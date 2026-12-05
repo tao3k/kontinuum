@@ -158,6 +158,7 @@
              (w-addr (ensemble-host-listen! w-host (InetAddress localhost4 0)))
              (raw-rdy (make-completion 'raw-rdy))
              (raw-done (make-completion 'raw-done))
+             (raw-zc-done (make-completion 'raw-zc-done))
              (ser-rdy (make-completion 'ser-rdy))
              (ser-done (make-completion 'ser-done)))
         (dynamic-wind
@@ -169,10 +170,14 @@
                   (ActorHost-register! w-ah "raw-sink")
                   (completion-try-post! raw-rdy #t)
                   (let lp ((k 0))
-                    (let ((m (thread-receive)))
-                      (if (fx= (fx+ k 1) n-slabs)
+                    (let ((_m (thread-receive)))
+                      (cond
+                       ((fx= (fx+ k 1) n-slabs)
                         (completion-try-post! raw-done #t)
-                        (lp (fx+ k 1))))))))
+                        (lp (fx+ k 1)))
+                       ((fx= (fx+ k 1) (fx* 2 n-slabs))
+                        (completion-try-post! raw-zc-done #t))
+                       (else (lp (fx+ k 1)))))))))
             (spawn/name 'bench-ser-sink
               (lambda ()
                 (parameterize ((current-actor-host w-ah))
@@ -187,7 +192,7 @@
             (completion-wait! raw-rdy)
             (completion-wait! ser-rdy)
             (ensemble-host-connect! c-host w-did (list w-addr))
-            ;; 1. Bit-31 zero-serde raw binary KV slab streaming
+            ;; 1a. Bit-31 zero-serde raw binary KV slab streaming (mutation-safe pre-framed)
             (let ((tr0 (now-s)))
               (let lp ((i 0))
                 (when (fx< i n-slabs)
@@ -196,33 +201,55 @@
               (completion-wait! raw-done)
               (let* ((dt-raw (max 1e-6 (- (now-s) tr0)))
                      (raw-mbs (%fmt1 (/ tot-mb dt-raw)))
-                     (raw-rx (%al (ensemble-host-stats w-host) 'rx-reads 0))
-                     ;; 2. `:std/actor/serde` `marshal-envelope` baseline over same mTLS connection
-                     (src (Handle c-did "src"))
-                     (dst (Handle w-did "ser-sink"))
-                     (ts0 (now-s)))
-                (parameterize ((current-actor-host c-ah))
-                  (let lp ((i 0))
-                    (when (fx< i n-slabs)
-                      (send-message!
-                        (Envelope source: src dest: dst
-                                  message: (list 'slab 1 i payload)
-                                  protocol: %proto-bench
-                                  continue: #f options: #f))
-                      (lp (fx+ i 1)))))
-                (completion-wait! ser-done)
-                (let* ((dt-ser (max 1e-6 (- (now-s) ts0)))
-                       (ser-mbs (%fmt1 (/ tot-mb dt-ser)))
-                       (sp (%fmt1 (/ dt-ser dt-raw))))
-                  (displayln "BENCH_RAW_SLAB_MTLS | slabs=" n-slabs
-                             " slab_kb=64"
-                             " total_mb=" (%fmt1 tot-mb)
-                             " raw_ms=" (%fmt1 (* dt-raw 1000.0))
-                             " raw_mb_s=" raw-mbs
-                             " serde_ms=" (%fmt1 (* dt-ser 1000.0))
-                             " serde_mb_s=" ser-mbs
-                             " speedup=" sp "x"
-                             " raw_rx_reads=" raw-rx)))))
+                     ;; 1b. Bit-31 single-copy `zero-copy?: #t` (`raw-parts` into reusable TX scratch)
+                     (tz0 (now-s)))
+                (let lp ((i 0))
+                  (when (fx< i n-slabs)
+                    (ensemble-host-send-raw-slab! c-host w-did "raw-sink" "kv-delta" 2 i payload
+                                                  zero-copy?: #t)
+                    (lp (fx+ i 1))))
+                (completion-wait! raw-zc-done)
+                (let* ((dt-zc (max 1e-6 (- (now-s) tz0)))
+                       (zc-mbs (%fmt1 (/ tot-mb dt-zc)))
+                       (cst (ensemble-host-stats c-host))
+                       (wst (ensemble-host-stats w-host))
+                       (raw-rx (%al wst 'rx-reads 0))
+                       (raw-dir (%al wst 'rx-raw-direct 0))
+                       (tx-scr (%al cst 'tx-scratch-reuses 0))
+                       (tx-dir (%al cst 'tx-direct-writes 0))
+                       ;; 2. `:std/actor/serde` `marshal-envelope` baseline over same mTLS connection
+                       (src (Handle c-did "src"))
+                       (dst (Handle w-did "ser-sink"))
+                       (ts0 (now-s)))
+                  (parameterize ((current-actor-host c-ah))
+                    (let lp ((i 0))
+                      (when (fx< i n-slabs)
+                        (send-message!
+                          (Envelope source: src dest: dst
+                                    message: (list 'slab 1 i payload)
+                                    protocol: %proto-bench
+                                    continue: #f options: #f))
+                        (lp (fx+ i 1)))))
+                  (completion-wait! ser-done)
+                  (let* ((dt-ser (max 1e-6 (- (now-s) ts0)))
+                         (ser-mbs (%fmt1 (/ tot-mb dt-ser)))
+                         (sp (%fmt1 (/ dt-ser dt-raw)))
+                         (sp-zc (%fmt1 (/ dt-ser dt-zc))))
+                    (displayln "BENCH_RAW_SLAB_MTLS | slabs=" n-slabs
+                               " slab_kb=64"
+                               " total_mb=" (%fmt1 tot-mb)
+                               " raw_ms=" (%fmt1 (* dt-raw 1000.0))
+                               " raw_mb_s=" raw-mbs
+                               " raw_zc_ms=" (%fmt1 (* dt-zc 1000.0))
+                               " raw_zc_mb_s=" zc-mbs
+                               " serde_ms=" (%fmt1 (* dt-ser 1000.0))
+                               " serde_mb_s=" ser-mbs
+                               " speedup=" sp "x"
+                               " zc_speedup=" sp-zc "x"
+                               " tx_scratch_reuses=" tx-scr
+                               " tx_direct_writes=" tx-dir
+                               " rx_raw_direct=" raw-dir
+                               " raw_rx_reads=" raw-rx))))))
           (lambda ()
             (with-catch void (lambda () (ensemble-host-close! c-host)))
             (with-catch void (lambda () (ensemble-host-close! w-host)))))))))

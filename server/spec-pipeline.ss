@@ -23,21 +23,13 @@
         :tao3k/kontinuum/server/prompt-prefix-cache)
 
 (export opt-hash-table?
-        spec-phase-ctrl
-        spec-phase-ctrl-eff-w
-        spec-phase-ctrl-eff-w-set!
-        spec-phase-ctrl-hit-streak
-        spec-phase-ctrl-hit-streak-set!
-        spec-phase-ctrl-had-throttle?
-        spec-phase-ctrl-had-throttle?-set!
-        spec-phase-ctrl-reentry-accepts
-        spec-phase-ctrl-reentry-accepts-set!
-        spec-phase-ctrl-phase-switches
-        spec-phase-ctrl-phase-switches-set!
-        spec-phase-ctrl-t1-ewma-ms
-        spec-phase-ctrl-t1-ewma-ms-set!
-        spec-phase-ctrl-tw-ewma-ms
-        spec-phase-ctrl-tw-ewma-ms-set!
+        spec-phase-ctrl spec-phase-ctrl-eff-w spec-phase-ctrl-eff-w-set!
+        spec-phase-ctrl-hit-streak spec-phase-ctrl-hit-streak-set!
+        spec-phase-ctrl-had-throttle? spec-phase-ctrl-had-throttle?-set!
+        spec-phase-ctrl-reentry-accepts spec-phase-ctrl-reentry-accepts-set!
+        spec-phase-ctrl-phase-switches spec-phase-ctrl-phase-switches-set!
+        spec-phase-ctrl-t1-ewma-ms spec-phase-ctrl-t1-ewma-ms-set!
+        spec-phase-ctrl-tw-ewma-ms spec-phase-ctrl-tw-ewma-ms-set!
         get-or-init-spec-ctrl!
         structural-trigger-piece?
         hard-json-anchor-piece?
@@ -48,6 +40,8 @@
         build-kont-response-meta
         start-smp-post-worker!
         smp-post-emit-token!
+        smp-post-emit-token-nosig!
+        smp-post-egress-flush-signal!
         smp-post-emit-done!
         smp-post-egress-metrics
         sweep-expired-sessions!
@@ -170,12 +164,10 @@
 
 ;; 1. P4 True-SMP Zero-Bubble Post-Step Async Worker (`LFQueue` + Dekker batch drain)
 (defstruct %post-egress-broker (q sleep-b mu cv) final: #t)
-(def *post-enq*        (make-atomic-fxbox 0))
-(def *post-batches*    (make-atomic-fxbox 0))
-(def *post-coalesced*  (make-atomic-fxbox 0))
-(def *post-wake-sent*  (make-atomic-fxbox 0))
-(def *post-wake-skip*  (make-atomic-fxbox 0))
-(def *post-ascii-fast* (make-atomic-fxbox 0))
+(def *post-enq* (make-atomic-fxbox 0)) (def *post-batches* (make-atomic-fxbox 0))
+(def *post-coalesced* (make-atomic-fxbox 0)) (def *post-wake-sent* (make-atomic-fxbox 0))
+(def *post-wake-skip* (make-atomic-fxbox 0)) (def *post-ascii-fast* (make-atomic-fxbox 0))
+(def *post-batch-flushes* (make-atomic-fxbox 0))
 (def *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
 
 (def (smp-post-egress-metrics)
@@ -184,6 +176,7 @@
           ("coalesced_items" (atomic-fxbox-ref *post-coalesced* (memory-order acquire)))
           ("wake_signals" (atomic-fxbox-ref *post-wake-sent* (memory-order acquire)))
           ("wake_skipped_active" (atomic-fxbox-ref *post-wake-skip* (memory-order acquire)))
+          ("batched_flushes" (atomic-fxbox-ref *post-batch-flushes* (memory-order acquire)))
           ("ascii_fastpath_hits" (atomic-fxbox-ref *post-ascii-fast* (memory-order acquire)))
           ("req_events_enqueued" (cdr (assq 'events_enqueued rs)))
           ("req_wake_signals" (cdr (assq 'wake_signals rs)))
@@ -264,19 +257,31 @@
         (let ((pv (:- prev :u8vector)))
           (req-push-event! req (cons 'token (:- (c-kont-utf8-decode-slice pv 0 (u8vector-length pv)) :string))))))) (void))
 
-(def (%post-egress-push! (bk : %post-egress-broker) msg) => :void
-  (lf-queue-enqueue! bk.q msg)
-  (atomic-fxbox-fetch-add! *post-enq* 1 (memory-order sequentially-consistent))
+(def (%post-egress-signal-if-sleeping! (bk : %post-egress-broker)) => :void
   (if (fx= (atomic-fxbox-ref bk.sleep-b (memory-order sequentially-consistent)) 1)
     (begin (atomic-fxbox-fetch-add! *post-wake-sent* 1 (memory-order relaxed))
            (mutex-lock! bk.mu) (condition-variable-signal! bk.cv) (mutex-unlock! bk.mu))
     (atomic-fxbox-fetch-add! *post-wake-skip* 1 (memory-order relaxed))))
-
+(def (%post-egress-push! (bk : %post-egress-broker) msg) => :void
+  (lf-queue-enqueue! bk.q msg)
+  (atomic-fxbox-fetch-add! *post-enq* 1 (memory-order sequentially-consistent))
+  (%post-egress-signal-if-sleeping! bk))
 (def (smp-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
   (using (s st :- server-state)
     (if (%post-egress-broker? s.post-chan)
       (%post-egress-push! (:- s.post-chan %post-egress-broker) (vector 'token req tok-id))
       (%emit-stream-utf8-token! s.tok req tok-id))) (void))
+(def (smp-post-emit-token-nosig! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
+  (using (s st :- server-state)
+    (if (%post-egress-broker? s.post-chan)
+      (begin (lf-queue-enqueue! (%post-egress-broker-q (:- s.post-chan %post-egress-broker)) (vector 'token req tok-id))
+             (atomic-fxbox-fetch-add! *post-enq* 1 (memory-order relaxed)))
+      (%emit-stream-utf8-token! s.tok req tok-id))) (void))
+(def (smp-post-egress-flush-signal! (st : server-state)) => :void
+  (using (s st :- server-state)
+    (when (%post-egress-broker? s.post-chan)
+      (atomic-fxbox-fetch-add! *post-batch-flushes* 1 (memory-order sequentially-consistent))
+      (%post-egress-signal-if-sleeping! (:- s.post-chan %post-egress-broker)))) (void))
 
 (def (smp-post-emit-done! (st : server-state) (req : gen-req) (payload : :list)) => :void
   (using (s st :- server-state)

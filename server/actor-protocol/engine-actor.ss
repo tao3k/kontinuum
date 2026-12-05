@@ -34,6 +34,7 @@
         :tao3k/kontinuum/server/scheduler-credit
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/server/actor-protocol/portable-checkpoint-actor
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
@@ -41,6 +42,12 @@
 (export proto:/kontinuum-engine
         enrich-continuation-actor-context
         pd-descriptor-exec-mode
+        pd-slab-stage-put!
+        pd-slab-stage-take!
+        pd-slab-stage-purge-peer!
+        pd-slab-stage-purge-stage!
+        pd-slab-stage-purge-stream!
+        pd-slab-stage-stats
         submit-actor-req-and-await!
         start-engine-actor!
         engine-actor-call
@@ -179,6 +186,24 @@
   => Peer
   (using (s st :- server-state)
     (let* ((eff-host (or host (actor-local-host?)))
+           (stage-id (if eff-host (string-append (ActorHost-name eff-host) "/" aname) aname))
+           (kv-ready (and eff-host (make-completion 'engine-kv-sink-ready)))
+           (kv-th (and eff-host
+                       (spawn/name (list 'kont-kv-sink aname)
+                         (lambda ()
+                           (parameterize ((current-actor-host eff-host))
+                             (ActorHost-register! eff-host (string-append aname "/kv"))
+                             (completion-try-post! (:- kv-ready Completion) #t)
+                             (let kv-lp ()
+                               (let ((msg (thread-receive)))
+                                 (unless (eq? msg 'stop)
+                                   (when (raw-slab-message? msg)
+                                     (pd-slab-stage-put!
+                                       stage-id (raw-slab-peer-did msg)
+                                       (raw-slab-stream-id msg) (raw-slab-block-idx msg)
+                                       (raw-slab-bytes msg)))
+                                   (kv-lp)))))))))
+           (_ (when kv-ready (completion-wait! (:- kv-ready Completion))))
            (ready-compl (make-completion 'engine-actor-ready))
            (th (spawn/name 'kontinuum-engine-actor
                  (lambda ()
@@ -490,18 +515,52 @@
                                    (serve))
                                   (['pd-decode req-id desc missing-blocks max-toks]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (let ((mode (pd-descriptor-exec-mode desc 'decode))
-                                         (ndel (if (list? missing-blocks) (length missing-blocks) 0)))
+                                   (let* ((mode  (pd-descriptor-exec-mode desc 'decode))
+                                          (ndel  (if (list? missing-blocks) (length missing-blocks) 0))
+                                          (dsid  (let ((v (%ea-al desc 'delta-stream-id 0)))
+                                                   (if (fixnum? v) v 0)))
+                                          (dexp  (let ((v (%ea-al desc 'delta-slab-count 0)))
+                                                   (if (fixnum? v) v 0)))
+                                          (in-reply @envelope)
+                                          (src-did (let ((src (Envelope-source in-reply)))
+                                                     (if (Handle? src) (Handle-host src) ""))))
                                      (if (eq? mode 'descriptor-hash)
-                                       (--> (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                      (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                      (max-toks . ,max-toks) (descriptor . ,desc))
-                                                    (%live-pd-telemetry s)))
-                                       (let ((in-reply @envelope))
-                                         (spawn/name (list 'kont-pd-dc req-id)
-                                           (lambda ()
-                                             (let ((run
-                                                    (lambda ()
+                                       (if (and (fx> dsid 0) (fx> dexp 0))
+                                         (let-values (((ready? _sl rcnt rbytes)
+                                                       (pd-slab-stage-try-take-ready! stage-id dsid dexp)))
+                                           (if ready?
+                                             (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                            (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                            (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                            (max-toks . ,max-toks) (descriptor . ,desc))
+                                                          (%live-pd-telemetry s)))
+                                             (spawn/name (list 'kont-pd-dc-raw req-id)
+                                               (lambda ()
+                                                 (let-values (((_s2 c2 b2)
+                                                               (pd-slab-stage-take! stage-id dsid dexp
+                                                                 timeout-s: 5.0 peer-did: src-did)))
+                                                   (let ((rep (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                        (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
+                                                                        (max-toks . ,max-toks) (descriptor . ,desc))
+                                                                      (%live-pd-telemetry s))))
+                                                     (if eff-host
+                                                       (parameterize ((current-actor-host eff-host)) (send-reply! rep in-reply))
+                                                       (send-reply! rep in-reply))))))))
+                                         (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                        (raw-slabs-received . 0) (raw-slab-bytes . 0)
+                                                        (max-toks . ,max-toks) (descriptor . ,desc))
+                                                      (%live-pd-telemetry s))))
+                                       (spawn/name (list 'kont-pd-dc req-id)
+                                         (lambda ()
+                                           (let ((run
+                                                  (lambda ()
+                                                    (let-values (((_sl rcnt rbytes)
+                                                                  (if (and (fx> dsid 0) (fx> dexp 0))
+                                                                    (pd-slab-stage-take! stage-id dsid dexp
+                                                                      timeout-s: 5.0 peer-did: src-did)
+                                                                    (values '() 0 0))))
                                                       (with-actor-context
                                                         (enrich-continuation-actor-context
                                                           `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
@@ -524,6 +583,7 @@
                                                                                      (%ea-al desc 'next-gen 2))))
                                                                          `((status . decoded) (exec-mode . portable-checkpoint)
                                                                            (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                           (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                                            (max-toks . ,max-toks) (resume-info . ,res)
                                                                            (descriptor . ,desc)))
                                                                        (let ((info (submit-actor-req-and-await!
@@ -536,14 +596,19 @@
                                                                                      (%ea-al desc 'sampling #f))))
                                                                          `((status . decoded) (exec-mode . live-generate)
                                                                            (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                           (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                                            (max-toks . ,max-toks) (gen-info . ,info)
                                                                            (descriptor . ,desc))))))))
-                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply)))))))
-                                               (if eff-host
-                                                 (parameterize ((current-actor-host eff-host)) (run))
-                                                 (run))))))))
+                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply))))))))
+                                             (if eff-host
+                                               (parameterize ((current-actor-host eff-host)) (run))
+                                               (run)))))))
                                    (serve))
                                   ('stop
+                                   (when kv-th
+                                     (with-catch void (lambda () (thread-send-fast! kv-th 'stop)))
+                                     (with-catch void (lambda () (thread-join! kv-th 1.0))))
+                                   (pd-slab-stage-purge-stage! stage-id)
                                    (--> 'stopped)))))))
                      (if eff-host
                        (parameterize ((current-actor-host eff-host)) (run-loop))
