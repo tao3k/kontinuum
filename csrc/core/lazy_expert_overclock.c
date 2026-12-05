@@ -86,9 +86,15 @@ uint64_t kont_lazy_advise_extents_dontneed(void *mmap_base, uint64_t mmap_size,
     return total;
 }
 
+static inline uint32_t lazy_active_lanes(const kont_lazy_overclock_t *ctx) {
+    uint32_t n = KONT_ATOMIC_LOAD(&ctx->active_oc_lanes, memory_order_acquire);
+    return (n > KONT_OC_MAX_LANES) ? KONT_OC_MAX_LANES : n;
+}
+
 static inline uint64_t lazy_total_oc_bytes(const kont_lazy_overclock_t *ctx) {
+    const uint32_t n = lazy_active_lanes(ctx);
     uint64_t sum = 0ULL;
-    for (uint32_t i = 0u; i < KONT_OC_LANE_COUNT; ++i) {
+    for (uint32_t i = 0u; i < n; ++i) {
         sum += KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[i], memory_order_acquire);
     }
     return sum;
@@ -137,7 +143,8 @@ kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
         KONT_ATOMIC_INIT(&ctx->hit_counts[i], 0ULL);
     }
     KONT_ATOMIC_INIT(&ctx->hot_expert_bytes, 0ULL);
-    for (uint32_t l = 0u; l < KONT_OC_LANE_COUNT; ++l) {
+    KONT_ATOMIC_INIT(&ctx->active_oc_lanes, KONT_OC_DEFAULT_LANES);
+    for (uint32_t l = 0u; l < KONT_OC_MAX_LANES; ++l) {
         KONT_ATOMIC_INIT(&ctx->oc_lane_bytes[l], 0ULL);
     }
     KONT_ATOMIC_INIT(&ctx->hot_slots, 0u);
@@ -342,7 +349,7 @@ int32_t kont_lazy_set_c4_rank(kont_lazy_overclock_t *ctx,
 
 int32_t kont_lazy_alloc_overclock(kont_lazy_overclock_t *ctx,
                                   uint32_t lane, uint64_t delta_bytes) {
-    if (!ctx || lane >= KONT_OC_LANE_COUNT) return 0;
+    if (!ctx || lane >= KONT_OC_MAX_LANES) return 0;
     if (delta_bytes == 0ULL) return 1;
     const uint64_t used = lazy_used_headroom(ctx);
 #ifndef MUTANT_HEADROOM_OVERFLOW
@@ -350,6 +357,14 @@ int32_t kont_lazy_alloc_overclock(kont_lazy_overclock_t *ctx,
         return 0;
     }
 #endif
+    const uint32_t req_lanes = lane + 1u;
+    uint32_t cur_lanes = KONT_ATOMIC_LOAD(&ctx->active_oc_lanes, memory_order_acquire);
+    while (req_lanes > cur_lanes) {
+        if (KONT_ATOMIC_CAS_WEAK(&ctx->active_oc_lanes, &cur_lanes, req_lanes,
+                                 memory_order_acq_rel, memory_order_acquire)) {
+            break;
+        }
+    }
     KONT_ATOMIC_FETCH_ADD(&ctx->oc_lane_bytes[lane], delta_bytes, memory_order_acq_rel);
     return 1;
 }
@@ -357,9 +372,10 @@ int32_t kont_lazy_alloc_overclock(kont_lazy_overclock_t *ctx,
 uint64_t kont_lazy_shed_overclock(kont_lazy_overclock_t *ctx, uint64_t target_bytes) {
     if (!ctx || target_bytes == 0ULL) return 0ULL;
     uint64_t freed = 0ULL;
-    /* Strict C4 teardown order: LOOKAHEAD (3) -> COW_PREFIX (2) -> SPEC_TREE (1) -> AMX_PRETRANS (0).
+    /* Strict reverse C4 teardown order across ALL active lanes (`active_oc_lanes - 1` down to `0`).
      * AnchorFloor (`floor_bytes`) is structurally unreachable and NEVER shed. */
-    for (int32_t lane = (int32_t)KONT_OC_LANE_COUNT - 1; lane >= 0 && freed < target_bytes; --lane) {
+    const uint32_t n = lazy_active_lanes(ctx);
+    for (int32_t lane = (int32_t)n - 1; lane >= 0 && freed < target_bytes; --lane) {
         uint64_t cur = KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[lane], memory_order_acquire);
         if (cur == 0ULL) continue;
         const uint64_t need = target_bytes - freed;
@@ -577,49 +593,6 @@ int64_t kont_lazy_begin_drain_c4_packed(kont_lazy_overclock_t *ctx, int32_t emer
     return (((int64_t)layer) << 32) | (int64_t)expert;
 }
 
-uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32_t field_id) {
-    kont_lazy_overclock_stats_t st;
-    kont_lazy_overclock_get_stats(ctx, &st);
-    switch (field_id) {
-    case 0u:  return st.usable_bytes;
-    case 1u:  return st.floor_bytes;
-    case 2u:  return st.headroom_cap_bytes;
-    case 3u:  return st.hot_expert_bytes;
-    case 4u:  return st.overclock_total_bytes;
-    case 5u:  return st.oc_lane_bytes[KONT_OC_AMX_PRETRANS];
-    case 6u:  return st.oc_lane_bytes[KONT_OC_SPEC_TREE];
-    case 7u:  return st.oc_lane_bytes[KONT_OC_COW_PREFIX];
-    case 8u:  return st.oc_lane_bytes[KONT_OC_LOOKAHEAD];
-    case 9u:  return st.free_headroom_bytes;
-    case 10u: return (uint64_t)st.hot_slots;
-    case 11u: return (uint64_t)st.pinned_slots;
-    case 12u: return (uint64_t)st.draining_slots;
-    case 13u: return (uint64_t)st.exported_warm_slots;
-    case 14u: return st.epoch_clock;
-    case 15u: return st.lazy_loads;
-    case 16u: return st.warm_rehydrates;
-    case 17u: return st.dynamic_unloads;
-    case 18u: return st.exports_to_warm;
-    case 19u: return st.hysteresis_skips;
-    case 20u: return st.qsbr_deferred;
-    case 21u: return st.oc_shed_events;
-    case 22u: return st.oc_shed_bytes;
-    case 23u: return st.advised_dontneed_bytes;
-    case 24u: return st.reclaimable_mmap_bytes;
-    case 25u: return st.gpu_fence_epoch;
-    case 26u: return st.gpu_zero_copy_moe_bytes;
-    case 27u: return st.gpu_copied_moe_bytes;
-    case 28u: return st.gpu_wave_retires;
-    case 29u: return (uint64_t)st.hot_pool_slots;
-    case 30u: return st.hot_pool_bytes;
-    case 31u: return st.hot_pool_promotions;
-    case 32u: return st.hot_pool_evictions;
-    case 33u: return (uint64_t)st.hot_pool_cap_slots;
-    case 34u: return st.hot_pool_dispatch_hits;
-    default:  return 0ULL;
-    }
-}
-
 int32_t kont_lazy_compute_emergent_floor(uint64_t embed_and_head_bytes,
                                          uint64_t total_spine_bytes,
                                          uint64_t total_routed_expert_bytes,
@@ -673,8 +646,10 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     out->floor_bytes        = ctx->floor_bytes;
     out->headroom_cap_bytes = ctx->headroom_cap_bytes;
     out->hot_expert_bytes   = KONT_ATOMIC_LOAD(&ctx->hot_expert_bytes, memory_order_acquire);
+    const uint32_t n_lanes  = lazy_active_lanes(ctx);
+    out->active_oc_lanes    = n_lanes;
     uint64_t oc_sum = 0ULL;
-    for (uint32_t i = 0u; i < KONT_OC_LANE_COUNT; ++i) {
+    for (uint32_t i = 0u; i < n_lanes; ++i) {
         uint64_t lb = KONT_ATOMIC_LOAD(&ctx->oc_lane_bytes[i], memory_order_acquire);
         out->oc_lane_bytes[i] = lb;
         oc_sum += lb;
@@ -711,59 +686,6 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                : 0ULL;
     const uint64_t tot64 = (uint64_t)ctx->n_layers * (uint64_t)ctx->n_experts;
     out->hot_pool_cap_slots = (uint32_t)((cap64 < tot64) ? cap64 : tot64);
-}
-
-uint64_t kont_lazy_host_safe_headroom(uint64_t usable_bytes,
-                                      uint64_t floor_bytes,
-                                      uint64_t host_avail_bytes,
-                                      uint64_t host_reserve_bytes,
-                                      uint32_t vm_pressure_level) {
-    return kont_lazy_compute_host_safe_headroom(
-        usable_bytes, floor_bytes, host_avail_bytes, host_reserve_bytes, vm_pressure_level);
-}
-
-int32_t kont_lazy_cluster_peer_can_accept_offload(uint64_t peer_safe_headroom,
-                                                  uint32_t peer_vm_pressure,
-                                                  uint64_t expert_bytes) {
-    return kont_lazy_peer_can_accept_offload(peer_safe_headroom, peer_vm_pressure, expert_bytes);
-}
-
-uint64_t kont_lazy_cluster_total_safe_headroom(uint64_t local_safe_headroom,
-                                               uint64_t peer_safe_headroom) {
-    return kont_lazy_cluster_safe_headroom(local_safe_headroom, peer_safe_headroom);
-}
-
-int32_t kont_lazy_cluster_peer_heartbeat_fresh(uint64_t now_epoch,
-                                               uint64_t peer_epoch,
-                                               uint64_t max_stale_epochs) {
-    return kont_lazy_peer_heartbeat_fresh(now_epoch, peer_epoch, max_stale_epochs);
-}
-
-uint64_t kont_lazy_cluster_effective_peer_safe_headroom(uint64_t peer_safe_headroom,
-                                                        uint32_t peer_vm_pressure,
-                                                        uint64_t now_epoch,
-                                                        uint64_t peer_epoch,
-                                                        uint64_t max_stale_epochs) {
-    return kont_lazy_effective_peer_safe_headroom(
-        peer_safe_headroom, peer_vm_pressure, now_epoch, peer_epoch, max_stale_epochs);
-}
-
-int32_t kont_lazy_cluster_slab_transfer_admissible(uint64_t slab_bytes,
-                                                   uint64_t oc_amx_bytes,
-                                                   uint64_t hot_pool_bytes,
-                                                   uint64_t src_digest,
-                                                   uint64_t dst_digest) {
-    return kont_lazy_slab_transfer_admissible(
-        slab_bytes, oc_amx_bytes, hot_pool_bytes, src_digest, dst_digest);
-}
-
-uint32_t kont_lazy_cluster_select_transport(uint32_t same_host_shm_ok,
-                                            uint64_t shm_cost_ns,
-                                            uint32_t cross_host_roi_ok,
-                                            uint64_t net_cost_ns,
-                                            uint64_t nvme_cost_ns) {
-    return kont_lazy_select_expert_transport(
-        same_host_shm_ok, shm_cost_ns, cross_host_roi_ok, net_cost_ns, nvme_cost_ns);
 }
 
 uint64_t kont_lazy_set_cooldown_epochs(kont_lazy_overclock_t *ctx, uint64_t new_cooldown) {

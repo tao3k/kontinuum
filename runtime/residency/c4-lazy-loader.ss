@@ -102,6 +102,9 @@
         c4-lazy-handle-hot-slab-metal-nocopy?
         c4-lazy-handle-set-cooldown-epochs!
         c4-lazy-handle-cooldown-epochs
+        +oc-max-lanes+
+        c4-lazy-handle-oc-lane-bytes
+        c4-lazy-handle-active-oc-lanes
         c4-lazy-handle-telemetry
         c4-lazy-handle-actuator-plan
         c4-lazy-exporter-export-manifest!
@@ -118,6 +121,7 @@
 (def +oc-lane-spec-tree+    1)
 (def +oc-lane-cow-prefix+   2)
 (def +oc-lane-lookahead+    3)
+(def +oc-max-lanes+         16)
 
 (def +lazy-no-parked-epoch+ #xFFFFFFFFFFFFFFFF)
 
@@ -508,6 +512,21 @@
         (c-kont-lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)))
       :integer))
 
+(def (c4-lazy-handle-oc-lane-bytes (h : c4-lazy-handle) (lane : :fixnum)) => :integer
+  (if (or (fx< lane 0) (fx>= lane +oc-max-lanes+))
+    0
+    (let ((fid (fx+ 100 lane)))
+      (:- (if (c4-lazy-handle-model h)
+            (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) fid)
+            (c-kont-lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid))
+          :integer))))
+
+(def (c4-lazy-handle-active-oc-lanes (h : c4-lazy-handle)) => :fixnum
+  (:- (if (c4-lazy-handle-model h)
+        (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) 35)
+        (c-kont-lazy-overclock-stat-field (c4-lazy-handle-ctx h) 35))
+      :fixnum))
+
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)
               (if (c4-lazy-handle-model h)
@@ -530,7 +549,7 @@
           ("gpu_wave_retires"      (sf 28)) ("hot_pool_slots"        (sf 29))
           ("hot_pool_bytes"        (sf 30)) ("hot_pool_promotions"   (sf 31))
           ("hot_pool_evictions"    (sf 32)) ("hot_pool_cap_slots"    (sf 33))
-          ("hot_pool_dispatch_hits" (sf 34)))))
+          ("hot_pool_dispatch_hits" (sf 34)) ("active_oc_lanes"      (sf 35)))))
 
 (def (c4-lazy-handle-actuator-plan (h : c4-lazy-handle)
                                    (per-expert-bytes : :integer := 4194304)

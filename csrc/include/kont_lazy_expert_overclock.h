@@ -54,13 +54,17 @@ typedef enum {
 } kont_lazy_state_t;
 
 /* Overclock headroom consumer lanes ordered from strongest retention (0)
- * to earliest C4 shedding / teardown (3). */
+ * to earliest C4 shedding / teardown (`active_oc_lanes - 1`).
+ * Lanes 0..3 are default presets; lanes 4..(KONT_OC_MAX_LANES - 1) are open
+ * dynamically-bound physical lanes (e.g. `kv-paged`, `federated-slab`, `ssm-ring`). */
 typedef enum {
-    KONT_OC_AMX_PRETRANS = 0u,
-    KONT_OC_SPEC_TREE    = 1u,
-    KONT_OC_COW_PREFIX   = 2u,
-    KONT_OC_LOOKAHEAD    = 3u,
-    KONT_OC_LANE_COUNT   = 4u
+    KONT_OC_AMX_PRETRANS  = 0u,
+    KONT_OC_SPEC_TREE     = 1u,
+    KONT_OC_COW_PREFIX    = 2u,
+    KONT_OC_LOOKAHEAD     = 3u,
+    KONT_OC_DEFAULT_LANES = 4u,
+    KONT_OC_MAX_LANES     = 16u,
+    KONT_OC_LANE_COUNT    = 16u
 } kont_oc_lane_t;
 
 /* Packed 64-bit C11 atomic slot word (`state:3 | pins:13 | c4_rank:8 | epoch:40`):
@@ -140,7 +144,8 @@ typedef struct {
     uint64_t headroom_cap_bytes;
     uint64_t hot_expert_bytes;
     uint64_t overclock_total_bytes;
-    uint64_t oc_lane_bytes[KONT_OC_LANE_COUNT];
+    uint32_t active_oc_lanes;
+    uint64_t oc_lane_bytes[KONT_OC_MAX_LANES];
     uint64_t free_headroom_bytes;
     uint32_t hot_slots;
     uint32_t pinned_slots;
@@ -181,7 +186,8 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t) *hit_counts;      /* [n_layers * n_experts] live CPU+GPU routing hit histogram */
     uint8_t               *hot_pool_flags;  /* [n_layers * n_experts] 1 iff resident in Tier-1 AMX hot pool */
     KONT_ATOMIC(uint64_t)  hot_expert_bytes;
-    KONT_ATOMIC(uint64_t)  oc_lane_bytes[KONT_OC_LANE_COUNT];
+    KONT_ATOMIC(uint32_t)  active_oc_lanes;
+    KONT_ATOMIC(uint64_t)  oc_lane_bytes[KONT_OC_MAX_LANES];
     KONT_ATOMIC(uint32_t)  hot_slots;
     KONT_ATOMIC(uint32_t)  pinned_slots;
     KONT_ATOMIC(uint32_t)  draining_slots;
@@ -600,6 +606,10 @@ int32_t  kont_model_lazy_hot_slab_metal_nocopy_ok(const struct kont_model *m,
                                                   uint32_t layer, uint32_t expert);
 uint64_t kont_model_lazy_set_cooldown_epochs(struct kont_model *m, uint64_t new_cooldown);
 uint64_t kont_model_lazy_get_cooldown_epochs(const struct kont_model *m);
+
+/* Open N-lane physical accounting query helpers (`lane in 0..KONT_OC_MAX_LANES-1`). */
+uint64_t kont_lazy_oc_lane_bytes(const kont_lazy_overclock_t *ctx, uint32_t lane);
+uint32_t kont_lazy_active_oc_lanes(const kont_lazy_overclock_t *ctx);
 
 void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
                                    kont_lazy_overclock_stats_t *out);

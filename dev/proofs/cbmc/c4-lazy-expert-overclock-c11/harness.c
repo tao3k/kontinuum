@@ -21,6 +21,7 @@
 
 #define CBMC 1
 #include "../../../../csrc/core/lazy_expert_overclock.c"
+#include "../../../../csrc/core/lazy_expert_telemetry.c"
 
 static void check_packed_word_bijection(void) {
     uint64_t w0 = kont_lazy_pack(KONT_LAZY_PINNED_ACTIVE, 7u, 30u, 0ULL);
@@ -232,6 +233,24 @@ int main(void) {
     assert(kont_lazy_get_cooldown_epochs(ctx) == 1ULL);
     assert(kont_lazy_set_cooldown_epochs(ctx, 5ULL) == 5ULL);
     assert(kont_lazy_get_cooldown_epochs(ctx) == 5ULL);
+
+    /* Phase 28: Open N-Lane Physical C11 Accounting (lanes 4..15) & Reverse-Priority Shedding. */
+    assert(kont_lazy_alloc_overclock(ctx, 4u, 3ULL) == 1); /* e.g. kv-paged */
+    assert(kont_lazy_alloc_overclock(ctx, 5u, 2ULL) == 1); /* e.g. federated-slab */
+    assert(kont_lazy_active_oc_lanes(ctx) == 6u);
+    assert(kont_lazy_overclock_stat_field(ctx, 35u) == 6ULL);
+    assert(kont_lazy_oc_lane_bytes(ctx, 4u) == 3ULL);
+    assert(kont_lazy_oc_lane_bytes(ctx, 5u) == 2ULL);
+    assert(kont_lazy_overclock_stat_field(ctx, 104u) == 3ULL);
+    assert(kont_lazy_overclock_stat_field(ctx, 105u) == 2ULL);
+    /* Out-of-bounds lane >= KONT_OC_MAX_LANES rejected fail-closed */
+    assert(kont_lazy_alloc_overclock(ctx, KONT_OC_MAX_LANES, 1ULL) == 0);
+    /* Shed 3 units -> MUST drain lane 5 (2->0) FIRST, then lane 4 (3->2), leaving AMX lane 0 intact! */
+    uint64_t amx_before = kont_lazy_oc_lane_bytes(ctx, KONT_OC_AMX_PRETRANS);
+    assert(kont_lazy_shed_overclock(ctx, 3ULL) == 3ULL);
+    assert(kont_lazy_oc_lane_bytes(ctx, 5u) == 0ULL);
+    assert(kont_lazy_oc_lane_bytes(ctx, 4u) == 2ULL);
+    assert(kont_lazy_oc_lane_bytes(ctx, KONT_OC_AMX_PRETRANS) == amx_before);
 
     kont_lazy_overclock_destroy(ctx);
     return 0;

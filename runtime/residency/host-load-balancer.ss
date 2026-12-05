@@ -104,10 +104,23 @@
             (filter (lambda (be) (not (assq (car be) workload-alist))) bias-alist)))
       (append base extras))))
 
+(def (%resolve-or-bind-c11-lane! reg-box (lane-id : :symbol))
+  (let* ((al   (:- (unbox reg-box) :list))
+         (hit  (assq lane-id al)))
+    (if hit
+      (cdr hit)
+      (let ((next-slot (length al)))
+        (if (fx< next-slot +oc-max-lanes+)
+          (begin
+            (set-box! reg-box (append al (list (cons lane-id next-slot))))
+            next-slot)
+          #f)))))
+
 (.def (CausalAscentGovernorProto. self [HeadroomGovernorProto.])
   host-reserve-bytes: (* 4 1024 1048576)
   host-reserve-box: #f
   lane-bias-box: #f
+  lane-c11-registry-box: #f
   lane-c11-bindings: default-c11-lane-bindings
   evo-controller: #f
   host-probe: #f
@@ -223,7 +236,8 @@
                               usable floor-b host-avail reserve-b host-pressure))
                (lane-alist  (rebalance-named-lanes eff-scores 5))
                (lane-pcts   (map cdr lane-alist))
-               (bindings    (:- (.@ self lane-c11-bindings) :list))
+               (reg-box     (or (.@ self lane-c11-registry-box)
+                                (box (:- (.@ self lane-c11-bindings) :list))))
                (trig        (.call self .analyze-causal-triggers
                                    pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids))
                (prefetched  '())
@@ -277,22 +291,31 @@
             (when (and (> room 0) (= host-pressure 0))
               (for-each
                 (lambda (ln)
-                  (let ((bind (assq (car ln) bindings)))
-                    (when bind
+                  (let ((slot (%resolve-or-bind-c11-lane! reg-box (car ln))))
+                    (when slot
                       (let ((d (quotient (* room (cdr ln)) 100)))
-                        (when (and (> d 0) (c4-lazy-handle-alloc-overclock! h (cdr bind) d))
+                        (when (and (> d 0) (c4-lazy-handle-alloc-overclock! h slot d))
                           (set! added-b (+ added-b d)))))))
                 lane-alist)
               (when (and (> added-b 0) (eq? action 'steady))
                 (set! action 'balanced-overclock-up))))
-          (let* ((sync-n (c4-lazy-handle-sync-hot-pool! h))
-                 (t-end  (c4-lazy-handle-telemetry h)))
+          (let* ((sync-n   (c4-lazy-handle-sync-hot-pool! h))
+                 (t-end    (c4-lazy-handle-telemetry h))
+                 (lane-map (let ((m (make-hash-table)))
+                             (for-each
+                               (lambda (b)
+                                 (hash-put! m (symbol->string (car b))
+                                            (c4-lazy-handle-oc-lane-bytes h (cdr b))))
+                               (unbox reg-box))
+                             m)))
             (hash ("action"                 action)
                   ("host_avail_bytes"       host-avail)
                   ("host_pressure_level"    host-pressure)
                   ("host_safe_headroom"     h-safe)
                   ("host_reserve_bytes"     reserve-b)
                   ("c11_cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
+                  ("c11_active_lanes"       (c4-lazy-handle-active-oc-lanes h))
+                  ("c11_lane_bytes_map"     lane-map)
                   ("lane_weights_pct"       lane-pcts)
                   ("lane_weights_alist"     lane-alist)
                   ("prefetched_ids"         (reverse prefetched))
@@ -330,12 +353,14 @@
                         OverclockStrategyCandidate.))
          (ctrl    (new-self-evolution-controller init reserve-bytes 1 mutators guards))
          (rbox    (box reserve-bytes))
-         (lbbox   (box #f)))
+         (lbbox   (box #f))
+         (regbox  (box default-c11-lane-bindings)))
     (.mix (.o stratum: stratum-proto
               handle: h
               host-reserve-bytes: reserve-bytes
               host-reserve-box: rbox
               lane-bias-box: lbbox
+              lane-c11-registry-box: regbox
               evo-controller: ctrl
               active-strategy: init
               host-probe: probe-fn)

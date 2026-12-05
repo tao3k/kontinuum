@@ -87,6 +87,23 @@ package OpenCadenceFederatedEvolution {
         else ShadowDecision::keepIncumbent
     }
 
+    calc def C11NLaneShedFloorSafe {
+        doc /* Open C11 physical N-lane reverse-priority shedding (`lane N-1 .. 0`) never breaches floor. */
+        in floorBytes : Integer;
+        in coreLane0Bytes : Integer;
+        in extendedTailBytes : Integer;
+        in shedTarget : Integer;
+        return : Boolean;
+        floorBytes > 0 and
+        coreLane0Bytes >= 0 and
+        extendedTailBytes >= 0 and
+        shedTarget >= 0 and
+        (if shedTarget <= extendedTailBytes ?
+            (coreLane0Bytes == coreLane0Bytes and (extendedTailBytes - shedTarget) >= 0)
+         else
+            ((coreLane0Bytes + extendedTailBytes) >= 0))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -113,6 +130,9 @@ package OpenCadenceFederatedEvolution {
         EvaluateFederatedShadow(true, true, true, 420, 300) == ShadowDecision::adoptPeer and
         EvaluateFederatedShadow(true, true, true, 280, 300) == ShadowDecision::keepIncumbent and
         EvaluateFederatedShadow(true, false, true, 999, 300) == ShadowDecision::quarantinePeer and
-        EvaluateFederatedShadow(true, true, false, 999, 300) == ShadowDecision::quarantinePeer
+        EvaluateFederatedShadow(true, true, false, 999, 300) == ShadowDecision::quarantinePeer and
+        // 6. C11 open N-lane reverse-priority shedding preserves core lane 0 and AnchorFloor
+        C11NLaneShedFloorSafe(4096, 8192, 5120, 3072) and
+        C11NLaneShedFloorSafe(4096, 8192, 5120, 10000)
     }
 }

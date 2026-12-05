@@ -25,26 +25,34 @@
         :std/ensemble/keystore/persistent
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
+        (only-in :clan/poo/object .o .call .mix)
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator
+        :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/engine-actor)
+        :tao3k/kontinuum/server/actor-protocol/engine-actor
+        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
 
 (export serve-ensemble-handle
         serve-ensemble-handle?
         serve-ensemble-handle-did
         serve-ensemble-handle-listen-addr
+        serve-ensemble-handle-ehost
+        serve-ensemble-handle-strategy-inbox
         start-serve-ensemble-listener!
         stop-serve-ensemble-listener!)
 
 (defstruct serve-ensemble-handle
-  ((did         : :string)
-   (listen-addr : :string)
-   (actor-name  : :string)
-   (keystore    : :object)
-   (cap-ctx     : :object)
-   (ehost       : ensemble-actor-host)
-   (engine-peer : Peer))
+  ((did            : :string)
+   (listen-addr    : :string)
+   (actor-name     : :string)
+   (keystore       : :object)
+   (cap-ctx        : :object)
+   (ehost          : ensemble-actor-host)
+   (engine-peer    : Peer)
+   (strategy-inbox : :t)
+   (gossip-actor   : :t))
   final: #t)
 
 (def (alist-get/se al k (defval 0))
@@ -89,7 +97,18 @@
                (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name
                                           rx-pool: (ensemble-host-rx-pool ehost)
                                           ensemble-host: ehost))
-               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer)))
+               (fed-enabled? (not (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")))
+               (sinbox (and fed-enabled? (new-federated-strategy-inbox did 5)))
+               (gact   (and sinbox
+                            (spawn-federated-strategy-gossip-actor!
+                              ehost "fed-strategy-gossip" sinbox)))
+               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact)))
+          (when (and sinbox (live-cadence-orchestrator))
+            (.call (live-cadence-orchestrator) .register-stage!
+                   (.mix (.o name: 'federated-inbox-observer
+                             trigger-every: 0
+                             .snapshot: (lambda () (inbox-stats sinbox)))
+                         CadenceStageProto.)))
           (register-ensemble-health-provider!
             (lambda ()
               (let ((est (ensemble-host-stats ehost)))
@@ -101,16 +120,22 @@
                       ("connected_peers" (alist-get/se est 'connected-peers 0))
                       ("frames_sent" (alist-get/se est 'frames-sent 0))
                       ("frames_recv" (alist-get/se est 'frames-recv 0))
-                      ("disconnect_wakeups" (alist-get/se est 'disconnect-wakeups 0))))))
+                      ("disconnect_wakeups" (alist-get/se est 'disconnect-wakeups 0))
+                      ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))))))
           hdl)))))
 
 ;; Strict `SIGTERM` teardown ordering (`ProductionServeEnsembleDualPlane.lean` Thm 4):
-;; stop EngineActor and close EnsembleActorHost/UCAN/Keystore BEFORE destroying C11 arena.
+;; stop gossip & EngineActor and close EnsembleActorHost/UCAN/Keystore BEFORE destroying C11 arena.
 (def (stop-serve-ensemble-listener! hdl)
   => :void
   (register-ensemble-health-provider! #f)
   (when (serve-ensemble-handle? hdl)
     (using (h hdl :- serve-ensemble-handle)
+      (when (live-cadence-orchestrator)
+        (with-catch void
+          (lambda () (.call (live-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
+      (when h.gossip-actor
+        (with-catch void (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
       (with-catch void
         (lambda ()
           (engine-actor-call h.engine-peer 'stop timeout: 2.0)))

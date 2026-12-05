@@ -342,12 +342,19 @@
                   (check (.call gov1 .bootstrap-floor!) => 1)
                   (register-live-wave-observer!
                     (lambda (bs us) (.call orch1 .observe-wave! bs us)))
-                  ;; Named N-lane reconciliation directly on governor
-                  (.call gov1 .reconcile-causal-cycle!
-                         100 100 '(branch-a1) edges '(domain-a domain-b) '()
-                         '(branch-a1 leaf-b3)
-                         '((amx-pretrans . 50) (spec-tree . 15) (cow-prefix . 15)
-                           (lookahead-ring . 10) (kv-paged . 10)))
+                  ;; Named 6-lane reconciliation binds slots 4 (`kv-paged`) & 5 (`federated-slab`) physically in C11!
+                  (let* ((r-rec (.call gov1 .reconcile-causal-cycle!
+                                       100 100 '(branch-a1) edges '(domain-a domain-b) '()
+                                       '(branch-a1 leaf-b3)
+                                       '((amx-pretrans . 40) (spec-tree . 15) (cow-prefix . 15)
+                                         (lookahead-ring . 10) (kv-paged . 10) (federated-slab . 10))))
+                         (lmap  (hash-get r-rec "c11_lane_bytes_map")))
+                    (check (hash-get r-rec "c11_active_lanes") => 6)
+                    (check (c4-lazy-handle-active-oc-lanes h1) => 6)
+                    (check (> (hash-get lmap "kv-paged") 0) => #t)
+                    (check (> (hash-get lmap "federated-slab") 0) => #t)
+                    (check (c4-lazy-handle-oc-lane-bytes h1 4) => (hash-get lmap "kv-paged"))
+                    (check (c4-lazy-handle-oc-lane-bytes h1 5) => (hash-get lmap "federated-slab")))
                   ;; Drive REAL CPU & Metal B=1/B=4 0-ULP waves through `live-pareto-kdt-observe-wave!`
                   (let ((ref-cpu (%run-b1-and-b4 "cpu" model1 3
                                    (lambda (bs us) (live-pareto-kdt-observe-wave! bs us))))

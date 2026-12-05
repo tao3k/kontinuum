@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 34/34 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 35/35 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -192,11 +192,12 @@ orthogonal formal engines:
      28. =warm_start_lineage_recovery_safety_invariant=
      29. =n_lane_budget_conservation_and_safety=
      30. =composable_guard_conjunction_fail_closed=
-   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=4/4= Theorems, =-DwarningAsError=true=):
+   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=5/5= Theorems, =-DwarningAsError=true=):
      1. =federated_peer_envelope_integrity_and_freshness=
      2. =shadow_eval_non_interference_and_bounded_adoption=
      3. =federated_poisoning_quarantine_and_taboo_convergence=
      4. =serve_lifecycle_idempotent_shutdown_and_zero_leak=
+     5. =open_c11_n_lane_reverse_shed_order_and_floor_invariance=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -210,8 +211,9 @@ orthogonal formal engines:
 * 5. Modular Implementation Map
 
 - *C11 Substrate*:
-  - [[file:../../csrc/include/kont_lazy_expert_overclock.h][csrc/include/kont_lazy_expert_overclock.h]]
-  - [[file:../../csrc/core/lazy_expert_overclock.c][csrc/core/lazy_expert_overclock.c]]
+  - [[file:../../csrc/include/kont_lazy_expert_overclock.h][csrc/include/kont_lazy_expert_overclock.h]] (open N-lane =KONT_OC_MAX_LANES=16= physical accounting)
+  - [[file:../../csrc/core/lazy_expert_overclock.c][csrc/core/lazy_expert_overclock.c]] (core 6-state atomic engine, dynamic =active_oc_lanes= & reverse-priority shedding)
+  - [[file:../../csrc/core/lazy_expert_telemetry.c][csrc/core/lazy_expert_telemetry.c]] (modular telemetry, N-lane query & cluster policy wrappers)
   - [[file:../../csrc/core/lazy_expert_model.c][csrc/core/lazy_expert_model.c]] (emergent physical floor introspection,
     3-segment =(gate, up, down)= physical =mmap= extent mapping, XNU active-vs-
     reclaimable OS =mincore()= physical RSS probe, CPU MoE automatic wave
@@ -265,8 +267,10 @@ orthogonal formal engines:
     count, automatic =/metrics= aggregation, =Pareto-KDT= wave coupling via
     [[file:../../server/pareto-kdt-governor.ss][server/pareto-kdt-governor.ss]],
     and idempotent zero-leak server lifecycle hosting wired in
-    [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]];
-    =FederatedEvolutionShadowSafety.lean= Theorem 4)
+    [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] and
+    [[file:../../server/actor-protocol/serve-ensemble.ss][server/actor-protocol/serve-ensemble.ss]]
+    (automatic mTLS federated strategy gossip listener + =/metrics= inbox observer);
+    =FederatedEvolutionShadowSafety.lean= Theorems 4–5)
   - [[file:../../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (Phase 24 CBMC-verified 3-tier
     adaptive federated transport selector + Prometheus/JSON observability bridge
     wired into [[file:../../server/metrics-routes.ss][server/metrics-routes.ss]];
