@@ -19,13 +19,14 @@
 ;;;      when a `serve-ensemble-handle` is active (`attach-ensemble-federated-evolution!`).
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
-(import (only-in :clan/poo/object .o .@ .mix)
+(import (only-in :clan/poo/object .o .@ .call .mix)
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
+        :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/serve-types
@@ -98,7 +99,9 @@
        probe-fn:         (probe-fn #f)
        usable-bytes-fn:  (usable-bytes-fn #f)
        floor-bytes-fn:   (floor-bytes-fn #f)
-       mutators:         (mutators default-evolution-mutators)
+       mutators:         (mutators (append default-evolution-mutators
+                                           (list (make-default-tri-subsystem-mutator))))
+       extra-metrics-fn: (extra-metrics-fn #f)
        guards:           (guards '())
        extra-actuators:  (extra-actuators '())
        peer-dids:        (peer-dids '())
@@ -165,16 +168,28 @@
                                    ("host_reserve_bytes" nr)
                                    ("lane_weights"       lw)))))
            (wm-stage     (make-wave-meter-stage 'wave-meter))
-           (evo-stage    (make-controller-evolution-stage
-                           ctrl (:- (.@ wm-stage meter) wave-window-meter)
-                           apply-fn! eff-cad eff-lin probe-fn #f
-                           (lambda () s.linear-0ulp?) 'self-evolution))
            (kv-act       (make-kv-dram-lane-actuator
                            s.arena s.bytes-per-block eff-min-blk eff-max-blk 'kv-paged))
            (radix-act    (make-cow-prefix-radix-actuator
                            s.radix eff-radix-bpe radix-min-entries radix-max-entries 'cow-prefix))
            (spec-act     (make-spec-tree-budget-actuator
                            eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
+           (eff-xmetrics (or extra-metrics-fn
+                             (lambda ()
+                               (let* ((sm (self-spec-metrics))
+                                      (rx (:- (.call radix-act .snapshot) :t)))
+                                 (hash ("kv_dram_hits"         (c-kont-arena-dram-pool-hits s.arena))
+                                       ("kv_dram_misses"       (c-kont-arena-dram-pool-misses s.arena))
+                                       ("radix_live_entries"   (c-kont-radix-live-entries s.radix))
+                                       ("radix_evicted_total"  (or (and (hash-table? rx)
+                                                                        (hash-get rx "evicted_total"))
+                                                                   0))
+                                       ("spec_drafted_tokens"  (or (hash-get sm "drafted_tokens") 0))
+                                       ("spec_accepted_tokens" (or (hash-get sm "accepted_tokens") 0)))))))
+           (evo-stage    (make-controller-evolution-stage
+                           ctrl (:- (.@ wm-stage meter) wave-window-meter)
+                           apply-fn! eff-cad eff-lin probe-fn #f
+                           (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics))
            (act-stage    (make-host-lane-actuator-stage
                            (append (list kv-act radix-act spec-act) extra-actuators)
                            eff-usable eff-floor

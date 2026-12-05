@@ -38,6 +38,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
+        :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
         :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
@@ -413,4 +414,81 @@
           (lambda ()
             (shutdown-live-server-cadence-evolution!)
             (shutdown-live-pareto-kdt-governor!)
-            (%destroy-live-test-state! arena eng bctx radix m)))))))
+            (%destroy-live-test-state! arena eng bctx radix m)))))
+
+    (test-case "4. Workload-Adaptive Closed-Loop Tri-Subsystem Feedback Mutator (Lean 4 Thm 40)"
+      ;; Pure sum-preserving & floor-preserving shift invariants
+      (let* ((base '((amx-pretrans . 35) (spec-tree . 15) (cow-prefix . 20)
+                     (lookahead-ring . 10) (kv-paged . 20)))
+             (s1   (shift-lane-weight-conserving base 'amx-pretrans 'kv-paged 12 5))
+             (s2   (shift-lane-weight-conserving '((a . 8) (b . 92)) 'a 'b 12 5))
+             (s3   (shift-lane-weight-conserving '((a . 5) (b . 95)) 'a 'b 12 5)))
+        (check (apply + (map cdr s1)) => 100)
+        (check (cdr (assq 'amx-pretrans s1)) => 23)
+        (check (cdr (assq 'kv-paged s1)) => 32)
+        (check (cdr (assq 'a s2)) => 5)
+        (check (cdr (assq 'b s2)) => 95)
+        (check (equal? s3 '((a . 5) (b . 95))) => #t))
+
+      ;; Live closed-loop self-evolution: real KV DRAM miss pressure automatically shifts
+      ;; 12% into `'kv-paged` (`20% -> 32%`) and expands live C11 KV Arena DRAM cap (`153 -> 245` blocks)
+      ;; with ZERO manual candidate injection!
+      (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-workload-fb" 64 4096)))
+        (let* ((mib       1048576)
+               (metrics-b (box (hash ("kv_dram_hits" 2) ("kv_dram_misses" 25)
+                                     ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                     ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)))))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              kv-min-blocks: 4
+                              kv-max-blocks: 512
+                              spec-bytes-per-token: 32768
+                              spec-min-window: 1
+                              spec-max-window: 15
+                              on-spec-window-update!: set-self-spec-window-cap!
+                              usable-bytes-fn:  (lambda () (* 48 mib))
+                              floor-bytes-fn:   (lambda () (* 8 mib))
+                              probe-fn:         (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn: (lambda () (unbox metrics-b))
+                              mutators:         (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Wave 1: baseline `kv-paged = 20%` of `3 MiB` -> `153` blocks
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((st1 (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (kv1 (hash-get (hash-get (hash-get st1 "host-lane-actuators") "actuators") "kv-paged")))
+                      (check (hash-get kv1 "dram_cap_blocks") => 153))
+                    ;; Wave 2: cadence fires -> `kv-dram-pressure-boost` promotes `kv-paged = 32%`
+                    ;; -> `3 MiB * 32% / 4096 = 245` blocks automatically!
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((st2 (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (ev2 (hash-get st2 "self-evolution"))
+                           (kv2 (hash-get (hash-get (hash-get st2 "host-lane-actuators") "actuators") "kv-paged")))
+                      (check (hash-get (hash-get ev2 "active_strategy") "name") => "kv-dram-pressure-boost")
+                      (check (hash-get kv2 "dram_cap_blocks") => 245))
+                    ;; Confirm promotion and switch workload telemetry to high speculative acceptance (80%)
+                    ;; -> `spec-accept-boost` automatically shifts +10% into `'spec-tree` (`15% -> 25%`)!
+                    (set-box! metrics-b
+                              (hash ("kv_dram_hits" 50) ("kv_dram_misses" 0)
+                                    ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                    ("spec_drafted_tokens" 10) ("spec_accepted_tokens" 8)))
+                    (.call orch .observe-wave! 4 7500)
+                    (.call orch .observe-wave! 4 7500)
+                    (.call orch .observe-wave! 4 7500)
+                    (.call orch .observe-wave! 4 7500)
+                    (let* ((st3 (hash-get (.call orch .telemetry-snapshot) "stages"))
+                           (ev3 (hash-get st3 "self-evolution"))
+                           (sp3 (hash-get (hash-get (hash-get st3 "host-lane-actuators") "actuators") "spec-tree")))
+                      (check (hash-get (hash-get ev3 "active_strategy") "name") => "spec-accept-boost")
+                      (check (hash-get sp3 "spec_window_cap") => 15)))
+                  (lambda () (.call orch .shutdown!)))))
+            (lambda ()
+              (%destroy-live-test-state! arena eng bctx radix m))))))))

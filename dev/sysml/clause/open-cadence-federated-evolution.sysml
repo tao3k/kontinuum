@@ -181,6 +181,20 @@ package OpenCadenceFederatedEvolution {
               else (if hostPressure >= 2 or bytesPerToken <= 0 ? 0 else rawTokens))
     }
 
+    // Workload-adaptive donor->target weight shift conservation & floor preservation (Lean 4 Thm 10).
+    calc def ConservingLaneWeightShiftSafe {
+        in donorVal : Integer;
+        in targetVal : Integer;
+        in deltaPct : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        donorVal >= minFloor and
+        (donorVal - (if deltaPct <= (donorVal - minFloor) ? deltaPct else (donorVal - minFloor))) >= minFloor and
+        ((donorVal - (if deltaPct <= (donorVal - minFloor) ? deltaPct else (donorVal - minFloor))) +
+         (targetVal + (if deltaPct <= (donorVal - minFloor) ? deltaPct else (donorVal - minFloor))))
+          == (donorVal + targetVal)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -223,6 +237,10 @@ package OpenCadenceFederatedEvolution {
         CowPrefixRadixCap(64, 16384, 0, 256, 0) == 64 and
         CowPrefixRadixCap(64, 16384, 0, 256, 2) == 0 and
         SpecTreeWindowCap(8, 8192, 1, 15, 0) == 8 and
-        SpecTreeWindowCap(8, 8192, 1, 15, 2) == 1
+        SpecTreeWindowCap(8, 8192, 1, 15, 2) == 1 and
+        // 10. Workload-adaptive conserving weight shift preserves sum and donor floor
+        ConservingLaneWeightShiftSafe(35, 20, 12, 5) and
+        ConservingLaneWeightShiftSafe(8, 20, 12, 5) and
+        ConservingLaneWeightShiftSafe(5, 20, 12, 5)
     }
 }

@@ -357,4 +357,28 @@ theorem spec_tree_window_actuator_bounds_and_pressure_collapse
     subst hz
     repeat (first | split | omega)
 
+/-- Phase 32: Exact sum-preserving, floor-preserving workload weight shift from donor to target lane. -/
+def conservingShiftEffDelta (donorVal deltaPct minFloor : Nat) : Nat :=
+  Nat.min deltaPct (donorVal - minFloor)
+
+/-- Theorem 10 (Workload-Adaptive Lane Weight Shift Sum & Floor Conservation):
+    For ANY `donorVal ≥ minFloor`, ANY `targetVal`, ANY `restSum`, ANY `deltaPct`,
+    and ANY `minFloor`:
+    1. Exact sum conservation:
+       `(donorVal - eff) + (targetVal + eff) + restSum = donorVal + targetVal + restSum`.
+    2. Donor floor preservation: `minFloor ≤ donorVal - eff`.
+    3. Target monotonicity: `targetVal ≤ targetVal + eff`.
+    4. Bounded step: `eff ≤ deltaPct`. -/
+theorem conserving_lane_weight_shift_preserves_sum_and_floor
+    (donorVal targetVal restSum deltaPct minFloor : Nat)
+    (hFloor : minFloor ≤ donorVal) :
+    let eff := conservingShiftEffDelta donorVal deltaPct minFloor
+    (donorVal - eff) + (targetVal + eff) + restSum = donorVal + targetVal + restSum ∧
+    minFloor ≤ donorVal - eff ∧
+    targetVal ≤ targetVal + eff ∧
+    eff ≤ deltaPct := by
+  dsimp only [conservingShiftEffDelta]
+  simp only [Nat.min_def]
+  split <;> omega
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

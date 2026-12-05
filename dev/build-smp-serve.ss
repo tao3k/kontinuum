@@ -431,6 +431,51 @@
         (when changed? (propagate))))
     (values dirty bundle-stale? max-ssi-t)))
 
+(def (%is-disk-override-o-file? (name : :string)) => :boolean
+  (let ((n (string-length name)))
+    (let lp ((i (- n 1)) (saw-digit? #f))
+      (cond
+       ((< i 1) #f)
+       ((char-numeric? (string-ref name i)) (lp (- i 1) #t))
+       ((and saw-digit?
+             (char=? (string-ref name i) #\o)
+             (char=? (string-ref name (- i 1)) #\.))
+        #t)
+       (else #f)))))
+
+;; Remove per-module disk `.oN` overrides for tracked `mods` so a full bundle
+;; link (`libgerbil-bundle.o1`) never mixes stale `.oN` files with a newer bundle.
+;; Returns the number of override objects deleted.
+(def (%prune-disk-override-objects! (libdir : :string) (mods : :list)) => :fixnum
+  (let ((removed 0)
+        (seen    (make-hash-table)))
+    (for-each
+      (lambda (m)
+        (let* ((ssi-path (path-expand (string-append m ".ssi")
+                                      (path-expand "tao3k/kontinuum" libdir)))
+               (dir      (path-directory ssi-path))
+               (stem     (path-strip-directory m))
+               (slen     (string-length stem)))
+          (when (and (file-exists? dir) (eq? (file-type dir) 'directory))
+            (for-each
+              (lambda (f)
+                (let ((flen (string-length f)))
+                  (when (and (>= flen (+ slen 3))
+                             (string=? (substring f 0 slen) stem)
+                             (let ((ch (string-ref f slen)))
+                               (or (char=? ch #\.) (char=? ch #\~)))
+                             (%is-disk-override-o-file? f))
+                    (let ((full (path-expand f dir)))
+                      (unless (hash-get seen full)
+                        (hash-put! seen full #t)
+                        (with-catch void
+                          (lambda ()
+                            (delete-file full)
+                            (set! removed (+ removed 1)))))))))
+              (directory-files dir)))))
+      mods)
+    removed))
+
 (def (%compile-disk-overrides! (dirty-ffi : :list) (dirty-libs : :list)
                                (srcdir : :string) (libdir : :string)
                                (cc-opts : :string) (ld-opts : :string)
@@ -546,6 +591,12 @@
             debug: (if debug? 'src #f)
             verbose: verbose?
             parallelize: parallel?)
+      (let* ((rebundle? (equal? (getenv "KONTINUUM_BUILD_REBUNDLE" "0") "1"))
+             (_pre-prune
+              (when (and (not (eq? mode 'ffi)) (or rebundle? (eq? mode 'serve)))
+                (let ((n (%prune-disk-override-objects! libdir all-mods)))
+                  (when (> n 0)
+                    (displayln "[build-smp-serve] pruned " n " stale disk .oN override(s) before rebundle"))))))
       (let-values (((dirty raw-bundle-stale? max-ssi-t) (%compute-dirty-modules all-mods srcdir libdir)))
         (let* ((bundle-stale? (and (not (eq? mode 'ffi)) raw-bundle-stale?))
                (dirty-ffi   (filter (lambda (m) (hash-get dirty m)) +ffi-modules+))
@@ -553,7 +604,6 @@
                               '()
                               (filter (lambda (m) (hash-get dirty m)) server-mods)))
                (dirty-count (+ (length dirty-ffi) (length dirty-libs)))
-               (rebundle?   (equal? (getenv "KONTINUUM_BUILD_REBUNDLE" "0") "1"))
                (bundle-ok?  (and (not bundle-stale?)
                                  (file-exists? (string-append libdir "/libgerbil-bundle.o1"))))
                (exe-stale?  (and (eq? mode 'serve)
@@ -588,15 +638,30 @@
                                         dev-cc ld-opts (and (not debug?) (not dev-o0?))
                                         (if debug? 'src #f) verbose? parallel?)))
            (else
-            (displayln "[build-smp-serve] incremental dirty set: "
-                       dirty-count "/" (length all-mods) " modules"
-                       (if exe-stale? " + kontinuum-serve exe" ""))
-            (make target-spec
-                  srcdir: srcdir
-                  libdir: libdir
-                  bindir: bindir
-                  build-deps: deps-file
-                  optimize: (not debug?)
-                  debug: (if debug? 'src #f)
-                  verbose: verbose?
-                  parallelize: parallel?))))))))
+            ;; When falling through to a full bundle relink (e.g. > 16 dirty modules),
+            ;; prune any leftover disk `.oN` overrides first and recompute the dirty closure
+            ;; so every previously overridden module is cleanly folded into `libgerbil-bundle.o1`.
+            (let* ((pruned (if (not (eq? mode 'ffi))
+                             (%prune-disk-override-objects! libdir all-mods)
+                             0))
+                   (eff-spec
+                    (if (> pruned 0)
+                      (begin
+                        (displayln "[build-smp-serve] pruned " pruned " disk .oN override(s) for clean rebundle")
+                        (let-values (((d2 _bs2 _mt2) (%compute-dirty-modules all-mods srcdir libdir)))
+                          (append (map mk-ffi (filter (lambda (m) (hash-get d2 m)) +ffi-modules+))
+                                  (map mk-mod (if (eq? mode 'ffi) '() (filter (lambda (m) (hash-get d2 m)) server-mods)))
+                                  (if exe-stale? (list exe-spec) '()))))
+                      target-spec)))
+              (displayln "[build-smp-serve] incremental dirty set: "
+                         (length eff-spec) "/" (length all-mods) " targets"
+                         (if exe-stale? " (incl. kontinuum-serve exe)" ""))
+              (make eff-spec
+                    srcdir: srcdir
+                    libdir: libdir
+                    bindir: bindir
+                    build-deps: deps-file
+                    optimize: (not debug?)
+                    debug: (if debug? 'src #f)
+                    verbose: verbose?
+                    parallelize: parallel?))))))))))
