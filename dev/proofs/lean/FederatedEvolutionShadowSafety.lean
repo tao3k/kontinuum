@@ -195,4 +195,36 @@ theorem open_c11_n_lane_reverse_shed_order_and_floor_invariance
     simp only [List.sum_cons, Nat.min_def]
     split <;> omega
 
+/-- Phase 29: Non-truncating, zero-div-safe KV DRAM pool cap actuator from extended C11 lane bytes. -/
+def safeKvDramCapBlocks (laneBytes bytesPerBlock minBlocks maxBlocks liveDramBlocks : Nat) : Nat :=
+  let hi := if minBlocks ≤ maxBlocks then maxBlocks else minBlocks
+  let raw := if bytesPerBlock = 0 then 0 else laneBytes / bytesPerBlock
+  let up := if minBlocks ≤ raw then raw else minBlocks
+  let clamped := if up ≤ hi then up else hi
+  if clamped < liveDramBlocks then liveDramBlocks else clamped
+
+/-- Theorem 6 (Physical Lane Actuator KV DRAM Cap Non-Truncation & Boundedness):
+    For ANY `laneBytes`, ANY `bytesPerBlock` (including `0`), ANY `minBlocks ≤ maxBlocks`,
+    and ANY `liveDramBlocks ≤ maxBlocks`:
+    1. Zero-div safety (`bytesPerBlock = 0` yields `max(minBlocks, liveDramBlocks)` without fault).
+    2. NEVER truncates live pinned DRAM KV blocks (`liveDramBlocks ≤ cap`).
+    3. Strictly obeys configured hardware upper bound (`minBlocks ≤ cap ≤ maxBlocks`). -/
+theorem lane_actuator_kv_dram_cap_safety_and_non_truncation
+    (laneBytes bytesPerBlock minBlocks maxBlocks liveDramBlocks : Nat)
+    (hRange : minBlocks ≤ maxBlocks)
+    (hLive  : liveDramBlocks ≤ maxBlocks) :
+    liveDramBlocks ≤ safeKvDramCapBlocks laneBytes bytesPerBlock minBlocks maxBlocks liveDramBlocks ∧
+    minBlocks ≤ safeKvDramCapBlocks laneBytes bytesPerBlock minBlocks maxBlocks liveDramBlocks ∧
+    safeKvDramCapBlocks laneBytes bytesPerBlock minBlocks maxBlocks liveDramBlocks ≤ maxBlocks := by
+  unfold safeKvDramCapBlocks
+  dsimp only
+  simp only [hRange, ↓reduceIte]
+  generalize (if bytesPerBlock = 0 then 0 else laneBytes / bytesPerBlock) = raw
+  by_cases h1 : minBlocks ≤ raw <;> simp only [h1, ↓reduceIte]
+  · by_cases h2 : raw ≤ maxBlocks <;> simp only [h2, ↓reduceIte]
+    · by_cases h3 : raw < liveDramBlocks <;> simp only [h3, ↓reduceIte] <;> omega
+    · by_cases h3 : maxBlocks < liveDramBlocks <;> simp only [h3, ↓reduceIte] <;> omega
+  · simp only [hRange, ↓reduceIte]
+    by_cases h3 : minBlocks < liveDramBlocks <;> simp only [h3, ↓reduceIte] <;> omega
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

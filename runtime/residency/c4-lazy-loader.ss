@@ -18,8 +18,8 @@
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
-        :std/encoding/json
         :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/residency/c4-lazy-exporter
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  headroom-overclock-desc
                  make-headroom-overclock-desc
@@ -129,9 +129,6 @@
 (def (lazy-word-pins w)    (bitwise-and (arithmetic-shift w -3) #x1FFF))
 (def (lazy-word-c4-rank w) (bitwise-and (arithmetic-shift w -16) #xFF))
 (def (lazy-word-epoch w)   (bitwise-and (arithmetic-shift w -24) #xFFFFFFFFFF))
-
-(def %c4-json-read-opts
-  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (%id->str id)
   (if (symbol? id) (symbol->string id) (object->string id)))
@@ -579,10 +576,9 @@
                                         (dir : :string)
                                         (filename : :string := "c4-residency-manifest.json"))
   => :string
-  (let* ((manifest-path (path-expand filename dir))
-         (ordered-ids   (append (c4-lazy-handle-unload-order h)
-                                (filter (lambda (id) (list-ref (%lookup-spec h id) 3))
-                                        (c4-lazy-handle-load-order h))))
+  (let* ((ordered-ids (append (c4-lazy-handle-unload-order h)
+                              (filter (lambda (id) (list-ref (%lookup-spec h id) 3))
+                                      (c4-lazy-handle-load-order h))))
          (entries
           (map (lambda (id)
                  (let* ((sp (%lookup-spec h id))
@@ -595,30 +591,17 @@
                          ("state"   (lazy-word-state w))
                          ("epoch"   (lazy-word-epoch w))
                          ("digest"  (list-ref sp 4)))))
-               ordered-ids))
-         (payload
-          (hash ("schema"       "kontinuum.c4-lazy-residency.v2")
-                ("load_order"   (map %id->str (c4-lazy-handle-load-order h)))
-                ("unload_order" (map %id->str (c4-lazy-handle-unload-order h)))
-                ("telemetry"    (c4-lazy-handle-telemetry h))
-                ("entries"      entries))))
-    (call-with-output-file (list path: manifest-path create: 'maybe truncate: #t)
-      (lambda (p)
-        (display (json->string payload) p)
-        (newline p)))
-    (:- manifest-path :string)))
+               ordered-ids)))
+    (c4-manifest-write! (c4-lazy-handle-load-order h)
+                        (c4-lazy-handle-unload-order h)
+                        (c4-lazy-handle-telemetry h)
+                        entries dir filename)))
 
 (def (c4-lazy-exporter-rehydrate-manifest! (h : c4-lazy-handle)
                                            (manifest-path : :string))
   => :list
-  (let* ((raw-str    (call-with-input-file manifest-path (lambda (p) (read-line p #f))))
-         (doc        (string->json raw-str %c4-json-read-opts))
-         (entries    (hash-get doc "entries"))
-         (digests    (make-hash-table))
-         (rehydrated '()))
-    (for-each
-      (lambda (e) (hash-put! digests (string->symbol (hash-get e "id")) (hash-get e "digest")))
-      entries)
+  (let ((digests    (c4-manifest-read-digests manifest-path))
+        (rehydrated '()))
     (for-each
       (lambda (id)
         (let* ((sp  (%lookup-spec h id))

@@ -104,6 +104,31 @@ package OpenCadenceFederatedEvolution {
             ((coreLane0Bytes + extendedTailBytes) >= 0))
     }
 
+    calc def KvDramLaneActuatorCap {
+        doc /* Non-truncating, zero-div-safe KV DRAM cap derived from extended C11 lane blocks. */
+        in rawBlocks : Integer;
+        in bytesPerBlock : Integer;
+        in minBlocks : Integer;
+        in maxBlocks : Integer;
+        in liveDramBlocks : Integer;
+        return : Integer;
+        if (if (if (if bytesPerBlock <= 0 ? 0 else rawBlocks) < minBlocks ?
+                  minBlocks
+                else (if bytesPerBlock <= 0 ? 0 else rawBlocks)) > maxBlocks ?
+              maxBlocks
+            else (if (if bytesPerBlock <= 0 ? 0 else rawBlocks) < minBlocks ?
+                    minBlocks
+                  else (if bytesPerBlock <= 0 ? 0 else rawBlocks))) < liveDramBlocks ?
+          liveDramBlocks
+        else (if (if (if bytesPerBlock <= 0 ? 0 else rawBlocks) < minBlocks ?
+                    minBlocks
+                  else (if bytesPerBlock <= 0 ? 0 else rawBlocks)) > maxBlocks ?
+                maxBlocks
+              else (if (if bytesPerBlock <= 0 ? 0 else rawBlocks) < minBlocks ?
+                      minBlocks
+                    else (if bytesPerBlock <= 0 ? 0 else rawBlocks)))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -133,6 +158,11 @@ package OpenCadenceFederatedEvolution {
         EvaluateFederatedShadow(true, true, false, 999, 300) == ShadowDecision::quarantinePeer and
         // 6. C11 open N-lane reverse-priority shedding preserves core lane 0 and AnchorFloor
         C11NLaneShedFloorSafe(4096, 8192, 5120, 3072) and
-        C11NLaneShedFloorSafe(4096, 8192, 5120, 10000)
+        C11NLaneShedFloorSafe(4096, 8192, 5120, 10000) and
+        // 7. Physical KV DRAM lane actuator scales safely and never truncates live pinned blocks
+        KvDramLaneActuatorCap(256, 4096, 4, 512, 10) == 256 and
+        KvDramLaneActuatorCap(0, 4096, 4, 512, 10) == 10 and
+        KvDramLaneActuatorCap(100, 0, 4, 512, 2) == 4 and
+        KvDramLaneActuatorCap(99999, 4096, 4, 512, 10) == 512
     }
 }

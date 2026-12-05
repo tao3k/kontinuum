@@ -18,11 +18,13 @@
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader)
+        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/lane-actuators)
 
 (export (import: :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)
         (import: :tao3k/kontinuum/runtime/evolution/overclock-pareto)
         (import: :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
+        (import: :tao3k/kontinuum/runtime/residency/lane-actuators)
         default-c11-lane-bindings
         rebalance-named-lanes
         rebalance-overclock-lanes
@@ -121,10 +123,17 @@
   host-reserve-box: #f
   lane-bias-box: #f
   lane-c11-registry-box: #f
+  lane-actuators-box: #f
   lane-c11-bindings: default-c11-lane-bindings
   evo-controller: #f
   host-probe: #f
   active-strategy: OverclockStrategyCandidate.
+  .register-lane-actuator!:
+    (lambda (actuator)
+      (let ((ab (.@ self lane-actuators-box)))
+        (when (box? ab)
+          (set-box! ab (append (unbox ab) (list actuator))))
+        actuator))
   .current-host-reserve:
     (lambda ()
       (let ((rb (.@ self host-reserve-box)))
@@ -307,7 +316,19 @@
                                  (hash-put! m (symbol->string (car b))
                                             (c4-lazy-handle-oc-lane-bytes h (cdr b))))
                                (unbox reg-box))
-                             m)))
+                             m))
+                 (act-map  (let ((am (make-hash-table))
+                                 (ab (.@ self lane-actuators-box)))
+                             (when (box? ab)
+                               (for-each
+                                 (lambda (act)
+                                   (let* ((lid  (:- (.@ act lane-id) :symbol))
+                                          (bind (assq lid (unbox reg-box)))
+                                          (lb   (if bind (c4-lazy-handle-oc-lane-bytes h (cdr bind)) 0))
+                                          (res  (.call act .actuate! lb host-pressure)))
+                                     (hash-put! am (symbol->string lid) res)))
+                                 (unbox ab)))
+                             am)))
             (hash ("action"                 action)
                   ("host_avail_bytes"       host-avail)
                   ("host_pressure_level"    host-pressure)
@@ -316,6 +337,7 @@
                   ("c11_cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
                   ("c11_active_lanes"       (c4-lazy-handle-active-oc-lanes h))
                   ("c11_lane_bytes_map"     lane-map)
+                  ("lane_actuators_applied" act-map)
                   ("lane_weights_pct"       lane-pcts)
                   ("lane_weights_alist"     lane-alist)
                   ("prefetched_ids"         (reverse prefetched))
@@ -354,13 +376,15 @@
          (ctrl    (new-self-evolution-controller init reserve-bytes 1 mutators guards))
          (rbox    (box reserve-bytes))
          (lbbox   (box #f))
-         (regbox  (box default-c11-lane-bindings)))
+         (regbox  (box default-c11-lane-bindings))
+         (actbox  (box '())))
     (.mix (.o stratum: stratum-proto
               handle: h
               host-reserve-bytes: reserve-bytes
               host-reserve-box: rbox
               lane-bias-box: lbbox
               lane-c11-registry-box: regbox
+              lane-actuators-box: actbox
               evo-controller: ctrl
               active-strategy: init
               host-probe: probe-fn)

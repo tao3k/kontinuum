@@ -25,8 +25,9 @@
         :std/ensemble/keystore/persistent
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
-        (only-in :clan/poo/object .o .call .mix)
+        (only-in :clan/poo/object .o .@ .call .mix)
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
+        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/metrics-routes
@@ -40,6 +41,7 @@
         serve-ensemble-handle-listen-addr
         serve-ensemble-handle-ehost
         serve-ensemble-handle-strategy-inbox
+        attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
         stop-serve-ensemble-listener!)
 
@@ -147,3 +149,33 @@
       (with-catch void (lambda () (CapabilityContext-close h.cap-ctx)))
       (with-catch void (lambda () (Closer-close h.keystore)))))
   (void))
+
+;; One-call MoE + Ensemble Federated Self-Evolution bootstrap:
+;; Couples a live `serve-ensemble-handle`'s encrypted mTLS `ehost` & verified
+;; `federated-strategy-inbox` directly onto ANY `CausalAscentGovernorProto.` and
+;; `CadenceOrchestratorProto.` (zero edits to core evolution or orchestrator engines).
+(def (attach-ensemble-federated-evolution! (ens-hdl : serve-ensemble-handle)
+                                           gov
+                                           (orch #f)
+                                           (peer-dids : :list := '())
+                                           (epoch-fn (lambda () 0))
+                                           (gossip-every-events : :fixnum := 2))
+  => :boolean
+  (let ((sinbox (serve-ensemble-handle-strategy-inbox ens-hdl))
+        (ehost  (serve-ensemble-handle-ehost ens-hdl))
+        (did    (serve-ensemble-handle-did ens-hdl)))
+    (if (not (federated-strategy-inbox? sinbox))
+      #f
+      (let ((ctrl (:- (.@ gov evo-controller) self-evolution-controller))
+            (eff-orch (or orch (live-cadence-orchestrator))))
+        (self-evolution-register-mutator!
+          ctrl (make-federated-shadow-mutator sinbox epoch-fn))
+        (when (and eff-orch (pair? peer-dids))
+          (.call eff-orch .register-stage!
+                 (make-federated-gossip-stage
+                   gov did
+                   (lambda (prop)
+                     (publish-federated-strategy-over-mesh!
+                       ehost peer-dids "fed-strategy-gossip" prop))
+                   epoch-fn gossip-every-events)))
+        #t))))

@@ -576,6 +576,8 @@ int32_t  kont_model_lazy_sync_hot_pool(struct kont_model *m);
 int32_t  kont_model_lazy_hot_pool_verify_0ulp(const struct kont_model *m);
 
 /* Phase 22: Zero-Scheme-copy contiguous `(gate|up|down)` expert slab export/import (SHM/mTLS). */
+const kont_lazy_expert_extents_t *kont_model_lazy_slot_extents(const struct kont_model *m,
+                                                               uint32_t layer, uint32_t expert);
 uint64_t kont_model_lazy_expert_slab_bytes(const struct kont_model *m,
                                            uint32_t layer, uint32_t expert);
 int32_t  kont_model_lazy_export_expert_to_addr(const struct kont_model *m,

@@ -342,19 +342,33 @@
                   (check (.call gov1 .bootstrap-floor!) => 1)
                   (register-live-wave-observer!
                     (lambda (bs us) (.call orch1 .observe-wave! bs us)))
-                  ;; Named 6-lane reconciliation binds slots 4 (`kv-paged`) & 5 (`federated-slab`) physically in C11!
-                  (let* ((r-rec (.call gov1 .reconcile-causal-cycle!
-                                       100 100 '(branch-a1) edges '(domain-a domain-b) '()
-                                       '(branch-a1 leaf-b3)
-                                       '((amx-pretrans . 40) (spec-tree . 15) (cow-prefix . 15)
-                                         (lookahead-ring . 10) (kv-paged . 10) (federated-slab . 10))))
-                         (lmap  (hash-get r-rec "c11_lane_bytes_map")))
-                    (check (hash-get r-rec "c11_active_lanes") => 6)
-                    (check (c4-lazy-handle-active-oc-lanes h1) => 6)
-                    (check (> (hash-get lmap "kv-paged") 0) => #t)
-                    (check (> (hash-get lmap "federated-slab") 0) => #t)
-                    (check (c4-lazy-handle-oc-lane-bytes h1 4) => (hash-get lmap "kv-paged"))
-                    (check (c4-lazy-handle-oc-lane-bytes h1 5) => (hash-get lmap "federated-slab")))
+                  ;; Register open physical `kv-paged` DRAM KV Pool Lane Actuator onto `gov1`!
+                  (let* ((kv-blk-b (c-kont-model-kv-block-bytes model1))
+                         (kv-arena (c-kont-arena-create 16 kv-blk-b))
+                         (kv-act   (make-kv-dram-lane-actuator kv-arena kv-blk-b 4 512 'kv-paged)))
+                    (.call gov1 .register-lane-actuator! kv-act)
+                    ;; Named 6-lane reconciliation binds slots 4 (`kv-paged`) & 5 (`federated-slab`) physically in C11
+                    ;; AND directly actuates `kv-arena`'s physical DRAM pool cap (`c-kont-arena-set-dram-pool-config`)!
+                    (let* ((r-rec (.call gov1 .reconcile-causal-cycle!
+                                         100 100 '(branch-a1) edges '(domain-a domain-b) '()
+                                         '(branch-a1 leaf-b3)
+                                         '((amx-pretrans . 40) (spec-tree . 15) (cow-prefix . 15)
+                                           (lookahead-ring . 10) (kv-paged . 10) (federated-slab . 10))))
+                           (lmap  (hash-get r-rec "c11_lane_bytes_map"))
+                           (amap  (hash-get r-rec "lane_actuators_applied"))
+                           (kcap  (hash-get amap "kv-paged")))
+                      (check (hash-get r-rec "c11_active_lanes") => 6)
+                      (check (c4-lazy-handle-active-oc-lanes h1) => 6)
+                      (check (> (hash-get lmap "kv-paged") 0) => #t)
+                      (check (> (hash-get lmap "federated-slab") 0) => #t)
+                      (check (c4-lazy-handle-oc-lane-bytes h1 4) => (hash-get lmap "kv-paged"))
+                      (check (c4-lazy-handle-oc-lane-bytes h1 5) => (hash-get lmap "federated-slab"))
+                      (check (> kcap 4) => #t)
+                      (check (<= kcap 512) => #t)
+                      ;; Verify non-truncation bound explicitly (Lean 4 Theorem 6)
+                      (check (compute-safe-kv-dram-cap-blocks 0 kv-blk-b 4 512 12) => 12)
+                      (check (compute-safe-kv-dram-cap-blocks 0 0 4 512 2) => 4))
+                    (c-kont-arena-destroy kv-arena))
                   ;; Drive REAL CPU & Metal B=1/B=4 0-ULP waves through `live-pareto-kdt-observe-wave!`
                   (let ((ref-cpu (%run-b1-and-b4 "cpu" model1 3
                                    (lambda (bs us) (live-pareto-kdt-observe-wave! bs us))))
