@@ -17,6 +17,7 @@
         "actor-protocol/merkle-kv-prefix"
         "actor-protocol/branch-steal-mesh"
         "actor-protocol/single-flight-forest"
+        "actor-protocol/spec-memo-tree"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"

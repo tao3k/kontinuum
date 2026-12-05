@@ -35,7 +35,7 @@
         +frpc-op-offheap-lane-hello+
         +frpc-op-merkle-kv-probe+
         +frpc-op-steal-branch+
-        +frpc-op-flight-join+
+        +frpc-op-flight-join+ +frpc-op-draft-graft+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -63,7 +63,7 @@
         +sf-wire-hit+
         +sf-wire-aborted+
         +sf-wire-poisoned+
-        +sf-wire-bypass+
+        +sf-wire-bypass+ +dg-hdr-bytes+ +dg-max-toks+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -91,7 +91,7 @@
         encode-fast-rpc-offheap-hello
         encode-fast-rpc-merkle-probe
         encode-fast-rpc-steal-branch
-        encode-fast-rpc-flight-join
+        encode-fast-rpc-flight-join encode-fast-rpc-draft-graft
         shm-batch-region-id
         shm-batch-stream-id
         shm-batch-count
@@ -128,6 +128,8 @@
         fj-frame-verb
         fj-frame-status
         fj-frame-result-val
+        dg-frame-model-digest dg-frame-zone-mask dg-frame-fact-kt
+        dg-frame-quant-mode dg-frame-status dg-frame-max-w dg-frame-toks
         decode-fast-rpc-body
         rx-read-fast-rpc-direct!)
 
@@ -145,6 +147,7 @@
 (def +frpc-op-merkle-kv-probe+     12) ;; H14a: 48B root / sampled Causal Merkle KV probe
 (def +frpc-op-steal-branch+        13) ;; H15: 96B fixed cross-process WSDeque branch steal
 (def +frpc-op-flight-join+         14) ;; H17: 64B fixed cross-node single-flight join/publish
+(def +frpc-op-draft-graft+         15) ;; H19: 32..284B algebraic speculative draft graft
 
 (def +frpc-flag-req+             0)
 (def +frpc-flag-reply+           1)
@@ -175,6 +178,8 @@
 (def +sf-wire-aborted+           2)
 (def +sf-wire-poisoned+          3)
 (def +sf-wire-bypass+            4)
+(def +dg-hdr-bytes+              32)   ;; [md:8|zm:8|kt:8|qm:2|st:2|nt:2|mw:2]
+(def +dg-max-toks+               63)   ;; max 284B total (14x inside 4 KiB scratch)
 
 ;; --- Decoded message & 40-byte SHM descriptor accessors ---
 
@@ -526,6 +531,36 @@
     (write-u32-be! buf (fx+ off 60) result-val)
     (cons 'framed buf)))
 
+(def (dg-frame-model-digest (v : :vector)) (vector-ref v 0))
+(def (dg-frame-zone-mask    (v : :vector)) (vector-ref v 1))
+(def (dg-frame-fact-kt      (v : :vector)) (vector-ref v 2))
+(def (dg-frame-quant-mode   (v : :vector)) => :fixnum (:- (vector-ref v 3) :fixnum))
+(def (dg-frame-status       (v : :vector)) => :fixnum (:- (vector-ref v 4) :fixnum))
+(def (dg-frame-max-w        (v : :vector)) => :fixnum (:- (vector-ref v 5) :fixnum))
+(def (dg-frame-toks         (v : :vector)) (vector-ref v 6))
+
+;; H19: Bit-30 opcode-15 `DRAFT_GRAFT` (`32 + 4 * n_toks <= 284 B`, n_toks in 0..63).
+(def (encode-fast-rpc-draft-graft (actor-name : :string) model-digest zone-mask fact-kt
+                                  (quant-mode : :fixnum) (status : :fixnum) (max-w : :fixnum)
+                                  toks-u32 (nt-opt : :fixnum := -1)
+                                  (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
+  (let ((nt (if (fx< nt-opt 0) (if toks-u32 (u32vector-length toks-u32) 0) nt-opt)))
+    (when (or (fx< nt 0) (fx> nt +dg-max-toks+)) (error "draft-graft n_toks out of range" nt))
+    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-draft-graft+ frame-flags seqno 0
+                                               actor-name (fx+ +dg-hdr-bytes+ (fx* nt 4)))))
+      (write-u64-be! buf off model-digest)
+      (write-u64-be! buf (fx+ off 8) zone-mask)
+      (write-u64-be! buf (fx+ off 16) fact-kt)
+      (write-u16-be! buf (fx+ off 24) quant-mode)
+      (write-u16-be! buf (fx+ off 26) status)
+      (write-u16-be! buf (fx+ off 28) nt)
+      (write-u16-be! buf (fx+ off 30) max-w)
+      (let lp ((i 0) (p (fx+ off +dg-hdr-bytes+)))
+        (when (fx< i nt)
+          (write-u32-be! buf p (:- (u32vector-ref toks-u32 i) :fixnum))
+          (lp (fx+ i 1) (fx+ p 4))))
+      (cons 'framed buf))))
+
 ;; --- Direct zero-serde Bit-30 body decoder (operates on reusable RX scratch!) ---
 
 (def (decode-fast-rpc-body (peer-did : :string) (buf : :u8vector) (body-len : :fixnum)
@@ -703,6 +738,20 @@
                         (decode-u16-be buf (fx+ p-pos 56))
                         (decode-u16-be buf (fx+ p-pos 58))
                         (decode-u32-be buf (fx+ p-pos 60)))))
+             ((fx= op +frpc-op-draft-graft+)
+              (when (fx< plen +dg-hdr-bytes+) (error "truncated draft-graft" plen))
+              (let ((nt (decode-u16-be buf (fx+ p-pos 28))))
+                (when (or (fx> nt +dg-max-toks+)
+                          (not (fx= plen (fx+ +dg-hdr-bytes+ (fx* nt 4)))))
+                  (error "corrupt draft-graft len" nt plen))
+                (let ((tv (make-u32vector nt)))
+                  (let lp ((i 0) (p (fx+ p-pos +dg-hdr-bytes+)))
+                    (when (fx< i nt)
+                      (u32vector-set! tv i (decode-u32-be buf p))
+                      (lp (fx+ i 1) (fx+ p 4))))
+                  (vector (decode-u64-be buf p-pos) (decode-u64-be buf (fx+ p-pos 8))
+                          (decode-u64-be buf (fx+ p-pos 16)) (decode-u16-be buf (fx+ p-pos 24))
+                          (decode-u16-be buf (fx+ p-pos 26)) (decode-u16-be buf (fx+ p-pos 30)) tv))))
              (else (error "unknown fast-rpc opcode" op)))))
       (values aname (vector 'kont-fast-rpc peer-did op flags seqno payload)))))
 

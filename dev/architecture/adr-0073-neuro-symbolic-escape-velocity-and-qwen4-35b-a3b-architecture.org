@@ -552,10 +552,10 @@ and mechanized in
 [[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
 (=REQ-AOFP-1..10=, 26 witnesses) and
 [[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
-(=REQ-AOFP-11..14=, 20 witnesses; combined *46 executable witnesses*, both
+(=REQ-AOFP-11..16=, 30 witnesses; combined *56 executable witnesses*, both
 =Audit() = true=):
 - *Control plane*: 3-way disjoint 2-bit wire header + Bit-30 zero-serde Fast-RPC
-  opcodes =1..14= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
+  opcodes =1..15= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
   437.3K peak fps*, =7.4x= wire shrink vs =:std/actor/serde=).
 - *Tier 0 (Same-Host)*: 4096B-aligned =MAP_SHARED= POSIX SHM ring v2 with 4-lane
   hardware =CRC32C-64= =Audit0ULP= (legacy =FNV-1a= removed), unified *4-domain
@@ -585,6 +585,17 @@ and mechanized in
 - *Pluggable Kernel-Bypass Transport ABI (=H16a=)*: =kont_oh_transport_ops_t=
   5-tier selector (=SHM > RDMA_TB5 > IO_URING_KTLS > POSIX_TCP_AEAD > MTLS_BIT31=,
   mandatory single-image provenance, boot-time KAT, AEAD, and =64 KiB= bypass gate).
+- *Algebraic Speculative Memo-Trees (=H19=)*: bounded flat C11 4-gram anchor
+  index (=spec_memo_tree.c=, =spec-memo-tree.ss=, zero hot-path =malloc=,
+  =W <= 63=, =C1= MoE DRAM thrash clamp =W <= 4=, exact =0-ULP= greedy parity,
+  bi-temporal retraction, Bit-30 opcode =15= =DRAFT_GRAFT= =32..284 B=; *92.57 ns*
+  local med [=680.53 M tok/s=, =5/5 gc=0=], 8T *2.35M grafts/s* [=147.97 M tok/s=,
+  =5/5 gc=0=], live mTLS *365.24 us* / *5.80 us/draft-tok*).
+- *Dual-Custody Attention-Sink Delta KV Paging (=H20a=)*: exact page
+  conservation =sink + middle_fp16 + middle_quant + tail == total= with exact
+  FP16 sinks + sliding tail, mandatory =middle_quant == 0= under =Audit0ULP=,
+  and =FastCommodity= middle quantization (*3.64x* at =128K= [=29.10 GB/s= eff.],
+  *3.95x* at =1M= [=31.61 GB/s= eff.] over =8.0 GB/s= =H8= link).
 - *Tier 1 (Cross-Host Bulk =>= 16 KiB=)*: direct C11 pthread TCP + OpenSSL 3
   =AES-256-GCM= lanes (*0 B* Gambit GC heap; *6.0--6.4 med / 8.0 peak GB/s*
   encrypted, *9.2 med / 10.1 peak GB/s* raw, =96/96 gc=0=), isolated single-image

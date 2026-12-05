@@ -2,31 +2,39 @@
 //
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-// Companion Executable SysML v2 Architecture Model for Round 10:
+// Companion Executable SysML v2 Architecture Model for Rounds 10-12:
 //   - REQ-AOFP-11: Lever H15 Cross-Process `WSDeque` Speculative Branch Stealing
 //     (Bit-30 opcode 13 `STEAL_BRANCH`, fixed 96-byte wire envelope, 64-bit
 //      atomic lease word `[state:3 | dirty:1 | gen:16 | race_epoch:44]`).
 //   - REQ-AOFP-12: Lever H14b Suffix-Only Delta-KV Handoff & Multi-Peer
 //     Prefix-Affinity Routing (`argmax` live non-retracted peer).
+//   - REQ-AOFP-13: Lever H17 Single-Flight Continuation Forest (Bit-30 opcode 14).
+//   - REQ-AOFP-14: Lever H16a Pluggable Kernel-Bypass Transport ABI.
+//   - REQ-AOFP-15: Lever H19 Algebraic Speculative Memo-Trees (Bit-30 opcode 15
+//     `DRAFT_GRAFT`, `32..284 B`, `W <= 63`, `C1` MoE clamp, `0-ULP` parity).
+//   - REQ-AOFP-16: Lever H20a Dual-Custody Attention-Sink Delta KV Paging
+//     (exact FP16 sinks + tail, `Audit0ULP` vs `FastCommodity` middle tier).
 //
 // Companion to `actor-offheap-fabric-protocols.sysml` (`REQ-AOFP-1..10`, 728L)
 // so every `.sysml` specification remains strictly `< 800L`.
-// Authoritatively referenced in ADR-0075 (§2.9–2.10) and ADR-0073 (§3.10).
+// Authoritatively referenced in ADR-0075 (§2.9–2.14) and ADR-0073 (§3.10).
 //
 // Grounds directly in machine-checked proofs (0 sorryAx, -DwarningAsError=true):
 //   - dev/proofs/lean/ActorBranchStealAndPrefixHandoffSafety.lean (10/10)
 //   - dev/proofs/lean/ActorSingleFlightAndTransportAbiSafety.lean (10/10)
+//   - dev/proofs/lean/ActorSpecMemoTreeAndSinkPagingSafety.lean (10/10)
 //   - dev/proofs/cbmc/branch-steal-and-prefix-handoff-c11/harness.c (0/112, 8/8 mutants)
 //   - dev/proofs/cbmc/single-flight-and-transport-abi-c11/harness.c (0/47, 8/8 mutants)
+//   - dev/proofs/cbmc/spec-memo-and-sink-paging-c11/harness.c (0/35, 8/8 mutants)
 //
-// Total witnesses: 8 admitted + 12 rejected = 20 mechanized witnesses.
-// (Combined ADR-0075 witness total: 26 + 20 = 46 mechanized witnesses.)
+// Total witnesses: 12 admitted + 18 rejected = 30 mechanized witnesses.
+// (Combined ADR-0075 witness total: 26 + 30 = 56 mechanized witnesses.)
 package KontinuumActorBranchStealAndPrefixProtocols {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
 
     // =========================================================================
-    // Traceable Architecture Requirements (REQ-AOFP-11 .. REQ-AOFP-12)
+    // Traceable Architecture Requirements (REQ-AOFP-11 .. REQ-AOFP-16)
     // =========================================================================
 
     requirement <'REQ-AOFP-11'> crossProcessSpeculativeBranchSteal : 'KontinuumInvariant' {
@@ -67,6 +75,23 @@ package KontinuumActorBranchStealAndPrefixProtocols {
              * admit RDMA / `io_uring+kTLS` ONLY with verified single-image
              * provenance (no `RTLD_DEFAULT`), passing boot-time KAT, mandatory
              * AEAD when `requireAead == true`, and `payloadBytes >= 65536`. */
+    }
+
+    requirement <'REQ-AOFP-15'> algebraicSpeculativeMemoTree : 'KontinuumInvariant' {
+        doc /* Algebraic speculative memo-tree drafting (Lever H19, Bit-30 opcode
+             * 15 `DRAFT_GRAFT`, `32..284 B` fitting 14x in 4 KiB RX scratch)
+             * MUST cap draft spans at `W <= 63`, clamp `W <= 4` when a MoE layer
+             * crosses the `C1` DRAM thrash threshold, isolate `(model, quant)`,
+             * reject dirty or stale-`fact_kt` traces, and accept tokens strictly
+             * up to the first greedy mismatch (`0.0000%` `Audit0ULP` decay). */
+    }
+
+    requirement <'REQ-AOFP-16'> dualCustodyAttentionSinkPaging : 'KontinuumInvariant' {
+        doc /* Dual-custody attention-sink delta KV paging (Lever H20a) MUST
+             * partition every page disjointly with exact conservation
+             * `sink + middleFp16 + middleQuant + tail == total`, ALWAYS keep
+             * attention-sink `[0..wantSink)` and sliding tail windows exact
+             * FP16/BF16, and force `middleQuant == 0` under `Audit0ULP`. */
     }
 
     // =========================================================================
@@ -201,8 +226,55 @@ package KontinuumActorBranchStealAndPrefixProtocols {
             ));
     }
 
+    part def SpecMemoTreeContract {
+        attribute opcode : Integer;
+        attribute maxWireBytes : Integer;
+        attribute rxScratchBytes : Integer;
+        attribute draftLen : Integer;
+        attribute isMoe : Boolean;
+        attribute moeThrashing : Boolean;
+        attribute modelAndQuantMatch : Boolean;
+        attribute traceDirtyOrStale : Boolean;
+        attribute grafted : Boolean;
+        attribute verifyFirstMismatch : Integer;
+        attribute verifyAccepted : Integer;
+    }
+
+    calc def SpecMemoTreeAdmitted {
+        in c : SpecMemoTreeContract;
+        return ok : Boolean =
+            (c.opcode == 15) and (c.maxWireBytes == 284) and
+            ((c.maxWireBytes * 14) <= c.rxScratchBytes) and
+            (c.draftLen >= 0) and (c.draftLen <= 63) and
+            ((c.isMoe and c.moeThrashing) implies (c.draftLen <= 4)) and
+            (c.grafted implies (c.modelAndQuantMatch and (not c.traceDirtyOrStale))) and
+            (c.verifyAccepted <= c.draftLen) and
+            (c.verifyAccepted == c.verifyFirstMismatch);
+    }
+
+    part def SinkKvPagingContract {
+        attribute totalPages : Integer;
+        attribute wantSink : Integer;
+        attribute wantTail : Integer;
+        attribute audit0Ulp : Boolean;
+        attribute sinkPages : Integer;
+        attribute middleFp16 : Integer;
+        attribute middleQuant : Integer;
+        attribute tailPages : Integer;
+    }
+
+    calc def SinkKvPagingAdmitted {
+        in c : SinkKvPagingContract;
+        return ok : Boolean =
+            ((c.sinkPages + c.middleFp16 + c.middleQuant + c.tailPages) == c.totalPages) and
+            ((c.totalPages >= c.wantSink) implies (c.sinkPages == c.wantSink)) and
+            ((c.totalPages < c.wantSink) implies (c.sinkPages == c.totalPages)) and
+            ((c.totalPages >= (c.wantSink + c.wantTail)) implies (c.tailPages == c.wantTail)) and
+            (c.audit0Ulp implies (c.middleQuant == 0));
+    }
+
     // =========================================================================
-    // 4 Admitted Positive Witnesses
+    // Mechanized Admitted Positive Witnesses (12 total)
     // =========================================================================
 
     part admittedCleanRemoteSteal : BranchStealLeaseContract {
@@ -274,7 +346,7 @@ package KontinuumActorBranchStealAndPrefixProtocols {
     }
 
     // =========================================================================
-    // 6 Rejected Negative Witnesses (Must ALL Fail Admission)
+    // Mechanized Rejected Negative Witnesses (18 total; Must ALL Fail)
     // =========================================================================
 
     part rejectedDoubleStealWinner : BranchStealLeaseContract {
@@ -515,6 +587,78 @@ package KontinuumActorBranchStealAndPrefixProtocols {
         attribute :>> driverAeadOk = true;
     }
 
+    // Round 12 Witnesses (4 admitted + 6 rejected for REQ-AOFP-15 & REQ-AOFP-16)
+    part admittedDenseMemoGraft63 : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 63; attribute :>> isMoe = false; attribute :>> moeThrashing = false;
+        attribute :>> modelAndQuantMatch = true; attribute :>> traceDirtyOrStale = false;
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 63; attribute :>> verifyAccepted = 63;
+    }
+
+    part admittedMoeThrashClamped4 : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 4; attribute :>> isMoe = true; attribute :>> moeThrashing = true;
+        attribute :>> modelAndQuantMatch = true; attribute :>> traceDirtyOrStale = false;
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 3; attribute :>> verifyAccepted = 3;
+    }
+
+    part admittedSinkPagingAudit0Ulp : SinkKvPagingContract {
+        attribute :>> totalPages = 2048; attribute :>> wantSink = 4; attribute :>> wantTail = 64;
+        attribute :>> audit0Ulp = true; attribute :>> sinkPages = 4; attribute :>> middleFp16 = 1980;
+        attribute :>> middleQuant = 0; attribute :>> tailPages = 64;
+    }
+
+    part admittedSinkPagingFastCommodity : SinkKvPagingContract {
+        attribute :>> totalPages = 2048; attribute :>> wantSink = 4; attribute :>> wantTail = 64;
+        attribute :>> audit0Ulp = false; attribute :>> sinkPages = 4; attribute :>> middleFp16 = 0;
+        attribute :>> middleQuant = 1980; attribute :>> tailPages = 64;
+    }
+
+    part rejectedDraftOver63 : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 64; // MUTANT_SMT_ALLOW_W_OVER_63
+        attribute :>> isMoe = false; attribute :>> moeThrashing = false;
+        attribute :>> modelAndQuantMatch = true; attribute :>> traceDirtyOrStale = false;
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 64; attribute :>> verifyAccepted = 64;
+    }
+
+    part rejectedMoeThrashUnclamped : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 16; // MUTANT_SMT_IGNORE_MOE_THRASH
+        attribute :>> isMoe = true; attribute :>> moeThrashing = true;
+        attribute :>> modelAndQuantMatch = true; attribute :>> traceDirtyOrStale = false;
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 16; attribute :>> verifyAccepted = 16;
+    }
+
+    part rejectedWrongModelOrDirtyGraft : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 16; attribute :>> isMoe = false; attribute :>> moeThrashing = false;
+        attribute :>> modelAndQuantMatch = false; // MUTANT_SMT_GRAFT_WRONG_MODEL
+        attribute :>> traceDirtyOrStale = true;   // MUTANT_SMT_GRAFT_DIRTY_ZONE
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 0; attribute :>> verifyAccepted = 0;
+    }
+
+    part rejectedVerifyAcceptsMismatch : SpecMemoTreeContract {
+        attribute :>> opcode = 15; attribute :>> maxWireBytes = 284; attribute :>> rxScratchBytes = 4096;
+        attribute :>> draftLen = 16; attribute :>> isMoe = false; attribute :>> moeThrashing = false;
+        attribute :>> modelAndQuantMatch = true; attribute :>> traceDirtyOrStale = false;
+        attribute :>> grafted = true; attribute :>> verifyFirstMismatch = 5;
+        attribute :>> verifyAccepted = 6; // MUTANT_SMT_VERIFY_ACCEPT_MISMATCH
+    }
+
+    part rejectedQuantUnderAudit0Ulp : SinkKvPagingContract {
+        attribute :>> totalPages = 2048; attribute :>> wantSink = 4; attribute :>> wantTail = 64;
+        attribute :>> audit0Ulp = true; attribute :>> sinkPages = 4; attribute :>> middleFp16 = 0;
+        attribute :>> middleQuant = 1980; // MUTANT_KV_QUANT_UNDER_AUDIT0ULP
+        attribute :>> tailPages = 64;
+    }
+
+    part rejectedQuantizedAttentionSink : SinkKvPagingContract {
+        attribute :>> totalPages = 2048; attribute :>> wantSink = 4; attribute :>> wantTail = 64;
+        attribute :>> audit0Ulp = false; attribute :>> sinkPages = 0; // MUTANT_KV_QUANT_ATTENTION_SINK
+        attribute :>> middleFp16 = 0; attribute :>> middleQuant = 1984; attribute :>> tailPages = 64;
+    }
+
     calc def Audit {
         return ok : Boolean =
             BranchStealLeaseAdmitted(admittedCleanRemoteSteal) and
@@ -525,6 +669,10 @@ package KontinuumActorBranchStealAndPrefixProtocols {
             SingleFlightForestAdmitted(admittedSingleFlightAbortWakeAll) and
             TransportAbiPluginAdmitted(admittedRdmaTb5Plugin) and
             TransportAbiPluginAdmitted(admittedPosixTcpHostDefault) and
+            SpecMemoTreeAdmitted(admittedDenseMemoGraft63) and
+            SpecMemoTreeAdmitted(admittedMoeThrashClamped4) and
+            SinkKvPagingAdmitted(admittedSinkPagingAudit0Ulp) and
+            SinkKvPagingAdmitted(admittedSinkPagingFastCommodity) and
             not BranchStealLeaseAdmitted(rejectedDoubleStealWinner) and
             not BranchStealLeaseAdmitted(rejectedDirtyBranchStolen) and
             not BranchStealLeaseAdmitted(rejectedQsbrPinLeakedOnSteal) and
@@ -536,6 +684,12 @@ package KontinuumActorBranchStealAndPrefixProtocols {
             not SingleFlightForestAdmitted(rejectedPoisonedMemoServed) and
             not TransportAbiPluginAdmitted(rejectedPluginNoProvenance) and
             not TransportAbiPluginAdmitted(rejectedPluginNoKat) and
-            not TransportAbiPluginAdmitted(rejectedPluginTinyPayload);
+            not TransportAbiPluginAdmitted(rejectedPluginTinyPayload) and
+            not SpecMemoTreeAdmitted(rejectedDraftOver63) and
+            not SpecMemoTreeAdmitted(rejectedMoeThrashUnclamped) and
+            not SpecMemoTreeAdmitted(rejectedWrongModelOrDirtyGraft) and
+            not SpecMemoTreeAdmitted(rejectedVerifyAcceptsMismatch) and
+            not SinkKvPagingAdmitted(rejectedQuantUnderAudit0Ulp) and
+            not SinkKvPagingAdmitted(rejectedQuantizedAttentionSink);
     }
 }

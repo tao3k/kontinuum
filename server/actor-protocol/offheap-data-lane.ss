@@ -51,7 +51,20 @@
         +tp-mtls-bit31+
         offheap-probe-transport-caps
         offheap-select-transport-driver
-        offheap-transport-driver-name)
+        offheap-transport-driver-name
+        ;; H19 algebraic speculative memo-tree & H20a attention-sink KV paging
+        +smt-max-draft+
+        spec-memo-index
+        spec-memo-index?
+        open-spec-memo-index!
+        close-spec-memo-index!
+        spec-memo-record!
+        spec-memo-graft!
+        spec-memo-retract!
+        spec-memo-stats
+        spec-memo-choose-draft-len
+        spec-memo-verify-greedy-count
+        kv-plan-sink-paging)
 
 (def (offheap-aead-available?) => :boolean
   (fx= (c-kont-oh-aead-available) 1))
@@ -273,3 +286,78 @@
 
 (def (offheap-transport-driver-name (driver-id : :fixnum)) => :string
   (c-kont-tp-driver-name driver-id))
+
+;; --- Lever H19 & H20a: Algebraic Speculative Memo-Tree & Sink KV Paging ---
+
+(def +smt-max-draft+ 63)
+
+(defstruct spec-memo-index
+  ((ptr      : :t)
+   (closed-b : :t))
+  final: #t)
+
+(def (%assert-open-smt (x : spec-memo-index))
+  (when (fx= (atomic-fxbox-ref x.closed-b (memory-order acquire)) 1)
+    (error "spec-memo-index already closed"))
+  x.ptr)
+
+(def (open-spec-memo-index! cap-traces: (cap : :fixnum := 256)
+                            max-trace-len: (mlen : :fixnum := 512)) => spec-memo-index
+  (let ((p (c-kont-smt-create cap mlen)))
+    (unless p (error "kont_smt_create failed" cap mlen))
+    (make-spec-memo-index p (make-atomic-fxbox 0))))
+
+(def (close-spec-memo-index! (x : spec-memo-index)) => :void
+  (when (fx= (atomic-fxbox-swap! x.closed-b 1 (memory-order acquire-release)) 0)
+    (c-kont-smt-destroy x.ptr))
+  (void))
+
+(def (spec-memo-record! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
+                        zone-mask fact-kt toks-u32 (len : :fixnum := -1)) => :boolean
+  (let ((n (if (fx< len 0) (u32vector-length toks-u32) len)))
+    (fx= (c-kont-smt-record (%assert-open-smt x) model-digest quant-mode zone-mask fact-kt toks-u32 n) 1)))
+
+(def (spec-memo-graft! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
+                       tail4-u32 (max-w : :fixnum := +smt-max-draft+)
+                       (out-u32 :? :t := #f))
+  (let* ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+))
+         (ov (or out-u32 (make-u32vector (fxmax 1 mw))))
+         (got (if (fx= mw 0) 0
+                (:- (c-kont-smt-graft (%assert-open-smt x) model-digest quant-mode tail4-u32 mw ov)
+                    :fixnum))))
+    (values got ov)))
+
+(def (spec-memo-retract! (x : spec-memo-index) dirty-mask
+                         (max-valid-kt #xffffffffffffffff)) => :fixnum
+  (:- (c-kont-smt-retract (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
+
+(def (spec-memo-stats (x : spec-memo-index)) => :list
+  (let ((out (make-u64vector 6)))
+    (c-kont-smt-stats (%assert-open-smt x) out)
+    `((live-traces . ,(u64vector-ref out 0))
+      (recorded-total . ,(u64vector-ref out 1))
+      (lookups . ,(u64vector-ref out 2))
+      (hits . ,(u64vector-ref out 3))
+      (tokens-grafted . ,(u64vector-ref out 4))
+      (retracted-traces . ,(u64vector-ref out 5)))))
+
+(def (spec-memo-choose-draft-len (req-w : :fixnum) (avail : :fixnum)
+                                 (is-moe? : :boolean) b-shared b-expert
+                                 (uniq-exp : :fixnum) (k-exp : :fixnum)
+                                 (exp-accept : :fixnum)) => :fixnum
+  (:- (c-kont-smt-choose-draft-len req-w avail (if is-moe? 1 0) b-shared b-expert
+                                   uniq-exp k-exp exp-accept)
+      :fixnum))
+
+(def (spec-memo-verify-greedy-count draft-u32 target-u32 (len : :fixnum := -1)) => :fixnum
+  (let ((n (if (fx< len 0) (fxmin (u32vector-length draft-u32) (u32vector-length target-u32)) len)))
+    (:- (c-kont-smt-verify-greedy draft-u32 target-u32 n) :fixnum)))
+
+(def (kv-plan-sink-paging (total : :fixnum) (want-sink : :fixnum)
+                          (want-tail : :fixnum) (audit-0ulp? : :boolean))
+  (let ((out (make-u32vector 4)))
+    (c-kont-kv-plan-sink-paging total want-sink want-tail (if audit-0ulp? 1 0) out)
+    (values (:- (u32vector-ref out 0) :fixnum)
+            (:- (u32vector-ref out 1) :fixnum)
+            (:- (u32vector-ref out 2) :fixnum)
+            (:- (u32vector-ref out 3) :fixnum))))

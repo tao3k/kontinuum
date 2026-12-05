@@ -11,8 +11,8 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h")
-  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t)
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h")
+  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t kont_smt_index_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
     "static int32_t kont_shm_write_seal_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, ___SCMOBJ src_u8, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8) || (size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_write_and_seal(r, slot, epoch, sp, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
@@ -52,7 +52,12 @@
     "static int32_t kont_bs_select_peer_shim(uint32_t n, ___SCMOBJ lv, ___SCMOBJ rt, ___SCMOBJ ml) { if (n == 0u) return -1; if ((size_t)n > (size_t)___U8VECTORSIZE(lv) || (size_t)n > (size_t)___U8VECTORSIZE(rt) || (size_t)n > (size_t)___U32VECTORSIZE(ml)) return -1; return kont_bs_select_best_peer(n, ___CAST(const uint8_t*, ___BODY_AS(lv, ___tU8VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(rt, ___tU8VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(ml, ___tU32VECTOR))); }"
     "static int32_t kont_sf_compute_key_shim(___SCMOBJ zr, uint64_t edb, uint64_t md, uint32_t qm, uint32_t df, uint64_t sd, uint64_t kt, ___SCMOBJ out) { if ((size_t)___U8VECTORSIZE(zr) < 32u || (size_t)___U8VECTORSIZE(out) < 32u) return 0; return kont_sf_compute_key(___CAST(const uint8_t*, ___BODY_AS(zr, ___tU8VECTOR)), edb, md, qm, df, sd, kt, ___CAST(uint8_t*, ___BODY_AS(out, ___tU8VECTOR))); }"
     "static int32_t kont_tp_probe_caps_shim(___SCMOBJ out12) { if ((size_t)___S32VECTORSIZE(out12) < 12u) return 0; return kont_tp_probe_host_caps(___CAST(int32_t*, ___BODY_AS(out12, ___tS32VECTOR))); }"
-    "static int32_t kont_tp_select_driver_shim(int32_t shm, int32_t req, ___SCMOBJ caps12, int32_t mtls, uint32_t pb, uint32_t sc) { if ((size_t)___S32VECTORSIZE(caps12) < 12u) return KONT_TP_REJECT_NO_AEAD; const int32_t *p = ___CAST(const int32_t*, ___BODY_AS(caps12, ___tS32VECTOR)); kont_tp_caps_t r = {p[0],p[1],p[2],p[3]}, u = {p[4],p[5],p[6],p[7]}, t = {p[8],p[9],p[10],p[11]}; return kont_tp_select_driver(shm, req, r, u, t, mtls, pb, sc); }")
+    "static int32_t kont_tp_select_driver_shim(int32_t shm, int32_t req, ___SCMOBJ caps12, int32_t mtls, uint32_t pb, uint32_t sc) { if ((size_t)___S32VECTORSIZE(caps12) < 12u) return KONT_TP_REJECT_NO_AEAD; const int32_t *p = ___CAST(const int32_t*, ___BODY_AS(caps12, ___tS32VECTOR)); kont_tp_caps_t r = {p[0],p[1],p[2],p[3]}, u = {p[4],p[5],p[6],p[7]}, t = {p[8],p[9],p[10],p[11]}; return kont_tp_select_driver(shm, req, r, u, t, mtls, pb, sc); }"
+    "static int32_t kont_smt_record_shim(kont_smt_index_t *x, uint64_t md, uint32_t qm, uint64_t zm, uint64_t kt, ___SCMOBJ tv, uint32_t len) { if ((size_t)len > (size_t)___U32VECTORSIZE(tv)) return 0; return kont_smt_record_trace(x, md, qm, zm, kt, ___CAST(const uint32_t*, ___BODY_AS(tv, ___tU32VECTOR)), len); }"
+    "static uint32_t kont_smt_graft_shim(kont_smt_index_t *x, uint64_t md, uint32_t qm, ___SCMOBJ t4, uint32_t mw, ___SCMOBJ ov) { if ((size_t)___U32VECTORSIZE(t4) < 4u || (size_t)mw > (size_t)___U32VECTORSIZE(ov)) return 0u; return kont_smt_graft_draft(x, md, qm, ___CAST(const uint32_t*, ___BODY_AS(t4, ___tU32VECTOR)), mw, ___CAST(uint32_t*, ___BODY_AS(ov, ___tU32VECTOR))); }"
+    "static int32_t kont_smt_stats_shim(kont_smt_index_t *x, ___SCMOBJ out6) { if ((size_t)___U64VECTORSIZE(out6) < 6u) return 0; return kont_smt_stats(x, ___CAST(uint64_t*, ___BODY_AS(out6, ___tU64VECTOR))); }"
+    "static uint32_t kont_smt_verify_shim(___SCMOBJ dv, ___SCMOBJ tv, uint32_t len) { if ((size_t)len > (size_t)___U32VECTORSIZE(dv) || (size_t)len > (size_t)___U32VECTORSIZE(tv)) return 0u; return kont_smt_verify_greedy_count(___CAST(const uint32_t*, ___BODY_AS(dv, ___tU32VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(tv, ___tU32VECTOR)), len); }"
+    "static int32_t kont_kv_sink_plan_shim(uint32_t tot, uint32_t ws, uint32_t wt, int32_t a0, ___SCMOBJ out4) { if ((size_t)___U32VECTORSIZE(out4) < 4u) return 0; kont_kv_sink_plan_t p = kont_kv_plan_sink_paging(tot, ws, wt, a0); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out4, ___tU32VECTOR)); op[0]=p.sink_pages; op[1]=p.middle_fp16; op[2]=p.middle_quant; op[3]=p.tail_pages; return 1; }")
   (fns
     (c-kont-shm-ring-create           (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) kont_shm_ring_t* "kont_shm_ring_create")
     (c-kont-shm-ring-open             (nonnull-char-string) kont_shm_ring_t* "kont_shm_ring_open")
@@ -141,4 +146,14 @@
     (c-kont-sf-compute-key            (scheme-object unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_sf_compute_key_shim")
     (c-kont-tp-probe-host-caps        (scheme-object) int32 "kont_tp_probe_caps_shim")
     (c-kont-tp-select-driver          (int32 int32 scheme-object int32 unsigned-int32 unsigned-int32) int32 "kont_tp_select_driver_shim")
-    (c-kont-tp-driver-name            (int32) nonnull-char-string "kont_tp_driver_name")))
+    (c-kont-tp-driver-name            (int32) nonnull-char-string "kont_tp_driver_name")
+    ;; H19 algebraic speculative memo-tree & H20a attention-sink KV paging
+    (c-kont-smt-create                (unsigned-int32 unsigned-int32) kont_smt_index_t* "kont_smt_create")
+    (c-kont-smt-destroy               (kont_smt_index_t*) void "kont_smt_destroy")
+    (c-kont-smt-record                (kont_smt_index_t* unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object unsigned-int32) int32 "kont_smt_record_shim")
+    (c-kont-smt-graft                 (kont_smt_index_t* unsigned-int64 unsigned-int32 scheme-object unsigned-int32 scheme-object) unsigned-int32 "kont_smt_graft_shim")
+    (c-kont-smt-retract               (kont_smt_index_t* unsigned-int64 unsigned-int64) unsigned-int32 "kont_smt_retract_zones")
+    (c-kont-smt-stats                 (kont_smt_index_t* scheme-object) int32 "kont_smt_stats_shim")
+    (c-kont-smt-choose-draft-len      (unsigned-int32 unsigned-int32 int32 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_smt_choose_draft_len")
+    (c-kont-smt-verify-greedy         (scheme-object scheme-object unsigned-int32) unsigned-int32 "kont_smt_verify_shim")
+    (c-kont-kv-plan-sink-paging       (unsigned-int32 unsigned-int32 unsigned-int32 int32 scheme-object) int32 "kont_kv_sink_plan_shim")))
