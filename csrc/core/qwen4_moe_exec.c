@@ -24,6 +24,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +32,21 @@
 #include <unistd.h>
 
 /* =========================================================================
- * 1. Zero-Copy Quantized Matvec & Row Dequantization
+ * 1. Portable Page-Aligned Allocator & Zero-Copy Quantized Matvec
  * ========================================================================= */
+
+void *kont_qwen4_alloc_page_aligned(size_t min_bytes, size_t *out_alloc_bytes) {
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    size_t raw = min_bytes ? min_bytes : psz;
+    if (raw > SIZE_MAX - (psz - 1u)) return NULL;
+    size_t aligned = (raw + psz - 1u) & ~(psz - 1u);
+    void *ptr = NULL;
+    if (posix_memalign(&ptr, psz, aligned) != 0 || !ptr) return NULL;
+    memset(ptr, 0, aligned);
+    if (out_alloc_bytes) *out_alloc_bytes = aligned;
+    return ptr;
+}
 
 void kont_qwen4_quant_dequant_row(const kont_qwen4_quant_mat_t *qmat,
                                   uint32_t row, float *dst, uint32_t K) {

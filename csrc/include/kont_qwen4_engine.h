@@ -185,10 +185,17 @@ int32_t kont_qwen4_session_rewind_pos(kont_qwen4_session_t *sess, uint32_t p_min
 
 uint32_t kont_qwen4_session_pos(const kont_qwen4_session_t *sess);
 uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *sess);
+int32_t  kont_qwen4_session_state_backing(const kont_qwen4_session_t *sess,
+                                          void **out_base, size_t *out_bytes);
+void    *kont_qwen4_alloc_page_aligned(size_t min_bytes, size_t *out_alloc_bytes);
 
 /* =========================================================================
  * 4. End-to-End Forward, Batched Decode, Native MTP + PLE Prefetch & Verify
  * ========================================================================= */
+
+typedef struct {
+    const float *hc_norm, *w_down, *w_up, *w_inject;
+} kont_qwen4_hc_desc_t;
 
 /* Portable C11 layer descriptors for single-CommandBuffer fused GDN & MoE
  * execution (zero GPU/platform types). */
@@ -260,6 +267,16 @@ typedef struct {
                                const float *w_o, uint32_t H, float *out_H);
     int32_t (*moe_full_fused)(const kont_qwen4_moe_desc_t *desc,
                               const float *x_H, float *out_H);
+    /* Optional Phase 7 zero-copy session state binding (called right after
+     * COW detach and unbound with NULL/0 on step exit) + full GDN+MoE layer
+     * single-CommandBuffer execution (all 18 kernels in 1 CB, 0 state memcpy). */
+    void    (*bind_session_state)(void *base, size_t bytes);
+    int32_t (*gdn_moe_full_layer)(const kont_qwen4_hc_desc_t *attn_hc,
+                                  const kont_qwen4_gdn_desc_t *gdn,
+                                  const kont_qwen4_hc_desc_t *mlp_hc,
+                                  const kont_qwen4_moe_desc_t *moe,
+                                  float *S_all, float *conv_buf, float *h_4H,
+                                  uint32_t H, uint32_t lowrank, float eps);
 } kont_qwen4_accel_ops_t;
 
 /* Execute one full `qwen4_moe` forward step for `token_id`, updating `sess`,

@@ -1,0 +1,308 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; ADR-0073 Phase 7 — Track 3 Full Vertical E2E Integration Test:
+;;;   1. Modular POO `Profiles.inference` (`Qwen4MoeModelProfile.`,
+;;;      `Qwen4MoeMxfp4ModelProfile.`, `Qwen4MoeSpecProfile.`, zero redundant
+;;;      `inference-profiles` namespace) + `+spec-policy-hybrid-ssm-moe+`
+;;;      derivation (`max-w <= 6`) via `profiles/inference/spec-profile.ss`.
+;;;   2. `server/runtime-profile.ss` frontier lookahead hook registration
+;;;      (`register-frontier-lookahead-hook!`) firing cleanly on live frontier
+;;;      proposals without breaking architectural boundaries.
+;;;   3. Live main-engine `qwen4_moe` GGUF (`Q4_0`/`MXFP4`) + Safetensors
+;;;      `kont_model_load` & `kont_engine_submit` + native 1L MTP on CPU and
+;;;      Live Apple Silicon Metal (`c-kont-verify-qwen4-moe-full-metal-0ulp`
+;;;      & `c-kont-verify-qwen4-moe-engine-submit-0ulp`), with guaranteed cleanup.
+;;;   4. Top-level Yuanxu `Reasoning` domain (`reasoning/ascent-think/`)
+;;;      `<think> ... </think> final answer` token streaming, structured
+;;;      deduction hook execution, forced draft staging, and zero `server/`
+;;;      import boundary verification.
+
+(import :std/test
+        :std/os/pid
+        :std/sync/atomic
+        (only-in :clan/poo/object .get .@ .has? .call)
+        :tao3k/kontinuum/init
+        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-verify
+        :tao3k/kontinuum/profiles/inference/runtime-core
+        :tao3k/kontinuum/profiles/inference/spec-profile
+        :tao3k/kontinuum/reasoning/ascent-think/deduction
+        :tao3k/kontinuum/reasoning/ascent-think/stream
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/spec-tree-actors
+        :tao3k/kontinuum/server/draft-provider
+        :tao3k/kontinuum/server/moe-strata-cache
+        :tao3k/kontinuum/server/runtime-profile
+        :tao3k/kontinuum/server/effect-handlers)
+
+(export qwen4-moe-serve-and-reasoning-e2e-test)
+
+(def (%rm-rf! path)
+  (when (file-exists? path)
+    (if (eq? (file-type path) 'directory)
+      (begin
+        (for-each (lambda (n) (%rm-rf! (string-append path "/" n))) (directory-files path))
+        (delete-directory path))
+      (delete-file path))))
+
+(def (%with-fresh-tmp-dir tag proc)
+  (let ((dir (string-append "/tmp/kont-qwen4-e2e-" tag "-"
+                            (number->string (getpid)) "-"
+                            (number->string (inexact->exact (floor (* (now-s) 1000.0)))))))
+    (unwind-protect (proc dir) (%rm-rf! dir))))
+
+(def (%str-contains? hay needle)
+  (let ((hl (string-length hay)) (nl (string-length needle)))
+    (and (fx> nl 0) (fx<= nl hl)
+         (let lp ((i 0))
+           (cond ((fx> (fx+ i nl) hl) #f)
+                 ((string=? (substring hay i (fx+ i nl)) needle) #t)
+                 (else (lp (fx+ i 1))))))))
+
+(def (%datum-mentions-server? x)
+  (cond ((pair? x) (or (%datum-mentions-server? (car x)) (%datum-mentions-server? (cdr x))))
+        ((symbol? x) (%str-contains? (symbol->string x) "server/"))
+        ((string? x) (%str-contains? x "server/"))
+        (else #f)))
+
+(def (%file-imports-server? path)
+  (call-with-input-file path
+    (lambda (p)
+      (let lp ()
+        (let ((form (read p)))
+          (cond ((eof-object? form) #f)
+                ((and (pair? form) (eq? (car form) 'import) (%datum-mentions-server? (cdr form))) #t)
+                (else (lp))))))))
+
+(def (%mk-moe-hook-env)
+  (let* ((tok-path (string-append "/tmp/kont-q4-e2e-tok-" (number->string (getpid)) "-"
+                                  (number->string (inexact->exact (floor (* (now-s) 1000.0)))) ".json"))
+         (_ (call-with-output-file tok-path
+              (lambda (op)
+                (display
+                  "{\"added_tokens\":[{\"id\":0,\"content\":\"<|im_end|>\",\"special\":true}],\"model\":{\"type\":\"BPE\",\"vocab\":{\"<|im_end|>\":0,\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7},\"merges\":[]}}"
+                  op))))
+         (tok (unwind-protect (c-kont-tok-load tok-path)
+                (when (file-exists? tok-path) (delete-file tok-path))))
+         (V (c-kont-tok-vocab-size tok))
+         (m (c-kont-model-create-gqa-moe 2 32 4 2 1 8 2 32 32 V 4 9073))
+         (bpb (c-kont-model-kv-block-bytes m))
+         (a (c-kont-arena-create 32 bpb))
+         (eng (c-kont-engine-create "cpu" m a 16 32))
+         (bctx (c-kont-batch-ctx-create m 16 32))
+         (bctx-pf (c-kont-batch-ctx-create m 16 32))
+         (radix (c-kont-radix-create a 64))
+         (st (make-server-state
+               "qwen4-moe-hook-probe" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
+               8 32 32 bpb 4 16 (make-hash-table) (make-hash-table)
+               (make-live-fact-store) (create-graph-kv-store) #f
+               (make-mutex 'kont-q4-e2e-q) (make-condition-variable 'kont-q4-e2e-q) '()
+               (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               "audit" "native_0ulp" #t 1 '() '() (make-atomic-fxbox 0) #f -1 #f
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (values st tok m a eng bctx bctx-pf radix)))
+
+(def qwen4-moe-serve-and-reasoning-e2e-test
+  (test-suite "ADR-0073 Phase 7 Track 3: Qwen4-MoE Vertical Serve + Reasoning E2E"
+
+    (test-case "1. Modular POO Profiles.inference Qwen4-MoE + Speculation Policy Derivation"
+      (check (.has? Profiles inference) => #t)
+      (check (.has? Profiles inference-profiles) => #f)
+      (let* ((inf   (.get Profiles inference))
+             (q4    (.get inf Qwen4MoeModelProfile.))
+             (q4mx  (.get inf Qwen4MoeMxfp4ModelProfile.))
+             (q4ptq (.get inf Qwen4MoePtq1ModelProfile.))
+             (q4sp  (.get inf Qwen4MoeSpecProfile.))
+             (low-m (.call q4 .lower))
+             (low-s (.call q4sp .lower))
+             (derived (derive-spec-policy-from-geometry
+                        (.@ q4 decoupled-ssm?) (.@ q4 ssm-slot-bytes)
+                        (.@ q4sp ssm-ring-max-mib) 0 (.@ q4 n-routed-experts))))
+        ;; 40L = 10 x (3 GDN + 1 QSA), 1 PLE layer (layers.1), 256E Top-8 + shared, native 1L MTP
+        (check (.@ q4 profile-id) => 'qwen4-35b-a3b-moe)
+        (check (.@ q4 family) => 'qwen4-moe)
+        (check (.@ q4 state-kind) => 'ssm-snapshot)
+        (check (.@ q4 decoupled-ssm?) => #t)
+        (check (.@ q4 weight-dtype) => 'q4_0)
+        (check (.@ q4mx weight-dtype) => 'mxfp4)
+        (check (.@ q4ptq weight-dtype) => 'ptq1_0)
+        (check (.@ q4 n-layers) => 40)
+        (check (fxmodulo (.@ q4 n-layers) 4) => 0)
+        (check (.@ q4 qsa-compress-ratio) => 4)
+        (check (.@ q4 hc-count) => 4)
+        (check (.@ q4 zero-centered-rmsnorm?) => #t)
+        (check (.@ q4 ple-layer-ids) => '(1))
+        (check (.@ q4 ple-seed) => 1234)
+        (check (.@ q4 ple-hot-cap-mb) => 256)
+        (check (.@ q4 n-routed-experts) => 256)
+        (check (.@ q4 n-experts-per-tok) => 8)
+        (check (.@ q4 moe-ffn-dim) => 512)
+        (check (.@ q4 shared-ffn-dim) => 512)
+        (check (.@ q4 has-mtp-head?) => #t)
+        (check (.@ q4 mtp-layers) => 1)
+        (check (eq? (.call q4 .validate) q4) => #t)
+        (check (eq? (.call q4mx .validate) q4mx) => #t)
+        (check (eq? (.call q4sp .validate) q4sp) => #t)
+        (check (model-profile-desc? low-m) => #t)
+        (check (model-profile-desc-n-layers low-m) => 40)
+        (check (model-profile-desc-decoupled-ssm? low-m) => #t)
+        ;; Speculation policy derivation -> +spec-policy-hybrid-ssm-moe+ with max-w <= 6
+        (check (spec-policy-desc-id derived) => (spec-policy-desc-id +spec-policy-hybrid-ssm-moe+))
+        (check (fx<= (spec-policy-desc-max-w derived) 6) => #t)
+        (check (spec-policy-desc-max-w derived) => 6)
+        (check (spec-policy-desc-w-candidates derived) => '(2 4 6))
+        (check (spec-policy-desc-max-verify-rows derived) => 64)
+        (check (spec-policy-desc-ssm-ring-max-mib derived) => 256)
+        (check (fx<= (spec-policy-desc-max-w low-s) 6) => #t)
+        (check (validate-spec-policy! low-s (.@ q4 ssm-slot-bytes)) => #t)
+        (check (> (spec-policy-digest-fnv64 derived 22 1) 0) => #t)))
+
+    (test-case "2. server/runtime-profile.ss frontier lookahead hook fires cleanly"
+      (reset-server-runtime-profile!)
+      (reset-draft-provider-metrics!)
+      (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-moe-hook-env)))
+        (unwind-protect
+          (let* ((_ (install-live-moe-strata-cache! 2 8 2 4096))
+                 (cp (install-server-runtime-profile! st))
+                 (hp (runtime-profile-health-payload))
+                 (prov (make-draft-provider
+                         'qwen4-e2e-probe 'external
+                         (lambda (_st _req _pos _mw _mb f)
+                           (let* ((n1 (spec-tree-atomic-append! f 0 1))
+                                  (n2 (if (fx> n1 0) (spec-tree-atomic-append! f n1 2) -1)))
+                             (values 1 (if (fx> n2 0) 2 1)))))))
+            (check (compiled-runtime-profile? cp) => #t)
+            (check (validate-compiled-runtime-profile cp) => 'ok)
+            (check (hash-get hp "installed") => #t)
+            (check (fx> (c-kont-model-n-routed-experts m) 0) => #t)
+            (register-external-draft-provider! prov)
+            (let-values (((req _plen) (build-gen-req st "q4-hook-1" "abc" 8 #f #f #f #f #f #f #f "q4-e2e" 6 2 0 #f #f)))
+              (let-values (((_f nb drafted pid) (draft-provider-propose-frontier! st req 3 6 0 1 2)))
+                (check nb => 1)
+                (check drafted => 2)
+                (check pid => 'qwen4-e2e-probe)
+                (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 1)))
+            (let ((seen-drafted 0) (seen-pid #f))
+              (register-frontier-lookahead-hook!
+                (lambda (_f d p) (set! seen-drafted (fx+ seen-drafted d)) (set! seen-pid p)))
+              (let-values (((req _plen) (build-gen-req st "q4-hook-2" "abc" 8 #f #f #f #f #f #f #f "q4-e2e" 6 2 0 #f #f)))
+                (draft-provider-propose-frontier! st req 3 6 0 1 2)
+                (check seen-drafted => 2)
+                (check seen-pid => 'qwen4-e2e-probe)
+                (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 2)
+                (reset-server-runtime-profile!)
+                (draft-provider-propose-frontier! st req 3 6 0 1 2)
+                (check seen-drafted => 2)
+                (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 2))))
+          (begin
+            (unregister-external-draft-provider!)
+            (reset-server-runtime-profile!)
+            (shutdown-live-moe-strata-cache!)
+            (c-kont-radix-destroy radix)
+            (c-kont-batch-ctx-destroy bctx-pf)
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-engine-destroy eng)
+            (c-kont-arena-destroy a)
+            (c-kont-model-destroy m)
+            (c-kont-tok-destroy tok)))))
+
+    (test-case "3. Live Main-Engine qwen4_moe Q4_0/MXFP4 GGUF + 1L MTP (CPU & Live Apple Silicon Metal)"
+      (%with-fresh-tmp-dir "cpu"
+        (lambda (tmp-cpu)
+          (check (c-kont-verify-qwen4-moe-engine-submit-0ulp tmp-cpu "cpu") => 1)))
+      (when (> (c-kont-metal-generated-shader-digest "qwen4_moe") 0)
+        (check (c-kont-verify-qwen4-moe-full-metal-0ulp) => 1)
+        (%with-fresh-tmp-dir "metal"
+          (lambda (tmp-mtl)
+            (check (c-kont-verify-qwen4-moe-engine-submit-0ulp tmp-mtl "metal") => 1)))))
+
+    (test-case "4. Top-Level Reasoning/ascent-think <think> Stream, Deduction Hook & Zero server/ Imports"
+      ;; Confirm top-level Yuanxu Reasoning domain mount & strict zero-server/ import separation.
+      (check (.has? Reasoning ascent-think) => #t)
+      (for-each
+        (lambda (f) (when (file-exists? f) (check (%file-imports-server? f) => #f)))
+        '("reasoning/ascent-think/deduction.ss"
+          "reasoning/ascent-think/stream.ss"
+          "reasoning/ascent-think/objects.ss"
+          "reasoning/ascent-think/interface.ss"
+          "reasoning/ascent-think/types.ss"))
+      (let* ((nat-req "q4-e2e-natural-think")
+             (ded-req "q4-e2e-deduced-think")
+             (tok-pieces '#("<think>" " verifying " "fact(q4_step, routed_ok, true)" " </think>" " final answer"))
+             (decode-fn (lambda (tid) (vector-ref tok-pieces tid)))
+             (encode-fn (lambda (_txt) '#(901 902 903)))
+             (hook-events '())
+             (nat-spec (make-ascent-think-spec '() '() '() '((q4_step unresolved_goal true))))
+             (ded-spec (make-ascent-think-spec
+                         '()
+                         '((routed_ok ready_to_answer) (ready_to_answer goal_verified))
+                         '((routed_ok corrupted))
+                         '((q4_step goal_verified true)))))
+        (check (ascent-decide-from-receipts '(0 1 2 3) '((0 1)) '((1 2)) '(0)) => 'forced-yes)
+        (unwind-protect
+          (begin
+            (reset-ascent-think-coprocessor-metrics!)
+            (set-ascent-think-effect-dispatcher! try-perform!)
+            (install-live-ascent-think-coprocessor!)
+            ;; 4a. Natural `<think> ... </think> final answer` boundary state transitions.
+            (let ((st-nat (attach-req-ascent-think-stream! nat-req nat-spec #f)))
+              (check (ascent-think-stream-in-think? st-nat) => #f)
+              (check (ascent-think-stream-closed? st-nat) => #f)
+              (check (ascent-think-observe-live-token! nat-req 0 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-stream-in-think? st-nat) => #t)
+              (check (ascent-think-observe-live-token! nat-req 1 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-observe-live-token! nat-req 3 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-stream-in-think? st-nat) => #f)
+              (check (ascent-think-stream-closed? st-nat) => #t)
+              (check (ascent-think-observe-live-token! nat-req 4 decode-fn encode-fn) => 'closed))
+            ;; 4b. Structured deduction + SRFI-226 hook + forced `</think>` draft staging (max-w <= 6).
+            (let ((st-ded (attach-req-ascent-think-stream! ded-req ded-spec #f))
+                  (ht (make-effect-handler-table
+                        (cons 'ascent-subgoal-solved
+                              (make-tail-effect-handler
+                                (lambda (vd)
+                                  (set! hook-events
+                                    (cons (cons (ascent-think-verdict-action vd)
+                                                (ascent-think-verdict-conclusion-text vd))
+                                          hook-events))
+                                  vd)))))
+                  (sbuf (make-s32vector 6 0)))
+              (check (ascent-think-observe-live-token! ded-req 0 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-stream-in-think? st-ded) => #t)
+              (let ((r (with-effect-handlers ht
+                         (lambda () (ascent-think-observe-live-token! ded-req 2 decode-fn encode-fn)))))
+                (check (or (eq? r 'probe-dispatched) (eq? r 'short-circuit-think)) => #t))
+              (with-effect-handlers ht (lambda () (ascent-think-await-pending! ded-req encode-fn)))
+              (check (ascent-think-stream-closed? st-ded) => #t)
+              (check (ascent-think-stream-in-think? st-ded) => #f)
+              (check (ascent-think-stream-extracted-facts st-ded) => '((q4_step routed_ok true)))
+              (check (length hook-events) => 1)
+              (check (caar hook-events) => 'short-circuit-think)
+              (check (%str-contains? (cdar hook-events) "</think>") => #t)
+              (check (ascent-think-stage-forced-drafts! ded-req 6 sbuf) => 3)
+              (check (s32vector-ref sbuf 0) => 901)
+              (check (s32vector-ref sbuf 1) => 902)
+              (check (s32vector-ref sbuf 2) => 903)
+              (check (ascent-think-observe-live-token! ded-req 4 decode-fn encode-fn) => 'closed)
+              (check (hash-get (ascent-think-coprocessor-telemetry) "domain") => "reasoning/ascent-think")))
+          (begin
+            (detach-req-ascent-think-stream! nat-req)
+            (detach-req-ascent-think-stream! ded-req)
+            (shutdown-live-ascent-think-coprocessor!)
+            (set-ascent-think-effect-dispatcher! #f)))))))

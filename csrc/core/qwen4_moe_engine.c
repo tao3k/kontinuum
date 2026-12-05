@@ -20,19 +20,13 @@ static inline uint64_t q4_rng(uint64_t *st) {
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
     return z ^ (z >> 31);
 }
-static inline float q4_rsym(uint64_t *st, float sc) {
-    return (float)((2.0 * (double)(q4_rng(st) >> 11) * (1.0 / 9007199254740992.0) - 1.0) * (double)sc);
-}
+static inline float q4_rsym(uint64_t *st, float sc) { return (float)((2.0 * (double)(q4_rng(st) >> 11) * (1.0 / 9007199254740992.0) - 1.0) * (double)sc); }
 static inline uint16_t q4_f32_bf16(float f) { uint32_t u; memcpy(&u, &f, 4u); return (uint16_t)(u >> 16); }
 static inline float q4_sig(float x)  { return 1.0f / (1.0f + expf(-x)); }
 static inline float q4_silu(float x) { return x / (1.0f + expf(-x)); }
 static inline float q4_sp(float x)   { return (x > 20.0f) ? x : log1pf(expf(x)); }
-static inline float q4_dot(const float *a, const float *b, size_t n) {
-    float s = 0.0f; for (size_t i = 0u; i < n; ++i) s += a[i] * b[i]; return s;
-}
-static void q4_gemv(const float *W, const float *x, float *y, uint32_t rows, uint32_t cols) {
-    for (uint32_t r = 0u; r < rows; ++r) y[r] = q4_dot(W + (size_t)r * cols, x, cols);
-}
+static inline float q4_dot(const float *a, const float *b, size_t n) { float s = 0.0f; for (size_t i = 0u; i < n; ++i) s += a[i] * b[i]; return s; }
+static void q4_gemv(const float *W, const float *x, float *y, uint32_t rows, uint32_t cols) { for (uint32_t r = 0u; r < rows; ++r) y[r] = q4_dot(W + (size_t)r * cols, x, cols); }
 static void q4_matvec_slice(const kont_qwen4_accel_ops_t *ac, const float *f32_ptr, const kont_qwen4_quant_mat_t *qmat,
                             uint32_t row_off, const float *x, float *out, uint32_t N, uint32_t K) {
     if (ac && ac->quant_matvec_slice && ac->quant_matvec_slice(qmat, f32_ptr, row_off, x, out, N, K) == 1) return;
@@ -228,7 +222,7 @@ struct kont_qwen4_model {
 
 typedef struct {
     uint32_t refcnt, pos, max_seq_len, qsa_n_blocks; int64_t x_tm2, x_tm1;
-    size_t buf_floats, gdn_s_stride, gdn_c_stride, gdn_total, qsa_kv_stride, qsa_kb_stride, qsa_kt_stride;
+    size_t buf_floats, buf_alloc_bytes, gdn_s_stride, gdn_c_stride, gdn_total, qsa_kv_stride, qsa_kb_stride, qsa_kt_stride;
     float *buf; int32_t *tok_hist;
 } q4_sess_state_t;
 
@@ -263,9 +257,7 @@ static float *q4_take_lin(q4_bump_t *b, const char *pfx, const char *suf,
             }
             return NULL;
         }
-    } else if (qout && qout->data) {
-        return NULL;
-    }
+    } else if (qout && qout->data) return NULL;
     if (b->base) b->f32_linear_bytes += (uint64_t)rows * (uint64_t)cols * sizeof(float);
     return q4_take(b, pfx, suf, r, d0, d1, d2, sc, bias);
 }
@@ -359,9 +351,7 @@ int32_t kont_qwen4_model_ple_backing(const kont_qwen4_model_t *m, const uint16_t
     if (!m || !m->ple_bf16 || !out_bf16 || !out_rows) return 0;
     *out_bf16 = m->ple_bf16; *out_rows = m->ple_backing_rows; return 1;
 }
-void kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *m, const void *base, size_t bytes) {
-    if (m) { m->mmap_base = base; m->mmap_bytes = bytes; }
-}
+void kont_qwen4_model_set_mmap_backing(kont_qwen4_model_t *m, const void *base, size_t bytes) { if (m) { m->mmap_base = base; m->mmap_bytes = bytes; } }
 int32_t kont_qwen4_model_mmap_backing(const kont_qwen4_model_t *m, const void **out_base, size_t *out_bytes) {
     if (!m || !m->mmap_base || !m->mmap_bytes) return 0;
     if (out_base) *out_base = m->mmap_base; if (out_bytes) *out_bytes = m->mmap_bytes; return 1;
@@ -384,19 +374,16 @@ kont_qwen4_model_t *kont_qwen4_model_create_from_loader_ex(const kont_qwen4_conf
 kont_qwen4_model_t *kont_qwen4_model_create_from_loader(const kont_qwen4_config_t *cfg, kont_qwen4_weight_visit_fn fill_fn,
     void *ctx, const void *ple_mmap_base, uint64_t ple_mmap_bytes, uint64_t ple_rows, uint64_t ple_hot_cap_bytes,
     int ple_mmap_fd, void *loader_owned, void (*loader_cleanup)(void *)) {
-    return kont_qwen4_model_create_from_loader_ex(cfg, fill_fn, NULL, ctx, ple_mmap_base, ple_mmap_bytes,
-                                                  ple_rows, ple_hot_cap_bytes, ple_mmap_fd, loader_owned, loader_cleanup);
+    return kont_qwen4_model_create_from_loader_ex(cfg, fill_fn, NULL, ctx, ple_mmap_base, ple_mmap_bytes, ple_rows, ple_hot_cap_bytes, ple_mmap_fd, loader_owned, loader_cleanup);
 }
-void kont_qwen4_model_quant_stats(const kont_qwen4_model_t *m, uint32_t *out_quant_tensors,
-                                  uint64_t *out_quant_bytes, uint64_t *out_f32_linear_bytes) {
+void kont_qwen4_model_quant_stats(const kont_qwen4_model_t *m, uint32_t *out_quant_tensors, uint64_t *out_quant_bytes, uint64_t *out_f32_linear_bytes) {
     if (out_quant_tensors) *out_quant_tensors = m ? m->quant_tensors : 0u;
     if (out_quant_bytes) *out_quant_bytes = m ? m->quant_resident_bytes : 0ULL;
     if (out_f32_linear_bytes) *out_f32_linear_bytes = m ? m->f32_linear_bytes : 0ULL;
 }
 int32_t kont_qwen4_model_embed_row_f32(const kont_qwen4_model_t *m, int32_t token_id, float *out_H) {
     if (!m || !out_H || token_id < 0 || (uint32_t)token_id >= m->cfg.vocab_size) return 0;
-    q4_dequant_row(m->embed_tokens, &m->q_embed_tokens, (uint32_t)token_id, out_H, m->cfg.hidden_dim);
-    return 1;
+    q4_dequant_row(m->embed_tokens, &m->q_embed_tokens, (uint32_t)token_id, out_H, m->cfg.hidden_dim); return 1;
 }
 void kont_qwen4_model_destroy(kont_qwen4_model_t *m) {
     if (!m) return;
@@ -414,7 +401,8 @@ static int sess_detach(kont_qwen4_session_t *s) {
     if (s->st->refcnt == 1u) return 1;
     q4_sess_state_t *ns = (q4_sess_state_t *)malloc(sizeof(*ns)); if (!ns) return 0;
     *ns = *s->st; ns->refcnt = 1u;
-    ns->buf = (float *)malloc(ns->buf_floats * sizeof(float)); ns->tok_hist = (int32_t *)malloc((size_t)ns->max_seq_len * sizeof(int32_t));
+    ns->buf = (float *)kont_qwen4_alloc_page_aligned((ns->buf_floats ? ns->buf_floats : 1u) * sizeof(float), &ns->buf_alloc_bytes);
+    ns->tok_hist = (int32_t *)malloc((size_t)ns->max_seq_len * sizeof(int32_t));
     if (!ns->buf || !ns->tok_hist) { free(ns->buf); free(ns->tok_hist); free(ns); return 0; }
     memcpy(ns->buf, s->st->buf, ns->buf_floats * sizeof(float)); memcpy(ns->tok_hist, s->st->tok_hist, (size_t)ns->max_seq_len * sizeof(int32_t));
     sess_rel(s->st); s->st = ns; return 1;
@@ -434,7 +422,7 @@ kont_qwen4_session_t *kont_qwen4_session_create(const kont_qwen4_model_t *m, uin
     st->qsa_kb_stride = (size_t)(max_seq_len / KONT_QWEN4_QSA_COMPRESS_RATIO + 1u) * c->qsa_idx_dim;
     st->qsa_kt_stride = (size_t)max_seq_len * c->qsa_idx_dim;
     st->buf_floats = st->gdn_total + (size_t)m->n_qsa_layers * (2u * st->qsa_kv_stride + st->qsa_kb_stride + st->qsa_kt_stride);
-    st->buf = (float *)calloc(st->buf_floats ? st->buf_floats : 1u, sizeof(float));
+    st->buf = (float *)kont_qwen4_alloc_page_aligned((st->buf_floats ? st->buf_floats : 1u) * sizeof(float), &st->buf_alloc_bytes);
     st->tok_hist = (int32_t *)calloc(max_seq_len, sizeof(int32_t));
     if (!st->buf || !st->tok_hist) { free(st->buf); free(st->tok_hist); free(st); free(s); return NULL; }
     s->model = m; s->st = st; return s;
@@ -460,11 +448,14 @@ int32_t kont_qwen4_session_rewind_pos(kont_qwen4_session_t *sess, uint32_t p_min
         memset(st->buf + st->gdn_total + (size_t)qi * qo + 2u * st->qsa_kv_stride + (size_t)keep * m->cfg.qsa_idx_dim, 0, (max_b - keep) * m->cfg.qsa_idx_dim * sizeof(float));
     st->pos = p_min; st->qsa_n_blocks = keep;
     st->x_tm1 = (p_min >= 1u) ? (int64_t)st->tok_hist[p_min - 1u] : m->cfg.eos_id;
-    st->x_tm2 = (p_min >= 2u) ? (int64_t)st->tok_hist[p_min - 2u] : m->cfg.eos_id;
-    return 1;
+    st->x_tm2 = (p_min >= 2u) ? (int64_t)st->tok_hist[p_min - 2u] : m->cfg.eos_id; return 1;
 }
 uint32_t kont_qwen4_session_pos(const kont_qwen4_session_t *s)        { return (s && s->st) ? s->st->pos : 0u; }
 uint32_t kont_qwen4_session_qsa_blocks(const kont_qwen4_session_t *s) { return (s && s->st) ? s->st->qsa_n_blocks : 0u; }
+int32_t kont_qwen4_session_state_backing(const kont_qwen4_session_t *s, void **out_base, size_t *out_bytes) {
+    if (!s || !s->st || !s->st->buf || !s->st->buf_alloc_bytes) return 0;
+    if (out_base) *out_base = s->st->buf; if (out_bytes) *out_bytes = s->st->buf_alloc_bytes; return 1;
+}
 
 /* ---- 4. Core Layer Kernels (GDN, QSA, Sparse MoE, PLE) ---- */
 
@@ -662,6 +653,17 @@ static int q4_hc_post(const kont_qwen4_accel_ops_t *ac, float *h4, const float *
 }
 static int run_layer_hc(const kont_qwen4_config_t *c, const q4_layer_t *L, const kont_qwen4_accel_ops_t *ac,
                         float *p0, float *p1, float *p2, float *p3, uint32_t pos, float *h4, float *xH, float *yH) {
+    if (!L->is_qsa && ac && ac->gdn_moe_full_layer) {
+        const kont_qwen4_hc_desc_t ahc = { L->attn_hc.hc_norm, L->attn_hc.w_down, L->attn_hc.w_up, L->attn_hc.w_inject };
+        const kont_qwen4_hc_desc_t mhc = { L->mlp_hc.hc_norm, L->mlp_hc.w_down, L->mlp_hc.w_up, L->mlp_hc.w_inject };
+        const kont_qwen4_gdn_desc_t gd = { &L->q_qkv_proj, &L->q_z_proj, &L->q_a_proj, &L->q_b_proj, &L->q_o_proj,
+            L->qkv_proj, L->z_proj, L->a_proj, L->b_proj, L->o_proj, L->conv_w, L->A_log, L->dt_bias, L->linear_norm_w,
+            c->hidden_dim, c->gdn_n_k_heads, c->gdn_n_v_heads, c->gdn_head_dim, c->gdn_conv_kernel, c->rms_eps };
+        const kont_qwen4_moe_desc_t md = { &L->q_router, &L->q_w_gate, &L->q_w_up, &L->q_w_down, &L->q_sh_gate, &L->q_sh_up, &L->q_sh_down,
+            L->router, L->w_gate, L->w_up, L->w_down, L->sh_gate_scalar, L->sh_gate, L->sh_up, L->sh_down,
+            c->hidden_dim, c->n_routed_experts, c->n_experts_per_tok, c->moe_ffn_dim, c->shared_ffn_dim };
+        if (ac->gdn_moe_full_layer(&ahc, &gd, &mhc, &md, p0, p1, h4, c->hidden_dim, c->hc_lowrank, c->rms_eps) == 1) return 1;
+    }
     float a[KONT_QWEN4_HC_COUNT];
     if (!q4_hc_pre(ac, h4, &L->attn_hc, c, xH, a)) return 0;
     if (!(L->is_qsa ? run_qsa(c, L, ac, p0, p1, p2, p3, pos, xH, yH) : run_gdn(c, L, ac, p0, p1, xH, yH))) return 0;
@@ -680,6 +682,7 @@ int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *m, kont_qwen4_sess
     const size_t ple_in = (c->ple_layer_id >= 0) ? ((size_t)KONT_QWEN4_PLE_TOTAL_HEADS * c->ple_head_dim) : 0u;
     float *work = (float *)malloc(((size_t)CH + 3u * H + ple_in + (out_logits_V ? 0u : (size_t)V)) * sizeof(float));
     if (!work) return -1;
+    if (accel && accel->bind_session_state) accel->bind_session_state(st->buf, st->buf_alloc_bytes);
     float *h4 = work, *xH = h4 + CH, *yH = xH + H, *hid = yH + H, *pbuf = hid + H, *logits = out_logits_V ? out_logits_V : (pbuf + ple_in);
     q4_dequant_row(m->embed_tokens, &m->q_embed_tokens, (uint32_t)token_id, h4, H);
     for (uint32_t s = 1u; s < KONT_QWEN4_HC_COUNT; ++s) memcpy(h4 + (size_t)s * H, h4, (size_t)H * sizeof(float));
@@ -710,16 +713,13 @@ int32_t kont_qwen4_forward_step_accel_f32(kont_qwen4_model_t *m, kont_qwen4_sess
     if (ok && q4_hc_pre(accel, h4, &m->final_hc, c, hid, NULL)) {
         if (out_hidden_H) memcpy(out_hidden_H, hid, (size_t)H * sizeof(float));
         q4_matvec_slice(accel, m->lm_head, &m->q_lm_head, 0u, hid, logits, V, H); nt = q4_argmax(logits, V);
-        st->tok_hist[st->pos] = token_id;
-        st->x_tm2 = st->x_tm1; st->x_tm1 = (int64_t)token_id; st->pos++;
-        st->qsa_n_blocks = st->pos / KONT_QWEN4_QSA_COMPRESS_RATIO;
+        st->tok_hist[st->pos] = token_id; st->x_tm2 = st->x_tm1; st->x_tm1 = (int64_t)token_id;
+        st->pos++; st->qsa_n_blocks = st->pos / KONT_QWEN4_QSA_COMPRESS_RATIO;
     }
+    if (accel && accel->bind_session_state) accel->bind_session_state(NULL, 0u);
     free(work); return nt;
 }
-int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *sess, int32_t token_id,
-                                    float *out_hidden_H, float *out_logits_V) {
-    return kont_qwen4_forward_step_accel_f32(m, sess, token_id, NULL, out_hidden_H, out_logits_V);
-}
+int32_t kont_qwen4_forward_step_f32(kont_qwen4_model_t *m, kont_qwen4_session_t *sess, int32_t token_id, float *out_hidden_H, float *out_logits_V) { return kont_qwen4_forward_step_accel_f32(m, sess, token_id, NULL, out_hidden_H, out_logits_V); }
 
 int32_t kont_qwen4_forward_batch_f32(kont_qwen4_model_t *m, kont_qwen4_session_t **sessions, const int32_t *tokens,
                                      uint32_t B, float *out_hidden_BxH, float *out_logits_BxV) {

@@ -253,6 +253,7 @@ kont_metal_qwen4_ext_t *kont_metal_qwen4_ext_create(id<MTLDevice> dev, kont_qwen
 void kont_metal_qwen4_ext_destroy(kont_metal_qwen4_ext_t *ext) {
     if (!ext) return;
     @autoreleasepool {
+        kont_metal_qwen4_sess_bind_buf(ext, NULL, 0u);
         kont_metal_qwen4_layer_destroy(ext); kont_metal_qwen4_quant_destroy(ext);
         if (ext->w_bufs) {
             for (uint32_t i = 0u; i < ext->w_buf_count; ++i) ext->w_bufs[i] = nil;
@@ -478,22 +479,15 @@ static int32_t qwen4_metal_ple_gather_cb(const uint16_t *table_bf16, uint64_t n_
     return 1;
 }
 
-static int32_t qwen4_metal_quant_matvec_cb(const kont_qwen4_quant_mat_t *qmat, const float *f32_w,
-                                           uint32_t row_off, const float *x, float *out,
-                                           uint32_t N, uint32_t K) {
+static int32_t qwen4_metal_quant_matvec_cb(const kont_qwen4_quant_mat_t *qmat, const float *f32_w, uint32_t row_off,
+                                           const float *x, float *out, uint32_t N, uint32_t K) {
     return kont_metal_qwen4_quant_matvec_exec(t_active_q4_ext, qmat, f32_w, row_off, x, out, N, K);
 }
-
-static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *q_gate, const float *f_gate,
-                                         const kont_qwen4_quant_mat_t *q_up, const float *f_up,
-                                         const kont_qwen4_quant_mat_t *q_down, const float *f_down,
-                                         const float *x_H, const uint32_t *top_ids, const float *top_w,
-                                         uint32_t E, uint32_t top_k, uint32_t H, uint32_t F_e,
-                                         float *out_H) {
-    return kont_metal_qwen4_moe_routed_exec(t_active_q4_ext, q_gate, f_gate, q_up, f_up,
-                                            q_down, f_down, x_H, top_ids, top_w, E, top_k, H, F_e, out_H);
+static int32_t qwen4_metal_moe_routed_cb(const kont_qwen4_quant_mat_t *qg, const float *fg, const kont_qwen4_quant_mat_t *qu,
+                                         const float *fu, const kont_qwen4_quant_mat_t *qd, const float *fd, const float *x,
+                                         const uint32_t *ids, const float *w, uint32_t E, uint32_t k, uint32_t H, uint32_t F, float *o) {
+    return kont_metal_qwen4_moe_routed_exec(t_active_q4_ext, qg, fg, qu, fu, qd, fd, x, ids, w, E, k, H, F, o);
 }
-
 static int32_t qwen4_metal_gdn_layer_cb(const kont_qwen4_gdn_desc_t *d, float *S, float *c, const float *x, float *o) {
     return kont_metal_qwen4_gdn_layer_exec(t_active_q4_ext, d, S, c, x, o);
 }
@@ -504,6 +498,14 @@ static int32_t qwen4_metal_qsa_attn_cb(const float *qg, const float *kc, const f
 }
 static int32_t qwen4_metal_moe_full_cb(const kont_qwen4_moe_desc_t *d, const float *x, float *o) {
     return kont_metal_qwen4_moe_full_exec(t_active_q4_ext, d, x, o);
+}
+static void qwen4_metal_bind_sess_cb(void *base, size_t bytes) {
+    kont_metal_qwen4_sess_bind_buf(t_active_q4_ext, base, bytes);
+}
+static int32_t qwen4_metal_gdn_moe_layer_cb(const kont_qwen4_hc_desc_t *ah, const kont_qwen4_gdn_desc_t *g,
+                                            const kont_qwen4_hc_desc_t *mh, const kont_qwen4_moe_desc_t *m,
+                                            float *S, float *c, float *h, uint32_t H, uint32_t lr, float eps) {
+    return kont_metal_qwen4_gdn_moe_full_layer_exec(t_active_q4_ext, ah, g, mh, m, S, c, h, H, lr, eps);
 }
 
 static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
@@ -518,6 +520,8 @@ static const kont_qwen4_accel_ops_t k_q4_metal_ops = {
     .gdn_layer_fused    = qwen4_metal_gdn_layer_cb,
     .qsa_sparse_attn    = qwen4_metal_qsa_attn_cb,
     .moe_full_fused     = qwen4_metal_moe_full_cb,
+    .bind_session_state = qwen4_metal_bind_sess_cb,
+    .gdn_moe_full_layer = qwen4_metal_gdn_moe_layer_cb,
 };
 
 int32_t kont_qwen4_forward_step_metal_f32(kont_qwen4_model_t *model, kont_qwen4_session_t *sess,
@@ -611,16 +615,10 @@ kont_exec_ticket_t kont_metal_qwen4_submit_slot(kont_metal_runtime_t *rt, kont_m
     }];
 
     kont_exec_plan_retain(plan);
-    slot->pinned_plan       = plan;
-    slot->cb                = cb;
-    slot->fence             = fence;
-    slot->batch_len         = (int32_t)B;
-    slot->compute_logits    = eff_logits;
-    slot->logits_batch      = (eff_logits == 2) ? B : 0u;
-    slot->looped_stage_mode = 0u;
-    slot->retiring          = 0;
-    slot->in_flight         = 1;
-    mc->submitted_epoch     = ticket.submit_epoch;
+    slot->pinned_plan = plan; slot->cb = cb; slot->fence = fence;
+    slot->batch_len = (int32_t)B; slot->compute_logits = eff_logits; slot->logits_batch = (eff_logits == 2) ? B : 0u;
+    slot->looped_stage_mode = 0u; slot->retiring = 0; slot->in_flight = 1;
+    mc->submitted_epoch = ticket.submit_epoch;
     if (eff_logits) mc->last_logits_slot = slot_id;
     [cb commit];
     return ticket;
@@ -773,19 +771,14 @@ int32_t kont_verify_qwen4_moe_full_metal_0ulp(void) {
         if (ok) {
             uint64_t allocs = 0ULL;
             kont_metal_qwen4_ext_stats(ext, NULL, &allocs, NULL);
-            if (allocs != 0ULL) {
-                fprintf(stderr, "[qwen4_metal_full] post-rewind allocs=%llu != 0\n", (unsigned long long)allocs);
-                ok = 0;
-            }
+            if (allocs != 0ULL) { fprintf(stderr, "[qwen4_metal_full] post-rewind allocs=%llu != 0\n", (unsigned long long)allocs); ok = 0; }
         }
-
         t_active_q4_ext = prev_ext;
-        kont_metal_qwen4_ext_destroy(ext);
-        kont_qwen4_session_destroy(sess_cpu);
-        kont_qwen4_session_destroy(sess_gpu1);
-        kont_qwen4_session_destroy(sess_gpu2);
+        kont_metal_qwen4_ext_destroy(ext); kont_qwen4_session_destroy(sess_cpu);
+        kont_qwen4_session_destroy(sess_gpu1); kont_qwen4_session_destroy(sess_gpu2);
         kont_qwen4_model_destroy(m);
         if (ok && !kont_metal_qwen4_verify_gguf_zerocopy_and_layer_fuse()) ok = 0;
+        if (ok && !kont_metal_qwen4_verify_sess_zerocopy_and_full_layer()) ok = 0;
         return ok ? 1 : 0;
     }
 }
