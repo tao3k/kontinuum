@@ -1,0 +1,155 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Policy-Blind SRFI-226 Algebraic-Effect Verifier & Epistemic Branch Judge
+;;; for Policy-Bound DAG Merges (`server/delta-strata-dag-effects.ss`,
+;;; ADR-0066 x ADR-0099 x REQ-IDWR-47..48).
+;;;
+;;; Strictly ZERO new C / Metal / CUDA lines; ZERO edits to `server/delimited-control/`.
+;;; Decouples verification & epistemic winner scoring from timeline mutation via
+;;; two composable SRFI-226 algebraic effects:
+;;;   1. `'dag/verify-branch`      `(list branch-id tip-cut meta)` -> `#t | #f`
+;;;      Failed branches are pruned; if ALL candidates fail, fails closed with
+;;;      `(values #f 422 'all-branches-failed-verification)` (zero unverified merge!).
+;;;   2. `'dag/judge-merge-winner` `(list left-id left-cut right-id right-cut meta)`
+;;;      Mirrors `EpistemicBranchJudge.` `[0, 1000]` milli-confidence & adaptive
+;;;      `prune-threshold-milli`: when `confidence_milli < prune_threshold_milli`,
+;;;      fires 1-shot `abort-effect-k!` returning `'pruned-low-confidence` BEFORE
+;;;      touching `PolicyBoundTimelineProto.`!
+
+(import :clan/poo/object
+        :tao3k/kontinuum/server/effect-handlers)
+
+(export make-branch-verifier-handler
+        make-epistemic-merge-judge-handler
+        execute-judged-dag-merge!)
+
+;; Algebraic effect handler for `'dag/verify-branch`.
+;; `verify-fn`: `(lambda (branch-id tip-cut meta) -> boolean)`.
+(def (make-branch-verifier-handler verify-fn
+                                   verified-box: (ver-b #f)
+                                   pruned-box: (prn-b #f))
+  (cons 'dag/verify-branch
+        (lambda (payload ek)
+          (let* ((bid  (list-ref payload 0))
+                 (tip  (list-ref payload 1))
+                 (meta (list-ref payload 2))
+                 (ok?  (and (procedure? verify-fn) (if (verify-fn bid tip meta) #t #f))))
+            (if ok?
+              (when (box? ver-b) (set-box! ver-b (+ (unbox ver-b) 1)))
+              (when (box? prn-b) (set-box! prn-b (+ (unbox prn-b) 1))))
+            (resume-effect-k! ek ok?)))))
+
+;; Algebraic effect handler for `'dag/judge-merge-winner`.
+;; Mirrors `EpistemicBranchJudge.` (`REQ-IDWR-47`):
+;;   `score-fn`: `(lambda (branch-id tip-cut meta) -> integer in [0, 1000])`.
+;; Tie-breaking is deterministic (`left-score >= right-score` -> `'left`).
+;; When `winner-conf < prune-threshold-milli`, aborts via 1-shot `abort-effect-k!`,
+;; returning a structured abort hash with zero timeline side-effects!
+(def (make-epistemic-merge-judge-handler score-fn
+                                         (prune-threshold-milli : :fixnum := 650)
+                                         pruned-abort-box: (ab-b #f))
+  (cons 'dag/judge-merge-winner
+        (lambda (payload ek)
+          (let* ((lid   (list-ref payload 0))
+                 (lcut  (list-ref payload 1))
+                 (rid   (list-ref payload 2))
+                 (rcut  (list-ref payload 3))
+                 (meta  (list-ref payload 4))
+                 (lsc   (max 0 (min 1000 (score-fn lid lcut meta))))
+                 (rsc   (max 0 (min 1000 (score-fn rid rcut meta))))
+                 (win   (if (>= lsc rsc) 'left 'right))
+                 (wconf (if (eq? win 'left) lsc rsc)))
+            (if (< wconf prune-threshold-milli)
+              (begin
+                (when (box? ab-b) (set-box! ab-b (+ (unbox ab-b) 1)))
+                (abort-effect-k! ek)
+                (hash ("ok"                    #f)
+                      ("status"                'pruned-low-confidence)
+                      ("code"                  422)
+                      ("left_score_milli"      lsc)
+                      ("right_score_milli"     rsc)
+                      ("winner_conf_milli"     wconf)
+                      ("prune_threshold_milli" prune-threshold-milli)))
+              (resume-effect-k!
+                ek
+                (hash ("winner"                win)
+                      ("left_score_milli"      lsc)
+                      ("right_score_milli"     rsc)
+                      ("confidence_milli"      wconf)
+                      ("prune_threshold_milli" prune-threshold-milli))))))))
+
+;; Policy-blind SRFI-226 verifier-guided, judge-scored DAG merge.
+;; Must run inside `with-oopp-effect-policy` installing handlers for
+;; `'dag/verify-branch` and `'dag/judge-merge-winner`.
+;; Behavior:
+;;   - Verifies both `left-sid` and `right-sid` tips via `'dag/verify-branch`.
+;;   - Both fail  -> fail-closed hash `("ok" #f) ("code" 422) ("status" 'all-branches-failed-verification)`.
+;;   - One passes -> selects the verified survivor as winner (prunes failed branch's cursor,
+;;                   still enforces dual-parent C4 diamond policy merge when `require-both-verified?: #f`,
+;;                   or rejects `422 'branch-failed-verification` when `require-both-verified?: #t`!).
+;;   - Both pass  -> performs `'dag/judge-merge-winner` (may abort via 1-shot `abort-effect-k!`
+;;                   if `confidence_milli < prune_threshold_milli`), then calls
+;;                   `(.call tl .merge-branches! ... materialize?: mat?)`.
+(def (execute-judged-dag-merge! tl cp
+                                (target-sid : :string)
+                                (left-sid : :string)
+                                (right-sid : :string)
+                                (req-domain : :integer)
+                                meta: (meta (hash))
+                                target-kv-tier: (tkvt #f)
+                                allow-cross-policy?: (allow-cross? #f)
+                                materialize?: (mat? #t)
+                                require-both-verified?: (req-both? #f))
+  (let ((lh (.call tl .session-history left-sid))
+        (rh (.call tl .session-history right-sid)))
+    (if (not (and (pair? lh) (pair? rh)))
+      (hash ("ok" #f) ("code" 404) ("status" 'parent-session-not-found))
+      (let* ((lcut (car (reverse lh)))
+             (rcut (car (reverse rh)))
+             (lok? (if (perform! 'dag/verify-branch (list left-sid lcut meta)) #t #f))
+             (rok? (if (perform! 'dag/verify-branch (list right-sid rcut meta)) #t #f)))
+        (cond
+         ((and (not lok?) (not rok?))
+          (hash ("ok" #f)
+                ("code" 422)
+                ("status" 'all-branches-failed-verification)
+                ("left_verified" #f)
+                ("right_verified" #f)))
+         ((and req-both? (or (not lok?) (not rok?)))
+          (hash ("ok" #f)
+                ("code" 422)
+                ("status" 'branch-failed-verification)
+                ("left_verified" lok?)
+                ("right_verified" rok?)))
+         (else
+          (let* ((verdict
+                   (cond
+                    ((and lok? rok?)
+                     (perform! 'dag/judge-merge-winner (list left-sid lcut right-sid rcut meta)))
+                    (lok?
+                     (hash ("winner" 'left) ("confidence_milli" 1000) ("pruned_branch" right-sid)))
+                    (else
+                     (hash ("winner" 'right) ("confidence_milli" 1000) ("pruned_branch" left-sid)))))
+                 (win    (hash-get verdict "winner"))
+                 (w-sid  (if (eq? win 'left) left-sid right-sid))
+                 (w-cut  (if (eq? win 'left) lcut rcut))
+                 (w-cur  (hash-get w-cut "cursor_tok")))
+            (let-values (((mok? mcode mres)
+                          (.call tl .merge-branches!
+                                 target-sid left-sid right-sid req-domain cp
+                                 winner-cursor: w-cur
+                                 target-kv-tier: tkvt
+                                 allow-cross-policy?: allow-cross?
+                                 materialize?: mat?)))
+              (if (not mok?)
+                (hash ("ok" #f) ("code" mcode) ("status" 'merge-rejected) ("detail" mres)
+                      ("verdict" verdict) ("left_verified" lok?) ("right_verified" rok?))
+                (hash ("ok" #t) ("code" 200) ("status" 'merged)
+                      ("winner_branch" w-sid)
+                      ("winner_side" win)
+                      ("left_verified" lok?)
+                      ("right_verified" rok?)
+                      ("verdict" verdict)
+                      ("merge_node" mres)))))))))))

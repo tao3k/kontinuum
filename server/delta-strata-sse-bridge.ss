@@ -24,6 +24,7 @@
         :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
         :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
@@ -34,6 +35,7 @@
 (export make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
         make-fixed-kv-backend-handler
+        make-hysteresis-block-migration-handler
         compute-cached-rmsnorm-f32
         execute-unified-hybrid-oopp-wave/sse-guarded!
         execute-adapted-model-sparse-vocab!)
@@ -123,6 +125,74 @@
   (cons 'attention/select-kv-backend
         (lambda (_payload ek)
           (resume-effect-k! ek (list backend extra-delta-ids)))))
+
+(def (%count-hot-interior (btier : :u8vector) (nkv : :fixnum) (nb : :fixnum)
+                          (nsink : :fixnum) (nloc : :fixnum))
+  (let kh-lp ((kh 0) (cnt 0))
+    (if (fx>= kh nkv)
+      cnt
+      (let b-lp ((b 0) (c cnt))
+        (if (fx>= b nb)
+          (kh-lp (fx+ kh 1) c)
+          (let* ((anchor? (or (fx< b nsink) (fx>= (fx+ b nloc) nb)))
+                 (hot?    (fx= (u8vector-ref btier (fx+ (fx* kh nb) b)) +emmu-kv-tier-q8-hot+)))
+            (b-lp (fx+ b 1) (if (and (not anchor?) hot?) (fx+ c 1) c))))))))
+
+;; Algebraic effect handler for `'attention/migrate-block-tiers` (ADR-0066 x ADR-0104):
+;; Applies formally proved `decide-emmu-block-tier-migration` hysteresis rules
+;; (deadband, cooldown, hot-interior budget, RT-1 sink/local anchor immunity) and
+;; invokes real C11 Seqlock `(.call gov .migrate-block-tier! ...)` (`+4` seq commit!).
+;; Payload: `(list gov wave-domain probes)` where each probe is
+;; `(list kv-head blk attn-mass-bps elapsed-waves)`.
+(def (make-hysteresis-block-migration-handler (policy : emmu-tier-hysteresis-policy))
+  (cons 'attention/migrate-block-tiers
+        (lambda (payload ek)
+          (let* ((gov    (list-ref payload 0))
+                 (wdom   (list-ref payload 1))
+                 (probes (list-ref payload 2))
+                 (nkv    (.@ gov n-kv-heads))
+                 (nb     (.@ gov n-blocks))
+                 (nsink  (.@ gov n-sink))
+                 (nloc   (.@ gov n-local))
+                 (slab   (.call gov .active-slab))
+                 (btier  (and slab (hash-get slab "blk_tier_u8")))
+                 (prom   0) (offl 0) (noop 0) (rej 0))
+            (when (and (eq? (.call gov .active-tier) 'mixed-q4) (u8vector? btier))
+              (let ((hot-int (%count-hot-interior btier nkv nb nsink nloc)))
+                (for-each
+                  (lambda (pr)
+                    (let* ((kh   (list-ref pr 0))
+                           (blk  (list-ref pr 1))
+                           (mass (list-ref pr 2))
+                           (elap (list-ref pr 3)))
+                      (if (or (fx< kh 0) (fx>= kh nkv) (fx< blk 0) (fx>= blk nb))
+                        (set! noop (fx+ noop 1))
+                        (let* ((cur (u8vector-ref btier (fx+ (fx* kh nb) blk)))
+                               (act (decide-emmu-block-tier-migration
+                                      policy cur blk nb nsink nloc mass elap hot-int)))
+                          (cond
+                           ((eq? act 'promote-q8)
+                            (let-values (((ok? _r _s)
+                                          (.call gov .migrate-block-tier! kh blk wdom +emmu-kv-tier-q8-hot+)))
+                              (if ok?
+                                (begin (set! prom (fx+ prom 1)) (set! hot-int (fx+ hot-int 1)))
+                                (set! rej (fx+ rej 1)))))
+                           ((eq? act 'offload-q4)
+                            (let-values (((ok? _r _s)
+                                          (.call gov .migrate-block-tier! kh blk wdom +emmu-kv-tier-q4-warm+)))
+                              (if ok?
+                                (begin (set! offl (fx+ offl 1)) (set! hot-int (fxmax 0 (fx- hot-int 1))))
+                                (set! rej (fx+ rej 1)))))
+                           (else
+                            (set! noop (fx+ noop 1))))))))
+                  probes)))
+            (let ((sn (.call gov .telemetry-snapshot)))
+              (resume-effect-k!
+                ek
+                (hash ("promoted" prom) ("offloaded" offl) ("noop" noop) ("rejected" rej)
+                      ("hot_blocks"  (hash-get sn "hot_blocks"))
+                      ("warm_blocks" (hash-get sn "warm_blocks"))
+                      ("seqlock_migrations_total" (hash-get sn "seqlock_migrations_total")))))))))
 
 (def (%available-kv-backends cfg)
   (let ((gov (hash-get cfg "kv_slab_governor"))
@@ -350,6 +420,11 @@
       (when (pair? all-oids)
         (let ((ds (perform! 'resolve-delta-strata (list dtag all-oids))))
           (apply-composed-deltas-batch-f32! ds attn-q attn-out B-attn)))
+      (let ((mig-probes (hash-get cfg "block_migration_probes")))
+        (when (and gov (eq? (.call gov .active-tier) 'mixed-q4) (pair? mig-probes))
+          (let ((msum (perform! 'attention/migrate-block-tiers (list gov dtag mig-probes))))
+            (hash-put! epi-attn "block_migrations" msum)
+            (hash-put! trace "block_migrations" msum))))
       (hash-put! trace "super32_ran" #t)
       (hash-put! trace "attn_backend" backend)
       (hash-put! trace "attn_kv_bytes" (hash-get epi-attn "kv_bytes"))

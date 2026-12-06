@@ -19,11 +19,11 @@
 ;;;   - Atomic double-sealed `.tmp` + `rename-file` `:std/encoding/json` persistence;
 ;;;     1-byte file tamper is rejected fail-closed (`422`) without mutating live state.
 
-(import :std/encoding/json
-        :std/misc/ports
+(import :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/server/delta-strata-rest)
+        :tao3k/kontinuum/server/delta-strata-rest
+        :tao3k/kontinuum/server/delta-strata-dag-sealing)
 
 (export +policy-timeline-schema+
         compute-timeline-cut-seal
@@ -33,247 +33,10 @@
         make-policy-bound-timeline
         dispatch-policy-timeline-route)
 
-(def +policy-timeline-schema+ "kontinuum.policy-bound-timeline.v1")
-
-(def %tl-json-opts
-  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-
-(def (%tl-to-json obj) => :string
-  (let ((sp (open-output-string)))
-    (write-json sp obj)
-    (get-output-string sp)))
-
-(def (%tl-parse-json (s : :string))
-  (with-catch (lambda (_) #f)
-    (lambda ()
-      (let ((obj (read-json (open-input-string s) %tl-json-opts)))
-        (and (hash-table? obj) obj)))))
-
-(def (%tl-sort-strings (xs : :list)) => :list
-  (let lp ((rest xs) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? x (car ys)) (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
-
-(def (%hex64 (v : :integer)) => :string
-  (let* ((s (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
-
-;; Canonical deterministic string over all integrity-protected fields of one cut.
-(def (%canonical-cut-payload (e-sid : :string) (turn-idx : :integer) (cursor-tok : :integer)
-                             (model-spec : :string) (domain-tag : :integer)
-                             (kv-tier : :string) (policy-seal : :string)
-                             (idwr-seal : :integer) (prev-seal : :string)) => :string
-  (string-append
-    "cut-v1|" e-sid "|"
-    (number->string turn-idx) "|"
-    (number->string cursor-tok) "|"
-    model-spec "|"
-    (number->string domain-tag) "|"
-    kv-tier "|"
-    policy-seal "|"
-    (number->string idwr-seal) "|"
-    prev-seal))
-
-(def (compute-timeline-cut-seal (sid : :string) (turn-idx : :integer) (cursor-tok : :integer)
-                                (model-spec : :string) (domain-tag : :integer)
-                                (kv-tier : :string) (policy-seal : :string)
-                                (idwr-seal : :integer) (prev-seal : :string)) => :string
-  (%hex64 (fnv64-string (%canonical-cut-payload sid turn-idx cursor-tok model-spec
-                                                domain-tag kv-tier policy-seal
-                                                idwr-seal prev-seal))))
-
-(def (verify-timeline-cut-entry ent expected-prev-seal)
-  (and (hash-table? ent)
-       (let ((sid   (hash-get ent "session_id"))
-             (tidx  (hash-get ent "turn_idx"))
-             (ctok  (hash-get ent "cursor_tok"))
-             (mspec (hash-get ent "model_spec"))
-             (dtag  (hash-get ent "domain_tag"))
-             (kvt   (hash-get ent "kv_tier"))
-             (pseal (hash-get ent "policy_seal"))
-             (iseal (hash-get ent "idwr_cut_seal"))
-             (prev  (hash-get ent "prev_cut_seal"))
-             (cseal (hash-get ent "cut_fnv64_seal")))
-         (and (string? sid) (integer? tidx) (integer? ctok)
-              (string? mspec) (integer? dtag) (string? kvt)
-              (string? pseal) (integer? iseal) (string? prev) (string? cseal)
-              (or (not expected-prev-seal) (equal? prev expected-prev-seal))
-              (equal? cseal
-                      (compute-timeline-cut-seal sid tidx ctok mspec dtag kvt pseal iseal prev))))))
-
-(def (%verify-chain-oldest-first (cuts : :list))
-  (let lp ((xs cuts) (prev "genesis") (expect-idx 1))
-    (if (null? xs)
-      #t
-      (let ((e (car xs)))
-        (and (verify-timeline-cut-entry e prev)
-             (= (hash-get e "turn_idx") expect-idx)
-             (lp (cdr xs) (hash-get e "cut_fnv64_seal") (+ expect-idx 1)))))))
-
-;; C4 diamond LoRA bundle-seal deduplication for dual-parent DAG merges.
-;; Returns `(values #t merged-seals dedup-count total-norm-bps)` or
-;; `(values #f conflict-bundle-id left-digest right-digest)` on same-id digest mismatch!
-(def (dedupe-merge-bundle-seals (left-seals : :list) (right-seals : :list))
-  (let ((seen (make-hash-table)))
-    (let lp ((xs (append left-seals right-seals)) (acc '()) (dedups 0) (tnorm 0))
-      (if (null? xs)
-        (values #t (reverse acc) dedups tnorm)
-        (let* ((e   (car xs))
-               (bid (hash-get e "bundle_id"))
-               (dig (hash-get e "content_fnv64"))
-               (nb  (or (hash-get e "total_norm_bps") 0))
-               (old (hash-get seen bid)))
-          (cond
-           ((not old)
-            (hash-put! seen bid dig)
-            (lp (cdr xs) (cons e acc) dedups (+ tnorm nb)))
-           ((equal? old dig)
-            (lp (cdr xs) acc (+ dedups 1) tnorm))
-           (else
-            (values #f bid old dig))))))))
-
-(def (%compute-lca-turn (left-hist : :list) (right-hist : :list))
-  (let lp ((ls left-hist) (rs right-hist) (k 0))
-    (if (or (null? ls) (null? rs))
-      k
-      (if (equal? (hash-get (car ls) "cut_fnv64_seal")
-                  (hash-get (car rs) "cut_fnv64_seal"))
-        (lp (cdr ls) (cdr rs) (fx+ k 1))
-        k))))
-
-(def (%format-adapted-spec (base : :string) (bundle-seals : :list))
-  (if (null? bundle-seals)
-    base
-    (let ((ids (map (lambda (e) (hash-get e "bundle_id")) bundle-seals)))
-      (string-append base ":"
-                     (let lp ((xs (cdr ids)) (acc (car ids)))
-                       (if (null? xs) acc (lp (cdr xs) (string-append acc "+" (car xs)))))))))
-
-(def (%compute-fork-seal (src : :string) (dst : :string) (at-turn : :integer)
-                         (cut-seal : :string) (dtag : :integer)) => :string
-  (%hex64 (fnv64-string (string-append "fork-v1|" src "|" dst "|"
-                                       (number->string at-turn) "|" cut-seal "|"
-                                       (number->string dtag)))))
-
-(def (%verify-fork-edge fe)
-  (and (hash-table? fe)
-       (let ((src (hash-get fe "src_session"))
-             (dst (hash-get fe "dst_session"))
-             (at  (hash-get fe "at_turn"))
-             (cs  (hash-get fe "cut_fnv64_seal"))
-             (dt  (hash-get fe "domain_tag"))
-             (fs  (hash-get fe "fork_fnv64_seal")))
-         (and (string? src) (string? dst) (integer? at) (string? cs) (integer? dt) (string? fs)
-              (equal? fs (%compute-fork-seal src dst at cs dt))))))
-
-(def (%compute-merge-seal (tgt : :string) (lid : :string) (rid : :string)
-                          (lseal : :string) (rseal : :string) (lca : :integer)
-                          (dtag : :integer) (mspec : :string) (mpseal : :string)
-                          (adm : :string) (cur : :integer)) => :string
-  (%hex64 (fnv64-string
-            (string-append "merge-v1|" tgt "|" lid "|" rid "|" lseal "|" rseal "|"
-                           (number->string lca) "|" (number->string dtag) "|"
-                           mspec "|" mpseal "|" adm "|" (number->string cur)))))
-
-(def (%verify-merge-node mn)
-  (and (hash-table? mn)
-       (let ((tgt (hash-get mn "target_session"))
-             (lid (hash-get mn "left_session"))
-             (rid (hash-get mn "right_session"))
-             (ls  (hash-get mn "left_parent_seal"))
-             (rs  (hash-get mn "right_parent_seal"))
-             (lca (hash-get mn "lca_turn"))
-             (dt  (hash-get mn "domain_tag"))
-             (ms  (hash-get mn "merged_model_spec"))
-             (mp  (hash-get mn "merged_policy_seal"))
-             (adm (hash-get mn "admission"))
-             (cur (hash-get mn "winner_cursor"))
-             (mfs (hash-get mn "merge_fnv64_seal")))
-         (and (string? tgt) (string? lid) (string? rid) (string? ls) (string? rs)
-              (integer? lca) (integer? dt) (string? ms) (string? mp)
-              (string? adm) (integer? cur) (string? mfs)
-              (equal? mfs (%compute-merge-seal tgt lid rid ls rs lca dt ms mp adm cur))))))
-
-(def (%expected-merged-policy-seal (base : :string) (dtag : :integer) (bundle-seals : :list)) => :string
-  (%hex64
-    (fnv64-string
-      (apply string-append
-             (cons (string-append "pol-v1|" base "|" (number->string dtag))
-                   (map (lambda (e)
-                          (string-append ";" (hash-get e "bundle_id") "=" (hash-get e "content_fnv64")))
-                        bundle-seals))))))
-
-(def (%canonical-snapshot-payload sessions-ht (edges : :list)
-                                  (forks : :list := '()) (merges : :list := '()))
-  (let* ((sids (%tl-sort-strings (hash-keys sessions-ht)))
-         (sparts
-           (map (lambda (sid)
-                  (let ((cuts (or (hash-get sessions-ht sid) '())))
-                    (apply string-append
-                           (cons (string-append "S:" sid "=")
-                                 (map (lambda (e)
-                                        (string-append (or (hash-get e "cut_fnv64_seal") "") ","))
-                                      cuts)))))
-                sids))
-         (eparts
-           (map (lambda (ed)
-                  (string-append
-                    "E:" (or (hash-get ed "session_id") "") "|"
-                    (number->string (or (hash-get ed "turn_idx") 0)) "|"
-                    (or (hash-get ed "from_policy_seal") "") "|"
-                    (or (hash-get ed "to_policy_seal") "") "|"
-                    (or (hash-get ed "from_model") "") "|"
-                    (or (hash-get ed "to_model") "") "|"
-                    (or (hash-get ed "edge_fnv64_seal") "") ";"))
-                edges))
-         (fparts
-           (if (null? forks)
-             '()
-             (cons "|F:"
-                   (map (lambda (fe)
-                          (string-append (or (hash-get fe "fork_fnv64_seal") "") ";"))
-                        forks))))
-         (mparts
-           (if (null? merges)
-             '()
-             (cons "|M:"
-                   (map (lambda (mn)
-                          (string-append (or (hash-get mn "merge_fnv64_seal") "") ";"))
-                        merges)))))
-    (apply string-append
-           (append (list +policy-timeline-schema+ "|") sparts (list "|") eparts fparts mparts))))
-
-(def (%compute-edge-seal (sid : :string) (tidx : :integer)
-                         (fp : :string) (tp : :string)
-                         (fm : :string) (tm : :string)) => :string
-  (%hex64 (fnv64-string (string-append "edge-v1|" sid "|" (number->string tidx) "|"
-                                       fp "|" tp "|" fm "|" tm))))
-
-(def (%verify-edge ed)
-  (and (hash-table? ed)
-       (let ((sid (hash-get ed "session_id"))
-             (ti  (hash-get ed "turn_idx"))
-             (fp  (hash-get ed "from_policy_seal"))
-             (tp  (hash-get ed "to_policy_seal"))
-             (fm  (hash-get ed "from_model"))
-             (tm  (hash-get ed "to_model"))
-             (es  (hash-get ed "edge_fnv64_seal")))
-         (and (string? sid) (integer? ti) (string? fp) (string? tp)
-              (string? fm) (string? tm) (string? es)
-              (equal? es (%compute-edge-seal sid ti fp tp fm tm))))))
-
-(def (%take-first (xs : :list) (k : :fixnum)) => :list
-  (let lp ((rest xs) (i 0) (acc '()))
-    (if (or (null? rest) (fx>= i k))
-      (reverse acc)
-      (lp (cdr rest) (fx+ i 1) (cons (car rest) acc)))))
+(def (%copy-cut-hash e)
+  (let ((cp-h (make-hash-table)))
+    (for-each (lambda (k) (hash-put! cp-h k (hash-get e k))) (hash-keys e))
+    cp-h))
 
 (def PolicyBoundTimelineProto.
   (.o (:: @ [])
@@ -343,10 +106,10 @@
                     (values #f 404 'session-not-found))
                    ((or (< target-turn 1) (> target-turn (length hist)))
                     (values #f 400 'invalid-target-turn))
-                   ((not (%verify-chain-oldest-first hist))
+                   ((not (verify-chain-oldest-first hist))
                     (values #f 422 'tampered-timeline-cut))
                    (else
-                    (let* ((kept       (%take-first hist target-turn))
+                    (let* ((kept       (tl-take-first hist target-turn))
                            (cut        (list-ref kept (- target-turn 1)))
                            (cut-dtag   (hash-get cut "domain_tag"))
                            (cut-model  (hash-get cut "model_spec"))
@@ -399,7 +162,7 @@
                                               ("expected_bundles"     (hash-get cut "bundle_seals"))
                                               ("live_bundles"         (hash-get fp "bundle_seals")))))
                                (else
-                                (let* ((eseal (%compute-edge-seal
+                                (let* ((eseal (compute-edge-seal
                                                 sid target-turn cut-pseal live-pseal cut-model live-model))
                                        (edge  (hash ("session_id"       sid)
                                                     ("turn_idx"         target-turn)
@@ -440,7 +203,7 @@
                     (values #f 404 'session-not-found))
                    ((or (< at-turn 1) (> at-turn (length src-hist)))
                     (values #f 400 'invalid-target-turn))
-                   ((not (%verify-chain-oldest-first src-hist))
+                   ((not (verify-chain-oldest-first src-hist))
                     (values #f 422 'tampered-timeline-cut))
                    (else
                     (let* ((pref (map (lambda (e)
@@ -449,13 +212,13 @@
                                           (for-each (lambda (k) (hash-put! cp-h k (hash-get e k)))
                                                     (hash-keys e))
                                           cp-h))
-                                      (%take-first src-hist at-turn)))
+                                      (tl-take-first src-hist at-turn)))
                            (tip  (list-ref pref (- at-turn 1)))
                            (dtag (hash-get tip "domain_tag")))
                       (if (not (= dtag req-domain))
                         (values #f 403 'cross-tenant-fork-denied)
                         (let* ((cseal (hash-get tip "cut_fnv64_seal"))
-                               (fseal (%compute-fork-seal src-sid new-sid at-turn cseal dtag))
+                               (fseal (compute-fork-seal src-sid new-sid at-turn cseal dtag))
                                (fedge (hash ("src_session"     src-sid)
                                             ("dst_session"     new-sid)
                                             ("at_turn"         at-turn)
@@ -475,7 +238,8 @@
                    (req-domain : :integer) cp
                    winner-cursor: (wcur #f)
                    target-kv-tier: (tkvt #f)
-                   allow-cross-policy?: (allow-cross? #f))
+                   allow-cross-policy?: (allow-cross? #f)
+                   materialize?: (mat? #f))
             (with-lock
               (lambda ()
                 (let ((lh (hash-get sessions-ht left-sid))
@@ -483,10 +247,12 @@
                   (cond
                    ((= (string-length target-sid) 0)
                     (values #f 400 'invalid-target-session))
+                   ((and mat? (hash-key? sessions-ht target-sid))
+                    (values #f 409 'target-session-already-exists))
                    ((not (and lh (pair? lh) rh (pair? rh)))
                     (values #f 404 'parent-session-not-found))
-                   ((or (not (%verify-chain-oldest-first lh))
-                        (not (%verify-chain-oldest-first rh)))
+                   ((or (not (verify-chain-oldest-first lh))
+                        (not (verify-chain-oldest-first rh)))
                     (values #f 422 'tampered-timeline-cut))
                    (else
                     (let* ((ltip (car (reverse lh)))
@@ -516,9 +282,9 @@
                                             (hash ("error"            "merged-norm-cap-exceeded")
                                                   ("merged_norm_bps"  tnorm-or-rd)
                                                   ("norm_cap_bps"     ncap)))
-                                    (let* ((mspec   (%format-adapted-spec lbase merged-or-bid))
-                                           (exp-ps  (%expected-merged-policy-seal lbase req-domain merged-or-bid))
-                                           (lca     (%compute-lca-turn lh rh))
+                                    (let* ((mspec   (format-adapted-spec lbase merged-or-bid))
+                                           (exp-ps  (expected-merged-policy-seal lbase req-domain merged-or-bid))
+                                           (lca     (compute-lca-turn lh rh))
                                            (lseal   (hash-get ltip "cut_fnv64_seal"))
                                            (rseal   (hash-get rtip "cut_fnv64_seal"))
                                            (cur-use (if (integer? wcur) wcur (hash-get ltip "cursor_tok")))
@@ -538,7 +304,7 @@
                                                           ("live_policy_seal"     (and fok (hash-get fp "policy_seal")))
                                                           ("lookup_code"          fcode)))
                                             (let* ((final-ps (if fok (hash-get fp "policy_seal") exp-ps))
-                                                   (mseal    (%compute-merge-seal
+                                                   (mseal    (compute-merge-seal
                                                                target-sid left-sid right-sid lseal rseal
                                                                lca req-domain mspec final-ps adm cur-use))
                                                    (mnode    (hash ("target_session"      target-sid)
@@ -557,7 +323,39 @@
                                                                    ("kv_tier"             kvt-use)
                                                                    ("winner_cursor"       cur-use)
                                                                    ("admission"           adm)
+                                                                   ("materialized"        (and mat? #t))
                                                                    ("merge_fnv64_seal"    mseal))))
+                                              (when mat?
+                                                ;; Materialize live continuable session `target-sid`:
+                                                ;; copy shared `1..lca` prefix verbatim + append Turn `lca + 1`.
+                                                (let* ((pref   (map %copy-cut-hash (tl-take-first lh lca)))
+                                                       (tidx   (+ lca 1))
+                                                       (prev   (if (> lca 0)
+                                                                 (hash-get (car (reverse pref)) "cut_fnv64_seal")
+                                                                 "genesis"))
+                                                       (miseal (fnv64-string mseal))
+                                                       (cseal  (compute-timeline-cut-seal
+                                                                 target-sid tidx cur-use mspec req-domain
+                                                                 kvt-use final-ps miseal prev))
+                                                       (mcut   (hash ("session_id"         target-sid)
+                                                                     ("turn_idx"           tidx)
+                                                                     ("cursor_tok"         cur-use)
+                                                                     ("model_spec"         mspec)
+                                                                     ("domain_tag"         req-domain)
+                                                                     ("kv_tier"            kvt-use)
+                                                                     ("policy_seal"        final-ps)
+                                                                     ("bundle_seals"       merged-or-bid)
+                                                                     ("registry_epoch"     (if fok (hash-get fp "epoch") (.call cp .current-epoch)))
+                                                                     ("active_bank"        (if fok (hash-get fp "active_bank") 0))
+                                                                     ("idwr_cut_seal"      miseal)
+                                                                     ("prev_cut_seal"      prev)
+                                                                     ("cut_fnv64_seal"     cseal)
+                                                                     ("merge_fnv64_seal"   mseal)
+                                                                     ("left_parent_seal"   lseal)
+                                                                     ("right_parent_seal"  rseal))))
+                                                  (hash-put! sessions-ht target-sid (append pref (list mcut)))
+                                                  (hash-put! mnode "materialized_turn" tidx)
+                                                  (hash-put! mnode "materialized_cut_seal" cseal)))
                                               (set-box! merges-b (append (unbox merges-b) (list mnode)))
                                               (values #t 200 mnode))))))))))))))))))))
         .save-disk!:
@@ -568,11 +366,11 @@
                 (let* ((edges  (unbox edges-b))
                        (forks  (unbox forks-b))
                        (merges (unbox merges-b))
-                       (outer  (%hex64 (fnv64-string
-                                         (%canonical-snapshot-payload sessions-ht edges forks merges))))
+                       (outer  (tl-hex64 (fnv64-string
+                                         (canonical-snapshot-payload sessions-ht edges forks merges))))
                        (smap   (let ((h (make-hash-table)))
                                  (for-each (lambda (k) (hash-put! h k (hash-get sessions-ht k)))
-                                           (%tl-sort-strings (hash-keys sessions-ht)))
+                                           (tl-sort-strings (hash-keys sessions-ht)))
                                  h))
                        (doc    (hash ("schema"           +policy-timeline-schema+)
                                      ("sessions"         smap)
@@ -582,7 +380,7 @@
                                      ("outer_fnv64_seal" outer)))
                        (tmp    (string-append out-path ".tmp")))
                   (call-with-output-file tmp
-                    (lambda (p) (display (%tl-to-json doc) p)))
+                    (lambda (p) (display (tl-to-json doc) p)))
                   (rename-file tmp out-path)
                   (values #t 200
                           (hash ("path"             out-path)
@@ -598,7 +396,7 @@
             (if (not (file-exists? in-path))
               (values #f 404 'snapshot-not-found)
               (let* ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string in-path))))
-                     (doc (and (string? raw) (%tl-parse-json raw))))
+                     (doc (and (string? raw) (tl-parse-json raw))))
                 (if (not doc)
                   (values #f 422 'corrupt-timeline-json)
                   (let ((sch    (hash-get doc "schema"))
@@ -619,22 +417,22 @@
                                  (if (null? ks) #t
                                    (let ((cs (hash-get smap (car ks))))
                                      (and (list? cs)
-                                          (%verify-chain-oldest-first cs)
+                                          (verify-chain-oldest-first cs)
                                           (lp (cdr ks)))))))
                              (edges-ok?
                                (let lp ((es edges))
                                  (if (null? es) #t
-                                   (and (%verify-edge (car es)) (lp (cdr es))))))
+                                   (and (verify-edge (car es)) (lp (cdr es))))))
                              (forks-ok?
                                (let lp ((fs forks))
                                  (if (null? fs) #t
-                                   (and (%verify-fork-edge (car fs)) (lp (cdr fs))))))
+                                   (and (verify-fork-edge (car fs)) (lp (cdr fs))))))
                              (merges-ok?
                                (let lp ((ms merges))
                                  (if (null? ms) #t
-                                   (and (%verify-merge-node (car ms)) (lp (cdr ms))))))
-                             (calc (%hex64 (fnv64-string
-                                             (%canonical-snapshot-payload smap edges forks merges)))))
+                                   (and (verify-merge-node (car ms)) (lp (cdr ms))))))
+                             (calc (tl-hex64 (fnv64-string
+                                             (canonical-snapshot-payload smap edges forks merges)))))
                         (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? (equal? outer calc)))
                           (values #f 422 'tampered-timeline-snapshot)
                           (with-lock
@@ -656,7 +454,7 @@
           (lambda ()
             (with-lock
               (lambda ()
-                (let ((sids (%tl-sort-strings (hash-keys sessions-ht))))
+                (let ((sids (tl-sort-strings (hash-keys sessions-ht))))
                   (hash ("schema"        +policy-timeline-schema+)
                         ("session_count" (length sids))
                         ("sessions"      (map (lambda (sid)
@@ -683,7 +481,7 @@
                   (hash-put! h (if ok? "result" "error")
                              (if (symbol? payload) (symbol->string payload) payload))
                   h))))
-    (values code "application/json" (%tl-to-json body))))
+    (values code "application/json" (tl-to-json body))))
 
 ;; Composable IoC HTTP router for `/v1/timelines/*` (attach via `extra-router:` on
 ;; `start-delta-strata-loopback-server!`). Returns `(values code ctype body)` or `#f`
@@ -693,7 +491,7 @@
    ((and (equal? method "GET") (equal? path "/v1/timelines"))
     (%tl-resp #t 200 (.call tl .summary)))
    ((and (equal? method "POST") (equal? path "/v1/timelines/record"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "session_id"))
                     (integer? (hash-get j "cursor_tok"))
                     (string? (hash-get j "model"))
@@ -710,7 +508,7 @@
                              idwr-cut-seal: (or (hash-get j "idwr_cut_seal") 0))))
           (%tl-resp ok? code res)))))
    ((and (equal? method "POST") (equal? path "/v1/timelines/rewind"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "session_id"))
                     (integer? (hash-get j "target_turn"))
                     (integer? (hash-get j "domain_tag"))))
@@ -726,7 +524,7 @@
                              allow-cross-policy?: (and (hash-get j "allow_cross_policy") #t))))
           (%tl-resp ok? code res)))))
    ((and (equal? method "POST") (equal? path "/v1/timelines/fork"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "src_session"))
                     (integer? (hash-get j "at_turn"))
                     (string? (hash-get j "dst_session"))
@@ -740,7 +538,7 @@
                              (hash-get j "domain_tag"))))
           (%tl-resp ok? code res)))))
    ((and (equal? method "POST") (equal? path "/v1/timelines/merge"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "target_session"))
                     (string? (hash-get j "left_session"))
                     (string? (hash-get j "right_session"))
@@ -755,16 +553,17 @@
                              cp
                              winner-cursor: (hash-get j "winner_cursor")
                              target-kv-tier: (hash-get j "target_kv_tier")
-                             allow-cross-policy?: (and (hash-get j "allow_cross_policy") #t))))
+                             allow-cross-policy?: (and (hash-get j "allow_cross_policy") #t)
+                             materialize?: (and (hash-get j "materialize") #t))))
           (%tl-resp ok? code res)))))
    ((and (equal? method "POST") (equal? path "/v1/timelines/save"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "path"))))
         (%tl-resp #f 400 'missing-path)
         (let-values (((ok? code res) (.call tl .save-disk! (hash-get j "path"))))
           (%tl-resp ok? code res)))))
    ((and (equal? method "POST") (equal? path "/v1/timelines/load"))
-    (let ((j (%tl-parse-json body)))
+    (let ((j (tl-parse-json body)))
       (if (not (and j (string? (hash-get j "path"))))
         (%tl-resp #f 400 'missing-path)
         (let-values (((ok? code res) (.call tl .load-disk! (hash-get j "path"))))

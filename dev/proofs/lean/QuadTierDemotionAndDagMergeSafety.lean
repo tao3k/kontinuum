@@ -19,7 +19,7 @@
     5. Immutable bundle weight-fingerprint cache soundness (1 hash compute per
        load/swap, `0` re-hashes across `N` policy queries).
 
-  14 theorems, zero `sorry`, zero extra axioms (`-DwarningAsError=true`).
+  15 theorem declarations, zero `sorry`, zero extra axioms (`-DwarningAsError=true`).
 -/
 
 namespace Kontinuum.QuadTierDemotionAndDagMergeSafety
