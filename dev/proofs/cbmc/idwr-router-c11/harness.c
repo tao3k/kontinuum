@@ -711,5 +711,28 @@ int main(void) {
         assert(kont_idwr_delimited_control_admitted(1u, 2u, 1u, 2u, 1u, 0u, 520u, 0u, 0u, 0u) == 0);
     }
 
+    /* 31. REQ-IDWR-31: Worker SIGKILL Crash-Resilient Continuation & Entropy-Pruned Search */
+    {
+        uint32_t r_ci = nondet_u32();
+        uint32_t r_cr = nondet_u32();
+        uint32_t r_ok = nondet_u32();
+        uint32_t r_be = nondet_u32();
+        uint32_t r_bp = nondet_u32();
+        uint32_t r_ts = nondet_u32();
+        uint32_t r_ab = nondet_u32();
+        uint32_t r_cg = nondet_u32();
+        uint32_t r_nf = nondet_u32();
+        if (kont_idwr_resilient_pruned_continuation_admitted(r_ci, r_cr, r_ok, r_be, r_bp, r_ts, r_ab, r_cg, r_nf)) {
+            assert(r_ci >= 1u && r_ci <= 8u && r_cr == r_ci && r_ok == 1u);
+            assert(r_be >= 3u && r_be <= 16u && r_bp >= 1u && r_bp < r_be && r_ts >= 4u);
+            assert(r_ab <= 1u && r_cg == 0u && r_nf == 0u);
+        }
+        assert(kont_idwr_resilient_pruned_continuation_admitted(1u, 1u, 1u, 3u, 1u, 12u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_resilient_pruned_continuation_admitted(2u, 2u, 1u, 5u, 2u, 24u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_resilient_pruned_continuation_admitted(1u, 0u, 0u, 3u, 1u, 12u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_resilient_pruned_continuation_admitted(1u, 1u, 1u, 3u, 3u, 36u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_resilient_pruned_continuation_admitted(1u, 1u, 1u, 3u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
+
     return 0;
 }

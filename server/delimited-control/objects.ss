@@ -1,0 +1,31 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Pure metadata publication for the `Server.delimited-control` Yuanxu module.
+;;; Intentionally free of True-SMP runtime imports so cold Yuanxu discovery and
+;;; `(.get Server delimited-control __std-make-spec)` stay fast across host & SMP Gerbil.
+(export module-name
+        module-runtime-plane
+        control-substrate
+        capabilities
+        library-roots
+        formal-requirements)
+
+(def module-name 'delimited-control)
+(def module-runtime-plane 'true-smp)
+(def control-substrate 'std-control-native-prompts)
+
+(def capabilities
+  '(oneshot-preemption-handoff
+    oneshot-zero-slab-tool-park
+    multishot-cross-model-fork
+    commit-barrier-enforcement
+    worker-sigkill-crash-recovery
+    entropy-gated-branch-pruning))
+
+(def library-roots
+  '("resilient-search"))
+
+(def formal-requirements
+  '("REQ-IDWR-30" "REQ-IDWR-31"))

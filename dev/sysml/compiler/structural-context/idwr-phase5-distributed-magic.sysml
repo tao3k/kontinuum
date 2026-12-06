@@ -311,6 +311,74 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-31'> CrashResilientContinuationAndEntropyPrunedSearchSoundness {
+        doc /* Delimited-continuation crash recovery and entropy-gated branch pruning MUST recover every injected Worker OS SIGKILL crash (workerCrashesRecovered == workerCrashesInjected >= 1) and resume the exact suspended continuation (continuationResumedOk == 1), explore 3..16 epistemic branches while pruning at least 1 low-confidence branch without pruning all branches (1 <= branchesPruned < branchesExplored) saving >= 4 full-depth Metal AMX token steps, while strictly preserving maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def ResilientPrunedContinuationContract {
+        attribute workerCrashesInjected : Integer;
+        attribute workerCrashesRecovered : Integer;
+        attribute continuationResumedOk : Integer;
+        attribute branchesExplored : Integer;
+        attribute branchesPruned : Integer;
+        attribute tokensSavedByPruning : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def ResilientPrunedContinuationAdmitted {
+        in c : ResilientPrunedContinuationContract;
+        return ok : Boolean =
+            c.workerCrashesInjected >= 1 and c.workerCrashesInjected <= 8 and
+            c.workerCrashesRecovered == c.workerCrashesInjected and
+            c.continuationResumedOk == 1 and
+            c.branchesExplored >= 3 and c.branchesExplored <= 16 and
+            c.branchesPruned >= 1 and c.branchesPruned < c.branchesExplored and
+            c.tokensSavedByPruning >= 4 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedCrashRecovery3WayPruned : ResilientPrunedContinuationContract {
+        attribute :>> workerCrashesInjected = 1; attribute :>> workerCrashesRecovered = 1;
+        attribute :>> continuationResumedOk = 1; attribute :>> branchesExplored = 3;
+        attribute :>> branchesPruned = 1; attribute :>> tokensSavedByPruning = 12;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiCrash5WayPruned : ResilientPrunedContinuationContract {
+        attribute :>> workerCrashesInjected = 2; attribute :>> workerCrashesRecovered = 2;
+        attribute :>> continuationResumedOk = 1; attribute :>> branchesExplored = 5;
+        attribute :>> branchesPruned = 2; attribute :>> tokensSavedByPruning = 24;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedResilientDropRecovery : ResilientPrunedContinuationContract {
+        attribute :>> workerCrashesInjected = 1;
+        attribute :>> workerCrashesRecovered = 0; // MUTANT_IDWR_RESILIENT_DROP_RECOVERY
+        attribute :>> continuationResumedOk = 0; attribute :>> branchesExplored = 3;
+        attribute :>> branchesPruned = 1; attribute :>> tokensSavedByPruning = 12;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPruneAllBranches : ResilientPrunedContinuationContract {
+        attribute :>> workerCrashesInjected = 1; attribute :>> workerCrashesRecovered = 1;
+        attribute :>> continuationResumedOk = 1; attribute :>> branchesExplored = 3;
+        attribute :>> branchesPruned = 3; // MUTANT_IDWR_PRUNE_ALL_OR_NONE
+        attribute :>> tokensSavedByPruning = 36; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPruneNoComputeSaved : ResilientPrunedContinuationContract {
+        attribute :>> workerCrashesInjected = 1; attribute :>> workerCrashesRecovered = 1;
+        attribute :>> continuationResumedOk = 1; attribute :>> branchesExplored = 3;
+        attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPruning = 0; // MUTANT_IDWR_PRUNE_NO_COMPUTE_SAVED
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -332,6 +400,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             DelimitedControlAdmitted(admittedDelimControlThreeWayFork) and
             not DelimitedControlAdmitted(rejectedDelimColoadOnFork) and
             not DelimitedControlAdmitted(rejectedDelimSkipToolPark) and
-            not DelimitedControlAdmitted(rejectedDelimBypassCommitBarrier);
+            not DelimitedControlAdmitted(rejectedDelimBypassCommitBarrier) and
+            ResilientPrunedContinuationAdmitted(admittedCrashRecovery3WayPruned) and
+            ResilientPrunedContinuationAdmitted(admittedMultiCrash5WayPruned) and
+            not ResilientPrunedContinuationAdmitted(rejectedResilientDropRecovery) and
+            not ResilientPrunedContinuationAdmitted(rejectedPruneAllBranches) and
+            not ResilientPrunedContinuationAdmitted(rejectedPruneNoComputeSaved);
     }
 }

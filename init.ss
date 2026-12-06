@@ -78,13 +78,20 @@
     :test-dir "./t"
     (paper)
 
-  ;; ── True-SMP Continuous-Batching HTTP/SSE Server Plane ──
-  :load-modules "."
+  ;; ── True-SMP Continuous-Batching HTTP/SSE & Delimited-Continuation Server Plane ──
+  ;; Domain-modularized under `./server` following the Yuanxu +feature architecture
+  ;; (`poo-flow/modules/sandbox` pattern) so every server capability is explicit,
+  ;; composable, and independently maintainable:
+  :load-modules "./server"
     mode: explicit
     mount: Server
     export: ServerSource
     :test-dir "./t"
-    (server)
+    (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune)
+    (idwr-mesh +sparse-pager +metal-amx +darwin-governor +epoch-burst)
+    (actor-protocol)
+    (scheduler-plane)
+    (kv-tiering-plane)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"

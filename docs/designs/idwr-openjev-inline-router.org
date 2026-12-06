@@ -496,15 +496,24 @@ stay within =staticSramBytes <= 16384= (16 KiB).
         - One-Shot Live Mid-Burst Darwin Preemption inside resumed stack: preempted at token =4=, shifted one-shot =k= to downshift =600 -> 256 MiB= (=522 MiB= reclaimed), completed =4 + 8 = 12/12= tokens at **`486 MiB` RSS**.
         - Unbypassable Commit Barrier (=with-idwr-commit-barrier=): structurally blocked speculative fork (=barrier_blocked = #t=).
       - Formal verification expanded to =REQ-IDWR-30= in [[file:../../dev/sysml/compiler/structural-context/idwr-phase5-distributed-magic.sysml::package KontinuumIdwrPhase5DistributedMagic][KontinuumIdwrPhase5DistributedMagic]] (=Audit() = true=, 8 admitted + 12 rejected witnesses) and CBMC 6.11 =--z3= (=75/75= adversarial negative mutants killed).
+    - Phase 34 Delimited-Continuation Amplification (=SIGKILL= Self-Healing + Entropy-Gated Branch Pruning) & Full Yuanxu =Server= Domain/+Feature Modularization ([[file:../../init.ss][init.ss]], [[file:../../server/delimited-control/resilient-search.ss][resilient-search.ss]], [[file:../../t/yanxu/Server/idwr-delimited-resilient-search-test.ss][idwr-delimited-resilient-search-test.ss]], =REQ-IDWR-31=):
+      - =init.ss= upgraded from coarse =:load-modules "." (server)= to explicit per-domain Yuanxu modules with composable =+feature= refinements (modeled on =poo-flow/modules/sandbox=):
+        - =Server.delimited-control= (=+preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune=, with formal =requires:= edges).
+        - =Server.idwr-mesh= (=+sparse-pager +metal-amx +darwin-governor +epoch-burst=).
+        - =Server.actor-protocol=, =Server.scheduler-plane=, and =Server.kv-tiering-plane=.
+      - Live Apple M2 Pro Benchmarks (=gxi -:p4=, =HARNESS-OK=, =nan=0=, Coordinator =203 MiB=, =delta = 0 MiB=, =0 MB= GPU):
+        - Real OS =SIGKILL= (=kill -9 75453=) Worker Crash Self-Healing: one-shot delimited continuation captured suspended stack, respawned fresh Worker OS PID (=75606=, =recovery_ms=8.45 s= including full =OpenJev-4B= Metal GPU cold boot), retried seamlessly, and resumed =(k recovered)= (=resumed_toks=8=, =resumed_ok=1=).
+        - Multi-Shot Promoted 3-Way Epistemic Tree Search with =abort-current-continuation= Pruning: low-confidence branch pruned after 4-token prefix probe saving =12= full-30L Metal AMX token steps; surviving =Gemma-4-26B= 30L ran =53.32 E2E tok/s= (=1,044 MiB=) and =Qwen4-35B= 40L + =16x= Cold =PLE= ran =50.61 E2E tok/s= (=798 MiB=) with =max_active_big == 1= throughout.
+      - Formal verification expanded to =REQ-IDWR-31= in [[file:../../dev/sysml/compiler/structural-context/idwr-phase5-distributed-magic.sysml::package KontinuumIdwrPhase5DistributedMagic][KontinuumIdwrPhase5DistributedMagic]] (=Audit() = true=, 10 admitted + 15 rejected witnesses) and CBMC 6.11 =--z3= (=78/78= adversarial negative mutants killed).
 * Formalized Systems Magic: Paradigm Shift vs Mainstream Inference Engines
-  Rather than ad-hoc hacks, Phases 1–33 establish five first-principles architectural laws that break mainstream monolithic LLM runtime dogma (=llama.cpp= / =vLLM= / =MLX=):
+  Rather than ad-hoc hacks, Phases 1–34 establish five first-principles architectural laws that break mainstream monolithic LLM runtime dogma (=llama.cpp= / =vLLM= / =MLX=):
   | Architectural Dimension | Mainstream Monolithic Engines | Kontinuum IDWR (Formalized Systems Magic) |
   |-------------------------+-------------------------------+-------------------------------------------|
   | Weight Residency | Static monolithic 14–30 GB resident blob | Demand-driven Strata Virtualization (=KIDX0002= + =F_NOCACHE= + =bytesNoCopy= + =mmap(MAP_ANON)/munmap= returning =99.6%= RAM in ms; =275 MiB= parked / =486 MiB= active 35B MoE!) |
-  | Control Flow & Agency | Flat imperative C++/Python state machines | Native =:std/control= Delimited Continuations (atomic one-shot tool-park/preemption + on-demand COW multi-shot cross-model fork + commit barriers) |
+  | Control Flow & Agency | Flat imperative C++/Python state machines | Native =:std/control= Delimited Continuations (=Server.delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune=, live =SIGKILL= self-healing & =abort= pruning) |
   | Control vs Execution Plane | Hardcoded C++/Python graph coupled to GPU | Reflexive Gerbil-POO (=:clan/poo/object=, Gambit =-p4=) steering 0-shader Metal 3 AMX across 0-MB-GPU Coordinator + preemptible hot-swap Workers |
   | Cold Expert Prefetch | Reactive blind miss stalls | Epistemic =OpenJev-4B= epoch-amortized lease (=1.69 ms/tok=) + =MarkovExpertTrajectoryPredictor.= (**=71.51 E2E tok/s=** 40L + =196 us= Cold =PLE= in =800 MiB=) |
-  | Safety & Desktop Coexistence | Informal heuristics / OOM risk | Single-source C11 = SysML v2 =-strict= = CBMC Z3 (=75/75= mutants killed) + live Darwin preemption & lossless continuation handoff (=active_big <= 1=) |
+  | Safety & Desktop Coexistence | Informal heuristics / OOM risk | Single-source C11 = SysML v2 =-strict= = CBMC Z3 (=78/78= mutants killed) + live Darwin preemption & lossless continuation handoff (=active_big <= 1=) |
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
   2. =just verify-docs= (0 contract failures, 0 dead links/anchors).

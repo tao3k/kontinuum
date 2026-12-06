@@ -516,6 +516,37 @@ static inline int32_t kont_idwr_delimited_control_admitted(uint32_t native_promp
     return 1;
 }
 
+static inline int32_t kont_idwr_resilient_pruned_continuation_admitted(
+    uint32_t worker_crashes_injected,
+    uint32_t worker_crashes_recovered,
+    uint32_t continuation_resumed_ok,
+    uint32_t branches_explored,
+    uint32_t branches_pruned,
+    uint32_t tokens_saved_by_pruning,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (worker_crashes_injected < 1u || worker_crashes_injected > 8u) return 0;
+#ifdef MUTANT_IDWR_RESILIENT_DROP_RECOVERY
+    (void)worker_crashes_recovered; (void)continuation_resumed_ok;
+#else
+    if (worker_crashes_recovered != worker_crashes_injected || continuation_resumed_ok != 1u) return 0;
+#endif
+    if (branches_explored < 3u || branches_explored > 16u) return 0;
+#ifdef MUTANT_IDWR_PRUNE_ALL_OR_NONE
+    (void)branches_pruned;
+#else
+    if (branches_pruned < 1u || branches_pruned >= branches_explored) return 0;
+#endif
+#ifdef MUTANT_IDWR_PRUNE_NO_COMPUTE_SAVED
+    (void)tokens_saved_by_pruning;
+#else
+    if (tokens_saved_by_pruning < 4u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

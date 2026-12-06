@@ -1,0 +1,200 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 34: Delimited-Continuation Amplification — Live SIGKILL Worker Crash
+;;; Self-Healing & Entropy-Gated Epistemic Tree Pruning (`REQ-IDWR-31`).
+;;;   First explicit feature module under `Server.delimited-control` (`init.ss`):
+;;;     1. `with-resilient-continuation-supervisor` / `idwr-eff-resilient-decode!`:
+;;;        When the Worker OS process dies unexpectedly (real `SIGKILL`), captures
+;;;        the exact suspended Scheme stack via native `:std/control` atomic one-shot
+;;;        delimited continuation, respawns a fresh Worker OS process from `KIDX0002`,
+;;;        retries the interrupted decode cleanly, and resumes `(k recovered-result)`!
+;;;     2. `with-pruned-epistemic-tree` / `idwr-eff-branch-choice!` / `idwr-eff-prune-branch!`:
+;;;        Promotes ONE captured continuation to COW multi-shot (`promote-one-shot-continuation!`)
+;;;        across N >= 3 branches while wrapping each branch in a per-branch abort prompt
+;;;        (`prune-tag`), allowing low-confidence branches to short-circuit via
+;;;        `abort-current-continuation` and save full-depth 30L/40L Metal AMX compute!
+
+(import :std/control
+        (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker
+        :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session
+        :tao3k/kontinuum/server/actor-protocol/idwr-delimited-control)
+
+(export
+  idwr-resilient-pruned-admitted?
+  ResilientSearchEngine.
+  make-resilient-search-engine
+  session-worker-pid
+  with-resilient-continuation-supervisor
+  idwr-eff-resilient-decode!
+  with-pruned-epistemic-tree
+  idwr-eff-branch-choice!
+  idwr-eff-prune-branch!
+  resilient-search-telemetry)
+
+(def (idwr-resilient-pruned-admitted? crashes-injected crashes-recovered resumed-ok
+                                      branches-explored branches-pruned tokens-saved
+                                      max-active-big coord-gpu total-nan)
+  (= 1 (c-kont-idwr-resilient-pruned-admitted
+         crashes-injected crashes-recovered resumed-ok
+         branches-explored branches-pruned tokens-saved
+         max-active-big coord-gpu total-nan)))
+
+(def (%now-ms)
+  (* 1000.0 (time->seconds (current-time))))
+
+(def (session-worker-pid sess)
+  (let ((p (unbox (.@ sess proc-box))))
+    (if p (process-pid p) 0)))
+
+(.def (ResilientSearchEngine. self [EpistemicEngine.])
+  engine-id:             'resilient-delimited-search-engine
+  role:                  'crash-resilient-pruned-search
+  plane:                 #f
+  recovery-tag:          #f
+  tree-tag:              #f
+  prune-tag:             #f
+  next-port-box:         #f
+  crashes-recovered-box: #f
+  recovery-ms-box:       #f
+  resumed-ok-box:        #f
+  branches-explored-box: #f
+  branches-pruned-box:   #f
+  tokens-saved-box:      #f)
+
+(def (make-resilient-search-engine p-plane (p-recovery-port-base 19450))
+  (.o (:: @ ResilientSearchEngine.)
+    plane:                 p-plane
+    recovery-tag:          (make-continuation-prompt-tag 'idwr-crash-recover)
+    tree-tag:              (make-continuation-prompt-tag 'idwr-pruned-tree)
+    prune-tag:             (make-continuation-prompt-tag 'idwr-branch-prune)
+    next-port-box:         (box p-recovery-port-base)
+    crashes-recovered-box: (box 0)
+    recovery-ms-box:       (box 0.0)
+    resumed-ok-box:        (box 0)
+    branches-explored-box: (box 0)
+    branches-pruned-box:   (box 0)
+    tokens-saved-box:      (box 0)))
+
+(def (%respawn-worker! engine)
+  (let* ((t0 (%now-ms))
+         (sess (.@ (.@ engine plane) session))
+         (old-proc (unbox (.@ sess proc-box)))
+         (new-port (unbox (.@ engine next-port-box))))
+    (set-box! (.@ engine next-port-box) (+ new-port 1))
+    ;; Reap dead OS worker cleanly without blocking
+    (when old-proc
+      (with-catch void (lambda () (process-status old-proc)))
+      (with-catch void (lambda () (close-port old-proc))))
+    (set-box! (.@ sess proc-box) #f)
+    (set-box! (.@ sess client-box) #f)
+    (session-open-worker! sess (car (command-line)) new-port)
+    (let ((dt (- (%now-ms) t0)))
+      (set-box! (.@ engine crashes-recovered-box)
+                (+ (unbox (.@ engine crashes-recovered-box)) 1))
+      (set-box! (.@ engine recovery-ms-box) dt)
+      dt)))
+
+(def (with-resilient-continuation-supervisor engine thunk)
+  (let ((rtag (.@ engine recovery-tag))
+        (plane (.@ engine plane)))
+    (letrec ((run-supervised
+               (lambda (th)
+                 (call-with-continuation-prompt
+                   (lambda () (with-idwr-control-plane plane th))
+                   rtag
+                   (lambda (eff)
+                     (let ((raw-k (car eff))
+                           (retry-fn (cadr eff)))
+                       (%respawn-worker! engine)
+                       (let ((recovered-val (with-idwr-control-plane plane retry-fn)))
+                         (set-box! (.@ engine resumed-ok-box) 1)
+                         (run-supervised (lambda () (raw-k recovered-val))))))))))
+      (run-supervised thunk))))
+
+(def (idwr-eff-resilient-decode! engine prompt-str task-kind target-tokens
+                                 (headroom-mb 6144) (mid-headroom-mb 0))
+  (let* ((plane (.@ engine plane))
+         (do-decode (lambda ()
+                      (idwr-eff-decode! plane prompt-str task-kind target-tokens
+                                        headroom-mb mid-headroom-mb))))
+    (let ((res (with-catch (lambda (_e) 'worker-dead) do-decode)))
+      (if (eq? res 'worker-dead)
+        ;; Shift via native atomic one-shot continuation to Crash-Recovery Handler!
+        (call-with-one-shot-composable-continuation
+          (lambda (raw-k)
+            (abort-current-continuation (.@ engine recovery-tag)
+                                        (list raw-k do-decode)))
+          (.@ engine recovery-tag))
+        res))))
+
+(def (with-pruned-epistemic-tree engine thunk)
+  ;; Multi-shot promoted delimited continuation tree search with per-branch abort pruning!
+  (let ((ttag (.@ engine tree-tag))
+        (ptag (.@ engine prune-tag))
+        (plane (.@ engine plane)))
+    (call-with-continuation-prompt
+      thunk
+      ttag
+      (lambda (eff)
+        (let ((raw-k (car eff))
+              (candidates (cadr eff)))
+          (promote-one-shot-continuation! raw-k)
+          (set-box! (.@ plane multishot-promoted-box) 1)
+          (map (lambda (cand)
+                 (set-box! (.@ engine branches-explored-box)
+                           (+ (unbox (.@ engine branches-explored-box)) 1))
+                 (let ((branch-res
+                         (call-with-continuation-prompt
+                           (lambda () (raw-k cand))
+                           ptag
+                           (lambda (prune-info)
+                             ;; Early-aborted branch: record saved compute, never run remaining layers!
+                             (let ((saved (car prune-info))
+                                   (reason (cadr prune-info)))
+                               (set-box! (.@ engine branches-pruned-box)
+                                         (+ (unbox (.@ engine branches-pruned-box)) 1))
+                               (set-box! (.@ engine tokens-saved-box)
+                                         (+ (unbox (.@ engine tokens-saved-box)) saved))
+                               `((pruned . #t)
+                                 (reason . ,reason)
+                                 (tokens-saved . ,saved)))))))
+                   (cons (car cand) branch-res)))
+               candidates))))))
+
+(def (idwr-eff-branch-choice! engine candidate-specs)
+  (call-with-one-shot-composable-continuation
+    (lambda (raw-k)
+      (abort-current-continuation (.@ engine tree-tag)
+                                  (list raw-k candidate-specs)))
+    (.@ engine tree-tag)))
+
+(def (idwr-eff-prune-branch! engine saved-tokens reason)
+  (abort-current-continuation (.@ engine prune-tag)
+                              (list saved-tokens reason)))
+
+(def (resilient-search-telemetry engine crashes-injected)
+  (let* ((plane (.@ engine plane))
+         (cr (unbox (.@ engine crashes-recovered-box)))
+         (rm (unbox (.@ engine recovery-ms-box)))
+         (ok (unbox (.@ engine resumed-ok-box)))
+         (be (unbox (.@ engine branches-explored-box)))
+         (bp (unbox (.@ engine branches-pruned-box)))
+         (ts (unbox (.@ engine tokens-saved-box)))
+         (ab (unbox (.@ plane max-active-big-box)))
+         (nan (unbox (.@ plane total-nan-box))))
+    `((crashes-injected  . ,crashes-injected)
+      (crashes-recovered . ,cr)
+      (recovery-ms       . ,rm)
+      (resumed-ok        . ,ok)
+      (branches-explored . ,be)
+      (branches-pruned   . ,bp)
+      (tokens-saved      . ,ts)
+      (max-active-big    . ,ab)
+      (total-nan-inf     . ,nan)
+      (req31-ok          . ,(idwr-resilient-pruned-admitted?
+                              crashes-injected cr ok be bp ts ab 0 nan)))))
