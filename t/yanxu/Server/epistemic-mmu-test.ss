@@ -23,7 +23,8 @@
         :tao3k/kontinuum/profiles/inference/openjev-4b
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy)
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame)
 
 (export epistemic-mmu-test)
 
@@ -396,4 +397,49 @@
               (check (< (abs (- (f32vector-ref dst (+ (* 14 he) 7))
                                 (f32vector-ref src (+ (* 14 he) 7)))) 1e-3) => #t)))
           (finally
-            (when (file-exists? cpath) (delete-file cpath))))))))))
+            (when (file-exists? cpath) (delete-file cpath)))))))
+
+    (test-case "REQ-EMMU-10/11: Columnar Super32 NEON Pruner & Canonical 6-Field 3-Repo Frame"
+      ;; 1. Super32 512-block (32K-tok) NEON vs Scalar bit-exact prune + tenant/DRed/sink/local guards
+      (let* ((nb 512) (d 128) (nt 16)
+             (dom-a (emmu-domain-from-kv-scope "tenant:alpha/s32"))
+             (dom-b (emmu-domain-from-kv-scope "tenant:beta/s32"))
+             (slab  (emmu-super32-create nb d))
+             (q     (make-f32vector d 0.25))
+             (hot-k (make-f32vector (* nt d) 0.5))
+             (cld-k (make-f32vector (* nt d) -0.4)))
+        (try
+          (do ((b 0 (+ b 1))) ((= b nb))
+            (let ((keys (if (= (modulo b 25) 0) hot-k cld-k))
+                  (dom  (if (= b 100) dom-b dom-a))
+                  (sv   (if (= b 200) 2 0))) ; block 100 foreign, block 200 DRed-dead
+              (emmu-super32-build-block! slab b keys nt dom sv)))
+          ;; Hot dot = 128 * 0.25 * 0.5 = 16.0; Cold dot = 128 * 0.25 * -0.4 = -12.8; thresh = 6.79
+          (let-values (((idx-n st-n) (emmu-super32-prune-neon slab q nb dom-a 4 32 6.79))
+                       ((idx-s st-s) (emmu-super32-prune-scalar slab q nb dom-a 4 32 6.79)))
+            (check st-n => st-s)
+            (check (emmu-super32-prune-stats-n-eligible st-n) => (- nb 2))
+            (check (emmu-super32-prune-stats-n-sink-or-local-kept st-n) => 36)
+            (check (> (emmu-super32-prune-stats-n-pruned st-n) 440) => #t)
+            (let ((nk (emmu-super32-prune-stats-n-kept st-n)))
+              ;; Verify NEON == Scalar bit-exact and neither block 100 nor 200 leaked
+              (do ((i 0 (+ i 1))) ((= i nk))
+                (let ((b (u32vector-ref idx-n i)))
+                  (check b => (u32vector-ref idx-s i))
+                  (check (not (= b 100)) => #t)
+                  (check (not (= b 200)) => #t)))))
+          (finally
+            (emmu-super32-close! slab))))
+      ;; 2. Canonical 6-Field 3-Repo Frame S-expr round-trip & fail-closed validation
+      (let* ((dom (emmu-domain-from-kv-scope "tenant:alpha/frame"))
+             (sp  (make-u8vector 32 #x11))
+             (dr  (make-u8vector 32 #x22))
+             (f   (make-emmu-interop-frame sp dr +emmu-role-scope-hdr+ '((0 . 64) (64 . 192)) 450000 dom))
+             (sx  (emmu-frame->sexp f))
+             (f2  (sexp->emmu-frame sx)))
+        (check (emmu-frame-valid? f) => #t)
+        (check f2 => f)
+        ;; Zero tenant, invalid role, and overlapping spans MUST fail closed!
+        (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 1 '((0 . 10)) 100 0)) => #f)
+        (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 9 '((0 . 10)) 100 dom)) => #f)
+        (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 1 '((0 . 50) (40 . 80)) 100 dom)) => #f))))))
