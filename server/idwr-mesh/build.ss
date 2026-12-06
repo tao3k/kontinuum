@@ -14,4 +14,5 @@
         "elastic-wavefront-moe"
         "spine-lda-wavefront"
         "ascent-spine-migration"
-        "depth-width-wavefront")))
+        "depth-width-wavefront"
+        "zerocopy-head-and-breath")))

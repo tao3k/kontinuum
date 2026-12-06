@@ -502,5 +502,23 @@ int main(void) {
         assert(kont_idwr_depth_width_wavefront_admitted(0u, 0u, 145u, 0u, 0u, 0u, 0u, 1u, 1u, 0u) == 0);
         assert(kont_idwr_depth_width_wavefront_admitted(0u, 0u, 145u, 16u, 1u, 24u, 5000u, 0u, 1u, 0u) == 0);
     }
+
+    /* 63. REQ-IDWR-63: Elastic Spine Breathing (2/L<->1/L<->0/L) + Zero-Copy Row Embd & Tiled LM-Head */
+    {
+        uint32_t b_as = nondet_u32(), b_cc = nondet_u32(), b_m2 = nondet_u32();
+        uint32_t b_m1 = nondet_u32(), b_m0 = nondet_u32(), b_mr = nondet_u32();
+        uint32_t b_ht = nondet_u32(), b_hp = nondet_u32(), b_ek = nondet_u32();
+        uint32_t b_ab = nondet_u32(), b_nf = nondet_u32();
+        if (kont_idwr_elastic_breath_and_head_admitted(b_as, b_cc, b_m2, b_m1, b_m0, b_mr, b_ht, b_hp, b_ek, b_ab, b_nf)) {
+            assert(b_as == 0u && b_cc == 0u);
+            assert(b_m2 >= 1u && b_m2 <= 320u && b_m1 < b_m2 && b_m0 < b_m1 && b_m0 <= 48u && b_mr <= b_m2 + 8u);
+            assert(b_ht >= 1u && b_ht <= 24u && b_hp <= 10u && b_ek >= 1u && b_ek <= 1024u);
+            assert(b_ab <= 1u && b_nf == 0u);
+        }
+        assert(kont_idwr_elastic_breath_and_head_admitted(0u, 0u, 145u, 78u, 12u, 145u, 16u, 0u, 32u, 1u, 0u) == 1);
+        assert(kont_idwr_elastic_breath_and_head_admitted(600u, 600u, 145u, 78u, 12u, 145u, 16u, 0u, 32u, 1u, 0u) == 0);
+        assert(kont_idwr_elastic_breath_and_head_admitted(0u, 0u, 145u, 145u, 145u, 290u, 16u, 0u, 32u, 1u, 0u) == 0);
+        assert(kont_idwr_elastic_breath_and_head_admitted(0u, 0u, 145u, 78u, 12u, 145u, 512u, 5000u, 409600u, 1u, 0u) == 0);
+    }
     return 0;
 }

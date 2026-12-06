@@ -723,6 +723,34 @@ int32_t kont_idwr_spine_lda_run_depth_gated(kont_idwr_spine_lda_wavefront_t *ew,
 
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
+/* Elastic Spine Breathing + Zero-Copy Row `token_embd` & Tiled `output.weight` LM-Head +
+ * 4-Metric Honest Darwin Memory Audit (`csrc/core/idwr_zerocopy_head_and_breath.c`, `REQ-IDWR-63`). */
+int32_t kont_idwr_memory_audit_4metric(kont_idwr_spine_lda_wavefront_t *ew,
+                                       uint32_t min_headroom_mb,
+                                       uint64_t out_u64_6[6]);
+int32_t kont_idwr_spine_lda_breathe_slots(kont_idwr_spine_lda_wavefront_t *ew,
+                                          uint32_t target_slots_per_layer,
+                                          const uint32_t *expand_eids_l_s,
+                                          uint32_t expand_stride,
+                                          uint64_t out_u64_4[4]);
+typedef struct kont_idwr_zc_embd_head kont_idwr_zc_embd_head_t;
+kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path);
+void    kont_idwr_zc_embd_head_close(kont_idwr_zc_embd_head_t *zh);
+int32_t kont_idwr_zc_embd_lookup_wave(kont_idwr_zc_embd_head_t *zh,
+                                      const uint32_t *token_ids,
+                                      uint32_t n_tokens,
+                                      float *out_f32,
+                                      uint32_t out_cap_elems,
+                                      double out_f64_3[3],
+                                      uint64_t out_u64_6[6]);
+int32_t kont_idwr_zc_lm_head_tile_argmax(kont_idwr_zc_embd_head_t *zh,
+                                         const float *hidden_f32,
+                                         uint32_t hidden_len,
+                                         uint32_t tile_mb,
+                                         uint32_t n_threads,
+                                         double out_f64_4[4],
+                                         uint64_t out_u64_8[8]);
+
 #ifdef __cplusplus
 }
 #endif

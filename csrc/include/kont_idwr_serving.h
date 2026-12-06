@@ -760,6 +760,8 @@ static inline int32_t kont_idwr_depth_width_wavefront_admitted(
     return 1;
 }
 
+#include "kont_idwr_wavefront_contracts.h"
+
 #ifdef __cplusplus
 }
 #endif
