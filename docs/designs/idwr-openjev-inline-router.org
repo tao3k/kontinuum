@@ -473,14 +473,22 @@ stay within =staticSramBytes <= 16384= (16 KiB).
         - Steady-State 40L =Qwen4-35B-A3B= + =11.52 GB= Cold =PLE= 5-Stage Turn: =ple=201 us=, =moe=13.72 ms= (=583.09 MoE tok/s=), =total_turn=100.83 ms=, =slab=600 MiB=, =rss=809 MiB=.
         - Strict Headroom Auto-Throttle -> 30L =Gemma-4-26B= Ultra-Lean =288 MiB= Sliding Window: =reclaimed=523 MiB=, =rss=545 MiB= (=> 31.4 GiB= free for macOS!), clean Worker exit =status=0=.
       - Formal verification expanded to =REQ-IDWR-27= in sibling SysML v2 package [[file:../../dev/sysml/compiler/structural-context/idwr-phase5-distributed-magic.sysml::package KontinuumIdwrPhase5DistributedMagic][KontinuumIdwrPhase5DistributedMagic]] (=Audit() = true=, 2 admitted + 3 rejected witnesses) and CBMC 6.11 =--z3= (=66/66= adversarial negative mutants killed).
+    - Phase 31 Epistemic Epoch-Amortized Multi-Token Autoregressive Burst Decoding + Live Mid-Burst Darwin Pressure Guardrails ([[file:../../server/actor-protocol/idwr-epoch-burst-decoder.ss][idwr-epoch-burst-decoder.ss]], [[file:../../server/actor-protocol/idwr-remote-moe-worker.ss][idwr-remote-moe-worker.ss]], [[file:../../t/yanxu/Server/idwr-epoch-burst-decode-test.ss][idwr-epoch-burst-decode-test.ss]], =REQ-IDWR-28=):
+      - =EpochBurstDecoder.= (=:clan/poo/object=, =OP_IDWR_MOE_DECODE_BURST = 24=): amortizes live =OpenJev-4B= inline Metal GPU routing strictly once per bounded epoch (=1 <= epoch_tokens <= 64=, =openjev_calls == 1=), eliminates per-token TCP round-trips, executes per-token =F_NOCACHE= Cold =PLE= lookups directly out of =11.52 GB= Shard-2 with autoregressive token-state evolution, and runs periodic mid-burst Darwin Mach/sysctl pressure guardrails (=guard_stride = 4= tokens).
+      - Live Apple M2 Pro Benchmarks (=gxi -:p4=, =HARNESS-OK=, =nan=0=, Coordinator =224 -> 227 MiB=, =0 MB= GPU weights):
+        - 16-Token =Gemma-4-26B-A4B= 30L Burst: =oj=1x(81.2 ms => 5.08 ms/tok)=, =e2e=22.73 ms/tok= (=43.99 E2E tok/s=), =gov=4=, =peak_rss=1,096 MiB=.
+        - Live Instant-Reclaim Swap -> 16-Token =Qwen4-35B-A3B= 40L + =16x= Cold =PLE=: =reclaimed=769 MiB=, =ple=16x(3.24 ms)=, =e2e=47.38 ms/tok=, =peak_rss=850 MiB=.
+        - Steady-State 32-Token =Qwen4-35B-A3B= 40L + =32x= Cold =PLE=: =oj=1x(55.03 ms => 1.72 ms/tok)=, =ple=32x(6.26 ms = 196 us/tok)=, =moe=382.26 ms=, =e2e=14.09 ms/tok= (**=70.96 E2E tok/s=** — =7.1x= speedup over unamortized Phase 30!), =gov=8=, =peak_rss=851 MiB= (=2.6%= of 32 GB Mac RAM!).
+        - Strict Desktop Headroom Auto-Throttle -> 4-Token Ultra-Lean =288 MiB= Sliding Window: =reclaimed=523 MiB=, =peak_rss=587 MiB= (=> 31.4 GiB= free for macOS!), clean Worker exit =status=0=.
+      - Formal verification expanded to =REQ-IDWR-28= in [[file:../../dev/sysml/compiler/structural-context/idwr-phase5-distributed-magic.sysml::package KontinuumIdwrPhase5DistributedMagic][KontinuumIdwrPhase5DistributedMagic]] (=Audit() = true=, 4 admitted + 6 rejected witnesses) and CBMC 6.11 =--z3= (=69/69= adversarial negative mutants killed).
 * Formalized Systems Magic: Paradigm Shift vs Mainstream Inference Engines
-  Rather than ad-hoc hacks, Phases 1–30 establish four first-principles architectural laws that break mainstream monolithic LLM runtime dogma (=llama.cpp= / =vLLM= / =MLX=):
+  Rather than ad-hoc hacks, Phases 1–31 establish four first-principles architectural laws that break mainstream monolithic LLM runtime dogma (=llama.cpp= / =vLLM= / =MLX=):
   | Architectural Dimension | Mainstream Monolithic Engines | Kontinuum IDWR (Formalized Systems Magic) |
   |-------------------------+-------------------------------+-------------------------------------------|
   | Weight Residency | Static monolithic 14–30 GB resident blob | Demand-driven Strata Virtualization (=KIDX0002= + =F_NOCACHE= + =bytesNoCopy= + =mmap(MAP_ANON)/munmap= returning =99.6%= RAM in ms) |
   | Control vs Execution Plane | Hardcoded C++/Python graph coupled to GPU | Reflexive Gerbil-POO (=:clan/poo/object=, Gambit =-p4=) steering 0-shader Metal 3 AMX across 0-MB-GPU Coordinator + hot-swap Workers |
-  | Cold Expert Prefetch | Reactive blind miss stalls | Epistemic =OpenJev-4B= inline routing + FNV-1a-sealed =MarkovExpertTrajectoryPredictor.= (=13.5 ms= 40L 1-CB =592 MoE tok/s=, =201 us= Cold =PLE=) |
-  | Safety & Desktop Coexistence | Informal heuristics / OOM risk | Single-source C11 = SysML v2 =-strict= = CBMC Z3 (=66/66= mutants killed) + live Darwin kernel pressure governor (=active_big <= 1=) |
+  | Cold Expert Prefetch | Reactive blind miss stalls | Epistemic =OpenJev-4B= epoch-amortized lease (=1.72 ms/tok=) + =MarkovExpertTrajectoryPredictor.= (**=70.96 E2E tok/s=** 40L + =196 us= Cold =PLE= in =851 MiB=) |
+  | Safety & Desktop Coexistence | Informal heuristics / OOM risk | Single-source C11 = SysML v2 =-strict= = CBMC Z3 (=69/69= mutants killed) + live Darwin kernel pressure governor (=active_big <= 1=) |
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
   2. =just verify-docs= (0 contract failures, 0 dead links/anchors).

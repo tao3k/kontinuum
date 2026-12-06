@@ -630,5 +630,32 @@ int main(void) {
         assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 1u, 1u, 1u, 256u, 40u, 0u, 0u, 812u, 6144u) == 0);
     }
 
+    /* 28. REQ-IDWR-28: Epistemic Epoch-Amortized Multi-Token Burst Decode Soundness */
+    {
+        uint32_t b_et = nondet_u32();
+        uint32_t b_tg = nondet_u32();
+        uint32_t b_oj = nondet_u32();
+        uint32_t b_ab = nondet_u32();
+        uint32_t b_cg = nondet_u32();
+        uint32_t b_pr = nondet_u32();
+        uint32_t b_pl = nondet_u32();
+        uint32_t b_po = nondet_u32();
+        uint32_t b_gc = nondet_u32();
+        uint32_t b_nf = nondet_u32();
+        uint32_t b_rs = nondet_u32();
+        uint32_t b_bd = nondet_u32();
+        if (kont_idwr_epoch_burst_decode_admitted(b_et, b_tg, b_oj, b_ab, b_cg, b_pr, b_pl, b_po, b_gc, b_nf, b_rs, b_bd)) {
+            assert(b_et >= 1u && b_et <= 64u && b_tg >= 1u && b_tg <= b_et);
+            assert(b_oj == 1u && b_ab <= 1u && b_cg == 0u && b_pr <= 1u);
+            if (b_pr == 1u) assert(b_pl == b_tg && b_po == 1u);
+            assert(b_gc >= 1u && b_nf == 0u && b_bd >= 512u && b_bd <= 6144u && b_rs <= b_bd);
+        }
+        assert(kont_idwr_epoch_burst_decode_admitted(32u, 32u, 1u, 1u, 0u, 1u, 32u, 1u, 8u, 0u, 812u, 6144u) == 1);
+        assert(kont_idwr_epoch_burst_decode_admitted(16u, 16u, 1u, 1u, 0u, 0u, 0u, 0u, 4u, 0u, 1056u, 6144u) == 1);
+        assert(kont_idwr_epoch_burst_decode_admitted(16u, 16u, 16u, 1u, 0u, 1u, 16u, 1u, 4u, 0u, 812u, 6144u) == 0);
+        assert(kont_idwr_epoch_burst_decode_admitted(16u, 16u, 1u, 1u, 0u, 1u, 1u, 1u, 4u, 0u, 812u, 6144u) == 0);
+        assert(kont_idwr_epoch_burst_decode_admitted(16u, 16u, 1u, 1u, 0u, 1u, 16u, 1u, 0u, 0u, 812u, 6144u) == 0);
+    }
+
     return 0;
 }

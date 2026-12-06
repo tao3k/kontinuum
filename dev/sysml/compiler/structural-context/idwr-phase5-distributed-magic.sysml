@@ -81,12 +81,97 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> workerRssMb = 812; attribute :>> budgetMb = 6144;
     }
 
+    requirement def <'REQ-IDWR-28'> EpistemicEpochAmortizedBurstDecodeSoundness {
+        doc /* Multi-token autoregressive burst decoding under a bounded OpenJev-4B epistemic lease (1 <= epochTokens <= 64) MUST amortize OpenJev-4B routing strictly once per epoch (openjevCalls == 1), perform per-token F_NOCACHE cold PLE lookups whenever pleRequired == 1 (pleLookups == tokensGenerated), enforce live Darwin pressure guardrails (govChecks >= 1), hold coordGpuMb == 0 and activeBigModels <= 1, and stay finite within peakRssMb <= budgetMb <= 6144. */
+    }
+
+    part def EpochBurstDecodeContract {
+        attribute epochTokens : Integer;
+        attribute tokensGenerated : Integer;
+        attribute openjevCalls : Integer;
+        attribute activeBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute pleRequired : Integer;
+        attribute pleLookups : Integer;
+        attribute pleOk : Integer;
+        attribute govChecks : Integer;
+        attribute nanInf : Integer;
+        attribute peakRssMb : Integer;
+        attribute budgetMb : Integer;
+    }
+
+    calc def EpochBurstDecodeAdmitted {
+        in c : EpochBurstDecodeContract;
+        return ok : Boolean =
+            c.epochTokens >= 1 and c.epochTokens <= 64 and
+            c.tokensGenerated >= 1 and c.tokensGenerated <= c.epochTokens and
+            c.openjevCalls == 1 and
+            c.activeBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.pleRequired >= 0 and c.pleRequired <= 1 and
+            (c.pleRequired == 0 or (c.pleLookups == c.tokensGenerated and c.pleOk == 1)) and
+            c.govChecks >= 1 and
+            c.nanInf == 0 and
+            c.budgetMb >= 512 and c.budgetMb <= 6144 and
+            c.peakRssMb <= c.budgetMb;
+    }
+
+    part admittedQwen32TokBurst : EpochBurstDecodeContract {
+        attribute :>> epochTokens = 32; attribute :>> tokensGenerated = 32;
+        attribute :>> openjevCalls = 1; attribute :>> activeBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> pleRequired = 1;
+        attribute :>> pleLookups = 32; attribute :>> pleOk = 1;
+        attribute :>> govChecks = 8; attribute :>> nanInf = 0;
+        attribute :>> peakRssMb = 812; attribute :>> budgetMb = 6144;
+    }
+
+    part admittedGemma16TokBurst : EpochBurstDecodeContract {
+        attribute :>> epochTokens = 16; attribute :>> tokensGenerated = 16;
+        attribute :>> openjevCalls = 1; attribute :>> activeBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> pleRequired = 0;
+        attribute :>> pleLookups = 0; attribute :>> pleOk = 0;
+        attribute :>> govChecks = 4; attribute :>> nanInf = 0;
+        attribute :>> peakRssMb = 1056; attribute :>> budgetMb = 6144;
+    }
+
+    part rejectedBurstUnamortizedOpenJev : EpochBurstDecodeContract {
+        attribute :>> epochTokens = 16; attribute :>> tokensGenerated = 16;
+        attribute :>> openjevCalls = 16; // MUTANT_IDWR_BURST_UNAMORTIZED_OPENJEV
+        attribute :>> activeBigModels = 1; attribute :>> coordGpuMb = 0;
+        attribute :>> pleRequired = 1; attribute :>> pleLookups = 16; attribute :>> pleOk = 1;
+        attribute :>> govChecks = 4; attribute :>> nanInf = 0;
+        attribute :>> peakRssMb = 812; attribute :>> budgetMb = 6144;
+    }
+
+    part rejectedBurstSkipPerTokenPle : EpochBurstDecodeContract {
+        attribute :>> epochTokens = 16; attribute :>> tokensGenerated = 16;
+        attribute :>> openjevCalls = 1; attribute :>> activeBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> pleRequired = 1;
+        attribute :>> pleLookups = 1; // MUTANT_IDWR_BURST_SKIP_PER_TOKEN_PLE
+        attribute :>> pleOk = 1; attribute :>> govChecks = 4; attribute :>> nanInf = 0;
+        attribute :>> peakRssMb = 812; attribute :>> budgetMb = 6144;
+    }
+
+    part rejectedBurstNoMidPressureGuard : EpochBurstDecodeContract {
+        attribute :>> epochTokens = 16; attribute :>> tokensGenerated = 16;
+        attribute :>> openjevCalls = 1; attribute :>> activeBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> pleRequired = 1;
+        attribute :>> pleLookups = 16; attribute :>> pleOk = 1;
+        attribute :>> govChecks = 0; // MUTANT_IDWR_BURST_NO_MID_PRESSURE_GUARD
+        attribute :>> nanInf = 0; attribute :>> peakRssMb = 812; attribute :>> budgetMb = 6144;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
             UnifiedE2EPipelineAdmitted(admittedQwen40lPleE2ETurn) and
             not UnifiedE2EPipelineAdmitted(rejectedE2ESkipOpenJev) and
             not UnifiedE2EPipelineAdmitted(rejectedE2ESkipColdPle) and
-            not UnifiedE2EPipelineAdmitted(rejectedE2EBypassGovernor);
+            not UnifiedE2EPipelineAdmitted(rejectedE2EBypassGovernor) and
+            EpochBurstDecodeAdmitted(admittedQwen32TokBurst) and
+            EpochBurstDecodeAdmitted(admittedGemma16TokBurst) and
+            not EpochBurstDecodeAdmitted(rejectedBurstUnamortizedOpenJev) and
+            not EpochBurstDecodeAdmitted(rejectedBurstSkipPerTokenPle) and
+            not EpochBurstDecodeAdmitted(rejectedBurstNoMidPressureGuard);
     }
 }

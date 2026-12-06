@@ -106,6 +106,7 @@
     (c-kont-idwr-kernel-gov-admitted       (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_kernel_pressure_governor_admitted")
     (c-kont-idwr-darwin-vm-pressure-probe  (unsigned-int32 scheme-object) int32 "kont_idwr_darwin_vm_probe_shim")
     (c-kont-idwr-unified-e2e-admitted      (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_unified_e2e_pipeline_admitted")
+    (c-kont-idwr-epoch-burst-admitted      (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_epoch_burst_decode_admitted")
     (c-kont-idwr-pack-open                 (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int64) kont_emmu_packstore_t* "kont_emmu_pack_open")
     (c-kont-idwr-pack-close                (kont_emmu_packstore_t*) void "kont_emmu_pack_close")
     (c-kont-idwr-scope-park-pack           (kont_idwr_emmu_scope_t* kont_emmu_packstore_t* unsigned-int32 scheme-object) int32 "kont_idwr_pack_park_shim")

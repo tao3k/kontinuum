@@ -16,7 +16,8 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
-        :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
+        :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
+        :tao3k/kontinuum/server/actor-protocol/idwr-epoch-burst-decoder)
 
 (export
   +moe-rpc-magic+
@@ -27,19 +28,24 @@
   +op-idwr-moe-route-step+
   +op-idwr-moe-vm-telemetry+
   +op-idwr-moe-e2e-turn+
+  +op-idwr-moe-decode-burst+
   idwr-remote-moe-hotswap-admitted?
   idwr-vm-reclaim-adaptive-route-admitted?
   idwr-kernel-pressure-governor-admitted?
   idwr-unified-e2e-pipeline-admitted?
+  idwr-epoch-burst-decode-admitted?
   darwin-vm-pressure-probe
   KernelPressureGovernor.
   make-kernel-pressure-governor
+  EpochBurstDecoder.
+  make-epoch-burst-decoder
   SingleActiveBigMoeHost.
   make-single-active-big-moe-host
   moe-host-swap!
   moe-host-step!
   moe-host-route-and-step!
   moe-host-e2e-turn!
+  moe-host-decode-burst!
   moe-host-stats
   moe-host-close!
   spawn-moe-fast-rpc-server!
@@ -50,6 +56,7 @@
   remote-moe-step!
   remote-moe-route-step!
   remote-moe-e2e-turn!
+  remote-moe-decode-burst!
   remote-moe-vm-telemetry
   remote-moe-stats
   remote-moe-shutdown!)
@@ -63,6 +70,7 @@
 (def +op-idwr-moe-route-step+  21)
 (def +op-idwr-moe-vm-telemetry+ 22)
 (def +op-idwr-moe-e2e-turn+    23)
+(def +op-idwr-moe-decode-burst+ 24)
 
 (def (idwr-remote-moe-hotswap-admitted? coord-gpu-mb worker-active-big prev-unloaded
                                         opcode seq-match status-ok
@@ -372,6 +380,14 @@
           (nan-inf       . ,nan-i)
           (gov-ok        . ,gov-ok))))))
 
+(def *default-epoch-burst-decoder* (make-epoch-burst-decoder 4 64))
+
+(def (moe-host-decode-burst! host seed-token task-kind epoch-tokens pressure-arg headroom-mb)
+  (epoch-burst-decode-run!
+    *default-epoch-burst-decoder* host
+    moe-host-swap! moe-host-step! darwin-vm-pressure-probe
+    seed-token task-kind epoch-tokens pressure-arg headroom-mb))
+
 (def (moe-host-stats host)
   (let ((slot (unbox (.@ host active-slot-box))))
     `((active-slot  . ,slot)
@@ -488,6 +504,33 @@
                                                       (cdr (assq 'rss-mb r))
                                                       (+ (cdr (assq 'nan-inf r))
                                                          (* 65536 (cdr (assq 'gov-ok r))))))))
+                                           ((= op +op-idwr-moe-decode-burst+)
+                                            (let ((r (moe-host-decode-burst! host
+                                                       (%get-u32-le req 4)
+                                                       (%get-u32-le req 5)
+                                                       (%get-u32-le req 6)
+                                                       (%get-u32-le req 7)
+                                                       (%get-u32-le req 8))))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'chosen-slot r))
+                                                      (cdr (assq 'chosen-mode r))
+                                                      (cdr (assq 'chosen-slab r))
+                                                      (+ (cdr (assq 'swapped r))
+                                                         (* 2 (cdr (assq 'early-stopped r)))
+                                                         (* 4 (cdr (assq 'ple-req r)))
+                                                         (* 8 (cdr (assq 'ple-ok r)))
+                                                         (* 16 (cdr (assq 'openjev-calls r))))
+                                                      (cdr (assq 'reclaimed-mb r))
+                                                      (+ (cdr (assq 'tokens-generated r))
+                                                         (* 256 (cdr (assq 'ple-lookups r)))
+                                                         (* 65536 (cdr (assq 'gov-checks r))))
+                                                      (cdr (assq 'openjev-us r))
+                                                      (cdr (assq 'ple-total-us r))
+                                                      (cdr (assq 'moe-total-us r))
+                                                      (cdr (assq 'burst-total-us r))
+                                                      (cdr (assq 'peak-rss-mb r))
+                                                      (+ (cdr (assq 'nan-inf r))
+                                                         (* 65536 (modulo (cdr (assq 'last-token-id r)) 65536)))))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
                                             (set-box! run-box #f)
@@ -629,6 +672,61 @@
       (req27-ok      . ,(idwr-unified-e2e-pipeline-admitted?
                           1 0 1 ple-req ple-ok (if (= 1 ple-req) 256 0)
                           layers nan-i gov-ok rss-mb 6144)))))
+
+(def (remote-moe-decode-burst! client seed-token task-kind epoch-tokens
+                               (pressure-mode 'auto-kernel) (headroom-mb 6144))
+  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel) 2)
+                   (pressure-mode 1)
+                   (else 0)))
+         (rep (%rpc-call client +op-idwr-moe-decode-burst+
+                (list seed-token task-kind epoch-tokens pa headroom-mb)))
+         (flags (%get-u32-le rep 7))
+         (swapped (= 1 (bitwise-and flags 1)))
+         (early-stop (= 1 (bitwise-and (arithmetic-shift flags -1) 1)))
+         (ple-req (bitwise-and (arithmetic-shift flags -2) 1))
+         (ple-ok (bitwise-and (arithmetic-shift flags -3) 1))
+         (oj-calls (arithmetic-shift flags -4))
+         (cnts (%get-u32-le rep 9))
+         (toks-gen (bitwise-and cnts #xFF))
+         (ple-lk (bitwise-and (arithmetic-shift cnts -8) #xFF))
+         (gov-chk (arithmetic-shift cnts -16))
+         (oj-us (%get-u32-le rep 10))
+         (ple-us (%get-u32-le rep 11))
+         (moe-us (%get-u32-le rep 12))
+         (burst-us (%get-u32-le rep 13))
+         (peak-rss (%get-u32-le rep 14))
+         (pend (%get-u32-le rep 15))
+         (nan-i (bitwise-and pend #xFFFF))
+         (last-tk (arithmetic-shift pend -16))
+         (burst-ms (/ burst-us 1000.0))
+         (ms-per-tok (if (> toks-gen 0) (/ burst-ms toks-gen) 0.0))
+         (e2e-tok-s (if (> burst-ms 0.0) (/ (* toks-gen 1000.0) burst-ms) 0.0)))
+    `((chosen-slot      . ,(%get-u32-le rep 4))
+      (chosen-mode      . ,(%get-u32-le rep 5))
+      (chosen-slab      . ,(%get-u32-le rep 6))
+      (swapped          . ,swapped)
+      (early-stopped    . ,early-stop)
+      (reclaimed-mb     . ,(%get-u32-le rep 8))
+      (epoch-tokens     . ,epoch-tokens)
+      (tokens-generated . ,toks-gen)
+      (openjev-calls    . ,oj-calls)
+      (openjev-ms       . ,(/ oj-us 1000.0))
+      (amortized-oj-ms  . ,(if (> toks-gen 0) (/ (/ oj-us 1000.0) toks-gen) 0.0))
+      (ple-required     . ,(= 1 ple-req))
+      (ple-lookups      . ,ple-lk)
+      (ple-ok           . ,(= 1 ple-ok))
+      (ple-total-ms     . ,(/ ple-us 1000.0))
+      (moe-total-ms     . ,(/ moe-us 1000.0))
+      (burst-total-ms   . ,burst-ms)
+      (e2e-ms-per-tok   . ,ms-per-tok)
+      (e2e-tok-s        . ,e2e-tok-s)
+      (peak-rss-mb      . ,peak-rss)
+      (gov-checks       . ,gov-chk)
+      (nan-inf          . ,nan-i)
+      (last-token-id    . ,last-tk)
+      (req28-ok         . ,(idwr-epoch-burst-decode-admitted?
+                             epoch-tokens toks-gen oj-calls 1 0
+                             ple-req ple-lk ple-ok gov-chk nan-i peak-rss 6144)))))
 
 (def (remote-moe-vm-telemetry client (min-headroom-mb 6144))
   (let ((rep (%rpc-call client +op-idwr-moe-vm-telemetry+ (list min-headroom-mb))))

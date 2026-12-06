@@ -407,6 +407,43 @@ static inline int32_t kont_idwr_unified_e2e_pipeline_admitted(uint32_t active_bi
     return 1;
 }
 
+static inline int32_t kont_idwr_epoch_burst_decode_admitted(uint32_t epoch_tokens,
+                                                            uint32_t tokens_generated,
+                                                            uint32_t openjev_calls,
+                                                            uint32_t active_big_models,
+                                                            uint32_t coord_gpu_mb,
+                                                            uint32_t ple_required,
+                                                            uint32_t ple_lookups,
+                                                            uint32_t ple_ok,
+                                                            uint32_t gov_checks,
+                                                            uint32_t nan_inf,
+                                                            uint32_t peak_rss_mb,
+                                                            uint32_t budget_mb) {
+    if (epoch_tokens < 1u || epoch_tokens > 64u) return 0;
+    if (tokens_generated < 1u || tokens_generated > epoch_tokens) return 0;
+#ifdef MUTANT_IDWR_BURST_UNAMORTIZED_OPENJEV
+    (void)openjev_calls;
+#else
+    if (openjev_calls != 1u) return 0;
+#endif
+    if (active_big_models > 1u || coord_gpu_mb != 0u) return 0;
+    if (ple_required > 1u) return 0;
+#ifdef MUTANT_IDWR_BURST_SKIP_PER_TOKEN_PLE
+    (void)ple_required; (void)ple_lookups; (void)ple_ok;
+#else
+    if (ple_required == 1u && (ple_lookups != tokens_generated || ple_ok != 1u)) return 0;
+#endif
+#ifdef MUTANT_IDWR_BURST_NO_MID_PRESSURE_GUARD
+    (void)gov_checks;
+#else
+    if (gov_checks < 1u) return 0;
+#endif
+    if (nan_inf != 0u || budget_mb < 512u || budget_mb > 6144u || peak_rss_mb > budget_mb) {
+        return 0;
+    }
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
