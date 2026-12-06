@@ -112,6 +112,7 @@
         spsc-dispatch-sample-logits-f32!
         spsc-dispatch-sample-penalized-f32!
         spsc-dispatch-dfa-compile-states!
+        spsc-dispatch-bpe-encode-batch!
         ensure-default-spsc-pool!
         shutdown-default-spsc-pool!
         m5b-alloc-page-buf!
@@ -675,6 +676,18 @@
   (if (or (fx<= n-states 0) (fx<= vocab-size 0)) #f
     (fx= (c-kont-spsc-dispatch-dfa-states (%assert-open-spsc p)
                                           dfa tok vocab-size states-s32 n-states aw out-pop-u32)
+         1)))
+
+(def (spsc-dispatch-bpe-encode-batch! (p : spsc-worker-pool)
+                                      tok utf8-buf-u8
+                                      src-offs-u32 src-lens-u32
+                                      (n-reqs : :fixnum) (tok-stride : :fixnum)
+                                      out-ids-s32 out-lens-s32
+                                      active-w: (aw : :fixnum := 0)) => :boolean
+  (if (or (fx<= n-reqs 0) (fx<= tok-stride 0)) #f
+    (fx= (c-kont-spsc-dispatch-bpe-batch (%assert-open-spsc p)
+                                         tok utf8-buf-u8 src-offs-u32 src-lens-u32
+                                         n-reqs tok-stride aw out-ids-s32 out-lens-s32)
          1)))
 
 (def (spsc-pool-stats-ex (p : spsc-worker-pool)) => :list

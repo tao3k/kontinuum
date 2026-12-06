@@ -64,7 +64,39 @@ struct kont_tokenizer {
     /* M15a: Lazily-published immutable First-Byte CSR + 16B Inline-Suffix vocab index
      * shared lock-free across all Byte-DFA instances (`kont_dfa_vocab_csr_destroy`). */
     _Atomic(void *)       dfa_csr;
+
+    /* M16a: Lazily-published lock-free O(1) 256-byte -> token-ID cache (0 heap alloc,
+     * keyed by `num_tokens` via `kont_m16_bpe_byte_cache_fresh`). */
+    _Atomic uint32_t      byte_tok_ready_ntok;
+    _Atomic int32_t       byte_to_tok_id[256];
 };
+
+static inline uint64_t kont_bpe_hash_u64(uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return x ? x : 1ULL;
+}
+
+static inline int kont_bpe_merge_ht_get_inline(const kont_tokenizer_t *t, uint32_t a, uint32_t b,
+                                               uint32_t *rank_out, uint32_t *merged_out) {
+    uint64_t pk = ((uint64_t)a << 32) | (uint64_t)b;
+    uint32_t mask = t->merge_ht_mask;
+    uint32_t idx = (uint32_t)kont_bpe_hash_u64(pk) & mask;
+    for (uint32_t probe = 0u; probe <= mask; ++probe) {
+        uint32_t r = t->merge_ht[idx].rank;
+        if (r == TOK_HASH_EMPTY) return 0;
+        if (t->merge_ht[idx].pair_key == pk) {
+            *rank_out = r;
+            *merged_out = t->merge_ht[idx].merged_id;
+            return 1;
+        }
+        idx = (idx + 1u) & mask;
+    }
+    return 0;
+}
 
 static inline void kont_bpe_mark_special_first_byte(kont_tokenizer_t *t, unsigned char b) {
     if (t) t->special_first_byte[b >> 6u] |= (1ULL << (b & 63u));

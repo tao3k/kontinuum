@@ -21,12 +21,7 @@ static uint64_t fnv1a_bytes(const char *s, size_t len) {
 }
 
 static uint64_t hash_u64(uint64_t x) {
-    x ^= x >> 33;
-    x *= 0xff51afd7ed558ccdULL;
-    x ^= x >> 33;
-    x *= 0xc4ceb9fe1a85ec53ULL;
-    x ^= x >> 33;
-    return x ? x : 1ULL;
+    return kont_bpe_hash_u64(x);
 }
 
 static uint32_t encode_utf8_cp(uint32_t cp, char out[4]) {
@@ -162,19 +157,7 @@ static void merge_ht_put(kont_tokenizer_t *t, uint32_t a, uint32_t b, uint32_t r
 
 int kont_bpe_merge_ht_get(const kont_tokenizer_t *t, uint32_t a, uint32_t b,
                           uint32_t *rank_out, uint32_t *merged_out) {
-    uint64_t pk = ((uint64_t)a << 32) | (uint64_t)b;
-    uint32_t mask = t->merge_ht_mask;
-    uint32_t idx = (uint32_t)hash_u64(pk) & mask;
-    for (uint32_t probe = 0u; probe <= mask; ++probe) {
-        if (t->merge_ht[idx].rank == TOK_HASH_EMPTY) return 0;
-        if (t->merge_ht[idx].pair_key == pk) {
-            *rank_out = t->merge_ht[idx].rank;
-            *merged_out = t->merge_ht[idx].merged_id;
-            return 1;
-        }
-        idx = (idx + 1u) & mask;
-    }
-    return 0;
+    return kont_bpe_merge_ht_get_inline(t, a, b, rank_out, merged_out);
 }
 
 static size_t decode_byte_level_str(const kont_tokenizer_t *t, const char *src, size_t len,

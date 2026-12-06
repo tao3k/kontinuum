@@ -307,6 +307,79 @@ static inline int32_t kont_m15_dfa_state_valid(int32_t st, uint32_t num_states) 
 #endif
 }
 
+/* --- Lever M16a & M16b: O(N log N) Lazy-Versioned Min-Heap BPE Encoder & SPSC Batch --- */
+
+#define KONT_M16_SMALL_CHUNK_CAP  24u
+#define KONT_M16_STACK_NODES_CAP 256u
+#define KONT_M16_HEAP_PUSH_FACTOR  3u
+
+/* M16a: Strict total-order comparator `(rank asc, pos asc)` for exact leftmost tie-breaking. */
+static inline int32_t kont_m16_bpe_heap_entry_better(uint32_t rank_a, uint32_t pos_a,
+                                                     uint32_t rank_b, uint32_t pos_b) {
+#ifdef MUTANT_M16_BREAK_TIE_RIGHTMOST
+    return (rank_a < rank_b || (rank_a == rank_b && pos_a > pos_b)) ? 1 : 0;
+#elif defined(MUTANT_M16_COMPARE_POS_BEFORE_RANK)
+    (void)rank_a; (void)rank_b;
+    return (pos_a < pos_b) ? 1 : 0;
+#else
+    return (rank_a < rank_b || (rank_a == rank_b && pos_a < pos_b)) ? 1 : 0;
+#endif
+}
+
+/* M16a: Lazy-version staleness guard for doubly-linked BPE min-heap entries.
+ * Rejects any popped candidate whose left node, right link, or right node changed. */
+static inline int32_t kont_m16_bpe_pair_live(uint32_t cur_ver_l, uint32_t snap_ver_l,
+                                             int32_t cur_next_l, int32_t snap_right,
+                                             uint32_t cur_ver_r, uint32_t snap_ver_r) {
+    if (snap_right < 0) return 0;
+#ifdef MUTANT_M16_IGNORE_LEFT_VER
+    (void)cur_ver_l; (void)snap_ver_l;
+    return (cur_next_l == snap_right && cur_ver_r == snap_ver_r) ? 1 : 0;
+#elif defined(MUTANT_M16_IGNORE_RIGHT_VER)
+    (void)cur_ver_r; (void)snap_ver_r;
+    return (cur_ver_l == snap_ver_l && cur_next_l == snap_right) ? 1 : 0;
+#elif defined(MUTANT_M16_IGNORE_LINK_NEXT)
+    (void)cur_next_l;
+    return (cur_ver_l == snap_ver_l && cur_ver_r == snap_ver_r) ? 1 : 0;
+#else
+    return (cur_ver_l == snap_ver_l && cur_next_l == snap_right && cur_ver_r == snap_ver_r) ? 1 : 0;
+#endif
+}
+
+/* M16a: O(1) lock-free 256-byte token-ID table freshness check (tracks `tok->num_tokens`). */
+static inline int32_t kont_m16_bpe_byte_cache_fresh(uint32_t ready_ntok, uint32_t tok_ntok) {
+#ifdef MUTANT_M16_ACCEPT_STALE_BYTE_CACHE
+    (void)ready_ntok; (void)tok_ntok;
+    return 1;
+#else
+    return (ready_ntok != 0u && ready_ntok == tok_ntok) ? 1 : 0;
+#endif
+}
+
+/* M16a: Tight worst-case heap push capacity guard (`<= (n-1) + 2*(n-1) = 3*(n-1)`). */
+static inline int32_t kont_m16_bpe_heap_cap_sufficient(uint32_t n, uint32_t cap) {
+    if (n <= 1u) return 1;
+#ifdef MUTANT_M16_UNDERPROVISION_HEAP_CAP
+    return (cap >= n) ? 1 : 0;
+#else
+    return ((uint64_t)cap >= (uint64_t)KONT_M16_HEAP_PUSH_FACTOR * (uint64_t)(n - 1u)) ? 1 : 0;
+#endif
+}
+
+/* M16a: Single-byte ASCII fast-path guard (`b < 0x80` -> `cp = b, adv = 1`). */
+static inline int32_t kont_m16_bpe_ascii_fast(uint8_t b) {
+    return (b < 0x80u) ? 1 : 0;
+}
+
+/* M16b: Overflow-safe packed UTF-8 slice bounds guard for SPSC batch BPE tokenization. */
+static inline int32_t kont_m16_bpe_batch_span_valid(uint64_t off, uint64_t len, uint64_t buf_len) {
+#ifdef MUTANT_M16_SPAN_WRAP_OVERFLOW
+    return (off + len <= buf_len) ? 1 : 0;
+#else
+    return (off <= buf_len && len <= buf_len - off) ? 1 : 0;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

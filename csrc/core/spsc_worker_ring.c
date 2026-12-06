@@ -9,6 +9,7 @@
  */
 
 #include "kont_spsc_worker_ring.h"
+#include "spsc_worker_ring_ops.h"
 #include "kont_hotpath_kernels.h"
 #include "kont_abi.h"
 #include "kont_sampler.h"
@@ -55,66 +56,6 @@ typedef struct {
 _Static_assert(sizeof(kont_spsc_mailbox_page_t) <= KONT_PLATFORM_VM_PAGE_BYTES ||
                KONT_PLATFORM_VM_PAGE_BYTES == 4096u,
                "M7 mailbox fits in one native VM page");
-
-typedef struct {
-    const int32_t  *all_toks;
-    const uint32_t *req_offsets;
-    const uint32_t *req_lens;
-    const uint64_t *req_salts;
-    uint32_t        tpb;
-    uint32_t        blk_stride;
-    uint64_t       *out_hashes;
-    int32_t        *out_counts;
-} spsc_prefix_hash_desc_t;
-
-typedef struct {
-    kont_smt_index_t *idx;
-    uint64_t          model_digest;
-    uint32_t          quant_mode;
-    const uint32_t   *tails_4b;
-    const uint32_t   *forced_toks;
-    const uint32_t   *forced_lens;
-    uint32_t          forced_stride;
-    uint32_t          cap_w;
-    uint32_t         *out_toks;
-    uint32_t         *out_lens;
-    uint64_t         *out_forced_masks;
-} spsc_h21_desc_t;
-
-typedef struct {
-    const float    *all_logits;
-    uint32_t        vocab_size;
-    const double   *temps;
-    const double   *top_ps;
-    const double   *min_ps;
-    const int32_t  *top_ks;
-    const uint64_t *seeds;
-    const uint32_t *steps;
-    int32_t        *out_toks;
-} spsc_sample_desc_t;
-
-typedef struct {
-    const float    *all_logits;
-    uint32_t        vocab_size;
-    const double   *params_f64;
-    const int32_t  *top_ks;
-    const uint64_t *seeds;
-    const uint32_t *steps;
-    const int32_t  *hist_ids;
-    const int32_t  *bias_ids;
-    const double   *bias_vals;
-    const uint32_t *spans_u32;
-    int32_t        *out_toks;
-} spsc_sample_pen_desc_t;
-
-typedef struct {
-    kont_dfa_t             *dfa;
-    const kont_tokenizer_t *tok;
-    uint32_t                vocab_size;
-    uint32_t                num_states;
-    const int32_t          *states;
-    uint32_t               *out_pop;
-} spsc_dfa_states_desc_t;
 
 typedef struct {
     kont_spsc_pool_t *pool;
@@ -290,6 +231,26 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
                 if (bs) pop = kont_bitset_popcount(bs);
             }
             if (d->out_pop) d->out_pop[i] = pop;
+            ++done;
+        }
+        return done;
+    }
+    case KONT_SPSC_OP_BPE_ENCODE_BATCH: {
+        const spsc_bpe_batch_desc_t *d = (const spsc_bpe_batch_desc_t *)c->ptr0;
+        uint64_t done = 0ULL;
+        for (uint32_t i = c->lo; i < c->hi; ++i) {
+            uint64_t off = (uint64_t)d->src_offs[i];
+            uint64_t len = (uint64_t)d->src_lens[i];
+            int32_t cnt = 0;
+            if (len > 0ULL && d->utf8_buf &&
+                kont_m16_bpe_batch_span_valid(off, len, d->buf_len)) {
+                cnt = kont_tok_encode_into(
+                    d->tok, (const char *)(d->utf8_buf + off), (size_t)len,
+                    d->out_ids + (size_t)i * (size_t)d->tok_stride,
+                    (int32_t)d->tok_stride);
+                if (cnt < 0) cnt = 0;
+            }
+            d->out_lens[i] = cnt;
             ++done;
         }
         return done;
@@ -749,6 +710,55 @@ int32_t kont_spsc_dispatch_dfa_compile_states(kont_spsc_pool_t *p,
                                       0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (r == (uint64_t)n_states) ? 1 : 0;
+}
+
+int32_t kont_spsc_dispatch_bpe_encode_batch(kont_spsc_pool_t *p,
+                                            const kont_tokenizer_t *tok,
+                                            const uint8_t *utf8_buf,
+                                            uint64_t buf_len,
+                                            const uint32_t *src_offs,
+                                            const uint32_t *src_lens,
+                                            uint32_t n_reqs,
+                                            uint32_t tok_stride,
+                                            uint32_t active_w,
+                                            int32_t *out_ids,
+                                            int32_t *out_lens) {
+    if (!p || !tok || !src_offs || !src_lens || !out_ids || !out_lens ||
+        n_reqs == 0u || tok_stride == 0u) {
+        return 0;
+    }
+    /* Warm M16a lock-free 256-byte cache once on caller before P-core fan-out. */
+    int32_t warm_tok = 0;
+    (void)kont_tok_encode_into(tok, " ", 1u, &warm_tok, 1);
+
+    uint64_t total_bytes = 0ULL;
+    for (uint32_t i = 0u; i < n_reqs; ++i) {
+        if (kont_m16_bpe_batch_span_valid((uint64_t)src_offs[i], (uint64_t)src_lens[i], buf_len)) {
+            total_bytes += (uint64_t)src_lens[i];
+        }
+    }
+    uint64_t avg_b = total_bytes / (uint64_t)n_reqs;
+    uint64_t est64 = (avg_b > 0ULL) ? (avg_b * 12ULL) : 1ULL;
+    uint32_t est_ns = (est64 > 100000000ULL) ? 100000000u : (uint32_t)est64;
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(n_reqs, est_ns, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+
+    spsc_bpe_batch_desc_t desc;
+    desc.tok = tok;
+    desc.utf8_buf = utf8_buf;
+    desc.buf_len = buf_len;
+    desc.src_offs = src_offs;
+    desc.src_lens = src_lens;
+    desc.tok_stride = tok_stride;
+    desc.out_ids = out_ids;
+    desc.out_lens = out_lens;
+
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_BPE_ENCODE_BATCH, n_reqs, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
+    pthread_mutex_unlock(&p->call_mu);
+    return (r == (uint64_t)n_reqs) ? 1 : 0;
 }
 
 int32_t kont_spsc_pool_stats(const kont_spsc_pool_t *p, uint64_t out4[4]) {

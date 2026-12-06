@@ -37,6 +37,7 @@
         smp-spsc-sample-logits-f32!
         smp-spsc-sample-penalized-f32!
         smp-spsc-compile-dfa-states!
+        smp-spsc-tokenize-u8-batch!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-u8-batch!
@@ -401,6 +402,28 @@
             (ensure-default-spsc-pool! 8 4096)
             dfa tok vocab-size states-s32 n-states out-pop-u32 active-w: aw)
         n-states
+        0))))
+
+;; Lever M16b: Zero-GC single-FFI wait-free 16KiB SPSC parallel O(N log N)
+;; Byte-Level BPE tokenization over a packed UTF-8 `u8vector` (`src-offs-u32`,
+;; `src-lens-u32` -> `out-ids-s32[i * tok-stride ..]`, `out-lens-s32[i]`).
+(def (smp-spsc-tokenize-u8-batch! tok
+                                  (utf8-buf : :u8vector)
+                                  (src-offs-u32 : :u32vector)
+                                  (src-lens-u32 : :u32vector)
+                                  (n-reqs : :fixnum)
+                                  (tok-stride : :fixnum)
+                                  (out-ids-s32 : :s32vector)
+                                  (out-lens-s32 : :s32vector)
+                                  active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-reqs 0) (fx<= tok-stride 0)) 0
+    (begin
+      (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+      (if (spsc-dispatch-bpe-encode-batch!
+            (ensure-default-spsc-pool! 8 4096)
+            tok utf8-buf src-offs-u32 src-lens-u32
+            n-reqs tok-stride out-ids-s32 out-lens-s32 active-w: aw)
+        n-reqs
         0))))
 
 ;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):

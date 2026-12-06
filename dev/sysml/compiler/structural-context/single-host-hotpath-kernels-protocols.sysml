@@ -4,7 +4,8 @@
 // Executable SysML v2 Specification for Single-Host Hot-Path Kernels
 // (`docs/adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org`,
 //  `docs/adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org`,
-//  `docs/adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org`):
+//  `docs/adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org`,
+//  `docs/adrs/adr-0080-onlogn-bpe-heap-encoder-and-spsc-batch-tokenization.org`):
 //   - REQ-SHHK-1: M12 Wait-Free Boehm C11 Seqlock Lineage Pool & Tenant Isolation
 //   - REQ-SHHK-2: M12 Lazy-Epoch LRU Zero-Write Read Path & 128B Sharded Hits
 //   - REQ-SHHK-3: M13 Exact 0-ULP 16-Wide SIMD Finite Block-Skip Argmax & Filter
@@ -13,8 +14,10 @@
 //   - REQ-SHHK-6: M14b/M14c/M14d Explicit `top_n < 0` Gate, SPSC Batch & Top-K Heap Raise
 //   - REQ-SHHK-7: M15a/M15c First-Byte CSR + 16B Inline-Suffix Byte-DFA & SPSC Compile
 //   - REQ-SHHK-8: M15b Exact Vectorized FP64 NEON Cody-Waite Exp & `-52.0` Tail Skip
+//   - REQ-SHHK-9: M16a O(N log N) Lazy-Versioned Min-Heap BPE Encoder & O(1) Byte Cache
+//   - REQ-SHHK-10: M16b Wait-Free 16 KiB SPSC Batch BPE Overflow-Safe UTF-8 Spans
 //
-// Strictly < 800L; 44 executable witnesses (16 admitted + 28 rejected).
+// Strictly < 800L; 54 executable witnesses (18 admitted + 36 rejected).
 // Validated via:
 //   sysml -strict -no-record-cache -validate \
 //     -calc 'KontinuumSingleHostHotpathKernelsProtocols::Audit()' \
@@ -77,6 +80,19 @@ package KontinuumSingleHostHotpathKernelsProtocols {
              * MUST skip 16-lane blocks ONLY when all lanes are finite and strictly
              * below `maxAdj - 52.0`, and keep Cody-Waite `k in [-76, 0]` so
              * `1023 + k` stays strictly normal IEEE-754 binary64. */
+    }
+
+    requirement <'REQ-SHHK-9'> onLogNBpeHeapExactTieBreakAndLazyStaleness : 'KontinuumInvariant' {
+        doc /* `O(N log N)` BPE heap encoder (`M16a`, `csrc/tokenizers/hf_bpe_encode.c`)
+             * MUST enforce `(rank asc, pos asc)` leftmost tie-breaking, reject stale
+             * candidates on left-ver/right-ver/next-link mismatch, provision heap
+             * capacity `>= 3 * (n - 1)`, and gate `O(1)` 256-byte cache freshness. */
+    }
+
+    requirement <'REQ-SHHK-10'> spscBatchBpeOverflowSafeUtf8Spans : 'KontinuumInvariant' {
+        doc /* Wait-free `16 KiB` SPSC parallel batch BPE tokenization (`M16b`) MUST
+             * validate every packed UTF-8 slice `(off, len)` against `bufLen`
+             * fail-closed without unsigned wrap-around. */
     }
 
     part def SeqlockLineageContract {
@@ -564,6 +580,131 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         attribute :>> expK = -10; attribute :>> dfaState = 32; attribute :>> dfaNumStates = 32; // MUTANT_M15_ALLOW_OOB_DFA_STATE
     }
 
+    part def BpeHeapAndSpscBatchContract {
+        attribute rankA : Integer;
+        attribute posA : Integer;
+        attribute rankB : Integer;
+        attribute posB : Integer;
+        attribute pickedA : Boolean;
+        attribute curVerL : Integer;
+        attribute snapVerL : Integer;
+        attribute curNextL : Integer;
+        attribute snapRight : Integer;
+        attribute curVerR : Integer;
+        attribute snapVerR : Integer;
+        attribute executedMerge : Boolean;
+        attribute readyNtok : Integer;
+        attribute tokNtok : Integer;
+        attribute usedByteCache : Boolean;
+        attribute chunkN : Integer;
+        attribute heapCap : Integer;
+        attribute spanOff : Integer;
+        attribute spanLen : Integer;
+        attribute bufLen : Integer;
+        attribute spanAdmitted : Boolean;
+    }
+
+    calc def BpeHeapAndSpscBatchAdmitted {
+        in b : BpeHeapAndSpscBatchContract;
+        return ok : Boolean =
+            ((((b.rankA < b.rankB) or (b.rankA == b.rankB and b.posA < b.posB)) and b.pickedA) or
+             ((not ((b.rankA < b.rankB) or (b.rankA == b.rankB and b.posA < b.posB))) and (not b.pickedA))) and
+            ((not b.executedMerge) or (b.snapRight >= 0 and b.curVerL == b.snapVerL and b.curNextL == b.snapRight and b.curVerR == b.snapVerR)) and
+            ((not b.usedByteCache) or (b.readyNtok > 0 and b.readyNtok == b.tokNtok)) and
+            ((b.chunkN <= 1) or (b.heapCap >= 3 * (b.chunkN - 1))) and
+            ((not b.spanAdmitted) or (b.spanOff >= 0 and b.spanLen >= 0 and b.spanOff <= b.bufLen and b.spanLen <= b.bufLen - b.spanOff));
+    }
+
+    part admittedM16aHeapLeftTieAndFreshCache : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 42; attribute :>> posA = 3; attribute :>> rankB = 42; attribute :>> posB = 9; attribute :>> pickedA = true;
+        attribute :>> curVerL = 2; attribute :>> snapVerL = 2; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = true;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 256; attribute :>> heapCap = 768;
+        attribute :>> spanOff = 1024; attribute :>> spanLen = 512; attribute :>> bufLen = 4096; attribute :>> spanAdmitted = true;
+    }
+
+    part admittedM16bRankPriorityAndStaleSkip : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 10; attribute :>> posA = 120; attribute :>> rankB = 20; attribute :>> posB = 5; attribute :>> pickedA = true;
+        attribute :>> curVerL = 3; attribute :>> snapVerL = 2; attribute :>> curNextL = 7; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 262144; attribute :>> tokNtok = 262144; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 1500; attribute :>> heapCap = 4500;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 4096; attribute :>> bufLen = 4096; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aBreakTieRightmost : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 42; attribute :>> posA = 3; attribute :>> rankB = 42; attribute :>> posB = 9; attribute :>> pickedA = false; // MUTANT_M16_BREAK_TIE_RIGHTMOST
+        attribute :>> curVerL = 0; attribute :>> snapVerL = 0; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 0; attribute :>> snapVerR = 0; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aComparePosBeforeRank : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 10; attribute :>> posA = 120; attribute :>> rankB = 20; attribute :>> posB = 5; attribute :>> pickedA = false; // MUTANT_M16_COMPARE_POS_BEFORE_RANK
+        attribute :>> curVerL = 0; attribute :>> snapVerL = 0; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 0; attribute :>> snapVerR = 0; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aIgnoreLeftVer : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 2; attribute :>> snapVerL = 1; attribute :>> curNextL = 4; attribute :>> snapRight = 4; // MUTANT_M16_IGNORE_LEFT_VER
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = true;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aIgnoreRightVer : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 1; attribute :>> snapVerL = 1; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 3; attribute :>> snapVerR = 1; attribute :>> executedMerge = true; // MUTANT_M16_IGNORE_RIGHT_VER
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aIgnoreLinkNext : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 1; attribute :>> snapVerL = 1; attribute :>> curNextL = 5; attribute :>> snapRight = 4; // MUTANT_M16_IGNORE_LINK_NEXT
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = true;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aStaleByteCache : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 1; attribute :>> snapVerL = 1; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 100; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true; // MUTANT_M16_ACCEPT_STALE_BYTE_CACHE
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16aUnderprovisionHeapCap : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 1; attribute :>> snapVerL = 1; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 64; // MUTANT_M16_UNDERPROVISION_HEAP_CAP
+        attribute :>> spanOff = 0; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true;
+    }
+
+    part rejectedM16bSpanOverflow : BpeHeapAndSpscBatchContract {
+        attribute :>> rankA = 1; attribute :>> posA = 0; attribute :>> rankB = 2; attribute :>> posB = 1; attribute :>> pickedA = true;
+        attribute :>> curVerL = 1; attribute :>> snapVerL = 1; attribute :>> curNextL = 4; attribute :>> snapRight = 4;
+        attribute :>> curVerR = 1; attribute :>> snapVerR = 1; attribute :>> executedMerge = false;
+        attribute :>> readyNtok = 151665; attribute :>> tokNtok = 151665; attribute :>> usedByteCache = true;
+        attribute :>> chunkN = 64; attribute :>> heapCap = 192;
+        attribute :>> spanOff = 100; attribute :>> spanLen = 64; attribute :>> bufLen = 128; attribute :>> spanAdmitted = true; // MUTANT_M16_SPAN_WRAP_OVERFLOW
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockLineageAdmitted(admittedM12SteadySeqlockRead) and
@@ -582,6 +723,8 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             CsrDfaAndVectorExpAdmitted(admittedM15aExtSuffixGemma4) and
             CsrDfaAndVectorExpAdmitted(admittedM15aDeadBucketSkipped) and
             CsrDfaAndVectorExpAdmitted(admittedM15bNonFiniteNoSkip) and
+            BpeHeapAndSpscBatchAdmitted(admittedM16aHeapLeftTieAndFreshCache) and
+            BpeHeapAndSpscBatchAdmitted(admittedM16bRankPriorityAndStaleSkip) and
             not SeqlockLineageAdmitted(rejectedM12OddSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12TornSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12SteadyLruBounce) and
@@ -609,6 +752,14 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             not CsrDfaAndVectorExpAdmitted(rejectedM15bPass2SkipNonFinite) and
             not CsrDfaAndVectorExpAdmitted(rejectedM15bPass2SkipActiveBlock) and
             not CsrDfaAndVectorExpAdmitted(rejectedM15bExpSubnormalK) and
-            not CsrDfaAndVectorExpAdmitted(rejectedM15cOobDfaState);
+            not CsrDfaAndVectorExpAdmitted(rejectedM15cOobDfaState) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aBreakTieRightmost) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aComparePosBeforeRank) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aIgnoreLeftVer) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aIgnoreRightVer) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aIgnoreLinkNext) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aStaleByteCache) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16aUnderprovisionHeapCap) and
+            not BpeHeapAndSpscBatchAdmitted(rejectedM16bSpanOverflow);
     }
 }

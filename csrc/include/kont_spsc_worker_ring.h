@@ -40,6 +40,7 @@ extern "C" {
 #define KONT_SPSC_OP_SAMPLE_LOGITS_BATCH 6u /* M13: parallel 0-ULP NEON batch logits sampling */
 #define KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH 7u /* M14c: parallel 0-ULP sparse-NEON penalized/biased sampling */
 #define KONT_SPSC_OP_DFA_COMPILE_STATES 8u /* M15c: parallel First-Byte CSR cold Byte-DFA compilation */
+#define KONT_SPSC_OP_BPE_ENCODE_BATCH   9u /* M16b: parallel O(N log N) packed UTF-8 BPE tokenization */
 #define KONT_SPSC_OP_SHUTDOWN          99u
 
 /* M10 silicon thresholds (Apple M2 Pro empirically calibrated in R15):
@@ -342,6 +343,21 @@ int32_t  kont_spsc_dispatch_dfa_compile_states(kont_spsc_pool_t *pool,
                                                uint32_t n_states,
                                                uint32_t active_w,
                                                uint32_t *out_pop);
+
+/* M16b: Parallel O(N log N) Byte-Level BPE tokenization over packed UTF-8 buffer
+ * in ONE wait-free 16 KiB SPSC FFI call (`0 B` GC, overflow-safe span validation).
+ * Writes request `i` into `out_ids[i * tok_stride ..]` and emitted length into `out_lens[i]`. */
+int32_t  kont_spsc_dispatch_bpe_encode_batch(kont_spsc_pool_t *pool,
+                                             const kont_tokenizer_t *tok,
+                                             const uint8_t *utf8_buf,
+                                             uint64_t buf_len,
+                                             const uint32_t *src_offs,
+                                             const uint32_t *src_lens,
+                                             uint32_t n_reqs,
+                                             uint32_t tok_stride,
+                                             uint32_t active_w,
+                                             int32_t *out_ids,
+                                             int32_t *out_lens);
 
 /* M5b: Native `KONT_PLATFORM_VM_PAGE_BYTES` (`16 KiB`) aligned unified buffer. */
 void    *kont_m5b_alloc_page_buf(uint64_t want_bytes, uint64_t *out_aligned_bytes);

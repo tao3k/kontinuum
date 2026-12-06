@@ -1,0 +1,144 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0080 — O(N log N) Lazy-Versioned Min-Heap BPE Encoder (M16a) & Wait-Free 16 KiB SPSC Parallel Batch Tokenization (M16b)
+#+STATUS: Accepted & Implemented (Round 20; docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0080 — O(N log N) Lazy-Versioned Min-Heap BPE Encoder (M16a) & Wait-Free 16 KiB SPSC Parallel Batch Tokenization (M16b) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0080
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0079][ADR-0079 First-Byte CSR Byte-DFA & Estrin NEON FP64 Exp Logprobs]]
+:SYSML_PACKAGE: KontinuumSingleHostHotpathKernelsProtocols
+:END:
+
+** 1. Context & Production Hot-Path Audit
+
+Following =ADR-0079= (=M15a--M15c=), an end-to-end host prefill/ingress latency
+audit of =csrc/tokenizers/hf_bpe_encode.c= exposed a severe `O(N^2)` algorithmic
+and hash-table bottleneck on Byte-Level BPE prompt encoding for *=Qwen4-35B-A3B=*
+and *=Gemma-4-26B/31B=*:
+
+1. *Per-Byte `8 MiB` =vocab_ht= Probing*:
+   =bpe_encode_chunk= hashed every input byte `b in [0..255]` through the
+   `524,288`-slot =vocab_ht= hash table on every encode call instead of reading
+   a `1 KiB` L1-resident `O(1)` 256-byte token-ID table.
+2. *Quadratic `O(N^2)` Merge Scan + Array Shift*:
+   Every merge iteration rescanned all `n - 1` adjacent pairs across the `12 MiB`
+   =merge_ht= and shifted the token array left. Because =is_qwen_letter= groups
+   contiguous CJK ideographs without spaces (as well as Base64, hex, URLs, and
+   long identifiers), a single `6 KiB` Chinese paragraph forms one `n = 6,000`
+   chunk executing millions of hash probes (`~60--235 ms` on a single core;
+   `~1.05--4.6 s` for `R = 16` concurrent requests) and exposing an `O(N^2)`
+   ingress DoS vector.
+3. *Cross-TU Calls & Per-Request FFI Fan-Out*:
+   =encode_plain_span= issued out-of-line =kont_bpe_decode_utf8_cp= calls on
+   every ASCII byte, =bpe_encode_chunk= issued out-of-line =kont_bpe_merge_ht_get=
+   calls, and =smp-parallel-tokenize-u8-batch!= dispatched `R` Gambit closures
+   over the mutex-guarded SMP pool instead of a single zero-GC wait-free SPSC
+   FFI crossing.
+
+** 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]]
+(=package KontinuumSingleHostHotpathKernelsProtocols=, =REQ-SHHK-9..10=,
+*54 executable witnesses: 18 admitted + 36 rejected*, =Audit() = true=, 0 errors,
+`765L < 800L`), bringing total strict SysML v2 witnesses across all 4 packages
+to *154*.
+
+*** 2.1 =M16a=: Lock-Free `O(1)` Byte Cache, Stack Incremental Small Path & `O(N log N)` Min-Heap BPE (=csrc/tokenizers/hf_bpe_encode.c=, =REQ-SHHK-9=)
+
+- *Lock-Free `O(1)` 256-Byte Vocab Cache*:
+  Added =_Atomic uint32_t byte_tok_ready_ntok= and
+  =_Atomic int32_t byte_to_tok_id[256]= directly inside =struct kont_tokenizer=
+  (=csrc/tokenizers/bpe_internal.h=, zero dynamic allocation, zero leaks on
+  stack mocks, data-race-free C11 acquire/release gated by
+  =kont_m16_bpe_byte_cache_fresh=).
+- *Inline Fast Paths*:
+  Inlined =kont_bpe_hash_u64= / =kont_bpe_merge_ht_get_inline= in
+  =csrc/tokenizers/bpe_internal.h= (single source of truth shared with
+  =hf_bpe_loader.c=) and added =decode_utf8_fast= (=kont_m16_bpe_ascii_fast=)
+  in =hf_bpe_encode.c=.
+- *Short Chunks (`2 <= n <= 24`, =bpe_encode_chunk_small=)*:
+  Stack-allocated incremental pair cache (=pair_rank[24]=, =pair_merged[24]=,
+  `0 malloc`) re-probing strictly =best_pos - 1= and =best_pos= after each
+  merge (`<= 3n` merge probes, exact leftmost tie-break).
+- *Long Chunks (`n > 24`, =bpe_encode_chunk_heap=)*:
+  Doubly-linked list (=bpe_node_t { tok, prev, next, ver }=) + binary min-heap
+  ordered by strict total order =kont_m16_bpe_heap_entry_better= (`(rank asc,
+  pos asc)`), validated on pop via =kont_m16_bpe_pair_live= (rejects stale
+  entries whenever `ver_l`, `next`, or `ver_r` changed). Because total pushes
+  never exceed `3 * (n - 1)` (=kont_m16_bpe_heap_cap_sufficient=), chunks with
+  `n <= 256` run purely on stack (`0 malloc`) and larger chunks allocate once
+  with zero reallocation. Preserves *100% bit-exact parity* with naive `O(N^2)`.
+
+*** 2.2 =M16b=: Wait-Free =16 KiB= SPSC Parallel Batch BPE Tokenization (=REQ-SHHK-10=)
+
+- Extracted SPSC opcode descriptor structs into internal header
+  [[file:../../csrc/core/spsc_worker_ring_ops.h][spsc_worker_ring_ops.h]] so
+  [[file:../../csrc/core/spsc_worker_ring.c][spsc_worker_ring.c]] stays cleanly
+  under `800L`.
+- Added =KONT_SPSC_OP_BPE_ENCODE_BATCH = 9u= and
+  =kont_spsc_dispatch_bpe_encode_batch= in
+  [[file:../../csrc/include/kont_spsc_worker_ring.h][kont_spsc_worker_ring.h]]
+  with overflow-safe packed UTF-8 span validation
+  (=kont_m16_bpe_batch_span_valid=) and =M10= auto P-core sub-waking.
+- Wired end-to-end through [[file:../../csrc/ffi-shm.ss][ffi-shm.ss]]
+  (=c-kont-spsc-dispatch-bpe-batch=),
+  [[file:../../server/actor-protocol/offheap-data-lane.ss][offheap-data-lane.ss]]
+  (=spsc-dispatch-bpe-encode-batch!=), and
+  [[file:../../server/smp-prep.ss][smp-prep.ss]]
+  (=smp-spsc-tokenize-u8-batch!=, 1 FFI call, `0 B` Gambit GC).
+
+** 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHHK-9..10=, 18 admitted + 36 rejected | =Audit() = true= (0 errors; *154* combined) |
+| [[file:../../dev/proofs/lean/SingleHostBpeHeapEncodeAndSpscBatchSafety.lean][SingleHostBpeHeapEncodeAndSpscBatchSafety.lean]] | Lean 4 =-DwarningAsError=true= | Strict order, leftmost tie, unlink monotonicity, lazy staleness, `<= 3(n-1)` bound, overflow-safe spans | =10/10= (=0 sorryAx=; *162/162* cumulative) |
+| [[file:../../dev/proofs/cbmc/bpe-heap-encode-and-spsc-c11/harness.c][bpe-heap-encode-and-spsc-c11/harness.c]] | CBMC =6.11.0 --z3= | =kont_hotpath_kernels.h= =M16a--b= contracts | =BASE rc=0=, =8/8= mutants (*117/117* cumulative) |
+
+** 4. Empirical Verification (=Apple M2 Pro, Native O3 / AOT, 5 trials, bit_exact=1, gc=0=)
+
+Note: measurements were collected under concurrent host compiler load
+(=OTHER_QUINT_PROCS=0=, =OTHER_HOST_GSC=11=) with zero parity failures:
+
+| Benchmark | Pre-R20 Baseline | Round 20 =M16= Median / Peak | Speedup | Parity & GC |
+|-----------+------------------+------------------------------+---------+-------------|
+| =M16a= =English_4K= (`4,056 B`, 1c) | `105.1 / 84.6 us` | *=70.9 / 60.5 us=* | *=1.48x=* | =exact=1= |
+| =M16a= =Base64_1K= (`1,056 B`, 1c) | `44.9 / 34.8 us` | *=20.2 / 20.1 us=* | *=2.22x=* | =exact=1= |
+| =M16a= =CJK_1.5K= (`1,500 B`, 1c) | `3,980.4 / 3,782.3 us` | *=66.7 / 64.1 us=* | *=59.68x=* | =exact=1= |
+| =M16a= =CJK_6K= (`6,000 B`, 1c) | `62,995.7 / 59,724.7 us` | *=336.0 / 331.7 us=* | *=187.49x=* | =exact=1= |
+| =M16a+M16b= =BATCH_R16_CJK6K= (`93 KiB`) | `1,053.9 ms` (naive 1c) | *=2.837 ms=* (`1.645 ms` peak) | *=371.5x=* (`640.7x` peak) | =exact=1= |
+| =M16b= AOT =english-4k= (`R=16, 63 KiB`) | =smp_pool_w8= `384.6 us` | =spsc_w4= *=251.5 / 224.0 us=* | *=1.53x=* vs =smp_pool_w8= | =exact=#t, gc=0= |
+| =M16b= AOT =cjk-2k= (`R=16, 32.3 KiB`) | =smp_pool_w8= `328.1 us` | =spsc_w8= *=167.5 / 146.9 us=* | *=2.0x=* vs =smp_pool_w8= | =exact=#t, gc=0= |
+
+Verified by [[file:../../t/integration/server/bpe-heap-encode-and-spsc-batch-test.ss][bpe-heap-encode-and-spsc-batch-test.ss]]
+(=SERVER_UNIT_PARALLEL_OK (suites=87 workers=8)=, =R20_STRESS_8X_PARALLEL_OK=)
+and [[file:../../benchmarks/bpe-heap-encode-and-spsc-batch-bench.ss][bpe-heap-encode-and-spsc-batch-bench.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Bit-Exact O(N log N) BPE Heap Encoding & Overflow-Safe SPSC Batch Tokenization
+:PROPERTIES:
+:ID: kont-adr-0080-req-1
+:END:
+
+Byte-Level BPE chunk encoding SHALL break equal-rank merge ties strictly to the
+leftmost token position, reject stale lazy-versioned heap entries on any node
+version or next-link change, bound heap capacity to at least `3 * (n - 1)`, and
+validate all packed UTF-8 slices in SPSC batch tokenization without unsigned
+wrap-around.
+
+**** Scenario: Multi-Kilobyte CJK/Base64 Parity and SPSC Fail-Closed Span Bounds
+- WHEN heterogeneous English, Base64, hex, repeated merge chains, and multi-kilobyte contiguous CJK chunks are encoded via =kont_hf_bpe_encode_into= and =smp-spsc-tokenize-u8-batch!= across =w=1/4/8/auto=, together with out-of-bounds and wrapping UTF-8 spans
+- THEN every valid request matches the naive `O(N^2)` reference and =smp-parallel-tokenize-u8-batch!= bit-for-bit with =gc=0=, and every invalid or wrapping span emits `0` tokens fail-closed.
