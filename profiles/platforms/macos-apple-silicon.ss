@@ -238,15 +238,23 @@
     weight-dtype: 'ptq1_0
     require-audit-0ulp?: #f))
 
-;; Apple Silicon Metal 3 Open-Strata GPU VPT + simdgroup_matrix<float,8,8> AMX
-;; Direct On-Chip Mixed-Precision (Q4_0 + Q2_0_EMMU) Kernel Profile (`REQ-EMMU-30..31`).
+;; Apple Silicon Metal 3 Open-Strata GPU VPT + Mixed-Precision AMX Kernel Profile
+;; (`REQ-EMMU-30..31`, `REQ-EMMU-34..35`: FP32 K32 + FP16-Input/FP32-Acc K64 M8/M16/M32).
 (def +macos-apple-silicon-vpt-amx-specs+
   (make-staged-specs
-    '((vpt-amx-gate-up-mixed-8x32   hidden 32 32  8 #t #t)
-      (vpt-amx-down-mixed-8x32      hidden 32 32  8 #t #t)
-      (vpt-amx-gate-up-mixed-32x32  hidden 32 32 32 #t #t)
-      (vpt-amx-down-mixed-32x32     hidden 32 32 32 #t #t)
-      (vpt-canonical-reduce         hidden  4  4  8 #t #t))))
+    '((vpt-amx-gate-up-mixed-8x32      hidden 32 32  8 #t #t)
+      (vpt-amx-down-mixed-8x32         hidden 32 32  8 #t #t)
+      (vpt-amx-gate-up-mixed-32x32     hidden 32 32 32 #t #t)
+      (vpt-amx-down-mixed-32x32        hidden 32 32 32 #t #t)
+      (vpt-amx-fp16-k64-gate-up-8x64   hidden 64 64  8 #f #t)
+      (vpt-amx-fp16-k64-down-8x64      hidden 64 64  8 #f #t)
+      (vpt-amx-fp16-k64-gate-up-16x64  hidden 64 64 16 #f #t)
+      (vpt-amx-fp16-k64-down-16x64     hidden 64 64 16 #f #t)
+      (vpt-amx-fp16-k64-gate-up-32x64  hidden 64 64 32 #f #t)
+      (vpt-amx-fp16-k64-down-32x64     hidden 64 64 32 #f #t)
+      (vpt-amx-fp16-k64-gate-up-64x64  hidden 64 64 64 #f #t)
+      (vpt-amx-fp16-k64-down-64x64     hidden 64 64 64 #f #t)
+      (vpt-canonical-reduce            hidden  4  4  8 #t #t))))
 
 (def +kernel-profile-apple8-vpt-amx+
   (overlay-kernel-profile

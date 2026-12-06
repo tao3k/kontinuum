@@ -76,6 +76,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-gpu-vpt-mesh.org][SRS & Design — Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch]] (=KontinuumEmmuGpuVptMesh=, =REQ-EMMU-28..29=)
 - [[file:designs/epistemic-mmu-vpt-amx-mixed-dtype.org][SRS & Design — Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX MoE Platform Specialization]] (=KontinuumEmmuVptAmxMixedDtype=, =REQ-EMMU-30..31=)
 - [[file:designs/epistemic-mmu-vpt-superblock-pipeline.org][SRS & Design — Per-Tensor Open Strata, Native IQ4_XS/Q4_K Super-Blocks & Single-CB Multi-Layer AMX Pipeline]] (=KontinuumEmmuVptSuperblockPipeline=, =REQ-EMMU-32..33=)
+- [[file:designs/epistemic-mmu-apple-fp16-amx-k64.org][SRS & Design — Apple Silicon FP16-Input/FP32-Acc K64 Bank-Skewed AMX & Open Pareto Split-N/Split-M VPT]] (=KontinuumEmmuAppleFp16AmxK64=, =REQ-EMMU-34..35=)
 
 ** Core RFCs (=docs/rfcs/=)
 

@@ -30,11 +30,33 @@
  * & `profiles/platforms/macos-apple-silicon.ss`), keeping core VPT headers 100%
  * platform-neutral for CUDA / ROCm / Ascend / Vulkan / CPU backends. */
 #define KONT_APPLE_AMX_TILE_M                  8u
+#define KONT_APPLE_AMX_M_STRIP_MEDIUM          16u
+#define KONT_APPLE_AMX_M_STRIP_LARGE           32u
 #define KONT_APPLE_AMX_M_STRIPS_MAX            4u
 #define KONT_APPLE_AMX_WAVE_GROUP_MAX          (KONT_APPLE_AMX_TILE_M * KONT_APPLE_AMX_M_STRIPS_MAX)
+#define KONT_APPLE_AMX_SPLITM_GROUP_MAX        64u
 #define KONT_APPLE_AMX_TILE_N_PER_SG           8u
 #define KONT_APPLE_AMX_TILE_K                  32u
 #define KONT_APPLE_AMX_MAX_SG_PER_TG           4u
+#define KONT_APPLE_AMX_TG_ROWS                 (KONT_APPLE_AMX_TILE_N_PER_SG * KONT_APPLE_AMX_MAX_SG_PER_TG)
+#define KONT_APPLE_AMX_SPLITM_TG_ROWS          16u
+
+/* Apple Silicon Metal 3 mixed-precision `simdgroup_matrix<half, 8, 8>` A/B +
+ * `simdgroup_matrix<float, 8, 8>` FP32-accumulator K64 double-step contract
+ * (`REQ-EMMU-34..35`):
+ *   - `K = 64` steps 2 sub-blocks per barrier (2x fewer barriers, single-read
+ *     shared nibble bytes for K-quant super-blocks).
+ *   - `SRAM_STRIDE = 72` halves (144 B = 128 B + 16 B bank skew) eliminates
+ *     8-way threadgroup SRAM bank conflicts on transposed `simdgroup_load`.
+ *   - Open Pareto M-strip regimes:
+ *       * `M8` / `M16`: Split-N (`TG_ROWS = 32`), `<= 11.4 KiB` SRAM
+ *       * `M32` / `M64`: Split-M (`TG_ROWS = 16`, 4 SGs split M with 8 threads/row
+ *         coalesced weight decode and in-place `x_raw` output staging),
+ *         `<= 14.0 KiB` SRAM (<= `HALF_SRAM_CAP = 16,384 B`, guaranteeing
+ *         `>= 2` concurrent threadgroups per 32 KiB Apple GPU core!). */
+#define KONT_APPLE_AMX_FP16_TILE_K             64u
+#define KONT_APPLE_AMX_FP16_SRAM_STRIDE        72u
+#define KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES     16384u
 
 static inline int kont_apple_vpt_amx_tile_ok(uint32_t group_tokens,
                                              uint32_t hidden_dim,
@@ -44,6 +66,57 @@ static inline int kont_apple_vpt_amx_tile_ok(uint32_t group_tokens,
     if (simdgroups_per_tg == 0u || simdgroups_per_tg > KONT_APPLE_AMX_MAX_SG_PER_TG) return 0;
     if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_AMX_TILE_K - 1u)) != 0u) return 0;
     if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_TILE_K - 1u)) != 0u) return 0;
+    return 1;
+}
+
+static inline uint32_t kont_apple_vpt_amx_select_group_cap(uint32_t batch_tokens) {
+    if (batch_tokens == 0u) return 0u;
+    if (batch_tokens <= KONT_APPLE_AMX_TILE_M) return KONT_APPLE_AMX_TILE_M;
+    if (batch_tokens <= KONT_APPLE_AMX_M_STRIP_MEDIUM) return KONT_APPLE_AMX_M_STRIP_MEDIUM;
+    if (batch_tokens <= KONT_APPLE_AMX_M_STRIP_LARGE) return KONT_APPLE_AMX_M_STRIP_LARGE;
+    return KONT_APPLE_AMX_SPLITM_GROUP_MAX;
+}
+
+static inline uint32_t kont_apple_vpt_amx_fp16_k64_tg_rows(uint32_t group_cap) {
+    if (group_cap == KONT_APPLE_AMX_TILE_M || group_cap == KONT_APPLE_AMX_M_STRIP_MEDIUM) {
+        return KONT_APPLE_AMX_TG_ROWS;
+    }
+    if (group_cap == KONT_APPLE_AMX_M_STRIP_LARGE || group_cap == KONT_APPLE_AMX_SPLITM_GROUP_MAX) {
+        return KONT_APPLE_AMX_SPLITM_TG_ROWS;
+    }
+    return 0u;
+}
+
+static inline uint64_t kont_apple_vpt_amx_fp16_k64_sram_bytes(uint32_t group_cap) {
+    uint32_t rows = kont_apple_vpt_amx_fp16_k64_tg_rows(group_cap);
+    if (rows == 0u) rows = KONT_APPLE_AMX_SPLITM_TG_ROWS;
+    return ((uint64_t)group_cap + 2ULL * (uint64_t)rows) *
+           (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL +
+           (uint64_t)group_cap * 8ULL;
+}
+
+static inline int kont_apple_vpt_amx_fp16_k64_ok(uint32_t group_cap,
+                                                 uint32_t hidden_dim,
+                                                 uint32_t ffn_dim,
+                                                 uint32_t simdgroups_per_tg) {
+    uint32_t rows = kont_apple_vpt_amx_fp16_k64_tg_rows(group_cap);
+    if (rows == 0u) return 0;
+    if (simdgroups_per_tg != KONT_APPLE_AMX_MAX_SG_PER_TG) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_AMX_FP16_TILE_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_FP16_TILE_K - 1u)) != 0u) return 0;
+    if (kont_apple_vpt_amx_fp16_k64_sram_bytes(group_cap) > (uint64_t)KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    /* In-place FP32 output staging safety:
+     *   - Split-N (M8/M16): each weight tile (`rows * 144 B`) stages one matrix (`cap * rows * 4 B`).
+     *   - Split-M (M32/M64): `x_raw` (`cap * 144 B`) stages BOTH gate & up (`2 * cap * rows * 4 B`). */
+    if (rows == KONT_APPLE_AMX_TG_ROWS) {
+        uint64_t w_tile_bytes = (uint64_t)rows * (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL;
+        uint64_t out_stage_bytes = (uint64_t)group_cap * (uint64_t)rows * 4ULL;
+        if (w_tile_bytes < out_stage_bytes) return 0;
+    } else {
+        uint64_t x_tile_bytes = (uint64_t)group_cap * (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL;
+        uint64_t both_stage_bytes = 2ULL * (uint64_t)group_cap * (uint64_t)rows * 4ULL;
+        if (x_tile_bytes < both_stage_bytes) return 0;
+    }
     return 1;
 }
 
