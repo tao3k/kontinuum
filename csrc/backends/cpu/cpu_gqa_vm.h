@@ -16,6 +16,159 @@ static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, fl
 }
 
 typedef struct {
+    const kont_model_t *m;
+    kont_batch_ctx_t   *bc;
+    uint32_t            layer;
+} cpu_gqa_task_arg_t;
+
+static void gqa_cow_attention_group4(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
+                                     uint32_t pos, uint32_t kvh, uint32_t h_base,
+                                     const float *q_row, float *att4, size_t sub_stride,
+                                     float *out_row) {
+    const uint32_t hd          = kont_model_layer_head_dim(m, layer);
+    const uint32_t kv_dim_l    = kont_model_layer_kv_dim(m, layer);
+    const uint32_t swa_w       = kont_model_layer_swa_window(m, layer);
+    const uint32_t t_start     = (swa_w > 0u && pos >= swa_w) ? (pos + 1u - swa_w) : 0u;
+    const uint32_t tpb         = m->tokens_per_block;
+    const uint32_t blk_start   = t_start / tpb;
+    const uint32_t blk_end     = pos / tpb;
+    const float    inv_sqrt_hd = 1.0f / sqrtf((float)hd);
+    const uint32_t kv_dt       = kont_model_kv_dtype(m);
+    const uint32_t kv_groups   = kv_dim_l >> 5u;
+    const uint32_t hd_groups   = hd >> 5u;
+    const size_t   slot_q8_b   = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0)
+                               ? (size_t)kont_kv_slot_bytes(kv_dim_l, (uint32_t)KONT_DTYPE_Q8_0) : 0u;
+    const float *q0 = q_row + (size_t)(h_base + 0u) * hd;
+    const float *q1 = q_row + (size_t)(h_base + 1u) * hd;
+    const float *q2 = q_row + (size_t)(h_base + 2u) * hd;
+    const float *q3 = q_row + (size_t)(h_base + 3u) * hd;
+    float *a0 = att4 + 0u * sub_stride;
+    float *a1 = att4 + 1u * sub_stride;
+    float *a2 = att4 + 2u * sub_stride;
+    float *a3 = att4 + 3u * sub_stride;
+
+    for (uint32_t blk = blk_start; blk <= blk_end; ++blk) {
+        const int32_t  t_bid = seq->block_ids[blk];
+        const uint32_t s_lo  = (blk == blk_start) ? (t_start % tpb) : 0u;
+        const uint32_t s_hi  = kont_gqa_block_slot_hi(blk, blk_end, pos, tpb);
+        if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+            const uint8_t *blk_sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, 0u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const uint8_t *sp = blk_sp + (size_t)s * slot_q8_b;
+                const int8_t *kt = (const int8_t *)sp + (size_t)kvh * hd;
+                const uint16_t *ks = (const uint16_t *)(sp + 2u * (size_t)kv_dim_l) + (size_t)kvh * hd_groups;
+                float sc4[4];
+                kont_gqa_dot4_q8_0_head_simd(q0, q1, q2, q3, kt, ks, hd, sc4);
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                a0[idx] = sc4[0] * inv_sqrt_hd; a1[idx] = sc4[1] * inv_sqrt_hd;
+                a2[idx] = sc4[2] * inv_sqrt_hd; a3[idx] = sc4[3] * inv_sqrt_hd;
+            }
+        } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
+            const uint16_t *blk_k = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, 0u, 0u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const uint16_t *kt = blk_k + (size_t)s * (2u * (size_t)kv_dim_l) + (size_t)kvh * hd;
+                float sc4[4];
+                kont_gqa_dot4_f16_head_simd(q0, q1, q2, q3, kt, hd, sc4);
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                a0[idx] = sc4[0] * inv_sqrt_hd; a1[idx] = sc4[1] * inv_sqrt_hd;
+                a2[idx] = sc4[2] * inv_sqrt_hd; a3[idx] = sc4[3] * inv_sqrt_hd;
+            }
+        } else {
+            const float *blk_k = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, 0u, 0u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const float *kt = blk_k + (size_t)s * (2u * (size_t)kv_dim_l) + (size_t)kvh * hd;
+                float sc4[4];
+                kont_gqa_dot4_f32_head_simd(q0, q1, q2, q3, kt, hd, sc4);
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                a0[idx] = sc4[0] * inv_sqrt_hd; a1[idx] = sc4[1] * inv_sqrt_hd;
+                a2[idx] = sc4[2] * inv_sqrt_hd; a3[idx] = sc4[3] * inv_sqrt_hd;
+            }
+        }
+    }
+
+    const uint32_t att_len = pos - t_start + 1u;
+    for (uint32_t j = 0u; j < 4u; ++j) {
+        float *aj = att4 + (size_t)j * sub_stride;
+        if (m->attn_logit_softcap > 0.0f) {
+            kont_cpu_softcap_inplace_f32(aj, (size_t)att_len, m->attn_logit_softcap);
+        }
+        kont_softmax_inplace_f32(aj, att_len);
+    }
+
+    float *o0 = out_row + (size_t)(h_base + 0u) * hd;
+    float *o1 = out_row + (size_t)(h_base + 1u) * hd;
+    float *o2 = out_row + (size_t)(h_base + 2u) * hd;
+    float *o3 = out_row + (size_t)(h_base + 3u) * hd;
+    memset(o0, 0, 4u * (size_t)hd * sizeof(float));
+
+    for (uint32_t blk = blk_start; blk <= blk_end; ++blk) {
+        const int32_t  t_bid = seq->block_ids[blk];
+        const uint32_t s_lo  = (blk == blk_start) ? (t_start % tpb) : 0u;
+        const uint32_t s_hi  = kont_gqa_block_slot_hi(blk, blk_end, pos, tpb);
+        if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+            const uint8_t *blk_sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, 0u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                const float p4[4] = { a0[idx], a1[idx], a2[idx], a3[idx] };
+                const uint8_t *sp = blk_sp + (size_t)s * slot_q8_b;
+                const int8_t *vt = (const int8_t *)(sp + (size_t)kv_dim_l) + (size_t)kvh * hd;
+                const uint16_t *vs = (const uint16_t *)(sp + 2u * (size_t)kv_dim_l + 2u * (size_t)kv_groups)
+                                   + (size_t)kvh * hd_groups;
+                kont_gqa_axpy4_q8_0_head_simd(o0, o1, o2, o3, vt, vs, p4, hd);
+            }
+        } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
+            const uint16_t *blk_v = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, 0u, 1u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                const float p4[4] = { a0[idx], a1[idx], a2[idx], a3[idx] };
+                const uint16_t *vt = blk_v + (size_t)s * (2u * (size_t)kv_dim_l) + (size_t)kvh * hd;
+                kont_gqa_axpy4_f16_head_simd(o0, o1, o2, o3, vt, p4, hd);
+            }
+        } else {
+            const float *blk_v = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, 0u, 1u);
+            for (uint32_t s = s_lo; s <= s_hi; ++s) {
+                const uint32_t idx = (blk * tpb + s) - t_start;
+                const float p4[4] = { a0[idx], a1[idx], a2[idx], a3[idx] };
+                const float *vt = blk_v + (size_t)s * (2u * (size_t)kv_dim_l) + (size_t)kvh * hd;
+                kont_gqa_axpy4_f32_head_simd(o0, o1, o2, o3, vt, p4, hd);
+            }
+        }
+    }
+}
+
+static void cpu_gqa_attend_parallel_worker(void *varg, uint32_t worker_id,
+                                           uint32_t task_lo, uint32_t task_hi) {
+    const cpu_gqa_task_arg_t *a = (const cpu_gqa_task_arg_t *)varg;
+    const kont_model_t *m = a->m;
+    kont_batch_ctx_t *bc  = a->bc;
+    const uint32_t q_dim_l = kont_model_layer_q_dim(m, a->layer);
+    const uint32_t kv_mul  = m->n_heads / m->n_kv_heads;
+    const uint32_t n_grp   = kont_gqa_groups_per_kvh(kv_mul);
+    const uint32_t gpr     = m->n_kv_heads * n_grp;
+    const size_t   sub_st  = bc->gqa_worker_att_stride / 4u;
+    float *att_base = bc->gqa_worker_att + (size_t)worker_id * bc->gqa_worker_att_stride;
+    for (uint32_t t = task_lo; t < task_hi; ++t) {
+        const uint32_t b      = t / gpr;
+        const uint32_t g      = t % gpr;
+        const uint32_t kvh    = g / n_grp;
+        const uint32_t sub    = g % n_grp;
+        const uint32_t gsz    = kont_gqa_group_size(kv_mul, sub);
+        const uint32_t h_base = kont_gqa_group_head_base(kvh, kv_mul, sub);
+        const float *q_row    = bc->Q + (size_t)b * q_dim_l;
+        float *out_row        = bc->XB + (size_t)b * q_dim_l;
+        if (gsz == 4u) {
+            gqa_cow_attention_group4(m, bc->seqs[b], a->layer, bc->positions[b],
+                                     kvh, h_base, q_row, att_base, sub_st, out_row);
+        } else {
+            for (uint32_t j = 0u; j < gsz; ++j) {
+                gqa_cow_attention_head(m, bc->seqs[b], a->layer, bc->positions[b],
+                                       h_base + j, q_row, att_base, out_row);
+            }
+        }
+    }
+}
+
+typedef struct {
     const kont_model_t      *m;
     kont_batch_ctx_t        *bc;
     const kont_model_spec_t *spec;
@@ -175,7 +328,8 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
             } else if (vc->kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 uint16_t *kdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 0);
                 uint16_t *vdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 1);
-                for (uint32_t i = 0; i < kv_dim_l; ++i) { kdst[i] = kont_pack_f16(kb[i]); vdst[i] = kont_pack_f16(vb[i]); }
+                kont_gqa_pack_f16_vec_simd(kdst, kb, kv_dim_l);
+                kont_gqa_pack_f16_vec_simd(vdst, vb, kv_dim_l);
             } else {
                 memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 0), kb, (size_t)kv_dim_l * sizeof(float));
                 memcpy(slab_kv_ptr_f32(m, seq->arena, dst_block, l, blk_slot, 1), vb, (size_t)kv_dim_l * sizeof(float));
@@ -195,10 +349,12 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
             uint32_t n_workers = kont_cpu_pool_thread_count();
             if (!ensure_cpu_gqa_worker_att(bc, max_len, n_workers)) return KONT_PLAN_VM_ERR;
             cpu_gqa_task_arg_t garg = { m, bc, l };
+            uint32_t kv_mul = spec->n_heads / spec->n_kv_heads;
+            uint32_t total_groups = B * spec->n_kv_heads * kont_gqa_groups_per_kvh(kv_mul);
             uint64_t gqa_ops = pos_sum * (uint64_t)spec->n_heads * (uint64_t)hd_l * 2ULL;
             int use_par = kont_dag_cpu_gqa_parallel(&bc->active_dag, gqa_ops);
             kont_cpu_pool_parallel_for_tasks_ex(cpu_gqa_attend_parallel_worker, &garg,
-                                                B * spec->n_heads, gqa_ops,
+                                                total_groups, gqa_ops,
                                                 (uint64_t)bc->active_dag.cpu_gqa_min_ops,
                                                 use_par ? n_workers : 1u, use_par);
         } else {
@@ -218,7 +374,7 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
                                               bc->XB2 + (size_t)b * H, H, m->rms_eps);
             }
         }
-        for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        kont_vec_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
         for (uint32_t b = 0; b < B; ++b) {
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_ffn,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
@@ -246,7 +402,7 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
                                               bc->XB2 + (size_t)b * H, H, m->rms_eps);
             }
         }
-        for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        kont_vec_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
         break;
     default:
         break;

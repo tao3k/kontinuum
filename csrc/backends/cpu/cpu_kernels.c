@@ -15,6 +15,7 @@
 #include "cpu_simd_q4.h"
 #include "cpu_simd_quant.h"
 #include "kont_activation_neon.h"
+#include "kont_gqa_group4_neon.h"
 #include "kont_model_spec.h"
 
 #include <float.h>
@@ -404,7 +405,8 @@ static int ensure_cpu_gqa_worker_att(kont_batch_ctx_t *bc, uint32_t need_len, ui
     if (!bc || need_len == 0u) return 0;
     if (n_workers < 1u) n_workers = 1u;
     size_t want_len = (bc->max_seq_len > need_len) ? (size_t)bc->max_seq_len : (size_t)need_len;
-    size_t stride = (want_len + 15u) & ~(size_t)15u; /* 64-byte cache-line isolation */
+    size_t sub_stride = (want_len + 15u) & ~(size_t)15u; /* 64-byte cache-line isolation */
+    size_t stride = 4u * sub_stride; /* 4 disjoint score rows per worker for 4-head KV group */
     if (bc->gqa_worker_att && bc->gqa_worker_att_workers >= n_workers &&
         bc->gqa_worker_att_stride >= stride) {
         return 1;
@@ -486,28 +488,6 @@ static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32
                                   uint32_t pos, const float *q_row, float *att_buf, float *out_row) {
     for (uint32_t h = 0u; h < m->n_heads; ++h) {
         gqa_cow_attention_head(m, seq, layer, pos, h, q_row, att_buf, out_row);
-    }
-}
-
-typedef struct {
-    const kont_model_t *m;
-    kont_batch_ctx_t   *bc;
-    uint32_t            layer;
-} cpu_gqa_task_arg_t;
-
-static void cpu_gqa_attend_parallel_worker(void *varg, uint32_t worker_id,
-                                           uint32_t task_lo, uint32_t task_hi) {
-    const cpu_gqa_task_arg_t *a = (const cpu_gqa_task_arg_t *)varg;
-    const kont_model_t *m = a->m;
-    kont_batch_ctx_t *bc  = a->bc;
-    const uint32_t q_dim_l = kont_model_layer_q_dim(m, a->layer);
-    const uint32_t n_h = m->n_heads;
-    float *att_buf = bc->gqa_worker_att + (size_t)worker_id * bc->gqa_worker_att_stride;
-    for (uint32_t t = task_lo; t < task_hi; ++t) {
-        uint32_t b = t / n_h;
-        uint32_t h = t % n_h;
-        gqa_cow_attention_head(m, bc->seqs[b], a->layer, bc->positions[b], h,
-                               bc->Q + (size_t)b * q_dim_l, att_buf, bc->XB + (size_t)b * q_dim_l);
     }
 }
 
