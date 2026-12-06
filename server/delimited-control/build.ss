@@ -6,4 +6,4 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("resilient-search")))
+      '("control-plane" "resilient-search" "checkpoint")))

@@ -547,6 +547,42 @@ static inline int32_t kont_idwr_resilient_pruned_continuation_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_portable_continuation_ckpt_admitted(
+    uint32_t seal_verified,
+    uint32_t tamper_rejected,
+    uint32_t hibernated_worker_exited,
+    uint32_t hibernated_worker_rss_mb,
+    uint32_t resumed_new_pid,
+    uint32_t cursor_exact_match,
+    uint32_t target_tokens,
+    uint32_t pre_tokens,
+    uint32_t post_tokens,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (target_tokens < 2u || target_tokens > 128u || pre_tokens < 1u || post_tokens < 1u) return 0;
+#ifdef MUTANT_IDWR_CKPT_ACCEPT_TAMPERED_SEAL
+    (void)seal_verified; (void)tamper_rejected;
+#else
+    if (seal_verified != 1u || tamper_rejected != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CKPT_SKIP_ZERO_RAM_HIBERNATE
+    (void)hibernated_worker_exited; (void)hibernated_worker_rss_mb;
+#else
+    if (hibernated_worker_exited != 1u || hibernated_worker_rss_mb != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CKPT_BROKEN_REPLAY_CONSERVATION
+    (void)resumed_new_pid; (void)cursor_exact_match;
+#else
+    if (resumed_new_pid != 1u || cursor_exact_match != 1u ||
+        (uint64_t)pre_tokens + (uint64_t)post_tokens != (uint64_t)target_tokens) {
+        return 0;
+    }
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

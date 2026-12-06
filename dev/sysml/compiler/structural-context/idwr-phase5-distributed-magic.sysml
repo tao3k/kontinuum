@@ -379,6 +379,80 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-32'> PortableContinuationCheckpointZeroRamHibernationSoundness {
+        doc /* Cross-process FNV-1a-sealed portable continuation checkpointing MUST verify the integrity seal (sealVerified == 1) and fail-closed reject tampered snapshots (tamperRejected == 1), fully exit the Worker OS process to 0 MiB RAM during hibernation (hibernatedWorkerExited == 1 and hibernatedWorkerRssMb == 0), cold-boot replay into a fresh Worker OS PID with exact cursor continuity (resumedNewPid == 1, cursorExactMatch == 1, preTokens + postTokens == targetTokens), while preserving maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def PortableContinuationCkptContract {
+        attribute sealVerified : Integer;
+        attribute tamperRejected : Integer;
+        attribute hibernatedWorkerExited : Integer;
+        attribute hibernatedWorkerRssMb : Integer;
+        attribute resumedNewPid : Integer;
+        attribute cursorExactMatch : Integer;
+        attribute targetTokens : Integer;
+        attribute preTokens : Integer;
+        attribute postTokens : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def PortableContinuationCkptAdmitted {
+        in c : PortableContinuationCkptContract;
+        return ok : Boolean =
+            c.targetTokens >= 2 and c.targetTokens <= 128 and
+            c.preTokens >= 1 and c.postTokens >= 1 and
+            c.sealVerified == 1 and c.tamperRejected == 1 and
+            c.hibernatedWorkerExited == 1 and c.hibernatedWorkerRssMb == 0 and
+            c.resumedNewPid == 1 and c.cursorExactMatch == 1 and
+            (c.preTokens + c.postTokens == c.targetTokens) and
+            c.maxActiveBigModels <= 1 and c.coordGpuMb == 0 and c.totalNanInf == 0;
+    }
+
+    part admittedQwenHibernateReplay32 : PortableContinuationCkptContract {
+        attribute :>> sealVerified = 1; attribute :>> tamperRejected = 1;
+        attribute :>> hibernatedWorkerExited = 1; attribute :>> hibernatedWorkerRssMb = 0;
+        attribute :>> resumedNewPid = 1; attribute :>> cursorExactMatch = 1;
+        attribute :>> targetTokens = 32; attribute :>> preTokens = 16; attribute :>> postTokens = 16;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedGemmaHibernateReplay24 : PortableContinuationCkptContract {
+        attribute :>> sealVerified = 1; attribute :>> tamperRejected = 1;
+        attribute :>> hibernatedWorkerExited = 1; attribute :>> hibernatedWorkerRssMb = 0;
+        attribute :>> resumedNewPid = 1; attribute :>> cursorExactMatch = 1;
+        attribute :>> targetTokens = 24; attribute :>> preTokens = 8; attribute :>> postTokens = 16;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCkptAcceptTampered : PortableContinuationCkptContract {
+        attribute :>> sealVerified = 1;
+        attribute :>> tamperRejected = 0; // MUTANT_IDWR_CKPT_ACCEPT_TAMPERED_SEAL
+        attribute :>> hibernatedWorkerExited = 1; attribute :>> hibernatedWorkerRssMb = 0;
+        attribute :>> resumedNewPid = 1; attribute :>> cursorExactMatch = 1;
+        attribute :>> targetTokens = 32; attribute :>> preTokens = 16; attribute :>> postTokens = 16;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCkptSkipZeroRamHibernate : PortableContinuationCkptContract {
+        attribute :>> sealVerified = 1; attribute :>> tamperRejected = 1;
+        attribute :>> hibernatedWorkerExited = 0; // MUTANT_IDWR_CKPT_SKIP_ZERO_RAM_HIBERNATE
+        attribute :>> hibernatedWorkerRssMb = 800;
+        attribute :>> resumedNewPid = 1; attribute :>> cursorExactMatch = 1;
+        attribute :>> targetTokens = 32; attribute :>> preTokens = 16; attribute :>> postTokens = 16;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCkptBrokenConservation : PortableContinuationCkptContract {
+        attribute :>> sealVerified = 1; attribute :>> tamperRejected = 1;
+        attribute :>> hibernatedWorkerExited = 1; attribute :>> hibernatedWorkerRssMb = 0;
+        attribute :>> resumedNewPid = 1; attribute :>> cursorExactMatch = 1;
+        attribute :>> targetTokens = 32; attribute :>> preTokens = 16;
+        attribute :>> postTokens = 12; // MUTANT_IDWR_CKPT_BROKEN_REPLAY_CONSERVATION
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -405,6 +479,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             ResilientPrunedContinuationAdmitted(admittedMultiCrash5WayPruned) and
             not ResilientPrunedContinuationAdmitted(rejectedResilientDropRecovery) and
             not ResilientPrunedContinuationAdmitted(rejectedPruneAllBranches) and
-            not ResilientPrunedContinuationAdmitted(rejectedPruneNoComputeSaved);
+            not ResilientPrunedContinuationAdmitted(rejectedPruneNoComputeSaved) and
+            PortableContinuationCkptAdmitted(admittedQwenHibernateReplay32) and
+            PortableContinuationCkptAdmitted(admittedGemmaHibernateReplay24) and
+            not PortableContinuationCkptAdmitted(rejectedCkptAcceptTampered) and
+            not PortableContinuationCkptAdmitted(rejectedCkptSkipZeroRamHibernate) and
+            not PortableContinuationCkptAdmitted(rejectedCkptBrokenConservation);
     }
 }

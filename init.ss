@@ -87,7 +87,7 @@
     mount: Server
     export: ServerSource
     :test-dir "./t"
-    (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune)
+    (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune +continuation-checkpoint)
     (idwr-mesh +sparse-pager +metal-amx +darwin-governor +epoch-burst)
     (actor-protocol)
     (scheduler-plane)

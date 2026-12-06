@@ -22,10 +22,11 @@
     multishot-cross-model-fork
     commit-barrier-enforcement
     worker-sigkill-crash-recovery
-    entropy-gated-branch-pruning))
+    entropy-gated-branch-pruning
+    portable-continuation-checkpoint))
 
 (def library-roots
-  '("resilient-search"))
+  '("control-plane" "resilient-search" "checkpoint"))
 
 (def formal-requirements
-  '("REQ-IDWR-30" "REQ-IDWR-31"))
+  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32"))

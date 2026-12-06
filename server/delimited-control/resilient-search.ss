@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker
         :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session
-        :tao3k/kontinuum/server/actor-protocol/idwr-delimited-control)
+        :tao3k/kontinuum/server/delimited-control/control-plane)
 
 (export
   idwr-resilient-pruned-admitted?

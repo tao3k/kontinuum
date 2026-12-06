@@ -734,5 +734,31 @@ int main(void) {
         assert(kont_idwr_resilient_pruned_continuation_admitted(1u, 1u, 1u, 3u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
 
+    /* 32. REQ-IDWR-32: Cross-Process FNV-1a Portable Continuation Checkpoint & Zero-RAM Hibernation */
+    {
+        uint32_t c_sv = nondet_u32();
+        uint32_t c_tr = nondet_u32();
+        uint32_t c_he = nondet_u32();
+        uint32_t c_hr = nondet_u32();
+        uint32_t c_np = nondet_u32();
+        uint32_t c_cm = nondet_u32();
+        uint32_t c_tt = nondet_u32();
+        uint32_t c_p1 = nondet_u32();
+        uint32_t c_p2 = nondet_u32();
+        uint32_t c_ab = nondet_u32();
+        uint32_t c_cg = nondet_u32();
+        uint32_t c_nf = nondet_u32();
+        if (kont_idwr_portable_continuation_ckpt_admitted(c_sv, c_tr, c_he, c_hr, c_np, c_cm, c_tt, c_p1, c_p2, c_ab, c_cg, c_nf)) {
+            assert(c_sv == 1u && c_tr == 1u && c_he == 1u && c_hr == 0u);
+            assert(c_np == 1u && c_cm == 1u && (uint64_t)c_p1 + (uint64_t)c_p2 == (uint64_t)c_tt);
+            assert(c_ab <= 1u && c_cg == 0u && c_nf == 0u);
+        }
+        assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 1u, 1u, 0u, 1u, 1u, 32u, 16u, 16u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 1u, 1u, 0u, 1u, 1u, 24u, 8u, 16u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 0u, 1u, 0u, 1u, 1u, 32u, 16u, 16u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 1u, 0u, 800u, 1u, 1u, 32u, 16u, 16u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 1u, 1u, 0u, 1u, 1u, 32u, 16u, 12u, 1u, 0u, 0u) == 0);
+    }
+
     return 0;
 }
