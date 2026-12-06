@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0106 — EMMU-Native Multi-Token Speculative Tree Verification & Q8_0 ARM64 I8MM GDN Recurrent State (Runtime.emmu +spec-tree-verify)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0106 — EMMU-Native Multi-Token Speculative Tree Verification & Q8_0 ARM64 I8MM GDN Recurrent State (Runtime.emmu +spec-tree-verify) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0106
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0105][ADR-0105 EMMU Super32 Merkle-Sealed Prefix Deduplication & Parameterized Hybrid Layer-Graph Ping-Pong Execution (Runtime.emmu +merkle-hybrid)]]
+:SYSML_PACKAGE: KontinuumEmmuSpecTreeGdnProtocols
+:END:
+
+** 1. Context: Weight-Bandwidth Amortization & 4x GDN Recurrent State Cut
+
+Full-model 40-layer hybrid decode (=ADR-0105=, 30 GDN + 10 GQA + 40 =Q4_K_M= Fused GLU)
+demonstrated =0-ULP= ping-pong overlap, yet single-token decode (=K=1=) streams full
+40-layer weights and =60 MiB= of FP32 GDN recurrent state per emitted token.
+
+** 2. Decision: Parameterized =Runtime.emmu +spec-tree-verify= (=policy_bits == 0=)
+
+1. *Causal Speculative Tree Verification (=K in [1, 16]=)*:
+   - [[file:../../csrc/include/kont_simd_emmu_spec_tree_gdn.h][kont_simd_emmu_spec_tree_gdn.h]]
+     (=KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN = 1u << 30=) enforces strict topological DAG
+     ordering (=parent[0] == 0=, =parent[i] < i=), exact recursive ancestor bitmask closure
+     (=ancestor_mask[i] == ancestor_mask[parent[i]] | (1u << i)=), and fail-closed tenant
+     domain binding (=weaver_domain > 0 && weaver_domain == expected_domain=).
+   - Deterministic zero-rollback prefix verification selects the deepest verified root-to-node
+     path and commits only =accept_path[0..accept_len-1]= so rejected branches never mutate state.
+   - Verifying =K= tokens per branch in one pass amortizes 40-layer =Q4_K_M= FFN/MoE weight
+     reads by up to =K= while saturating ARM64 =I8MM (SMMLA)= =2x2= tiles.
+
+2. *Symmetric Per-Row =Q8_0= I8MM (=SMMLA=) GDN Recurrent State (=4x= State DRAM Cut)*:
+   - Compresses GDN recurrent states =S[n_heads, dv, dk]= from FP32 to =Q8_0= (=int8_t= + per-row
+     =float= scale), cutting 30-layer 32-head =128x128= GDN state from =60 MiB= to =15 MiB=
+     (fitting within Apple Silicon System-Level Cache).
+   - Single-sweep =2x2= ARM64 =I8MM (vmmlaq_s32)= readout computes all =K= speculative tokens
+     with =|dot_i32| <= 256 * 127 * 127 = 4,129,024 < 2^24=, guaranteeing exact FP32 conversion
+     and =0-ULP= bit-identity across =SMMLA == SDOT == Scalar=.
+
+** 3. Formal & Empirical Qualification
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuSpecTreeI8mmGdnSafety.lean][EmmuSpecTreeI8mmGdnSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-spec-tree-gdn-c11/harness.c][harness.c]] (=BASE 0/420=, =8/8= Red-Team mutants killed).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-spec-tree-gdn-protocols.sysml][emmu-spec-tree-gdn-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI & Tests: [[file:../../runtime/emmu/spec-tree-verify.ss][spec-tree-verify.ss]], [[file:../../t/integration/server/emmu-spec-tree-gdn-redteam-test.ss][emmu-spec-tree-gdn-redteam-test.ss]], [[file:../../benchmarks/emmu-spec-tree-gdn-bench.ss][emmu-spec-tree-gdn-bench.ss]].

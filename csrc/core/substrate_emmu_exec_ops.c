@@ -19,6 +19,7 @@
  */
 
 #include "kont_simd_emmu_merkle_prefix.h"
+#include "kont_simd_emmu_spec_tree_gdn.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -493,4 +494,58 @@ int32_t kont_substrate_emmu_merkle_seal_wave(
     uint32_t *out_lcp) {
     return kont_emmu_merkle_seal_wave_blocks(
         tok_ids, branch_domains, B, n_blocks, blk_tokens, layer_kind, out_hashes, out_lcp);
+}
+
+/* ADR-0106: Stateless Speculative Tree Prefix Verifier & Q8_0 I8MM GDN Ops */
+int32_t kont_substrate_emmu_spec_tree_verify_prefix(
+    const uint32_t *parent,
+    const uint16_t *ancestor_mask,
+    const uint32_t *draft_tok,
+    const uint32_t *target_tok,
+    uint32_t K,
+    uint32_t weaver_domain,
+    uint32_t expected_domain,
+    uint32_t *out_accept_path,
+    uint32_t *out_accept_len,
+    uint32_t *out_bonus_tok) {
+    return kont_emmu_spec_tree_verify_prefix(
+        parent, ancestor_mask, draft_tok, target_tok, K,
+        weaver_domain, expected_domain, out_accept_path, out_accept_len, out_bonus_tok);
+}
+
+int32_t kont_substrate_emmu_gdn_q8_quantize_state(
+    const float *state_f32,
+    uint32_t n_heads,
+    uint32_t dv,
+    uint32_t dk,
+    int8_t *state_i8,
+    float *state_scales) {
+    return kont_emmu_gdn_q8_quantize_state(state_f32, n_heads, dv, dk, state_i8, state_scales);
+}
+
+int32_t kont_substrate_emmu_gdn_q8_i8mm_spec_tree_range(
+    int8_t *state_i8,
+    float *state_scales,
+    const float *q_tree,
+    const float *k_tree,
+    const float *v_tree,
+    const float *alpha_tree,
+    const float *beta_tree,
+    const uint32_t *parent,
+    const uint16_t *anc_mask,
+    const uint32_t *accept_path,
+    uint32_t n_heads,
+    uint32_t h_lo,
+    uint32_t h_hi,
+    uint32_t K,
+    uint32_t commit_len,
+    uint32_t dk,
+    uint32_t dv,
+    uint32_t weaver_domain,
+    uint32_t expected_domain,
+    float *out_tree) {
+    return kont_emmu_gdn_q8_i8mm_spec_tree_range(
+        state_i8, state_scales, q_tree, k_tree, v_tree, alpha_tree, beta_tree,
+        parent, anc_mask, accept_path, n_heads, h_lo, h_hi, K, commit_len,
+        dk, dv, weaver_domain, expected_domain, out_tree);
 }

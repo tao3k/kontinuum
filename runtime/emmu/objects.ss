@@ -26,4 +26,5 @@
       (substrate-has-emmu-int8-i8mm-kv? := substrate-has-emmu-int8-i8mm-kv?)
       (substrate-has-emmu-mixed-kv-1024x? := substrate-has-emmu-mixed-kv-1024x?)
       (substrate-has-emmu-tier-migrate-overlap? := substrate-has-emmu-tier-migrate-overlap?)
-      (substrate-has-emmu-merkle-hybrid? := substrate-has-emmu-merkle-hybrid?)))
+      (substrate-has-emmu-merkle-hybrid? := substrate-has-emmu-merkle-hybrid?)
+      (substrate-has-emmu-spec-tree-i8mm-gdn? := substrate-has-emmu-spec-tree-i8mm-gdn?)))

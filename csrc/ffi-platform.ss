@@ -472,6 +472,59 @@
          ___CAST(const uint32_t*, ___BODY_AS(doms_u32, ___tU32VECTOR)),
          B, nb, bt, lkind,
          ___CAST(uint64_t*, ___BODY_AS(hashes_u64, ___tU64VECTOR)), lcp_p);
+     }
+     extern int32_t kont_substrate_emmu_spec_tree_verify_prefix(const uint32_t *parent, const uint16_t *ancestor_mask, const uint32_t *draft_tok, const uint32_t *target_tok, uint32_t K, uint32_t weaver_domain, uint32_t expected_domain, uint32_t *out_accept_path, uint32_t *out_accept_len, uint32_t *out_bonus_tok);
+     static int32_t kont_substrate_emmu_spec_tree_verify_shim(___SCMOBJ par_u32, ___SCMOBJ mask_u16, ___SCMOBJ draft_u32, ___SCMOBJ tgt_u32, uint32_t K, uint32_t wdom, uint32_t edom, ___SCMOBJ path_u32, ___SCMOBJ res_u32) {
+       if (par_u32 == ___FAL || mask_u16 == ___FAL || draft_u32 == ___FAL || tgt_u32 == ___FAL || path_u32 == ___FAL || res_u32 == ___FAL) return 0;
+       if ((size_t)___U32VECTORSIZE(par_u32) < (size_t)K || (size_t)___U16VECTORSIZE(mask_u16) < (size_t)K ||
+           (size_t)___U32VECTORSIZE(draft_u32) < (size_t)K || (size_t)___U32VECTORSIZE(tgt_u32) < (size_t)K ||
+           (size_t)___U32VECTORSIZE(path_u32) < (size_t)K || (size_t)___U32VECTORSIZE(res_u32) < 2u) return 0;
+       uint32_t *rp = ___CAST(uint32_t*, ___BODY_AS(res_u32, ___tU32VECTOR));
+       return kont_substrate_emmu_spec_tree_verify_prefix(
+         ___CAST(const uint32_t*, ___BODY_AS(par_u32, ___tU32VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(mask_u16, ___tU16VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(draft_u32, ___tU32VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(tgt_u32, ___tU32VECTOR)),
+         K, wdom, edom,
+         ___CAST(uint32_t*, ___BODY_AS(path_u32, ___tU32VECTOR)), &rp[0], &rp[1]);
+     }
+     extern int32_t kont_substrate_emmu_gdn_q8_quantize_state(const float *state_f32, uint32_t n_heads, uint32_t dv, uint32_t dk, int8_t *state_i8, float *state_scales);
+     static int32_t kont_substrate_emmu_gdn_q8_quantize_shim(___SCMOBJ s_f32, uint32_t nh, uint32_t dv, uint32_t dk, ___SCMOBJ s_u8, ___SCMOBJ sc_f32) {
+       if (s_f32 == ___FAL || s_u8 == ___FAL || sc_f32 == ___FAL) return 0;
+       size_t rows = (size_t)nh * (size_t)dv;
+       if ((size_t)___F32VECTORSIZE(s_f32) < rows * dk || (size_t)___U8VECTORSIZE(s_u8) < rows * dk || (size_t)___F32VECTORSIZE(sc_f32) < rows) return 0;
+       return kont_substrate_emmu_gdn_q8_quantize_state(
+         ___CAST(const float*, ___BODY_AS(s_f32, ___tF32VECTOR)), nh, dv, dk,
+         ___CAST(int8_t*, ___BODY_AS(s_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(sc_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_emmu_gdn_q8_i8mm_spec_tree_range(int8_t *state_i8, float *state_scales, const float *q_tree, const float *k_tree, const float *v_tree, const float *alpha_tree, const float *beta_tree, const uint32_t *parent, const uint16_t *anc_mask, const uint32_t *accept_path, uint32_t n_heads, uint32_t h_lo, uint32_t h_hi, uint32_t K, uint32_t commit_len, uint32_t dk, uint32_t dv, uint32_t weaver_domain, uint32_t expected_domain, float *out_tree);
+     static int32_t kont_substrate_emmu_gdn_q8_spec_tree_shim(___SCMOBJ s_u8, ___SCMOBJ sc_f32, ___SCMOBJ q_f32, ___SCMOBJ k_f32, ___SCMOBJ v_f32, ___SCMOBJ al_f32, ___SCMOBJ be_f32, ___SCMOBJ par_u32, ___SCMOBJ mask_u16, ___SCMOBJ path_u32, uint32_t nh, uint32_t hlo, uint32_t hhi, uint32_t K, uint32_t clen, uint32_t dk, uint32_t dv, uint32_t wdom, uint32_t edom, ___SCMOBJ out_f32) {
+       if (s_u8 == ___FAL || sc_f32 == ___FAL || q_f32 == ___FAL || k_f32 == ___FAL || v_f32 == ___FAL || al_f32 == ___FAL || be_f32 == ___FAL || par_u32 == ___FAL || mask_u16 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t rows = (size_t)nh * (size_t)dv;
+       size_t hK   = (size_t)nh * (size_t)K;
+       if ((size_t)___U8VECTORSIZE(s_u8) < rows * dk || (size_t)___F32VECTORSIZE(sc_f32) < rows) return 0;
+       if ((size_t)___F32VECTORSIZE(q_f32) < hK * dk || (size_t)___F32VECTORSIZE(k_f32) < hK * dk ||
+           (size_t)___F32VECTORSIZE(v_f32) < hK * dv || (size_t)___F32VECTORSIZE(out_f32) < hK * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(al_f32) < hK || (size_t)___F32VECTORSIZE(be_f32) < hK) return 0;
+       if ((size_t)___U32VECTORSIZE(par_u32) < (size_t)K || (size_t)___U16VECTORSIZE(mask_u16) < (size_t)K) return 0;
+       const uint32_t *pp = NULL;
+       if (clen > 0u) {
+         if (path_u32 == ___FAL || (size_t)___U32VECTORSIZE(path_u32) < (size_t)clen) return 0;
+         pp = ___CAST(const uint32_t*, ___BODY_AS(path_u32, ___tU32VECTOR));
+       }
+       return kont_substrate_emmu_gdn_q8_i8mm_spec_tree_range(
+         ___CAST(int8_t*, ___BODY_AS(s_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(sc_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(k_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(v_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(al_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(be_f32, ___tF32VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(par_u32, ___tU32VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(mask_u16, ___tU16VECTOR)),
+         pp, nh, hlo, hhi, K, clen, dk, dv, wdom, edom,
+         ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -567,6 +620,15 @@
     (c-kont-substrate-emmu-merkle-seal-wave
       (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_merkle_seal_wave_shim")
+    (c-kont-substrate-emmu-spec-tree-verify-prefix
+      (scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_spec_tree_verify_shim")
+    (c-kont-substrate-emmu-gdn-q8-quantize-state
+      (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_gdn_q8_quantize_shim")
+    (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object)
+      int32 "kont_substrate_emmu_gdn_q8_spec_tree_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

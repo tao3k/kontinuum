@@ -23,12 +23,13 @@
         (check ((.get em substrate-has-emmu-mixed-kv-1024x?)) => #t)
         (check ((.get em substrate-has-emmu-tier-migrate-overlap?)) => #t)
         (check ((.get em substrate-has-emmu-merkle-hybrid?)) => #t)
+        (check ((.get em substrate-has-emmu-spec-tree-i8mm-gdn?)) => #t)
         (for-each
           (lambda (feat)
             (let ((fobj (.ref em feat)))
               (check (object? fobj) => #t)
               (check (.ref fobj 'feature) => feat)))
-          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv mixed-kv-tier async-overlap merkle-hybrid))))
+          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv mixed-kv-tier async-overlap merkle-hybrid spec-tree-verify))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))

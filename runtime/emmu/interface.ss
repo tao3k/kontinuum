@@ -32,4 +32,5 @@
               int8-i8mm-kv
               mixed-kv-tier
               async-overlap
-              merkle-hybrid))
+              merkle-hybrid
+              spec-tree-verify))
