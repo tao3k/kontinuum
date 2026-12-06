@@ -24,6 +24,8 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/csrc/ffi-superwave
+                 c-kont-substrate-apply-tdp-qos-self)
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/concurrency/micro-stream)
 
@@ -57,6 +59,7 @@
         run-dynamic-stage-chain
         dynamic-select-smp-workers
         dynamic-wave-execute-smp!
+        dynamic-wave-execute-tdp-paced-smp!
         dynamic-wave-execute-async!
         dynamic-wave-await!
         dynamic-framework-waves-executed
@@ -232,6 +235,32 @@
                     (lp (fx+ i 1))))))
             csize)
           n-reqs)))))
+
+(def (dynamic-wave-execute-tdp-paced-smp! (n-reqs : :fixnum)
+                                          (slab-pool : worker-slab-pool)
+                                          (item-fn : :procedure)
+                                          (tdp-qos-tier : :symbol := 'efficiency-background)
+                                          (e-core-cap : :fixnum := 4)
+                                          (chunk-size : :fixnum := 1)) => :fixnum
+  (let* ((qos-code (cond
+                    ((eq? tdp-qos-tier 'efficiency-background) 0)
+                    ((eq? tdp-qos-tier 'utility-paced)         1)
+                    ((eq? tdp-qos-tier 'interactive-performance) 2)
+                    (else (error "dynamic-wave-execute-tdp-paced-smp!: invalid TDP QoS tier"
+                                 tdp-qos-tier))))
+         (desired  (cond
+                    ((fx= qos-code 0) (fxmax 1 e-core-cap))
+                    ((fx= qos-code 1) (fxmax 1 e-core-cap))
+                    (else 0))))
+    (dynamic-wave-execute-smp!
+      n-reqs slab-pool
+      (lambda (wid slab idx)
+        (c-kont-substrate-apply-tdp-qos-self qos-code)
+        (unwind-protect
+          (item-fn wid slab idx)
+          (when (fx= qos-code 0)
+            (c-kont-substrate-apply-tdp-qos-self 1))))
+      desired chunk-size)))
 
 (def (dynamic-wave-execute-async! (n-reqs : :fixnum)
                                   (slab-pool : worker-slab-pool)

@@ -89,6 +89,7 @@
     "csrc/ffi-shm"
     "csrc/ffi-emmu"
     "csrc/ffi-idwr-emmu"
+    "csrc/ffi-superwave"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

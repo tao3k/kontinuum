@@ -35,4 +35,5 @@
               merkle-hybrid
               spec-tree-verify
               metal-async-ffn
-              batched-tree-emmu))
+              batched-tree-emmu
+              superwave-unify))
