@@ -25,15 +25,14 @@
 
 (import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-                 flonum->f32-bits
-                 f32-bits->flonum)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-                 fnv64-string))
+                 fnv64-string)
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec)
 
 (export gdn-algebraic-cartridge-rec
         make-gdn-algebraic-cartridge-rec
         gdn-algebraic-cartridge?
+        gdn-cartridge-exact-identity?
         gdn-cartridge-id
         gdn-cartridge-domain-tag
         gdn-cartridge-policy-seal
@@ -92,52 +91,6 @@
 (def (gdn-cartridge-f32-bytes (nh : :fixnum) (dk : :fixnum) (dv : :fixnum)) => :integer
   (* nh (+ (* dk dk) (* dk dv)) 4))
 
-(defstruct gdn-cartridge-q8-rec
-  (id domain-tag policy-seal n-heads dk dv token-count has-hard-reset?
-   a-u8 a-scales b-u8 b-scales lineage-ids orig-f32-seal q8-seal)
-  final: #t)
-
-(def (gdn-cartridge-q8? x) => :boolean
-  (gdn-cartridge-q8-rec? x))
-
-(def (gdn-cartridge-q8-seal q) (gdn-cartridge-q8-rec-q8-seal q))
-
-(def (gdn-cartridge-q8-bytes (nh : :fixnum) (dk : :fixnum) (dv : :fixnum)) => :integer
-  (+ (* nh (+ (* dk dk) (* dk dv)))
-     (* nh (* 2 dk) 4)))
-
-(def (%hex64 (v : :integer)) => :string
-  (let* ((s (number->string (bitwise-and v +fnv64-mask+) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
-
-(def (%fnv64-mix-u32 (h : :integer) (w : :integer)) => :integer
-  (let* ((h0 (bitwise-and (* (bitwise-xor h (bitwise-and w #xFF)) +fnv64-prime+) +fnv64-mask+))
-         (h1 (bitwise-and (* (bitwise-xor h0 (bitwise-and (arithmetic-shift w -8) #xFF)) +fnv64-prime+) +fnv64-mask+))
-         (h2 (bitwise-and (* (bitwise-xor h1 (bitwise-and (arithmetic-shift w -16) #xFF)) +fnv64-prime+) +fnv64-mask+)))
-    (bitwise-and (* (bitwise-xor h2 (bitwise-and (arithmetic-shift w -24) #xFF)) +fnv64-prime+) +fnv64-mask+)))
-
-(def (%fnv64-f32vector (h-init : :integer) (v : :f32vector))
-  (let ((n (f32vector-length v)))
-    (let lp ((i 0) (h h-init))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1) (%fnv64-mix-u32 h (flonum->f32-bits (f32vector-ref v i))))))))
-
-(def (%fnv64-u8vector (h-init : :integer) (v : :u8vector))
-  (let ((n (u8vector-length v)))
-    (let lp ((i 0) (h h-init))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor h (u8vector-ref v i)) +fnv64-prime+) +fnv64-mask+))))))
-
-(def (%join-strings (xs : :list) (sep : :string))
-  (let lp ((rest xs) (first? #t) (acc ""))
-    (if (null? rest)
-      acc
-      (lp (cdr rest) #f (if first? (car rest) (string-append acc sep (car rest)))))))
-
 (def (%valid-id-dom-seal? cid dtag pseal) => :boolean
   (and (string? cid) (> (string-length cid) 0)
        (integer? dtag) (> dtag 0)
@@ -148,34 +101,42 @@
        (fixnum? dk) (fx>= dk 16) (fx<= dk 256) (fx= (fxand dk 15) 0)
        (fixnum? dv) (fx>= dv 16) (fx<= dv 256) (fx= (fxand dv 15) 0)))
 
-(def (%u32-low (n : :integer)) => :integer
-  (bitwise-and n #xFFFFFFFF))
-
-(def (%cartridge-meta-string cid dtag pseal nh dk dv tcnt reset? lineage) => :string
-  (string-append
-    "gdn-cart-v1|" cid "|"
-    (number->string dtag) "|" pseal "|"
-    (number->string nh) "|" (number->string dk) "|" (number->string dv) "|"
-    (number->string tcnt) "|" (if reset? "1" "0") "|"
-    (%join-strings lineage ",")))
-
 ;; Exact IEEE-754 bit-level FNV-64 seal over cartridge metadata + `A_D` + `B_D`.
 ;; Detects any 1-bit flip in either operator matrix or any metadata field.
 (def (compute-gdn-cartridge-seal cid dtag pseal nh dk dv tcnt reset? a-f32 b-f32 lineage) => :string
-  (let* ((h0 (fnv64-string (%cartridge-meta-string cid dtag pseal nh dk dv tcnt reset? lineage)))
-         (h1 (%fnv64-f32vector h0 a-f32))
-         (h2 (%fnv64-f32vector h1 b-f32)))
-    (%hex64 h2)))
+  (let* ((h0 (fnv64-string (gdn-cartridge-meta-string cid dtag pseal nh dk dv tcnt reset? lineage)))
+         (h1 (gdn-fnv64-f32vector h0 a-f32))
+         (h2 (gdn-fnv64-f32vector h1 b-f32)))
+    (gdn-hex64 h2)))
 
-(def (%compute-q8-seal cid dtag pseal nh dk dv tcnt reset? a-u8 a-sc b-u8 b-sc lineage orig-seal) => :string
-  (let* ((h0 (fnv64-string
-               (string-append "q8|" orig-seal "|"
-                              (%cartridge-meta-string cid dtag pseal nh dk dv tcnt reset? lineage))))
-         (h1 (%fnv64-u8vector h0 a-u8))
-         (h2 (%fnv64-f32vector h1 a-sc))
-         (h3 (%fnv64-u8vector h2 b-u8))
-         (h4 (%fnv64-f32vector h3 b-sc)))
-    (%hex64 h4)))
+;; Element-wise anti-forgery verification that `A == I_{d_k}` and `B == 0` across all heads
+;; (`ADR-0120` / `REQ-CART-3`, prevents forged `token_count = 0, A != I` fast-path bypass).
+(def (gdn-cartridge-exact-identity? cart)
+  (let* ((nh (gdn-cartridge-n-heads cart))
+         (dk (gdn-cartridge-dk cart))
+         (dv (gdn-cartridge-dv cart))
+         (af (gdn-cartridge-a-f32 cart))
+         (bf (gdn-cartridge-b-f32 cart))
+         (as (fx* dk dk))
+         (bn (fx* nh (fx* dk dv))))
+    (and (let blp ((i 0))
+           (cond ((fx>= i bn) #t)
+                 ((fl= (f32vector-ref bf i) 0.0) (blp (fx+ i 1)))
+                 (else #f)))
+         (let hlp ((h 0))
+           (if (fx>= h nh)
+             #t
+             (let ((base (fx* h as)))
+               (let rlp ((i 0))
+                 (if (fx>= i dk)
+                   (hlp (fx+ h 1))
+                   (let clp ((j 0))
+                     (if (fx>= j dk)
+                       (rlp (fx+ i 1))
+                       (let ((want (if (fx= i j) 1.0 0.0)))
+                         (if (fl= (f32vector-ref af (fx+ base (fx+ (fx* i dk) j))) want)
+                           (clp (fx+ j 1))
+                           #f))))))))))))
 
 (def (make-sealed-gdn-cartridge cid dtag pseal nh dk dv tcnt reset? a-f32 b-f32 lineage)
   (let ((seal (compute-gdn-cartridge-seal cid dtag pseal nh dk dv tcnt reset? a-f32 b-f32 lineage)))
@@ -241,7 +202,7 @@
        ((or (not (= dtag expected-domain))
             (not (string=? pseal expected-policy-seal)))
         (let ((u32-col (and (not (= dtag expected-domain))
-                            (= (%u32-low dtag) (%u32-low expected-domain)))))
+                            (= (gdn-u32-low dtag) (gdn-u32-low expected-domain)))))
           (values #f 403 (hash ("error"               "cartridge-policy-or-tenant-mismatch")
                                ("cartridge_id"        cid)
                                ("u32_domain_collided" u32-col)))))
@@ -473,13 +434,15 @@
                          (lin  (append (gdn-cartridge-lineage-ids m1)
                                        (gdn-cartridge-lineage-ids m2))))
                     (cond
-                     ((and (= t1 0) (null? (gdn-cartridge-lineage-ids m1)))
+                     ((and (= t1 0) (null? (gdn-cartridge-lineage-ids m1))
+                           (gdn-cartridge-exact-identity? m1))
                       (values #t 200 (make-sealed-gdn-cartridge
                                        cid d1 s1 nh dk dv t2 (gdn-cartridge-has-hard-reset? m2)
                                        (%f32-clone (gdn-cartridge-a-f32 m2))
                                        (%f32-clone (gdn-cartridge-b-f32 m2))
                                        lin)))
-                     ((and (= t2 0) (null? (gdn-cartridge-lineage-ids m2)))
+                     ((and (= t2 0) (null? (gdn-cartridge-lineage-ids m2))
+                           (gdn-cartridge-exact-identity? m2))
                       (values #t 200 (make-sealed-gdn-cartridge
                                        cid d1 s1 nh dk dv t1 (gdn-cartridge-has-hard-reset? m1)
                                        (%f32-clone (gdn-cartridge-a-f32 m1))
@@ -626,97 +589,21 @@
                                    ("content_seal"  (gdn-cartridge-content-seal cart))
                                    ("state_mutated" #t))))))))))
 
-(def (%quantize-rows-q8! (src : :f32vector) (rows : :fixnum) (cols : :fixnum))
-  (let ((q (make-u8vector (fx* rows cols) 128))
-        (sc (make-f32vector rows 0.0)))
-    (let rlp ((r 0))
-      (when (fx< r rows)
-        (let* ((base (fx* r cols))
-               (amax (let mlp ((c 0) (m 0.0))
-                       (if (fx>= c cols) m
-                         (let ((a (flabs (f32vector-ref src (fx+ base c)))))
-                           (mlp (fx+ c 1) (if (fl> a m) a m))))))
-               (s    (if (fl> amax 0.0) (fl/ amax 127.0) 0.0))
-               (inv  (if (fl> s 0.0) (fl/ 1.0 s) 0.0)))
-          (f32vector-set! sc r s)
-          (when (fl> s 0.0)
-            (let clp ((c 0))
-              (when (fx< c cols)
-                (let* ((raw (inexact->exact (round (fl* (f32vector-ref src (fx+ base c)) inv))))
-                       (clm (fxmax -127 (fxmin 127 raw))))
-                  (u8vector-set! q (fx+ base c) (fx+ clm 128)))
-                (clp (fx+ c 1))))))
-        (rlp (fx+ r 1))))
-    (values q sc)))
-
-(def (%dequantize-rows-q8 (q : :u8vector) (sc : :f32vector) (rows : :fixnum) (cols : :fixnum))
-  (let ((dst (make-f32vector (fx* rows cols) 0.0)))
-    (let rlp ((r 0))
-      (when (fx< r rows)
-        (let ((base (fx* r cols))
-              (s    (f32vector-ref sc r)))
-          (when (fl> s 0.0)
-            (let clp ((c 0))
-              (when (fx< c cols)
-                (f32vector-set! dst (fx+ base c)
-                                (fl* s (exact->inexact (fx- (u8vector-ref q (fx+ base c)) 128))))
-                (clp (fx+ c 1))))))
-        (rlp (fx+ r 1))))
-    dst))
-
-;; Compact row-symmetric `Q8_0` cartridge quantization (~3.6x-3.9x DRAM savings).
+;; Compact row-symmetric `Q8_0` cartridge quantization (delegated to `gdn-cartridge-q8-codec.ss`).
 (def (quantize-gdn-cartridge-q8 cart)
   (let ((d (gdn-cartridge-domain-tag cart))
         (s (gdn-cartridge-policy-seal cart)))
     (let-values (((ok? code rep) (verify-gdn-cartridge-integrity cart d s)))
       (if (not ok?)
         (values #f code rep)
-        (let* ((cid  (gdn-cartridge-id cart))
-               (nh   (gdn-cartridge-n-heads cart))
-               (dk   (gdn-cartridge-dk cart))
-               (dv   (gdn-cartridge-dv cart))
-               (tcnt (gdn-cartridge-token-count cart))
-               (rst? (gdn-cartridge-has-hard-reset? cart))
-               (lin  (gdn-cartridge-lineage-ids cart))
-               (os   (gdn-cartridge-content-seal cart))
-               (rows (fx* nh dk)))
-          (let-values (((aq asc) (%quantize-rows-q8! (gdn-cartridge-a-f32 cart) rows dk))
-                       ((bq bsc) (%quantize-rows-q8! (gdn-cartridge-b-f32 cart) rows dv)))
-            (let ((qs (%compute-q8-seal cid d s nh dk dv tcnt rst? aq asc bq bsc lin os)))
-              (values #t 200
-                      (make-gdn-cartridge-q8-rec
-                        cid d s nh dk dv tcnt rst? aq asc bq bsc lin os qs)))))))))
+        (values #t 200
+                (pack-gdn-cartridge-q8
+                  (gdn-cartridge-id cart) d s
+                  (gdn-cartridge-n-heads cart) (gdn-cartridge-dk cart) (gdn-cartridge-dv cart)
+                  (gdn-cartridge-token-count cart) (gdn-cartridge-has-hard-reset? cart)
+                  (gdn-cartridge-a-f32 cart) (gdn-cartridge-b-f32 cart)
+                  (gdn-cartridge-lineage-ids cart) (gdn-cartridge-content-seal cart)))))))
 
 ;; Fail-closed dequantization of sealed `Q8_0` cartridge (`422` tamper, `403` tenant/policy).
 (def (dequantize-gdn-cartridge-q8 q8c expected-domain expected-policy-seal)
-  (if (not (gdn-cartridge-q8-rec? q8c))
-    (values #f 400 (hash ("error" "not-a-q8-cartridge")))
-    (let* ((cid  (gdn-cartridge-q8-rec-id q8c))
-           (d    (gdn-cartridge-q8-rec-domain-tag q8c))
-           (s    (gdn-cartridge-q8-rec-policy-seal q8c))
-           (nh   (gdn-cartridge-q8-rec-n-heads q8c))
-           (dk   (gdn-cartridge-q8-rec-dk q8c))
-           (dv   (gdn-cartridge-q8-rec-dv q8c))
-           (tcnt (gdn-cartridge-q8-rec-token-count q8c))
-           (rst? (gdn-cartridge-q8-rec-has-hard-reset? q8c))
-           (aq   (gdn-cartridge-q8-rec-a-u8 q8c))
-           (asc  (gdn-cartridge-q8-rec-a-scales q8c))
-           (bq   (gdn-cartridge-q8-rec-b-u8 q8c))
-           (bsc  (gdn-cartridge-q8-rec-b-scales q8c))
-           (lin  (gdn-cartridge-q8-rec-lineage-ids q8c))
-           (os   (gdn-cartridge-q8-rec-orig-f32-seal q8c))
-           (qs   (gdn-cartridge-q8-rec-q8-seal q8c)))
-      (cond
-       ((not (string=? qs (%compute-q8-seal cid d s nh dk dv tcnt rst? aq asc bq bsc lin os)))
-        (values #f 422 (hash ("error" "q8-cartridge-seal-tampered") ("cartridge_id" cid))))
-       ((or (not (= d expected-domain)) (not (string=? s expected-policy-seal)))
-        (values #f 403 (hash ("error" "q8-cartridge-policy-or-tenant-mismatch")
-                             ("u32_domain_collided"
-                              (and (not (= d expected-domain))
-                                   (= (%u32-low d) (%u32-low expected-domain)))))))
-       (else
-        (let* ((rows (fx* nh dk))
-               (af (%dequantize-rows-q8 aq asc rows dk))
-               (bf (%dequantize-rows-q8 bq bsc rows dv)))
-          (values #t 200
-                  (make-sealed-gdn-cartridge cid d s nh dk dv tcnt rst? af bf lin))))))))
+  (unpack-gdn-cartridge-q8 q8c expected-domain expected-policy-seal make-sealed-gdn-cartridge))
