@@ -665,6 +665,42 @@ int32_t kont_idwr_elastic_wavefront_run(kont_idwr_elastic_wavefront_t *ew,
                                         double out_f64_6[6],
                                         uint64_t out_u64_12[12]);
 
+/* Distribution-Consistent Persistent Hot-Spine + Cost-Aware Elastic Wavefront MoE
+ * (`csrc/core/idwr_spine_lda_wavefront.c`, `REQ-IDWR-60`): Tier-0 zero-copy Hot-Spine +
+ * 1-CB multi-layer superblock fusion + Tier-1 E-Core cold stage + Analytic L2-LDA. */
+typedef struct kont_idwr_spine_lda_wavefront kont_idwr_spine_lda_wavefront_t;
+
+kont_idwr_spine_lda_wavefront_t *kont_idwr_spine_lda_open(kont_idwr_sparse_pager_t *pager,
+                                                          uint32_t total_layers,
+                                                          uint32_t wave_tokens,
+                                                          uint32_t max_top_k,
+                                                          uint32_t max_spine_per_layer);
+int32_t kont_idwr_spine_lda_pin_layer_spine(kont_idwr_spine_lda_wavefront_t *ew,
+                                            uint32_t layer_idx,
+                                            const uint32_t *spine_eids,
+                                            uint32_t n_eids);
+int32_t kont_idwr_spine_lda_migrate_slot(kont_idwr_spine_lda_wavefront_t *ew,
+                                         uint32_t layer_idx,
+                                         uint32_t slot_idx,
+                                         uint32_t new_eid,
+                                         uint32_t cooldown_epochs,
+                                         uint32_t emergency_crit,
+                                         uint64_t out_u64_4[4]);
+void kont_idwr_spine_lda_close(kont_idwr_spine_lda_wavefront_t *ew);
+int32_t kont_idwr_spine_lda_run(kont_idwr_spine_lda_wavefront_t *ew,
+                                const uint32_t *eids_l_b_k,
+                                const float *wts_l_b_k,
+                                uint32_t k_max,
+                                uint32_t k_min,
+                                uint32_t tau_milli,
+                                uint32_t max_cold_per_layer,
+                                uint32_t align_mode,
+                                uint32_t release_cold_after,
+                                float *out_act_f32,
+                                uint32_t out_act_cap,
+                                double out_f64_6[6],
+                                uint64_t out_u64_14[14]);
+
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
 #ifdef __cplusplus

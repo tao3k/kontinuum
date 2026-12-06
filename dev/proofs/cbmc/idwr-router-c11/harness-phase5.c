@@ -451,5 +451,39 @@ int main(void) {
         assert(kont_idwr_elastic_wavefront_moe_admitted(0u, 0u, 28u, 1u, 0u, 985u, 40u, 1u, 0u) == 0);
         assert(kont_idwr_elastic_wavefront_moe_admitted(0u, 0u, 256u, 64u, 6400u, 450u, 12u, 1u, 0u) == 0);
     }
+
+    /* 60. REQ-IDWR-60: Persistent Hot-Spine + Analytic L2-LDA + Scatter-Proof Cost-Aware Wavefront */
+    {
+        uint32_t s_as = nondet_u32(), s_cc = nondet_u32(), s_mm = nondet_u32();
+        uint32_t s_dr = nondet_u32(), s_cs = nondet_u32(), s_sp = nondet_u32();
+        uint32_t s_sc = nondet_u32(), s_ly = nondet_u32(), s_ab = nondet_u32(), s_nf = nondet_u32();
+        if (kont_idwr_spine_lda_wavefront_admitted(s_as, s_cc, s_mm, s_dr, s_cs, s_sp, s_sc, s_ly, s_ab, s_nf)) {
+            assert(s_as == 0u && s_cc == 0u);
+            assert(s_dr <= 35u && s_cs >= 950u && s_cs <= 1000u);
+            assert(s_mm >= 1u && s_mm <= 320u && s_sp >= 50u && s_sp <= 100u && s_sc == 1u);
+            assert(s_ly >= 30u && s_ly <= 64u && s_ab <= 1u && s_nf == 0u);
+        }
+        assert(kont_idwr_spine_lda_wavefront_admitted(0u, 0u, 175u, 12u, 997u, 50u, 1u, 40u, 1u, 0u) == 1);
+        assert(kont_idwr_spine_lda_wavefront_admitted(600u, 600u, 175u, 12u, 997u, 50u, 1u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_spine_lda_wavefront_admitted(0u, 0u, 175u, 95u, 820u, 50u, 1u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_spine_lda_wavefront_admitted(0u, 0u, 1024u, 12u, 997u, 10u, 0u, 12u, 1u, 0u) == 0);
+    }
+
+    /* 61. REQ-IDWR-61: ASCENT-Driven Online Zero-Copy Hot-Spine Migration & Hot-Reload */
+    {
+        uint32_t m_as = nondet_u32(), m_cc = nondet_u32(), m_mm = nondet_u32();
+        uint32_t m_lt = nondet_u32(), m_hy = nondet_u32(), m_mg = nondet_u32();
+        uint32_t m_sh = nondet_u32(), m_sb = nondet_u32(), m_ab = nondet_u32(), m_nf = nondet_u32();
+        if (kont_idwr_ascent_spine_migration_admitted(m_as, m_cc, m_mm, m_lt, m_hy, m_mg, m_sh, m_sb, m_ab, m_nf)) {
+            assert(m_as == 0u && m_cc == 0u);
+            assert(m_lt == 1u && m_hy >= 1u && m_mg >= 1u);
+            assert(m_mm >= 1u && m_mm <= 320u && m_sh >= 90u && m_sh <= 100u && m_sb >= 1u);
+            assert(m_ab <= 1u && m_nf == 0u);
+        }
+        assert(kont_idwr_ascent_spine_migration_admitted(0u, 0u, 160u, 1u, 80u, 80u, 100u, 5u, 1u, 0u) == 1);
+        assert(kont_idwr_ascent_spine_migration_admitted(600u, 600u, 160u, 1u, 80u, 80u, 100u, 5u, 1u, 0u) == 0);
+        assert(kont_idwr_ascent_spine_migration_admitted(0u, 0u, 160u, 0u, 0u, 0u, 100u, 5u, 1u, 0u) == 0);
+        assert(kont_idwr_ascent_spine_migration_admitted(0u, 0u, 1024u, 1u, 80u, 80u, 0u, 0u, 1u, 0u) == 0);
+    }
     return 0;
 }

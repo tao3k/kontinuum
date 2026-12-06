@@ -663,6 +663,71 @@ static inline int32_t kont_idwr_elastic_wavefront_moe_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_spine_lda_wavefront_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t peak_mtl_mb,
+    uint32_t lda_l2_drift_milli,
+    uint32_t cos_sim_milli,
+    uint32_t spine_hit_pct,
+    uint32_t scatter_survived_ok,
+    uint32_t layers_executed,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_SLDA_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SLDA_SKIP_L2_LDA_FIDELITY
+    (void)lda_l2_drift_milli; (void)cos_sim_milli;
+#else
+    if (lda_l2_drift_milli > 35u || cos_sim_milli < 950u || cos_sim_milli > 1000u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SLDA_SKIP_SPINE_SCATTER_CAP
+    (void)peak_mtl_mb; (void)spine_hit_pct; (void)scatter_survived_ok; (void)layers_executed;
+#else
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 320u ||
+        spine_hit_pct < 50u || spine_hit_pct > 100u ||
+        scatter_survived_ok != 1u ||
+        layers_executed < 30u || layers_executed > 64u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
+static inline int32_t kont_idwr_ascent_spine_migration_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t peak_mtl_mb,
+    uint32_t lean_thm16_disjoint_ok,
+    uint32_t hysteresis_skips,
+    uint32_t migrations_applied,
+    uint32_t post_mig_spine_hit_pct,
+    uint32_t post_mig_superblock_cbs,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_ASPM_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ASPM_SKIP_ASCENT_HYSTERESIS
+    (void)lean_thm16_disjoint_ok; (void)hysteresis_skips; (void)migrations_applied;
+#else
+    if (lean_thm16_disjoint_ok != 1u || hysteresis_skips == 0u || migrations_applied == 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ASPM_SKIP_POST_HOTRELOAD_PEAK
+    (void)peak_mtl_mb; (void)post_mig_spine_hit_pct; (void)post_mig_superblock_cbs;
+#else
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 320u ||
+        post_mig_spine_hit_pct < 90u || post_mig_spine_hit_pct > 100u ||
+        post_mig_superblock_cbs == 0u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

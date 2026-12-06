@@ -11,4 +11,6 @@
         "desktop-session"
         "gguf-tokenizer"
         "zerocopy-file-moe"
-        "elastic-wavefront-moe")))
+        "elastic-wavefront-moe"
+        "spine-lda-wavefront"
+        "ascent-spine-migration")))
