@@ -29,6 +29,7 @@
 
 (export make-kontinuum-docs-profile
         verify-docs-directory!
+        verify-single-org-file!
         verify-sdd-parent-edges!
         index-sysml-symbols
         verify-sysml-bindings!

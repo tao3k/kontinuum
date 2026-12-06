@@ -51,7 +51,11 @@
         (struct-out emmu-ghost-hit)
         emmu-plan-gdn-strat
         emmu-ghost-scan-neon
-        emmu-ghost-scan-scalar)
+        emmu-ghost-scan-scalar
+        (struct-out emmu-cart-stats)
+        emmu-crc32c
+        emmu-cart-save!
+        emmu-cart-restore!)
 
 (def +emmu-phase-free+        0)
 (def +emmu-phase-plasma+      1)
@@ -302,3 +306,44 @@
                                                 req-domain-tag max-hamming out5))
       (error "emmu-ghost-scan-scalar failed" req-domain-tag max-hamming))
     (%decode-ghost-hit out5)))
+
+;; --- EMMU Tier-3 Zero-Copy mmap Epistemic Cartridge (REQ-EMMU-8..9) ---
+
+(defstruct emmu-cart-stats
+  ((file-bytes     : :fixnum)
+   (payload-bytes  : :fixnum)
+   (n-heads        : :fixnum)
+   (cow-head-count : :fixnum)
+   (conv1d-elems   : :fixnum)
+   (payload-crc32c : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (%u64->cart-stats (v : :u64vector))
+  (make-emmu-cart-stats
+   (u64vector-ref v 0) (u64vector-ref v 1) (u64vector-ref v 2)
+   (u64vector-ref v 3) (u64vector-ref v 4) (u64vector-ref v 5)))
+
+(def (emmu-crc32c (buf : :u8vector)) => :fixnum
+  (c-kont-emmu-crc32c buf (u8vector-length buf)))
+
+(def (emmu-cart-save! (path : :string) (domain : :fixnum) (h-spine : :u8vector)
+                      (parent-h-spine : :u8vector) (ghost-sig : :u8vector)
+                      (head-tiers : :u8vector) (heads-f32 : :f32vector)
+                      (n-heads : :fixnum) (head-elems : :fixnum)
+                      (conv1d-seam : :f32vector))
+  (let ((out6 (make-u64vector 6 0)))
+    (and (= 1 (c-kont-emmu-cart-save-atomic
+               path domain h-spine parent-h-spine ghost-sig head-tiers heads-f32
+               n-heads head-elems conv1d-seam (f32vector-length conv1d-seam) out6))
+         (%u64->cart-stats out6))))
+
+(def (emmu-cart-restore! (path : :string) (req-domain : :fixnum) (req-h-spine : :u8vector)
+                         (req-parent-h-spine : :u8vector) (parent-heads-f32 : :f32vector)
+                         (out-heads-f32 : :f32vector) (n-heads : :fixnum) (head-elems : :fixnum)
+                         (out-conv1d-seam : :f32vector))
+  (let ((out6 (make-u64vector 6 0)))
+    (and (= 1 (c-kont-emmu-cart-restore-mmap
+               path req-domain req-h-spine req-parent-h-spine parent-heads-f32
+               out-heads-f32 n-heads head-elems out-conv1d-seam (f32vector-length out-conv1d-seam) out6))
+         (%u64->cart-stats out6))))
