@@ -366,5 +366,22 @@ int main(void) {
         assert(kont_idwr_verified_workflow_autoheal_admitted(1u, 0u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_verified_workflow_autoheal_admitted(1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 55. REQ-IDWR-55: SIGKILL-Resilient Verified Workflow + Cross-PID WitnessTree Snapshot Diff */
+    {
+        uint32_t r_sk = nondet_u32(), r_ah = nondet_u32(), r_wi = nondet_u32();
+        uint32_t r_wd = nondet_u32(), r_tr = nondet_u32(), r_z5 = nondet_u32();
+        uint32_t r_ab = nondet_u32(), r_cg = nondet_u32(), r_nf = nondet_u32();
+        if (kont_idwr_resilient_workflow_witness_diff_admitted(r_sk, r_ah, r_wi, r_wd, r_tr, r_z5, r_ab, r_cg, r_nf)) {
+            assert(r_sk >= 1u && r_sk <= 32u && r_ah == 1u && r_z5 == 1u);
+            assert(r_wi == 1u && r_wd >= 1u && r_wd <= 256u);
+            assert(r_tr == 1u);
+            assert(r_ab <= 1u && r_cg == 0u && r_nf == 0u);
+        }
+        assert(kont_idwr_resilient_workflow_witness_diff_admitted(1u, 1u, 1u, 2u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_resilient_workflow_witness_diff_admitted(0u, 0u, 1u, 2u, 1u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_resilient_workflow_witness_diff_admitted(1u, 1u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_resilient_workflow_witness_diff_admitted(1u, 1u, 1u, 2u, 0u, 1u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

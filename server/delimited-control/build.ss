@@ -15,6 +15,7 @@
         "session-timeline"
         "proof-ledger"
         "dag-auto-merge"
+        "workflow-engine"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"

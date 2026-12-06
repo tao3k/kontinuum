@@ -594,6 +594,81 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    // -----------------------------------------------------------------------
+    // Phase 58 (REQ-IDWR-55): SIGKILL-Resilient Verified Workflow + Cross-PID WitnessTree Snapshot Diff
+    // -----------------------------------------------------------------------
+    requirement <'REQ-IDWR-55'> ResilientWorkflowWitnessDiffContractRequirement {
+        doc /* A resilient verified epistemic workflow wraps SCC-scheduled zero-RAM-park
+             * formal verification and dirty-cone auto-heal inside the outer delimited
+             * continuation supervisor so a real OS SIGKILL on the active MoE Worker PID
+             * transparently cold-boots a fresh Worker PID with zero HTTP 500s, while
+             * POST /v1/sessions/diff-snapshots + CLI /diff-snapshots perform fail-closed
+             * cross-PID WitnessTree Merkle diffs over FNV-1a-sealed on-disk snapshots. */
+    }
+
+    part def ResilientWorkflowWitnessDiffContract {
+        attribute sigkillRecovered : Integer;
+        attribute workflowAutohealedOk : Integer;
+        attribute witnessDiffIdenticalOk : Integer;
+        attribute witnessDiffDivergedCount : Integer;
+        attribute tamperedSnapshotRejected : Integer;
+        attribute zeroHttp500 : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def ResilientWorkflowWitnessDiffAdmitted {
+        in c : ResilientWorkflowWitnessDiffContract;
+        return ok : Boolean =
+            c.sigkillRecovered >= 1 and
+            c.sigkillRecovered <= 32 and
+            c.workflowAutohealedOk == 1 and
+            c.witnessDiffIdenticalOk == 1 and
+            c.witnessDiffDivergedCount >= 1 and
+            c.witnessDiffDivergedCount <= 256 and
+            c.tamperedSnapshotRejected == 1 and
+            c.zeroHttp500 == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedSigkillResilientWfAndWitnessDiff : ResilientWorkflowWitnessDiffContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> workflowAutohealedOk = 1;
+        attribute :>> witnessDiffIdenticalOk = 1; attribute :>> witnessDiffDivergedCount = 2;
+        attribute :>> tamperedSnapshotRejected = 1; attribute :>> zeroHttp500 = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiSigkillWfAndDeepWitnessDiff : ResilientWorkflowWitnessDiffContract {
+        attribute :>> sigkillRecovered = 3; attribute :>> workflowAutohealedOk = 1;
+        attribute :>> witnessDiffIdenticalOk = 1; attribute :>> witnessDiffDivergedCount = 5;
+        attribute :>> tamperedSnapshotRejected = 1; attribute :>> zeroHttp500 = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRwfSkipSigkillHeal : ResilientWorkflowWitnessDiffContract {
+        attribute :>> sigkillRecovered = 0; attribute :>> workflowAutohealedOk = 0;
+        attribute :>> witnessDiffIdenticalOk = 1; attribute :>> witnessDiffDivergedCount = 2;
+        attribute :>> tamperedSnapshotRejected = 1; attribute :>> zeroHttp500 = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRwfSkipWitnessDiff : ResilientWorkflowWitnessDiffContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> workflowAutohealedOk = 1;
+        attribute :>> witnessDiffIdenticalOk = 0; attribute :>> witnessDiffDivergedCount = 0;
+        attribute :>> tamperedSnapshotRejected = 1; attribute :>> zeroHttp500 = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRwfSkipTamperReject : ResilientWorkflowWitnessDiffContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> workflowAutohealedOk = 1;
+        attribute :>> witnessDiffIdenticalOk = 1; attribute :>> witnessDiffDivergedCount = 2;
+        attribute :>> tamperedSnapshotRejected = 0; attribute :>> zeroHttp500 = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -635,6 +710,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             VerifiedWorkflowAutohealAdmitted(c = admittedMultiStepAutohealWorkflow) and
             not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipCycleBreak) and
             not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipAutoRollback) and
-            not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipFinalCertSse);
+            not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipFinalCertSse) and
+            ResilientWorkflowWitnessDiffAdmitted(c = admittedSigkillResilientWfAndWitnessDiff) and
+            ResilientWorkflowWitnessDiffAdmitted(c = admittedMultiSigkillWfAndDeepWitnessDiff) and
+            not ResilientWorkflowWitnessDiffAdmitted(c = rejectedRwfSkipSigkillHeal) and
+            not ResilientWorkflowWitnessDiffAdmitted(c = rejectedRwfSkipWitnessDiff) and
+            not ResilientWorkflowWitnessDiffAdmitted(c = rejectedRwfSkipTamperReject);
     }
 }

@@ -507,6 +507,37 @@ static inline int32_t kont_idwr_verified_workflow_autoheal_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_resilient_workflow_witness_diff_admitted(
+    uint32_t sigkill_recovered,
+    uint32_t workflow_autohealed_ok,
+    uint32_t witness_diff_identical_ok,
+    uint32_t witness_diff_diverged_count,
+    uint32_t tampered_snapshot_rejected,
+    uint32_t zero_http_500,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_RWF_SKIP_SIGKILL_HEAL
+    (void)sigkill_recovered; (void)workflow_autohealed_ok; (void)zero_http_500;
+#else
+    if (sigkill_recovered < 1u || sigkill_recovered > 32u ||
+        workflow_autohealed_ok != 1u || zero_http_500 != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_RWF_SKIP_WITNESS_DIFF
+    (void)witness_diff_identical_ok; (void)witness_diff_diverged_count;
+#else
+    if (witness_diff_identical_ok != 1u ||
+        witness_diff_diverged_count < 1u || witness_diff_diverged_count > 256u) return 0;
+#endif
+#ifdef MUTANT_IDWR_RWF_SKIP_TAMPER_REJECT
+    (void)tampered_snapshot_rejected;
+#else
+    if (tampered_snapshot_rejected != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

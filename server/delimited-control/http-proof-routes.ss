@@ -9,11 +9,13 @@
 ;;;     - `GET  /v1/sessions/audit`              - `POST /v1/sessions/rollback-verified`
 ;;;     - `POST /v1/proof-cache/save`            - `POST /v1/proof-cache/load`
 ;;;     - `POST /v1/sessions/schedule-plan`      - `POST /v1/sessions/verified-workflow`
+;;;     - `POST /v1/sessions/diff-snapshots`
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
 (export
@@ -22,7 +24,8 @@
   handle-http-proof-cache-save!
   handle-http-proof-cache-load!
   handle-http-session-schedule-plan!
-  handle-http-session-verified-workflow!)
+  handle-http-session-verified-workflow!
+  handle-http-session-diff-snapshots!)
 
 (def (%extract-session-id-from-req req-line body)
   (let* ((req   (http-parse-json body))
@@ -217,6 +220,7 @@
              (max-toks (max 4 (min 16 (http-json-int req "max_tokens" 8))))
              (req-vt?  (not (eq? (hash-get req "require_verified_tail") #f)))
              (stream?  (eq? (hash-get req "stream") #t))
+             (inj-sk   (max 0 (http-json-int req "inject_sigkill_step" 0)))
              (specs    (%parse-task-specs (hash-get req "tasks")))
              (store    (.@ gw timeline-store))
              (plane    (.@ gw plane))
@@ -235,6 +239,9 @@
                 ("cbmc_subprocs_run" (cdr (assq 'cbmc-subprocs-run res)))
                 ("proof_cache_hits" (cdr (assq 'proof-cache-hits res)))
                 ("parked_reclaimed_mb" (cdr (assq 'parked-reclaimed-mb res)))
+                ("sigkill_recovered" (cdr (assq 'sigkill-recovered res)))
+                ("worker_pid_before" (cdr (assq 'worker-pid-before res)))
+                ("worker_pid_after" (cdr (assq 'worker-pid-after res)))
                 ("auto_rollback" (cdr (assq 'auto-rollback res)))
                 ("dirty_cone_healed" (cdr (assq 'dirty-cone-healed res)))
                 ("final_active_turns" (cdr (assq 'final-active-turns res)))
@@ -291,13 +298,21 @@
                                          ("proof_cert" (cdr (assq 'proof-cert ev)))
                                          ("cache_hits" (cdr (assq 'cache-hits ev)))
                                          ("reclaimed_mb" (cdr (assq 'reclaimed-mb ev))))))
+                                ((eq? kind 'worker-recovered)
+                                 (send-sse!
+                                   (hash ("object" "workflow.worker_recovered")
+                                         ("step_id" (cdr (assq 'step-id ev)))
+                                         ("old_pid" (cdr (assq 'old-pid ev)))
+                                         ("new_pid" (cdr (assq 'new-pid ev)))
+                                         ("sigkill_recovered" (cdr (assq 'sigkill-recovered ev))))))
                                 ((eq? kind 'auto-rollback)
                                  (send-sse!
                                    (hash ("object" "workflow.auto_rollback")
                                          ("restored_turn" (cdr (assq 'restored-turn ev)))
                                          ("dirty_cone_dropped" (cdr (assq 'dirty-cone-dropped ev)))
                                          ("restored_proof_cert" (cdr (assq 'restored-proof-cert ev)))
-                                         ("dag_merkle_root" (cdr (assq 'dag-merkle-root ev)))))))))))
+                                         ("dag_merkle_root" (cdr (assq 'dag-merkle-root ev))))))))
+                             inj-sk)))
                   (if (not res)
                     (send-sse! (hash ("object" "workflow.failed") ("workflow_ok" #f)))
                     (let ((h (wf->json-hash res)))
@@ -309,8 +324,42 @@
                         (display "data: [DONE]\n\n" conn)
                         (force-output conn)))))))
             (let ((res (execute-verified-epistemic-workflow!
-                         store plane eng pcache sid specs max-toks req-vt?)))
+                         store plane eng pcache sid specs max-toks req-vt? #f inj-sk)))
               (if (not res)
                 (http-send-json! conn "400 Bad Request"
                   (hash ("workflow_ok" #f) ("error" "workflow_execution_failed")))
                 (http-send-json! conn "200 OK" (wf->json-hash res))))))))))
+
+(def (handle-http-session-diff-snapshots! gw conn body)
+  ;; Phase 58 (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
+  ;; over two FNV-1a-sealed on-disk snapshots (or live `session:<id>`).
+  (let* ((req    (http-parse-json body))
+         (path-a (http-json-string req "path_a" ""))
+         (path-b (http-json-string req "path_b" ""))
+         (res    (timeline-diff-snapshots (.@ gw timeline-store) path-a path-b)))
+    (if (not res)
+      (http-send-json! conn "400 Bad Request"
+        (hash ("diff_ok" #f) ("error" "snapshot_diff_or_seal_failed")))
+      (http-send-json! conn "200 OK"
+        (hash ("diff_ok" #t)
+              ("source_a" (cdr (assq 'source-a res)))
+              ("source_b" (cdr (assq 'source-b res)))
+              ("both_seals_valid" (cdr (assq 'both-seals-valid res)))
+              ("both_acyclic" (cdr (assq 'both-acyclic res)))
+              ("node_count_a" (cdr (assq 'node-count-a res)))
+              ("node_count_b" (cdr (assq 'node-count-b res)))
+              ("dag_merkle_root_a" (cdr (assq 'dag-merkle-root-a res)))
+              ("dag_merkle_root_b" (cdr (assq 'dag-merkle-root-b res)))
+              ("identical" (cdr (assq 'identical res)))
+              ("witness_tree_diff_used" (cdr (assq 'witness-tree-diff-used res)))
+              ("witness_diff_ordinals" (cdr (assq 'witness-diff-ordinals res)))
+              ("witness_diff_keys" (cdr (assq 'witness-diff-keys res)))
+              ("added_nodes" (cdr (assq 'added-nodes res)))
+              ("removed_nodes" (cdr (assq 'removed-nodes res)))
+              ("changed_nodes" (cdr (assq 'changed-nodes res)))
+              ("changed_proof_certs" (cdr (assq 'changed-proof-certs res)))
+              ("total_diff_count" (cdr (assq 'total-diff-count res)))
+              ("verified_cuts_a" (cdr (assq 'verified-cuts-a res)))
+              ("verified_cuts_b" (cdr (assq 'verified-cuts-b res)))
+              ("latest_proof_cert_a" (cdr (assq 'latest-proof-cert-a res)))
+              ("latest_proof_cert_b" (cdr (assq 'latest-proof-cert-b res))))))))

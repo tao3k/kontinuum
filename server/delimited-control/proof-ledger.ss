@@ -30,6 +30,7 @@
   idwr-proof-merkle-dag-admitted?
   idwr-persistent-proof-scc-sched-admitted?
   idwr-verified-workflow-admitted?
+  idwr-resilient-wf-diff-admitted?
   ProofOracleCache.
   make-proof-oracle-cache
   proof-cache-stats
@@ -38,6 +39,7 @@
   wrap-verifier-with-proof-cache
   timeline-merkle-audit
   timeline-witness-diff
+  timeline-diff-snapshots
   timeline-rollback-to-verified!
   schedule-epistemic-subgraph)
 
@@ -59,6 +61,12 @@
                                        final-cert-ok sse-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-verified-workflow-admitted
          cycle-acyclic vsteps-sealed auto-rb dirty-healed final-cert-ok sse-ok
+         max-ab coord-gpu nan)))
+
+(def (idwr-resilient-wf-diff-admitted? sigkill-rec autoheal-ok wt-id-ok wt-div-cnt
+                                       tamper-rej zero-500 max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-resilient-wf-diff-admitted
+         sigkill-rec autoheal-ok wt-id-ok wt-div-cnt tamper-rej zero-500
          max-ab coord-gpu nan)))
 
 (def (%fnv1a-str s)
@@ -242,6 +250,14 @@
               (latest-proof-cert    . ,(if ahead (timeline-entry-proof-cert ahead) ""))
               (witness-tree         . ,wt)
               (compact-graph        . ,g)
+              (node-digests         . ,(let ndlp ((ord 0) (acc '()))
+                                         (if (>= ord n)
+                                           (reverse acc)
+                                           (let* ((k (compact-graph-key g ord))
+                                                  (e (hash-get node-tbl k))
+                                                  (md (vector-ref leaf-v ord))
+                                                  (pc (if e (timeline-entry-proof-cert e) "")))
+                                             (ndlp (+ ord 1) (cons (list k md pc) acc))))))
               (turn-ledger          . ,ledger))))))))
 
 (def (timeline-witness-diff audit-a audit-b)
@@ -252,6 +268,102 @@
              (= (witness-tree-size wta) (witness-tree-size wtb)))
       (witness-tree-diff wta wtb)
       #f)))
+
+(def (%resolve-snapshot-audit store src)
+  ;; Resolves either a live session (`"session:<id>"`) or a sealed on-disk snapshot
+  ;; path into a full `timeline-merkle-audit` without mutating `store`.
+  (if (or (not (string? src)) (= (string-length src) 0))
+    #f
+    (if (and (>= (string-length src) 8)
+             (string=? (substring src 0 8) "session:"))
+      (and store (timeline-merkle-audit store (substring src 8 (string-length src))))
+      (let* ((tmp (make-session-timeline-store))
+             (ld  (timeline-load-disk! tmp src "__diff_snap__")))
+        (if (not ld)
+          #f
+          (timeline-merkle-audit tmp "__diff_snap__"))))))
+
+(def (timeline-diff-snapshots store source-a source-b)
+  ;; Phase 58 (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
+  ;; over two FNV-1a-sealed on-disk session DAG snapshots (or live `session:<id>`).
+  (let ((aud-a (%resolve-snapshot-audit store source-a))
+        (aud-b (%resolve-snapshot-audit store source-b)))
+    (if (or (not aud-a) (not aud-b)
+            (not (cdr (assq 'chain-valid aud-a)))
+            (not (cdr (assq 'chain-valid aud-b))))
+      #f
+      (let* ((ga    (cdr (assq 'compact-graph aud-a)))
+             (na    (cdr (assq 'node-count aud-a)))
+             (nb    (cdr (assq 'node-count aud-b)))
+             (ra    (cdr (assq 'dag-merkle-root aud-a)))
+             (rb    (cdr (assq 'dag-merkle-root aud-b)))
+             (nds-a (cdr (assq 'node-digests aud-a)))
+             (nds-b (cdr (assq 'node-digests aud-b)))
+             (tbl-a (make-hash-table))
+             (tbl-b (make-hash-table)))
+        (for-each (lambda (x) (hash-put! tbl-a (car x) (cdr x))) nds-a)
+        (for-each (lambda (x) (hash-put! tbl-b (car x) (cdr x))) nds-b)
+        (let* ((added '())
+               (removed '())
+               (changed '())
+               (cert-chg '()))
+          (for-each
+            (lambda (x)
+              (let* ((k  (car x))
+                     (da (cadr x))
+                     (ca (caddr x))
+                     (vb (hash-get tbl-b k)))
+                (cond
+                 ((not vb)
+                  (set! removed (cons k removed)))
+                 (else
+                  (when (not (= da (car vb)))
+                    (set! changed (cons k changed)))
+                  (when (not (equal? ca (cadr vb)))
+                    (set! cert-chg (cons k cert-chg)))))))
+            nds-a)
+          (for-each
+            (lambda (x)
+              (let ((k (car x)))
+                (unless (hash-key? tbl-a k)
+                  (set! added (cons k added))
+                  (when (> (string-length (caddr x)) 0)
+                    (set! cert-chg (cons k cert-chg))))))
+            nds-b)
+          (let* ((wt-ords (timeline-witness-diff aud-a aud-b))
+                 (wt-used (not (not wt-ords)))
+                 (wt-keys (if wt-ords
+                            (map (lambda (o) (compact-graph-key ga o)) wt-ords)
+                            '()))
+                 (add-l   (reverse added))
+                 (rem-l   (reverse removed))
+                 (chg-l   (reverse changed))
+                 (crt-l   (reverse cert-chg))
+                 (tot-d   (+ (length add-l) (length rem-l) (length chg-l)))
+                 (same?   (and (= ra rb) (= na nb) (= tot-d 0))))
+            `((source-a             . ,source-a)
+              (source-b             . ,source-b)
+              (both-seals-valid     . ,(and (cdr (assq 'all-seals-valid aud-a))
+                                            (cdr (assq 'all-seals-valid aud-b))))
+              (both-acyclic         . ,(and (cdr (assq 'scc-acyclic aud-a))
+                                            (cdr (assq 'scc-acyclic aud-b))))
+              (node-count-a         . ,na)
+              (node-count-b         . ,nb)
+              (dag-merkle-root-a    . ,ra)
+              (dag-merkle-root-b    . ,rb)
+              (identical            . ,same?)
+              (witness-tree-diff-used . ,wt-used)
+              (witness-diff-ordinals  . ,(or wt-ords '()))
+              (witness-diff-keys      . ,wt-keys)
+              (added-nodes          . ,add-l)
+              (removed-nodes        . ,rem-l)
+              (changed-nodes        . ,chg-l)
+              (changed-proof-certs  . ,crt-l)
+              (total-diff-count     . ,tot-d)
+              (verified-cuts-a      . ,(cdr (assq 'verified-cuts aud-a)))
+              (verified-cuts-b      . ,(cdr (assq 'verified-cuts aud-b)))
+              (latest-proof-cert-a  . ,(cdr (assq 'latest-proof-cert aud-a)))
+              (latest-proof-cert-b  . ,(cdr (assq 'latest-proof-cert aud-b))))))))))
 
 (def (timeline-rollback-to-verified! store session-id)
   ;; Fail-closed dirty-cone rollback on the active branch:

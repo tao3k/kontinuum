@@ -342,6 +342,8 @@
                 (handle-http-session-schedule-plan! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/verified-workflow")
                 (handle-http-session-verified-workflow! gw conn bd %with-serialized-big-admission!))
+               ((http-str-contains? rl "POST /v1/sessions/diff-snapshots")
+                (handle-http-session-diff-snapshots! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/save")
                 (handle-http-session-save! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/load")

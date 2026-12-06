@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (export
@@ -446,8 +447,9 @@
                                 (deps . ("draft")) (prompt . "CLI formal proof") (verified-merge . #t))
                               `((id . "spec")  (model . "gemma-4-26b-a4b") (weight . 4)
                                 (deps . ("draft" "prove")) (prompt . "CLI speculative tail") (verified-merge . #f))))
+                 (inj-sk (if (string=? arg "sigkill") 2 0))
                  (r     (execute-verified-epistemic-workflow!
-                          dag-store (unbox plane-box) search-eng proof-cache dag-sid specs 8 #t)))
+                          dag-store (unbox plane-box) search-eng proof-cache dag-sid specs 8 #t #f inj-sk)))
             (bump-ab!)
             (when (and r (cdr (assq 'auto-rollback r))
                        (equal? (cdr (assq 'final-proof-cert r)) "sysml+cbmc:ok"))
@@ -456,10 +458,23 @@
             (displayln "  [cli /verified-workflow] ok=" (not (not r))
                        " broken=" (if r (cdr (assq 'broken-cycle-count r)) 0)
                        " verified=" (if r (cdr (assq 'verified-steps r)) 0)
+                       " sigkill_rec=" (if r (cdr (assq 'sigkill-recovered r)) 0)
                        " auto_rb=" (if r (cdr (assq 'auto-rollback r)) #f)
                        " dirty_healed=" (if r (cdr (assq 'dirty-cone-healed r)) 0)
                        " final_cert=" (if r (cdr (assq 'final-proof-cert r)) "")
                        " merkle_root=" (if r (cdr (assq 'final-merkle-root r)) 0)))
+          #t)
+         ((string=? cmd "/diff-snapshots")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let-values (((pa pb) (%split-cmd arg)))
+            (let ((r (timeline-diff-snapshots dag-store pa pb)))
+              (displayln "  [cli /diff-snapshots] ok=" (not (not r))
+                         " identical=" (if r (cdr (assq 'identical r)) #f)
+                         " total_diff=" (if r (cdr (assq 'total-diff-count r)) -1)
+                         " wt_used=" (if r (cdr (assq 'witness-tree-diff-used r)) #f)
+                         " root_a=" (if r (cdr (assq 'dag-merkle-root-a r)) 0)
+                         " root_b=" (if r (cdr (assq 'dag-merkle-root-b r)) 0))))
           #t)
          ((string=? cmd "/save")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
