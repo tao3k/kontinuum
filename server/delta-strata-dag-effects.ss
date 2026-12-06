@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/effect-handlers)
 
 (export make-branch-verifier-handler
+        make-conjunctive-oracle-verifier-handler
         make-epistemic-merge-judge-handler
         execute-judged-dag-merge!)
 
@@ -35,11 +36,57 @@
           (let* ((bid  (list-ref payload 0))
                  (tip  (list-ref payload 1))
                  (meta (list-ref payload 2))
-                 (ok?  (and (procedure? verify-fn) (if (verify-fn bid tip meta) #t #f))))
+                 (ok?  (and (procedure? verify-fn)
+                            (with-catch (lambda (_) #f)
+                              (lambda () (if (verify-fn bid tip meta) #t #f))))))
             (if ok?
               (when (box? ver-b) (set-box! ver-b (+ (unbox ver-b) 1)))
               (when (box? prn-b) (set-box! prn-b (+ (unbox prn-b) 1))))
             (resume-effect-k! ek ok?)))))
+
+;; Conjunctive multi-oracle formal verifier handler (`REQ-IDWR-49..50` adaptation,
+;; e.g. `SysML v2 AND CBMC Z3 AND Lean 4`).
+;; `named-oracles`: non-empty list of `(oracle-name-string . (lambda (bid tip meta) -> boolean))`.
+;; Fail-closed:
+;;   - Empty `named-oracles` list ALWAYS returns `#f`!
+;;   - Any single oracle returning `#f` OR raising an exception fails the branch!
+;;   - Optional `audit-log-box` accumulates structured per-branch oracle receipts.
+(def (make-conjunctive-oracle-verifier-handler (named-oracles : :list)
+                                               audit-log-box: (log-b #f)
+                                               short-circuit?: (sc? #f))
+  (cons 'dag/verify-branch
+        (lambda (payload ek)
+          (let ((bid  (list-ref payload 0))
+                (tip  (list-ref payload 1))
+                (meta (list-ref payload 2)))
+            (if (null? named-oracles)
+              (begin
+                (when (box? log-b)
+                  (set-box! log-b
+                    (append (unbox log-b)
+                            (list (hash ("branch_id" bid) ("admitted" #f)
+                                        ("reason" "empty-oracle-list") ("results" '()))))))
+                (resume-effect-k! ek #f))
+              (let lp ((xs named-oracles) (all-ok? #t) (recs '()))
+                (if (or (null? xs) (and sc? (not all-ok?)))
+                  (begin
+                    (when (box? log-b)
+                      (set-box! log-b
+                        (append (unbox log-b)
+                                (list (hash ("branch_id" bid)
+                                            ("admitted"  all-ok?)
+                                            ("results"   (reverse recs)))))))
+                    (resume-effect-k! ek all-ok?))
+                  (let* ((pair (car xs))
+                         (onm  (car pair))
+                         (ofn  (cdr pair))
+                         (err? #f)
+                         (pass? (and (procedure? ofn)
+                                     (with-catch
+                                       (lambda (_) (set! err? #t) #f)
+                                       (lambda () (if (ofn bid tip meta) #t #f)))))
+                         (rec  (hash ("oracle" onm) ("passed" pass?) ("errored" err?))))
+                    (lp (cdr xs) (and all-ok? pass?) (cons rec recs))))))))))
 
 ;; Algebraic effect handler for `'dag/judge-merge-winner`.
 ;; Mirrors `EpistemicBranchJudge.` (`REQ-IDWR-47`):
@@ -101,7 +148,8 @@
                                 target-kv-tier: (tkvt #f)
                                 allow-cross-policy?: (allow-cross? #f)
                                 materialize?: (mat? #t)
-                                require-both-verified?: (req-both? #f))
+                                require-both-verified?: (req-both? #f)
+                                prune-failed-policy?: (prune-pol? #f))
   (let ((lh (.call tl .session-history left-sid))
         (rh (.call tl .session-history right-sid)))
     (if (not (and (pair? lh) (pair? rh)))
@@ -123,6 +171,46 @@
                 ("status" 'branch-failed-verification)
                 ("left_verified" lok?)
                 ("right_verified" rok?)))
+         ;; Single verified survivor + `prune-failed-policy?: #t`:
+         ;; Isolate surviving branch from degraded/unverified LoRA adapters on the failed branch!
+         ((and prune-pol? (not (eq? lok? rok?)))
+          (let* ((win    (if lok? 'left 'right))
+                 (w-sid  (if lok? left-sid right-sid))
+                 (w-hist (if lok? lh rh))
+                 (w-cut  (if lok? lcut rcut))
+                 (f-sid  (if lok? right-sid left-sid))
+                 (f-cut  (if lok? rcut lcut)))
+            (if mat?
+              (let-values (((fok fcode fedge)
+                            (.call tl .fork-branch! w-sid (length w-hist) target-sid req-domain)))
+                (if (not fok)
+                  (hash ("ok" #f) ("code" fcode) ("status" 'prune-materialize-rejected)
+                        ("detail" fedge) ("left_verified" lok?) ("right_verified" rok?))
+                  (hash ("ok" #t) ("code" 200) ("status" 'merged-pruned-policy)
+                        ("policy_pruned"      #t)
+                        ("winner_branch"      w-sid)
+                        ("winner_side"        win)
+                        ("pruned_branch"      f-sid)
+                        ("pruned_model_spec"  (hash-get f-cut "model_spec"))
+                        ("pruned_policy_seal" (hash-get f-cut "policy_seal"))
+                        ("kept_model_spec"    (hash-get w-cut "model_spec"))
+                        ("kept_policy_seal"   (hash-get w-cut "policy_seal"))
+                        ("kept_bundle_seals"  (hash-get w-cut "bundle_seals"))
+                        ("left_verified"      lok?)
+                        ("right_verified"     rok?)
+                        ("fork_edge"          fedge))))
+              (hash ("ok" #t) ("code" 200) ("status" 'merged-pruned-policy)
+                    ("policy_pruned"      #t)
+                    ("winner_branch"      w-sid)
+                    ("winner_side"        win)
+                    ("pruned_branch"      f-sid)
+                    ("pruned_model_spec"  (hash-get f-cut "model_spec"))
+                    ("pruned_policy_seal" (hash-get f-cut "policy_seal"))
+                    ("kept_model_spec"    (hash-get w-cut "model_spec"))
+                    ("kept_policy_seal"   (hash-get w-cut "policy_seal"))
+                    ("kept_bundle_seals"  (hash-get w-cut "bundle_seals"))
+                    ("left_verified"      lok?)
+                    ("right_verified"     rok?)))))
          (else
           (let* ((verdict
                    (cond
