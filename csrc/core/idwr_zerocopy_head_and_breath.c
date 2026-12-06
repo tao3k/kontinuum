@@ -14,7 +14,7 @@
  *      Tiled `output.weight` LM-Head Streaming (`0 B` MAP_ANON weight copy,
  *      `0 ppm` exact parity across all 248K/262K vocab rows!). */
 
-#include "idwr_spine_lda_planner.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -128,33 +128,7 @@ int32_t kont_idwr_spine_lda_breathe_slots(kont_idwr_spine_lda_wavefront_t *ew,
 /* =========================================================================
  * 3. Zero-Copy Row-Level `token_embd` + Multi-Threaded Tiled `output.weight`
  * ========================================================================= */
-#define ZCH_GGML_Q5_K   13u
-#define ZCH_GGML_Q6_K   14u
-#define ZCH_GGML_Q4_0   2u
-#define ZCH_GGML_F16    1u
-
-static float zch_fp16_to_f32(uint16_t h) {
-    uint32_t sign = (uint32_t)(h >> 15) << 31;
-    uint32_t exp  = (uint32_t)((h >> 10) & 0x1Fu);
-    uint32_t mant = (uint32_t)(h & 0x3FFu);
-    uint32_t bits = 0u;
-    if (exp == 0u) {
-        if (mant == 0u) { bits = sign; }
-        else {
-            exp = 127u - 14u;
-            while ((mant & 0x400u) == 0u) { mant <<= 1; --exp; }
-            mant &= 0x3FFu;
-            bits = sign | (exp << 23) | (mant << 13);
-        }
-    } else if (exp == 31u) {
-        bits = sign | 0x7F800000u | (mant << 13);
-    } else {
-        bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
-    }
-    float f = 0.0f;
-    memcpy(&f, &bits, sizeof(f));
-    return f;
-}
+#define zch_fp16_to_f32 zch_fp16_to_f32_inline
 
 static void zch_get_scale_min_k4(int j, const uint8_t *q, uint8_t *d, uint8_t *m) {
     if (j < 4) {
@@ -219,26 +193,6 @@ static size_t zch_row_bytes(uint32_t dtype, uint32_t hidden_dim) {
     if (dtype == ZCH_GGML_F16)  return (size_t)hidden_dim * 2u;
     return 0u;
 }
-
-typedef struct {
-    uint64_t data_off;
-    uint32_t hidden_dim;
-    uint32_t vocab_size;
-    uint32_t dtype;
-    size_t   row_bytes;
-    uint64_t total_bytes;
-    uint32_t present;
-} zch_tensor_t;
-
-struct kont_idwr_zc_embd_head {
-    int          fd;
-    size_t       file_bytes;
-    size_t       page_size;
-    uint64_t     data_base;
-    zch_tensor_t embd;
-    zch_tensor_t head; /* Tied to `embd` if `output.weight` absent */
-    uint32_t     head_is_tied;
-};
 
 /* Minimal safe GGUF v2/v3 header reader for locating `token_embd.weight` & `output.weight`. */
 static int zch_read_exact(int fd, void *buf, size_t n, uint64_t *pos) {

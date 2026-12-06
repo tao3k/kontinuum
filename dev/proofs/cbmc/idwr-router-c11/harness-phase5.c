@@ -520,5 +520,22 @@ int main(void) {
         assert(kont_idwr_elastic_breath_and_head_admitted(0u, 0u, 145u, 145u, 145u, 290u, 16u, 0u, 32u, 1u, 0u) == 0);
         assert(kont_idwr_elastic_breath_and_head_admitted(0u, 0u, 145u, 78u, 12u, 145u, 512u, 5000u, 409600u, 1u, 0u) == 0);
     }
+
+    /* 64. REQ-IDWR-64: Fused ARM64 NEON vdotq_s32 16 MiB Zero-Copy Wavefront LM-Head & Shortlist */
+    {
+        uint32_t n_as = nondet_u32(), n_pt = nondet_u32(), n_ne = nondet_u32();
+        uint32_t n_fe = nondet_u32(), n_ws = nondet_u32(), n_sm = nondet_u32();
+        uint32_t n_se = nondet_u32(), n_ab = nondet_u32(), n_nf = nondet_u32();
+        if (kont_idwr_neon_wavefront_lm_head_admitted(n_as, n_pt, n_ne, n_fe, n_ws, n_sm, n_se, n_ab, n_nf)) {
+            assert(n_as == 0u && n_pt >= 1u && n_pt <= 24u && n_ne == 1u);
+            assert(n_fe == 1u && n_ws >= 20u);
+            assert(n_sm >= 1u && n_sm <= 50u && n_se == 1u);
+            assert(n_ab <= 1u && n_nf == 0u);
+        }
+        assert(kont_idwr_neon_wavefront_lm_head_admitted(0u, 17u, 1u, 1u, 120u, 2u, 1u, 1u, 0u) == 1);
+        assert(kont_idwr_neon_wavefront_lm_head_admitted(512u, 512u, 0u, 1u, 120u, 2u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_neon_wavefront_lm_head_admitted(0u, 17u, 1u, 0u, 2u, 2u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_neon_wavefront_lm_head_admitted(0u, 17u, 1u, 1u, 120u, 600u, 0u, 1u, 0u) == 0);
+    }
     return 0;
 }

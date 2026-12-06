@@ -52,6 +52,37 @@ static inline int32_t kont_idwr_elastic_breath_and_head_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_neon_wavefront_lm_head_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t peak_tile_mb,
+    uint32_t neon_used,
+    uint32_t full_vocab_argmax_exact_match,
+    uint32_t wavefront_speedup_x,
+    uint32_t shortlist_wall_ms,
+    uint32_t shortlist_argmax_exact_match,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_NWL_SKIP_ZERO_COPY_NEON
+    (void)anon_slab_bytes; (void)peak_tile_mb; (void)neon_used;
+#else
+    if (anon_slab_bytes != 0u || peak_tile_mb == 0u || peak_tile_mb > 24u ||
+        neon_used != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_NWL_SKIP_WAVE_SPEEDUP_EXACT
+    (void)full_vocab_argmax_exact_match; (void)wavefront_speedup_x;
+#else
+    if (full_vocab_argmax_exact_match != 1u || wavefront_speedup_x < 20u) return 0;
+#endif
+#ifdef MUTANT_IDWR_NWL_SKIP_SHORTLIST_GATE
+    (void)shortlist_wall_ms; (void)shortlist_argmax_exact_match;
+#else
+    if (shortlist_wall_ms == 0u || shortlist_wall_ms > 50u ||
+        shortlist_argmax_exact_match != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

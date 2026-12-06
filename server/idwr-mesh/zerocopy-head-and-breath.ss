@@ -15,9 +15,12 @@
         close-zerocopy-embd-head!
         zerocopy-embd-lookup-wave!
         zerocopy-lm-head-tile-argmax!
+        zerocopy-lm-head-neon-wave!
+        zerocopy-lm-head-shortlist-neon!
         memory-audit-4metric
         spine-breathe-slots!
-        idwr-elastic-breath-and-head-admitted?)
+        idwr-elastic-breath-and-head-admitted?
+        idwr-neon-wavefront-lm-head-admitted?)
 
 (.def (ZeroCopyEmbdHead. self)
   engine-id:  'zerocopy-embd-head
@@ -107,3 +110,56 @@
   (= 1 (c-kont-idwr-elastic-breath-head-admitted
          anon-b copy-b mtl-2l mtl-1l mtl-0l mtl-reexp
          head-tile-mb head-parity-ppm embd-peak-kb max-ab nan-inf)))
+
+(def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads 8))
+  (let* ((h    (unbox (.@ zh handle-box)))
+         (ids  (make-u32vector wave-tokens 0))
+         (lgs  (make-f32vector wave-tokens 0.0))
+         (f4   (make-f64vector 4 0.0))
+         (u8   (make-u64vector 8 0))
+         (ok   (c-kont-idwr-zc-lm-head-neon-wave
+                 h hidden-wave-f32 wave-tokens tile-mb n-threads ids lgs f4 u8)))
+    (unless (= ok 1) (error "NEON wavefront LM-Head failed" (.@ zh gguf-path)))
+    `((wall-ms                . ,(f64vector-ref f4 0))
+      (ms-per-tok             . ,(f64vector-ref f4 1))
+      (tok-per-sec            . ,(f64vector-ref f4 2))
+      (best-logit-0           . ,(f64vector-ref f4 3))
+      (argmax-ids             . ,ids)
+      (best-logits            . ,lgs)
+      (argmax-0               . ,(u64vector-ref u8 0))
+      (vocab-size             . ,(u64vector-ref u8 1))
+      (wave-tokens            . ,(u64vector-ref u8 2))
+      (peak-tile-mb           . ,(u64vector-ref u8 3))
+      (tiles-run              . ,(u64vector-ref u8 4))
+      (anon-weight-slab-bytes . ,(u64vector-ref u8 5))
+      (neon-used              . ,(u64vector-ref u8 6))
+      (full-head-mb           . ,(u64vector-ref u8 7)))))
+
+(def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads 8))
+  (let* ((h    (unbox (.@ zh handle-box)))
+         (ids  (make-u32vector wave-tokens 0))
+         (lgs  (make-f32vector wave-tokens 0.0))
+         (f4   (make-f64vector 4 0.0))
+         (u8   (make-u64vector 8 0))
+         (ok   (c-kont-idwr-zc-lm-head-shortlist-neon
+                 h hidden-wave-f32 wave-tokens start-id count n-threads ids lgs f4 u8)))
+    (unless (= ok 1) (error "NEON shortlist LM-Head failed" (.@ zh gguf-path)))
+    `((wall-ms                . ,(f64vector-ref f4 0))
+      (ms-per-tok             . ,(f64vector-ref f4 1))
+      (tok-per-sec            . ,(f64vector-ref f4 2))
+      (best-logit-0           . ,(f64vector-ref f4 3))
+      (argmax-ids             . ,ids)
+      (best-logits            . ,lgs)
+      (argmax-0               . ,(u64vector-ref u8 0))
+      (shortlist-size         . ,(u64vector-ref u8 1))
+      (wave-tokens            . ,(u64vector-ref u8 2))
+      (peak-tile-mb           . ,(u64vector-ref u8 3))
+      (anon-weight-slab-bytes . ,(u64vector-ref u8 5))
+      (neon-used              . ,(u64vector-ref u8 6)))))
+
+(def (idwr-neon-wavefront-lm-head-admitted?
+       anon-b peak-tile-mb neon-used full-exact wave-speedup-x
+       shortlist-ms shortlist-exact max-ab nan-inf)
+  (= 1 (c-kont-idwr-neon-lm-head-admitted
+         anon-b peak-tile-mb neon-used full-exact wave-speedup-x
+         shortlist-ms shortlist-exact max-ab nan-inf)))

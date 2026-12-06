@@ -750,6 +750,25 @@ int32_t kont_idwr_zc_lm_head_tile_argmax(kont_idwr_zc_embd_head_t *zh,
                                          uint32_t n_threads,
                                          double out_f64_4[4],
                                          uint64_t out_u64_8[8]);
+int32_t kont_idwr_zc_lm_head_neon_wave(kont_idwr_zc_embd_head_t *zh,
+                                       const float *hidden_wave_f32,
+                                       uint32_t wave_tokens,
+                                       uint32_t tile_mb,
+                                       uint32_t n_threads,
+                                       uint32_t *out_argmax_ids,
+                                       float *out_best_logits,
+                                       double out_f64_4[4],
+                                       uint64_t out_u64_8[8]);
+int32_t kont_idwr_zc_lm_head_shortlist_neon(kont_idwr_zc_embd_head_t *zh,
+                                            const float *hidden_wave_f32,
+                                            uint32_t wave_tokens,
+                                            uint32_t shortlist_start_id,
+                                            uint32_t shortlist_count,
+                                            uint32_t n_threads,
+                                            uint32_t *out_argmax_ids,
+                                            float *out_best_logits,
+                                            double out_f64_4[4],
+                                            uint64_t out_u64_8[8]);
 
 #ifdef __cplusplus
 }
