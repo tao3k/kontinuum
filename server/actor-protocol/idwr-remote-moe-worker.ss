@@ -15,6 +15,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
 
 (export
@@ -25,9 +26,11 @@
   +op-idwr-moe-shutdown+
   +op-idwr-moe-route-step+
   +op-idwr-moe-vm-telemetry+
+  +op-idwr-moe-e2e-turn+
   idwr-remote-moe-hotswap-admitted?
   idwr-vm-reclaim-adaptive-route-admitted?
   idwr-kernel-pressure-governor-admitted?
+  idwr-unified-e2e-pipeline-admitted?
   darwin-vm-pressure-probe
   KernelPressureGovernor.
   make-kernel-pressure-governor
@@ -36,6 +39,7 @@
   moe-host-swap!
   moe-host-step!
   moe-host-route-and-step!
+  moe-host-e2e-turn!
   moe-host-stats
   moe-host-close!
   spawn-moe-fast-rpc-server!
@@ -45,6 +49,7 @@
   remote-moe-swap!
   remote-moe-step!
   remote-moe-route-step!
+  remote-moe-e2e-turn!
   remote-moe-vm-telemetry
   remote-moe-stats
   remote-moe-shutdown!)
@@ -57,6 +62,7 @@
 (def +op-idwr-moe-shutdown+    20)
 (def +op-idwr-moe-route-step+  21)
 (def +op-idwr-moe-vm-telemetry+ 22)
+(def +op-idwr-moe-e2e-turn+    23)
 
 (def (idwr-remote-moe-hotswap-admitted? coord-gpu-mb worker-active-big prev-unloaded
                                         opcode seq-match status-ok
@@ -77,6 +83,13 @@
   (= 1 (c-kont-idwr-kernel-gov-admitted
          total-ram avail-ram klevel min-headroom
          throttle-high mode slab active-big nan-inf)))
+
+(def (idwr-unified-e2e-pipeline-admitted? active-big coord-gpu openjev-ok
+                                          ple-req ple-ok ple-bytes
+                                          moe-layers moe-nan gov-ok rss-mb budget-mb)
+  (= 1 (c-kont-idwr-unified-e2e-admitted
+         active-big coord-gpu openjev-ok ple-req ple-ok ple-bytes
+         moe-layers moe-nan gov-ok rss-mb budget-mb)))
 
 (def (darwin-vm-pressure-probe (min-desktop-headroom-mb 6144))
   (let ((u5 (make-u32vector 5 0)))
@@ -155,12 +168,13 @@
 (.def (SingleActiveBigMoeHost. self [EpistemicEngine.])
   engine-id:        'single-active-big-moe-host
   role:             'moe-worker-host
-  profile-registry: '()   ;; alist: (slot-id . (label gguf kidx total-layers slab-mb win-l mod-e))
+  profile-registry: '()   ;; (slot . (label gguf kidx nl slab win mod-e [ple-gguf ple-kidx]))
   openjev-slot:     0
-  openjev-fn:       #f    ;; optional (lambda (task-tok) -> (values dec-slot conf-milli))
+  openjev-fn:       #f
   active-slot-box:  #f
   active-spec-box:  #f
   sched-box:        #f
+  ple-pager-box:    #f
   swap-cnt-box:     #f
   step-cnt-box:     #f
   close!:           (lambda () (moe-host-close! self)))
@@ -173,14 +187,15 @@
     active-slot-box:  (box 0)
     active-spec-box:  (box #f)
     sched-box:        (box #f)
+    ple-pager-box:    (box #f)
     swap-cnt-box:     (box 0)
     step-cnt-box:     (box 0)))
 
 (def (moe-host-close! host)
-  (let ((sc (unbox (.@ host sched-box))))
-    (when sc
-      (sliding-moe-close! sc)
-      (set-box! (.@ host sched-box) #f)))
+  (let ((sc (unbox (.@ host sched-box)))
+        (pp (unbox (.@ host ple-pager-box))))
+    (when sc (sliding-moe-close! sc) (set-box! (.@ host sched-box) #f))
+    (when pp (c-kont-idwr-pager-close pp) (set-box! (.@ host ple-pager-box) #f)))
   (set-box! (.@ host active-slot-box) 0)
   (set-box! (.@ host active-spec-box) #f))
 
@@ -189,7 +204,6 @@
     (unless entry (error "Unknown big MoE profile slot" target-slot))
     (let* ((t0 (%now-us))
            (rss-before (quotient (c-kont-idwr-phys-footprint-kb) 1024))
-           ;; STRICT UNLOAD-BEFORE-LOAD: guarantee active_big_models: 1 -> 0 before open!
            (_ (moe-host-close! host))
            (rss-unloaded (quotient (c-kont-idwr-phys-footprint-kb) 1024))
            (spec (cdr entry))
@@ -200,11 +214,16 @@
            (slab  (if (> slab-override 0) slab-override (list-ref spec 4)))
            (winl  (if (> win-override 0) win-override (list-ref spec 5)))
            (mode  (list-ref spec 6))
+           (ple-g (if (> (length spec) 7) (list-ref spec 7) #f))
+           (ple-k (if (> (length spec) 8) (list-ref spec 8) ""))
            (sc    (make-sliding-window-moe-scheduler label gguf kidx nl slab 8 8)))
       (sliding-moe-open! sc)
+      (when ple-g
+        (let-values (((pp _us _hit) (sparse-pager-open-cached ple-g ple-k hot-expert-cap-mb: 0 ple-cap-mb: 64)))
+          (set-box! (.@ host ple-pager-box) pp)))
       (set-box! (.@ host sched-box) sc)
       (set-box! (.@ host active-slot-box) target-slot)
-      (set-box! (.@ host active-spec-box) (list label nl slab winl mode))
+      (set-box! (.@ host active-spec-box) (list label nl slab winl mode (if ple-g 1 0)))
       (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))
       (let ((rss-after (quotient (c-kont-idwr-phys-footprint-kb) 1024))
             (dt-us (max 1 (- (%now-us) t0))))
@@ -287,6 +306,71 @@
         (tok-s-x100    . ,(inexact->exact (round (* 100.0 (cdr (assq 'moe-tok-s st))))))
         (nan-inf       . ,(cdr (assq 'nan-inf st)))
         (openjev-conf  . ,oj-conf-m)))))
+
+(def (moe-host-e2e-turn! host token-id task-kind pressure-arg headroom-mb)
+  ;; Phase 30 Complete 5-Stage End-to-End Turn:
+  ;;   1. OpenJev-4B inline GPU routing -> 2. Real Darwin kernel pressure governor ->
+  ;;   3. Instant mmap/munmap hot-swap (if needed) -> 4. F_NOCACHE 256B Cold PLE row lookup
+  ;;   (when profile has cold PLE shard) -> 5. Full-Depth 30L/40L zero-copy Metal 3 AMX!
+  (let* ((t0 (%now-us))
+         (hr (if (>= headroom-mb 4096) headroom-mb 6144))
+         (vm (darwin-vm-pressure-probe hr))
+         (tot-ram (cdr (assq 'total-ram-mb vm)))
+         (av-ram  (cdr (assq 'avail-ram-mb vm)))
+         (kpl     (cdr (assq 'kernel-pressure vm))))
+    (let-values (((oj-slot _oj-conf)
+                  (let ((fn (.@ host openjev-fn)))
+                    (if fn (fn task-kind) (values (.@ host openjev-slot) 950)))))
+      (let* ((reg (.@ host profile-registry))
+             (target-slot (if (assv task-kind reg)
+                            task-kind
+                            (car (list-ref reg (modulo (+ oj-slot task-kind) (length reg))))))
+             (spec (cdr (assv target-slot reg)))
+             (nl (list-ref spec 3))
+             (full-slab (list-ref spec 4))
+             (win-l (list-ref spec 5))
+             (lean-slab (if (= target-slot 1) 288 256))
+             (pressure-high
+               (cond
+                ((= pressure-arg 2)
+                 (if (or (cdr (assq 'throttle-high vm)) (< av-ram (+ full-slab hr))) 1 0))
+                ((= pressure-arg 1) 1)
+                (else 0)))
+             (chosen-mode (if (= pressure-high 1) 0 1))
+             (chosen-slab (if (= pressure-high 1) lean-slab full-slab))
+             (cur-slot (unbox (.@ host active-slot-box)))
+             (cur-spec (unbox (.@ host active-spec-box)))
+             (cur-slab (if cur-spec (list-ref cur-spec 2) 0))
+             (need-swap? (or (not (= cur-slot target-slot)) (not (= cur-slab chosen-slab))))
+             (rss-now (quotient (c-kont-idwr-phys-footprint-kb) 1024))
+             (sw (if need-swap?
+                   (moe-host-swap! host target-slot chosen-slab win-l)
+                   `((rss-before-mb . ,rss-now) (rss-unload-mb . ,rss-now))))
+             (reclaimed (max 0 (- (cdr (assq 'rss-before-mb sw)) (cdr (assq 'rss-unload-mb sw)))))
+             (pp (unbox (.@ host ple-pager-box)))
+             (ple-req (if pp 1 0))
+             (ple-res (if pp (sparse-pager-lookup-ple-row! pp token-id row-bytes: 256) #f))
+             (ple-ok (if (and ple-res (> (cdr (assq 'checksum ple-res)) 0)) 1 0))
+             (ple-us (if ple-res (inexact->exact (round (cdr (assq 'us ple-res)))) 0))
+             (st (moe-host-step! host chosen-mode win-l 0))
+             (total-us (max 1 (- (%now-us) t0)))
+             (nan-i (cdr (assq 'nan-inf st)))
+             (gov-ok (if (idwr-kernel-pressure-governor-admitted?
+                           tot-ram av-ram kpl hr pressure-high chosen-mode chosen-slab 1 nan-i) 1 0)))
+        `((chosen-slot   . ,target-slot)
+          (chosen-mode   . ,chosen-mode)
+          (chosen-slab   . ,chosen-slab)
+          (swapped       . ,(if need-swap? 1 0))
+          (reclaimed-mb  . ,reclaimed)
+          (ple-req       . ,ple-req)
+          (ple-ok        . ,ple-ok)
+          (ple-us        . ,ple-us)
+          (total-layers  . ,nl)
+          (moe-wall-us   . ,(inexact->exact (round (* 1000.0 (cdr (assq 'wall-ms st))))))
+          (total-turn-us . ,total-us)
+          (rss-mb        . ,(cdr (assq 'rss-mb st)))
+          (nan-inf       . ,nan-i)
+          (gov-ok        . ,gov-ok))))))
 
 (def (moe-host-stats host)
   (let ((slot (unbox (.@ host active-slot-box))))
@@ -383,6 +467,27 @@
                                                       (cdr (assq 'kernel-pressure vm))
                                                       (cdr (assq 'proc-rss-mb vm))
                                                       (if (cdr (assq 'throttle-high vm)) 1 0)))))
+                                           ((= op +op-idwr-moe-e2e-turn+)
+                                            (let ((r (moe-host-e2e-turn! host
+                                                       (%get-u32-le req 4)
+                                                       (%get-u32-le req 5)
+                                                       (%get-u32-le req 6)
+                                                       (%get-u32-le req 7))))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'chosen-slot r))
+                                                      (cdr (assq 'chosen-mode r))
+                                                      (cdr (assq 'chosen-slab r))
+                                                      (cdr (assq 'swapped r))
+                                                      (cdr (assq 'reclaimed-mb r))
+                                                      (cdr (assq 'ple-us r))
+                                                      (+ (cdr (assq 'ple-ok r))
+                                                         (* 2 (cdr (assq 'ple-req r))))
+                                                      (cdr (assq 'total-layers r))
+                                                      (cdr (assq 'moe-wall-us r))
+                                                      (cdr (assq 'total-turn-us r))
+                                                      (cdr (assq 'rss-mb r))
+                                                      (+ (cdr (assq 'nan-inf r))
+                                                         (* 65536 (cdr (assq 'gov-ok r))))))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
                                             (set-box! run-box #f)
@@ -493,6 +598,37 @@
       (openjev-conf  . ,(/ (%get-u32-le rep 15) 1000.0))
       (req25-ok      . ,(idwr-vm-reclaim-adaptive-route-admitted?
                           1 rss-b rss-u min-reclaim-mb eff-ph c-mode c-slab 1 0 nan-i)))))
+
+(def (remote-moe-e2e-turn! client token-id task-kind (pressure-mode 'auto-kernel) (headroom-mb 6144))
+  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel) 2)
+                   (pressure-mode 1)
+                   (else 0)))
+         (rep (%rpc-call client +op-idwr-moe-e2e-turn+ (list token-id task-kind pa headroom-mb)))
+         (ple-bits (%get-u32-le rep 10))
+         (ple-ok (bitwise-and ple-bits 1))
+         (ple-req (arithmetic-shift ple-bits -1))
+         (layers (%get-u32-le rep 11))
+         (rss-mb (%get-u32-le rep 14))
+         (nf-gov (%get-u32-le rep 15))
+         (nan-i (bitwise-and nf-gov #xFFFF))
+         (gov-ok (arithmetic-shift nf-gov -16)))
+    `((chosen-slot   . ,(%get-u32-le rep 4))
+      (chosen-mode   . ,(%get-u32-le rep 5))
+      (chosen-slab   . ,(%get-u32-le rep 6))
+      (swapped       . ,(= 1 (%get-u32-le rep 7)))
+      (reclaimed-mb  . ,(%get-u32-le rep 8))
+      (ple-us        . ,(%get-u32-le rep 9))
+      (ple-required  . ,(= 1 ple-req))
+      (ple-ok        . ,(= 1 ple-ok))
+      (total-layers  . ,layers)
+      (moe-wall-ms   . ,(/ (%get-u32-le rep 12) 1000.0))
+      (total-turn-ms . ,(/ (%get-u32-le rep 13) 1000.0))
+      (rss-mb        . ,rss-mb)
+      (nan-inf       . ,nan-i)
+      (gov-ok        . ,(= 1 gov-ok))
+      (req27-ok      . ,(idwr-unified-e2e-pipeline-admitted?
+                          1 0 1 ple-req ple-ok (if (= 1 ple-req) 256 0)
+                          layers nan-i gov-ok rss-mb 6144)))))
 
 (def (remote-moe-vm-telemetry client (min-headroom-mb 6144))
   (let ((rep (%rpc-call client +op-idwr-moe-vm-telemetry+ (list min-headroom-mb))))

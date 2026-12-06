@@ -603,5 +603,32 @@ int main(void) {
         assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 6500u, 1u, 6144u, 0u, 1u, 832u, 1u, 0u) == 0);
     }
 
+    /* 27. REQ-IDWR-27: Unified 5-Stage 2-OS-Process OpenJev + Governor + Cold PLE + 30L/40L E2E Soundness */
+    {
+        uint32_t e_ab = nondet_u32();
+        uint32_t e_cg = nondet_u32();
+        uint32_t e_oj = nondet_u32();
+        uint32_t e_pr = nondet_u32();
+        uint32_t e_po = nondet_u32();
+        uint32_t e_pb = nondet_u32();
+        uint32_t e_ml = nondet_u32();
+        uint32_t e_nf = nondet_u32();
+        uint32_t e_gv = nondet_u32();
+        uint32_t e_rs = nondet_u32();
+        uint32_t e_bd = nondet_u32();
+        if (kont_idwr_unified_e2e_pipeline_admitted(e_ab, e_cg, e_oj, e_pr, e_po, e_pb, e_ml, e_nf, e_gv, e_rs, e_bd)) {
+            assert(e_ab <= 1u && e_cg == 0u && e_oj == 1u);
+            assert(e_pr <= 1u);
+            if (e_pr == 1u) assert(e_po == 1u && e_pb >= 64u && e_pb <= 4096u);
+            assert(e_ml >= 30u && e_ml <= 64u && e_nf == 0u && e_gv == 1u);
+            assert(e_bd >= 512u && e_bd <= 6144u && e_rs <= e_bd);
+        }
+        assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 1u, 0u, 0u, 0u, 30u, 0u, 1u, 1056u, 6144u) == 1);
+        assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 1u, 1u, 1u, 256u, 40u, 0u, 1u, 812u, 6144u) == 1);
+        assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 0u, 1u, 1u, 256u, 40u, 0u, 1u, 812u, 6144u) == 0);
+        assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 1u, 1u, 0u, 0u, 40u, 0u, 1u, 812u, 6144u) == 0);
+        assert(kont_idwr_unified_e2e_pipeline_admitted(1u, 0u, 1u, 1u, 1u, 256u, 40u, 0u, 0u, 812u, 6144u) == 0);
+    }
+
     return 0;
 }

@@ -372,6 +372,41 @@ static inline int32_t kont_idwr_kernel_pressure_governor_admitted(uint32_t total
     return 1;
 }
 
+static inline int32_t kont_idwr_unified_e2e_pipeline_admitted(uint32_t active_big_models,
+                                                              uint32_t coord_gpu_mb,
+                                                              uint32_t openjev_routed_ok,
+                                                              uint32_t ple_required,
+                                                              uint32_t ple_lookup_ok,
+                                                              uint32_t ple_row_bytes,
+                                                              uint32_t moe_layers_ran,
+                                                              uint32_t moe_nan_inf,
+                                                              uint32_t governor_ok,
+                                                              uint32_t worker_rss_mb,
+                                                              uint32_t budget_mb) {
+    if (active_big_models > 1u || coord_gpu_mb != 0u) return 0;
+#ifdef MUTANT_IDWR_E2E_SKIP_OPENJEV_ROUTE
+    (void)openjev_routed_ok;
+#else
+    if (openjev_routed_ok != 1u) return 0;
+#endif
+    if (ple_required > 1u) return 0;
+#ifdef MUTANT_IDWR_E2E_SKIP_COLD_PLE_LOOKUP
+    (void)ple_required; (void)ple_lookup_ok; (void)ple_row_bytes;
+#else
+    if (ple_required == 1u && (ple_lookup_ok != 1u || ple_row_bytes < 64u || ple_row_bytes > 4096u)) {
+        return 0;
+    }
+#endif
+    if (moe_layers_ran < 30u || moe_layers_ran > 64u || moe_nan_inf != 0u) return 0;
+#ifdef MUTANT_IDWR_E2E_BYPASS_KERNEL_GOV
+    (void)governor_ok;
+#else
+    if (governor_ok != 1u) return 0;
+#endif
+    if (budget_mb < 512u || budget_mb > 6144u || worker_rss_mb > budget_mb) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

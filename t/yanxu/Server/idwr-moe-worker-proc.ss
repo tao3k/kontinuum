@@ -23,6 +23,7 @@
          (oj-head (%resolve ".cache/models/openjev-4b/decision_head.safetensors"))
          (g4-gguf (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (q4-gguf (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+         (q4-ple  (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"))
          (rt (idwr-emmu-rt-open oj-gguf oj-head backend: "metal"
                                 max-ssm-slots: 2 max-batch: 128 max-seq-len: 512))
          (sc (idwr-emmu-scope-open rt emmu-slot: 0 weaver-domain: 42 max-blocks: 64))
@@ -39,7 +40,8 @@
       (let* ((oj-slot (u32vector-ref om 0))
              (registry
                (list (cons 1 (list "Gemma-4-26B-A4B" g4-gguf "/tmp/idwr_p24_gemma26b.kidx" 30 832 5 128))
-                     (cons 2 (list "Qwen4-35B-A3B"   q4-gguf "/tmp/idwr_p24_qwen35b_s1.kidx" 40 600 8 256))))
+                     (cons 2 (list "Qwen4-35B-A3B"   q4-gguf "/tmp/idwr_p24_qwen35b_s1.kidx" 40 600 8 256
+                                   q4-ple "/tmp/idwr_p30_qwen35b_s2_ple.kidx"))))
              (oj-decide-fn
                (lambda (task-tok)
                  (let-values (((ok2? op2 om2 _st2)
