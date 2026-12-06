@@ -47,6 +47,7 @@
         +cap-emmu-tier-migrate-overlap+
         +cap-emmu-merkle-hybrid+
         +cap-emmu-spec-tree-i8mm-gdn+
+        +cap-emmu-metal-async-ffn+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
@@ -68,6 +69,7 @@
         substrate-has-emmu-tier-migrate-overlap?
         substrate-has-emmu-merkle-hybrid?
         substrate-has-emmu-spec-tree-i8mm-gdn?
+        substrate-has-emmu-metal-async-ffn?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -124,6 +126,7 @@
 (def +cap-emmu-tier-migrate-overlap+ (arithmetic-shift 1 28))
 (def +cap-emmu-merkle-hybrid+        (arithmetic-shift 1 29))
 (def +cap-emmu-spec-tree-i8mm-gdn+   (arithmetic-shift 1 30))
+(def +cap-emmu-metal-async-ffn+      (arithmetic-shift 1 31))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -296,6 +299,9 @@
 
 (def (substrate-has-emmu-spec-tree-i8mm-gdn?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-spec-tree-i8mm-gdn+))
+
+(def (substrate-has-emmu-metal-async-ffn?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-metal-async-ffn+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))

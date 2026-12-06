@@ -525,6 +525,30 @@
          ___CAST(const uint16_t*, ___BODY_AS(mask_u16, ___tU16VECTOR)),
          pp, nh, hlo, hhi, K, clen, dk, dv, wdom, edom,
          ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_emmu_metal_ffn_is_available(void);
+     extern int32_t kont_substrate_emmu_metal_ffn_init_pool(uint32_t max_B, uint32_t max_M, uint32_t max_K, const float *w_gate_f32, const float *w_up_f32);
+     static int32_t kont_substrate_emmu_metal_ffn_init_shim(uint32_t max_B, uint32_t max_M, uint32_t max_K, ___SCMOBJ wg_f32, ___SCMOBJ wu_f32) {
+       if (wg_f32 == ___FAL || wu_f32 == ___FAL) return 0;
+       size_t need = (size_t)max_M * (size_t)max_K;
+       if ((size_t)___F32VECTORSIZE(wg_f32) < need || (size_t)___F32VECTORSIZE(wu_f32) < need) return 0;
+       return kont_substrate_emmu_metal_ffn_init_pool(
+         max_B, max_M, max_K,
+         ___CAST(const float*, ___BODY_AS(wg_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(wu_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_emmu_metal_ffn_submit_async(uint32_t slot_id, const float *x_f32, uint32_t B, uint32_t M, uint32_t K, uint32_t act_kind, uint32_t weaver_domain, uint32_t expected_domain);
+     static int32_t kont_substrate_emmu_metal_ffn_submit_shim(uint32_t slot, ___SCMOBJ x_f32, uint32_t B, uint32_t M, uint32_t K, uint32_t act, uint32_t wdom, uint32_t edom) {
+       if (x_f32 == ___FAL || (size_t)___F32VECTORSIZE(x_f32) < (size_t)B * (size_t)K) return 0;
+       return kont_substrate_emmu_metal_ffn_submit_async(
+         slot, ___CAST(const float*, ___BODY_AS(x_f32, ___tF32VECTOR)),
+         B, M, K, act, wdom, edom);
+     }
+     extern int32_t kont_substrate_emmu_metal_ffn_await(uint32_t slot_id, float *out_f32, uint32_t B, uint32_t M, uint32_t expected_domain);
+     static int32_t kont_substrate_emmu_metal_ffn_await_shim(uint32_t slot, ___SCMOBJ out_f32, uint32_t B, uint32_t M, uint32_t edom) {
+       if (out_f32 == ___FAL || (size_t)___F32VECTORSIZE(out_f32) < (size_t)B * (size_t)M) return 0;
+       return kont_substrate_emmu_metal_ffn_await(
+         slot, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), B, M, edom);
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -629,6 +653,17 @@
     (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object)
       int32 "kont_substrate_emmu_gdn_q8_spec_tree_shim")
+    (c-kont-substrate-emmu-metal-ffn-is-available
+      () int32 "kont_substrate_emmu_metal_ffn_is_available")
+    (c-kont-substrate-emmu-metal-ffn-init-pool
+      (unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_metal_ffn_init_shim")
+    (c-kont-substrate-emmu-metal-ffn-submit-async
+      (unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+      int32 "kont_substrate_emmu_metal_ffn_submit_shim")
+    (c-kont-substrate-emmu-metal-ffn-await
+      (unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32)
+      int32 "kont_substrate_emmu_metal_ffn_await_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

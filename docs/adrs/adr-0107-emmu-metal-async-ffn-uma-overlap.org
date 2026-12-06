@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0107 — Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Dual-Engine Overlap (Runtime.emmu +metal-async-ffn)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0107 — Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Dual-Engine Overlap (Runtime.emmu +metal-async-ffn) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0107
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0106][ADR-0106 EMMU-Native Multi-Token Speculative Tree Verification & Q8_0 ARM64 I8MM GDN Recurrent State (Runtime.emmu +spec-tree-verify)]]
+:SYSML_PACKAGE: KontinuumEmmuMetalAsyncFfnProtocols
+:END:
+
+** 1. Context: Breaking the CPU-FFN Ceiling with True Heterogeneous CPU-EMMU || Metal-GPU Overlap
+
+Full-model =K=8= speculative tree profiling (=ADR-0106=, 128 active rows per pass) showed that
+CPU EMMU (=30L= =Q8_0= I8MM GDN + =10L= =1,024x= Mixed KV GQA) consumes only ~25 ms while
+CPU-bound dense FFN accounts for ~89% of total wall time — leaving Apple Silicon's 19-core
+Metal GPU (=6.8 TFLOPS= FP16, =200 GB/s= UMA) completely idle.
+
+** 2. Decision: Zero-Copy UMA Async Metal MPS FFN Pool (=Runtime.emmu +metal-async-ffn=)
+
+1. *Zero Handwritten Metal Shaders & Zero Staging Copies*:
+   - [[file:../../csrc/backends/metal/metal_emmu_async_ffn.m][metal_emmu_async_ffn.m]] binds
+     Apple's hardware-tuned =MPSMatrixMultiplication= (FP16) directly to two persistent
+     =MTLResourceStorageModeShared= UMA ping-pong slots (=slot 0= for =MB0=, =slot 1= for =MB1=).
+   - Non-blocking =[cb commit]= returns immediately so all 8 CPU P-cores execute EMMU on the
+     opposite micro-batch in true hardware parallelism with the 19-core Metal GPU!
+2. *Formally Proved Linear UMA Slot FSM (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_metal_async_ffn.h][kont_emmu_metal_async_ffn.h]]
+     (=KONT_SUBSTRATE_CAP_EMMU_METAL_ASYNC_FFN = 1u << 31=) enforces =IDLE -> INFLIGHT -> IDLE=,
+     rejecting double-submit, premature-await, cross-tenant await theft, OOB slots, and shape
+     mismatches fail-closed.
+
+** 3. Formal & Empirical Qualification
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuMetalAsyncFfnOverlapSafety.lean][EmmuMetalAsyncFfnOverlapSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-metal-async-ffn-c11/harness.c][harness.c]] (=BASE 0/287=, =8/8= Red-Team mutants killed).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-metal-async-ffn-protocols.sysml][emmu-metal-async-ffn-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI & Tests: [[file:../../runtime/emmu/metal-async-ffn.ss][metal-async-ffn.ss]], [[file:../../t/integration/server/emmu-metal-async-ffn-redteam-test.ss][emmu-metal-async-ffn-redteam-test.ss]], [[file:../../benchmarks/emmu-metal-async-ffn-bench.ss][emmu-metal-async-ffn-bench.ss]].

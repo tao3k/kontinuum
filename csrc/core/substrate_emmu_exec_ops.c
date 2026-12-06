@@ -20,6 +20,7 @@
 
 #include "kont_simd_emmu_merkle_prefix.h"
 #include "kont_simd_emmu_spec_tree_gdn.h"
+#include "kont_emmu_metal_async_ffn.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -549,3 +550,28 @@ int32_t kont_substrate_emmu_gdn_q8_i8mm_spec_tree_range(
         parent, anc_mask, accept_path, n_heads, h_lo, h_hi, K, commit_len,
         dk, dv, weaver_domain, expected_domain, out_tree);
 }
+
+#if !defined(__APPLE__) || !defined(KONT_ENABLE_METAL)
+/* Portable non-Darwin C11 fallback for ADR-0107 async UMA FFN state machine */
+int32_t kont_substrate_emmu_metal_ffn_is_available(void) { return 0; }
+int32_t kont_substrate_emmu_metal_ffn_init_pool(
+    uint32_t max_B, uint32_t max_M, uint32_t max_K,
+    const float *w_gate_f32, const float *w_up_f32) {
+    (void)max_B; (void)max_M; (void)max_K; (void)w_gate_f32; (void)w_up_f32;
+    return 0;
+}
+int32_t kont_substrate_emmu_metal_ffn_submit_async(
+    uint32_t slot_id, const float *x_f32,
+    uint32_t B, uint32_t M, uint32_t K, uint32_t act_kind,
+    uint32_t weaver_domain, uint32_t expected_domain) {
+    (void)slot_id; (void)x_f32; (void)B; (void)M; (void)K;
+    (void)act_kind; (void)weaver_domain; (void)expected_domain;
+    return 0;
+}
+int32_t kont_substrate_emmu_metal_ffn_await(
+    uint32_t slot_id, float *out_f32,
+    uint32_t B, uint32_t M, uint32_t expected_domain) {
+    (void)slot_id; (void)out_f32; (void)B; (void)M; (void)expected_domain;
+    return 0;
+}
+#endif

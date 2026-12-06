@@ -70,7 +70,8 @@ static void kont_substrate_probe_isa_once(void) {
                     KONT_SUBSTRATE_CAP_EMMU_MIXED_KV_1024X |
                 KONT_SUBSTRATE_CAP_EMMU_TIER_MIGRATE_OVERLAP |
                 KONT_SUBSTRATE_CAP_EMMU_MERKLE_HYBRID |
-                KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN;
+                KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN |
+                KONT_SUBSTRATE_CAP_EMMU_METAL_ASYNC_FFN;
     }
 #else
 #if defined(__ARM_FEATURE_DOTPROD)
@@ -96,7 +97,8 @@ static void kont_substrate_probe_isa_once(void) {
                 KONT_SUBSTRATE_CAP_EMMU_MIXED_KV_1024X |
                 KONT_SUBSTRATE_CAP_EMMU_TIER_MIGRATE_OVERLAP |
                 KONT_SUBSTRATE_CAP_EMMU_MERKLE_HYBRID |
-                KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN;
+                KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN |
+                KONT_SUBSTRATE_CAP_EMMU_METAL_ASYNC_FFN;
 #endif
 #endif
 #endif

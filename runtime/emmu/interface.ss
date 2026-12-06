@@ -33,4 +33,5 @@
               mixed-kv-tier
               async-overlap
               merkle-hybrid
-              spec-tree-verify))
+              spec-tree-verify
+              metal-async-ffn))

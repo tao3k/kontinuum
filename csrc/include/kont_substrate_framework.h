@@ -72,6 +72,7 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_EMMU_TIER_MIGRATE_OVERLAP (1u << 28)
 #define KONT_SUBSTRATE_CAP_EMMU_MERKLE_HYBRID        (1u << 29)
 #define KONT_SUBSTRATE_CAP_EMMU_SPEC_TREE_I8MM_GDN   (1u << 30)
+#define KONT_SUBSTRATE_CAP_EMMU_METAL_ASYNC_FFN      (1u << 31)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {
