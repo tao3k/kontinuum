@@ -36,6 +36,7 @@
         smp-spsc-h21-compact-batch!
         smp-spsc-sample-logits-f32!
         smp-spsc-sample-penalized-f32!
+        smp-spsc-compile-dfa-states!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-u8-batch!
@@ -385,6 +386,21 @@
             hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
             out-toks-s32 active-w: aw)
         n-reqs
+        0))))
+
+;; Lever M15c: Zero-GC single-FFI wait-free 16KiB SPSC parallel First-Byte CSR
+;; cold Byte-DFA state mask compilation (`out-pop-u32[i]` = allowed popcount).
+(def (smp-spsc-compile-dfa-states! dfa tok (vocab-size : :fixnum)
+                                   states-s32 (n-states : :fixnum)
+                                   out-pop-u32
+                                   active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-states 0) (fx<= vocab-size 0)) 0
+    (begin
+      (fx-counter-add! *smp-parallel-bitset-waves* 1)
+      (if (spsc-dispatch-dfa-compile-states!
+            (ensure-default-spsc-pool! 8 4096)
+            dfa tok vocab-size states-s32 n-states out-pop-u32 active-w: aw)
+        n-states
         0))))
 
 ;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):

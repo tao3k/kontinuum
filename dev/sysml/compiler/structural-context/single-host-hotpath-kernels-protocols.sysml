@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Executable SysML v2 Specification for Single-Host Hot-Path Kernels
-// (`docs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org`,
-//  `docs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org`):
+// (`docs/adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org`,
+//  `docs/adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org`,
+//  `docs/adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org`):
 //   - REQ-SHHK-1: M12 Wait-Free Boehm C11 Seqlock Lineage Pool & Tenant Isolation
 //   - REQ-SHHK-2: M12 Lazy-Epoch LRU Zero-Write Read Path & 128B Sharded Hits
 //   - REQ-SHHK-3: M13 Exact 0-ULP 16-Wide SIMD Finite Block-Skip Argmax & Filter
 //   - REQ-SHHK-4: M13 Wait-Free M7 SPSC Batch Logits Disjoint-Row Execution
 //   - REQ-SHHK-5: M14a O(H+B) Sparse-Interval NEON Partition & FP64->FP32 Floor Skip
 //   - REQ-SHHK-6: M14b/M14c/M14d Explicit `top_n < 0` Gate, SPSC Batch & Top-K Heap Raise
+//   - REQ-SHHK-7: M15a/M15c First-Byte CSR + 16B Inline-Suffix Byte-DFA & SPSC Compile
+//   - REQ-SHHK-8: M15b Exact Vectorized FP64 NEON Cody-Waite Exp & `-52.0` Tail Skip
 //
-// Strictly < 800L; 32 executable witnesses (12 admitted + 20 rejected).
+// Strictly < 800L; 44 executable witnesses (16 admitted + 28 rejected).
 // Validated via:
 //   sysml -strict -no-record-cache -validate \
 //     -calc 'KontinuumSingleHostHotpathKernelsProtocols::Audit()' \
@@ -59,6 +62,21 @@ package KontinuumSingleHostHotpathKernelsProtocols {
              * (`needLogprobs = false, effTopN = 0`), while `top_n >= 0` MUST
              * preserve legacy logprobs (`effTopN in [0, 20]`). Wait-free SPSC
              * penalized batch dispatch (`M14c`) shares exact `0-ULP` semantics. */
+    }
+
+    requirement <'REQ-SHHK-7'> firstByteCsrDfaAndSpscCompile : 'KontinuumInvariant' {
+        doc /* Byte-DFA mask compilation (`M15a`, `csrc/core/dfa.c`) MUST skip
+             * dead first-byte buckets (`row0[b] < 0`), bound inline suffixes to
+             * `<= 7` bytes inside 16-byte cacheline-aligned entries, clip
+             * `tokId < lim`, verify tokenizer metadata freshness, and enforce
+             * fail-closed state bounds in SPSC batch compilation (`M15c`). */
+    }
+
+    requirement <'REQ-SHHK-8'> neonFp64VectorExpAndTailSkip : 'KontinuumInvariant' {
+        doc /* Pass-2 log-sum-exp (`M15b`, `csrc/include/kont_sampler_neon_exp.h`)
+             * MUST skip 16-lane blocks ONLY when all lanes are finite and strictly
+             * below `maxAdj - 52.0`, and keep Cody-Waite `k in [-76, 0]` so
+             * `1023 + k` stays strictly normal IEEE-754 binary64. */
     }
 
     part def SeqlockLineageContract {
@@ -142,6 +160,37 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             (s.touchedCount <= 576) and
             ((s.heapFull and (not s.svGtRoot)) implies (not s.admittedToTopK)) and
             (s.raisedThresh implies s.heapFull);
+    }
+
+    part def CsrDfaAndVectorExpContract {
+        attribute bucketNextState : Integer;
+        attribute scannedBucket : Boolean;
+        attribute sufLen : Integer;
+        attribute usedInlineSuf : Boolean;
+        attribute tokId : Integer;
+        attribute vocabLim : Integer;
+        attribute csrFresh : Boolean;
+        attribute pass2AllFinite : Boolean;
+        attribute pass2LtCutoff : Boolean;
+        attribute skippedPass2Block : Boolean;
+        attribute expK : Integer;
+        attribute dfaState : Integer;
+        attribute dfaNumStates : Integer;
+    }
+
+    calc def CsrDfaAndVectorExpAdmitted {
+        in s : CsrDfaAndVectorExpContract;
+        return ok : Boolean =
+            (s.scannedBucket implies (s.bucketNextState >= 0)) and
+            (s.usedInlineSuf implies (s.sufLen <= 7)) and
+            (s.tokId >= 0) and
+            (s.tokId < s.vocabLim) and
+            s.csrFresh and
+            (s.skippedPass2Block implies (s.pass2AllFinite and s.pass2LtCutoff)) and
+            (s.expK >= -76) and
+            (s.expK <= 0) and
+            (s.dfaState >= 0) and
+            (s.dfaState < s.dfaNumStates);
     }
 
     // --- Admitted Witnesses (6) ---
@@ -246,6 +295,38 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
         attribute :>> touchedCount = 272;
         attribute :>> heapFull = false; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = false;
+    }
+
+    part admittedM15aInlineBucketQwen4 : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 4; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 5; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 151664; attribute :>> vocabLim = 151665; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = -32; attribute :>> dfaState = 12; attribute :>> dfaNumStates = 64;
+    }
+
+    part admittedM15aExtSuffixGemma4 : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 9; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 14; attribute :>> usedInlineSuf = false;
+        attribute :>> tokId = 262143; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = false; attribute :>> skippedPass2Block = false;
+        attribute :>> expK = -75; attribute :>> dfaState = 0; attribute :>> dfaNumStates = 128;
+    }
+
+    part admittedM15aDeadBucketSkipped : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = -1; attribute :>> scannedBucket = false;
+        attribute :>> sufLen = 0; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 0; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = 0; attribute :>> dfaState = 63; attribute :>> dfaNumStates = 64;
+    }
+
+    part admittedM15bNonFiniteNoSkip : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 2; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 7; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 1024; attribute :>> vocabLim = 151665; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = false; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = false;
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
     }
 
     // --- Rejected Witnesses (10, mapped to CBMC/Lean negative mutants) ---
@@ -417,6 +498,72 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         attribute :>> raisedThresh = true; // MUTANT_M14_RAISE_THRESH_BEFORE_FULL
     }
 
+    part rejectedM15aScanDeadBucket : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = -1; attribute :>> scannedBucket = true; // MUTANT_M15_SCAN_DEAD_BUCKET
+        attribute :>> sufLen = 3; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 151665; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15aInlineOverflow8B : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 8; attribute :>> usedInlineSuf = true; // MUTANT_M15_INLINE_OVERFLOW_8B
+        attribute :>> tokId = 10; attribute :>> vocabLim = 151665; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15aOobTokId : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 151665; attribute :>> vocabLim = 151665; // MUTANT_M15_ALLOW_OOB_TOK_ID
+        attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15aStaleCsr : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 151665; attribute :>> csrFresh = false; // MUTANT_M15_ACCEPT_STALE_CSR
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true;
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15bPass2SkipNonFinite : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = false; attribute :>> pass2LtCutoff = true; attribute :>> skippedPass2Block = true; // MUTANT_M15_PASS2_SKIP_NONFINITE
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15bPass2SkipActiveBlock : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = false; attribute :>> skippedPass2Block = true; // MUTANT_M15_PASS2_SKIP_ACTIVE_BLOCK
+        attribute :>> expK = -10; attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15bExpSubnormalK : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = false; attribute :>> skippedPass2Block = false;
+        attribute :>> expK = -1050; // MUTANT_M15_EXP_ALLOW_SUBNORMAL_K
+        attribute :>> dfaState = 1; attribute :>> dfaNumStates = 32;
+    }
+
+    part rejectedM15cOobDfaState : CsrDfaAndVectorExpContract {
+        attribute :>> bucketNextState = 3; attribute :>> scannedBucket = true;
+        attribute :>> sufLen = 4; attribute :>> usedInlineSuf = true;
+        attribute :>> tokId = 10; attribute :>> vocabLim = 262144; attribute :>> csrFresh = true;
+        attribute :>> pass2AllFinite = true; attribute :>> pass2LtCutoff = false; attribute :>> skippedPass2Block = false;
+        attribute :>> expK = -10; attribute :>> dfaState = 32; attribute :>> dfaNumStates = 32; // MUTANT_M15_ALLOW_OOB_DFA_STATE
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockLineageAdmitted(admittedM12SteadySeqlockRead) and
@@ -431,6 +578,10 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             SparseDeltaLogprobsGateAdmitted(admittedM14SubUlpNoSkipGuard) and
             SparseDeltaLogprobsGateAdmitted(admittedM14dFullHeapDynamicThreshRaise) and
             SparseDeltaLogprobsGateAdmitted(admittedM14dPartialHeapWarmup) and
+            CsrDfaAndVectorExpAdmitted(admittedM15aInlineBucketQwen4) and
+            CsrDfaAndVectorExpAdmitted(admittedM15aExtSuffixGemma4) and
+            CsrDfaAndVectorExpAdmitted(admittedM15aDeadBucketSkipped) and
+            CsrDfaAndVectorExpAdmitted(admittedM15bNonFiniteNoSkip) and
             not SeqlockLineageAdmitted(rejectedM12OddSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12TornSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12SteadyLruBounce) and
@@ -450,6 +601,14 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             not SparseDeltaLogprobsGateAdmitted(rejectedM14MergeWrongOrder) and
             not SparseDeltaLogprobsGateAdmitted(rejectedM14SkipUnsafeFp32Roundup) and
             not SparseDeltaLogprobsGateAdmitted(rejectedM14dTopKAdmitTieOrLess) and
-            not SparseDeltaLogprobsGateAdmitted(rejectedM14dRaiseThreshBeforeFull);
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14dRaiseThreshBeforeFull) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15aScanDeadBucket) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15aInlineOverflow8B) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15aOobTokId) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15aStaleCsr) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15bPass2SkipNonFinite) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15bPass2SkipActiveBlock) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15bExpSubnormalK) and
+            not CsrDfaAndVectorExpAdmitted(rejectedM15cOobDfaState);
     }
 }

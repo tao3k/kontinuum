@@ -9,6 +9,7 @@
 #include "kont_internal.h"
 #include "kont_sampler.h"
 #include "kont_hotpath_kernels.h"
+#include "kont_sampler_neon_exp.h"
 
 #include <float.h>
 #include <math.h>
@@ -565,10 +566,8 @@ int32_t kont_sample_logits_ex(
                 int32_t has_nxt = (k < touched_len) ? 1 : 0;
                 uint32_t nxt_id = has_nxt ? touched[k].id : vocab_size;
                 uint32_t seg_hi = kont_m14_next_untouched_hi(cur, vocab_size, nxt_id, has_nxt);
-                for (uint32_t v = cur; v < seg_hi; ++v) {
-                    double lv = (double)logits[v];
-                    if (!isfinite(lv)) continue;
-                    sum_exp += exp(lv - max_adj);
+                if (cur < seg_hi) {
+                    sum_exp += kont_m15_pass2_sum_exp_range(logits, cur, seg_hi, max_adj);
                 }
                 if (has_nxt) {
                     uint32_t tv = touched[k].id;

@@ -21,11 +21,152 @@
 
 #include "bpe_internal.h"
 #include "kont_dfa.h"
+#include "kont_hotpath_kernels.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* M15a: 16-byte cacheline-aligned First-Byte CSR entry (8 entries / 128B line!). */
+typedef struct {
+    uint32_t tok_id;
+    uint8_t  suf_len;     /* plen - 1; 0..7 inline, 8..254 in ext_bytes, 255 => raw tok ptr */
+    uint8_t  inline_b[7]; /* piece[1..7] inline: 0 pointer chases for ~96%+ of BPE vocab! */
+    uint32_t ext_off;     /* offset in `ext_bytes` when `8 <= suf_len <= 254` */
+} kont_dfa_csr_entry_t;
+
+_Static_assert(sizeof(kont_dfa_csr_entry_t) == 16u, "M15a CSR entry must be 16 B");
+
+typedef struct {
+    uint32_t              num_tokens;
+    int32_t               eos_id;
+    uint32_t              num_specials;
+    uint32_t              n_entries;
+    uint32_t              byte_offs[257];
+    kont_dfa_csr_entry_t *entries;
+    uint8_t              *ext_bytes;
+} kont_dfa_vocab_csr_t;
+
+void kont_dfa_vocab_csr_destroy(void *p) {
+    kont_dfa_vocab_csr_t *csr = (kont_dfa_vocab_csr_t *)p;
+    if (!csr) return;
+    free(csr->entries);
+    free(csr->ext_bytes);
+    free(csr);
+}
+
+static const kont_dfa_vocab_csr_t *dfa_get_or_build_vocab_csr(const kont_tokenizer_t *tok) {
+    /* Only attach immutable CSR onto real heap-managed tokenizers (`ops->destroy != NULL`)
+     * so stack-allocated mock `kont_tokenizer_t` instances in C tests never leak! */
+    if (!tok || !tok->ops || !tok->ops->destroy || tok->num_tokens == 0u ||
+        !tok->id_to_utf8 || !tok->id_to_utf8_len) {
+        return NULL;
+    }
+    kont_tokenizer_t *mtok = (kont_tokenizer_t *)tok;
+    kont_dfa_vocab_csr_t *cur = (kont_dfa_vocab_csr_t *)atomic_load_explicit(&mtok->dfa_csr, memory_order_acquire);
+    if (cur) {
+        return kont_m15_dfa_csr_matches_tok(cur->num_tokens, tok->num_tokens,
+                                            cur->eos_id, tok->eos_id,
+                                            cur->num_specials, tok->num_specials)
+            ? cur : NULL;
+    }
+
+    const uint32_t ntok = tok->num_tokens;
+    const int32_t eos = tok->eos_id;
+    uint8_t *sp_map = (uint8_t *)calloc((size_t)ntok, sizeof(uint8_t));
+    if (!sp_map) return NULL;
+    if (tok->specials) {
+        for (uint32_t i = 0u; i < tok->num_specials; ++i) {
+            int32_t sid = tok->specials[i].id;
+            if (sid >= 0 && (uint32_t)sid < ntok && sid != eos) sp_map[sid] = 1u;
+        }
+    }
+
+    uint32_t counts[256];
+    memset(counts, 0, sizeof(counts));
+    size_t ext_total = 0u;
+    uint32_t total_entries = 0u;
+    for (uint32_t id = 0u; id < ntok; ++id) {
+        if ((int32_t)id == eos || sp_map[id]) continue;
+        const char *piece = tok->id_to_utf8[id];
+        uint32_t plen = tok->id_to_utf8_len[id];
+        if (!piece || plen == 0u) continue;
+        counts[(uint8_t)piece[0]]++;
+        total_entries++;
+        uint32_t slen = plen - 1u;
+        if (!kont_m15_dfa_use_inline_suffix(slen) && slen < 255u) {
+            ext_total += (size_t)slen;
+        }
+    }
+
+    kont_dfa_vocab_csr_t *csr = (kont_dfa_vocab_csr_t *)calloc(1u, sizeof(*csr));
+    if (!csr) { free(sp_map); return NULL; }
+    csr->num_tokens = ntok;
+    csr->eos_id = eos;
+    csr->num_specials = tok->num_specials;
+    csr->n_entries = total_entries;
+    csr->entries = (total_entries > 0u)
+        ? (kont_dfa_csr_entry_t *)malloc((size_t)total_entries * sizeof(kont_dfa_csr_entry_t))
+        : NULL;
+    csr->ext_bytes = (ext_total > 0u) ? (uint8_t *)malloc(ext_total) : NULL;
+    if ((total_entries > 0u && !csr->entries) || (ext_total > 0u && !csr->ext_bytes)) {
+        free(sp_map);
+        kont_dfa_vocab_csr_destroy(csr);
+        return NULL;
+    }
+
+    uint32_t cursor[256];
+    uint32_t acc = 0u;
+    for (uint32_t b = 0u; b < 256u; ++b) {
+        csr->byte_offs[b] = acc;
+        cursor[b] = acc;
+        acc += counts[b];
+    }
+    csr->byte_offs[256] = acc;
+
+    size_t ext_pos = 0u;
+    for (uint32_t id = 0u; id < ntok; ++id) {
+        if ((int32_t)id == eos || sp_map[id]) continue;
+        const char *piece = tok->id_to_utf8[id];
+        uint32_t plen = tok->id_to_utf8_len[id];
+        if (!piece || plen == 0u) continue;
+        uint8_t b0 = (uint8_t)piece[0];
+        kont_dfa_csr_entry_t *e = &csr->entries[cursor[b0]++];
+        e->tok_id = id;
+        uint32_t slen = plen - 1u;
+        if (kont_m15_dfa_use_inline_suffix(slen)) {
+            e->suf_len = (uint8_t)slen;
+            for (uint32_t j = 0u; j < slen; ++j) e->inline_b[j] = (uint8_t)piece[j + 1u];
+            for (uint32_t j = slen; j < 7u; ++j) e->inline_b[j] = 0u;
+            e->ext_off = 0u;
+        } else if (slen < 255u) {
+            e->suf_len = (uint8_t)slen;
+            memset(e->inline_b, 0, sizeof(e->inline_b));
+            e->ext_off = (uint32_t)ext_pos;
+            memcpy(csr->ext_bytes + ext_pos, piece + 1u, (size_t)slen);
+            ext_pos += (size_t)slen;
+        } else {
+            e->suf_len = 255u;
+            memset(e->inline_b, 0, sizeof(e->inline_b));
+            e->ext_off = 0u;
+        }
+    }
+    free(sp_map);
+
+    void *expected = NULL;
+    if (atomic_compare_exchange_strong_explicit(
+            &mtok->dfa_csr, &expected, csr,
+            memory_order_release, memory_order_acquire)) {
+        return csr;
+    }
+    kont_dfa_vocab_csr_destroy(csr);
+    kont_dfa_vocab_csr_t *win = (kont_dfa_vocab_csr_t *)expected;
+    return (win && kont_m15_dfa_csr_matches_tok(win->num_tokens, tok->num_tokens,
+                                                win->eos_id, tok->eos_id,
+                                                win->num_specials, tok->num_specials))
+        ? win : NULL;
+}
 
 struct kont_dfa {
     uint32_t                        num_states;
@@ -258,23 +399,60 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
         kont_bitset_allow(bs, (uint32_t)eos);
     }
 
-    for (uint32_t id = 0u; id < lim; ++id) {
-        if ((int32_t)id == eos) continue;
-        if (specials[id]) continue;
-        const char *piece = tok->id_to_utf8[id];
-        uint32_t plen = tok->id_to_utf8_len[id];
-        if (!piece || plen == 0u) continue;
-
-        /* Fast reject on byte 0 (eliminates >90% of 152k/248k vocab in 1 load). */
-        int32_t s = row0[(uint8_t)piece[0]];
-        if (s < 0) continue;
-
-        for (uint32_t j = 1u; j < plen; ++j) {
-            s = trans[(size_t)s * 256u + (uint8_t)piece[j]];
-            if (s < 0) break;
+    const kont_dfa_vocab_csr_t *csr = dfa_get_or_build_vocab_csr(tok);
+    if (csr) {
+        /* M15a: First-Byte CSR + 16B Inline-Suffix scan (skips 95%-99.6% dead buckets!). */
+        const kont_dfa_csr_entry_t *entries = csr->entries;
+        const uint8_t *ext_bytes = csr->ext_bytes;
+        for (uint32_t b = 0u; b < 256u; ++b) {
+            int32_t s1 = row0[b];
+            if (!kont_m15_dfa_bucket_active(s1)) continue;
+            uint32_t lo = csr->byte_offs[b];
+            uint32_t hi = csr->byte_offs[b + 1u];
+            for (uint32_t i = lo; i < hi; ++i) {
+                const kont_dfa_csr_entry_t *e = &entries[i];
+                if (!kont_m15_dfa_entry_in_vocab(e->tok_id, lim)) continue;
+                int32_t s = s1;
+                uint8_t slen = e->suf_len;
+                if (slen > 0u) {
+                    if (kont_m15_dfa_use_inline_suffix(slen)) {
+                        const uint8_t *sb = e->inline_b;
+                        for (uint32_t j = 0u; j < slen; ++j) {
+                            s = trans[(size_t)s * 256u + sb[j]];
+                            if (s < 0) break;
+                        }
+                    } else if (slen < 255u) {
+                        const uint8_t *sb = ext_bytes + e->ext_off;
+                        for (uint32_t j = 0u; j < slen; ++j) {
+                            s = trans[(size_t)s * 256u + sb[j]];
+                            if (s < 0) break;
+                        }
+                    } else {
+                        const char *piece = tok->id_to_utf8[e->tok_id];
+                        uint32_t plen = tok->id_to_utf8_len[e->tok_id];
+                        for (uint32_t j = 1u; j < plen; ++j) {
+                            s = trans[(size_t)s * 256u + (uint8_t)piece[j]];
+                            if (s < 0) break;
+                        }
+                    }
+                }
+                if (s >= 0) kont_bitset_allow(bs, e->tok_id);
+            }
         }
-        if (s >= 0) {
-            kont_bitset_allow(bs, id);
+    } else {
+        for (uint32_t id = 0u; id < lim; ++id) {
+            if ((int32_t)id == eos) continue;
+            if (specials[id]) continue;
+            const char *piece = tok->id_to_utf8[id];
+            uint32_t plen = tok->id_to_utf8_len[id];
+            if (!piece || plen == 0u) continue;
+            int32_t s = row0[(uint8_t)piece[0]];
+            if (s < 0) continue;
+            for (uint32_t j = 1u; j < plen; ++j) {
+                s = trans[(size_t)s * 256u + (uint8_t)piece[j]];
+                if (s < 0) break;
+            }
+            if (s >= 0) kont_bitset_allow(bs, id);
         }
     }
 

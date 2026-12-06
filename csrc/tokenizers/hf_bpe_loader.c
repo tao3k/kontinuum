@@ -255,6 +255,7 @@ static const char *skip_ws(const char *p, const char *end) {
 
 static void hf_bpe_destroy(kont_tokenizer_t *t) {
     if (!t) return;
+    kont_dfa_vocab_csr_destroy(atomic_load_explicit(&t->dfa_csr, memory_order_acquire));
     free(t->str_arena);
     free(t->id_to_utf8);
     free(t->id_to_utf8_len);

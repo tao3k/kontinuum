@@ -21,6 +21,7 @@
 
 #include "platform/platform.h"
 #include "kont_spec_memo_tree.h"
+#include "kont_dfa.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,7 @@ extern "C" {
 #define KONT_SPSC_OP_H21_COMPACT_SLICE 5u /* M7b: fused H19 Boehm-seqlock + H21 DFA wave */
 #define KONT_SPSC_OP_SAMPLE_LOGITS_BATCH 6u /* M13: parallel 0-ULP NEON batch logits sampling */
 #define KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH 7u /* M14c: parallel 0-ULP sparse-NEON penalized/biased sampling */
+#define KONT_SPSC_OP_DFA_COMPILE_STATES 8u /* M15c: parallel First-Byte CSR cold Byte-DFA compilation */
 #define KONT_SPSC_OP_SHUTDOWN          99u
 
 /* M10 silicon thresholds (Apple M2 Pro empirically calibrated in R15):
@@ -328,6 +330,18 @@ int32_t  kont_spsc_dispatch_sample_penalized_f32(kont_spsc_pool_t *pool,
                                                  const uint32_t *spans_u32,
                                                  uint32_t active_w,
                                                  int32_t *out_toks);
+
+/* M15c: Parallel cold Byte-DFA state mask compilation atop M15a First-Byte CSR
+ * across `n_states` states in ONE wait-free 16 KiB SPSC FFI call (`0 B` GC).
+ * Writes each state's allowed popcount into `out_pop[i]` (0 on invalid state). */
+int32_t  kont_spsc_dispatch_dfa_compile_states(kont_spsc_pool_t *pool,
+                                               kont_dfa_t *dfa,
+                                               const kont_tokenizer_t *tok,
+                                               uint32_t vocab_size,
+                                               const int32_t *states,
+                                               uint32_t n_states,
+                                               uint32_t active_w,
+                                               uint32_t *out_pop);
 
 /* M5b: Native `KONT_PLATFORM_VM_PAGE_BYTES` (`16 KiB`) aligned unified buffer. */
 void    *kont_m5b_alloc_page_buf(uint64_t want_bytes, uint64_t *out_aligned_bytes);

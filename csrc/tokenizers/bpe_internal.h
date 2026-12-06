@@ -10,6 +10,7 @@
 #define KONT_BPE_INTERNAL_H
 
 #include "kont_internal.h"
+#include <stdatomic.h>
 
 #define TOK_HASH_EMPTY 0xFFFFFFFFu
 
@@ -59,6 +60,10 @@ struct kont_tokenizer {
     char                  byte_to_utf8[256][4];
     uint8_t               byte_to_utf8_len[256];
     int16_t               cp_to_byte[512];
+
+    /* M15a: Lazily-published immutable First-Byte CSR + 16B Inline-Suffix vocab index
+     * shared lock-free across all Byte-DFA instances (`kont_dfa_vocab_csr_destroy`). */
+    _Atomic(void *)       dfa_csr;
 };
 
 static inline void kont_bpe_mark_special_first_byte(kont_tokenizer_t *t, unsigned char b) {
@@ -78,6 +83,7 @@ kont_tokenizer_t *kont_bpe_alloc_empty(void);
 void     kont_bpe_register_token(kont_tokenizer_t *t, uint32_t id, const char *tok_str, size_t len);
 void     kont_bpe_register_merge(kont_tokenizer_t *t, const char *a, size_t alen,
                                  const char *b, size_t blen, uint32_t rank);
+void     kont_dfa_vocab_csr_destroy(void *csr);
 
 int32_t  kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, size_t text_len,
                                  int32_t *out_ids, int32_t max_ids);

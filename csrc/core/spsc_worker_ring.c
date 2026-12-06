@@ -9,6 +9,7 @@
  */
 
 #include "kont_spsc_worker_ring.h"
+#include "kont_hotpath_kernels.h"
 #include "kont_abi.h"
 #include "kont_sampler.h"
 #include "kont_silicon_concurrency.h"
@@ -105,6 +106,15 @@ typedef struct {
     const uint32_t *spans_u32;
     int32_t        *out_toks;
 } spsc_sample_pen_desc_t;
+
+typedef struct {
+    kont_dfa_t             *dfa;
+    const kont_tokenizer_t *tok;
+    uint32_t                vocab_size;
+    uint32_t                num_states;
+    const int32_t          *states;
+    uint32_t               *out_pop;
+} spsc_dfa_states_desc_t;
 
 typedef struct {
     kont_spsc_pool_t *pool;
@@ -265,6 +275,21 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
                 (h_len > 0u && d->hist_ids) ? (d->hist_ids + h_off) : NULL,
                 (h_len > 0u && d->hist_ids) ? h_len : 0u,
                 &cfg, NULL, NULL, NULL, NULL);
+            ++done;
+        }
+        return done;
+    }
+    case KONT_SPSC_OP_DFA_COMPILE_STATES: {
+        const spsc_dfa_states_desc_t *d = (const spsc_dfa_states_desc_t *)c->ptr0;
+        uint64_t done = 0ULL;
+        for (uint32_t i = c->lo; i < c->hi; ++i) {
+            int32_t st = d->states[i];
+            uint32_t pop = 0u;
+            if (kont_m15_dfa_state_valid(st, d->num_states)) {
+                kont_bitset_t *bs = kont_dfa_get_state_mask(d->dfa, d->tok, d->vocab_size, st);
+                if (bs) pop = kont_bitset_popcount(bs);
+            }
+            if (d->out_pop) d->out_pop[i] = pop;
             ++done;
         }
         return done;
@@ -690,6 +715,40 @@ int32_t kont_spsc_dispatch_sample_penalized_f32(kont_spsc_pool_t *p,
                                       0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (r == (uint64_t)n_reqs) ? 1 : 0;
+}
+
+int32_t kont_spsc_dispatch_dfa_compile_states(kont_spsc_pool_t *p,
+                                              kont_dfa_t *dfa,
+                                              const kont_tokenizer_t *tok,
+                                              uint32_t vocab_size,
+                                              const int32_t *states,
+                                              uint32_t n_states,
+                                              uint32_t active_w,
+                                              uint32_t *out_pop) {
+    if (!p || !dfa || !tok || !states || n_states == 0u || vocab_size == 0u) return 0;
+    uint32_t num_states = kont_dfa_num_states(dfa);
+    if (num_states == 0u) return 0;
+    /* Warm immutable M15a CSR & specials once on caller before parallel fan-out. */
+    if (kont_m15_dfa_state_valid(states[0], num_states)) {
+        (void)kont_dfa_get_state_mask(dfa, tok, vocab_size, states[0]);
+    }
+    uint32_t est_ns = (vocab_size >= 16u) ? (vocab_size / 16u) : 1u;
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(n_states, est_ns, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+    spsc_dfa_states_desc_t desc;
+    desc.dfa = dfa;
+    desc.tok = tok;
+    desc.vocab_size = vocab_size;
+    desc.num_states = num_states;
+    desc.states = states;
+    desc.out_pop = out_pop;
+
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_DFA_COMPILE_STATES, n_states, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
+    pthread_mutex_unlock(&p->call_mu);
+    return (r == (uint64_t)n_states) ? 1 : 0;
 }
 
 int32_t kont_spsc_pool_stats(const kont_spsc_pool_t *p, uint64_t out4[4]) {

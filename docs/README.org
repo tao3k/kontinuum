@@ -45,6 +45,7 @@ Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
 - [[file:adrs/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076 — Apple Silicon Single-Host Concurrency & Platform Layer]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][ADR-0077 — Wait-Free Seqlock Lineage Pool (M12) & 0-ULP NEON+SPSC Batch Sampling (M13)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org][ADR-0078 — Sparse-Delta NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Penalized SPSC (M14c) & Dynamic Top-K Heap (M14d)]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org][ADR-0079 — First-Byte CSR Byte-DFA (M15a), Estrin NEON FP64 Exp Pass-2 Logprobs (M15b) & SPSC Multi-State DFA Compile (M15c)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
 
 ** Engineering Delivery Design Specs (=docs/designs/=)
@@ -65,7 +66,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 77 ADRs (=adr-0002= through =adr-0078=, including deduplicated
+All 78 ADRs (=adr-0002= through =adr-0079=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

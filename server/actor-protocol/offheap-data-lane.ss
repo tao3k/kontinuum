@@ -111,6 +111,7 @@
         spsc-dispatch-h21-compact-batch!
         spsc-dispatch-sample-logits-f32!
         spsc-dispatch-sample-penalized-f32!
+        spsc-dispatch-dfa-compile-states!
         ensure-default-spsc-pool!
         shutdown-default-spsc-pool!
         m5b-alloc-page-buf!
@@ -664,6 +665,16 @@
                                               params-f64 top-ks-s32 seeds-u64 steps-u32
                                               hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
                                               aw out-toks-s32)
+         1)))
+
+(def (spsc-dispatch-dfa-compile-states! (p : spsc-worker-pool)
+                                        dfa tok (vocab-size : :fixnum)
+                                        states-s32 (n-states : :fixnum)
+                                        out-pop-u32
+                                        active-w: (aw : :fixnum := 0)) => :boolean
+  (if (or (fx<= n-states 0) (fx<= vocab-size 0)) #f
+    (fx= (c-kont-spsc-dispatch-dfa-states (%assert-open-spsc p)
+                                          dfa tok vocab-size states-s32 n-states aw out-pop-u32)
          1)))
 
 (def (spsc-pool-stats-ex (p : spsc-worker-pool)) => :list

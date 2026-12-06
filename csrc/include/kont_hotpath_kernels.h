@@ -228,6 +228,85 @@ static inline int32_t kont_m14_can_raise_topk_thresh(int32_t heap_full,
 #endif
 }
 
+/* --- M15: First-Byte CSR Byte-DFA Vocab Index & Vector FP64 NEON Exp Contracts --- */
+
+#define KONT_M15_INLINE_SUFFIX_BYTES 7u   /* 16B CSR entry => 8 entries per 128B cacheline */
+#define KONT_M15_EXP_TAIL_CUTOFF    (-52.0) /* 262144 * exp(-52) = 6.84e-18 < 2^-57 (<0.06 ULP) */
+#define KONT_M15_EXP_MIN_K          (-76) /* 1023 + (-76) = 947 > 0: strictly normal FP64! */
+
+/* M15a: First-byte CSR bucket admission: scan bucket `b` iff `row0[b] >= 0`. */
+static inline int32_t kont_m15_dfa_bucket_active(int32_t next_state) {
+#ifdef MUTANT_M15_SCAN_DEAD_BUCKET
+    (void)next_state;
+    return 1;
+#else
+    return (next_state >= 0) ? 1 : 0;
+#endif
+}
+
+/* M15a: Inline 7-byte suffix buffer guard (prevents out-of-bounds read on `inline_b[7]`). */
+static inline int32_t kont_m15_dfa_use_inline_suffix(uint32_t suf_len) {
+#ifdef MUTANT_M15_INLINE_OVERFLOW_8B
+    return (suf_len <= 8u) ? 1 : 0;
+#else
+    return (suf_len <= KONT_M15_INLINE_SUFFIX_BYTES) ? 1 : 0;
+#endif
+}
+
+/* M15a: Strict vocabulary clip guard when `vocab_size < tok->num_tokens`. */
+static inline int32_t kont_m15_dfa_entry_in_vocab(uint32_t tok_id, uint32_t lim) {
+#ifdef MUTANT_M15_ALLOW_OOB_TOK_ID
+    return (tok_id <= lim) ? 1 : 0;
+#else
+    return (tok_id < lim) ? 1 : 0;
+#endif
+}
+
+/* M15a: Tokenizer-CSR identity freshness check (rejects stale CSR if metadata changed). */
+static inline int32_t kont_m15_dfa_csr_matches_tok(uint32_t csr_ntok, uint32_t tok_ntok,
+                                                   int32_t csr_eos, int32_t tok_eos,
+                                                   uint32_t csr_nspec, uint32_t tok_nspec) {
+#ifdef MUTANT_M15_ACCEPT_STALE_CSR
+    (void)csr_ntok; (void)tok_ntok; (void)csr_eos; (void)tok_eos;
+    (void)csr_nspec; (void)tok_nspec;
+    return 1;
+#else
+    return (csr_ntok == tok_ntok && csr_eos == tok_eos && csr_nspec == tok_nspec) ? 1 : 0;
+#endif
+}
+
+/* M15b: Exact 0-ULP Pass-2 tail block-skip predicate (`bmax < max_adj - 52.0`). */
+static inline int32_t kont_m15_pass2_can_skip_tail_block(int32_t all_finite,
+                                                         int32_t bmax_lt_cutoff) {
+#ifdef MUTANT_M15_PASS2_SKIP_NONFINITE
+    (void)all_finite;
+    return bmax_lt_cutoff ? 1 : 0;
+#elif defined(MUTANT_M15_PASS2_SKIP_ACTIVE_BLOCK)
+    (void)bmax_lt_cutoff;
+    return all_finite ? 1 : 0;
+#else
+    return (all_finite && bmax_lt_cutoff) ? 1 : 0;
+#endif
+}
+
+/* M15b: Cody-Waite integer exponent safety check (zero FP64 subnormal/overflow). */
+static inline int32_t kont_m15_exp_range_k_safe(int32_t k) {
+#ifdef MUTANT_M15_EXP_ALLOW_SUBNORMAL_K
+    return (k >= -1075 && k <= 0) ? 1 : 0;
+#else
+    return (k >= KONT_M15_EXP_MIN_K && k <= 0) ? 1 : 0;
+#endif
+}
+
+/* M15c: Fail-closed DFA state bounds check for SPSC parallel multi-state compilation. */
+static inline int32_t kont_m15_dfa_state_valid(int32_t st, uint32_t num_states) {
+#ifdef MUTANT_M15_ALLOW_OOB_DFA_STATE
+    return (st >= 0 && (uint32_t)st <= num_states) ? 1 : 0;
+#else
+    return (st >= 0 && (uint32_t)st < num_states) ? 1 : 0;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif
