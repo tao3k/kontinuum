@@ -1,0 +1,164 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Independent OOPP Prefill & Epistemic Attention Scheme Modules, GPU Chunked-WY GDN & Half-Core WS32/WS64 Concurrent Shared-Sparse Overlap
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Independent OOPP Prefill & Epistemic Attention Modules, GPU Chunked-WY GDN & WS32/WS64 Overlap :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-gpu-gdn-ws64
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-gpu-super32-unified-layer][GPU Super32 Flash-Attention & Unified Single-CB Full-Transformer Layer]]
+:SYSML_PACKAGE: KontinuumEmmuGpuGdnWs64
+:END:
+
+** 1. Scope, Architectural Decoupling, Contracts & Mermaid Architecture
+
+Aligned with =ADR-0094= (Stateless Chunked-WY GDN) and =ADR-0097= (Out-of-Order
+Pyramidal Prefill =OOPP= and =Epistemic Attention=), this specification delivers
+two decoupled structural and performance breakthroughs:
+1. **=REQ-EMMU-48= (Two Independent Standard Plane-2 Gerbil-POO Runtime Modules + GPU Chunked-WY GDN)**:
+   - **Strict Module Separation** (matching =runtime/recurrent-state/= three-file
+     Kontinuum scope standard: =objects.ss=, =types.ss=, =interface.ss=):
+     - [[file:../../runtime/oopp-prefill/interface.ss][runtime/oopp-prefill/]]
+       (=OoppPrefill=, =identity: 'oopp-prefill=): owns OOPP out-of-order streaming
+       chunk waves, pyramidal retention schedules (=2500..10000= bps), zero-rollback
+       speculative prefix-commit invariants (=read-only-eval? => commit-len = 0=),
+       and open-world disjoint hybrid single-CB layer masks (=0= host syncs).
+     - [[file:../../runtime/epistemic-attention/interface.ss][runtime/epistemic-attention/]]
+       (=EpistemicAttention=, =identity: 'epistemic-attention=): owns open-world
+       =N >= 1= sequence-mixing mechanism policies (=Super32SparseAttention.= and
+       =ChunkedWyGdnRecurrence.=), strict Plane-2 <-> Plane-3 IoC via
+       =EpistemicAttentionActuatorPort.=, and zero direct =csrc/ffi-*= imports.
+   - **GPU Metal 3 Chunked-WY GDN (=ADR-0094=)** in
+     [[file:../../csrc/include/kont_emmu_gpu_gdn_ws64.h][kont_emmu_gpu_gdn_ws64.h]]
+     and [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_ws64.h][metal_vpt_msl_gdn_ws64.h]]:
+     single-pass FP32 AMX =simdgroup_matrix= Chunked-WY GDN eval + optional prefix
+     commit inside the same Hybrid Single-CB as Super32 Flash-Attention and Full-FFN
+     (=0= mutated state bytes on RO speculative eval; **0-ULP bit-exact =cos = 1.0000000=**
+     on both =O_out= and committed =S_state= vs serial CPU reference!).
+2. **=REQ-EMMU-49= (Quarter/Half-Core =WS32-2Bar= / =WS64-2Bar=, Parallel 256-Thr Coalescer & Concurrent =Shared || Sparse= Overlap)**:
+   - Replaces legacy FP32-input =M32= (=tg_rows=16=) and 1-TG/core =M64= (=18,944 B > 16 KiB=)
+     with **=WS32-2Bar=** (=7,680 B <= 16 KiB= SRAM -> 4 TGs/core!) and **=WS64-2Bar=**
+     (=10,240 B <= 16 KiB= SRAM -> 3 TGs/core!), both reading =half4 x_norm_h= directly
+     with 2 barriers/K32 across all open VPT dtypes (=Q4_0=, =Q2_0_EMMU=, =IQ4_XS=, =Q4_K=).
+   - Replaces serial =tid == 0= histogram/scatter with a **256-thread Parallel Atomic
+     Coalescer** (=kont_msl_vpt_gpu_coalesce_bucket6_par=).
+   - Reorders [[file:../../csrc/backends/metal/metal_vpt_moe_hybrid_cb.h][metal_vpt_moe_hybrid_cb.h]]
+     to execute **=Shared Expert GU || 6-Bucket Sparse GU=** and **=Shared Expert DN || 6-Bucket Sparse DN=**
+     concurrently in =MTLDispatchTypeConcurrent=, eliminating tail-wave core bubbles and
+     rocketing 40L real-router Qwen4 Full-FFN from =1,537.6= to **=1,924.0 tok/s=** (+25.1%)
+     and 30L real-router Gemma-4 Full-FFN from =1,084.2= to **=1,233.2 tok/s=**!
+
+#+begin_src mermaid
+flowchart LR
+  subgraph P2A["Plane 2: runtime/oopp-prefill/ (OoppPrefill)"]
+    OS["PrefillOoppScheduler."] --> OP["slice-prompt-into-oopp-chunks / plan-oopp-hybrid-schedule"]
+  end
+  subgraph P2B["Plane 2: runtime/epistemic-attention/ (EpistemicAttention)"]
+    S32["Super32SparseAttention."] --> PORT["EpistemicAttentionActuatorPort."]
+    GDN["ChunkedWyGdnRecurrence."] --> PORT
+  end
+  subgraph P3["Plane 3: Platform-Neutral C11 Contract"]
+    C11["kont_emmu_gpu_gdn_ws64.h (Disjoint Masks + RO GDN + Overlap)"]
+  end
+  subgraph APL["Apple Silicon Metal 3 Hybrid Single-CB (0 Host Syncs)"]
+    S0["Stage 0 (Disjoint): Super32 AMX Attn (attn_mask) | GPU Chunked-WY GDN (gdn_mask)"]
+    S1["Stage 1: FP16-Direct RMSNorm + ShGate -> x_norm_f32 & x_norm_h"]
+    S2["Stage 2: Router -> DynK Softmax -> Parallel 256-Thr Coalescer"]
+    S3["Stage 3 (Concurrent): WS128 Shared GU || 6-Bucket Sparse GU (WS32/WS64/WS128)"]
+    S4["Stage 4 (Concurrent): WS128 Shared DN || 6-Bucket Sparse DN (WS32/WS64/WS128)"]
+    S5["Stage 5: Fused Residual + Gated Shared + Canonical Sparse Reduce"]
+    S0 --> S1 --> S2 --> S3 --> S4 --> S5
+  end
+  OP --> C11
+  PORT --> C11
+  C11 --> S0
+#+end_src
+
+** 2. Executable Requirements & Acceptance Scenarios
+
+*** Requirement: Independent OOPP Prefill and Epistemic Attention Modules with GPU Chunked-WY GDN
+:PROPERTIES:
+:ID: kont-req-emmu-48
+:SYSML_REQ: REQ-EMMU-48
+:REQ_MODALITY: MUST
+:END:
+The runtime MUST expose =runtime/oopp-prefill/= (=OoppPrefill=) and
+=runtime/epistemic-attention/= (=EpistemicAttention=) as two strictly separate
+three-file Gerbil-POO modules with zero direct =csrc/ffi-*= imports, and the GPU
+Chunked-WY GDN actuator MUST enforce immutable read-only speculative evaluation
+(=read_only_eval != 0 => commit_len == 0=, zero mutated state bytes) and strictly
+disjoint =(attn_mask & gdn_mask) == 0= hybrid layer schedules inside one command buffer.
+
+**** Scenario: Zero-Rollback Read-Only Speculative GDN Eval and Exact Partial Prefix Commit
+- GIVEN a =32=-head =128 x 128= FP32 GDN state tensor and a =T = 32= draft chunk,
+- WHEN =kont_metal_vpt_dispatch_gdn_wy= executes first with =read_only_eval = 1, commit_len = 0=
+  and then with =read_only_eval = 0, commit_len = 16=,
+- THEN the read-only pass mutates =0= bytes of =S_state= while matching serial CPU FP32
+  reference with =cos = 1.0000000=, and the partial-commit pass matches BOTH =O_out=
+  and updated =S_state= with =cos = 1.0000000, max_abs = 0.000000=.
+
+*** Requirement: Half-Core WS32/WS64 AMX, Parallel 256-Thread Coalescer and Concurrent Shared-Sparse Overlap
+:PROPERTIES:
+:ID: kont-req-emmu-49
+:SYSML_REQ: REQ-EMMU-49
+:REQ_MODALITY: MUST
+:END:
+Bucket 3 (=WS32-2Bar=, =7,680 B <= 16,384 B=) and Bucket 4 (=WS64-2Bar=,
+=10,240 B <= 16,384 B=) MUST read FP16-direct =x_norm_h= with =2= barriers per =K32=,
+the 6-bucket GPU coalescer MUST parallelize histogram and scatter across =256= threads,
+and =kont_metal_vpt_dispatch_hybrid_transformer_cb= MUST overlap =Shared GU || Sparse GU=
+and =Shared DN || Sparse DN= concurrently across strictly disjoint buffers.
+
+**** Scenario: Bit-Exact Concurrent Shared-Sparse Overlap on Real 40L Qwen4 and 30L Gemma-4
+- GIVEN real 40L =Qwen4-35B-A3B= (=29.84 GiB=) and 30L =Gemma-4-26B-A4B= (=13.45 GiB=),
+- WHEN =kont_metal_vpt_dispatch_hybrid_transformer_cb= executes across =B in {1, 64, 128, 256}=,
+- THEN Layer-0 output matches baseline with =cos >= 0.9999= (=0= NaNs) while accelerating
+  100%-real-router 40L Qwen4 Full-FFN to =1,828..1,924 tok/s= and 30L Gemma-4 Full-FFN to =1,233 tok/s=.
+
+** 3. Gate-1 4-Layer Formal Proof & 8/8 Adversarial Red-Team Mutant Matrix
+
+| Verification Layer | Artifact | Bound / Scope | Observed Result |
+|--------------------+----------+---------------+-----------------|
+| SysML v2 (=-strict -validate -calc=) | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-gpu-gdn-ws64.sysml][epistemic-mmu-gpu-gdn-ws64.sysml]] | =KontinuumEmmuGpuGdnWs64::Audit()= | =true= (0 errors) |
+| Lean 4 (=-DwarningAsError=true=) | [[file:../../dev/proofs/lean/EmmuGpuGdnWs64Safety.lean][EmmuGpuGdnWs64Safety.lean]] | 6 theorems (RO zero-commit, commit<=32, disjoint 10A/30G, 10240 B SRAM, overlap) | =6/6= proved, 0 warnings |
+| Quint Model Checking | [[file:../../dev/proofs/quint/epistemic-mmu-gpu-gdn-ws64/epistemic_mmu_gpu_gdn_ws64.qnt][epistemic_mmu_gpu_gdn_ws64.qnt]] | =100,000= samples x =101= steps (=max=102=), =inv_all= | =[ok] No violation found= |
+| CBMC Exhaustive C11 + 8 Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-gpu-gdn-ws64-c11/harness.c][harness.c]] | =--bounds-check --pointer-check --signed/unsigned-overflow-check= | =0/21= failed, =8/8= mutants KILLED (=rc=10=) |
+
+Adversarial Red-Team Mutants Verified Killed (=rc=10=):
+1. =MUTANT_1_ALLOW_COMMIT_IN_RO_EVAL= — non-zero commit under RO speculative eval rejected.
+2. =MUTANT_2_ALLOW_OVER_COMMIT= — =commit_len > chunk_tokens= rejected.
+3. =MUTANT_3_ALLOW_CHUNK_GT_32= — chunk size exceeding 32 rejected.
+4. =MUTANT_4_ALLOW_OVERLAPPING_MASKS= — overlapping Attn & GDN layer bits rejected.
+5. =MUTANT_5_ALLOW_OOB_LAYER_MASK= — out-of-range layer mask bit rejected.
+6. =MUTANT_6_ALLOW_SHARED_MID_ALIAS= — aliased Shared/Sparse mid buffer rejected.
+7. =MUTANT_7_ALLOW_UNREADY_FP16_XNORM= — unready =x_norm_h= before overlap rejected.
+8. =MUTANT_8_ALLOW_4BAR_WS64= — 4-barrier regression on =WS64-2Bar= rejected.
+
+** 4. Live Apple M2 Pro (32 GiB) Real-Weight Empirical Qualification
+
+| Benchmark Workload | Configuration | =B= | Accuracy / Invariants | GPU Latency | Throughput |
+|--------------------+---------------+-----+-----------------------+-------------+------------|
+| GPU Chunked-WY GDN (=32H 128x128=) | =T=32, commit=0= (RO) & =commit=16= | 32 | =0= mutated bytes; =cos=1.0000000, max_abs=0= | =0.248 ms/L= (=T=1=); =1.709 ms/L= (=T=32=) | =134.5..624.1 tok/s= (30L) |
+| Real 40L Qwen4 =WS64-HYB-FFN= | 100% real router, =tau=6500= (=avg_k=4.56=) | 256 | =nans=0=, =cos=1.0000000= | =133.06..140.04 ms= | **=1,828.0..1,924.0 tok/s=** (+25.1%) |
+| Real 40L Qwen4 =WS64-HYB-FFN= | 100% real router, =tau=8500= (=avg_k=6.42=) | 256 | =nans=0=, =cos=1.0000000= | =167.69 ms= | **=1,526.6 tok/s=** |
+| Real 40L Qwen4 =WS64-HYB-FFN= | 100% real router, exact =K=8= | 256 | =nans=0=, =cos=1.0000000= | =180.24..183.13 ms= | **=1,397.9..1,420.4 tok/s=** (+19.2%) |
+| Real 40L Qwen4 =E2E-10A+30G+40F= (1 CB) | ALL 40L (10 Attn + 30 GDN + 40 FFN), =tau=6500= | 256 | =0= host syncs | =186.64 ms= | **=1,371.7 tok/s=** |
+| Real 40L Qwen4 =E2E-10A+30G+40F= (1 CB) | ALL 40L (10 Attn + 30 GDN + 40 FFN), =K=8= | 1 | =0= host syncs | =16.95 ms= | **=59.0 tok/s=** |
+| Real 30L Gemma-4 =WS64-HYB-FFN= | 100% real router, =tau=6500= (=avg_k=4.69=) | 256 | =nans=0=, =cos=0.9999999= | =207.59 ms= | **=1,233.2 tok/s=** (+22.3%) |
+| Real 30L Gemma-4 =E2E-30A+30F= (1 CB) | ALL 30L (30 Attn + 30 FFN), =tau=6500= | 256 | =0= host syncs | =271.74 ms= | **=942.1 tok/s=** (+68%) |
+
+** 5. Traceability Matrix
+
+| Requirement | Independent Plane-2 Modules | Platform-Neutral C11 | Apple Silicon Metal 3 | Formal Proofs |
+|-------------+-----------------------------+----------------------+-----------------------+---------------|
+| =REQ-EMMU-48= | [[file:../../runtime/oopp-prefill/interface.ss][runtime/oopp-prefill/]], [[file:../../runtime/epistemic-attention/interface.ss][runtime/epistemic-attention/]] | [[file:../../csrc/include/kont_emmu_gpu_gdn_ws64.h][kont_emmu_gpu_gdn_ws64.h]] | [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_ws64.h][metal_vpt_msl_gdn_ws64.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hybrid_cb.h][metal_vpt_moe_hybrid_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML, Lean 4, Quint, CBMC (M1..M5) |
+| =REQ-EMMU-49= | [[file:../../runtime/oopp-prefill/objects.ss][runtime/oopp-prefill/objects.ss]] | [[file:../../csrc/include/kont_emmu_gpu_gdn_ws64.h][kont_emmu_gpu_gdn_ws64.h]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_ws64.h][metal_vpt_msl_gdn_ws64.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hybrid_cb.h][metal_vpt_moe_hybrid_cb.h]] | SysML, Lean 4, Quint, CBMC (M6..M8) |

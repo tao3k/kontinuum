@@ -63,6 +63,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_gpu_coalesce;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucketed;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucket6;
+    id<MTLComputePipelineState>  pso_gpu_coalesce_bucket6_par;
     id<MTLComputePipelineState>  pso_router_topk_softmax;
     id<MTLComputePipelineState>  pso_router_logits_sw8;
     id<MTLComputePipelineState>  pso_router_logits_amx;
@@ -72,6 +73,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;
     id<MTLComputePipelineState>  pso_super32_flash_attn_amx;
+    id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_sh_gu_sw8;
     id<MTLComputePipelineState>  pso_sh_dn_sw8;
     id<MTLComputePipelineState>  pso_sh_gu_amx;
@@ -95,6 +97,10 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m64[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_fp16_gu_m4[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_fp16_dn_m4[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws32_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws32_2bar_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws64_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws64_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_gu[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_dn[KONT_VPT_SPEC_SLOTS];

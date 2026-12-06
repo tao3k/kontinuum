@@ -390,6 +390,62 @@ int kont_metal_vpt_dispatch_unified_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx
                                                    uint64_t gpu_dispatch_epoch,
                                                    double *out_gpu_ms);
 
+/* GPU Chunked-WY Gated DeltaNet Descriptor (`ADR-0094`, `REQ-EMMU-48`):
+ *   Single-pass FP32 AMX eval + optional prefix commit (`commit_len == 0` -> RO). */
+typedef struct {
+    uint32_t n_heads;
+    uint32_t chunk_tokens;
+    uint32_t commit_len;
+    uint32_t d_k;
+    uint32_t d_v;
+    uint32_t flags; /* bit0: read_only_eval, bit1: add_residual */
+    void    *buf_state_opaque;
+    void    *buf_q_opaque;
+    void    *buf_k_opaque;
+    void    *buf_v_opaque;
+    void    *buf_alpha_opaque;
+    void    *buf_beta_opaque;
+    void    *buf_o_opaque;
+} kont_metal_gdn_wy_desc_t;
+
+int kont_metal_vpt_dispatch_gdn_wy(kont_metal_vpt_moe_ctx_t *ctx,
+                                   void *mtl_command_queue_opaque,
+                                   const kont_metal_gdn_wy_desc_t *desc,
+                                   double *out_gpu_ms);
+
+/* Hybrid Single-CB Full-Transformer Dispatcher (`REQ-EMMU-48..49`):
+ *   Disjoint per-layer Super32 Attention + GPU Chunked-WY GDN + Parallel Coalescer +
+ *   Half-Core WS64-2Bar (`10,240 B` SRAM) + Concurrent `Shared || Sparse` Overlap! */
+int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
+                                                  void *mtl_command_queue_opaque,
+                                                  uint32_t layer_start,
+                                                  uint32_t layer_count,
+                                                  uint64_t attn_layer_mask,
+                                                  const kont_metal_super32_attn_desc_t *attn_desc,
+                                                  uint64_t gdn_layer_mask,
+                                                  const kont_metal_gdn_wy_desc_t *gdn_desc,
+                                                  uint32_t batch_tokens,
+                                                  uint32_t top_k,
+                                                  uint32_t k_min,
+                                                  uint32_t mass_threshold_bps,
+                                                  uint32_t hidden_dim,
+                                                  uint32_t sparse_ffn_dim,
+                                                  uint32_t shared_ffn_dim,
+                                                  uint32_t shared_dtype_code,
+                                                  uint32_t act_kind,
+                                                  uint32_t add_residual,
+                                                  uint64_t strata_mask,
+                                                  uint32_t hint_gu_dtype,
+                                                  uint32_t hint_dn_dtype,
+                                                  const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                  void *buf_x_ping_opaque,
+                                                  void *buf_y_pong_opaque,
+                                                  void *buf_ids_all_layers_opaque,
+                                                  void *buf_wts_all_layers_opaque,
+                                                  void *buf_mid_opaque,
+                                                  uint64_t gpu_dispatch_epoch,
+                                                  double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

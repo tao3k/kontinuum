@@ -81,6 +81,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-full-ffn-wave-packer.org][SRS & Design — Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer]] (=KontinuumEmmuFullFfnWavePacker=, =REQ-EMMU-42..43=)
 - [[file:designs/epistemic-mmu-ws128-concurrent-dynk.org][SRS & Design — 6-Bucket Weight-Stationary 2-Barrier WS128 AMX, Concurrent Full-FFN Encoder & Mass-Preserving Dynamic Top-K Pruning]] (=KontinuumEmmuWs128ConcurrentDynK=, =REQ-EMMU-44..45=)
 - [[file:designs/epistemic-mmu-gpu-super32-unified-layer.org][SRS & Design — GPU Super32 Block-Sparse Flash-Attention (Decode & Br=32 AMX Prefill) & Unified Single-CB Full-Transformer Layer]] (=KontinuumEmmuGpuSuper32UnifiedLayer=, =REQ-EMMU-46..47=)
+- [[file:designs/epistemic-mmu-gpu-gdn-ws64.org][SRS & Design — Independent OOPP Prefill & Epistemic Attention Scheme Modules, GPU Chunked-WY GDN & Half-Core WS32/WS64 Concurrent Shared-Sparse Overlap]] (=KontinuumEmmuGpuGdnWs64=, =REQ-EMMU-48..49=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -90,7 +91,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 101 ADRs (=adr-0002= through =adr-0102=, including deduplicated
+All 78 ADRs (=adr-0002= through =adr-0079=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

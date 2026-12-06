@@ -1,0 +1,43 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Sealed POO Scope Types for `runtime/epistemic-attention/` (`ADR-0097`, `REQ-EMMU-48`).
+
+(import (only-in :clan/poo/object .cc)
+        (only-in :clan/poo/type define-type Type Function. Object Record Bool)
+        (only-in :clan/poo/number Integer)
+        "./objects.ss")
+
+(export EpistemicAttentionPrototypesType
+        EpistemicAttentionContractsType
+        EpistemicAttentionScopeType)
+
+(define-type EpistemicAttentionPrototypesType
+  (.cc (Record base-layer: [Object]
+               super32-attn: [Object]
+               chunked-wy-gdn: [Object]
+               actuator-port: [Object]
+               boundary-contract: [Object])
+       sealed: #t))
+
+(define-type EpistemicAttentionContractsType
+  (.cc (Record sequence-mixing-layer: [Type]
+               dispatch-spec: [Type])
+       sealed: #t))
+
+(define-type EpistemicAttentionScopeType
+  (.cc (Record make-super32-attention-spec:
+                 [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer]
+                       outputs: [EpistemicAttnDispatchSpecType])]
+               make-chunked-gdn-spec:
+                 [(.cc Function. inputs: [Integer Integer Integer Integer Integer Bool]
+                       outputs: [EpistemicAttnDispatchSpecType])]
+               make-super32-attention-stage:
+                 [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
+               make-chunked-gdn-stage:
+                 [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
+               prototypes: [EpistemicAttentionPrototypesType]
+               contracts: [EpistemicAttentionContractsType])
+       identity: 'epistemic-attention/scope
+       sealed: #t))
