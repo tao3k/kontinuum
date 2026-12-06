@@ -7,11 +7,12 @@
 ;;;   Synthesizes `kont_msl_idwr_option_interact_decide_0ulp`:
 ;;;     - Algebraic Linear Projection Fusion:
 ;;;         z_i = b + <h_i, w_head> + sum_j alpha_{i,j} * <v_j, w_head>
-;;;       collapses `v_buf` + `head_w` reads from O(K^2 * D) to O(K * D)!
-;;;     - K-Simdgroup Parallel Option-Set Interactor (`threadsPerThreadgroup = 32*K`,
-;;;       `2 <= K <= 20`, `<= 640` threads <= 1024; `160 B` static threadgroup SRAM,
-;;;       `0 B` persistent KV, permutation-equivariant unpositioned bidirectional attn)
-;;;     - Deterministic canonical simdgroup reduction (`0-ULP` lane-order invariant)
+;;;       collapses `v_buf` + `head_w` reads from O(K^2 * D) to O(K * D).
+;;;     - Zero-Spill L1-Cached K-Simdgroup Parallel Option-Set Interactor
+;;;       (`threadsPerThreadgroup = 32*K`, `2 <= K <= 20`, `<= 640` threads <= 1024;
+;;;       `160 B` static threadgroup SRAM, `0 B` persistent KV, `0 B` thread-local
+;;;       stack spill; permutation-equivariant unpositioned bidirectional attn).
+;;;     - Deterministic canonical simdgroup reduction (`0-ULP` lane-order invariant).
 ;;;     - Compact `96 B <= 128 B` off-heap writeback (`probs[20]`, `confidence`,
 ;;;       `chosen_slot`, `num_options`, `flags`; zero vocab logits copy).
 ;;;
@@ -62,9 +63,9 @@
       (when (== lane 0)
         (set! (ref sh_u sg) u_acc)))
     (tg-barrier)
-    ;; Phase B (K simdgroups in parallel, unpositioned bidirectional self-attention):
+    ;; Phase B (K simdgroups in parallel, zero-spill L1-cached bidirectional attn):
     ;;   Each simdgroup sg attends across all j in [0..K-1] and contracts alpha_{sg,j} * sh_u[j]
-    ;;   purely in registers + 80 B SRAM (ZERO v_buf loads in inner loop!).
+    ;;   purely in registers + 80 B SRAM (ZERO v_buf loads in inner loop, ZERO stack spill!).
     (when (< sg K)
       (decl ulong base_sg (* (call ulong sg) (call ulong D)))
       (array-decl float scores 20)

@@ -23,6 +23,7 @@
         +frpc-op-steal-branch+
         +frpc-op-flight-join+
         +frpc-op-draft-graft+
+        +frpc-op-idwr-decide+
         +frpc-flag-req+
         +frpc-flag-reply+
         +frpc-flag-oneway+
@@ -53,6 +54,7 @@
         +sf-wire-bypass+
         +dg-hdr-bytes+
         +dg-max-toks+
+        +idwr-rpc-wire-bytes+
         fast-rpc-message?
         fast-rpc-peer-did
         fast-rpc-opcode
@@ -110,6 +112,12 @@
         dg-frame-status
         dg-frame-max-w
         dg-frame-toks
+        idwr-rpc-state-digest
+        idwr-rpc-witness-u64
+        idwr-rpc-num-options
+        idwr-rpc-chosen-slot
+        idwr-rpc-conf-milli
+        idwr-rpc-profile-slot
         %alloc-frpc-frame)
 
 (def +frpc-op-health+              1)
@@ -127,6 +135,7 @@
 (def +frpc-op-steal-branch+        13) ;; H15: 96B fixed cross-process WSDeque branch steal
 (def +frpc-op-flight-join+         14) ;; H17: 64B fixed cross-node single-flight join/publish
 (def +frpc-op-draft-graft+         15) ;; H19: 32..284B algebraic speculative draft graft
+(def +frpc-op-idwr-decide+         16) ;; IDWR Phase 2/3: 24B fixed Ensemble decision wave RPC
 
 (def +frpc-flag-req+               0)
 (def +frpc-flag-reply+             1)
@@ -159,6 +168,7 @@
 (def +sf-wire-bypass+              4)
 (def +dg-hdr-bytes+                32)  ;; [md:8|zm:8|kt:8|qm:2|st:2|nt:2|mw:2]
 (def +dg-max-toks+                 63)  ;; max 284B total (14x inside 4 KiB scratch)
+(def +idwr-rpc-wire-bytes+         24)  ;; [state_digest:8|witness:8|k:2|slot:2|conf:2|prof:2]
 
 ;; --- Decoded message & wire payload accessors ---
 
@@ -227,6 +237,13 @@
 (def (dg-frame-status       (v : :vector)) => :fixnum (:- (vector-ref v 4) :fixnum))
 (def (dg-frame-max-w        (v : :vector)) => :fixnum (:- (vector-ref v 5) :fixnum))
 (def (dg-frame-toks         (v : :vector)) (vector-ref v 6))
+
+(def (idwr-rpc-state-digest (v : :vector)) (vector-ref v 0))
+(def (idwr-rpc-witness-u64  (v : :vector)) (vector-ref v 1))
+(def (idwr-rpc-num-options  (v : :vector)) => :fixnum (:- (vector-ref v 2) :fixnum))
+(def (idwr-rpc-chosen-slot  (v : :vector)) => :fixnum (:- (vector-ref v 3) :fixnum))
+(def (idwr-rpc-conf-milli   (v : :vector)) => :fixnum (:- (vector-ref v 4) :fixnum))
+(def (idwr-rpc-profile-slot (v : :vector)) => :fixnum (:- (vector-ref v 5) :fixnum))
 
 ;; --- Internal pre-framed Bit-30 header builder ---
 

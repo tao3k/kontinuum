@@ -42,13 +42,12 @@ embedded inside Kontinuum's SRFI-226 continuation hot loop and unified with
      than a =2-8 ms= 144M CPU encoder), while double-hopping uncertain queries
      through a small sentinel adds pure serial tail latency.
   5. If fast/deep tiering is ever required, it uses *Layer-Slice early exit*
-     on the *same* =OpenJev-4B= Qwen3.5 backbone (reusing =ADR-0063/0064=),
+     on the *same* =OpenJev-4B= hybrid GDN + GQA backbone (reusing =ADR-0063/0064=),
      never a foreign second model stack.
 - *Single Unified Decision Backbone (=shenjunhao/OpenJev-4B=)*:
-  Built on =Qwen3.5-4B= hybrid GDN + GQA, sharing 100% of Qwen BPE token IDs
-  and existing [[file:../../csrc/core/qwen35_ops.h][qwen35_ops.h]] /
-  [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]] operators with
-  =Qwen3.5/3.8-27B= and =Qwen4-35B-A3B=, evaluating =K in [2..20]= transient
+  Hybrid GDN + GQA decision backbone sharing 100% of Qwen4 BPE token IDs
+  and existing [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]] operators with
+  =Qwen4-35B-A3B=, evaluating =K in [2..20]= transient
   option branches in one =CB_BEGIN..CB_END= wave via =OP_SET_INTERACT_DECIDE=.
 - *Unified =DecisionRouterTransportPolicy.= POO Topology Abstraction*:
   - *Phase 1 Default (Single-Host Workstation — Apple M2 Pro)*:
@@ -72,7 +71,7 @@ Explicit non-goals:
 | Stage | Execution Plane & Hardware | Trigger / Primitive | Work Eliminated |
 |-------+----------------------------+---------------------+-----------------|
 | Stage 0 | Ascent + =H17= SingleFlight + Byte-DFA (=|legal|=1=) + =H19= Seqlock (=~0.5 us=) | Query subsumption, memo hit, or deterministic singleton | 0 neural invocations |
-| Stage 1 | =OpenJev4bDecisionProfile.= (Qwen3.5 backbone, =~4-10 ms=, 0 re-tokenization) | Tri-Head Inline Dispatch (=Q_halt= + =Q_route= + =Q_risk=) | Cuts =<think>= overthinking & cold-page faults |
+| Stage 1 | =OpenJev4bDecisionProfile.= (single-backbone hybrid GDN+GQA, =~4-10 ms=, 0 re-tokenization) | Tri-Head Inline Dispatch (=Q_halt= + =Q_route= + =Q_risk=) | Cuts =<think>= overthinking & cold-page faults |
 | Stage 2 | =3B Specialist= <-> =Qwen-35B= (=H19= =284 B= + =H21= + SRFI-226 trap) | DFA friction trap, =opt_0= escape, or high-entropy rescue | Restricts 35B wakeups to =< 15%= hard points |
 
 *** 2.2 Idiomatic Kontinuum POO Profiles (Zero Macro Invention)
@@ -94,8 +93,8 @@ IDWR compiles cleanly via standard =:clan/poo/object= prototypes:
 
 (.def (OpenJev4bDecisionProfile. @ ModelProfile.)
   profile-id:        'openjev-4b-decision
-  family:            'qwen35-hybrid-decision
-  tokenizer-shared:  'qwen35-bpe-shared
+  family:            'qwen4-hybrid-decision
+  tokenizer-shared:  'qwen4-bpe-shared
   state-kind:        'prefix-cow-plus-transient-options
   max-options:       20
   option-persist-kv?: #f
@@ -235,6 +234,41 @@ slab is already warm.
   =[ls=12, le=36]= with zero wasted recomputation and issues a bounded E-core
   =F_RDADVISE= prefetch (=<= 512 MB=) via [[file:../../server/actor-protocol/triple-overlap-scheduler.ss][triple-overlap-scheduler.ss]].
 
+*** Requirement: Batched =B=K= Shared-Prefix Option-Tree Wave over =SpecTree=
+:PROPERTIES:
+:ID: kont-design-idwr-req-7
+:SYSML_REQ: REQ-IDWR-7
+:REQ_MODALITY: MUST
+:END:
+
+A batched IDWR option wave MUST map =2 <= K <= 20= candidate options into ONE
+zero-clone =SpecTree= wave (=totalTreeNodes <= 64=, =weightReadsPerWave == 1=,
+=extraPrefixKvBytes == 0=) with strict pairwise =ancestor_mask= isolation so all
+=K= options evaluate in a single AMX-ridge pass over shared COW =State=.
+
+**** Scenario: 12-Option Wave Packs 48 Tree Nodes into One Weight Read
+- WHEN =12= candidate options of =4= tokens each are submitted to =kont_idwr_build_option_tree=
+- THEN all =48= nodes share =base_pos= with pairwise disjoint =ancestor_mask=
+  bitmasks and execute with =weightReadsPerWave == 1=.
+
+*** Requirement: Zero-Extra-Backbone Parasitic Mid-Generation =Q_halt= Probe & Live Brier Gate
+:PROPERTIES:
+:ID: kont-design-idwr-req-8
+:SYSML_REQ: REQ-IDWR-8
+:REQ_MODALITY: MUST
+:END:
+
+While a primary model is already executing a forward wave, a parasitic =Q_halt=
+probe tapping live =buf_X= at =0 < tapLayer < totalLayers= MUST load zero extra
+backbone weights (=extraBackboneBytes == 0=), stay within =<= 128 KiB=, pass
+empirical Brier calibration (=<= 15= milli-Brier), and fire =<think>= cutoff
+ONLY when =haltProbMilli >= tauHaltMilli=.
+
+**** Scenario: Live Primary-Model Hidden State Fires =<think>= Cutoff with 0 Extra Backbone Load
+- WHEN a calibrated =<= 128 KiB= probe taps =L=12= of an active =36=-layer wave
+  and scores =haltProbMilli >= 850=
+- THEN =<think>= cutoff fires immediately with =extraBackboneBytes == 0=.
+
 ** 4. Failure Modes & Adversarial Negative Mutants
 
 | Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
@@ -254,12 +288,13 @@ slab is already warm.
 
 - SysML v2 Executable Contracts:
   - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..6=, 4 admitted + 12 rejected witnesses)
+  - [[file:../../dev/sysml/compiler/structural-context/idwr-phase3-hyper-leverage.sysml::package KontinuumIdwrPhase3HyperLeverage][KontinuumIdwrPhase3HyperLeverage]] (=REQ-IDWR-7..8=, 2 admitted + 4 rejected witnesses)
   - [[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ExactPolicyPanel][PolicyPanel::ExactPolicyPanel]]
 - Formal, Codegen & Runtime Anchors:
-  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 12/12 adversarial mutants killed)
-  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, algebraic projection fusion + K-simdgroup single-CB fused Metal encoder)
-  - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-codec.ss][fast-rpc-codec.ss]] (=fast-rpc-{wire,encode,decode}.ss= =< 300L= split)
-  - [[file:../../csrc/core/qwen35_ops.h][qwen35_ops.h]]
+  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 16/16 adversarial mutants killed)
+  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, zero-spill L1-cached algebraic projection fusion + K-simdgroup single-CB fused Metal + live Plan-VM =KONT_PLAN_VM_STOP=)
+  - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-idwr-decide+][fast-rpc-wire.ss]] (=opcode 16= =IDWR_DECIDE=, =fast-rpc-{wire,encode,decode}.ss= =< 320L= split)
+  - [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
   2. =just verify-docs= (0 contract failures, 0 dead links/anchors).

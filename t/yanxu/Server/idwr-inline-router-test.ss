@@ -17,6 +17,7 @@
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
 
@@ -182,4 +183,53 @@
               (check p-res => 'next-wave-staged)
               (check (cdr (assq 'issue-prefetch? e-res)) => #t)
               (check (> (cdr (assq 'wall-ns metrics)) 0) => #t))
-            (finally (close-triple-overlap-coordinator! coord))))))))
+            (finally (close-triple-overlap-coordinator! coord))))))
+
+    (test-case "REQ-IDWR-7/8: Batched B=K Option-Tree isolation, Parasitic Q_halt probe, Brier gate & Bit-30 opcode 16"
+      ;; 1. REQ-IDWR-7: 12 options x 4 tokens = 48 <= 64 tree nodes, 1 weight read, 0 overlap
+      (let* ((lens (u32vector 4 4 4 4 4 4 4 4 4 4 4 4))
+             (tr   (idwr-build-option-tree lens 12))
+             (terms (cdr (assq 'terminal-nodes tr)))
+             (masks (cdr (assq 'ancestor-masks tr))))
+        (check (cdr (assq 'total-nodes tr)) => 48)
+        (check (cdr (assq 'weight-reads-per-wave tr)) => 1)
+        (check (cdr (assq 'extra-prefix-kv-bytes tr)) => 0)
+        (check (u32vector-ref terms 0) => 3)
+        (check (u32vector-ref terms 11) => 47)
+        ;; Pairwise ancestor-mask disjointness between option 0 terminal and option 1 terminal
+        (check (bitwise-and (u64vector-ref masks 3) (u64vector-ref masks 7)) => 0))
+
+      ;; 2. REQ-IDWR-8: Zero-extra-backbone parasitic Q_halt probe on live buf_X
+      (let ((h-pos (make-f32vector 64 0.5))
+            (h-neg (make-f32vector 64 -0.5))
+            (pw    (make-f32vector 64 0.2)))
+        (let ((r-hi (idwr-eval-parasitic-halt h-pos pw 0.0 64 tap-layer: 12 total-layers: 36 tau-halt-milli: 850 brier-delta-milli: 7))
+              (r-lo (idwr-eval-parasitic-halt h-neg pw 0.0 64 tap-layer: 12 total-layers: 36 tau-halt-milli: 850 brier-delta-milli: 7)))
+          (check (cdr (assq 'halt-fire? r-hi)) => #t)
+          (check (>= (cdr (assq 'halt-prob-milli r-hi)) 850) => #t)
+          (check (cdr (assq 'halt-fire? r-lo)) => #f)))
+
+      ;; 3. REQ-IDWR-5/8: Empirical Brier calibration gate
+      (let ((rp (f32vector 0.05 0.90 0.05  0.05 0.05 0.90))
+            (qp-ok (f32vector 0.06 0.88 0.06  0.06 0.06 0.88))
+            (qp-bad (f32vector 0.40 0.30 0.30  0.40 0.30 0.30))
+            (lbs (u32vector 1 2)))
+        (check (<= (idwr-eval-brier-delta-milli rp qp-ok lbs 2 3) 15) => #t)
+        (check (>  (idwr-eval-brier-delta-milli rp qp-bad lbs 2 3) 15) => #t))
+
+      ;; 4. Phase 2 Ensemble Bit-30 opcode 16 (`IDWR_DECIDE`) zero-serde roundtrip
+      (let* ((wit (idwr-witness-pack 4096 2 220 1 1))
+             (framed (encode-fast-rpc-idwr-decide "idwr-node-0" #x123456789abcdef0 wit 12 7 910 2 42))
+             (raw (cdr framed))
+             (body-len (fx- (u8vector-length raw) 4)))
+        (let-values (((aname msg) (decode-fast-rpc-body "peer-did:1" raw body-len 4)))
+          (check aname => "idwr-node-0")
+          (check (fast-rpc-opcode msg) => +frpc-op-idwr-decide+)
+          (check (fast-rpc-seqno msg) => 42)
+          (let ((pl (fast-rpc-payload msg)))
+            (check (idwr-rpc-state-digest pl) => #x123456789abcdef0)
+            (check (idwr-rpc-witness-u64 pl) => wit)
+            (check (idwr-rpc-num-options pl) => 12)
+            (check (idwr-rpc-chosen-slot pl) => 7)
+            (check (idwr-rpc-conf-milli pl) => 910)
+            (check (idwr-rpc-profile-slot pl) => 2)))))))

@@ -9,7 +9,7 @@
  *   4. REQ-IDWR-4: Exact 8-byte witness pack/unpack bijection & `Audit0ULP` replay
  *   5. REQ-IDWR-5: Single-backbone zero-re-tokenization & Brier calibration gate
  *
- * 12 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
+ * 16 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
  *   1. MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY
  *   2. MUTANT_IDWR_PERSIST_OPTION_KV
  *   3. MUTANT_IDWR_DROP_OPT0_SENTINEL
@@ -22,6 +22,10 @@
  *  10. MUTANT_IDWR_EE_RECOMPUTE_FROM_ZERO
  *  11. MUTANT_IDWR_EE_IGNORE_OPT0
  *  12. MUTANT_IDWR_PREFETCH_UNBOUNDED_FLOOR
+ *  13. MUTANT_IDWR_TREE_CROSS_OPTION_LEAK
+ *  14. MUTANT_IDWR_TREE_EXCEEDS_64_NODES
+ *  15. MUTANT_IDWR_PARASITIC_LOADS_EXTRA_BACKBONE
+ *  16. MUTANT_IDWR_PARASITIC_HALT_BELOW_TAU
  */
 
 #include "../../../../csrc/include/kont_idwr.h"
@@ -145,6 +149,40 @@ int main(void) {
     assert(kont_idwr_prefetch_admitted(0u, 0u, 800u, 600u, 2u, 700u, 550u, 256u) == 1);
     assert(kont_idwr_prefetch_admitted(0u, 0u, 800u, 600u, 2u, 700u, 550u, 2048u) == 0);
     assert(kont_idwr_prefetch_admitted(1u, 0u, 900u, 600u, 0u, 200u, 550u, 128u) == 0);
+
+    /* 7. REQ-IDWR-7: Shared-prefix B=K option-tree SpecTree isolation & <=64 node bound */
+    uint32_t tk = nondet_u32();
+    uint32_t tn = nondet_u32();
+    uint32_t ekv = nondet_u32();
+    uint32_t wr = nondet_u32();
+    uint32_t ov = nondet_u32();
+    if (kont_idwr_option_tree_admitted(tk, tn, ekv, wr, ov)) {
+        assert(tk >= 2u && tk <= 20u);
+        assert(tn >= tk && tn <= 64u);
+        assert(ekv == 0u);
+        assert(wr == 1u);
+        assert(ov == 0u);
+    }
+    assert(kont_idwr_option_tree_admitted(12u, 48u, 0u, 1u, 0u) == 1);
+    assert(kont_idwr_option_tree_admitted(12u, 48u, 0u, 1u, 4u) == 0);
+    assert(kont_idwr_option_tree_admitted(20u, 80u, 0u, 1u, 0u) == 0);
+
+    /* 8. REQ-IDWR-8: Zero-extra-backbone parasitic mid-generation Q_halt probe */
+    uint32_t tap = nondet_u32();
+    uint32_t pb = nondet_u32();
+    uint32_t ebb = nondet_u32();
+    uint32_t hp = nondet_u32();
+    uint32_t th = nondet_u32();
+    if (kont_idwr_parasitic_probe_admitted(tap, tl, pb, ebb, hp, th, be)) {
+        assert(tap > 0u && tap < tl);
+        assert(pb > 0u && pb <= KONT_IDWR_MAX_PARASITIC_PROBE_B);
+        assert(ebb == 0u);
+        assert(be <= KONT_IDWR_MAX_BRIER_DELTA_MILLI);
+        assert(hp >= th);
+    }
+    assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 0u, 910u, 850u, 7u) == 1);
+    assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 1073741824u, 910u, 850u, 7u) == 0);
+    assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 0u, 610u, 850u, 7u) == 0);
 
     return 0;
 }

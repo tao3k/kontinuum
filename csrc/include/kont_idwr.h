@@ -375,6 +375,99 @@ int32_t kont_idwr_route_wave(const kont_idwr_result_t *res,
                              uint32_t *out_next_profile,
                              uint64_t *out_witness_u64);
 
+/* REQ-IDWR-7: Zero-Clone Shared-Prefix `B = K` Option-Tree (`SpecTree`, <= 64 nodes)
+ * & REQ-IDWR-8: Zero-Extra-Backbone Parasitic Mid-Generation Probe (`<= 128 KiB`). */
+#define KONT_IDWR_MAX_TREE_NODES          64u
+#define KONT_IDWR_MAX_PARASITIC_PROBE_B   131072u /* 128 KiB */
+
+typedef struct {
+    uint32_t num_options;
+    uint32_t total_nodes;
+    uint32_t max_depth;
+    uint32_t weight_reads_per_wave;               /* Strictly 1 (batched AMX wave) */
+    uint32_t extra_prefix_kv_bytes;               /* Strictly 0 (shared COW State) */
+    uint32_t terminal_nodes[KONT_IDWR_MAX_OPTIONS]; /* Terminal node index per option k */
+    int32_t  parents[KONT_IDWR_MAX_TREE_NODES];   /* -1 for each option root -> shared prefix */
+    uint32_t depth[KONT_IDWR_MAX_TREE_NODES];
+    uint64_t ancestor_mask[KONT_IDWR_MAX_TREE_NODES]; /* Strict pairwise option isolation */
+} kont_idwr_option_tree_t;
+
+/* REQ-IDWR-7: Batched shared-prefix option-tree admission gate (CBMC-verified). */
+static inline int32_t kont_idwr_option_tree_admitted(uint32_t num_options,
+                                                     uint32_t total_nodes,
+                                                     uint32_t extra_prefix_kv_bytes,
+                                                     uint32_t weight_reads_per_wave,
+                                                     uint32_t cross_option_mask_overlap) {
+#ifdef MUTANT_IDWR_TREE_CROSS_OPTION_LEAK
+    (void)cross_option_mask_overlap;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            total_nodes >= num_options && total_nodes <= KONT_IDWR_MAX_TREE_NODES &&
+            extra_prefix_kv_bytes == 0u && weight_reads_per_wave == 1u) ? 1 : 0;
+#elif defined(MUTANT_IDWR_TREE_EXCEEDS_64_NODES)
+    (void)total_nodes;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            extra_prefix_kv_bytes == 0u && weight_reads_per_wave == 1u &&
+            cross_option_mask_overlap == 0u) ? 1 : 0;
+#else
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            total_nodes >= num_options && total_nodes <= KONT_IDWR_MAX_TREE_NODES &&
+            extra_prefix_kv_bytes == 0u && weight_reads_per_wave == 1u &&
+            cross_option_mask_overlap == 0u) ? 1 : 0;
+#endif
+}
+
+/* REQ-IDWR-8: Zero-extra-backbone parasitic mid-generation Q_halt probe gate (CBMC-verified). */
+static inline int32_t kont_idwr_parasitic_probe_admitted(uint32_t tap_layer,
+                                                         uint32_t total_layers,
+                                                         uint32_t probe_bytes,
+                                                         uint32_t extra_backbone_bytes,
+                                                         uint32_t halt_prob_milli,
+                                                         uint32_t tau_halt_milli,
+                                                         uint32_t brier_delta_milli) {
+#ifdef MUTANT_IDWR_PARASITIC_LOADS_EXTRA_BACKBONE
+    (void)extra_backbone_bytes; (void)probe_bytes;
+    return (tap_layer > 0u && tap_layer < total_layers &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            halt_prob_milli >= tau_halt_milli) ? 1 : 0;
+#elif defined(MUTANT_IDWR_PARASITIC_HALT_BELOW_TAU)
+    (void)halt_prob_milli; (void)tau_halt_milli;
+    return (tap_layer > 0u && tap_layer < total_layers &&
+            probe_bytes > 0u && probe_bytes <= KONT_IDWR_MAX_PARASITIC_PROBE_B &&
+            extra_backbone_bytes == 0u &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI) ? 1 : 0;
+#else
+    return (tap_layer > 0u && tap_layer < total_layers &&
+            probe_bytes > 0u && probe_bytes <= KONT_IDWR_MAX_PARASITIC_PROBE_B &&
+            extra_backbone_bytes == 0u &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            halt_prob_milli >= tau_halt_milli) ? 1 : 0;
+#endif
+}
+
+/* Build isolated zero-clone `SpecTree` topology for `K` candidate options (`<= 64` total nodes). */
+int32_t kont_idwr_build_option_tree(const uint32_t *opt_lens,
+                                    uint32_t num_options,
+                                    kont_idwr_option_tree_t *out_tree);
+
+/* Evaluate zero-extra-backbone parasitic `Q_halt` `<think>` cutoff probe directly on live `buf_X`. */
+int32_t kont_idwr_eval_parasitic_halt_f32(const float *live_hidden,
+                                          const float *probe_w,
+                                          float probe_b,
+                                          uint32_t dim,
+                                          uint32_t tap_layer,
+                                          uint32_t total_layers,
+                                          uint32_t tau_halt_milli,
+                                          uint32_t brier_delta_milli,
+                                          uint32_t *out_halt_fire,
+                                          uint32_t *out_halt_prob_milli);
+
+/* Compute empirical Brier calibration delta (in milli-Brier) between FP32 ref and quantized probs. */
+uint32_t kont_idwr_eval_brier_delta_milli(const float *ref_probs,
+                                          const float *quant_probs,
+                                          const uint32_t *labels,
+                                          uint32_t n_samples,
+                                          uint32_t num_options);
+
 /* Metal single-CB fused `OP_SET_INTERACT_DECIDE` benchmark (`csrc/backends/metal/metal_idwr.m`).
  * Measures N waves standalone CB submit vs N waves fused into one CB encoder on live Apple GPU. */
 int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
@@ -384,6 +477,16 @@ int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
                                                   double *out_fused_us_per_wave,
                                                   double *out_max_prob_err,
                                                   uint32_t *out_chosen_gpu);
+
+/* Live Plan-VM + Metal single-CB end-to-end execution of `KONT_PLAN_OP_SET_INTERACT_DECIDE`
+ * (optionally with `L=probe_layer` early-exit `KONT_PLAN_VM_STOP`). */
+int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,
+                                         uint32_t dim,
+                                         uint32_t probe_layer,
+                                         uint32_t total_layers,
+                                         uint32_t *out_layers_ran,
+                                         uint32_t *out_ops_dispatched,
+                                         uint32_t *out_chosen_gpu);
 
 #ifdef __cplusplus
 }

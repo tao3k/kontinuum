@@ -4,8 +4,8 @@
 
 // Executable SysML v2 Architecture Model for IDWR (Inline Decision-Wave Router):
 //   Single-backbone non-generative inline decision engine (`OpenJev-4B`,
-//   Qwen3.5-4B hybrid GDN + GQA backbone sharing 100% Qwen BPE tokens and
-//   `qwen35_ops.h` with base models; zero second tokenizer or foreign encoder
+//   hybrid GDN + GQA backbone sharing 100% Qwen4 BPE tokens and
+//   `hybrid_ssm.c` operators with `Qwen4-35B-A3B`; zero second tokenizer or foreign encoder
 //   stack per ADR-0013 Inward Convergence). Unified under
 //   `DecisionRouterTransportPolicy.` (Phase 1 single-host workstation default;
 //   Phase 2 multi-node Ensemble RPC).
@@ -57,7 +57,7 @@ package KontinuumInlineDecisionWaveRouter {
              * fragmentation on Apple Silicon Unified Memory). Quantized
              * `OpenJev-4B` (`Q4_0`/`Q2T`/`PTQ1_0`) MUST pass Brier calibration
              * (`brierDeltaMilli <= maxBrierDeltaMilli`, <= 15 milli-Brier) before
-             * Phase 1 single-host admission alongside a 27B/35B base model. */
+             * Phase 1 single-host admission alongside the `Qwen4-35B-A3B` base model. */
     }
 
     requirement <'REQ-IDWR-6'> splitDepthEarlyExitAndPredictivePrefetch : 'KontinuumInvariant' {

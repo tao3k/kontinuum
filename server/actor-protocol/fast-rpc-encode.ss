@@ -23,7 +23,8 @@
         encode-fast-rpc-merkle-probe
         encode-fast-rpc-steal-branch
         encode-fast-rpc-flight-join
-        encode-fast-rpc-draft-graft)
+        encode-fast-rpc-draft-graft
+        encode-fast-rpc-idwr-decide)
 
 (def (encode-fast-rpc-health (actor-name : :string) (seqno : :fixnum := 0)
                              (flags : :fixnum := +frpc-flag-req+))
@@ -297,3 +298,20 @@
           (write-u32-be! buf p (:- (u32vector-ref toks-u32 i) :fixnum))
           (lp (fx+ i 1) (fx+ p 4))))
       (cons 'framed buf))))
+
+;; IDWR Phase 2/3 Ensemble RPC (Bit-30 opcode 16, exact 24 B O(1) payload).
+(def (encode-fast-rpc-idwr-decide (actor-name : :string) state-digest witness-u64
+                                  (num-options : :fixnum) (chosen-slot : :fixnum)
+                                  (conf-milli : :fixnum) (profile-slot : :fixnum)
+                                  (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
+  (when (or (fx< num-options 2) (fx> num-options 20))
+    (error "idwr-decide num-options out of [2, 20] bounds" num-options))
+  (let-values (((buf off) (%alloc-frpc-frame +frpc-op-idwr-decide+ frame-flags seqno 0
+                                             actor-name +idwr-rpc-wire-bytes+)))
+    (write-u64-be! buf off state-digest)
+    (write-u64-be! buf (fx+ off 8) witness-u64)
+    (write-u16-be! buf (fx+ off 16) num-options)
+    (write-u16-be! buf (fx+ off 18) chosen-slot)
+    (write-u16-be! buf (fx+ off 20) conf-milli)
+    (write-u16-be! buf (fx+ off 22) profile-slot)
+    (cons 'framed buf)))

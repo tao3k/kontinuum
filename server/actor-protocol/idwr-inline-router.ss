@@ -34,6 +34,9 @@
         idwr-witness-unpack
         idwr-eval-early-exit
         idwr-plan-prefetch
+        idwr-build-option-tree
+        idwr-eval-parasitic-halt
+        idwr-eval-brier-delta-milli
         idwr-cascade-decide!
         idwr-decide-triple-overlap!)
 
@@ -208,3 +211,38 @@
                                   pcore-stage-next-fn
                                   ecore-prefetch-thunk)
   (triple-overlap-run-wave! coord gpu-decision-thunk pcore-stage-next-fn ecore-prefetch-thunk))
+
+;; REQ-IDWR-7: Build zero-clone shared-prefix `B = K` Option-Tree (`SpecTree`, <= 64 nodes).
+(def (idwr-build-option-tree opt-lens-u32 (num-options : :fixnum)) => :list
+  (let ((meta5 (make-u32vector 5 0))
+        (terms (make-u32vector num-options 0))
+        (masks (make-u64vector 64 0)))
+    (unless (fx= (c-kont-idwr-build-option-tree opt-lens-u32 num-options meta5 terms masks) 1)
+      (error "kont_idwr_build_option_tree failed" num-options))
+    `((num-options           . ,(:- (u32vector-ref meta5 0) :fixnum))
+      (total-nodes           . ,(:- (u32vector-ref meta5 1) :fixnum))
+      (max-depth             . ,(:- (u32vector-ref meta5 2) :fixnum))
+      (weight-reads-per-wave . ,(:- (u32vector-ref meta5 3) :fixnum))
+      (extra-prefix-kv-bytes . ,(:- (u32vector-ref meta5 4) :fixnum))
+      (terminal-nodes        . ,terms)
+      (ancestor-masks        . ,masks))))
+
+;; REQ-IDWR-8: Zero-extra-backbone parasitic mid-generation `Q_halt` `<think>` cutoff probe.
+(def (idwr-eval-parasitic-halt live-hidden-f32 probe-w-f32 (probe-b : :real) (dim : :fixnum)
+                               tap-layer:         (tap : :fixnum := 12)
+                               total-layers:      (tl : :fixnum := 36)
+                               tau-halt-milli:    (th : :fixnum := 850)
+                               brier-delta-milli: (bd : :fixnum := 7)) => :list
+  (let ((out2 (make-u32vector 2 0)))
+    (unless (fx= (c-kont-idwr-eval-parasitic-halt
+                   live-hidden-f32 probe-w-f32 (exact->inexact probe-b) dim tap tl th bd out2)
+                 1)
+      (error "kont_idwr_eval_parasitic_halt_f32 failed" dim tap))
+    `((halt-fire?      . ,(fx= (u32vector-ref out2 0) 1))
+      (halt-prob-milli . ,(:- (u32vector-ref out2 1) :fixnum)))))
+
+;; REQ-IDWR-5/8: Empirical Brier calibration delta (milli-Brier) for quantized decision heads.
+(def (idwr-eval-brier-delta-milli ref-probs-f32 quant-probs-f32 labels-u32
+                                  (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
+  (:- (c-kont-idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
+      :fixnum))

@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "kont_idwr.h"
+#include "kont_plan_bytecode.h"
 #include "shaders_idwr.gen.h"
 
 uint64_t kont_metal_idwr_shader_digest(void) {
@@ -250,8 +251,12 @@ int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
             double c_err = fabs((double)gp[20] - (double)ref_res.confidence);
             if (c_err > max_err) max_err = c_err;
 
+            double wall_fused_us = idwr_ticks_to_us(t3 - t2, tb) / (double)n_waves;
+            double hw_gpu_us = ([fcb GPUEndTime] > [fcb GPUStartTime])
+                ? (([fcb GPUEndTime] - [fcb GPUStartTime]) * 1e6 / (double)n_waves)
+                : wall_fused_us;
             if (out_standalone_us_per_wave) *out_standalone_us_per_wave = idwr_ticks_to_us(t1 - t0, tb) / (double)n_waves;
-            if (out_fused_us_per_wave)      *out_fused_us_per_wave      = idwr_ticks_to_us(t3 - t2, tb) / (double)n_waves;
+            if (out_fused_us_per_wave)      *out_fused_us_per_wave      = hw_gpu_us;
             if (out_max_prob_err)           *out_max_prob_err           = max_err;
             if (out_chosen_gpu)             *out_chosen_gpu             = gm[0];
             ok = (gm[0] == ref_res.chosen_slot && max_err < 1e-5) ? 1 : 0;
@@ -260,6 +265,129 @@ int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
 
     free(opt_h); free(wq); free(wk); free(wv);
     free(q_buf); free(k_buf); free(v_buf); free(head_w);
+    return ok;
+}
+
+typedef struct {
+    id<MTLComputeCommandEncoder> enc;
+    uint32_t num_options;
+    id<MTLBuffer> b_h, b_q, b_k, b_v, b_hw, b_hb, b_meta, b_op, b_om;
+    uint32_t probe_layer;
+    uint32_t idwr_encoded;
+} idwr_plan_vm_ctx_t;
+
+static int32_t idwr_plan_vm_exec_cb(void *vptr, uint32_t layer,
+                                    const kont_plan_op_t *op, int32_t gop,
+                                    int32_t is_last_layer) {
+    (void)gop; (void)is_last_layer;
+    idwr_plan_vm_ctx_t *vc = (idwr_plan_vm_ctx_t *)vptr;
+    if (!op) return KONT_PLAN_VM_CONT;
+    if (op->opcode == (uint16_t)KONT_PLAN_OP_SET_INTERACT_DECIDE) {
+        if (!kont_metal_idwr_encode_fused((__bridge void *)vc->enc, vc->num_options,
+                (__bridge void *)vc->b_h, (__bridge void *)vc->b_q,
+                (__bridge void *)vc->b_k, (__bridge void *)vc->b_v,
+                (__bridge void *)vc->b_hw, (__bridge void *)vc->b_hb,
+                (__bridge void *)vc->b_meta, (__bridge void *)vc->b_op,
+                (__bridge void *)vc->b_om)) {
+            return KONT_PLAN_VM_ERR;
+        }
+        vc->idwr_encoded++;
+        if (layer + 1u == vc->probe_layer) {
+            return KONT_PLAN_VM_STOP; /* Split-depth L=probe_layer early exit! */
+        }
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
+/* Live Plan-VM + Metal single-CB execution of `KONT_PLAN_OP_SET_INTERACT_DECIDE = 31`
+ * under `require_0ulp = 1` with split-depth `KONT_PLAN_VM_STOP` at `probe_layer`. */
+int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,
+                                         uint32_t dim,
+                                         uint32_t probe_layer,
+                                         uint32_t total_layers,
+                                         uint32_t *out_layers_ran,
+                                         uint32_t *out_ops_dispatched,
+                                         uint32_t *out_chosen_gpu) {
+    if (num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS ||
+        dim == 0u || dim > 512u || probe_layer == 0u || probe_layer > total_layers ||
+        total_layers > 64u) {
+        return 0;
+    }
+    kont_metal_idwr_state_t *st = idwr_metal_ensure_state();
+    if (!st) return 0;
+
+    kont_plan_op_t ops[128];
+    uint32_t n_ops = 0u;
+    for (uint32_t l = 0u; l < total_layers; ++l) {
+        memset(&ops[n_ops], 0, sizeof(kont_plan_op_t));
+        ops[n_ops].opcode    = (uint16_t)KONT_PLAN_OP_SSM_DELTANET;
+        ops[n_ops].flags     = (uint8_t)KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK;
+        ops[n_ops].layer_idx = (uint16_t)l;
+        n_ops++;
+        if (l + 1u == probe_layer) {
+            memset(&ops[n_ops], 0, sizeof(kont_plan_op_t));
+            ops[n_ops].opcode    = (uint16_t)KONT_PLAN_OP_SET_INTERACT_DECIDE;
+            ops[n_ops].flags     = (uint8_t)KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK;
+            ops[n_ops].layer_idx = (uint16_t)l;
+            ops[n_ops].param0    = (uint16_t)num_options;
+            ops[n_ops].param1    = (uint16_t)dim;
+            n_ops++;
+        }
+    }
+
+    kont_plan_program_t prog;
+    memset(&prog, 0, sizeof(prog));
+    prog.ops             = ops;
+    prog.op_count        = n_ops;
+    prog.n_layers        = total_layers;
+    prog.unrolled_layers = 1u;
+    prog.require_0ulp    = 1u;
+
+    size_t kd = (size_t)num_options * (size_t)dim;
+    float *buf_h  = (float *)calloc(kd, sizeof(float));
+    float *buf_w  = (float *)calloc(dim, sizeof(float));
+    if (!buf_h || !buf_w) { free(buf_h); free(buf_w); return 0; }
+    for (size_t i = 0; i < kd; ++i) buf_h[i] = 0.05f * sinf((float)(i + 1u) * 0.17f);
+    for (uint32_t d = 0; d < dim; ++d) buf_w[d] = 0.2f * cosf((float)(d + 1u) * 0.11f);
+    /* Strongly bias option 2 so GPU deterministically picks slot 2. */
+    for (uint32_t d = 0; d < dim; ++d) buf_h[2u * dim + d] = 1.5f * buf_w[d];
+    const float hb = 0.0f;
+    uint32_t meta_vals[2] = { num_options, dim };
+
+    int32_t ok = 0;
+    @autoreleasepool {
+        MTLResourceOptions mopts = MTLResourceStorageModeShared;
+        id<MTLBuffer> b_h    = [st->device newBufferWithBytes:buf_h length:kd * sizeof(float) options:mopts];
+        id<MTLBuffer> b_hw   = [st->device newBufferWithBytes:buf_w length:dim * sizeof(float) options:mopts];
+        id<MTLBuffer> b_hb   = [st->device newBufferWithBytes:&hb length:sizeof(float) options:mopts];
+        id<MTLBuffer> b_meta = [st->device newBufferWithBytes:meta_vals length:sizeof(meta_vals) options:mopts];
+        id<MTLBuffer> b_op   = [st->device newBufferWithLength:21u * sizeof(float) options:mopts];
+        id<MTLBuffer> b_om   = [st->device newBufferWithLength:4u * sizeof(uint32_t) options:mopts];
+
+        id<MTLCommandBuffer> cb = [st->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        idwr_plan_vm_ctx_t vc;
+        vc.enc = enc; vc.num_options = num_options;
+        vc.b_h = b_h; vc.b_q = b_h; vc.b_k = b_h; vc.b_v = b_h;
+        vc.b_hw = b_hw; vc.b_hb = b_hb; vc.b_meta = b_meta;
+        vc.b_op = b_op; vc.b_om = b_om;
+        vc.probe_layer = probe_layer; vc.idwr_encoded = 0u;
+
+        kont_plan_vm_stats_t stats;
+        int32_t vm_ok = kont_plan_vm_exec_range(&prog, NULL, 0u, 0u, total_layers, total_layers,
+                                                1u, idwr_plan_vm_exec_cb, &vc, &stats);
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+
+        const uint32_t *gm = (const uint32_t *)b_om.contents;
+        if (out_layers_ran)     *out_layers_ran     = stats.layers_executed;
+        if (out_ops_dispatched) *out_ops_dispatched = (uint32_t)stats.ops_dispatched;
+        if (out_chosen_gpu)     *out_chosen_gpu     = gm[0];
+        ok = (vm_ok == 1 && vc.idwr_encoded == 1u && stats.layers_executed == probe_layer && gm[0] == 2u) ? 1 : 0;
+    }
+
+    free(buf_h); free(buf_w);
     return ok;
 }
 

@@ -364,3 +364,107 @@ int32_t kont_idwr_plan_prefetch(const kont_idwr_result_t *res,
     }
     return 1;
 }
+
+int32_t kont_idwr_build_option_tree(const uint32_t *opt_lens,
+                                    uint32_t num_options,
+                                    kont_idwr_option_tree_t *out_tree) {
+    if (opt_lens == NULL || out_tree == NULL) return 0;
+    if (num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS) return 0;
+
+    uint32_t total = 0u;
+    for (uint32_t k = 0u; k < num_options; ++k) {
+        if (opt_lens[k] == 0u || opt_lens[k] > KONT_IDWR_MAX_TREE_NODES) return 0;
+        total += opt_lens[k];
+        if (total > KONT_IDWR_MAX_TREE_NODES) return 0;
+    }
+
+    memset(out_tree, 0, sizeof(*out_tree));
+    out_tree->num_options           = num_options;
+    out_tree->total_nodes           = total;
+    out_tree->weight_reads_per_wave = 1u;
+    out_tree->extra_prefix_kv_bytes = 0u;
+
+    uint32_t cursor = 0u;
+    uint32_t max_d  = 0u;
+    uint64_t seen_union = 0ULL;
+    uint32_t overlap = 0u;
+
+    for (uint32_t k = 0u; k < num_options; ++k) {
+        uint64_t branch_mask = 0ULL;
+        for (uint32_t t = 0u; t < opt_lens[k]; ++t) {
+            uint32_t idx = cursor++;
+            uint64_t bit = (1ULL << idx);
+            branch_mask |= bit;
+            out_tree->parents[idx]       = (t == 0u) ? -1 : (int32_t)(idx - 1u);
+            out_tree->depth[idx]         = t;
+            out_tree->ancestor_mask[idx] = branch_mask;
+            if (t > max_d) max_d = t;
+            if (t + 1u == opt_lens[k]) out_tree->terminal_nodes[k] = idx;
+        }
+        if ((seen_union & branch_mask) != 0ULL) overlap++;
+        seen_union |= branch_mask;
+    }
+    out_tree->max_depth = max_d;
+    return kont_idwr_option_tree_admitted(num_options, total, 0u, 1u, overlap);
+}
+
+int32_t kont_idwr_eval_parasitic_halt_f32(const float *live_hidden,
+                                          const float *probe_w,
+                                          float probe_b,
+                                          uint32_t dim,
+                                          uint32_t tap_layer,
+                                          uint32_t total_layers,
+                                          uint32_t tau_halt_milli,
+                                          uint32_t brier_delta_milli,
+                                          uint32_t *out_halt_fire,
+                                          uint32_t *out_halt_prob_milli) {
+    if (live_hidden == NULL || probe_w == NULL ||
+        out_halt_fire == NULL || out_halt_prob_milli == NULL || dim == 0u) {
+        return 0;
+    }
+    uint32_t probe_bytes = (dim + 1u) * (uint32_t)sizeof(float);
+    if (probe_bytes > KONT_IDWR_MAX_PARASITIC_PROBE_B) return 0;
+
+    double z = (double)probe_b;
+    for (uint32_t d = 0u; d < dim; ++d) {
+        z += (double)live_hidden[d] * (double)probe_w[d];
+    }
+    double p = 1.0 / (1.0 + exp(-z));
+    if (p < 0.0) p = 0.0;
+    if (p > 1.0) p = 1.0;
+    uint32_t pm = (uint32_t)(p * 1000.0 + 0.5);
+
+    *out_halt_prob_milli = pm;
+    *out_halt_fire = (uint32_t)kont_idwr_parasitic_probe_admitted(
+        tap_layer, total_layers, probe_bytes, 0u, pm, tau_halt_milli, brier_delta_milli);
+    return 1;
+}
+
+uint32_t kont_idwr_eval_brier_delta_milli(const float *ref_probs,
+                                          const float *quant_probs,
+                                          const uint32_t *labels,
+                                          uint32_t n_samples,
+                                          uint32_t num_options) {
+    if (ref_probs == NULL || quant_probs == NULL || labels == NULL ||
+        n_samples == 0u || num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS) {
+        return 1000u; /* Fail-closed maximal Brier penalty */
+    }
+    double b_ref = 0.0;
+    double b_q   = 0.0;
+    for (uint32_t s = 0u; s < n_samples; ++s) {
+        uint32_t y = labels[s];
+        const float *rp = ref_probs   + (size_t)s * (size_t)num_options;
+        const float *qp = quant_probs + (size_t)s * (size_t)num_options;
+        for (uint32_t k = 0u; k < num_options; ++k) {
+            double target = (k == y) ? 1.0 : 0.0;
+            double dr = (double)rp[k] - target;
+            double dq = (double)qp[k] - target;
+            b_ref += dr * dr;
+            b_q   += dq * dq;
+        }
+    }
+    double denom = (double)n_samples * (double)num_options;
+    double delta = fabs((b_q - b_ref) / denom);
+    if (delta > 1.0) delta = 1.0;
+    return (uint32_t)(delta * 1000.0 + 0.5);
+}

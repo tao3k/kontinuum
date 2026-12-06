@@ -4,8 +4,8 @@
 ;;;
 ;;; Single-File Declarative POO Profile for Single-Backbone IDWR (`OpenJev-4B`)
 ;;; (`profiles/inference/openjev-4b.ss`, REQ-IDWR-1..5, ADR-0013):
-;;;   - Shares 100% of Qwen3.5 BPE tokens and `qwen35_ops.h` / `hybrid_ssm.c`
-;;;     operators with `Qwen3.5/3.8-27B` and `Qwen4-35B-A3B` (`0` re-tokenization,
+;;;   - Shares 100% of Qwen4 BPE tokens and `hybrid_ssm.c` hybrid GDN + GQA
+;;;     operators with `Qwen4-35B-A3B` (`0` re-tokenization,
 ;;;     `0` extra foreign encoder stacks).
 ;;;   - Unified `DecisionRouterTransportPolicy.` abstracts Phase 1 single-host
 ;;;     workstation co-residency (default) and Phase 2 multi-node Ensemble RPC
@@ -52,10 +52,10 @@
       mode:       'ensemble-rpc-op16
       rpc-opcode: 16))
 
-;; Canonical single-backbone `OpenJev-4B` (`Qwen3.5-4B` hybrid GDN + GQA) POO ModelProfile.
+;; Canonical single-backbone `OpenJev-4B` (hybrid GDN + GQA) POO ModelProfile.
 (def OpenJev4bDecisionProfile.
   (.o profile-id:            'openjev-4b-decision
-      family:                'qwen35-hybrid-decision
+      family:                'qwen4-hybrid-decision
       state-kind:            'ssm-snapshot
       decoupled-ssm?:        #t
       ssm-slot-bytes:        4194304
@@ -66,7 +66,7 @@
       tier3-cartridge-mode:  'none
       default-spec-window:   0
       default-prefill-chunk: 512
-      tokenizer-shared:      'qwen35-bpe-shared
+      tokenizer-shared:      'qwen4-bpe-shared
       max-options:           20
       option-persist-kv?:    #f
       writeback-bytes:       96
@@ -92,4 +92,4 @@
                      +plan-layer-per-iter+
                      num-options
                      dim))))
-    (emit-plan-bytecode ops 1 'decode 1 #t 0 'qwen35-hybrid-decision 'metal)))
+    (emit-plan-bytecode ops 1 'decode 1 #t 0 'qwen4-hybrid-decision 'metal)))
