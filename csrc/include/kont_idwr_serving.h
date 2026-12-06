@@ -165,6 +165,36 @@ static inline int32_t kont_idwr_session_dag_branch_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_session_dag_merge_admitted(
+    uint32_t compare_ok,
+    uint32_t lca_turn,
+    uint32_t dual_seals_verified,
+    uint32_t self_merge_rejected,
+    uint32_t merge_parent_recorded,
+    uint32_t merge_synthesis_tokens,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (lca_turn < 1u || lca_turn > 4096u) return 0;
+#ifdef MUTANT_IDWR_MERGE_SKIP_DUAL_SEAL
+    (void)dual_seals_verified; (void)compare_ok;
+#else
+    if (compare_ok != 1u || dual_seals_verified != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_MERGE_ALLOW_SELF_MERGE
+    (void)self_merge_rejected;
+#else
+    if (self_merge_rejected != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_MERGE_DROP_LINEAGE
+    (void)merge_parent_recorded; (void)merge_synthesis_tokens;
+#else
+    if (merge_parent_recorded != 1u || merge_synthesis_tokens < 4u || merge_synthesis_tokens > 4096u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

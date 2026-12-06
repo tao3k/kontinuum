@@ -179,5 +179,22 @@ int main(void) {
         assert(kont_idwr_session_dag_branch_admitted(2u, 1u, 0u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_session_dag_branch_admitted(2u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 44. REQ-IDWR-44: Cross-Branch Counterfactual Comparison, Winner Selection & Epistemic DAG Merge */
+    {
+        uint32_t m_co = nondet_u32(), m_lc = nondet_u32(), m_ds = nondet_u32();
+        uint32_t m_sm = nondet_u32(), m_mp = nondet_u32(), m_st = nondet_u32();
+        uint32_t m_ab = nondet_u32(), m_cg = nondet_u32(), m_nf = nondet_u32();
+        if (kont_idwr_session_dag_merge_admitted(m_co, m_lc, m_ds, m_sm, m_mp, m_st, m_ab, m_cg, m_nf)) {
+            assert(m_lc >= 1u && m_lc <= 4096u);
+            assert(m_co == 1u && m_ds == 1u && m_sm == 1u);
+            assert(m_mp == 1u && m_st >= 4u && m_st <= 4096u);
+            assert(m_ab <= 1u && m_cg == 0u && m_nf == 0u);
+        }
+        assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 1u, 1u, 1u, 8u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 0u, 1u, 1u, 8u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 1u, 0u, 1u, 8u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

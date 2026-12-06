@@ -473,6 +473,76 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-44'> SessionDagMergeRequirement {
+        doc /* Phase 47: Cross-Branch Counterfactual Comparison, Winner Selection &
+             * Epistemic DAG Merge (`POST /v1/sessions/compare` & `POST /v1/sessions/merge`).
+             * Must verify dual branch-head FNV-1a seals, compute exact Lowest Common Ancestor
+             * (LCA) fork turn & deterministic epistemic winner, fail-closed reject self-merge
+             * (`source == target`), execute specialist synthesis with dual-parent merge lineage
+             * sealed into the new Continuation Cut, and uphold `active_big <= 1` + `0 MB` GPU. */
+    }
+
+    part def SessionDagMergeContract {
+        attribute compareOk : Integer;
+        attribute lcaTurn : Integer;
+        attribute dualSealsVerified : Integer;
+        attribute selfMergeRejected : Integer;
+        attribute mergeParentRecorded : Integer;
+        attribute mergeSynthesisTokens : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def SessionDagMergeAdmitted {
+        in c : SessionDagMergeContract;
+        return ok : Boolean =
+            c.lcaTurn >= 1 and c.lcaTurn <= 4096 and
+            c.compareOk == 1 and
+            c.dualSealsVerified == 1 and
+            c.selfMergeRejected == 1 and
+            c.mergeParentRecorded == 1 and
+            c.mergeSynthesisTokens >= 4 and c.mergeSynthesisTokens <= 4096 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedQwenAltMergedIntoMain : SessionDagMergeContract {
+        attribute :>> compareOk = 1; attribute :>> lcaTurn = 1;
+        attribute :>> dualSealsVerified = 1; attribute :>> selfMergeRejected = 1;
+        attribute :>> mergeParentRecorded = 1; attribute :>> mergeSynthesisTokens = 8;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedDeepDagSynthesisMerge : SessionDagMergeContract {
+        attribute :>> compareOk = 1; attribute :>> lcaTurn = 3;
+        attribute :>> dualSealsVerified = 1; attribute :>> selfMergeRejected = 1;
+        attribute :>> mergeParentRecorded = 1; attribute :>> mergeSynthesisTokens = 16;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedMergeSkipDualSeal : SessionDagMergeContract {
+        attribute :>> compareOk = 1; attribute :>> lcaTurn = 1;
+        attribute :>> dualSealsVerified = 0; attribute :>> selfMergeRejected = 1;
+        attribute :>> mergeParentRecorded = 1; attribute :>> mergeSynthesisTokens = 8;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedMergeAllowSelfMerge : SessionDagMergeContract {
+        attribute :>> compareOk = 1; attribute :>> lcaTurn = 1;
+        attribute :>> dualSealsVerified = 1; attribute :>> selfMergeRejected = 0;
+        attribute :>> mergeParentRecorded = 1; attribute :>> mergeSynthesisTokens = 8;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedMergeDropLineage : SessionDagMergeContract {
+        attribute :>> compareOk = 1; attribute :>> lcaTurn = 1;
+        attribute :>> dualSealsVerified = 1; attribute :>> selfMergeRejected = 1;
+        attribute :>> mergeParentRecorded = 0; attribute :>> mergeSynthesisTokens = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -509,6 +579,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             SessionDagBranchAdmitted(c = admittedTriBranchDagExploration) and
             not SessionDagBranchAdmitted(c = rejectedDagTruncateSource) and
             not SessionDagBranchAdmitted(c = rejectedDagSkipForkSeal) and
-            not SessionDagBranchAdmitted(c = rejectedDagDropCheckoutTree);
+            not SessionDagBranchAdmitted(c = rejectedDagDropCheckoutTree) and
+            SessionDagMergeAdmitted(c = admittedQwenAltMergedIntoMain) and
+            SessionDagMergeAdmitted(c = admittedDeepDagSynthesisMerge) and
+            not SessionDagMergeAdmitted(c = rejectedMergeSkipDualSeal) and
+            not SessionDagMergeAdmitted(c = rejectedMergeAllowSelfMerge) and
+            not SessionDagMergeAdmitted(c = rejectedMergeDropLineage);
     }
 }

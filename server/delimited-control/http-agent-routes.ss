@@ -43,6 +43,8 @@
   handle-http-session-rewind!
   handle-http-session-branch!
   handle-http-session-checkout!
+  handle-http-session-compare!
+  handle-http-session-merge!
   handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
@@ -215,6 +217,69 @@
               ("head_seal" (cdr (assq 'head-seal res)))
               ("coord_gpu_mb" 0))))))
 
+(def (handle-http-session-compare! gw conn body)
+  (let* ((req   (http-parse-json body))
+         (store (.@ gw timeline-store))
+         (sid   (http-json-string req "session_id" "default"))
+         (ba    (http-json-string req "branch_a" "main"))
+         (bb    (http-json-string req "branch_b" ""))
+         (res   (and (> (string-length bb) 0)
+                     (timeline-compare store sid ba bb))))
+    (if (not res)
+      (http-send-json! conn "400 Bad Request"
+        (hash ("compared" #f)
+              ("error" "invalid_compare_branches_or_seal")))
+      (let ((sa (cdr (assq 'branch-a-stats res)))
+            (sb (cdr (assq 'branch-b-stats res))))
+        (http-send-json! conn "200 OK"
+          (hash ("compared" #t)
+                ("session_id" sid)
+                ("branch_a" ba)
+                ("branch_b" bb)
+                ("lca_turn" (cdr (assq 'lca-turn res)))
+                ("dual_seals_verified" #t)
+                ("recommended_winner" (cdr (assq 'recommended-winner res)))
+                ("branch_a_score" (cdr (assq 'score sa)))
+                ("branch_b_score" (cdr (assq 'score sb)))
+                ("branch_a_tokens" (cdr (assq 'total-tokens sa)))
+                ("branch_b_tokens" (cdr (assq 'total-tokens sb)))
+                ("branch_a_ple" (cdr (assq 'total-ple sa)))
+                ("branch_b_ple" (cdr (assq 'total-ple sb)))
+                ("coord_gpu_mb" 0)))))))
+
+(def (handle-http-session-merge! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((req      (http-parse-json body))
+             (store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (sid      (http-json-string req "session_id" "default"))
+             (src-br   (http-json-string req "source_branch" ""))
+             (tgt-br   (http-json-string req "target_branch" "main"))
+             (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8)))))
+        (let-values (((_is-g slot model-id) (%model-slot-from-req req body)))
+          (let ((res (timeline-merge! store plane sid src-br tgt-br slot model-id body max-toks)))
+            (if (not res)
+              (http-send-json! conn "400 Bad Request"
+                (hash ("merged" #f)
+                      ("error" "invalid_merge_or_self_merge")))
+              (http-send-json! conn "200 OK"
+                (hash ("merged" #t)
+                      ("session_id" sid)
+                      ("source_branch" (cdr (assq 'source-branch res)))
+                      ("target_branch" (cdr (assq 'target-branch res)))
+                      ("lca_turn" (cdr (assq 'lca-turn res)))
+                      ("dual_seals_verified" #t)
+                      ("merge_parent_branch" (cdr (assq 'merge-parent-branch res)))
+                      ("merge_turn" (cdr (assq 'merge-turn res)))
+                      ("merge_model" (cdr (assq 'merge-model res)))
+                      ("merge_tokens" (cdr (assq 'merge-tokens res)))
+                      ("merge_ple" (cdr (assq 'merge-ple res)))
+                      ("merge_cursor" (cdr (assq 'merge-cursor res)))
+                      ("merge_seal" (cdr (assq 'merge-seal res)))
+                      ("max_active_big" (cdr (assq 'max-active-big res)))
+                      ("coord_gpu_mb" 0))))))))))
+
 (def (handle-http-session-tree! gw conn req-line body)
   (let* ((req   (http-parse-json body))
          (sid-b (http-json-string req "session_id" ""))
@@ -244,6 +309,7 @@
                      (hash ("name" (cdr (assq 'name b)))
                            ("parent" (cdr (assq 'parent b)))
                            ("fork_turn" (cdr (assq 'fork-turn b)))
+                           ("merge_parent" (cdr (assq 'merge-parent b)))
                            ("active" (cdr (assq 'active b)))
                            ("turns" (cdr (assq 'turns b)))
                            ("latest_model" (cdr (assq 'latest-model b)))

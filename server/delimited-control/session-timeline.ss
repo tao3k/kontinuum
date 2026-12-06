@@ -25,12 +25,15 @@
   idwr-session-rewind-admitted?
   idwr-session-persist-admitted?
   idwr-session-dag-branch-admitted?
+  idwr-session-dag-merge-admitted?
   SessionTimelineStore.
   make-session-timeline-store
   timeline-step!
   timeline-rewind!
   timeline-branch!
   timeline-checkout!
+  timeline-compare
+  timeline-merge!
   timeline-tree
   timeline-save-disk!
   timeline-load-disk!
@@ -53,6 +56,12 @@
                                         checkout-ok tree-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-session-dag-branch-admitted
          branch-cnt src-preserved fork-seal fork-cur checkout-ok tree-ok
+         max-ab coord-gpu nan)))
+
+(def (idwr-session-dag-merge-admitted? cmp-ok lca-turn dual-seals self-rej
+                                       merge-rec synth-toks max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-session-dag-merge-admitted
+         cmp-ok lca-turn dual-seals self-rej merge-rec synth-toks
          max-ab coord-gpu nan)))
 
 (.def (SessionTimelineStore. self [EpistemicEngine.])
@@ -334,14 +343,16 @@
                                        (rec  (cdr kv))
                                        (ents (cdr (assq 'entries rec)))
                                        (head (and (pair? ents) (car ents))))
-                                  `((name          . ,nm)
-                                    (parent        . ,(cdr (assq 'parent rec)))
-                                    (fork-turn     . ,(cdr (assq 'fork-turn rec)))
-                                    (active        . ,(equal? nm act))
-                                    (turns         . ,(length ents))
-                                    (latest-model  . ,(if head (cdr (assq 'model-id head)) ""))
-                                    (latest-cursor . ,(if head (cdr (assq 'cursor-tok head)) 0))
-                                    (latest-seal   . ,(if head (cdr (assq 'seal head)) 0)))))
+                                  (let ((mp (and head (assq 'merge-parent-branch head))))
+                                    `((name          . ,nm)
+                                      (parent        . ,(cdr (assq 'parent rec)))
+                                      (fork-turn     . ,(cdr (assq 'fork-turn rec)))
+                                      (merge-parent  . ,(if mp (cdr mp) ""))
+                                      (active        . ,(equal? nm act))
+                                      (turns         . ,(length ents))
+                                      (latest-model  . ,(if head (cdr (assq 'model-id head)) ""))
+                                      (latest-cursor . ,(if head (cdr (assq 'cursor-tok head)) 0))
+                                      (latest-seal   . ,(if head (cdr (assq 'seal head)) 0))))))
                               bs)))
                   `((session-id    . ,session-id)
                     (active-branch . ,act)
@@ -349,6 +360,147 @@
                     (branches      . ,rows)))))))
       (mutex-unlock! mtx)
       res)))
+
+(def (%compute-lca-turn entries-a entries-b)
+  ;; Cryptographic Lowest Common Ancestor turn: walks chronological prefixes
+  ;; while turn-idx and FNV-1a Continuation Cut seal match identically.
+  (let lp ((as (reverse entries-a)) (bs (reverse entries-b)) (lca 0))
+    (if (or (null? as) (null? bs))
+      lca
+      (let ((a (car as)) (b (car bs)))
+        (if (and (= (cdr (assq 'turn-idx a)) (cdr (assq 'turn-idx b)))
+                 (= (cdr (assq 'seal a)) (cdr (assq 'seal b))))
+          (lp (cdr as) (cdr bs) (cdr (assq 'turn-idx a)))
+          lca)))))
+
+(def (%branch-telemetry entries)
+  (let lp ((xs entries) (toks 0) (ple 0))
+    (if (null? xs)
+      (let* ((head (and (pair? entries) (car entries)))
+             (cnt  (length entries))
+             (sc   (+ toks (* 2 ple) (* 10 cnt))))
+        `((turns         . ,cnt)
+          (total-tokens  . ,toks)
+          (total-ple     . ,ple)
+          (score         . ,sc)
+          (latest-model  . ,(if head (cdr (assq 'model-id head)) ""))
+          (latest-cursor . ,(if head (cdr (assq 'cursor-tok head)) 0))
+          (latest-seal   . ,(if head (cdr (assq 'seal head)) 0))))
+      (lp (cdr xs)
+          (+ toks (cdr (assq 'tokens (car xs))))
+          (+ ple  (cdr (assq 'ple-lookups (car xs))))))))
+
+(def (timeline-compare store session-id branch-a branch-b)
+  ;; Lock-free/mutex-scoped fail-closed counterfactual comparison across two distinct
+  ;; branches: verifies both head FNV-1a seals, computes exact LCA turn & winner.
+  (let ((mtx (.@ store mtx))
+        (tbl (.@ store timelines-tbl)))
+    (mutex-lock! mtx)
+    (let ((res
+            (let ((dag (hash-get tbl session-id)))
+              (if (or (not dag) (equal? branch-a branch-b))
+                #f
+                (let ((ra (%dag-get-branch dag branch-a))
+                      (rb (%dag-get-branch dag branch-b)))
+                  (if (or (not ra) (not rb))
+                    #f
+                    (let* ((ea (cdr (assq 'entries ra)))
+                           (eb (cdr (assq 'entries rb)))
+                           (ha (and (pair? ea) (car ea)))
+                           (hb (and (pair? eb) (car eb))))
+                      (if (or (not ha) (not hb)
+                              (not (%verify-cut-seal ha))
+                              (not (%verify-cut-seal hb)))
+                        #f
+                        (let* ((lca    (%compute-lca-turn ea eb))
+                               (ta     (%branch-telemetry ea))
+                               (tb     (%branch-telemetry eb))
+                               (sa     (cdr (assq 'score ta)))
+                               (sb     (cdr (assq 'score tb)))
+                               (winner (if (>= sb sa) branch-b branch-a)))
+                          `((session-id          . ,session-id)
+                            (branch-a            . ,branch-a)
+                            (branch-b            . ,branch-b)
+                            (lca-turn            . ,lca)
+                            (dual-seals-verified . #t)
+                            (branch-a-stats      . ,ta)
+                            (branch-b-stats      . ,tb)
+                            (recommended-winner  . ,winner)))))))))))
+      (mutex-unlock! mtx)
+      res)))
+
+(def (timeline-merge! store plane session-id source-branch target-branch
+                      new-slot new-model prompt max-toks)
+  ;; Fail-closed epistemic DAG merge: rejects self-merge or unverified seals,
+  ;; runs specialist synthesis from `source-branch` verified head cursor, and seals
+  ;; a dual-parent merge Continuation Cut onto `target-branch` while preserving `source-branch`.
+  (let* ((mtx (.@ store mtx))
+         (tbl (.@ store timelines-tbl))
+         (dag (begin
+                (mutex-lock! mtx)
+                (let ((d (hash-get tbl session-id)))
+                  (mutex-unlock! mtx)
+                  d))))
+    (if (or (not dag)
+            (not (string? source-branch))
+            (not (string? target-branch))
+            (= (string-length source-branch) 0)
+            (= (string-length target-branch) 0)
+            (equal? source-branch target-branch))
+      #f
+      (let ((srec (%dag-get-branch dag source-branch))
+            (trec (%dag-get-branch dag target-branch)))
+        (if (or (not srec) (not trec))
+          #f
+          (let* ((sents (cdr (assq 'entries srec)))
+                 (tents (cdr (assq 'entries trec)))
+                 (shead (and (pair? sents) (car sents)))
+                 (thead (and (pair? tents) (car tents))))
+            (if (or (not shead) (not thead)
+                    (not (%verify-cut-seal shead))
+                    (not (%verify-cut-seal thead)))
+              #f
+              (let* ((lca       (%compute-lca-turn sents tents))
+                     (src-cur   (cdr (assq 'cursor-tok shead)))
+                     (src-seal  (cdr (assq 'seal shead)))
+                     (tgt-seal  (cdr (assq 'seal thead)))
+                     (mturn     (+ (length tents) 1))
+                     (res (with-idwr-control-plane plane
+                            (lambda ()
+                              (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 src-cur))))
+                     (mcur  (cdr (assq 'last-token-id res)))
+                     (mnt   (cdr (assq 'total-tokens res)))
+                     (mple  (cdr (assq 'total-ple-lookups res)))
+                     (mseed (bitwise-xor (prompt->seed-token prompt) (bitwise-and src-seal #xFFFF)))
+                     (base  (%make-cut-entry mturn new-slot new-model mcur mnt mple mseed))
+                     (mentry (append base
+                                     `((merge-parent-branch . ,source-branch)
+                                       (merge-parent-seal   . ,src-seal)
+                                       (merge-parent-cursor . ,src-cur)))))
+                (mutex-lock! mtx)
+                (let* ((cur-dag  (or (hash-get tbl session-id) dag))
+                       (cur-trec (or (%dag-get-branch cur-dag target-branch) trec))
+                       (new-trec (%make-branch-rec (cdr (assq 'parent cur-trec))
+                                                   (cdr (assq 'fork-turn cur-trec))
+                                                   (cons mentry (cdr (assq 'entries cur-trec)))))
+                       (new-dag  (%dag-put-branch cur-dag target-branch new-trec target-branch)))
+                  (hash-put! tbl session-id new-dag))
+                (mutex-unlock! mtx)
+                `((session-id          . ,session-id)
+                  (source-branch       . ,source-branch)
+                  (target-branch       . ,target-branch)
+                  (lca-turn            . ,lca)
+                  (dual-seals-verified . #t)
+                  (source-head-seal    . ,src-seal)
+                  (target-prev-seal    . ,tgt-seal)
+                  (merge-parent-branch . ,source-branch)
+                  (merge-turn          . ,mturn)
+                  (merge-model         . ,new-model)
+                  (merge-tokens        . ,mnt)
+                  (merge-ple           . ,mple)
+                  (merge-cursor        . ,mcur)
+                  (merge-seal          . ,(cdr (assq 'seal mentry)))
+                  (max-active-big      . ,(unbox (.@ plane max-active-big-box))))))))))))
 
 (def (timeline-session-count store)
   (let ((mtx (.@ store mtx))
