@@ -84,12 +84,92 @@ package KontinuumIdwrZeroCopyFileMoe {
         attribute :>> layersExecuted = 12; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
     }
 
+    // -----------------------------------------------------------------------
+    // Mode 2: E-Core Double-Buffered Async Zero-Copy Ring + Darwin Adaptive Downshift
+    // -----------------------------------------------------------------------
+    requirement <'REQ-IDWR-58'> ZeroCopyAsyncRingContractRequirement {
+        doc /* Mode 2 (ZC_ASYNC_MICRO_RING) overlaps E-Core background munmap/F_RDADVISE/mmap
+             * + bytesNoCopy for layer L+1 into Bank (L+1)&1 concurrently with Metal 3 AMX
+             * GPU execution of layer L out of Bank L&1, keeping anon_slab_bytes == 0,
+             * cpu_copy_bytes == 0, async_peak_mtl_mb <= 96 MiB, beating synchronous Mode 0
+             * wall latency, achieving <= 100 ppm exact parity, and supporting live Darwin
+             * VM pressure adaptive switching between Mode 1 (1-CB) and Mode 2 (async micro). */
+    }
+
+    part def ZeroCopyAsyncRingContract {
+        attribute anonSlabBytes : Integer;
+        attribute cpuCopyBytes : Integer;
+        attribute asyncPeakMtlMb : Integer;
+        attribute asyncFasterThanSync : Integer;
+        attribute adaptiveDownshiftOk : Integer;
+        attribute parityRelPpm : Integer;
+        attribute layersExecuted : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def ZeroCopyAsyncRingAdmitted {
+        in c : ZeroCopyAsyncRingContract;
+        return ok : Boolean =
+            c.anonSlabBytes == 0 and
+            c.cpuCopyBytes == 0 and
+            c.asyncPeakMtlMb >= 1 and
+            c.asyncPeakMtlMb <= 96 and
+            c.asyncFasterThanSync == 1 and
+            c.adaptiveDownshiftOk == 1 and
+            c.parityRelPpm <= 100 and
+            c.layersExecuted >= 30 and
+            c.layersExecuted <= 64 and
+            c.maxActiveBigModels <= 1 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedAsyncZeroCopyQwen35b : ZeroCopyAsyncRingContract {
+        attribute :>> anonSlabBytes = 0; attribute :>> cpuCopyBytes = 0;
+        attribute :>> asyncPeakMtlMb = 56; attribute :>> asyncFasterThanSync = 1;
+        attribute :>> adaptiveDownshiftOk = 1; attribute :>> parityRelPpm = 0;
+        attribute :>> layersExecuted = 40; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedAsyncZeroCopyGemma26b : ZeroCopyAsyncRingContract {
+        attribute :>> anonSlabBytes = 0; attribute :>> cpuCopyBytes = 0;
+        attribute :>> asyncPeakMtlMb = 62; attribute :>> asyncFasterThanSync = 1;
+        attribute :>> adaptiveDownshiftOk = 1; attribute :>> parityRelPpm = 0;
+        attribute :>> layersExecuted = 30; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedZcaSkipZeroCopy : ZeroCopyAsyncRingContract {
+        attribute :>> anonSlabBytes = 600; attribute :>> cpuCopyBytes = 600;
+        attribute :>> asyncPeakMtlMb = 56; attribute :>> asyncFasterThanSync = 1;
+        attribute :>> adaptiveDownshiftOk = 1; attribute :>> parityRelPpm = 0;
+        attribute :>> layersExecuted = 40; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedZcaSkipAsyncOverlap : ZeroCopyAsyncRingContract {
+        attribute :>> anonSlabBytes = 0; attribute :>> cpuCopyBytes = 0;
+        attribute :>> asyncPeakMtlMb = 256; attribute :>> asyncFasterThanSync = 0;
+        attribute :>> adaptiveDownshiftOk = 1; attribute :>> parityRelPpm = 0;
+        attribute :>> layersExecuted = 40; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedZcaSkipAdaptiveParity : ZeroCopyAsyncRingContract {
+        attribute :>> anonSlabBytes = 0; attribute :>> cpuCopyBytes = 0;
+        attribute :>> asyncPeakMtlMb = 56; attribute :>> asyncFasterThanSync = 1;
+        attribute :>> adaptiveDownshiftOk = 0; attribute :>> parityRelPpm = 500;
+        attribute :>> layersExecuted = 16; attribute :>> maxActiveBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             ZeroCopyFileMoeAdmitted(c = admittedZeroCopyQwen35b40L) and
             ZeroCopyFileMoeAdmitted(c = admittedZeroCopyGemma26b30L) and
             not ZeroCopyFileMoeAdmitted(c = rejectedZcfSkipZeroCopy) and
             not ZeroCopyFileMoeAdmitted(c = rejectedZcfExceedMicroRamCap) and
-            not ZeroCopyFileMoeAdmitted(c = rejectedZcfFailParityOr1cb);
+            not ZeroCopyFileMoeAdmitted(c = rejectedZcfFailParityOr1cb) and
+            ZeroCopyAsyncRingAdmitted(c = admittedAsyncZeroCopyQwen35b) and
+            ZeroCopyAsyncRingAdmitted(c = admittedAsyncZeroCopyGemma26b) and
+            not ZeroCopyAsyncRingAdmitted(c = rejectedZcaSkipZeroCopy) and
+            not ZeroCopyAsyncRingAdmitted(c = rejectedZcaSkipAsyncOverlap) and
+            not ZeroCopyAsyncRingAdmitted(c = rejectedZcaSkipAdaptiveParity);
     }
 }

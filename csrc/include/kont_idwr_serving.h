@@ -600,6 +600,37 @@ static inline int32_t kont_idwr_zerocopy_file_moe_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_zerocopy_async_ring_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t async_peak_mtl_mb,
+    uint32_t async_faster_than_sync,
+    uint32_t adaptive_downshift_ok,
+    uint32_t parity_rel_ppm,
+    uint32_t layers_executed,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_ZCA_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZCA_SKIP_ASYNC_OVERLAP
+    (void)async_peak_mtl_mb; (void)async_faster_than_sync;
+#else
+    if (async_peak_mtl_mb == 0u || async_peak_mtl_mb > 96u ||
+        async_faster_than_sync != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZCA_SKIP_ADAPTIVE_PARITY
+    (void)adaptive_downshift_ok; (void)parity_rel_ppm; (void)layers_executed;
+#else
+    if (adaptive_downshift_ok != 1u || parity_rel_ppm > 100u ||
+        layers_executed < 30u || layers_executed > 64u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -142,6 +142,7 @@
     (c-kont-idwr-resilient-wf-diff-admitted     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_resilient_workflow_witness_diff_admitted")
     (c-kont-idwr-incremental-reverify-admitted  (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_incremental_dirty_cone_reverify_admitted")
     (c-kont-idwr-zerocopy-file-moe-admitted     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_zerocopy_file_moe_admitted")
+    (c-kont-idwr-zerocopy-async-ring-admitted   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_zerocopy_async_ring_admitted")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

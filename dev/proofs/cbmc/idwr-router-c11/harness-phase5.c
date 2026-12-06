@@ -417,5 +417,22 @@ int main(void) {
         assert(kont_idwr_zerocopy_file_moe_admitted(0u, 0u, 768u, 512u, 1u, 0u, 40u, 1u, 0u) == 0);
         assert(kont_idwr_zerocopy_file_moe_admitted(0u, 0u, 48u, 28u, 0u, 500u, 12u, 1u, 0u) == 0);
     }
+
+    /* 58. REQ-IDWR-58: E-Core Double-Buffered Async Zero-Copy Ring + Adaptive Darwin Downshift */
+    {
+        uint32_t a_as = nondet_u32(), a_cc = nondet_u32(), a_mm = nondet_u32();
+        uint32_t a_fs = nondet_u32(), a_ad = nondet_u32(), a_pp = nondet_u32();
+        uint32_t a_ly = nondet_u32(), a_ab = nondet_u32(), a_nf = nondet_u32();
+        if (kont_idwr_zerocopy_async_ring_admitted(a_as, a_cc, a_mm, a_fs, a_ad, a_pp, a_ly, a_ab, a_nf)) {
+            assert(a_as == 0u && a_cc == 0u);
+            assert(a_mm >= 1u && a_mm <= 96u && a_fs == 1u);
+            assert(a_ad == 1u && a_pp <= 100u && a_ly >= 30u && a_ly <= 64u);
+            assert(a_ab <= 1u && a_nf == 0u);
+        }
+        assert(kont_idwr_zerocopy_async_ring_admitted(0u, 0u, 56u, 1u, 1u, 0u, 40u, 1u, 0u) == 1);
+        assert(kont_idwr_zerocopy_async_ring_admitted(600u, 600u, 56u, 1u, 1u, 0u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_zerocopy_async_ring_admitted(0u, 0u, 256u, 0u, 1u, 0u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_zerocopy_async_ring_admitted(0u, 0u, 56u, 1u, 0u, 500u, 16u, 1u, 0u) == 0);
+    }
     return 0;
 }
