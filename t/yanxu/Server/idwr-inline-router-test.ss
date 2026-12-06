@@ -381,6 +381,31 @@
                           (check (idwr-emmu-scope-len sc) => 16)
                           (let-values (((okc _pc _mc _stc) (idwr-emmu-scope-decide-multi! child 42 2 qf ql of ol oc)))
                             (check okc => #t))
-                          (finally (idwr-emmu-scope-close! child))))))
+                          (finally (idwr-emmu-scope-close! child))))
+                      ;; Phase 14 EMMU-HDS: Depth-2 Hierarchical Tree (root -> 2 groups -> 4 leaves) + Search-Step + Recall!
+                      (let* ((opt0 (s32vector 9001 9002))
+                             ;; 7 nodes: 0=root(ch 1..2), 1=grpA(ch 3..4), 2=grpB(ch 5..6), 3..6=leaves(ids 100..103)
+                             (meta (u32vector
+                                     0 0 1 2  0 2
+                                     0 0 3 2  2 2
+                                     0 0 5 2  4 2
+                                     1 100 0 0 6 2
+                                     1 101 0 0 8 2
+                                     1 102 0 0 10 2
+                                     1 103 0 0 12 2))
+                             (lbls (s32vector 500 501 510 511 520 521 530 531 540 541 550 551 560 561))
+                             (hr (idwr-emmu-scope-decide-hier! sc 42 (s32vector 2100 2101) opt0 meta lbls 7)))
+                        (check (>= (cdr (assq 'depth-traversed hr)) 1) => #t)
+                        (check (> (cdr (assq 'total-us hr)) 0.0) => #t))
+                      ;; Phase 14 Search-Step Fork + Tier-3 Park + Backtrack Recall
+                      (let ((cart-p "/tmp/kont_p14_scheme_bt.emmu"))
+                        (let-values (((win _wp _wm _wst)
+                                      (idwr-emmu-search-step-fork! sc 42 1 (s32vector 2100 2101)
+                                                                   (s32vector 3100 3101 3200 3201) (u32vector 2 2) 2
+                                                                   ghost park-parent-cartridge: cart-p)))
+                          (check (idwr-emmu-scope-len win) => 20)
+                          (idwr-emmu-scope-close! win)
+                          (check (idwr-emmu-scope-recall-cartridge! sc 42 cart-p) => #t)
+                          (when (file-exists? cart-p) (delete-file cart-p))))))
                   (finally (idwr-emmu-scope-close! sc))))
               (finally (idwr-emmu-rt-close! rt))))))))))

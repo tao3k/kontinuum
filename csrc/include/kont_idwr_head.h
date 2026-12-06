@@ -276,6 +276,66 @@ uint32_t kont_idwr_emmu_scope_len(const kont_idwr_emmu_scope_t *scope);
 int32_t  kont_idwr_emmu_scope_h_spine(const kont_idwr_emmu_scope_t *scope, uint8_t out_h_spine[32]);
 void     kont_idwr_emmu_scope_close(kont_idwr_emmu_scope_t *scope);
 
+/* Phase 14 (`EMMU-HDS` — Hierarchical Epistemic Decision & Multi-Step Search Engine, `idwr_emmu_hds.c`):
+ * Breaks the flat `K <= 20` ceiling to unbounded `K = 50..4,096+` in `O(log K)` contextual waves
+ * via Adaptive Beam-2 `Multi-Fork` + mandatory `opt_0` escape + `REQ-IDWR-6` early-exit, and
+ * unifies Zero-Decode $S_K$-Equivariant Trajectory Selection with CoW Scope Fork & Tier-3 Backtracking. */
+#define KONT_IDWR_HIER_ESCAPED_ID  0xFFFFFFFFu
+
+typedef struct {
+    uint32_t       is_leaf;       /* 1 = terminal action/tool/memory leaf, 0 = internal routing node */
+    uint32_t       leaf_id;       /* Caller-owned global ID when is_leaf == 1 */
+    const int32_t *label_tokens;  /* Native `<OPTION>...</OPTION>` tokens describing this node */
+    uint32_t       label_len;
+    uint32_t       first_child;   /* Index into nodes[] when is_leaf == 0 */
+    uint32_t       num_children;  /* 1..19 children (slot 0 reserved for opt_0 escape sentinel) */
+} kont_idwr_hier_node_t;
+
+typedef struct {
+    uint32_t chosen_leaf_id;  /* Global leaf_id, or KONT_IDWR_HIER_ESCAPED_ID on Null-Option Escape */
+    uint32_t escaped;         /* 1 if escaped via opt_0 sentinel */
+    uint32_t depth_traversed; /* Number of tree levels evaluated (O(log K)) */
+    uint32_t nodes_expanded;  /* Total internal routing waves evaluated */
+    uint32_t beam2_triggers;  /* Number of borderline levels expanded via Beam-2 Multi-Fork */
+    uint32_t early_exits;     /* Number of levels resolved early via REQ-IDWR-6 */
+    float    joint_prob;      /* Exact hierarchical posterior P(leaf | state) in [0, 1] */
+    double   backbone_us;
+    double   head_gpu_us;
+    double   total_us;
+} kont_idwr_hier_result_t;
+
+int32_t kont_idwr_emmu_scope_decide_hier(kont_idwr_emmu_scope_t *scope,
+                                         uint32_t req_weaver_domain,
+                                         const int32_t *question_tokens,
+                                         uint32_t n_question,
+                                         const int32_t *opt0_escape_tokens,
+                                         uint32_t n_opt0_escape,
+                                         const kont_idwr_hier_node_t *nodes,
+                                         uint32_t num_nodes,
+                                         uint32_t root_idx,
+                                         uint32_t tau_escape_internal_milli,
+                                         uint32_t tau_beam_milli,
+                                         uint32_t early_exit_layer,
+                                         uint32_t tau_ee_milli,
+                                         uint32_t tau_margin_milli,
+                                         float temperature,
+                                         kont_idwr_hier_result_t *out_res);
+
+int32_t kont_idwr_emmu_search_step_fork(kont_idwr_emmu_scope_t *parent_scope,
+                                        uint32_t req_weaver_domain,
+                                        uint32_t child_emmu_slot,
+                                        const int32_t *question_tokens,
+                                        uint32_t n_question,
+                                        const int32_t *cand_tokens_flat,
+                                        const uint32_t *cand_lens,
+                                        uint32_t num_candidates,
+                                        const uint8_t child_ghost_sig[16],
+                                        const char *opt_park_parent_cart_path,
+                                        float temperature,
+                                        kont_idwr_result_t *out_decision,
+                                        kont_idwr_emmu_scope_t **out_winner_scope,
+                                        kont_idwr_wave_stats_t *out_stats);
+
 #ifdef __cplusplus
 }
 #endif

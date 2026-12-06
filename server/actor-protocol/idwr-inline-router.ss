@@ -61,6 +61,9 @@
         idwr-emmu-scope-adapt-payload-plan
         idwr-emmu-scope-len
         idwr-emmu-scope-h-spine
+        idwr-emmu-scope-decide-hier!
+        idwr-emmu-search-step-fork!
+        idwr-emmu-scope-recall-cartridge!
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -483,3 +486,58 @@
 
 (def (idwr-emmu-scope-close! scope)
   (c-kont-idwr-emmu-scope-close scope))
+
+;; Phase 14 (`EMMU-HDS`): Unbounded `O(log K)` Hierarchical Decision Tree Router
+;; (`K = 50..4,096+` with Adaptive Beam-2 Multi-Fork + `opt_0` Escape + `REQ-IDWR-6` Early-Exit)
+;; and Zero-Decode $S_K$-Equivariant Multi-Step Search Step with Tier-3 Backtracking.
+(def (idwr-emmu-scope-decide-hier! scope (req-domain : :fixnum)
+                                   (q-tokens : :s32vector) (opt0-tokens : :s32vector)
+                                   (node-meta-u32 : :u32vector) (label-tokens-flat : :s32vector)
+                                   (num-nodes : :fixnum)
+                                   root-idx:             (root : :fixnum := 0)
+                                   tau-escape-internal:  (tesc : :fixnum := 850)
+                                   tau-beam-milli:       (tbm : :fixnum := 700)
+                                   early-exit-layer:     (eel : :fixnum := 0)
+                                   tau-ee-milli:         (tee : :fixnum := 750)
+                                   tau-margin-milli:     (tmg : :fixnum := 250)
+                                   temperature:          (temp : :real := 1.0)) => :list
+  (let ((ou (make-u32vector 6 0))
+        (of (make-f64vector 4 0.0)))
+    (unless (fx= (c-kont-idwr-emmu-scope-decide-hier
+                   scope req-domain q-tokens (s32vector-length q-tokens)
+                   opt0-tokens (s32vector-length opt0-tokens)
+                   node-meta-u32 label-tokens-flat num-nodes root
+                   tesc tbm eel tee tmg (exact->inexact temp) ou of)
+                 1)
+      (error "kont_idwr_emmu_scope_decide_hier failed" num-nodes root))
+    `((chosen-leaf-id  . ,(u32vector-ref ou 0))
+      (escaped?        . ,(fx= (u32vector-ref ou 1) 1))
+      (depth-traversed . ,(u32vector-ref ou 2))
+      (nodes-expanded  . ,(u32vector-ref ou 3))
+      (beam2-triggers  . ,(u32vector-ref ou 4))
+      (early-exits     . ,(u32vector-ref ou 5))
+      (joint-prob      . ,(f64vector-ref of 0))
+      (backbone-us     . ,(f64vector-ref of 1))
+      (head-gpu-us     . ,(f64vector-ref of 2))
+      (total-us        . ,(f64vector-ref of 3)))))
+
+(def (idwr-emmu-search-step-fork! parent-scope (req-domain : :fixnum) (child-emmu-slot : :fixnum)
+                                  (q-tokens : :s32vector) (cand-tokens-flat : :s32vector)
+                                  (cand-lens : :u32vector) (num-cands : :fixnum)
+                                  (child-ghost : :u8vector)
+                                  park-parent-cartridge: (cart-path : :string := "")
+                                  temperature:           (temp : :real := 1.0))
+  (let* ((op (make-f32vector 21 0.0))
+         (om (make-u32vector 3 0))
+         (st (make-f64vector 9 0.0))
+         (win (c-kont-idwr-emmu-search-step-fork
+                parent-scope req-domain child-emmu-slot
+                q-tokens (s32vector-length q-tokens)
+                cand-tokens-flat cand-lens num-cands
+                child-ghost cart-path (exact->inexact temp) op om st)))
+    (unless win
+      (error "kont_idwr_emmu_search_step_fork failed" child-emmu-slot num-cands))
+    (values win op om (%unpack-emmu-wave-stats st))))
+
+(def (idwr-emmu-scope-recall-cartridge! scope (req-domain : :fixnum) (cart-path : :string)) => :boolean
+  (fx= (c-kont-idwr-emmu-scope-recall scope req-domain cart-path) 1))
