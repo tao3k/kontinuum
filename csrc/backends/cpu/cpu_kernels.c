@@ -14,6 +14,7 @@
 #include "cpu_gqa_simd.h"
 #include "cpu_simd_q4.h"
 #include "cpu_simd_quant.h"
+#include "kont_activation_neon.h"
 #include "kont_model_spec.h"
 
 #include <float.h>
@@ -32,20 +33,75 @@
  * 1. 0-ULP Batch-Invariant Pairwise Reduction & GEMM Primitives
  * ========================================================================= */
 
+#pragma STDC FP_CONTRACT OFF
+static inline float pairwise_sum_sq_scalar_f32(const float *x, uint32_t lo, uint32_t hi) {
+    uint32_t n = hi - lo;
+    if (n == 0u) return 0.0f;
+    if (n == 1u) return x[lo] * x[lo];
+    if (n == 2u) return (x[lo] * x[lo]) + (x[lo + 1u] * x[lo + 1u]);
+    uint32_t mid = lo + (n / 2u);
+    return pairwise_sum_sq_scalar_f32(x, lo, mid) + pairwise_sum_sq_scalar_f32(x, mid, hi);
+}
+
+static inline float pairwise_sum_sq_32_f32(const float *x) {
+#if defined(KONT_CPU_SIMD_NEON)
+    float32x4_t v0 = vld1q_f32(x +  0u), v1 = vld1q_f32(x +  4u);
+    float32x4_t v2 = vld1q_f32(x +  8u), v3 = vld1q_f32(x + 12u);
+    float32x4_t v4 = vld1q_f32(x + 16u), v5 = vld1q_f32(x + 20u);
+    float32x4_t v6 = vld1q_f32(x + 24u), v7 = vld1q_f32(x + 28u);
+    float32x4_t p1_0 = vpaddq_f32(vmulq_f32(v0, v0), vmulq_f32(v1, v1));
+    float32x4_t p1_1 = vpaddq_f32(vmulq_f32(v2, v2), vmulq_f32(v3, v3));
+    float32x4_t p1_2 = vpaddq_f32(vmulq_f32(v4, v4), vmulq_f32(v5, v5));
+    float32x4_t p1_3 = vpaddq_f32(vmulq_f32(v6, v6), vmulq_f32(v7, v7));
+    float32x4_t p2_0 = vpaddq_f32(p1_0, p1_1);
+    float32x4_t p2_1 = vpaddq_f32(p1_2, p1_3);
+    float32x4_t p3   = vpaddq_f32(p2_0, p2_1);
+    float32x4_t p4   = vpaddq_f32(p3, p3);
+    return vgetq_lane_f32(p4, 0) + vgetq_lane_f32(p4, 1);
+#else
+    return pairwise_sum_sq_scalar_f32(x, 0u, 32u);
+#endif
+}
+
+static float pairwise_sum_sq_chunks_f32(const float *x, uint32_t lo_c, uint32_t hi_c) {
+    uint32_t n = hi_c - lo_c;
+    if (n == 0u) return 0.0f;
+    if (n == 1u) return pairwise_sum_sq_32_f32(x + (size_t)lo_c * 32u);
+    if (n == 2u) {
+        return pairwise_sum_sq_32_f32(x + (size_t)lo_c * 32u)
+             + pairwise_sum_sq_32_f32(x + (size_t)(lo_c + 1u) * 32u);
+    }
+    uint32_t mid = lo_c + (n / 2u);
+    return pairwise_sum_sq_chunks_f32(x, lo_c, mid) + pairwise_sum_sq_chunks_f32(x, mid, hi_c);
+}
+
 static float pairwise_sum_sq_f32(const float *x, uint32_t lo, uint32_t hi) {
     uint32_t n = hi - lo;
-    if (n == 0) return 0.0f;
-    if (n == 1) return x[lo] * x[lo];
-    if (n == 2) return (x[lo] * x[lo]) + (x[lo + 1] * x[lo + 1]);
-    uint32_t mid = lo + (n / 2);
-    return pairwise_sum_sq_f32(x, lo, mid) + pairwise_sum_sq_f32(x, mid, hi);
+    if (n < 32u) return pairwise_sum_sq_scalar_f32(x, lo, hi);
+    uint32_t n_chunks = n >> 5u;
+    uint32_t body_end = lo + (n_chunks << 5u);
+    float sum = pairwise_sum_sq_chunks_f32(x + lo, 0u, n_chunks);
+    return (body_end < hi) ? (sum + pairwise_sum_sq_scalar_f32(x, body_end, hi)) : sum;
 }
 
 static void deterministic_rmsnorm_row_f32(const float *x, const float *w, float *out,
                                           uint32_t dim, float eps) {
-    float sum_sq = pairwise_sum_sq_f32(x, 0, dim);
+    float sum_sq = pairwise_sum_sq_f32(x, 0u, dim);
     float inv_rms = 1.0f / sqrtf((sum_sq / (float)dim) + eps);
-    for (uint32_t i = 0; i < dim; ++i) {
+    uint32_t i = 0u;
+#if defined(KONT_CPU_SIMD_NEON)
+    const float32x4_t v_ir = vdupq_n_f32(inv_rms);
+    for (; i + 16u <= dim; i += 16u) {
+        vst1q_f32(out + i +  0u, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  0u), v_ir), vld1q_f32(w + i +  0u)));
+        vst1q_f32(out + i +  4u, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  4u), v_ir), vld1q_f32(w + i +  4u)));
+        vst1q_f32(out + i +  8u, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  8u), v_ir), vld1q_f32(w + i +  8u)));
+        vst1q_f32(out + i + 12u, vmulq_f32(vmulq_f32(vld1q_f32(x + i + 12u), v_ir), vld1q_f32(w + i + 12u)));
+    }
+    for (; i + 4u <= dim; i += 4u) {
+        vst1q_f32(out + i, vmulq_f32(vmulq_f32(vld1q_f32(x + i), v_ir), vld1q_f32(w + i)));
+    }
+#endif
+    for (; i < dim; ++i) {
         out[i] = (x[i] * inv_rms) * w[i];
     }
 }
@@ -322,7 +378,6 @@ static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq,
     const uint32_t hd_groups   = hd >> 5u;
     const float   *qh          = q_row + (size_t)h * hd;
     const uint32_t kvh         = h / kv_mul;
-    float max_score = -FLT_MAX;
 
     for (uint32_t t = t_start; t <= pos; ++t) {
         int32_t t_bid   = seq->block_ids[t / m->tokens_per_block];
@@ -340,25 +395,20 @@ static void gqa_cow_attention_head(const kont_model_t *m, const kont_seq_t *seq,
             const float *kt = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * hd;
             score = kont_gqa_dot_f32_head_simd(qh, kt, hd) * inv_sqrt_hd;
         }
-        if (m->attn_logit_softcap > 0.0f) {
-            score = kont_softcap_f32(score, m->attn_logit_softcap);
-        }
         att_buf[t] = score;
-        if (score > max_score) max_score = score;
     }
 
-    float sum_exp = 0.0f;
-    for (uint32_t t = t_start; t <= pos; ++t) {
-        float e = expf(att_buf[t] - max_score);
-        att_buf[t] = e;
-        sum_exp += e;
+    const uint32_t att_len = pos - t_start + 1u;
+    if (m->attn_logit_softcap > 0.0f) {
+        kont_cpu_softcap_inplace_f32(att_buf + t_start, (size_t)att_len, m->attn_logit_softcap);
     }
-    float inv_sum = 1.0f / sum_exp;
+    kont_softmax_inplace_f32(att_buf + t_start, att_len);
+
     float *out_h = out_row + (size_t)h * hd;
     memset(out_h, 0, (size_t)hd * sizeof(float));
 
     for (uint32_t t = t_start; t <= pos; ++t) {
-        float p = att_buf[t] * inv_sum;
+        float p = att_buf[t];
         int32_t t_bid   = seq->block_ids[t / m->tokens_per_block];
         uint32_t t_slot = t % m->tokens_per_block;
         if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {

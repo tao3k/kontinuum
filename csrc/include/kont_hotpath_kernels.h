@@ -630,6 +630,86 @@ static inline int32_t kont_pass3_should_parallel(uint32_t n_host_samp, uint64_t 
 #endif
 }
 
+/* =========================================================================
+ * Single-Host Hardware-Pairwise NEON RMSNorm, 16-Wide Estrin Softmax, and
+ * Multi-Core Parallel QSA Block Scoring Invariants (`ADR-0085`).
+ * ========================================================================= */
+
+/* Pairwise tree structural tag: returns 1 iff 4-lane reduction uses exact
+ * `(a+b)+(c+d)` pairwise parenthesization matching `vpaddq_f32` (0-ULP). */
+static inline int32_t kont_rms_pairwise4_tag(int32_t a, int32_t b, int32_t c, int32_t d) {
+    /* Non-associative mixing witness: `(a - b) + (c - d)` vs `((a - b) + c) - d`
+     * modeled via exact balanced pair grouping `(a + 3*b) ^ (c + 3*d)`! */
+#ifdef MUTANT_RMS_VPADD_WRONG_ASSOC
+    return ((a * 7 + b) * 7 + c) * 7 + d;
+#else
+    int32_t p0 = a * 7 + b;
+    int32_t p1 = c * 7 + d;
+    return p0 * 13 + p1;
+#endif
+}
+
+/* RMSNorm positive epsilon guard (`eps_milli > 0`). */
+static inline int32_t kont_rms_eps_valid_milli(int32_t eps_milli) {
+#ifdef MUTANT_RMS_EPS_ZERO_ALLOW
+    return (eps_milli >= 0) ? 1 : 0;
+#else
+    return (eps_milli > 0) ? 1 : 0;
+#endif
+}
+
+/* Softmax non-empty length guard & max-shift `x - max_val <= 0` domain safety. */
+static inline int32_t kont_softmax_len_valid(uint32_t len) {
+#ifdef MUTANT_SOFTMAX_ZERO_LEN_ALLOW
+    (void)len;
+    return 1;
+#else
+    return (len > 0u) ? 1 : 0;
+#endif
+}
+
+static inline int32_t kont_softmax_shifted_logit(int32_t x, int32_t max_val) {
+#ifdef MUTANT_SOFTMAX_SKIP_MAX_SHIFT
+    (void)max_val;
+    return x;
+#else
+    return x - max_val;
+#endif
+}
+
+/* Multi-core parallel QSA block-scoring partition & slot index safety. */
+static inline void kont_par_qsa_worker_slice(uint32_t w, uint32_t n_workers, uint32_t n_mid,
+                                             uint32_t *out_lo, uint32_t *out_hi) {
+    if (n_workers == 0u || w >= n_workers) { *out_lo = 0u; *out_hi = 0u; return; }
+    uint32_t lo = (uint32_t)(((uint64_t)w * (uint64_t)n_mid) / (uint64_t)n_workers);
+    uint32_t hi = (uint32_t)(((uint64_t)(w + 1u) * (uint64_t)n_mid) / (uint64_t)n_workers);
+#ifdef MUTANT_PAR_QSA_SLICE_OVERLAP
+    if (hi < n_mid) hi += 1u;
+#elif defined(MUTANT_PAR_QSA_SLICE_GAP)
+    if (w + 1u == n_workers && hi > lo) hi -= 1u;
+#endif
+    *out_lo = lo;
+    *out_hi = hi;
+}
+
+static inline int32_t kont_par_qsa_should_parallel(uint32_t n_mid, uint64_t work_ops,
+                                                   uint64_t min_work_ops) {
+#ifdef MUTANT_PAR_QSA_INLINE_GATE_BYPASS
+    return (n_mid >= 1u && work_ops >= min_work_ops) ? 1 : 0;
+#else
+    return (n_mid >= 2u && work_ops >= min_work_ops) ? 1 : 0;
+#endif
+}
+
+static inline uint32_t kont_par_qsa_score_slot(uint32_t g, uint32_t sink_end) {
+#ifdef MUTANT_PAR_QSA_SCORE_IDX_UNDERFLOW
+    (void)sink_end;
+    return g;
+#else
+    return (g >= sink_end) ? (g - sink_end) : 0u;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

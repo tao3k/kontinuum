@@ -18,7 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if !defined(KONT_FORCE_SCALAR_SIMD) && (defined(__aarch64__) || defined(_M_ARM64))
+#if !defined(KONT_FORCE_SCALAR_SIMD) && !defined(KONT_CPU_FORCE_SCALAR) && \
+    (defined(__aarch64__) || defined(_M_ARM64))
 #define KONT_ACT_HAS_NEON 1
 #include <arm_neon.h>
 #endif
@@ -181,6 +182,87 @@ static inline void kont_neon_scale_inplace_f32(float *x, size_t n, float scale) 
     for (; i < n; ++i) x[i] *= scale;
 }
 
+/* 16-wide NEON max-shifted Estrin attention softmax (`n > 0` guarded).
+ * Guarantees `x[i] - max_v <= 0.0f` before `kont_neon_expf_neg_f32x4` and
+ * exact batch-invariant per-row reduction across batch size and slot index. */
+static inline void kont_neon_softmax_inplace_f32(float *x, uint32_t n) {
+    if (!x || n == 0u) return;
+    float max_v = x[0];
+    uint32_t i = 0u;
+    if (n >= 16u) {
+        float32x4_t m0 = vld1q_f32(x +  0u), m1 = vld1q_f32(x +  4u);
+        float32x4_t m2 = vld1q_f32(x +  8u), m3 = vld1q_f32(x + 12u);
+        for (i = 16u; i + 16u <= n; i += 16u) {
+            m0 = vmaxq_f32(m0, vld1q_f32(x + i +  0u));
+            m1 = vmaxq_f32(m1, vld1q_f32(x + i +  4u));
+            m2 = vmaxq_f32(m2, vld1q_f32(x + i +  8u));
+            m3 = vmaxq_f32(m3, vld1q_f32(x + i + 12u));
+        }
+        max_v = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
+        for (; i < n; ++i) {
+            if (x[i] > max_v) max_v = x[i];
+        }
+    } else {
+        for (i = 1u; i < n; ++i) {
+            if (x[i] > max_v) max_v = x[i];
+        }
+    }
+
+    const float32x4_t vmax = vdupq_n_f32(max_v);
+    float32x4_t s0 = vdupq_n_f32(0.0f), s1 = s0, s2 = s0, s3 = s0;
+    i = 0u;
+    for (; i + 16u <= n; i += 16u) {
+        float32x4_t e0 = kont_neon_expf_neg_f32x4(vsubq_f32(vld1q_f32(x + i +  0u), vmax));
+        float32x4_t e1 = kont_neon_expf_neg_f32x4(vsubq_f32(vld1q_f32(x + i +  4u), vmax));
+        float32x4_t e2 = kont_neon_expf_neg_f32x4(vsubq_f32(vld1q_f32(x + i +  8u), vmax));
+        float32x4_t e3 = kont_neon_expf_neg_f32x4(vsubq_f32(vld1q_f32(x + i + 12u), vmax));
+        vst1q_f32(x + i +  0u, e0); s0 = vaddq_f32(s0, e0);
+        vst1q_f32(x + i +  4u, e1); s1 = vaddq_f32(s1, e1);
+        vst1q_f32(x + i +  8u, e2); s2 = vaddq_f32(s2, e2);
+        vst1q_f32(x + i + 12u, e3); s3 = vaddq_f32(s3, e3);
+    }
+    for (; i + 4u <= n; i += 4u) {
+        float32x4_t e0 = kont_neon_expf_neg_f32x4(vsubq_f32(vld1q_f32(x + i), vmax));
+        vst1q_f32(x + i, e0);
+        s0 = vaddq_f32(s0, e0);
+    }
+    float sum_exp = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3)));
+    if (i < n) {
+        float tx[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        uint32_t rem = n - i;
+        for (uint32_t k = 0u; k < rem; ++k) tx[k] = x[i + k] - max_v;
+        float out[4];
+        vst1q_f32(out, kont_neon_expf_neg_f32x4(vld1q_f32(tx)));
+        for (uint32_t k = 0u; k < rem; ++k) {
+            x[i + k] = out[k];
+            sum_exp += out[k];
+        }
+    }
+    kont_neon_scale_inplace_f32(x, (size_t)n, 1.0f / sum_exp);
+}
+
 #endif /* KONT_ACT_HAS_NEON */
+
+static inline void kont_softmax_inplace_f32(float *x, uint32_t n) {
+    if (!x || n == 0u) return;
+#if defined(KONT_ACT_HAS_NEON)
+    kont_neon_softmax_inplace_f32(x, n);
+#else
+    float max_v = x[0];
+    for (uint32_t i = 1u; i < n; ++i) {
+        if (x[i] > max_v) max_v = x[i];
+    }
+    float sum_exp = 0.0f;
+    for (uint32_t i = 0u; i < n; ++i) {
+        float e = expf(x[i] - max_v);
+        x[i] = e;
+        sum_exp += e;
+    }
+    float inv_sum = 1.0f / sum_exp;
+    for (uint32_t i = 0u; i < n; ++i) {
+        x[i] *= inv_sum;
+    }
+#endif
+}
 
 #endif /* KONT_ACTIVATION_NEON_H */

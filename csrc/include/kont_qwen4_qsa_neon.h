@@ -134,4 +134,25 @@ static inline void kont_qwen4_hc_post_inject_fast(float *h_4H, const float *y_H,
 #endif
 }
 
+typedef struct {
+    const float *q_idx_HxD;
+    const float *k_bars_GxD;
+    float       *scores_mid;
+    uint32_t     sink_end;
+    uint32_t     n_q_heads;
+    uint32_t     D;
+    float        inv_sd;
+} kont_qwen4_qsa_par_ctx_t;
+
+static inline void kont_qwen4_qsa_score_range(const kont_qwen4_qsa_par_ctx_t *ctx,
+                                              uint32_t task_lo, uint32_t task_hi) {
+    const size_t Ds = (size_t)ctx->D;
+    for (uint32_t idx = task_lo; idx < task_hi; ++idx) {
+        const uint32_t g = ctx->sink_end + idx;
+        const float *kg = ctx->k_bars_GxD + (size_t)g * Ds;
+        ctx->scores_mid[idx] =
+            kont_qwen4_qsa_score_block_fast(ctx->q_idx_HxD, kg, ctx->n_q_heads, ctx->D) * ctx->inv_sd;
+    }
+}
+
 #endif /* KONT_QWEN4_QSA_NEON_H */

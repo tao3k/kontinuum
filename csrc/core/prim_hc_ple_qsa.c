@@ -12,6 +12,8 @@
 #define _DEFAULT_SOURCE 1
 #endif
 
+#include "kont_hotpath_kernels.h"
+#include "kont_internal.h"
 #include "kont_qwen4_moe.h"
 #include "kont_qwen4_qsa_neon.h"
 #include <math.h>
@@ -476,6 +478,12 @@ static int qsa_cmp_u32_asc(const void *a, const void *b) {
     return (va > vb) - (va < vb);
 }
 
+static void qsa_score_pool_task(void *arg, uint32_t worker_id,
+                                uint32_t task_lo, uint32_t task_hi) {
+    (void)worker_id;
+    kont_qwen4_qsa_score_range((const kont_qwen4_qsa_par_ctx_t *)arg, task_lo, task_hi);
+}
+
 static inline uint32_t qsa_emit_blk(uint32_t g, uint32_t valid_len,
                                     uint32_t *out, uint32_t out_n, uint32_t max_out) {
     const uint32_t base = g * KONT_QWEN4_QSA_COMPRESS_RATIO;
@@ -529,11 +537,35 @@ uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD, const float *k_bars
                 uint32_t   *sel  = (topk_k > 512u) ? (uint32_t *)malloc((size_t)topk_k * sizeof(*sel))    : stack_s;
                 if (!heap || !sel) { if (topk_k > 512u) { free(heap); free(sel); } return 0u; }
                 const float inv_sd = 1.0f / sqrtf((float)D);
+                const uint32_t n_mid = local_start - sink_end;
+                const uint64_t work_ops = (uint64_t)n_mid * (uint64_t)n_q_heads * (uint64_t)D;
                 uint32_t hsz = 0u;
-                for (uint32_t g = sink_end; g < local_start; ++g) {
-                    const float *kg = k_bars_GxD + (size_t)g * (size_t)D;
-                    const float sc = kont_qwen4_qsa_score_block_fast(q_idx_HxD, kg, n_q_heads, D);
-                    qsa_heap_push(heap, &hsz, topk_k, (qsa_cand_t){ sc * inv_sd, g });
+                if (kont_par_qsa_should_parallel(n_mid, work_ops, 1048576ULL)) {
+                    float stack_sc[4096];
+                    float *scores = (n_mid > 4096u) ? (float *)malloc((size_t)n_mid * sizeof(float)) : stack_sc;
+                    if (scores) {
+                        kont_qwen4_qsa_par_ctx_t qctx = {
+                            q_idx_HxD, k_bars_GxD, scores, sink_end, n_q_heads, D, inv_sd
+                        };
+                        kont_cpu_pool_parallel_for_tasks_ex(qsa_score_pool_task, &qctx,
+                                                            n_mid, work_ops, 1048576ULL, 0u, 0);
+                        for (uint32_t idx = 0u; idx < n_mid; ++idx) {
+                            qsa_heap_push(heap, &hsz, topk_k, (qsa_cand_t){ scores[idx], sink_end + idx });
+                        }
+                        if (n_mid > 4096u) free(scores);
+                    } else {
+                        for (uint32_t g = sink_end; g < local_start; ++g) {
+                            const float *kg = k_bars_GxD + (size_t)g * (size_t)D;
+                            const float sc = kont_qwen4_qsa_score_block_fast(q_idx_HxD, kg, n_q_heads, D);
+                            qsa_heap_push(heap, &hsz, topk_k, (qsa_cand_t){ sc * inv_sd, g });
+                        }
+                    }
+                } else {
+                    for (uint32_t g = sink_end; g < local_start; ++g) {
+                        const float *kg = k_bars_GxD + (size_t)g * (size_t)D;
+                        const float sc = kont_qwen4_qsa_score_block_fast(q_idx_HxD, kg, n_q_heads, D);
+                        qsa_heap_push(heap, &hsz, topk_k, (qsa_cand_t){ sc * inv_sd, g });
+                    }
                 }
                 for (uint32_t i = 0u; i < hsz; ++i) sel[i] = heap[i].idx;
                 qsort(sel, (size_t)hsz, sizeof(uint32_t), qsa_cmp_u32_asc);
