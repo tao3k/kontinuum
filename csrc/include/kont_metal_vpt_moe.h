@@ -1,0 +1,69 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Plane-3 Metal 3 Single-Pass Multi-Strata GPU VPT MoE Actuator Header (`REQ-EMMU-29`).
+ *
+ * Pure C11/ObjC-compatible interface:
+ *   - ZERO Scheme/Gambit runtime headers or callbacks.
+ *   - ZERO env-var overrides or hardcoded model names.
+ *   - Dispatches heterogeneous MoE experts spanning ANY `N >= 1` open strata
+ *     via Metal 3 64-bit hardware `gpuAddress` PTE lookup in one command buffer.
+ */
+
+#ifndef KONT_METAL_VPT_MOE_H
+#define KONT_METAL_VPT_MOE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "kont_emmu_gpu_vpt.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    KONT_METAL_VPT_ACT_SILU  = 0u,
+    KONT_METAL_VPT_ACT_GEGLU = 1u
+} kont_metal_vpt_act_t;
+
+typedef struct kont_metal_vpt_moe_ctx kont_metal_vpt_moe_ctx_t;
+
+/* Bind an existing `kont_emmu_gpu_vpt_t` to Apple Silicon Metal 3 hardware:
+ * wraps every VPT bank zero-copy via `newBufferWithBytesNoCopy:` and compiles
+ * the Metal 3 (`MTLLanguageVersion3_0`) single-pass VPT Q4_0 MoE kernels. */
+int kont_metal_vpt_moe_create(void *mtl_device_opaque,
+                              kont_emmu_gpu_vpt_t *vpt,
+                              uint32_t bank_count,
+                              kont_metal_vpt_moe_ctx_t **out_ctx);
+
+void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx);
+
+/* Execute a single-pass multi-strata Q4_0 routed MoE wave on Metal 3 GPU:
+ *   - `X_in`: `[B, H]` FP32 input activations (MTLBuffer opaque)
+ *   - `expert_ids`: `[B * K]` uint32 routed expert ids (MTLBuffer opaque)
+ *   - `expert_weights`: `[B * K]` FP32 router weights (MTLBuffer opaque)
+ *   - `Y_out`: `[B, H]` FP32 output activations (MTLBuffer opaque)
+ * All `N` active strata are declared resident via ONE `useResources:` call;
+ * every `(b, k)` resolves its weights from `vpt_active_bank[layer * E + e]`
+ * regardless of which physical stratum hosts that expert. */
+int kont_metal_vpt_moe_dispatch_q4_0(kont_metal_vpt_moe_ctx_t *ctx,
+                                     void *mtl_command_queue_opaque,
+                                     uint32_t layer_idx,
+                                     uint32_t batch_tokens,
+                                     uint32_t top_k,
+                                     uint32_t hidden_dim,
+                                     uint32_t ffn_dim,
+                                     uint32_t act_kind,
+                                     void *buf_x_opaque,
+                                     void *buf_expert_ids_opaque,
+                                     void *buf_expert_weights_opaque,
+                                     void *buf_mid_opaque,
+                                     void *buf_y_opaque,
+                                     uint64_t gpu_dispatch_epoch,
+                                     double *out_gpu_ms);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_METAL_VPT_MOE_H */

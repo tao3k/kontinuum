@@ -40,7 +40,8 @@
         validate-plane2-command!
         make-composable-residency-driver
         make-composed-residency-stage
-        make-ephemeral-promotion-stage)
+        make-ephemeral-promotion-stage
+        make-vpt-migration-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -211,7 +212,12 @@
       attach-fn: #f
       prefetch-sketch-fn: #f
       drain-async-fn: #f
-      stat-field-fn: #f))
+      stat-field-fn: #f
+      ;; Plane-3 GPU Expert Virtual Page Table bindings (`REQ-EMMU-28..29`):
+      vpt-register-stratum-fn: #f
+      vpt-stage-pte-fn: #f
+      vpt-publish-bank-fn: #f
+      vpt-retire-stratum-fn: #f))
 
 (def ComposableResidencyDriverProto.
   (.o (:: @ [])
@@ -322,3 +328,45 @@
                   (if (>= h min-hits)
                     (lp (cdr cs) (cons (cons l e) acc))
                     (lp (cdr cs) acc)))))))))
+
+;; Plane-2 Open-Strata GPU VPT Migration Stage (`REQ-EMMU-28..29`):
+;; Orchestrates live O(1) cross-strata PTE staging, QSBR-fenced bank flip, and
+;; optional drained-stratum retirement solely through `ActuatorPortProto.` (IoC).
+(def (make-vpt-migration-stage mesh-obj port-obj
+                               vpt-ref: (vpt-handle #f)
+                               target-stratum-id: (dst-sid +stratum-native-zero-copy+)
+                               trigger-every: (every-n 4))
+  (.o name: 'gpu-vpt-migration-stage
+      trigger-every: every-n
+      strata-mesh: mesh-obj
+      actuator-port: port-obj
+      vpt-ref: vpt-handle
+      target-stratum-id: dst-sid
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .migrate-batch!:
+        (lambda (migrations gpu-safe-epoch)
+          ;; Each migration entry is `(list layer expert pte-desc)`.
+          (let ((cmd (make-plane2-residency-cmd mesh-obj dst-sid 2))
+                (stage-fn (.@ port-obj vpt-stage-pte-fn))
+                (pub-fn   (.@ port-obj vpt-publish-bank-fn)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (let lp ((ms migrations) (staged 0))
+              (if (null? ms)
+                (let ((active-bank
+                        (if (and (> staged 0) (procedure? pub-fn))
+                          (pub-fn vpt-handle cmd gpu-safe-epoch)
+                          0)))
+                  (hash ("staged_ptes" staged)
+                        ("active_bank" active-bank)
+                        ("target_stratum_id" dst-sid)
+                        ("contract_verified" #t)))
+                (let* ((m (car ms))
+                       (l (car m))
+                       (e (cadr m))
+                       (pte (caddr m))
+                       (ok (if (procedure? stage-fn)
+                             (= (stage-fn vpt-handle cmd l e pte gpu-safe-epoch) 0)
+                             #t)))
+                  (lp (cdr ms) (if ok (+ staged 1) staged)))))))))

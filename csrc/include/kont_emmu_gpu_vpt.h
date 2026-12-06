@@ -1,0 +1,213 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Plane-3 Open-Strata Metal 3 GPU Expert Virtual Page Table (`REQ-EMMU-28..29`).
+ *
+ * Pure C11 Plane-3 Actuator Header:
+ *   - ZERO Scheme/Gambit runtime headers or callbacks.
+ *   - ZERO env-var overrides or hardcoded model names.
+ *   - ZERO closed-cardinality stratum limits (open composable `cap_strata >= 1`).
+ *   - Single-source inline safety predicates shared identically with CBMC harness.
+ */
+
+#ifndef KONT_EMMU_GPU_VPT_H
+#define KONT_EMMU_GPU_VPT_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "kont_residency_contract.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KONT_GPU_VPT_PTE_VALID_BIT   (1u << 24)
+#define KONT_GPU_VPT_MAX_STRATA      64u
+#define KONT_GPU_VPT_MIN_BANKS       2u
+#define KONT_GPU_VPT_MAX_BANKS       4u
+
+/* Cache-line aligned 64-byte GPU Expert Virtual Page Table Entry.
+ * Exact binary layout matches Metal 3 MSL `struct kont_gpu_expert_pte_t`. */
+typedef struct __attribute__((aligned(64))) {
+    uint64_t gate_gpu_va;
+    uint64_t up_gpu_va;
+    uint64_t down_gpu_va;
+    uint32_t gate_bytes;
+    uint32_t up_bytes;
+    uint32_t down_bytes;
+    uint32_t stratum_id;
+    uint32_t dtype_flags;
+    uint32_t generation;
+    uint32_t _pad[4];
+} kont_gpu_expert_pte_t;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(kont_gpu_expert_pte_t) == 64u, "kont_gpu_expert_pte_t must be 64 bytes");
+#endif
+
+typedef struct {
+    uint64_t base_gpu_va;
+    uint64_t byte_len;
+    uint64_t retire_epoch;
+    void    *host_base_ptr;
+    void    *metal_buf_opaque;
+    uint32_t active;
+    uint32_t refcount;
+    uint32_t stratum_kind;
+    uint32_t flags;
+} kont_gpu_stratum_desc_t;
+
+typedef struct {
+    uint64_t total_pte_updates;
+    uint64_t total_bank_flips;
+    uint64_t total_stratum_registrations;
+    uint64_t total_stratum_retirements;
+    uint64_t rejected_bounds_errors;
+    uint64_t rejected_qsbr_busy;
+    uint32_t active_bank;
+    uint32_t active_strata_count;
+    uint32_t n_layers;
+    uint32_t n_experts;
+} kont_gpu_vpt_stats_t;
+
+typedef struct kont_emmu_gpu_vpt kont_emmu_gpu_vpt_t;
+
+/* -------------------------------------------------------------------------
+ * Single-Source Formal Safety Predicates (Production C11 == CBMC Harness)
+ * ------------------------------------------------------------------------- */
+
+/* Verify `[slice_va, slice_va + slice_bytes)` lies strictly inside an active
+ * stratum span `[base_va, base_va + byte_len)` with zero 64-bit overflow. */
+static inline int kont_gpu_vpt_span_contains(uint64_t base_va,
+                                             uint64_t byte_len,
+                                             uint32_t active,
+                                             uint64_t slice_va,
+                                             uint32_t slice_bytes) {
+    if (active == 0u || byte_len == 0u || slice_bytes == 0u) return 0;
+    if (base_va > UINT64_MAX - byte_len) return 0;
+    if (slice_va < base_va) return 0;
+    uint64_t sb = (uint64_t)slice_bytes;
+    if (slice_va > UINT64_MAX - sb) return 0;
+    uint64_t stratum_end = base_va + byte_len;
+    uint64_t slice_end = slice_va + sb;
+    return (slice_end <= stratum_end) ? 1 : 0;
+}
+
+/* Verify all three tensors `(gate, up, down)` of a candidate PTE reside inside
+ * the referenced active stratum. */
+static inline int kont_gpu_vpt_pte_valid(const kont_gpu_expert_pte_t *pte,
+                                         const kont_gpu_stratum_desc_t *strata,
+                                         uint32_t cap_strata) {
+    if (!pte || !strata || cap_strata == 0u) return 0;
+    if (pte->stratum_id >= cap_strata) return 0;
+    const kont_gpu_stratum_desc_t *s = &strata[pte->stratum_id];
+    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+                                    pte->gate_gpu_va, pte->gate_bytes)) return 0;
+    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+                                    pte->up_gpu_va, pte->up_bytes)) return 0;
+    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+                                    pte->down_gpu_va, pte->down_bytes)) return 0;
+    return 1;
+}
+
+/* Verify staging bank mutation does NOT touch the active bank and respects
+ * the GPU QSBR completion epoch for the target staging bank. */
+static inline int kont_gpu_vpt_bank_mutable(uint32_t active_bank,
+                                            uint32_t staging_bank,
+                                            uint32_t bank_count,
+                                            uint64_t staging_in_flight_epoch,
+                                            uint64_t gpu_safe_epoch) {
+    if (bank_count < KONT_GPU_VPT_MIN_BANKS || bank_count > KONT_GPU_VPT_MAX_BANKS) return 0;
+    if (active_bank >= bank_count || staging_bank >= bank_count) return 0;
+    if (staging_bank == active_bank) return 0;
+    if (staging_in_flight_epoch > gpu_safe_epoch) return 0;
+    return 1;
+}
+
+/* Verify a stratum can be safely retired: zero live references across ALL VPT
+ * banks AND retire_epoch <= gpu_safe_epoch. */
+static inline int kont_gpu_vpt_stratum_retirable(uint32_t total_bank_refs,
+                                                 uint64_t retire_epoch,
+                                                 uint64_t gpu_safe_epoch) {
+    return (total_bank_refs == 0u && retire_epoch <= gpu_safe_epoch) ? 1 : 0;
+}
+
+/* Overflow-safe `(layer, expert)` flat PTE index. */
+static inline int kont_gpu_vpt_index(uint32_t layer,
+                                     uint32_t expert,
+                                     uint32_t n_layers,
+                                     uint32_t n_experts,
+                                     uint64_t *out_idx) {
+    if (!out_idx || layer >= n_layers || expert >= n_experts) return 0;
+    *out_idx = (uint64_t)layer * (uint64_t)n_experts + (uint64_t)expert;
+    return 1;
+}
+
+/* -------------------------------------------------------------------------
+ * Plane-3 Actuator Lifecycle & Atomic Bank-Flip API
+ * ------------------------------------------------------------------------- */
+
+int kont_emmu_gpu_vpt_create(const kont_residency_cmd_t *cmd,
+                             uint32_t n_layers,
+                             uint32_t n_experts,
+                             uint32_t cap_strata,
+                             uint32_t bank_count,
+                             uint64_t os_page_bytes,
+                             kont_emmu_gpu_vpt_t **out_vpt);
+
+void kont_emmu_gpu_vpt_destroy(kont_emmu_gpu_vpt_t *vpt);
+
+int kont_emmu_gpu_vpt_register_stratum(kont_emmu_gpu_vpt_t *vpt,
+                                       const kont_residency_cmd_t *cmd,
+                                       uint32_t stratum_id,
+                                       uint64_t base_gpu_va,
+                                       uint64_t byte_len,
+                                       void *host_base_ptr,
+                                       void *metal_buf_opaque,
+                                       uint32_t stratum_kind,
+                                       uint32_t flags);
+
+int kont_emmu_gpu_vpt_stage_pte(kont_emmu_gpu_vpt_t *vpt,
+                                const kont_residency_cmd_t *cmd,
+                                uint32_t layer,
+                                uint32_t expert,
+                                const kont_gpu_expert_pte_t *pte,
+                                uint64_t gpu_safe_epoch);
+
+int kont_emmu_gpu_vpt_publish_bank(kont_emmu_gpu_vpt_t *vpt,
+                                   const kont_residency_cmd_t *cmd,
+                                   uint64_t gpu_safe_epoch,
+                                   uint32_t *out_active_bank);
+
+int kont_emmu_gpu_vpt_mark_bank_in_flight(kont_emmu_gpu_vpt_t *vpt,
+                                          uint32_t bank_idx,
+                                          uint64_t gpu_dispatch_epoch);
+
+int kont_emmu_gpu_vpt_retire_stratum(kont_emmu_gpu_vpt_t *vpt,
+                                     const kont_residency_cmd_t *cmd,
+                                     uint32_t stratum_id,
+                                     uint64_t gpu_safe_epoch);
+
+int kont_emmu_gpu_vpt_bank_backing(const kont_emmu_gpu_vpt_t *vpt,
+                                   uint32_t bank_idx,
+                                   void **out_base_ptr,
+                                   size_t *out_aligned_bytes);
+
+int kont_emmu_gpu_vpt_active_bank(const kont_emmu_gpu_vpt_t *vpt,
+                                  uint32_t *out_bank_idx,
+                                  const kont_gpu_expert_pte_t **out_ptes,
+                                  size_t *out_aligned_bytes);
+
+int kont_emmu_gpu_vpt_collect_active_strata(const kont_emmu_gpu_vpt_t *vpt,
+                                            void **out_metal_bufs,
+                                            uint32_t cap_out,
+                                            uint32_t *out_count);
+
+int kont_emmu_gpu_vpt_get_stats(const kont_emmu_gpu_vpt_t *vpt,
+                                kont_gpu_vpt_stats_t *out_stats);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_EMMU_GPU_VPT_H */

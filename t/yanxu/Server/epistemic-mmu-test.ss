@@ -750,18 +750,33 @@
             "csrc/include/kont_emmu_q2_codec.h"
             "csrc/core/emmu_q2_codec.c"
             "csrc/include/kont_emmu_ephemeral_arena.h"
-            "csrc/core/emmu_ephemeral_arena.c"))
+            "csrc/core/emmu_ephemeral_arena.c"
+            "csrc/include/kont_emmu_gpu_vpt.h"
+            "csrc/core/emmu_gpu_vpt.c"
+            "csrc/include/kont_metal_vpt_moe.h"
+            "csrc/backends/metal/metal_vpt_q4_moe.m"))
         ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages
         (let* ((called 0)
-               (port (.mix (.o attach-fn: (lambda (m p rc aw ld) (set! called (+ called 1)) 0))
+               (staged-vpt 0)
+               (flipped-bank 0)
+               (port (.mix (.o attach-fn: (lambda (m p rc aw ld) (set! called (+ called 1)) 0)
+                               vpt-stage-pte-fn: (lambda (v c l e p ep) (set! staged-vpt (+ staged-vpt 1)) 0)
+                               vpt-publish-bank-fn: (lambda (v c ep) (set! flipped-bank (+ flipped-bank 1)) flipped-bank))
                            ActuatorPortProto.))
                (drv  (make-composable-residency-driver 'mock-model port strata-mesh: m4))
                (st   (make-composed-residency-stage m4 trigger-every: 1))
                (pst  (make-ephemeral-promotion-stage m4 min-burst-hits: 4 trigger-every: 4))
+               (vst  (make-vpt-migration-stage m4 port vpt-ref: 'mock-vpt target-stratum-id: 1 trigger-every: 2))
                (res  (.call st .run! #f 1))
-               (prom (.call pst .decide-promotions '((0 9 7) (1 12 2) (2 15 5)))))
+               (prom (.call pst .decide-promotions '((0 9 7) (1 12 2) (2 15 5))))
+               (vres (.call vst .migrate-batch! '((0 9 pte0) (2 15 pte1)) 42)))
           (check (.call drv .attach-kexb1! "/tmp/mock.kexb1") => #t)
           (check called => 1)
           (check (hash-get res "contract_verified") => #t)
           (check (hash-get res "open_strata_count") => 4)
-          (check prom => '((0 . 9) (2 . 15))))))))
+          (check prom => '((0 . 9) (2 . 15)))
+          (check staged-vpt => 2)
+          (check flipped-bank => 1)
+          (check (hash-get vres "staged_ptes") => 2)
+          (check (hash-get vres "active_bank") => 1)
+          (check (hash-get vres "contract_verified") => #t)))))))

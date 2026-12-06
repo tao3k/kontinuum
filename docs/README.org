@@ -73,6 +73,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-metal-window-codec.org][EMMU — Windowed Zero-Copy Metal mmap Pool & ARM64 NEON Dual-Tier Cold-Expert Codec]] (=KontinuumEmmuMetalWindowCodec=, =REQ-EMMU-21..22=)
 - [[file:designs/composable-residency-mesh-boundary.org][SRS & Design — Plane-2 / Plane-3 Boundary Contract, Open Composable Residency Mesh & Multi-Shard GGUF->KEXB1 Pipeline]] (=KontinuumComposableResidencyMesh=, =REQ-EMMU-23..25=)
 - [[file:designs/epistemic-mmu-ephemeral-wave-mesh.org][SRS & Design — OS-Page-Aligned QSBR Ephemeral Re-Expansion Arena & Lock-Free Speculative Wave Coalescer]] (=KontinuumEmmuEphemeralWaveMesh=, =REQ-EMMU-26..27=)
+- [[file:designs/epistemic-mmu-gpu-vpt-mesh.org][SRS & Design — Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch]] (=KontinuumEmmuGpuVptMesh=, =REQ-EMMU-28..29=)
 
 ** Core RFCs (=docs/rfcs/=)
 
