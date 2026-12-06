@@ -180,7 +180,10 @@ static inline int kont_apple_vpt_amx_mesh2d_m64_ok(uint32_t hidden_dim,
 #define KONT_APPLE_VPT_BUCKET_COUNT            5u
 #define KONT_APPLE_VPT_GEMV_MAX_TOKS           4u
 #define KONT_APPLE_VPT_GEMV_SG_PER_TG          4u
-#define KONT_APPLE_VPT_GEMV_TG_ROWS            4u
+#define KONT_APPLE_VPT_GEMV_SUBWARPS_PER_SG    4u
+#define KONT_APPLE_VPT_GEMV_SUBWARP_LANES      8u
+#define KONT_APPLE_VPT_GEMV_BLOCK_WEIGHTS      32u
+#define KONT_APPLE_VPT_GEMV_TG_ROWS            (KONT_APPLE_VPT_GEMV_SG_PER_TG * KONT_APPLE_VPT_GEMV_SUBWARPS_PER_SG)
 #define KONT_APPLE_VPT_GEMV_SRAM_BYTES         64u
 
 static inline uint32_t kont_apple_vpt_bucket_for_count(uint32_t group_count) {
@@ -202,6 +205,20 @@ static inline int kont_apple_vpt_gemv_m4_ok(uint32_t hidden_dim,
     if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_FP16_TILE_K - 1u)) != 0u) return 0;
     if (KONT_APPLE_VPT_GEMV_SRAM_BYTES > KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
     return 1;
+}
+
+/* Sub-warp 8-lane x 1-full-32w-block-per-lane IEEE-754 bit-twiddle streaming GEMV
+ * contract (`REQ-EMMU-40`):
+ *   - 4 SGs x 4 sub-warps/SG = 16 output rows/TG (8 lanes/sub-warp = 256 weights/step).
+ *   - 1x header decode per 32-weight sub-block (4x less header ALU than quarter-block). */
+static inline int kont_apple_vpt_sw8_blk32_ok(uint32_t hidden_dim,
+                                              uint32_t ffn_dim,
+                                              uint32_t subwarp_lanes,
+                                              uint32_t block_weights) {
+    if (subwarp_lanes != KONT_APPLE_VPT_GEMV_SUBWARP_LANES) return 0;
+    if (block_weights != KONT_APPLE_VPT_GEMV_BLOCK_WEIGHTS) return 0;
+    if (subwarp_lanes * block_weights != 256u) return 0;
+    return kont_apple_vpt_gemv_m4_ok(hidden_dim, ffn_dim, KONT_APPLE_VPT_GEMV_SG_PER_TG);
 }
 
 /* Apple Silicon Mach VM telemetry snapshot (`REQ-EMMU-39`). */

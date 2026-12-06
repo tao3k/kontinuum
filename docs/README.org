@@ -79,6 +79,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-apple-fp16-amx-k64.org][SRS & Design — Apple Silicon FP16-Input/FP32-Acc K64 Bank-Skewed AMX & Open Pareto Split-N/Split-M VPT]] (=KontinuumEmmuAppleFp16AmxK64=, =REQ-EMMU-34..35=)
 - [[file:designs/epistemic-mmu-mesh2d-gpu-indirect.org][SRS & Design — Apple Silicon 256-Thread 4M x 2N 2D-Mesh M64xN32 AMX, FP16 Mid & GPU-Resident Indirect Coalescer]] (=KontinuumEmmuMesh2dGpuIndirect=, =REQ-EMMU-36..37=)
 - [[file:designs/epistemic-mmu-bucketed-gemv-rss-guard.org][SRS & Design — 5-Bucket Heterogeneous Indirect GEMV (M1..4) & Active-RSS / Wired-Stratum Residency Circuit-Breaker]] (=KontinuumEmmuBucketedGemvRssGuard=, =REQ-EMMU-38..39=)
+- [[file:designs/epistemic-mmu-sw8-router-async-ring.org][SRS & Design — Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue]] (=KontinuumEmmuSw8RouterAsyncRing=, =REQ-EMMU-40..41=)
 
 ** Core RFCs (=docs/rfcs/=)
 

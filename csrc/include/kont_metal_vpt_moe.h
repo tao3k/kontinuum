@@ -174,6 +174,66 @@ int kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect(kont_metal_vpt_moe_
                                                              uint64_t gpu_dispatch_epoch,
                                                              double *out_gpu_ms);
 
+/* Open N-slot async ring-buffered command queue & fused on-GPU Router-TopK-Softmax
+ * autonomous MoE pipeline (`REQ-EMMU-41`):
+ *   - Eliminates inter-wave `[cb waitUntilCompleted]` bubbles across `N in {2,4,8,16}`
+ *     isolated async slots governed by `kont_emmu_async_ring.h`.
+ *   - `kont_metal_vpt_moe_submit_routed_async` executes Router-TopK-Softmax +
+ *     5-Bucket Coalescer + Heterogeneous SW8-BLK32/AMX MoE + Canonical Reduce
+ *     entirely on GPU inside ONE non-blocking command buffer. */
+typedef struct kont_metal_vpt_moe_async_ring kont_metal_vpt_moe_async_ring_t;
+
+int kont_metal_vpt_moe_async_create(kont_metal_vpt_moe_ctx_t *ctx,
+                                    uint32_t ring_depth,
+                                    kont_metal_vpt_moe_async_ring_t **out_ring);
+
+void kont_metal_vpt_moe_async_destroy(kont_metal_vpt_moe_async_ring_t *ring);
+
+int kont_metal_vpt_moe_submit_bucketed_async(kont_metal_vpt_moe_async_ring_t *ring,
+                                             void *mtl_command_queue_opaque,
+                                             uint32_t layer_start,
+                                             uint32_t layer_count,
+                                             uint32_t batch_tokens,
+                                             uint32_t top_k,
+                                             uint32_t hidden_dim,
+                                             uint32_t ffn_dim,
+                                             uint32_t act_kind,
+                                             uint64_t strata_mask,
+                                             uint32_t hint_gu_dtype,
+                                             uint32_t hint_dn_dtype,
+                                             void *buf_x_ping_opaque,
+                                             void *buf_y_pong_opaque,
+                                             void *buf_ids_all_layers_opaque,
+                                             void *buf_wts_all_layers_opaque,
+                                             void *buf_mid_opaque,
+                                             uint64_t gpu_dispatch_epoch,
+                                             uint64_t *out_ticket_seq);
+
+int kont_metal_vpt_moe_submit_routed_async(kont_metal_vpt_moe_async_ring_t *ring,
+                                           void *mtl_command_queue_opaque,
+                                           uint32_t layer_start,
+                                           uint32_t layer_count,
+                                           uint32_t batch_tokens,
+                                           uint32_t top_k,
+                                           uint32_t hidden_dim,
+                                           uint32_t ffn_dim,
+                                           uint32_t act_kind,
+                                           uint64_t strata_mask,
+                                           uint32_t hint_gu_dtype,
+                                           uint32_t hint_dn_dtype,
+                                           void *buf_w_router_all_opaque,
+                                           void *buf_x_ping_opaque,
+                                           void *buf_y_pong_opaque,
+                                           void *buf_ids_all_layers_opaque,
+                                           void *buf_wts_all_layers_opaque,
+                                           void *buf_mid_opaque,
+                                           uint64_t gpu_dispatch_epoch,
+                                           uint64_t *out_ticket_seq);
+
+int kont_metal_vpt_moe_wait_ticket(kont_metal_vpt_moe_async_ring_t *ring,
+                                   uint64_t ticket_seq,
+                                   double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

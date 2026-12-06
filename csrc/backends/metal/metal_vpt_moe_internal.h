@@ -46,6 +46,7 @@ struct kont_metal_vpt_moe_ctx {
     size_t                       out_bk_cap;
     id<MTLComputePipelineState>  pso_gpu_coalesce;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucketed;
+    id<MTLComputePipelineState>  pso_router_topk_softmax;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
     id<MTLComputePipelineState>  pso_amx_gate_up_m8;

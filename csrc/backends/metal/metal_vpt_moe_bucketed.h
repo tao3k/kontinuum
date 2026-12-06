@@ -37,7 +37,7 @@ int kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect(kont_metal_vpt_moe_
     if (!ctx || !mtl_command_queue_opaque || !buf_x_ping_opaque || !buf_y_pong_opaque ||
         !buf_ids_all_layers_opaque || !buf_wts_all_layers_opaque || !buf_mid_opaque) return -1;
     if (layer_count == 0u || layer_count > KONT_VPT_MAX_PIPE_LAYERS || batch_tokens == 0u || top_k == 0u) return -1;
-    if (!kont_apple_vpt_gemv_m4_ok(hidden_dim, ffn_dim, KONT_APPLE_VPT_GEMV_SG_PER_TG)) return -1;
+    if (!kont_apple_vpt_sw8_blk32_ok(hidden_dim, ffn_dim, KONT_APPLE_VPT_GEMV_SUBWARP_LANES, KONT_APPLE_VPT_GEMV_BLOCK_WEIGHTS)) return -1;
     if (!kont_apple_vpt_amx_mesh2d_m64_ok(hidden_dim, ffn_dim, KONT_APPLE_AMX_MESH2D_SG_COUNT)) return -1;
 
     uint32_t active_bank = 0u;
@@ -88,7 +88,7 @@ int kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect(kont_metal_vpt_moe_
         __unsafe_unretained id<MTLResource> res_list[KONT_GPU_VPT_MAX_STRATA];
         for (uint32_t i = 0u; i < n_strata; ++i) res_list[i] = (__bridge id<MTLResource>)raw_strata[i];
 
-        static const uint32_t kBktRows[KONT_APPLE_VPT_BUCKET_COUNT] = { 4u, 32u, 32u, 16u, 32u };
+        static const uint32_t kBktRows[KONT_APPLE_VPT_BUCKET_COUNT] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, 32u, 16u, 32u };
         static const uint32_t kBktThr[KONT_APPLE_VPT_BUCKET_COUNT]  = { 128u, 128u, 128u, 128u, 256u };
         id<MTLComputePipelineState> pso_gu[KONT_APPLE_VPT_BUCKET_COUNT] = {
             ctx->pso_gemv_fp16_gu_m4[gu_slot],     ctx->pso_amx_fp16_k64_gu_m8[gu_slot],
