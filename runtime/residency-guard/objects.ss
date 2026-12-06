@@ -34,7 +34,9 @@
         evaluate-residency-admission
         admit-model-residency
         release-model-residency
-        update-os-memory-pressure)
+        update-os-memory-pressure
+        classify-os-pressure-from-avail-pct
+        apply-os-pressure-sample)
 
 (def +residency-guard-contract-version+ 1)
 
@@ -251,3 +253,18 @@
     (make-residency-admission-state
       s.platform-kind s.total-ram-mib s.os-reserve-mib s.aux-cap-mib
       s.wired-mib s.active-primaries s.active-aux level)))
+
+;;; Deterministic OS VM pressure classification (`REQ-EMMU-57`):
+;;;   >= 25% available -> 'nominal
+;;;   15..24% available -> 'warn (blocks auxiliary decision models)
+;;;   < 15% available -> 'critical (circuit-breaker open: blocks all new wirings)
+(def (classify-os-pressure-from-avail-pct (avail-pct : :fixnum))
+  => :symbol
+  (cond
+   ((>= avail-pct 25) 'nominal)
+   ((>= avail-pct 15) 'warn)
+   (else 'critical)))
+
+(def (apply-os-pressure-sample st (avail-pct : :fixnum))
+  => residency-admission-state
+  (update-os-memory-pressure st (classify-os-pressure-from-avail-pct avail-pct)))

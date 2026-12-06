@@ -28,6 +28,8 @@
           admit-model-residency: impl.admit-model-residency
           release-model-residency: impl.release-model-residency
           update-os-memory-pressure: impl.update-os-memory-pressure
+          classify-os-pressure-from-avail-pct: impl.classify-os-pressure-from-avail-pct
+          apply-os-pressure-sample: impl.apply-os-pressure-sample
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.

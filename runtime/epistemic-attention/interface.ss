@@ -27,6 +27,7 @@
           make-batched-gdn-spec: impl.make-batched-gdn-spec
           plan-head-role-split: impl.plan-head-role-split
           evaluate-epistemic-epilogue: impl.evaluate-epistemic-epilogue
+          intensional-token-visible?: impl.intensional-token-visible?
           compute-spectral-replay-horizon: impl.compute-spectral-replay-horizon
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
@@ -35,6 +36,7 @@
                           anchor-first-super32: impl.AnchorFirstSuper32Attention.
                           head-role-split: impl.HeadRoleSplitPolicy.
                           epistemic-epilogue: impl.EpistemicEpilogueChannel.
+                          intensional-predicate: impl.IntensionalPredicateAttention.
                           chunked-wy-gdn: impl.ChunkedWyGdnRecurrence.
                           spectral-gdn: impl.SpectralChunkedGdnRecurrence.
                           actuator-port: impl.EpistemicAttentionActuatorPort.

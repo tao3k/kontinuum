@@ -35,6 +35,7 @@
         AnchorFirstSuper32Attention.
         HeadRoleSplitPolicy.
         EpistemicEpilogueChannel.
+        IntensionalPredicateAttention.
         ChunkedWyGdnRecurrence.
         SpectralChunkedGdnRecurrence.
         EpistemicAttentionActuatorPort.
@@ -44,6 +45,7 @@
         make-batched-gdn-spec
         plan-head-role-split
         evaluate-epistemic-epilogue
+        intensional-token-visible?
         compute-spectral-replay-horizon
         make-super32-attention-stage
         make-chunked-gdn-stage)
@@ -396,3 +398,32 @@
      ((>= acc theta-ulp) k)
      ((null? xs) k)
      (else (lp (cdr xs) (+ acc (car xs)) (+ k 1))))))
+
+;;; ATTN-2 Intensional Zero-Mask Predicate Attention (`ADR-0097` §3.2, `REQ-EMMU-57`):
+;;; Replaces O(N^2) materialized attention masks with a 3-instruction O(1) predicate
+;;; over DFS interval ancestry `[dfs-in, dfs-out]` and 2-bit Dusa mutual-exclusion masks.
+(.def (IntensionalPredicateAttention. @ SequenceMixingLayer.)
+  kind: 'attn2-intensional-predicate
+  mask-matrix-bytes: 0
+  dusa-valid-mask: 3
+  supports-ro-speculative?: #t
+  zero-host-sync?: #t
+  .visible?:
+    (lambda (q-dfs-in q-dfs-out q-dusa-mask k-dfs-in k-dfs-out k-dusa-mask)
+      (and (<= q-dfs-in q-dfs-out)
+           (<= k-dfs-in k-dfs-out)
+           (>= q-dusa-mask 0) (<= q-dusa-mask dusa-valid-mask)
+           (>= k-dusa-mask 0) (<= k-dusa-mask dusa-valid-mask)
+           (<= k-dfs-in q-dfs-in)
+           (<= q-dfs-out k-dfs-out)
+           (= (bitwise-and q-dusa-mask k-dusa-mask) 0))))
+
+(def (intensional-token-visible? (q-dfs-in : :fixnum)
+                                 (q-dfs-out : :fixnum)
+                                 (q-dusa-mask : :fixnum)
+                                 (k-dfs-in : :fixnum)
+                                 (k-dfs-out : :fixnum)
+                                 (k-dusa-mask : :fixnum))
+  => :boolean
+  (.call IntensionalPredicateAttention. .visible?
+         q-dfs-in q-dfs-out q-dusa-mask k-dfs-in k-dfs-out k-dusa-mask))

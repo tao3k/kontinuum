@@ -76,6 +76,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_topk_softmax;
     id<MTLComputePipelineState>  pso_router_logits_sw8;
     id<MTLComputePipelineState>  pso_router_logits_amx;
+    id<MTLComputePipelineState>  pso_router_logits_amx_m64_h;
     id<MTLComputePipelineState>  pso_router_topk_logits;
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
@@ -101,6 +102,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_sh_gu_ws128;
     id<MTLComputePipelineState>  pso_sh_dn_ws128;
     id<MTLComputePipelineState>  pso_fused_ffn_reduce;
+    id<MTLComputePipelineState>  pso_fused_reduce_next_rmsnorm_fp16;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
     id<MTLComputePipelineState>  pso_amx_gate_up_m8;

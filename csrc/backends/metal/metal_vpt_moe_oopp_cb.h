@@ -11,6 +11,7 @@
 
 #include "kont_emmu_oopp_pyramid.h"
 #include "kont_emmu_ws256_fwht_lmhead.h"
+#include "kont_emmu_fused_reduce_attn2.h"
 
 typedef struct {
     uint32_t batch_tokens; uint32_t n_q_heads; uint32_t n_kv_heads; uint32_t n_blocks;
@@ -255,6 +256,7 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
         id<MTLBuffer> orig_cur = ctx->buf_oopp_orig_a, orig_nxt = ctx->buf_oopp_orig_b;
         uint32_t prev_B = batch_tokens;
         int has_live_epistemic = 0;
+        int stage1_fused_by_prev = 0;
 
         for (uint32_t li = 0u; li < layer_count; ++li) {
             uint32_t cur_B = l_toks[li];
@@ -295,8 +297,22 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             int use_sh_ws128 = (cur_B >= 25u && (shared_ffn_dim & 31u) == 0u) ? 1 : 0;
             int use_sh_amx   = (!use_sh_ws128 && cur_B > 4u && (shared_ffn_dim & 63u) == 0u) ? 1 : 0;
 
-            /* Stage 0: Disjoint Epistemic Attention (ATTN-1/3/4) OR 4-SG Half-Core GDN */
-            if (has_attn && ((attn_layer_mask >> li) & 1ULL) != 0ULL) {
+            /* Stage 0 + Stage 1 + Stage 2A/2B:
+             * When `kont_gpu_stage0_overlap_ok` holds (Layer l-1 ALREADY computed x_norm/x_norm_h/sh_gate
+             * and Stage-0 buffers are 100% disjoint from FFN Stage-2A/2B), overlap:
+             *   Wave A (CONCURRENT): Stage-0A (GDN-A Gram / GDN-T1 / Disjoint Attn) || Router || Shared GU
+             *   -> 1 barrier ->
+             *   Wave B (CONCURRENT): Stage-0B (GDN-B Sweep) || 1-TG Coalescer || Shared DN
+             *   -> 1 barrier!
+             * Eliminates up to 70 full-chip GPU barriers across 40L and hides GDN/Attn behind FFN! */
+            uint32_t layer_is_attn = (has_attn && ((attn_layer_mask >> li) & 1ULL) != 0ULL) ? 1u : 0u;
+            uint32_t layer_is_gdn  = (!layer_is_attn && has_gdn && ((gdn_layer_mask >> li) & 1ULL) != 0ULL) ? 1u : 0u;
+            uint32_t attn_disjoint = (layer_is_attn && attn_bq != nil && attn_bo != nil) ? 1u : 0u;
+            int overlap_stage0 = kont_gpu_stage0_overlap_ok((uint32_t)stage1_fused_by_prev, layer_is_gdn, layer_is_attn, attn_disjoint);
+            int gdn_defer_sweep = 0;
+
+            /* Dispatch Stage-0A (either sequentially with barrier, or overlapped directly into Wave A!) */
+            if (layer_is_attn) {
                 if (cur_B >= 8u && (attn_desc->flags & 2u) == 0u) {
                     kont_vpt_epistemic_attn_params_t eap = {
                         cur_B, attn_desc->n_q_heads, attn_desc->n_kv_heads, attn_desc->n_blocks,
@@ -329,8 +345,8 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                     [enc dispatchThreadgroups:MTLSizeMake(cur_B, attn_desc->n_q_heads, 1)
                         threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_SUPER32_ATTN_SG_PER_TG * 32u, 1, 1)];
                 }
-                [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
-            } else if (has_gdn && ((gdn_layer_mask >> li) & 1ULL) != 0ULL) {
+                if (!overlap_stage0) [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            } else if (layer_is_gdn) {
                 uint32_t g_ro = (gp.flags & 1u) ? 1u : 0u;
                 if (kont_gpu_gdn_use_t1_fast(gp.chunk_tokens, gp.commit_len, g_ro)) {
                     [enc setComputePipelineState:ctx->pso_gdn_decode_t1];
@@ -339,35 +355,40 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                     [enc setBuffer:gdn_ba offset:0 atIndex:4]; [enc setBuffer:gdn_bb offset:0 atIndex:5];
                     [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
                     [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                    if (!overlap_stage0) [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                 } else {
                     [enc setComputePipelineState:ctx->pso_gdn_wy_gram_amx];
                     [enc setBuffer:gdn_bq offset:0 atIndex:0]; [enc setBuffer:gdn_bk offset:0 atIndex:1];
                     [enc setBuffer:gdn_ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
                     [enc setBytes:&gp length:sizeof(gp) atIndex:4];
                     [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
-
-                    [enc setComputePipelineState:ctx->pso_gdn_wy_sweep_hc];
-                    [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
-                    [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
-                    [enc setBuffer:gdn_bb offset:0 atIndex:4]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:5];
-                    [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
-                    [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, gp.d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
-                        threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
-                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                    if (overlap_stage0) {
+                        gdn_defer_sweep = 1; /* GDN-B Sweep will run CONCURRENTLY in Wave B after the Wave A barrier! */
+                    } else {
+                        [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                        [enc setComputePipelineState:ctx->pso_gdn_wy_sweep_hc];
+                        [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
+                        [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
+                        [enc setBuffer:gdn_bb offset:0 atIndex:4]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:5];
+                        [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+                        [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, gp.d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
+                            threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
+                        [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                    }
                 }
             }
 
-            /* Stage 1: RMSNorm + ShGate -> FP32 x_norm + FP16 x_norm_h */
-            [enc setComputePipelineState:ctx->pso_rmsnorm_shgate_fp16];
-            [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-            [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:3];
-            [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBytes:&fp length:sizeof(fp) atIndex:5];
-            [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            /* Stage 1: RMSNorm + ShGate -> FP32 x_norm + FP16 x_norm_h (SKIPPED when fused into prev Stage 5!) */
+            if (!stage1_fused_by_prev) {
+                [enc setComputePipelineState:ctx->pso_rmsnorm_shgate_fp16];
+                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:3];
+                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBytes:&fp length:sizeof(fp) atIndex:5];
+                [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            }
 
-            /* Stage 2A (CONCURRENT): Router Logits || Shared Expert GU (100% disjoint buffers!) */
+            /* Stage 2A (CONCURRENT Wave A): [Optional Stage-0A] || Router Logits || Shared Expert GU (100% disjoint!) */
             NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
             NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
             NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
@@ -376,6 +397,12 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
                 [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            } else if (kont_gpu_router_m64_fp16_ok(cur_B, st.n_experts, hidden_dim) &&
+                       kont_apple_router_m64_fp16_ok(hidden_dim, 8u)) {
+                [enc setComputePipelineState:ctx->pso_router_logits_amx_m64_h];
+                [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
+                [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 31u) / 32u, (cur_B + 63u) / 64u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
                 [enc setComputePipelineState:ctx->pso_router_logits_amx];
                 [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
@@ -399,7 +426,16 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Stage 2B (CONCURRENT): 1-TG B<=512 Fused DynK-ExFold-Coalescer || Shared Expert DN (fills 15 idle GPU cores!) */
+            /* Stage 2B (CONCURRENT Wave B): [Optional GDN-B Sweep] || 1-TG Coalescer || Shared Expert DN (fills all 16 GPU cores!) */
+            if (gdn_defer_sweep) {
+                [enc setComputePipelineState:ctx->pso_gdn_wy_sweep_hc];
+                [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
+                [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
+                [enc setBuffer:gdn_bb offset:0 atIndex:4]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:5];
+                [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+                [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, gp.d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
+                    threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
+            }
             kont_vpt_fused_b512_coalesce_params_t fbp = {
                 layer_start + li, st.n_experts, cur_B, top_k, k_min, mass_threshold_bps,
                 hidden_dim, sparse_ffn_dim, act_kind, KONT_APPLE_VPT_WS128_M,
@@ -467,13 +503,31 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Stage 5: Fused Residual + Gated Shared Expert + Canonical Sparse Reduce */
-            [enc setComputePipelineState:ctx->pso_fused_ffn_reduce];
-            [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
-            [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:3];
-            [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
-            [enc setBytes:&fp length:sizeof(fp) atIndex:6];
-            [enc dispatchThreads:MTLSizeMake(hidden_dim >> 2u, cur_B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            /* Stage 5: Zero-Barrier Fused Reduce + Next-Layer Stage-1 RMSNorm/FP16/ShGate (when causally safe!) */
+            uint32_t next_mut_in_place = ((li + 1u < layer_count) && has_attn &&
+                                          (((attn_layer_mask >> (li + 1u)) & 1ULL) != 0ULL) &&
+                                          attn_bo == nil) ? 1u : 0u;
+            int can_fuse_next = ((li + 1u < layer_count) &&
+                                 kont_gpu_fused_reduce_rmsnorm_ok(cur_B, l_toks[li + 1u], hidden_dim, top_k, next_mut_in_place)) ? 1 : 0;
+            if (can_fuse_next) {
+                [enc setComputePipelineState:ctx->pso_fused_reduce_next_rmsnorm_fp16];
+                [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
+                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:3];
+                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
+                [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:6];
+                [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:7]; [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:8];
+                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:9]; [enc setBytes:&fp length:sizeof(fp) atIndex:10];
+                [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                stage1_fused_by_prev = 1;
+            } else {
+                [enc setComputePipelineState:ctx->pso_fused_ffn_reduce];
+                [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
+                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:3];
+                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
+                [enc setBytes:&fp length:sizeof(fp) atIndex:6];
+                [enc dispatchThreads:MTLSizeMake(hidden_dim >> 2u, cur_B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                stage1_fused_by_prev = 0;
+            }
             if (li + 1u < layer_count) [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
             (void)cur_pairs;
             id<MTLBuffer> sw = cur_in; cur_in = cur_out; cur_out = sw;

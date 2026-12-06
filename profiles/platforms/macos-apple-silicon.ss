@@ -284,6 +284,8 @@
       (vpt-gdn-gram-amx-f32             hidden 32 32  32 #t #t)
       (vpt-fwht-1bit-attn-d256          hidden 32 32 512 #t #t)
       (vpt-sparse-lm-head-q4            hidden 32 32 512 #t #t)
+      (vpt-fused-reduce-next-rmsnorm    hidden 32 32 512 #t #t)
+      (vpt-router-logits-amx-m64-h      hidden 64 64  64 #f #t)
       (vpt-gpu-coalesce-indirect        hidden  4  4 64 #t #t)
       (vpt-gpu-coalesce-bucketed        hidden  4  4 64 #t #t)
       (vpt-canonical-reduce             hidden  4  4  8 #t #t))))

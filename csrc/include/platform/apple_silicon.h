@@ -406,6 +406,7 @@ typedef struct kont_apple_vm_snapshot {
 #include <mach/mach.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/sysctl.h>
 
 static inline int kont_apple_vm_probe(kont_apple_vm_snapshot_t *out) {
     if (!out) return -1;
@@ -451,6 +452,43 @@ static inline int kont_apple_reclaim_cold_pages(void *addr, size_t byte_len) {
     if (aligned_len == 0u) return -1;
     return madvise((void *)aligned_p, aligned_len, MADV_DONTNEED);
 }
+
+/* Native macOS live VM pressure oracle (`REQ-EMMU-57`, zero `getenv`):
+ * Queries real physical RAM via `sysctl("hw.memsize")` and Mach VM free +
+ * inactive + speculative + purgeable pages via `host_statistics64`.
+ * Returns 0 (`NOMINAL`, >= 25% avail), 1 (`WARN`, 15..24%), or 2 (`CRITICAL`,
+ * < 15% or syscall failure -> fail-closed!). */
+static inline uint32_t kont_apple_query_os_pressure_level(uint64_t *out_total_bytes,
+                                                          uint64_t *out_avail_bytes) {
+    uint64_t memsize = 0ULL;
+    size_t sz = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &sz, NULL, 0u) != 0 || memsize == 0ULL) {
+        if (out_total_bytes) *out_total_bytes = 0ULL;
+        if (out_avail_bytes) *out_avail_bytes = 0ULL;
+        return 2u; /* fail-closed CRITICAL */
+    }
+    vm_size_t page_sz = 16384u;
+    host_page_size(mach_host_self(), &page_sz);
+    vm_statistics64_data_t hvm;
+    mach_msg_type_number_t hcnt = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&hvm, &hcnt) != KERN_SUCCESS) {
+        if (out_total_bytes) *out_total_bytes = memsize;
+        if (out_avail_bytes) *out_avail_bytes = 0ULL;
+        return 2u; /* fail-closed CRITICAL */
+    }
+    uint64_t avail_pages = (uint64_t)hvm.free_count +
+                           (uint64_t)hvm.inactive_count +
+                           (uint64_t)hvm.speculative_count +
+                           (uint64_t)hvm.purgeable_count;
+    uint64_t avail_bytes = avail_pages * (uint64_t)page_sz;
+    if (avail_bytes > memsize) avail_bytes = memsize;
+    if (out_total_bytes) *out_total_bytes = memsize;
+    if (out_avail_bytes) *out_avail_bytes = avail_bytes;
+    uint32_t avail_pct = (uint32_t)((avail_bytes * 100ULL) / memsize);
+    if (avail_pct >= 25u) return 0u;
+    if (avail_pct >= 15u) return 1u;
+    return 2u;
+}
 #endif /* defined(__APPLE__) && !defined(__CPROVER__) */
 
 /* Apple Silicon OOPP-1 Quarter-Core Pyramidal Compactor & 4-SG GDN Delta Solve (`REQ-EMMU-52..53`):
@@ -494,6 +532,36 @@ static inline int kont_apple_vpt_ws256_ok(uint32_t group_cap, uint32_t hidden_di
 
 static inline uint32_t kont_apple_gdn_gram_amx_sram_bytes(void) {
     return (32u * 32u * 4u) * 3u; /* 12,288 B <= 16,384 B */
+}
+
+/* Apple Silicon Zero-Barrier Fused Reduce+Next-RMSNorm & M64 FP16-Input/FP32-Acc
+ * AMX Router (`REQ-EMMU-56`):
+ *   - Fused Reduce+RMSNorm SRAM: tg_red[8]*4 + active_bk[16]*4 + active_w[16]*4 = 160 B <= 16,384 B!
+ *   - M64 x N32 x K64 FP16-Input AMX Router SRAM: (64 + 32) * 72 * 2 = 13,824 B <= 16,384 B (2 TGs/core!),
+ *     in-place FP32 output staging: 64 * 32 * 4 = 8,192 B <= 9,216 B (`x_sh`)! */
+#define KONT_APPLE_ROUTER_M64_THREADS       256u
+#define KONT_APPLE_ROUTER_M64_M             64u
+#define KONT_APPLE_ROUTER_M64_N             32u
+#define KONT_APPLE_ROUTER_M64_K             64u
+#define KONT_APPLE_ROUTER_M64_STRIDE        72u
+#define KONT_APPLE_FUSED_REDUCE_THREADS     256u
+
+static inline uint32_t kont_apple_fused_reduce_rmsnorm_sram_bytes(void) {
+    return (8u * 4u) + (16u * 4u) + (16u * 4u); /* 160 B <= 16,384 B */
+}
+
+static inline uint32_t kont_apple_router_m64_fp16_sram_bytes(void) {
+    return (KONT_APPLE_ROUTER_M64_M + KONT_APPLE_ROUTER_M64_N) *
+           KONT_APPLE_ROUTER_M64_STRIDE * 2u; /* 13,824 B <= 16,384 B */
+}
+
+static inline int kont_apple_router_m64_fp16_ok(uint32_t hidden_dim, uint32_t n_sgs) {
+    if (n_sgs != 8u) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_ROUTER_M64_K - 1u)) != 0u) return 0;
+    if (kont_apple_router_m64_fp16_sram_bytes() > KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    uint32_t x_bytes = KONT_APPLE_ROUTER_M64_M * KONT_APPLE_ROUTER_M64_STRIDE * 2u; /* 9,216 B */
+    uint32_t out_bytes = KONT_APPLE_ROUTER_M64_M * KONT_APPLE_ROUTER_M64_N * 4u;    /* 8,192 B */
+    return (x_bytes >= out_bytes) ? 1 : 0;
 }
 
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
