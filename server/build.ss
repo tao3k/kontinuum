@@ -26,6 +26,7 @@
         "actor-protocol/epistemic-mmu-cst"
         "actor-protocol/epistemic-mmu-policy"
         "actor-protocol/epistemic-mmu-frame"
+        "actor-protocol/epistemic-mmu-coordinator"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"

@@ -24,7 +24,8 @@
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame)
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator)
 
 (export epistemic-mmu-test)
 
@@ -442,4 +443,92 @@
         ;; Zero tenant, invalid role, and overlapping spans MUST fail closed!
         (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 1 '((0 . 10)) 100 0)) => #f)
         (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 9 '((0 . 10)) 100 dom)) => #f)
-        (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 1 '((0 . 50) (40 . 80)) 100 dom)) => #f))))))
+        (check (emmu-frame-valid? (make-emmu-interop-frame sp dr 1 '((0 . 50) (40 . 80)) 100 dom)) => #f)))
+
+    (test-case "REQ-EMMU-12/13: Single-mmap Pack-Store Dedup, DRed Compaction & Unified Coordinator"
+      (let* ((ppath  "/tmp/kont-emmu-pack-test.pack")
+             (dom-a  (emmu-domain-from-kv-scope "tenant:alpha/pack"))
+             (dom-b  (emmu-domain-from-kv-scope "tenant:beta/pack"))
+             (nh     16) (he 256) (ce 32)
+             (sp1    (make-u8vector 32 #x31))
+             (sp2    (make-u8vector 32 #x32))
+             (sp3    (make-u8vector 32 #x33))
+             (dr1    (make-u8vector 32 #x41))
+             (gh     (make-u8vector 16 #x55))
+             (tiers  (make-u8vector nh 4)) ;; SLOW_FP16
+             (h1     (make-f32vector (* nh he) 0.0))
+             (h2     (make-f32vector (* nh he) 0.0))
+             (out-h  (make-f32vector (* nh he) 0.0))
+             (seam   (make-f32vector ce 0.0))
+             (out-s  (make-f32vector ce 0.0)))
+        ;; Initialize 16 heads; branch 2 shares 14 identical heads with branch 1
+        (do ((i 0 (+ i 1))) ((= i (* nh he)))
+          (let ((v (* 0.35 (sin (* 0.05 i)))))
+            (f32vector-set! h1 i v)
+            (f32vector-set! h2 i v)))
+        (do ((i 0 (+ i 1))) ((= i (* 2 he)))
+          (f32vector-set! h2 i (* 0.45 (cos (* 0.07 i)))))
+        (do ((i 0 (+ i 1))) ((= i ce))
+          (f32vector-set! seam i (* 0.2 (+ 1 i))))
+        (when (file-exists? ppath) (delete-file ppath))
+        (let ((coord (emmu-coordinator-create Qwen4MoeModelProfile. 32 ppath 64 256 (* 4 1024 1024) 64 128)))
+          (try
+            (let* ((ps (emmu-coordinator-packstore coord))
+                   (f1 (make-emmu-interop-frame sp1 dr1 +emmu-role-scope-hdr+ '((0 . 64)) 320000 dom-a))
+                   (f2 (make-emmu-interop-frame sp2 dr1 +emmu-role-scope-hdr+ '((0 . 64)) 320000 dom-a))
+                   (fb (make-emmu-interop-frame sp3 dr1 +emmu-role-scope-hdr+ '((0 . 64)) 320000 dom-b))
+                   (r1 (emmu-coordinator-admit-and-checkpoint! coord f1 0 gh #f tiers h1 nh he seam 1024 65000))
+                   (r2 (emmu-coordinator-admit-and-checkpoint! coord f2 1 gh #f tiers h2 nh he seam 1024 65000))
+                   ;; Write-once duplicate live key MUST fail closed
+                   (r1-dup (emmu-coordinator-admit-and-checkpoint! coord f1 2 gh #f tiers h1 nh he seam 1024 65000))
+                   ;; Foreign tenant with identical payload MUST NOT reuse tenant-A blobs (0 dedup hits)
+                   (rb (emmu-coordinator-admit-and-checkpoint! coord fb 3 gh #f tiers h1 nh he seam 1024 65000)))
+              (check (emmu-coord-receipt-admitted? r1) => #t)
+              (check (emmu-coord-receipt-admitted? r2) => #t)
+              ;; Branch 2 deduplicated 14/16 identical heads within tenant A!
+              (check (emmu-pack-stats-dedup-hits (emmu-coord-receipt-pack-stats r2)) => 14)
+              (check (> (emmu-pack-stats-dedup-saved-bytes (emmu-coord-receipt-pack-stats r2)) 0) => #t)
+              (check (emmu-coord-receipt-admitted? r1-dup) => #f)
+              ;; Tenant B had 0 cross-tenant dedup hits
+              (check (emmu-coord-receipt-admitted? rb) => #t)
+              (check (emmu-pack-stats-dedup-hits (emmu-coord-receipt-pack-stats rb)) => 0)
+              ;; Build Super32 blocks and run unified restore-and-prune
+              (let ((s32 (emmu-coordinator-super32 coord))
+                    (q   (make-f32vector 128 0.25))
+                    (hk  (make-f32vector (* 16 128) 0.5))
+                    (ck  (make-f32vector (* 16 128) -0.4)))
+                (do ((b 0 (+ b 1))) ((= b 64))
+                  (emmu-super32-build-block! s32 b (if (= (modulo b 10) 0) hk ck) 16 dom-a 0))
+                (let ((rr (emmu-coordinator-restore-and-prune coord f2 #f #f out-h nh he out-s q 64 4 8 6.79)))
+                  (check (emmu-coord-receipt-admitted? rr) => #t)
+                  (check (emmu-pack-stats-restore-syscalls (emmu-coord-receipt-pack-stats rr)) => 0)
+                  (check (< (abs (- (f32vector-ref out-s 7) (f32vector-ref seam 7))) 1e-6) => #t)
+                  (check (< (abs (- (f32vector-ref out-h (+ (* 5 he) 3))
+                                    (f32vector-ref h2 (+ (* 5 he) 3)))) 1e-3) => #t)
+                  (check (> (emmu-super32-prune-stats-n-pruned (emmu-coord-receipt-prune-stats rr)) 40) => #t))
+                ;; Cross-tenant restore MUST fail closed
+                (let ((f-cross (make-emmu-interop-frame sp1 dr1 +emmu-role-scope-hdr+ '((0 . 64)) 100 dom-b)))
+                  (check (emmu-coord-receipt-admitted?
+                          (emmu-coordinator-restore-and-prune coord f-cross #f #f out-h nh he out-s q 64 4 8 6.79)) => #f))
+                ;; DRed retract sp1 -> restore fails closed; compaction drops tombstone & bumps gen
+                (check (emmu-pack-dred-retract! ps dom-b sp1) => #f) ;; foreign tenant cannot retract
+                (check (emmu-pack-dred-retract! ps dom-a sp1) => #t)
+                (check (emmu-coord-receipt-admitted?
+                        (emmu-coordinator-restore-and-prune coord f1 #f #f out-h nh he out-s q 64 4 8 6.79)) => #f)
+                (let ((cstat (emmu-pack-compact! ps)))
+                  (check (emmu-pack-stats? cstat) => #t)
+                  (check (emmu-pack-stats-generation cstat) => 2)
+                  (check (emmu-pack-stats-live-entries cstat) => 2)
+                  (check (emmu-pack-stats-retracted-entries cstat) => 0))
+                ;; Live sp2 still restores cleanly after compaction!
+                (check (emmu-coord-receipt-admitted?
+                        (emmu-coordinator-restore-and-prune coord f2 #f #f out-h nh he out-s q 64 4 8 6.79)) => #t)
+                ;; Anti-Trap quarantine MUST block coordinator admission fail-closed
+                (emmu-record-coupled-rollback! (emmu-coordinator-arena coord))
+                (emmu-record-coupled-rollback! (emmu-coordinator-arena coord))
+                (check (emmu-coord-receipt-reason
+                        (emmu-coordinator-restore-and-prune coord f2 #f #f out-h nh he out-s q 64 4 8 6.79))
+                       => 'firewall-quarantined)))
+            (finally
+              (emmu-coordinator-close! coord)
+              (when (file-exists? ppath) (delete-file ppath))))))))))
