@@ -263,6 +263,10 @@ orthogonal formal engines:
      13. =per_peer_transition_quota_blocks_single_sybil_flooding=
      14. =two_honest_peers_overcome_per_peer_cap=
      15. =order2_markov_backoff_sound_and_resolves_branching=
+   - [[file:../proofs/lean/ContextualMarkovFederatedBounds.lean][ContextualMarkovFederatedBounds.lean]] (=3/3= Theorems, =-DwarningAsError=true=, total =86/86=):
+     1. =confidence_modulated_alpha_bounded_and_monotone=
+     2. =bounded_tx2_eviction_preserves_size_and_memory_bound=
+     3. =federated_order2_hint_sybil_safe_and_multi_peer_live=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] + modular [[file:../sysml/clause/regime-markov-evolution.sysml][dev/sysml/clause/regime-markov-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -326,7 +330,7 @@ orthogonal formal engines:
   - [[file:../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../runtime/evolution/regime-markov-predictor.ss][runtime/evolution/regime-markov-predictor.ss]] (standalone pure Markov predictor & convex-blend kernel: exact-sum convex lane-weight blend =blend-lane-weights-convex=, closed-loop hit/miss =update-adaptive-prestage-alpha=, bounded exponentially-decaying 2nd-order -> 1st-order backoff Markov table =new-regime-markov-table= resolving branching regime cycles =A->B->C= vs =D->B->E=, and cross-epoch per-=(from, origin)= federated transition Sybil quota blocking single-peer flooding across arbitrary epochs; =RegimeMemoryAgingAndAntiFlap.lean= Theorems 4–15, zero =server/= dependency)
+  - [[file:../runtime/evolution/regime-markov-predictor.ss][runtime/evolution/regime-markov-predictor.ss]] (standalone pure Markov predictor & convex-blend kernel: exact-sum convex lane-weight blend =blend-lane-weights-convex=, closed-loop hit/miss =update-adaptive-prestage-alpha=, confidence-modulated pre-staging =scale-alpha-by-confidence-x100=, bounded exponentially-decaying 2nd-order -> 1st-order backoff Markov table =new-regime-markov-table= with deterministic weakest-row =max-tx2-rows= eviction guaranteeing =O(max_tx2_rows * row_cap)= memory, zero-wire-churn federated 2nd-order conditional hints =prev=>next= with round-robin Anti-Entropy export =markov-next-gossip-hint!= & unified anti-Sybil =markov-seed-federated-hint!=; =RegimeMemoryAgingAndAntiFlap.lean= Theorems 4–15 + =ContextualMarkovFederatedBounds.lean= Theorems 1–3, zero =server/= dependency)
   - [[file:../runtime/evolution/regime-champion-memory.ss][runtime/evolution/regime-champion-memory.ss]] (standalone open contextual regime memory: =classify-workload-regime=, pure-integer neutral-mean utility aging =age-utility-toward-neutral-x100=, re-exports =regime-markov-predictor=, durable evidence-weighted =make-regime-champion-memory= with 2nd-order -> 1st-order backoff Markov proactive pre-staging, zero-actuation shadow probe re-awakening, cross-epoch per-peer Sybil-capped =.seed-federated-transition!=, atomic JSON v4 cross-restart warm-start, rollback self-invalidation, Byzantine quorum negative-evidence suppression, and anti-flapping suppression cooldown; =FederatedConsensusAndAdaptiveCadence.lean= Theorems 13–20 + =RegimeMemoryAgingAndAntiFlap.lean= Theorems 1–15, zero =server/= dependency)
   - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =pick-richest-donor-lane=, full-graph multi-donor water-filling =shift-lane-weight-waterfill= / =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; re-exports =regime-champion-memory=, zero =server/= dependency)
   - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
@@ -471,15 +475,16 @@ orthogonal formal engines:
     cluster immunization with persistent anti-flapping suppression cooldown, plus
     online Markov regime transition prediction & proactive convex-blend pre-staging).
   - [[file:../t/integration/server/shadow-prestage-and-federated-markov-e2e-test.ss][t/integration/server/shadow-prestage-and-federated-markov-e2e-test.ss]]
-    (Phases 47–48 zero-actuation shadow prediction probe breaking the =alpha=0=
+    (Phases 47–49 zero-actuation shadow prediction probe breaking the =alpha=0=
     absorbing deadlock and re-awakening on the first periodic hit, FNV-64
     =predicted_next_regime= tamper quarantine & multi-peer transition-hint
     plurality voting, live 2-node encrypted mTLS Anti-Entropy transferring
-    both regime champions and bounded Markov transition edges under cross-epoch
+    both regime champions and bounded 1st-order & round-robin 2nd-order
+    =prev=>next= conditional Markov transition edges under cross-epoch
     per-peer Sybil quota blocking 1-peer flooding while 2-peer corroboration
-    unlocks zero-shot cold-node pre-staging, branching 2nd-order -> 1st-order
-    Markov backoff disambiguation =A->B->C= vs =D->B->E= with JSON v4 persistence,
-    and Prometheus telemetry exposition).
+    unlocks zero-shot cold-node branching pre-staging, confidence-modulated
+    pre-staging alpha scaling, deterministic =max-tx2-rows= memory-bounded
+    eviction, JSON v4 persistence, and Prometheus telemetry exposition).
 
 ** Decision & Requirements (Org-SDD Binding)
 

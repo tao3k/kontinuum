@@ -36,6 +36,7 @@
         age-utility-toward-neutral-x100
         blend-lane-weights-convex
         update-adaptive-prestage-alpha
+        scale-alpha-by-confidence-x100
         make-regime-champion-memory
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator

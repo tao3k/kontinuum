@@ -139,6 +139,45 @@ package RegimeMarkovEvolution {
              not MarkovPredictorGateSafe(best1, tot1, minObs, minConf))
     }
 
+    // Confidence-modulated pre-staging alpha stays within [0, alpha] & equals alpha at 100% (Phase 49 Thm 1).
+    calc def ConfidenceModulatedAlphaSafe {
+        in curAlpha : Integer;
+        in conf : Integer;
+        in effAlpha : Integer;
+        return : Boolean;
+        curAlpha >= 0 and curAlpha <= 100 and conf >= 0 and conf <= 100 and
+        effAlpha >= 0 and effAlpha <= curAlpha and
+        (if conf == 100 ? effAlpha == curAlpha else true) and
+        (if conf == 0 ? effAlpha == 0 else true)
+    }
+
+    // Bounded tx2 key-space eviction enforces |tx2| <= maxRows and mass <= maxRows * rowCap (Phase 49 Thm 2).
+    calc def BoundedTx2EvictionSafe {
+        in rows : Integer;
+        in maxRows : Integer;
+        in rowCap : Integer;
+        in totalMass : Integer;
+        return : Boolean;
+        maxRows >= 2 and rows >= 0 and rows <= maxRows and
+        totalMass >= 0 and totalMass <= (maxRows * rowCap)
+    }
+
+    // Federated 2nd-order conditional hint (prev=>to) rejects degenerate/self-loops, caps single peer < minObs,
+    // and unlocks on >= 2 distinct honest peers (Phase 49 Thm 3).
+    calc def FederatedOrder2HintSafe {
+        in prevId : Integer;
+        in curId : Integer;
+        in toId : Integer;
+        in seedWeight : Integer;
+        in singlePeerCum : Integer;
+        in minObs : Integer;
+        in twoPeerCombined : Integer;
+        return : Boolean;
+        (if (prevId == 0 or curId == 0 or toId == 0 or prevId == curId or curId == toId) ?
+            seedWeight == 0 else (seedWeight >= 1 and seedWeight <= 2)) and
+        singlePeerCum < minObs and twoPeerCombined >= minObs
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -181,6 +220,17 @@ package RegimeMarkovEvolution {
         // 44. 2nd-order -> 1st-order backoff resolves 50/50 branching cycles & falls back safely (Thm 15)
         Order2MarkovBackoffSafe(3, 3, 3, 6, 3, 75, 2) and
         Order2MarkovBackoffSafe(1, 1, 4, 4, 3, 75, 1) and
-        Order2MarkovBackoffSafe(1, 1, 2, 4, 3, 75, 0)
+        Order2MarkovBackoffSafe(1, 1, 2, 4, 3, 75, 0) and
+        // 45. Confidence-modulated pre-staging alpha bounds & exact 100%/0% endpoints (ContextualMarkov Thm 1)
+        ConfidenceModulatedAlphaSafe(30, 100, 30) and
+        ConfidenceModulatedAlphaSafe(30, 75, 22) and
+        ConfidenceModulatedAlphaSafe(30, 0, 0) and
+        // 46. Bounded tx2 eviction enforces |tx2| <= maxRows & O(maxRows * rowCap) mass (ContextualMarkov Thm 2)
+        BoundedTx2EvictionSafe(64, 64, 32, 1024) and
+        BoundedTx2EvictionSafe(2, 2, 32, 64) and
+        // 47. Federated 2nd-order conditional hint anti-Sybil & 2-peer liveness (ContextualMarkov Thm 3)
+        FederatedOrder2HintSafe(1, 2, 3, 1, 2, 3, 4) and
+        FederatedOrder2HintSafe(2, 2, 3, 0, 2, 3, 4) and
+        FederatedOrder2HintSafe(1, 2, 2, 0, 2, 3, 4)
     }
 }

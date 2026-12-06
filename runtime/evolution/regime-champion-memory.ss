@@ -27,6 +27,9 @@
         age-utility-toward-neutral-x100
         blend-lane-weights-convex
         update-adaptive-prestage-alpha
+        scale-alpha-by-confidence-x100
+        encode-order2-transition-hint
+        parse-transition-hint
         make-regime-champion-memory)
 
 (def %regime-json-read-opts
@@ -120,11 +123,12 @@
                                   (prestage-min-obs : :integer := 3)
                                   (prestage-min-conf-x100 : :integer := 75)
                                   (markov-row-cap : :integer := 32)
-                                  (fed-tx-peer-cap : :integer := 2))
+                                  (fed-tx-peer-cap : :integer := 2)
+                                  (max-tx2-rows : :integer := 64))
   (let* ((mu           (make-mutex 'kont-regime-champ))
          (champs       (make-hash-table))
          (supp-until   (make-hash-table))
-         (markov-tbl   (new-regime-markov-table markov-row-cap fed-tx-peer-cap))
+         (markov-tbl   (new-regime-markov-table markov-row-cap fed-tx-peer-cap max-tx2-rows))
          (gen-b        (make-atomic-fxbox 0))
          (recalls-b    (make-atomic-fxbox 0))
          (prestage-b   (make-atomic-fxbox 0))
@@ -260,19 +264,29 @@
                   (markov-record-local! markov-tbl prev-reg from-reg to-reg)
                   (mutex-unlock! mu)
                   (void))
-              ;; Anti-Sybil bounded federated Markov transition hint seeding (Aging/AntiFlap Thms 11, 13–14):
-              ;; rejects empty/self-loop edges, clamps weight to [1, 2], enforces cross-epoch per-peer quota!
+              ;; Anti-Sybil bounded federated Markov transition hint seeding (1st-order `"to"` OR
+              ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thm 3):
+              ;; rejects degenerate/self-loop edges, clamps weight to [1, 2], enforces per-peer quota & `max-tx2-rows`!
               .seed-federated-transition!:
-                (lambda ((from-reg : :string) (to-reg : :string)
+                (lambda ((from-reg : :string) (hint : :string)
                          (weight : :integer := 1) (origin-id : :string := ""))
                   (mutex-lock! mu)
-                  (let ((granted (markov-seed-federated! markov-tbl from-reg to-reg weight origin-id)))
+                  (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id)))
                     (mutex-unlock! mu)
                     (if granted
                       (begin
                         (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
                         #t)
                       #f)))
+              ;; Round-robin gossip hint selector: 1st-order `"next"` if confident, else 2nd-order `"prev=>next"`.
+              .next-gossip-transition-hint:
+                (lambda ((from-reg : :string)
+                         (min-obs : :integer := eff-pobs)
+                         (min-conf-x100 : :integer := eff-pconf))
+                  (mutex-lock! mu)
+                  (let ((hint (markov-next-gossip-hint! markov-tbl from-reg min-obs min-conf-x100)))
+                    (mutex-unlock! mu)
+                    hint))
               .predict-next-regime:
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
@@ -434,7 +448,7 @@
                             (feedback-pa! (string=? pp reg)))))
                       (let ((hit   (hash-get champs reg))
                             (cur-a (cur-pa)))
-                        (let-values (((pred-reg _conf _tot active-ord)
+                        (let-values (((pred-reg pred-conf _tot active-ord)
                                       (if (> max-pa 0)
                                         (markov-predict-backoff markov-tbl cur-prev reg eff-pobs eff-pconf)
                                         (values #f 0 0 0))))
@@ -460,7 +474,7 @@
                                         clw ccd cres
                                         (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
                                         ha))
-                                 ;; 2. Proactive Markov convex-blend pre-staging with closed-loop adaptive alpha (`Thms 4–9`)!
+                                 ;; 2. Proactive Markov convex-blend pre-staging with confidence-modulated adaptive alpha!
                                  ((and same? (> cur-a 0) (vector? next-hit))
                                   (let* ((nch   (vector-ref next-hit 0))
                                          (nu    (aged-u next-hit nowg))
@@ -468,7 +482,8 @@
                                          (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
                                          (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
                                          (nulp  (:- (.@ nch ulp0-clean?) :boolean))
-                                         (blw   (blend-lane-weights-convex clw nlw cur-a)))
+                                         (eff-a (scale-alpha-by-confidence-x100 cur-a pred-conf))
+                                         (blw   (blend-lane-weights-convex clw nlw eff-a)))
                                     (cond
                                      ((and culp nulp (>= nres min-res) (>= ncd min-cd)
                                            (lane-weights-valid? blw)
@@ -537,7 +552,9 @@
                     (mutex-lock! mu)
                     (let ((cnt  (hash-length champs))
                           (regs (hash-keys champs))
-                          (syb  (markov-sybil-blocks markov-tbl)))
+                          (syb  (markov-sybil-blocks markov-tbl))
+                          (t2r  (markov-tx2-row-count markov-tbl))
+                          (t2ev (markov-tx2-evictions markov-tbl)))
                       (for-each
                         (lambda (sk)
                           (let ((exp (hash-get supp-until sk)))
@@ -557,6 +574,8 @@
                             ("federated_tx_seeds_total"     (atomic-fxbox-ref fedtx-b (memory-order acquire)))
                             ("markov_order2_hits_total"     (atomic-fxbox-ref o2hits-b (memory-order acquire)))
                             ("fed_tx_sybil_blocks_total"    syb)
+                            ("tx2_rows_count"               t2r)
+                            ("tx2_evictions_total"          t2ev)
                             ("invalidations_total"          (atomic-fxbox-ref inval-b (memory-order acquire)))
                             ("federated_seeds_total"        (atomic-fxbox-ref fedseed-b (memory-order acquire)))
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))

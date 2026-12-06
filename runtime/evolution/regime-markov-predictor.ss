@@ -20,15 +20,22 @@
 
 (export blend-lane-weights-convex
         update-adaptive-prestage-alpha
+        scale-alpha-by-confidence-x100
+        encode-order2-transition-hint
+        parse-transition-hint
         regime-markov-table
         regime-markov-table?
         new-regime-markov-table
         markov-record-local!
         markov-seed-federated!
+        markov-seed-federated-hint!
         markov-predict-backoff
+        markov-next-gossip-hint!
         markov-export-json
         markov-restore-json!
-        markov-sybil-blocks)
+        markov-sybil-blocks
+        markov-tx2-row-count
+        markov-tx2-evictions)
 
 ;; Pure-integer exact-sum & convex-hull-preserving N-lane weight blend
 ;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–5):
@@ -92,24 +99,117 @@
      (hit? (min cap (+ cur (max 1 (quotient cap 4)))))
      (else (quotient cur 2)))))
 
+;; Pure-integer confidence-modulated pre-staging alpha (`ContextualMarkovFederatedBounds.lean` Thm 1):
+;; Scales adaptive `alpha-x100` proportionally by Markov empirical confidence `conf-x100 in [0, 100]`:
+;;   - At 100% confidence: full `alpha` (zero slowdown on deterministic cycles).
+;;   - At 75% confidence: 0.75 * `alpha` (minimizes pre-staging regret on noisier transitions).
+;; Strictly satisfies `0 <= out <= min(100, alpha)` and monotonicity in both `alpha` and `conf`.
+(def (scale-alpha-by-confidence-x100 (alpha-x100 : :integer)
+                                     (conf-x100 : :integer))
+  => :integer
+  (let ((a (max 0 (min 100 alpha-x100)))
+        (c (max 0 (min 100 conf-x100))))
+    (quotient (* a c) 100)))
+
+(def (%string-index-of (s : :string) (pat : :string))
+  (let ((slen (string-length s))
+        (plen (string-length pat)))
+    (if (or (= plen 0) (< slen plen))
+      #f
+      (let lp ((i 0))
+        (cond
+         ((> (+ i plen) slen) #f)
+         ((string=? (substring s i (+ i plen)) pat) i)
+         (else (lp (+ i 1))))))))
+
+(def (%sort-str-pairs (xs : :list)) => :list
+  (let lp ((rem xs) (acc '()))
+    (if (null? rem)
+      acc
+      (let ((item (car rem)))
+        (let ins ((ys acc) (pre '()))
+          (if (or (null? ys) (string<=? (car item) (caar ys)))
+            (lp (cdr rem) (append (reverse pre) (cons item ys)))
+            (ins (cdr ys) (cons (car ys) pre))))))))
+
+;; Zero-wire-churn canonical encoding for federated 2nd-order conditional Markov hints
+;; carried inside the existing FNV-64-authenticated `predicted_next_regime` string field.
+(def (encode-order2-transition-hint (prev-r : :string) (to-r : :string)) => :string
+  (string-append prev-r "=>" to-r))
+
+;; Returns `(values prev-r to-r)` where `prev-r = ""` for 1st-order hints, or `(values #f #f)`
+;; if malformed (empty, missing side of `=>`, or nested `=>`).
+(def (parse-transition-hint hint)
+  (if (not (and (string? hint) (> (string-length hint) 0)))
+    (values #f #f)
+    (let ((idx (%string-index-of hint "=>")))
+      (if (not idx)
+        (values "" hint)
+        (let ((prev-r (substring hint 0 idx))
+              (to-r   (substring hint (+ idx 2) (string-length hint))))
+          (if (or (= (string-length prev-r) 0)
+                  (= (string-length to-r) 0)
+                  (%string-index-of to-r "=>"))
+            (values #f #f)
+            (values prev-r to-r)))))))
+
 ;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
 (defstruct regime-markov-table
-  (tx1 tx2 peer-quota row-cap fed-peer-cap sybil-blocks-b)
+  (tx1 tx2 peer-quota row-cap fed-peer-cap max-tx2-rows
+   sybil-blocks-b tx2-evictions-b o2-cursors)
   transparent: #t)
 
 (def (new-regime-markov-table (row-cap : :integer := 32)
-                              (fed-peer-cap : :integer := 2))
+                              (fed-peer-cap : :integer := 2)
+                              (max-tx2-rows : :integer := 64))
   (let ((rc (if (>= row-cap 4) row-cap 4))
-        (pc (if (>= fed-peer-cap 1) fed-peer-cap 1)))
+        (pc (if (>= fed-peer-cap 1) fed-peer-cap 1))
+        (mc (if (>= max-tx2-rows 2) max-tx2-rows 2)))
     (make-regime-markov-table (make-hash-table)
                               (make-hash-table)
                               (make-hash-table)
                               rc
                               pc
-                              (box 0))))
+                              mc
+                              (box 0)
+                              (box 0)
+                              (make-hash-table))))
 
 (def (%tx2-key (prev-r : :string) (cur-r : :string)) => :string
   (string-append prev-r "->" cur-r))
+
+(def (%row-total row) => :integer
+  (if (not (hash-table? row))
+    0
+    (:- (let lp ((ks (hash-keys row)) (acc 0))
+          (if (null? ks)
+            acc
+            (let ((v (hash-get row (car ks))))
+              (lp (cdr ks) (+ acc (if (integer? v) v 0))))))
+        :integer)))
+
+;; Deterministic weakest-row eviction guaranteeing `|tx2| <= max-tx2-rows` and
+;; total memory mass `<= max-tx2-rows * row-cap` (`ContextualMarkovFederatedBounds.lean` Thm 2).
+(def (%ensure-tx2-capacity! (mt : regime-markov-table) (key : :string))
+  (let ((tx2  (regime-markov-table-tx2 mt))
+        (pq   (regime-markov-table-peer-quota mt))
+        (mcap (:- (regime-markov-table-max-tx2-rows mt) :integer)))
+    (when (and (not (hash-key? tx2 key)) (>= (hash-length tx2) mcap))
+      (let ((victim #f) (vtot 0))
+        (for-each
+          (lambda (k)
+            (let ((t (%row-total (hash-get tx2 k))))
+              (when (or (not victim)
+                        (< t vtot)
+                        (and (= t vtot) (string<? k victim)))
+                (set! victim k)
+                (set! vtot t))))
+          (hash-keys tx2))
+        (when victim
+          (hash-remove! tx2 victim)
+          (hash-remove! pq victim)
+          (set-box! (regime-markov-table-tx2-evictions-b mt)
+                    (+ 1 (:- (unbox (regime-markov-table-tx2-evictions-b mt)) :integer))))))))
 
 (def (%halve-hash-values! h)
   (when (hash-table? h)
@@ -181,12 +281,42 @@
       (when (and (string? prev2-r)
                  (> (string-length prev2-r) 0)
                  (not (string=? prev2-r prev1-r)))
-        (%record-row! tx2 (%tx2-key prev2-r prev1-r) cur-r cap #f)))))
+        (let ((k2 (%tx2-key prev2-r prev1-r)))
+          (%ensure-tx2-capacity! mt k2)
+          (%record-row! tx2 k2 cur-r cap
+                        (lambda () (%halve-hash-values! (hash-get pq k2)))))))))
 
-;; Anti-Sybil bounded federated transition seeding (`RegimeMemoryAgingAndAntiFlap.lean` Thms 11, 13–14):
-;; Rejects empty/self-loop edges, clamps per-call weight to `[1, 2]`, and enforces a
-;; cross-epoch per-`(from-reg, origin-id)` cumulative quota (`fed-peer-cap`, default `2 < min-obs=3`)
-;; so 1 Byzantine peer can NEVER unilaterally trigger cold-node prediction across arbitrary epochs!
+(def (%seed-table-with-quota! (mt : regime-markov-table) tbl (row-key : :string)
+                              (to-r : :string) (weight : :integer) (origin-id : :string)
+                              (is-tx2? : :boolean))
+  (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
+         (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
+         (pq    (regime-markov-table-peer-quota mt))
+         (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
+                  origin-id
+                  "anonymous"))
+         (prow  (or (hash-get pq row-key)
+                    (let ((h (make-hash-table)))
+                      (hash-put! pq row-key h)
+                      h)))
+         (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
+         (avail (- pcap used)))
+    (if (<= avail 0)
+      (begin
+        (set-box! (regime-markov-table-sybil-blocks-b mt)
+                  (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
+        #f)
+      (let ((grant (min avail (max 1 (min 2 weight)))))
+        (when is-tx2? (%ensure-tx2-capacity! mt row-key))
+        (hash-put! prow oid (+ used grant))
+        (let lp ((i 0))
+          (when (< i grant)
+            (%record-row! tbl row-key to-r cap
+                          (lambda () (%halve-hash-values! (hash-get pq row-key))))
+            (lp (+ i 1))))
+        grant))))
+
+;; Anti-Sybil bounded federated 1st-order transition seeding (`RegimeMemoryAgingAndAntiFlap.lean` Thms 11, 13–14).
 (def (markov-seed-federated! (mt : regime-markov-table)
                              (from-r : :string)
                              (to-r : :string)
@@ -197,32 +327,66 @@
                 (> (string-length to-r) 0)
                 (not (string=? from-r to-r))))
     #f
-    (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
-           (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
-           (tx1   (regime-markov-table-tx1 mt))
-           (pq    (regime-markov-table-peer-quota mt))
-           (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
-                    origin-id
-                    "anonymous"))
-           (prow  (or (hash-get pq from-r)
-                      (let ((h (make-hash-table)))
-                        (hash-put! pq from-r h)
-                        h)))
-           (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
-           (avail (- pcap used)))
-      (if (<= avail 0)
-        (begin
-          (set-box! (regime-markov-table-sybil-blocks-b mt)
-                    (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
-          #f)
-        (let ((grant (min avail (max 1 (min 2 weight)))))
-          (hash-put! prow oid (+ used grant))
-          (let lp ((i 0))
-            (when (< i grant)
-              (%record-row! tx1 from-r to-r cap
-                            (lambda () (%halve-hash-values! (hash-get pq from-r))))
-              (lp (+ i 1))))
-          grant)))))
+    (%seed-table-with-quota! mt (regime-markov-table-tx1 mt) from-r to-r weight origin-id #f)))
+
+;; Unified federated transition hint seeder (`ContextualMarkovFederatedBounds.lean` Thm 3):
+;; accepts BOTH 1st-order `"target"` hints AND 2nd-order conditional `"prev=>target"` hints,
+;; enforcing degenerate-edge rejection, cross-epoch per-peer Sybil quota, and `max-tx2-rows` cap!
+(def (markov-seed-federated-hint! (mt : regime-markov-table)
+                                  (from-r : :string)
+                                  (hint : :string)
+                                  (weight : :integer := 1)
+                                  (origin-id : :string := ""))
+  (if (not (and (string? from-r) (> (string-length from-r) 0)))
+    #f
+    (let-values (((prev-r to-r) (parse-transition-hint hint)))
+      (cond
+       ((or (not prev-r) (not to-r) (string=? from-r to-r)) #f)
+       ((= (string-length prev-r) 0)
+        (markov-seed-federated! mt from-r to-r weight origin-id))
+       ((string=? prev-r from-r) #f)
+       (else
+        (%seed-table-with-quota! mt (regime-markov-table-tx2 mt)
+                                 (%tx2-key prev-r from-r) to-r weight origin-id #t))))))
+
+;; Round-robin federated Markov gossip hint selector for `from-r`:
+;;   1. If 1st-order `from-r -> next` meets `(min-obs, min-conf)`, emits `"next"`.
+;;   2. Otherwise (e.g., 50/50 branching hub `B`), collects all passing 2nd-order branches
+;;      `(prev -> from-r) -> next` in deterministic sorted order and emits `"prev=>next"` round-robin!
+(def (markov-next-gossip-hint! (mt : regime-markov-table)
+                               (from-r : :string)
+                               (min-obs : :integer)
+                               (min-conf : :integer))
+  => :string
+  (if (not (and (string? from-r) (> (string-length from-r) 0)))
+    ""
+    (let-values (((p1 _c1 _t1) (%predict-row (regime-markov-table-tx1 mt) from-r min-obs min-conf)))
+      (if (and (string? p1) (not (string=? p1 from-r)))
+        (:- p1 :string)
+        (let* ((tx2    (regime-markov-table-tx2 mt))
+               (suffix (string-append "->" from-r))
+               (suflen (string-length suffix))
+               (cands  '()))
+          (for-each
+            (lambda (k2)
+              (let ((klen (string-length k2)))
+                (when (and (> klen suflen)
+                           (string=? (substring k2 (- klen suflen) klen) suffix))
+                  (let ((prev-r (substring k2 0 (- klen suflen))))
+                    (when (and (> (string-length prev-r) 0) (not (string=? prev-r from-r)))
+                      (let-values (((p2 _c2 _t2) (%predict-row tx2 k2 min-obs min-conf)))
+                        (when (and (string? p2) (not (string=? p2 from-r)))
+                          (set! cands (cons (cons prev-r p2) cands)))))))))
+            (hash-keys tx2))
+          (if (null? cands)
+            ""
+            (let* ((sorted (%sort-str-pairs cands))
+                   (n      (length sorted))
+                   (curs   (regime-markov-table-o2-cursors mt))
+                   (idx    (modulo (or (hash-get curs from-r) 0) n))
+                   (pick   (list-ref sorted idx)))
+              (hash-put! curs from-r (modulo (+ idx 1) n))
+              (encode-order2-transition-hint (car pick) (cdr pick)))))))))
 
 ;; Hierarchical 2nd-order -> 1st-order backoff predictor (`RegimeMemoryAgingAndAntiFlap.lean` Thm 15):
 ;; Tries 2nd-order `(prev-r, cur-r)` first to disambiguate branching cycles (`A->B->C` vs `D->B->E`),
@@ -242,7 +406,10 @@
         (if p2
           (values p2 c2 t2 2)
           (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
-            (values p1 c1 t1 (if p1 1 0)))))
+            (cond
+             (p1 (values p1 c1 t1 1))
+             ((> t2 t1) (values #f c2 t2 0))
+             (else (values #f c1 t1 0))))))
       (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
         (values p1 c1 t1 (if p1 1 0))))))
 
@@ -285,8 +452,37 @@
 
 (def (markov-restore-json! (mt : regime-markov-table) tmap1 tmap2)
   (%restore-nested-hash! (regime-markov-table-tx1 mt) tmap1 #t)
-  (%restore-nested-hash! (regime-markov-table-tx2 mt) tmap2 #f)
+  (when (hash-table? tmap2)
+    (let ((tx2 (regime-markov-table-tx2 mt))
+          (cap (:- (regime-markov-table-row-cap mt) :integer)))
+      (for-each
+        (lambda (k2)
+          (let ((row (hash-get tmap2 k2)))
+            (when (and (string? k2) (> (string-length k2) 0)
+                       (%string-index-of k2 "->") (hash-table? row))
+              (%ensure-tx2-capacity! mt k2)
+              (let ((drow (or (hash-get tx2 k2)
+                              (let ((nh (make-hash-table)))
+                                (hash-put! tx2 k2 nh)
+                                nh))))
+                (for-each
+                  (lambda (tr)
+                    (let ((c (hash-get row tr)))
+                      (when (and (string? tr) (> (string-length tr) 0) (integer? c) (> c 0))
+                        (hash-put! drow tr (max c (or (hash-get drow tr) 0))))))
+                  (hash-keys row))
+                (let lp ()
+                  (when (> (%row-total drow) cap)
+                    (%halve-hash-values! drow)
+                    (lp)))))))
+        (hash-keys tmap2))))
   (void))
 
 (def (markov-sybil-blocks (mt : regime-markov-table)) => :integer
   (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer))
+
+(def (markov-tx2-row-count (mt : regime-markov-table)) => :integer
+  (:- (hash-length (regime-markov-table-tx2 mt)) :integer))
+
+(def (markov-tx2-evictions (mt : regime-markov-table)) => :integer
+  (:- (unbox (regime-markov-table-tx2-evictions-b mt)) :integer))
