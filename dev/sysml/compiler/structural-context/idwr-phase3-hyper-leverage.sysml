@@ -36,6 +36,16 @@ package KontinuumIdwrPhase3HyperLeverage {
              * `haltProbMilli >= tauHaltMilli`. */
     }
 
+    requirement <'REQ-IDWR-9'> triAxisFiveLaneActuatorGovernance : 'KontinuumInvariant' {
+        doc /* IDWR MUST close the loop with Kontinuum's Phase 38/39 5-lane
+             * physical actuators (`'spec-tree`, `'lookahead-ring`, and 5th-lane
+             * `'amx-pretrans` prefill chunk actuator): output bounds MUST satisfy
+             * `amxPrefillChunk in [32..256]`, `specTreeCap in [2..64]`, and
+             * `prefetchMb <= 512`; under critical `hostPressure >= 2`, the
+             * governor MUST immediately collapse `amxPrefillChunk == 32` and
+             * `prefetchMb == 0` (protecting the 5 GB Unified RAM floor). */
+    }
+
     part def OptionTreeWaveContract {
         attribute numOptions : Integer;
         attribute totalTreeNodes : Integer;
@@ -79,6 +89,25 @@ package KontinuumIdwrPhase3HyperLeverage {
             (c.haltCutoffFired implies (c.haltProbMilli >= c.tauHaltMilli));
     }
 
+    part def FiveLaneGovernorContract {
+        attribute hostPressure : Integer;
+        attribute amxPrefillChunk : Integer;
+        attribute specTreeCap : Integer;
+        attribute prefetchMb : Integer;
+    }
+
+    calc def FiveLaneGovernorAdmitted {
+        in c : FiveLaneGovernorContract;
+        return ok : Boolean =
+            (c.amxPrefillChunk >= 32) and
+            (c.amxPrefillChunk <= 256) and
+            (c.specTreeCap >= 2) and
+            (c.specTreeCap <= 64) and
+            (c.prefetchMb >= 0) and
+            (c.prefetchMb <= 512) and
+            ((c.hostPressure >= 2) implies ((c.amxPrefillChunk == 32) and (c.prefetchMb == 0)));
+    }
+
     // --- Admitted Witnesses ---
 
     part admittedBatched12Opt48NodeWave : OptionTreeWaveContract {
@@ -98,6 +127,13 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> tauHaltMilli = 850;
         attribute :>> brierDeltaMilli = 7;
         attribute :>> haltCutoffFired = true;
+    }
+
+    part admittedFiveLaneNominalAndPressureCollapse : FiveLaneGovernorContract {
+        attribute :>> hostPressure = 2;
+        attribute :>> amxPrefillChunk = 32;
+        attribute :>> specTreeCap = 16;
+        attribute :>> prefetchMb = 0;
     }
 
     // --- Rejected Adversarial Negative Mutants ---
@@ -140,13 +176,46 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> haltCutoffFired = true;
     }
 
+    part rejectedFiveLaneIgnoresHostPressure : FiveLaneGovernorContract {
+        attribute :>> hostPressure = 2;
+        attribute :>> amxPrefillChunk = 256; // MUTANT_IDWR_5LANE_IGNORE_HOST_PRESSURE
+        attribute :>> specTreeCap = 48;
+        attribute :>> prefetchMb = 256;
+    }
+
+    part rejectedFiveLaneAmxChunkOob : FiveLaneGovernorContract {
+        attribute :>> hostPressure = 0;
+        attribute :>> amxPrefillChunk = 512; // MUTANT_IDWR_5LANE_AMX_CHUNK_OOB
+        attribute :>> specTreeCap = 48;
+        attribute :>> prefetchMb = 128;
+    }
+
+    part rejectedFiveLaneSpecTreeOob : FiveLaneGovernorContract {
+        attribute :>> hostPressure = 0;
+        attribute :>> amxPrefillChunk = 128;
+        attribute :>> specTreeCap = 96; // MUTANT_IDWR_5LANE_SPEC_TREE_OOB
+        attribute :>> prefetchMb = 128;
+    }
+
+    part rejectedFiveLanePrefetchOob : FiveLaneGovernorContract {
+        attribute :>> hostPressure = 0;
+        attribute :>> amxPrefillChunk = 128;
+        attribute :>> specTreeCap = 48;
+        attribute :>> prefetchMb = 1024; // MUTANT_IDWR_5LANE_PREFETCH_OOB
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
             ParasiticProbeAdmitted(admittedParasiticL12HaltProbe) and
+            FiveLaneGovernorAdmitted(admittedFiveLaneNominalAndPressureCollapse) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
-            not ParasiticProbeAdmitted(rejectedParasiticHaltBelowTau);
+            not ParasiticProbeAdmitted(rejectedParasiticHaltBelowTau) and
+            not FiveLaneGovernorAdmitted(rejectedFiveLaneIgnoresHostPressure) and
+            not FiveLaneGovernorAdmitted(rejectedFiveLaneAmxChunkOob) and
+            not FiveLaneGovernorAdmitted(rejectedFiveLaneSpecTreeOob) and
+            not FiveLaneGovernorAdmitted(rejectedFiveLanePrefetchOob);
     }
 }

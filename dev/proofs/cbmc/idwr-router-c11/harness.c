@@ -9,7 +9,7 @@
  *   4. REQ-IDWR-4: Exact 8-byte witness pack/unpack bijection & `Audit0ULP` replay
  *   5. REQ-IDWR-5: Single-backbone zero-re-tokenization & Brier calibration gate
  *
- * 16 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
+ * 20 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
  *   1. MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY
  *   2. MUTANT_IDWR_PERSIST_OPTION_KV
  *   3. MUTANT_IDWR_DROP_OPT0_SENTINEL
@@ -26,6 +26,10 @@
  *  14. MUTANT_IDWR_TREE_EXCEEDS_64_NODES
  *  15. MUTANT_IDWR_PARASITIC_LOADS_EXTRA_BACKBONE
  *  16. MUTANT_IDWR_PARASITIC_HALT_BELOW_TAU
+ *  17. MUTANT_IDWR_5LANE_IGNORE_HOST_PRESSURE
+ *  18. MUTANT_IDWR_5LANE_AMX_CHUNK_OOB
+ *  19. MUTANT_IDWR_5LANE_SPEC_TREE_OOB
+ *  20. MUTANT_IDWR_5LANE_PREFETCH_OOB
  */
 
 #include "../../../../csrc/include/kont_idwr.h"
@@ -183,6 +187,26 @@ int main(void) {
     assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 0u, 910u, 850u, 7u) == 1);
     assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 1073741824u, 910u, 850u, 7u) == 0);
     assert(kont_idwr_parasitic_probe_admitted(12u, 36u, 32768u, 0u, 610u, 850u, 7u) == 0);
+
+    /* 9. REQ-IDWR-9: Closed-loop IDWR x 5-Lane Actuator Tri-Axis Governor */
+    uint32_t ghp = nondet_u32();
+    uint32_t gamx = nondet_u32();
+    uint32_t gst = nondet_u32();
+    uint32_t gpf = nondet_u32();
+    if (kont_idwr_5lane_gov_admitted(ghp, gamx, gst, gpf)) {
+        assert(gamx >= KONT_IDWR_AMX_CHUNK_MIN && gamx <= KONT_IDWR_AMX_CHUNK_MAX);
+        assert(gst >= KONT_IDWR_MIN_OPTIONS && gst <= KONT_IDWR_MAX_TREE_NODES);
+        assert(gpf <= KONT_IDWR_MAX_PREFETCH_MB);
+        if (ghp >= 2u) {
+            assert(gamx == KONT_IDWR_AMX_CHUNK_MIN);
+            assert(gpf == 0u);
+        }
+    }
+    assert(kont_idwr_5lane_gov_admitted(2u, 32u, 16u, 0u) == 1);
+    assert(kont_idwr_5lane_gov_admitted(2u, 256u, 48u, 256u) == 0);
+    assert(kont_idwr_5lane_gov_admitted(0u, 512u, 48u, 128u) == 0);
+    assert(kont_idwr_5lane_gov_admitted(0u, 128u, 96u, 128u) == 0);
+    assert(kont_idwr_5lane_gov_admitted(0u, 128u, 48u, 1024u) == 0);
 
     return 0;
 }

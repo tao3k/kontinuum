@@ -17,6 +17,7 @@
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
@@ -232,4 +233,31 @@
             (check (idwr-rpc-num-options pl) => 12)
             (check (idwr-rpc-chosen-slot pl) => 7)
             (check (idwr-rpc-conf-milli pl) => 910)
-            (check (idwr-rpc-profile-slot pl) => 2)))))))
+            (check (idwr-rpc-profile-slot pl) => 2)))))
+
+    (test-case "REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuators (AMX prefill chunk + SpecTree + Lookahead)"
+      ;; Nominal headroom: scales AMX chunk & enables bounded cold prefetch
+      (let* ((amx-cap (compute-safe-amx-prefill-chunk-cap (* 256 1024) 1024 32 256 0))
+             (g-nom   (idwr-govern-5lane! host-pressure: 0 risk-score-milli: 800
+                                          mmap-fault-milli: 100 option-tree-nodes: 48
+                                          amx-lane-cap: amx-cap lookahead-mb-cap: 256)))
+        (check (cdr (assq 'amx-prefill-chunk g-nom)) => 256)
+        (check (cdr (assq 'spec-tree-cap g-nom)) => 48)
+        (check (cdr (assq 'prefetch-mb g-nom)) => 256)
+        (check (cdr (assq 'collapsed? g-nom)) => #f)
+        (check (cdr (assq 'target-profile g-nom)) => +idwr-profile-base-35b+))
+      ;; Elevated mmap fault dampens AMX chunk to 64
+      (let ((g-fault (idwr-govern-5lane! host-pressure: 1 risk-score-milli: 650
+                                         mmap-fault-milli: 700 option-tree-nodes: 48
+                                         amx-lane-cap: 256 lookahead-mb-cap: 256)))
+        (check (cdr (assq 'amx-prefill-chunk g-fault)) => 64))
+      ;; Critical host_pressure >= 2 MUST collapse AMX chunk -> 32 & prefetch -> 0!
+      (let* ((amx-col (compute-safe-amx-prefill-chunk-cap (* 256 1024) 1024 32 256 2))
+             (g-crit  (idwr-govern-5lane! host-pressure: 2 risk-score-milli: 950
+                                          mmap-fault-milli: 900 option-tree-nodes: 48
+                                          amx-lane-cap: amx-col lookahead-mb-cap: 512)))
+        (check amx-col => 32)
+        (check (cdr (assq 'amx-prefill-chunk g-crit)) => 32)
+        (check (cdr (assq 'prefetch-mb g-crit)) => 0)
+        (check (cdr (assq 'collapsed? g-crit)) => #t)
+        (check (<= (cdr (assq 'spec-tree-cap g-crit)) 16) => #t)))))

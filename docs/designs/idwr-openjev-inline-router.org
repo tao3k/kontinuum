@@ -269,6 +269,25 @@ ONLY when =haltProbMilli >= tauHaltMilli=.
   and scores =haltProbMilli >= 850=
 - THEN =<think>= cutoff fires immediately with =extraBackboneBytes == 0=.
 
+*** Requirement: Closed-Loop IDWR x 5-Lane Actuator Tri-Axis Governance
+:PROPERTIES:
+:ID: kont-design-idwr-req-9
+:SYSML_REQ: REQ-IDWR-9
+:REQ_MODALITY: MUST
+:END:
+
+IDWR MUST close the loop with Kontinuum's 5-lane physical actuators
+([[file:../../runtime/residency/lane-actuators.ss::make-amx-prefill-chunk-actuator][lane-actuators.ss]]):
+=amxPrefillChunk in [32..256]=, =specTreeCap in [2..64]=, and
+=prefetchMb <= 512=. Under critical =hostPressure >= 2=, the governor MUST
+collapse =amxPrefillChunk == 32= and =prefetchMb == 0= to protect the 5 GB
+Unified RAM floor.
+
+**** Scenario: Critical Host Pressure Collapses AMX Chunk to 32 & Prefetch to 0
+- WHEN =host_pressure >= 2= is observed during a high-risk =48=-node option-tree wave
+- THEN =kont_idwr_govern_5lane= clamps =amx_prefill_chunk = 32=,
+  =prefetch_mb = 0=, and =spec_tree_cap <= 16=.
+
 ** 4. Failure Modes & Adversarial Negative Mutants
 
 | Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
@@ -288,11 +307,11 @@ ONLY when =haltProbMilli >= tauHaltMilli=.
 
 - SysML v2 Executable Contracts:
   - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..6=, 4 admitted + 12 rejected witnesses)
-  - [[file:../../dev/sysml/compiler/structural-context/idwr-phase3-hyper-leverage.sysml::package KontinuumIdwrPhase3HyperLeverage][KontinuumIdwrPhase3HyperLeverage]] (=REQ-IDWR-7..8=, 2 admitted + 4 rejected witnesses)
+  - [[file:../../dev/sysml/compiler/structural-context/idwr-phase3-hyper-leverage.sysml::package KontinuumIdwrPhase3HyperLeverage][KontinuumIdwrPhase3HyperLeverage]] (=REQ-IDWR-7..9=, 3 admitted + 8 rejected witnesses)
   - [[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ExactPolicyPanel][PolicyPanel::ExactPolicyPanel]]
 - Formal, Codegen & Runtime Anchors:
-  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 16/16 adversarial mutants killed)
-  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, zero-spill L1-cached algebraic projection fusion + K-simdgroup single-CB fused Metal + live Plan-VM =KONT_PLAN_VM_STOP=)
+  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 20/20 adversarial mutants killed)
+  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, 6.7 KiB zero-spill cooperative SRAM-tiled algebraic projection fusion + K-simdgroup single-CB fused Metal + live Plan-VM =KONT_PLAN_VM_STOP=)
   - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-idwr-decide+][fast-rpc-wire.ss]] (=opcode 16= =IDWR_DECIDE=, =fast-rpc-{wire,encode,decode}.ss= =< 320L= split)
   - [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]
 - Phase 1 Single-Host M2 Pro Exit Gates:

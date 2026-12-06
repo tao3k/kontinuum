@@ -17,6 +17,7 @@
  */
 
 #include "kont_idwr.h"
+#include "kont_internal.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -467,4 +468,97 @@ uint32_t kont_idwr_eval_brier_delta_milli(const float *ref_probs,
     double delta = fabs((b_q - b_ref) / denom);
     if (delta > 1.0) delta = 1.0;
     return (uint32_t)(delta * 1000.0 + 0.5);
+}
+
+int32_t kont_idwr_govern_5lane(uint32_t host_pressure,
+                               uint32_t risk_score_milli,
+                               uint32_t mmap_fault_milli,
+                               uint32_t option_tree_nodes,
+                               uint32_t stage0_short_circuit,
+                               uint32_t slab_already_warm,
+                               uint32_t amx_lane_cap,
+                               uint32_t lookahead_mb_cap,
+                               kont_idwr_5lane_gov_t *out_gov) {
+    if (out_gov == NULL) return 0;
+    memset(out_gov, 0, sizeof(*out_gov));
+
+    uint32_t st_cap = option_tree_nodes;
+    if (st_cap < KONT_IDWR_MIN_OPTIONS)    st_cap = KONT_IDWR_MIN_OPTIONS;
+    if (st_cap > KONT_IDWR_MAX_TREE_NODES) st_cap = KONT_IDWR_MAX_TREE_NODES;
+
+    if (host_pressure >= 2u) {
+        /* Fail-closed critical host pressure collapse (REQ-IDWR-9 + Phase 38/39). */
+        out_gov->amx_prefill_chunk = KONT_IDWR_AMX_CHUNK_MIN;
+        out_gov->spec_tree_cap     = (st_cap > 16u) ? 16u : st_cap;
+        out_gov->prefetch_mb       = 0u;
+        out_gov->collapsed         = 1u;
+        out_gov->target_profile    = KONT_IDWR_PROFILE_SPEC_3B;
+        return kont_idwr_5lane_gov_admitted(host_pressure, out_gov->amx_prefill_chunk,
+                                            out_gov->spec_tree_cap, out_gov->prefetch_mb);
+    }
+
+    uint32_t chunk = amx_lane_cap;
+    if (chunk < KONT_IDWR_AMX_CHUNK_MIN) chunk = KONT_IDWR_AMX_CHUNK_MIN;
+    if (chunk > KONT_IDWR_AMX_CHUNK_MAX) chunk = KONT_IDWR_AMX_CHUNK_MAX;
+    /* Dampen AMX chunk under elevated mmap fault pressure to avoid swap thrashing. */
+    if (mmap_fault_milli >= 600u && chunk > 64u) chunk = 64u;
+    else if (mmap_fault_milli >= 300u && chunk > 128u) chunk = 128u;
+
+    uint32_t pf_mb = 0u;
+    if (stage0_short_circuit == 0u && slab_already_warm == 0u && risk_score_milli >= 600u) {
+        pf_mb = lookahead_mb_cap;
+        if (pf_mb > KONT_IDWR_MAX_PREFETCH_MB) pf_mb = KONT_IDWR_MAX_PREFETCH_MB;
+    }
+
+    out_gov->amx_prefill_chunk = chunk;
+    out_gov->spec_tree_cap     = st_cap;
+    out_gov->prefetch_mb       = pf_mb;
+    out_gov->collapsed         = 0u;
+    out_gov->target_profile    = (risk_score_milli >= 750u)
+        ? KONT_IDWR_PROFILE_BASE_35B
+        : KONT_IDWR_PROFILE_OPENJEV_4B;
+    return kont_idwr_5lane_gov_admitted(host_pressure, out_gov->amx_prefill_chunk,
+                                        out_gov->spec_tree_cap, out_gov->prefetch_mb);
+}
+
+int32_t kont_idwr_bind_spec_tree_batch_ctx(void *batch_ctx_ptr,
+                                           const kont_idwr_option_tree_t *tree,
+                                           uint32_t base_pos) {
+    if (batch_ctx_ptr == NULL || tree == NULL) return 0;
+    if (!kont_idwr_option_tree_admitted(tree->num_options, tree->total_nodes,
+                                        tree->extra_prefix_kv_bytes,
+                                        tree->weight_reads_per_wave, 0u)) {
+        return 0;
+    }
+    kont_batch_ctx_t *bc = (kont_batch_ctx_t *)batch_ctx_ptr;
+    bc->spec_tree_active    = 1;
+    bc->spec_tree_base_pos  = base_pos;
+    bc->spec_tree_max_depth = tree->max_depth;
+    for (uint32_t i = 0u; i < tree->total_nodes && i < KONT_IDWR_MAX_TREE_NODES; ++i) {
+        bc->spec_tree_parent[i]        = tree->parents[i];
+        bc->spec_tree_depth[i]         = tree->depth[i];
+        bc->spec_tree_ancestor_mask[i] = tree->ancestor_mask[i];
+    }
+    return 1;
+}
+
+void kont_idwr_unbind_spec_tree_batch_ctx(void *batch_ctx_ptr) {
+    if (batch_ctx_ptr == NULL) return;
+    kont_batch_ctx_t *bc = (kont_batch_ctx_t *)batch_ctx_ptr;
+    bc->spec_tree_active    = 0;
+    bc->spec_tree_max_depth = 0u;
+}
+
+int32_t kont_idwr_apply_slice_to_batch_ctx(void *batch_ctx_ptr,
+                                           uint32_t layer_start,
+                                           uint32_t layer_end,
+                                           uint32_t exit_logits) {
+    if (batch_ctx_ptr == NULL || layer_start >= layer_end) return 0;
+    kont_batch_ctx_t *bc = (kont_batch_ctx_t *)batch_ctx_ptr;
+    bc->layer_slice_start = layer_start;
+    bc->layer_slice_end   = layer_end;
+    bc->layer_slice_flags = ((layer_start == 0u) ? KONT_SLICE_ENTRY_EMBED : KONT_SLICE_ENTRY_LOAD_X) |
+                            KONT_SLICE_KEEP_GPU_X |
+                            (exit_logits ? KONT_SLICE_EXIT_LOGITS : 0u);
+    return 1;
 }

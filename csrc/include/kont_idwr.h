@@ -478,6 +478,88 @@ int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
                                                   double *out_max_prob_err,
                                                   uint32_t *out_chosen_gpu);
 
+/* REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor
+ * (`'spec-tree`, `'lookahead-ring`, 5th-lane `'amx-pretrans` prefill chunk). */
+#define KONT_IDWR_AMX_CHUNK_MIN 32u
+#define KONT_IDWR_AMX_CHUNK_MAX 256u
+
+typedef struct {
+    uint32_t amx_prefill_chunk; /* [32..256], collapses to 32 when host_pressure >= 2 */
+    uint32_t spec_tree_cap;     /* [2..64], aligns to B=K option-tree node budget */
+    uint32_t prefetch_mb;       /* [0..512], collapses to 0 when host_pressure >= 2 */
+    uint32_t collapsed;         /* 1 when host_pressure >= 2 forced safety clamp */
+    uint32_t target_profile;    /* Recommended execution profile slot */
+    uint32_t reserved;
+} kont_idwr_5lane_gov_t;
+
+_Static_assert(sizeof(kont_idwr_5lane_gov_t) == 24u,
+               "kont_idwr_5lane_gov_t must remain 24 bytes");
+
+/* REQ-IDWR-9: 5-lane joint governor admission gate (CBMC-verified). */
+static inline int32_t kont_idwr_5lane_gov_admitted(uint32_t host_pressure,
+                                                   uint32_t amx_prefill_chunk,
+                                                   uint32_t spec_tree_cap,
+                                                   uint32_t prefetch_mb) {
+#ifdef MUTANT_IDWR_5LANE_IGNORE_HOST_PRESSURE
+    (void)host_pressure;
+    return (amx_prefill_chunk >= KONT_IDWR_AMX_CHUNK_MIN &&
+            amx_prefill_chunk <= KONT_IDWR_AMX_CHUNK_MAX &&
+            spec_tree_cap >= KONT_IDWR_MIN_OPTIONS &&
+            spec_tree_cap <= KONT_IDWR_MAX_TREE_NODES &&
+            prefetch_mb <= KONT_IDWR_MAX_PREFETCH_MB) ? 1 : 0;
+#elif defined(MUTANT_IDWR_5LANE_AMX_CHUNK_OOB)
+    (void)amx_prefill_chunk;
+    return (spec_tree_cap >= KONT_IDWR_MIN_OPTIONS &&
+            spec_tree_cap <= KONT_IDWR_MAX_TREE_NODES &&
+            prefetch_mb <= KONT_IDWR_MAX_PREFETCH_MB &&
+            (host_pressure < 2u || prefetch_mb == 0u)) ? 1 : 0;
+#elif defined(MUTANT_IDWR_5LANE_SPEC_TREE_OOB)
+    (void)spec_tree_cap;
+    return (amx_prefill_chunk >= KONT_IDWR_AMX_CHUNK_MIN &&
+            amx_prefill_chunk <= KONT_IDWR_AMX_CHUNK_MAX &&
+            prefetch_mb <= KONT_IDWR_MAX_PREFETCH_MB &&
+            (host_pressure < 2u || (amx_prefill_chunk == KONT_IDWR_AMX_CHUNK_MIN && prefetch_mb == 0u))) ? 1 : 0;
+#elif defined(MUTANT_IDWR_5LANE_PREFETCH_OOB)
+    (void)prefetch_mb;
+    return (amx_prefill_chunk >= KONT_IDWR_AMX_CHUNK_MIN &&
+            amx_prefill_chunk <= KONT_IDWR_AMX_CHUNK_MAX &&
+            spec_tree_cap >= KONT_IDWR_MIN_OPTIONS &&
+            spec_tree_cap <= KONT_IDWR_MAX_TREE_NODES &&
+            (host_pressure < 2u || amx_prefill_chunk == KONT_IDWR_AMX_CHUNK_MIN)) ? 1 : 0;
+#else
+    if (amx_prefill_chunk < KONT_IDWR_AMX_CHUNK_MIN || amx_prefill_chunk > KONT_IDWR_AMX_CHUNK_MAX) return 0;
+    if (spec_tree_cap < KONT_IDWR_MIN_OPTIONS || spec_tree_cap > KONT_IDWR_MAX_TREE_NODES) return 0;
+    if (prefetch_mb > KONT_IDWR_MAX_PREFETCH_MB) return 0;
+    if (host_pressure >= 2u && (amx_prefill_chunk != KONT_IDWR_AMX_CHUNK_MIN || prefetch_mb != 0u)) return 0;
+    return 1;
+#endif
+}
+
+/* Compute tri-axis joint governance decision coupling IDWR telemetry to Kontinuum's
+ * 5-lane actuators (`'spec-tree`, `'lookahead-ring`, 5th-lane `'amx-pretrans`). */
+int32_t kont_idwr_govern_5lane(uint32_t host_pressure,
+                               uint32_t risk_score_milli,
+                               uint32_t mmap_fault_milli,
+                               uint32_t option_tree_nodes,
+                               uint32_t stage0_short_circuit,
+                               uint32_t slab_already_warm,
+                               uint32_t amx_lane_cap,
+                               uint32_t lookahead_mb_cap,
+                               kont_idwr_5lane_gov_t *out_gov);
+
+/* Direct zero-copy binding of a validated `kont_idwr_option_tree_t` into the live
+ * `kont_batch_ctx_t` (`spec_tree_active`, `spec_tree_parent[64]`, `spec_tree_ancestor_mask[64]`). */
+int32_t kont_idwr_bind_spec_tree_batch_ctx(void *batch_ctx_ptr,
+                                           const kont_idwr_option_tree_t *tree,
+                                           uint32_t base_pos);
+void kont_idwr_unbind_spec_tree_batch_ctx(void *batch_ctx_ptr);
+
+/* Direct binding of a split-depth early-exit / continuation slice into `kont_batch_ctx_t`. */
+int32_t kont_idwr_apply_slice_to_batch_ctx(void *batch_ctx_ptr,
+                                           uint32_t layer_start,
+                                           uint32_t layer_end,
+                                           uint32_t exit_logits);
+
 /* Live Plan-VM + Metal single-CB end-to-end execution of `KONT_PLAN_OP_SET_INTERACT_DECIDE`
  * (optionally with `L=probe_layer` early-exit `KONT_PLAN_VM_STOP`). */
 int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,

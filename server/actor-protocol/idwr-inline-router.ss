@@ -37,6 +37,7 @@
         idwr-build-option-tree
         idwr-eval-parasitic-halt
         idwr-eval-brier-delta-milli
+        idwr-govern-5lane!
         idwr-cascade-decide!
         idwr-decide-triple-overlap!)
 
@@ -246,3 +247,25 @@
                                   (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
   (:- (c-kont-idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
       :fixnum))
+
+;; REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor.
+;; Couples IDWR telemetry (Q_risk, C_mmap_fault, host_pressure, B=K option-tree nodes)
+;; directly with `'spec-tree`, `'lookahead-ring`, and 5th-lane `'amx-pretrans` prefill chunk.
+(def (idwr-govern-5lane! host-pressure:         (hp : :fixnum := 0)
+                         risk-score-milli:      (rk : :fixnum := 0)
+                         mmap-fault-milli:      (mf : :fixnum := 0)
+                         option-tree-nodes:     (otn : :fixnum := 48)
+                         stage0-short-circuit?: (s0? : :boolean := #f)
+                         slab-already-warm?:    (sw? : :boolean := #f)
+                         amx-lane-cap:          (ac : :fixnum := 256)
+                         lookahead-mb-cap:      (lmb : :fixnum := 256)) => :list
+  (let ((out5 (make-u32vector 5 0)))
+    (unless (fx= (c-kont-idwr-govern-5lane
+                   hp rk mf otn (if s0? 1 0) (if sw? 1 0) ac lmb out5)
+                 1)
+      (error "kont_idwr_govern_5lane failed" hp rk))
+    `((amx-prefill-chunk . ,(:- (u32vector-ref out5 0) :fixnum))
+      (spec-tree-cap     . ,(:- (u32vector-ref out5 1) :fixnum))
+      (prefetch-mb       . ,(:- (u32vector-ref out5 2) :fixnum))
+      (collapsed?        . ,(fx= (u32vector-ref out5 3) 1))
+      (target-profile    . ,(:- (u32vector-ref out5 4) :fixnum)))))
