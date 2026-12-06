@@ -22,4 +22,5 @@
       (substrate-has-emmu-fused-pipeline? := substrate-has-emmu-fused-pipeline?)
       (substrate-has-emmu-fp16-kv-2d? := substrate-has-emmu-fp16-kv-2d?)
       (substrate-has-emmu-int8-i8mm-kv? := substrate-has-emmu-int8-i8mm-kv?)
-      (substrate-has-emmu-mixed-kv-1024x? := substrate-has-emmu-mixed-kv-1024x?)))
+      (substrate-has-emmu-mixed-kv-1024x? := substrate-has-emmu-mixed-kv-1024x?)
+      (substrate-has-emmu-tier-migrate-overlap? := substrate-has-emmu-tier-migrate-overlap?)))

@@ -30,4 +30,5 @@
               pipeline
               fp16-kv
               int8-i8mm-kv
-              mixed-kv-tier))
+              mixed-kv-tier
+              async-overlap))

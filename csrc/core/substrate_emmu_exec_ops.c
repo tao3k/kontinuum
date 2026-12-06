@@ -18,7 +18,7 @@
  * spawning, zero policy logic.
  */
 
-#include "kont_simd_emmu_mixed_kv.h"
+#include "kont_simd_emmu_tier_migrate.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -443,4 +443,40 @@ int32_t kont_substrate_emmu_s32_mixed_kv_2d_range(
         if (out_kept_per_pair) out_kept_per_pair[p] = kept_cnt;
     }
     return 1;
+}
+
+/* ADR-0104: Stateless Seqlock-Protected In-Place EMMU KV Block Tier Migration */
+int32_t kont_substrate_emmu_migrate_block_tier(
+    uint32_t *block_domain,
+    uint32_t *block_seq_ver,
+    uint8_t  *block_tier,
+    int8_t   *k_slab_q8,
+    float    *k_scales_q8,
+    int8_t   *v_slab_q8,
+    float    *v_scales_q8,
+    uint8_t  *k_slab_q4,
+    float    *k_scales_q4,
+    uint8_t  *v_slab_q4,
+    float    *v_scales_q4,
+    uint32_t kv_head,
+    uint32_t blk,
+    uint32_t n_kv_heads,
+    uint32_t n_blocks,
+    uint32_t blk_tokens,
+    uint32_t head_dim,
+    uint32_t wave_domain,
+    uint32_t n_sink,
+    uint32_t n_local,
+    uint32_t target_tier) {
+    if (!block_domain || !block_seq_ver || !block_tier ||
+        !k_slab_q8 || !k_scales_q8 || !v_slab_q8 || !v_scales_q8 ||
+        !k_slab_q4 || !k_scales_q4 || !v_slab_q4 || !v_scales_q4) {
+        return 0;
+    }
+    return kont_emmu_migrate_block_tier_inplace(
+        block_domain, block_seq_ver, block_tier,
+        k_slab_q8, k_scales_q8, v_slab_q8, v_scales_q8,
+        k_slab_q4, k_scales_q4, v_slab_q4, v_scales_q4,
+        kv_head, blk, n_kv_heads, n_blocks, blk_tokens, head_dim,
+        wave_domain, n_sink, n_local, target_tier);
 }

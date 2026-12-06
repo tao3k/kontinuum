@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0104 — True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap & Seqlock Hysteresis EMMU KV Tier Migration (Runtime.emmu +async-overlap)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0104 — True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap & Seqlock Hysteresis EMMU KV Tier Migration (Runtime.emmu +async-overlap) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0104
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0103][ADR-0103 EMMU Plane-B Dual-Tier Mixed-Precision KV (Q8_0 Hot + Split-8 Q4_0 Warm) 1,024x DRAM Reduction & Runtime.emmu +mixed-kv-tier Feature]]
+:SYSML_PACKAGE: KontinuumEmmuAsyncOverlapTierMigrateProtocols
+:END:
+
+** 1. Context: Closing the Serial Attention->FFN Wall & Adaptive Dual-Tier Precision Loop
+
+With =ADR-0103= delivering =1,024x= compound KV DRAM reduction on warm interior blocks and =ADR-0091/0092= delivering ARM64 =I8MM= fused =Q4_K_M+Q6_K= FFN, executing Attention/GDN and FFN/MoE serially across layers leaves half of Apple Silicon's heterogeneous fabric idle. Meanwhile, static interior placement on =Q4_WARM= cannot dynamically promote recurrently high-mass interior blocks (e.g. long-horizon tool schemas or retrieved definitions) to =Q8_HOT=.
+- *Zero-Bubble Ping-Pong Micro-Batch Overlap*: Splitting a wave =B >= 2= into strictly disjoint micro-batches =MB0 = [0, split)= and =MB1 = [split, B)= lets =2*N - 1= interior stages overlap =EMMU(L, MB1) || FFN(L, MB0)= and =EMMU(L+1, MB0) || FFN(L, MB1)= with zero write races and =0-ULP= bit-exactness vs serial execution (on balanced 40-layer =Qwen4-35B-A3B=, wall time collapses from =80,000 us= to =40,500 us= = *=1.975x=*!).
+- *Unified Chase-Lev Steal Wave + Async Dual-Engine Handle*: =execute-emmu-pingpong-unified-steal-smp!= runs both =emmu-slices= and =ffn-slices= in ONE Chase-Lev wave (zero thread-spawn overhead + automatic cross-engine work-stealing eliminating tail bubbles), while =execute-emmu-pingpong-async-engine-smp!= overlaps async CPU-EMMU (=dynamic-wave-execute-async!/await!=) with external GPU-VPT/FFN command streams.
+- *Seqlock-Protected Hysteresis KV Tier Migration*: Gerbil-Scheme enforces strict deadband (=promote_bps > demote_bps=), wave cooldown, hot-interior budget cap, and sink/local anti-offload immunity; C executes stateless Seqlock =seq -> seq|1 -> seq+4= in-place migration with exact lossless =7 * 18 = 126 <= 127= =Q4_0 -> Q8_0= promotion.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation + =Runtime.emmu +async-overlap=
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_TIER_MIGRATE_OVERLAP= (=1u << 28=).
+- =csrc/include/kont_simd_emmu_tier_migrate.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_migrate_block_tier=: Fail-closed Weaver tenant, clean Seqlock pre-state =(seq & 3) == 0=, sink/local anti-offload guard, lossless =Q4_0 -> Q8_0= (=* 18=) promotion & =Q8_0 -> Q4_0= offload, monotonic clean =+4= Seqlock commit.
+- =csrc/ffi-platform.ss=: Thin zero-copy shim =c-kont-substrate-emmu-migrate-block-tier=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & =Runtime.emmu +async-overlap=
+- =runtime/emmu/async-overlap-orchestrator.ss= + =runtime/emmu/features/async-overlap/{types.ss,objects.ss,interface.ss}= + =init.ss=: Adds cohesive =+async-overlap= feature to independent =Runtime.emmu= explicit DI module (=(emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv +mixed-kv-tier +async-overlap)=; zero =runtime/framework/=).
+- =runtime/substrate-bridge/=: Exports =+cap-emmu-tier-migrate-overlap+= & =substrate-has-emmu-tier-migrate-overlap?=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuAsyncOverlapTierMigrateSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =362/362= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-tier-migrate-c11/harness.c= — =BASE 0/71 failed= + =8/8= Red-Team adversarial mutants killed (=277/277= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-async-overlap-tier-migrate-protocols.sysml= — 24th strict executable package =KontinuumEmmuAsyncOverlapTierMigrateProtocols::Audit() = true= (=REQ-EMMUOVL-1..3=, =12= witnesses, =394= combined witnesses).

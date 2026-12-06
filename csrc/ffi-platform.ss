@@ -429,6 +429,32 @@
          ___CAST(const float*, ___BODY_AS(v4s_f32, ___tF32VECTOR)),
          B, nq, nkv, plo, phi, nb, bt, hd, wdom, rdom_p, nsink, nloc, thresh, isd,
          ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), kout_p);
+     }
+     extern int32_t kont_substrate_emmu_migrate_block_tier(uint32_t *block_domain, uint32_t *block_seq_ver, uint8_t *block_tier, int8_t *k_slab_q8, float *k_scales_q8, int8_t *v_slab_q8, float *v_scales_q8, uint8_t *k_slab_q4, float *k_scales_q4, uint8_t *v_slab_q4, float *v_scales_q4, uint32_t kv_head, uint32_t blk, uint32_t n_kv_heads, uint32_t n_blocks, uint32_t blk_tokens, uint32_t head_dim, uint32_t wave_domain, uint32_t n_sink, uint32_t n_local, uint32_t target_tier);
+     static int32_t kont_substrate_emmu_migrate_block_tier_shim(___SCMOBJ bdom_u32, ___SCMOBJ bseq_u32, ___SCMOBJ btier_u8, ___SCMOBJ k8_u8, ___SCMOBJ k8s_f32, ___SCMOBJ v8_u8, ___SCMOBJ v8s_f32, ___SCMOBJ k4_u8, ___SCMOBJ k4s_f32, ___SCMOBJ v4_u8, ___SCMOBJ v4s_f32, uint32_t kvh, uint32_t blk, uint32_t nkv, uint32_t nb, uint32_t bt, uint32_t hd, uint32_t wdom, uint32_t nsink, uint32_t nloc, uint32_t tgt) {
+       if (bdom_u32 == ___FAL || bseq_u32 == ___FAL || btier_u8 == ___FAL || k8_u8 == ___FAL || k8s_f32 == ___FAL || v8_u8 == ___FAL || v8s_f32 == ___FAL || k4_u8 == ___FAL || k4s_f32 == ___FAL || v4_u8 == ___FAL || v4s_f32 == ___FAL) return 0;
+       size_t m_need = (size_t)nkv * (size_t)nb;
+       if ((size_t)___U32VECTORSIZE(bdom_u32) < m_need || (size_t)___U32VECTORSIZE(bseq_u32) < m_need || (size_t)___U8VECTORSIZE(btier_u8) < m_need) return 0;
+       size_t tok_need = m_need * (size_t)bt;
+       size_t kv8_need = tok_need * (size_t)hd;
+       size_t kv4_need = tok_need * (size_t)(hd >> 1u);
+       if ((size_t)___U8VECTORSIZE(k8_u8) < kv8_need || (size_t)___U8VECTORSIZE(v8_u8) < kv8_need) return 0;
+       if ((size_t)___U8VECTORSIZE(k4_u8) < kv4_need || (size_t)___U8VECTORSIZE(v4_u8) < kv4_need) return 0;
+       if ((size_t)___F32VECTORSIZE(k8s_f32) < tok_need || (size_t)___F32VECTORSIZE(v8s_f32) < tok_need) return 0;
+       if ((size_t)___F32VECTORSIZE(k4s_f32) < tok_need || (size_t)___F32VECTORSIZE(v4s_f32) < tok_need) return 0;
+       return kont_substrate_emmu_migrate_block_tier(
+         ___CAST(uint32_t*, ___BODY_AS(bdom_u32, ___tU32VECTOR)),
+         ___CAST(uint32_t*, ___BODY_AS(bseq_u32, ___tU32VECTOR)),
+         ___CAST(uint8_t*, ___BODY_AS(btier_u8, ___tU8VECTOR)),
+         ___CAST(int8_t*, ___BODY_AS(k8_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(k8s_f32, ___tF32VECTOR)),
+         ___CAST(int8_t*, ___BODY_AS(v8_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(v8s_f32, ___tF32VECTOR)),
+         ___CAST(uint8_t*, ___BODY_AS(k4_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(k4s_f32, ___tF32VECTOR)),
+         ___CAST(uint8_t*, ___BODY_AS(v4_u8, ___tU8VECTOR)),
+         ___CAST(float*, ___BODY_AS(v4s_f32, ___tF32VECTOR)),
+         kvh, blk, nkv, nb, bt, hd, wdom, nsink, nloc, tgt);
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -518,6 +544,9 @@
     (c-kont-substrate-emmu-s32-mixed-kv-2d-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 float32 float32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_s32_mixed_kv_2d_shim")
+    (c-kont-substrate-emmu-migrate-block-tier
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+      int32 "kont_substrate_emmu_migrate_block_tier_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")
