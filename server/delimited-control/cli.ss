@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
@@ -79,6 +80,7 @@
   (let* ((sess-box     (box (make-desktop-session-controller port-base)))
          (plane-box    (box (make-idwr-delimited-control-plane (unbox sess-box))))
          (ckptr        (make-portable-continuation-checkpointer))
+         (search-eng   (make-resilient-search-engine (unbox plane-box) (+ port-base 10)))
          (dag-store    (make-session-timeline-store))
          (dag-sid      "cli")
          (next-port    (box (+ port-base 1)))
@@ -321,6 +323,29 @@
                          " merged_into=" (if r (cdr (assq 'merged-into r)) "none")
                          " merge_turn=" (if r (cdr (assq 'merge-turn r)) 0)
                          " max_active_big=" (unbox max-ab))))
+          #t)
+         ((string=? cmd "/verified-merge")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let*-values (((tstr rest1) (%split-cmd arg))
+                        ((pfx prompt) (%split-cmd rest1)))
+            (let* ((tgt (or (string->number tstr) 1))
+                   (bp  (if (string=? pfx "") "ver" pfx))
+                   (pr  (if (string=? prompt "") "CLI zero-park formal SysML oracle merge" prompt))
+                   (r   (timeline-verified-multishot-merge!
+                          dag-store (unbox plane-box) search-eng dag-sid "main" tgt bp pr 8
+                          (make-formal-sysml-oracle-verifier 8))))
+              (bump-ab!)
+              (when r
+                (set-box! dag-am-ok 1)
+                (set-box! dag-cm-ok 1))
+              (displayln "  [cli /verified-merge] ok=" (not (not r))
+                         " oracle=" (if r (cdr (assq 'oracle-bin r)) "none")
+                         " subprocs=" (if r (cdr (assq 'subprocess-oracles-run r)) 0)
+                         " parked_ab=" (if r (cdr (assq 'parked-active-big r)) 99)
+                         " reclaimed=" (if r (cdr (assq 'parked-reclaimed-mb r)) 0) " MiB"
+                         " winner=" (if r (cdr (assq 'winner-branch r)) "none"))))
           #t)
          ((string=? cmd "/save")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))

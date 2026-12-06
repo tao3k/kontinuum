@@ -179,6 +179,79 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-49'> FormalOracleVerifiedMergeRequirement {
+        doc /* Phase 52: Real OS Subprocess Formal Oracle (`sysml -strict`) Verification
+             * inside Zero-RAM-Park Multi-Shot DAG Auto-Merge (`POST /v1/sessions/verified-merge`
+             * with `verifier_policy = "formal_sysml_oracle"` & CLI `/verified-merge`).
+             * Must enforce a strict allow-list of sanctioned formal verifier binaries
+             * (rejecting unknown oracles fail-closed with 400), spawn a real OS subprocess
+             * while big MoE is parked at `parked_active_big == 0` (reclaiming >= 256 MiB),
+             * prune oracle-rejected candidates via `abort-current-continuation`, merge
+             * ONLY oracle-proven survivors, and uphold `active_big <= 1` + `0 MB` GPU. */
+    }
+
+    part def FormalOracleVerifiedMergeContract {
+        attribute subprocessOraclesRun : Integer;
+        attribute oracleExitZeroPassed : Integer;
+        attribute oracleRejectedPruned : Integer;
+        attribute parkedActiveBig : Integer;
+        attribute parkedReclaimedMb : Integer;
+        attribute allowlistEnforced : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def FormalOracleVerifiedMergeAdmitted {
+        in c : FormalOracleVerifiedMergeContract;
+        return ok : Boolean =
+            c.subprocessOraclesRun >= 2 and c.subprocessOraclesRun <= 64 and
+            c.oracleExitZeroPassed >= 1 and
+            c.oracleRejectedPruned >= 1 and
+            (c.oracleExitZeroPassed + c.oracleRejectedPruned) <= c.subprocessOraclesRun and
+            c.parkedActiveBig == 0 and
+            c.parkedReclaimedMb >= 256 and
+            c.allowlistEnforced == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedSysmlSubprocOracleMerge : FormalOracleVerifiedMergeContract {
+        attribute :>> subprocessOraclesRun = 2; attribute :>> oracleExitZeroPassed = 1;
+        attribute :>> oracleRejectedPruned = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 769; attribute :>> allowlistEnforced = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiSubprocOracleMerge : FormalOracleVerifiedMergeContract {
+        attribute :>> subprocessOraclesRun = 3; attribute :>> oracleExitZeroPassed = 2;
+        attribute :>> oracleRejectedPruned = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 523; attribute :>> allowlistEnforced = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedOracleSkipSubproc : FormalOracleVerifiedMergeContract {
+        attribute :>> subprocessOraclesRun = 2; attribute :>> oracleExitZeroPassed = 0;
+        attribute :>> oracleRejectedPruned = 0; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 769; attribute :>> allowlistEnforced = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedOracleSkipZeroPark : FormalOracleVerifiedMergeContract {
+        attribute :>> subprocessOraclesRun = 2; attribute :>> oracleExitZeroPassed = 1;
+        attribute :>> oracleRejectedPruned = 1; attribute :>> parkedActiveBig = 1;
+        attribute :>> parkedReclaimedMb = 0; attribute :>> allowlistEnforced = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedOracleBypassAllowlist : FormalOracleVerifiedMergeContract {
+        attribute :>> subprocessOraclesRun = 2; attribute :>> oracleExitZeroPassed = 1;
+        attribute :>> oracleRejectedPruned = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 769; attribute :>> allowlistEnforced = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -190,6 +263,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             VerifiedParkAutomergeAdmitted(c = admittedTriBranchZeroParkVerified) and
             not VerifiedParkAutomergeAdmitted(c = rejectedVparkSkipZeroPark) and
             not VerifiedParkAutomergeAdmitted(c = rejectedVparkKeepFailedBranch) and
-            not VerifiedParkAutomergeAdmitted(c = rejectedVparkMergeUnverified);
+            not VerifiedParkAutomergeAdmitted(c = rejectedVparkMergeUnverified) and
+            FormalOracleVerifiedMergeAdmitted(c = admittedSysmlSubprocOracleMerge) and
+            FormalOracleVerifiedMergeAdmitted(c = admittedMultiSubprocOracleMerge) and
+            not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleSkipSubproc) and
+            not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleSkipZeroPark) and
+            not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleBypassAllowlist);
     }
 }

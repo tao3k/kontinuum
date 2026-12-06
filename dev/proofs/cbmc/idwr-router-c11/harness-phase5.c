@@ -264,5 +264,22 @@ int main(void) {
         assert(kont_idwr_verified_park_automerge_admitted(2u, 0u, 0u, 523u, 1u, 0u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_verified_park_automerge_admitted(2u, 1u, 0u, 523u, 0u, 1u, 1u, 0u, 0u) == 0);
     }
+
+    /* 49. REQ-IDWR-49: Real OS Subprocess Formal Oracle (`sysml -strict`) Zero-Park Verified Merge */
+    {
+        uint32_t o_rn = nondet_u32(), o_ps = nondet_u32(), o_rj = nondet_u32();
+        uint32_t o_pa = nondet_u32(), o_pr = nondet_u32(), o_al = nondet_u32();
+        uint32_t o_ab = nondet_u32(), o_cg = nondet_u32(), o_nf = nondet_u32();
+        if (kont_idwr_formal_oracle_verified_merge_admitted(o_rn, o_ps, o_rj, o_pa, o_pr, o_al, o_ab, o_cg, o_nf)) {
+            assert(o_rn >= 2u && o_rn <= 64u);
+            assert(o_ps >= 1u && o_rj >= 1u && (o_ps + o_rj) <= o_rn);
+            assert(o_pa == 0u && o_pr >= 256u && o_al == 1u);
+            assert(o_ab <= 1u && o_cg == 0u && o_nf == 0u);
+        }
+        assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 1u, 1u, 0u, 769u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 0u, 0u, 0u, 769u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 1u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 1u, 1u, 0u, 769u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

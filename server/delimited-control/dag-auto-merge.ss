@@ -27,6 +27,9 @@
   idwr-pruned-dag-automerge-admitted?
   idwr-epistemic-judge-admitted?
   idwr-verified-park-merge-admitted?
+  idwr-formal-oracle-merge-admitted?
+  formal-oracle-policy-allowed?
+  make-formal-sysml-oracle-verifier
   EpistemicBranchJudge.
   make-epistemic-branch-judge
   judge-branch-confidence-milli
@@ -53,6 +56,77 @@
   (= 1 (c-kont-idwr-verified-park-merge-admitted
          cands-ver failed-pruned park-ab park-reclaim winner-ver-mrg all-fail-rej
          max-ab coord-gpu nan)))
+
+(def (idwr-formal-oracle-merge-admitted? subprocs-run exit0-passed rej-pruned
+                                         park-ab park-reclaim allowlist-ok
+                                         max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-formal-oracle-merge-admitted
+         subprocs-run exit0-passed rej-pruned park-ab park-reclaim allowlist-ok
+         max-ab coord-gpu nan)))
+
+(def (%sub-contains? hay needle)
+  (let ((hn (string-length hay)) (nn (string-length needle)))
+    (if (> nn hn) #f
+      (let lp ((i 0))
+        (cond ((> (+ i nn) hn) #f)
+              ((string=? (substring hay i (+ i nn)) needle) #t)
+              (else (lp (+ i 1))))))))
+
+(def (formal-oracle-policy-allowed? policy)
+  (and (string? policy)
+       (or (string=? policy "formal_sysml_oracle")
+           (string=? policy "require_cold_ple")
+           (string=? policy "require_min_tokens")
+           (string=? policy "strict_fail_all"))))
+
+(def (make-formal-sysml-oracle-verifier min-ple-required)
+  ;; Allow-listed zero-shell-injection Formal Oracle: writes a candidate-bound
+  ;; SysML v2 proof obligation and invokes real `/opt/homebrew/bin/sysml -strict`
+  ;; via `open-process` argv list (NO shell!) while big MoE is parked at `active_big = 0`.
+  (let ((seq-box (box 0)))
+    (lambda (_bname slot _mid res)
+      (let* ((seq   (+ (unbox seq-box) 1))
+             (_     (set-box! seq-box seq))
+             (toks  (cdr (assq 'total-tokens res)))
+             (ple   (cdr (assq 'total-ple-lookups res)))
+             (nan   (cdr (assq 'total-nan-inf res)))
+             (path  (string-append "/tmp/kont_sysml_oracle_"
+                                   (number->string (##os-getpid)) "_"
+                                   (number->string seq) ".sysml"))
+             (sysml-src
+               (string-append
+                 "package CandidateOracle {\n"
+                 "  private import ScalarValues::*;\n"
+                 "  calc def Admitted {\n"
+                 "    return ok : Boolean =\n"
+                 "      " (number->string toks) " >= " (number->string min-ple-required) " and\n"
+                 "      " (number->string ple)  " >= " (number->string min-ple-required) " and\n"
+                 "      " (number->string nan)  " == 0 and\n"
+                 "      " (number->string slot) " >= 1;\n"
+                 "  }\n"
+                 "}\n")))
+        (try
+          (call-with-output-file (list path: path truncate: #t)
+            (lambda (p) (display sysml-src p)))
+          (let* ((proc (open-process
+                         (list path: "/opt/homebrew/bin/sysml"
+                               arguments: (list "-strict" "-eval" "CandidateOracle::Admitted()" path)
+                               stdin-redirection: #f
+                               stdout-redirection: #t
+                               stderr-redirection: #t)))
+                 (out  (let lp ((acc '()))
+                         (let ((ln (read-line proc)))
+                           (if (eof-object? ln)
+                             (apply string-append (reverse acc))
+                             (lp (cons (string-append ln "\n") acc))))))
+                 (st   (process-status proc)))
+            (with-catch void (lambda () (close-port proc)))
+            `((passed     . ,(and (= st 0) (%sub-contains? out "= true")))
+              (subprocess . #t)
+              (exit-code  . ,st)
+              (oracle-bin . "/opt/homebrew/bin/sysml")))
+          (finally
+            (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))
 
 (.def (EpistemicBranchJudge. self [EpistemicEngine.])
   engine-id:             'epistemic-branch-judge
@@ -310,6 +384,9 @@
                                   (list b-qwen  2 "qwen4-35b-a3b")))
              (verified-cnt  (box 0))
              (failed-cnt    (box 0))
+             (subproc-cnt   (box 0))
+             (subproc-ok    (box 0))
+             (oracle-bin-b  (box "inline"))
              (park-ab-min   (box 99))
              (park-recl-max (box 0))
              (survivors     (box '())))
@@ -326,11 +403,22 @@
                        (vobs
                          (idwr-eff-tool-suspend! plane
                            (lambda ()
-                             (let* ((ok?     (not (not (verifier-fn bname slot mid res))))
+                             (let* ((raw     (verifier-fn bname slot mid res))
+                                    (ok?     (if (pair? raw)
+                                               (not (not (cdr (assq 'passed raw))))
+                                               (not (not raw))))
+                                    (sub?    (and (pair? raw) (let ((p (assq 'subprocess raw))) (and p (cdr p)))))
+                                    (obin    (and (pair? raw) (let ((p (assq 'oracle-bin raw))) (and p (cdr p)))))
                                     (park-ab (unbox (.@ plane tool-park-active-box)))
                                     (recl-mb (unbox (.@ plane tool-park-reclaim-box))))
-                               (list ok? park-ab recl-mb))))))
+                               (list ok? park-ab recl-mb sub? obin))))))
                   (set-box! verified-cnt (+ (unbox verified-cnt) 1))
+                  (when (list-ref vobs 3)
+                    (set-box! subproc-cnt (+ (unbox subproc-cnt) 1))
+                    (when (list-ref vobs 0)
+                      (set-box! subproc-ok (+ (unbox subproc-ok) 1))))
+                  (when (list-ref vobs 4)
+                    (set-box! oracle-bin-b (list-ref vobs 4)))
                   (set-box! park-ab-min (min (unbox park-ab-min) (list-ref vobs 1)))
                   (set-box! park-recl-max (max (unbox park-recl-max) (list-ref vobs 2)))
                   (if (not (list-ref vobs 0))
@@ -376,12 +464,15 @@
                                          max-toks)))
               (if (not mrg)
                 #f
-                `((session-id          . ,session-id)
-                  (source-branch       . ,src-name)
-                  (candidates-verified . ,(unbox verified-cnt))
-                  (failed-pruned       . ,(unbox failed-cnt))
-                  (parked-active-big   . ,(unbox park-ab-min))
-                  (parked-reclaimed-mb . ,(unbox park-recl-max))
+                `((session-id             . ,session-id)
+                  (source-branch          . ,src-name)
+                  (candidates-verified    . ,(unbox verified-cnt))
+                  (failed-pruned          . ,(unbox failed-cnt))
+                  (subprocess-oracles-run . ,(unbox subproc-cnt))
+                  (oracle-exit0-passed    . ,(unbox subproc-ok))
+                  (oracle-bin             . ,(unbox oracle-bin-b))
+                  (parked-active-big      . ,(unbox park-ab-min))
+                  (parked-reclaimed-mb    . ,(unbox park-recl-max))
                   (winner-branch       . ,win-br)
                   (winner-model        . ,win-mid)
                   (winner-conf-milli   . ,win-cm)
