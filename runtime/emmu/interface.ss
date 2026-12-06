@@ -29,4 +29,5 @@
               strat-gdn
               pipeline
               fp16-kv
-              int8-i8mm-kv))
+              int8-i8mm-kv
+              mixed-kv-tier))

@@ -20,12 +20,13 @@
         (check ((.get em substrate-has-emmu-fused-pipeline?)) => #t)
         (check ((.get em substrate-has-emmu-fp16-kv-2d?)) => #t)
         (check ((.get em substrate-has-emmu-int8-i8mm-kv?)) => #t)
+        (check ((.get em substrate-has-emmu-mixed-kv-1024x?)) => #t)
         (for-each
           (lambda (feat)
             (let ((fobj (.ref em feat)))
               (check (object? fobj) => #t)
               (check (.ref fobj 'feature) => feat)))
-          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv))))
+          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv mixed-kv-tier))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))

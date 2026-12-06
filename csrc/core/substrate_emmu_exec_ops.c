@@ -18,7 +18,7 @@
  * spawning, zero policy logic.
  */
 
-#include "kont_simd_emmu_int8_i8mm_kv.h"
+#include "kont_simd_emmu_mixed_kv.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -356,6 +356,88 @@ int32_t kont_substrate_emmu_s32_int8_i8mm_kv_2d_range(
                                            kvh, n_blocks, blk_tokens, head_dim,
                                            wave_domain, n_sink, n_local, threshold, inv_sqrt_d,
                                            out_batch, &kept_cnt)) {
+            return 0;
+        }
+        if (out_kept_per_pair) out_kept_per_pair[p] = kept_cnt;
+    }
+    return 1;
+}
+
+/* ADR-0103: Stateless Symmetric Split-8 Nibble Q4_0 Plane-B KV Slab Quantizer */
+int32_t kont_substrate_emmu_q4_quantize_slab(
+    const float *src_f32,
+    uint32_t n_vecs,
+    uint32_t head_dim,
+    uint8_t *dst_q4,
+    float *dst_scales) {
+    if (!src_f32 || !dst_q4 || !dst_scales || n_vecs == 0u) return 0;
+    if (!kont_emmu_int8_kv_head_dim_valid(head_dim)) return 0;
+    const size_t hd_q4 = (size_t)(head_dim >> 1u);
+    for (uint32_t v = 0u; v < n_vecs; ++v) {
+        if (!kont_emmu_q4_quantize_vec(src_f32 + (size_t)v * (size_t)head_dim,
+                                       head_dim,
+                                       dst_q4 + (size_t)v * hd_q4,
+                                       dst_scales + v)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ADR-0103: Stateless Dual-Tier Mixed KV (Q8_0 Hot + Q4_0 Warm) 1,024x 2D Fused Super32 */
+int32_t kont_substrate_emmu_s32_mixed_kv_2d_range(
+    const float *q_batch,
+    const uint16_t *k_min_fp16,
+    const uint16_t *k_max_fp16,
+    const uint32_t *block_domain,
+    const uint32_t *block_seq_ver,
+    const uint8_t  *block_tier,
+    const int8_t   *k_slab_q8,
+    const float    *k_scales_q8,
+    const int8_t   *v_slab_q8,
+    const float    *v_scales_q8,
+    const uint8_t  *k_slab_q4,
+    const float    *k_scales_q4,
+    const uint8_t  *v_slab_q4,
+    const float    *v_scales_q4,
+    uint32_t B,
+    uint32_t n_q_heads,
+    uint32_t n_kv_heads,
+    uint32_t pair_lo, uint32_t pair_hi,
+    uint32_t n_blocks,
+    uint32_t blk_tokens,
+    uint32_t head_dim,
+    uint32_t wave_domain,
+    const uint32_t *req_domains,
+    uint32_t n_sink,
+    uint32_t n_local,
+    float threshold,
+    float inv_sqrt_d,
+    float *out_batch,
+    uint32_t *out_kept_per_pair) {
+    if (!q_batch || !k_min_fp16 || !k_max_fp16 || !block_domain || !block_seq_ver || !block_tier ||
+        !k_slab_q8 || !k_scales_q8 || !v_slab_q8 || !v_scales_q8 ||
+        !k_slab_q4 || !k_scales_q4 || !v_slab_q4 || !v_scales_q4 || !out_batch) {
+        return 0;
+    }
+    if (!kont_emmu_mixed_kv_wave_admissible(wave_domain, req_domains, B, pair_lo, pair_hi,
+                                            n_q_heads, n_kv_heads, head_dim, 1u)) {
+        return 0;
+    }
+    if (n_blocks == 0u || n_blocks > KONT_EMMU_PIPE_MAX_BLOCKS || blk_tokens == 0u) return 0;
+
+    const uint32_t kv_mul = n_q_heads / n_kv_heads;
+    for (uint32_t p = pair_lo; p < pair_hi; ++p) {
+        const uint32_t qh0 = p << 1u;
+        const uint32_t kvh = qh0 / kv_mul;
+        uint32_t kept_cnt = 0u;
+        if (!kont_emmu_mixed_kv_fused_qpair(q_batch, B, n_q_heads, qh0,
+                                            k_min_fp16, k_max_fp16, block_domain, block_seq_ver, block_tier,
+                                            k_slab_q8, k_scales_q8, v_slab_q8, v_scales_q8,
+                                            k_slab_q4, k_scales_q4, v_slab_q4, v_scales_q4,
+                                            kvh, n_blocks, blk_tokens, head_dim,
+                                            wave_domain, n_sink, n_local, threshold, inv_sqrt_d,
+                                            out_batch, &kept_cnt)) {
             return 0;
         }
         if (out_kept_per_pair) out_kept_per_pair[p] = kept_cnt;

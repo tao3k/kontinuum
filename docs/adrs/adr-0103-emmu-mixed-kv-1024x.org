@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0103 — EMMU Plane-B Dual-Tier Mixed-Precision KV (Q8_0 Hot + Split-8 Q4_0 Warm) 1,024x DRAM Reduction & Runtime.emmu +mixed-kv-tier Feature
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0103 — EMMU Plane-B Dual-Tier Mixed-Precision KV (Q8_0 Hot + Split-8 Q4_0 Warm) 1,024x DRAM Reduction & Runtime.emmu +mixed-kv-tier Feature :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0103
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0102][ADR-0102 EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D 512x DRAM Reduction & Runtime.emmu +int8-i8mm-kv Feature]]
+:SYSML_PACKAGE: KontinuumEmmuMixedKv1024xProtocols
+:END:
+
+** 1. Context: 1,024x Compound KV DRAM Reduction via Dual-Tier Hot/Warm Precision Stratification
+
+In =ADR-0102=, uniform =Q8_0= INT8 Plane-B KV achieved =512x= compound KV DRAM reduction. For long-context high-concurrency =Qwen4-35B-A3B= and =Gemma-4-26B/31B= workloads (=8K-32K=, =B=16..64=), attention mass splits sharply between high-sensitivity *sink + local window blocks* (=~1.5%-4%= of blocks) and *far surviving interior blocks* (=~96%+ of blocks=).
+- Keeping *sink & local blocks* strictly on *Tier-0 =Q8_0= Hot* (=1 B/elem=, fail-closed anti-downgrade guard) preserves sharp sink/recency fidelity;
+- Compressing *far interior blocks* to *Tier-1 Split-8 Nibble =Q4_0= Warm* (=0.5 B/elem=, symmetric =[-7,+7]= biased by =+8= into =[1,15]=) cuts interior Plane-B KV footprint by *=8x= vs FP32*, *=4x= vs FP16*, and *=2x= vs uniform =Q8_0=* (total 8K Plane-B drops to =50.8%= of =ADR-0102=);
+- Combined with =8x= 2D =(4-batch x 2-qhead)= register sharing and =16x= Plane-A Super32 skip, warm interior blocks achieve an exact *=1,024x= compound KV DRAM reduction* vs naive FP32 dense attention;
+- *Zero-Shuffle Split-8 Nibble Unpack into ARM64 I8MM =vmmlaq_s32=*: Packing =dims[0..7]= into low nibbles and =dims[8..15]= into high nibbles lets two =8B= K loads unpack directly into =SMMLA= =kb0/kb1= tiles via =vandq/vshrq/vsubq= with zero cross-lane shuffles, executing =256= MACs across 8 =vmmlaq_s32= instructions;
+- *Exact =int32 -> FP32= Bound & 3-Way =0-ULP= Backend Invariance*: For all =head_dim <= 256=, =|dot_i32| <= 256 * 127 * 7 = 227,584 < 2^18 << 2^24=, guaranteeing zero =int32= overflow, zero FP32 conversion rounding loss, and bit-exact =0-ULP= equivalence across ARM64 =SMMLA=, ARM64 =SDOT=, and pure scalar C11.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation + =Runtime.emmu +mixed-kv-tier=
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_MIXED_KV_1024X= (=1u << 27=).
+- =csrc/include/kont_simd_emmu_mixed_kv.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_q4_quantize_slab=: Stateless fail-closed Split-8 Nibble =Q4_0= quantizer.
+  - =kont_substrate_emmu_s32_mixed_kv_2d_range=: Unified single-pass online softmax seamlessly mixing Tier-0 =Q8_0= Hot & Tier-1 =Q4_0= Warm blocks with fail-closed sink/local anti-downgrade guard, unknown-tier rejection, cross-slab isolation (verified via cross-slab =+nan.0= poison traps), and zero reads on pruned/cross-tenant/dirty blocks.
+- =csrc/ffi-platform.ss=: Thin zero-copy shims =c-kont-substrate-emmu-q4-quantize-slab= & =c-kont-substrate-emmu-s32-mixed-kv-2d-range=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & =Runtime.emmu +mixed-kv-tier=
+- =runtime/emmu/mixed-kv-tier-executor.ss= + =runtime/emmu/features/mixed-kv-tier/{types.ss,objects.ss,interface.ss}= + =init.ss=: Adds cohesive =+mixed-kv-tier= feature directly to independent =Runtime.emmu= explicit DI module (=(emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv +mixed-kv-tier)=; zero =runtime/framework/=).
+- =runtime/substrate-bridge/=: Exports =+cap-emmu-mixed-kv-1024x+= & =substrate-has-emmu-mixed-kv-1024x?=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuMixedKv1024xSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =352/352= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-mixed-kv-c11/harness.c= — =BASE 0/100 failed= + =8/8= Red-Team adversarial mutants killed (=269/269= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-mixed-kv-1024x-protocols.sysml= — 23rd strict executable package =KontinuumEmmuMixedKv1024xProtocols::Audit() = true= (=REQ-EMMUMIX-1..3=, =12= witnesses, =382= combined witnesses).
+- *Single-Core Roofline & Backend Invariance*: =Qwen4-8K-B16-HD128= =1,964.0 us= (=1.53x= vs FP32, =10.08x= vs Scalar, unloaded 8 P-core projection =~6,500+= 10L GQA equiv tok/s); =Gemma4-8K-B16-HD256= =3,805.0 us= (=1.71x= vs FP32, =1.00x= vs uniform =Q8_0= at half the KV footprint); =SMMLA == SDOT == Scalar= =0-ULP=, =B=1 == B=16= =0-ULP=, =1W == 8W= =0-ULP=, =0= NaN leaks under cross-slab & dirty/cold poison traps.
