@@ -235,6 +235,43 @@ static inline int32_t kont_idwr_slab_fused_multilayer_admitted(uint32_t active_b
     return 1;
 }
 
+static inline int32_t kont_idwr_full_depth_sliding_window_admitted(uint32_t active_big_models,
+                                                                   uint32_t total_layers,
+                                                                   uint32_t win_layers,
+                                                                   uint32_t gpu_win_bank,
+                                                                   uint32_t io_win_bank,
+                                                                   uint32_t win_expert_slots,
+                                                                   uint32_t half_slab_cap_slots,
+                                                                   uint32_t total_cmd_buffers,
+                                                                   uint32_t rss_mb,
+                                                                   uint32_t budget_mb,
+                                                                   uint32_t nan_inf_count) {
+    if (active_big_models > 1u) return 0;
+    if (total_layers < 8u || total_layers > 64u) return 0;
+    if (win_layers == 0u || win_layers > total_layers) return 0;
+    if (gpu_win_bank >= 2u || io_win_bank >= 2u) return 0;
+#ifdef MUTANT_IDWR_SLIDING_WIN_BANK_RACE
+    (void)gpu_win_bank; (void)io_win_bank;
+#else
+    if (gpu_win_bank == io_win_bank) return 0;
+#endif
+    if (half_slab_cap_slots == 0u || win_expert_slots == 0u) return 0;
+#ifdef MUTANT_IDWR_SLIDING_WIN_SLAB_OVERFLOW
+    (void)win_expert_slots;
+#else
+    if (win_expert_slots > half_slab_cap_slots) return 0;
+#endif
+    uint32_t max_cbs = (total_layers + win_layers - 1u) / win_layers;
+#ifdef MUTANT_IDWR_SLIDING_WIN_CMD_BLOAT
+    (void)total_cmd_buffers; (void)max_cbs;
+#else
+    if (total_cmd_buffers == 0u || total_cmd_buffers > max_cbs) return 0;
+#endif
+    if (budget_mb < 512u || budget_mb > 6144u || rss_mb > budget_mb) return 0;
+    if (nan_inf_count != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

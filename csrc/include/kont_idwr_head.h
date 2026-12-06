@@ -569,6 +569,24 @@ int32_t kont_idwr_metal_moe_exec_run_fused_wave(kont_idwr_metal_moe_exec_t *ex,
                                                 double out_f64_6[6],
                                                 uint64_t out_u64_12[12]);
 
+/* Phase 26: Full-Depth 30L/41L Double-Banked Sliding-Window Zero-Copy Metal 3 AMX
+ * Executor (`csrc/core/idwr_sliding_window_moe.c`, `REQ-IDWR-23`). */
+typedef struct kont_idwr_sliding_moe kont_idwr_sliding_moe_t;
+
+kont_idwr_sliding_moe_t *kont_idwr_sliding_moe_open(kont_idwr_sparse_pager_t *pager,
+                                                    uint32_t total_layers,
+                                                    uint32_t slab_cap_mb,
+                                                    uint32_t batch_tokens,
+                                                    uint32_t top_k);
+void kont_idwr_sliding_moe_close(kont_idwr_sliding_moe_t *sm);
+int32_t kont_idwr_sliding_moe_run(kont_idwr_sliding_moe_t *sm,
+                                  const uint32_t *layer_eids_flat,
+                                  uint32_t top_k,
+                                  uint32_t win_layers,
+                                  uint32_t mode, /* 0 = double-bank sliding window, 1 = full-depth 1-CB hot slab */
+                                  double out_f64_6[6],
+                                  uint64_t out_u64_10[10]);
+
 #ifdef __cplusplus
 }
 #endif

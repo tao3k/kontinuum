@@ -34,7 +34,13 @@
   metal-moe-actuator-prewarm-regime!
   metal-moe-actuator-run-wave!
   metal-moe-actuator-run-fused-wave!
-  metal-moe-actuator-eval-trajectory!)
+  metal-moe-actuator-eval-trajectory!
+  idwr-full-depth-sliding-window-admitted?
+  SlidingWindowMoeScheduler.
+  make-sliding-window-moe-scheduler
+  sliding-moe-open!
+  sliding-moe-close!
+  sliding-moe-run!)
 
 (def (idwr-metal-moe-markov-admitted? active-big-models gpu-slot io-slot
                                       vpt-active vpt-staging
@@ -401,3 +407,94 @@
         (markov-predictor-observe-wave! pred reg lists prev-reg)
         (loop (cdr rest) reg
               (cons `((regime . ,reg) (prewarm . ,pw) (wave . ,wave)) acc))))))
+
+;;; ----------------------------------------------------------------------------
+;;; 3. Full-Depth 30L/41L Double-Banked Sliding-Window Scheduler (Phase 26)
+;;; ----------------------------------------------------------------------------
+
+(def (idwr-full-depth-sliding-window-admitted? active-big total-layers win-layers
+                                               gpu-bank io-bank win-slots half-cap
+                                               total-cbs rss-mb budget-mb nan-inf)
+  (= 1 (c-kont-idwr-sliding-win-admitted
+         active-big total-layers win-layers gpu-bank io-bank
+         win-slots half-cap total-cbs rss-mb budget-mb nan-inf)))
+
+(.def (SlidingWindowMoeScheduler. self [EpistemicEngine.])
+  engine-id:      'sliding-window-moe
+  role:           'full-depth-moe-scheduler
+  model-label:    "unnamed-full-moe"
+  gguf-path:      #f
+  kidx-path:      #f
+  total-layers:   30
+  slab-cap-mb:    288
+  batch-tokens:   8
+  top-k:          8
+  pager-box:      #f
+  sched-box:      #f
+  close!:         (lambda () (sliding-moe-close! self)))
+
+(def (make-sliding-window-moe-scheduler p-label p-gguf p-kidx p-total-layers p-slab-mb
+                                        (p-bt 8) (p-tk 8))
+  (.o (:: @ SlidingWindowMoeScheduler.)
+    engine-id:    (string->symbol (string-append "slide-" p-label))
+    model-label:  p-label
+    gguf-path:    p-gguf
+    kidx-path:    p-kidx
+    total-layers: p-total-layers
+    slab-cap-mb:  p-slab-mb
+    batch-tokens: p-bt
+    top-k:        p-tk
+    pager-box:    (box #f)
+    sched-box:    (box #f)))
+
+(def (sliding-moe-open! sc)
+  (when (unbox (.@ sc sched-box)) (sliding-moe-close! sc))
+  (let-values (((pg open-us kidx-hit?)
+                (sparse-pager-open-cached (.@ sc gguf-path)
+                                          (.@ sc kidx-path)
+                                          hot-expert-cap-mb: (.@ sc slab-cap-mb)
+                                          ple-cap-mb: 0)))
+    (let ((sm (c-kont-idwr-sliding-moe-open pg
+                                            (.@ sc total-layers)
+                                            (.@ sc slab-cap-mb)
+                                            (.@ sc batch-tokens)
+                                            (.@ sc top-k))))
+      (unless sm
+        (c-kont-idwr-pager-close pg)
+        (error "kont_idwr_sliding_moe_open failed" (.@ sc model-label)))
+      (set-box! (.@ sc pager-box) pg)
+      (set-box! (.@ sc sched-box) sm)
+      `((open-us . ,open-us) (kidx-hit . ,kidx-hit?)))))
+
+(def (sliding-moe-close! sc)
+  (let ((sm (unbox (.@ sc sched-box)))
+        (pg (unbox (.@ sc pager-box))))
+    (when sm (c-kont-idwr-sliding-moe-close sm) (set-box! (.@ sc sched-box) #f))
+    (when pg (c-kont-idwr-pager-close pg) (set-box! (.@ sc pager-box) #f))))
+
+(def (sliding-moe-run! sc layer-expert-lists win-layers (mode 'sliding))
+  (let* ((sm (unbox (.@ sc sched-box)))
+         (tk (length (car layer-expert-lists)))
+         (flat (%flatten-layer-lists layer-expert-lists))
+         (mode-i (if (eq? mode 'full-1cb) 1 0))
+         (f6 (make-f64vector 6 0.0))
+         (u10 (make-u64vector 10 0))
+         (ok (c-kont-idwr-sliding-moe-run sm flat tk win-layers mode-i f6 u10)))
+    (unless (= ok 1)
+      (error "kont_idwr_sliding_moe_run failed" (.@ sc model-label) mode))
+    `((wall-ms         . ,(f64vector-ref f6 0))
+      (gpu-ms          . ,(f64vector-ref f6 1))
+      (io-wait-ms      . ,(f64vector-ref f6 2))
+      (y-l2-norm       . ,(f64vector-ref f6 3))
+      (moe-tok-s       . ,(f64vector-ref f6 4))
+      (eff-gb-s        . ,(f64vector-ref f6 5))
+      (total-layers    . ,(u64vector-ref u10 0))
+      (win-layers      . ,(u64vector-ref u10 1))
+      (cmd-buffers     . ,(u64vector-ref u10 2))
+      (half-slab-slots . ,(u64vector-ref u10 3))
+      (win-slots       . ,(u64vector-ref u10 4))
+      (nan-inf         . ,(u64vector-ref u10 5))
+      (req23-ok        . ,(= 1 (u64vector-ref u10 6)))
+      (rss-mb          . ,(u64vector-ref u10 7))
+      (slab-mb         . ,(u64vector-ref u10 8))
+      (total-bytes     . ,(u64vector-ref u10 9)))))

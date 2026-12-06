@@ -318,6 +318,112 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> journalSealOk = 0;
     }
 
+    requirement def <'REQ-IDWR-23'> FullDepthSlidingWindowDoubleBankSoundness {
+        doc /* Full-depth 30L/41L MoE execution inside bounded <= 1 GiB Zero-Copy Unified L1 Slab MUST enforce activeBigModels <= 1, disjoint GPU/IO sliding-window slab banks (gpuWinBank != ioWinBank), strict half-slab slot bounds, totalCmdBuffers <= ceil(totalLayers/winLayers), rssMb <= budgetMb <= 6144, and zero NaN/Inf. */
+    }
+
+    part def FullDepthSlidingWindowContract {
+        attribute activeBigModels : Integer;
+        attribute totalLayers : Integer;
+        attribute winLayers : Integer;
+        attribute gpuWinBank : Integer;
+        attribute ioWinBank : Integer;
+        attribute winExpertSlots : Integer;
+        attribute halfSlabCapSlots : Integer;
+        attribute totalCmdBuffers : Integer;
+        attribute rssMb : Integer;
+        attribute budgetMb : Integer;
+        attribute nanInfCount : Integer;
+    }
+
+    calc def FullDepthSlidingWindowAdmitted {
+        in c : FullDepthSlidingWindowContract;
+        return ok : Boolean =
+            c.activeBigModels <= 1 and
+            c.totalLayers >= 8 and c.totalLayers <= 64 and
+            c.winLayers >= 1 and c.winLayers <= c.totalLayers and
+            c.gpuWinBank >= 0 and c.gpuWinBank < 2 and
+            c.ioWinBank >= 0 and c.ioWinBank < 2 and
+            c.gpuWinBank != c.ioWinBank and
+            c.halfSlabCapSlots > 0 and
+            c.winExpertSlots > 0 and c.winExpertSlots <= c.halfSlabCapSlots and
+            c.totalCmdBuffers >= 1 and
+            c.totalCmdBuffers * c.winLayers < c.totalLayers + c.winLayers and
+            c.budgetMb >= 512 and c.budgetMb <= 6144 and
+            c.rssMb <= c.budgetMb and
+            c.nanInfCount == 0;
+    }
+
+    part admittedGemma30lSliding256Mb : FullDepthSlidingWindowContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> totalLayers = 30;
+        attribute :>> winLayers = 5;
+        attribute :>> gpuWinBank = 0;
+        attribute :>> ioWinBank = 1;
+        attribute :>> winExpertSlots = 40;
+        attribute :>> halfSlabCapSlots = 40;
+        attribute :>> totalCmdBuffers = 6;
+        attribute :>> rssMb = 620;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part admittedQwen41lSliding256Mb : FullDepthSlidingWindowContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> totalLayers = 41;
+        attribute :>> winLayers = 8;
+        attribute :>> gpuWinBank = 1;
+        attribute :>> ioWinBank = 0;
+        attribute :>> winExpertSlots = 64;
+        attribute :>> halfSlabCapSlots = 78;
+        attribute :>> totalCmdBuffers = 6;
+        attribute :>> rssMb = 720;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedSlidingBankRace : FullDepthSlidingWindowContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> totalLayers = 30;
+        attribute :>> winLayers = 5;
+        attribute :>> gpuWinBank = 1;
+        attribute :>> ioWinBank = 1; // MUTANT_IDWR_SLIDING_WIN_BANK_RACE
+        attribute :>> winExpertSlots = 40;
+        attribute :>> halfSlabCapSlots = 40;
+        attribute :>> totalCmdBuffers = 6;
+        attribute :>> rssMb = 620;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedSlidingSlabOverflow : FullDepthSlidingWindowContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> totalLayers = 30;
+        attribute :>> winLayers = 5;
+        attribute :>> gpuWinBank = 0;
+        attribute :>> ioWinBank = 1;
+        attribute :>> winExpertSlots = 48; // MUTANT_IDWR_SLIDING_WIN_SLAB_OVERFLOW
+        attribute :>> halfSlabCapSlots = 40;
+        attribute :>> totalCmdBuffers = 6;
+        attribute :>> rssMb = 620;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedSlidingCmdBloat : FullDepthSlidingWindowContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> totalLayers = 30;
+        attribute :>> winLayers = 5;
+        attribute :>> gpuWinBank = 0;
+        attribute :>> ioWinBank = 1;
+        attribute :>> winExpertSlots = 40;
+        attribute :>> halfSlabCapSlots = 40;
+        attribute :>> totalCmdBuffers = 30; // MUTANT_IDWR_SLIDING_WIN_CMD_BLOAT
+        attribute :>> rssMb = 620;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
@@ -325,6 +431,8 @@ package KontinuumIdwrPhase4SparsePager {
             PingPongLfuAdmitted(admittedPingPongLfuOverlap) and
             MetalMoeMarkovAdmitted(admittedMetalMoeMarkovWave) and
             SlabFusedMultiLayerAdmitted(admittedZeroCopySlabFusedWave) and
+            FullDepthSlidingWindowAdmitted(admittedGemma30lSliding256Mb) and
+            FullDepthSlidingWindowAdmitted(admittedQwen41lSliding256Mb) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
@@ -335,6 +443,9 @@ package KontinuumIdwrPhase4SparsePager {
             not MetalMoeMarkovAdmitted(rejectedGpuNanOutput) and
             not SlabFusedMultiLayerAdmitted(rejectedL1HitRequiresMemcpy) and
             not SlabFusedMultiLayerAdmitted(rejectedSlabSlotOverflow) and
-            not SlabFusedMultiLayerAdmitted(rejectedMarkovJournalUnsealed);
+            not SlabFusedMultiLayerAdmitted(rejectedMarkovJournalUnsealed) and
+            not FullDepthSlidingWindowAdmitted(rejectedSlidingBankRace) and
+            not FullDepthSlidingWindowAdmitted(rejectedSlidingSlabOverflow) and
+            not FullDepthSlidingWindowAdmitted(rejectedSlidingCmdBloat);
     }
 }

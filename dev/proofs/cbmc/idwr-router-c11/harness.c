@@ -501,5 +501,33 @@ int main(void) {
         assert(kont_idwr_slab_fused_multilayer_admitted(1u, 3u, 2u, 8u, 1u, 0u, 64u, 76u, 0u, 0u) == 0);
     }
 
+    /* 23. REQ-IDWR-23: Full-Depth 30L/41L Double-Banked Sliding-Window Zero-Copy Slab Soundness */
+    {
+        uint32_t w_ab = nondet_u32();
+        uint32_t w_tl = nondet_u32();
+        uint32_t w_wl = nondet_u32();
+        uint32_t w_gb = nondet_u32();
+        uint32_t w_ib = nondet_u32();
+        uint32_t w_es = nondet_u32();
+        uint32_t w_hs = nondet_u32();
+        uint32_t w_cb = nondet_u32();
+        uint32_t w_rs = nondet_u32();
+        uint32_t w_bd = nondet_u32();
+        uint32_t w_nf = nondet_u32();
+        if (kont_idwr_full_depth_sliding_window_admitted(w_ab, w_tl, w_wl, w_gb, w_ib, w_es, w_hs, w_cb, w_rs, w_bd, w_nf)) {
+            assert(w_ab <= 1u);
+            assert(w_tl >= 8u && w_tl <= 64u && w_wl >= 1u && w_wl <= w_tl);
+            assert(w_gb < 2u && w_ib < 2u && w_gb != w_ib);
+            assert(w_hs > 0u && w_es > 0u && w_es <= w_hs);
+            assert(w_cb >= 1u && w_cb <= (w_tl + w_wl - 1u) / w_wl);
+            assert(w_bd >= 512u && w_bd <= 6144u && w_rs <= w_bd && w_nf == 0u);
+        }
+        assert(kont_idwr_full_depth_sliding_window_admitted(1u, 30u, 5u, 0u, 1u, 40u, 40u, 6u, 620u, 6144u, 0u) == 1);
+        assert(kont_idwr_full_depth_sliding_window_admitted(1u, 41u, 8u, 1u, 0u, 64u, 78u, 6u, 720u, 6144u, 0u) == 1);
+        assert(kont_idwr_full_depth_sliding_window_admitted(1u, 30u, 5u, 1u, 1u, 40u, 40u, 6u, 620u, 6144u, 0u) == 0);
+        assert(kont_idwr_full_depth_sliding_window_admitted(1u, 30u, 5u, 0u, 1u, 48u, 40u, 6u, 620u, 6144u, 0u) == 0);
+        assert(kont_idwr_full_depth_sliding_window_admitted(1u, 30u, 5u, 0u, 1u, 40u, 40u, 30u, 620u, 6144u, 0u) == 0);
+    }
+
     return 0;
 }
