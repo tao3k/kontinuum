@@ -385,6 +385,16 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
         ctx->pso_sparse_lm_head_q4 = nil;
         ctx->pso_canonical_reduce = nil;
         ctx->pso_canonical_reduce_vec4 = nil;
+        for (uint32_t ab = 0u; ab < 2u; ++ab) {
+            kont_vpt_async_scratch_bank_t *sb = &ctx->async_banks[ab];
+            sb->buf_out_bk = nil; sb->buf_ffn_xnorm = nil; sb->buf_ffn_xnorm_h = nil;
+            sb->buf_ffn_sh_mid = nil; sb->buf_ffn_sh_out = nil; sb->buf_ffn_sh_gate = nil;
+            sb->buf_ffn_logits = nil; sb->buf_ffn_layers = nil; sb->buf_sorted_tok = nil;
+            sb->buf_sorted_bk = nil; sb->buf_bucket6_groups = nil; sb->buf_bucket6_indirect = nil;
+            sb->buf_bucket6_params = nil; sb->buf_oopp_epistemic = nil; sb->buf_oopp_spine_bits = nil;
+            sb->buf_oopp_orig_a = nil; sb->buf_oopp_orig_b = nil; sb->buf_oopp_kept_idx = nil;
+            sb->buf_oopp_exfold = nil;
+        }
         ctx->device = nil;
     }
     free(ctx);

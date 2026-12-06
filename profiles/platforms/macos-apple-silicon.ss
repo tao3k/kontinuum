@@ -8,11 +8,15 @@
 ;;;   and pure immutable kernel profile overlays (zero mutable registries, zero
 ;;;   imperative loaders, POO-lowered AOT True-SMP ready).
 
-(import :tao3k/kontinuum/profiles/inference/profile-records
+(import :clan/poo/object
+        :tao3k/kontinuum/profiles/inference/profile-records
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/profiles/inference/kernel-profile)
 
 (export +apple8-m2pro-q2t-rules+
+        KernelFamilySpec.
+        +apple8-semantic-kernel-families+
+        specialize-kernel-family
         +ref-hw-apple8-m2pro-32gb+
         +ref-hw-apple9-m4max-128gb+
         +ref-concurrency-27b-m2pro+
@@ -289,9 +293,67 @@
       (vpt-router-weight-stationary     hidden 32 32 128 #f #t)
       (vpt-oopp-superwave-compactor     hidden 32 32 1024 #f #t)
       (vpt-hetero-pcore-gpu-pingpong    hidden 32 32 1024 #t #t)
+      (vpt-async-cb-overlapped-pipeline hidden 32 32 1024 #t #t)
+      (vpt-tdp-ecore-paced-hetero       hidden 32 32 1024 #t #t)
       (vpt-gpu-coalesce-indirect        hidden  4  4 64 #t #t)
       (vpt-gpu-coalesce-bucketed        hidden  4  4 64 #t #t)
       (vpt-canonical-reduce             hidden  4  4  8 #t #t))))
+
+;; Semantic Parameterized POO Kernel-Family Registry (`REQ-EMMU-61`):
+;; Eliminates hardcoded numeric suffixes from capability names by declaring
+;; tile geometry, SRAM cap, batch ceiling, and TDP QoS tier as extensible POO slots.
+(.def KernelFamilySpec.
+  family-id: 'abstract-kernel-family
+  tile-m: 32
+  tile-n: 32
+  tile-k: 32
+  max-batch: 1024
+  sram-bytes: 0
+  sram-cap-bytes: 16384
+  tdp-qos-tier: 'efficiency-background
+  .valid?:
+    (lambda (spec)
+      (and (> (.@ spec tile-m) 0) (> (.@ spec tile-n) 0) (> (.@ spec tile-k) 0)
+           (<= (.@ spec sram-bytes) (.@ spec sram-cap-bytes))
+           (>= (.@ spec max-batch) (.@ spec tile-m)))))
+
+(def (specialize-kernel-family (base KernelFamilySpec.)
+                               family-id: (fid #f)
+                               tile-m: (tm #f) tile-n: (tn #f) tile-k: (tk #f)
+                               max-batch: (mb #f) sram-bytes: (sb #f)
+                               sram-cap-bytes: (sc #f) tdp-qos-tier: (qt #f))
+  (let ((sp (.cc base
+                 family-id: (or fid (.@ base family-id))
+                 tile-m: (or tm (.@ base tile-m))
+                 tile-n: (or tn (.@ base tile-n))
+                 tile-k: (or tk (.@ base tile-k))
+                 max-batch: (or mb (.@ base max-batch))
+                 sram-bytes: (or sb (.@ base sram-bytes))
+                 sram-cap-bytes: (or sc (.@ base sram-cap-bytes))
+                 tdp-qos-tier: (or qt (.@ base tdp-qos-tier)))))
+    (unless (.call KernelFamilySpec. .valid? sp)
+      (error "Invalid KernelFamilySpec specialization" sp))
+    sp))
+
+(def +apple8-semantic-kernel-families+
+  (list
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-weight-stationary-moe-gu tile-m: 128 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 15360)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-weight-stationary-moe-dn tile-m: 128 tile-n: 64 tile-k: 32 max-batch: 1024 sram-bytes: 15872)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-router-weight-stationary tile-m: 128 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 12800)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-oopp-superwave-compactor tile-m: 256 tile-n: 4 tile-k: 4 max-batch: 1024 sram-bytes: 12288)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-fused-reduce-next-rmsnorm tile-m: 256 tile-n: 4 tile-k: 32 max-batch: 1024 sram-bytes: 160)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-epistemic-super32-attention tile-m: 32 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 14336)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-chunked-wy-gdn-recurrence tile-m: 32 tile-n: 32 tile-k: 32 max-batch: 32 sram-bytes: 12800)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-hetero-tdp-paced-pipeline tile-m: 128 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 12800
+      tdp-qos-tier: 'efficiency-background)))
 
 (def +kernel-profile-apple8-vpt-amx+
   (overlay-kernel-profile

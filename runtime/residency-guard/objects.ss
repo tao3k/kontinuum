@@ -29,6 +29,8 @@
         DedicatedVramServerPolicy.
         EdgeConstrainedMemoryPolicy.
         PlatformResidencyGuard.
+        TdpPowerEnvelopePolicy.
+        DesktopEfficiencyTdpPolicy.
         make-platform-headroom-policy
         make-residency-guard-state
         evaluate-residency-admission
@@ -36,7 +38,9 @@
         release-model-residency
         update-os-memory-pressure
         classify-os-pressure-from-avail-pct
-        apply-os-pressure-sample)
+        apply-os-pressure-sample
+        select-tdp-paced-qos-tier
+        live-available-ram-admit?)
 
 (def +residency-guard-contract-version+ 1)
 
@@ -268,3 +272,59 @@
 (def (apply-os-pressure-sample st (avail-pct : :fixnum))
   => residency-admission-state
   (update-os-memory-pressure st (classify-os-pressure-from-avail-pct avail-pct)))
+
+;;; =========================================================================
+;;; 3. Power-Proportional SoC TDP Heterogeneous Pacing Policy (`REQ-EMMU-60`)
+;;; =========================================================================
+
+(.def TdpPowerEnvelopePolicy.
+  soc-tdp-mw: 30000
+  efficiency-cluster-mw: 1200
+  gpu-boost-mw: 28000
+  p-cores-reserved-for-os: 8
+  e-core-workers: 4
+  .tdp-safe?:
+    (lambda (policy)
+      (and (> (.@ policy soc-tdp-mw) 0)
+           (> (.@ policy p-cores-reserved-for-os) 0)
+           (<= (+ (.@ policy efficiency-cluster-mw) (.@ policy gpu-boost-mw))
+               (.@ policy soc-tdp-mw))))
+  .select-qos-tier:
+    (lambda (policy cpu-e-core-us gpu-ffn-us)
+      (cond
+       ((<= gpu-ffn-us 0) 'utility-paced)
+       ((and (> (.@ policy p-cores-reserved-for-os) 0)
+             (<= cpu-e-core-us gpu-ffn-us))
+        'efficiency-background)
+       ((<= cpu-e-core-us (+ gpu-ffn-us (quotient gpu-ffn-us 2)))
+        'utility-paced)
+       (else 'interactive-performance))))
+
+(.def (DesktopEfficiencyTdpPolicy. @ TdpPowerEnvelopePolicy.)
+  soc-tdp-mw: 30000
+  efficiency-cluster-mw: 1200
+  gpu-boost-mw: 28000
+  p-cores-reserved-for-os: 8
+  e-core-workers: 4)
+
+(def (select-tdp-paced-qos-tier (cpu-e-core-us : :fixnum)
+                                (gpu-ffn-us : :fixnum)
+                                (policy DesktopEfficiencyTdpPolicy.))
+  => :symbol
+  (unless (.call TdpPowerEnvelopePolicy. .tdp-safe? policy)
+    (error "TdpPowerEnvelopePolicy.: SoC power envelope or OS P-Core reserve violated" policy))
+  (.call TdpPowerEnvelopePolicy. .select-qos-tier policy cpu-e-core-us gpu-ffn-us))
+
+;;; Live Available-RAM Multi-Session Admission Gate (`REQ-EMMU-60`):
+;;; Even if static `(total - reserve)` could fit a model, fail closed if
+;;; concurrent OS apps/sessions leave `live-avail-mib < model-mib + min-headroom-mib`.
+(def (live-available-ram-admit? (model-mib : :fixnum)
+                                (live-avail-mib : :fixnum)
+                                (min-headroom-mib : :fixnum)
+                                (pressure-level : :symbol))
+  => :boolean
+  (and (not (eq? pressure-level 'critical))
+       (> model-mib 0)
+       (> min-headroom-mib 0)
+       (< min-headroom-mib live-avail-mib)
+       (<= (+ model-mib min-headroom-mib) live-avail-mib)))

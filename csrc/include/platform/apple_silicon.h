@@ -598,6 +598,18 @@ static inline int kont_apple_hetero_pcore_workers_ok(uint32_t p_workers, uint32_
     return 1;
 }
 
+/* Apple Silicon Efficiency-Cluster TDP Pacing Guard (`REQ-EMMU-60`):
+ *   - Runs background Stage-0 on E-Cores (`~1.2 W` on M2 Pro), keeping ALL P-Cores
+ *     available for macOS desktop interactivity and ~96% of SoC TDP for Metal GPU! */
+static inline int kont_apple_tdp_e_core_headroom_ok(uint32_t e_workers,
+                                                    uint32_t total_e_cores,
+                                                    uint32_t p_cores_reserved_for_os) {
+    if (total_e_cores == 0u || total_e_cores > 16u) return 0;
+    if (e_workers == 0u || e_workers > total_e_cores) return 0;
+    if (p_cores_reserved_for_os == 0u) return 0;
+    return 1;
+}
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */

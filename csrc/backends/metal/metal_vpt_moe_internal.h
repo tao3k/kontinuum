@@ -29,6 +29,36 @@ typedef struct {
     uint32_t _pad;
 } kont_vpt_group_desc_t;
 
+typedef struct {
+    id<MTLBuffer> buf_out_bk;
+    id<MTLBuffer> buf_ffn_xnorm;
+    id<MTLBuffer> buf_ffn_xnorm_h;
+    id<MTLBuffer> buf_ffn_sh_mid;
+    id<MTLBuffer> buf_ffn_sh_out;
+    id<MTLBuffer> buf_ffn_sh_gate;
+    id<MTLBuffer> buf_ffn_logits;
+    id<MTLBuffer> buf_ffn_layers;
+    id<MTLBuffer> buf_sorted_tok;
+    id<MTLBuffer> buf_sorted_bk;
+    id<MTLBuffer> buf_bucket6_groups;
+    id<MTLBuffer> buf_bucket6_indirect;
+    id<MTLBuffer> buf_bucket6_params;
+    id<MTLBuffer> buf_oopp_epistemic;
+    id<MTLBuffer> buf_oopp_spine_bits;
+    id<MTLBuffer> buf_oopp_orig_a;
+    id<MTLBuffer> buf_oopp_orig_b;
+    id<MTLBuffer> buf_oopp_kept_idx;
+    id<MTLBuffer> buf_oopp_exfold;
+    size_t        out_bk_cap;
+    size_t        ffn_xnorm_cap;
+    size_t        ffn_xnorm_h_cap;
+    size_t        ffn_sh_mid_cap;
+    size_t        ffn_sh_out_cap;
+    size_t        ffn_sh_gate_cap;
+    size_t        ffn_logits_cap;
+    size_t        oopp_exfold_cap;
+} kont_vpt_async_scratch_bank_t;
+
 struct kont_metal_vpt_moe_ctx {
     id<MTLDevice>                device;
     kont_emmu_gpu_vpt_t         *vpt;
@@ -136,6 +166,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
+    kont_vpt_async_scratch_bank_t async_banks[2];
 };
 
 typedef struct {

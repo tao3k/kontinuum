@@ -1,22 +1,22 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Non-Blocking Async B<=1024 Super-Wave OOPP Metal 3 Dispatcher & Await Handle
- * (`REQ-EMMU-58..59`, `ADR-0097`, `ADR-0104`, `ADR-0106`,
- * `csrc/backends/metal/metal_vpt_moe_hetero_cb.h`):
- *   - Supports `B <= 1024` super-waves (2x active tokens/expert -> collapses
- *     fragmented low-occupancy buckets into WS128!), 1-cycle register-shuffle
- *     IQ4_XS WS128, and Half-Core `WS128-Router` (`12,800 B <= 16 KiB`).
- *   - Commits ONE concurrent CB asynchronously and returns an opaque retained
- *     CB handle so Apple Silicon 8 P-Cores (`ADR-0104/0106` Q8_0 I8MM GDN +
- *     Super32 + Speculative Tree Verification) run TRUE-CONCURRENTLY on the
- *     disjoint ping-pong slot while the 16-Core Metal GPU executes pure MoE FFN!
+ * Non-Blocking Zero-Bubble 2-Bank Overlapped Async Super-Wave OOPP Metal 3
+ * Dispatcher & Await Handle (`REQ-EMMU-58..61`, `ADR-0097`, `ADR-0104`,
+ * `ADR-0106`, `csrc/backends/metal/metal_vpt_moe_hetero_cb.h`):
+ *   - Routes each wave epoch to a strictly disjoint transient GPU scratch bank
+ *     (`bank = kont_async_cb_pipeline_slot(gpu_dispatch_epoch, 2u)`), enabling
+ *     back-to-back 2-CB GPU overlap (encoding & committing CB[w+1] BEFORE
+ *     awaiting CB[w]) -> eliminates inter-wave host-encode GPU idle bubbles!
+ *   - Pairs cleanly with TDP power-proportional E-Core (~1.2 W) Stage-0 pools
+ *     so ALL performance CPU cores stay free for interactive desktop workloads.
  */
 
 #ifndef KONT_METAL_VPT_MOE_HETERO_CB_H
 #define KONT_METAL_VPT_MOE_HETERO_CB_H
 
 #include "kont_emmu_superwave_hetero.h"
+#include "kont_emmu_tdp_paced_pipeline.h"
 
 int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
                                                  void *mtl_command_queue_opaque,
@@ -57,7 +57,6 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
     kont_gpu_vpt_stats_t st = {0};
     if (kont_emmu_gpu_vpt_get_stats(ctx->vpt, &st) != 0) return -2;
     if (layer_start + layer_count > st.n_layers) return -2;
-
     if (!kont_superwave_plan_ok(batch_tokens, st.n_experts, top_k, hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS128_M)) return -1;
 
     uint32_t l_toks[KONT_VPT_MAX_PIPE_LAYERS];
@@ -85,6 +84,8 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
 
     uint32_t gu_slot = (hint_gu_dtype < 4u) ? (hint_gu_dtype + 1u) : 0u;
     uint32_t dn_slot = (hint_dn_dtype < 4u) ? (hint_dn_dtype + 1u) : 0u;
+    uint32_t scratch_slot = kont_async_cb_pipeline_slot(gpu_dispatch_epoch, 2u);
+    kont_vpt_async_scratch_bank_t *sb = &ctx->async_banks[scratch_slot];
     kont_emmu_gpu_vpt_mark_bank_in_flight(ctx->vpt, active_bank, gpu_dispatch_epoch);
 
     @autoreleasepool {
@@ -105,29 +106,34 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
         size_t need_shg     = (size_t)batch_tokens * sizeof(float);
         size_t need_logits  = (size_t)batch_tokens * (size_t)st.n_experts * sizeof(float);
         size_t need_exfold  = (size_t)layer_count * (size_t)st.n_experts * sizeof(kont_oopp_exfold_entry_t);
-        if (!ctx->buf_out_bk || ctx->out_bk_cap < need_out_bk) { ctx->buf_out_bk = [ctx->device newBufferWithLength:need_out_bk options:MTLResourceStorageModeShared]; ctx->out_bk_cap = need_out_bk; }
-        if (!ctx->buf_ffn_xnorm || ctx->ffn_xnorm_cap < need_xnorm) { ctx->buf_ffn_xnorm = [ctx->device newBufferWithLength:need_xnorm options:MTLResourceStorageModeShared]; ctx->ffn_xnorm_cap = need_xnorm; }
-        if (!ctx->buf_ffn_xnorm_h || ctx->ffn_xnorm_h_cap < need_xnorm_h) { ctx->buf_ffn_xnorm_h = [ctx->device newBufferWithLength:need_xnorm_h options:MTLResourceStorageModeShared]; ctx->ffn_xnorm_h_cap = need_xnorm_h; }
-        if (!ctx->buf_ffn_sh_mid || ctx->ffn_sh_mid_cap < need_shmid) { ctx->buf_ffn_sh_mid = [ctx->device newBufferWithLength:need_shmid options:MTLResourceStorageModeShared]; ctx->ffn_sh_mid_cap = need_shmid; }
-        if (!ctx->buf_ffn_sh_out || ctx->ffn_sh_out_cap < need_shout) { ctx->buf_ffn_sh_out = [ctx->device newBufferWithLength:need_shout options:MTLResourceStorageModeShared]; ctx->ffn_sh_out_cap = need_shout; }
-        if (!ctx->buf_ffn_sh_gate || ctx->ffn_sh_gate_cap < need_shg) { ctx->buf_ffn_sh_gate = [ctx->device newBufferWithLength:need_shg options:MTLResourceStorageModeShared]; ctx->ffn_sh_gate_cap = need_shg; }
-        if (!ctx->buf_ffn_logits || ctx->ffn_logits_cap < need_logits) { ctx->buf_ffn_logits = [ctx->device newBufferWithLength:need_logits options:MTLResourceStorageModeShared]; ctx->ffn_logits_cap = need_logits; }
-        if (!ctx->buf_oopp_epistemic || ctx->buf_oopp_epistemic.length < 1024u * sizeof(float)) { ctx->buf_oopp_epistemic = [ctx->device newBufferWithLength:(1024u * sizeof(float)) options:MTLResourceStorageModeShared]; }
-        if (!ctx->buf_oopp_spine_bits || ctx->buf_oopp_spine_bits.length < 32u * sizeof(uint32_t)) { ctx->buf_oopp_spine_bits = [ctx->device newBufferWithLength:(32u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!ctx->buf_oopp_orig_a || ctx->buf_oopp_orig_a.length < 1024u * sizeof(uint32_t)) { ctx->buf_oopp_orig_a = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!ctx->buf_oopp_orig_b || ctx->buf_oopp_orig_b.length < 1024u * sizeof(uint32_t)) { ctx->buf_oopp_orig_b = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!ctx->buf_oopp_kept_idx || ctx->buf_oopp_kept_idx.length < 1024u * sizeof(uint32_t)) { ctx->buf_oopp_kept_idx = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!ctx->buf_oopp_exfold || ctx->oopp_exfold_cap < need_exfold) { ctx->buf_oopp_exfold = [ctx->device newBufferWithLength:need_exfold options:MTLResourceStorageModeShared]; ctx->oopp_exfold_cap = need_exfold; }
-        if (!ctx->buf_ffn_layers) { ctx->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
-        memcpy(ctx->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
+        if (!sb->buf_out_bk || sb->out_bk_cap < need_out_bk) { sb->buf_out_bk = [ctx->device newBufferWithLength:need_out_bk options:MTLResourceStorageModeShared]; sb->out_bk_cap = need_out_bk; }
+        if (!sb->buf_ffn_xnorm || sb->ffn_xnorm_cap < need_xnorm) { sb->buf_ffn_xnorm = [ctx->device newBufferWithLength:need_xnorm options:MTLResourceStorageModeShared]; sb->ffn_xnorm_cap = need_xnorm; }
+        if (!sb->buf_ffn_xnorm_h || sb->ffn_xnorm_h_cap < need_xnorm_h) { sb->buf_ffn_xnorm_h = [ctx->device newBufferWithLength:need_xnorm_h options:MTLResourceStorageModeShared]; sb->ffn_xnorm_h_cap = need_xnorm_h; }
+        if (!sb->buf_ffn_sh_mid || sb->ffn_sh_mid_cap < need_shmid) { sb->buf_ffn_sh_mid = [ctx->device newBufferWithLength:need_shmid options:MTLResourceStorageModeShared]; sb->ffn_sh_mid_cap = need_shmid; }
+        if (!sb->buf_ffn_sh_out || sb->ffn_sh_out_cap < need_shout) { sb->buf_ffn_sh_out = [ctx->device newBufferWithLength:need_shout options:MTLResourceStorageModeShared]; sb->ffn_sh_out_cap = need_shout; }
+        if (!sb->buf_ffn_sh_gate || sb->ffn_sh_gate_cap < need_shg) { sb->buf_ffn_sh_gate = [ctx->device newBufferWithLength:need_shg options:MTLResourceStorageModeShared]; sb->ffn_sh_gate_cap = need_shg; }
+        if (!sb->buf_ffn_logits || sb->ffn_logits_cap < need_logits) { sb->buf_ffn_logits = [ctx->device newBufferWithLength:need_logits options:MTLResourceStorageModeShared]; sb->ffn_logits_cap = need_logits; }
+        if (!sb->buf_sorted_tok) { sb->buf_sorted_tok = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_sorted_bk) { sb->buf_sorted_bk = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_bucket6_groups) { sb->buf_bucket6_groups = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_bucket6_indirect) { sb->buf_bucket6_indirect = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_bucket6_params) { sb->buf_bucket6_params = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_epistemic) { sb->buf_oopp_epistemic = [ctx->device newBufferWithLength:(1024u * sizeof(float)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_spine_bits) { sb->buf_oopp_spine_bits = [ctx->device newBufferWithLength:(32u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_orig_a) { sb->buf_oopp_orig_a = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_orig_b) { sb->buf_oopp_orig_b = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_kept_idx) { sb->buf_oopp_kept_idx = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        if (!sb->buf_oopp_exfold || sb->oopp_exfold_cap < need_exfold) { sb->buf_oopp_exfold = [ctx->device newBufferWithLength:need_exfold options:MTLResourceStorageModeShared]; sb->oopp_exfold_cap = need_exfold; }
+        if (!sb->buf_ffn_layers) { sb->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
+        memcpy(sb->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
 
-        uint32_t *orig_init = (uint32_t *)ctx->buf_oopp_orig_a.contents;
+        uint32_t *orig_init = (uint32_t *)sb->buf_oopp_orig_a.contents;
         for (uint32_t b = 0u; b < batch_tokens; ++b) orig_init[b] = b;
-        memset(ctx->buf_oopp_epistemic.contents, 0, batch_tokens * sizeof(float));
-        memset(ctx->buf_oopp_spine_bits.contents, 0, 32u * sizeof(uint32_t));
+        memset(sb->buf_oopp_epistemic.contents, 0, batch_tokens * sizeof(float));
+        memset(sb->buf_oopp_spine_bits.contents, 0, 32u * sizeof(uint32_t));
         if (oopp_desc != NULL) {
-            memcpy(ctx->buf_oopp_spine_bits.contents, oopp_desc->protected_spine_bits, 16u * sizeof(uint32_t));
-            if (has_exfold) memcpy(ctx->buf_oopp_exfold.contents, oopp_desc->exfold_table_all_layers, need_exfold);
+            memcpy(sb->buf_oopp_spine_bits.contents, oopp_desc->protected_spine_bits, 16u * sizeof(uint32_t));
+            if (has_exfold) memcpy(sb->buf_oopp_exfold.contents, oopp_desc->exfold_table_all_layers, need_exfold);
         }
 
         void *raw_strata[KONT_GPU_VPT_MAX_STRATA]; uint32_t n_strata = 0u;
@@ -162,7 +168,7 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
         [enc useResources:res_list count:(NSUInteger)n_strata usage:MTLResourceUsageRead];
 
         id<MTLBuffer> cur_in = bping, cur_out = bpong;
-        id<MTLBuffer> orig_cur = ctx->buf_oopp_orig_a, orig_nxt = ctx->buf_oopp_orig_b;
+        id<MTLBuffer> orig_cur = sb->buf_oopp_orig_a, orig_nxt = sb->buf_oopp_orig_b;
         uint32_t prev_B = batch_tokens;
         int stage1_fused_by_prev = 0;
 
@@ -171,15 +177,15 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
             if (li > 0u && cur_B < prev_B) {
                 kont_vpt_oopp_compact_params_t ocp = { prev_B, cur_B, hidden_dim, sink_toks, tail_toks, 0u };
                 [enc setComputePipelineState:ctx->pso_oopp_pyramid_select_superwave];
-                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:ctx->buf_oopp_epistemic offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
-                [enc setBuffer:ctx->buf_oopp_kept_idx offset:0 atIndex:4]; [enc setBuffer:orig_nxt offset:0 atIndex:5];
+                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_epistemic offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
+                [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:4]; [enc setBuffer:orig_nxt offset:0 atIndex:5];
                 [enc setBytes:&ocp length:sizeof(ocp) atIndex:6];
                 [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
                 [enc setComputePipelineState:ctx->pso_oopp_pyramid_gather];
-                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:ctx->buf_oopp_kept_idx offset:0 atIndex:1];
+                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:1];
                 [enc setBuffer:cur_out offset:0 atIndex:2]; [enc setBytes:&ocp length:sizeof(ocp) atIndex:3];
                 [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
@@ -200,44 +206,44 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
 
             if (!stage1_fused_by_prev) {
                 [enc setComputePipelineState:ctx->pso_rmsnorm_shgate_fp16];
-                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:3];
-                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBytes:&fp length:sizeof(fp) atIndex:5];
+                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:2]; [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:3];
+                [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBytes:&fp length:sizeof(fp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
             }
 
-            /* Wave A (CONCURRENT): WS128-Router || Shared Expert GU */
+            /* Wave A (CONCURRENT): Weight-Stationary Router || Shared Expert GU */
             NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
             NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
             NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
             if (kont_superwave_router_ws_ok(cur_B, st.n_experts, hidden_dim, 128u, 32u) &&
                 kont_apple_router_ws_ok(hidden_dim, 128u, 32u, 32u, 40u, 8u)) {
                 [enc setComputePipelineState:ctx->pso_router_logits_ws_h];
-                [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
+                [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 31u) / 32u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else if (cur_B > 4u) {
                 [enc setComputePipelineState:ctx->pso_router_logits_amx];
-                [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
+                [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 31u) / 32u, (cur_B + 15u) / 16u, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             } else {
                 [enc setComputePipelineState:ctx->pso_router_logits_sw8];
-                [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
+                [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             }
             if (shared_ffn_dim > 0u) {
                 if (use_sh_ws128) {
                     [enc setComputePipelineState:ctx->pso_sh_gu_ws128];
-                    [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
                     [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 } else {
                     [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_gu_amx : ctx->pso_sh_gu_sw8)];
-                    [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
                     [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
                                                           : MTLSizeMake((shared_ffn_dim + 15u) / 16u, cur_B, 1))
                         threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -245,7 +251,7 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Wave B (CONCURRENT): 1-TG B<=1024 Coalescer || Shared Expert DN */
+            /* Wave B (CONCURRENT): 1-TG Coalescer || Shared Expert DN */
             kont_vpt_fused_b512_coalesce_params_t fbp = {
                 layer_start + li, st.n_experts, cur_B, top_k, k_min, mass_threshold_bps,
                 hidden_dim, sparse_ffn_dim, act_kind, KONT_APPLE_VPT_WS128_M,
@@ -254,24 +260,24 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
             for (uint32_t b = 0u; b < 6u; ++b) { fbp.tg_x_gu[b] = tg_x_gu[b]; fbp.tg_x_dn[b] = tg_x_dn[b]; }
             NSUInteger exfold_off = (NSUInteger)li * (NSUInteger)st.n_experts * sizeof(kont_oopp_exfold_entry_t);
             [enc setComputePipelineState:ctx->pso_router_dynk_exfold_b512];
-            [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:ctx->buf_oopp_exfold offset:exfold_off atIndex:1];
-            [enc setBuffer:ctx->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
+            [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_exfold offset:exfold_off atIndex:1];
+            [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
             [enc setBuffer:bids_all offset:ids_off atIndex:4]; [enc setBuffer:bwts_all offset:wts_off atIndex:5];
-            [enc setBuffer:ctx->buf_bucket6_groups offset:l_goff atIndex:6];
-            [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:7]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:8];
-            [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:9]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:10];
+            [enc setBuffer:sb->buf_bucket6_groups offset:l_goff atIndex:6];
+            [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:7]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:8];
+            [enc setBuffer:sb->buf_bucket6_indirect offset:l_ioff atIndex:9]; [enc setBuffer:sb->buf_bucket6_params offset:l_poff atIndex:10];
             [enc setBytes:&fbp length:sizeof(fbp) atIndex:11];
             [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             if (shared_ffn_dim > 0u) {
                 if (use_sh_ws128) {
                     [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
                     [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 } else {
                     [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
                     [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
                                                           : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
                         threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -283,11 +289,11 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
                 uint32_t slot = li * 6u + b;
                 [enc setComputePipelineState:pso_gu[b]];
                 [enc setBuffer:bvpt offset:0 atIndex:0];
-                [enc setBuffer:((b >= 2u) ? ctx->buf_ffn_xnorm_h : ctx->buf_ffn_xnorm) offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
-                [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:3]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:4];
-                [enc setBuffer:bmid offset:0 atIndex:5]; [enc setBuffer:ctx->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:6];
-                [enc dispatchThreadgroupsWithIndirectBuffer:ctx->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
+                [enc setBuffer:((b >= 2u) ? sb->buf_ffn_xnorm_h : sb->buf_ffn_xnorm) offset:0 atIndex:1];
+                [enc setBuffer:sb->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
+                [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:3]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:4];
+                [enc setBuffer:bmid offset:0 atIndex:5]; [enc setBuffer:sb->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:6];
+                [enc dispatchThreadgroupsWithIndirectBuffer:sb->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
@@ -295,29 +301,29 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
                 uint32_t slot = li * 6u + b;
                 [enc setComputePipelineState:pso_dn[b]];
                 [enc setBuffer:bvpt offset:0 atIndex:0]; [enc setBuffer:bmid offset:0 atIndex:1];
-                [enc setBuffer:ctx->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
-                [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:3]; [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:4];
-                [enc setBuffer:ctx->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:5];
-                [enc dispatchThreadgroupsWithIndirectBuffer:ctx->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u + 1u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
+                [enc setBuffer:sb->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
+                [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:3]; [enc setBuffer:sb->buf_out_bk offset:0 atIndex:4];
+                [enc setBuffer:sb->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:5];
+                [enc dispatchThreadgroupsWithIndirectBuffer:sb->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u + 1u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
             int can_fuse_next = ((li + 1u < layer_count) && cur_B == l_toks[li + 1u] && hidden_dim >= 256u && hidden_dim <= 4096u && (hidden_dim & 31u) == 0u) ? 1 : 0;
             if (can_fuse_next) {
                 [enc setComputePipelineState:ctx->pso_fused_reduce_next_rmsnorm_fp16];
-                [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
-                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:3];
-                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
-                [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:6]; [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:7];
-                [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:8]; [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:9];
+                [enc setBuffer:sb->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
+                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:3];
+                [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
+                [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:6]; [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:7];
+                [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:8]; [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:9];
                 [enc setBytes:&fp length:sizeof(fp) atIndex:10];
                 [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 stage1_fused_by_prev = 1;
             } else {
                 [enc setComputePipelineState:ctx->pso_fused_ffn_reduce];
-                [enc setBuffer:ctx->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
-                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:3];
-                [enc setBuffer:ctx->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
+                [enc setBuffer:sb->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
+                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:3];
+                [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
                 [enc setBytes:&fp length:sizeof(fp) atIndex:6];
                 [enc dispatchThreads:MTLSizeMake(hidden_dim >> 2u, cur_B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
                 stage1_fused_by_prev = 0;
@@ -326,7 +332,7 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
             id<MTLBuffer> sw = cur_in; cur_in = cur_out; cur_out = sw;
         }
         [enc endEncoding];
-        [cb commit]; /* NON-BLOCKING ASYNC COMMIT -> CPU P-Cores run Stage-0 on disjoint slot concurrently! */
+        [cb commit]; /* Disjoint scratch bank -> CB[w+1] can be encoded & committed BEFORE awaiting CB[w]! */
         *out_mtl_cb_opaque = (__bridge_retained void *)cb;
         return 0;
     }

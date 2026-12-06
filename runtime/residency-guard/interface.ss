@@ -30,10 +30,14 @@
           update-os-memory-pressure: impl.update-os-memory-pressure
           classify-os-pressure-from-avail-pct: impl.classify-os-pressure-from-avail-pct
           apply-os-pressure-sample: impl.apply-os-pressure-sample
+          select-tdp-paced-qos-tier: impl.select-tdp-paced-qos-tier
+          live-available-ram-admit?: impl.live-available-ram-admit?
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.
                           edge-constrained: impl.EdgeConstrainedMemoryPolicy.
+                          tdp-envelope: impl.TdpPowerEnvelopePolicy.
+                          desktop-tdp-efficiency: impl.DesktopEfficiencyTdpPolicy.
                           guard: impl.PlatformResidencyGuard.)
           contracts: (.o platform-headroom-policy: impl.PlatformHeadroomPolicyContract
                          admission-state: impl.ResidencyAdmissionStateType)))
