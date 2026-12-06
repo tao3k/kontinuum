@@ -383,5 +383,22 @@ int main(void) {
         assert(kont_idwr_resilient_workflow_witness_diff_admitted(1u, 1u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_resilient_workflow_witness_diff_admitted(1u, 1u, 1u, 2u, 0u, 1u, 1u, 0u, 0u) == 0);
     }
+
+    /* 56. REQ-IDWR-56: Incremental Dirty-Cone Selective Re-Verification + O(k log N) WitnessTree Patch */
+    {
+        uint32_t i_dc = nondet_u32(), i_cp = nondet_u32(), i_wp = nondet_u32();
+        uint32_t i_rc = nondet_u32(), i_is = nondet_u32(), i_ss = nondet_u32();
+        uint32_t i_ab = nondet_u32(), i_cg = nondet_u32(), i_nf = nondet_u32();
+        if (kont_idwr_incremental_dirty_cone_reverify_admitted(i_dc, i_cp, i_wp, i_rc, i_is, i_ss, i_ab, i_cg, i_nf)) {
+            assert(i_dc >= 1u && i_dc <= 256u && i_is == 1u);
+            assert(i_wp == 1u && i_rc == 1u);
+            assert(i_cp >= 1u && i_cp <= 256u && i_ss == 1u);
+            assert(i_ab <= 1u && i_cg == 0u && i_nf == 0u);
+        }
+        assert(kont_idwr_incremental_dirty_cone_reverify_admitted(2u, 3u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_incremental_dirty_cone_reverify_admitted(0u, 3u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_incremental_dirty_cone_reverify_admitted(2u, 3u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_incremental_dirty_cone_reverify_admitted(2u, 0u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

@@ -538,6 +538,37 @@ static inline int32_t kont_idwr_resilient_workflow_witness_diff_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_incremental_dirty_cone_reverify_admitted(
+    uint32_t dirty_cone_nodes,
+    uint32_t clean_nodes_preserved,
+    uint32_t witness_patch_exact,
+    uint32_t reverified_cert_ok,
+    uint32_t invalid_seed_rejected,
+    uint32_t sse_frames_and_done,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_IREV_SKIP_DIRTY_CONE
+    (void)dirty_cone_nodes; (void)invalid_seed_rejected;
+#else
+    if (dirty_cone_nodes < 1u || dirty_cone_nodes > 256u ||
+        invalid_seed_rejected != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_IREV_SKIP_WITNESS_PATCH
+    (void)witness_patch_exact; (void)reverified_cert_ok;
+#else
+    if (witness_patch_exact != 1u || reverified_cert_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_IREV_SKIP_CLEAN_PRESERVE
+    (void)clean_nodes_preserved; (void)sse_frames_and_done;
+#else
+    if (clean_nodes_preserved < 1u || clean_nodes_preserved > 256u ||
+        sse_frames_and_done != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

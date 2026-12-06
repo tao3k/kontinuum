@@ -9,13 +9,14 @@
 ;;;     - `GET  /v1/sessions/audit`              - `POST /v1/sessions/rollback-verified`
 ;;;     - `POST /v1/proof-cache/save`            - `POST /v1/proof-cache/load`
 ;;;     - `POST /v1/sessions/schedule-plan`      - `POST /v1/sessions/verified-workflow`
-;;;     - `POST /v1/sessions/diff-snapshots`
+;;;     - `POST /v1/sessions/diff-snapshots`     - `POST /v1/sessions/reverify-cone`
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/workflow-engine
+        :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
 (export
@@ -25,7 +26,8 @@
   handle-http-proof-cache-load!
   handle-http-session-schedule-plan!
   handle-http-session-verified-workflow!
-  handle-http-session-diff-snapshots!)
+  handle-http-session-diff-snapshots!
+  handle-http-session-reverify-cone!)
 
 (def (%extract-session-id-from-req req-line body)
   (let* ((req   (http-parse-json body))
@@ -363,3 +365,105 @@
               ("verified_cuts_b" (cdr (assq 'verified-cuts-b res)))
               ("latest_proof_cert_a" (cdr (assq 'latest-proof-cert-a res)))
               ("latest_proof_cert_b" (cdr (assq 'latest-proof-cert-b res))))))))
+
+(def (handle-http-session-reverify-cone! gw conn body with-admission!)
+  ;; Phase 59 (`REQ-IDWR-56`): Incremental Dirty-Cone Selective Re-Verification +
+  ;; O(k log N) WitnessTree surgical leaf patching (sync JSON or streaming SSE).
+  (with-admission! gw
+    (lambda ()
+      (let* ((req      (http-parse-json body))
+             (sid      (http-json-string req "session_id" "default"))
+             (prompt   (http-json-string req "prompt" "Incremental dirty-cone re-verification"))
+             (max-toks (max 4 (min 16 (http-json-int req "max_tokens" 8))))
+             (exec?    (not (eq? (hash-get req "execute") #f)))
+             (stream?  (eq? (hash-get req "stream") #t))
+             (raw-s    (hash-get req "seed_keys"))
+             (seeds    (cond
+                        ((list? raw-s) (filter string? raw-s))
+                        ((string? raw-s) (list raw-s))
+                        (else '())))
+             (store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (eng      (.@ gw search-eng))
+             (pcache   (.@ gw proof-cache)))
+        (def (irev->json-hash res)
+          (hash ("reverify_ok" #t)
+                ("session_id" (cdr (assq 'session-id res)))
+                ("executed" (cdr (assq 'executed res)))
+                ("seed_keys" (cdr (assq 'seed-keys res)))
+                ("dirty_cone_keys" (cdr (assq 'dirty-cone-keys res)))
+                ("dirty_cone_ordinals" (cdr (assq 'dirty-cone-ordinals res)))
+                ("dirty_cone_count" (cdr (assq 'dirty-cone-count res)))
+                ("clean_preserved_keys" (cdr (assq 'clean-preserved-keys res)))
+                ("clean_preserved_count" (cdr (assq 'clean-preserved-count res)))
+                ("reverified_steps" (cdr (assq 'reverified-steps res)))
+                ("sysml_subprocs_run" (cdr (assq 'sysml-subprocs-run res)))
+                ("cbmc_subprocs_run" (cdr (assq 'cbmc-subprocs-run res)))
+                ("proof_cache_hits" (cdr (assq 'proof-cache-hits res)))
+                ("parked_reclaimed_mb" (cdr (assq 'parked-reclaimed-mb res)))
+                ("pre_merkle_root" (cdr (assq 'pre-merkle-root res)))
+                ("patched_merkle_root" (cdr (assq 'patched-merkle-root res)))
+                ("post_merkle_root" (cdr (assq 'post-merkle-root res)))
+                ("witness_diff_ordinals" (cdr (assq 'witness-diff-ordinals res)))
+                ("witness_patch_exact" (cdr (assq 'witness-patch-exact res)))
+                ("final_proof_cert" (cdr (assq 'final-proof-cert res)))
+                ("final_chain_valid" (cdr (assq 'final-chain-valid res)))
+                ("final_scc_acyclic" (cdr (assq 'final-scc-acyclic res)))
+                ("max_active_big" (cdr (assq 'max-active-big res)))
+                ("coord_gpu_mb" 0)))
+        (if (null? seeds)
+          (http-send-json! conn "400 Bad Request"
+            (hash ("reverify_ok" #f) ("error" "empty_or_invalid_seed_keys")))
+          (if stream?
+            (let ((disconn? (box #f)))
+              (def (send-sse! obj)
+                (unless (unbox disconn?)
+                  (with-catch
+                    (lambda (_e) (set-box! disconn? #t))
+                    (lambda () (http-send-sse-json! conn obj)))))
+              (with-catch
+                (lambda (_e) (set-box! disconn? #t))
+                (lambda ()
+                  (display (string-append "HTTP/1.1 200 OK\r\n"
+                                          "Content-Type: text/event-stream\r\n"
+                                          "Cache-Control: no-cache\r\n"
+                                          "Connection: close\r\n\r\n")
+                           conn)
+                  (force-output conn)))
+              (unless (unbox disconn?)
+                (let ((res (timeline-reverify-dirty-cone!
+                             store plane eng pcache sid seeds prompt max-toks exec?
+                             (lambda (kind ev)
+                               (cond
+                                ((eq? kind 'cone-computed)
+                                 (send-sse!
+                                   (hash ("object" "reverify.cone_computed")
+                                         ("dirty_cone_count" (cdr (assq 'dirty-cone-count ev)))
+                                         ("clean_preserved_count" (cdr (assq 'clean-preserved-count ev)))
+                                         ("dirty_cone_keys" (cdr (assq 'dirty-cone-keys ev)))
+                                         ("pre_merkle_root" (cdr (assq 'pre-merkle-root ev))))))
+                                ((eq? kind 'step-reverified)
+                                 (send-sse!
+                                   (hash ("object" "reverify.step_reverified")
+                                         ("node_key" (cdr (assq 'node-key ev)))
+                                         ("turn_idx" (cdr (assq 'turn-idx ev)))
+                                         ("winner_model" (cdr (assq 'winner-model ev)))
+                                         ("proof_cert" (cdr (assq 'proof-cert ev)))
+                                         ("cache_hits" (cdr (assq 'cache-hits ev)))
+                                         ("reclaimed_mb" (cdr (assq 'reclaimed-mb ev)))))))))))
+                  (if (not res)
+                    (send-sse! (hash ("object" "reverify.failed") ("reverify_ok" #f)))
+                    (let ((h (irev->json-hash res)))
+                      (hash-put! h "object" "reverify.complete")
+                      (send-sse! h)))
+                  (unless (unbox disconn?)
+                    (with-catch void
+                      (lambda ()
+                        (display "data: [DONE]\n\n" conn)
+                        (force-output conn)))))))
+            (let ((res (timeline-reverify-dirty-cone!
+                         store plane eng pcache sid seeds prompt max-toks exec?)))
+              (if (not res)
+                (http-send-json! conn "400 Bad Request"
+                  (hash ("reverify_ok" #f) ("error" "dirty_cone_reverify_failed")))
+                (http-send-json! conn "200 OK" (irev->json-hash res))))))))))

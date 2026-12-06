@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/workflow-engine
+        :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (export
@@ -475,6 +476,23 @@
                          " wt_used=" (if r (cdr (assq 'witness-tree-diff-used r)) #f)
                          " root_a=" (if r (cdr (assq 'dag-merkle-root-a r)) 0)
                          " root_b=" (if r (cdr (assq 'dag-merkle-root-b r)) 0))))
+          #t)
+         ((string=? cmd "/reverify-cone")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let* ((seed (if (string=? arg "") "main:2" arg))
+                 (r    (timeline-reverify-dirty-cone!
+                         dag-store (unbox plane-box) search-eng proof-cache dag-sid
+                         (list seed) "CLI incremental dirty-cone re-verification" 8 #t)))
+            (bump-ab!)
+            (displayln "  [cli /reverify-cone] ok=" (not (not r))
+                       " dirty=" (if r (cdr (assq 'dirty-cone-count r)) 0)
+                       " clean_kept=" (if r (cdr (assq 'clean-preserved-count r)) 0)
+                       " wt_patch=" (if r (cdr (assq 'witness-patch-exact r)) #f)
+                       " rev_steps=" (if r (cdr (assq 'reverified-steps r)) 0)
+                       " final_cert=" (if r (cdr (assq 'final-proof-cert r)) "")
+                       " post_root=" (if r (cdr (assq 'post-merkle-root r)) 0)))
           #t)
          ((string=? cmd "/save")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))

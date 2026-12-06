@@ -16,6 +16,7 @@
         "proof-ledger"
         "dag-auto-merge"
         "workflow-engine"
+        "incremental-reverify"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"
