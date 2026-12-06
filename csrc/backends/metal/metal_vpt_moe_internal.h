@@ -44,6 +44,8 @@ typedef struct {
     id<MTLBuffer> buf_bucket6_indirect;
     id<MTLBuffer> buf_bucket6_params;
     id<MTLBuffer> buf_oopp_epistemic;
+    id<MTLBuffer> buf_oopp_epistemic_b;
+    id<MTLBuffer> buf_oopp_radix_bins;
     id<MTLBuffer> buf_oopp_spine_bits;
     id<MTLBuffer> buf_oopp_orig_a;
     id<MTLBuffer> buf_oopp_orig_b;
@@ -125,6 +127,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_super32_epistemic_attn_amx;
     id<MTLComputePipelineState>  pso_oopp_pyramid_select;
     id<MTLComputePipelineState>  pso_oopp_pyramid_select_superwave;
+    id<MTLComputePipelineState>  pso_oopp_pyramid_radix_megawave;
     id<MTLComputePipelineState>  pso_oopp_pyramid_gather;
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_gdn_decode_t1;

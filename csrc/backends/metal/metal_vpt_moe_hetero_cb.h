@@ -20,6 +20,13 @@
 #include "kont_emmu_epistemic_bypass_exfold.h"
 #include "kont_emmu_online_exfold_slc.h"
 #include "kont_emmu_megawave_slc_schedule.h"
+#include "kont_emmu_megawave_pyramid_radix.h"
+
+typedef struct {
+    uint32_t prev_tokens; uint32_t next_tokens; uint32_t hidden_dim;
+    uint32_t sink_tokens; uint32_t local_tail_tokens; uint32_t use_epistemic_score;
+    uint32_t spine_bit_count; uint32_t _pad;
+} kont_vpt_radix_compact_params_t;
 
 typedef struct {
     uint32_t layer_start; uint32_t layer_count; uint32_t n_experts; uint32_t pairs_per_layer;
@@ -130,9 +137,14 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             if (lt == 0u || lt > batch_tokens) return -1;
             if (l > 0u && lt > l_toks[l - 1u]) return -1;
             if (l > 0u && lt < l_toks[l - 1u]) {
-                if (!kont_superwave_oopp_compact_ok(l_toks[l - 1u], lt, KONT_SUPERWAVE_MAX_BATCH,
-                                                    oopp_desc->sink_tokens, oopp_desc->local_tail_tokens,
-                                                    oopp_desc->spine_pinned_count)) return -1;
+                int compact_ok = (megawave_cfg != NULL)
+                    ? kont_megawave_pyramid_compact_ok(l_toks[l - 1u], lt, KONT_RADIX_PYRAMID_MAX_MEGA_BATCH,
+                                                       oopp_desc->sink_tokens, oopp_desc->local_tail_tokens,
+                                                       oopp_desc->spine_pinned_count)
+                    : kont_superwave_oopp_compact_ok(l_toks[l - 1u], lt, KONT_SUPERWAVE_MAX_BATCH,
+                                                     oopp_desc->sink_tokens, oopp_desc->local_tail_tokens,
+                                                     oopp_desc->spine_pinned_count);
+                if (!compact_ok) return -1;
             }
             l_toks[l] = lt;
         }
@@ -192,11 +204,13 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             sb->bucket_slots_cap = KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX;
         }
         if (!sb->buf_oopp_epistemic || sb->oopp_tok_cap < need_oopp_toks) {
-            sb->buf_oopp_epistemic  = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(float)) options:MTLResourceStorageModeShared];
-            sb->buf_oopp_spine_bits = [ctx->device newBufferWithLength:(NSUInteger)(need_spine_wds * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
-            sb->buf_oopp_orig_a     = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
-            sb->buf_oopp_orig_b     = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
-            sb->buf_oopp_kept_idx   = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_epistemic   = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(float)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_epistemic_b = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(float)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_radix_bins  = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint8_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_spine_bits  = [ctx->device newBufferWithLength:(NSUInteger)(need_spine_wds * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_orig_a      = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_orig_b      = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_kept_idx    = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
             sb->oopp_tok_cap = need_oopp_toks;
         }
         if (!ctx->buf_slc_zero_mask) {
@@ -271,20 +285,36 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
 
         id<MTLBuffer> cur_in = bping, cur_out = bpong;
         id<MTLBuffer> orig_cur = sb->buf_oopp_orig_a, orig_nxt = sb->buf_oopp_orig_b;
+        id<MTLBuffer> epist_cur = sb->buf_oopp_epistemic, epist_nxt = sb->buf_oopp_epistemic_b;
         uint32_t prev_B = batch_tokens;
         int stage1_fused_by_prev = 0;
 
         for (uint32_t li = 0u; li < layer_count; ++li) {
             uint32_t cur_B = l_toks[li];
             if (li > 0u && cur_B < prev_B) {
-                kont_vpt_oopp_compact_params_t ocp = { prev_B, cur_B, hidden_dim, sink_toks, tail_toks, 0u };
-                [enc setComputePipelineState:ctx->pso_oopp_pyramid_select_superwave];
-                [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_epistemic offset:0 atIndex:1];
-                [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
-                [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:4]; [enc setBuffer:orig_nxt offset:0 atIndex:5];
-                [enc setBytes:&ocp length:sizeof(ocp) atIndex:6];
-                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-                [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                kont_vpt_oopp_compact_params_t ocp = { prev_B, cur_B, hidden_dim, sink_toks, tail_toks, (uint32_t)has_epist_scores };
+                if (megawave_cfg != NULL || prev_B > KONT_SUPERWAVE_MAX_BATCH) {
+                    kont_vpt_radix_compact_params_t rcp = {
+                        prev_B, cur_B, hidden_dim, sink_toks, tail_toks, (uint32_t)has_epist_scores, spine_bit_count, 0u
+                    };
+                    [enc setComputePipelineState:ctx->pso_oopp_pyramid_radix_megawave];
+                    [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:epist_cur offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
+                    [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:4]; [enc setBuffer:orig_nxt offset:0 atIndex:5];
+                    [enc setBuffer:epist_nxt offset:0 atIndex:6]; [enc setBuffer:sb->buf_oopp_radix_bins offset:0 atIndex:7];
+                    [enc setBytes:&rcp length:sizeof(rcp) atIndex:8];
+                    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                    id<MTLBuffer> te = epist_cur; epist_cur = epist_nxt; epist_nxt = te;
+                } else {
+                    [enc setComputePipelineState:ctx->pso_oopp_pyramid_select_superwave];
+                    [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:epist_cur offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
+                    [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:4]; [enc setBuffer:orig_nxt offset:0 atIndex:5];
+                    [enc setBytes:&ocp length:sizeof(ocp) atIndex:6];
+                    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                }
 
                 [enc setComputePipelineState:ctx->pso_oopp_pyramid_gather];
                 [enc setBuffer:cur_in offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_kept_idx offset:0 atIndex:1];
@@ -374,7 +404,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setComputePipelineState:ctx->pso_router_epistemic_coalesce];
                 [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
                 [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
-                [enc setBuffer:sb->buf_oopp_epistemic offset:0 atIndex:4];
+                [enc setBuffer:epist_cur offset:0 atIndex:4];
                 [enc setBuffer:bids_all offset:ids_off atIndex:5]; [enc setBuffer:bwts_all offset:wts_off atIndex:6];
                 [enc setBuffer:sb->buf_bucket6_groups offset:l_goff atIndex:7];
                 [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:8]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:9];

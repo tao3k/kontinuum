@@ -7,7 +7,8 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "megawave-pyramid.ss" mwp.))
 
 (export OoppPrefill)
 
@@ -38,6 +39,7 @@
           compute-adaptive-survival-bps: impl.compute-adaptive-survival-bps
           plan-zero-penalty-context-regime: impl.plan-zero-penalty-context-regime
           plan-megawave-slc-dispatch: impl.plan-megawave-slc-dispatch
+          plan-megawave-pyramid-schedule: mwp.plan-megawave-pyramid-schedule
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -53,6 +55,7 @@
                           zero-penalty-ctx-governor: impl.ZeroPenaltyContextGovernor.
                           megawave-amortization: impl.MegaWaveAmortizationPolicy.
                           serpentine-slc-schedule: impl.SerpentineSlcSchedulePolicy.
+                          megawave-pyramid-curve: mwp.MegaWavePyramidCurvePolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract
