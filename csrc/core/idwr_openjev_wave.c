@@ -391,7 +391,10 @@ static int eval_path2_shared_prefix_tree(kont_engine_t *eng, const kont_model_t 
     return ok;
 }
 
-/* Path 3: Large-Option Fallback (`sum(opt_lens) > 64`) over decoupled SSM pool. */
+/* Path 3 (Phase 9): Unbounded Zero-Clone OptionForest (`K <= 20`, any option length).
+ * Uses `kont_seq_fork(seq_p)` (O(1) COW shared prefix KV) + `bc->ephemeral_ro_ssm = 1`
+ * (all K chains read `seq_p->ssm_slot_id` concurrently with 0 SSM clones, 0 conv1d_flush,
+ * 0 SSM state writeback DRAM traffic, and full Chunk-16 AMX-on-GPU DeltaNet!). */
 static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kont_arena_t *arena,
                                   kont_batch_ctx_t *bc, kont_metal_openjev_head_t *mhead,
                                   const kont_openjev_head_t *cpu_head,
@@ -434,12 +437,13 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
         if (ok && pref_x) memcpy(pref_x, bc->X, (size_t)n_pref * (size_t)H * sizeof(float));
     }
 
+    const int use_opt_forest = (m->ssm_decoupled_pool != 0u);
     uint32_t term_rows[KONT_IDWR_MAX_OPTIONS];
     if (ok) {
         kont_batch_reset(bc);
         uint32_t row = 0u, flat_off = 0u;
         for (uint32_t k = 0u; k < K && ok; ++k) {
-            opt_seqs[k] = kont_seq_clone_eager(seq_p);
+            opt_seqs[k] = use_opt_forest ? kont_seq_fork(seq_p) : kont_seq_clone_eager(seq_p);
             if (!opt_seqs[k] || !wave_ensure_blocks(opt_seqs[k], m->tokens_per_block, n_pref + opt_lens[k])) {
                 ok = 0; break;
             }
@@ -452,9 +456,11 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
     }
     if (ok) {
         kont_batch_set_layer_slice_plan(bc, 0u, first_le, KONT_SLICE_ENTRY_EMBED | KONT_SLICE_EXIT_SAVE_X);
+        bc->ephemeral_ro_ssm = use_opt_forest ? 1u : 0u;
         double t0 = wave_now_us();
         int32_t ran = kont_engine_batch_exec(eng, bc, det, 0);
         st->backbone_us += (wave_now_us() - t0);
+        bc->ephemeral_ro_ssm = 0u;
         ok = (ran == (int32_t)opt_nodes);
     }
     for (uint32_t k = 0u; ok && k < K; ++k) {
@@ -471,6 +477,11 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
             st->layers_ran = first_le;
             st->early_exited = 1u;
         } else {
+            /* Release forked option branches FIRST so `seq_p` regains sole ownership (`refcnt == 1`)
+             * of its single SSM slot & prefix KV blocks before resuming [first_le..n_layers) in-place! */
+            for (uint32_t k = 0u; k < K; ++k) {
+                if (opt_seqs[k]) { kont_seq_release_all(opt_seqs[k]); opt_seqs[k] = NULL; }
+            }
             kont_batch_reset(bc);
             for (uint32_t i = 0u; i < n_pref; ++i) kont_batch_push_ex(bc, seq_p, i, pref_toks[i], NULL, 0);
             memcpy(bc->X, pref_x, (size_t)n_pref * (size_t)H * sizeof(float));
@@ -483,9 +494,8 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
                 kont_batch_reset(bc);
                 uint32_t flat_off = 0u;
                 for (uint32_t k = 0u; k < K; ++k) {
-                    /* Refresh option seqs with upper-layer prefix states before resuming [first_le..n_layers) */
-                    kont_seq_release_all(opt_seqs[k]);
-                    opt_seqs[k] = kont_seq_clone_eager(seq_p);
+                    /* Re-fork O(1) COW so option branches observe upper-layer prefix KV in partial tail block (0 SSM clone!). */
+                    opt_seqs[k] = use_opt_forest ? kont_seq_fork(seq_p) : kont_seq_clone_eager(seq_p);
                     if (!opt_seqs[k] || !wave_ensure_blocks(opt_seqs[k], m->tokens_per_block, n_pref + opt_lens[k])) { ok = 0; break; }
                     for (uint32_t j = 0u; j < opt_lens[k]; ++j) {
                         kont_batch_push_ex(bc, opt_seqs[k], n_pref + j, opt_flat[flat_off++], NULL, 0);
@@ -495,9 +505,11 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
             if (ok) {
                 memcpy(bc->X, opt_x, (size_t)opt_nodes * (size_t)H * sizeof(float));
                 kont_batch_set_layer_slice_plan(bc, first_le, n_layers, KONT_SLICE_ENTRY_LOAD_X | KONT_SLICE_EXIT_SAVE_X);
+                bc->ephemeral_ro_ssm = use_opt_forest ? 1u : 0u;
                 double t1 = wave_now_us();
                 ok = (kont_engine_batch_exec(eng, bc, det, 0) == (int32_t)opt_nodes);
                 st->backbone_us += (wave_now_us() - t1);
+                bc->ephemeral_ro_ssm = 0u;
             }
             for (uint32_t k = 0u; ok && k < K; ++k) {
                 ok = kont_idwr_extract_normed_hidden(m, bc, term_rows[k], oh + (size_t)k * H);
@@ -510,7 +522,11 @@ static int eval_path3_large_batch(kont_engine_t *eng, const kont_model_t *m, kon
         st->layers_ran = n_layers;
     }
 
-    st->path_kind = KONT_IDWR_WAVE_LARGE_OPT_BATCH;
+    st->path_kind = KONT_IDWR_WAVE_OPTION_FOREST;
+    if (use_opt_forest) {
+        st->ssm_clones_saved = K;
+        st->ssm_bytes_saved  = (uint64_t)K * (uint64_t)m->ssm_pool_slot_bytes;
+    }
     free(qh);
     free(oh);
     free(pref_x);

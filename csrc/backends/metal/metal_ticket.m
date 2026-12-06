@@ -131,6 +131,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (!bc->spec_tree_active) {
                 if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return invalid_ticket;
                 if (m->ssm_decoupled_pool && mc->arena->ssm_pool && !m->qwen4_model &&
+                    !bc->ephemeral_ro_ssm &&
                     kont_seq_ensure_writable_ssm_slot(seq) < 0) return invalid_ticket;
             }
         }

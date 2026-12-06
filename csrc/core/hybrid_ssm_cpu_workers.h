@@ -143,7 +143,7 @@ static void ssm_conv_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32
                     memcpy(rdst, local_conv, (size_t)len * hist_taps * sizeof(float));
                 }
             }
-            if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
+            if (!bc->ephemeral_ro_ssm && (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end))) {
                 store_conv_slice(m, seq, ctx->layer, pos, c0, len, hist_taps, local_conv);
             }
             prev_pos = pos;
@@ -357,7 +357,7 @@ static void ssm_deltanet_worker(void *raw, uint32_t worker_id, uint32_t t_lo, ui
                     memcpy(rdst, Sh, head_elems * sizeof(float));
                 }
             }
-            if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
+            if (!bc->ephemeral_ro_ssm && (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end))) {
                 store_head_state(m, seq, ctx->layer, pos, head_off_f32, head_elems, Sh);
             }
             prev_pos = pos;

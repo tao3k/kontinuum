@@ -117,7 +117,8 @@ int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
  * (`L=0..16 -> L=16..32`) Single-Backbone OpenJev-4B Decision Wave Engine. */
 #define KONT_IDWR_WAVE_UNIFIED_1WAVE_TREE   1u /* Prefix + K options in ONE SpecTree (<= 64 nodes, 1x weights, 0 clones) */
 #define KONT_IDWR_WAVE_SHARED_PREFIX_TREE   2u /* Long prefix prefill + K options in ONE zero-clone SpecTree (<= 64 opts) */
-#define KONT_IDWR_WAVE_LARGE_OPT_BATCH      3u /* Arbitrary-length options over Q8_0 decoupled SSM pool */
+#define KONT_IDWR_WAVE_LARGE_OPT_BATCH      3u /* Phase 9: Unbounded Zero-Clone OptionForest (K<=20, any len, 0 SSM clones, Chunk-16 AMX) */
+#define KONT_IDWR_WAVE_OPTION_FOREST        3u /* Alias for unbounded zero-clone OptionForest */
 
 typedef struct {
     uint32_t path_kind;        /* KONT_IDWR_WAVE_* */

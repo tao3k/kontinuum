@@ -422,9 +422,10 @@
     (gpu-dsl-stmts #f
       (decl uint b_last   (ref chain_rows (- (+ c0 C) 1)))
       (decl uint pos_last (ref positions b_last))
-      (when (or (and (== (field p decoupled_ssm) 0)
-                     (== (% pos_last (field p tokens_per_block)) (- (field p tokens_per_block) 1)))
-                (== (+ c0 C) c_end))
+      (when (and (!= (field p decoupled_ssm) 2)
+                 (or (and (== (field p decoupled_ssm) 0)
+                          (== (% pos_last (field p tokens_per_block)) (- (field p tokens_per_block) 1)))
+                     (== (+ c0 C) c_end)))
         (decl int dst_bid (call ssm_resolve_dst_bid page_table ssm_slots b_last pos_last p))
         (decl (device uchar*) dst_reg
               (+ (cast (device uchar*) (+ slab_layer_f32 (* (call ulong dst_bid) (call ulong (field p block_stride_f32)))))

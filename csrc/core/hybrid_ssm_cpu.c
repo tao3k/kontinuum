@@ -611,7 +611,8 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
         if (!bc->spec_tree_active) {
             if (kont_seq_ensure_writable_block(seq, bc->positions[b] / m->tokens_per_block) < 0) return 0;
-            if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return 0;
+            if (m->ssm_decoupled_pool && !bc->ephemeral_ro_ssm &&
+                kont_seq_ensure_writable_ssm_slot(seq) < 0) return 0;
         }
         if (lstage != 2u && !sp.entry_load_x) {
             float *xrow = bc->X + (size_t)b * H;

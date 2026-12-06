@@ -476,6 +476,7 @@ struct kont_batch_ctx {
     uint64_t                            spec_tree_ancestor_mask[64];
     uint8_t                            *spec_tree_kv_buf;
     size_t                              spec_tree_kv_cap_bytes;
+    uint8_t                             ephemeral_ro_ssm; /* Phase 9 OptionForest: read-only shared SSM slot, 0 clones, 0 writeback */
 };
 
 #include "layer_slice_bounds.h"

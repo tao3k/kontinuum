@@ -245,17 +245,19 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:9];
             [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 255u) / 256u, e->max_chain_len, e->n_chains)
                 threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-            [enc setComputePipelineState:ext->pso_ssm_conv1d_d4_flush];
-            [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
-            [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:1];
-            [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:2];
-            [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:3];
-            [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:0                    atIndex:4];
-            [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:5];
-            [enc setBytes:&spl length:sizeof(spl) atIndex:6];
-            [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:7];
-            [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 255u) / 256u, e->n_chains, 1)
-                threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            if (spl.decoupled_ssm != 2u) {
+                [enc setComputePipelineState:ext->pso_ssm_conv1d_d4_flush];
+                [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
+                [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:1];
+                [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:2];
+                [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:3];
+                [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:0                    atIndex:4];
+                [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:5];
+                [enc setBytes:&spl length:sizeof(spl) atIndex:6];
+                [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:7];
+                [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 255u) / 256u, e->n_chains, 1)
+                    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            }
         } else {
             [enc setComputePipelineState:ext->pso_ssm_conv1d_chain];
             [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
@@ -701,7 +703,8 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     host_ssm_layer_params_t sp = {
         B, n_chains, n_h, d_k, d_v, d_c, D_k, D_v, D_qkv, m->tokens_per_block, mc->max_blocks_per_seq,
         ssm_stride_f32, conv_elems, state_elems, m->rms_eps, ring_capture, ring_row_f32, n_k,
-        m->ssm_q_scale_inv_sqrt, 0u, 0u, (uint32_t)m->ssm_decoupled_pool
+        m->ssm_q_scale_inv_sqrt, 0u, 0u,
+        (bc && bc->ephemeral_ro_ssm && m->ssm_decoupled_pool) ? 2u : (uint32_t)m->ssm_decoupled_pool
     };
     const uint32_t n_gqa_layers = m->attn_n_layers, kv_mul_check = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 0u;
     const int allow_hybrid_lineage = ((mc->active_dag.flags & KONT_DAG_METAL_HYBRID_LINEAGE) != 0u);
