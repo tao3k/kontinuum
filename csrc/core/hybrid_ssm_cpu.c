@@ -362,7 +362,7 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
                                                 dn_ops, (uint64_t)bc->active_dag.cpu_ssm_min_ops,
                                                 dn_par ? e->max_threads : 1u, dn_par);
         }
-        if (!e->compute_logits && is_final_exec) return 1;
+        if (!e->compute_logits && !(bc && (bc->layer_slice_flags & KONT_SLICE_EXIT_SAVE_X)) && is_final_exec) return 1;
 
         const float *o_primal = sc->o_all, *o_wo = sc->o_all;
         if (m->hadamard_gdn_v_grouped) {
@@ -431,7 +431,7 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
                 qwen35_hybrid_gqa_store_kv_slot(m, seq->arena, dst_bid, cache_slot, pos % m->tokens_per_block, kb, vb);
             }
         }
-        if (!e->compute_logits && is_final_exec) return 1;
+        if (!e->compute_logits && !(bc && (bc->layer_slice_flags & KONT_SLICE_EXIT_SAVE_X)) && is_final_exec) return 1;
 
         uint64_t gqa_ops = max_pos_sum * (uint64_t)m->n_heads * m->head_dim * 4ULL;
         int gqa_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_gqa_parallel(&bc->active_dag, gqa_ops));

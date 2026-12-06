@@ -327,7 +327,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         }
         }
 
-        if (!e->compute_logits && is_final_exec) return;
+        if (!e->compute_logits && !(e->bc && (e->bc->layer_slice_flags & KONT_SLICE_EXIT_SAVE_X)) && is_final_exec) return;
 
         id<MTLBuffer> o_primal = ext->buf_ssm_o, o_wo = ext->buf_ssm_o;
         id<MTLBuffer> buf_rot_qd = kont_metal_looped_buf(mc, 6);
@@ -439,7 +439,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 m->has_qkv_bias, m->rope_neox, m->rope_theta, m->rope_dim, 0u, 0u, 0.0f, 0u
             };
             kont_metal_encode_rope_scatter_at(rt, mc, e->slot, enc, bl, &rp, layer_off, q_dim, e->use_f16_kv, e->use_q8_kv);
-            if (!e->compute_logits && is_final_exec) return;
+            if (!e->compute_logits && !(e->bc && (e->bc->layer_slice_flags & KONT_SLICE_EXIT_SAVE_X)) && is_final_exec) return;
             kont_metal_encode_gqa_attention_at(rt, mc, e->slot, enc, &rp, layer_off,
                                                e->use_f16_kv, e->use_q8_kv, e->use_lineage_gqa, e->lin_plan);
         }

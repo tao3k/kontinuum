@@ -38,7 +38,7 @@
       tau-up-milli:          750
       tau-down-milli:        550
       max-brier-delta-milli:   15
-      early-exit-layer:        12
+      early-exit-layer:        16
       early-exit-tau-milli:    880
       early-exit-margin-milli: 250
       prefetch-risk-tau-milli: 600
@@ -67,7 +67,7 @@
       set-heads:             8
       ffn-dim:               2048
       weight-dtype:          'q4_0
-      head-weight-dtype:     'q8_0
+      head-weight-dtype:     'f16
       prefix-publish-policy: 'exact-boundary
       tier3-cartridge-mode:  'none
       default-spec-window:   0
@@ -76,7 +76,7 @@
       max-options:           20
       option-persist-kv?:    #f
       writeback-bytes:       96
-      early-exit-layer:      12))
+      early-exit-layer:      16))
 
 ;; Optional low-bit `Q2T` profile — admitted ONLY when Brier delta <= 0.015 (REQ-IDWR-5).
 (def OpenJev4bQ2tDecisionProfile.

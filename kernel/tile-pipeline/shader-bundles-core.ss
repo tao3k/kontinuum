@@ -16,7 +16,8 @@
         "./q2t-core-amx-ast.ss"
         "./spec-tree-ast.ss"
         "./p3c-decode-bw-ast.ss"
-        "./option-interact-ast.ss")
+        "./option-interact-ast.ss"
+        "./openjev-head-ast.ss")
 
 (export emit-gemm-bundle
         emit-f16-gemm-bundle
@@ -76,5 +77,9 @@
   (assemble-metal-shader-bundle
     (list
       (cons (stage-msl-idwr-option-interact-decide-0ulp 256) "kont_msl_idwr_option_interact_decide_0ulp")
-      (cons (stage-msl-idwr-fused-gather-decide-0ulp 256)    "kont_msl_idwr_fused_gather_decide_0ulp"))
+      (cons (stage-msl-idwr-fused-gather-decide-0ulp 256)    "kont_msl_idwr_fused_gather_decide_0ulp")
+      (cons (stage-msl-oj-linear-f16w-0ulp)                  "kont_msl_oj_linear_f16w_0ulp")
+      (cons (stage-msl-oj-layernorm-0ulp)                    "kont_msl_oj_layernorm_0ulp")
+      (cons (stage-msl-oj-mha-set-0ulp)                      "kont_msl_oj_mha_set_0ulp")
+      (cons (stage-msl-oj-bilinear-softmax-0ulp)             "kont_msl_oj_bilinear_softmax_0ulp"))
     #t))

@@ -318,5 +318,17 @@
                     (do ((i 0 (fx+ i 1))) ((fx= i K))
                       (f32vector-set! rp i (f32vector-ref p0 i))
                       (f32vector-set! q8 i (f32vector-ref p8 i)))
-                    (check (idwr-eval-top1-agree-milli rp q8 1 K) => 1000))))
+                    (check (idwr-eval-top1-agree-milli rp q8 1 K) => 1000))
+                  ;; Live Metal GPU FP16 (`18.9 MB`, M_TILE=4) single-CB parity & exact S_6 equivariance
+                  (let ((mh (idwr-metal-openjev-head-open head-path)))
+                    (try
+                      (let-values (((pg mg hw-us)  (idwr-metal-openjev-head-eval! mh qh oh K))
+                                   ((pgp mgp _hw2) (idwr-metal-openjev-head-eval! mh qh oh-p K)))
+                        (check (u32vector-ref mg 0) => (u32vector-ref m0 0))
+                        (check (vector-ref perm (u32vector-ref mgp 0)) => (u32vector-ref mg 0))
+                        (check (> hw-us 0.0) => #t)
+                        (do ((i 0 (fx+ i 1))) ((fx= i K))
+                          (check (< (abs (- (f32vector-ref pg i) (f32vector-ref p0 i))) 1e-4) => #t)
+                          (check (< (abs (- (f32vector-ref pgp i) (f32vector-ref pg (vector-ref perm i)))) 1e-5) => #t)))
+                      (finally (idwr-metal-openjev-head-close! mh))))))
               (finally (idwr-openjev-head-close! h)))))))))

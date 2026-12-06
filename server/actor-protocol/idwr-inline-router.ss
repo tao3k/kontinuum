@@ -41,6 +41,9 @@
         idwr-openjev-head-open
         idwr-openjev-head-close!
         idwr-openjev-head-eval!
+        idwr-metal-openjev-head-open
+        idwr-metal-openjev-head-close!
+        idwr-metal-openjev-head-eval!
         idwr-govern-5lane!
         idwr-fold-wv-head
         idwr-fused-gather-decide!
@@ -280,6 +283,28 @@
                  1)
       (error "kont_openjev_head_eval failed" num-options qbits))
     (values op om)))
+
+;; Apple Silicon Metal GPU FP16 (`18.9 MB`, M_TILE=4) single-CB evaluator for real `decision_head.safetensors`.
+(def (idwr-metal-openjev-head-open (path : :string))
+  (let ((mh (c-kont-metal-openjev-head-open path)))
+    (unless mh (error "kont_metal_openjev_head_open failed" path))
+    mh))
+
+(def (idwr-metal-openjev-head-close! mhead)
+  (when mhead (c-kont-metal-openjev-head-close mhead))
+  (void))
+
+(def (idwr-metal-openjev-head-eval! mhead question-h-f32 option-h-f32 (num-options : :fixnum)
+                                    temperature: (temp : :real := 1.0)
+                                    bench-waves: (nwaves : :fixnum := 1))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0))
+        (hw (make-f64vector 1 0.0)))
+    (unless (fx= (c-kont-metal-openjev-head-eval mhead question-h-f32 option-h-f32
+                                                 num-options (exact->inexact temp) nwaves op om hw)
+                 1)
+      (error "kont_metal_openjev_head_eval failed" num-options nwaves))
+    (values op om (f64vector-ref hw 0))))
 
 ;; REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor.
 ;; Couples IDWR telemetry (Q_risk, C_mmap_fault, host_pressure, B=K option-tree nodes)

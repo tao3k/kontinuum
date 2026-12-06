@@ -6,6 +6,7 @@
  */
 
 #include "kont_idwr_head.h"
+#include "kont_internal.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -317,6 +318,31 @@ int32_t kont_openjev_head_info(const kont_openjev_head_t *head,
     return 1;
 }
 
+int32_t kont_openjev_head_view(const kont_openjev_head_t *head,
+                               kont_openjev_head_view_t *out_view) {
+    if (!head || !out_view) return 0;
+    out_view->q_proj_w = head->q_proj_w;
+    out_view->q_proj_b = head->q_proj_b;
+    out_view->o_proj_w = head->o_proj_w;
+    out_view->o_proj_b = head->o_proj_b;
+    out_view->m_compat = head->m_compat;
+    for (uint32_t l = 0u; l < KONT_OPENJEV_SET_LAYERS; ++l) {
+        out_view->attn_norm_w[l] = head->blocks[l].attn_norm_w;
+        out_view->attn_norm_b[l] = head->blocks[l].attn_norm_b;
+        out_view->in_proj_w[l]   = head->blocks[l].in_proj_w;
+        out_view->in_proj_b[l]   = head->blocks[l].in_proj_b;
+        out_view->out_proj_w[l]  = head->blocks[l].out_proj_w;
+        out_view->out_proj_b[l]  = head->blocks[l].out_proj_b;
+        out_view->ffn_norm_w[l]  = head->blocks[l].ffn_norm_w;
+        out_view->ffn_norm_b[l]  = head->blocks[l].ffn_norm_b;
+        out_view->ffn0_w[l]      = head->blocks[l].ffn0_w;
+        out_view->ffn0_b[l]      = head->blocks[l].ffn0_b;
+        out_view->ffn2_w[l]      = head->blocks[l].ffn2_w;
+        out_view->ffn2_b[l]      = head->blocks[l].ffn2_b;
+    }
+    return 1;
+}
+
 static int32_t openjev_head_eval_impl(const kont_openjev_head_t *h,
                                       const float *question_h,
                                       const float *option_h,
@@ -472,4 +498,24 @@ int32_t kont_openjev_head_eval_quant_f32(const kont_openjev_head_t *head,
                                          uint32_t quant_bits,
                                          kont_idwr_result_t *out_res) {
     return openjev_head_eval_impl(head, question_h, option_h, num_options, temperature, quant_bits, out_res);
+}
+
+int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
+                                        const struct kont_batch_ctx *bc,
+                                        uint32_t row_idx,
+                                        float *out_h) {
+    if (!model || !bc || !bc->X || !model->rms_final || !out_h) return 0;
+    if (row_idx >= bc->max_batch) return 0;
+    const uint32_t H = model->hidden_dim;
+    const float *x = bc->X + (size_t)row_idx * H;
+    double ss = 0.0;
+    for (uint32_t i = 0u; i < H; ++i) {
+        double v = (double)x[i];
+        ss += v * v;
+    }
+    float inv_rms = (float)(1.0 / sqrt(ss / (double)H + (double)model->rms_eps));
+    for (uint32_t i = 0u; i < H; ++i) {
+        out_h[i] = x[i] * inv_rms * model->rms_final[i];
+    }
+    return 1;
 }

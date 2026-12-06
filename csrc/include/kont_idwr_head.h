@@ -67,6 +67,50 @@ int32_t kont_openjev_head_info(const kont_openjev_head_t *head,
                                uint32_t *out_set_heads,
                                uint64_t *out_file_bytes);
 
+/* Zero-copy read-only weight table view for GPU backends (`metal_openjev_head.m`). */
+typedef struct {
+    const float *q_proj_w, *q_proj_b;
+    const float *o_proj_w, *o_proj_b;
+    const float *m_compat; /* Folded `(W_o_compat^T * W_q_compat) / sqrt(512)` */
+    const float *attn_norm_w[KONT_OPENJEV_SET_LAYERS];
+    const float *attn_norm_b[KONT_OPENJEV_SET_LAYERS];
+    const float *in_proj_w[KONT_OPENJEV_SET_LAYERS];
+    const float *in_proj_b[KONT_OPENJEV_SET_LAYERS];
+    const float *out_proj_w[KONT_OPENJEV_SET_LAYERS];
+    const float *out_proj_b[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn_norm_w[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn_norm_b[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn0_w[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn0_b[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn2_w[KONT_OPENJEV_SET_LAYERS];
+    const float *ffn2_b[KONT_OPENJEV_SET_LAYERS];
+} kont_openjev_head_view_t;
+
+int32_t kont_openjev_head_view(const kont_openjev_head_t *head,
+                               kont_openjev_head_view_t *out_view);
+
+/* Apple Silicon Metal GPU FP16 (`18.9 MB`) single-CB runtime for real `decision_head.safetensors`. */
+typedef struct kont_metal_openjev_head kont_metal_openjev_head_t;
+kont_metal_openjev_head_t *kont_metal_openjev_head_open(const char *safetensors_path);
+void                       kont_metal_openjev_head_close(kont_metal_openjev_head_t *mhead);
+int32_t                    kont_metal_openjev_head_eval(kont_metal_openjev_head_t *mhead,
+                                                        const float *question_h,
+                                                        const float *option_h,
+                                                        uint32_t num_options,
+                                                        float temperature,
+                                                        uint32_t n_bench_waves,
+                                                        kont_idwr_result_t *out_res,
+                                                        double *out_hw_gpu_us);
+
+/* Extract final RMSNorm-normalized hidden vector `RMSNorm(bc->X[row_idx], m->rms_final, eps)`
+ * directly from a `KONT_SLICE_EXIT_SAVE_X` batch execution (0 lm_head GEMM overhead). */
+struct kont_model;
+struct kont_batch_ctx;
+int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
+                                        const struct kont_batch_ctx *bc,
+                                        uint32_t row_idx,
+                                        float *out_h);
+
 #ifdef __cplusplus
 }
 #endif
