@@ -145,5 +145,22 @@ int main(void) {
         assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 42. REQ-IDWR-42: Persistent On-Disk FNV-1a-Sealed Session Timeline Snapshots & Cold-Load Rewind */
+    {
+        uint32_t p_tp = nondet_u32(), p_tr = nondet_u32(), p_sv = nondet_u32();
+        uint32_t p_cp = nondet_u32(), p_cm = nondet_u32(), p_cb = nondet_u32();
+        uint32_t p_ab = nondet_u32(), p_cg = nondet_u32(), p_nf = nondet_u32();
+        if (kont_idwr_session_timeline_persist_admitted(p_tp, p_tr, p_sv, p_cp, p_cm, p_cb, p_ab, p_cg, p_nf)) {
+            assert(p_tp >= 2u && p_tp <= 4096u);
+            assert(p_tr == 1u && p_sv == 1u && p_cp == 1u);
+            assert(p_cm == 1u && p_cb == 1u);
+            assert(p_ab <= 1u && p_cg == 0u && p_nf == 0u);
+        }
+        assert(kont_idwr_session_timeline_persist_admitted(2u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_session_timeline_persist_admitted(2u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_timeline_persist_admitted(2u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_timeline_persist_admitted(2u, 1u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

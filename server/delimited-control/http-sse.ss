@@ -216,23 +216,27 @@
          (ntoks  (length (unbox pieces)))
          (max-ab (unbox (.@ plane max-active-big-box))))
     (http-send-json! conn "200 OK"
-      (string-append
-        "{\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion\","
-        "\"model\":\"" model-id "\","
-        "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
-        (http-json-escape text)
-        "\"},\"finish_reason\":\"stop\"}],"
-        "\"usage\":{\"completion_tokens\":" (number->string ntoks) "},"
-        "\"active_big_max\":" (number->string max-ab) "}"))))
+      (hash ("id" "chatcmpl-kont")
+            ("object" "chat.completion")
+            ("model" model-id)
+            ("choices" (list (hash ("index" 0)
+                                   ("message" (hash ("role" "assistant")
+                                                    ("content" text)))
+                                   ("finish_reason" "stop"))))
+            ("usage" (hash ("completion_tokens" ntoks)))
+            ("active_big_max" max-ab)))))
 
 (def (%handle-sse-chat! gw conn body)
-  (let* ((is-gemma?     (http-str-contains? body "gemma"))
+  (let* ((req           (http-parse-json body))
+         (m-str         (http-json-string req "model" ""))
+         (is-gemma?     (if (> (string-length m-str) 0)
+                          (http-str-contains? m-str "gemma")
+                          (http-str-contains? body "gemma")))
          (slot          (if is-gemma? 1 2))
          (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
          (tok           (if is-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
-         (max-toks      (max 1 (min 64 (http-extract-json-int body "max_tokens" 12))))
-         (stream-false? (or (http-str-contains? body "\"stream\":false")
-                            (http-str-contains? body "\"stream\": false"))))
+         (max-toks      (max 1 (min 64 (http-json-int req "max_tokens" 12))))
+         (stream-false? (eq? (hash-get req "stream") #f)))
     (%with-serialized-big-admission! gw
       (lambda ()
         (%ensure-worker-alive! gw)
@@ -267,14 +271,13 @@
                                     (+ (unbox (.@ gw tokens-saved-box))
                                        (max 0 (- max-toks (+ step 1))))))
                         (lambda ()
-                          (display (string-append
-                                     "data: {\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion.chunk\","
-                                     "\"model\":\"" model-id "\","
-                                     "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                     (http-json-escape piece)
-                                     "\"},\"finish_reason\":null}]}\n\n")
-                                   conn)
-                          (force-output conn))))
+                          (http-send-sse-json! conn
+                            (hash ("id" "chatcmpl-kont")
+                                  ("object" "chat.completion.chunk")
+                                  ("model" model-id)
+                                  ("choices" (list (hash ("index" 0)
+                                                         ("delta" (hash ("content" piece)))
+                                                         ("finish_reason" #!void)))))))))
                     (lambda (_step _tid _piece) (unbox disconn?))
                     (lambda ()
                       (with-idwr-control-plane plane
@@ -293,7 +296,7 @@
         (with-catch void
           (lambda ()
             (http-send-json! conn "500 Internal Server Error"
-              (string-append "{\"error\":\"" (http-json-escape (with-output-to-string (lambda () (display-exception e)))) "\"}")))))
+              (hash ("error" (with-output-to-string (lambda () (display-exception e)))))))))
       (lambda ()
         (let ((req (%read-http-request conn)))
           (when req
@@ -305,24 +308,31 @@
                        (vm    (darwin-vm-pressure-probe 6144))
                        (avail (cdr (assq 'avail-ram-mb vm))))
                   (http-send-json! conn "200 OK"
-                    (string-append
-                      "{\"status\":\"ok\",\"coord_gpu_mb\":0,\"active_big_max\":1,"
-                      "\"hibernated\":" (if hib? "true" "false") ","
-                      "\"max_in_flight_big\":" (number->string (unbox (.@ gw max-in-flight-box))) ","
-                      "\"macOS_avail_mb\":" (number->string avail) "}"))))
+                    (hash ("status" "ok")
+                          ("coord_gpu_mb" 0)
+                          ("active_big_max" 1)
+                          ("hibernated" hib?)
+                          ("max_in_flight_big" (unbox (.@ gw max-in-flight-box)))
+                          ("macOS_avail_mb" avail)))))
                ((http-str-contains? rl "GET /v1/models")
                 (http-send-json! conn "200 OK"
-                  "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\"},{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\"}]}"))
+                  (hash ("object" "list")
+                        ("data" (list (hash ("id" "gemma-4-26b-a4b") ("object" "model"))
+                                      (hash ("id" "qwen4-35b-a3b") ("object" "model")))))))
                ((http-str-contains? rl "GET /v1/telemetry")
                 (handle-http-telemetry! gw conn))
                ((http-str-contains? rl "GET /v1/sessions/list")
                 (handle-http-session-list! gw conn))
+               ((http-str-contains? rl "POST /v1/sessions/save")
+                (handle-http-session-save! gw conn bd))
+               ((http-str-contains? rl "POST /v1/sessions/load")
+                (handle-http-session-load! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/turn")
                 (handle-http-session-turn! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/rewind")
                 (handle-http-session-rewind! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/chat/completions")
-                (if (http-str-contains? bd "\"tools\"")
+                (if (hash-key? (http-parse-json bd) "tools")
                   (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!)
                   (%handle-sse-chat! gw conn bd)))
                ((http-str-contains? rl "POST /v1/agent/tool-loop")
@@ -342,10 +352,11 @@
                       (with-idwr-control-plane pl
                         (lambda () (idwr-eff-tool-suspend! pl (lambda () 'parked))))
                       (http-send-json! conn "200 OK"
-                        (string-append "{\"parked\":true,\"active_big\":0,\"worker_rss_mb\":"
-                                       (number->string (unbox (.@ pl tool-park-rss-box))) "}"))))))
+                        (hash ("parked" #t)
+                              ("active_big" 0)
+                              ("worker_rss_mb" (unbox (.@ pl tool-park-rss-box)))))))))
                (else
-                (http-send-json! conn "404 Not Found" "{\"error\":\"not_found\"}"))))))))
+                (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))))
     (finally (with-catch void (lambda () (close-port conn))))))
 
 (def (start-openai-sse-gateway! gw)

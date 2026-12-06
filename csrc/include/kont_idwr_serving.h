@@ -105,6 +105,36 @@ static inline int32_t kont_idwr_session_timeline_rewind_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_session_timeline_persist_admitted(
+    uint32_t turns_persisted,
+    uint32_t tamper_rejected,
+    uint32_t reload_seal_verified,
+    uint32_t cross_pid_resumed,
+    uint32_t rewind_cursor_match,
+    uint32_t cross_model_branch_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (turns_persisted < 2u || turns_persisted > 4096u) return 0;
+#ifdef MUTANT_IDWR_PERSIST_SKIP_TAMPER_REJECT
+    (void)tamper_rejected; (void)reload_seal_verified;
+#else
+    if (tamper_rejected != 1u || reload_seal_verified != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PERSIST_DROP_CROSS_PID
+    (void)cross_pid_resumed;
+#else
+    if (cross_pid_resumed != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PERSIST_CURSOR_MISMATCH
+    (void)rewind_cursor_match; (void)cross_model_branch_ok;
+#else
+    if (rewind_cursor_match != 1u || cross_model_branch_ok != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

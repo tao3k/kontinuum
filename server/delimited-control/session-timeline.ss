@@ -20,10 +20,13 @@
 
 (export
   idwr-session-rewind-admitted?
+  idwr-session-persist-admitted?
   SessionTimelineStore.
   make-session-timeline-store
   timeline-step!
   timeline-rewind!
+  timeline-save-disk!
+  timeline-load-disk!
   timeline-session-count
   timeline-list-summary)
 
@@ -31,6 +34,12 @@
                                     cursor-match cross-branch-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-session-rewind-admitted
          sessions-n turns-before target-turn seal-ok cursor-match cross-branch-ok
+         max-ab coord-gpu nan)))
+
+(def (idwr-session-persist-admitted? turns-saved tamper-rej reload-seal cross-pid
+                                     cursor-match cross-branch-ok max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-session-persist-admitted
+         turns-saved tamper-rej reload-seal cross-pid cursor-match cross-branch-ok
          max-ab coord-gpu nan)))
 
 (.def (SessionTimelineStore. self [EpistemicEngine.])
@@ -158,3 +167,93 @@
                      (hash-keys tbl))))
       (mutex-unlock! mtx)
       rows)))
+
+(def (%fnv1a-string-seal s)
+  (let ((n (string-length s)))
+    (let lp ((i 0) (h #x811C9DC5))
+      (if (>= i n)
+        h
+        (let* ((b (bitwise-and (char->integer (string-ref s i)) #xFF))
+               (h2 (bitwise-and (* (bitwise-xor h b) #x01000193) #xFFFFFFFF)))
+          (lp (+ i 1) h2))))))
+
+(def (%timeline-envelope-seal payload)
+  (%fnv1a-string-seal (with-output-to-string (lambda () (write payload)))))
+
+(def (%valid-entry-alist? entry)
+  (and (list? entry)
+       (pair? (assq 'turn-idx entry))
+       (pair? (assq 'slot entry))
+       (pair? (assq 'model-id entry))
+       (pair? (assq 'cursor-tok entry))
+       (pair? (assq 'fields entry))
+       (pair? (assq 'seal entry))
+       (list? (cdr (assq 'fields entry)))
+       (= (length (cdr (assq 'fields entry))) 8)
+       (integer? (cdr (assq 'seal entry)))
+       (%verify-cut-seal entry)))
+
+(def (timeline-save-disk! store session-id path)
+  ;; Atomically persists a named session's entire FNV-1a-sealed turn timeline
+  ;; wrapped in a whole-timeline FNV-1a envelope seal (`.tmp` -> `rename-file`).
+  (let* ((mtx (.@ store mtx))
+         (tbl (.@ store timelines-tbl))
+         (hist (begin
+                 (mutex-lock! mtx)
+                 (let ((h (or (hash-get tbl session-id) '())))
+                   (mutex-unlock! mtx)
+                   h))))
+    (if (or (null? hist)
+            (not (andmap %valid-entry-alist? hist)))
+      #f
+      (let* ((payload (list 'kont-idwr-session-timeline-v1 session-id hist))
+             (eseal   (%timeline-envelope-seal payload))
+             (tmp     (string-append path ".tmp"))
+             (rec     (list payload eseal)))
+        (call-with-output-file (list path: tmp truncate: #t)
+          (lambda (p) (write rec p) (newline p)))
+        (rename-file tmp path)
+        `((session-id    . ,session-id)
+          (path          . ,path)
+          (turns-saved   . ,(length hist))
+          (latest-cursor . ,(cdr (assq 'cursor-tok (car hist))))
+          (envelope-seal . ,eseal))))))
+
+(def (timeline-load-disk! store path (override-session-id #f))
+  ;; Fail-closed loader: verifies whole-timeline envelope FNV-1a seal AND every
+  ;; individual turn's FNV-1a Continuation Cut seal before installing into `store`.
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((rec (call-with-input-file path read)))
+        (if (and (list? rec)
+                 (= (length rec) 2)
+                 (list? (car rec))
+                 (= (length (car rec)) 3)
+                 (eq? (caar rec) 'kont-idwr-session-timeline-v1)
+                 (string? (cadar rec))
+                 (pair? (caddar rec))
+                 (integer? (cadr rec)))
+          (let* ((payload      (car rec))
+                 (stored-eseal (cadr rec))
+                 (calc-eseal   (%timeline-envelope-seal payload))
+                 (orig-sid     (cadr payload))
+                 (entries      (caddr payload))
+                 (target-sid   (if (and (string? override-session-id)
+                                        (> (string-length override-session-id) 0))
+                                 override-session-id
+                                 orig-sid)))
+            (if (and (= stored-eseal calc-eseal)
+                     (andmap %valid-entry-alist? entries))
+              (let ((mtx (.@ store mtx))
+                    (tbl (.@ store timelines-tbl)))
+                (mutex-lock! mtx)
+                (hash-put! tbl target-sid entries)
+                (mutex-unlock! mtx)
+                `((session-id    . ,target-sid)
+                  (turns-loaded  . ,(length entries))
+                  (latest-cursor . ,(cdr (assq 'cursor-tok (car entries))))
+                  (envelope-seal . ,stored-eseal)
+                  (seal-verified . #t)))
+              #f))
+          #f)))))

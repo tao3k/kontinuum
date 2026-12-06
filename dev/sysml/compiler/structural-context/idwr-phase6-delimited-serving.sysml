@@ -332,6 +332,77 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-42'> SessionTimelinePersistRequirement {
+        doc /* Phase 45: Persistent On-Disk FNV-1a-Sealed Session Timeline Snapshots &
+             * Cross-Gateway/Cross-PID Cold-Load Time-Travel Rewind (`POST /v1/sessions/save`
+             * & `POST /v1/sessions/load`). Must atomically persist a multi-turn session
+             * timeline with both per-turn cut seals and a whole-timeline envelope FNV-1a seal,
+             * fail-closed reject 1-byte tampered snapshots (`400 Bad Request`), cold-load into
+             * a fresh Gateway + distinct Worker OS PID, and execute a cross-model counterfactual
+             * time-travel rewind with exact cursor restoration and `active_big <= 1`. */
+    }
+
+    part def SessionTimelinePersistContract {
+        attribute turnsPersisted : Integer;
+        attribute tamperRejected : Integer;
+        attribute reloadSealVerified : Integer;
+        attribute crossPidResumed : Integer;
+        attribute rewindCursorMatch : Integer;
+        attribute crossModelBranchOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def SessionTimelinePersistAdmitted {
+        in c : SessionTimelinePersistContract;
+        return ok : Boolean =
+            c.turnsPersisted >= 2 and c.turnsPersisted <= 4096 and
+            c.tamperRejected == 1 and
+            c.reloadSealVerified == 1 and
+            c.crossPidResumed == 1 and
+            c.rewindCursorMatch == 1 and
+            c.crossModelBranchOk == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedColdLoadGemmaToQwenRewind : SessionTimelinePersistContract {
+        attribute :>> turnsPersisted = 2; attribute :>> tamperRejected = 1;
+        attribute :>> reloadSealVerified = 1; attribute :>> crossPidResumed = 1;
+        attribute :>> rewindCursorMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedDeepColdLoadPersist : SessionTimelinePersistContract {
+        attribute :>> turnsPersisted = 5; attribute :>> tamperRejected = 1;
+        attribute :>> reloadSealVerified = 1; attribute :>> crossPidResumed = 1;
+        attribute :>> rewindCursorMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPersistSkipTamperReject : SessionTimelinePersistContract {
+        attribute :>> turnsPersisted = 2; attribute :>> tamperRejected = 0;
+        attribute :>> reloadSealVerified = 1; attribute :>> crossPidResumed = 1;
+        attribute :>> rewindCursorMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPersistDropCrossPid : SessionTimelinePersistContract {
+        attribute :>> turnsPersisted = 2; attribute :>> tamperRejected = 1;
+        attribute :>> reloadSealVerified = 1; attribute :>> crossPidResumed = 0;
+        attribute :>> rewindCursorMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPersistCursorMismatch : SessionTimelinePersistContract {
+        attribute :>> turnsPersisted = 2; attribute :>> tamperRejected = 1;
+        attribute :>> reloadSealVerified = 1; attribute :>> crossPidResumed = 1;
+        attribute :>> rewindCursorMatch = 0; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -358,6 +429,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             SessionTimelineRewindAdmitted(c = admittedTriSessionDeepRewind) and
             not SessionTimelineRewindAdmitted(c = rejectedRewindSkipSeal) and
             not SessionTimelineRewindAdmitted(c = rejectedRewindCursorDrift) and
-            not SessionTimelineRewindAdmitted(c = rejectedRewindNoBranchFork);
+            not SessionTimelineRewindAdmitted(c = rejectedRewindNoBranchFork) and
+            SessionTimelinePersistAdmitted(c = admittedColdLoadGemmaToQwenRewind) and
+            SessionTimelinePersistAdmitted(c = admittedDeepColdLoadPersist) and
+            not SessionTimelinePersistAdmitted(c = rejectedPersistSkipTamperReject) and
+            not SessionTimelinePersistAdmitted(c = rejectedPersistDropCrossPid) and
+            not SessionTimelinePersistAdmitted(c = rejectedPersistCursorMismatch);
     }
 }
