@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0111 — Tiered Q4_K/Q2_EMMU On-GPU Requantized Pyramidal Mega-Wave x 0-ULP Merkle x Open N-Bank Disjoint Async Ring
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0111 — Tiered Q4_K/Q2_EMMU Pyramidal Mega-Wave Ring Bridge (Runtime.emmu +tiered-pyramid-ring) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0111
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0110][ADR 0110 — Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge (Runtime.emmu +vpt-megawave-live)]]
+:SYSML_PACKAGE: KontinuumEmmuTieredPyramidRingProtocols
+:END:
+
+** Context
+
+Rebasing onto =origin/feat/inward-convergence-v2= introduced =REQ-EMMU-68..71=: =O(B)= half-core
+radix-histogram pyramidal token compaction inside a single Mega-Wave CB (=1.50x= over flat
+Mega-Wave), live on-GPU cold-tail =Q4_K -> Q2_EMMU= requantization (=-39.3%= model weight RAM,
+=1.80x= cold DRAM cut, zero offline tools), and open =N=-bank (=2 <= N <= 4=) disjoint overlapped
+Mega-Wave ring execution (=kont_metal_vpt_execute_megawave_ring=). Prior to this ADR, these
+Plane-3 mechanisms had zero Gerbil-Scheme bindings and had not yet been composed with =ADR-0110='s
+=0-ULP= Radix Merkle compaction (=B_logical <= 4,096 -> B_unique=) and Monotone Spine-Join.
+
+** Decision
+
+1. *Compositional Merkle x Pyramidal Survival Floor & Audit-Exact Precision Lock*:
+   - [[file:../../csrc/include/kont_emmu_tiered_pyramid_ring_bridge.h][kont_emmu_tiered_pyramid_ring_bridge.h]]
+     computes monotone non-increasing pyramidal layer schedules bounded below by both the 25%
+     hard survival floor and =sink + local_tail + unique_prot_cnt=, strictly locking flat layers
+     and full =Q4_K= precision across all experts whenever =audit_exact != 0=.
+2. *Pure-C11 Live On-GPU =Q4_K -> Q2_EMMU= Requantizer & Open N-Bank Ring Bridge (=policy_bits == 0=)*:
+   - [[file:../../csrc/core/substrate_tiered_pyramid_ring.c][substrate_tiered_pyramid_ring.c]]
+     drives =kont_metal_vpt_requant_q4k_to_q2_emmu= with atomic VPT bank flip
+     (=kont_emmu_gpu_vpt_publish_bank=), then executes =kont_metal_vpt_execute_megawave_ring=
+     over =N in [2..4]= strictly disjoint UMA ring banks with zero handwritten shaders.
+3. *Isolated Lever-E Domain FFI & Explicit Yuanxu DI (=Runtime.emmu +tiered-pyramid-ring=)*:
+   - Adds [[file:../../csrc/ffi-tiered-pyramid-ring.ss][ffi-tiered-pyramid-ring.ss]] and mounts
+     =(emmu ... +tiered-pyramid-ring)= in [[file:../../init.ss][init.ss]] via
+     [[file:../../runtime/emmu/tiered-pyramid-ring.ss][tiered-pyramid-ring.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Tiered Q4_K/Q2_EMMU Pyramidal Mega-Wave Merkle Ring Safety
+:PROPERTIES:
+:ID: kont-adr-0111-req-1
+:REQ_ID: REQ-EMMUTPR-1
+:SYSML_REQ: REQ-EMMUTPR-1
+:END:
+
+Pyramidal Mega-Wave execution over Merkle-compacted batches SHALL keep every layer token count
+monotone non-increasing and >= =sink + local_tail + unique_prot_cnt=, SHALL retain full =Q4_K= on
+all SLC-pinned hot experts and globally in Audit-Exact mode, and SHALL degrade open =N=-bank ring
+concurrency to 1 in-flight wave under elevated OS memory pressure (=plvl >= 2=) with
+=policy_bits == 0=.
+
+**** Scenario: Live On-GPU Requantization & Open N-Bank Pyramidal Ring Execution
+- WHEN a 16-layer, 128-expert =Q4_K= VPT engine executes =requant-tiered-vpt-cold-to-q2!=
+  (=n-hot = 12=) followed by =execute-tiered-pyramid-megawave-ring!= across 4 waves on 2 disjoint
+  banks with Merkle compaction (=B_logical = 4,096=).
+- THEN on-GPU requantization compacts model weight RAM by ~40% with zero offline tools,
+  =prot_bypasses == 0=, =nan_count == 0=, and Audit-Exact automatically locks full =Q4_K= flat
+  execution with =0-ULP= shared-prefix scatter.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuTieredPyramidRingSafety.lean][EmmuTieredPyramidRingSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-tiered-pyramid-ring-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-tiered-pyramid-ring-protocols.sysml][emmu-tiered-pyramid-ring-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/tiered-pyramid-ring.ss][tiered-pyramid-ring.ss]], [[file:../../t/integration/server/emmu-tiered-pyramid-ring-redteam-test.ss][emmu-tiered-pyramid-ring-redteam-test.ss]], [[file:../../benchmarks/emmu-tiered-pyramid-ring-bench.ss][emmu-tiered-pyramid-ring-bench.ss]].

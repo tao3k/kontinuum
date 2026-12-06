@@ -37,4 +37,5 @@
               metal-async-ffn
               batched-tree-emmu
               superwave-unify
-              vpt-megawave-live))
+              vpt-megawave-live
+              tiered-pyramid-ring))

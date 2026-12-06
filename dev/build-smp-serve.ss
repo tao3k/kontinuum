@@ -91,6 +91,7 @@
     "csrc/ffi-idwr-emmu"
     "csrc/ffi-superwave"
     "csrc/ffi-vpt-megawave"
+    "csrc/ffi-tiered-pyramid-ring"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
