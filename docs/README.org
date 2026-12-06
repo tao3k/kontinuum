@@ -62,6 +62,7 @@ symbol/link anti-drift checks:
 - [[file:designs/idwr-openjev-inline-router.org][IDWR — Single-Backbone OpenJev-4B Inline Decision-Wave Router (Unified POO Transport Policy)]] (=KontinuumInlineDecisionWaveRouter=, =REQ-IDWR-1..5=)
 - [[file:designs/epistemic-mmu.org][EMMU — Epistemic Memory Management Unit for Hybrid GDN+QSA/GQA Inference (Qwen4-35B-A3B Primary)]] (=KontinuumEpistemicMmu=, =REQ-EMMU-1..5=)
 - [[file:designs/epistemic-mmu-anti-trap-firewalls.org][EMMU × IDWR Anti-Trap Defense Layer (Five Executable Firewalls)]] (=KontinuumEmmuAntiTrapFirewalls=, =REQ-TRAP-1..5=)
+- [[file:designs/epistemic-mmu-stratified-compression.org][EMMU — Head-Stratified CoW GDN Compression, NEON Ghost Scan, Universal POO Policy & Zero-Retokenization Cache]] (=KontinuumEmmuStratifiedCompression=, =REQ-EMMU-6..7=)
 
 ** Core RFCs (=docs/rfcs/=)
 

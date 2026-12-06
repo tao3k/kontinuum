@@ -87,6 +87,7 @@
     "csrc/ffi-platform"
     "csrc/ffi-arena"
     "csrc/ffi-shm"
+    "csrc/ffi-emmu"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

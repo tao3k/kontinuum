@@ -487,10 +487,26 @@ verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     grep -Eq '^  = true$' <<< "$result" || { echo "$result"; exit 1; }
     echo 'PolicyPanel::Audit() = true'
 
-# Verify Org-SDD, SysML v2 traceability, active design-spec anti-drift links, & adversarial negative mutants.
+# Verify Org-SDD, SysML v2 traceability, active design-spec anti-drift links, & adversarial negative mutants
+# via True-SMP Gerbil (`-:pN`) + FunFlow Durable-DAG (`PureCAS.` + `ParallelFrontierStrategy.`).
 [group('proofs')]
 verify-docs +dirs="docs/templates docs/rfcs docs/designs":
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gxi dev/verify-docs-contracts.ss {{ dirs }}
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gerbil test t/yanxu/Docs/org-contract-adversarial-test.ss
+    @set -euo pipefail; \
+    docs_gxi="$(command -v gxi)"; \
+    if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ] && [ -f "{{ smp_gerbil_path }}/lib/tao3k/agentic-ai-lab/modules/funflow/durable-dag.ssi" ]; then \
+      GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+        DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" \
+        GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}:{{ justfile_directory() }}" \
+        {{ darwin_env }} \
+        "{{ smp_gerbil_bin }}/gxi" "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" \
+        dev/verify-docs-funflow.ss --workers "{{ formal_workers }}" \
+        --gxi "$docs_gxi" \
+        --gerbil-path "{{ gerbil_path }}" \
+        --gerbil-loadpath "{{ kontinuum_loadpath }}" \
+        {{ dirs }}; \
+    else \
+      GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+        gxi dev/verify-docs-contracts.ss {{ dirs }}; \
+      GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+        gerbil test t/yanxu/Docs/org-contract-adversarial-test.ss; \
+    fi

@@ -16,6 +16,7 @@
 ;;;   gxi dev/verify-docs-contracts.ss [subdir ...]
 
 (import (only-in :std/misc/ports read-file-string)
+        (only-in :std/os/pid getpid)
         (only-in :clan/poo/object .o .ref)
         (only-in :orgize/languages/org/modules/org-contract/config
                  OrgDirectoryProfile.)
@@ -324,18 +325,48 @@
       files)
     (values checked-links checked-anchors)))
 
+(def (verify-single-org-file! (path : :string) (workspace (current-directory))
+                              (contracts-dir "docs/contracts"))
+  (let* ((tmp (path-expand (string-append "kont-doc-one-"
+                                          (number->string (getpid)) "-"
+                                          (number->string (inexact->exact (floor (* 1000.0 (time->seconds (current-time)))))))
+                           (or (getenv "TMPDIR" #f) "/tmp")))
+         (base (path-strip-directory path))
+         (dst  (path-expand base tmp))
+         (contracts-abs (path-expand contracts-dir workspace)))
+    (create-directory* tmp)
+    (try
+      (call-with-output-file dst (lambda (p) (display (read-file-string path) p)))
+      (verify-docs-directory! tmp tmp contracts-abs)
+      (finally
+        (when (file-exists? dst) (with-catch void (lambda () (delete-file dst))))
+        (when (file-exists? tmp) (with-catch void (lambda () (delete-directory tmp))))))))
+
 (def (main . args)
-  (let ((dirs (if (pair? args) args '("docs"))))
-    (let-values (((nf ni np) (verify-sdd-parent-edges! "docs")))
-      (displayln "SDD_GRAPH_OK files=" nf " unique_ids=" ni " parent_edges=" np))
-    (let-values (((cp cr ns) (verify-sysml-bindings! "docs" ".")))
-      (displayln "SYSML_TRACE_OK sysml_files=" ns " bound_packages=" cp " bound_reqs=" cr))
-    (when (file-exists? "docs/designs")
-      (let-values (((cl ca) (verify-active-file-links! "docs/designs")))
-        (displayln "ACTIVE_LINKS_OK checked_links=" cl " checked_anchors=" ca)))
-    (for-each
-      (lambda (d)
-        (let-values (((nfiles nevals _) (verify-docs-directory! d)))
-          (displayln "ORG_CONTRACT_OK dir=" d " files=" nfiles " evaluations=" nevals)))
-      dirs)
+  (let* ((graph-only?     (and (pair? args) (string=? (car args) "--graph-only")))
+         (contracts-only? (and (pair? args) (string=? (car args) "--contracts-only")))
+         (contract-file?  (and (pair? args) (string=? (car args) "--contract-file")))
+         (rest            (if (or graph-only? contracts-only? contract-file?) (cdr args) args))
+         (dirs            (if (pair? rest) rest '("docs"))))
+    (unless (or contracts-only? contract-file?)
+      (let-values (((nf ni np) (verify-sdd-parent-edges! "docs")))
+        (displayln "SDD_GRAPH_OK files=" nf " unique_ids=" ni " parent_edges=" np))
+      (let-values (((cp cr ns) (verify-sysml-bindings! "docs" ".")))
+        (displayln "SYSML_TRACE_OK sysml_files=" ns " bound_packages=" cp " bound_reqs=" cr))
+      (when (file-exists? "docs/designs")
+        (let-values (((cl ca) (verify-active-file-links! "docs/designs")))
+          (displayln "ACTIVE_LINKS_OK checked_links=" cl " checked_anchors=" ca))))
+    (cond
+      (contract-file?
+       (for-each
+         (lambda (f)
+           (let-values (((nfiles nevals _) (verify-single-org-file! f)))
+             (displayln "ORG_CONTRACT_FILE_OK file=" f " files=" nfiles " evaluations=" nevals)))
+         dirs))
+      ((not graph-only?)
+       (for-each
+         (lambda (d)
+           (let-values (((nfiles nevals _) (verify-docs-directory! d)))
+             (displayln "ORG_CONTRACT_OK dir=" d " files=" nfiles " evaluations=" nevals)))
+         dirs)))
     (displayln "DOCS_CONTRACTS_VERIFIED_OK")))

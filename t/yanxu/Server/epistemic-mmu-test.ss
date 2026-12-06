@@ -16,8 +16,14 @@
 ;;;      symbolic escape while exact P-core read & DRed baseline remain unaffected).
 
 (import :std/test
+        :tao3k/kontinuum/profiles/inference/qwen4-moe
+        :tao3k/kontinuum/profiles/inference/gemma4
+        :tao3k/kontinuum/profiles/inference/deepseek-v3
+        :tao3k/kontinuum/profiles/inference/llama4-moe
+        :tao3k/kontinuum/profiles/inference/openjev-4b
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst)
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy)
 
 (export epistemic-mmu-test)
 
@@ -226,4 +232,113 @@
                (pt-b (emmu-cst-from-plain-text dom chunks-b 512))
                (pt-plan (emmu-cst-diff-and-plan pt-a pt-b)))
           (check (emmu-diff-plan-emmu-recompute-tokens pt-plan) => 512)
-          (check (emmu-diff-plan-prefix1d-recompute-tokens pt-plan) => 512))))))
+          (check (emmu-diff-plan-prefix1d-recompute-tokens pt-plan) => 512))))
+
+    (test-case "Universal POO EmmuPolicy Projection Across ALL 5 Model Families (0 Lines of C)"
+      (let ((p-qwen4  (emmu-project-model-policy Qwen4MoeModelProfile.))
+            (p-gemmaM (emmu-project-model-policy Gemma4Moe26BModelProfile.))
+            (p-gemmaD (emmu-project-model-policy Gemma4Dense31BModelProfile.))
+            (p-dsv3   (emmu-project-model-policy DeepSeekV3ModelProfile.))
+            (p-llama4 (emmu-project-model-policy Llama4MoeModelProfile.))
+            (p-jev4b  (emmu-project-model-policy OpenJev4bDecisionProfile.)))
+        ;; Hybrid GDN + Attention (Qwen4-35B-A3B & OpenJev-4B) -> Stratified CoW GDN + conv1d guard
+        (check (emmu-model-policy-payload-mode p-qwen4) => 'hybrid-gdn-plus-attn)
+        (check (emmu-model-policy-gdn-stratified-cow? p-qwen4) => #t)
+        (check (emmu-model-policy-conv1d-seam-guard? p-qwen4) => #t)
+        (check (< (emmu-model-policy-est-emmu-scope-bytes p-qwen4)
+                  (quotient (emmu-model-policy-raw-scope-bytes p-qwen4) 4)) => #t)
+        (check (emmu-model-policy-dual-plane-64b? p-jev4b) => #t)
+        ;; DeepSeek-V3 MLA -> Zero-RoPE latent CoW (0 GDN layers, 100% exact block-diag)
+        (check (emmu-model-policy-payload-mode p-dsv3) => 'mla-latent-zero-rope)
+        (check (emmu-model-policy-gdn-stratified-cow? p-dsv3) => #f)
+        (check (emmu-model-policy-block-diag-exact-100%? p-dsv3) => #t)
+        ;; Gemma-4 (MoE 26B & Dense 31B) & Llama-4-MoE -> Pure Attention 100% 0-ULP block-diagonal
+        (for-each
+         (lambda (p)
+           (check (emmu-model-policy-payload-mode p) => 'pure-attn-block-diag)
+           (check (emmu-model-policy-gdn-stratified-cow? p) => #f)
+           (check (emmu-model-policy-block-diag-exact-100%? p) => #t)
+           (check (emmu-model-policy-dual-plane-64b? p) => #t)
+           (check (emmu-model-policy-neon-ghost-scan? p) => #t)
+           (check (emmu-model-policy-anti-trap-breaker? p) => #t))
+         (list p-gemmaM p-gemmaD p-llama4))))
+
+    (test-case "EMMU Stratified CoW GDN Plan, NEON Ghost Scan & Zero-Retok BPE Cache"
+      ;; 1. Live 2,304-head stratified GDN plan via C11 FFI
+      (let ((rhos (make-u32vector 2304 0))
+            (dels (make-u32vector 2304 100)))
+        (do ((i 0 (+ i 1))) ((= i 2304))
+          (cond
+           ((< i 1419) (u32vector-set! rhos i 2))
+           ((< i 1517) (u32vector-set! rhos i 30))
+           (else
+            (u32vector-set! rhos i 750)
+            (when (= (modulo (- i 1517) 2) 0)
+              (u32vector-set! dels i 2)))))
+        (let ((sum (emmu-plan-gdn-strat rhos dels 512 #t)))
+          (check (emmu-strat-summary-n-heads sum) => 2304)
+          (check (emmu-strat-summary-n-fast-elided sum) => 1419)
+          (check (emmu-strat-summary-n-cow-parent sum) => 394)
+          (check (emmu-strat-summary-n-slow-fp16 sum) => 393)
+          ;; > 5.1x compression verified live through FFI
+          (check (> (/ (exact->inexact (emmu-strat-summary-raw-fp16-bytes sum))
+                       (exact->inexact (emmu-strat-summary-compressed-bytes sum)))
+                    5.1) => #t)))
+      ;; 2. Live ARM64 NEON vs Scalar 128-bit Ghost-Resonance Scan over 1024 Plane-A slots
+      (let* ((arena (emmu-arena-create 1024))
+             (dom-a (emmu-domain-from-kv-scope "tenant:alpha"))
+             (dom-b (emmu-domain-from-kv-scope "tenant:beta"))
+             (qsig  (u8vector #xA5 #xB4 #xC3 #xD2 #xE1 #xF0 #x12 #x34 #x56 #x78 #x9A #xBC #xDE #xF1 #x23 #x45))
+             (sp    (make-u8vector 32 1)))
+        (try
+          (do ((s 0 (+ s 1))) ((= s 1024))
+            (let ((gh (make-u8vector 16 (modulo (* (+ s 1) 37) 256)))
+                  (dom (if (= s 300) dom-b dom-a)))
+              (when (or (= s 300) (= s 700))
+                (subu8vector-move! qsig 0 16 gh 0))
+              (when (= s 512)
+                (subu8vector-move! qsig 0 16 gh 0)
+                (u8vector-set! gh 0 (bitwise-xor (u8vector-ref gh 0) #x07))) ; hamming = 3
+              (emmu-publish! arena s sp gh dom 128 524 +emmu-role-spine+ s 1)))
+          (emmu-dred-invalidate! arena 700 42) ; slot 700 DRed-dead, slot 300 foreign tenant!
+          (let ((hn (emmu-ghost-scan-neon arena qsig dom-a 32))
+                (hs (emmu-ghost-scan-scalar arena qsig dom-a 32)))
+            (check (emmu-ghost-hit-found? hn) => #t)
+            (check (emmu-ghost-hit-slot-idx hn) => 512)
+            (check (emmu-ghost-hit-hamming hn) => 3)
+            (check hn => hs))
+          (finally
+            (emmu-arena-close! arena))))
+      ;; 3. Split-Merkle Zero-Retokenization BPE Span Cache (20 turns)
+      (let* ((dom   (emmu-domain-from-kv-scope "tenant:alpha/tok-cache"))
+             (cache (emmu-cst-make-tok-cache))
+             (enc   (lambda (_sig _body ntoks) (make-u32vector ntoks 7)))
+             (mods  (let loop ((i 0) (acc '()))
+                      (if (= i 16) (reverse acc)
+                          (loop (+ i 1)
+                                (cons (emmu-cst-make-node
+                                       dom (string-append "m" (number->string i)) +emmu-role-scope-hdr+
+                                       (string-append "mod " (number->string i)) "" 64 0
+                                       (list (emmu-cst-make-node dom "f0" +emmu-role-sibling-body+
+                                                                 (string-append "fn f0_" (number->string i))
+                                                                 (string-append "b0_" (number->string i)) 32 448 '())
+                                             (emmu-cst-make-node dom "f1" +emmu-role-sibling-body+
+                                                                 (string-append "fn f1_" (number->string i))
+                                                                 (string-append "b1_" (number->string i)) 32 448 '())))
+                                      acc)))))
+             (r0 (emmu-cst-make-node dom "root" +emmu-role-spine+ "repo" "" 128 0 mods)))
+        ;; Warm turn 0 encodes full tree (all 32 leaf bodies unique)
+        (let-values (((tot0 st0) (emmu-cst-tokenize-incremental! cache r0 enc)))
+          (check tot0 => (emmu-cst-total-tokens r0))
+          (check (emmu-tok-cache-stats-tokens-encoded st0) => tot0))
+        ;; Turn 1 edits 1 leaf -> ONLY that 1 leaf (480 toks) + its path headers are re-tokenized (>96% BPE work skipped!)
+        (let ((r1 (emmu-cst-edit-child dom r0 '(5 1) "b1-edited" 448)))
+          (let-values (((tot1 st1) (emmu-cst-tokenize-incremental! cache r1 enc)))
+            (let* ((reused (emmu-tok-cache-stats-tokens-reused st1))
+                   (enc1   (emmu-tok-cache-stats-tokens-encoded st1))
+                   (skip%  (* 100.0 (/ (exact->inexact reused) (exact->inexact tot1)))))
+              (displayln "EMMU_ZERO_RETOK: total_toks=" tot1
+                         " re_encoded=" enc1 " reused=" reused " bpe_skipped_pct=" skip%)
+              (check tot1 => (emmu-cst-total-tokens r1))
+              (check (<= enc1 672) => #t)
+              (check (> skip% 95.0) => #t))))))))

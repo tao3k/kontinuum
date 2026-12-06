@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU — Head-Stratified CoW GDN Compression, NEON Ghost-Resonance Scanner, Universal POO Projection & Zero-Retokenization Cache
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU — Head-Stratified CoW GDN Compression & Universal POO Policy :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-stratified-compression
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu][EMMU Epistemic MMU]]
+:SYSML_PACKAGE: KontinuumEmmuStratifiedCompression
+:END:
+
+** 1. Scope, Module Boundaries & Interface Contracts
+
+Building on the exact Dual-Plane 64 B SoA foundation ([[file:epistemic-mmu.org][epistemic-mmu.org]],
+[[file:../adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081]]),
+this specification delivers four high-leverage runtime multipliers without
+violating any Apple Silicon, =ADR-0013=, or =< 800L= module budget:
+
+1. *Head-Stratified CoW GDN State Compression (=REQ-EMMU-6=)*:
+   Exploits the empirically measured spectral contraction distribution across
+   2,304 trained GDN heads in =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=
+   (=59.2-65.8%= fast self-healing heads $\rho \le 0.05$, =18.4-25.7%= slow
+   memory heads $\rho \ge 0.50$). Rather than blindly dropping all heads
+   (falsified by Red-Team #4) or storing dense raw FP16 for every head,
+   [[file:../../csrc/include/kont_emmu_strat.h::kont_emmu_classify_gdn_head][kont_emmu_classify_gdn_head]]
+   and [[file:../../csrc/core/emmu_strat.c::kont_emmu_plan_gdn_strat][emmu_strat.c]]
+   partition each head into five provably safe tiers (=COW_PARENT= 0 B,
+   =FAST_ELIDED= 0 B, =FAST_Q4= 9.2 KiB, =MID_Q8= 17.4 KiB, =SLOW_FP16= 32 KiB)
+   while guaranteeing slow memory heads NEVER drop below lossless 16-bit precision.
+2. *Tenant-Isolated ARM64 NEON 128-bit Ghost-Resonance Scanner (=REQ-EMMU-7=)*:
+   [[file:../../csrc/core/emmu_strat.c::kont_emmu_ghost_scan_top1_neon][kont_emmu_ghost_scan_top1_neon]]
+   scans Plane A =ghost_sig[16]= directly via ARM64 NEON
+   (=veorq_u8 + vcntq_u8 + vaddvq_u8=) with =0= Plane B cache-line touches,
+   strict Weaver tenant matching, and 2-bit inline Seqlock/DRed validation.
+3. *Universal Model-Agnostic Gerbil-POO Policy Projection*:
+   [[file:../../server/actor-protocol/epistemic-mmu-policy.ss::emmu-project-model-policy][epistemic-mmu-policy.ss]]
+   projects ANY =ModelProfile.= POO object (=Qwen4-35B-A3B=, =Gemma-4-26B/31B=,
+   =DeepSeek-V3=, =Llama-4-MoE=, =OpenJev-4B=, or future backbones) into an
+   exact EMMU payload/compression policy purely from orthogonal POO slots
+   (=state-kind=, =ssm-slot-bytes=, =kv-block-bytes=, =n-layers=) with *0 lines
+   of C* and *0 model-name switch tables*.
+4. *Split-Merkle Zero-Retokenization BPE Span Cache*:
+   [[file:../../server/actor-protocol/epistemic-mmu-cst.ss::emmu-cst-tokenize-incremental!][emmu-cst-tokenize-incremental!]]
+   memoizes token spans per CST =H_dirty= digest so untouched code subtrees skip
+   both BPE tokenization and Transformer/GDN Prefill in lockstep.
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Head-Stratified CoW GDN State Compression Safety
+:PROPERTIES:
+:ID: kont-design-emmu-req-6
+:SYSML_REQ: REQ-EMMU-6
+:REQ_MODALITY: MUST
+:END:
+
+Head-stratified GDN state checkpoint compression MUST classify each head by
+online spectral contraction =rho_milli= and parent Frobenius delta: slow memory
+heads (=rho_milli >= 50=) MUST NEVER be elided (=elided == false=) and MUST
+retain lossless =>= 16=-bit precision (=SLOW_FP16= or immutable =COW_PARENT=);
+CoW parent reuse MUST require an immutable parent Scope-Header snapshot
+(=parent_immutable == true= and =delta_milli <= 5=); and fast-head elision MUST
+require =rho_milli <= 10= AND =chunk_len >= 256=.
+
+**** Scenario: Slow Memory Head Protected at FP16 While Fast Heads Compress 2.75x-5.18x
+- WHEN a 2,304-head Scope-Header checkpoint is planned over the empirical
+  =L=512= spectral contraction distribution
+- THEN every slow head (=rho_milli >= 50=) stays lossless FP16 or immutable CoW
+  parent (proven in
+  [[file:../../dev/proofs/lean/EmmuGdnCompressionSafety.lean::theorem slow_head_never_elided_or_quantized_below_16bit][EmmuGdnCompressionSafety.lean]]),
+  mutable parents are never CoW-aliased
+  ([[file:../../dev/proofs/lean/EmmuGdnCompressionSafety.lean::theorem cow_never_reuses_mutable_parent][cow_never_reuses_mutable_parent]]),
+  and total checkpoint memory shrinks from =72.00 MiB= to =26.22 MiB= (=2.75x=,
+  no CoW) or =13.91 MiB= (=5.18x=, 50% slow-head CoW sharing).
+
+*** Requirement: Tenant-Isolated ARM64 NEON 128-bit Ghost-Resonance Scan
+:PROPERTIES:
+:ID: kont-design-emmu-req-7
+:SYSML_REQ: REQ-EMMU-7
+:REQ_MODALITY: MUST
+:END:
+
+Vectorized 128-bit ghost-resonance scanning over Plane A MUST touch zero Plane B
+bytes (=planeBTouches == 0=), enforce strict Weaver domain matching
+(=slot_domain == req_domain > 0=), skip any slot whose 2-bit Seqlock/DRed filter
+is odd or invalidated (=seq_ver & 3 == 0=), and trigger Tier-3 recall ONLY when
+Hamming distance =<= max_hamming <= 32= out of 128 bits.
+
+**** Scenario: 4,096-Slot Plane-A Scan Rejects Foreign Tenants & DRed-Dead Slots in 3.08 us
+- WHEN P-core scans 4,096 Plane-A slots containing foreign-tenant slots and
+  DRed-invalidated slots with exact 0-bit Hamming matches
+- THEN ARM64 NEON =kont_emmu_ghost_scan_top1_neon= skips all foreign and dirty
+  slots (proven in
+  [[file:../../dev/proofs/lean/EmmuGdnCompressionSafety.lean::theorem ghost_recall_certifies_tenant_and_dred_clean][ghost_recall_certifies_tenant_and_dred_clean]]),
+  matches scalar bit-for-bit, touches =0= Plane-B bytes, and finishes in
+  =3.08 us= (=0.75 ns/slot=, =2.16x= faster than scalar =6.65 us= on Apple M2 Pro).
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Quantize slow memory head to 4-bit | =MUTANT_STRAT_SLOW_HEAD_Q4= | =REQ-EMMU-6= | Killed by SysML & CBMC (=rc=10=) |
+| Elide slow memory head | =MUTANT_STRAT_ELIDE_SLOW_HEAD= | =REQ-EMMU-6= | Killed by SysML & CBMC (=rc=10=) |
+| CoW-alias a mutable parent snapshot | =MUTANT_STRAT_COW_MUTABLE_PARENT= | =REQ-EMMU-6= | Killed by SysML & CBMC (=rc=10=) |
+| Elide fast head on short chunk (<256) | =MUTANT_STRAT_ELIDE_SHORT_CHUNK= | =REQ-EMMU-6= | Killed by SysML & CBMC (=rc=10=) |
+| Ghost recall matches foreign tenant | =MUTANT_STRAT_GHOST_CROSS_TENANT= | =REQ-EMMU-7= | Killed by SysML & CBMC (=rc=10=) |
+| Ghost recall hits DRed-dead slot | =MUTANT_STRAT_GHOST_DIRTY_DRED= | =REQ-EMMU-7= | Killed by SysML & CBMC (=rc=10=) |
+| Unbounded Hamming distance recall | =MUTANT_STRAT_GHOST_UNBOUNDED_HAMMING= | =REQ-EMMU-7= | Killed by CBMC (=rc=10=) |
+
+** 4. Verification & Live Apple M2 Pro Empirical Results
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-stratified-compression.sysml::package KontinuumEmmuStratifiedCompression][epistemic-mmu-stratified-compression.sysml]] (=REQ-EMMU-6..7=, 3 admitted + 6 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuGdnCompressionSafety.lean::theorem empirical_2304_head_compression_bounds][EmmuGdnCompressionSafety.lean]] (6 theorems, 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-stratified-cow/epistemic_mmu_stratified_cow.qnt::module epistemic_mmu_stratified_cow][epistemic_mmu_stratified_cow.qnt]] + [[file:../../dev/proofs/quint/epistemic-mmu-stratified-cow/epistemic_mmu_stratified_cow_adversarial.qnt::module epistemic_mmu_stratified_cow_adversarial][adversarial.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invAll= zero violations + 6 Red-Line B mutants + 1 witness, =7/7= passing)
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-strat-c11/harness.c][epistemic-mmu-strat-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_strat.h::kont_emmu_ghost_hit_admitted][kont_emmu_strat.h]] (=7/7= mutants killed =rc=10=)
+- *Live C11 + ARM64 NEON Measurements (Apple M2 Pro)*:
+  - 2,304-head empirical GDN checkpoint: =72.00 MiB -> 26.22 MiB= (=2.75x=, 0 CoW) -> =13.91 MiB= (=5.18x=, 50% slow-head CoW); =rel_frob_err[FP16=0.000186, Q8=0.002480, Q4=0.041366]=; Q8 pack+unpack =41.91 us/head=.
+  - 4,096-slot Plane-A Ghost Scan: NEON =3.08 us= (=0.75 ns/slot=) vs Scalar =6.65 us= (=1.62 ns/slot=) = =2.16x= speedup, 0 Plane-B touches.
+- *Gerbil True-SMP Integration*:
+  - [[file:../../server/actor-protocol/epistemic-mmu-policy.ss::EmmuBasePolicy.][epistemic-mmu-policy.ss]] projects all 6 real profiles (=Qwen4MoeModelProfile.=, =Gemma4Moe26BModelProfile.=, =Gemma4Dense31BModelProfile.=, =DeepSeekV3ModelProfile.=, =Llama4MoeModelProfile.=, =OpenJev4bDecisionProfile.=) with 0 lines of C.
+  - [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies all 6 POO projections, live stratified-compression & NEON ghost-scan FFI kernels, and the Split-Merkle zero-retokenization BPE cache (=97.09%= BPE work skipped on leaf edit).

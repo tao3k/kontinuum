@@ -10,7 +10,8 @@
 ;;;   Zero `Any` types, `< 220L`, backed directly by single-source C11
 ;;;   `csrc/core/emmu.c` (`kont_emmu.h`) verified by Lean 4 + Quint + CBMC 22/22.
 
-(import :tao3k/kontinuum/csrc/ffi-shm)
+(import :tao3k/kontinuum/csrc/ffi-emmu
+        (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
 
 (export (struct-out emmu-arena)
         (struct-out emmu-virt-cap)
@@ -45,7 +46,12 @@
         emmu-reset-quarantine!
         emmu-apply-idwr-halt-escape!
         emmu-handle-coupled-rollback-recall!
-        emmu-select-eviction-victim!)
+        emmu-select-eviction-victim!
+        (struct-out emmu-strat-summary)
+        (struct-out emmu-ghost-hit)
+        emmu-plan-gdn-strat
+        emmu-ghost-scan-neon
+        emmu-ghost-scan-scalar)
 
 (def +emmu-phase-free+        0)
 (def +emmu-phase-plasma+      1)
@@ -236,3 +242,63 @@
         (if (< price best-price)
           (loop (cdr xs) slot price)
           (loop (cdr xs) best-slot best-price))))))
+
+;; --- EMMU Head-Stratified CoW GDN Plan & ARM64 NEON Ghost Scanner (REQ-EMMU-6..7) ---
+
+(defstruct emmu-strat-summary
+  ((n-heads : :fixnum)
+   (n-cow-parent : :fixnum)
+   (n-fast-elided : :fixnum)
+   (n-fast-q4 : :fixnum)
+   (n-mid-q8 : :fixnum)
+   (n-slow-fp16 : :fixnum)
+   (raw-fp16-bytes : :fixnum)
+   (compressed-bytes : :fixnum)
+   (tiers : :u8vector))
+  transparent: #t
+  final: #t)
+
+(defstruct emmu-ghost-hit
+  ((found? : :boolean)
+   (slot-idx : :fixnum)
+   (hamming : :fixnum)
+   (epoch-gen : :fixnum)
+   (scanned-slots : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (emmu-plan-gdn-strat (rhos-u32 : :u32vector) (deltas-u32 : :u32vector)
+                          (chunk-len : :fixnum) (parent-immutable? : :boolean))
+  (let* ((nh (u32vector-length rhos-u32))
+         (tiers (make-u8vector nh 0))
+         (sum8  (make-u64vector 8 0))
+         (ok    (c-kont-emmu-plan-gdn-strat rhos-u32 deltas-u32 nh chunk-len
+                                            (if parent-immutable? 1 0) tiers sum8)))
+    (unless (= ok 1) (error "emmu-plan-gdn-strat failed" nh))
+    (make-emmu-strat-summary
+     (u64vector-ref sum8 0) (u64vector-ref sum8 1) (u64vector-ref sum8 2)
+     (u64vector-ref sum8 3) (u64vector-ref sum8 4) (u64vector-ref sum8 5)
+     (u64vector-ref sum8 6) (u64vector-ref sum8 7) tiers)))
+
+(def (%decode-ghost-hit (out5 : :u32vector))
+  (make-emmu-ghost-hit (= 1 (u32vector-ref out5 0))
+                       (u32vector-ref out5 1)
+                       (u32vector-ref out5 2)
+                       (u32vector-ref out5 3)
+                       (u32vector-ref out5 4)))
+
+(def (emmu-ghost-scan-neon (a : emmu-arena) (query-sig : :u8vector)
+                           (req-domain-tag : :fixnum) (max-hamming : :fixnum := 32))
+  (let ((out5 (make-u32vector 5 0)))
+    (unless (= 1 (c-kont-emmu-ghost-scan-neon (emmu-arena-ptr a) query-sig
+                                              req-domain-tag max-hamming out5))
+      (error "emmu-ghost-scan-neon failed" req-domain-tag max-hamming))
+    (%decode-ghost-hit out5)))
+
+(def (emmu-ghost-scan-scalar (a : emmu-arena) (query-sig : :u8vector)
+                             (req-domain-tag : :fixnum) (max-hamming : :fixnum := 32))
+  (let ((out5 (make-u32vector 5 0)))
+    (unless (= 1 (c-kont-emmu-ghost-scan-scalar (emmu-arena-ptr a) query-sig
+                                                req-domain-tag max-hamming out5))
+      (error "emmu-ghost-scan-scalar failed" req-domain-tag max-hamming))
+    (%decode-ghost-hit out5)))

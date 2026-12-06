@@ -21,7 +21,10 @@
         emmu-cst-from-plain-text
         emmu-cst-total-tokens
         emmu-cst-diff-and-plan
-        emmu-1d-prefix-recompute-tokens)
+        emmu-1d-prefix-recompute-tokens
+        (struct-out emmu-tok-cache-stats)
+        emmu-cst-make-tok-cache
+        emmu-cst-tokenize-incremental!)
 
 ;; Immutable Split-Merkle CST node (`role` in `+emmu-role-*+`).
 (defstruct emmu-cst-node
@@ -196,3 +199,68 @@
                          pruned
                          (reverse dirty-leaves)
                          (reverse untouched-sibs))))
+
+;; --- EMMU Split-Merkle Zero-Retokenization BPE Token-Span Cache ---
+;; Maps leaf/node `H_dirty` (32B u8vector) -> cached token-ID u32vector so
+;; untouched CST subtrees skip BOTH BPE tokenization AND Prefill!
+
+(defstruct emmu-tok-cache-stats
+  ((cached-hits     : :fixnum)
+   (retokenized     : :fixnum)
+   (tokens-reused   : :fixnum)
+   (tokens-encoded  : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (emmu-cst-make-tok-cache)
+  (make-hash-table test: equal?))
+
+;; Walks `root`, invoking `encode-fn` ONLY for nodes whose `H_dirty` misses
+;; `tok-cache`. Returns `(values flat-token-count emmu-tok-cache-stats)`.
+(def (emmu-cst-tokenize-incremental! (tok-cache : :t) (root : emmu-cst-node) encode-fn)
+  (let ((hits 0) (misses 0) (reused 0) (encoded 0) (total 0))
+    (def (visit (n : emmu-cst-node))
+      (let* ((cs (emmu-cst-node-children n))
+             (key (emmu-cst-node-h-dirty n)))
+        (if (null? cs)
+          ;; Leaf node: look up exact token-ID vector by `H_dirty`
+          (let ((hit (hash-get tok-cache key)))
+            (if hit
+              (let ((len (u32vector-length hit)))
+                (set! hits (+ hits 1))
+                (set! reused (+ reused len))
+                (set! total (+ total len)))
+              (let* ((ids (encode-fn (emmu-cst-node-spine-sig n)
+                                     (emmu-cst-node-body-text n)
+                                     (+ (emmu-cst-node-spine-toks n)
+                                        (emmu-cst-node-body-toks n))))
+                     (len (u32vector-length ids)))
+                (hash-put! tok-cache key ids)
+                (set! misses (+ misses 1))
+                (set! encoded (+ encoded len))
+                (set! total (+ total len)))))
+          ;; Internal container: if whole subtree `H_dirty` is cached, prune in O(1)!
+          (let ((sub-hit (hash-get tok-cache key)))
+            (if sub-hit
+              (begin
+                (set! hits (+ hits 1))
+                (set! reused (+ reused sub-hit))
+                (set! total (+ total sub-hit)))
+              (let ((before total))
+                (let ((sp-key (emmu-cst-node-h-spine n)))
+                  (let ((sp-hit (hash-get tok-cache sp-key)))
+                    (if sp-hit
+                      (let ((len (u32vector-length sp-hit)))
+                        (set! hits (+ hits 1))
+                        (set! reused (+ reused len))
+                        (set! total (+ total len)))
+                      (let* ((ids (encode-fn (emmu-cst-node-spine-sig n) "" (emmu-cst-node-spine-toks n)))
+                             (len (u32vector-length ids)))
+                        (hash-put! tok-cache sp-key ids)
+                        (set! misses (+ misses 1))
+                        (set! encoded (+ encoded len))
+                        (set! total (+ total len))))))
+                (for-each visit cs)
+                (hash-put! tok-cache key (- total before))))))))
+    (visit root)
+    (values total (make-emmu-tok-cache-stats hits misses reused encoded))))

@@ -15,6 +15,7 @@
 
 (import :std/test
         :std/misc/ports
+        (only-in :std/os/pid getpid)
         (only-in :clan/poo/object .o .ref)
         (only-in :orgize/languages/org/modules/org-contract/config
                  OrgDirectoryProfile.)
@@ -22,7 +23,8 @@
                  org-directory-validate)
         :tao3k/kontinuum/dev/verify-docs-contracts)
 
-(export org-contract-adversarial-test)
+(export org-contract-adversarial-test
+        run-org-adversarial-shard!)
 
 (def (%str-replace-once s old new)
   (let ((n (string-length s)) (m (string-length old)))
@@ -32,8 +34,13 @@
              (string-append (substring s 0 i) new (substring s (fx+ i m) n)))
             (else (lp (fx+ i 1)))))))
 
+(def %tmp-seq 0)
+
 (def (%mk-tmp-dir name)
+  (set! %tmp-seq (fx+ %tmp-seq 1))
   (let ((dir (path-expand (string-append "kont-org-contract-" name "-"
+                                         (number->string (getpid)) "-"
+                                         (number->string %tmp-seq) "-"
                                          (number->string (inexact->exact (floor (time->seconds (current-time))))))
                           (or (getenv "TMPDIR" #f) "/tmp"))))
     (when (file-exists? dir)
@@ -255,3 +262,33 @@
                (lambda (tmp)
                  (%raises? (lambda () (verify-active-file-links! tmp)))))
              => #t))))
+
+;; Atomic shard entrypoint invoked in parallel by FunFlow (`dev/verify-docs-funflow.ss`).
+;; Splits the 2 positive synthetic specs + 13 adversarial mutants into 5 independent shards
+;; so True-SMP FunFlow executes all 5 simultaneously and caches each in PureCAS.
+(def (run-org-adversarial-shard! shard)
+  (def (must-true! label ok?)
+    (unless ok? (error "Org adversarial shard failed" shard label)))
+  (case shard
+    ((synth)
+     (must-true! 'valid-adr (%validate-mutant-files (list (cons "adr-9000.org" +valid-strict-adr+))))
+     (must-true! 'valid-design (%validate-mutant-files (list (cons "design-9000.org" +valid-design-spec+)))))
+    ((m1-3)
+     (must-true! 'm1 (%mutant-rejected? (list (cons "m1.org" (%str-replace-once +valid-strict-adr+ ":SDD_STATUS: accepted" ":SDD_STATUS: banana")))))
+     (must-true! 'm2 (%mutant-rejected? (list (cons "m2.org" (%str-replace-once +valid-strict-adr+ ":SDD_VIEWPOINT: runtime" ":SDD_VIEWPOINT: marketing")))))
+     (must-true! 'm3 (%mutant-rejected? (list (cons "m3.org" (string-append (%str-replace-once +valid-strict-adr+ ":SDD_KIND: decision" ":SDD_KIND: view") "\n** Spoofed Child\n:PROPERTIES:\n:ID: kont-adr-9000-spoof\n:SDD_KIND: decision\n:END:\n"))))))
+    ((m4-6)
+     (must-true! 'm4 (%mutant-rejected? (list (cons "m4.org" (%str-replace-once +valid-strict-adr+ ":SDD_PARENT: [[id:kont-rfc-0001][RFC-0001]]" ":SDD_PARENT: RFC-0001")))))
+     (must-true! 'm5 (%mutant-rejected? (list (cons "m5.org" (string-append +valid-strict-adr+ "\nRun from /Users/alice/model.gguf\n")))))
+     (must-true! 'm6 (%mutant-rejected? (list (cons "m6a.org" +valid-strict-adr+) (cons "m6b.org" +valid-strict-adr+)))))
+    ((m7-9)
+     (must-true! 'm7 (%mutant-rejected? (list (cons "m7.org" (%str-replace-once +valid-strict-adr+ "[[file:../../project.sysml][project.sysml]]" "TODO verify later")))))
+     (must-true! 'm8 (%mutant-rejected? (list (cons "m8.org" (string-append "#+TITLE: RFC-9000: Hollow RFC\n#+PROPERTY: ARTIFACT_CLASS rfc\n\n* RFC-9000: Hollow RFC :rfc:sdd:\n:PROPERTIES:\n:ID: kont-rfc-9000\n:ARTIFACT_KIND: rfc\n:SDD_KIND: capability\n:SDD_STATUS: draft\n:SDD_VIEWPOINT: runtime\n:SDD_PARENT: [[id:kont-doc-root][Root]]\n:END:\n\n** Motivation\nHand-waving.\n\n** Design\nNo behavioral requirements.\n")))))
+     (must-true! 'm9 (%mutant-rejected? (list (cons "m9.org" (%str-replace-once +valid-design-spec+ ":SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols\n" ""))))))
+    ((m10-13)
+     (must-true! 'm10 (%mutant-rejected? (list (cons "m10.org" (%str-replace-once +valid-design-spec+ "** Failure Modes & Adversarial Mutants" "** Notes")))))
+     (must-true! 'm11 (%with-tmp-files (list (cons "m11.org" (%str-replace-once +valid-design-spec+ ":SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols" ":SYSML_PACKAGE: NonExistentSysmlPkg"))) (lambda (tmp) (%raises? (lambda () (verify-sysml-bindings! tmp "."))))))
+     (must-true! 'm12 (%with-tmp-files (list (cons "m12.org" (%str-replace-once +valid-design-spec+ ":SYSML_REQ: REQ-SHSC-9" ":SYSML_REQ: REQ-FAKE-999"))) (lambda (tmp) (%raises? (lambda () (verify-sysml-bindings! tmp "."))))))
+     (must-true! 'm13 (%with-tmp-files (list (cons "m13.org" (string-append "[[file:" (path-expand "dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean" (current-directory)) "]]")) (cons "m13-rel.org" "#+TITLE: Broken Anchor\n[[file:m13.org::theorem nonexistent_ghost_theorem][Broken]]\n")) (lambda (tmp) (%raises? (lambda () (verify-active-file-links! tmp)))))))
+    (else (error "Unknown org adversarial shard" shard)))
+  (displayln "ORG_ADVERSARIAL_SHARD_OK shard=" shard))
