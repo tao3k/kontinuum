@@ -32,6 +32,7 @@
         (struct-out emmu-coordinator)
         (struct-out emmu-coord-receipt)
         emmu-coordinator-create
+        emmu-coordinator-create-for-profile
         emmu-coordinator-close!
         emmu-coordinator-admit-and-checkpoint!
         emmu-coordinator-restore-and-prune)
@@ -155,6 +156,24 @@
          (arena (emmu-arena-create arena-slots))
          (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
          (s32   (emmu-super32-create s32-blocks s32-head-dim)))
+    (make-emmu-coordinator arena ps s32 pol)))
+
+;; Pure POO profile-driven constructor: derives Super32 head-dim (256 for Qwen4,
+;; 512 for Gemma-4 Global Attention) and retention policy automatically from
+;; `model-profile` + optional `policy-override` child prototype (zero hardcoding).
+(def (emmu-coordinator-create-for-profile (model-profile : :t)
+                                          (arena-slots : :fixnum)
+                                          (pack-path : :string)
+                                          (pack-dir-cap : :fixnum)
+                                          (pack-blob-cap : :fixnum)
+                                          (pack-arena-bytes : :fixnum)
+                                          (s32-blocks : :fixnum)
+                                          (policy-override #f))
+  (let* ((pol   (emmu-project-model-policy model-profile policy-override))
+         (dim   (emmu-model-policy-super32-head-dim pol))
+         (arena (emmu-arena-create arena-slots))
+         (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
+         (s32   (emmu-super32-create s32-blocks dim)))
     (make-emmu-coordinator arena ps s32 pol)))
 
 (def (emmu-coordinator-close! (coord : emmu-coordinator))

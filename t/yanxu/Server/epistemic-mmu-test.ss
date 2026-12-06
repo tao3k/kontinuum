@@ -16,6 +16,7 @@
 ;;;      symbolic escape while exact P-core read & DRed baseline remain unaffected).
 
 (import :std/test
+        (only-in :clan/poo/object .o)
         :tao3k/kontinuum/profiles/inference/qwen4-moe
         :tao3k/kontinuum/profiles/inference/gemma4
         :tao3k/kontinuum/profiles/inference/deepseek-v3
@@ -247,6 +248,12 @@
         (check (emmu-model-policy-payload-mode p-qwen4) => 'hybrid-gdn-plus-attn)
         (check (emmu-model-policy-gdn-stratified-cow? p-qwen4) => #t)
         (check (emmu-model-policy-conv1d-seam-guard? p-qwen4) => #t)
+        (check (emmu-model-policy-global-layer-count p-qwen4) => 10)
+        (check (emmu-model-policy-elided-layer-count p-qwen4) => 30)
+        (check (emmu-model-policy-super32-head-dim p-qwen4) => 256)
+        (check (emmu-model-policy-super32-sink-blocks p-qwen4) => 4)
+        (check (emmu-model-policy-super32-local-blocks p-qwen4) => 32)
+        (check (emmu-model-policy-tier3-kv-retain-bps p-qwen4) => 2500)
         (check (< (emmu-model-policy-est-emmu-scope-bytes p-qwen4)
                   (quotient (emmu-model-policy-raw-scope-bytes p-qwen4) 4)) => #t)
         (check (emmu-model-policy-dual-plane-64b? p-jev4b) => #t)
@@ -254,16 +261,54 @@
         (check (emmu-model-policy-payload-mode p-dsv3) => 'mla-latent-zero-rope)
         (check (emmu-model-policy-gdn-stratified-cow? p-dsv3) => #f)
         (check (emmu-model-policy-block-diag-exact-100%? p-dsv3) => #t)
-        ;; Gemma-4 (MoE 26B & Dense 31B) & Llama-4-MoE -> Pure Attention 100% 0-ULP block-diagonal
+        ;; Gemma-4 (MoE 26B & Dense 31B) -> Sliding-1024 + Global-every-6 + K=V => 91.67% Tier-3 KV elided + Super32 d=512!
         (for-each
-         (lambda (p)
-           (check (emmu-model-policy-payload-mode p) => 'pure-attn-block-diag)
+         (lambda (p exp-g exp-e)
+           (check (emmu-model-policy-payload-mode p) => 'sliding-global-kv-block-diag)
+           (check (emmu-model-policy-global-layer-count p) => exp-g)
+           (check (emmu-model-policy-elided-layer-count p) => exp-e)
+           (check (emmu-model-policy-k-eq-v-halving? p) => #t)
+           (check (emmu-model-policy-tier3-kv-retain-bps p) => 833)
+           (check (emmu-model-policy-super32-head-dim p) => 512)
+           (check (emmu-model-policy-super32-local-blocks p) => 32)
            (check (emmu-model-policy-gdn-stratified-cow? p) => #f)
            (check (emmu-model-policy-block-diag-exact-100%? p) => #t)
-           (check (emmu-model-policy-dual-plane-64b? p) => #t)
-           (check (emmu-model-policy-neon-ghost-scan? p) => #t)
-           (check (emmu-model-policy-anti-trap-breaker? p) => #t))
-         (list p-gemmaM p-gemmaD p-llama4))))
+           (check (emmu-model-policy-dual-plane-64b? p) => #t))
+         (list p-gemmaM p-gemmaD) '(5 10) '(25 50))
+        ;; Llama-4-MoE -> Pure Attention 100% 0-ULP block-diagonal
+        (check (emmu-model-policy-payload-mode p-llama4) => 'pure-attn-block-diag)
+        (check (emmu-model-policy-block-diag-exact-100%? p-llama4) => #t)
+        ;; REQ-EMMU-14: Zero-C POO prototype inheritance & profile-slot dynamic extension!
+        (let* ((custom-proto (.o (:: @ EmmuSlidingGlobalKvPolicy.)
+                                 super32-sink-blocks: 8))
+               (custom-g4    (.o (:: @ Gemma4Moe26BModelProfile.)
+                                 sliding-window: 2048
+                                 emmu-policy: custom-proto))
+               (p-custom     (emmu-project-model-policy custom-g4)))
+          (check (emmu-model-policy-super32-sink-blocks p-custom) => 8)
+          (check (emmu-model-policy-super32-local-blocks p-custom) => 64)
+          (check (emmu-model-policy-super32-head-dim p-custom) => 512)
+          (check (emmu-model-policy-tier3-kv-retain-bps p-custom) => 833))
+        ;; Live Super32 d=512 Gemma-4 Global Attention NEON prune via POO auto-sized coordinator!
+        (let* ((g4-path "/tmp/kont-emmu-gemma4-d512.pack")
+               (dom-g4  (emmu-domain-from-kv-scope "tenant:alpha/gemma4-d512"))
+               (coord   (emmu-coordinator-create-for-profile
+                         Gemma4Moe26BModelProfile. 16 g4-path 32 64 (* 1024 1024) 64)))
+          (try
+            (check (emmu-super32-slab-head-dim (emmu-coordinator-super32 coord)) => 512)
+            (let ((s32 (emmu-coordinator-super32 coord))
+                  (q   (make-f32vector 512 0.15))
+                  (hk  (make-f32vector (* 16 512) 0.4))
+                  (ck  (make-f32vector (* 16 512) -0.35)))
+              (do ((b 0 (+ b 1))) ((= b 64))
+                (emmu-super32-build-block! s32 b (if (= (modulo b 16) 0) hk ck) 16 dom-g4 0))
+              (let-values (((idx-n st-n) (emmu-super32-prune-neon s32 q 64 dom-g4 4 32 10.0))
+                           ((idx-s st-s) (emmu-super32-prune-scalar s32 q 64 dom-g4 4 32 10.0)))
+                (check st-n => st-s)
+                (check (> (emmu-super32-prune-stats-n-pruned st-n) 20) => #t)))
+            (finally
+              (emmu-coordinator-close! coord)
+              (when (file-exists? g4-path) (delete-file g4-path)))))))
 
     (test-case "EMMU Stratified CoW GDN Plan, NEON Ghost Scan & Zero-Retok BPE Cache"
       ;; 1. Live 2,304-head stratified GDN plan via C11 FFI

@@ -66,6 +66,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-cartridge.org][EMMU — Tier-3 Zero-Copy mmap Epistemic Cartridge & ARM64 NEON Stratified GDN Codec]] (=KontinuumEmmuCartridge=, =REQ-EMMU-8..9=)
 - [[file:designs/epistemic-mmu-super32-and-frame.org][EMMU — Columnar Super32 Exact Interval Attention Pruner & Canonical 3-Repo Frame ABI]] (=KontinuumEmmuSuper32AndFrame=, =REQ-EMMU-10..11=)
 - [[file:designs/epistemic-mmu-packstore.org][EMMU — Tier-3 Unified Single-mmap Content-Addressed Pack-Store & Unified Session Coordinator]] (=KontinuumEmmuPackStore=, =REQ-EMMU-12..13=)
+- [[file:designs/epistemic-mmu-poo-policy.org][EMMU — Composable Gerbil-POO Policy Hierarchy & Dynamic Profile Inheritance (Qwen4 & Gemma-4)]] (=KontinuumEmmuPooPolicy=, =REQ-EMMU-14=)
 
 ** Core RFCs (=docs/rfcs/=)
 

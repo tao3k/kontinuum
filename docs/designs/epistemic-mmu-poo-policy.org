@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Composable Gerbil-POO EMMU Policy Hierarchy & Dynamic Profile Inheritance
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Composable Gerbil-POO EMMU Policy Hierarchy :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-poo-policy
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-packstore][EMMU Tier-3 Pack-Store]]
+:SYSML_PACKAGE: KontinuumEmmuPooPolicy
+:END:
+
+** 1. Scope, Module Boundaries & Clean POO Architecture Separation
+
+Rather than hardcoding model-family switch tables or duplicating C11 kernels per
+architecture, EMMU separates model specifications (=ModelProfile.=) from
+memory-plane optimization strategies using composable Gerbil-POO prototype
+inheritance ([[file:../../server/actor-protocol/epistemic-mmu-policy.ss::EmmuBasePolicy.][epistemic-mmu-policy.ss]],
+=REQ-EMMU-14=):
+
+- =EmmuBasePolicy.=: universal EMMU invariants shared by all models
+  (=dual-plane-64b?=, =split-merkle?=, =neon-ghost-scan?=,
+  =anti-trap-breaker?=, =packstore-tenant-dedup?=, =super32-exact-bound?=) plus
+  virtual POO derivation hooks (=.global-interval=, =.k-eq-v?=, =.super32-dim=,
+  =.sink-blocks=, =.local-blocks=, =.project=).
+- =EmmuHybridGdnQsaPolicy.=: inherits =@ EmmuBasePolicy.= for hybrid GDN + QSA
+  models (=Qwen4-35B-A3B=: 40L = 30 GDN + 10 QSA, =d=256=, =sink=4=, =local=32=,
+  =2500 bps= full-attention ratio).
+- =EmmuSlidingGlobalKvPolicy.=: inherits =@ EmmuBasePolicy.= for Sliding+Global
+  Attention models (=Gemma-4-26B-A4B= 30L and =Gemma-4-31B= 60L: 5/6 sliding
+  layers elided from Tier-3 long-context storage + global =K=V= 2x halving =>
+  =833 bps= retained / *91.67% Tier-3 KV eliminated before =Super32= =d=512=!*).
+- =EmmuMlaLatentPolicy.= (=DeepSeek-V3=) & =EmmuPureAttentionPolicy.=
+  (=Llama-4-MoE=).
+- *Zero-Cost Dynamic Extension*: tuning or specializing any model requires only
+  editing profile slots or declaring a 2-line POO child prototype (e.g.
+  =(.o (:: @ EmmuSlidingGlobalKvPolicy.) super32-sink-blocks: 8)=) and binding
+  =emmu-policy:= on the profile, with *zero C edits*.
+
+| Module | Role | Line Budget |
+|--------+------+-------------|
+| [[file:../../server/actor-protocol/epistemic-mmu-policy.ss][server/actor-protocol/epistemic-mmu-policy.ss]] | Composable Gerbil-POO EMMU prototype hierarchy & dynamic projection | =< 210L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss][server/actor-protocol/epistemic-mmu-coordinator.ss]] | POO auto-sized coordinator constructor (=emmu-coordinator-create-for-profile=) | =< 280L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Composable Gerbil-POO EMMU Policy Projection & Profile Inheritance
+:PROPERTIES:
+:ID: kont-design-emmu-req-14
+:SYSML_REQ: REQ-EMMU-14
+:REQ_MODALITY: MUST
+:END:
+
+EMMU model specialization MUST be expressed via composable Gerbil-POO prototype
+inheritance over orthogonal =ModelProfile.= slots, MUST conserve layer counts
+(=global-layer-count + elided-layer-count == n-layers=), MUST align
+=super32-head-dim= to a positive multiple of 8 (=256= for =Qwen4-35B-A3B=,
+=512= for =Gemma-4-26B-A4B= / =Gemma-4-31B=), MUST enforce exact Tier-3 KV
+retention bounds (=833 bps= / 91.67% elided on =Gemma-4= Sliding+Global =K=V=),
+and MUST honor profile-embedded =emmu-policy:= or caller POO overrides with zero
+C11 modifications.
+
+**** Scenario: Gemma-4 Sliding+Global K=V Projection & 2-Line POO Child Override
+- WHEN [[file:../../server/actor-protocol/epistemic-mmu-policy.ss::emmu-project-model-policy][emmu-project-model-policy]]
+  projects =Gemma4Moe26BModelProfile.= (=30L=, =global-every=6=,
+  =sliding-window=1024=, =global-head-dim=512=, =attention-k-eq-v?=#t=) and a
+  2-line POO child override (=super32-sink-blocks: 8=, =sliding-window: 2048=)
+- THEN base Gemma-4 derives =5= global layers, =25= sliding layers elided,
+  =tier3-kv-retain-bps = 833= (91.67% Tier-3 KV elided), and auto-sizes
+  [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss::emmu-coordinator-create-for-profile][emmu-coordinator-create-for-profile]]
+  to =Super32 d=512=; the 2-line POO child override dynamically produces
+  =super32-sink-blocks = 8= and =super32-local-blocks = 64= with zero C edits.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
+|--------------+--------------------+------------+----------------------|
+| Layer partition drift (=nGlobal + nElided != nLayers=) | =MUTANT_POO_LAYER_CONSERVATION= | =REQ-EMMU-14= | Rejected by SysML, Lean 4 & Quint |
+| Ignoring Gemma-4 =K=V= 2x halving | =MUTANT_POO_IGNORE_KEQV= | =REQ-EMMU-14= | Rejected by SysML, Lean 4 & Quint |
+| Unaligned Super32 head dimension | =MUTANT_POO_WRONG_SUPER32_DIM= | =REQ-EMMU-14= | Rejected by SysML, Lean 4 & C11 |
+| Model specialization requiring C edits | =MUTANT_POO_REQUIRES_C_EDITS= | =REQ-EMMU-14= | Rejected by SysML & Quint |
+
+** 4. Verification & Cross-Model Qualification
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-poo-policy.sysml::package KontinuumEmmuPooPolicy][epistemic-mmu-poo-policy.sysml]] (=REQ-EMMU-14=, 3 positive witnesses =Qwen4-35B-A3B= / =Gemma-4-26B= / =Gemma-4-31B= + 4 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuPooPolicySafety.lean::theorem gemma4_exact_tier3_retention][EmmuPooPolicySafety.lean]] (5 unbounded theorems proving layer partition conservation, exact Gemma-4 =833 bps= & Qwen4 =2500 bps= retention, =K=V= monotonicity, and 8-lane NEON alignment; 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-poo-policy/epistemic_mmu_poo_policy.qnt::module epistemic_mmu_poo_policy][epistemic_mmu_poo_policy.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invPooPolicyAll= zero violations)
+- *True-SMP Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies =Qwen4MoeModelProfile.= (=d=256=), =Gemma4Moe26BModelProfile.= (=d=512=, =833 bps=), =Gemma4Dense31BModelProfile.= (=d=512=, =833 bps=), 2-line POO child overrides, and live =Super32 d=512= Gemma-4 NEON pruning across =-:p1=, =-:p4=, and =-:p8=.
+- *Official Real-Weight Apple M2 Pro Qualification (=Qwen4-35B-A3B= & =Gemma-4-26B-A4B=)*:
+  - *=Qwen4-35B-A3B= (30/30 real GDN layers = 960 real trained GDN heads, =Qwen4-35B-A3B-UD-IQ4_XS=)*: =539= slow FP16, =71= mid Q8_0, =350= fast-elided (=36.5%=). Pack-Store 32-branch footprint =74.85 MiB= vs =576.91 MiB= cartridges (=7.71x= dedup, =17,020= hits saving =502.84 MiB=) and =1,920.00 MiB= FP32 (=25.65x=); =pack_put= =12.99 ms= vs =cart_save= =34.55 ms= (=2.66x=), hot zero-syscall restore =4.29 ms= vs =5.40 ms= (=1.26x=), atomic compaction =74.85 MiB -> 45.91 MiB= (=-38.7%=) in =233.43 ms=.
+  - *=Gemma-4-26B-A4B= (official Google QAT =gemma-4-26B_q4_0-it.gguf=, real Global Attention =blk.5=, =d=512=, =K=V=, 16K ctx / 512 blocks)*: =kont_emmu_super32_prune_neon= runs in =53.19 us= vs =302.44 us= scalar (=5.69x=, bit-exact), pruning =7,616/8,192= (=92.97%=) cold blocks with =0= false negatives across 262,144 real projected =d=512= keys (=max_KL = 2.20e-4=). Compound with =EmmuSlidingGlobalKvPolicy.= (=8.33%= Tier-3 retained): net =0.586%= effective global KV reads (=170.7x= total bandwidth reduction with zero C edits).
