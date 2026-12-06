@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kont_metal_mmap_window.h"
 #include "kont_qwen4_engine.h"
 
 /* Public C ABI declarations preserved for reusable primitive Metal dispatchers. */
@@ -113,6 +114,9 @@ typedef struct kont_metal_prim_exec {
     const uint8_t           *mmap_base;
     size_t                   mmap_bytes;
     id<MTLBuffer>            buf_gguf_mmap;
+    id<MTLBuffer>            gguf_mmap_windows[KONT_METAL_MMAP_MAX_WINDOWS];
+    uint32_t                 gguf_mmap_window_count;
+    uint64_t                 gguf_mmap_window_stride;
     uint8_t                  gguf_mmap_zero_copy;
     id<MTLBuffer>            buf_lin_x, buf_lin_out, buf_moe_act, buf_moe_ids, buf_moe_w;
     size_t                   cap_lin_x, cap_lin_out, cap_moe_act, cap_moe_ids, cap_moe_w;

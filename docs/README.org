@@ -71,6 +71,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-expert-vm.org][EMMU — 32 GiB Zero-Copy mmap Expert VM Governor & Hardware-Adaptive POO Residency Policy]] (=KontinuumEmmuExpertVm=, =REQ-EMMU-17..18=)
 - [[file:designs/epistemic-mmu-expert-bundle.org][EMMU — Unified Native Loader, Hot/Cold Expert Reload & OS-Page-Aligned KEXB1 Sidecar Fusion]] (=KontinuumEmmuExpertBundle=, =REQ-EMMU-19..20=)
 - [[file:designs/epistemic-mmu-metal-window-codec.org][EMMU — Windowed Zero-Copy Metal mmap Pool & ARM64 NEON Dual-Tier Cold-Expert Codec]] (=KontinuumEmmuMetalWindowCodec=, =REQ-EMMU-21..22=)
+- [[file:designs/composable-residency-mesh-boundary.org][SRS & Design — Plane-2 / Plane-3 Boundary Contract, Open Composable Residency Mesh & Multi-Shard GGUF->KEXB1 Pipeline]] (=KontinuumComposableResidencyMesh=, =REQ-EMMU-23..25=)
 
 ** Core RFCs (=docs/rfcs/=)
 

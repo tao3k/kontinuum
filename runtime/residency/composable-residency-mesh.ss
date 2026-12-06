@@ -1,0 +1,293 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Plane-2 Open Composable Residency Mesh & Plane-2 <-> Plane-3 Boundary
+;;; Contract (`runtime/residency/composable-residency-mesh.ss`, REQ-EMMU-25).
+;;;
+;;; Strict Hexagonal Plane Separation:
+;;;   - Plane 2 (THIS MODULE — pure Gerbil-POO `:clan/poo/object`, ZERO direct
+;;;     `csrc/ffi-*` imports!):
+;;;       Owns open-world `N >= 1` composable residency strata (`StratumSpecProto.`,
+;;;       `ComposedStrataMesh.`), dynamic hot/cold classification policy,
+;;;       bidirectional Plane-2 <-> Plane-3 boundary contract validation
+;;;       (`ResidencyBoundaryContract.`), and composable orchestration stages.
+;;;   - Plane 3 (C11 / ARM64 NEON / Metal in `csrc/`):
+;;;       Injected exclusively through `ActuatorPortProto.` (inversion of
+;;;       control), guaranteeing zero Plane-3 -> Scheme callbacks, zero
+;;;       hardcoded model names, and zero closed 2-tier/3-tier cardinality locks.
+
+(import (only-in :clan/poo/object .def .o .@ .call .mix))
+
+(export +plane-2-scheme-policy+
+        +plane-3-native-actuator+
+        +residency-contract-version+
+        +residency-max-open-strata+
+        +stratum-native-zero-copy+
+        +stratum-compact-q2+
+        StratumSpecProto.
+        NativeZeroCopyStratum.
+        CompactQ2Stratum.
+        ComposedStrataMesh.
+        ResidencyBoundaryContract.
+        ActuatorPortProto.
+        ComposableResidencyDriverProto.
+        compose-strata-mesh
+        mesh-register-stratum
+        mesh-strata-count
+        mesh-classify-expert
+        make-plane2-residency-cmd
+        validate-plane2-command!
+        make-composable-residency-driver
+        make-composed-residency-stage)
+
+(def +plane-2-scheme-policy+      2)
+(def +plane-3-native-actuator+    3)
+(def +residency-contract-version+ 1)
+(def +residency-max-open-strata+  16)
+(def +stratum-native-zero-copy+   0)
+(def +stratum-compact-q2+         1)
+
+;;; =========================================================================
+;;; 1. Open Composable Strata Prototypes (`N >= 1`, Zero Closed Cardinality)
+;;; =========================================================================
+
+(def StratumSpecProto.
+  (.o (:: @ [])
+      name: 'unnamed-stratum
+      stratum-id: 0
+      bits-per-weight-x100: 450
+      zero-copy-direct?: #t
+      min-hit-ratio-bps: 0
+      c4-evict-priority: 10
+      .admits?:
+        (lambda (hit-ratio-bps is-pinned-hot?)
+          (or is-pinned-hot?
+              (>= hit-ratio-bps min-hit-ratio-bps)))))
+
+(.def (NativeZeroCopyStratum. @ StratumSpecProto.)
+  name: 'native-zero-copy
+  stratum-id: +stratum-native-zero-copy+
+  bits-per-weight-x100: 450
+  zero-copy-direct?: #t
+  min-hit-ratio-bps: 2000
+  c4-evict-priority: 10)
+
+(.def (CompactQ2Stratum. @ StratumSpecProto.)
+  name: 'compact-q2-emmu
+  stratum-id: +stratum-compact-q2+
+  bits-per-weight-x100: 250
+  zero-copy-direct?: #f
+  min-hit-ratio-bps: 0
+  c4-evict-priority: 40
+  .admits?:
+    (lambda (hit-ratio-bps is-pinned-hot?)
+      ;; Formal invariant (Lean 4 Thm 2): pinned hot slots are NEVER downgraded!
+      (and (not is-pinned-hot?)
+           (>= hit-ratio-bps min-hit-ratio-bps))))
+
+(def ComposedStrataMesh.
+  (.o (:: @ [])
+      strata: (list NativeZeroCopyStratum. CompactQ2Stratum.)
+      lookahead-depth: 2
+      ring-capacity: 64
+      async-worker-enabled?: #t
+      .strata-count:
+        (lambda () (length strata))
+      .classify-expert:
+        (lambda (hit-ratio-bps is-pinned-hot?)
+          (when (null? strata)
+            (error "ComposedStrataMesh requires at least 1 stratum"))
+          (if is-pinned-hot?
+            +stratum-native-zero-copy+
+            (let lp ((xs strata))
+              (cond
+                ((null? xs) (.@ (car strata) stratum-id))
+                ((.call (car xs) .admits? hit-ratio-bps is-pinned-hot?)
+                 (.@ (car xs) stratum-id))
+                (else (lp (cdr xs)))))))))
+
+(def (compose-strata-mesh strata-list
+                          lookahead-depth: (lookahead-depth 2)
+                          ring-capacity: (ring-capacity 64))
+  (when (or (not (list? strata-list)) (null? strata-list))
+    (error "compose-strata-mesh: strata-list must be non-empty" strata-list))
+  (when (> (length strata-list) +residency-max-open-strata+)
+    (error "compose-strata-mesh: exceeds max open strata" (length strata-list)))
+  (.mix (.o strata: strata-list
+            lookahead-depth: lookahead-depth
+            ring-capacity: ring-capacity)
+        ComposedStrataMesh.))
+
+(def (mesh-register-stratum mesh stratum-proto)
+  (let* ((cur (.@ mesh strata))
+         (nxt (append cur (list stratum-proto))))
+    (when (> (length nxt) +residency-max-open-strata+)
+      (error "mesh-register-stratum: exceeds open strata ceiling" (length nxt)))
+    (.mix (.o strata: nxt) mesh)))
+
+(def (mesh-strata-count mesh)
+  (.call mesh .strata-count))
+
+(def (mesh-classify-expert mesh hit-ratio-bps is-pinned-hot?)
+  (.call mesh .classify-expert hit-ratio-bps is-pinned-hot?))
+
+;;; =========================================================================
+;;; 2. Fail-Closed Plane-2 <-> Plane-3 Boundary Contract (`REQ-EMMU-25`)
+;;; =========================================================================
+
+(def (make-plane2-residency-cmd mesh target-stratum-id cooldown-epochs)
+  (hash ("contract_version"      +residency-contract-version+)
+        ("plane_origin"          +plane-2-scheme-policy+)
+        ("open_strata_count"     (mesh-strata-count mesh))
+        ("target_stratum_id"     target-stratum-id)
+        ("zero_hotpath_callback" 1)
+        ("lookahead_depth"       (.@ mesh lookahead-depth))
+        ("cooldown_epochs"       cooldown-epochs)))
+
+(def (validate-plane2-command! cmd)
+  (unless (hash-table? cmd)
+    (error "ResidencyBoundaryContract violation: command must be hash-table" cmd))
+  (let ((ver   (hash-get cmd "contract_version"))
+        (orig  (hash-get cmd "plane_origin"))
+        (scnt  (hash-get cmd "open_strata_count"))
+        (sid   (hash-get cmd "target_stratum_id"))
+        (zcb   (hash-get cmd "zero_hotpath_callback"))
+        (depth (hash-get cmd "lookahead_depth")))
+    (unless (and (fixnum? ver) (= ver +residency-contract-version+))
+      (error "ResidencyBoundaryContract violation: bad contract_version" ver))
+    (unless (and (fixnum? orig) (= orig +plane-2-scheme-policy+))
+      (error "ResidencyBoundaryContract violation: command must originate from Plane-2" orig))
+    (unless (and (fixnum? scnt) (>= scnt 1) (<= scnt +residency-max-open-strata+))
+      (error "ResidencyBoundaryContract violation: open_strata_count out of bounds" scnt))
+    (unless (and (fixnum? sid) (>= sid 0) (< sid scnt))
+      (error "ResidencyBoundaryContract violation: target_stratum_id out of bounds" sid scnt))
+    (unless (and (fixnum? zcb) (= zcb 1))
+      (error "ResidencyBoundaryContract violation: Plane-3 hotpath Scheme callbacks forbidden" zcb))
+    (unless (and (fixnum? depth) (>= depth 0) (<= depth 16))
+      (error "ResidencyBoundaryContract violation: invalid lookahead_depth" depth))
+    #t))
+
+(def (string-has-substring? haystack needle)
+  (let ((hlen (string-length haystack))
+        (nlen (string-length needle)))
+    (cond
+      ((= nlen 0) #t)
+      ((> nlen hlen) #f)
+      (else
+       (let lp ((i 0))
+         (cond
+           ((> (+ i nlen) hlen) #f)
+           ((string=? (substring haystack i (+ i nlen)) needle) #t)
+           (else (lp (+ i 1)))))))))
+
+(def ResidencyBoundaryContract.
+  (.o (:: @ [])
+      version: +residency-contract-version+
+      .validate-command!:
+        (lambda (cmd) (validate-plane2-command! cmd))
+      .assert-plane3-file-purity!:
+        (lambda (file-path)
+          ;; Static guard ensuring Plane-3 native sources stay free of Scheme callbacks,
+          ;; hardcoded model names, and env-var policy leaks.
+          (let* ((text (call-with-input-file file-path (lambda (p) (read-line p #f))))
+                 (lc   (if (string? text) (string-downcase text) "")))
+            (for-each
+              (lambda (forbidden)
+                (when (string-has-substring? lc forbidden)
+                  (error "Plane-3 purity contract violation" file-path forbidden)))
+              '("___scmobj" "gambit.h" "getenv(" "qwen" "gemma" "llama" "deepseek"))
+            #t))))
+
+;;; =========================================================================
+;;; 3. Inversion-of-Control Actuator Port & Composable Driver / Stage
+;;; =========================================================================
+
+(def ActuatorPortProto.
+  (.o (:: @ [])
+      ;; Plane-3 native bindings injected by wiring layer (`ffi-engine`):
+      materialize-fn: #f
+      attach-fn: #f
+      prefetch-sketch-fn: #f
+      drain-async-fn: #f
+      stat-field-fn: #f))
+
+(def ComposableResidencyDriverProto.
+  (.o (:: @ [])
+      strata-mesh: ComposedStrataMesh.
+      boundary-contract: ResidencyBoundaryContract.
+      actuator-port: ActuatorPortProto.
+      model-ref: #f
+      cooldown-epochs: 2
+      .materialize-kexb1!:
+        (lambda (bundle-path)
+          (let* ((fn  (.@ actuator-port materialize-fn))
+                 (cmd (make-plane2-residency-cmd strata-mesh
+                                                 +stratum-native-zero-copy+
+                                                 cooldown-epochs)))
+            (.call boundary-contract .validate-command! cmd)
+            (unless (and model-ref (procedure? fn))
+              (error "ComposableResidencyDriverProto: missing model-ref or materialize-fn"))
+            (= (fn model-ref bundle-path) 0)))
+      .attach-kexb1!:
+        (lambda (bundle-path)
+          (let* ((fn  (.@ actuator-port attach-fn))
+                 (cmd (make-plane2-residency-cmd strata-mesh
+                                                 +stratum-native-zero-copy+
+                                                 cooldown-epochs)))
+            (.call boundary-contract .validate-command! cmd)
+            (unless (and model-ref (procedure? fn))
+              (error "ComposableResidencyDriverProto: missing model-ref or attach-fn"))
+            (= (fn model-ref bundle-path
+                   (.@ strata-mesh ring-capacity)
+                   (if (.@ strata-mesh async-worker-enabled?) 1 0)
+                   (.@ strata-mesh lookahead-depth))
+               0)))
+      .prefetch-sketch-lookahead!:
+        (lambda (next-layer moe-routing-sketch max-experts)
+          (let ((fn (.@ actuator-port prefetch-sketch-fn)))
+            (if (and model-ref (procedure? fn))
+              (fn model-ref next-layer moe-routing-sketch max-experts)
+              0)))
+      .drain-async-prefetch!:
+        (lambda ()
+          (let ((fn (.@ actuator-port drain-async-fn)))
+            (if (and model-ref (procedure? fn)) (= (fn model-ref) 0) #t)))
+      .bundle-telemetry:
+        (lambda ()
+          (let ((fn (.@ actuator-port stat-field-fn)))
+            (if (and model-ref (procedure? fn))
+              (hash ("bundle_zero_copy_hits"         (fn model-ref 36))
+                    ("bundle_async_lookahead_issued" (fn model-ref 37))
+                    ("bundle_exact_reclaims"         (fn model-ref 38))
+                    ("bundle_saved_heap_bytes"       (fn model-ref 39)))
+              (hash))))))
+
+(def (make-composable-residency-driver model port-obj
+                                       strata-mesh: (mesh-obj ComposedStrataMesh.)
+                                       cooldown-epochs: (cd-epochs 2))
+  (.mix (.o model-ref: model
+            actuator-port: port-obj
+            strata-mesh: mesh-obj
+            cooldown-epochs: cd-epochs)
+        ComposableResidencyDriverProto.))
+
+(def (make-composed-residency-stage mesh-obj
+                                    trigger-every: (every-n 4))
+  (.o name: 'composed-residency-mesh-stage
+      trigger-every: every-n
+      should-fire?: #f
+      strata-mesh: mesh-obj
+      boundary-contract: ResidencyBoundaryContract.
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .run!:
+        (lambda (ctx event-seq)
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (hash ("stage"             'composed-residency-mesh-stage)
+                  ("event_seq"         event-seq)
+                  ("open_strata_count" (mesh-strata-count mesh-obj))
+                  ("lookahead_depth"   (.@ mesh-obj lookahead-depth))
+                  ("contract_verified" #t))))))

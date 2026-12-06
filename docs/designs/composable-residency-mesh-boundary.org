@@ -1,0 +1,178 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Plane-2 / Plane-3 Boundary Contract, Open Composable Residency Mesh & Multi-Shard GGUF->KEXB1 Pipeline
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Plane-2 / Plane-3 Boundary Contract & Open Composable Residency Mesh :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-composable-residency-mesh-boundary
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-metal-window-codec][Windowed Zero-Copy Metal mmap Pool & NEON Cold-Expert Codec]]
+:SYSML_PACKAGE: KontinuumComposableResidencyMesh
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Layering Diagram
+
+To prevent future architectural drift between dynamic Scheme orchestration and
+zero-copy native execution, Kontinuum enforces a strict, contract-checked
+*Plane-2 (Scheme/POO Orchestration Brain) <-> Plane-3 (C11/NEON/Metal Zero-Copy
+Actuator)* separation built around an *Open Composable Residency Mesh*
+(=N >= 1= composable strata; closed fixed-cardinality labels are strictly
+prohibited by ontology and contract).
+
+#+begin_src mermaid
+flowchart TB
+  subgraph PlaneTwo["Plane 2: Gerbil-POO Orchestration Brain (runtime/residency/)"]
+    direction TB
+    MESH["ComposedStrataMesh. (Open N >= 1 Strata: Native, Q2, FP16, PTQ1, ...)"]
+    C4["LazyLoaderProto. (C4 Linearized .load-plan / .unload-plan)"]
+    ORCH["CadenceOrchestratorProto. + ComposedResidencyStage."]
+    P2C["ResidencyBoundaryContract. (.validate-command! / .assert-plane3-file-purity!)"]
+    MESH --> ORCH
+    C4 --> ORCH
+    ORCH --> P2C
+  end
+
+  subgraph GATE["Strict Bidirectional Plane Boundary (Inversion of Control)"]
+    direction LR
+    PORT["ActuatorPortProto. (Injected FFI Port)"]
+    CMD["kont_residency_cmd_t (plane_origin=2, open_strata_count>=1, zero_hotpath_callback=1)"]
+    P2C --> PORT
+    PORT --> CMD
+  end
+
+  subgraph PlaneThree["Plane 3: Lock-Free Zero-Copy Native Actuators (csrc/)"]
+    direction TB
+    G3["kont_residency_cmd_admitted() (CBMC-Verified Fail-Closed C11 Gate)"]
+    COMP["Streaming Multi-Shard GGUF -> KEXB1 Compiler (emmu_gguf_kexb.c)"]
+    KEXB["KEXB1 OS-Page-Aligned mmap + E-Core SPSC Prefetch (emmu_expert_bundle.c)"]
+    CODEC["ARM64 NEON Open-Stratum Codec (emmu_q2_codec.c, 11.46 GiB/s L1 Expand)"]
+    MWIN["Windowed Zero-Copy Metal Pools (metal_mmap_pool.m + metal_prim_quant_moe.m)"]
+    QSBR["Tri-Domain QSBR Exact MADV_DONTNEED Reclaim (lazy_expert_model.c)"]
+    G3 --> COMP
+    G3 --> KEXB
+    COMP --> KEXB
+    KEXB --> CODEC
+    KEXB --> MWIN
+    KEXB --> QSBR
+  end
+
+  CMD --> G3
+  QSBR -. "Atomic Telemetry Only (Zero Scheme Callbacks!)" .-> ORCH
+#+end_src
+
+*** Plane Ownership & Anti-Drift Boundary Matrix
+
+| Plane | Owned Responsibilities (MUST) | Strictly Forbidden (MUST NOT) | Enforcing Contract |
+|-------+-------------------------------+-------------------------------+--------------------|
+| *Plane 2* (=runtime/residency/=) | Open =N >= 1= composable strata (=ComposedStrataMesh.=), C4 load/unload graphs (=LazyLoaderProto.=), hot/cold reclassification policy, closed-loop stage orchestration (=CadenceOrchestratorProto.=) | Raw pointer arithmetic, per-token page-fault/SIMD/byte-copy loops, direct =mmap=/=madvise=/=MTLBuffer= syscalls, closed 2/3-tier hardcoding | [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]] |
+| *Plane 3* (=csrc/=) | Lock-free zero-copy execution (=KEXB1= page-aligned =mmap=, windowed Metal =newBufferWithBytesNoCopy=, SPSC E-Core prefetch, NEON codecs, tri-domain QSBR exact reclaim) | Scheme callbacks on hot path (=___SCMOBJ=, =gambit.h=), hardcoded model names, =getenv()=, closed fixed-tier cardinality locks | [[file:../../csrc/include/kont_residency_contract.h::kont_residency_cmd_admitted][kont_residency_contract.h]] |
+
+| Module | Responsibility | Ceiling |
+|--------+----------------+---------|
+| [[file:../../csrc/include/kont_residency_contract.h][csrc/include/kont_residency_contract.h]] | Single-source C11 Plane-2/3 command gate, span & compact guards | =< 140L= |
+| [[file:../../csrc/include/kont_emmu_gguf_kexb.h][csrc/include/kont_emmu_gguf_kexb.h]] | Streaming multi-shard GGUF->KEXB1 compiler & Q4 materializer ABI | =< 90L= |
+| [[file:../../csrc/core/emmu_gguf_kexb.c][csrc/core/emmu_gguf_kexb.c]] | Streaming multi-shard GGUF parser, per-layer =MADV_DONTNEED= evict, NEON expand | =< 500L= |
+| [[file:../../csrc/backends/metal/metal_prim_quant_moe.m][csrc/backends/metal/metal_prim_quant_moe.m]] | Windowed multi-buffer zero-copy Metal Prim Executor (=REQ-EMMU-23=) | =< 760L= |
+| [[file:../../runtime/residency/composable-residency-mesh.ss][runtime/residency/composable-residency-mesh.ss]] | Pure Plane-2 Open Composable Mesh, IoC =ActuatorPortProto.= & purity guard | =< 300L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Windowed Zero-Copy Metal Prim Executor
+:PROPERTIES:
+:ID: kont-design-emmu-req-23
+:SYSML_REQ: REQ-EMMU-23
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/backends/metal/metal_prim_quant_moe.m::kont_metal_prim_quant_init][metal_prim_quant_moe.m]]
+MUST reuse [[file:../../csrc/include/kont_metal_mmap_window.h::kont_metal_window_stride][kont_metal_mmap_window.h]]
+to partition any =mmap= exceeding =[ex->device maxBufferLength]= into
+OS-page-aligned zero-copy =MTLBuffer= windows and resolve window-straddling
+tensors via downward OS-page rounding, maintaining =gguf_mmap_zero_copy == 1=
+and =0= anonymous GPU copies across multi-shard checkpoints.
+
+**** Scenario: Metal Prim Executor Resolves 19.11 GiB Shard Exceeding 18.72 GiB Hardware Limit
+- WHEN [[file:../../csrc/backends/metal/metal_prim_quant_moe.m::kont_metal_prim_resolve_weight][kont_metal_prim_resolve_weight]]
+  resolves unaligned and window-straddling tensors over a =19.11 GiB= =mmap=
+  on a =18.72 GiB= =maxBufferLength= Apple Silicon GPU
+- THEN =gguf_mmap_window_count = 3=, =gguf_mmap_zero_copy = 1=, and every
+  tensor resolves to an OS-page-aligned zero-copy =MTLBuffer= with exact
+  relative byte offset.
+
+*** Requirement: Native Multi-Shard GGUF Streaming Open-Strata KEXB1 Compiler
+:PROPERTIES:
+:ID: kont-design-emmu-req-24
+:SYSML_REQ: REQ-EMMU-24
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/core/emmu_gguf_kexb.c::kont_emmu_gguf_compile_kexb_streaming][emmu_gguf_kexb.c]]
+MUST validate the Plane-2 command via =kont_residency_cmd_admitted=, stream
+expert tensors across arbitrary =>= 1= GGUF shards (supporting both split
+=gate/up/down= and fused =gate_up/down+scale= layouts), apply Plane-2 open
+per-expert =stratum_id= assignments without downgrading pinned hot slots, and
+evict finished source pages per layer via =MADV_DONTNEED= to hold streaming
+build RSS strictly bounded.
+
+**** Scenario: Streaming Compilation on Real 29.84 GiB Qwen4-35B and 13.45 GiB Gemma-4-26B Checkpoints
+- WHEN [[file:../../csrc/core/emmu_gguf_kexb.c::kont_emmu_gguf_compile_kexb_streaming][kont_emmu_gguf_compile_kexb_streaming]]
+  streams =blk.0..3 x 16E= from 2-shard =Qwen4-35B-A3B= (=29.84 GiB=) and
+  1-shard =Gemma-4-26B-A4B= (=13.45 GiB=, 25% native + 75% compact open strata)
+- THEN 2-shard Qwen4 compiles in =598.97 ms= while evicting =1,663.81 MiB= of
+  source pages at =proc_phys_footprint = 5.94 MiB=; Gemma-4 compresses
+  =204.19 MiB -> 136.77 MiB= (=-33.02%=) at =proc_phys_footprint = 12.89 MiB=;
+  and [[file:../../csrc/core/emmu_gguf_kexb.c::kont_emmu_bundle_materialize_q4_view][kont_emmu_bundle_materialize_q4_view]]
+  serves hot slots zero-copy (=reexpanded = 0=) and cold slots via CRC32C +
+  NEON L1 re-expansion (=reexpanded = 1=).
+
+*** Requirement: Plane-2 / Plane-3 Boundary Contract & Open Composable Residency Mesh
+:PROPERTIES:
+:ID: kont-design-emmu-req-25
+:SYSML_REQ: REQ-EMMU-25
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][composable-residency-mesh.ss]]
+and [[file:../../csrc/include/kont_residency_contract.h::kont_residency_cmd_admitted][kont_residency_contract.h]]
+MUST enforce open-world =N >= 1= composable strata (up to =KONT_RESIDENCY_MAX_OPEN_STRATA=),
+MUST inject Plane-3 native actuators strictly via =ActuatorPortProto.= (zero direct
+FFI imports in pure Plane-2 policy), MUST reject invalid plane origin, hot-path
+Scheme callbacks, or out-of-range strata fail-closed, and MUST pass executable
+Plane-3 source purity checks forbidding Scheme runtime symbols, hardcoded model
+names, and =getenv()=.
+
+**** Scenario: Open 4-Stratum POO Mesh Composition and 5/5 Plane-3 Purity Verification
+- WHEN [[file:../../runtime/residency/composable-residency-mesh.ss::mesh-register-stratum][mesh-register-stratum]]
+  composes 4 open strata onto =ComposedStrataMesh.= and invokes
+  [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]
+- THEN =mesh-strata-count = 4=, pinned hot experts remain native, invalid
+  Plane-3 origins and hot-path callbacks fail closed, all =5/5= Plane-3 native
+  actuators pass =.assert-plane3-file-purity!=, and =make-composed-residency-stage=
+  emits =contract_verified = #t=.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Version / non-Plane-2 command | =MUTANT_CONTRACT_SKIP_VERSION= / =ALLOW_NON_PLANE2= | =epistemic-mmu-gguf-kexb-pipeline-c11= | CBMC =rc=10=; rejected fail-closed |
+| Closed-zero or OOB stratum ID | =MUTANT_CONTRACT_ALLOW_ZERO_STRATA= / =STRATUM_OOB= | =epistemic-mmu-gguf-kexb-pipeline-c11= | CBMC =rc=10=; open =[1..16]= enforced |
+| Hot-path Scheme callback leak | =MUTANT_CONTRACT_ALLOW_HOTPATH_CALLBACK= | =epistemic-mmu-gguf-kexb-pipeline-c11= | CBMC =rc=10=; =zero_hotpath_callback == 1= |
+| Multi-shard OOB / span wrap | =MUTANT_GGUF_ALLOW_SHARD_OOB= / =SPAN_OVERFLOW= | =epistemic-mmu-gguf-kexb-pipeline-c11= | CBMC =rc=10=; bounds checked before mmap read |
+| Downgrading pinned hot expert | =MUTANT_COMPACT_DOWNGRADE_PINNED_HOT= | =epistemic-mmu-gguf-kexb-pipeline-c11= | CBMC =rc=10=; pinned hot stays 0-ULP native |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: =KontinuumComposableResidencyMesh::Audit() = true= (=-strict -validate= pass).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuGgufKexbPipelineSafety.lean][EmmuGgufKexbPipelineSafety.lean]] (6 theorems, 0 =sorry=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-gguf-kexb-pipeline/epistemic_mmu_gguf_kexb_pipeline.qnt][epistemic_mmu_gguf_kexb_pipeline.qnt]] (=100,000 x 101= Rust backend, 0 violations).
+- *CBMC*: [[file:../../dev/proofs/cbmc/epistemic-mmu-gguf-kexb-pipeline-c11/harness.c][epistemic-mmu-gguf-kexb-pipeline-c11/harness.c]] (=0/58= failed, =8/8= mutants killed =rc=10=).
+- *Plane-2 POO & Plane-3 Purity*: =PLANE2_COMPOSABLE_MESH_AND_PURITY_CONTRACT_OK strata=4 purity=5/5=.

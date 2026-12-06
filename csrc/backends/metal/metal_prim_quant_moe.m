@@ -171,6 +171,36 @@ void kont_metal_prim_quant_init(kont_metal_prim_exec_t *ex, kont_qwen4_model_t *
                         ex->buf_gguf_mmap = mb; ex->mmap_base = (const uint8_t *)base;
                         ex->mmap_bytes = bytes; ex->gguf_mmap_zero_copy = 1u;
                     }
+                } else {
+                    /* REQ-EMMU-23: Windowed multi-buffer zero-copy Metal pool when checkpoint
+                     * exceeds [ex->device maxBufferLength] (e.g. 19.11 GiB > 18.72 GiB). */
+                    const uint64_t stride = kont_metal_window_stride((uint64_t)max_len, (uint64_t)psz);
+                    const uint32_t n_win  = kont_metal_window_count((uint64_t)aligned_len, stride);
+                    if (stride > 0ULL && n_win > 0u && n_win <= KONT_METAL_MMAP_MAX_WINDOWS) {
+                        uint32_t ok_w = 1u;
+                        for (uint32_t w = 0u; w < n_win; ++w) {
+                            const uint64_t w_off = (uint64_t)w * stride;
+                            const uint64_t rem   = (uint64_t)aligned_len - w_off;
+                            const uint64_t w_len = (rem < stride) ? rem : stride;
+                            id<MTLBuffer> wb = [ex->device newBufferWithBytesNoCopy:(void *)((const uint8_t *)base + w_off)
+                                                                             length:(NSUInteger)w_len
+                                                                            options:MTLResourceStorageModeShared
+                                                                        deallocator:nil];
+                            if (!wb) {
+                                for (uint32_t j = 0u; j < w; ++j) ex->gguf_mmap_windows[j] = nil;
+                                ok_w = 0u;
+                                break;
+                            }
+                            ex->gguf_mmap_windows[w] = wb;
+                        }
+                        if (ok_w) {
+                            ex->gguf_mmap_window_count  = n_win;
+                            ex->gguf_mmap_window_stride = stride;
+                            ex->mmap_base = (const uint8_t *)base;
+                            ex->mmap_bytes = bytes;
+                            ex->gguf_mmap_zero_copy = 1u;
+                        }
+                    }
                 }
             }
         }
@@ -227,6 +257,10 @@ void kont_metal_prim_quant_destroy(kont_metal_prim_exec_t *ex) {
     if (!ex) return;
     ex->buf_sess_state = nil; ex->sess_buf_ptr = NULL; ex->sess_buf_bytes = 0u;
     ex->buf_gguf_mmap = nil; ex->mmap_base = NULL; ex->mmap_bytes = 0u; ex->gguf_mmap_zero_copy = 0u;
+    for (uint32_t w = 0u; w < ex->gguf_mmap_window_count && w < KONT_METAL_MMAP_MAX_WINDOWS; ++w) {
+        ex->gguf_mmap_windows[w] = nil;
+    }
+    ex->gguf_mmap_window_count = 0u; ex->gguf_mmap_window_stride = 0ULL;
     ex->buf_lin_x = nil; ex->buf_lin_out = nil; ex->buf_moe_act = nil; ex->buf_moe_ids = nil; ex->buf_moe_w = nil;
     ex->buf_gdn_qkv = nil; ex->buf_gdn_z = nil; ex->buf_gdn_a = nil; ex->buf_gdn_b = nil;
     ex->buf_gdn_S = nil; ex->buf_gdn_conv = nil; ex->buf_gdn_y = nil;
@@ -309,13 +343,46 @@ int kont_metal_prim_resolve_weight(kont_metal_prim_exec_t *ex, const kont_qwen4_
         ptr = f32_w; bytes = (size_t)min_rows * (size_t)row_stride;
     } else return 0;
 
-    if (ex->buf_gguf_mmap && ex->mmap_base && (uintptr_t)ptr >= (uintptr_t)ex->mmap_base) {
+    if (ex->mmap_base && (uintptr_t)ptr >= (uintptr_t)ex->mmap_base) {
         const size_t rel = (size_t)((const uint8_t *)ptr - ex->mmap_base);
         if (rel <= ex->mmap_bytes && bytes <= ex->mmap_bytes - rel) {
-            *out_buf = ex->buf_gguf_mmap; *out_byte_off = (uint64_t)rel;
-            *out_dtype = dtype; *out_row_stride = row_stride;
-            (void)__atomic_add_fetch(&ex->resident_buf_hits, 1ULL, __ATOMIC_RELAXED);
-            return 1;
+            if (ex->buf_gguf_mmap) {
+                *out_buf = ex->buf_gguf_mmap; *out_byte_off = (uint64_t)rel;
+                *out_dtype = dtype; *out_row_stride = row_stride;
+                (void)__atomic_add_fetch(&ex->resident_buf_hits, 1ULL, __ATOMIC_RELAXED);
+                return 1;
+            }
+            if (ex->gguf_mmap_window_count > 0u && ex->gguf_mmap_window_stride > 0ULL) {
+                uint32_t widx = 0u; uint64_t wrel = 0ULL;
+                if (kont_metal_window_resolve((uint64_t)rel, (uint64_t)bytes, (uint64_t)ex->mmap_bytes,
+                                              ex->gguf_mmap_window_stride, ex->gguf_mmap_window_count,
+                                              &widx, &wrel) == KONT_METAL_WIN_HIT &&
+                    widx < ex->gguf_mmap_window_count && ex->gguf_mmap_windows[widx]) {
+                    *out_buf = ex->gguf_mmap_windows[widx]; *out_byte_off = wrel;
+                    *out_dtype = dtype; *out_row_stride = row_stride;
+                    (void)__atomic_add_fetch(&ex->resident_buf_hits, 1ULL, __ATOMIC_RELAXED);
+                    return 1;
+                }
+                /* Window-straddling tensor: downward OS-page rounding stays 100% zero-copy! */
+                const long psz_l = sysconf(_SC_PAGESIZE);
+                const uint64_t psz = (psz_l >= 4096L) ? (uint64_t)psz_l : 4096ULL;
+                const uint64_t max_len = (uint64_t)[ex->device maxBufferLength];
+                uint64_t plo = 0ULL, plen = 0ULL, sub_off = 0ULL;
+                if (kont_metal_subpage_nocopy_bounds((uint64_t)(uintptr_t)ptr, (uint64_t)bytes,
+                                                     psz, max_len, &plo, &plen, &sub_off) &&
+                    plo >= (uint64_t)(uintptr_t)ex->mmap_base) {
+                    id<MTLBuffer> sb = [ex->device newBufferWithBytesNoCopy:(void *)(uintptr_t)plo
+                                                                     length:(NSUInteger)plen
+                                                                    options:MTLResourceStorageModeShared
+                                                                deallocator:nil];
+                    if (sb) {
+                        *out_buf = sb; *out_byte_off = sub_off;
+                        *out_dtype = dtype; *out_row_stride = row_stride;
+                        (void)__atomic_add_fetch(&ex->resident_buf_hits, 1ULL, __ATOMIC_RELAXED);
+                        return 1;
+                    }
+                }
+            }
         }
     }
     id<MTLBuffer> buf = kont_metal_prim_lookup_or_cache_weight(ex, ptr, bytes);

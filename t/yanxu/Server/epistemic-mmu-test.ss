@@ -16,7 +16,8 @@
 ;;;      symbolic escape while exact P-core read & DRed baseline remain unaffected).
 
 (import :std/test
-        (only-in :clan/poo/object .o)
+        (only-in :clan/poo/object .o .def .@ .call .mix)
+        :tao3k/kontinuum/runtime/residency/composable-residency-mesh
         :tao3k/kontinuum/profiles/inference/qwen4-moe
         :tao3k/kontinuum/profiles/inference/gemma4
         :tao3k/kontinuum/profiles/inference/deepseek-v3
@@ -717,4 +718,45 @@
           (finally
             (emmu-vm-close! vm)
             (emmu-arena-close! arena)
-            (when (file-exists? spath) (delete-file spath))))))))))
+            (when (file-exists? spath) (delete-file spath)))))))
+    (test-case "REQ-EMMU-25: Plane-2 Open Composable Residency Mesh & Plane-3 Purity Contract"
+      ;; 1. Compose an open 4-stratum mesh (proving zero closed 2/3-tier cardinality lock)
+      (let* ((fp16-stratum (.mix (.o name: 'fp16-ultra stratum-id: 2 min-hit-ratio-bps: 5000) StratumSpecProto.))
+             (ptq1-stratum (.mix (.o name: 'ptq1-archive stratum-id: 3 min-hit-ratio-bps: 0) StratumSpecProto.))
+             (m4 (mesh-register-stratum
+                   (mesh-register-stratum ComposedStrataMesh. fp16-stratum)
+                   ptq1-stratum)))
+        (check (mesh-strata-count m4) => 4)
+        (check (mesh-classify-expert m4 50 #t) => +stratum-native-zero-copy+)
+        (check (mesh-classify-expert m4 100 #f) => +stratum-compact-q2+)
+        ;; 2. Plane-2 -> Plane-3 boundary command contract (accept valid, fail-closed on invalid)
+        (let ((cmd (make-plane2-residency-cmd m4 3 2)))
+          (check (validate-plane2-command! cmd) => #t))
+        (let ((bad-origin (hash ("contract_version" 1) ("plane_origin" 3)
+                                ("open_strata_count" 4) ("target_stratum_id" 0)
+                                ("zero_hotpath_callback" 1) ("lookahead_depth" 2)))
+              (bad-cb     (hash ("contract_version" 1) ("plane_origin" 2)
+                                ("open_strata_count" 4) ("target_stratum_id" 0)
+                                ("zero_hotpath_callback" 0) ("lookahead_depth" 2))))
+          (check (with-catch (lambda (_) #t) (lambda () (validate-plane2-command! bad-origin) #f)) => #t)
+          (check (with-catch (lambda (_) #t) (lambda () (validate-plane2-command! bad-cb) #f)) => #t))
+        ;; 3. Static Plane-3 source purity contract across all Plane-3 native actuators
+        (for-each
+          (lambda (p)
+            (check (.call ResidencyBoundaryContract. .assert-plane3-file-purity! p) => #t))
+          '("csrc/include/kont_residency_contract.h"
+            "csrc/include/kont_emmu_gguf_kexb.h"
+            "csrc/core/emmu_gguf_kexb.c"
+            "csrc/include/kont_emmu_q2_codec.h"
+            "csrc/core/emmu_q2_codec.c"))
+        ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stage
+        (let* ((called 0)
+               (port (.mix (.o attach-fn: (lambda (m p rc aw ld) (set! called (+ called 1)) 0))
+                           ActuatorPortProto.))
+               (drv  (make-composable-residency-driver 'mock-model port strata-mesh: m4))
+               (st   (make-composed-residency-stage m4 trigger-every: 1))
+               (res  (.call st .run! #f 1)))
+          (check (.call drv .attach-kexb1! "/tmp/mock.kexb1") => #t)
+          (check called => 1)
+          (check (hash-get res "contract_verified") => #t)
+          (check (hash-get res "open_strata_count") => 4)))))))
