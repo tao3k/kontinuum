@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Persistent-Pool True-SMP Lock-Free BPE Tokenization + Prefix Hashing, CUDA Split-SoA Q2T & FastCommodity FP16 Gated DeltaNet State
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Persistent-Pool True-SMP Lock-Free BPE Tokenization + Prefix Hashing, CUDA Split-SoA Q2T & FastCommodity FP16 Gated DeltaNet State :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-smp-tokenizer-and-cuda-q2t-gdn
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Accepted, implemented, and verified under feature namespace
+=Kontinuum.Runtime.SmpTokenizerAndCudaQ2tGdn= /
+=smp_tokenizer_and_cuda_q2t_gdn=.
+
+** Motivation & Real Defects Closed
+1. *Five Real Production Defects in Lock-Free C11 BPE Tokenizers & Gambit FFI*:
+   - *Special-Token First-Byte Truncation (=csrc/tokenizers/bpe_internal.h=, =hf_bpe_loader.c=, =hf_bpe_encode.c=)*:
+     =special_first_mask= was previously a single =uint64_t= bitmask indexing
+     only ASCII bytes =0..63=, silently skipping special tokens starting with
+     uppercase letters, =[INST]= (byte =91=), or UTF-8 lead bytes (bytes
+     =128..255=). Replaced with an exact 256-bit =uint64_t special_first_mask[4]=
+     and branchless =kont_bpe_has_special_byte(mask, byte)= helper covering all
+     256 byte values.
+   - *Permissive UTF-8 Decoding in HuggingFace BPE Loader (=csrc/tokenizers/hf_bpe_loader.c=)*:
+     =utf8_decode_one= previously accepted overlong multi-byte sequences, UTF-16
+     surrogates (=0xD800..0xDFFF=), and out-of-range codepoints (> =0x10FFFF=).
+     Hardened to strict RFC 3629 validation with fail-closed rejection, plus a
+     deterministic zero-disk synthetic BPE constructor
+     (=kont_tok_create_synthetic_bpe=) for hermetic verification and silicon
+     benchmarking.
+   - *Unreachable 3-Byte GGUF Special-Token Check (=csrc/tokenizers/gguf_vocab.c=)*:
+     =gguf_looks_like_control_token= checked =if (len < 4u) return 0;= before comparing
+     against ="<s>"= (length 3), making ="<s>"= permanently unreachable, and
+     missed Llama/Mistral =[INST]=, =[/INST]=, =[BOS]=, and =[EOS]= markers.
+     Fixed to =len < 3u= with complete marker matching.
+   - *Unsigned =size_t cap= Subtraction Wraparound (=csrc/tokenizers/hf_bpe_encode.c=)*:
+     The BPE encode output-capacity check computed =cap - n= without guarding
+     =n >= cap=, risking unsigned underflow when the output buffer reached
+     capacity. Fixed with explicit =n < cap= bounds before writing.
+   - *Gambit FFI Multilingual UTF-8 Rejection (=csrc/ffi-engine.ss=)*:
+     =c-kont-tok-encode-into-s32= used Gambit's =nonnull-char-string= FFI type,
+     which rejects any Unicode codepoint > 255 (=Can't convert to C char-string=)
+     and crashed on multilingual UTF-8 prompts (e.g. CJK/Greek/Emoji). Switched
+     both =c-kont-tok-encode-into-s32= and =c-kont-tok-encode-into-slice= to
+     =UTF-8-string=, verified live on mixed ASCII/CJK/Greek special-token
+     prompts.
+2. *Serial Host Tokenization & Prefix-Block Hashing Under Batch Bursts*:
+   Multi-request agent swarms previously tokenized prompts and hashed prefix
+   blocks serially on one thread instead of fanning out read-only lock-free C11
+   BPE tokenization and chained FNV-64 Merkle block hashing across the
+   persistent zero-allocation Gambit-SMP worker pool (=server/smp-pool.ss=).
+3. *NVIDIA CUDA 2-Bit Ternary =Q2T= & FastCommodity FP16 Gated DeltaNet Parity Gap*:
+   NVIDIA CUDA lacked a 0-ULP Split-SoA 2-bit ternary =Q2T= microkernel matching
+   =Audit0ULP= algebraic-collapse =PTQ1_0= (2x HBM bandwidth reduction over
+   4-bit formats) and lacked a fail-closed =FastCommodity= FP16 Gated DeltaNet
+   recurrent state (=state_f16=, 2x state HBM bandwidth reduction) governed by
+   Scheme Compute DAG flags.
+
+** Architecture & Implementation
+
+*** 1. Lock-Free C11 BPE Fixes & Persistent-Pool True-SMP Tokenize + Prefix Hash
+- [[file:../../../csrc/tokenizers/bpe_internal.h][bpe_internal.h]],
+  [[file:../../../csrc/tokenizers/hf_bpe_loader.c][hf_bpe_loader.c]],
+  [[file:../../../csrc/tokenizers/hf_bpe_encode.c][hf_bpe_encode.c]],
+  [[file:../../../csrc/tokenizers/gguf_vocab.c][gguf_vocab.c]], and
+  [[file:../../../csrc/tools/verify_portable_cpu.c][verify_portable_cpu.c]]:
+  fix all four C11 BPE defects, expose =kont_tok_create_synthetic_bpe()= in
+  [[file:../../../csrc/include/kont_abi.h][kont_abi.h]], and add
+  =verify_bpe_tokenizer_fixes()= to the portable C11 ARM64 NEON & scalar CI
+  verifier (=bpe_tok=ok=).
+- [[file:../../../csrc/ffi-engine.ss][ffi-engine.ss]]: switches
+  =c-kont-tok-encode-into-s32= to =UTF-8-string= and adds zero-copy disjoint
+  slice bridges (=c-kont-tok-create-synthetic-bpe=,
+  =c-kont-tok-encode-into-slice=, =c-kont-prefix-block-hashes-s32-slice=)
+  writing directly into caller-owned flat =s32vector=/=u64vector= output slices
+  at request-indexed offsets =r * stride= with zero intermediate allocations.
+- [[file:../../../server/smp-prep.ss][smp-prep.ss]] &
+  [[file:../../../server/metrics-routes.ss][metrics-routes.ss]]:
+  implement =smp-parallel-tokenize-and-hash-batch!= over
+  [[file:../../../server/smp-pool.ss][smp-pool.ss]] (inline fast path for
+  =R < min-parallel= or =workers <= 1=; lock-free disjoint slice fan-out across
+  persistent OS workers otherwise, preserving bit-exact token IDs and chained
+  FNV-64 prefix-block hashes across =W=1= and =W=4=) and expose
+  =smp_tokenize_waves= on =/metrics=.
+
+*** 2. NVIDIA CUDA Split-SoA =Q2T= (DAG Bit 20) & =FastCommodity= FP16 GDN State (DAG Bit 21)
+- [[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]],
+  [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]], and
+  [[file:../../../server/dag-compiler.ss][server/dag-compiler.ss]]:
+  add declarative Compute DAG bits:
+  - =KONT_DAG_CUDA_PTQ1_Q2T (1u << 20)= (=+dag-cuda-ptq1-q2t+ = 1048576=):
+    0-ULP =Audit0ULP=-safe Split-SoA 2-bit ternary =Q2T= GEMM/GEMV.
+  - =KONT_DAG_CUDA_GDN_STATE_F16 (1u << 21)= (=+dag-cuda-gdn-state-f16+ = 2097152=):
+    registered inside =KONT_DAG_FAST_ONLY_FLAGS_MASK= /
+    =+dag-fast-only-flags-mask+= so any =Audit0ULP= DAG descriptor requesting
+    bit 21 is fail-closed rejected by both Scheme lowering and C11
+    =kont_dag_desc_validate=.
+  - Preserves =sizeof(kont_dag_desc_t) == 64= bytes and exports
+    ="cuda_ptq1_q2t"= / ="cuda_gdn_state_f16"= on =/health= and =/metrics=.
+- [[file:../../../csrc/backends/cuda/cuda_q2t_fast.cuh][cuda_q2t_fast.cuh]]:
+  implements Split-SoA 2-bit ternary =Q2T= packing (16 elements / 4 B = 2.0 bpw
+  sign/nonzero bitplanes + per-row FP32 scale), 0-LUT branchless sign/mask
+  dot product with literal =Audit0ULP= =memcmp == 0= equivalence against
+  algebraic-collapse =PTQ1_0= across =B in {1, 4, 13}= and =K in {128, 256, 512}=.
+- [[file:../../../csrc/backends/cuda/cuda_hybrid_ssm.cuh][cuda_hybrid_ssm.cuh]],
+  [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]], and
+  [[file:../../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]]:
+  add =FastCommodity=-gated FP16 Gated DeltaNet recurrent state (=state_f16=,
+  2x HBM state bandwidth reduction with FP32 inner accumulation, strict
+  =Audit0ULP= FP32 fallback) and expand the certified CUDA 6-tuple registry to
+  *85 kernels* (=cuda_q2t_gemm=, =cuda_gdn_state_f16_prefill=,
+  =cuda_gdn_state_f16_decode=).
+- [[file:../../../csrc/tools/verify_cuda_vmm_q2t_gdn.hpp][verify_cuda_vmm_q2t_gdn.hpp]],
+  [[file:../../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]], and
+  [[file:../../../csrc/tools/verify_cuda_vmm_suites.hpp][verify_cuda_vmm_suites.hpp]]:
+  add the CUDA Q2T & FP16 GDN CI verification suite (=kernels=85=,
+  =cuda_q2t_gdn=ok=) verifying Split-SoA Q2T roundtrip & =memcmp == 0= vs
+  =PTQ1_0=, =FastCommodity= FP16 GDN accuracy vs FP32 reference, and fail-closed
+  =Audit0ULP= rejection of DAG bit 21.
+
+*** 3. Pure-Scheme Reference Oracles, Official PBT & True-SMP Server Unit Suite
+- [[file:../../../models/oracles/tokenizer-and-q2t-oracles.ss][tokenizer-and-q2t-oracles.ss]]:
+  zero-=:clan/poo=, zero-=Any= pure-Scheme executable reference oracles for
+  256-bit special-token byte masks, GPT-2 byte-to-Unicode bijection, RFC 3629
+  UTF-8 decode, Split-SoA =Q2T= pack/dequant/dot, FP16 GDN state conversion,
+  and DAG bit 20/21 regime gating.
+- [[file:../../../t/yanxu/Compiler/graph-ir/tokenizer-and-q2t-oracle-test.ss][tokenizer-and-q2t-oracle-test.ss]]:
+  adds *200 official =:clan/poo/testing/property= PBT cases* (bringing
+  =t/yanxu/Compiler/graph-ir= to *2,020* cases and =t/yanxu/= to *2,680* cases)
+  cross-validating Scheme oracles against native C11 =kont_dag_desc_compute_digest=.
+- [[file:../../../t/integration/server/smp-tokenizer-and-q2t-test.ss][smp-tokenizer-and-q2t-test.ss]]:
+  adds the 15th True-SMP server unit suite (=15/15= passing) covering all 5
+  BPE/UTF-8 fixes, multilingual prompts (=日本語_αβγ=), =W=1 == W=4= bit-exact
+  token + Merkle block-hash parity, and Scheme DAG bit 20/21 compilation &
+  fail-closed rejection.
+
+** Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
+Same-VM P-core-warmed interleaved ABBA measurements compiled with =gxc -O= over
+=.gerbil/smp-lib= native =.o1= modules inside =-:p4= (15 warmup waves + 3
+interleaved ABBAAB trials x 40 waves alternating =W=1= inline vs =W=4=
+persistent SMP pool so macOS XNU schedules both arms on Apple M2 Pro Performance
+cores without E-core distortion; heterogeneous 2/4/6/8 KB multilingual UTF-8 +
+JSON/SQL + =<s>=/=[INST]=/=[/INST]=/<|im_start|> prompts, =tpb=16=; recorded on
+shared workstation under ambient host load ~78--82):
+
+| Workload (=bytes= / =toks= / =blks=) | =W=1= Inline Median (Best) | =W=4= Persistent Pool Median (Best) | ABBA Speedup Median (Best) | Throughput (=W=1 -> W=4= Best) | Exact FNV-64 Parity (=6/6=) |
+|--------------------------------------+----------------------------+-------------------------------------+----------------------------+--------------------------------+-----------------------------|
+| =R=16= (=86.4 KB= / =77,403 tok= / =4,830 blks=) | *2.558 ms* (=1.896 ms= best) | *1.233 ms* (*1.131 ms* best) | *2.07x* (*1.68x* best, non-ov) | =43.5 -> 72.9 MB/s= (=68.4M tok/s=) | =0x13468710e025323= bit-exact |
+| =R=32= (=173.0 KB= / =154,971 tok= / =9,674 blks=) | *7.478 ms* (=3.716 ms= best) | *2.461 ms* (*2.093 ms* best) | *3.04x* (*1.78x* best, non-ov) | =44.4 -> 78.8 MB/s= (=74.1M tok/s=) | =0xbbd1b12b13be56d2= bit-exact |
+| =R=64= (=346.1 KB= / =310,107 tok= / =19,362 blks=) | *17.749 ms* (=14.290 ms= best) | *3.920 ms* (*3.899 ms* best) | *4.53x* (*3.67x* best, non-ov; *1.91x* vs uncontended linear =W=1=) | =44.4 -> 84.7 MB/s= (=79.5M tok/s=) | =0xfbd29bc42a71ae73= bit-exact |
+
+Note: At =R=64= under ambient host load ~80, single-threaded =W=1= suffered
+intermittent host preemption (=14.290--18.128 ms= vs uncontended linear
+extrapolation =2 x 3.716 = 7.432 ms=), whereas =W=4= remained flat at
+=3.899--4.811 ms= (*84.7 MB/s*, *79.5M tok/s*, *1.91x* above the uncontended
+single-P-core ceiling) with *18/18* literal bit-exact FNV-64 parity across all
+token IDs and Merkle prefix-block hashes.
+
+** Four-Pillar Formal Assurance
+- *CBMC C11 Harnesses (25 harnesses / 90 negative mutants total across repository)*:
+  - [[file:../../../dev/proofs/cbmc/bpe-special-slice-c11/harness.c][bpe-special-slice-c11]]
+    (4 mutants): proves 256-bit special-byte mask coverage across bytes
+    =0..255=, strict UTF-8 continuation & non-swallow boundaries,
+    =len < 3u= reachability for ="<s>"=, and wraparound-free =n < cap= capacity
+    gating.
+  - [[file:../../../dev/proofs/cbmc/hybrid-ssm-layout-c11/harness.c][hybrid-ssm-layout-c11]]
+    (4 mutants): proves Split-SoA =Q2T= 2-bit roundtrip & 0-ULP equivalence to
+    =PTQ1_0=, =FastCommodity= FP16 GDN state byte-size halving, and fail-closed
+    rejection under =Audit0ULP=.
+  - [[file:../../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]]
+    (4 mutants): extended with symbolic =kont_dag_cuda_ptq1_q2t= (bit 20),
+    fail-closed =Audit0ULP= rejection of =kont_dag_cuda_gdn_state_f16= (bit 21),
+    and unknown-bit rejection moved cleanly to bit 22.
+- *Lean 4 Unbounded Proofs (=0 sorry=, =-DwarningAsError=true=)*:
+  - [[file:../../../dev/proofs/lean/SmpTokenizerAndCudaQ2tGdn.lean][SmpTokenizerAndCudaQ2tGdn.lean]]
+    (6 zero-import unbounded theorems): 256-bit special mask bijection, GPT-2
+    byte-to-Unicode bijection, Split-SoA =Q2T= pack/unpack invertibility,
+    =FastCommodity= FP16 GDN strict 2x byte reduction, fail-closed =Audit0ULP=
+    fast-flag exclusion, and disjoint slice index non-overlap across workers.
+- *Quint + Interface-Mounted =PureCAS.= FunFlow*:
+  - [[file:../../../dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/smp_tokenizer_and_cuda_q2t_gdn.qnt][smp_tokenizer_and_cuda_q2t_gdn.qnt]]
+    & [[file:../../../dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/smp_tokenizer_and_cuda_q2t_gdn_adversarial.qnt][smp_tokenizer_and_cuda_q2t_gdn_adversarial.qnt]]
+    (=2,000 x 25= simulation + 7/7 negative-control mutants caught) mounted on
+    [[file:../../../dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/interface.ss][interface.ss]]
+    with =just verify-formal-unit smp-tokenizer-and-cuda-q2t-gdn= passing
+    *18/18 FunFlow nodes* and verified by
+    [[file:../../../t/yanxu/Proofs.Quint/smp-tokenizer-and-cuda-q2t-gdn/smp-tokenizer-and-cuda-q2t-gdn-test.ss][smp-tokenizer-and-cuda-q2t-gdn-test.ss]].

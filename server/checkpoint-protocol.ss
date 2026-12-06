@@ -5,7 +5,7 @@
 ;;; Unified Inference Checkpoint Protocol (`server/checkpoint-protocol.ss`).
 ;;;
 ;;; Codifies the single logical recovery boundary specified in
-;;; `dev/architecture/clause-continuation.org`, jointly capturing and validating:
+;;; `docs/architecture/clause-continuation.org`, jointly capturing and validating:
 ;;;   1. Control flow        : SRFI-226 prompt tag, branch ID, incarnation, generation,
 ;;;                            revocation flag, and one-shot resume claim guard.
 ;;;   2. Model recurrent state: C11 COW `kont_seq_t*` handle, state kind

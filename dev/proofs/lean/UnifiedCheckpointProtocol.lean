@@ -4,7 +4,7 @@
    Abstract Protocol Proof Suite (`dev/proofs/lean/UnifiedCheckpointProtocol.lean`):
    Machine-checked abstract protocol invariants for Kontinuum's Unified Inference
    Checkpoint Protocol (`server/checkpoint-protocol.ss`), matching the logical cut
-   boundary defined in `dev/architecture/clause-continuation.org`:
+   boundary defined in `docs/architecture/clause-continuation.org`:
      1. Output non-retraction across capture & restore (`committedOutputPos <= materializedKvPos`).
      2. Monotonicity of external tool-write receipts across inference rollback.
      3. Fresh generation requirement on fact-revision change.

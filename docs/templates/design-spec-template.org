@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: <Track ID & Concise Subsystem Name>
+#+PROPERTY: ARTIFACT_CLASS template
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: <Track ID & Concise Subsystem Name> :template:design:sdd:
+:PROPERTIES:
+:ID: kont-template-design
+:ARTIFACT_KIND: template
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols
+:END:
+
+Copy this template into =docs/designs/<slug>.org=, change =:ARTIFACT_KIND: design=,
+=:ID: kont-design-<slug>=, add =:PROPERTY_SCHEMA: kontinuum.sdd.design.v1=, bind
+=:SYSML_PACKAGE:= and each =Requirement:= =:SYSML_REQ:= to real SysML v2
+declarations under =dev/sysml/=, and validate with =just verify-docs=.
+
+** 1. Scope & Owning Decisions
+
+State the exact engineering scope, owning ADR/RFC links, and explicit non-goals.
+
+** 2. Module Decomposition, POO/MOP Interfaces & ABI Budget
+
+| Module | Owner Layer | Current / Budget Lines | Responsibility |
+|--------+-------------+------------------------+----------------|
+| =server/...= | Scheme POO | < 800L | ... |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: <Atomic Measurable Invariant>
+:PROPERTIES:
+:ID: kont-template-design-req-1
+:SYSML_REQ: REQ-SHSC-8
+:REQ_MODALITY: MUST
+:END:
+
+The implementation MUST uphold the exact invariant defined by =REQ-SHSC-8=.
+
+**** Scenario: <Nominal & Boundary Behavioral Check>
+- WHEN <triggering runtime or hardware condition>
+- THEN <observable 0-ULP / bounded-memory / zero-deadlock outcome>
+
+** 4. Failure Modes & Adversarial Negative Mutants
+
+| Failure Mode | Trigger / Mutant | Fail-Closed Mechanism |
+|--------------+------------------+-----------------------|
+| ... | ... | ... |
+
+** 5. Verification & Hardware Exit Criteria
+
+- SysML v2 package: [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::package KontinuumSingleHostSiliconConcurrencyProtocols][Single-Host Silicon Concurrency Protocols]]
+- Formal proof & test links go here (every relative =file:= path and =::anchor= is checked live by =dev/verify-docs-contracts.ss=).

@@ -1,0 +1,477 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Profile-Driven Modular Model, Kernel, and Runtime Framework (Scheme DSLs -> Model-Blind C11 Substrate)
+#+OPTIONS: toc:3
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Profile-Driven Modular Model, Kernel, and Runtime Framework (Scheme DSLs -> Model-Blind C11 Substrate) :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-profile-driven-model-kernel-framework
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Proposed architecture charter & synchronized formal contract (=project.sysml=
+=REQ-PROFILE-DRIVEN-MODULAR-FRAMEWORK=, machine-checked Lean 4 suite
+[[file:../../../dev/proofs/lean/ProfileDrivenModelKernelFramework.lean][ProfileDrivenModelKernelFramework.lean]],
+and Quint protocol + 7-mutant adversarial suite
+[[file:../../../dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework.qnt][profile_driven_model_kernel_framework.qnt]]).
+Implementation awaits explicit user authorization and proceeds incrementally
+from Priority P0 through P4 with zero big-bang rewrites and zero sibling
+worktree conflict.
+
+** 1. Problem Statement: The C-to-Scheme Modularity Fracture
+
+Kontinuum already possesses a strong declarative Lisp-native compiler and
+Gerbil-POO object system on the upper half of the stack (including the upstream profile with 8/8 pure-AST promoted Metal PSOs covering 100% of 27B's 257/385
+Hadamard+Norm dispatches/token and 60/60 live Metal JIT algebraic tile
+combinations):
+- Open Gerbil-POO C4 model capability mixins
+  ([[file:../../../models/hybrid-ssm/objects.ss][models/hybrid-ssm/objects.ss]],
+  [[file:../../../models/mla-moe/objects.ss][models/mla-moe/objects.ss]],
+  [[file:../../../models/spec/objects.ss][models/spec/objects.ss]])
+- Open Gerbil-POO C4 4-axis kernel tile prototypes & heterogeneous target
+  objects
+  ([[file:../../../kernel/tile-pipeline/poo-tile-prototypes.ss][kernel/tile-pipeline/poo-tile-prototypes.ss]]:
+  =DequantProto.= x =AccumProto.= x =EpilogueProto.= x =SiliconTargetProto.=;
+  [[file:../../../kernel/tile-pipeline/objects.ss][kernel/tile-pipeline/objects.ss]]:
+  =BaseTileTarget.= / =AppleAmxTarget.= / =AppleMetalTarget.= / =CudaSm90Target.=),
+  backed by the POO-lowered AOT pure-AST core
+  ([[file:../../../kernel/tile-pipeline/tile-algebra.ss][kernel/tile-pipeline/tile-algebra.ss]],
+  [[file:../../../kernel/tile-pipeline/msl-staging.ss][kernel/tile-pipeline/msl-staging.ss]])
+- Homoiconic S-expression Plan Bytecode lowering
+  ([[file:../../../compiler/graph-ir/plan-bytecode.ss][compiler/graph-ir/plan-bytecode.ss]] ->
+  [[file:../../../csrc/core/plan_bytecode.c][csrc/core/plan_bytecode.c]])
+- Single-source S-expr -> C11 AST & compile-time =defsyntax= ABI emission
+  ([[file:../../../compiler/abi/spec-tables.ss][compiler/abi/spec-tables.ss]],
+  [[file:../../../compiler/abi/c-ast.ss][compiler/abi/c-ast.ss]])
+- A 3-axis orthogonal profile namespace with Band-5 monotonic governance floor
+  ([[file:../../../profiles/inference/objects.ss][profiles/inference/objects.ss]])
+
+*Crucial Design Discipline*: We MUST NOT build a competing second kernel or
+model object system. Instead, this framework *extends and wires* the existing
+Gerbil-POO object hierarchies (=ModelSpec.=, =DequantProto./AccumProto./EpilogueProto./SiliconTargetProto.=,
+=BaseTileTarget.=, and =KontinuumProfileRegistry=) all the way through the
+C-to-Scheme boundary to close the *four remaining fractures*:
+
+| Fracture | Current Native / Server Gap (after pure-AST promotion) | Why Onboarding / Retuning Still Touches 10+ Files |
+|----------+----------------------------------------------+---------------------------------------------------|
+| *1. Per-Model Format Loaders* | ~6,600 LOC across 6 separate =csrc/formats/safetensors*.c= files + =gguf.c= + =gguf_qwen35.h= | Hardcoded =strcmp(arch, "qwen35")=, hardcoded tensor name templates (=blk.%u.ssm_in.weight=, =model.layers.%u.self_attn.q_a_proj.weight=), and per-family weight permutation helpers duplicated across every loader; =models/*.ss= POO specs do not yet drive loading. |
+| *2. Parallel Forward Loops* | ~5,500+ LOC across =metal_exec.m=, =metal_mla_moe.m=, =metal_hybrid_ssm.m=, =metal_looped_depth.m= (and CPU/CUDA peers) | Even though =kont_plan_program_t= compiles S-expr model graphs to flat bytecode, C/Metal still dispatches 4 separate monolithic per-family forward loops, and =server/dag-compiler.ss= guesses architecture via magic integers (=sk=2, ne=0, wdt=11=). |
+| *3. Hardcoded Kernel Dispatch Thresholds & Missing Q2T/CUDA POO Axes* | =poo-tile-prototypes.ss= + =msl-staging.ss= already synthesize 60 MSL GEMM tiles + 8/8 live Hadamard/Norm PSOs, *but* dispatch gates (=if (B >= 5)=, =BM=4= vs =BM=8=) remain hardcoded in =metal_q2t.m= / =metal_quant_dispatch.m= / =cuda_q2t_fast.cuh=, and =Q2t=/=Ptq1= + CUDA AST lowering are not yet registered in =DequantProto.= / =BaseTileTarget.= | Retuning tile selection (=BM=4= vs =BM=8=, =NR=1= vs =NR=2=) per hardware target still forces hand-editing C/Obj-C/CUDA branches instead of extending the existing POO target/tile prototypes with a lowered flat dispatch table. |
+| *4. Passive Runtime/Memory Profiles* | =profiles/inference/objects.ss= defines the Band-5 lattice, *but* 7 =server/*.ss= modules still read scattered =getenv= knobs & =(decoupled-ssm?)= branches | 27B memory budgets (=KONTINUUM_SSM_RING_MAX_MB=), C4 spine boundary granularity, spine LRU headroom, Tier-3 =.kssm= cartridge rules, and speculative window =w= are not compiled from one active =(ModelProfile x HardwareProfile x ServingProfile)= record. |
+
+**Architectural Goal ("Profile-Once, Zero-Model-C")**:
+Adding a new model family or tuning an existing model (such as 27B across Apple
+M2 Pro 32 GiB, M4 Max 128 GiB, RTX 4090 24 GiB, and H100 80 GiB) MUST require
+authoring or composing *declarative Scheme Profiles only* (~30--60 lines),
+while the C11 / Metal / CUDA substrate shrinks into a *model-blind,
+table-driven execution engine* containing zero =strcmp(arch, ...)= branches and
+zero hardcoded tuning heuristics.
+
+** 2. Binding Boundaries & Non-Goals
+
+1. *Strict Weaver <-> Kontinuum Separation (=REQ-GATEWAY-ENGINE-SEPARATION=)*:
+   All three Profile DSLs govern *inference-engine internals only* (tensor
+   schemas, compute graph bytecode, silicon kernels, KV/SSM memory budgets, and
+   local serving mechanics). Virtual-model routing, Cedar policy evaluation,
+   Zero-Trust admission, tenant authority ledgers, durable workflow recovery,
+   and multi-actor/tool orchestration remain strictly forbidden in Kontinuum
+   and belong exclusively to Weaver.
+2. *Dual-Layer POO-lowered AOT Hot Path*:
+   Following =compiler/abi/spec-tables.ss= and =kernel/tile-pipeline/tile-algebra.ss=,
+   every Profile DSL separates:
+   - *Open Authoring Layer* (Yuanxu / compile-time): Gerbil-POO C4 prototype
+     composition (=.def=, mixin inheritance, Band-5 monotonic governance floor).
+   - *AOT Serving Layer* (zero =:clan/poo/*= imports): Typed Gerbil structs
+     lowered at startup/regime-shift into flat FNV-64-signed C-ABI tables
+     installed via direct Gambit =c-lambda=. Per-token decode reads pre-lowered compiled snapshots without per-token
+     lookups and zero Scheme GC allocations.
+3. *Capability-Based Naming*:
+   Profiles, ABI structs, and modules are named strictly by architectural
+   capability and hardware geometry (never arbitrary version suffixes).
+4. *Zero Regression of Formal Assurance*:
+   Every lowered Profile Bundle enforces fail-closed =Audit0ULP= custody,
+   hardware SRAM ceilings, exact memory-budget conservation, and refcounted
+   ticket-pinned atomic hot-swap with zero in-flight UAF.
+
+** 3. Unified Three-DSL Profile Architecture
+
+#+begin_example
+┌──────────────────────────────────────────────────────────────────────────────┐
+│           Scheme Profile Framework (Open POO Authoring -> POO-lowered AOT)      │
+│                                                                              │
+│  [1] Model Profile Extension       [2] Existing POO Kernel Prototypes        │
+│      (models/spec/ + models/profile)   (poo-tile-prototypes.ss + objects.ss) │
+│      • metadata-schema (GGUF/HF)       • Existing 4-axis AST algebra + 8 PSOs│
+│      • layer-schedule (S/A/MLA/MoE)    • + Q2t/Ptq1/SwiGLU/CUDA prototypes   │
+│      • weight-bindings & transforms    • + dispatch-rules -> flat C table    │
+│      • state-layout (KV/MLA/SSM)       • Existing 0-ULP eval & PSO promotion │
+│      • forward-graph S-expr            • Layer-4 External Provider bindings  │
+│                │                                     │                       │
+│                └──────────────┐       ┌──────────────┘                       │
+│                               ▼       ▼                                      │
+│                     [3] Runtime / Hardware Profile DSL                       │
+│                         (profiles/inference/ + server/runtime-prof) │
+│                         • Composes ModelProfile x SiliconProfile x Serving   │
+│                         • Enforces Band-5 Monotonic Governance Floor         │
+│                         • Derives SSM ring cap, spine cap, Tier-3, spec w    │
+└────────────────────────────────────┬─────────────────────────────────────────┘
+                                     │ Single FNV-64-Signed ProfileBundle ABI
+                                     │ (Atomic Ticket-Pinned Hot-Swap, Zero UAF)
+┌────────────────────────────────────▼─────────────────────────────────────────┐
+│             Model-Blind C11 / Metal / CUDA Execution Substrate               │
+│  (Zero strcmp(arch, ...), Zero Per-Model Loaders, Zero Inline Thresholds)    │
+│                                                                              │
+│  • 1 Generic Table-Driven Loader (GGUF + Safetensors + Closed Transform Set) │
+│  • 1 Unified Plan Bytecode VM per Backend (CPU / Metal / CUDA)               │
+│  • 1 Flat Kernel Dispatch Table + Certified PSO/PTX Slot Registry            │
+│  • 1 Validated Runtime Policy & Off-Heap COW KV/MLA/SSM/Disk Arena           │
+└──────────────────────────────────────────────────────────────────────────────┘
+#+end_example
+
+*** 3.1 DSL 1: Declarative Model Profile DSL (=models/profile/=)
+
+A Model Profile declares *everything required to load, allocate state for, and
+execute a model family* without writing a single line of C loader or forward
+loop code. It comprises five orthogonal facets:
+
+1. *=metadata-schema=*: Maps GGUF KV keys and HuggingFace =config.json= keys
+   onto canonical geometry fields (=n-layers=, =hidden-dim=, =n-heads=,
+   =n-kv-heads=, =head-dim=, =rope-dim=, =rope-theta=, =rope-style=, =ffn-dim=,
+   =vocab-size=, =ssm-n-heads=, =ssm-head-k-dim=, =ssm-head-v-dim=,
+   =ssm-conv-kernel=, =mla-latent-dim=, =n-routed-experts=, =hadamard-meta=,
+   =loop-passes=). Format detection selects a profile by structural key/tensor
+   matching (or explicit operator profile selection), NEVER by =arch_name=
+   string switches inside C compute paths.
+2. *=layer-schedule=*: Declares arbitrary heterogeneous per-layer topologies
+   using pure Scheme expressions:
+   - =(uniform 'gqa)=
+   - =(periodic '(ssm ssm ssm gqa))= (expands across arbitrary =n-layers=,
+     e.g. 64L = 48 SSM + 16 GQA)
+   - =(from-metadata "layer_types" '(("linear_attention" . ssm) ("full_attention" . gqa)))=
+3. *=weight-bindings=*: Declares a flat table mapping canonical =weight-role-id=
+   slots to =(gguf-pattern, safetensors-pattern, optional?, layout-transform,
+   quant-policy)=. The C loader implements a *small closed vocabulary of pure
+   layout transforms*:
+   - =identity=, =split-q-gate=, =gdn-v-grouped-to-tiled=, =merged-kvb-split=,
+     =transpose-2d=, =hadamard-sign-bind=, =fp8-block-scale-pair=,
+     =mxfp4-block-scale-pair=, =q2t-split-soa-view=.
+4. *=state-layout=*: Declares per-sequence recurrent/KV memory structure
+   (=paged-kv= | =mla-latent= | =decoupled-ssm-plus-paged-kv=), exact 64B slab
+   alignment formulas (already mirrored in =models/hybrid-ssm/objects.ss=),
+   prefix publication semantics (=exact-boundary= for decoupled SSM vs
+   =block-aligned= for pure KV), and Tier-3 disk cartridge pairing (=.kslab=
+   only vs atomic =.kslab + .kssm=).
+5. *=forward-graph=*: Pure S-expr =(model-plan ...)= template parameterized by
+   metadata fields and lowered directly by =compiler/graph-ir/plan-bytecode.ss=
+   into =kont_plan_program_t=, attaching explicit =weight-role-id= and
+   per-op =variant-flags= (=partial-rope=, =sigmoid-q-gate=,
+   =inv-sqrt-q-scale=, =signed-fwht=, =qk-norm=).
+
+**** Concrete Reference Model Profile (~45 Lines for 27B Hybrid GDN + PTQ1_0)
+#+begin_src scheme
+(define-model-profile qwen35-hybrid-gdn
+  (inherit HybridDeltaNetGQASpec.)
+  (metadata-schema
+    (gguf-prefix     "qwen35.")
+    (hf-arch         "Qwen3_5ForCausalLM")
+    (rope-style      'neox)
+    (rope-dim        (meta-or "rope.dimension_count" "partial_rotary_factor*head_dim"))
+    (has-qk-norm?    #t)
+    (has-attn-q-gate? #t)
+    (ssm-q-scale     'inv-sqrt-dk)
+    (hadamard-meta   (optional-gguf-group "prism.hadamard.")))
+  (layer-schedule
+    (periodic-or-meta "full_attention_interval" '(ssm ssm ssm gqa)))
+  (state-layout
+    (kind              'decoupled-ssm-plus-paged-kv)
+    (ssm-align-bytes   64)
+    (prefix-publish    'exact-boundary)
+    (tier3-cartridge   'kslab-plus-kssm))
+  (weight-bindings
+    (embed       "token_embd.weight"           "model.embed_tokens.weight"           required identity)
+    (lm-head     "output.weight"               "lm_head.weight"                      optional identity)
+    (norm-att    "blk.%u.attn_norm.weight"     "model.layers.%u.input_layernorm.weight" required identity)
+    (ssm-qkv     "blk.%u.attn_qkv.weight"      "model.layers.%u.linear_attn.in_proj_qkv.weight" per-ssm gdn-v-grouped-to-tiled)
+    (ssm-z       "blk.%u.attn_gate.weight"     "model.layers.%u.linear_attn.in_proj_z.weight"   per-ssm identity)
+    (ssm-conv1d  "blk.%u.ssm_conv1d.weight"    "model.layers.%u.linear_attn.conv1d.weight"      per-ssm identity)
+    (ssm-a-log   "blk.%u.ssm_a"                "model.layers.%u.linear_attn.A_log"              per-ssm identity)
+    (ssm-dt-bias "blk.%u.ssm_dt.bias"          "model.layers.%u.linear_attn.dt_bias"            per-ssm identity)
+    (ssm-out     "blk.%u.ssm_out.weight"       "model.layers.%u.linear_attn.out_proj.weight"    per-ssm gdn-v-grouped-to-tiled)
+    (attn-q      "blk.%u.attn_q.weight"        "model.layers.%u.self_attn.q_proj.weight"        per-gqa split-q-gate)
+    (attn-k      "blk.%u.attn_k.weight"        "model.layers.%u.self_attn.k_proj.weight"        per-gqa identity)
+    (attn-v      "blk.%u.attn_v.weight"        "model.layers.%u.self_attn.v_proj.weight"        per-gqa identity)
+    (attn-o      "blk.%u.attn_output.weight"   "model.layers.%u.self_attn.o_proj.weight"        per-gqa identity)
+    (ffn-gate    "blk.%u.ffn_gate.weight"      "model.layers.%u.mlp.gate_proj.weight"           required identity)
+    (ffn-up      "blk.%u.ffn_up.weight"        "model.layers.%u.mlp.up_proj.weight"             required identity)
+    (ffn-down    "blk.%u.ffn_down.weight"      "model.layers.%u.mlp.down_proj.weight"           required identity))
+  (forward-graph
+    (unroll-by-schedule
+      (ssm (rmsnorm-att) (optional-fwht) (ssm-deltanet (q-scale inv-sqrt-dk)) (o-proj)
+           (residual-rms-ffn) (optional-fwht) (dense-swiglu-ffn) (residual-add))
+      (gqa (rmsnorm-att) (optional-fwht) (qkv-proj (q-gate? #t)) (qk-norm)
+           (partial-rope-scatter) (gqa-attn) (sigmoid-q-gate) (o-proj)
+           (residual-rms-ffn) (optional-fwht) (dense-swiglu-ffn) (residual-add)))))
+#+end_src
+
+Onboarding =DeepSeek-MLA-MoE= or =Llama-GQA= or a future =Nemotron-H= /
+=Gemma-3= follows the exact same 25--50 line declaration: *0 new C files, 0 new
+Safetensors loaders, 0 new Metal forward loops*.
+
+*** 3.2 Extension 2: Wiring Existing POO Kernel Prototypes into Flat C Dispatch Tables
+
+*No duplicate Kernel DSL is introduced.* Instead, we extend the existing
+upstream POO kernel object system directly:
+
+1. *Extend Existing POO 4-Axis Prototypes & Target Objects*
+   ([[file:../../../kernel/tile-pipeline/poo-tile-prototypes.ss][poo-tile-prototypes.ss]],
+   [[file:../../../kernel/tile-pipeline/tile-algebra.ss][tile-algebra.ss]],
+   [[file:../../../kernel/tile-pipeline/objects.ss][kernel/tile-pipeline/objects.ss]]):
+   - Existing axes already synthesize 60 MSL GEMM tiles (=q4_0=, =q8_0=, =f16=,
+     =bf16=, =mxfp4= x =amx-8x64/8x32/16x64= x =identity/silu/residual-add/scale-bias=
+     x =apple8-m2pro/apple9-m3m4=) and 8/8 promoted 27B Hadamard+Norm PSOs
+     (=msl-staging.ss= at pure-AST promotion).
+   - We register the missing prototypes directly as subclasses of the *existing*
+     POO roots:
+     - Under =DequantProto.=: add =Q2tDequantProto.=, =Ptq1DequantProto.=,
+       =Fp8Block2dDequantProto.=.
+     - Under =AccumProto.=: add =TgLutBm1AccumProto.=, =TgLutBm4AccumProto.=,
+       =TgLutBm8AccumProto.=, =CudaSmemBm8AccumProto.=.
+     - Under =EpilogueProto.=: add =FusedSwiGLUEpilogueProto.=.
+     - Under =SiliconTargetProto.= / =BaseTileTarget.=: add
+       =CudaSm89TargetProto.= and =CudaSm90TargetProto.= targeting
+       =compiler/abi/c-ast.ss= (CUDA C++ emission mode alongside MSL, plus
+       Layer-4 vendor provider delegation on =FastCommodity=).
+   - *Linear Authoring Cost*: $|D| + |A| + |E| + |T|$ POO prototypes synthesize
+     $|D| \cdot |A| \cdot |E| \cdot |T|$ verified kernels via
+     =compiler/abi/c-ast.ss=, reusing the exact existing static SRAM ceiling,
+     =msl-sexpr-audit-0ulp-clean?=, isolated subprocess 0-ULP qualification,
+     and atomic PSO/PTX promotion pipeline.
+
+2. *Add One Missing Slot to =SiliconTargetProto.=: Lowered Flat Dispatch Policy Table (=kont_kernel_dispatch_table_t=)*:
+   - Replaces hardcoded =if (B >= 5)= / =if (B <= 8)= ladders in =metal_q2t.m=,
+     =metal_quant_dispatch.m=, and =cuda_q2t_fast.cuh= with an ordered
+     =dispatch-rules:= slot on the POO target prototype, lowered to a flat C
+     array at startup/promotion:
+     #+begin_example
+     Rule = (op_kind, weight_dtype, regime, min_B, max_B, min_N, max_N,
+             min_K, sram_bytes, audit_0ulp_ok, kernel_slot_id)
+     #+end_example
+   - *Empirical Silicon Rules as POO Prototype Data* (directly extending
+     =AppleM2ProTargetProto.= with our live M2 Pro Apple8 measurements where
+     =NR=1 BM=8= wins 1.02x--1.09x on 64L fused SwiGLU across both regimes,
+     while single-matrix GEMM stays on =BM=4 NR=2= to avoid Apple8 register
+     spill, whereas =CudaSm89TargetProto.= uses =BM=8= across all projections):
+     #+begin_src scheme
+     (.def (AppleM2ProQ2tProfile. @ AppleM2ProTargetProto.)
+       dispatch-rules:
+       '(;; Fused Gate+Up+SwiGLU (2.89 GiB across 64L): NR=1 BM=8 wins in BOTH regimes
+         (rule fused-swiglu q2t fast  (5 8)   q2t-swiglu-bm8-tglut-4sg-nr1 #f)
+         (rule fused-swiglu q2t fast  (2 4)   q2t-swiglu-bm4-tglut-4sg-nr1 #f)
+         (rule fused-swiglu q2t fast  (1 1)   q2t-swiglu-b1-tglut-4sg-nr4  #f)
+         (rule fused-swiglu q2t audit (5 max) q2t-swiglu-0ulp-bm8-nr1      #t)
+         (rule fused-swiglu q2t audit (2 4)   q2t-swiglu-0ulp-bm4-nr1      #t)
+         ;; Single-matrix GEMM: BM=4 NR=2 preserves 2x Ah reuse without Apple8 spill
+         (rule linear       q2t fast  (2 8)   q2t-gemm-bm4-tglut-4sg-nr2   #f)
+         (rule linear       q2t fast  (9 max) q2t-amx-dirA-tiled           #f)
+         (rule linear       q2t audit (2 max) q2t-gemm-0ulp-bm4-nr2        #t)
+         ;; Genesis certified 0-ULP fallback (always last, always audit-0ulp? #t)
+         (fallback q2t-genesis-0ulp-b1)))
+     #+end_src
+   - *Fail-Closed Selection Semantics*: C executes a deterministic 15-line
+     lookup =kont_kernel_dispatch_select(table, op, dtype, regime, B, N, K, require_0ulp)=
+     that strictly skips any rule where =(require_0ulp && !rule.audit_0ulp_ok)=
+     or =rule.sram_bytes > target_max_sram=, guaranteeing by construction that
+     =Audit0ULP= can NEVER dispatch an uncertified kernel.
+
+*** 3.3 DSL 3: Runtime & Hardware Policy Profile DSL (=profiles/inference/=)
+
+The [[file:../org-context-profile-pricing.org][Graph-KV price Profile study]] binds declarative tuning values to the
+existing Interface and proves when independent Profile updates can
+select a previously certified schedule.
+
+
+Upgrades [[file:../../../profiles/inference/objects.ss][profiles/inference/objects.ss]]
+from passive metadata into the *single active configuration compiler* driving
+=bin/kontinuum-serve.ss= and all =server/*.ss= modules:
+
+- *Composition*: =(compose-serving-profile model-profile hardware-profile serving-profile env-overrides governance-floor)=
+- *Band-5 Monotonic Governance Floor*: Boolean assurance slots
+  (=require-poo-contract?=, =require-audit-0ulp?=, =require-formal-proof?=)
+  combine strictly via monotonic meet =(or a b)= --- lower layers or operator
+  model profiles may tighten safety (=false -> true=), NEVER weaken it
+  (=true -> false=).
+- *Unified Derived Runtime Record* (=compiled-runtime-profile=):
+  - =weight-mem-mode=: ='mmap-q2t= | ='mmap-raw= | ='resident=
+  - =kv-dtype=: ='q8_0= | ='f16= | ='f32=
+  - =ssm-state-dtype=: ='q8_0= | ='f16= | ='f32= (automatically latched to
+    ='f32= whenever =require-audit-0ulp?= is true!)
+  - =ssm-ring-budget-bytes= & =ssm-ring-max-rows=: computed deterministically
+    as =floor(ssm-ring-budget-bytes / max(1, ssm-slot-bytes))= so large
+    decoupled-SSM models (e.g. 27B =42.75 MiB= slot on 32 GiB Mac -> =512 MiB=
+    cap -> =11= rows) NEVER trigger multi-GiB speculative ring OOM spikes.
+  - =spine-ssm-slot-cap=: guarantees reserved SSM slot headroom for active
+    decoding streams so pinned C4 spines never starve concurrent agents.
+  - =prefix-publish-policy=, =tier3-cartridge-enabled?=, =tier3-max-bytes=,
+    =spec-window=, =prefill-chunk-tokens=, =smp-pool-workers=.
+
+**** Concrete Hardware x Model Composition Example
+#+begin_src scheme
+(define-hardware-profile apple8-m2pro-32gb
+  (backend           'apple-metal)
+  (silicon-target    'apple8-m2pro)
+  (unified-ram-mib   32768)
+  (ssm-pool-mib      4096)
+  (ssm-ring-max-mib  512)
+  (tier3-disk-mib    8192)
+  (kernel-profile    'apple8-m2pro-q2t))
+
+(define-hardware-profile cuda-sm89-rtx4090-24gb
+  (backend           'cuda)
+  (silicon-target    'cuda-sm89)
+  (vram-mib          24576)
+  (ssm-pool-mib      3072)
+  (ssm-ring-max-mib  512)
+  (tier3-disk-mib    16384)
+  (kernel-profile    'cuda-sm89-q2t-plus-providers))
+#+end_src
+
+Switching deployment from =Qwen3.5-27B on M2 Pro 32 GiB= to =Qwen3.5-27B on
+RTX 4090 24 GiB= or =DeepSeek-MLA-MoE on M4 Max 128 GiB= becomes a *pure
+profile selection*, with zero edits to =server/*.ss= or =csrc/*=.
+
+*** 3.4 First-Class Open POO Interface for Machine Dynamic Extension & Agent Self-Tuning
+
+Kontinuum's Gerbil-POO object system (=:clan/poo/object= + C4 linearization)
+is not merely human syntactic sugar --- it is the *primary leverage point for
+autonomous machine modification, online hardware calibration, and safe
+self-tuning*. To make every Profile safely inspectable, derivable, and
+extensible by automated optimizers or agents without touching C or Scheme
+source files, the Yuanxu =Profiles= / =Models= / =Kernel= Interfaces expose a
+uniform 6-operation *Self-Tuning Prototype Protocol* (strictly zero =Any=/:t
+types, =export-impl-slots= clean, Band-5 monotonic floor enforced):
+
+1. *=profile-slot-schema=*: Machine-introspectable metadata for every tunable
+   slot =(slot-name, type, domain/bounds, unit, combiner: exclusive|meet,
+   hot-swappable?, description)= so an automated tuner discovers valid search
+   spaces dynamically rather than hardcoding knob lists.
+2. *=poo-derive-profile base-proto patch-alist=*: Constructs a *new immutable*
+   derived POO prototype via C4 inheritance (zero in-place mutation of live
+   prototypes!), applying a machine-proposed parameter patch (e.g.,
+   ='((spec-window . 4) (ssm-ring-max-mib . 512) (kv-dtype . q8_0))=) or a new
+   kernel dispatch rule.
+3. *=poo-compose-profile-bundle model-p hw-p kernel-p serving-p floor-p=*:
+   Composes all orthogonal POO prototypes under the Band-5 monotonic governance
+   floor (monotonic =or= on =require-poo-contract?= / =require-audit-0ulp?= /
+   =require-formal-proof?= --- a self-tuning patch can tighten safety, NEVER
+   weaken it).
+4. *=poo-explain-profile bundle=*: Returns structured provenance & computed
+   resource budgets (effective slot values, C4 source prototype per slot,
+   derived =ssm-ring-max-rows=, =spine-slot-cap=, SRAM headroom, and Band-5
+   clamps applied).
+5. *=poo-validate-profile-bundle bundle=*: Fail-closed static gate verifying
+   weight-role completeness, SRAM ceiling, =Audit0ULP= custody, and SSM memory
+   conservation *before* lowering to C.
+6. *=poo-lower-profile-bundle bundle=* & *=sexpr<->profile=*: Lowers any
+   composed or machine-derived POO prototype into the POO-lowered AOT
+   =compiled-runtime-profile= + flat FNV-64-signed =kont_profile_bundle_t= for
+   atomic ticket-pinned hot-swap (with instant O(1) rollback to the previous
+   bundle generation if latency/acceptance telemetry regresses).
+
+** 4. Model-Blind C11 Substrate & Single Stable Profile Bundle ABI
+
+All three Scheme Profile DSLs lower into ONE immutable, FNV-64-signed,
+reference-counted C11 bundle (=kont_profile_bundle_t=) installed atomically via
+direct Gambit =c-lambda= (reusing the existing ticket-pinned RCU/atomic-swap
+discipline of =kont_exec_plan_t=):
+
+| Sub-Table in =kont_profile_bundle_t= | Flat Wire Format | C11 Consumer (Model-Blind) |
+|--------------------------------------+------------------+----------------------------|
+| =kont_weight_binding_table_t= | Array of =(role_id, gguf_pat, st_pat, flags, transform_id, layer_filter)= + FNV-64 | *1* generic GGUF loader + *1* generic Safetensors loader + closed table of 9 pure layout transforms. |
+| =kont_plan_program_t= (existing =kont_plan_bytecode.h=) | Flat =kont_plan_op_t[]= (4 x =uint32_t=/op, up to 4096 ops) + =weight_role_id= + =variant_flags= + FNV-64 | *1* unified Plan Bytecode VM per backend (=cpu_plan_vm.c=, =metal_plan_vm.m=, =cuda_plan_vm.cuh=). |
+| =kont_kernel_dispatch_table_t= | Ordered array of =(op, dtype, regime, min_B, max_B, min_N, max_N, min_K, sram_bytes, audit_0ulp_ok, kernel_slot_id)= + FNV-64 | Single =kont_kernel_dispatch_select()= invoked by every backend Plan VM op handler. |
+| =kont_runtime_policy_t= | Fixed 64-byte struct =(ssm_ring_max_rows, spine_slot_cap, kv_dtype, ssm_dtype, spec_window, flags)= + FNV-64 | Arena / SSM pool / speculative ring allocator (eliminates C-side heuristic defaults). |
+
+**Bundle Integrity & Atomic Hot-Swap Contract**:
+1. C11 recomputes =bundle_digest_fnv64= over all 4 constituent table digests
+   and fails closed (=NULL= / =rc == 0=) on any digest mismatch, unknown
+   opcode/transform/role, SRAM overflow, or =Audit0ULP= rule downgrade.
+2. Every active inference wave pins a refcounted ticket on the active bundle;
+   online kernel promotion or regime repair installs a new generation atomically
+   and retires the old bundle *only* when =in_flight_tickets == 0= (zero UAF).
+
+** 5. Synchronized Formal Assurance Contracts
+
+This charter is paired with machine-checked formal models verified directly via
+=lean= and =quint=:
+
+1. *SysML v2 Charter* ([[file:../../../project.sysml][project.sysml]]):
+   Adds binding invariant =REQ-PROFILE-DRIVEN-MODULAR-FRAMEWORK= establishing
+   that model onboarding, kernel specialization/dispatch rules, and runtime
+   memory/serving policies MUST be driven by lowered Scheme Profile Bundles
+   with zero hardcoded model-family dispatch in C and strict Band-5 monotonic
+   assurance governance.
+2. *Unbounded Lean 4 Proofs*
+   ([[file:../../../dev/proofs/lean/ProfileDrivenModelKernelFramework.lean][ProfileDrivenModelKernelFramework.lean]],
+   6 theorems, zero imports, =-DwarningAsError=true=):
+   - =model_profile_loading_family_name_invariant=: Loader binding tables,
+     state layouts, and forward Plan Bytecode are 100% invariant to =archName=
+     and =modelName= strings.
+   - =kernel_profile_dispatch_audit_custody=: Under =Audit0ULP=, rule selection
+     over any ordered dispatch table ALWAYS returns a rule with
+     =audit0UlpOk = true= and =sramBytes <= maxTargetSram=.
+   - =kernel_profile_algebraic_cardinality=: 4-axis composition covers
+     $|D| \cdot |A| \cdot |E| \cdot |T|$ kernels from $|D| + |A| + |E| + |T|$
+     descriptors while preserving SRAM and =Audit0ULP= custody bounds.
+   - =runtime_profile_memory_budget_bounded=: Derived =ssmRingMaxRows= and
+     =spineSlotCap= strictly obey =ssmRingMaxRows * ssmSlotBytes <= ssmRingBudgetBytes=
+     and total SSM pool conservation (preventing 27B OOM spikes).
+   - =profile_composition_monotonic_governance_floor=: Band-5 monotonic meet
+     never downgrades =requireAudit0Ulp= or =requirePooContract=.
+   - =compiled_profile_bundle_digest_tamper_evidence=: Tampering with any
+     sub-table invalidates bundle admission fail-closed.
+3. *Quint Protocol Model & 7 Adversarial Fault-Injection Mutants*
+   ([[file:../../../dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework.qnt][profile_driven_model_kernel_framework.qnt]],
+   [[file:../../../dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework_adversarial.qnt][adversarial suite]],
+   PureCAS FunFlow Proof Unit):
+   - Verifies end-to-end profile registration, binding-completeness check
+     (every Plan Bytecode weight role exists in the compiled weight binding
+     table), kernel SRAM/0-ULP qualification, governance floor enforcement,
+     memory-budget conservation, digest admission, and ticket-pinned atomic
+     hot-swap.
+   - Rejects all 7 negative mutants (=M1_AuditDowngradeRule=,
+     =M2_SramOverflowKernel=, =M3_GovernanceFloorWeakening=,
+     =M4_SsmRingBudgetOverflow=, =M5_UnboundWeightRole=,
+     =M6_DigestTamperInstall=, =M7_HotSwapInFlightUaf=).
+4. *Planned CBMC C11 Harness (Paired with Priority P1/P2 C Implementation)*:
+   =dev/proofs/cbmc/profile-bundle-dispatch-c11/harness.c= verifying C11
+   bounds, integer-overflow-free SSM ring budget division, fail-closed
+   =kont_kernel_dispatch_select=, and FNV-64 digest verification with negative
+   mutants.
+
+** 6. Prioritized Incremental Migration Roadmap (Zero Big-Bang)
+
+Each priority increment is independently shippable, passes all True-SMP server
+unit suites and live E2E tests, preserves bit-exact =memcmp == 0= parity
+against existing paths, and strictly reduces native boilerplate:
+
+| Priority | Deliverable & Scope | Native LOC Delta & Concrete Payoff | Sibling Conflict Risk |
+|----------+---------------------+------------------------------------+-----------------------|
+| *P0* | *Unified Runtime & Hardware Profile Compiler* (=profiles/runtime-profile.ss=, =server/runtime-profile.ss=, reference profiles for =qwen35-27b-ptq1=, =qwen25-3b-gqa=, =deepseek-mla-moe= x =apple8-m2pro-32gb= / =cuda-sm89-24gb=) | Zero C edits; eliminates scattered =getenv= & =(decoupled-ssm?)= policy branches across 7 =server/*.ss= files; locks 27B memory budgets & Band-5 governance floor in one place. | *0%* (pure new =profiles/= + =server/= consolidation) |
+| *P1* | *Scheme Kernel Dispatch Policy Table* (=kont_kernel_dispatch_table_t= + =kont_kernel_dispatch_select()= + CBMC harness) & =q2t=/=tglut-bm8=/=fused-swiglu= axes in =tile-algebra.ss= / =poo-tile-prototypes.ss= | Eliminates hardcoded =B/N= dispatch ladders in =metal_q2t.m=, =metal_quant_dispatch.m=, =cuda_q2t_fast.cuh=; tuning 27B kernels becomes editing a 10-line Scheme Kernel Profile. | *0%* (wait/rebase cleanly on sibling =msl-staging.ss= merge before touching =kernel/tile-pipeline/=) |
+| *P2* | *Declarative Model Profile DSL & Unified Table-Driven Loader* (=models/profile/=, =kont_weight_binding_table_t=, unified =safetensors_profile_loader.c= + =gguf_profile_loader.c=) | Retires ~4,500+ duplicated LOC across 6 =safetensors_*.c= files + =gguf_qwen35.h= (verified =old == profile memcmp == 0= across all 12 dtypes & 4 model families). | *0%* (no sibling touches =csrc/formats/= or =models/=) |
+| *P3* | *Unified Plan Bytecode VM per Backend* (extend =kont_plan_op_t= with =weight_role_id= + =variant_flags=; converge CPU, Metal, CUDA forward loops onto one VM) | Retires ~3,500+ LOC across 4 parallel forward loops (=metal_exec=, =metal_mla_moe=, =metal_hybrid_ssm=, =metal_looped_depth= & CPU peers); adding a new model requires *0 lines of C*. | *Low* (coordinate =metal_looped_depth.m= after sibling merges) |
+| *P4* | *Cross-Backend S-Expr Kernel Emission (MSL + CUDA C++) & Layer-4 Provider Profiles* (extend =compiler/abi/c-ast.ss= target emitter) | Single S-expr Kernel Profile emits both Apple Metal MSL and NVIDIA CUDA kernels while routing =FastCommodity= dense GEMM/attention to vendor Layer-4 providers (=cuBLASLt=/=FlashInfer=). | *0%* |
+
+**Expected Structural Impact Upon Completion (P0--P4)**:
+- *Cost to onboard a new frontier LLM family*: drops from *~1,500--3,000 LOC across 10--15 C/Metal/Scheme files* to *1 declarative ~40-line Scheme Model Profile*.
+- *Cost to retune 27B for a new GPU / RAM tier*: drops from *editing C/Metal/CUDA shaders + 7 server files* to *composing 1 Hardware + Kernel Profile*.
+- *Net C/Obj-C reduction*: *~8,000--12,000 LOC* retired while keeping every AOT hot path POO-lowered AOT, zero-GC, and bit-exact 0-ULP verified.

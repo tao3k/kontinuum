@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Hybrid SSM: Column-Tiled SIMD CPU Engine, Metal Lineage-Clustered Shared-Prefix Flash-GQA, SRFI-226 Pre-Tail Rollback & Core Modularization
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Hybrid SSM: Column-Tiled SIMD CPU Engine, Metal Lineage-Clustered Shared-Prefix Flash-GQA, SRFI-226 Pre-Tail Rollback & Core Modularization :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-hybrid-ssm-simd-lineage-and-rollback
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Scope & Status
+
+Implemented and formally verified under feature namespace
+=Kontinuum.HybridSsm.SimdLineageRollback= (Lean 4 module
+[[file:../../../dev/proofs/lean/HybridSsmSimdLineageAndRollback.lean][HybridSsmSimdLineageAndRollback.lean]]) and Quint protocol module
+[[file:../../../dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt][hybrid_ssm_simd_lineage_rollback.qnt]] (7 invariants, 7 adversarial negative-control mutants).
+
+** Architectural Findings
+
+A repository-wide soundness, throughput, and modularity audit of Hybrid Gated
+DeltaNet SSM (=KONT_STATE_SSM_SNAPSHOT=) and core runtime modules identified
+four interlocking gaps:
+
+1. *Live SRFI-226 Clause-1 Rollback Soundness Defect (=server/scheduler-core.ss=)*:
+   Initial checkpoint capture (=ckpt-step == 0=) previously executed /after/
+   =first-step?= had already evaluated token =pos = plen - 1= on =r.seq=. While
+   =PAGED_KV= / =MLA_LATENT= overwrite slot =(plen - 1) % tpb= idempotently on
+   rollback, =KONT_STATE_SSM_SNAPSHOT= had already mutated
+   =block_ids[(plen - 1) / tpb]= from =(conv_{plen-2}, S_{plen-2})= to
+   =(conv_{plen-1}, S_{plen-1})=. Under ='keep= rollback, restoring =r.ckpt-seq=
+   and re-executing =pos = plen - 1= with the repair bitset *double-applied
+   =pvec[plen - 1]=* to the Conv1d ring and DeltaNet matrix whenever
+   =(plen - 1) % tpb != 0=.
+2. *Single-Threaded Heap-Churning CPU Hybrid SSM Engine (=csrc/core/hybrid_ssm.c=)*:
+   Every call to =kont_cpu_hybrid_ssm_batch_exec= allocated and freed 13 heap
+   buffers via =calloc=/=free=, ran =run_deltanet_layer_chains= single-threaded
+   with strided =Sh[i * d_v + j]= inner-loop accesses, and executed hybrid GQA
+   attention serially.
+3. *Missing Lineage-Clustered Shared-Prefix Flash-GQA on Metal Hybrid SSM (=csrc/backends/metal/metal_hybrid_ssm.m=)*:
+   On 3:1 Hybrid DeltaNet+GQA models, the full-attention GQA layers dominate KV
+   DRAM bandwidth during shared-prefix multi-agent swarms and =n > 1= COW
+   fan-out. =metal_hybrid_ssm.m= fell back to =Split-8= Flash-GQA because
+   =kont_metal_encode_lineage_gqa= hardcoded =slab_buf offset:0= instead of
+   binding each GQA layer's 64B-aligned =layer_slab_offsets[l]=.
+4. *Core Source File Modularity Pressure (=1,000=-Line Ceiling)*:
+   =csrc/ffi-engine.ss= (=995= lines), =csrc/backends/cuda/cuda_exec.cuh=
+   (=994= lines), and =csrc/core/hybrid_ssm.c= (=879= lines) approached the
+   strict =< 1,000=-line modularity ceiling.
+
+** Adversarial Self-Reflection & Falsified Naive Designs
+
+| # | Naive Design | Falsification | Adopted Architecture |
+|---+--------------+---------------+----------------------|
+| 1 | Horizontal SIMD reduction along =i in [0..d_k)= | Alters FP32 addition associativity across NEON/AVX2/Scalar, breaking =0-ULP memcmp == 0= | Column-tiled =j= SIMD (4-wide NEON =vfmaq_f32= / 8-wide AVX2 =_mm256_fmadd_ps= / scalar =fmaf=) preserving exact sequential =i= FMA order per lane |
+| 2 | Per-batch =calloc=/=free= of worker scratch | 13+ malloc/free locks & page faults per wave; wastes host RAM on Metal/CUDA | Lazy =kont_hybrid_ssm_cpu_scratch_t= on =kont_batch_ctx_t= (=0 B= on Metal/CUDA & non-SSM; monotonic reuse) |
+| 3 | Capture =ckpt-step == 0= after =first-step?= | Double-applies =pvec[plen - 1]= to =(conv, S)= on ='keep= rollback (proven counterexample) | Capture =ckpt-step == 0= *before* =first-step?= stages =pos = plen - 1=; COW-split preserves immutable =(conv_{plen-2}, S_{plen-2})= with zero extra forward pass |
+| 4 | Call =kont_metal_encode_lineage_gqa= unchanged (=offset:0=) on Hybrid SSM | Reads Layer 0's SSM state bytes instead of GQA layer =l='s KV slots | Generalize =kont_metal_encode_lineage_gqa_at(..., NSUInteger slab_offset)= binding =slab_buf offset:layer_off= with =rp.layer = 0= (zero new shaders/PSOs) |
+| 5 | Keep growing 995L/879L monoliths | Breaches =< 1,000=-line ceiling & slows incremental builds | Extract =csrc/ffi-verify.ss= and =csrc/core/hybrid_ssm_cpu.c= cleanly |
+
+** Subsystem Design
+
+*** 1. SRFI-226 Pre-Tail Initial Checkpoint Capture (=server/scheduler-core.ss=)
+- Capture initial =ckpt-step == 0= clause checkpoint inside =stage-decode!=
+  *before* =first-step?= pushes =pos = plen - 1= onto =s.bctx=.
+- Subsequent execution triggers =kont_seq_ensure_writable_block=, COW-splitting
+  the tail slab so =r.ckpt-seq= immutably holds exact pre-=plen-1= state across
+  arbitrary repeated rollbacks (='keep == 'replay == cold_masked_oracle=, exact
+  =logits_chain_fnv64=).
+
+*** 2. Metal Hybrid SSM Lineage-Clustered Shared-Prefix Flash-GQA
+- Add =kont_metal_encode_lineage_gqa_at(..., NSUInteger slab_offset)= in
+  [[file:../../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]]
+  and declare it in [[file:../../../csrc/backends/metal/metal_internal.h][metal_internal.h]].
+- Build =kont_lineage_plan_t= once per Hybrid SSM batch in
+  [[file:../../../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]]
+  and dispatch =lineage_cow4=/=lineage_cow8= on every GQA layer at
+  =offset:layer_off= with =rp.layer = 0=, updating =lineage_gqa_batches=,
+  =lineage_shared_slabs_saved=, and =lineage_kv_bytes_saved=.
+
+*** 3. True-SMP 8-Thread Vectorized Zero-Churn CPU Hybrid SSM (=csrc/core/hybrid_ssm_cpu.c=)
+- Export =kont_cpu_pool_parallel_for_tasks= from
+  [[file:../../../csrc/backends/cpu/cpu_simd_q4.h][cpu_simd_q4.h]] via
+  [[file:../../../csrc/core/kont_internal.h][kont_internal.h]] (reusing the
+  single persistent 8-thread POSIX pool).
+- Attach lazy =kont_hybrid_ssm_cpu_scratch_t *ssm_cpu_scratch= to
+  =kont_batch_ctx_t= (=0 B= on Metal/CUDA/non-SSM; freed in
+  =kont_batch_ctx_destroy=).
+- Execute causal conv1d, column-tiled NEON/AVX2/FMA DeltaNet recurrence across
+  all =n_chains * n_h= independent =(chain, head)= tasks, and GQA attention
+  across all =B * n_heads= tasks on the persistent 8-thread pool with literal
+  =memcmp == 0= invariance across =1-thread == 8-thread= and
+  =NEON/AVX2 == C11 scalar=.
+
+*** 4. Core Modularization Splits
+- =csrc/ffi-engine.ss= (=842L=) + =csrc/ffi-verify.ss= (=226L=), re-exported
+  transparently via =csrc/ffi.ss= (=22L=).
+- =csrc/core/hybrid_ssm.c= (=383L=) + =csrc/core/hybrid_ssm_cpu.c= (=844L=).
+
+** Formal Verification Traceability
+
+*** Lean 4 Module (=Kontinuum.HybridSsm.SimdLineageRollback=)
+- =simd_column_tiled_deltanet_exact_scalar_equivalence= -> [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]]
+- =hybrid_lineage_gqa_layer_offset_address_equivalence= -> [[file:../../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]]
+- =continuation_pre_tail_initial_checkpoint_ssm_rollback_exact= -> [[file:../../../server/scheduler-core.ss][scheduler-core.ss]], [[file:../../../server/rollback-engine.ss][rollback-engine.ss]]
+- =lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds= -> [[file:../../../csrc/core/model.c][model.c]], [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]]
+
+*** Quint Module (=hybrid_ssm_simd_lineage_rollback=)
+- 7 invariants (=invAll=): =invContinuationPreTailExact=,
+  =invSimdLaneOrderMatchesScalar=, =invParallelHeadDisjointNoRace=,
+  =invLineageLayerOffsetExact=, =invLineageSharedBlocksHomogeneous=,
+  =invLazyScratchZeroOnGpu=, =invZeroLeakOnDrain=.
+- 7 negative-control mutants falsified under =quint test=; 2,000 traces / 0
+  violations under =quint run=.
+
+** Empirical Silicon Verification (Apple M2 Pro)
+
+Measured via strictly interleaved 10-trial (=A-B-B-A-A-B-B-A-A-B=, 5A / 5B)
+benchmarks using =kont_bench_hybrid_ssm_simd_lineage_ms= (=Q8_0= KV, 4L =SSSA=,
+0-ULP =memcmp == 0= verified by =kont_verify_hybrid_ssm_simd_lineage_0ulp=):
+
+- *CPU Hybrid SSM (=H=512, 8 GQA d=64, 8 SSM 64x64, work_ops >= 786,432= SMP threshold)*:
+  - =B=1, ctx=256= (inline column-tiled NEON, zero pthread wakeup): =33.04 -> 29.67 ms= (*1.11x*, =484.3 -> 539.3 tok/s=)
+  - =B=4, ctx=256= (P-core SMP + NEON): =63.54 -> 48.82 ms= (*1.30x*, =755.4 -> 983.3 tok/s=)
+  - =B=16, ctx=512= (8-thread SMP + NEON): =160.41 -> 80.05 ms= (*2.00x*, =798.0 -> 1,598.9 tok/s=)
+- *Apple M2 Pro Metal Hybrid SSM Shared-Prefix Lineage-GQA (=H=1024, 8 GQA d=128 / 2 KV, interleaved multi-repo swarms)*:
+  - =B=4, 1 repo, ctx=1024=: =40.30 -> 39.91 ms= (*1.01x*, =2,304= KV slabs saved)
+  - =B=8, 2 interleaved repos, ctx=2048=: =56.30 -> 53.37 ms= (*1.05x* full 4L end-to-end, non-overlapping trials, =9,216= KV slabs saved)
+  - =B=16, 4 interleaved repos, ctx=4096=: =53.58 -> 46.09 ms= (*1.16x* full 4L end-to-end, =2,986.0 -> 3,471.3 tok/s=, non-overlapping trials, =30,720= KV slabs saved)
+- *Live SRFI-226 Clause-1 Rollback E2E (=t/integration/http/sealed-hybrid-ssm-e2e-test.ss=)*:
+  - All 7 live =kontinuum-serve= launches (GGUF, Split-QKV Safetensors, Tier-3
+    Disk warm-boot, =[64,64]= block-scaled FP8 across CPU and Metal) pass
+    ='keep == 'replay= bit-exact completion text and raw FP32
+    =logits_chain_fnv64= (=repairs_executed >= 1=, =checkpoint_step == 0=,
+    =accepted == #t=, =active_requests == 0=).
+
+See [[file:../../../benchmarks/README.org][benchmarks/README.org]] for the complete benchmark ledger.

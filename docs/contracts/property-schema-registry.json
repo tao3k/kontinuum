@@ -1,0 +1,68 @@
+{
+  "contracts": [
+    {
+      "id": "kontinuum.sdd.adr.v1",
+      "aliases": ["kont-adr"],
+      "allowUnknownProperties": false,
+      "fields": [
+        { "key": "ID", "required": true, "valueRule": { "kind": "prefix", "value": "kont-adr-" } },
+        { "key": "ARTIFACT_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["adr"] } },
+        { "key": "PROPERTY_SCHEMA", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.sdd.adr.v1"] } },
+        { "key": "CONTRACT_REF", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.adr.v1", "kontinuum.adr-strict.v1"] } },
+        { "key": "SDD_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["decision"] } },
+        { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
+        { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
+        { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+      ]
+    },
+    {
+      "id": "kontinuum.sdd.rfc.v1",
+      "aliases": ["kont-rfc"],
+      "allowUnknownProperties": false,
+      "fields": [
+        { "key": "ID", "required": true, "valueRule": { "kind": "prefix", "value": "kont-rfc-" } },
+        { "key": "ARTIFACT_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["rfc"] } },
+        { "key": "PROPERTY_SCHEMA", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.sdd.rfc.v1"] } },
+        { "key": "CONTRACT_REF", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.rfc.v1"] } },
+        { "key": "SDD_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["capability"] } },
+        { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
+        { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
+        { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+      ]
+    },
+    {
+      "id": "kontinuum.sdd.architecture.v1",
+      "aliases": ["kont-arch"],
+      "allowUnknownProperties": false,
+      "fields": [
+        { "key": "ID", "required": true, "valueRule": { "kind": "prefix", "value": "kont-arch-" } },
+        { "key": "ARTIFACT_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["architecture"] } },
+        { "key": "PROPERTY_SCHEMA", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.sdd.architecture.v1"] } },
+        { "key": "CONTRACT_REF", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.arch-spec.v1"] } },
+        { "key": "SDD_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["view", "capability", "audit", "system"] } },
+        { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
+        { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
+        { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+      ]
+    },
+    {
+      "id": "kontinuum.sdd.design.v1",
+      "aliases": ["kont-design"],
+      "allowUnknownProperties": false,
+      "fields": [
+        { "key": "ID", "required": true, "valueRule": { "kind": "prefix", "value": "kont-design-" } },
+        { "key": "ARTIFACT_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["design"] } },
+        { "key": "PROPERTY_SCHEMA", "required": true, "valueRule": { "kind": "oneOf", "values": ["kontinuum.sdd.design.v1"] } },
+        { "key": "CONTRACT_REF", "required": false, "valueRule": { "kind": "oneOf", "values": ["kontinuum.design-spec.v1"] } },
+        { "key": "SDD_KIND", "required": true, "valueRule": { "kind": "oneOf", "values": ["design"] } },
+        { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
+        { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
+        { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
+        { "key": "SYSML_PACKAGE", "required": true, "valueRule": "nonEmpty" }
+      ]
+    }
+  ]
+}

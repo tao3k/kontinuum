@@ -1,0 +1,255 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Maintaining the evidence that a Profile cannot change an execution path
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Maintaining the evidence that a Profile cannot change an execution path :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-profile-witness-maintenance
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** The service question
+
+A tool result edits a Marlin Org element while an existing stream is in
+speculative decode. The [[file:profile-evidence-search.org][multi-Profile search]] can skip most service
+observations if it already knows which candidate could affect the stream.
+Reconstructing that proof for every edit can consume the entire saving.
+This study asks which facts the engine must continue to watch, how much
+their maintenance costs, and when a different proof can take over.
+
+Kontinuum's live C4 analysis propagates invalidation along dependency and
+supersession edges, derives cycle membership, and gates eligibility with
+stratified negation. Its bounded memo builds a canonical key by visiting
+the node table and sorting structural inputs before lookup. This supplies
+an existing baseline for an exact analysis. The proposed watch set owns
+one narrower conclusion about an execution effect. The speculative VM
+really reads the prefill setting when sizing subwaves, so its access
+belongs in any claim that a prefill Profile cannot affect this stream.
+[[file:../../compiler/c4-graph-kv/ascent-live.ss::(def (%build-ascent-canonical-edb-key][Canonical analysis key]] ·
+[[file:../../compiler/c4-graph-kv/ascent-live.ss::(rule (invalidated ?n)][Live invalidation rules]] ·
+[[file:../../server/continuation-vm-spec.ss::(def (vm-exec-spec-subwaves!][Speculative subwave consumer]]
+
+A concrete failure mode appears in Salsa issue 1350. Its reporter describes
+a nested cycle in which a finalized participant lacks the transitive read of
+a conditional input. Updating that input can leave a stale memo. Salsa's
+documented red-green algorithm already supports equal-result reuse and
+durability-based shortcuts. Comparisons must credit equivalent shortcuts,
+complete dependency tracking and cached aggregates on either side.
+[[https://github.com/salsa-rs/salsa/issues/1350][Reported conditional-input case]] ·
+[[https://github.com/salsa-rs/salsa/blob/master/book/src/reference/algorithm.md][Salsa validation algorithm]]
+
+** Model-generated proofs and independently checked prices
+
+The proposer can return a short list of guard identities, a partition of
+the effect graph, and a family of potential effect paths. A guard is a
+governed proposition about an actual input or effect. For example, the
+complete result of a GQL query can certify that a scoped set of consumers
+is empty. Its evidence must cover insertions into the range. A list of
+the rows previously returned is insufficient. POO fixes the design,
+candidate menu, C4 bindings and observation meanings. ASCENT checks the
+proposal against the authoritative graph. Gerbil owns registration and
+delivery to the waiting continuations.
+
+For any admitted set of worlds, watching a set of fields is sufficient
+for a conclusion exactly when every world contradicting that conclusion
+differs from the original world on at least one watched field. This
+characterization permits negative results, aliases and correlated worlds.
+For a complete graph of possible effect paths, an especially cheap proof
+uses currently blocked guards. At least one registered guard on every
+source-to-sink path must be blocked. In the independent Boolean model
+this is necessary as well as sufficient. Open every unwatched guard to
+obtain a counterexample to a proposed set that misses a path. Correlated
+guards can admit cheaper semantic proofs. A real path in the may-effect
+graph revokes this exclusion proof and sends the candidate back to service
+comparison. Proving that the challenger actually wins takes service evidence.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem distinguishes_all_rivals][General witness criterion]] ·
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem forced_blockage][Exact independent-guard case]] ·
+[[file:../../dev/proofs/lean/ProfileEvidenceSearch.lean::theorem certified_pair][Consumer of the exclusion result]]
+
+The checker can verify path coverage without listing every path. The
+proposer marks a source side containing the changed field and excluding
+every protected sink. Inspect its outgoing boundary. Each crossing edge
+must bear a watched, blocked guard. Every directed walk leaving the side
+crosses this boundary, including walks through cycles. A linear pass over
+a materialized graph can check the initial partition. Completeness of
+effect lowering, new membership, negative predicates, time and resource
+interference remains an obligation of the compiler and source publishers.
+Missing coverage takes the existing full-evaluation path.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem boundary_hits_walks][Walk proof]] ·
+[[file:../../dev/sysml/compiler/ascent-scheduler/clause-impact.sysml::calc def CertifiesUnchangedObservations][Existing coverage contract]]
+
+To certify the minimum additive observation price, the model can also
+supply actual paths with nonnegative integer weights. For each eligible
+guard, sum the weights of the paths using it, counting that identity once
+per path. The sum must fit the guard's price. Any admissible blocking set
+hits every packed path, so the total packed weight lower-bounds its price.
+When a valid proposed set costs exactly that much, it is optimal. The
+checker validates actual path membership and all eligible capacities.
+A price change preserves an existing safety proof but can end its
+optimality. A deleted edge can preserve blockage while destroying a path
+in the lower-bound certificate. Recheck the two claims separately.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem certified_minimum][Primal and dual acceptance]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt::run witnessPackingTest][Overloaded and fabricated paths]]
+
+Distinct, independently priced edges admit the classical minimum-cut
+interpretation with suitable capacities for unselectable edges. A shared
+guard can label multiple edges and be billed once. Paying for each edge
+then overstates the price. With possible path label sets {a,b}, {a,c},
+{b,c} at unit price, two labels suffice and one is impossible. Every pair
+of paths overlaps, so an integer path packing reaches only one unit. An
+untight lower bound leaves optimality open. Usability of a sound watch
+set survives that failure.
+[[https://www.cs.yale.edu/homes/lans/readings/routing/ford-max_flow-1956.pdf][Ford and Fulkerson]] ·
+[[https://pages.cs.wisc.edu/~jyc/papers/label-cut.pdf][Minimum label cut]]
+
+** What is read after an update
+
+Take 64 possible producer guards L and two downstream guards R, with a
+possible route through every left/right pair. Initially all are blocked.
+Every sufficient guard cut contains all L or all R. Either full side is
+enough, so the minimum additive price is the cheaper side. At one unit
+per L and eight per R, watch both R for 16 units. If each R costs 40,
+watch all L for 64. Picking the fewest fields would cost 80 in that case.
+
+An edit that opens L17 is harmless while both R guards remain blocked.
+If R0 subsequently opens, one may keep R1 and ask what can pass through
+R0. Keeping a validated subset removes exactly the paths hit by it. A
+repair covers the remaining paths. With no other observations, every
+left guard must now be certified blocked to retain the same conclusion.
+One unseen L suffices to distinguish two completions that agree on the
+remaining right guard and on every inspected left guard. If L17 stayed
+open, this route prevents reauthorization. If it closed before R0 opened,
+a current left-side certificate can replace the right-side one. An
+already-maintained, authorized aggregate stating that all L are blocked
+can discharge the check in one read. Its maintenance belongs in the bill.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem pair_minimum][Weighted minimum]] ·
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem repair_residual][Exact residual obligation]] ·
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem surviving_left_required][Necessary left evidence]]
+
+| Change in the authoritative interval | Required owner work |
+|--------------------------------------+---------------------|
+| Only unwatched guard values change | Advance the index watermark. The retained proof needs no re-evaluation if the design, effect meanings and complete boundary survive. |
+| A watched guard opens | Mark its registered certificates dirty. Resolve current observations or search the residual for another support before delivery. |
+| A new graph edge is published | Select the certificates in the source vertex's side posting, excluding the destination vertex's side posting and the guard's watch posting. Those selected partitions have an uncovered crossing. |
+| An edge disappears | The cached separating partition stays sound for the absence claim. Check whether a quoted optimality witness used the removed edge. |
+| Rule semantics, grants or design changes | Requalify the scope and authorization. Same field spelling, payload or old query result cannot renew the proof. |
+| Owner sees a gap or conflicting update | Refuse delivery from the stale index. Read a complete authoritative interval or rebuild against an immutable current snapshot. |
+
+The new-edge selector matters even when all watched values are unchanged.
+A GQL insertion or an added VM consumer can introduce a previously unseen
+guard. Looking up only that guard's old subscriptions would miss the new
+path. The two vertex postings and the guard posting compute precisely which
+stored partitions the insertion violates. Uncovered edges can trigger a
+conservative repair even if the complete graph is still blocked elsewhere.
+Prices include lookup and set-difference work, distinct dirty IDs, and side
+index maintenance. A popular source-side vertex can still cost linear work.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem topology_delta][Incremental partition proof]] ·
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem boundary_index][Reverse-index identity]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt::run witnessBoundaryIndexTest][Indexed selector versus full scan]]
+
+** Which owner can reuse the proof
+
+The source publishes the new immutable head with a retrievable complete
+change interval. Notifications are hints. The proposed Gerbil index owner
+applies contiguous authoritative records and keeps an applied-through
+watermark. Later messages cannot skip an interval. Use requires a matching
+head, registration generation, live comparison scope, current grant and a
+clean certificate. A repair evaluated at an earlier head loses publication
+authority even if the values later recur. Two valid proposals at the same
+head can race. Replacing the witness, advancing its registration generation,
+and rebinding both kinds of reverse postings form one owner transition.
+A late proposal cannot overwrite the winner. An actual provider issue must
+still check the trial identity at its own linearization point.
+
+This design reuses one structural exclusion conclusion. A new trial,
+changed numerical state, changed traffic manifest or changed timing law
+still needs the service evaluator's own evidence. The model does not grant
+physical KV access from a graph proof. The index may lag under sustained
+writes. Progress needs a retrievable log or full snapshot and a scheduled
+owner able to catch up, or a qualified direct snapshot validation path.
+The modeled journal keeps records. Its native retention and recovery costs
+remain deployment obligations.
+[[file:../../dev/sysml/clause/profile-witness-maintenance.sysml::calc def MayInstall][Owner handoff]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt::run witnessHandoffTest][Missing notice and reordered delivery]] ·
+[[file:profile-service-feedback.org][Trial and receipt authority]]
+
+** Why sharing changes the optimum
+
+Consider m distinct decisions on one governed Marlin Context. Decision i
+can use a private observation L(i) or the same public observation G. Each
+decision needs its own valid registration. Physical observation fees are
+charged once for each compatible guard identity in their union. Every
+assignment either pays for G or pays for every private guard. Both pure
+assignments are feasible, giving an exact optimum of min(price(G), sum of
+private prices) for physical observations. This remains true when allowing
+mixtures. Additional postings and deliveries have their own prices.
+
+For 64 decisions let a private observation cost 2, G cost 10, and one
+registration per decision cost 1. Optimizing each decision alone selects
+its private guard. Joint selection costs 74 instead of 192, including all
+64 registrations in both arms. Now let G open once while the private guards
+stay blocked, and charge 2 per decision for repair including its rebind.
+The shared strategy reaches 202 while private stays at 192. Sharing can
+reverse the answer in either direction. Grants, read projections, expiry
+and service semantics must allow one physical observation to serve all
+subscribers. Otherwise partition the consumers and price each group.
+Charge any shared production and individual delivery work equally.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem shared_guard_lower][Lower bound across mixed registrations]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt::run witnessSharedCostTest][Shared-cost and fan-out challenger]]
+
+A second, constructed maintenance trace compares against a full index
+that already maintains left-side state and coalesces changes per batch.
+Both start with classified inputs. The full index pays 66 guard postings,
+one unit for each of b distinct left updates and one for the right update.
+The selective index pays two guard postings, one right hit, 64 left reads,
+and 66 posting changes to rotate to the left side. With H additional
+certificate construction work and V differential vertex-index work, the
+selective budget wins exactly for b > 66 + H + V. For V = 3, two initial
+side postings and one removed on rotation, and H = 0, the first saving is
+at 70 billed left updates. If all 64 edits arrive in one coalesced batch,
+b is one. Cached guards, a prebuilt side index and a complete-index
+baseline with its own factorized early cutoff all change these fees.
+These fixtures give no estimate of GPU throughput or production edit rates.
+[[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean::theorem switch_threshold][Break-even condition]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt::run witnessBillTest][Threshold checks]]
+
+The [[file:profile-demand-repair.org][demand repair study]] follows the shared guard through an invalidation. It derives the price of serving only returning readers and the evidence needed to buy one repair for an entire cohort.
+
+** Research baseline and reproducibility
+
+Motik et al. investigate alternative derivations when maintaining Datalog
+materializations. DBSP derives incremental computations for expressive
+queries. Adapton defers recomputation until demanded. Those mechanisms can
+already reduce complete-index work. The extra question here is whether a
+cheaper proof of one observable scheduling conclusion can be maintained
+across authorized consumers, including the cost of replacing a failed proof.
+[[https://doi.org/10.1609/aaai.v29i1.9409][AAAI backward/forward maintenance]] ·
+[[https://doi.org/10.1007/s00778-025-00922-y][DBSP, VLDB Journal]] ·
+[[https://www.cs.tufts.edu/~jfoster/papers/pldi14.pdf][Adapton, PLDI]]
+
+The Quint oracle checks 128 combinations of topology and watch set against
+all compatible guard assignments. A separate check compares the two reverse
+indexes against a scan over certificates after re-registration. Bounded
+exploration covers interleavings through four transitions, including source
+publication, polling, repair and stale installation. The generic Lean proofs
+cover arbitrary guard and path counts under their stated assumptions. This
+is formal research. Native journal coverage, actual catalog completeness,
+maintenance prices and real protected-stream outcomes require separate evidence.
+
+The cold Lean and Quint suites passed. All eleven focused Quint cases
+passed and all fifteen targeted mutations failed their designated assertion.
+The strict SysML calculation returned true with zero errors. The existing
+tree-pruning module reported fourteen duplicate-import warnings.
+
+#+begin_src sh
+just verify-lean-suite ProfileWitnessMaintenance --no-cache
+just verify-quint-spec profile_witness_maintenance --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --profile-witness-maintenance
+sysml -strict -no-record-cache -validate -calc 'ProfileWitnessMaintenanceClause::Acceptance()' project.sysml dev/sysml
+#+end_src

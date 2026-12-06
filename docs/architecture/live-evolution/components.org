@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Live Evolution — Component Amplification & Scheme Runtime Architecture
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Live Evolution — Component Amplification & Scheme Runtime Architecture :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-live-evolution-components
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Engineering Amplification Map
+
+Rather than bolting a Python-style hot-reloader onto a static model loop, each
+core Kontinuum component carries a distinct, formally bounded responsibility in
+Live Evolution:
+
+*** 1. Graph-KV (Versioned Relational Custody & Zero-Flush Differential Eval)
+- *Current foundation*: [[file:../../adrs/adr-0007-graph-kv-and-graphar.org][ADR-0007]] models live device holds as
+  =submission leases root → root covers page=, with commuting and idempotent
+  per-ticket retirement and off-heap C11 atomic-refcounted COW slabs
+  ([[file:../../../csrc/core/arena.c][arena.c]]).
+- *Amplification for Live Evolution*:
+  1. Attach immutable =ProducerDigest= =(weightsId, prefixLayer, numericMode, kvLayout)=
+     to every =RootVersion= so safe prefix reuse is derived, never guessed.
+  2. Enable *Same-Prefix COW Differential Evaluation*: fork one read-only shared
+     prefix root into a certified 0-ULP baseline branch and an evaluated
+     candidate branch, eliminating cold prefill and sampling variance when
+     =marlin-agent-core= scores candidate kernels, packing policies, or grammars.
+  3. Preserve independent ticket drain: in-flight tickets retain their old
+     =RootVersion= and =ServicePlanKey= until retirement while new admissions
+     bind to the updated epoch.
+
+*** 2. POO (=gerbil-poo= + Gerbil v0.19 Dual-Layer Typed MOP)
+- *Current foundation*: [[file:../../adrs/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]] separates compile-time verified
+  =defstruct ... final: #t= hot-path records from open POO prototypes,
+  =KeyIndex= dependency tracking, and sealed =ObjectContract.= interfaces.
+- *Amplification for Live Evolution*:
+  1. *Cold/Control Boundary (POO)*: Publish immutable =EngineRevision= heads and
+     =KeyIndex= dependency tables across Graph IR, Parser, ASCENT policy, and
+     =marlin-agent-core= policy profiles. Unchanged planes satisfy
+     =clean_plane_preserved= without recomputation.
+  2. *Hot Path (v0.19 Typed Final Structs)*: Freeze each admitted revision into
+     a flat, immutable =EpochHandle= struct (=final: #t=, =using= dotted access,
+     static =:>= / ==>= contracts). Per-token decode pays pre-lowered AOT dispatch or
+     Datalog lookup tax.
+
+*** 3. ASCENT (=gerbil-ascent= Incremental Dependency Invalidation)
+- *Current foundation*: Semi-naive incremental Datalog sessions for kernel
+  admissibility ([[file:../../../compiler/extension-registry/objects.ss][extension-registry/objects.ss]]), KV/ETA scheduling, and
+  selective fact invalidation (=plan-semantics.ss=).
+- *Amplification for Live Evolution*:
+  1. *Minimal Dirty Cut*: Given a =CandidateEnvelope= from =marlin-agent-core=,
+     derive the exact successor-closed set of affected Graph IR nodes,
+     =RootVersion= prefixes, and paused =ClauseCut= checkpoints via
+     =Ascent.DependencyInvalidation.iterate_frame=.
+  2. *Cut Migration Certification*: Certify =cutMigratable= for paused branches
+     whose read-sets (=observed= keys, parser terminals, numeric contract) are
+     untouched across =epoch → epoch'=, instead of blindly aborting or blindly
+     splicing active continuations.
+
+*** 4. ASCENT Dusa (=Ascent.FiniteChoice= Ground Finite-Choice Logic Programming)
+- *Current foundation*: Ground finite-choice semantics (=Ascent.FiniteChoice=)
+  already integrated in =GraphKvDonorChoice.lean= for donor selection.
+- *Amplification for Live Evolution*:
+  Where standard Datalog derives deterministic facts (what *is* dirty or
+  admissible), *Dusa finite-choice* governs non-deterministic / policy-driven
+  *architectural choices* under hard safety constraints:
+  - Choosing among ={decline, liveReuseKv, liveRecomputeKv, quiescentReuseKv, isolatedEval}=;
+  - Choosing among multiple admissible kernel profiles / Metal PSOs / donor KV roots;
+  - Guaranteeing *every* reachable saturated choice model obeys:
+    1. Peer-B budget protection (=dusa_forbids_live_without_peer_budget=),
+    2. Graph-KV contamination exclusion (=dusa_forbids_contaminated_kv_reuse=),
+    3. Trust-domain isolation (=dusa_forbids_unverified_native_in_prod=),
+    4. Fail-closed collapse on hardware fault (=dusa_faulted_worker_fail_closed=),
+    5. Monotonic commitment (=dusa_epoch_decision_monotonic=).
+
+*** 5. Gambit-SMP (SRFI-230 + SRFI-226) → Gerbil Scheme Actor Concurrency Spine
+- *Current foundation*: True-SMP Gambit runtime with SRFI-230 atomic pair CAS
+  & memory orders, SRFI-226 lock-free one-shot/multi-shot delimited
+  continuations, Dekker seqCst cross-scheduler wake, and unified Gerbil
+  =:std/actor= / =:std/sync/nursery= ([[file:../../../runtime/concurrency/interface.ss][runtime/concurrency]]).
+- *End-to-End Handoff Spine*:
+  1. *SRFI-230 Atomic Pair Publication*: Store the live =(epochId, revisionDigest)=
+     head in an SRFI-230 atomic pair cell. Hot-path readers execute acquire /
+     speculative loads with zero locks; contested publishers perform zero heap
+     allocations on CAS mismatch (=epoch_cas_mismatch_zero_alloc=), while
+     winning publications are linearizable and SATB-shaded
+     (=epoch_cas_publish_linearizable=).
+  2. *Dekker Cross-Scheduler Wake*: Device completions and revision notices
+     across Gambit SMP processors never lose wakeups (=epoch_wake_never_lost=).
+  3. *SRFI-226 One-Shot + Gerbil Actor Turn*: Every branch actor owns its
+     continuation, parser cursor, Graph-KV handle, and =EpochGuard=. At a safe
+     point (=ClauseCut= / effect resumption), =actorEpochTurn= authenticates
+     =(actor, binding, epoch/migration, !workerBroken)= before consuming the
+     SRFI-226 one-shot cell linearly (=epoch_handoff_consumes_oneshot=).
+     Stale, skewed, promoted multi-shot, or post-fault replies are rejected
+     without mutating the live cell.
+
+** Scheme-Native Advantages (Why Gerbil/Gambit Unlocks What Python Cannot)
+
+1. *Hygienic Metaprogramming Across All Four Planes*:
+   One Scheme macro system compiles declarative tile pipelines
+   (=def-tile-pipeline=), POO contracts, ASCENT/Dusa rules, and =gerbil-parser=
+   grammars into uniform typed IR and flat C11/Metal descriptors — eliminating
+   the Python ↔ C++ ↔ Triton/CUDA-Graph semantic fracture.
+2. *Dual-Layer Static Types + Open Prototypes (ADR-0005)*:
+   Gerbil v0.19 =defstruct ... final: #t=, =:~=, and ===>= give C-like hot-path
+   predictability on the actor/coalescer spine while POO provides open
+   compositional extension for =marlin-agent-core= policies and heterogeneous
+   backend targets.
+3. *First-Class Delimited Continuations (SRFI-226)*:
+   Execution checkpoints, semantic backtracking, COW branch forking, and
+   safe-point epoch migration are native runtime values rather than ad-hoc
+   Python state machines or external HTTP retry loops.
+4. *Direct Zero-Copy C11/Metal/CUDA ABI*:
+   With =kontinuum_metal_runtime.m= compiling individual =MTLComputePipelineState=
+   objects and C11 =mmap= sharing read-only weights across isolated eval workers,
+   candidate switching operates at PSO/region granularity (milliseconds) rather
+   than multi-minute cold restarts or 7–10 s full-graph recaptures.

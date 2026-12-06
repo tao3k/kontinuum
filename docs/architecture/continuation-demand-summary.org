@@ -1,0 +1,303 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Compiling continuation demand for dynamic Profiles on shared Context
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Compiling continuation demand for dynamic Profiles on shared Context :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-continuation-demand-summary
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Research goal and decision
+
+Can the scheduler evaluate several proposed repairs of the same Marlin Context
+without walking the continuation for each proposal? Yes, when Graph IR can name
+the exits and account for the reads at the selected cut. Compile the control
+structure once. Supply each proposed Profile, covered set of structural rows
+and allowed choice valuation as one column. ASCENT can then evaluate many
+columns with the same Boolean instructions. A Gerbil home consumes only the
+answer bound to its live registration. This applies to one returning reader
+and to many concurrent readers of the same authoritative Context.
+
+One architectural input changes what the scheduler can decide. Two future
+sites can have identical possible reads in isolation yet require different
+repairs when they share a tool choice. The proof below gives two programs
+that any scheduler seeing only the common past and those marginal reads
+must classify identically. Passing the choice relation lets ASCENT tell them
+apart before issuing a repair.
+
+The acceptance conditions are independent agreement with ordered trace
+semantics, preservation under fragment composition, agreement with a named
+VM source cut, correct retirement and reader-specific delivery, and a net
+saving against an explicit alternative. The claim concerns CPU work spent
+answering scheduling queries. Page contents, tensor arithmetic, prompt order,
+token identity and 27B service latency each require separate evidence.
+[[file:../../dev/sysml/clause/continuation-demand-summary.sysml][Cross-module acceptance]] ·
+[[file:regional-profile-commit.org][Use of the lower bound at the point of purchase]]
+
+** A worked structural query
+
+Consider this constructed element in the shared Org Context.
+
+#+begin_example
+* Reviewed design
+:PROPERTIES:
+:ID: decision
+:MODE: inspect
+:END:
+#+end_example
+
+Row 0 denotes the governed projection of property =MODE= of element
+=decision=. Row 1 denotes the GQL relation from that decision to an
+ASP-resolved declaration, including its query and visibility scope. The
+producer binds the declaration by syntax identity and the source cut. Moving
+the declaration down the file can preserve those facts. An ambiguous element,
+changed query, revoked view, or missing dependency registration requires
+authoritative resolution before carrying a result forward.
+[[file:marlin-retrieval-graph-kv.org][Structural read identities and numerical producer contracts]]
+
+Suppose the first fragment reads row 0 on tool choice =x= and row 1
+otherwise. Its successor reads row 1 on =x= and row 0 otherwise. A Profile
+that has already paid for row 0 misses row 1 on *both* paths. Choosing the
+two branches independently would invent a path reading only row 0. The
+error would keep a cheap repair in the candidate set. A Profile covering
+both rows can cover both paths. A rewind that samples the tool again gets
+a fresh choice key. A held result used at two sites keeps its original key.
+The model can propose either Profile via =InferenceProfiles=. POO owns row
+resolution and ASCENT owns the coverage test. A proposed priority or price
+cannot change an observation or a grant.
+[[file:../../profiles/inference/interface.ss][InferenceProfiles interface]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/continuation_demand_summary.qnt::run summaryCorrelationTest][Correlated-choice counterexample]]
+
+** What the compiler saves
+
+For a fixed choice valuation and one candidate portfolio, the compiler
+records two existential answers at *each* exit. A covered path has all its
+reads in the portfolio. An escaping path has at least one read outside it.
+
+| Covered path exists | Escaping path exists | Conclusion at this exit |
+|---------------------+----------------------+-------------------------|
+| No                  | No                   | Unreachable             |
+| Yes                 | No                   | Reachable and covered on every path |
+| No                  | Yes                  | Every path incurs an uncovered read |
+| Yes                 | Yes                  | Both outcomes remain possible |
+
+A return enters its successor. A parked continuation enters only the successor
+for its named site. Stops and ordinary handoffs keep their own observation.
+For an attachment, covered = headCovered AND tailCovered. Escape =
+(headEscape AND tailReachable) OR (headCovered AND tailEscape). Thus an
+unreachable suffix cannot supply a completed path. The ordered reference
+semantics retains reads before cancellation. Cancelling the remaining suffix
+can remove future demand. An already issued repair still retires on its
+original ticket.
+
+A foreign effect admits an empty trace and a trace with an unregistered read
+at every exit. It supplies both bits. A caller can still use facts established
+by an unavoidable earlier read. For example, if that read already escaped,
+no behavior of an unknown suffix can produce a fully covered path through
+it. Unbounded execution and reads on a path that never reaches any modeled
+exit require another observation cut before the effect or an independent
+resource bound. A handoff followed by unknown code must include its successor
+contract before answering a question about the whole task.
+
+Lean proves the two answers equivalent to the trace predicates for every
+finite term, exit, coverage function and fixed valuation. Either fragment
+in a composition may be replaced when both observations agree at all exits.
+For an unchanged circuit, inputs outside its syntactic support may vary
+freely. A complete reverse index can identify affected circuits on publication.
+An index gap, changed topology or changed governance triggers requalification.
+The support theorem proves result equality given agreement. Building and
+maintaining that evidence has a cost.
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem compiler_exact][Trace equivalence]] ·
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem linked_equiv][Congruence at an attachment]] ·
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem survives_delta][Reuse after a change]]
+
+To certify a residual price floor, give each cheaper alternative credit for
+all sunk repairs and the admissible outside contributions. Check for a covered
+path at every eligible exit under every allowed valuation. If every check is
+negative, no such alternative can cover an actual observed path. A possible
+empty cancellation, for instance, can defeat the floor even when every normal
+return requires paid work. A positive purchase also needs the existing regional
+coverage, price and ledger checks. Enumerating a large set of correlated
+valuations may itself dominate the bill.
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem residual_floor][Conditional floor]] ·
+[[file:../../dev/sysml/compiler/ascent-scheduler/continuation-demand-summary.sysml][ASCENT rules]]
+
+** What the current VM establishes
+
+The existing task input for this slice is the bounded =program-spec= in
+=compiler/program-ir/core.ss=. The checked cut starts at the wave decision
+in =execute-continuation-program-direct!=. It records entry to
+=vm-race-verified!= as event 0 and entry to =smp-verify-candidates-parallel!=
+as event 1. These are dispatch observations. Modeling other reads, actual
+model verification rounds, full VM execution, or external callbacks requires
+additional effect contracts.
+
+| First matching guard | Exit of the observed fragment | Events |
+|----------------------+-------------------------------+--------|
+| Observed winner or shutdown | Stop here | None |
+| No active branch | Verifier cut | 0, then 1 if a suspended branch exists |
+| Active branch and exhausted budget or wave limit | Suspend all active branches, then verifier cut | 0 and 1 |
+| Remaining case | Handoff at entry to ordinary generation | None before this handoff |
+
+The active/exhausted arm creates its own nonempty suspended roster. Reading
+the old roster alone would miss the parallel verifier. The checker reads the
+Scheme definitions as S-expressions, matches the budget predicate, guard
+bindings, dispatch order, suspension and verifier entry, then compares 32
+Boolean snapshots under four portfolios with Lean's executable output.
+Swapping winner and budget priority or replacing the budget arm with a silent
+return changes the result. The projection assumes the sampled values and
+successful execution of the preceding setup. It does not establish which
+snapshots a concurrent execution can reach.
+[[file:../../compiler/program-ir/core.ss::(def (program-budget-admit-step?][Budget contract]] ·
+[[file:../../server/continuation-vm.ss::(def (execute-continuation-program-direct!][Wave owner]] ·
+[[file:../../server/continuation-vm.ss::(def (vm-race-verified!][Verifier roster]] ·
+[[file:../../dev/proofs/check_continuation_demand_source.py][Executable source comparison]]
+
+** One table and separate recovery rights
+
+The home keeps the park site, reader, registration generation, current grant,
+effective Profile, coverage query and choice valuation. A narrowed portfolio
+or fresh valuation invalidates its receipt even if the Profile keeps its name.
+The flight owner keeps the original ticket and first
+terminal table. A late reply to a pending original with an obsolete cut
+retires it negatively. Foreign tickets and duplicate completions have no
+effect on that flight. A positive table wakes interested registrations.
+Before adoption the home checks its own linked one-shot wait, a unique covered
+entry for its exact live lane, the current index and the current grant.
+Reader 9 cannot use reader 8's entry even with the same ticket, scope and
+Profile. Both can consume their own results when the table contains both.
+Private columns stay inside their authorized evaluation scope. Delivery of a
+single lane exposes only that reader's scheduling conclusion.
+
+Quint reuses the existing arm, recheck, suspend, claim and FIFO-link protocol.
+It tests cancellation followed by reader reuse, index advancement after
+retirement, grant revocation and duplicate callbacks. A stale wake leaves a
+replacement registration intact. A linked current reader with unusable
+evidence returns to selection or full evaluation. The custody checks assume
+the qualified evaluator produced the immutable table. They establish safety
+for the modeled deliveries. Eventual carrier service and entry into native
+code after a one-shot claim have separate progress obligations.
+[[file:../../dev/proofs/quint/transactional-plan-rollback/continuation_demand_summary.qnt::run summarySharedFlightTest][Two-reader negative and positive controls]] ·
+[[file:../../dev/proofs/quint/async-metal-pipeline/cow_join_park.qnt][Gerbil home protocol]] ·
+[[file:../../runtime/continuation/objects.ss::(def (suspend-for-tool!][Tool suspension]] ·
+[[file:../../runtime/continuation/funcs.ss::(def (invoke-linear-oneshot!][One-shot invocation]] ·
+[[file:../../../../dev/refactoring/modern-c/models/lean4/FiberOneshotSelectAndChannelTimeoutRefinement.lean::theorem os_select_send_wakes_parked_once][Gambit parked-select transition]]
+
+** A break-even result for eight stages
+
+Take eight reachable, return-only stages. Each can independently read either
+of two distinct rows. There are 256 different eight-row footprints and none
+contains another. For a coverage predicate Q, a fully covered path exists iff
+*each pair has at least one covered row*. An escaping path exists iff *some
+pair has at least one uncovered row*. Lean derives both tests from the general
+compiler. For n positive stages the specialized circuit uses 4n - 1 Boolean
+operations including the output complement. This gives 31 for eight stages.
+The general Lean definition can unfold repeated terms. The Quint evaluator
+shares each node and exit in a topologically ordered table. The 31-operation
+bound applies to the specialized pair circuit. The 64 columns below are
+scheduling queries. They can evaluate alternative proposals for one
+continuation without launching any of those alternatives as VM branches.
+
+| Accounting case | Work for both questions |
+|-----------------+-------------------------|
+| 64 distinct portfolios, same dense scalar circuit | 64 x 31 = 1,984 scalar Boolean operations |
+| One packed 64-bit word, equal operation prices | 31 word operations plus extra cost H |
+| Strict saving at those prices | H < 1,953 |
+| At least tenfold less work at those prices | H <= 167. At 168 the target fails. |
+| Equally packed, already compiled control | 31 operations on both sides before differential overhead |
+
+H includes differential source projection, compilation amortized over uses
+before invalidation, C4 and ASCENT index maintenance, choice enumeration,
+model proposal and validation, transposition, partial words, cache traffic,
+unpacking, manifest storage and per-reader delivery. Compare both systems at
+the same governed view, projection accuracy and lifetime. Credit cached
+answers first, deduplicate equivalent coverage and choice vectors on the
+circuit support, and give the baseline short-circuit and word evaluation
+where available. With one distinct uncached query after deduplication,
+31 scalar operations already suffice for the dense control. A small frontier
+with one early decisive read can cost even less. Faster word instructions,
+cheaper input preparation or a reused circuit require their own evidence
+before claiming a wall-time advantage.
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem pairCircuit_ops][Exact operation count]] ·
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem lane_exact][Arbitrary-width lane equivalence]] ·
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem example_tenfold][Tenfold threshold]]
+
+** Comparison with published designs and an upstream failure
+
+Agentix uses program-level information and completed calls to schedule LLM
+work. It gives a realistic baseline that already sees the application.
+Here the additional information is a checked relationship between *possible
+future* structural reads under a shared choice. Give an implementation that
+already has this relationship the same circuit and batching opportunity.
+Hold vLLM prefix-block hits and SGLang hierarchical prefix hits fixed. This
+study assigns zero extra prompt hits and zero saved GPU passes to the circuit.
+[[https://www.usenix.org/conference/nsdi26/presentation/luo][Agentix, NSDI 2026]] ·
+[[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM automatic prefix caching]] ·
+[[https://docs.sglang.io/docs/advanced_features/hicache_design][SGLang HiCache]]
+
+Darwiche and Marquis explain the trade between compilation cost, representation
+size and the queries that remain cheap. De Wulf and colleagues give an antichain
+baseline that avoids explicitly determinizing an automaton. The eight-stage
+example defeats *flat subset pruning of its footprints*. It offers no general
+lower bound on decision diagrams, symbolic antichains or other compilers.
+SGLang's closed issue 34149 documents an abort between launching the final
+prefill chunk and committing its result. It motivates checking a reader at
+dispatch even after group-level work has completed.
+[[https://jair.org/index.php/jair/article/view/10311][A Knowledge Compilation Map]] ·
+[[https://research-explorer.ista.ac.at/record/4406][Antichains, CAV 2006]] ·
+[[https://github.com/sgl-project/sglang/issues/34149][Reported cancellation during delayed commit]]
+
+Lean also establishes an information limit for this comparison. Give a
+scheduler the complete identical past, including all prefix hits and completed
+calls, and the exact marginal set of possible reads at each future site.
+Compare a tool program which reads the same row twice under one shared choice
+with the worked program which reads the opposite row next. Both sites in both
+programs have the marginal set {0, 1}. Covering only row 0 can complete one
+path in the first program and none in the second. Any decision function of
+that restricted view gives the same answer to both. It must abstain, ask
+for more information, or be wrong on one. The shared choice relation is
+sufficient to distinguish them. A serving system that also receives the
+relation can obtain the same answer. This identifies precisely what
+Kontinuum can gain by carrying control dependencies across module boundaries.
+[[file:../../dev/proofs/lean/ContinuationDemandSummary.lean::theorem future_information_needed][Indistinguishability for any history-only and marginal-read decision rule]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/continuation_demand_summary.qnt::run summaryHistoryTest][Executable two-program witness]]
+
+** Reproduction
+
+Run from the checkout root with Lean, Quint, the repository SysML CLI and
+Python with =sexpdata=. The independent bounded Quint oracle enumerates 100
+two-leaf programs, four exits and 16 coverage/choice combinations per
+program. Separate checks cover eight stages with 64 distinct portfolios, a
+partly populated second word, invalid graph input, and handoff to the home.
+
+#+begin_src sh
+just verify-lean-suite ContinuationDemandSummary --no-cache
+just verify-quint-spec continuation_demand_summary --no-cache
+python3 dev/proofs/check_continuation_demand_source.py
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --continuation-summary
+sysml -strict -no-record-cache -validate -calc 'ContinuationDemandSummaryClause::Acceptance()' project.sysml dev/sysml
+#+end_src
+
+The cold Lean suite passed with warnings treated as errors. The focused Quint
+suite passed, all 12 named checks passed, and all 18 mutants failed their
+designated assertions. The partial-word mutant initially survived a cohort
+containing only nonempty reads. An empty-read leaf on a one-lane tail word
+exposed the stray bits. The source projection matched all 128 cases and
+distinguished both source mutations. Strict SysML evaluated the clause to
+true with zero errors and 14 pre-existing duplicate-import warnings in
+=tree-pruning.sysml=. The referenced Gambit parked-select Lean model also
+typechecked. These checks exercise formal models and the indicated source
+projection. Native performance and the cost of constructing real production
+columns remain open measurements.
+
+The choice-elimination study discharges the remaining valuation search for
+bounded-width regions. It also proves which new queries can be answered
+after the projected relation is evicted.
+[[file:continuation-choice-elimination.org][Choice elimination and retained probe answers]]

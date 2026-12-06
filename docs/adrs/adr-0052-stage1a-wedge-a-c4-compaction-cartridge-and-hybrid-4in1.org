@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0052 — Stage I-A Wedge A Foundation: Fail-Closed C4 Tail Compaction, Tier-3 SHA-256 KV-Cartridge & Reproducible Bench 1/2 (16-Way Hybrid-SSM 4-in-1 & Coding Agent Compaction)
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0052 — Stage I-A Wedge A Foundation: Fail-Closed C4 Tail Compaction, Tier-3 SHA-256 KV-Cartridge & Reproducible Bench 1/2 (16-Way Hybrid-SSM 4-in-1 & Coding Agent Compaction) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0052
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+*Accepted & Implemented* — executes Priority 1 (*Stage I-A — Wedge A Foundation
+& Bench 1/2*) of [[file:../architecture/runtime/composable-continuation-program-and-plan-ir.org][Composable Continuation Program VM & Scheme Plan Bytecode Charter]]
+under full adherence to all four binding Stop-Loss Rules (zero isolated helper
+micro-loops, zero unprofiled CUDA kernel expansion, zero unlinked Scheme layers,
+and focused formal verification anchored to =composable-continuation-program-and-plan-ir=).
+
+** Live Production Changes (Zero Unlinked Scheme Layers)
+
+1. *Fail-Closed C4 Stratified Tail Compaction GC (=compiler/c4-graph-kv/core.ss=, =server/graph-kv-serve.ss=, =server/route-contract.ss=)*:
+   - Added single-source =c4-compact-tail-node-table= in =compiler/c4-graph-kv/core.ss=:
+     strictly refuses (fail-closed) any request to drop an immutable Stratum-0/1
+     Spine node (=suffix? == #t= or =stratum <= 1=, directly enforcing Charter
+     Lean Theorem 5 =c4_stratified_spine_immune_to_tail_compaction=), while
+     evicting detached/unreachable Stratum-2/3 dynamic tail nodes to bound
+     session node-table memory.
+   - Wired optional =compact_tail= (=boolean=) and =compact_drop_ids= (=list of non-empty strings=)
+     into sealed HTTP ingress validation (=server/route-contract.ss=) and live
+     =graph-kv-compile-request!= (=server/graph-kv-serve.ss=), wrapped in
+     =dynamic-wind= so fail-closed Spine-drop or DAG errors never deadlock =st.mu=.
+   - Added live telemetry on =/metrics= (=tail_compactions=) and per-request C4
+     receipts (=transition_action: "tail-compaction"=, =spine_preserved=,
+     =prefix_reused_chars=, =prefix_total_chars=, =prefix_char_reuse_pct=,
+     =compacted_dropped_nodes=, =session_table_nodes=, =cartridge_spine_key=).
+2. *Tier-3 SHA-256 KV-Cartridge Spine Pin & Cold-Restart Hydration (=server/kv-disk-store.ss=)*:
+   - Added =kv-disk-pin-cartridge!= and =kv-disk-hydrate-cartridge!= over the
+     existing True-SMP FIPS 180-4 SHA-256 disk store (=smp-parallel-disk-persist-prefix!=
+     & =smp-parallel-disk-hydrate-prefix!=), hydrating *100% of full Spine blocks*
+     (=floor(n_spine_tokens / tpb)=) with zero last-block drop (resolving
+     vLLM =#51250= and SGLang =#53151=).
+
+** Live Empirical Acceptance Evidence (Apple M2 Pro, CPU & Metal)
+
+*** Charter Bench 1 — 16-Way Hybrid-SSM 4-in-1 Stress Matrix (=benchmarks/bench1-hybrid-ssm-4in1-stress.ss=)
+Anchors vLLM =#53912/#54360/#49210= & =llama.cpp #28286=. Exercises *all four*
+simultaneously in one live engine: Hybrid Gated DeltaNet SSM + GQA (="SSSA"=,
+=KONT_STATE_SSM_SNAPSHOT=), shared O(1) COW Prefix Cache (=R=16= forks saving
+=30= prefix blocks), 5 waves of Speculative Decoding (=W=3= via =smp-exec-spec-wave-core!=
+on 4 SMP workers with forced draft rejections across block boundaries), and
+Lock-Free CAS Byte-DFA (6-state =</think>= -> JSON tool-call grammar precompiled
+in parallel) + mixed greedy/SplitMix64 samplers + partial masks.
+
+| Backend | Concurrent Matrix | Accepted Tokens | Wall Time / Throughput | COW Prefix Blocks Saved | DFA CAS Race Losses | 0-ULP vs =R=1= Isolated | Live Slabs After Drain |
+|---------+-------------------+-----------------+------------------------+-------------------------+---------------------+-------------------------+------------------------|
+| Portable C11 CPU | =R=16, waves=5, W=3= | =82= | =23.86 ms= (*3,437.3 tok/s*) | =30= | =0= | =#t= (100% bit-exact) | =0= |
+| Apple M2 Pro Metal | =R=16, waves=5, W=3= | =82= | =49.99 ms= (*1,640.3 tok/s*) | =30= | =0= | =#t= (100% bit-exact) | =0= |
+
+*** Charter Bench 2 — Coding Agent Compaction & Tier-3 KV-Cartridge (=benchmarks/bench2-coding-agent-compaction-cartridge.ss=)
+Anchors SGLang Discussion =#46591=, Issues =#49550= & =#53151=. 12-turn Coding
+Agent session with immutable Stratum-0/1 Repo Spine (=79= full KV blocks),
+per-turn dynamic =git status= + file edits, 2 mid-session Context Compactions
+(Turns 5 & 9 dropping =16= stale tail nodes via =compact_tail: #t=), and
+complete Cold-Restart Tier-3 SHA-256 KV-Cartridge hydration (=79/79= Spine
+blocks restored into a brand-new arena).
+
+| Backend | C4 Physical KV Block Reuse | Flat Linear Radix Baseline | Cold-Restart Cartridge Blocks | Cold Prefill -> Cartridge Hydrate+Tail | Cold-Restart TTFT Speedup | =Audit0ULP= Exact | Corrupt / Live Slabs |
+|---------+----------------------------+----------------------------+-------------------------------+----------------------------------------+---------------------------+-------------------+----------------------|
+| Portable C11 CPU | *95.28%* (=929/975= blks) | =0.0%= (=0/991= blks) | =79/79= (100%) | =71.55 ms -> 20.67 ms= | *3.46x* | =#t= (=fnv64=8950458278002164522=) | =0= / =0= |
+| Apple M2 Pro Metal | *95.28%* (=929/975= blks) | =0.0%= (=0/991= blks) | =79/79= (100%) | =2,872.47 ms -> 397.32 ms= | *7.23x* | =#t= (=fnv64=14166232474312818026=) | =0= / =0= |
+
+** Focused Formal Verification & Regression Suites
+
+- *Charter Interface-Mounted =PureCAS.= FunFlow (=composable-continuation-program-and-plan-ir=)*:
+  expanded =scope-paths= to bind =compiler/c4-graph-kv/core.ss=,
+  =server/graph-kv-serve.ss=, =server/kv-disk-store.ss=, and
+  =server/smp-spec-verify.ss= directly to the existing Lean 4 + Quint global
+  contract.
+- *Official =:clan/poo/testing/property= PBT (=t/yanxu/Proofs.Quint/composable-continuation-program-and-plan-ir/composable-continuation-program-and-plan-ir-test.ss=)*:
+  +160 cases proving Lean Theorem 5 (=c4-compact-tail-node-table= 100% Spine
+  immunity, exact dropped-node accounting, and fail-closed Spine-drop rejection)
+  and Theorem 6 (COW group prefix conservation).
+- *True-SMP Server Integration Suite (=t/integration/server/stage1a-wedge-a-compaction-and-hybrid-4in1-test.ss=)*:
+  verifies live =route-contract=, mutex-safe =graph-kv-serve= tail compaction,
+  and 16-way Hybrid-SSM 4-in-1 0-ULP parity vs =R=1= under =gerbil test=.

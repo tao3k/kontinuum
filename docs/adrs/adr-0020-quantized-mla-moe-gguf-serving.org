@@ -1,0 +1,103 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0020 — Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving
+#+AUTHOR: tao3k team
+#+DATE: 2026-12-01
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0020 — Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0020
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted & Implemented (2026-12-01). Builds directly on
+[[file:adr-0019-mla-latent-sparse-moe.org][ADR-0019]],
+[[file:adr-0017-tier3-disk-kv-store.org][ADR-0017]],
+[[file:adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]], and
+[[file:adr-0006-pluggable-full-engine-architecture.org][ADR-0006]].
+Strictly respects [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]
+(=REQ-GATEWAY-ENGINE-SEPARATION=) and =REQ-ORTHOGONAL-CAPABILITY-AXES=.
+
+** Context
+
+ADR-0019 established model-version-agnostic orthogonal frontier engine
+primitives across Attention (=GQA+QK-Norm | MLA | DSA Sparse-MLA=) and FFN
+(=Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias=) with unbounded
+dynamic scratch on CPU and Apple Silicon Metal. However, three concrete
+production gaps remained:
+
+1. *Zero-Copy Real Checkpoint Persistence*: MLA and Sparse MoE weights were
+   only constructed synthetically in FP32; GGUF v3 serialization and zero-copy
+   POSIX =mmap= loading did not yet bind orthogonal MLA/DSA/MoE metadata keys
+   or quantized expert/latent weight tensors.
+2. *Native Quantized MLA & Expert Execution*: Production frontier MoE/MLA
+   checkpoints store projections and routed experts in =F16=, =BF16=,
+   =FP8_E4M3=, =Q8_0=, or =Q4_0= rather than FP32. Both Portable C11 CPU and
+   Apple Silicon Metal must execute quantized =kont_weight_tensor_t= matrices
+   directly without host-side FP32 materialization while preserving strict
+   0-ULP =B=1 == B=N= batch invariance.
+3. *Formal DSA Model Checking & Live HTTP/SSE E2E Proof*: DSA Top-K sparse
+   latent block selection needed bounded model checking with adversarial
+   mutants (Quint Spec #28), and =kontinuum-serve= needed live end-to-end
+   OpenAI HTTP/1.1 + SSE proof serving real quantized GGUF MLA/DSA+MoE and
+   GQA+QK-Norm+MoE checkpoints with ZERO edits to =server/*.ss=.
+
+** Decision
+
+*** 1. Orthogonal GGUF v3 Metadata & Tensor Schema (Zero Model-Version Switches)
+
+GGUF reader (=csrc/formats/gguf.c=) and writer (=csrc/formats/gguf_writer.c=)
+encode and discover capabilities strictly from orthogonal metadata suffixes
+without hardcoding model names:
+
+- Attention axis metadata:
+  - =<arch>.attention.kv_lora_rank= (> 0 activates =KONT_STATE_MLA_LATENT=)
+  - =<arch>.attention.qk_nope_head_dim=, =<arch>.attention.qk_rope_head_dim=
+  - =<arch>.attention.sparse_topk_blocks= (=0= dense, =>= 2= DSA Top-K; =1= rejected fail-closed)
+- FFN axis metadata:
+  - =<arch>.expert_count= (> 0 activates Sparse MoE)
+  - =<arch>.expert_used_count= (=1 <= K <= E=, fail-closed otherwise)
+  - =<arch>.expert_feed_forward_length=, =<arch>.expert_shared_feed_forward_length=
+  - =<arch>.expert_routing_kind= (=0= Softmax, =1= Sigmoid+Aux-Free Bias; invalid rejected fail-closed)
+- Tensor bindings (zero-copy POSIX =mmap= via =kont_weight_tensor_t=):
+  - MLA: =blk.L.attn_q.weight=, =blk.L.attn_kv_a_mqa.weight=,
+    =blk.L.attn_kv_a_layernorm.weight=, =blk.L.attn_k_rope.weight=,
+    =blk.L.attn_k_b.weight=, =blk.L.attn_v_b.weight=, =blk.L.attn_output.weight=.
+  - MoE: =blk.L.ffn_gate_inp.weight= (router), optional =blk.L.exp_probs_b.bias=,
+    =blk.L.ffn_gate_exps.weight=, =blk.L.ffn_up_exps.weight=,
+    =blk.L.ffn_down_exps.weight=, optional =blk.L.ffn_{gate,up,down}_shexp.weight=.
+
+*** 2. Native Quantized 0-ULP MLA & Sparse MoE Kernels (CPU & Apple Metal)
+
+- =kont_layer_weights_t= carries typed =kont_weight_tensor_t= descriptors for
+  all MLA and MoE matrices (=wt_mla_*=, =wt_moe_*=), supporting =F32=, =F16=,
+  =BF16=, =FP8_E4M3=, =Q8_0=, and =Q4_0= (including mixed-quant layers where
+  routers stay FP32 while experts and MLA projections are quantized).
+- Portable C11 CPU (=csrc/core/mla_moe.c=) dispatches through =kont_dtype_traits=
+  using dynamically allocated row scratch (zero fixed stack caps).
+- Apple Silicon Metal (=csrc/backends/metal/shaders_mla_moe.h=,
+  =metal_mla_moe.m=) decodes quantized rows directly on GPU via unified inline
+  MSL typed-tensor readers without host FP32 expansion, preserving exact
+  =B=1 == B=N= 0-ULP batch invariance and cross-backend CPU == Metal argmax parity.
+
+*** 3. Zero-Edit Server Composition & Formal Guarantees
+
+- Because =kont_model_load= auto-detects orthogonal MLA/DSA/MoE capabilities
+  from any GGUF checkpoint, =bin/kontinuum-serve.ss= and =server/*.ss= serve
+  quantized MLA/DSA+MoE and GQA+QK-Norm+MoE models over the sealed 5-route
+  OpenAI HTTP/1.1 + SSE API with =Q8_0= KV slabs and Tier-3 Disk warm-boot
+  requiring ZERO edits to serving or scheduling loops (=REQ-ORTHOGONAL-PLUGINS=).
+- Mechanized in Quint Spec #28 (=dev/proofs/quint/quantized-mla-moe-dsa/=,
+  6 invariants + 6 adversarial mutants) and Lean 4 Theorems 96--99
+  (=dev/proofs/lean/QuantizedMlaMoeDsa.lean=, 0 warnings, 0 =sorry=).

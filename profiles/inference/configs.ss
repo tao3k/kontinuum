@@ -5,7 +5,7 @@
 ;;; Idiomatic Gerbil-POO + `:clan/poo/mop` 8-Axis Profile System
 ;;; (`profiles/inference/configs.ss`):
 ;;;
-;;;   Follows `dev/architecture/poo-mop-coding-style.org`:
+;;;   Follows `docs/architecture/poo-mop-coding-style.org`:
 ;;;     - Native `(.def (Name self [Parent.]) ...)` prototypes with open-recursive
 ;;;       method slots (`.contract`, `.validate`, `.validated`, `.lower`, `.lowered`,
 ;;;       `.derive`, `.admit`, `.explain`, `.patch`). Zero redundant `def*-*` macros.

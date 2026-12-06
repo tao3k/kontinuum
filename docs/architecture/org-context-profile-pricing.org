@@ -1,0 +1,260 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Declarative scheduling profiles for weighted Graph-KV read windows
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Declarative scheduling profiles for weighted Graph-KV read windows :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-org-context-profile-pricing
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** What the model changes
+
+A model proposes values through the Scheme =InferenceProfiles= Interface.
+POO derives an immutable Profile. ASCENT can use the resolved values to
+select a certified schedule for one physical producer across the shared
+Marlin Org Context. Gerbil owns the actual publication and the readers'
+continuations. The device still receives an ordinary execution plan.
+
+The existing Interface already exports =slot-schema=, =derive-config=,
+=patch-bundle=, =validate-bundle= and =lower-bundle=. The schema admits live
+changes to =spec-window= and =prefill-chunk-tokens=. Their current ranges
+are 0 through 16 tokens and 64 through 16384 tokens, respectively.
+=patch-bundle= validates values, partitions the patch by axis, applies C4
+derivation, increments the bundle generation, lowers and validates the
+result. The server has a distinct live update entry and an existing
+tuner. These are the owners a price profile would extend. The three
+price fields below are formal proposals. The example supplies a value
+to the Interface and requires no edit to its source.
+[[file:../../profiles/inference/interface.ss][Public POO Interface]] ·
+[[file:../../profiles/inference/configs.ss::(def (patch-bundle][C4 bundle derivation]] ·
+[[file:../../profiles/inference/runtime-core.ss::(def +core-profile-slot-schema+][Existing slot domains]] ·
+[[file:../../server/online-profile-tuner.ss][Existing controller]]
+
+| Proposed policy field | Unit multiplied by the field | Source of the quantity |
+|-----------------------+------------------------------+------------------------|
+| work-price | One unit of producer work | Qualified execution or refill quote |
+| transfer-price | One unit of transport | Qualified transport path for the same exact numerical value |
+| page-tick-price | One physical page occupied for one tick | Recurrent-state owner after accounting for aliases and mandatory holds |
+
+For example, changing only =page-tick-price= to 9 inherits the other two
+values and every other Profile slot. The formal language accepts a
+resolved tuning identifier and a nonnegative numeric literal. An
+identifier's binding comes from the trusted lexical environment. A
+display-name change preserves elaboration, and the same spelling from
+another Interface cannot bind a tuning slot. An application in the
+value position, two assignments to one slot, or an attempt to set a
+physical page count rejects the whole proposal. These are contracts for
+this declaration language. The current server validates symbolic slot
+names, hot-swap permission and domains. The Lean theorem covers the
+binding-aware elaboration model. Native Gerbil macro expansion is outside
+this proof.
+[[file:../../compiler/abi/interface-macro.ss][Existing Gerbil Interface forwarding macro]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem hygienic_rename][Renaming theorem]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run bindingTest][Binding and literal challengers]]
+
+** Three plans selected by one inherited value
+
+Take a shared Org element with stable ID =decision=. A governed Org
+Elements, ASP or GQL observation can lead to the same numerical producer
+only after its complete inputs, position, numerical contract and sharing
+domain qualify. One reader needs its value at tick 0 and another at tick
+4. A flexible read over [0,4] and another delivery at tick 4 leave the
+same two timing constraints. All four readers retain separate delivery
+and authorization checks. The fixture assumes sufficient handoff capacity.
+
+In common price units one work unit and one transfer unit cost 10 each.
+The state owner supplies three legal alternatives. The long allocation
+uses two pages on five ticks. A second, lossless path uses one page on
+five ticks and pays extra work and transport. The two short allocations
+use a single page on their respective read ticks. These are constructed
+resource vectors for equivalent values and independent leases.
+
+| Retained or rebuilt value | Work | Transfer | Page-ticks | Total at page price r | r = 0 | r = 9 | r = 20 |
+|---------------------------+------+----------+------------+-----------------------+-------+-------+--------|
+| Long allocation | 1 | 0 | 10 | 10 + 10r | 10 | 100 | 210 |
+| Compact allocation | 2 | 2 | 5 | 40 + 5r | 40 | 85 | 140 |
+| Rebuild at both reads | 8 | 0 | 2 | 80 + 2r | 80 | 98 | 120 |
+
+For nonnegative integer r, choose the long allocation through 6, compact
+for 7 through 13, and two short builds from 14. Long and compact tie at
+6. At 9 both extreme proposals lose to the intermediate plan. A
+single-step latency or prefix-hit objective cannot establish these
+breakpoints. If the first read already has a paid resident result, the
+minimum at 9 falls from 85 to 49. Credit the existing cache and charge
+any extra residency or transport before computing a marginal price.
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem optimal_profile_region][Global optimum for every integer price]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run warmTest][Already-paid result]]
+
+** Solve the physical problem once, check a family of Profiles
+
+Consider two fully checked endpoint Profiles. If the *same feasible
+plan* is optimal for both, it is optimal for every nonnegative linear
+combination of their price vectors. For a rational interpolation, use a
+common denominator during verification. Each plan has a fixed vector
+of work, transport and page-ticks. Multiplying the two endpoint
+inequalities by nonnegative coefficients and adding proves the new
+inequality against every rival. The same combination of endpoint lower
+bounds certifies the intermediate value. Changing the price of work
+and transport together is supported by the same theorem.
+
+This makes a library of proposed Profiles practical. On the integer
+range 0 through 100, five distinct endpoint solves at 0, 6, 13, 14 and
+100 certify three ranges. The lower bound at 6 certifies both tied
+plans. Checking the two end prices alone would miss the middle plan.
+After publication an immutable range entry can answer each of the 101
+price requests. The generator can suggest ranges and candidate plans.
+The ordinary exact planner can supply them independently.
+
+If each cold solve costs S, table preparation including checks costs an
+additional H, and each lookup including validation costs L, the stronger
+reuse path beats independently solving all 101 Profiles exactly when
+=H + 101L < 96S=. Both sides include the same Profile publication and
+reader deliveries. A solver that already memoizes parametric regions is
+entitled to the same saving. Actual quote gathering, invalidation rate,
+storage and lookup time will determine the benefit in serving.
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem profile_cone][Profile family theorem]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem certificate_mix][Reusable endpoint certificates]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem region_lookup_saving][Planning cost boundary]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run interfacePathTest][Interface patch through plan lookup and owner issue]]
+
+** The exact solver and its independent certificate
+
+Within one qualified producer, discard containment-redundant read
+constraints. Any physical lease meeting a contained read meets its
+containing read. Keep one representative of duplicates. Sorting the
+remaining windows by deadline also sorts their release ticks. Each
+physical lease now serves a consecutive range of representatives.
+This reduction applies to the scheduling constraints. It preserves
+individual subscribers for delivery. Distinct grants, a missing causal
+predecessor, a discontinuous lease or a per-reader restriction can
+change the incidence relation. Partition or model those cases explicitly.
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem basis_equiv][All physical covers preserved]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem basis_antichain][Containment antichain]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem physical_range][Exact consecutive range]]
+
+Let D[j] be the minimum price to cover the first j representatives, with
+D[0] equal to zero. A physical offer with half-open range [a,b) and
+price c can cover representative i when a <= i < b. Its candidate
+price is D[a] + c. Taking the minimum such candidate yields D[i+1].
+An unreachable state is represented separately from a zero-price offer.
+Keep the winning offer and its prefix to reconstruct a legal cover.
+In a rival plan, removing an offer serving i leaves all reads strictly
+before its first index covered. This gives the lower-bound direction
+of the recurrence. Backtracking gives attainability.
+
+A proposer can instead return a legal plan and an array of nondecreasing
+prefix potentials starting at zero. Each offer on the sealed calendar
+must satisfy D[b] <= D[a] + c. The final potential must equal the price
+of the proposed plan. These checks certify global optimality. An exact
+solver always produces such a certificate for a feasible bounded calendar.
+At page price 9 one valid array is [0,49,85]. A newly available alternative
+priced at 45 invalidates the old certificate immediately.
+
+For n representative reads and m offers, sorting the raw reads by
+increasing deadline and decreasing start on ties lets a sweep select
+the containment antichain. Binary searches locate offer endpoints.
+Once endpoints are known the scalar recurrence costs O(nm) with a
+straight row scan, or O((n+m) log(m+1)) with a minimum heap over live
+offers. Insert each candidate at its first read with price D[a]+c and
+discard it after its last read. Verifying an already bound potential
+needs n adjacent monotonicity checks and m offer inequalities, plus
+physical replay and delivery coverage. The Lean reference stores plan
+lists and recomputes their bills during selection. Quint compares both
+the row recurrence and a live-offer sweep with enumeration at original
+physical ticks. These complexity estimates describe the stated data
+structures. They exclude qualification, calendar construction and
+physical feasibility checks.
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem exact_budget][Feasibility and optimal price]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem complete_certificate][Completeness of the independent lower bound]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run weightedOracleTest][Independent physical oracle]]
+
+** Physical admission, Profile changes and retirement
+
+The same feasible set is a condition on real reservations. It includes
+the complete candidate inventory, original-ticket holds, the authoritative
+source and grant cut, deadlines, prices' resource units and all resource
+vectors. A change to =prefill-chunk-tokens= or =spec-window= can change
+that set. A change to a price value inside a certified range permits a
+fresh owner binding to the stored plan. A change outside the range needs
+another valid certificate or an exact solve. A changed problem can be
+recertified against its current offers. A newly cheap offer may invalidate
+optimality even though the old plan is still physically safe. Rapidly
+changing workloads can make the incumbent cheaper than preparing a region.
+
+When offers compete for real pages, replay the selected rows against
+every occupied tick. If a relaxed optimum fits, it is globally optimal
+even among constrained schedules. Two short leases at [0,1] and [1,2]
+price at 2 each. With two spare pages they achieve 4. With one spare
+page they conflict at tick 1, and one longer lease priced at 9 is
+optimal. The certified conflicting pair gives two child problems, each
+excluding one of the pair. Every legal plan occurs in at least one
+child. Larger overload sets require a corresponding exclusion disjunction
+or a capacity-aware solver. Repeated branching can be exponential.
+
+The home compares the expected publication incarnation on acceptance.
+Of two proposals derived from the same root, the first successful
+publication makes the other's receipt stale. Restoring earlier values
+creates a fresh authorization to issue work. The existing server
+rollback restores its previous compiled profile record. The formal
+publication incarnation must survive such restoration and cannot be
+inferred from equality of the restored record. Already issued work
+keeps its original native ticket and pinned generations across a Profile
+change. Late completion retires the original hold once. Use-time
+authorization still governs delivery after a revocation.
+
+A fixed service objective lets operators compare proposed Profiles.
+At the published objective r = 9 a candidate generated under r = 0 quotes
+itself at 10 but actually costs 100. The compact incumbent costs 85.
+When compact replaces long at this objective, a switch costing 15
+consumes the entire saving. A model cannot establish an improvement by
+repricing only its own output. Deadlines and governance remain hard
+constraints in every comparison.
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem conflict_split][Complete conflict split]] ·
+[[file:../../dev/proofs/lean/OrgContextProfilePricing.lean::theorem publication_frame][Publication preserves authority and holds]] ·
+[[file:../../server/runtime-profile.ss::(def (rollback-server-runtime-profile!)][Server restoration boundary]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run physicalCustodyTest][Late callback, revocation and slot reuse]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt::run commonObjectiveTest][Fixed comparison objective]]
+
+** Evidence and acceptance
+
+Consecutive-ones optimization has established covering algorithms.
+FlexGen prices offload and execution choices in model serving.
+KVFlow exposes workflow information for KV retention and prefetch.
+The architectural result here is the path from a binding-aware POO
+value patch through a reusable price certificate to a fresh Gerbil
+issue receipt for the same qualified structural producer. Comparisons
+credit an incumbent for every compatible prefix or regional value,
+the same live offers and any equivalent parametric optimization.
+The costs above describe mathematical fixtures.
+[[https://epubs.siam.org/doi/abs/10.1137/040603048][Consecutive-ones optimization]] ·
+[[https://arxiv.org/abs/2303.06865][FlexGen]] ·
+[[https://arxiv.org/abs/2507.07400][KVFlow]]
+
+The independent Quint oracle covers 16 offer subsets, 32 read subsets
+and three prices, including the infeasible and empty cases. The protocol
+also challenges foreign bindings, stale publications, nonmonotone or
+partial lower bounds, unmodeled page contention and a stale native
+callback after slot reuse. SysML places proposed tuning fields with
+the existing Profile module and composes the compiler and runtime
+conditions in the cross-module clause.
+[[file:../../dev/sysml/profiles/inference/graph-kv-pricing.sysml::calc def MayPublishPrice][Interface contract]] ·
+[[file:../../dev/sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::calc def CanReusePriceRegion][ASCENT reuse boundary]] ·
+[[file:../../dev/sysml/clause/c4-context.sysml::calc def ProfilePricedWindowBoundary][Composed acceptance]] ·
+[[file:../../dev/proofs/quint/check_shared_syntax_mutations.py::PROFILE_PRICING_FAULTS][Adversarial mutations]]
+
+#+begin_src sh
+just verify-lean-suite OrgContextProfilePricing --no-cache
+just verify-quint-spec org_context_profile_pricing --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --org-profile-pricing
+sysml -strict -no-record-cache -validate -calc 'C4ContextClause::ProfilePricedWindowBoundary()' project.sysml dev/sysml
+#+end_src
+
+The [[file:profile-service-feedback.org][service feedback study]] follows a proposed Profile from its effective
+dispatch through a protected-stream trial and a generation-scoped decision.

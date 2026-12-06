@@ -25,14 +25,14 @@ zero =libtorch= glue; all local modules mounted declaratively via
    =bf16=, =fp8_e4m3= with parametric 2D block scaling, OCP microscaling
    =mxfp4= [=E2M1=+=UE8M0=], =q8_0=, =q4_0=, =q4_k_m=, =q6_k=), zero-copy =mmap=
    =GGUF v2/v3= & unified =safetensors= loaders, Split-SoA =Q8_0= KV compression
-   ([[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]),
+   ([[file:docs/adrs/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]),
    frontier MLA/DSA/Sparse-MoE, Hybrid Gated DeltaNet SSM checkpoints with
    state-aware prefix-boundary alignment, NVIDIA CUDA bounded-SMEM
    online-softmax Flash-GQA & Flash-MLA/DSA, zero-inflation per-tensor
    mixed-precision frontier Safetensors (=BF16= + =2D-FP8= + OCP =MXFP4=), and
    multi-core 0-ULP SIMD 2D block-scaled FP8 + =4B x 4N= batch-tiled CPU
    microkernels
-   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0038-direct-a-amx-prefill-fast-commodity-decode-and-cbmc-ring-ledger.org][ADR-0038]], [[file:dev/architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty]], [[file:dev/architecture/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR-0040]]--[[file:dev/architecture/adr-0055-backend-defaults-interface-macro-and-ascent-cas-memo.org][ADR-0055]], [[file:dev/architecture/runtime/closed-loop-dag-smp-dfa-splitk-and-cbmc-custody.org][Closed-Loop DAG, SMP DFA & CUDA Split-8 GQA]], [[file:dev/architecture/runtime/smp-batch-sampler-and-cuda-ptq1-algebraic-collapse.org][SMP Batch Sampler, Sampler Oracle & CUDA PTQ1_0]], [[file:dev/architecture/runtime/smp-spec-coexec-and-cuda-looped-selective.org][Scheme SMP Spec Co-Exec & CUDA Selective/Looped Depth]], [[file:dev/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][SMP Batch BPE Tokenize+Hash & CUDA Q2T/FP16-GDN]], [[file:dev/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Container Safety, CUDA Lineage-GQA & SMP Batch C4 DAG]], [[file:dev/architecture/runtime/frontier-loaders-tier3-smp-and-cuda-split-mla-q8.org][Frontier Loaders, True-SMP Tier-3 SHA-256 Disk KV & CUDA Split-8 MLA / Q8 GDN]], [[file:dev/architecture/runtime/dfa-lockfree-cas-lineage-mla-and-format-bounds.org][Lock-Free CAS Byte-DFA, True-SMP Shared-DFA Pre-Compilation & CUDA Lineage-Batched Flash-MLA]], [[file:dev/architecture/runtime/composable-continuation-program-and-plan-ir.org][Composable Continuation Program VM & Scheme Plan Bytecode Charter]]),
+   ([[file:docs/adrs/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:docs/adrs/adr-0038-direct-a-amx-prefill-fast-commodity-decode-and-cbmc-ring-ledger.org][ADR-0038]], [[file:docs/architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty]], [[file:docs/adrs/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR-0040]]--[[file:docs/adrs/adr-0055-backend-defaults-interface-macro-and-ascent-cas-memo.org][ADR-0055]], [[file:docs/architecture/runtime/closed-loop-dag-smp-dfa-splitk-and-cbmc-custody.org][Closed-Loop DAG, SMP DFA & CUDA Split-8 GQA]], [[file:docs/architecture/runtime/smp-batch-sampler-and-cuda-ptq1-algebraic-collapse.org][SMP Batch Sampler, Sampler Oracle & CUDA PTQ1_0]], [[file:docs/architecture/runtime/smp-spec-coexec-and-cuda-looped-selective.org][Scheme SMP Spec Co-Exec & CUDA Selective/Looped Depth]], [[file:docs/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][SMP Batch BPE Tokenize+Hash & CUDA Q2T/FP16-GDN]], [[file:docs/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Container Safety, CUDA Lineage-GQA & SMP Batch C4 DAG]], [[file:docs/architecture/runtime/frontier-loaders-tier3-smp-and-cuda-split-mla-q8.org][Frontier Loaders, True-SMP Tier-3 SHA-256 Disk KV & CUDA Split-8 MLA / Q8 GDN]], [[file:docs/architecture/runtime/dfa-lockfree-cas-lineage-mla-and-format-bounds.org][Lock-Free CAS Byte-DFA, True-SMP Shared-DFA Pre-Compilation & CUDA Lineage-Batched Flash-MLA]], [[file:docs/architecture/runtime/composable-continuation-program-and-plan-ir.org][Composable Continuation Program VM & Scheme Plan Bytecode Charter]]),
    and fail-closed dual linear/attention custody separating same-backend
    batch-invariant =Audit0ULP= (=deterministic_gemm=1=) from opt-in
    bare-device-pointer =FastCommodity= external providers
@@ -62,12 +62,12 @@ zero =libtorch= glue; all local modules mounted declaratively via
    eligible), promoting explicitly to multi-shot (=promote-one-shot-continuation!=)
    only when branching or replaying. Six recovery states are bound at one
    logical cut ([[file:server/checkpoint-protocol.ss][checkpoint-protocol.ss]],
-   [[file:dev/architecture/clause-continuation.org][clause-continuation.org]]):
+   [[file:docs/architecture/clause-continuation.org][clause-continuation.org]]):
 
 | Boundary State | What Restore & Commit Must Guarantee |
 |----------------+--------------------------------------|
 | *Continuation* (one-shot default / explicit multi-shot promote, =SRFI-226= prompt tag, incarnation) | Resume from the exact program position inside the delimited suffix extent |
-| *KV / MLA / SSM State* (=kont_seq_t*=, =state-kind=, =cut-policy=, =materialized-kv-pos=, =pending-input-tok=) | Match the exact accepted token prefix across ='paged-kv= / ='mla-latent= / ='ssm-snapshot= (fail-closed on state-kind mismatch across live HTTP rollback, local actor repair, and cross-node portable checkpoint migration; unified ='keep= / ='replay= cut policies in [[file:dev/architecture/runtime/state-aware-checkpoint-moe-fusion-and-cuda-ssm.org][state-aware-checkpoint-moe-fusion-and-cuda-ssm.org]], [[file:dev/architecture/runtime/portable-state-moe-4sg-and-cuda-core-parallel.org][portable-state-moe-4sg-and-cuda-core-parallel.org]], and pre-tail initial SSM capture in [[file:dev/architecture/hybrid-ssm/simd-lineage-and-rollback.org][hybrid-ssm/simd-lineage-and-rollback.org]]) |
+| *KV / MLA / SSM State* (=kont_seq_t*=, =state-kind=, =cut-policy=, =materialized-kv-pos=, =pending-input-tok=) | Match the exact accepted token prefix across ='paged-kv= / ='mla-latent= / ='ssm-snapshot= (fail-closed on state-kind mismatch across live HTTP rollback, local actor repair, and cross-node portable checkpoint migration; unified ='keep= / ='replay= cut policies in [[file:docs/architecture/runtime/state-aware-checkpoint-moe-fusion-and-cuda-ssm.org][state-aware-checkpoint-moe-fusion-and-cuda-ssm.org]], [[file:docs/architecture/runtime/portable-state-moe-4sg-and-cuda-core-parallel.org][portable-state-moe-4sg-and-cuda-core-parallel.org]], and pre-tail initial SSM capture in [[file:docs/architecture/hybrid-ssm/simd-lineage-and-rollback.org][hybrid-ssm/simd-lineage-and-rollback.org]]) |
 | *Parser / Byte-DFA* (=kont_dfa_t= state, vocab exclusion bitset) | Resume at the exact syntactic grammar state without re-scanning the prefix |
 | *Sampler / RNG* (seed, step counter, greedy vs seeded mode) | Define exact post-restore sampling behavior |
 | *Fact Version & Generation* (fact revision, branch generation, =producer-digest=) | Prevent stale or invalidated branch outputs from committing after fact mutation or weight/PSO changes |
@@ -92,7 +92,7 @@ zero =libtorch= glue; all local modules mounted declaratively via
         =seg->refcount= to =0= (plus partial-prefix rewind with zero zombie tail
         slabs, C4 Graph-KV global spine sharing, COW-deduplicated HBM<->DRAM
         offload pool, cost-gated async prefetch, and Tier-3 SHA-256 NVMe/Disk
-        prefix persistence, [[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
+        prefix persistence, [[file:docs/adrs/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
    - *Explicit Effect & Acceptance Boundaries*: Restoring control flow does not
      undo external side effects (in-flight GPU submissions hold independent
      device leases through fence retirement; external tool writes live outside
@@ -101,7 +101,7 @@ zero =libtorch= glue; all local modules mounted declaratively via
      (=checkpoint-commit-admissible?= checks both independently).
      =race-first-valid= targets decidable syntactic/policy constraints;
      open-ended quality scoring and budget policies remain caller-owned
-     ([[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+     ([[file:docs/adrs/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 
 3. *Inference-State-Aware Distributed Actor Runtime*: Continuations express
    intra-node *"what runs next"*, while native Gerbil =:std/actor= +
@@ -126,12 +126,12 @@ zero =libtorch= glue; all local modules mounted declaratively via
   exposing strictly the sealed 5-route OpenAI HTTP/1.1 + SSE surface
   (=/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=,
   =/v1/completions=) with multi-choice COW fan-out
-  ([[file:dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]),
+  ([[file:docs/adrs/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]),
   Byte-DFA structured outputs, OpenAI =tools=, opaque 4-tuple =kv_scope=
   isolation, plus the optional =:std/ensemble/network= peer listener. Gateway
   routing, Cedar policy, Zero-Trust admission, and agent orchestration belong
   strictly to *Weaver* (=github.com/tao3k/weaver=; see
-  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+  [[file:docs/adrs/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 
 * Runtime Co-Design & Tradeoffs vs Strong Baselines
 
@@ -232,11 +232,11 @@ measurements, every guarantee is classified by its exact verification boundary:
 Kontinuum's core runtime, COW KV arena, Byte-DFA decoder, and dual-plane server
 are hardware-portable across POSIX CPUs and accelerators. Apple Silicon is
 currently our primary live GPU verification workstation, not a single-vendor
-target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
+target (see [[file:docs/architecture/hardware-backends.org][ADR-0009]]):
 
 | Target | Status | Entrypoint / Code |
 |--------+--------+-------------------|
-| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (same-backend 0-ULP across 10 dtypes incl. OCP =MXFP4= & =1.75= bpw =PTQ1_0=, Looped Recurrent Depth + FWHT, parallel SIMD GQA attention [*1.077x--1.618x* on M2 Pro], zero-churn two-phase parallel SIMD MLA/MoE & column-tiled Hybrid SSM + =ModelSpec= CPU/Metal token parity + live HTTP/SSE E2E; [[file:dev/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org]]) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
+| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (same-backend 0-ULP across 10 dtypes incl. OCP =MXFP4= & =1.75= bpw =PTQ1_0=, Looped Recurrent Depth + FWHT, parallel SIMD GQA attention [*1.077x--1.618x* on M2 Pro], zero-churn two-phase parallel SIMD MLA/MoE & column-tiled Hybrid SSM + =ModelSpec= CPU/Metal token parity + live HTTP/SSE E2E; [[file:docs/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org]]) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
 | *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-3B=, Qwen3 QK-Norm, Llama-3, 10-dtype 1sg/4sg =8x16=/=8x64= grouped AMX Sparse MoE, batched AMX MLA =W_uk=/=W_uv= [*1.050x--1.487x* up to =5,068.1 tok/s=] + Split-8 Flash-MLA, frontier fusion, Hybrid SSM Lineage-GQA, Looped Recurrent Depth + =PTQ1_0=/FWHT, checkpoint attribution, dual-plane cluster & portable migration) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
 | *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= 91 registered kernels / 23 suites across 10 dtypes incl. =MXFP4=, algebraic-collapse =PTQ1_0= & Split-SoA 2-bit ternary =Q2T=, zero serial 1-thread launches, 256-thread coalesced core kernels + cross-layer hoisted Layer-0 RMSNorm & fused binary-tree =residual_add_rmsnorm= / =MoE canonical reduce + next RMSNorm= [=1,024 B= SMEM], Split-8 Flash-Decoding GQA, 2-pass Split-8 Bounded-SMEM Flash-MLA [=2,320 B <= 48 KiB= SMEM, ={F32, F16, Q8_0}= latent KV, DAG bit 25], Lineage-Batched Shared-Prefix Flash-GQA [=cow4= =5,184 B= / =cow8= =6,272 B <= 48 KiB= SMEM, canonical =csrc/core/lineage_cluster.c=, DAG bit 24], selective final-token logits compaction + fail-closed NaN-safe masked argmax, Looped Recurrent Depth + Signed FWHT, heterogeneous 3-way MLA Multi-Proj + tiled router + fused shared-expert SwiGLU, piecewise graph capture, =ModelSpec= loop, VMM OOM rollback, column-parallel bounded-SMEM Hybrid DeltaNet SSM [=1,104 B= SMEM, =d_k > 128= spill, fail-closed =FastCommodity= FP16 state bit 21 & Split-SoA =Q8_0= state bit 26 =17/64= BW], bounded-SMEM Flash-GQA/MLA, dual-stream async grouped MoE, tiled GEMM + =wake_fd=; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
 | *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 18-field vtables, ACL stream OOM rollback & fail-closed CI-verified (=verify_accel_backends_ci.c=); awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
@@ -321,7 +321,7 @@ just serve 8080 .cache/models/Qwen2.5-3B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix and reproducible benchmark commands (including [[file:benchmarks/qwen38-27b-baselines.org][Real 27B Looped-Qwen3.8 Baselines vs Official Engines & COW Stress]]).
-- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, ADRs (0002--0038), [[file:dev/architecture/clause-continuation.org][clause-continuation design]], SysML v2 models, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] & [[file:docs/README.org][Living Architecture Index]] — RFCs, ADRs (0002--0038), [[file:docs/architecture/clause-continuation.org][clause-continuation design]], SysML v2 models, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint, Lean 4 & CBMC)]] — Protocol specifications, adversarial mutant gates, CBMC C11/PSO bit-accurate proofs, and machine-checked theorem index with explicit scope boundaries.
 
 * Non-Goals
@@ -333,7 +333,7 @@ Kontinuum is intentionally *not*:
   authority ledgers, shared budgets, durable workflow recovery, memory
   promotion banks, and multi-actor/sandbox orchestration belong strictly to
   *Weaver* (=github.com/tao3k/weaver=) and the upstream Agent Runtime (see
-  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]
+  [[file:docs/adrs/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]
   and =REQ-GATEWAY-ENGINE-SEPARATION= in [[file:project.sysml][project.sysml]]);
 - a Python wrapper or HTTP proxy layered on top of vLLM or SGLang;
 - a multi-runtime sidecar architecture that splits control flow, KV custody,

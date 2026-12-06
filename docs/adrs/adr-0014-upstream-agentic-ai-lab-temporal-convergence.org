@@ -1,0 +1,83 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0014: Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO)
+#+DATE: 2026-11-30
+#+STATUS: Accepted (Scoped by ADR-0015 to Inference-Boundary Primitives Only)
+#+BRANCH: feat/inward-convergence-v2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0014: Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0014
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context & Architectural Breakthrough
+
+Kontinuum pins upstream =tao3k/agentic-ai-lab= in =gerbil.pkg=,
+which transitively provides =gerbil-poo=, =gebril-yuanxu=, and =gerbil-ascent=
+(high-speed hash indexes, SCC graph stratification, transitive reachability, and
+ASCENT Dusa relational choice with provenance).
+
+Prior to ADR-0014, =kontinuum-serve= (compiled by True-SMP Gambit Gerbil) could
+not directly import upstream =agentic-ai-lab= modules because prebuilt =.o1=
+libraries in =.gerbil/lib= were built by single-threaded Gerbil, causing an ABI
+mismatch at =dlopen= time. As a result, =runtime/temporal-causality/store.ss=
+and =runtime/evidence/store.ss= fell back to flat fixnum comparisons instead of
+calling the real upstream bi-temporal and ASCENT Dusa primitives.
+
+ADR-0014 eliminates this split by compiling the minimal local upstream cohort
+(=gerbil-poo= + =gebril-yuanxu= + =gerbil-ascent= + the inference-boundary
+subset of =tao3k/agentic-ai-lab=) into =.gerbil/smp-home/lib= under True-SMP
+Gerbil and linking it directly into =kontinuum-serve=.
+
+** Strict Scope Boundary (Amended by [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]])
+
+Per [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]] and SysML v2
+requirement =REQ-GATEWAY-ENGINE-SEPARATION=, *only* inference-coupled primitives
+are linked into Kontinuum. Gateway routing, Cedar policy evaluation, Trust
+Lattice endorsement/escalation, durable workflow recovery, Marlin/Nono sandbox
+dispatch, and multi-actor agent orchestration belong strictly to *Weaver*
+(=github.com/tao3k/weaver=) and are intentionally excluded from Kontinuum.
+
+*** 1. Bi-Temporal KV Invalidation & Deterministic Causal Cache (=runtime/temporal-causality/store.ss=, =runtime/evidence/store.ss=)
+- Direct imports from =:tao3k/agentic-ai-lab/modules/temporal-causality/time/{objects,funs,bitemporal-cone}=
+  and =truth-maintenance/{objects,funs}= for reverse-dependency invalidation
+  plans (=agentic-ai-lab-temporal-reverse-dependency-plan=) and bi-temporal cone
+  assessment (=agentic-ai-lab-bitemporal-cone-assess=).
+- Direct imports from =:tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration=
+  (=agentic-ai-lab-evidence-calibrate=, =agentic-ai-lab-solve-causal-tiers=)
+  for deterministic Tier-0 causal cache selection and native kernel/PSO receipt
+  calibration in =runtime/evolution/engine.ss=.
+
+*** 2. Physical 4-Tuple KV Prefix Isolation (=server/kv-scope.ss=)
+- Direct import of =agentic-ai-lab-ai-agentic-context-kv-prefix-admit= from
+  =funs-trust-lattice.ss= strictly for physical 4-tuple KV prefix non-aliasing
+  (=domain x principal x restriction_digest x producer_key=) across
+  =server/serve-types.ss=, =server/graph-kv-serve.ss=,
+  =server/prefill-coalescer.ss=, =server/kv-tiering.ss=,
+  =server/spec-pipeline.ss=, and =server/causal-dispatch.ss=.
+- The =kv_scope= tuple is treated as *opaque* input supplied by Weaver;
+  Kontinuum performs physical KV slab isolation only and never evaluates Cedar
+  or Trust Lattice policies.
+
+*** 3. Native Kernel/PSO Evolution Calibration (=runtime/evolution/engine.ss=)
+- Connects Kontinuum's native live kernel/Metal PSO evolution engine directly
+  to upstream ASCENT Dusa =agentic-ai-lab-evidence-calibrate= so hardware
+  qualification receipts are verified fail-closed before hot-swapping an active
+  kernel =ProducerDigest= epoch.
+
+** Invariants Preserved
+- Sealed 5-route OpenAI surface (=/health=, =/v1/models=, =/metrics=,
+  =/v1/chat/completions=, =/v1/completions=) enforced by
+  =server/route-contract.ss=.
+- Strict Gateway/Engine separation (=REQ-GATEWAY-ENGINE-SEPARATION=): zero
+  Cedar, routing, or agent-orchestration modules inside =kontinuum-serve=.
+- Zero =Any= types across all Yuanxu POO and server contracts; zero =.py= under =t/=.

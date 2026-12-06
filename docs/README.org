@@ -2,110 +2,84 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Kontinuum Documentation Index
+#+TITLE: Kontinuum Documentation & Living Architecture Index
+#+PROPERTY: ARTIFACT_CLASS index
 #+OPTIONS: toc:2
 
-This index collects the architecture design records, RFCs, formal models, and
-empirical evaluation reports for Kontinuum.
+* Kontinuum Documentation & Living Architecture Index :index:sdd:
+:PROPERTIES:
+:ID: kont-doc-root
+:ARTIFACT_KIND: index
+:SDD_KIND: system
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: none
+:END:
 
-* Core RFCs & System Model
+Single authoritative Org-native documentation root for Kontinuum. Every document
+under =docs/= is structurally governed by executable =orgize= =org-contract=
+declarations in [[file:contracts/document-root.org][docs/contracts/]] and
+verified fail-closed via =just verify-docs=.
+
+Executable engineering machinery (Justfiles, C/Metal/CUDA codegen, Lean 4 /
+Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
+[[file:../project.sysml][project.sysml]], and [[file:../benchmarks/README.org][benchmarks/README.org]].
+
+** Executable Org-SDD Contracts & Authoring Templates
+
+- [[file:contracts/document-root.org][Document-Root Contract]] (=kontinuum.document-root.v1= — universal metadata, single SDD root, zero host-path leakage)
+- [[file:contracts/adr-contract.org][ADR Baseline Contract]] (=kontinuum.adr.v1= — closed-enum SDD governance for all =ARTIFACT_KIND=adr=)
+- [[file:contracts/adr-strict-contract.org][ADR Strict SDD Contract]] (=kontinuum.adr-strict.v1= — mandatory Context, Decision, =Requirement:/Scenario:=, and Verification links)
+- [[file:contracts/rfc-contract.org][RFC SDD Contract]] (=kontinuum.rfc.v1= — capability SDD metadata + =Requirement:/Scenario:=)
+- [[file:contracts/architecture-spec-contract.org][Architecture Spec Contract]] (=kontinuum.arch-spec.v1= — subsystem views, audits, and design specs)
+- [[file:contracts/design-spec-contract.org][Engineering Design Spec Contract]] (=kontinuum.design-spec.v1= — SysML v2 =:SYSML_PACKAGE:= / =:SYSML_REQ:= binding, =< 800L= module budget, adversarial failure modes, and anti-drift links)
+- [[file:contracts/property-schema-registry.json][Orgize 20.03 Property Schema Registry]] (=allowUnknownProperties: false=)
+- [[file:templates/adr-template.org][ADR Template]] · [[file:templates/rfc-template.org][RFC Template]] · [[file:templates/design-spec-template.org][Engineering Design Spec Template]]
+
+** Authoritative Binding Root Architecture (Read First)
 
 - [[file:../project.sysml][SysML v2 System Architecture Model (project.sysml)]]
-- [[file:architecture-rfc.org][RFC 0001 — Continuation-Based Inference Architecture]]
-- [[file:continuation-aware-co-design.org][RFC 0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
-- [[file:adr-0009-multi-os-hardware-backends.org][ADR 0009 — Multi-OS & Multi-Accelerator Hardware Targets]]
-- [[file:adr-0074-open-cadence-federated-evolution-and-c4-residency.org][*ADR 0074* — Open Multi-Cadence Federated Self-Evolution, Hardware-Normalized Utility Transfer & Emergent C4 Residency]]
-- [[file:adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][*ADR 0077* — Wait-Free Boehm Seqlock Lineage Pool (M12) & 0-ULP 16-Wide ARM64 NEON + Wait-Free SPSC Batch Logits Sampling (M13)]]
-- [[file:kernel-moat-roadmap.org][Kernel Research Roadmap]]
+- [[file:adrs/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073 — Neuro-Symbolic Escape-Velocity & Qwen4-35B-A3B Binding Root Architecture]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0074-open-cadence-federated-evolution-and-c4-residency.org][ADR-0074 — Open-Cadence Federated Evolution & C4-Linearized Lazy Expert Pager]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075 — Zero-Copy Off-Heap Actor Transport Fabric & Session Security]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076 — Apple Silicon Single-Host Concurrency & Platform Layer]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][ADR-0077 — Wait-Free Seqlock Lineage Pool (M12) & 0-ULP NEON+SPSC Batch Sampling (M13)]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
 
-* Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
+** Engineering Delivery Design Specs (=docs/designs/=)
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 79 architecture specs, ADRs & audits)]]
-- [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
-- [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
-- [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
-- [[file:../dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving & Ensemble Roadmap]]
-- [[file:../dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer Gerbil v0.19 Typed MOP + POO Contracts]]
-- [[file:../dev/architecture/adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture (Formats, Dtypes, Models, Targets)]]
-- [[file:../dev/architecture/adr-0007-c4-graph-native-kv-engine.org][ADR 0007 — Agent-Core C4-Linearized Graph-Native KV Engine]]
-- [[file:../dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model, Analytical Bounds & Formal Guarantees]]
-- [[file:../dev/architecture/hardware-backends.org][ADR 0009 — Multi-OS & 6-Accelerator Hardware Target Architecture]]
-- [[file:../dev/architecture/adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR 0010 — Two-Tier HBM<->DRAM Cold-KV Offload & Closed-Loop ITL Self-Healing]]
-- [[file:../dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Scheduling]]
-- [[file:../dev/architecture/adr-0012-cow-dedup-two-tier-kv.org][ADR 0012 — COW-Preserving Deduplicated Two-Tier HBM<->DRAM & Group-Coherent Spill]]
-- [[file:../dev/architecture/adr-0013-inward-convergence-and-anti-fragmentation.org][ADR 0013 — Inward Convergence: Phased Anti-Fragmentation & Unified Execution Program]]
-- [[file:../dev/architecture/adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR 0014 — Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives]]
-- [[file:../dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR 0015 — Strict Separation of Concerns: Weaver (Agent Gateway) <-> Kontinuum (Inference Engine)]]
-- [[file:../dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR 0016 — Orthogonal 0-ULP Quantized KV Cache (Split-SoA Q8_0 KV Slabs)]]
-- [[file:../dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR 0017 — Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (HBM <-> DRAM <-> Disk)]]
-- [[file:../dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR 0018 — Zero-Copy COW Multi-Choice (n > 1) & Full OpenAI Sampling Co-Execution]]
-- [[file:../dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR 0019 — Orthogonal Frontier Attention (MLA / DSA Sparse-MLA / GQA+QK-Norm) & 0-ULP Sparse MoE]]
-- [[file:../dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR 0020 — Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving]]
-- [[file:../dev/architecture/adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR 0021 — Parametric 0-ULP Multi-Quant Tiled Compute, Zero-Hardcoding Identity & Official =:std/make=]]
-- [[file:../dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR 0022 — Zero-Sync GPU-Indirect Grouped AMX Sparse MoE, Split-8 Flash-MLA, Unified 8-Dtype Traits & CPU SIMD Convergence]]
-- [[file:../dev/architecture/adr-0023-frontier-3d-gguf-merged-kvb-and-cuda-mla-moe-parity.org][ADR 0023 — Frontier 3D Stacked GGUF Experts, Lossless Merged attn_kv_b Adaptation & NVIDIA CUDA 8-Dtype MLA/DSA/MoE Parity]]
-- [[file:../dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR 0024 — Frontier HuggingFace Safetensors MLA/DSA/MoE Adaptation & Complete NVIDIA CUDA Full-Engine Pipeline]]
-- [[file:../dev/architecture/adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR 0025 — Hybrid Gated DeltaNet Linear-Attention SSM + GQA + Sparse MoE with O(1) COW Checkpoints & Causal-Chain Execution]]
-- [[file:../dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR 0026 — Zero-Recompute Speculative Hybrid DeltaNet SSM Step-Ring, HuggingFace Safetensors Hybrid Adaptation & NVIDIA CUDA Hybrid SSM Parity]]
-- [[file:../dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR 0027 — Parametric 2D Block-Scaled FP8 Safetensors Adaptation & CUDA Dual-Stream Async Event + Token-Grouped Sparse MoE]]
-- [[file:../dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR 0028 — CUDA Shared-Memory Tiled 8-Dtype 0-ULP GEMM, Non-Blocking wake_fd / GPU Timeline Telemetry & Live Block-Scaled FP8 HTTP/SSE E2E]]
-- [[file:../dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR 0029 — Orthogonal Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled FP8, CUDA Per-Slot SSM Stream & Exact Dual-Stream Interval-Union GPU Timeline]]
-- [[file:../dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR 0030 — State-Aware Prefix-Boundary Contract, Unified Safetensors 8-Dtype Substrate & Metal Hybrid SSM Prefill/Decode Convergence]]
-- [[file:../dev/architecture/adr-0031-ocp-mxfp4-microscaling-nine-dtype-parity.org][ADR 0031 — Full-Stack 9-Dtype OCP Microscaling MXFP4 (E2M1 + UE8M0) Across CPU SIMD, Apple Metal AMX, NVIDIA CUDA, GGUF (39), and Safetensors]]
-- [[file:../dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR 0032 — Structural De-fragmentation & NVIDIA CUDA Bounded-SMEM Online-Softmax Flash-GQA and Flash-MLA/DSA]]
-- [[file:../dev/architecture/hybrid-ssm/simd-lineage-and-rollback.org][Hybrid SSM — Column-Tiled SIMD CPU Engine, Metal Lineage-Clustered Shared-Prefix Flash-GQA, SRFI-226 Pre-Tail Rollback & Core Modularization]]
-- [[file:../dev/architecture/adr-0033-zero-inflation-mixed-precision-frontier-safetensors.org][ADR 0033 — Zero-Inflation Per-Tensor Heterogeneous Mixed-Precision Frontier Safetensors (BF16 + 2D-FP8 + OCP MXFP4)]]
-- [[file:../dev/architecture/adr-0034-cpu-simd-frontier-fp8-block-and-4x4-batch-tiling.org][ADR 0034 — Multi-Core 0-ULP SIMD 2D Block-Scaled FP8, 4B x 4N Batch-Tiled CPU Microkernels & Obsolete 0.5B Test Retirement]]
-- [[file:../dev/architecture/runtime/state-aware-checkpoint-moe-fusion-and-cuda-ssm.org][Runtime — State-Aware Unified Checkpoint Protocol, Metal Fused Grouped AMX MoE & Column-Parallel CUDA Hybrid SSM]]
-- [[file:../dev/architecture/adr-0035-metal-frontier-fusion-zero-spill-amx.org][ADR 0035 — Unified 0-ULP Parametric Frontier Metal Fusion & Zero-Spill High-Occupancy AMX Tiling]]
-- [[file:../dev/architecture/adr-0036-declarative-graph-fusion-mlir-boundary-and-cuda-parity.org][ADR 0036 — Declarative Scheme Graph-IR Frontier Fusion, Layer-4 Offline MLIR / SonicBoom C-ABI Admission Boundary & Cross-Backend 9-Dtype CUDA Parity]]
-- [[file:../dev/architecture/runtime/portable-state-moe-4sg-and-cuda-core-parallel.org][Runtime — State-Aware Portable Cross-Node Checkpoints, Zero-Churn Parallel CPU MLA/MoE, Metal 4-Simdgroup 8x64 AMX MoE & Parallel CUDA Core Kernels]]
-- [[file:../dev/architecture/adr-0037-piecewise-graph-capture-cbmc-and-pbt-assurance.org][ADR 0037 — Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official :clan/poo/testing PBT]]
-- [[file:../dev/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][Compute — Parallel SIMD CPU GQA Attention, Metal Batched AMX MLA Projections & CUDA Cross-Layer Frontier Fusion]]
-- [[file:../dev/architecture/adr-0038-direct-a-amx-prefill-fast-commodity-decode-and-cbmc-ring-ledger.org][ADR 0038 — Direct-A 64x64 (BK=64) AMX Prefill, Barrier-Halved 8x32 Fusion, FastCommodity Zero-SRAM B=1 Decode & CBMC/PBT Ring+Ledger]]
-- [[file:../dev/architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty, Direct Gambit FFI Lowering & Zero-Legacy C-ABI Boundary]]
-- [[file:../dev/architecture/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR 0040 — True Gambit-SMP Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs]]
-- [[file:../dev/architecture/adr-0041-framework-smp-toolchain-sync-and-live-spec-batch-parallel-prep.org][ADR 0041 — Framework-Pure Portable SMP Toolchain Sync (`gerbil-smp-kontinuum`) & Live `spec-batch` Parallel Draft Staging]]
-- [[file:../dev/architecture/adr-0042-rwlock-lineage-pool-scheme-c11-oracle-parity-and-cbmc-9.org][ADR 0042 — Shared-Reader RWLock Lineage Pool, Direct Scheme-vs-C11 Bidirectional MXFP4 & Core-Ops Oracle Parity, and CBMC Harness #9]]
-- [[file:../dev/architecture/adr-0043-persistent-zero-alloc-smp-worker-pool-and-tail-latency-elimination.org][ADR 0043 — Persistent Zero-Allocation Gambit-SMP Worker Pool & 5.47x Tail-Latency Elimination]]
-- [[file:../dev/architecture/adr-0044-multi-caller-smp-pool-q8-fp8-scheme-oracles-and-hbm-dram-pso-proof.org][ADR 0044 — Multi-Caller Hardened SMP Worker Pool, Pure-Scheme Q8_0 / FP8 E4M3FN Oracles & HBM<->DRAM PSO Self-Deadlock Fix]]
-- [[file:../dev/architecture/runtime/closed-loop-dag-smp-dfa-splitk-and-cbmc-custody.org][Runtime — Closed-Loop Compute DAG Hysteresis, Silicon-Calibrated Gambit-SMP 152k Byte-DFA Staging, CUDA Split-8 Flash-Decoding GQA & CBMC Custody/DFA Assurance]]
-- [[file:../dev/architecture/runtime/smp-batch-sampler-and-cuda-ptq1-algebraic-collapse.org][Runtime — Persistent-Pool Gambit-SMP Parallel 152k/248k Batch Sampling, Pure-Scheme Sampler Oracle Parity, CUDA Algebraic-Collapse PTQ1_0 & CBMC Sampler/Looped-Depth Proofs]]
-- [[file:../dev/architecture/adr-0045-fp8-2d-gcd-oracles-smp-prefix-hashing-and-radix-ttl-cbmc.org][ADR 0045 — Parametric 2D-FP8 GCD & Prefix-Hash Scheme Oracles, 2.99x SMP Batch Prefix Hashing, Radix Saturating TTL CBMC & Interface-Mounted FunFlow]]
-- [[file:../dev/architecture/runtime/smp-spec-coexec-and-cuda-looped-selective.org][Runtime — Scheme-Owned True-SMP Coalesced Speculative Co-Execution, Fail-Closed CUDA Selective Logits & CUDA Looped Recurrent Depth / Signed FWHT]]
-- [[file:../dev/architecture/adr-0046-spec-batch-coexec-failclosed-and-smp-prefix-admission.org][ADR 0046 — Coalesced Spec-Batch Fail-Closed C11 Hardening, Persistent-Pool SMP Prefix Admission & CBMC #22]]
-- [[file:../dev/architecture/adr-0047-bpe-tokenizer-failclosed-and-smp-parallel-tokenization.org][ADR 0047 — Lock-Free Stateless Byte-Level BPE Fail-Closed C11 Hardening, Persistent-Pool SMP Batch Tokenization & CBMC #23]]
-- [[file:../dev/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][Runtime — Lock-Free C11 BPE Hardening, Persistent-Pool True-SMP Batch Tokenize+Prefix-Hash, NVIDIA CUDA Split-SoA Q2T & FastCommodity FP16 GDN State]]
-- [[file:../dev/architecture/adr-0048-format-mmap-parser-failclosed-and-zerocopy-smp.org][ADR 0048 — Zero-Copy mmap GGUF/Safetensors Fail-Closed Parser Hardening, Zero-Copy u8vector SMP BPE (3.49x), Parallel Span Audit (3.94x) & CBMC #28]]
-- [[file:../dev/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Runtime — Zero-Copy Container Memory-Safety Hardening, Cross-Backend COW Lineage-Batched CUDA Flash-GQA & Persistent-Pool True-SMP Batch C4 DAG Linearization]]
-- [[file:../dev/architecture/adr-0049-plas-scheduler-failclosed-and-smp-multishard.org][ADR 0049 — Autellix PLAS Scheduler & Radix LRU Fail-Closed C11 Hardening, Zero-Alloc Multi-Shard True-SMP Scheduling (3.62x) & CBMC #31]]
-- [[file:../dev/architecture/runtime/frontier-loaders-tier3-smp-and-cuda-split-mla-q8.org][Runtime — Frontier Mixed-Precision Safetensors Security, Persistent-Pool True-SMP Tier-3 SHA-256 Disk KV, CUDA Split-8 Flash-MLA & Split-SoA Q8_0 GDN State]]
-- [[file:../dev/architecture/adr-0050-dtype-traits-failclosed-and-smp-quantization.org][ADR 0050 — Universal 12-Dtype Traits Fail-Closed C11 Hardening, Bit-Exact IEEE-754 MXFP4 SMP Quantization (3.98x) & CBMC #35]]
-- [[file:../dev/architecture/runtime/dfa-lockfree-cas-lineage-mla-and-format-bounds.org][Runtime — Lock-Free CAS Byte-DFA, Persistent-Pool True-SMP Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds]]
-- [[file:../dev/architecture/runtime/composable-continuation-program-and-plan-ir.org][Charter — Composable Continuation-Native Inference VM, Scheme Plan Bytecode & Issue-Anchored Competitive Wedges]]
-- [[file:../dev/architecture/adr-0051-spec-mask-unification-dag-fusion-and-codegen.org][ADR 0051 — Unified 4-State Speculative Mask Contract, Sound DAG Fusion Edge Rewriting, Single-Source Scheme->C11/FFI Codegen & Scheme-Driven GQA QKV Plan (CBMC #39)]]
-- [[file:../dev/architecture/adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][ADR 0052 — Stage I-A Wedge A Foundation: Fail-Closed C4 Tail Compaction, Tier-3 SHA-256 KV-Cartridge & Reproducible Charter Bench 1/2]]
-- [[file:../dev/architecture/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][ADR 0053 — Stage III: POO-Composed Algebraic 4-Axis MSL Tile Staging (60 Kernels from 12 Descriptors) & Zero-Scheme Python/TypeScript Thin SDKs]]
-- [[file:../dev/architecture/adr-0054-live-ascent-datalog-c11-custody-and-sdk-e2e.org][ADR 0054 — Stage IV: Cached Live Gerbil-Ascent Datalog, Live CBMC #41 C11 Custody FFI, Yuanxu export-impl-slots Macro & Live M2 Pro Metal SDK E2E]]
-- [[file:../dev/architecture/adr-0055-backend-defaults-interface-macro-and-ascent-cas-memo.org][ADR 0055 — Stage V: Shared C11 Unqualified-Backend Defaults, Full-Repository export-impl-slots Convergence (26 Files / 397 Forwarders) & Sub-Millisecond Exact-EDB Ascent CAS Memo]]
-- [[file:../dev/architecture/adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR 0071 (Completed Substrate Milestone) — Zero-Transition Root Architecture: Unified SpecFrontier, Sparse SSM Checkpointing, Active-Param Ceilings & Single-Source Build-Time Codegen]]
-- [[file:../dev/architecture/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR 0072 — Multi-Stream PTQ1_0 K64-Split AMX, 8-Axis POO/MOP KernelCapabilityMatrix, W=63 CopySpec & KontFastQ40]]
-- [[file:../dev/architecture/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][*ADR 0073 (Authoritative Binding Root Architecture)* — Neuro-Symbolic Escape-Velocity Architecture (Scheme True-SMP x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B M2 Pro Verification Architecture]] (see [[file:../dev/architecture/README.org][dev/architecture/README.org]] for complete ADR-0059..0076 index)
-- [[file:../dev/architecture/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][*ADR 0075* — Zero-Copy Off-Heap Actor Transport Fabric, Single-Image OpenSSL 3 ABI Provenance & Multi-Core Audit0ULP (Sealed via H22)]]
-- [[file:../dev/architecture/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][*ADR 0076* — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency (M1--M11) & Byte-DFA x H19 Compaction]]
-- [[file:adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][*ADR 0077* — Wait-Free Boehm Seqlock Lineage Pool (M12) & 0-ULP 16-Wide ARM64 NEON + Wait-Free SPSC Batch Logits Sampling (M13)]]
-- [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
+Executable, SysML-v2-bound engineering landing specifications satisfying
+=kontinuum.design-spec.v1= plus live =dev/verify-docs-contracts.ss= cross-asset
+symbol/link anti-drift checks:
 
-* Formal Verification & Empirical Evidence
+- [[file:designs/m7-m5b-h18-apple-silicon-triple-overlap.org][M7 + M5b + H18 — Apple Silicon Single-Host Triple-Overlap & Unified Slab Ring]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-9/8/2=, =REQ-AOFP-4=)
+- [[file:designs/h21-h22-neuro-symbolic-cascade-and-codec-split.org][H21 + H22 — Neuro-Symbolic Byte-DFA x H19 Graft Cascade & fast-rpc-codec.ss < 800L Split]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-3/4/7=, =REQ-AOFP-15=)
+- [[file:designs/idwr-openjev-inline-router.org][IDWR — Single-Backbone OpenJev-4B Inline Decision-Wave Router (Unified POO Transport Policy)]] (=KontinuumInlineDecisionWaveRouter=, =REQ-IDWR-1..5=)
 
-- [[file:../dev/proofs/README.org][Model-Checked Execution Invariants & Lean 4 Theorems (Quint + Lean 4)]]
-- [[file:../benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]]
-- [[file:../dev/evidence/qwen05-sglang-matrix.org][Qwen2.5-0.5B Strict 0-ULP vs. SGLang Controlled Matrix (2.281 s audited)]]
-- [[file:../dev/evidence/m2-3b-competitive-evaluation.org][M2 Pro Competitive Evaluation (Experiments 1--6)]]
-- [[file:../dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 & True-SMP Gateway Report]]
-- [[file:../dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Real Qwen2.5 Report]]
-- [[file:../dev/evidence/delimited-continuation-architecture-comparison.org][Delimited-Continuation Runtime Architecture Comparison]]
-- [[file:../dev/evidence/unified-tile-pipeline-comparison.org][Unified Scheme Tile Pipeline Comparison]]
-- [[file:../dev/evidence/coalesced-batching-plas-report.org][Coalesced Batching & PLAS Scheduling Report]]
-- [[file:../dev/evidence/phase1b-fiber-native-report.org][True-SMP Fibers, Actors & SRFI-226 Report]]
-- [[file:../dev/evidence/phase0-value-report.org][Phase-0 Baseline Verification Report]]
+** Core RFCs (=docs/rfcs/=)
+
+- [[file:rfcs/architecture-rfc.org][RFC-0001 — Continuation-Based Inference Architecture]]
+- [[file:rfcs/continuation-aware-co-design.org][RFC-0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
+- [[file:rfcs/kernel-moat-roadmap.org][RFC-0003 — Kernel Research Roadmap]]
+
+** Architecture Decision Records (=docs/adrs/=)
+
+All 76 ADRs (=adr-0002= through =adr-0077=, including deduplicated
+[[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
+=docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
+IDs and semantic =:SDD_PARENT:= edges.
+
+** Subsystem Architecture Specifications & Audits (=docs/architecture/=)
+
+All 50 subsystem specifications, runtime architecture views (=runtime/=),
+hybrid-SSM specifications (=hybrid-ssm/=), live-evolution designs
+(=live-evolution/=), and POO/MOP style guides
+([[file:architecture/poo-mop-coding-style.org][poo-mop-coding-style.org]],
+[[file:architecture/six-layer-decoupled-foundation.org][six-layer-decoupled-foundation.org]],
+[[file:architecture/hardware-backends.org][hardware-backends.org]]) reside
+under =docs/architecture/= and satisfy =kontinuum.arch-spec.v1=.
+
+** Formal Proofs & Empirical Evidence
+
+- [[file:../dev/proofs/README.org][Formal Proofs Index (Lean 4 / Quint / CBMC)]]
+- [[file:../benchmarks/README.org][Benchmarks & Empirical Evidence Index]]

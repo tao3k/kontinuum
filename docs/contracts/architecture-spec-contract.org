@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Architecture Specification Org Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Architecture Spec Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.arch-spec.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: architecture
+:END:
+
+Applies automatically to every subsystem architecture view, design note, or
+architecture audit under =docs/architecture/= (=:ARTIFACT_KIND: architecture=).
+
+#+name: kontinuum-arch-spec-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "arch.id-prefix" error
+  (bindings)
+  (org-elements headline (property-contains property:ID "kont-arch-") (at scope))
+  (expect exactly 1)
+  (message "Architecture spec root :ID: must use the kont-arch- prefix")
+  (fix "set :ID: kont-arch-<slug> on the root headline"))
+(assert-org-element "arch.sdd-kind-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_KIND "view")
+            (property property:SDD_KIND "capability")
+            (property property:SDD_KIND "audit")
+            (property property:SDD_KIND "system"))
+    (at scope))
+  (expect exactly 1)
+  (message "Architecture spec :SDD_KIND: must be view|capability|audit|system")
+  (fix "set :SDD_KIND: in the root :PROPERTIES: drawer"))
+(assert-org-element "arch.sdd-status-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_STATUS "draft")
+            (property property:SDD_STATUS "review")
+            (property property:SDD_STATUS "accepted")
+            (property property:SDD_STATUS "superseded"))
+    (at scope))
+  (expect exactly 1)
+  (message "Architecture spec :SDD_STATUS: must be draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to a closed-enum lifecycle value"))
+(assert-org-element "arch.sdd-viewpoint-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_VIEWPOINT "runtime")
+            (property property:SDD_VIEWPOINT "kernel")
+            (property property:SDD_VIEWPOINT "compiler")
+            (property property:SDD_VIEWPOINT "memory")
+            (property property:SDD_VIEWPOINT "protocol")
+            (property property:SDD_VIEWPOINT "verification")
+            (property property:SDD_VIEWPOINT "governance"))
+    (at scope))
+  (expect exactly 1)
+  (message "Architecture spec :SDD_VIEWPOINT: must belong to the controlled 7-viewpoint taxonomy")
+  (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+(assert-org-element "arch.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (property-contains property:SDD_PARENT "[[id:") (at scope))
+  (expect exactly 1)
+  (message "Architecture spec :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]] or parent ADR ID"))
+(assert-org-element "arch.has-structured-sections" error
+  (bindings)
+  (org-elements headline (child-of scope))
+  (expect at-least 1)
+  (message "Architecture spec must contain at least 1 structured child section")
+  (fix "add at least one direct child section under the root headline"))
+#+end_src

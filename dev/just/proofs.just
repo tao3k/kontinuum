@@ -486,3 +486,11 @@ verify-policy-panel ascent_dir=(ghq_root + "/github.com/tao3k/gerbil-ascent"):
     result="$(sysml -strict -no-record-cache -validate -calc 'PolicyPanel::Audit()' project.sysml dev/sysml)"
     grep -Eq '^  = true$' <<< "$result" || { echo "$result"; exit 1; }
     echo 'PolicyPanel::Audit() = true'
+
+# Verify Org-SDD, SysML v2 traceability, active design-spec anti-drift links, & adversarial negative mutants.
+[group('proofs')]
+verify-docs +dirs="docs/templates docs/rfcs docs/designs":
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi dev/verify-docs-contracts.ss {{ dirs }}
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gerbil test t/yanxu/Docs/org-contract-adversarial-test.ss

@@ -19,3 +19,8 @@ __pycache__/
 manifest.ss
 .data
 .env
+# Never commit binary research/evidence archives into Git
+dev/evidence/artifacts/
+dev/evidence/**/*.zip
+dev/evidence/**/*.tar.gz
+dev/evidence/**/*.gz

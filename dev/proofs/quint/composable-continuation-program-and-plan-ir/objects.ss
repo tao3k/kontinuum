@@ -21,7 +21,7 @@
 (def ComposableContinuationProgramAndPlanIrFunflow
   (make-formal-proof-funflow
     identity: 'composable-continuation-program-and-plan-ir
-    scope-paths: '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org"
+    scope-paths: '("docs/architecture/runtime/composable-continuation-program-and-plan-ir.org"
                    "project.sysml"
                    "compiler/c4-graph-kv/core.ss"
                    "compiler/c4-graph-kv/ascent-live.ss"

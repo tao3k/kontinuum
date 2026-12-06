@@ -1,0 +1,175 @@
+#+TITLE: ADR-0062: Stage X-2 — Pure Declarative Layer-Slice Plan, Table-Driven OS Prefetch/Eviction & SRFI-226 Delimited-Continuation Yield
+#+AUTHOR: Kontinuum Engineering
+#+DATE: 2026-12-03
+#+STATUS: Implemented & Verified (on feat/inward-convergence-v2 atop Stage X-1)
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0062: Stage X-2 — Pure Declarative Layer-Slice Plan, Table-Driven OS Prefetch/Eviction & SRFI-226 Delimited-Continuation Yield :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0062
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** 1. Context & Architectural Sovereignty
+
+ADR-0059 establishes three strict sovereignty planes for serving 27B models inside
+a 4.0--5.0 GB unified memory envelope on Apple Silicon Metal:
+
+1. *Gerbil-POO C4 Profiles* own declarative configuration (=MemoryEnvelopeConfig.=
+   with =rolling-cold-layers= and =preempt-on-hard?=, plus =ConcurrencyConfig.=).
+2. *Scheme SRFI-226 Delimited Continuations* (=server/smp-executor.ss= Lanes B & C)
+   own *100%* of inference control flow: slice boundary planning, cooperative GPU
+   yielding, hot-request interleaving, 92% hard-watermark fiber preemption/resume,
+   non-blocking cold-layer =F_RDADVISE= prefetch overlap, and post-retirement
+   =MADV_DONTNEED= eviction.
+3. *C11 / Metal Substrate* (=csrc/=) owns *zero* business control-flow state
+   machines, *zero* magic mode numbers, and *zero* dtype heuristics.
+
+Stage X-1 landed the Unified 3-Lane Scheme Executor (=server/smp-executor.ss=)
+and POO =ConcurrencyProfileContract= / =MemoryEnvelopeContract=. Stage X-2 delivers
+the pure declarative C11/Metal layer-slice actuator and plugs live sliced Metal
+execution directly into Stage X-1's Lanes B & C with zero transitional shims.
+
+** 2. Pure Declarative C11/Metal Layer-Slice ABI (Zero Control Flow in C)
+
+*** 2.1 Explicit Boundary Action Bitmask (=csrc/include/kont_abi.h= & =csrc/core/kont_internal.h=)
+
+Instead of adding implicit phase-guessing branches or magic =looped_stage_mode=
+numbers in Metal, Scheme explicitly declares each wave's prologue/epilogue actions
+via four orthogonal action bits:
+
+- =KONT_SLICE_ENTRY_EMBED  (1u << 0)=: run =tok_embed= into persistent =buf_X=.
+- =KONT_SLICE_ENTRY_LOAD_X (1u << 1)=: restore the fiber's saved =bc->X= into =buf_X=.
+- =KONT_SLICE_EXIT_SAVE_X  (1u << 2)=: persist =buf_X= back to the fiber's =bc->X= on ticket retirement.
+- =KONT_SLICE_EXIT_LOGITS  (1u << 3)=: emit final RMSNorm + =lm_head= + argmax.
+
+Public ABI:
+- =void kont_batch_set_layer_slice_plan(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end, uint32_t slice_flags);=
+- =void kont_batch_set_layer_slice(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end);=
+- =uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);=
+- =uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);=
+- =int32_t kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm);=
+
+*** 2.2 Metal Execution Properties (=metal_exec.m=, =metal_hybrid_ssm.m=, =model.c=)
+
+- *Single Flat Resolution*: =kont_resolve_slice_plan(bc, n_layers)= produces a
+  4-field =kont_slice_plan_t= (=ls, le, entry_load_x, exit_save_x, exit_logits=).
+  Zero edits to =metal_internal.h= and zero magic =looped_stage_mode= overloading.
+- *Zero Host-RSS Waste on Unsliced Waves*: =bc->X= stays =NULL= for unsliced
+  Metal waves (=0 B= overhead) and is lazily allocated (=B * H * 4 B=, ~20 KiB at
+  =B=1, H=5120=) only when =sp.is_sliced != 0=, isolating each fiber's hidden state
+  so hot requests can freely interleave and overwrite GPU =mc->buf_X= mid-model.
+- *0-ULP Boundary Invariance*: At =l == sp.ls=, pre-attention RMSNorm executes via
+  =kont_msl_rmsnorm_0ulp=; for =l + 1 < sp.le=, fused =kont_msl_residual_add_rmsnorm_0ulp=
+  runs; at intermediate slice ends (=l + 1 == sp.le && !sp.exit_logits=), plain
+  =pso_residual_add= writes exact =X + XB2= into =buf_X= and saves it to =bc->X=,
+  matching unsliced execution bit-for-bit (=memcmp == 0=) on both GQA and Hybrid
+  Gated-DeltaNet SSM.
+- *Plan-Bytecode Convergence Bridge*: =KONT_SLICE_ENTRY_{EMBED,LOAD_X}= and
+  =KONT_SLICE_EXIT_{SAVE_X,LOGITS}= map 1-to-1 onto prologue/epilogue opcodes of
+  =kont_plan_vm_exec= once P3 merges, incurring zero throwaway debt.
+
+*** 2.3 Table-Driven OS Prefetch & Global-Protected Eviction (=csrc/core/layer_slice.c=)
+
+- *Zero Dtype Guessing*: =compute_layer_range_mmap_span= walks the declared
+  23-entry =kont_weight_tensor_t.byte_len= table and 16-entry strictly-typed
+  F32/F16 pointer table directly inside =[mmap_base, mmap_base + mmap_size)=.
+- *Non-Blocking Prefetch*: =kont_engine_prefetch_layer_range= expands to page
+  boundaries and issues macOS =fcntl(fd, F_RDADVISE, &ra)= + =madvise(MADV_WILLNEED)=.
+- *Safe Eviction*: =kont_engine_evict_layer_range= clamps away from global shared
+  tensors (=wt_tok_embed=, =wt_lm_head=, =rms_final=, =lm_head=) and delegates to
+  =kont_madvise_dontneed_range= (which shrinks inward to full OS pages so adjacent
+  hot layers remain resident).
+
+** 3. Scheme SRFI-226 Delimited-Continuation Control Plane (=server/layer-slice-continuation.ss=)
+
+POO-lowered AOT module (=387 L=, zero =:clan/poo/*=, zero =Any=/:t, zero =(thread-sleep!=)
+built directly on Stage X-1's =server/smp-executor.ss= Lanes B & C and
+=server/memory-governor.ss=:
+
+1. *Pure Multi-Segment Slice Compiler*: =compile-multi-layer-slice-plan= and
+   =compute-rolling-cold-cuts= lower arbitrary layer cuts (e.g. POO
+   =rolling-cold-layers = 12= on 64L 27B -> =(52)=, or multi-window =(52 58)=,
+   or Looped =T=3= Prelude/Core/Coda) into immutable =layer-slice-segment= records.
+2. *Lane B Non-Blocking OS Jobs*: =submit-cold-layer-prefetch!= and
+   =submit-cold-layer-evict!= run =c-kont-engine-{prefetch,evict}-layer-range= on
+   =smp-exec-io-submit!= returning =:std/sync/completion=.
+3. *Lane C SRFI-226 Delimited-Continuation Fiber Execution*:
+   - =make-sliced-step-fiber-thunk= checks 92% hard-watermark preemption via
+     =smp-exec-maybe-preempt-on-pressure!= before touching the GPU, executes the
+     declarative slice via =c-kont-batch-set-layer-slice-plan= +
+     =c-kont-engine-batch-exec=, submits post-retirement =MADV_DONTNEED= eviction
+     strictly after GPU completion, and overlaps next-segment =F_RDADVISE= prefetch
+     with =smp-exec-fiber-yield! ('layer-slice ...)= so hot fibers immediately
+     interleave on Metal GPU.
+   - =run-cooperative-hot-cold-wave!= interleaves =priority=1= hot Metal waves
+     during both ='mem-pressure= preemption and ='layer-slice= prefetch yields,
+     draining parked continuations via =smp-exec-drain-mem-preempted!= once
+     pressure clears.
+
+** 4. Verification Evidence (Apple M2 Pro Metal + Portable C11)
+
+All gates passed with zero compiler warnings and zero slab leaks:
+
+| Gate / Test Suite | Result |
+|-------------------+--------|
+| =just build-native-lib= + =just verify-portable-c11= (NEON + scalar + CUDA CI + Accel CI) | =PORTABLE_POSIX_C11_SUBSTRATE_OK= |
+| =gxi dev/codegen/spec-gen.ss --check= | =SPEC_GEN_CHECK_OK (c_headers=1 scheme_macros=2 dag_flags=29 model_props=24)= |
+| Live Metal C11 =kont_verify_layer_slice_0ulp(4, k, h)= (=h in {0,1} x k in {1,2,3}=) | *6/6 literal =memcmp == 0=* with interleaved hot GPU waves, =live_blocks == 0= |
+| =t/integration/server/layer-slice-continuation-test.ss= (5 live suites) | *PASS* (GQA + Hybrid-SSM 3-segment SRFI-226 yield/interleave/92% preemption, FNV-64 exact match, real mmap GGUF =F_RDADVISE= > 0 B & post-eviction global integrity, =live_blocks == 0=) |
+| =t/integration/server/unified-smp-executor-and-continuation-test.ss= (Stage X-1) | *PASS* |
+| =t/integration/server/hybrid-ssm-test.ss= | *PASS* |
+| =t/integration/server/runtime-profile-framework-test.ss= | *PASS* |
+| Repository hygiene (=CI_DIFF=, =PY_UNDER_T=, =ABS_PATHS_JUST=, =COMPAT_WORD=, all touched/new files =< 1000L=) | *0 violations* (=metal_exec.m= 962L, =metal_hybrid_ssm.m= 995L, =layer_slice.c= 278L, =layer_slice_bounds.h= 114L, =layer-slice-continuation.ss= 387L) |
+
+** 5. Stage X-4A: CBMC Bit-Accurate C11 Proof (=dev/proofs/cbmc/layer-slice-bounds-c11/=)
+
+The pure C11 slice-plan resolver and OS page-span guards were factored into the
+single-source header =csrc/core/layer_slice_bounds.h= (included directly by both
+production =kont_internal.h= / =layer_slice.c= and the CBMC harness) and verified
+by =just verify-cbmc-harness layer-slice-bounds-c11=:
+
+- *Symbolic Properties Proved*:
+  1. =SliceBoundsSound=: for all symbolic =(ls_in, le_in, flags_in, n_layers)=
+     with =n_layers in [1..256]=, =0 <= sp.ls < sp.le <= n_layers= holds with zero
+     overflow; default =(0, 0, 0)= resolves to unsliced =is_sliced == 0=.
+  2. =DeclarativeFlagsSovereignty=: non-zero Scheme action bitmask governs
+     =entry_load_x=, =exit_save_x=, and =exit_logits= verbatim.
+  3. =PrefetchSpanBounded=: outward page-aligned =F_RDADVISE=/=MADV_WILLNEED=
+     span stays strictly inside =[mmap_lo, mmap_hi]= with zero pointer wraparound.
+  4. =GlobalTensorEvictionImmunity=: =MADV_DONTNEED= span is strictly inward
+     full-page aligned (=16 KiB= Apple Silicon pages) and provably disjoint from
+     all global shared tensors (=tok_embed=, =wt_lm_head=, =rms_final=, =lm_head=).
+- *Adversarial Mutant Coverage*: *4/4 negative mutants caught*
+  (=MUTANT_SKIP_LE_CLAMP=, =MUTANT_IGNORE_SCHEME_FLAGS=,
+  =MUTANT_SKIP_GLOBAL_GUARD=, =MUTANT_OUTWARD_EVICT_ALIGN=) in *1.0 s* wall time
+  (=CBMC_VERIFY_ALL_OK=).
+
+** 6. Stage X-4A: Live 64-Layer =mmap= GGUF Rolling Cold-Layer & 27B Metal Roofline (=benchmarks/bench-27b-4g-slice-and-prefix-roofline.ss=)
+
+Measured live on Apple M2 Pro Metal (=64L, H=512, FFN=1024, 548.29 MiB= real
+file-backed =mmap= GGUF with POO =+ref-mem-envelope-27b-4g+= =rolling-cold-layers=12=
+-> =cuts='(52)=):
+
+- *0-ULP Parity & Zero Leaks*: =exact_0ulp=#t= (FNV-64 bit-exact vs unsliced
+  =[0..64)=), =arena_live_blocks_after_teardown=0=.
+- *Exact Cold-Layer Span Accuracy*: per-step =F_RDADVISE = 102.05 MiB= and
+  =MADV_DONTNEED = 102.03 MiB= (*18.61%* of the =548.29 MiB= file, matching
+  theoretical =12/64 = 18.75%= minus global shared tensors). Note on macOS XNU:
+  =MADV_DONTNEED= moves clean file-backed pages to the inactive/reclaimable LRU
+  tail so XNU evicts them first under 4--5 GB memory pressure with zero swap or
+  Jetsam, while =mincore()= remains warm when the host has ample free RAM.
+- *SRFI-226 Latency & Cooperative Preemption*: unsliced =[0..64)= =14.81 ms/step=,
+  serialized 2-slice =[0..52)+[52..64)= =19.63 ms/step= (=+4.82 ms/step= including
+  full synchronous =completion-wait!= on =102 MiB= =F_RDADVISE= + =MADV_DONTNEED=),
+  and cooperative hot-wave interleave + 92% hard-watermark preemption roundtrip
+  =36.56 ms= (=cold_ran=1, hot_ran=1, interleaves=1, preempts=1=).
+- *27B 4.0--5.0 GB Envelope Projection*: =4.95 GiB= raw =PTQ1_0= (=1.75 bpw=, zero
+  =.q2t= sidecar) -> =52/64= hot resident =4.02 GiB= + =12/64= rolling cold
+  =0.93 GiB= -> steady unified footprint =~4.24 GiB <= 4.50 GiB=.
+

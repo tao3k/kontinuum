@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0009: Multi-OS & Multi-Hardware Compute Backend Taxonomy
+#+OPTIONS: toc:2 num:t
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0009: Multi-OS & Multi-Hardware Compute Backend Taxonomy :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0009
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context
+
+Kontinuum develops rapidly on Apple Silicon macOS workstations while targeting
+Linux production inference servers equipped with heterogeneous accelerators
+(NVIDIA CUDA GPUs, Huawei Ascend 910B/910C NPUs, AMD ROCm/HIP GPUs, Vulkan
+compute devices, and multi-core ARM64/x86-64 SMP CPUs).
+
+To prevent macOS/Metal development convenience from leaking into core runtime,
+scheduler, server, or build abstractions, Kontinuum enforces an explicit OS and
+hardware backend taxonomy across C11 headers, plugin directories, Gerbil FFI
+modules, build recipes, and formal Lean 4 proofs.
+
+** Deployment OS Scope
+
+Kontinuum's native serving substrate targets POSIX systems exclusively:
+
+- *Linux* (=KONT_OS_LINUX=): Primary production inference server OS supporting
+  universal SMP CPU (=arm64-neon=, =x86_64-avx2-fma=, =c11-scalar=), NVIDIA
+  CUDA (=CUDA/cuBLAS/VMM=), Huawei Ascend NPU (=CANN/AscendCL=), AMD ROCm
+  (=ROCm/HIP/rocBLAS=), and Vulkan Compute.
+- *macOS / Darwin* (=KONT_OS_DARWIN=): Local development and Apple Silicon edge
+  OS supporting universal SMP CPU and Apple Metal (=Metal/MSL=).
+- Native Windows is explicitly out of scope for the production serving runtime.
+
+** Hardware Backend Taxonomy & Ownership
+
+All backend implementations live strictly under =csrc/backends/<backend>/= and
+implement the single =kont_backend_ops_t= plugin vtable (=csrc/include/kont_backend.h=):
+
+| Backend ID | Directory | Vendor | Device Class | Runtime API | Supported OS | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| =cpu= (0) | =csrc/backends/cpu/= | Portable | =CPU= | =C11/SIMD/POSIX= | Linux + macOS | Production (0-ULP verified, ARM64 NEON + AVX2/FMA + scalar) |
+| =metal= (1) | =csrc/backends/metal/= | Apple | =UNIFIED_GPU= | =Metal/MSL= | macOS only | Production (0-ULP verified, macOS isolated) |
+| =cuda= (2) | =csrc/backends/cuda/= | NVIDIA | =DISCRETE_GPU= | =CUDA/cuBLAS/VMM= | Linux | Implemented & CI-verified (=verify_cuda_vmm_ci.cc=, =just build-cuda=, Gate G1 silicon) |
+| =rocm= (3) | =csrc/backends/rocm/= | AMD | =DISCRETE_GPU= | =ROCm/HIP/rocBLAS= | Linux | 18-field vtable & CI fail-closed verified (=verify_accel_backends_ci.c=, =just build-rocm=) |
+| =vulkan= (4) | =csrc/backends/vulkan/= | Khronos | =UNIFIED_GPU= | =Vulkan Compute= | Linux | 18-field vtable & CI fail-closed verified (=verify_accel_backends_ci.c=) |
+| =ascend= (5) | =csrc/backends/ascend/= | Huawei | =NPU= | =CANN/AscendCL= | Linux | 18-field vtable, ACL stream OOM rollback & CI fail-closed verified (=verify_accel_backends_ci.c=, =just build-ascend=) |
+
+** Architectural Invariants
+
+1. *Datacenter-First OS-Neutral Auto Selection*:
+   =resolve_backend_ops("auto")= evaluates backends in deterministic priority
+   order: =CUDA > Ascend > ROCm > Metal > Vulkan > CPU=. Metal is never assumed
+   by core code, HTTP routes, or server modules.
+2. *Zero Apple/Metal Leakage Gate*:
+   =just verify-portable-c11= compiles all core, format, tokenizer, CPU SIMD
+   (both native and =-DKONT_CPU_FORCE_SCALAR=), and non-SDK accelerator adapter
+   translation units with =-std=c11 -Wall -Wextra -Werror= and ZERO Apple/Metal
+   or Accelerate flags on every build host.
+3. *Fail-Closed 0-ULP Qualification*:
+   Per Lean Theorem 15 and =HardwareBackendTaxonomy.lean=, any accelerator
+   kernel whose =det_0ulp_certified= flag is =0= is unconditionally rejected
+   under =require_0ulp = 1= until physical hardware 0-ULP parity passes.
+4. *Modular FFI Separation*:
+   Platform taxonomy, CPU SIMD introspection, and isolated Metal PSO live-eval
+   bindings live in =csrc/ffi-platform.ss= and are re-exported transparently by
+   =csrc/ffi.ss=.

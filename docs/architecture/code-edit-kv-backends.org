@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Edit 00 KV costs and the Gerbil write-window contract
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Edit 00 KV costs and the Gerbil write-window contract :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-code-edit-kv-backends
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+The [[file:code-edit-two-rounds.org][two-round trace]] follows the prefill cursor, physical table,
+write authority and command pins through the next two decode submissions.
+
+** Two operations on the rename
+
+The first local in =PlanCostSummary::summarize()= changes from =total= to
+=outcome=. Use the [[file:code-edit-verification.org::*Walk through the rename][existing numbered-slot example]].
+Six positions already have KV. The pending input =u= and six draft IDs fill
+positions 6 through 12. The first two drafts match. The target emits =d1,d2,c=,
+keeps the KV for =u,d1,d2=, and next feeds the correction =c= at position 9.
+The four speculative rows at 9–12 have already cost one forward over those
+positions. Their old contents never need recomputing. A later forward computes
+the corrected path as needed.
+
+The audit covers vLLM V1 single-group dense attention and SGLang RadixCache
+with the CUDA NGRAM worker and contiguous NHD MHA KV pool. For SGLang use one
+request, a straight seven-node proposal including the root, ordinary greedy
+acceptance, the tiled mover and two-byte KV. The four-slot page is a drawing
+convention. For a backend requiring larger pages, place the cut two slots
+into a supported page and use its actual width when pricing COW. The frozen
+input supplies neither a sibling nor a measured token alignment.
+
+Let =R= be one token's K and V across all layers. For the cited Qwen artifact
+with unsharded FP16 or BF16 KV, =R= is 28 layers × 2 × 4 KV heads × 128
+elements × 2 bytes = 57,344 bytes (56 KiB). Weight quantization has its own
+format. The table counts source-level payload bytes copied in one direction.
+Page IDs, index buffers, ordinary verifier writes and device-bus traffic have
+separate costs. A lookup row assumes the cache contains the eligible prefix
+and the request includes the next input, so the final-logit lookup cap permits
+six positions.
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-1M/blob/main/config.json][Qwen model geometry]]
+
+| Execution path | First extension at 6 | Prefix inputs evaluated again | Acceptance after writing through 12 | Accepted KV inputs replayed |
+|----------------+----------------------+-------------------------------+-------------------------------------+-----------------------------|
+| vLLM, same live request | Private tail, 0 bytes copied | None | 0 bytes copied, computed length 13 − 4 = 9 | None |
+| vLLM, new ordinary prefix lookup, width 4 | Share through 3, allocate private tail, 0 bytes copied | Positions 4 and 5 | Same | None |
+| SGLang, same live request | Use remaining slots of its own page, 0 bytes copied | None | Seven mover lanes, 7R (392 KiB), for three useful rows | None |
+| SGLang, new radix lookup, width 4 | Share through 3, allocate private tail, 0 bytes copied | Positions 4 and 5 | Same seven lanes | None |
+| SGLang, one-token pages, six-token radix hit | Six complete pages, 0 bytes copied | None | Same seven lanes on the selected mover | None |
+| Kontinuum, exclusive live tail, proposed | Transfer write right, 0 bytes copied | None | 0 bytes copied, retain through 8 | None |
+| Kontinuum, retained sibling at 6, proposed | Copy two live slots, 2R (112 KiB) | None | Same in-place cut | None |
+
+*** Where the costs come from
+
+- *vLLM.* One KV group selects the unitary coordinator. Its lookup aligns
+  hits to the physical block width. The running request keeps sufficient
+  blocks and allocates only positive growth. Positions map directly to
+  block ID and offset. On this live rejection the scheduler subtracts four
+  rejected drafts from the computed count. It can retain excess allocated
+  capacity. A guarded fine-grained lookup also exists in the hybrid
+  coordinator. When that path returns an interior hit it allocates a private
+  block and the worker copies a scheduler block. That path has different
+  admission conditions from single-group Qwen.
+  [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/kv_cache_coordinator.py][Lookup alignment]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/kv_cache_coordinator.py][Group selection]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/single_type_kv_cache_manager.py][Growth and partial-hit COW]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/worker/utils.py][Worker copy]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/worker/gpu/block_table.py][Position mapping]] · [[https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py][Rejection accounting]]
+- *SGLang.* Ordinary radix lookup rounds down to a page. The unfinished
+  page stays in the request row. The paged allocator can extend from
+  =last_loc=. NGRAM verifies in the slots beginning at the old sequence
+  length. It commits a length of 6 + 3 and calls the KV mover. NGRAM sets
+  maximum tree depth to its node budget, so the accept index has width
+  seven here. The mover zero-initializes two index vectors and packs three
+  source and destination slots at their fronts. With a linear accepted path
+  those three address pairs are identical. The other four pairs point to
+  the padding slot zero. The tiled kernel reads and writes all seven lanes
+  without testing address equality. That gives 3R of valid self-copies plus
+  4R of padding self-copies, 7R of loads and 7R of stores in the kernel's
+  indexing. Actual HBM traffic depends on the hardware. Noncontiguous tree
+  acceptance can require a real gather. Physical reservation can outlive
+  the new logical end.
+  [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py][Radix hit]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py][Partial page ownership]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/allocator/paged.py][Page extension]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_worker.py][Verify slots]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_worker.py][Commit and mover call]]
+  [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/ngram_info.py][NGRAM depth]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/eagle_utils.py][Index width]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/speculative/spec_utils.py][Index vectors]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/speculative/eagle.py][Pack accepted sources]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/speculative/cache_locs.py][Pack destinations]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/memory_pool.py][Pool dispatch]] · [[https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/kvcache/cache_move.py][Tiled loads and stores]]
+
+** One Scheme interface for a writable verification window
+
+1. *Initialize the pool.* Size a native arena once per compatible device
+   and KV layout. Bound the slab count by the KV budget divided by the
+   aligned slab size after weights and execution workspace are reserved.
+   Kontinuum already allocates and zeroes its arena at creation and wraps
+   it for Metal with =newBufferWithBytesNoCopy=. Start a request with an
+   empty cursor or a retained exact-prefix handle. Visible length and
+   reserved capacity are independent. Scheme holds a small descriptor
+   with arena identity, execution profile, page mapping, extent and branch
+   incarnation. The native arena holds the K/V arrays.
+   [[file:../../dev/sysml/runtime/recurrent-state/edit-pages.sysml::OpenEmptyEditCache][Empty request view]] · [[file:../../csrc/core/arena.c::kont_arena_create][Arena initialization]] · [[file:../../csrc/backends/cpu/cpu_backend.c::kont_model_kv_block_bytes][Slab size]] · [[file:../../csrc/backends/metal/metal_exec.m::mc->slab_buf =][Metal buffer]]
+2. *Reserve once per proposal.* The inference actor freezes the ordered
+   draft and wait. Recurrent-state secures all pages for the pending input
+   and draft in one grant, including any COW destination. For 6→13 at
+   width four, an exclusive tail needs two free pages. A protected tail
+   needs three. Insufficient capacity leaves the wait fresh and the old
+   cursor valid. Each grant belongs to one immutable work item. A suspended
+   branch may transfer its exclusive write right when no checkpoint,
+   sibling or device reader needs the old contents. Otherwise native COW
+   copies the two live slots for every layer's K and V using the backend
+   strides. Today's native COW copies the *whole* slab (4R = 224 KiB in
+   the drawing). The proposed protected-tail path saves 2R against that
+   implementation. Metadata and multiple short transfers can affect latency.
+   [[file:../../dev/sysml/runtime/recurrent-state/edit-pages.sysml::EditWriteWindow][Reservation]] · [[file:../../dev/sysml/runtime/inference-engine/edit-round.sysml::availableWindow][Admission]] · [[file:../../csrc/core/arena.c::int32_t kont_seq_ensure_writable_block][Current COW]]
+3. *Verify and publish.* Pass the grant and positions across the native
+   boundary once for the block. The branch actor receives the original
+   device result, adopts the exact leading rows already in their final
+   slots, and resumes with the new extent and pending token. A physically
+   different accepted layout requires its own gather path. Preserve
+   command pins until retirement and host retains until their last reader.
+   Unused reservations become available after release, including a cancelled
+   unsubmitted grant. Gerbil/SMP can run other ready actors during GPU
+   work. Use the existing thread/actor and one-shot protocols. The Scheme
+   prototype's per-token hashing and native fork's per-block retains are
+   distinct costs. The new grant avoids putting Scheme hash operations or
+   a Scheme-managed KV array in the per-row GPU loop. Current Metal also
+   fills a page table for each batch row, so count descriptor writes and
+   native pin operations separately.
+   [[file:../../dev/sysml/kernel/substrate/edit-verifier.sysml::PreparedEditWindow][FFI contract]] · [[file:../../dev/sysml/clause/code-edit.sysml::availableWindow][Composition]] · [[file:../../runtime/recurrent-state/objects.ss::(def (state-append-token][Current Scheme state]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Current native pins]]
+
+On edit 00 the concrete opportunity relative to the selected SGLang mover
+is eliminating its index preparation and identity copy. The vLLM live
+path already has the same zero-copy acceptance cost. Carrying a live
+six-token cursor across an internal fork can avoid evaluating positions
+4 and 5 versus returning through a four-token prefix hit. Both engines'
+own live requests already avoid those evaluations. All paths still need the
+target verification and must feed the correction to continue. Future
+evidence should report hit length, tail-copy bytes, mover lanes, KV rows
+replayed, allocator misses and peak pinned bytes alongside token equality
+and latency. These source counts establish no end-to-end speedup.
+[[file:../../dev/sysml/clause/code-edit-cost.sysml::Edit00KvLedger][SysML comparison]]
+
+Evaluate the page cut and its cost ledger from the repository root.
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'CodeEditHandoff::Edit00MismatchExample()' -calc 'CodeEditCost::Edit00SourceComparison()' project.sysml dev/sysml
+#+end_src
+
+Google documents using JAX and ML Pathways to train Gemini 4 Argon. The
+implementation analogy here is JAX buffer donation: a caller relinquishes
+a compatible buffer and must cease using it, allowing storage reuse.
+Kontinuum can express that handoff through a Scheme owner and native grant.
+The model card provides no measurement of this serving optimization.
+[[https://deepmind.google/models/model-cards/gemini-4-argon/#software][Gemini 4 Argon model card]] · [[https://docs.jax.dev/en/latest/buffer_donation.html][JAX buffer donation]]

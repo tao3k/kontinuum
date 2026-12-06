@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Engineering Design Spec Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Engineering Design Spec SDD Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.design-spec.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: design
+:END:
+
+Fail-closed executable Org-SDD contract for engineering-landing design
+specifications under =docs/designs/=. Bridges architectural decisions
+(=docs/adrs/=) and strategic roadmaps (=docs/rfcs/=) directly to SysML v2
+packages/requirements, Lean 4 / Quint / CBMC formal invariants, source-file
+budgets (=< 800L=), failure-mode adversarial analysis, and hardware exit gates.
+
+Orthogonal three-layer property discipline:
+1. Root drawer (=(at scope)=, anti-spoof): minimal identity, status, viewpoint,
+   semantic =[[id:...]]= parent, and scalar =:SYSML_PACKAGE:= owner (no CSV lists).
+2. Local =Requirement:= subtree drawers: 1-to-1 atomic =:SYSML_REQ:= (=REQ-...=)
+   binding + closed-enum =:REQ_MODALITY:= + nested behavioral =Scenario:=.
+3. Body structure: module/interface decomposition, structured budget/traceability
+   table, explicit Failure Modes / Adversarial Mutants section, and concrete
+   Verification / Exit Criteria links (cross-checked for zero dead links and live
+   SysML/proof anchor existence by =dev/verify-docs-contracts.ss=).
+
+#+name: kontinuum-design-spec-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "design.has-id-prefix" error
+  (bindings)
+  (org-elements headline
+    (property-contains property:ID "kont-design-")
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec root must carry a kont-design-* :ID:")
+  (fix "set :ID: kont-design-<slug> on the root design headline"))
+(assert-org-element "design.has-sdd-kind" error
+  (bindings)
+  (org-elements headline
+    (property property:SDD_KIND "design")
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec root must declare :SDD_KIND: design")
+  (fix "set :SDD_KIND: design on the root design headline"))
+(assert-org-element "design.has-valid-status" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_STATUS "draft")
+            (property property:SDD_STATUS "review")
+            (property property:SDD_STATUS "accepted")
+            (property property:SDD_STATUS "superseded"))
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec must declare closed-enum :SDD_STATUS: (draft|review|accepted|superseded)")
+  (fix "set :SDD_STATUS: to draft, review, accepted, or superseded"))
+(assert-org-element "design.has-valid-viewpoint" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_VIEWPOINT "runtime")
+            (property property:SDD_VIEWPOINT "kernel")
+            (property property:SDD_VIEWPOINT "compiler")
+            (property property:SDD_VIEWPOINT "memory")
+            (property property:SDD_VIEWPOINT "protocol")
+            (property property:SDD_VIEWPOINT "verification")
+            (property property:SDD_VIEWPOINT "governance"))
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec must declare a valid closed-enum :SDD_VIEWPOINT:")
+  (fix "set :SDD_VIEWPOINT: to one of runtime|kernel|compiler|memory|protocol|verification|governance"))
+(assert-org-element "design.has-semantic-parent" error
+  (bindings)
+  (org-elements headline
+    (property-contains property:SDD_PARENT "[[id:")
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec :SDD_PARENT: must use a semantic [[id:...]] link to its owning ADR/RFC")
+  (fix "set :SDD_PARENT: [[id:kont-adr-NNNN][Title]] on the root headline"))
+(assert-org-element "design.has-sysml-package" error
+  (bindings)
+  (org-elements headline
+    (property-contains property:SYSML_PACKAGE "")
+    (at scope))
+  (expect exactly 1)
+  (message "Engineering Design Spec root must bind to a live SysML v2 package via :SYSML_PACKAGE:")
+  (fix "set :SYSML_PACKAGE: <SysmlPackageName> matching a package declaration in project.sysml or dev/sysml/"))
+(assert-org-element "design.sysml-package-non-empty" error
+  (bindings)
+  (org-elements headline
+    (property property:SYSML_PACKAGE "")
+    (at scope))
+  (expect exactly 0)
+  (message "Engineering Design Spec :SYSML_PACKAGE: must not be empty")
+  (fix "set :SYSML_PACKAGE: to an existing SysML v2 package identifier"))
+(assert-org-element "design.has-interface-or-module-section" error
+  (bindings)
+  (org-elements headline
+    (any-of (property-contains source-title "Architecture")
+            (property-contains source-title "Interface")
+            (property-contains source-title "Module")
+            (property-contains source-title "ABI")
+            (property-contains source-title "Decomposition"))
+    (child-of scope))
+  (expect at-least 1)
+  (message "Engineering Design Spec must have a direct Architecture / Interface / Module / ABI section")
+  (fix "add a direct child heading specifying exact module boundaries, POO/ABI interfaces, and <800L budgets"))
+(assert-org-element "design.has-failure-or-adversarial-section" error
+  (bindings)
+  (org-elements headline
+    (any-of (property-contains source-title "Failure")
+            (property-contains source-title "Adversarial")
+            (property-contains source-title "Risk")
+            (property-contains source-title "Fault"))
+    (child-of scope))
+  (expect at-least 1)
+  (message "Engineering Design Spec must include an explicit Failure Modes / Adversarial Mutants section")
+  (fix "add a direct child heading enumerating concrete failure modes and adversarial negative tests"))
+(assert-org-element "design.has-sysml-bound-requirement-and-scenario" error
+  (bindings
+   (bind req
+     (org-elements headline
+       (all-of (property-contains source-title "Requirement:")
+               (property-contains property:SYSML_REQ "REQ-")
+               (any-of (property property:REQ_MODALITY "MUST")
+                       (property property:REQ_MODALITY "SHALL")
+                       (property property:REQ_MODALITY "SHOULD")))
+       (descendant-of scope))))
+  (org-elements headline
+    (property-contains source-title "Scenario:")
+    (descendant-of req))
+  (expect at-least 1)
+  (message "Engineering Design Spec must have >=1 Requirement: subtree bound to :SYSML_REQ: REQ-* with :REQ_MODALITY: and nested Scenario:")
+  (fix "add a *** Requirement: <name> with :ID:, :SYSML_REQ: REQ-..., :REQ_MODALITY: MUST, and a **** Scenario: child"))
+(assert-org-element "design.has-structured-budget-table" error
+  (bindings)
+  (org-elements table (descendant-of scope))
+  (expect at-least 1)
+  (message "Engineering Design Spec must include at least one structured Org table (module budget / traceability / exit criteria)")
+  (fix "add an Org table specifying module line budgets, SysML/proof traceability, or hardware exit gates"))
+(assert-org-element "design.has-verification-evidence-link" error
+  (bindings
+   (bind verification
+     (org-elements headline
+       (any-of (property-contains source-title "Verification")
+               (property-contains source-title "Exit")
+               (property-contains source-title "Evidence")
+               (property-contains source-title "Traceability"))
+       (child-of scope))))
+  (org-elements link (descendant-of verification))
+  (expect at-least 1)
+  (message "Engineering Design Spec Verification/Exit section must cite at least one live file link")
+  (fix "add verified [[file:...]] links to SysML, Lean 4, Quint, CBMC, or test files under Verification"))
+#+end_src

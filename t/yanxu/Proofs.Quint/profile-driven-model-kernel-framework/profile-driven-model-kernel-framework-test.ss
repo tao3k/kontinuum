@@ -29,7 +29,7 @@
       (check (file-exists? (.get desc adversarial-file)) => #t)
       (check (.get ff identity) => 'profile-driven-model-kernel-framework)
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
-      (check ((.get ff matches-paths?) '("dev/architecture/runtime/profile-driven-model-kernel-framework.org")) => #t)
+      (check ((.get ff matches-paths?) '("docs/architecture/runtime/profile-driven-model-kernel-framework.org")) => #t)
       (check ((.get ff matches-paths?) '("profiles/inference/runtime-core.ss")) => #t)
       (check ((.get ff matches-paths?) '("profiles/inference/configs.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/weight_binding.c")) => #t)

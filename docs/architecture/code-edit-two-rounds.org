@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: From prefill through two decode windows on edit 00
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* From prefill through two decode windows on edit 00 :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-code-edit-two-rounds
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Carry a request page table across the cut
+
+The branch actor holds a native handle to a request's resident page table.
+The handle owns its backing storage and the slabs named in it. The decode
+cursor supplies the exact causal history, exclusive visible end and pending
+input. A fresh write window authorizes each forward. Keeping the table and
+its capacity alive across two windows lets the second command read the
+already published mapping.
+[[file:../../dev/sysml/runtime/recurrent-state/edit-pages.sysml::ResidentEditTable][Recurrent-state contract]] · [[file:../../dev/sysml/clause/two-edit-rounds.sysml::TwoDecodesAfterPrefill][Two-round composition]]
+
+*** A continuous trace on request 00
+
+SonicBoom's raw driver prefills the instruction and file, takes its carried
+first token =t1=, then prefills the extended prompt before generation. Start
+this trace at that final prefill handoff, with the prompt KV resident and
+the next greedy input =u= pending. For accounting assume the handoff is
+two slots into the last four-slot page. Drop an aligned prefix of =H= full
+pages from the drawing. The following two draft blocks are illustrative and
+adjacent. The fixture fixes the rename and input bytes; it does not establish
+that the model reaches the identifier or mismatches in its first two rounds.
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit_bench.c][Actual prefill and decode calls]]
+
+| Stage | Target inputs and next cursor | Physical table and allocation |
+|-------+-------------------------------+-------------------------------|
+| Prefill handoff | Visible through offset 5, exclusive end 6; =u= pending. | Published row contains 41,42. Page 42 has two valid slots. Assume exclusive ownership, row capacity for four IDs and one spare page allowed. |
+| Decode 1 | Feed =u,d1,…,d6= at 6–12. The first two drafts match. Commit end 9 with correction =c= pending. | Append 73,74 to the row. Two new slabs. The active prefix uses 41,42,73. Keep 74 as one charged private spare. Its stale token at 12 is inaccessible. |
+| Decode 2 | Feed =c,e1,e2,e3= at 9–12. Assume all three drafts match. Commit end 13 and carry the bonus token. | Overwrite 9–11 on 73 and 12 on 74 before use. The same four physical IDs and row backing suffice. Zero new slabs, zero KV copies and zero page-ID rewrites. |
+
+Reserve for one proposal and cap retained spare capacity per branch and
+arena. If 74 was returned under pressure, the second window needs one
+available slab and a table publication for the changed mapping. If a sibling
+protects the active partial page 73, its one valid slot requires COW before
+writing. A missing exact prefix or changed execution profile precludes this
+handoff. Prefix metadata, inactive storage and readable KV length have
+separate lifetimes.
+
+*** Who can write while the continuation sleeps?
+
+The branch actor owns admission and publication. At submit it hands native
+code the sole authority to write the reserved KV extent. Recurrent-state
+keeps the branch's host reference. The command takes a separate strong
+reference to the exact page-table version. The captured continuation carries
+branch incarnation, generation, wait and cursor. Sending or copying a wake
+confers no write permission.
+
+| Owner event | Permitted writer and resource lifetime |
+|-------------+----------------------------------------|
+| Parked, command in flight | Only that device command can finish writes to its reserved extent. The actor cannot mutate the row or admit another writer. |
+| Parked, command retired or between rounds | No active writer. Custody stays with the actor's branch record. Successful rows and accepted storage must have a host retain before the command pin drops. |
+| Live matching wake dispatched | The actor may publish the accepted cursor and grant the next window. The second command gets a new queue/slot/epoch ticket and its own root pin. |
+| Cancel, failure or late wake | Cancellation revokes admission. The outstanding command retains its original storage until matching retirement. Failure publishes no result. An old ticket cannot release the next command's pin or wake its writer. |
+
+The root owns its slab retains for the entire life of that table version.
+A command pin is one native root retain/release per distinct root, even
+when the actor is parked or its host handle is dropped. On remap, preserve
+the old backing and slab retains until the last reader retires, or wait for
+quiescence before rewriting the backing. On the exclusive append in decode
+1, transfer the existing host slab retains to the successor version and
+acquire only the two new slabs. If old versions remain live, an immutable
+prefix segment can own their shared slab retains. Counting new version
+creation separately exposes implementations that move a full-table walk
+from submit into every version change. A Scheme GC root or a naked page
+pointer alone cannot provide the device lifetime guarantee.
+[[file:../../dev/sysml/runtime/inference-engine/edit-round.sysml::ParkSubmittedWriter][Writer custody]] · [[file:../../dev/sysml/kernel/substrate/edit-verifier.sysml::EditCommandPin][Command pin]]
+
+** Which work remains on the second submit?
+
+The Metal slot's input, position, page-table and output buffers are already
+allocated at context creation. We may reuse the same idle slot or select
+another compatible slot. Its token IDs, positions, masks when applicable,
+output bindings and completion fence belong to the new submission. Working
+tensors are reusable subject to queue ordering, sufficient capacity and
+completion of their previous consumer. Durable accepted rows must survive
+any slot reuse. Share the request page table independently of command slots.
+The proposed shader interface takes a request-row index or descriptor for
+each token and applies the new position and causal bound.
+[[file:../../csrc/backends/metal/metal_exec.m::sl->buf_in_tokens][Existing Metal buffers]] · [[file:../../csrc/backends/metal/shaders_attn.h::page_table[b * p.max_blocks_per_seq][Current per-token row ABI]]
+
+| Source-level operation, one request | Current Kontinuum Metal submit | Proposed resident row | vLLM V1 GPU, ordinary dense prepare |
+|------------------------------------+--------------------------------+-----------------------+-----------------------------------|
+| New physical slabs in decode 2, retained capacity sufficient | Existing mapped slabs can be overwritten after fence retirement. | 0. A new logical grant still names the new work. | 0. The manager already allocates only positive growth. |
+| Page-ID writes in decode 1 and 2 | Each token row copies IDs up through its position. In the drawing: 20 then 13, plus =7H= and =4H=. | Two appended IDs after prefill, then 0 on an exact published binding. Each command still binds its row. | Stage appended IDs on growth. Separately gather the request's allocated IDs into the persistent batch table on both prepares. With exactly four pages plus the omitted prefix, that is =H+4= destination entries per prepare for the live request. Then compute token slot mappings. |
+| Temporary native pin bookkeeping per command | One distinct sequence here. Fork allocates a sequence header and ID array, retains each mapped slab and walks them again on release. With exactly four mapped pages this is =H+4= retain/release pairs. | Reuse a descriptor slot, take one root reference for this ticket and drop it at its fence. No sequence clone or per-page pin walk on the steady submit. Slab claims and releases still occur on ownership changes. | Request block ownership persists. The examined scheduler charges block refs on allocation/cache hits and frees them on release. This path provides no basis for charging vLLM a Kontinuum-style pin clone each round. |
+
+For vLLM the prospective saving on this path is one batch-table gather in
+decode 2 (and materializing the batch row in decode 1), subject to a backend
+accepting direct resident-row addressing. Any extra row indirection costs
+must be counted. Block allocation and accepted-prefix replay already cost
+zero on the matched second round. In Kontinuum the native pin clone and
+row-by-row memcpy are independent concrete opportunities. Both engines
+still submit the second target forward. These are counts derived from code
+and specified geometry, not timings.
+[[file:../../csrc/core/arena.c::kont_seq_t *kont_seq_fork][Native sequence fork]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Metal pin and table fill]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/core/single_type_kv_cache_manager.py][vLLM page growth]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/core/block_pool.py][Block refs]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/model_runner.py][Append new block IDs]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/model_runner.py][Attention preparation]] · [[https://github.com/vllm-project/vllm/blob/HEAD/vllm/v1/worker/gpu/block_table.py][Gather loads and stores]]
+
+Skip page publication only for the exact live root, native row/backing,
+arena/profile, device namespace and ABI. An immediate append-only successor
+can patch the suffix if the old backing is quiescent. Row recycling, a COW
+replacement or an incompatible layout needs a fresh binding/rebuild. A
+different command slot may bind the same request row on the new ABI. On the
+current slot-local ABI, an identical list of page IDs is insufficient.
+[[file:../../dev/sysml/kernel/substrate/resident-edit-row.sysml::PublishResidentEditRow][Publication guard]]
+
+** What to take from DeepInfer
+
+DeepInfer reserves host block-table capacity when a normal sequence arrives.
+Its required block count includes current length, in-flight tokens and the
+next speculative inputs. The decode scheduler compares that requirement
+with the existing sequence table, appends on growth and returns excess
+blocks on shrink. Its joint block/state admission checks both resource
+classes before committing. Forking a sequence explicitly pins its block
+IDs. These distinctions make reuse practical while keeping memory pressure
+visible. The one-spare policy and transitive command pin above are
+Kontinuum proposals.
+[[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Sequence admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Descriptor capacity]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/sequence.hpp][In-flight and speculative demand]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Decode growth and shrink]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/block_manager.hpp][Joint admission]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][Fork pins]]
+
+DeepInfer's CUDA graph runner also takes appropriately sized views of
+input and output buffers and retains them with each captured graph.
+Depending on input placement, replay still needs fresh input metadata.
+That is the same distinction between reusing storage and reusing its values
+that matters for the second Metal submission.
+[[https://github.com/deepseek-ai/DeepInfer/blob/main/deepinfer/worker/cuda_graph_runner.py][Conditional input copy]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/deepinfer/worker/cuda_graph_runner.py][Captured buffer views]]
+
+Gerbil applies that design at the lifetime of a branch. The same actor can
+carry one descriptor from prefill to decode, park it during a device wait,
+then resume the next round with its page identities intact. Recurrent-state
+budgets active and spare pages. The substrate owns native buffers, immutable
+table versions, tickets and fences. Only the changing tokens, positions,
+lengths and binding handles need to cross the hot path. This remains useful
+when both rounds require exactly the same model work as vLLM.
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'ConsecutiveEditRounds::Edit00SecondWindow()' -calc 'ConsecutiveEditRounds::Edit00ReuseBoundaries()' project.sysml dev/sysml
+#+end_src

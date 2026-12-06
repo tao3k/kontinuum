@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0037 — Eating vLLM's Compiler Dividends Without the Python/LLVM Monolith: Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official =:clan/poo/testing= PBT
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0037 — Eating vLLM's Compiler Dividends Without the Python/LLVM Monolith: Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official =:clan/poo/testing= PBT :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0037
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted and Implemented (2026-12-02).
+
+** Context
+
+Two decisive engineering questions shaped ADR-0037:
+
+1. *Capturing vLLM's Real Compiler Dividends Without Python/PyTorch/LLVM*:
+   Inspecting vLLM v1's =torch.compile= / Inductor stack shows that >85% of GPU
+   compute still runs inside hand-written C++/CUDA libraries (FlashAttention,
+   FlashInfer, Marlin, CUTLASS, DeepGEMM), while the compiler delivers four
+   concrete dividends: (a) *Shape-Bucketed Piecewise Graph Capture & Replay*
+   eliminating hundreds of per-layer host launches on small-batch decode,
+   (b) *Glue/Epilogue Fusion* (already handled declaratively in Kontinuum's
+   Scheme Graph-IR + Metal/CUDA fused microkernels, ADR-0035/0036),
+   (c) *Compilation/Plan Caching* keyed by shape bucket & regime, and
+   (d) *Autotuned / Coalesced Memory-Bandwidth Microkernels*. Kontinuum can
+   capture 100% of these dividends natively in pure C11/CUDA/Metal/Scheme with
+   zero Python/PyTorch/LLVM runtime overhead.
+2. *Closing the C11 Implementation Verification & Property-Based Testing Gap*:
+   Lean 4 and Quint verify abstract algebraic and protocol models, not the
+   actual compiled C11 implementation (pointer bounds, integer overflow,
+   weak-memory PSO refcount races, or randomized stateful command traces).
+   Adopting *CBMC* (matching =gambit-SMP='s PSO C11 verification standard) plus
+   official *=:clan/poo/testing/property=* & *=:clan/poo/testing/property/model=*
+   shrinking Property-Based Testing upgrades Kontinuum from a 2-pillar to a
+   *4-pillar formal assurance framework* (Lean 4 + Quint + CBMC + PBT).
+
+** Decision
+
+1. *Portable C11 Shape-Bucketed Piecewise Graph Capture Cache
+   (=csrc/include/kont_graph_capture.h=, =csrc/core/graph_capture_cache.c=)*:
+   - Canonical power-of-two decode/speculative buckets ={1, 2, 4, 8, 16, 32}=
+     (=0= eager bypass for =B > 32= prefill waves).
+   - Exact 7-tuple custody key =(plan_id, producer_digest, batch_bucket,
+     compute_logits, deterministic_mode, kv_dtype, state_kind)= guaranteeing
+     =Audit0ULP= NEVER aliases =FastCommodity= and plan hot-swaps invalidate
+     stale handles fail-closed.
+   - Bounded LRU capacity (=KONT_GRAPH_CACHE_CAP = 16=, compile-time
+     parameterizable for CBMC) invoking backend destructors on every eviction,
+     invalidation, and teardown (=live_handles == 0=).
+
+2. *Native NVIDIA CUDA Bucketed Graph Capture & Replay
+   (=csrc/backends/cuda/cuda_graph_capture.cuh=, =cuda_exec.cuh=,
+   =csrc/verify/cuda_vmm_ci_stub.h=)*:
+   - Uses standard CUDA Runtime Graph APIs (=cudaStreamBeginCapture=,
+     =cudaStreamEndCapture=, =cudaGraphInstantiate=, =cudaGraphLaunch=,
+     =cudaGraphExecDestroy=) per slot stream with pre-capture FP8 pack warming
+     (zero =cudaMalloc= inside capture).
+   - Collapses all per-layer decode launches into ONE =cudaGraphLaunch= on
+     bucket hit while keeping =captured == eager memcmp == 0= and exact
+     =live_graphs == 0, live_graph_execs == 0= on destroy (verified in CUDA CI
+     Suite #14 =verify_cuda_graph_capture_and_replay_0ulp=).
+
+3. *128-Bit Coalesced Vectorized Metal Weight Loads
+   (=csrc/backends/metal/shaders_dequant_traits.h=)*:
+   - Upgrades =KontBf16Loader::load_16= and =KontF16Loader::load_16= to 2x
+     128-bit =uint4= loads (2x fewer global load instructions; zero-shift odd
+     BF16 unpack) and upgrades =KontFp8E4m3Loader::load_16= (both unscaled and
+     2D block-scaled) to a single 128-bit =uint4= load (*16x* fewer global load
+     instructions on 2D block-scaled FP8) with exact 0-ULP =memcmp == 0=.
+
+4. *Four-Pillar Formal Assurance: Auto-Discovering CBMC + Official =:clan/poo/testing= PBT*:
+   - *CBMC (=dev/proofs/cbmc/*/harness.c= + =just verify-cbmc= in
+     =dev/just/proofs.just=)*: 3 bit-accurate C11 & weak-memory PSO harnesses
+     (=graph-capture-cache-c11=, =frontier-fusion-plan-c11=,
+     =cow-prefix-seg-pso=) checking pointer/bounds/overflow/div-by-zero/PSO
+     refcount invariants + *10/10 negative-control mutants* caught with =rc=10=.
+   - *Official =:clan/poo/testing= PBT*: zero custom PBT re-implementation —
+     uses official =:clan/poo/testing/property=, =:clan/poo/testing/property/generator=,
+     =:clan/poo/testing/property/model=, and =:clan/poo/testing/property/test=
+     across =t/yanxu/Compiler/graph-ir/graph-ir-test.ss= (320 randomized cases)
+     and =t/yanxu/Kernel/substrate/substrate-test.ss= (80 stateful model
+     traces x 20 live C11 COW Arena FFI ops + deterministic shrink/replay
+     negative-control verification).
+   - *Lean 4 (=dev/proofs/lean/PiecewiseGraphCaptureAndVectorLoad.lean=,
+     Theorems 164--167)* & *Quint Spec #45
+     (=dev/proofs/quint/piecewise-graph-capture-cache/)* complete the 4-pillar
+     assurance stack.
+
+** Consequences
+
+- Zero changes to =server/=, =bin/=, or =.github/workflows/ci-portable-posix.yml=.
+- =dev/just/proofs.just= gains a single auto-discovering =verify-cbmc= target
+  (gracefully skipping when =cbmc= is absent and executing all
+  =dev/proofs/cbmc/*/harness.c= baselines + negative mutants automatically).
+- Honest gap: NVIDIA CUDA =cudaGraphLaunch= wall-clock latency savings await an
+  NVIDIA GPU runner (host CI verifies capture/replay lifecycle, handle zero-leak,
+  custody isolation, and =captured == eager memcmp == 0=).

@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Strict Authoritative ADR Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Strict ADR SDD Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.adr-strict.v1
+:CONTRACT_SCOPE: subtree
+:END:
+
+Elevated fail-closed Org-SDD contract bound via =:CONTRACT_REF: kontinuum.adr-strict.v1=
+on active binding root ADRs (ADR-0072..0076) and all newly authored ADRs. Composes
+by conjunction with =kontinuum.adr.v1= and =kontinuum.document-root.v1=:
+1. Requires explicit Context/Thesis, Decision/Architecture, and Verification/Evidence sections.
+2. Requires behavior-facing =Requirement:= heading with at least one nested =Scenario:= heading.
+3. Requires at least one concrete link (Lean 4 / Quint / CBMC / SysML / benchmark evidence)
+   inside the Verification/Evidence subtree — preventing paper-only claims.
+
+#+name: kontinuum-adr-strict-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "adr-strict.has-context-section" error
+  (bindings)
+  (org-elements headline
+    (any-of (property-contains source-title "Context")
+            (property-contains source-title "Thesis")
+            (property-contains source-title "Problem")
+            (property-contains source-title "Motivation"))
+    (child-of scope))
+  (expect at-least 1)
+  (message "Strict ADR must have a direct Context / Thesis / Motivation section")
+  (fix "add a direct child heading covering Context or Architectural Thesis"))
+(assert-org-element "adr-strict.has-decision-section" error
+  (bindings)
+  (org-elements headline
+    (any-of (property-contains source-title "Decision")
+            (property-contains source-title "Architecture")
+            (property-contains source-title "Design")
+            (property-contains source-title "Protocol"))
+    (child-of scope))
+  (expect at-least 1)
+  (message "Strict ADR must have a direct Decision / Architecture / Design section")
+  (fix "add a direct child heading documenting the Decision or Architecture"))
+(assert-org-element "adr-strict.has-requirement-and-scenario" error
+  (bindings
+   (bind req
+     (org-elements headline (property-contains source-title "Requirement:")
+                   (descendant-of scope))))
+  (org-elements headline (property-contains source-title "Scenario:")
+                (descendant-of req))
+  (expect at-least 1)
+  (message "Strict ADR must specify at least one Requirement: heading with a nested Scenario:")
+  (fix "add a Requirement: <name> heading containing at least one Scenario: <case> child"))
+(assert-org-element "adr-strict.has-verification-link" error
+  (bindings
+   (bind verification
+     (org-elements headline
+       (any-of (property-contains source-title "Verification")
+               (property-contains source-title "Evidence")
+               (property-contains source-title "Formal")
+               (property-contains source-title "Gates"))
+       (child-of scope))))
+  (org-elements link (descendant-of verification))
+  (expect at-least 1)
+  (message "Strict ADR Verification/Evidence section must cite at least one formal proof or evidence link")
+  (fix "add [[file:...]] links to Lean 4 / Quint / CBMC / SysML / benchmark artifacts under Verification"))
+#+end_src

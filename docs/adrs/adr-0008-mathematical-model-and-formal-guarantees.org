@@ -1,0 +1,977 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0008 — Mathematical Model, Analytical Bounds & Formal Guarantees for Agent-Core Differentiation
+#+AUTHOR: Kontinuum Architecture Team
+#+DATE: 2026-11-29
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0008 — Mathematical Model, Analytical Bounds & Formal Guarantees for Agent-Core Differentiation :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0008
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted (Formal-First Gate for ADR-0006 Step C/D + ADR-0007 3.0).
+
+** Core Architectural Thesis & Notation Discipline
+
+Kontinuum advances a concrete, falsifiable architectural claim:
+
+#+begin_quote
+*Reuse shared execution state via continuations ($k$) and state lineage, and
+reduce serial model invocations via task structure.*
+#+end_quote
+
+To keep notation unambiguous across all specifications, proofs, and evaluations:
+- $k$ exclusively denotes a *delimited continuation* (resumption point);
+- $w \in \mathbb{N}$ exclusively denotes the *speculative verification window*
+  (draft token horizon per forward pass);
+- $s \in \mathbb{N}$ denotes a *DAG stratum index*;
+- $\bar{\tau}$ denotes *mean tokens advanced per model forward pass* (tok/pass).
+
+*** Measurement & Claim Discipline
+
+1. *Separate =output_exact= from =logits_bitwise_exact=*: token/character
+   equality proves =output_exact=; claiming 0-ULP bitwise parity requires
+   matching the full FP32 logit vector (=memcmp == 0= or chained FNV-64 digest
+   over all $V$ FP32 logits at every emitted token) alongside explicit
+   =decoding_mode= (=greedy=, temperature $0$).
+2. *Report measured fallback check latency honestly*: draft-proposer miss checks
+   carry small positive CPU cost (reported in $\mu\text{s}$ across repeated A/B
+   trials on zero-overlap workloads with mean $\pm$ std), never claimed as
+   "zero negative overhead".
+3. *Back concurrency/pipeline claims with hardware execution timelines*:
+   correctness and zero post-cleanup slab leaks do not prove zero bubbles;
+   concurrency reports must separate Metal hardware =gpu_active_ms=,
+   =gpu_idle_gap_ms=, =queue_wait_ms=, =cpu_sched_ms=, and =sse_flush_ms=.
+
+** Context & Motivation
+
+Mainstream LLM serving engines (vLLM, SGLang, llama.cpp, TensorRT-LLM) optimize
+stateless HTTP loops over opaque 1D token strings. Kontinuum targets a
+structurally different regime: *multi-agent, graph-native, continuation-backed
+execution* where the inference engine co-owns causal context DAG structure
+(POO C4 linearization + Gerbil-Ascent Datalog), off-heap COW KV slab ownership,
+and deterministic 0-ULP GPU kernels.
+
+To prevent heuristic overclaiming and provide rigorous engineering levers, this
+ADR seals five closed-form mathematical models directly paired with machine-checked
+Lean 4.36.0 theorems (Theorems 24--34) and Quint Specs #7--#8
+(=smp-speculative-cow-pipeline= and =cow-speculative-tree-verifier=, 12
+adversarial fault-injection mutants).
+
+** Model 1: Hierarchical Content-Addressed C4 Stratum Prefix-Tree Sharing
+
+*** Formal Definition
+
+Let an Agent-Core context DAG be $G = (V, E_{\text{par}}, E_{\text{dep}}, \sigma, \tau, h)$ where:
+- $\sigma : V \to \mathbb{N}$ assigns each node a *stratum* ($0 =$ Attention Sink
+  Anchor, $1 =$ Global Policy Spine, $2 =$ Shared Workspace / Repo Index,
+  $\ge 3 =$ Per-Task / Working Memory Mixins);
+- $\tau : V \to \mathbb{N}$ is monotonic *birth epoch*;
+- $h : V \to \{0,1\}^{64}$ is the canonical S-expression content hash.
+
+For any view root $r \in V$, Kontinuum pre-sorts non-spine parents by strict total
+order $(\sigma(u), \tau(u), h(u), \text{id}(u))$ descending, invokes Gerbil's
+native =c4-linearize*= with =suffix: #t= on the single-chain spine, and reverses
+the precedence list into physical KV emission order:
+$$L(r) = [v_0, v_1, \dots, v_{n-1}], \qquad v_0 = \text{SinkAnchor}.$$
+
+Partition $L(r)$ by maximal monotone stratum prefixes $P_0 \subset P_1 \subset \dots \subset P_d = L(r)$
+with cumulative content hashes:
+$$H_s(r) = \text{FNV64}\!\left(\text{render}(P_s)\right), \qquad s \in \{0, \dots, d\}.$$
+
+*** Theorem 1.1 (Permutation Invariance & Exact Prefix-Hit Lower Bound)
+
+For ANY two views $r_1, r_2$ whose DAG subgraphs up to stratum $s$ are
+isomorphic up to arbitrary parent-list / JSON-key permutations $\pi$:
+$$P_s(r_1) = P_s(r_2) \;\Longrightarrow\; H_s(r_1) = H_s(r_2) \;\Longrightarrow\; L_{\text{hit}}(r_1, r_2) \ge \text{tok}(P_s).$$
+Machine-checked unbounded proof: Lean 4 Theorem 25 (=c4_diamond_order_invariance_prefix_bound=).
+
+*** Theorem 1.2 (Swarm KV Memory & Prefill Compute Compression)
+
+Consider a swarm of $M$ concurrent Sub-Agents partitioned into $R$ workspace
+groups (sharing Strata $0..1$ globally of length $L_{\text{glob}}$ and Stratum $2$
+per-group of length $L_{\text{grp}}$, plus private task delta $L_{\text{task}}$):
+- *Flat stateless / per-session KV memory*:
+  $$V_{\text{flat}} = M \cdot (L_{\text{glob}} + L_{\text{grp}} + L_{\text{task}}).$$
+- *Kontinuum Hierarchical C4 Prefix-Tree COW memory*:
+  $$V_{\text{hier}} = L_{\text{glob}} + R \cdot L_{\text{grp}} + M \cdot L_{\text{task}}.$$
+- *Asymptotic Prefill Speedup for Group-Warm Sub-Agents* ($L_{\text{total}} = L_{\text{glob}} + L_{\text{grp}} + L_{\text{task}}$):
+  $$S_{\text{prefill}} = \frac{M \cdot L_{\text{total}}}{L_{\text{glob}} + R \cdot L_{\text{grp}} + M \cdot L_{\text{task}}}
+  \xrightarrow{M \gg R} \frac{L_{\text{glob}} + L_{\text{grp}} + L_{\text{task}}}{L_{\text{task}}}.$$
+- *Exact Slab Conservation*: Every physical slab $b$ in the hierarchical prefix
+  pool satisfies $r(b) = p_{\text{pool}}(b) + \sum_{a=1}^{M} \mathbf{1}[b \in \text{View}(a)]$,
+  draining to exact $0$ upon session close and pool sweep (Lean 4 Theorem 24,
+  =hierarchical_c4_prefix_cow_conservation=).
+
+** Model 2: Context-Rot Dynamics & Optimal Ascent Epoch-Rebase Period
+
+*** Cost Functional
+
+In long-horizon multi-turn Agent-Core workflows where each turn appends $\delta$
+tokens of override/state-delta nodes that supersede older nodes, let:
+- $L_{\text{spine}}$ be the immutable C4 Spine token length;
+- $L_{\text{live}}$ be the steady-state live working-set token length (excluding Spine);
+- $c_p > 0$ be per-token prefill cost (ms/token);
+- $c_a > 0$ be per-token marginal decode attention cost over KV context (ms/token per turn).
+
+Without Epoch Rebase, turn $t \in \{0, \dots, T-1\}$ carries $t \cdot \delta$
+superseded dead tokens in KV memory, incurring cumulative dead-token decode
+overhead $\sum_{t=0}^{T-1} c_a \cdot t \cdot \delta = \frac{c_a \delta T(T-1)}{2}$
+and attention-mass dilution $\frac{t\delta}{L_{\text{live}} + t\delta}$.
+
+Triggering a *Lossless Epoch Rebase* every $T$ turns rewinds KV in $O(1)$ to
+$L_{\text{spine}}$ via =kont_seq_fork_prefix= and re-prefills ONLY $L_{\text{live}}$
+at cost $c_p L_{\text{live}}$ (zero Spine recomputation, zero lossy LLM summary).
+
+*** Closed-Form Optimal Rebase Period $T^*$ & Trigger Ratio $r_{\text{dead}}^*$
+
+Minimizing amortized per-turn overhead:
+$$J(T) = \frac{c_p L_{\text{live}}}{T} + \frac{c_a \delta (T - 1)}{2}$$
+with $\frac{dJ}{dT} = -\frac{c_p L_{\text{live}}}{T^2} + \frac{c_a \delta}{2} = 0$
+yields the unique global minimum:
+$$T^* = \sqrt{\frac{2\,c_p\,L_{\text{live}}}{c_a\,\delta}},
+\qquad
+r_{\text{dead}}^* = \frac{T^* \delta}{L_{\text{live}} + T^* \delta}
+= \frac{1}{1 + \sqrt{\frac{c_a L_{\text{live}}}{2 c_p \delta}}}.$$
+
+*** Concrete M2 Pro Calibration (`Qwen2.5-3B Q4_0`)
+
+On Apple M2 Pro (=c_p \approx 2.8\text{ ms/tok}=, marginal 36-layer FP16 KV decode
+attention over $32$ output tokens $= c_a \approx 0.14\text{ ms/tok/turn}=$,
+$L_{\text{live}} = 256$, $\delta = 48$):
+$$T^* = \sqrt{\frac{2 \cdot 2.8 \cdot 256}{0.14 \cdot 48}} \approx \sqrt{213.3} \approx 14.6 \text{ turns},
+\quad \text{or for } \delta = 128:\; T^* \approx 8.9 \text{ turns} \implies r_{\text{dead}}^* \approx 0.20\text{--}0.35.$$
+=Compiler.c4-graph-kv= exposes =c4-optimal-rebase-threshold= directly from this
+formula so Ascent triggers Epoch Rebase analytically instead of via ad-hoc tuning.
+
+** Model 3: Graph-Guided 0-ULP COW Speculative Verification (Zero Draft Model)
+
+*** Core Architectural Insight
+
+Standard speculative decoding pays for a second draft model (extra VRAM, weight
+loading, draft/target tokenizer alignment, and lossy temperature mismatch). In
+Agent-Core Graph-KV workloads (structured JSON/S-expr tool calls, code edits,
+and state echoes), high-probability continuations *already live inside the
+C4-linearized Context DAG and prompt suffix*.
+
+*** Mechanism & Lossless 0-ULP Guarantee
+
+1. *Zero-Allocation Graph/Prompt N-Gram & Multi-Branch Tree Proposer
+   (=kont_spec_propose_ngram= / =kont_spec_propose_tree_branches=)*:
+   Matches the trailing context n-gram $[t_{n-m}, \dots, t_{n-1}]$ against the
+   C4 prompt & recent output buffer in CPU microseconds, proposing up to
+   $M \in \{1..4\}$ pairwise distinct-lead candidate branches of speculative
+   window length $w \in \{1..6\}$, $[d_1^{(b)}, \dots, d_w^{(b)}]$.
+2. *Single-Pass Batched 0-ULP COW Tree Verification with Active 152k GPU Bitset*:
+   Forks $M$ zero-copy COW sequences (=kont_seq_fork=) sharing all historical
+   prefix slabs, stages all root + branch tokens into ONE batched 0-ULP GPU call
+   under the active grammar/semantic bitset mask (if present), producing exact
+   0-ULP greedy argmax outputs and optional per-token raw FP32 logit FNV-64 hashes.
+3. *Unique Winning-Branch Commit & $O(1)$ Sibling Pruning*:
+   Selects the unique branch $b^*$ (if any) matching $y_0$, commits its verified
+   prefix $[y_0, \dots, y_a]$ ($a + 1 \ge 1$), truncates its KV slabs to
+   $\lceil (p + a + 1) / B_{\text{slab}} \rceil$ via =kont_seq_fork_prefix=, and
+   releases all $M - 1$ losing sibling forks to exact refcount $0$ (Quint Spec #8,
+   Lean Theorems 29--30).
+
+*** Analytical Speedup Model & Adaptive Break-Even Cutoff (Lean Theorem 33)
+
+On Apple M2 Pro (200 GB/s unified DRAM), decoding $B=1$ token is strictly
+memory-bandwidth bound (reading model weights $W_{\text{bytes}}$ once per step),
+so verifying $w+1 \le 8$ tokens in one batch incurs weight-read cost ratio
+$\gamma(w) = \frac{T_b(w)}{T_1} \in [1.05, 1.35]$.
+
+Under geometric token match rate $\alpha \in [0, 1)$, expected tokens advanced
+per forward pass is:
+$$\bar{\tau}(w, \alpha) = \mathbb{E}[A(w, \alpha)] = \sum_{j=0}^{w} \alpha^j = \frac{1 - \alpha^{w+1}}{1 - \alpha},$$
+giving exact lossless 0-ULP decode speedup:
+$$S_{\text{spec}}(w, \alpha) = \frac{\bar{\tau}(w, \alpha)}{\gamma(w)} = \frac{1 - \alpha^{w+1}}{(1 - \alpha)\,\gamma(w)}.$$
+
+*Break-Even Condition (Lean Theorem 33 =adaptive_spec_breakeven_cutoff=)*:
+Speculation strictly reduces per-token latency over serial decoding ($w = 0$)
+if and only if $\bar{\tau} > \gamma(w) = T_b(w) / T_1$. Whenever an EWMA
+tracker observes $\bar{\tau} \le \tau_{\text{cutoff}} \approx 1.35$ tok/pass on
+low-overlap text, the adaptive controller pauses speculation for a cooldown
+horizon ($w_{\text{eff}} = 0$) to cap low-overlap overhead.
+
+| Match Rate $\alpha$ | Window $w$ | $\bar{\tau}$ (tok/pass) | Cost Ratio $\gamma(w)$ | Net 0-ULP Speedup |
+|---:|---:|---:|---:|---:|
+| $0.50$ | $4$ | $1.94$ | $1.20$ | *$1.62\times$* |
+| $0.70$ | $4$ | $2.77$ | $1.20$ | *$2.31\times$* |
+| $0.80$ | $6$ | $3.95$ | $1.28$ | *$3.09\times$* |
+| $0.90$ | $6$ | $5.22$ | $1.28$ | *$4.08\times$* |
+
+Machine-checked unbounded proofs: Lean 4 Theorems 18, 26, 29, 30, and 33.
+
+** Model 4: P3/P3b 0-ULP Fused Metal Kernels & P4 Async SMP Post-Step Pipeline
+
+*** P3/P3b Fused =Gate+Up+SwiGLU=, Fused =QKV=, & Multi-Row =vec4= LM-Head
+
+In each Transformer block ($H \to F \to H$, where $F = 4864$ on 0.5B and
+$F = 11008$ on 3B):
+- *Fused =Gate + Up + SwiGLU=* (=kont_msl_fused_gate_up_swiglu_{f16,q4}_0ulp=):
+  loads $sA \subset X$ once per $K$-slice, keeps $G$ and $U$ accumulators in
+  registers using the exact step-8 hardware MMA order, and writes $\text{SiLU}(G)\odot U$
+  directly to =buf_HB= (Lean Theorem 27, =memcmp == 0=).
+- *Single-Pass Fused =QKV=* (=kont_msl_fused_qkv_{f16,q4}_1sg_8x8=): merges
+  $W_q, W_k, W_v$ into one grid over $H + 2 \cdot KV$ rows, eliminating 48--72
+  dispatches per token and curing GPU core underutilization on small $KV$
+  projections (Lean Theorem 32, =memcmp == 0=).
+- *Register-Tiled Multi-Row =vec4= LM-Head*
+  (=kont_msl_lm_head_{f16,q4}_vec4[_b4]_0ulp=): streams $V \times H$ LM-Head
+  weights ONCE per 4 batch rows without dynamic-array stack spills, cutting
+  $B = 5$ speculative verification LM-Head DRAM traffic by $4\times$ with
+  identical per-$(b, n)$ FP32 reduction order (Lean Theorems 14 & 31, =memcmp == 0=).
+
+*** P4 Async SMP Control Plane & Hardware GPU Execution Timeline
+
+Decoupling post-step token detokenization, SSE JSON chunk framing, and event
+dispatch onto dedicated true-SMP Gambit workers fed by a lock-free Vyukov
+channel (=:std/sync/channel=) overlaps host CPU work with Metal command buffer
+execution:
+$$T_{\text{step}}^{\text{P4}} = \max\!\left(T_{\text{GPU}},\, T_{\text{host\_post}}\right)
+\quad \text{vs.} \quad
+T_{\text{step}}^{\text{serial}} = T_{\text{GPU}} + T_{\text{host\_post}}.$$
+Rather than claiming unverified "zero bubbles", Kontinuum instruments Apple
+Metal's hardware =MTLCommandBuffer.GPUStartTime/GPUEndTime= alongside monotonic
+host timestamps to report =gpu_active_ms=, =gpu_idle_gap_ms=,
+=gpu_utilization_pct=, =queue_wait_ms=, =cpu_sched_ms=, and =sse_flush_ms= on
+every request and =/metrics=. Monotone FIFO token ordering and zero-leak
+cancellation drainage are formally verified by Quint Spec #7 and Lean Theorem 28.
+
+** Model 5: 2×2 Factorial Combined Ablation & Harmonic Amdahl Composition
+
+Consider a complete multi-turn Agent workflow whose baseline wall-clock time
+decomposes into prefill time $P > 0$ and decode time $D > 0$. Enabling
+continuation-linked hierarchical state sharing reduces prefill to $P_s < P$
+(speedup $S_P = P / P_s$), and enabling structure-guided speculation with window
+$w$ reduces decode to $D_w < D$ (speedup $S_D = D / D_w$).
+
+When both mechanisms are enabled simultaneously ($C_3$), total workflow time
+$P_s + D_w$ strictly outperforms every single-factor configuration ($C_1: P_s + D$
+and $C_2: P + D_w$), and its net end-to-end speedup composes harmonically
+(never multiplicatively):
+$$S_{\text{combined}} = \frac{P + D}{P_s + D_w} \le \max\!\left(\frac{P}{P_s},\; \frac{D}{D_w}\right).$$
+Machine-checked unbounded proof: Lean 4 Theorem 34 (=factorial_2x2_amdahl_composition=).
+
+** Verification Traceability Matrix
+
+| Mathematical Model | Quint Specs #7--#9 Invariants & Mutants | Lean 4.36.0 Unbounded Theorem |
+|--------------------+-----------------------------------------+-------------------------------|
+| M1: Hierarchical C4 Prefix-Tree | #7 =invHierPrefixRefcountConservation=, Mutants 1--2 | Thm 24 (=hierarchical_c4_prefix_cow_conservation=), Thm 25 (=c4_diamond_order_invariance_prefix_bound=) |
+| M2: Optimal Epoch-Rebase $T^*$ | #6 =invEpochRebaseZeroLeak= + =c4-optimal-rebase-threshold= | Thm 21 (=epoch_rebase_conserves_slabs_and_drops_dead=) |
+| M3: COW Speculative Tree + 152k Bitset + Adaptive Cutoff | #7 =invSpecMatchesSerialOracle=, #8 =invUniqueOracleWinner=, =invBranchPrivateTailIsolated=, =invCommittedMaskAndOracleSafe=, 6 Mutants | Thms 18, 26, 29 (=cow_tree_spec_verify_equals_serial_oracle=), 30 (=cow_tree_multibranch_slab_conservation=), 33 (=adaptive_spec_breakeven_cutoff=) |
+| M4: P3/P3b Fused 0-ULP & P4 SMP Timeline | #7 =invSmpFifoTokenOrder=, =invSmpCancelZeroLeak=, Mutants 5--6 | Thms 27, 28, 31 (=q4_vec4_lm_head_batch_invariance=), 32 (=fused_qkv_0ulp_equivalence=) |
+| M5: 2×2 Factorial Combined Ablation | Empirically verified on 12-Sub-Agent × 3-Repo × 2-Turn workflow | Thm 34 (=factorial_2x2_amdahl_composition=) |
+| M6: Lineage-Clustered Shared-Prefix FlashGQA | #9 =invLineageGroupPrefixHomogeneous=, =invZeroUlpSplit8OrderPreserved=, =invInflightSharedSlabPinSafe=, 6 Mutants | Thm 35 (=lineage_two_phase_split8_0ulp_equivalence=), Thm 36 (=lineage_shared_prefix_dram_and_inflight_pin=) |
+
+** Empirical Validation on Apple M2 Pro (Step D Scientific Suite)
+
+All measurements below were recorded via =benchmarks/eval_step_d_scientific.py=
+under =decoding_mode=greedy= with both =output_exact= and full 151,936-vocab
+raw FP32 =logits_bitwise_exact= (=logits_chain_fnv64=) verified and
+=live_cow_slabs_after = 0= after every run.
+
+*** 1. 2×2 Factorial Combined Ablation (12 Sub-Agents × 3 Repos × 2 Turns = 24 Reqs)
+
+| Model | Config | Wall (s) | Speedup | Prefill Saved | $\bar{\tau}$ | Cold / Partial / High / Turn-2 (ms) | p50 / p95 / p99 (ms) | Peak Slabs (Post) | Output / Logits Exact |
+|-------+--------+----------+---------+---------------+--------------+-------------------------------------+----------------------+-------------------+-----------------------|
+| =0.5B-FP16= | =C0_baseline= | 45.21 | 1.00x | 0.0% | 1.00 | 1917 / 1837 / 1924 / 1858 | 1827 / 2114 / 2459 | 92 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | =C1_sharing_only= | 27.39 | 1.65x | 86.1% | 1.00 | 1747 / 1435 / 1171 / 1019 | 1083 / 1563 / 1747 | 272 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | =C2_spec_only= | 34.45 | 1.31x | 0.0% | 1.70 | 1280 / 1344 / 1326 / 1545 | 1390 / 1729 / 1971 | 93 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | *=C3_combined=* | *18.42* | *2.45x* | *86.1%* | *1.70* | *1909 / 860 / 741 / 676* | *675 / 1093 / 1909* | *273 (0)* | *24/24 / 24/24* |
+| =3B-Q4_0= | =C0_baseline= | 152.62 | 1.00x | 0.0% | 1.00 | 5876 / 6149 / 6041 / 6672 | 6290 / 7212 / 7551 | 92 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | =C1_sharing_only= | 78.00 | 1.96x | 86.1% | 1.00 | 7004 / 4413 / 3082 / 2869 | 2996 / 4421 / 7004 | 272 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | =C2_spec_only= | 128.55 | 1.19x | 0.0% | 1.70 | 5446 / 4972 / 4976 / 5696 | 5271 / 6091 / 6292 | 93 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | *=C3_combined=* | *58.56* | *2.61x* | *86.1%* | *1.70* | *5746 / 3391 / 2243 / 2153* | *2225 / 3511 / 5746* | *273 (0)* | *24/24 / 24/24* |
+
+Sharing and speculation separately relieve prefill and decode costs, yielding
+combined end-to-end speedups of *2.45x* (0.5B-FP16) and *2.61x* (3B-Q4_0) with
+p95 latency cut by *48.3%* and *51.3%*. Note that exceeding the naive product
+of single-factor speedups ($1.65 \times 1.31 = 2.16$ and $1.96 \times 1.19 = 2.33$)
+is an algebraic property of reducing two disjoint stages and does *not* prove
+extra synergy. Checking the additive separable-stage prediction
+$T_{\text{pred}} = T_{\text{C1}} + T_{\text{C2}} - T_{\text{C0}}$:
+
+- *0.5B-FP16*: $T_{\text{pred}} = 16.62\text{ s}$ vs. measured $18.42\text{ s}$ (*+1.80 s / +10.8%*, split into +0.83 s GPU active and +0.91 s inter-command gap).
+- *3B-Q4_0*: $T_{\text{pred}} = 53.94\text{ s}$ vs. measured $58.56\text{ s}$ (*+4.62 s / +8.6%*, split into +2.64 s GPU active and +2.01 s inter-command gap).
+
+For memory accounting, process RSS stays flat (*2,311 MB* on 0.5B, *2,382 MB*
+on 3B) because slabs come from a pre-allocated arena, while pool-internal active
+capacity clearly separates two costs: retaining shared prefix slabs raises peak
+active slabs from *92* (=C0=) to *272* (=C1=), whereas adding speculation raises
+peak active slabs by only *+1 slab* (=272 -> 273= in =C3=).
+
+*** 2. 5-Tier Structural Similarity Stratification & Multi-Branch COW Tree + 152k Bitset
+
+| Tier / Scenario (=w=4= unless noted) | =0.5B-FP16= Speedup (fix / adp) | =0.5B-FP16= $\bar{\tau}$ | =3B-Q4_0= Speedup (fix / adp) | =3B-Q4_0= $\bar{\tau}$ | Exact (=out= / =logits=) |
+|--------------------------------------+---------------------------------+--------------------------+-------------------------------+------------------------+--------------------------|
+| =T1_same_schema_diff_values= | 2.16x / *2.72x* | 3.79 | *1.63x* / 1.49x | 1.89 | True / True |
+| =T2_field_add_del_reorder= | *2.10x* / 1.86x | 1.89 | *1.35x* / 1.26x | 1.76 | True / True |
+| =T3_same_task_novel_content= | *1.55x* / 1.39x | 1.29 | 1.14x / *1.17x* | 1.18 | True / True |
+| =T4_interleaved_json_freetext= | 0.94x / *1.65x* | 2.25 | *1.43x* / 1.36x | 1.67 | True / True |
+| =T5_zero_overlap_novel= ($N=5$ A/B) | 749.1±135.9 vs 810.9±166.0 ms (+8.25%, 14.4 us check) | 1.04 | 2029.9±73.7 vs 1928.4±178.8 ms (-5.00%, 19.6 us check) | 1.06 | True / True |
+| =Tree M=3, w=3 + 152k GPU Bitset= | *1.98x* (891 -> 451 ms) | 1.60 | *1.61x* (2579 -> 1602 ms) | 1.50 | True / True (slabs=0) |
+
+*** 3. Hardware Metal Command Timeline (4-Stream Concurrent Mixed-Window SSE =w=0/2/4/6=)
+
+| Model | Wall (ms) | HW GPU Active (ms) | HW GPU Idle Gap (ms) | GPU Cmd-Time Coverage | Queue Wait (ms) | CPU Sched (ms) | SSE Flush (ms) | Exact / Slabs |
+|-------+-----------+--------------------+----------------------+-----------------------+-----------------+----------------+----------------+---------------|
+| =0.5B-FP16= | 1972.7 | 1494.1 | 450.1 | *76.85%* (116 cmds) | 0.11--38.69 | 0.07--3.66 | 4.54--17.54 | 4/4 / 0 |
+| =3B-Q4_0= | 8544.2 | 6519.8 | 1981.1 | *76.70%* (159 cmds) | 0.14--170.08 | 0.05--13.55 | 14.88--20.58 | 4/4 / 0 |
+
+This metric measures *GPU command-buffer time coverage* over the hardware
+measurement window (computed via time-interval union for overlapping commands in
+=metal_exec.m=), not ALU or memory-bandwidth utilization. Because
+$\text{Wall} / \text{GPU Active} \approx 1.31\times\text{--}1.32\times$,
+eliminating all remaining idle gaps yields at most a ~1.31x ceiling; larger
+multipliers require reducing active GPU work (shared-lineage KV reads and serial
+forward passes).
+
+*** 4. Live Standalone Zero-Copy =mmap= =.gguf= Serving
+
+Exported =qwen25-0.5b-q8_0.gguf= (*500.8 MiB*) loads via POSIX =mmap= in *5.0 ms*
+and serves live OpenAI requests with =QA='Paris'=, =output_exact=True=,
+=logits_bitwise_exact=True=, and =live_cow_slabs_after=0=. Under =w=4=,
+$\bar{\tau}=3.43$ reduces serial forward passes by 3.43x while wall time stays
+at *0.98x* (1048.3 -> 1066.8 ms), empirically confirming Lean Theorem 33:
+because =Q8_0= currently uses the generic scalar kernel (=shaders_quant_ext.h=)
+rather than register-tiled =simdgroup_matrix= batching, $B=5$ verification
+scales near-linearly with $B$ until P3c extends register-tiled batching to
+=Q8_0=/=BF16=/=FP8=/=Q4_K_M=.
+
+** Phase E Continuation Evidence (E0 / E1 / E2 / E3 on Apple M2 Pro)
+
+*** 1. E1: Zero-Spill Pure-Lineage Shared-Prefix FlashGQA (Quint #9, Lean Thms 35--36)
+
+Hardware profiling on Apple M2 Pro (128 FP32 registers/thread, 16 MB SLC)
+rejected multi-row-per-simdgroup 2-phase kernels (which spilled registers to
+DRAM) in favor of a single-pass pure-lineage clustered =lineage_cow4= /
+=lineage_cow8= kernel ([[file:../../csrc/backends/metal/shaders_lineage_gqa.h][shaders_lineage_gqa.h]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]]). Sorting
+incoming batch rows by physical COW =block_ids= and packing pure-lineage
+threadgroups eliminates cross-repo =sBids= thrashing while keeping 1 row/sg
+(zero spills) and exact =56/56 memcmp == 0= (0-ULP) parity:
+
+| Isolated M2 Pro Microbenchmark (3 Scrambled Repos, $L_{\text{shared}}=2048$) | =1row= (us) | =cow8= (us) | =lineage= (us) | vs =1row= | vs =cow8= | 0-ULP |
+|------------------------------------------------------------------------------+-------------+-------------+----------------+-----------+-----------+-------|
+| =D=64, B=12 / 24 / 48= | 267.8 / 458.9 / 856.8 | 372.7 / 397.3 / 986.4 | *159.2 / 218.3 / 533.6* | *1.68x--2.10x* | *1.82x--2.34x* | 100% |
+| =D=128, B=12 / 24 / 48= | 878.0 / 1542.1 / 3853.2 | 726.3 / 1441.8 / 3359.8 | *303.2 / 654.4 / 1510.3* | *2.36x--2.90x* | *2.20x--2.40x* | 100% |
+
+In live 12-Agent × 3-Repo scrambled concurrent swarms (=benchmarks/eval_phase_e_scientific.py=),
+=lineage_cow4/cow8= eliminated *16.99 GB* (0.5B, 87 batches, =gpu_cov=83.2%=)
+and *50.98 GB* (3B, 91 batches, =gpu_cov=78.6%=) of redundant shared-prefix KV
+reads with =12/12= =output_exact=, =12/12= =logits_bitwise_exact=, and
+=live_cow_slabs_after=0=.
+
+*** 2. E0/E1: Stage-Level Attribution of the 2×2 Separable Residual
+
+Repeated stage-instrumented 2×2 runs (=0.5B N=3=, =3B N=2=) pinpoint the exact
+source of the separable residual $R = T_{\text{C3}} - (T_{\text{C1}} + T_{\text{C2}} - T_{\text{C0}})$:
+
+- *0.5B-FP16 ($N=3$)*: =C0= =47.30±3.44 s=, =C1= =30.62±0.84 s= (1.54x), =C2= =35.47±1.20 s= (1.33x), =C3= *=18.85±1.34 s=* (*2.51x*). $T_{\text{pred}} = 18.780\text{ s}$ vs. $18.851\text{ s}$ -> residual *=+0.071 s (+0.4%)* (within trial variance; $\Delta\text{gpuU}=-319.7\text{ ms}$).
+- *3B-Q4_0 ($N=2$)*: =C0= =150.75±8.40 s=, =C1= =75.97±3.35 s= (1.99x), =C2= =126.62±1.53 s= (1.19x), =C3= *=56.29±0.83 s=* (*2.68x*). $T_{\text{pred}} = 51.831\text{ s}$ vs. $56.287\text{ s}$ -> residual *=+4.456 s (+8.6%)*, of which active GPU compute ($\Delta\text{gpuU}=+0.433\text{ s}$) accounts for only *9.7%* (0.8% of $T_{\text{pred}}$), pin overhead is *+0.03 ms*, and *89.3%* (*+3.981 s*) is the non-compressible inter-command =gpu_idle_gap= floor across 24 shorter requests (=gpu_cov= drops 88.5% -> 79.2%).
+
+*** 3. E2: Offline Window Oracle, Phase-Driven Controller & All 5 Critical E2E Paths
+
+Sweeping fixed $w \in \{0, 2, 4, 6\}$ establishes the per-tier *Offline Optimal
+Window Oracle* upper bound: on 3B, fixed $w=4$ (=1.33x=) is already within *3.1%*
+of the offline oracle (=1.37x=; 0.5B: =1.63x= vs. =1.84x=), proving that heavy
+ML controllers are unnecessary because the 14--20 us zero-match fast path
+(=num_b=0 -> B=1=) already provides near-oracle fallback. Our lightweight
+phase-driven controller ([[file:../../server/spec-pipeline.ss][spec-pipeline.ss]]: =min_ngram=2=, smooth hysteresis,
+structural JSON anchor wakeup, dynamic expansion to $w=6$, in-step cancel/timeout
+guard) recovers 3B adaptive from Step D's =1.24x= to *1.31x* and beats fixed
+$w=4$ on =T1= (*3.37x* 0.5B / *1.51x* 3B) and =T4= (*1.64x* 3B).
+
+All *5 critical end-to-end multi-branch & fault paths* (=10/10= across 0.5B and
+3B) passed with 100% =output_exact=, =logits_bitwise_exact=, and
+=live_cow_slabs_after=0=:
+1. Non-zero branch (=branch 1=, =Option B=) winning live in Multi-Branch COW Tree (=M=3, w=3=);
+2. Mid-window candidate rejection (=4= rejects on 0.5B, =11= on 3B);
+3. Rejection -> fallback normal decode ($w=0$) -> structural re-entry ($w>0$) on interleaved =T4= (=5= / =6= post-throttle accepted passes);
+4. Tight =timeout_ms= (=HTTP 504=) AND client TCP disconnect mid-speculation (=d_timeout=1=, =d_cancel=1=, post-recovery 0-ULP exact);
+5. Concurrent =DELETE /v1/sessions= shared-spine invalidation firing twice WHILE 6 GPU requests share that spine (=6/6= 0-ULP exact, zero UAF/leak).
+
+*** 4. E3: External Optimized Baseline (=mlx-lm 0.32.2= + =LRUPromptCache=)
+
+Head-to-head on Apple M2 Pro over the exact same 24-request workflow (*32,020
+prompt tokens*, *1,344 decode tokens*, greedy decoding; =benchmarks/eval_mlx_baseline.py=):
+
+| Model | Engine & Mode | Wall (s) | Speedup vs Uncached | vs =mlx_prompt_cache= | p95 (ms) | Peak RSS (MB) | Exact vs Uncached |
+|-------+---------------+----------+---------------------+-----------------------+----------+---------------+-------------------|
+| =0.5B= | =mlx-lm= uncached (BF16, in-proc) | 42.02 | 1.00x | 0.63x | 2178 | 1224 (Metal 1637) | 24/24 |
+| =0.5B= | =mlx-lm + LRUPromptCache= (in-proc) | 26.33 | 1.60x | 1.00x | 1524 | 1224 (Metal 1588) | 24/24 |
+| =0.5B= | *Kontinuum =C3=* (F16, HTTP/SSE, 0-ULP) | *18.74* | *2.51x* | *1.40x faster* | *1186* | 1277 (273 slabs) | *24/24 (logits 24/24)* |
+| =3B= | =mlx-lm= uncached (4-bit g64, in-proc) | 137.30 | 1.00x | 0.39x | 7803 | 3365 (Metal 2495) | 24/24 |
+| =3B= | =mlx-lm + LRUPromptCache= (in-proc) | *53.22* | 2.58x | 1.00x | *3118* | 3365 (Metal 3190, +695 MB) | *22/24 (drift!)* |
+| =3B= | *Kontinuum =C3=* (=Q4_0 g32=, HTTP/SSE) | *56.29* | *2.68x* | *0.95x* (-5.8%) | 3320 | *2338* (*-1,027 MB*) | *24/24 (logits 24/24)* |
+
+On 0.5B, stacking zero-draft speculation on top of COW prefix sharing delivers a
+genuine *1.40x* incremental gain over =mlx-lm= with =PromptTrie= caching enabled.
+On 3B, Kontinuum =C3= nearly matches in-process =mlx-lm + PromptTrie= (=56.29 s=
+vs. =53.22 s=) despite HTTP/SSE serving and =Q4_0 g32= vs. =g64=, while cutting
+RSS by *-1,027 MB* (O(1) COW slabs vs. =copy.deepcopy= KV duplication) and
+eliminating =mlx-lm='s prefix-cache numerical drift (=24/24= 0-ULP vs. =22/24=).
+
+** Phase F: Coalesced Multi-Request Speculative Batching & P3c Bandwidth Closure
+
+Phase F closes both remaining Phase E hardware gaps (3B =Q4_0= =B=5= decode/LM-Head
+latency and standalone =.gguf= =Q8_0= scalar regression) and elevates concurrent
+speculation from serial per-request passes to a single coalesced multi-request
+GPU batch, backed by *Quint Spec #10* (=dev/proofs/quint/concurrent-spec-batch/=,
+6 adversarial mutants) and *Lean 4 Theorems 37--38* (=coalesced_multi_req_spec_verify_equivalence=,
+=q8_register_tiled_0ulp_and_spec_gain=). All serving modules were simultaneously
+consolidated into top-level =server/= (removing =bin/lib/=).
+
+*** 1. P3c Silicon-Guided 0-ULP Kernels & Sync Closure
+
+Hardware profiling on Apple M2 Pro exposed that (i) scalar =lm_head_q4_vec4_b4=
+was FP32 ALU-bound at =B=5= (=9.95 ms=, 17.6 GB/s), whereas the unified 0-ULP
+AMX =simdgroup_matrix= family (=8x32/16x64/32x64/64x64=) executes both =Q4_0=
+and =FP16= LM-Heads flat at *=2.45 ms=* (69--72 GB/s, *4.0x faster* at =B=5= and
+*3.3x--10x faster* at =B=32=) with unconditional =B=1..∞= 0-ULP parity; (ii)
+high-occupancy 4-simdgroup =kont_msl_fused_qkv_q4_8x32= (=5.7 KB= TG SRAM) lifts
+the legacy =B > 2= QKV fallback; (iii) direct =[wait_cb waitUntilCompleted]=
+removes per-command ObjC GCD semaphore wakeups; and (iv) 4-simdgroup/TG 8-row
+explicit-scalar-register =kont_msl_gemm_q8_0_b8_0ulp= (exact =fma= match with
+=B=1=) cuts =Q8_0= per-token decode from =14.74 ms= (=B=1=) to =6.81 ms/tok=
+(=B=5=, *2.16x*) and =5.27 ms/tok= (=B=8=, *2.80x*). On real 36-layer 3B =Q4_0=,
+=B=5= GPU time dropped to *=36.48 ms=* (only *+1.48 ms / +4.2%* over =B=1='s
+=35.00 ms=).
+
+*** 2. Coalesced Multi-Request Speculative Batching (=csrc/core/spec_batch.c= + =server/spec-batch.ss=)
+
+=kont_engine_spec_batch_verify_step= and its reusable =kont_spec_wave_t= handle
+pack up to 64 concurrent single-branch speculative requests ($\sum_r (1 + w_r) \le B_{\max}$)
+into ONE GPU forward batch, simultaneously streaming model weights once and
+activating E1 =lineage_cow4/cow8= across all agents sharing repo spines, while
+isolating each request via O(1) COW scratch forks and independent prefix commits
+(=14/14= CPU + Metal 0-ULP parity across all 7 dtypes, =live_cow_slabs=0=).
+
+*** 3. Phase F Two-Stack Comparison & Concurrent Swarm Results (=benchmarks/eval_phase_f_milestone.py=)
+
+Note on memory accounting: =lineage_kv_bytes_saved= reports *cumulative
+shared-prefix KV DRAM read traffic avoided across layers and batches*
+($\sum_{\text{batch}}\sum_{\text{layer}} \text{avoided\_slab\_reads} \times \text{slab\_bytes}$),
+*not* resident RSS reduction. Resident RSS, peak active pool slabs, and
+cumulative avoided KV-read traffic are reported separately.
+
+| Benchmark (Apple M2 Pro, Greedy; Kontinuum 0-ULP vs own uncached =C0= =B=1, w=0=) | =0.5B FP16= | =3B Q4_0= | Notes & Regime Boundary |
+|-----------------------------------------------------------------------------------+-------------+-----------+-------------------------|
+| 24-Req Serial =C0= -> =C3= (=32,020= in / =1,344= out) | 46.15 -> *16.46 s* (*2.80x*) | 160.91 -> *50.37 s* (*3.19x*) | =24/24= output+logits exact vs =C0=, =live=0=, =3B= =gpu_cov=82.4%= |
+| Two-Stack Deployment Comparison vs in-proc =mlx-lm + LRUPromptCache= | *1.60x* wall (16.46 vs 26.33 s; p95 -39.6%; RSS +16.1%) | *1.06x* wall (50.37 vs 53.22 s; p95 +1.3%; RSS -15.3%) | Different weight/serving stacks (FP16 vs BF16; =Q4_0 g32= vs 4-bit =g64=); Kontinuum =24/24= 0-ULP vs own =C0=, MLX cached vs uncached matches =22/24= |
+| 12-Agent x 3-Repo Concurrent =w=0= (E1 Lineage GQA) | 4.35 s (*5.15x*, 154.6 tok/s, 16.95 GB cum. KV reads avoided) | *9.32 s* (*7.97x*, 72.1 tok/s, 50.85 GB cum. KV reads avoided) | =12/12= 0-ULP vs =C0=, =live=0= |
+| 12-Agent x 3-Repo Coalesced =w=4= (Phase F + E1) | *3.65 s* (*6.13x*, *184.2 tok/s*, 20.97 GB cum. KV reads avoided) | 9.65 s (*7.70x*, +3.46% vs =w=0=, 63.45 GB cum. KV reads avoided) | =32= coalesced waves; *1.19x* gain on 0.5B vs *+3.46%* regression on 3B — motivates Phase G cost-driven execution-mode selection |
+| Mid-Wave Coalesced Cancel+Timeout + E2b Fault Gate | =10/10= survivors + =5/5= E2b | =10/10= survivors + =5/5= E2b | =100%= 0-ULP exact vs =C0=, =live_cow_slabs_after=0= |
+| Standalone Zero-Copy =mmap= =qwen25-0.5b-q8_0.gguf= | Eval 4 T1 ($\bar{\tau}=3.43$): *1.53x* (1387 -> 908 ms) | Low-overlap ($\bar{\tau}=1.70$): 1.00x (6/6 0-ULP vs =w=0=) | Matches Lean Thm 33/38 exact break-even $\tau^* = c_5/c_1 = 2.31$ |
+
+*** 4. Phase G Cost-Driven Execution-Mode Selection, Adversarial Audits & Unseen Held-Out Results
+
+1. *Adversarial Silicon Refutation (=Q4_0= Tile-Packing)*: Micro-benchmarking
+   on Apple M2 Pro refuted the hypothesis that tile-packing =Q4_0= weights would
+   deliver a 2x bandwidth jump under strict =simdgroup_matrix= 0-ULP: existing
+   =orig_8x32= already achieves *64 GB/s (67% of the 96 GB/s raw DRAM roof)* on
+   LM-Head =B=5= (=2.601 ms=), whereas tile-packed =8x32/8x64= kernels ran slower
+   (=3.114--4.506 ms=). The remaining gap vs pure-register =B=1 qmv_half=
+   (=1.867 ms=, 89 GB/s) stems from threadgroup MMA staging required for
+   =B=1==B=64= 0-ULP invariance rather than DRAM striding; tile-packing was
+   rejected immediately with zero production C churn.
+2. *Fair Upgraded External Baseline (=benchmarks/eval_mlx_baseline.py=)*:
+   Adding identical zero-draft prompt-lookup n-gram speculation (=w=4=, =n=6..2=,
+   idiomatic =generation_stream= + =mx.eval= + =trim_prompt_cache=) to in-process
+   =mlx-lm 0.32.2 + LRUPromptCache= yields:
+   - =0.5B BF16=: uncached *41.40 s* -> cached *33.35 s* -> cached+spec =w=4=
+     *19.91 s* (p95 *951 ms*, $\bar{\tau}=1.70$, *24/24* exact). HTTP/SSE 0-ULP
+     Kontinuum =C3= (*16.46 s*, p95 *920.2 ms*) still leads by *1.21x*.
+   - =3B 4-bit g64=: uncached *105.66 s* -> cached *48.81 s* (*22/24* exact) ->
+     cached+spec =w=4= *38.09 s* (p95 *2,232 ms*, $\bar{\tau}=1.74$, *2.77x* vs
+     uncached, *1.28x* vs cached). Once both stacks speculate serially, in-proc
+     non-0-ULP MLX surpasses HTTP/SSE 0-ULP Kontinuum =C3= (*50.37 s*) by *1.32x*,
+     at the cost of greedy numerical drift on *3/24* requests (*21/24* exact vs
+     both uncached and cached MLX) vs Kontinuum's strict *24/24* output AND
+     bitwise 0-ULP logits exactness.
+3. *G0 $N=3$ Cost-Surface Sweep & Kill-Switch Audit (=benchmarks/eval_phase_g_cost_surface.py=)*:
+   Across 19 `(regime, R)` cells x 3 trials (100% 0-ULP, =live_cow_slabs=0=):
+   - =0.5B FP16=: Always =w=0= =31.00 s=, Always =w=2= =29.39 s=, Always =w=4=
+     =29.84 s=, Best 3-Line Ridge =29.73 s=, Offline Best Oracle =28.41 s=
+     (*-8.35%* vs =w=0=, *-4.81%* vs =w=4=, *-4.43%* vs 3-line ridge).
+   - =3B Q4_0=: Always =w=0= =106.92 s=, Always =w=4= =104.38 s=, Offline Best
+     Oracle =102.02 s= (*-4.59%* vs =w=0=, *-2.26%* vs =w=4=). On =T2_med=
+     ($\bar{\tau}=1.78$), optimal window shrinks monotonically with concurrency:
+     =R=1 -> w=4 (1.42x)=, =R=2 -> w=2 (1.18x)=, =R=4 -> w=2 (1.03x)=,
+     =R=8 -> w=0 (1.07x vs w=4)=. On =Mixed_50_50= (=R=4,8,12=), global =w=4=
+     degrades relative to =w=0= (=+1%..+3.5%=).
+4. *Unseen Held-Out Multi-Regime Validation (=benchmarks/eval_phase_g_heldout.py=, Raft/WAL/MVCC/B+Tree domain, interleaved policies)*:
+   Startup self-calibration ([[file:../../server/mode-selector.ss][mode-selector.ss]], `<450 ms`, `live=0`)
+   discovers Apple M2 Pro's exact =B8->B16= tile-kernel cliff (`0.5B`:
+   `7.53 -> 9.01 -> 24.00 -> 27.90 ms`; `3B`: `28.52 -> 31.93 -> 71.33 -> 86.26 -> 139.04 ms`,
+   `B_ridge=8`) with zero workload constants.
+
+| Policy (Unseen Held-Out =H1..H4=, 100% 0-ULP, =live=0=) | =0.5B= Total (ms) | =3B= Total (ms) | =3B H1= Serial 128t | =3B H2= Burst =1->4->12->2= | =3B H3= Mixed 12-Agent |
+|---------------------------------------------------------+-------------------+-----------------+---------------------+-----------------------------+------------------------|
+| Fixed =M0/M1 (w=0)= | 17,428.4 | 62,683.7 | 22,244.0 | 20,929.6 | 10,568.8 |
+| Fixed =M2/M3 (w=4)= | *14,656.0* | 52,895.0 | 14,377.8 | 19,425.3 | 10,524.8 |
+| *3-Line Hardware-Calibrated Ridge Cap* (=ridge_cap=) | 14,871.7 | *52,120.0* (*1.203x*) | *14,027.5* | *18,521.4* | 10,514.9 |
+| *Phase G Online Heterogeneous Auto* (=auto=) | 15,161.1 | 55,155.3 (1.136x) | 14,097.7 (best p95) | 19,883.4 | *10,289.8* (13 hetero) |
+| Offline Homogeneous Oracle (=min(w=0, w=4)= per phase) | 14,656.0 | 52,895.0 | 14,377.8 | 19,425.3 | 10,524.8 |
+
+*Honest Architectural Takeaway*: Hardware-calibrated *3-line =ridge_cap=*
+(=B_ridge=8=, ~5 us/wave, zero EWMA lag) beats every homogeneous baseline AND
+even beats the Offline Homogeneous Oracle on unseen 3B dynamic multi-regime
+traffic (=52.12 s= vs =52.90 s=), whereas heterogeneous =auto= wins specifically
+on steady mixed high-concurrency waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=).
+With only ~2--5% remaining window-scheduling headroom, future multi-fold gains
+must target active compute/traffic reduction rather than deeper window heuristics.
+
+** Phase H: Occupancy-Optimal 0-ULP Metal Tile Dispatch (H1) & Lineage-Shared Trajectory Pool (H2)
+
+Phase H attacks the two largest active-work bottlenecks exposed by Phase G
+without sacrificing 0-ULP determinism, cross-tenant isolation, or zero-weight
+drafting, backed by *Quint Spec #12* (=dev/proofs/quint/lineage-trajectory-speculator/=,
+7 adversarial mutants) and *Lean 4 Theorems 42--44*
+(=occupancy_adaptive_tile_dispatch_0ulp_invariance=,
+=lineage_trajectory_pool_poison_resilience_and_tenant_isolation=,
+=lineage_pool_pass_reduction_and_end_to_end_bound=).
+
+*** 1. H1: Occupancy-Optimal 0-ULP Metal Tile Dispatch (=metal_exec.m= + =metal_quant_dispatch.m=)
+
+Per-layer Apple M2 Pro (19 GPU cores) micro-profiling across $B \in [5, 60]$
+proved that Phase G's =B8 -> B16= cliff (`2.66x` on 0.5B, `2.23x` on 3B) was
+caused by `64`-column tiles (=16x64/32x64/64x64=) launching too few threadgroups
+on small/medium output projections ($N \le 1024$ FP16, $N \le 2048$ =Q4_0=) at
+2x threadgroup SRAM (`1 TG/core`), plus legacy `B <= 8` / `B <= 32` guards on
+fused QKV and SwiGLU. Switching small-$N$ projections to high-occupancy `8x32`
+and lifting fused =Q4_0= QKV to `B <= 32` and fused Gate+Up+SwiGLU to `B <= 64`
+preserves exact step-8 MMA 0-ULP invariance (`memcmp == 0` verified across
+$B \in \{1..64\}$ on `F16` and `Q4_0`):
+
+| Model (M2 Pro Startup Calibration) | Phase G `B8 / B16 / B32 / B60` (ms) | Phase H `B8 / B16 / B32 / B60` (ms) | `B16/B8` Cliff | `B_ridge` |
+|------------------------------------+-------------------------------------+-------------------------------------+----------------+-----------|
+| =Qwen2.5-0.5B-F16= | 9.01 / 24.00 / 27.90 / 48.88 | 9.42 / *11.56* / *18.91* / *29.81* | 2.66x -> *1.23x* | 8 -> *16* |
+| =Qwen2.5-3B-Q4_0= | 31.93 / 71.33 / 86.26 / 139.04 | 36.63 / *59.02* / 92.50 / 141.67 | 2.23x -> *1.61x* | 8 -> 8 |
+
+*** 2. H2: C11 O(1) Bigram-Indexed Lineage-Shared Trajectory Pool (=csrc/core/lineage_pool.c=)
+
+Single-request prompt lookup tops out at $\bar{\tau} \approx 1.70$ on
+multi-agent workflows because sibling agents generate matching structured
+JSON/tool outputs absent from each individual prompt. =kont_lineage_pool_t=
+maintains up to 32 bounded `4096`-token per-lineage rings (`1.5 MB` fixed, zero
+per-step malloc) with a `4096`-bucket trailing-bigram hash index (`<= 64` probes,
+O(1) bounded lookup) strictly scoped to each request's C4 Stratum-0/1 spine hash
+(`lineage_key == 0` when `disable_sharing=True`, `disable_lineage_draft=True`,
+or non-C4 requests). Only verified committed tokens enter the pool; strictly
+longer own-prompt matches win over shorter sibling matches, while ties favor
+recent sibling output trajectories. Automated C conformance oracles pass on both
+CPU and Metal (cross-tenant isolation, ring wraparound, separator safety, and
+garbage-poisoned 0-ULP equivalence).
+
+*** 3. Phase H Empirical Results & Honest Adversarial Audit (=benchmarks/eval_phase_h_milestone.py=)
+
+**** A. 24-Request Multi-Agent Workflow (32,020 prompt / 1,344 decode tok, Greedy, 100% 0-ULP vs =C0=)
+
+To keep external comparisons transparent, =C3_prompt_only_w4= (`disable_lineage_draft=True`,
+strictly apples-to-apples with single-request =mlx_cache_spec_w4=) is reported
+separately from =C4_lineage_w4/w6= (cross-sibling trajectory reuse within one C4
+org lineage):
+
+| Model | Config | Wall (s) | vs =C0= | vs =mlx_cache_spec_w4= | p95 (ms) | Passes | $\bar{\tau}$ | Pool Hits | Output / Logits Exact | RSS (MB) / Slabs |
+|-------+--------+----------+---------+------------------------+----------+--------+--------------+-----------+-----------------------+------------------|
+| =0.5B-FP16= | =C0_baseline= | 33.37 | 1.00x | 0.60x | 1489.1 | 1344 | 1.00 | 0 | 24/24 / 24/24 | 1516 / 0 |
+| =0.5B-FP16= | =C3_prompt_only_w4= (H1) | 13.09 | 2.55x | *1.52x* (vs 19.91 s) | 811.0 | 792 | 1.70 | 0 | 24/24 / 24/24 | 1523 / 0 |
+| =0.5B-FP16= | *=C4_lineage_w4=* (H1+H2) | *7.97* | *4.19x* | *2.50x* (4.18x vs cached) | *590.5* | *378* | *3.56* | 274 | *24/24 / 24/24* | 1524 / 0 |
+| =0.5B-FP16= | *=C4_lineage_w6=* (H1+H2) | *7.06* | *4.73x* | *2.82x* (4.72x vs cached) | *566.9* | *296* | *4.54* | 192 | *24/24 / 24/24* | 1527 / 0 |
+| =3B-Q4_0= | =C0_baseline= | 139.52 | 1.00x | 0.27x | 6134.6 | 1344 | 1.00 | 0 | 24/24 / 24/24 | 3007 / 0 |
+| =3B-Q4_0= | =C3_prompt_only_w4= (H1) | 48.35 | 2.89x | 0.79x (vs 38.09 s, 21/24) | 3150.8 | 792 | 1.70 | 0 | 24/24 / 24/24 | 3014 / 0 |
+| =3B-Q4_0= | *=C4_lineage_w4=* (H1+H2) | *30.22* | *4.62x* | *1.26x* (1.62x vs cached) | *2350.5* | *378* | *3.56* | 274 | *24/24 / 24/24* | 3015 / 0 |
+| =3B-Q4_0= | *=C4_lineage_w6=* (H1+H2) | *25.58* | *5.45x* | *1.49x* (1.91x vs cached) | *2331.6* | *296* | *4.54* | 192 | *24/24 / 24/24* | 3020 / 0 |
+
+**** B. ABBA-Interleaved 12-Agent x 3-Repo Concurrent Swarm, Unseen Held-Out & Adversarial Gates
+
+1. *ABBA-Interleaved Concurrent Swarm (=eval_phase_h_milestone.py --only-roofline-swarm=)*:
+   - =3B Q4_0= (1.0% trial spread on =w0=): H1 lowers =w0= from Phase F's `9,323 ms`
+     to *8,101.0 ms* (`[8141.8, 8060.3]`, `1.15x`). Under honest ABBA ordering,
+     =prompt-only w=4= ($\bar{\tau}=1.61$) still trails =w0= at `8,488.3 ms`
+     (`0.954x`, proving H1 alone cannot flip 3B $R=12$ speculation!). Adding H2
+     LineagePool crosses the hardware break-even: *=w=2= LineagePool* hits
+     *7,100.5 ms* (`[6813.9, 7387.2]`, *10.18x* vs serial uncached, *1.141x* vs
+     =w0=, $\bar{\tau}=2.12$, `12/12` 0-ULP) and *=w=4= LineagePool* hits
+     *7,269.4 ms* (*1.114x* vs =w0=, $\bar{\tau}=2.56$, `12/12` 0-ULP).
+   - =0.5B FP16= (quiet trial-2 / ABBA): =w0= drops from Phase F's `4,346 ms` to
+     *2,025--2,295 ms* (`~2.0x` from H1), while *=w=4= LineagePool* reaches
+     *1,765.9 ms* (`[1693.3, 1838.5]`, `1.25x` vs quiet =w0=, $\bar{\tau}=2.49$,
+     `12/12` 0-ULP, `live=0`).
+   - *Mid-Wave Fault Isolation*: `2/2` victims timed out, `10/10` survivors 0-ULP
+     exact on both models, `live_cow_slabs_after = 0`.
+2. *Unseen Held-Out Raft/WAL/MVCC/B+Tree (=eval_phase_g_heldout.py= on Phase H)*:
+   - =0.5B FP16= (`H1..H4` total): `fixed_w0` drops `23.37 -> 16.83 s` (`1.39x`),
+     `fixed_w4` `16.83 -> 12.56 s`, and *Phase G Auto wins overall* at *12.49 s*
+     (*100.6%* of Offline Homogeneous Oracle, `100%` 0-ULP, `live=0`).
+   - =3B Q4_0= (`H1..H3` clean quiet phases): =H3= 12-agent mixed wave improves
+     from Phase G's `10.29 s` to *8.18 s* (`47` hetero waves, beating `w0=8.73 s`,
+     `w4=8.94 s`, `ridge_cap=8.75 s`, `12/12` 0-ULP). *Adversarial Flag*: on `3B H4`,
+     per-wave `gpu_union_ms` auditing detected a transient shared-host GPU spike
+     during the first 3 sub-runs (`285 ms/wave` vs `166 ms/wave` on `auto`), so
+     `3B H4`'s apparent `7.59 vs 14.03 s` gap is explicitly flagged as
+     host-contention-contaminated rather than claimed as an algorithmic win.
+3. *Live HTTP Cross-Tenant Isolation & Prose Non-Regression Gate*:
+   - Both `0.5B` and `3B` pass: Tenant A warms `36` pool hits; Tenant B (distinct
+     Stratum-0 root, same task schema) records strictly *0* cross-tenant pool
+     hits (`0-ULP exact=True`); `disable_sharing=True` records *0* hits and *0*
+     appends; `DELETE /v1/sessions` zeroes `active_lineages=0`, `hits=0`,
+     `appends=0`, and `live_cow_slabs=0`; zero-overlap prose remains `4/4` 0-ULP
+     exact (`0.87x--0.91x` wall, `34--49 us` propose, `live=0`).
+
+** Phase I: Prefill 0-ULP Occupancy Dispatch (I1) & Zero-Waste Match-Guided Adaptive Speculation (I2)
+
+Phase I removes two silicon-profiled prefill bottlenecks and unifies Phase H's
+lineage trajectory pool with Phase G's hardware-calibrated mode selector into a
+single zero-waste, match-length-guided adaptive scheduler over $w_r \in [0..15]$,
+backed by *Quint Spec #13* (=dev/proofs/quint/match-guided-spec-scheduler/=, 7
+adversarial mutants) and *Lean 4 Theorems 45--47*
+(=zero_waste_match_gated_wave_cost_dominance=,
+=dynamic_window_15_0ulp_and_slab_conservation=,
+=prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=).
+
+*** 1. I1: Prefill 0-ULP Occupancy Dispatch & Lineage-GQA Batch Lift
+
+Silicon kernel profiling at $B \in \{64, 128, 256\}$ on Apple M2 Pro exposed two
+prefill regressions left over from Phase H's decode-oriented dispatch:
+- Fused `Gate+Up+SwiGLU` (`32x32` `Q4_0` / `16x32` `F16`) is slower than unfused
+  `64x64` at $B = 64$ (`3B`: `2.168` vs `1.835 ms`, `+12.0 ms/chunk`; `0.5B`:
+  `0.517` vs `0.422 ms`, `+2.3 ms/chunk`). Capping fused SwiGLU strictly at
+  $B \le 48$ (=metal_quant_dispatch.m=) restores full `64x64` prefill speed while
+  keeping fused SwiGLU active for all decode/speculative waves up to $B=48$.
+- Small-$N$ `W_kv` projections ($N = 256$) run *2.43x* faster under high-occupancy
+  `8x32` (`0.053 ms`) than `32x64` (`0.129 ms`) at $B = 64$ and *1.56x* faster at
+  $B = 128$. Keeping `8x32` for `Q4_0` whenever $N \le 512 \land B \le 128$
+  (=metal_exec.m=, mirrored in =metal_runtime.m=) and lifting `KONT_LINEAGE_MAX_BATCH`
+  from `64 -> 256` (`KONT_LINEAGE_MAX_GROUPS` `16 -> 64`) in =metal_internal.h= /
+  =metal_lineage_gqa.m= cuts live `B60` wave latency from `29.81 -> 25.94 ms`
+  (*-13.0%*, `B_ridge = 16`) on `0.5B` and `147.62 -> 137.37 ms` (*-6.9%*,
+  `B_ridge = 8`) on `3B` with 100% `memcmp == 0` 0-ULP parity across $B=1..128$.
+
+*** 2. I2: $w \le 15$ Lineage Pool, O(1) Incremental History & Zero-Waste Selector
+
+- =csrc/core/lineage_pool.c= lifts `KONT_LP_MAX_W` from `6 -> 15` (`tokens[16]`)
+  and exposes `kont_lineage_pool_propose_ex` returning exact `(draft_len, match_len,
+  from_pool)` in one bounded O(1) lookup, verified by automated C conformance
+  oracles up to `w=15`.
+- =server/spec-pipeline.ss= maintains an O(1) incremental per-request `req-hist-buf`
+  s32vector (cleaned on request completion), cutting `propose_avg_us` from Phase
+  H's `37--85 us` down to *13.8--20.6 us*.
+- =server/mode-selector.ss= + =server/spec-batch.ss= perform single-pass zero-copy
+  draft pre-staging into a flat `[64 x 16]` buffer inside `select-wave-plan!`:
+  - *Zero-Waste Gate*: `avail == 0` forces $w_r = 0$ on wave 0 (zero speculative rows).
+  - *Match-Depth Confidence Cap*: `cap(mlen)` maps `2->4, 3->7, 4->11, >=5->15`.
+  - *Context-Aware Cost Model & Exact Geometric MLE*: minimizes
+    $J(\vec{w}) = \frac{T_{\text{gemm}}(\sum (1+w_r)) + \Delta T_{\text{kv}}(R, L_{\text{ctx}})}{\sum E[\tau_r(w_r, p_r)]}$
+    using exact geometric MLE $p_{\text{obs}} = \text{hits} / (\text{hits} + \mathbb{I}[\text{hits} < w])$
+    (fixing the naive `hits / w` bias that penalized unreached tail tokens as failures)
+    and collective candidate evaluation over $W_{\text{cap}} \in \{0,2,4,6,10,15\}$
+    plus heterogeneous trim/boost refinement at $R \ge 2$ (eliminating both the
+    concave `B=8..16` local-barrier trap and $1/R$ hurdle dilution).
+
+*** 3. Phase I Empirical Results & Honest Adversarial Audit (=benchmarks/eval_phase_i_milestone.py=)
+
+**** A. 24-Request Multi-Agent Workflow 6-Way Ablation (32,020 in / 1,344 out, Greedy, 24/24 0-ULP, =live=0=)
+
+| Model | Config | Wall (s) | Prefill / Decode (s) | vs =C0= | vs =mlx_spec_w4= | p95 (ms) | Passes | $\bar{\tau}$ | Propose (us) | Output / Logits |
+|-------+--------+----------+----------------------+---------+------------------+----------+--------+--------------+--------------+-----------------|
+| =0.5B-FP16= | =C0_baseline= | 31.18 | 14.69 / 15.60 | 1.00x | 0.64x | 1385.7 | 1344 | 1.00 | 0.0 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C3_prompt_only_w4= | 12.19 | 2.14 / 9.83 | 2.56x | *1.63x* (vs 19.91 s) | 717.8 | 792 | 1.70 | 15.4 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C4_lineage_w6= | 6.37 | 2.16 / 4.00 | 4.89x | 3.13x | 513.2 | 296 | 4.54 | 13.8 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C4_lineage_w10= | 6.22 | 2.17 / 3.83 | 5.01x | 3.20x | 486.0 | 235 | 5.72 | 17.3 | 24/24 / 24/24 |
+| =0.5B-FP16= | *=C4_lineage_w15=* | *5.73* | 2.14 / *3.39* | *5.44x* | *3.47x* (5.82x vs cached) | 490.1 | *210* | *6.40* | 14.5 | *24/24 / 24/24* |
+| =0.5B-FP16= | *=Phase_I_Auto=* | *5.92* | 2.15 / *3.55* | *5.26x* | *3.36x* (5.63x vs cached) | 494.0 | *228* | *5.89* | *14.3* | *24/24 / 24/24* |
+| =3B-Q4_0= | =C0_baseline= | 125.56 | 73.71 / 50.42 | 1.00x | 0.30x | 5381.0 | 1344 | 1.00 | 0.0 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C3_prompt_only_w4= | 41.45 | 11.02 / 30.12 | 3.03x | 0.92x (vs 38.09 s, 21/24) | 2703.0 | 792 | 1.70 | 20.3 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C4_lineage_w6= | 23.16 | 11.14 / 11.77 | 5.42x | 1.64x | 2085.2 | 296 | 4.54 | 20.6 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C4_lineage_w10= | 23.69 | 11.07 / 12.39 | 5.30x | 1.61x | 2095.9 | 235 | 5.72 | 16.7 | 24/24 / 24/24 |
+| =3B-Q4_0= | *=C4_lineage_w15=* | *22.58* | 10.98 / *11.38* | *5.56x* | *1.69x* (2.16x vs cached) | 2004.6 | *210* | *6.40* | 16.3 | *24/24 / 24/24* |
+| =3B-Q4_0= | *=Phase_I_Auto=* | *23.54* | 10.92 / 12.35 | *5.33x* | *1.62x* (2.07x vs cached) | *1966.0* | 276 | 4.87 | *16.3* | *24/24 / 24/24* |
+
+**** B. ABBA 12-Agent Concurrent Swarm, Adversarial Prose Gate & Unseen Held-Out (=H1..H4=)
+
+1. *ABBA 12-Agent x 3-Repo Concurrent Swarm (12/12 0-ULP, =live=0=)*:
+   - `0.5B`: `w0 = 1,945.4 ms` (`8.10x` vs serial), `w2 = 1,639.0 ms` (`1.187x` vs `w0`),
+     `w4 = 1,511.8 ms` (*10.42x* vs serial, *1.287x* vs `w0`), and *=Phase_I_Auto= =
+     1,553.2 ms* (`[1568.2, 1538.2]`, *10.14x* vs serial, *1.253x* vs `w0`,
+     $\bar{\tau}=2.67$, `9` hetero waves — within `2.7%` of `w4`).
+   - `3B`: `w0 = 7,218.7 ms` (`8.54x`), `w2 = 6,443.0 ms` (`1.120x` vs `w0`),
+     *=w4= = 6,122.6 ms* (`[6162.2, 6083.1]`, *10.07x* vs serial, *1.179x* vs `w0`,
+     boosted directly by I1's `-6.9%` `B60` drop!), and *=Phase_I_Auto= = 6,345.5 ms*
+     (*9.72x* vs serial, *1.138x* vs `w0`, beating `w2` and within `3.6%` of `w4`,
+     `10` hetero waves).
+2. *Pool-Isolated Adversarial Zero-Overlap Prose Overdraft Gate (`4/4` 0-ULP, `live=0`)*:
+   - After resetting and warming *only* the 4 structured code-review tasks before
+     each policy (catching and fixing an initial benchmark contamination bug where
+     `prose_w0` had seeded the pool!), `3B` `prose_naive_w15` wastes `164` draft
+     rows (`176` drafted, `12` accepted = `6.8%`, `8,555.0 ms` = `1.004x` vs `w0`),
+     whereas *=Phase_I_Auto=* cuts drafted rows *-68.8%* (`55` drafted, `10`
+     accepted = `18.2%`, *8,510.7 ms* = *0.999x* vs `w0`, zero regression).
+3. *Unseen Held-Out Raft/WAL/MVCC/B+Tree (=eval_phase_g_heldout.py=, quiet host `load 8.95->11.43`, 100% 0-ULP, `live=0`)*:
+   - *=Phase_I_Auto= wins #1 overall on BOTH models with zero contention outliers*:
+     - `0.5B`: `13,157.9 ms` (`1.309x` vs `w0=17,225.6`, `1.004x` vs `w4=13,207.9`,
+       `1.016x` vs `ridge_cap=13,374.9`, *100.4%* of Offline Homog Oracle; `167`
+       zero-match `M0` waves on `H1`).
+     - `3B`: `47,351.4 ms` (`1.253x` vs `w0=59,309.7`, `1.037x` vs `w4=49,104.3`,
+       `1.001x` vs `ridge_cap=47,376.3`, *103.5%* of Offline Homog Oracle; beats
+       `ridge_cap` on `H1` [`13,197` vs `13,509 ms`], `H3` [`8,744.5` vs `8,756.5 ms`],
+       `H4` [`7,974.0` vs `8,035.8 ms`], and `H2` p95 [`8,879.6` vs `8,963.1 ms`],
+       with clean `gpu_union_ms` across all 4 phases).
+4. *Honest Adversarial Audit Findings*:
+   - Startup `ctx=640` KV-slope probing hits Apple M2 Pro's 16 MB SLC/L2 cache
+     (clamping `kv_ms/1K` to its `0.50` floor); live wave residual tracking
+     (`*hw-kv-res-ms*`) is what captures the real `L=1800` attention floor.
+   - Moving single-pass draft pre-staging inside `select-wave-plan!` shifts
+     proposal time from `spec-batch.ss` into `select_us_mean` (`~30--99 us` across
+     `R=1..12`, `<0.1%` of GPU wave time), while lowering *total* per-wave CPU work.
+   - Fixed `C4_lineage_w15` still edges out `Phase_I_Auto` by `3.2--4.1%` on pure
+     high-overlap homogeneous workflows (`5.73 vs 5.92 s` on 0.5B; `22.58 vs 23.54 s`
+     on 3B) because `Phase_I_Auto` enforces the safety confidence cap on shallow
+     matches — trading `~3.5%` on best-case homogeneous workflows for `-68.8%` fewer
+     wasted rows on adversarial prose and `#1` overall speed on unseen mixed regimes.
+
+** Phase J: Single-Flight Hierarchical C4 Prefill (J1) & Coalesced Selective-Logits Prefill (J2)
+
+Phase J eliminates the two remaining prefill structural ceilings profiled on live
+Apple M2 Pro silicon — (a) cold-burst 12-agent thundering-herd duplicate prefill
+(`54.25 s` on `3B` / `9.88 s` on `0.5B` with `0/15,740` cached tokens), and (b)
+serialized single-request prefill plus every request's wasted standalone `B = 1`
+final-prompt-token weight-read pass — backed by *Quint Spec #14*
+(=dev/proofs/quint/single-flight-coalesced-prefill/=, 7 adversarial mutants) and
+*Lean 4 Theorems 48--50* (=single_flight_hierarchical_prefill_work_bound=,
+=selective_final_token_logits_0ulp_and_pass_elimination=,
+=coalesced_multi_req_prefill_weight_read_reduction=).
+
+*** 1. J1: Single-Flight Hierarchical C4 Leader Election & Mid-Prefill COW Publishing
+
+- =server/prefill-coalescer.ss= (`460` lines, strictly zero `Any`/`:t`) tracks
+  scheduler-thread-owned `*sf-leaders*` (`stratum-hash -> gen-req`) and
+  `*sf-waiters*` (`req-id -> (stratum-hash . target-tlen)`):
+  - *Zero-Slab Follower Waiting*: when an incoming C4 request shares an uncached
+    stratum deeper than its current cached LCP with an active leader whose prompt
+    tokens match bit-for-bit on `[0 .. tlen-1]`, it parks with `r.seq = #f`
+    (zero physical KV slab allocation, strict cross-tenant & `disable_sharing`
+    isolation).
+  - *Mid-Prefill O(1) COW Publishing*: as soon as a leader's `prefill-pos` crosses
+    any C4 stratum boundary (`publish-crossed-strata!`), it immediately pins an
+    O(1) COW spine fork (`pin-one-prefix-hash!`) and releases leadership so
+    waiting followers attach on the very next scheduler tick (2-stage hierarchical
+    handoff: Org Stratum 0..1 -> Per-Repo Stratum 2 -> Agent Suffix).
+  - *Deadlock-Free Leader-Cancel Promotion*: `release-single-flight-req!` +
+    `resolve-single-flight-waiters!` immediately promote a waiting follower to
+    leader if the leader cancels, times out (HTTP 504), or OOMs mid-prefill.
+
+*** 2. J2: Coalesced Multi-Request Chunked Prefill & Selective Final-Token Logits
+
+- *Selective Sparse-Gather LM-Head (`compute_logits = 2`)*:
+  `kont_batch_push_ex` carries per-row `want_logits` flags across CPU
+  (=cpu_backend.c=) and Metal (=shaders_attn.h= `kont_msl_gather_rows_f32`,
+  =metal_quant_dispatch.m=, =metal_exec.m=). Only the $K \le 64$ final-prompt
+  rows are gathered into the already-dead `mc->buf_XB2` scratch buffer (zero
+  extra GPU allocation) and passed to the 0-ULP LM-head + 152k GPU bitset
+  argmax, keeping `mc->buf_logits` compact ($\le 64 \times V \times 4\text{ B}$)
+  even when `prefill_chunk = 128..256`. `last_logits_row_map` makes
+  `kont_engine_batch_logits_fnv64` transparently 0-ULP identical to standalone
+  `B = 1` (verified by `kont_verify_selective_logits_0ulp` on CPU and Metal).
+- *Lineage-Grouped Multi-Request Wave Packing*: `stage-coalesced-prefill-wave!`
+  schedules active single-flight leaders first (unblocking followers fastest),
+  groups remaining prefillers by lineage key so `lineage_cow8` maximizes shared
+  prefix KV reuse, and packs multiple requests into one chunk up to
+  `s.prefill-chunk` rows. When `pf-fin-logits?` is `#t`, Slot 0 retires before
+  Slot 1 submits so shared `mc->buf_logits` never collides; intermediate chunks
+  (`compute_logits = 0`) continue overlapping asynchronously with decode Slot 1.
+
+*** 3. Phase J Empirical Results & Honest Adversarial Audit (=just test-e2e= + M2 Pro Silicon Suite)
+
+**** A. Exp J-A: Cold & Warm 12-Agent x 3-Repo Concurrent Burst (15,740 prompt tok, 12/12 0-ULP, =live=0=)
+
+| Model | Workload (`prefill_chunk`) | Uncached Baseline (ms) | Phase J (ms) | Speedup | Cached / Dedup | Telemetry (`sf_forks` / `coal_w` / `fused_lg`) |
+|-------+----------------------------+------------------------+--------------+---------+----------------+------------------------------------------------|
+| =0.5B-F16= (quiet `B60=24.91ms`) | Cold 12-agent TTFT (`128`) | 5,439.5 | *1,315.7* | *4.13x* | 12,168 / 15,740 (77.3%) | `sf=11 / coal=9 / lg=12` |
+| =0.5B-F16= (quiet `B60=24.91ms`) | Warm 12-agent TTFT (`128`) | 1,723.1 (pre-J) | *665.8* | *2.59x* | 14,216 / 15,740 (90.3%) | `sf=0 / coal=0 / lg=12` |
+| =0.5B-F16= (quiet `B60=24.91ms`) | Cold 12-agent E2E 56t (`128`) | 7,958.0 | *2,416.4* (Auto) | *3.29x* | p95 `2,414.9` vs `7,956.1` | `sf=10 / tau=1.66 / live=0` |
+| =0.5B-F16= (busy `load=26..42`) | Cold 12-agent TTFT / E2E | 6,160.8 / 9,043.4 | 1,551.0 / 2,882.4 (`w0`) | 3.97x / 3.14x | 12,168 / 15,740 | `sf=11 / coal=9 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Cold 12-agent TTFT (`64`) | 40,673.8 | *9,535.8* | *4.26x* | 12,168 / 15,740 (77.3%) | `sf=11 / coal=11 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Warm 12-agent TTFT (`64`) | 5,545.3 (pre-J) | *4,391.4* | *1.26x* | 14,216 / 15,740 (90.3%) | `sf=0 / coal=10 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Cold 12-agent E2E 56t (`64`) | 54,315.3 | *13,783.7* (Auto) | *3.94x* | p95 `13,773.5` vs `54,306.9` | `sf=11 / tau=1.64 / live=0` |
+
+**** B. Exp J-B (24-Req Workflow), Exp J-C (ABBA Swarm), Exp J-D (Fault/Security) & Exp J-E (Unseen Held-Out)
+
+1. *Exp J-B (24-Req Agent Workflow, 24/24 0-ULP, =fused_lg=24=, =live=0=)*:
+   - `0.5B` (quiet `B60=24.91 ms`): `C0 = 27.19 s` (`pf = 11.17 s`, *-24.0%* vs
+     Phase I), *=C4_w15= = 5.44 s* (`p95 = 386.0 ms`, *3.66x* vs `mlx_spec_w4`),
+     *=Phase_J_Auto= = 5.62 s* (*3.54x* vs `mlx_spec_w4`); under busy host
+     (`load 26..42`): `C4_w15 = 6.07 s` / `Phase_J_Auto = 6.36 s`.
+   - `3B`: `C0 = 131.82 s`, *=C4_w15= = 23.56--23.71 s* (*1.61--1.62x* vs
+     `mlx_spec_w4`), *=Phase_J_Auto= = 23.75--24.79 s* (lowest `p95 = 2,046.8--2,103.1 ms`).
+2. *Exp J-C (ABBA Warm 12-Agent Turn-2 Swarm, 12/12 0-ULP, =live=0=)*:
+   - `0.5B` (quiet): `w0 = 1,967.0 ms`, *=w4= = 1,261.2 ms* (*11.26x* vs serial,
+     *1.56x* vs `w0`), *=Phase_J_Auto= = 1,441.7 ms* (*1.364x* vs `w0`, `coal_w=6`).
+   - `3B`: *=Phase_J_Auto=* delivers consistent *1.216x* vs `w0` across both runs
+     (`6,477.9 ms` vs `7,880.1 ms` in run 1; `6,917.5 ms` [`7735.4, 6099.6`] vs
+     `8,410.5 ms` in run 2, `10.05--10.93x` vs serial, `coal_w = 10`), whereas
+     fixed `w4` swung from `6,386.4 ms` (`1.234x`, run 1) to `10,092.4 ms`
+     (`0.833x`, run 2) during a mid-ABBA `load=42.6` spike.
+3. *Exp J-D (Adversarial Leader-Cancel & Cross-Tenant Isolation Gate)*:
+   - Both `0.5B` and `3B` pass 100%: mid-prefill leader HTTP 504 timeout triggers
+     `single_flight_promotions = 1` with *5/5* promoted followers 0-ULP exact
+     (zero deadlock); concurrent Tenant A + Tenant B + `disable_sharing=True` +
+     mutated-prefix burst passes *6/6* 0-ULP exact with
+     `disable_sharing_cached = [0]` and `live_cow_slabs_after = 0`.
+4. *Exp J-E (Unseen Held-Out Raft/WAL/MVCC/B+Tree, =eval_phase_g_heldout.py=, 100% 0-ULP, =live=0=)*:
+   - *=Phase_J_Auto= wins #1 overall on BOTH models*:
+     - `0.5B` (`B60=27.15 ms`): *14,970.3 ms* (*1.305x* vs `w0=19,538.8`, *1.004x*
+       vs `w4=15,027.1`, *1.032x* vs `ridge_cap=15,441.9`, *100.0%* Oracle; wins
+       `H1` `4,211.0 ms` & `H3` `2,683.9 ms`, `12/12` on `H4` where `ridge_cap`
+       timed out 2 urgent reqs under `load=44`).
+     - `3B` (`B60=139.90 ms`, `gpu_cov = 89.4--95.8%`): *48,462.5 ms* (*1.250x*
+       vs `w0=60,564.1`, *1.059x* vs `w4=51,344.5`, *1.031x* vs `ridge_cap=49,966.7`,
+       *102.8%* Oracle; wins `H1` `13,107.1 ms`, `H2` `17,859.9 ms` + lowest p95
+       `9,310.1 ms`, `H3` `9,018.1 ms`, and `H4` lowest urgent p95 `6,550.6 ms`).
+5. *Honest Adversarial Audit Findings*:
+   - On a cold 12-agent burst (`E2E Cold 56t`), all 12 requests enter decode with
+     an empty lineage pool (`tau = 1.52..1.71` from prompt-only matches): on GPU-bound
+     `3B`, `Auto` still beats `w0` (`13,784 vs 14,536 ms`), and on quiet `0.5B`
+     `Auto` beats `w0` (`2,416 vs 2,497 ms`), but under severe host CPU contention
+     (`load 26..42`) `0.5B` `Auto` trailed `w0` (`3,247 vs 2,882 ms`) due to CPU
+     selector thread preemption.
+   - Because `mc->buf_logits` is shared across Slots 0 and 1, waves with
+     `pf-fin-logits? = #t` retire Slot 0 before submitting Slot 1 (~1 wave per
+     burst), trading tiny final-chunk overlap for zero extra GPU buffer and 100%
+     0-ULP logit hash isolation.
+   - Shared-host load (`load 8.25` vs `25..44` concurrent `cc1`/`rustc` builds)
+     causes `15--100%` wall swings on CPU-sensitive `0.5B` runs; both quiet and
+     busy snapshots plus startup `T_wave(B)` and `gpu_union_ms` are reported.
+
+** Phase K: ProducerDigest-Salted Streaming Lineage Pool (K1) & Dual-Slot =buf_logits[2]= Async Overlap (K2)
+
+Phase K resolves the two remaining architectural ceilings identified in Phase J's
+adversarial audit — (a) cold-burst empty-pool lockstep decode (where trajectories
+entered `lineage_pool.c` only at `finish-req!` or `M2/M3` `R >= 2` waves) and (b)
+final-prefill Slot-0 vs Decode Slot-1 serialization over shared `mc->buf_logits` —
+while closing cross-`ProducerDigest` lineage-pool isolation and validating real
+~3.2K/4K long-context swarms in pure Gerbil Scheme (=benchmarks/phase-k-eval.ss=).
+Backed by *Quint Spec #15* (=dev/proofs/quint/streaming-lineage-dual-slot/=, 7
+adversarial mutants) and *Lean 4 Theorems 51--53*
+(=dev/proofs/lean/StreamingDualSlot.lean=:
+=dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound=,
+=streaming_cursor_chunk_bigram_continuity_and_zero_bloat=,
+=producer_salted_lineage_pool_cold_burst_acceleration_and_isolation=).
+
+*** 1. K2: Per-Slot Lazy Compact =buf_logits[2]= & Async Overlap
+
+- =csrc/backends/metal/metal_internal.h=, =metal_exec.m=, =metal_quant_dispatch.m=:
+  moves `buf_logits`, `logits_cap`, `logits_row_map`, and `logits_batch` into each
+  `kont_metal_cmd_slot_t` with lazy `16`/`64`-row sizing (`9.7 MB` for <=16-row
+  selective prefill) and `mc->last_logits_slot` tracking on retirement.
+- =bin/kontinuum-serve.ss= lifts the final-prefill Slot-0 drain whenever
+  `supports_async_pipeline == 1` (Metal/CUDA), allowing `compute_logits = 2`
+  Slot 0 to overlap directly with `compute_logits = 1` Decode Slot 1 while CPU
+  hashes `slots[0].buf_logits` race-free; single-slot synchronous CPU keeps
+  strict sequential retirement (verified by `kont_verify_dual_slot_logits_overlap_0ulp`
+  on both CPU and Metal).
+
+*** 2. K1: ProducerDigest-Salted Cursor-Tracked Streaming Lineage Pool
+
+- =server/spec-pipeline.ss= salts `req-lineage-key` with `r.producer-key` via
+  FNV-1a (`salt-lineage-key-with-producer`), closing cross-producer pool aliasing.
+- `maybe-publish-stream-chunk!` runs across ALL modes (`M0`, `M1`, `M2`, `M3`,
+  including solo Single-Flight Leader `R = 1`) for non-contract verified tokens
+  using per-request cursor `*pool-pub-cursor-tbl*` and 1-token bigram seam
+  overlap `[max(0, c - 1), step)` (`publish-req-trajectory!` flushes only the
+  unpublished tail — linear ring-write bound, zero quadratic re-append bloat).
+- *Silicon A/B Stride Sweep (`+stream-pub-stride+ = 4` vs `8`)*: lowering stride
+  from `8` to `4` halves average visibility lag for in-flight leader tokens,
+  increasing cold-burst pool hits (`82->96` [+17%] on 0.5B; `90->114` [+27%] on
+  3B), raising cold/rolling $\bar{\tau}$ (`1.58->1.63` / `1.79->1.88` on 0.5B;
+  `1.51->1.61` / `1.62->1.66` on 3B), and pushing cold 12-agent E2E to
+  `2,449.5 ms` (`3.29x`) / `12,365.8 ms` (`3.89x`) with zero prose regression.
+
+*** 3. Phase K Empirical Results & Honest Adversarial Audit (=gxi benchmarks/phase-k-eval.ss both=)
+
+Both sweeps ran on Apple M2 Pro under shared host CPU load (~30--34); Metal
+calibration remained stable (`0.5B B60 = 25.67 / 25.52 ms`, `3B B60 = 141.27 /
+131.67 ms`). All runs verify 100% 0-ULP greedy output + 151,936-vocab logits
+FNV-64 chain parity against the uncached `w=0` reference.
+
+| Model (`B60` stride 8 / 4) | Experiment | Uncached (s8 / s4 ms) | Phase K Stride=8 (ms / $\bar{\tau}$) | *Phase K Stride=4 (ms / $\bar{\tau}$)* | Speedup / Telemetry (`0-ULP`) |
+|----------------------------+------------+-----------------------+---------------------------------------+----------------------------------------+-------------------------------|
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-A Cold 12x56t | 8,419.0 / 8,065.0 | 2,812.6 / 1.58 (`hits=82`) | *2,449.5* / *1.63* (`hits=96`) | *3.29x* unc / *1.05x* w0 (`2,578.9`), `dual_ovl=10`, 12/12 |
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-B Rolling DualSlot | 8,180.7 / 8,081.8 | 2,664.3 / 1.79 (`hits=63`) | *2,362.0* / *1.88* (`hits=71`) | *3.42x* unc, `dual_ovl=10`, `lg=12`, 12/12 |
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-C 4K (3,214 tok, 4x48t) | 7,085.6 / 6,815.6 | 2,034.9 / 1.70 (`hits=22`) | *1,936.7* / *1.70* (`hits=22`) | *3.52x* unc, `72.8%` cached, `sf=3`, 4/4 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-A Cold 12x56t | 48,923.9 / 48,108.2 | 13,537.5 / 1.51 (`hits=90`) | *12,365.8* / *1.61* (`hits=114`) | *3.89x* unc / *1.05x* w0 (`12,954.0`), `dual_ovl=11`, 12/12 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-B Rolling DualSlot | 47,682.3 / 46,816.4 | *12,747.5* / 1.62 (`hits=66`) | 13,052.9 / *1.66* (`hits=75`) | *3.74x* (s8) / *3.59x* (s4, concurrent CPU build), `dual_ovl=11`, 12/12 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-C 4K (3,214 tok, 4x48t) | 42,772.8 / 44,366.4 | 12,279.4 / 1.85 (`hits=29`) | *12,171.2* / *1.85* (`hits=26`) | *3.65x* unc, `72.8%` cached, `sf=3`, 4/4 |
+
+- *Exp K-D Adversarial Gate (both models)*: stale `ProducerDigest` returns
+  `producer_contaminated=#t`, `cached=0`, `pool_hits_delta=0`, `stream_delta=0`,
+  100% 0-ULP; zero-overlap prose (`4x48t`, stride 4) hits `0.947x` (0.5B:
+  `1,897.9` vs `2,004.9 ms`) and `1.001x` (3B: `7,589.4` vs `7,579.1 ms`),
+  `4/4` 0-ULP.
+- *Honest Adversarial Audit Findings*:
+  - *Cold-Burst Causality Ceiling*: in a simultaneous cold swarm, the
+    Single-Flight Leader only builds a short `~4..12`-token head start while
+    followers finish suffix prefill; once followers speculate through that lead
+    and reach the leader's frontier, all siblings advance in lockstep and no
+    agent has generated future tokens yet. This fundamental causal information
+    bound caps simultaneous cold-burst $\bar{\tau}$ around `1.61..1.88` (`+5%`
+    over `w0`, vs `3.5..6.4` on warm/multi-turn waves where an earlier sibling
+    already spans the full output horizon).
+  - *Single-Queue GPU Serialization & Host Noise*: on Apple Metal's single
+    `MTLCommandQueue`, K2's `buf_logits[2]` hides CPU post-processing and
+    command-encoding latency between Slot 0 and Slot 1 (`dual_ovl = 10..11`,
+    removing the forced CPU drain stall) rather than executing two Transformer
+    passes in parallel on GPU ALU; concurrent host CPU builds during `3B Exp
+    K-B` (`stride=4`) added ~300 ms host scheduling jitter despite higher
+    `pool_hits` (`75` vs `66`) and $\bar{\tau}$ (`1.66` vs `1.62`).
+  - *Pure-Scheme Convergence*: Phase K replaces Python HTTP eval scripts with
+    zero-dependency Gerbil Scheme (=benchmarks/phase-k-eval.ss= +
+    =t/integration/http/sealed-openai-e2e-test.ss=) over the sealed 5-route API.
+
+** Phase L: ITL-Bounded Adaptive Prefill Chunking (L1), Lazy CPU Scratch (L2), Server Slimming (L3) & >4K Lineage-GQA Closure
+
+Backed by *Quint Spec #16* (=dev/proofs/quint/adaptive-prefill-chunking/=, 7
+mutants, 2,000 traces 0 violations) and *Lean 4 Theorems 54--56*
+(=dev/proofs/lean/AdaptivePrefillChunking.lean=).
+
+- *L0 Silicon Roofline Probe* (`chunk in {32, 64, 128, 256, 512}`, `L in
+  {1K, 3.2K, 6.4K}`, 30/30 0-ULP): establishes `C_max = 256` as Apple M2 Pro's
+  exact throughput knee (`0.5B` 6.4K: `64 -> 256` `3,855 -> 2,976 ms` `1.30x`,
+  `512` adds only `+1.3%`; `3B` 6.4K: `64 -> 256` `18,695 -> 16,701 ms` `1.12x`,
+  `512` `0.0%` while doubling chunk duration to `1,285 ms`).
+- *L2 Lazy CPU Scratch* (=csrc/core/model.c=, =cpu_backend.c=): defers `X..att`
+  and `logits` host allocation to `kont_batch_ctx_ensure_cpu_scratch` on first
+  CPU execution — `0` bytes allocated on Metal (`+0.4..0.6 MB` RSS delta when
+  widening `gpu_batch` `64->256` vs `+311 MB` eager; CPU+Metal 0-ULP verified).
+- *L1 Hardware-Calibrated ITL-Bounded Adaptive Chunking* (=mode-selector.ss=,
+  =prefill-coalescer.ss=): probes `T_pf(32..256)` at startup, sets
+  $B_{\text{ITL}} = \text{clamp}(6.5 \cdot T_1, 55, 220)\text{ ms}$, widens to
+  `C_max=256` when $R_{\text{dec}} = 0$, and clamps to $\max\{C : T_{\text{pf}}(C, \bar{L}) \le B_{\text{ITL}}\}$
+  when $R_{\text{dec}} > 0$ (and `0.60 * B_itl` under urgent SLA).
+- *>4K Lineage-GQA Fix & L3 Slimming*: real 6.5K 0-ULP logits oracle caught &
+  fixed a latent `lim > 256` (>4K) LCP truncation in =metal_lineage_gqa.m=
+  (exact all-row min LCP + `4,224t` sandwiched regression); =server/metrics-routes.ss=
+  slims =bin/kontinuum-serve.ss= to `864` lines.
+
+| Model (`itl`, load `4.5->3.9`) | Arm (`rss0`) | 3.3K×4 (ms) | 6.5K×4 (ms, `0-ULP`) | 4×SSE + 6.4K ITL `p50 / p95 / MAX` (ms) | Storm (ms, `leak`) |
+|--------------------------------+--------------+-------------+----------------------+-----------------------------------------+--------------------|
+| =0.5B-F16= (`55ms`) | `Fixed-64` (`1,805.7M`) | 2,195.7 | 4,277.9 (`4/4`) | 41.5 / 46.2 / 47.0 | 4,113.4 (`0`) |
+| =0.5B-F16= (`55ms`) | `Fixed-256` (`1,806.1M`) | 1,740.2 | 3,402.4 (`4/4`) | 83.5 / 154.3 / 158.4 | 3,095.0 (`0`) |
+| =0.5B-F16= (`55ms`) | *Adaptive* (`1,806.3M`) | *1,768.5* | *3,442.4* (`4/4`, *1.24x*) | *66.4 / 82.5 / 84.9* (*1.87x* lower MAX) | *3,459.3* (`0`) |
+| =3B-Q4_0= (`190ms`) | `Fixed-64` (`4,057.2M`) | 9,894.5 | 20,438.5 (`4/4`) | 192.4 / 214.0 / 215.0 | 19,573.3 (`0`) |
+| =3B-Q4_0= (`190ms`) | `Fixed-256` (`4,057.5M`) | 9,074.2 | 18,375.6 (`4/4`) | 501.8 / 824.3 / 853.1 | 16,794.6 (`0`) |
+| =3B-Q4_0= (`190ms`) | *Adaptive* (`4,057.6M`) | *9,098.5* | *18,528.6* (`4/4`, *1.10x*) | *193.1 / 215.8 / 216.7* (*3.94x* lower MAX) | *18,567.8* (`0`) |

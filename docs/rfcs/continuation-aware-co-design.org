@@ -1,0 +1,290 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: RFC 0002 — Continuation-Aware Joint Compilation and Scheduling
+#+OPTIONS: toc:2
+#+STARTUP: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* RFC 0002 — Continuation-Aware Joint Compilation and Scheduling :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0002
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** 1. Research Thesis and Convergence
+
+Kontinuum's core research proposition is narrower and sharper than "writing a
+TileLang-like DSL in Scheme":
+
+#+begin_quote
+*Thesis (Continuation-Aware Joint Compilation & Scheduling).*
+Under preserved multi-shot resumption semantics, versioned state (COW KV,
+decoder/parser cursor, POO fact snapshots), and committed effect boundaries,
+jointly choosing *kernel/region fusion*, *recovery cut placement and retention
+(=keep= vs. =replay=)*, *shared-prefix memory layout*, and *dynamic branch
+dispatch width* reduces total branching-inference cost compared to optimizing
+compilation, caching, and scheduling independently.
+#+end_quote
+
+This proposition directly captures an inherent four-way optimization tension
+that separate compiler and runtime stacks cannot co-optimize:
+
+1. *Larger fused execution regions* reduce host launch tax and intermediate
+   materialization, but coarsen recovery granularity.
+2. *Finer recovery cuts* reduce post-rejection recomputation, but add cut
+   setup/bookkeeping and constrain cross-region fusion.
+3. *Retaining intermediate versioned state (=keep=)* eliminates prefix replay
+   cost on rollback/fork, but consumes KV/working-set pages that can block
+   co-dispatched sibling branches under tight memory budgets.
+4. *Higher parallel branch width (=paired= / batched decode)* shortens search
+   makespan, but increases memory pressure, contention, and orphan GPU ticket
+   pins when sibling branches are cancelled.
+
+In Kontinuum, this tension is already formalized at the model level in
+[[file:../../dev/proofs/lean/ContinuationSchedule.lean][ContinuationSchedule.lean]] and [[file:../../dev/proofs/lean/OnlineContinuationSchedule.lean][OnlineContinuationSchedule.lean]] (alongside
+exhaustive finite transition checks in [[file:../../dev/proofs/quint/transactional-plan-rollback/continuation_schedule.qnt][continuation_schedule.qnt]] and
+[[file:../../dev/proofs/quint/transactional-plan-rollback/online_continuation_schedule.qnt][online_continuation_schedule.qnt]]). This RFC specifies how Kontinuum inherits
+foundational compiler/runtime literature, draws strict novelty boundaries, and
+validates three falsifiable empirical hypotheses on Apple M2 Pro.
+
+** 2. Literature Inheritance and Differentiation Matrix
+
+| Prior Work | Venue | What Kontinuum Explicitly Inherits | Boundary / Novelty Frontier in Kontinuum |
+|------------+-------+------------------------------------+------------------------------------------|
+| *Cypress* (Task-Based Tensor Computations on Modern GPUs) | PLDI 2025 | Separates logical task semantics over tensors from physical device/memory mapping; compiler infers dependencies, data movement, and synchronization; statically analyzable abstractions are compiled away. | Cypress eliminates tasks/events statically for closed intra-GPU tensor graphs. Kontinuum preserves *runtime multi-shot resumption, dynamic branching, and versioned cuts* above compiled static regions, explicitly drawing the static-elimination vs. runtime-retention boundary. |
+| *Legion & Regent* (Logical Regions + Compiler Co-Design) | SC 2012; SC 2015 | Separates logical state regions with explicit access privileges (=read=, =write=, =reduce=) and version identity from physical layout; compiler eliminates runtime overhead when independence holds; adopts *Regent-style ablation methodology* (disabling optimizations singly and in combinations). | Kontinuum maps logical regions to versioned COW KV slabs, POO graph snapshots, and decoder state, using =gerbil-ascent= Datalog for region-independence and effect-legality derivation across rollback and cancellation boundaries. |
+| *Exo 2* (Growing a Scheduling Language) | ASPLOS 2025 | Treats schedules as *composable user-level libraries* built from fine-grained rewrites with three core capabilities: program modification, program inspection, and stable cursor references, decoupled from an independent legality checker. | Kontinuum extends composable scheduling beyond pure loop/tile transforms to include *continuation cut placement (=keep= vs. =replay=)*, *COW shared-prefix row packing*, and *effect-linearity / 0-ULP determinism gates* checked independently by =gerbil-ascent=. |
+| *Terra* (Multi-Stage HPC Metaprogramming) | PLDI 2013 | High-level metaprogramming orchestrates specialization and code/plan generation while low-level execution runs without high-level interpreter overhead on the hot path. | Gerbil Scheme + POO prototypes generate specialized region plans, host task schedules, and contracts while compiled Gambit-C + C11/Metal execute hot-path steps; compilation, debugging, and maintenance cost must still be measured empirically. |
+| *Delimited Continuations* (Dybvig, Peyton Jones, Sabry) & *Algebraic Effect Handlers* (Plotkin, Pretnar) | JFP 2007; ESOP 2009 | Formalizes prompt tags, capture extent, nested prompt composition, and typed control effects (SRFI-226); separates pure replayable handlers from non-replayable side effects. | Per Plotkin & Pretnar, continuations require special treatment outside plain algebraic operations. Kontinuum *never* lumps GPU launches, RDMA writes, or SSE publication with replayable effects: linear one-shot permits, immutable device tickets, and monotonic commit-log offsets enforce strict separation ([[file:../architecture/clause-continuation.org][clause-continuation.org]]). |
+| *TileLang*, *MLIR*, *SGLang* | 2024–2025; CGO 2021; NeurIPS 2024 | Engineering and competitive baselines: TileLang for tiled GPU lowering; MLIR for multi-level progressive lowering; SGLang for frontend-runtime co-design, fork/join, and RadixAttention prefix sharing. | Frontend-runtime information sharing alone is *not* Kontinuum's differentiation (SGLang already covers RadixAttention and structured programs). Kontinuum's differentiation is *jointly optimizing compilation/fusion, checkpoint retention, and dynamic dispatch under explicit continuation/effect/version semantics*, with formal refinement and ablation attribution. |
+
+** 3. Architectural Principles and Explicit Non-Conflations
+
+*** 3.1 Static Elimination vs. Runtime Retention
+
+Language objects may share a unified Scheme / POO semantic model across
+=Kernel=, =Compiler=, and =Runtime= ([[file:../adrs/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]]), *but execution must stratify*:
+
+- *Statically analyzable regions* (intra-layer RMSNorm, QKV GEMM, RoPE,
+  Split-8 FlashGQA, MLP, and contiguous forced-token spans) are compiled and
+  coalesced into single native command submissions with *zero per-tile Fiber or
+  Actor scheduling overhead*.
+- *Dynamically observed control boundaries* (clause validation cuts, tool
+  waits, multi-shot search forks, live POO fact invalidations, and cooperative
+  nursery cancellations) remain first-class SRFI-226 / Gerbil Actor objects
+  governed by explicit linear permits and device leases.
+
+*** 3.2 Host Continuation vs. Cross-Device Execution Ticket
+
+Cross-device or asynchronous GPU scheduling moves *tasks, immutable tensor
+views, and generation-scoped tickets*—never raw Gambit host continuation
+frames. A Scheme continuation in the host runtime is *not* automatically a
+cross-GPU or cross-process migratable snapshot. Any cross-process or
+cross-device migration requires an explicit, independently verified residual
+representation (=Suffix= in [[file:../../dev/proofs/lean/ContinuationSchedule.lean][ContinuationSchedule.lean]]) plus durable
+ownership transfer.
+
+*** 3.3 Component Mapping (Kontinuum ↔ Regent/Legion/Exo 2)
+
+| Kontinuum Layer | Module Path | Responsibility in Joint Co-Design |
+|-----------------+-------------+-----------------------------------|
+| *Gerbil-POO* | =compiler/graph-ir=, =profiles/inference= | Express versioned state regions, access privileges (=read=/=write=/=reduce=), aliases, sealed contracts, and target extension prototypes. |
+| *Gerbil-Ascent* | =kernel/tile-schedule=, =compiler/ascent-scheduler= | Independently verify region independence, WAW/WAR/RAW hazards, effect linearity across =replay= cuts, 0-ULP invariance, and admissible schedule waves. |
+| *Scheme Metaprogramming & Composable Schedules* | =kernel/tile-schedule=, =kernel/tile-pipeline= | Provide Exo 2-style stable cursors, inspection queries, and composable rewrites (=fuse-region=, =place-cut=, =set-cut-policy=, =pack-shared-prefix=, =select-tile-width=) that lower directly to native execution descriptors. |
+| *Gambit-SMP + C11/Metal Substrate* | =runtime/continuation=, =runtime/batch-coalescer=, =csrc/metal/= | Retain only runtime-dependent choices (arrivals, dynamic failure/branch outcomes, live orphan GPU ticket retirement, and active memory pressure). |
+
+** 4. Falsifiable M2 Pro Empirical Hypotheses & Experimental Protocol
+
+All three hypotheses are tested on the same Apple M2 Pro workstation (12 CPU
+cores, 19-core Metal GPU, 32 GB Unified Memory) with fixed weights
+(=Qwen2.5-0.5B-Instruct= / =Qwen2.5-3B-Instruct Q4_0=), fixed tokenizer, fixed
+0-ULP numerical mode, and fixed KV arena ceiling.
+
+*** 4.1 Hypothesis H1 — Joint Decision Outperforms Separate Optimization
+
+- *Claim*: Under fixed Metal kernels, fixed task semantics, and bounded KV
+  arena capacity, jointly choosing checkpoint policy (=keep= vs. =replay=),
+  region fusion/packing, and branch dispatch width (=serial= vs. =paired=,
+  including orphan-pin waiting) reduces total branching-task time and avoids
+  infeasible/suboptimal regimes compared to choosing each dimension separately.
+- *Method (Regent-Style Ablation)*:
+  1. Calibrate real M2 Metal profile parameters (=forward_ms=, =setup_ms=,
+     =restore_ms=, =replay_extra_ms=, =suffix_ms=, =pair_tax_ms=, page counts,
+     and orphan retirement latency =d_ms=).
+  2. Run controlled workload sweeps varying failure/branch probability
+     (0%, 25%, 50%, 75%, 100%), failure position (early vs. late clause),
+     nested fork depth, cancellation with orphan pins, and tight vs. roomy KV
+     page caps.
+  3. Compare four arms on identical requests and identical verification oracles:
+     - =Sep-Forward=: forward-only compilation (=replay=) + serial dispatch;
+     - =Sep-Keep-Serial=: always retain checkpoint (=keep=) + serial dispatch;
+     - =Sep-Greedy-Width=: fixed layout + greedy width without joint budget/orphan accounting;
+     - =Joint-CoDesign=: solver from =kernel/tile-schedule= backed by
+       [[file:../../dev/proofs/lean/ContinuationSchedule.lean][ContinuationSchedule.lean]] & [[file:../../dev/proofs/lean/OnlineContinuationSchedule.lean][OnlineContinuationSchedule.lean]].
+- *Core Metrics*: End-to-end task wall time (including clean overhead and all
+  verification cost), recomputed tokens, peak KV slabs / RSS, task success rate,
+  and empirical vs. Lean-predicted crossover rate.
+- *Reproducible Harness*: =benchmarks/h1-h3-joint-co-design-bench.ss= (=just bench-h1-h3=).
+
+*** 4.2 Hypothesis H2 — Native Delimited Continuations (=k=) Reduce Dynamic Control Cost
+
+- *Claim*: Compared against an explicit finite-state machine (FSM) sharing the
+  *exact same C11 COW KV arena, prefix cache, Metal backend, and semantic
+  validator*, native SRFI-226 delimited continuations reduce dynamic control
+  complexity and maintain low restoration latency across nested forks,
+  rollbacks, and cancellations without degrading clean-path overhead or leaking
+  slabs.
+- *Method*:
+  1. Implement two side-by-side arms over identical native KV/Metal calls:
+     - =Arm-FSM=: explicit state struct + manual frame stack + explicit step
+       dispatcher;
+     - =Arm-SRFI226=: native =:std/control= prompt/effect capture at the
+       original clause boundary.
+  2. Evaluate four mandatory regimes, separating *injected failures* from
+     *natural semantic/constraint failures*:
+     - Clean (zero-failure) path;
+     - Early and late single-clause rollback;
+     - Nested fork/backtrack trees (depths 1, 2, 4, 8);
+     - Mid-flight branch cancellation and reclamation.
+- *Core Metrics*: Restoration latency p50/p99, nesting-depth scaling cost,
+  branch isolation correctness, zero-leak verification (=live_blocks == 0=),
+  total task wall time including verification, and control-logic complexity
+  (state-transition count / LOC).
+- *Reproducible Harness*: =benchmarks/h2-continuation-vs-fsm-bench.ss= (=just bench-h2=).
+
+*** 4.3 Hypothesis H3 — Composable Scheduling Rules Reduce Extension Cost
+
+- *Claim*: Expressing fusion, cut placement, prefix-lineage row packing, and
+  tile/width selection as Exo 2-style composable Scheme rewrites verified
+  independently by =gerbil-ascent= allows reusing one scheduling library across
+  new shapes, operator compositions, and recovery patterns with minimal new
+  schedule code and zero core compiler edits—while mechanically rejecting
+  illegal rewrites (hazard violations, linear-effect replays, budget overflow).
+- *Method*:
+  1. Define a reusable composable schedule library in =kernel/tile-schedule=.
+  2. Apply the same library to three distinct target workloads without editing
+     the verifier or lowering core:
+     - Workload W1: Single-clause semantic rollback (=keep= vs. =replay= cut);
+     - Workload W2: Mixed-family multi-branch COW decode (prefix-lineage packing
+       into 8-row FlashGQA groups, per [[file:../architecture/lineage-attention.org][lineage-attention.org]]);
+     - Workload W3: Nested speculative tree with mixed =pure-cow-multishot= and
+       =linear-one-shot= tool/device tasks.
+  3. Include explicit negative controls (attempting to replay a
+     =linear-one-shot= / =committed-external= task or pair two WAW-conflicting
+     tasks) and confirm Ascent rejects every illegal composition.
+- *Core Metrics*: Reusable vs. workload-specific schedule lines, Ascent
+  verification latency (us), negative-control rejection rate (100%), and
+  measured M2 execution gain of the lowered plan vs. unscheduled baseline.
+
+** 5. Recommended Reading & Verification Sequence
+
+1. *Design foundations*: Cypress → Regent/Legion → Exo 2 → Dybvig/Peyton Jones/Sabry & Plotkin/Pretnar → Terra.
+2. *Engineering baselines*: TileLang → MLIR → SGLang.
+3. *Repository verification*:
+   - Formal model checks: =just verify-formal= (Lean 4 + Quint).
+   - Composable scheduling & Ascent legality unit/integration tests: =just test=.
+   - M2 empirical evidence: =just bench-h2=, =just bench-h1-h3=, =just verify-tree-serving=,
+     =just bench-rfc0002-ablation=, and =just bench-rfc0002-factorized=, archived in
+     [[file:../../dev/evidence/continuation-aware-co-design-m2.org][dev/evidence/continuation-aware-co-design-m2.org]].
+
+** 6. Verified Live Apple M2 Pro Metal & Formal Closure Summary
+
+All three RFC hypotheses (H1--H3) and the full online serving stack (=Server.http-gateway=,
+=POST /v1/tree/generate=, =POST /v1/tree/search= with =stream: true=) have been verified
+end-to-end on real =Qwen2.5-3B-Instruct Q4_0= weights over Apple M2 Pro Metal and native
+Gerbil =:std/sync/nursery=, =:std/control=, =:std/sync/atomic=, and =:std/actor=.
+All summary rows below obey strict *single-arm metric consistency* (no cross-arm column
+cherry-picking) and strictly separate *task-equivalent systems speedup* from *policy-level
+search-space pruning*:
+
+| Dimension | Verified Result (Single-Arm Consistent, Apple M2 Pro Metal + Formal Gates) |
+|-----------+----------------------------------------------------------------------------|
+| Strictly task-equivalent ablation (=C0..C5=, 48 logical reqs, 480 returned tok, 48/48 0-ULP) | Single arm =C5_NATIVE_TREE_DEDUP256= vs =C0_FLAT_NOCACHE=: *=11.57x=* pure systems speedup (=4,668.40 ms= vs =53,996.47 ms=), *=9.57x=* peak KV slab reduction (=82= vs =785= slabs), *=24.2x=* fewer physical prefill tokens (=860= vs =20,844=), =99.2%= host stage wall-time coverage and *=97.6%=* hardware Metal =GPUStartTime/GPUEndTime= active coverage; strictly monotonic =C0 > C1 (6.15x) > C2 (7.11x) > C3 (7.28x) > C4 (11.49x) > C5 (11.57x)= |
+| Shared sub-continuation single-flight coalescing (=D0= vs =D1=, 48 logical reqs, 480 returned tok, 48/48 0-ULP) | Single arm =D1_SHARED_COALESCED= vs =D0_SHARED_NODEDUP=: *=2.07x=* faster (=3,529.92 ms= vs =7,310.17 ms=; *=15.30x=* vs =C0=), collapsing =48= logical requests to *=12=* unique physical branch evaluations (=36= coalesced followers), =492 -> 132= actual decode tokens (=4.0x= branch decode elimination), =164 -> 50= peak KV slabs (*=15.70x=* slab reduction vs =C0=), =93.4%= HW Metal GPU coverage, *=live_cow_slabs = 0=*; staggered pure cache hit =1.16 ms= vs =718.71 ms= (*=617.8x=*) with 100% negative-control rejection on =fact_epoch= / =ban_substr= / =plan_contract= |
+| Policy-level pruning factorization (=P0= vs =C0= vs =C5=) | Exhaustive Beam-4 (=P0=, =64= reqs / =1,280= tok, =81,284.19 ms=) -> Beam-2 (=C0=, =48= reqs / =480= tok, =53,996.47 ms=) isolates *=1.51x=* policy reduction; combined =P0 -> C5= = *=17.41x=* (=1.51x * 11.57x= exact factorization). Separately, mid-stream first-accept pruning (=test_tree_serve.py=) achieves *=1.86x--2.69x=* (=364/364= tokens pruned, 0-ULP, =live_cow_slabs = 0=) |
+| Mid-tree =:std/control= contract repair & selective fact invalidation | Depth-2 contract rollback =4/4= repaired & survived (=18= cuts kept); live =test_tree_live_fact_invalidation.py= confirms mid-flight =POST /v1/facts/update= on =Q1= selectively invalidates *=2/2=* =Q1=-watching branches while leaving =Q2=-watching siblings at *=0=* invalidations / *=0=* repairs (=d1_pin=2/2=, =d1=8/8=, =live_cow_slabs = 0=) |
+| Formal verification closure (=just verify-lean=, Quint, SysML v2) | Machine-checked Lean 4 proofs (=ContinuationKV.lean=, =TreeCancelRadixRefinement.lean= 5 theorems, =MultiLevelTreeRefinement.lean= 7 theorems, =ContinuationTreeContract.lean= 20 theorems incl. =linear_external_write_isolation=, =tree_admission_budget_conservation=, =reservation_conversion_exact_conservation=, =plas_aging_starvation_freedom_and_srpt=, =plas_fastlane_bounded_admission_and_liveness=, =srpf_chunk_budget_minimizes_short_ttft=, =seeded_sampling_batch_invariance_and_merge_isolation=, =kv_two_tier_offload_restore_conservation_and_post_decode_pin=, =dfa_constrained_decode_soundness_and_rollback_safety=, =online_tile_solver_joint_optimality_and_budget_safety=, =portable_cpu_q4_backend_invariance_and_cross_backend_contract=, =openai_tool_call_dfa_soundness_and_prefix_reuse= & =parallel_tool_calls_and_streaming_delta_soundness=, =GambitActorHandoff.lean= 9 upstream bridges; *0 =sorry=*, *0 warnings*), Quint bounded/simulation (=tree_cancel_radix_release.qnt= 3/3 + 5,000 traces / 0 violations), SysML v2 (=REQ-CONTROL-ATOMIC-SAFETY=, =REQ-ONLINE-TREE-PRUNING=, =tree-pruning.sysml=); one-command =just verify-rfc0002-all= passes *=19/19 in 261.66s=* |
+| Long-context scaling, interleaved trials & mixed R/W DAG (=just bench-rfc0002-scaling=, =test_mixed_rw_dag.py=) | Prefix scaling =512 -> 3,072= tok widens gain over flat Prefix Cache (=C1=) from *=1.45x -> 2.98x=* (=C5=, =3.15x= fewer slabs) and *=2.45x -> 3.61x=* (=D1=, =3.81x= fewer slabs, 0-ULP, =live=0=); interleaved 3-trial medians show non-overlapping =C5= (=7.52s=) / =D1= (=5.19s=) vs =C2/C3= (=11.17s--11.46s=); tight-arena (=112= slabs) triggers =joint_cuts_replayed=2= with =live=0=; =MIXED_RW_DAG_OK= (=pure_saved=2=, =q1_invs=1=, =q2_invs=0=, =writes_preserved=1=, =live=0=) |
+| Multi-hardware backend VTable (=CPU/Metal/CUDA/Ascend=) + portable CPU =Q4_0= parity, =kernel/tile-schedule= online solver, Byte-DFA =response_format=/=json_lines= & OpenAI =tools=/=parallel_tool_calls=/SSE =delta.tool_calls=, two-tier HBM<->DRAM KV offload, GPU 0-ULP sampling/logprobs/stop & PLAS+SRPF+FastLane (=test_openai_tool_calling_dfa.py=, =test_cpu_backend_q4_and_parity.py=, =test_tile_schedule_online_solver.py=, =test_dfa_structured_outputs.py=, =test_kv_offload_and_multiturn_sse.py=, =test_sampling_logprobs_and_stop.py=, =test_plas_hol_fairness.py=, =test_backpressure_and_0ulp.py=) | Zero Metal coupling in =server/http-gateway/= via pluggable =kont_exec_*= VTable (=csrc/backends/{cpu,metal,cuda,ascend}/=, 14 portable non-Metal C11 files =-Werror= clean); =KONTINUUM_BACKEND=cpu= runs real =Q4_0= weights with multi-threaded 0-ULP =B=1 == B=4=, Byte-DFA =json_schema=, multi-turn COW pin (=ttl_cached=39>32, hbm=0 dram=0=), and *12/12 exact token match* vs Metal (=delta=0.00095= logprob); =kernel/tile-schedule/online-solver.ss= + =funcs.ss= drive live per-cut =evaluate-layout-trace= decisions (ample =arena=512=: =kept=11/11, paired=9=; tight =arena=72=: 0 OOMs, live H2 flip =replayed=5, paired=17=, =hbm=0 dram=0=); =compiler/contract-decoder/{dfa-compiler,tool-call-compiler}.ss= + C11 =kontinuum_dfa.c= enforce 100% valid =response_format= (=json_schema=/=json_object=/=json_lines= 266-state DFA/=regex=) & standard OpenAI =tools=/=tool_choice=/=parallel_tool_calls= (=forced= 108-state DFA, 3-tool =required= =anyOf= union, =parallel_tool_calls= 2-call 1,186-state array DFA, =stream: true= SSE =delta.tool_calls= zero-leak exact parity, 2-turn =role="tool"= COW hit =t1_cached=209 >= 207=, =hbm=0 dram=0=, 0 new =/v1/*= routes); tight 64-block arena offloads *=105=* HBM blks to Host DRAM with 0 OOMs and restores *=35=* blks on resume (*=548/564 = 97.2%=* Turn-1 prefill avoided, 0-ULP exact, =hbm=0 dram=0=); =PLAS+SRPF+FastLane= cuts =B=4,r=1= short p50 *=7.10x=* / p95 *=5.99x=* and saturated =B=12,r=3= short p50 *=2.25x=* / p95 *=2.40x=* (=52/52= 0-ULP) |
+
+** 7. Continuation Execution Tree Optimization Contract
+
+Code identity of a captured continuation \(k\) is *never* sufficient by itself to merge two
+concurrent branches or cross-tenant subtrees. Kontinuum enforces a 6-axis *Continuation
+Execution Tree Optimization Contract* across both the scheduler runtime
+([[file:../../server/scheduler-core.ss][scheduler-core.ss]]) and unbounded Lean 4
+proofs ([[file:../../dev/proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+
+*** 7.1 6-Axis =ContinuationMergeKey=
+
+Two logical evaluations \(e_1, e_2\) are eligible for single-flight coalescing or
+cross-tenant COW prefix sharing *if and only if* all six axes match:
+1. *Model & Plan Version*: identical model weights, quantization (=Q4_0=/=FP16=), KV layout,
+   and plan/schema version.
+2. *Exact Input Prefix Tokens*: bit-exact token vector equality (=shared-prefix-len = plen=),
+   never hash-only matching (eliminating 64-bit hash-collision false merges).
+3. *Effect & Non-Interference Class*: =pureReadOnly= only. Any branch carrying a stateful
+   =plan_contract= (mutable repair rules / live-fact bindings) or external tool write
+   (=statefulRepair= / =externalWrite=) is strictly excluded from full-computation merging.
+4. *Associated Fact-Store Epoch*: matching resident =fact-store-epoch= so mutations via
+   =POST /v1/facts/update= prevent stale cross-epoch reuse.
+5. *Sampling & Masking Policy*: identical =max_tokens=, =ban_substr= logit mask, and
+   deterministic sampling/RNG configuration.
+6. *Numerical Invariance Policy*: =batchInvariant0ULP= active on Metal kernels so coalesced
+   and solo executions agree bit-for-bit (=0-ULP=).
+
+*** 7.2 Four Runtime Guarantees for Mergeable vs. Diverging Futures
+
+When the compiler and runtime jointly verify =canMerge(k1, k2) = true=:
+1. *Single-Flight Multi-Waiter Coalescing*: multiple logical requests attach to one physical
+   in-flight GPU task (=leader.followers=), consuming =0= additional KV slabs and =0=
+   additional Metal waves.
+2. *Immutable Prefix & Result Sharing*: ancestor KV slabs are shared O(1) via refcounted COW
+   Radix-TTL entries; pure branch completions fan out their immutable result to all surviving
+   waiters at 0-ULP parity.
+3. *Copy-on-Write Isolation for Mutating/Diverging Branches*: any branch with distinct suffix
+   tokens, logit masks, or repair rollbacks forks an independent private tail slab
+   (=kont_seq_ensure_writable_block=) while preserving immutable ancestor slabs for all
+   remaining readers.
+4. *Consumer-Tracked Abort & Zero-Leak Reclamation*: cancelling one consumer (including the
+   original leader) detaches only that consumer while keeping the physical GPU task alive for
+   surviving followers; physical Metal wave submission stops and slabs reclaim
+   (=live_cow_slabs == 0=) *if and only if* =live_consumers == 0=.
+
+*** 7.3 Work Conservation & Metric Reporting Discipline
+
+Every benchmark and evidence table reports four explicit work-accounting quantities per arm:
+- *Logical Requests* (=LReq=), *Unique Physical Evaluations* (=Uniq=),
+- *Logical Returned Tokens* (=LRet=), and *Actual Physically Computed Tokens* (=ActPF + ActDec=).
+
+Within any task-equivalent workload, work obeys exact conservation
+(=ContinuationTreeContract.task_equivalent_work_conservation=):
+\[\text{LogicalWork} = \text{ReusedCOWPrefix} + \text{ActualPhysicalWork} + \text{CoalescedFollowerWork},\]
+while policy-level subtree pruning (=PrunedSubtreeWork=) is reported in a separate table.
+Timing coverage computed from host-side Metal await sums (=(prefill_ms + decode_ms) / wall_ms=)
+is reported strictly as *host-measured prefill+decode stage wall-time coverage*—distinct from
+device-side GPU timestamps and ALU/memory-bandwidth utilization.
+
+** Requirements & Scenarios
+
+*** Requirement: Co-Designed Byte-DFA & Zero-Recompute Rollback
+:PROPERTIES:
+:ID: kont-rfc-0002-req-1
+:REQ_ID: REQ-RFC-0002-1
+:END:
+
+Structured-output Byte-DFA constraints, tool-call boundaries, and speculative
+rollback SHALL execute inside one unified continuation wave without dropping
+=0-ULP= verification guarantees.
+
+**** Scenario: Mid-Stream Grammar Mismatch Rewind
+- WHEN a speculative draft token violates the active Byte-DFA transition table
+- THEN the runtime SHALL prune the suffix before GPU commit and resume cleanly
+  from the last verified COW prefix with zero leaked slabs.

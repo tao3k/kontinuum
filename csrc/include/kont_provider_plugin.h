@@ -4,7 +4,7 @@
  * Layer-4 Dynamic Shared-Library Provider Plugin ABI (`kont_provider_plugin.h`).
  *
  * Implements Priority 4 (Stage III — Provider Ecosystem) of
- * `dev/architecture/runtime/composable-continuation-program-and-plan-ir.org`:
+ * `docs/architecture/runtime/composable-continuation-program-and-plan-ir.org`:
  *   - Zero compile-time vendor SDK lock-in (`libcublasLt.so`, CUTLASS,
  *     FlashInfer, cuDNN SDPA) via POSIX `dlopen`/`dlsym` bare-device-pointer
  *     plugin loading.

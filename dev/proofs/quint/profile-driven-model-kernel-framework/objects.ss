@@ -22,7 +22,7 @@
 (def ProfileDrivenModelKernelFrameworkFunflow
   (make-formal-proof-funflow
     identity: 'profile-driven-model-kernel-framework
-    scope-paths: '("dev/architecture/runtime/profile-driven-model-kernel-framework.org"
+    scope-paths: '("docs/architecture/runtime/profile-driven-model-kernel-framework.org"
                    "project.sysml"
                    "profiles/inference/runtime-core.ss"
                    "profiles/inference/configs.ss"

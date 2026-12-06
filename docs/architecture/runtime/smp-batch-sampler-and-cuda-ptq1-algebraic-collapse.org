@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Persistent-Pool Gambit-SMP Parallel 152k/248k Batch Sampling, Pure-Scheme Sampler Oracle Parity, CUDA Algebraic-Collapse PTQ1_0 & CBMC Sampler/Looped-Depth Proofs
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Persistent-Pool Gambit-SMP Parallel 152k/248k Batch Sampling, Pure-Scheme Sampler Oracle Parity, CUDA Algebraic-Collapse PTQ1_0 & CBMC Sampler/Looped-Depth Proofs :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-smp-batch-sampler-and-cuda-ptq1-algebraic-collapse
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Accepted, implemented, and verified under feature namespace
+=Kontinuum.Runtime.SmpBatchSamplerAndCudaPtq1= / =smp_batch_sampler_and_cuda_ptq1=.
+
+** Motivation & Architectural Gaps Closed
+1. *Serial Multi-Request Host Sampling Bottleneck (=server/scheduler-core.ss=)*:
+   Step 4b (=res-loop=) invoked =sample-engine-batch-row!= serially using
+   single-threaded global scratch vectors. On =V = 151,665= (=Qwen2.5-3B=) and
+   =V = 248,320= (=Qwen3.5-27B=) stochastic + penalty + =logprobs= waves,
+   serial host sampling took *62.39--391.45 ms/wave* on one CPU core while the
+   persistent zero-allocation Gambit-SMP worker pool (=server/smp-pool.ss=) sat
+   idle.
+2. *Missing Pure-Scheme Sampler Oracle & C11 NaN Hardening*:
+   =csrc/core/sampler.c= (529L) had neither a pure-Scheme reference oracle nor
+   a CBMC harness, and a stray =NaN= logit in an unpicked vocabulary slot could
+   poison Pass-2 =sum_exp= / =lse_raw= / =out_chosen_logprob=.
+3. *CUDA-vs-Metal Algebraic-Collapse =PTQ1_0= Parity Gap*:
+   Apple Metal already shipped pure float-pipe algebraic-collapse =PTQ1_0=
+   (=floor(3^k * u)=, 8 uniform lanes/block, zero LUT/SMEM), whereas CUDA still
+   reloaded each packed byte 5x via scalar =cu_read_wt_elem_8dt=.
+4. *Unverified =csrc/core/sampler.c= & =csrc/core/looped_depth.c= in CBMC*:
+   Neither the deterministic multi-mode sampler nor the 867-line recurrent
+   looped-depth pass/slot/downgrade state machine had bit-accurate CBMC C11
+   harnesses.
+
+** Architecture & Implementation
+
+*** 1. Persistent-Pool True Gambit-SMP Parallel Batch Sampling & NaN Isolation
+- [[file:../../../csrc/core/sampler.c][sampler.c]]: guards Pass 1, Pass 2
+  (=sum_exp= / =lse_raw=), and Pass 3 stochastic candidate collection with
+  =if (!isfinite(lv)) continue;= and =best_tok < 0 || lv > max_adj= so stray
+  =NaN=/=Inf= logits never poison calibrated =logprobs= or argmax custody.
+- [[file:../../../server/smp-prep.ss][smp-prep.ss]]: adds pre-allocated
+  per-lane zero-allocation sampler scratch slots
+  (=#(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)=),
+  =smp-parallel-sample-batch!=, =smp-parallel-sample-logits-f32!=, and
+  =smp-parallel-sample-waves-count= routed directly over
+  [[file:../../../server/smp-pool.ss][server/smp-pool.ss]]
+  (=ensure-default-smp-pool!= + =smp-pool-for-each-range!=).
+- [[file:../../../server/scheduler-core.ss][scheduler-core.ss]]: pre-stages
+  all host-sampler rows in parallel whenever =n-host-smp >= 2= (silicon-calibrated:
+  ~15 ms/req vs <5 us persistent-pool wakeup = 3,000x ratio) with 100%
+  bit-exact =W=1 == W=4 == W=8= determinism (disjoint engine logit rows +
+  per-request =(seed, step)= SplitMix64 streams).
+
+*** 2. Pure-Scheme Deterministic Sampler Oracle & Direct Scheme-vs-C11 PBT
+- [[file:../../../models/oracles/core-oracles.ss][core-oracles.ss]]: adds
+  zero-=:clan/poo= exact reference oracles =oracle-splitmix64-mix=,
+  =oracle-sampler-uniform=, =oracle-sampler-choice-seed=, and
+  =oracle-sample-logits-ex= matching =csrc/core/sampler.c= across greedy,
+  stochastic, =top_k=, =top_p=, =min_p=, =repetition/presence/frequency=
+  penalties, sparse =logit_bias= clamping/dedup, bitset masks, UNSAT =-1=,
+  stray =NaN= immunity, ascending =token_id= tie-break, and =top_logprobs=.
+- [[file:../../../csrc/ffi-verify.ss][ffi-verify.ss]] exposes
+  =c-kont-sample-logits-ex-f32= directly over =f32vector= + =kont_bitset_t*=.
+- [[file:../../../t/yanxu/Compiler/graph-ir/sampler-and-ptq1-oracle-test.ss][sampler-and-ptq1-oracle-test.ss]]
+  adds *200 official =:clan/poo/testing/property= PBT cases* (120 bidirectional
+  Scheme-vs-C11 sampler parity + 80 persistent-pool SMP batch sampler & CUDA
+  =PTQ1_0= DAG lowering laws), bringing the total official PBT count to *1,420*
+  while keeping =graph-ir-test.ss= safely under 1,000 lines (=959L=).
+
+*** 3. CUDA Pure Float-Pipe Algebraic-Collapse =PTQ1_0= Microkernel & 19th CI Suite
+- [[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]] &
+  [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]]: add
+  declarative =KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE (1u << 14)= and inline
+  =kont_dag_cuda_ptq1_alg_collapse(d, w_dtype, cols)= (preserving
+  =sizeof(kont_dag_desc_t) == 64= bytes), surfaced on =/health= & =/metrics=
+  as ="cuda_ptq1_alg_collapse"= via [[file:../../../server/dag-compiler.ss][dag-compiler.ss]].
+- [[file:../../../csrc/backends/cuda/cuda_ptq1_fast.cuh][cuda_ptq1_fast.cuh]],
+  [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]], and
+  [[file:../../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]]:
+  implement 8-lane/block (4 blocks/warp = 112 B coalesced fetch, 0 LUT, 0 SMEM,
+  0 barriers) algebraic-collapse =kont_cu_gemm_ptq1_alg_0ulp= (=kernels=79=)
+  with fixed 5-step warp reduction delivering literal =B=1 == B=4 == B=13=
+  =memcmp == 0= 0-ULP batch invariance.
+- [[file:../../../csrc/tools/verify_cuda_vmm_ptq1.hpp][verify_cuda_vmm_ptq1.hpp]]
+  & [[file:../../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]]:
+  19th CUDA CI suite (=cuda_ptq1_alg=ok=) proves 256/256 exhaustive byte
+  telescoping identity, =B=1 == B=4 == B=13 memcmp == 0= across =K in {128, 256, 512}=
+  and =N in {37, 128}=, numerical parity vs scalar tiled GEMM (=<= 1e-4=), and
+  live DAG flag toggle.
+
+** Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
+3-trial interleaved ABBA measurements compiled AOT (=gxc -O -exe=) on Apple M2 Pro
+(temperature=0.85, top_p=0.92, min_p=0.05, top_k=40, rep/pres/freq penalties, top-5 logprobs):
+
+| Workload | =-:p1= (=W=1=) Median (Best) | =-:p4= (=W=4= Pool) Median (Best) | Speedup (Median) | Exact Parity Checksum (=6/6=) |
+|----------+------------------------------+-----------------------------------+------------------+-------------------------------|
+| =Qwen2.5-3B= =V=151,665=, =R=4= | *62.39 ms/wave* (=54.63 ms= best) | *11.48 ms/wave* (*8.34 ms* best) | *5.43x* | =454074398= bit-exact |
+| =Qwen2.5-3B= =V=151,665=, =R=8= | *134.03 ms/wave* (=125.68 ms= best) | *29.71 ms/wave* (*23.06 ms* best) | *4.51x* | =1049819962= bit-exact |
+| =Qwen2.5-3B= =V=151,665=, =R=16= | *205.88 ms/wave* (=199.56 ms= best) | *72.06 ms/wave* (*71.98 ms* best) | *2.86x* | =85832813= bit-exact |
+| =Qwen3.5-27B= =V=248,320=, =R=16= | *391.45 ms/wave* (=286.35 ms= best) | *102.21 ms/wave* (*90.59 ms* best) | *3.83x* | =603626127= bit-exact |
+
+** Four-Pillar Formal Assurance
+- *CBMC C11 Harnesses (17 harnesses / 58 negative mutants total across repository)*:
+  - [[file:../../../dev/proofs/cbmc/sampler-c11/harness.c][sampler-c11]] (4 mutants): proves bitset mask soundness, UNSAT/all-NaN fail-closed =-1=, deterministic ascending =token_id= tie-break, =NaN= isolation, and bijective choice-seed derivation.
+  - [[file:../../../dev/proofs/cbmc/looped-depth-c11/harness.c][looped-depth-c11]] (4 mutants): proves pass bounds =1 <= T <= max_passes=, pairwise-disjoint logical arena slots across all =(pass, layer)=, runtime =T_hi -> 1= extra-pass/coda gate reset, step-0 frozen gate, and =LoopCD omega == 0= identity.
+  - [[file:../../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (4 mutants): extended with symbolic =kont_dag_cuda_ptq1_alg_collapse= verification.
+- *Standalone Zero-Import Lean 4*
+  ([[file:../../../dev/proofs/lean/SmpBatchSamplerAndCudaPtq1.lean][SmpBatchSamplerAndCudaPtq1.lean]],
+  =Kontinuum.Runtime.SmpBatchSamplerAndCudaPtq1=, 6 unbounded theorems, =-DwarningAsError=true=, 0 =sorry=):
+  proves SMP static-chunk disjoint exact cover, masked greedy soundness & UNSAT =-1=,
+  ascending tie-break minimum-ID uniqueness, exact unbounded integer =PTQ1_0=
+  telescoping identity over all =b < 256=, 8-lane/block partition (=8 * 16 = 128=),
+  and Looped-Depth arena slot injectivity + =T -> 1= downgrade reset.
+- *Quint + 6 Adversarial Mutants*
+  ([[file:../../../dev/proofs/quint/smp-batch-sampler-and-cuda-ptq1/smp_batch_sampler_and_cuda_ptq1.qnt][smp_batch_sampler_and_cuda_ptq1.qnt]],
+  2,000 sim traces + 7/7 adversarial passing) + sealed POO descriptor & Yuanxu test.
+- *PBT & Live Server Unit Suites*: +200 official PBT cases in
+  [[file:../../../t/yanxu/Compiler/graph-ir/sampler-and-ptq1-oracle-test.ss][sampler-and-ptq1-oracle-test.ss]]
+  (*1,420* total) + live persistent-pool parallel sampling test in
+  [[file:../../../t/integration/server/sampler-config-test.ss][sampler-config-test.ss]].

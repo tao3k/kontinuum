@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Document-Root Org Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Document-Root Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.document-root.v1
+:CONTRACT_SCOPE: document
+:END:
+
+Enforces universal structural hygiene across every Org document under =docs/=:
+1. Non-empty =#+TITLE:= and =#+PROPERTY:= metadata preamble.
+2. At least one structured top-level SDD headline with stable =:ID:= and =:ARTIFACT_KIND:=.
+3. Zero machine-local host paths (e.g. =/Users/...=, =/home/...=) anywhere in source text.
+
+#+name: kontinuum-document-root-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "doc.has-title-keyword" error
+  (bindings)
+  (org-elements keyword (property key "TITLE"))
+  (expect at-least 1)
+  (message "document is missing a #+TITLE keyword")
+  (fix "add #+TITLE: <Title> to the document preamble"))
+(assert-org-element "doc.has-property-keyword" error
+  (bindings)
+  (org-elements keyword (property key "PROPERTY"))
+  (expect at-least 1)
+  (message "document is missing a #+PROPERTY preamble declaration")
+  (fix "add #+PROPERTY: ARTIFACT_CLASS <adr|rfc|architecture|design|index|template>"))
+(assert-org-element "doc.has-root-sdd-headline" error
+  (bindings)
+  (org-elements headline
+    (all-of (property-contains property:ID "kont-")
+            (any-of (property property:ARTIFACT_KIND "adr")
+                    (property property:ARTIFACT_KIND "rfc")
+                    (property property:ARTIFACT_KIND "architecture")
+                    (property property:ARTIFACT_KIND "design")
+                    (property property:ARTIFACT_KIND "index")
+                    (property property:ARTIFACT_KIND "template")))
+    (child-of scope))
+  (expect exactly 1)
+  (message "document must have exactly one root headline carrying a kont-* :ID: and closed-enum :ARTIFACT_KIND:")
+  (fix "wrap the document under a single root SDD headline with :ID: kont-... and :ARTIFACT_KIND:"))
+(assert-org-element "doc.no-local-path-in-properties" error
+  (bindings)
+  (org-elements node-property (property-local-path value))
+  (expect exactly 0)
+  (message "a :PROPERTIES: drawer leaks a host-local filesystem path")
+  (fix "replace host-rooted paths in :PROPERTIES: drawers with repo-relative paths or [[id:...]] links"))
+(assert-org-element "doc.no-host-home-leak" error
+  (bindings)
+  (org-elements org-data
+    (any-of (property-contains source-text "/Users/")
+            (property-contains source-text "/home/")
+            (property-contains source-text "C:\\"))
+    (at scope))
+  (expect exactly 0)
+  (message "document leaks a machine-local user home path (/Users/, /home/, or C:\\)")
+  (fix "replace absolute user-home paths with repository-relative paths or env variables"))
+#+end_src

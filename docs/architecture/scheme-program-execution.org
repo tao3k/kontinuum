@@ -1,0 +1,863 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Executing inference programs in Gerbil
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Executing inference programs in Gerbil :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-scheme-program-execution
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** The scheduling unit
+
+An application can express ordinary generation, a constrained answer or a tool wait as a Gerbil
+program. Each branch runs to its next observable effect under a tagged prompt. Its actor offers
+the engine the known model inputs before that boundary, a handle to the branch's recurrent state
+and a one-shot wait for the result. The batch coalescer can now run compatible work from
+independent programs together. Only the owning actor can accept a result and continue its
+program.
+
+This is a proposed contract between existing Yuanxu modules. The continuation interface already
+publishes tagged prompts, one-shot guards, generation, fork, suspend and backtrack effects. The
+coalescer publishes batching scenarios. The tile pipeline publishes canonical decode
+construction and target lowering. The production handoff between these interfaces is the missing
+piece. [[file:../../runtime/continuation/interface.ss][Continuation exports]] ·
+[[file:../../runtime/batch-coalescer/interface.ss][Coalescer exports]] ·
+[[file:../../kernel/tile-pipeline/interface.ss][Tile pipeline exports]]
+
+** Verification across the compiler, serving and backend planes
+
+The [[file:engine-verification.org][engine verification Goal]] defines the full chain of ownership,
+the first stateful fusion and the acceptance tests for SMP and native backends.
+
+The compiler contract has two products. A =kont_logical_plan_t= describes ordered
+observables, state-region reads and writes, validation, numerical requirements and
+recoverable cuts. Target specialization produces a =kont_exec_plan_t= with bound
+regions, layout, shape range, workspace and completion domain. The serving actor
+uses opaque executable, buffer and ticket handles through =kont_backend_ops_t=.
+The [[file:engine-verification.org::*Integration witness for one checkpoint on CPU and Metal][CPU and Metal integration witness]]
+exercises this split with Scheme plan records and two prepared adapters.
+The current native surface includes =kontinuum_substrate.h= and the Metal value-ticket
+submit/await pair. The unified =kont_abi.h= and backend vtable in this design are target
+interfaces. [[file:../../csrc/include/kont_abi.h][Current native ABI]]
+
+| Producer → consumer | Algorithm or optimization | Property and evidence |
+|---------------------+---------------------------+-----------------------|
+| ModelSpec, weight and tokenizer plugins → Graph IR | Normalize model operators, tensors and token IDs before selecting an executable. | A loader conformance case must compare tensor values or declared quantization, axes, scales, special tokens and ordered token IDs against the same logical model. A format change can preserve the plan if the normalized identity and lowering stay equal. Current concrete inputs include the [[file:../../csrc/formats/quant_pack.c][Q4 loader]] and [[file:../../csrc/tokenizers/hf_bpe_loader.c][BPE loader]]. Lock freedom and concurrent progress require a separate tokenizer proof. |
+| POO Graph IR and Ascent → selected plan | Cache a legal lowering or replace a region by fused operations. | Compare reference and fused outputs, effects, state writes and allowed reduction order at the selected precision. Key the choice by normalized graph, weights, regime, target and state layout. The current Ascent gate checks batch range, device, determinism, KV tier and protocol evidence. A cost ranking orders admitted candidates. [[file:../../compiler/graph-ir/types.ss][IR revision and sensitive dimensions]] · [[file:../../compiler/extension-registry/objects.ss][Registry rules]] |
+| Selected plan → Gerbil serving actor | Reserve the minimum KV arena and co-batch or split a tool suffix without starving B. | =PlanAdmission.admits_iff= composes exact plan/evidence matching with =Suffix.capacity_iff=. The actor supplies live cursors, retained pages, grants, queue and budget. Changing the backend, compiled executable, layout or path requires matching evidence for the new plan. The proof below covers all legal service readings. |
+| Recurrent-state and actor nursery → command submission and SSE | Fork or restore a continuation, retain COW pages and publish committed output once. | Check original branch incarnation, command ticket, pin lifetime and committed prefix across cancellation and reuse. The branch/slot Quint model checks delayed callbacks and safe-point receipts. Lean checks refcount and rollback laws. Worker count, Vyukov queue progress and SMP throughput require their own evidence. [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Reuse and cancellation]] · [[file:../../dev/proofs/lean/ContinuationKV.lean][COW and SSE laws]] |
+| Backend operation table → numerical and retirement evidence | Use a CPU, Metal, CUDA, ROCm or Vulkan lowering for the same operation. | Per dispatch tuple, compare ordered outputs and state updates to the reference, exercise the original async ticket and qualify the cost envelope over supported contexts. The Lean fold theorem assumes the same ordered reduction steps. A native 0-ULP claim requires reference-output evidence for the exact kernel, precision and math mode. [[file:../../dev/proofs/lean/ContinuationKV.lean][Ordered reduction property]] · [[file:../../dev/sysml/kernel/substrate/metal-retirement.sysml][Metal retirement contract]] |
+
+*** Applying the dense KV theorem at the plan boundary
+
+The compiler supplies =ServicePlanKey=. Its executable and family IDs cover the lowered
+model, weights, adapter and numerical regime. Its facts ID covers the registry evidence
+and policy revision. The dispatch ID identifies =(backend, op, weight dtype, activation
+dtype, determinism)= and the ABI revision. The layout ID and path distinguish physical
+state geometry and the choice of mixed or sequential grants. Interned IDs here stand for
+validated descriptors. Identity construction and native ABI serialization are separate
+conformance obligations.
+
+The registry associates backend and layout evidence with that exact key. For this theorem
+the evidence must cover the width-eight dense layout, the fixed costs, partial and final
+outputs, and the service/retirement assumptions across the reachable extent. Recurrent-state
+supplies the retained capacity and the owner supplies the current branch grants. At admission
+the coalescer checks the final A length and last written or owed B position before using
+the bound. An unqualified MLA latent layout or hybrid SSM state needs its own accounting
+law. MoE routing may change kernel cost even when its attention pages share the dense law.
+The actor can request a qualified fallback when the check declines. This model checks each
+new admission. In-flight commands retire under their original tickets.
+
+For ten A inputs and B starting at 22, the mixed plan needs 11 pages and evidence through
+A length 22 and B position 33. The model returns 12 successful retirements. Changing just
+the dispatch ID invalidates the record even with surplus pages. A separately qualified
+sequential plan needs 12 pages and evidence through B43. Evidence ending at B42 declines;
+extending it through B43 admits 31 retirements. Backend conformance is an input to this
+composition. Its truth on a device is a property of that backend's implementation.
+[[file:../../dev/sysml/compiler/graph-ir/inference-region.sysml][Plan identity]] ·
+[[file:../../dev/sysml/compiler/extension-registry/region-selection.sysml][Evidence coverage]] ·
+[[file:../../dev/sysml/clause/resource-service-window.sysml][BudgetForSelectedPlan]] ·
+[[file:../../dev/proofs/lean/PrefillService.lean][PlanAdmission.admits_iff and planBoundary]]
+
+** Design decisions from serving research
+
+| Source | Mechanism in the source | Decision for Kontinuum |
+|--------+-------------------------+------------------------|
+| [[https://icfp25.sigplan.org/details/icfp-2025-papers/25/Multiple-Resumptions-and-Local-Mutable-State-Directly][Muhcu et al., ICFP 2025]] | Stable prompts and reference-counted stacks give constant-time capture and resumption on their exactly-once path. Their runtime limits reentrancy. | Give an ordinary GPU or tool wait a linear resumption. An explicit parallel fork creates separate child identities, waits and KV leases. Measure Gerbil's own stack capture and retained heap on the hot path. |
+| [[https://www.usenix.org/conference/nsdi26/presentation/luo][Agentix, NSDI 2026]] | The scheduler uses each program's service history across LLM calls. Its scheduling study identifies cumulative queueing and starvation. | Carry program identity across waits and forks. Charge work across siblings. Give newly ready programs an admission opportunity at each bounded batch. Evaluate program completion time alongside token throughput. |
+| [[https://arxiv.org/html/2501.01005v1][FlashInfer, MLSys 2025, §3.3–3.4]] | A compiled attention kernel uses persistent workspace. A CPU plan assigns work using current sequence lengths. Layers with the same geometry reuse that step's plan. | Cache the executable by model and target. Give the request a stable table backing. At each batch validate row order, lengths and page bindings, and rebuild the affected execution metadata. |
+| [[https://www.usenix.org/conference/osdi26/presentation/cheng][MPK, OSDI 2026]] | A compiler lowers tensor operations into a dependency graph scheduled inside a persistent CUDA kernel. | Give the tile backend the numerical region for a forward pass. Let each target choose conventional kernels or fusion. A Metal command may contain multiple kernels. Its value here is one host handoff for the region. |
+| [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/sequence.hpp][DeepInfer block demand]] and [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][decode admission]] | The demand includes live, in-flight and speculative positions. The scheduler grows or shrinks the sequence table against demand. | Reserve the writable extent before offering a row. Charge retained spare pages to the branch, and let the same actor carry its table handle through a wait. This applies to Qwen dense KV independently of DeepSeek's model-specific attention. |
+
+SGLang already represents structured generation, parallel branches and prefix sharing. Both
+SGLang and vLLM have integrated FlashInfer. Program visibility, continuous batching and reusable
+attention kernels are therefore part of the comparison baseline. The research question is
+whether carrying a typed wait, execution plan and resident state through the same Scheme program
+reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang]] ·
+[[https://arxiv.org/abs/2501.01005][FlashInfer paper]]
+
+** Module handoffs
+
+1. *Declare the work.* A vertical application supplies its format or grammar, model profile and
+   any host callbacks. =compiler/contract-decoder= exposes the allowed terminals.
+   =profiles/inference= and =compiler/extension-registry= identify eligible numerical
+   implementations. The registry runs its Ascent kernel-admission rules at regime changes.
+   =compiler/ascent-scheduler= derives runnable and placement decisions. An arbitrary Scheme
+   predicate or tool call ends the region before the next dependent
+   model input. The actor discovers that boundary through declared effects, without inspecting
+   Scheme closures. [[file:../../compiler/contract-decoder/interface.ss][Contract decoder]] ·
+   [[file:../../compiler/ascent-scheduler/interface.ss][Scheduler queries]]
+2. *Prepare the executable.* =compiler/graph-ir= describes the bounded numerical work.
+   =kernel/tile-schedule= and =kernel/tile-pipeline= schedule and lower it for the admitted
+   target. The executable key covers model/weights, adapter revision, numerical profile, phase,
+   target/ABI, KV format and supported shape/mask/sampler family. Different sequence lengths may
+   use the same executable within its bounds. POO owns open extension and module composition.
+   The proposed queue entries and FFI records use ADR-0005's fixed-layout types.
+   [[file:../../dev/sysml/compiler/graph-ir/inference-region.sysml][Region contract]] ·
+   [[file:../adrs/adr-0005-dual-layer-v019-typed-mop-and-poo.org][Gerbil type and POO boundaries]]
+3. *Offer a ready branch.* =runtime/inference-engine= owns branch identity, program service and
+   the current wait. =runtime/continuation= captures the suffix at an effect.
+   =runtime/fiber-scheduler= routes a wake using Gerbil's thread/actor protocol on Gambit SMP.
+   Independent owners can prepare rows concurrently. An owner serializes changes to its own
+   branch. A parked tool call consumes no GPU row. SRFI-226 control and SRFI-230 atomics remain
+   behind those interfaces.
+   =Wake ownership= ·
+   [[file:../../dev/sysml/runtime/inference-engine/region-return.sysml][Actor's wait]]
+4. *Admit and submit.* =runtime/recurrent-state= supplies a retained table root and bounded,
+   exclusive writable extent. =runtime/batch-coalescer= checks readiness, compatible executable,
+   device/row/input budgets and the grants for each branch. It freezes the row-to-wait map
+   before calling =kernel/substrate=. Native code owns tensor buffers, kernel launches and the
+   command's pin on each distinct root. Requests sharing an executable may have entirely
+   different token prefixes, page maps, masks and random states. Each dynamic input must fit the
+   target ABI and use the correct row.
+   [[file:../../dev/sysml/runtime/batch-coalescer/region-admission.sysml][Admission]] ·
+   [[file:../../dev/sysml/kernel/substrate/metal-retirement.sysml][Native command ticket]]
+5. *Return to the program.* The substrate retires the original command and retains the
+   successful row result until owner delivery. A live actor matches program, branch incarnation,
+   generation, cut and wait, then consumes its permit and adopts the output in one transition.
+   The recipient of a tool or delivery failure takes the matching error path. Cancellation
+   suppresses publication while the outstanding command still owns its extent until retirement.
+   Every command ends in a scheduling opportunity. Streaming, stop, backpressure, host masks and
+   tool decisions bound the work that may precede the next opportunity.
+   [[file:../../dev/sysml/clause/program-batch.sysml][Cross-module execution]]
+
+Plain Scheme computations between effects execute in the owning thread. A captured suffix
+retains the state it needs to resume, including small handles. Native code receives stable
+buffer handles and submission records. It must not hold a movable Scheme closure across an
+asynchronous FFI call. If submission is refused before the device accepts it, the owner returns
+its reservations and can retry. Once the device accepts a command, only native retirement
+releases its pins.
+[[file:../../runtime/continuation/objects.ss][Current prompt stack and effect constructors]] ·
+[[file:../../dev/sysml/kernel/substrate/edit-verifier.sysml][Existing command-pin contract]]
+
+*** A batch of two programs
+
+Assume both branches use the same loaded weights and qualified paged-KV plan, with room
+for two decode rows and one pending token per branch after prefill. A generates a tool request. B streams an
+ordinary answer. Their prompts and KV roots differ.
+
+| When | A | B | Native work |
+|------+---+---+-------------|
+| First admission | Supplies its pending token, position and root A. | Supplies its pending token, position and root B. | Bind two immutable rows and submit one batch for a forward pass. Both target rows are computed. |
+| Completion | The owner adopts A's row, reaches its tool effect and parks. Its host KV lease may remain resident within budget. | The owner adopts B's row, publishes its token and offers the next pending input when the stream grants credit. | Retire the command once. Each actor uses its original output slice even if subsequent admissions reorder rows. |
+| Second admission | Waiting for the tool. | Reuse B's eligible executable, buffers and unchanged request page binding. Supply the new token, position, live length, mask/RNG state as applicable. | Run B alone or with another eligible program. A's return time puts no lower bound on B's next submit. |
+
+The branch actor holds a host lease while parked. An outstanding command has exclusive write
+authority over its submitted extent. Once it retires, a parked actor has no writer. The live
+actor acquires the next grant on resume. If the table moved under pressure, capacity expired, a
+shared tail needs COW, or the backend uses a different layout, rebind or rebuild before the next
+write. Input/output slot reuse also requires a retired prior use or separate backing.
+[[file:code-edit-two-rounds.org][Writer custody, resident rows and comparison with vLLM]]
+
+*** A returns from the tool and rejoins B
+
+Take the same two programs with dense causal attention and greedy sampling. Row numbers below
+are zero-based and KV ends are exclusive. These token IDs and positions are illustrative.
+
+| Admission | A | B | Work submitted |
+|-----------+---+---+----------------|
+| Original =[A,B]= | Parks with 12 inputs materialized and the final tool-call delimiter pending. | Has its own cursor and root. | The command retires. A keeps a host lease on root 41 and B on root 52. |
+| B alone | Waiting for the tool. | Continues decode on its own grants. | B can use a selection admitted for one decode row. |
+| Tool returns | The branch actor claims the matching tool wait once. The encoded reply adds two model-visible tokens. Feed the pending delimiter and those two tokens at positions 12–14. The final logits yield pending token 71. | Remains eligible for decode whenever it has an input and stream credit. | The homogeneous path serves the phases separately. A target with an admitted mixed plan can also serve B during this prefill, as described below. |
+| New =[B,A]= | Offers token 71 at position 15, root 41, fresh GPU wait 15. | Offers token 82 at position 22, root 52, fresh GPU wait 24. | With a valid two-row decode selection and fresh grants, freeze the new order and submit. Row 0 returns to B and row 1 to A. |
+
+For a tool reply used only by Scheme control, a live actor with a pending token can offer decode
+immediately. For model-visible text, the actor serializes the tool message with the active chat
+template and accounts for any previously sampled but unfed token exactly once. After a chunked
+prefill it advances by the inputs actually accepted. EOS, missing stream credit or another host
+effect can stop the program before the next decode offer. A stale tool wait never gets that far.
+[[file:../../dev/sysml/runtime/inference-engine/region-return.sysml][Tool claim and accepted-input cursor]]
+
+| Owner | What survives the wait | What the next admission establishes |
+|-------+------------------------+------------------------------------|
+| =compiler/graph-ir=, profiles and tile backend | POO graph and operator dependencies, profile and target manifest, lowered executable for each cached phase and shape family. | Resolve the requested family and check that its executable is still resident or reloadable. Model, adapter, numerical policy, shape family or target ABI changes can select a different family. Token values and physical row order are invocation inputs. |
+| =compiler/extension-registry= | The proposed cache holds the selected extension and the Ascent admission decision for an exact regime. The current gate checks batch size, device, determinism, KV tier and protocol evidence. The registry chooses among admitted candidates by cost. | The original two-row decode decision covers the new pair if the family, phase and selection facts still match. The singleton decision covers B alone. On a miss, select for the candidate regime and use an available lowering. =compiler/ascent-scheduler= refreshes runnable/placement facts affected by the wake or a tier move. |
+| =runtime/recurrent-state= | A's logical prefix lease and, while resident, its immutable root, page IDs and published request row. B advances under its own lease. | Check branch incarnation, exact prefix/positions, KV-producing model/profile, tier, arena and mapping version. If only the device binding changed, republish the surviving pages. Restore an exact backing copy on eviction, or prefill from the longest certified prefix. A new writable extent may need capacity or COW of a shared partial tail. |
+| =runtime/batch-coalescer= and =kernel/substrate= | An idle staging buffer, persistent workspace and unchanged request page table can keep their storage. A branch carries its grammar and RNG state across waits. | Bind token IDs, positions, causal lengths, current masks/RNG if used, row-to-root and token-slot mappings, output slices and waits in the new order. Freeze under a new full command ticket and pin each distinct root for that command. A length-dependent attention work plan needs the current geometry. |
+
+The existing registry gate and runtime scheduler expose the two Ascent decisions through
+different module interfaces. The reusable selection record and tool-return handoff are proposed
+contracts. [[file:../../compiler/extension-registry/objects.ss][Registry gate]] ·
+[[file:../../compiler/ascent-scheduler/objects.ss][Scheduler queries]] ·
+[[file:../../dev/sysml/compiler/extension-registry/region-selection.sysml][Selection validity]] ·
+[[file:../../dev/sysml/runtime/recurrent-state/parked-prefix.sysml][Prefix residency]]
+
+In the final pair the token vector is =[82,71]=, positions are =[22,15]=, causal lengths
+including the current input are =[23,16]= and the row-to-root vector is =[52,41]=. With
+eight-token pages and exclusive tails, A's three prefill writes and the following decode
+write fit in its existing second page. Retaining the published root permits zero page-ID
+rewrites on the proposed resident-row ABI. The current Metal slot-local ABI copies page IDs
+into the command's table. Rebinding fields for a new command can overwrite idle storage.
+Attention schedule contents can be reused only if their backend-specific dependencies still
+match, including relevant row geometry, lengths, layout and mask form. If B is still in flight
+or the pair exceeds the budget, A can use an admissible singleton or wait for capacity.
+[[file:../../dev/sysml/runtime/batch-coalescer/region-admission.sysml][Frozen row bindings]] ·
+[[file:../../dev/sysml/clause/tool-reentry.sysml][Composed return path]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::memcpy(page_table][Current Metal table fill]]
+
+*** Mixing A's tool prefill with B's decode
+
+At this earlier admission B has a pending token at position 21. A has three known inputs at
+12–14. The proposed mixed command has *two sequences and four input positions*. Keep B first.
+The query offsets are =[0,1,4]=, token positions are =[21,12,13,14]= and sequence roots are
+=[52,41]=. Within each layer A's inputs see their own prefix and earlier A inputs up to their
+respective positions. B sees its own prefix through 21. The flattened input layout gives the
+backend an opportunity to batch projection/MLP work across all four positions. It still owes
+four target positions and the prescribed attention dependencies.
+
+| Scheme owner | Admission fact or decision |
+|--------------+----------------------------|
+| =compiler/graph-ir= with POO targets, =kernel/tile-pipeline= | Describe and lower a mixed operation for the common weights/adapter, numeric policy, KV format and device. Its ABI accepts per-sequence query spans, distinct roots, causal bounds and independent result bindings. A full three-input chunk needs A's final logits. A shorter chunk needs its updated KV cursor. B always needs its sampled output. |
+| =compiler/extension-registry= using Ascent | Admit a lowered candidate against current device, determinism, tier, policy and evidence. Include two sequences, the ordered phase pair, actual span lengths =[1,k]= and required outputs in the selection. A singleton decode approval, two homogeneous approvals or a four-position GEMM approval cannot establish mixed attention semantics. Each candidate size and output mode needs coverage. A cache hit for the same regime can supply the decision at admission. |
+| =runtime/inference-engine=, Gerbil thread/actor and =runtime/recurrent-state= | A offers the ready, unconsumed prefix of its serialized suffix. B offers its pending token and stream credit. Obtain exclusive KV write extents, with capacity for COW if needed, and retain the current roots. Each actor supplies its own live wait. |
+| =runtime/batch-coalescer= | Reserve one input position, a request slot and writable/output capacity for B. From the remaining budget choose the largest *admitted and timely* A chunk. Charge and freeze both grants together against the same capacity snapshot. On a failed grant release its provisional reservations and reconsider B immediately. |
+| =kernel/substrate= and the branch actors | Freeze the segments, slot mappings, roots and result bindings under one fresh command ticket. After successful retirement, route B's output from packed index 0. For a full A chunk route the logits from index 3 to A. For a partial chunk give A only its committed extent. Each actor may consume its own receipt first. |
+
+The current homogeneous =PackTwoRows= guard remains in force for its own entry point. The
+registry's current rules expose scalar batch, device, determinism, tier and receipt facts.
+Metal's current submit has a command-wide =compute_logits= flag. The mixed lowering and its
+Ascent admission record are proposed target capabilities. An implementation that computes
+extra logits must still respect the output contract and charge the actual cost.
+[[file:../../dev/sysml/compiler/graph-ir/inference-region.sysml][POO region family]] ·
+[[file:../../dev/sysml/compiler/extension-registry/region-selection.sysml][Shape and output admission]] ·
+[[file:../../compiler/extension-registry/objects.ss::(def (make-admissibility-program][Existing gate]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::if (compute_logits)][Current Metal submit]]
+
+For this streaming profile a candidate is timely when its conservative predicted time through
+B's publication fits the remaining inter-token budget. Include queued device work, the entire
+mixed command, retirement and dispatch to B's mailbox. Placing B first in memory cannot
+advance the shared fence. Unknown candidate cost, missing evidence or a plan still compiling
+excludes that candidate for this opportunity. There is no wait to fill the batch.
+
+| Available at dispatch, with B ready | Dispatch now | A after successful completion |
+|-------------------------------------+--------------+-------------------------------|
+| Two sequence slots, four input positions, both KV grants, =[1,3]= admitted and timely | B + all 3 A inputs | End 15. Use the final logits for A's next token. |
+| Three input positions and =[1,2]= admitted and timely | B + first 2 A inputs | End 14. Position 14 remains to be fed at a later admission. |
+| Only =[1,1]= fits B's time or A's KV grant and that partial shape is admitted | B + first A input | End 13. Two known inputs remain. |
+| Only one slot/position, no usable A extent, incompatible family, or no timely admitted mixed shape | Submit the admitted B singleton immediately | End stays 12. Reconsider A at the next opportunity. |
+
+If B itself lacks credit, it yields its reservation and A can run independently. If B is
+ready but its command slot, KV grant or eligible execution path is unavailable, it waits for
+that resource. Splitting schedules work at a dispatch boundary; an already-issued command
+keeps its fence. Under sustained B traffic this priority rule alone gives no waiting bound for A.
+[[file:../../dev/sysml/runtime/batch-coalescer/mixed-admission.sysml][Gerbil admission policy]] ·
+[[file:../../dev/sysml/clause/tool-prefill-decode.sysml][Mixed command handoff]]
+
+**** Last-layer demand in a causal chunk
+
+For a dense causal layer, a row's hidden input determines its K and V.
+The row's query then reads its own sequence through its position, inclusive.
+The remaining attention, output projection, residual and MLP determine the
+row's next hidden value. Every active position needs that value before a
+subsequent layer can project K/V. At the final layer the compiler can use the
+actual consumers of the hidden value. This gives a different work count for
+the same mixed command and the same two live branch continuations.
+
+| Work at the final layer | Full A chunk, B21 and A12–14 | Partial A chunk, B21 and A12–13 |
+|-------------------------+-----------------------------+--------------------------------|
+| K/V projected and scattered | All four positions | All three positions |
+| Rows needing Q, attention, remaining hidden update and head | B21 and A14 | B21 |
+| Reference dense causal key visits per query head | 22+13+14+15 = 64 | 22+13+14 = 49 |
+| Key visits with selected queries | 22+15 = 37 | 22 |
+| Source ordinals of compact output, in return order | =[0,3]= | =[0]= |
+
+The 27 fewer key visits in the full case concern one layer and one query
+head. Row widths, GEMM utilization, page traffic, the active numerical kernel
+and time through B's fence determine the actual benefit. Both groups still
+execute at full active width in earlier layers. Logically B21 depends on
+B's history and its own new K/V. The modeled dispatch publishes the layer's
+whole scatter before the query kernel can read it. B's actor can publish
+after the shared fence and semantic review, independently of A's mailbox.
+If the candidate lacks a qualified bound through that fence, the coalescer
+uses its existing smaller-grant or singleton decision.
+
+| Owner | Evidence passed to the next module |
+|-------+------------------------------------|
+| POO ModelSpec, Graph IR and Ascent | Bind the state law, family, graph facts and observations. Check the final layer's complete def-use and effect index. K/V must depend only on the corresponding layer input. The omitted tail must have no persistent effect and no extra observer of an omitted row. An exported A13 hidden value disqualifies the two-query entry. Operator families with cross-row effects require their own refinement. |
+| Gerbil actors and batch coalescer | Grant contiguous positions per live root. Keep A's state advance even if its partial chunk requests zero output. Freeze original row keys, writable extents, output demand and request waits in the command. A parked branch retains no right to another branch's result. |
+| Tile pipeline and backend | Keep original absolute positions and read tables after compacting queries. Match the qualified binary, KV width, query width, gather order and observed numerical policy. Establish ordered scatter-to-query visibility and COW isolation for all layers. Two readers can share immutable pages. Distinct writes and all foreign reads must resolve to nonconflicting cells. Keep pins through the original fence. |
+| Retirement and branch adoption | Compact output 1 in the full case belongs to original ordinal 3, A14. B receives compact output 0. Short output fails the command. Retire the original ticket and publish each eligible result once. A partial prefill receives its cursor advancement. |
+
+=packed_refines= compares a token-major reference with layer-major execution
+over any number of layers and ordered input positions. It compares the entire
+logical KV state at every layer and the selected hidden values in order.
+=ordered_by_actor= derives the required order from contiguous per-root grants.
+=from_adopted_prompt= starts at the Gerbil actor's accepted tokenizer result.
+The selected inputs embed exactly the canonical IDs following the resident
+prefix, alongside one peer operand under the same loaded binding. The last
+position of the chunk gains an output consumer when it finishes that vector.
+The caller supplies a qualified resident prefix and the correct peer input.
+For tool text the tokenizer adapter must bind the canonical combined input
+whenever appending text can change segmentation at the join.
+=paged_query= justifies permuting the physical scatter under a frozen address
+map, write isolation and the qualified resident contents. Root/position keys
+are logical. The provider must qualify page generation, address arithmetic,
+numeric primitives, gather and dispatch ordering for the current target.
+The theorem allows exact word-valued K/V and hidden values; an alternate
+reduction tree still needs a proof for the declared numerical contract.
+[[file:../../dev/proofs/lean/CausalChunk.lean][Layer ordering, paged scatter and selected results]] ·
+[[file:../../dev/sysml/clause/tool-prefill-decode.sysml::action def SubmitSelectedTail][Cross-module admission]]
+
+The two-layer Quint witness uses two private writable page tables, one shared
+read-only page and an order-sensitive integer evaluation. For grants 0–3 it
+checks the full physical memory and demanded outputs against independent
+token-major evaluation with logical addresses. For four inputs every first
+layer scatter permutation reaches the same state, and every second layer
+permutation from that state yields the reference result. Under eight-token
+pages, B21 and A13 both have offset 5. Giving them the same writable page
+changes B's output. Omitting A13's K/V changes A14 while B remains correct.
+A read before scatter visibility also changes A14. The return trace covers
+either order of actor delivery, stale and duplicate tickets and a short
+device result. These executions use a synthetic head and supplied schedules.
+[[file:../../dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt][Page alias, missing write, early read and compact return]]
+
+For structured B output, the selected B query feeds its frozen greedy head.
+A's final hidden can be retained separately under the tool wait. The coalescer
+checks its byte reservation before granting the final input. The service
+model follows the two return kinds through the next B decode and local flush.
+[[file:structured-batch-service.org::*Mixed tool prefill through a structured decode and local flush][Actor adoption and bounded final storage]]
+
+The inspected Metal submit already copies a page-table prefix for each input
+row and scatters by row position. A command with logits disabled stops after
+the final scatter. Q projection has a further specialized skip predicate.
+With logits enabled the command-wide flag keeps the head path active. Moving
+from four query rows to two can also switch the Flash GQA binary. A selective
+mixed entry therefore needs its own dispatch and numerical evidence. A
+tokenizer, model name or parameter count cannot certify that entry.
+[[file:../../csrc/backends/metal/metal_exec.m::const bool kv_only][Projection and final-layer dispatch]] ·
+[[file:../../csrc/backends/metal/shaders_attn.h::for (uint t = sg; t <= pos; t += 8u)][Causal read and page address]]
+
+***** Flash GQA when four queries become two
+
+In the inspected Metal dispatch, FP16 KV, 16-token pages, head dimension 64
+or 128 and an admitted grouped-query ratio up to eight select Split-8 Flash
+GQA. Four input rows select the COW8 entry with 256 threads. A proposed
+compact query operand of width two passed to the same selector would select
+the 32-thread one-row entry, one subgroup per retained query and split.
+The current submit exposes a single batch width. A compact query entry also
+needs separate Q, positions, page-table and output ordinals while the KV
+scatter still sees all four rows. Other attention providers keep their own
+qualification laws.
+[[file:../../csrc/backends/metal/metal_exec.m::if (B <= 2u)][Dispatch by query width]] ·
+[[file:../../csrc/backends/metal/metal_runtime.m::static id<MTLComputePipelineState> compile_flash_pso][Function-constant binding]]
+
+Both entries call =kont_flash_sg_attend_slab=. Within split =s= each selected
+query processes blocks =s, s+8, …= through its own cursor. COW8 stages each
+distinct live slab once for that logical block and delivers it to matching
+subgroups. Extra iterations for a longer peer leave a short query unchanged.
+The loaders cover the same K/V vector components using different thread
+strides. Each merge scans split indices 0–7 for the maximum, then in the
+same order accumulates scaled mass and output. It reads O only when the
+split's sum is positive. Consequently the unused O words can differ after
+slot reuse. The candidate must use its compact scratch ordinal in both
+passes and retain the original row identity through publication.
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::inline void kont_flash_sg_attend_slab][Shared tile arithmetic]] ·
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::kernel void kont_msl_flash_gqa_f16_s8_merge][Ordered merge and read guard]]
+
+| Frozen query set | Full COW8 slab stagings | Selected queries with COW8 | Selected queries with one-row |
+|------------------+-------------------------+----------------------------+-------------------------------|
+| B21, A12–14, full A output | 3 | 3 | 3 |
+| B21, A12–13, partial chunk, only B has output | 3 | 2 | 2 |
+| B149, A140–142, eight shared immutable prefix blocks | 11 | 11 | 19 |
+
+Counts are per layer and KV head. In the first row B reads two blocks. The
+three A queries use one other block, since A writes positions B can already
+read in its first block. The full command therefore makes five active
+query/slab calls on three staged slabs. The compact command makes three
+calls on three staged slabs. A last-layer reduction from 64 to 37 logical
+key visits coexists with the same 48 staged token slots. For the long-prefix
+case, the one-row entries reload eight shared blocks. A compact COW8 entry
+could retain those eight stagings if its kernel, mapping and cost qualify at
+width two. Cache traffic and elapsed time require independent measurements.
+
+At admission, POO binds the actual device recipes, head geometry, function
+constants, math profile and frozen read set. Ascent needs a qualification for
+the original and selected binaries. A change in Q conversion, exp versus
+exp2/score scale, SIMD-MMA behavior or split merge can invalidate it. The
+Gerbil coalescer derives the stage count by comparing both pinned page
+prefixes at equal block indices. It charges the chosen binary's service
+bound through B's publication. In the long-prefix SysML witness, a fixed
+10 ticks plus one per staging gives 29 for one-row; slack 28 declines it.
+These are illustrative bounds. A stale quote or an unavailable compact route
+returns to ordinary mixed/singleton admission at the same opportunity.
+[[file:../../dev/sysml/clause/tool-prefill-decode.sysml::calc def FlashTailBoundary][Cross-module qualification and quote]] ·
+[[file:../../dev/sysml/runtime/batch-coalescer/mixed-admission.sysml::calc def FlashMeetsBudget][Binding the cost to B's service turn]]
+
+There are two separate numerical obligations. Comparing COW8 with one-row
+requires equal gathered Q, the same physically loaded words, and a qualified
+common tile transition. Comparing either with the serial causal reference
+also requires that inactive lanes cannot change an observed word. Both
+loaders stage all 16 K/V slots even on the last partial block. The shader
+sets a masked probability to zero and feeds the loaded V into MMA. In IEEE
+FP32, zero times NaN produces NaN. The arena zeroes its initial allocation;
+slab reuse claims an existing slot, and COW copies a whole block. Initial
+zeroing alone supplies no invariant on every later padding value. Require a
+safe full-tile read lease and a padding law for the actual admitted input
+domain. The invocation must hold that grant for the same queue, slot,
+submission epoch, executable and read set. A recycled slot cannot use an
+earlier grant. A candidate can prove an invariant on the stored words or neutralize
+inactive operands before arithmetic and qualify that expression's bit
+semantics. The floating-point witness establishes the missing premise;
+device behavior for this input remains unmeasured.
+[[file:../../csrc/core/arena.c::int32_t kont_slab_alloc][Arena allocation and reuse]] ·
+[[file:../../dev/proofs/lean/FlashRowPacking.lean::theorem padding_independent][Padding independence under canonicalization]]
+
+=selected_tail= composes the regrouped split trace with the existing
+token-major causal layer proof. The original provider's reference law, the
+per-tile compiled arithmetic, the compact gathers and the remaining row
+operators are qualification premises. The finite witness crosses the split
+wrap at block 8, distinguishes stale empty scratch from observed output and
+rejects gathering A's Q or its result from the wrong ordinal. Source
+correspondence is to the inspected working Flash shader, Metal executor and PSO builder.
+[[file:../../dev/proofs/lean/FlashRowPacking.lean][Row projection, merge, composition and staging count]] ·
+[[file:../../dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt][Mixed row and scratch witnesses]]
+
+**** Finite checks and progress assumptions
+
+The Quint policy check enumerates 3,840 combinations of input capacity 0–4, sequence slots
+0–2, granted A extent 0–3, and independent subsets of admitted and timely sizes from ={1,2,3}=.
+Other checks cover phase/output capability, unavailable B and absent singleton approval. For
+each chunk size, every packed query's visible keys match serial causal attention on its branch.
+The transition check closes a 50-state reachable set (52 state-changing edges) for one B
+service opportunity, including singleton, partial and full submissions and either mailbox
+delivery order. It checks conservation of charged input positions, contiguous branch-local
+inputs, exact output ownership, and one publication of B's token after retirement.
+
+Progress uses a finite rank from device busy, through available, submitted and retired, to
+B published. At every reachable unpublished state the next B-serving transition is enabled
+and raises the rank. Independent A delivery and stuttering preserve it. If B stays ready with
+credit and a feasible singleton, device capacity eventually becomes available, submitted work
+completes successfully, and dispatch/retirement/B's mailbox receive service, B eventually
+publishes even when A's mailbox is delayed. The check covers one token opportunity. Real-time
+latency, numerical kernel equivalence and grants on the actual allocator remain implementation
+obligations. Fault injections expose B to A with a global causal mask, overspend a position, misroute A's output to B, sample on a partial
+prefill and make B wait for A's mailbox. Each fails the corresponding safety or progress check.
+[[file:../../dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt][Quint specification and finite checks]]
+
+#+begin_src sh
+quint typecheck dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
+quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
+#+end_src
+
+*** Continuous decode while a tool suffix waits
+
+The single-round rule admits a starvation cycle. Give B one ready token every round. Let a mixed
+command be unavailable, even though a standalone A input followed by B would fit B's deadline.
+Choosing B alone each time keeps A's KV end at 12 forever. The multi-round policy carries a
+bounded count of missed service opportunities for this particular suffix across batch rebuilds.
+
+| Condition at a fresh dispatch | Grant | Accounting on the original command's successful retirement |
+|-------------------------------+-------+-----------------------------------------------------------|
+| A legal, timely mixed chunk of =k>0= inputs exists | B and the largest such chunk | Count one B service, advance A by =k=, reset its skip count. |
+| Mixed misses, A is still pending, its skip count has reached =D=, and a safe standalone pair fits | One A input in this command, with capacity and time reserved for B's following decode | Advance A by one and reset its skip count. Since =D≥1=, the next serviced round includes B. |
+| Otherwise, with B ready and its singleton admitted | B alone | Count B and increment A's skip count up to =D=. Keep it saturated through an infeasible round, so the next legal opportunity can serve A. A completed suffix has zero skip count. |
+
+=runtime/batch-coalescer= owns the skip count and service epoch. =runtime/recurrent-state=
+grants the exclusive KV extent, and the registry supplies the current shape and output-mode
+approval. For a standalone A grant, check the correct partial/final kernel for *this* remaining
+suffix and the cost of *both* A and the next B through publication, against B's remaining slack
+after queued work. Preserve that reservation when admitting the next command. A mixed replacement
+for the reserved B singleton must also fit the reserved time and capacity. Missing cost evidence
+or stream/KV credit makes an offer unavailable. Credit is a scheduling priority only.
+
+This model has one device lane, one live A suffix and a B stream whose next input becomes
+ready after the preceding token is delivered. Service time counts accepted, successfully
+retired commands. A failed grant, duplicate receipt or stale epoch cannot debit the budget.
+The ledger records retired service; each actor still adopts its own receipt. A delayed A mailbox
+can temporarily make its next chunk ineligible while B continues. A partial prefill advances
+only its cursor. The last input, including a singleton at end 14, needs final logits.
+[[file:../../dev/sysml/runtime/batch-coalescer/mixed-admission.sysml][Skip counter and guarded standalone grant]] ·
+[[file:../../dev/sysml/clause/tool-prefill-decode.sysml][Multi-round handoff and retirement]]
+
+For =D=2= and a safe standalone pair every round, with mixed execution unavailable, one trace is
+=B B A / B B A / B B A=. A's committed KV end advances to 13, 14 and 15 on rounds 3, 6 and 9.
+B receives six decode services and can keep decoding after round 9. The value two illustrates
+the policy; the engine's threshold is a profile parameter.
+
+**** Mathematical service guarantees
+
+The Lean model uses LeanPoo's =ResourceContract.compose= to calculate the cost of A followed by
+B at the intermediate size produced by A. Its =fits_iff= theorem exposes the sum that the
+coalescer must be able to bound. The service transition uses =ComponentPublication.install=
+on the authoritative ledger. Epoch advancement and the library's competing-publication theorem
+give one debit per accepted round. The following results quantify over arbitrary offer streams
+and natural-number round indices. [[file:../../dev/proofs/lean/PrefillService.lean][LeanPoo model and proofs]]
+
+- =recurringB=. With =D≥1=, from any starting round the next =2n= successful rounds serve at
+  least =n= B tokens. If B keeps receiving stream credit, admitted commands keep completing,
+  retirement and mailboxes are served, and B continues to request tokens, it keeps publishing.
+- =eventuallyA=. While a finite suffix is pending, suppose a feasible mixed or standalone
+  offer recurs. Gaps may have arbitrary finite length. A's remaining input count eventually
+  reaches zero. A singleton used as the last input must have final-output approval.
+- =boundedA=. If every window of =W≥1= successful rounds while pending contains at least one
+  such offer, =N= remaining inputs finish in at most =N × (D + W)= rounds. After =D= skips
+  the counter remains saturated. Within the following =W= rounds one offer must reduce the
+  remaining work. For three inputs, =D=2= and =W=1=, the nine-round trace attains this bound.
+- =no_opportunities=. If every round has zero admitted mixed inputs and no safe standalone
+  pair, B can advance for any number of rounds with A's remaining count unchanged. A hard
+  latency budget already exhausted by B can produce exactly this case.
+
+Quint checks the concrete scheduler against both cycles and finite budgets. B's token parity
+flips on each B publication, so two B publications can close a genuine repeating cycle.
+For =D,W= from 1 through 3 and residuals 0–3, the check considers every legal offer sequence
+with at most =W−1= consecutive misses while pending. Universal backwards reachability checks
+completion within the stated bound for a three-input suffix. Every pair of edges serves B.
+A separate witness removes the opportunity guarantee. The prior single-command model covers the
+callback orders abstracted by each accepted edge. Neither scheduler model establishes GPU cost
+bounds on hardware. [[file:../../dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt][Quint cycles and bounded service]]
+
+The proofs use LeanPoo and its Lean 4.34.0 toolchain.
+
+#+begin_src sh
+just verify-lean-poo-service "$LEAN_POO_DIR"
+quint typecheck dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
+quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
+#+end_src
+
+**** Deriving W from a KV reservation and a B deadline
+
+For this dense paged-KV profile, Gerbil can promise a window when it can hold the pages and
+budget a unit of A work through B's next publication. The proof covers A's three inputs and
+the B writes that can occur before they finish. B may keep decoding afterwards under its own
+admission policy. A count of prior skips alone gives the allocator no such guarantee.
+
+At suffix admission the registry selects a path that handles both partial and final A inputs
+on this target. The mixed path handles one A input with one B decode. The sequential path
+handles one A input followed by an already reserved B decode. Use the following bounds in one
+time unit over all context sizes reachable during the reservation.
+
+| Quantity | Owner and meaning |
+|----------+-------------------|
+| =T= and =Q= | The branch owner supplies B's inter-token budget. The coalescer bounds elapsed time, queueing and other overhead at a fresh admission by =Q=. Include dispatch, retirement and B delivery once in the accounting. |
+| =C=, =E= and =Bmax= | The substrate supplies an upper bound =C= on the selected path with an ordinary B write, plus at most =E= for opening B's next page. =Bmax= covers B alone even at a page opening. The registry admits the matching model, shape, precision and output mode. |
+| KV pages | Recurrent-state protects both base mappings, all other retained/pinned pages and the peak extra pages for COW or live old versions. The coalescer preserves the reserved command slots, workspace and roots until their tickets retire. |
+
+The sequential cost is A's cost plus B's cost evaluated at A's resulting size. LeanPoo's
+=ResourceContract.compose= supplies that bound. If measured execution satisfies the declared
+size and cost contracts, =sequentialDelivery= proves that the reserved pair publishes B within
+the same deadline. After A alone retires, the following B consumes that reservation. Its time
+budget starts again only when B publishes.
+
+First require =Q + Bmax ≤ T= and =Q + C ≤ T=. With page width at least two and an exclusive
+writable B tail (or its reserved replacement), a B-only service at a page opening advances
+one position into the page. The following B write is ordinary. This is the physical reason
+for the window in the table. Each value is a sufficient upper bound in successful service rounds.
+
+| Certified path | Even the page opening fits, =Q + C + E ≤ T= | Only an ordinary B write is guaranteed to fit |
+|----------------+----------------------------------------------+-----------------------------------------------|
+| Mixed A and B | =W = 1=. Each round starts with a fresh B budget. | =W = 2=. One B-only opening can precede the offer. |
+| A followed by reserved B | =W = 2=. One round can owe B from a previous A grant. | =W = 3=. Repay B, then at most one fresh B page opening can precede the offer. |
+
+Then compute =H = N × (D + W)= for =N= pending A inputs. With =A0= and =B0= the already
+materialized lengths and =P= the page width, the physical reservation in slabs is
+
+#+begin_example
+otherMax + cowMax + ceil((A0 + N) / P) + ceil((B0 + H + 1) / P) ≤ arenaPages
+#+end_example
+
+There are at most =H= B writes in =H= service rounds. The extra position protects the following
+B if the last grant was A alone. Count old/shared slabs once and include all simultaneous
+copies in the peak. Disjoint base maps give a conservative count. Gerbil must ring-fence this
+capacity and limit interfering work through the horizon. Existing A outputs must be adopted
+in time for the next writable grant. An unbounded actor delivery delay breaks this premise.
+The cost bound must also cover context growth through this same horizon. A shape miss or
+backend/profile change requires a new admission.
+[[file:../../dev/sysml/runtime/recurrent-state/service-reserve.sysml][Page accounting]] ·
+[[file:../../dev/sysml/clause/resource-service-window.sysml][Window and per-round quotes]]
+
+For the worked trace take =A0=12=, =B0=21=, =N=3=, =P=8= and =D=2=. Suppose =Q=1=,
+=Bmax=6=, =C=8=, =E=2= and =T=10= in illustrative ticks. The mixed path costs at most 9
+on ordinary positions and 11 at an opening. This gives =W=2= and a conservative horizon of
+12 rounds. With two other pages and one extra COW page the reservation is =2+1+2+5=10=
+slabs. In the constant-cost model B starts at positions 21, 22 and 23, so A actually
+finishes in three mixed submissions. Starting B at 23 instead gives mixed, B alone at 24,
+then mixed at 25 and 26. =threeInputsFinish= checks the twelve-round guarantee without
+assuming a recurring offer. The proof uses this finite reservation only.
+[[file:../../dev/proofs/lean/PrefillService.lean][ResourceAdmission.derivedWindow, completionFromResources and threeInputsFinish]]
+
+Under the sequential path with ordinary costs 3 for A and 5 for B, A runs alone just before
+B's position 23. The next dispatch repays B at 23. The following dispatch opens B's page at
+24. Position 25 supplies the next A offer. This checked trace has two consecutive misses.
+
+***** Minimum reservation with B's next write at 21
+
+For this three-input suffix, reserve *8 total arena pages* if the registry selects the
+mixed path. Reserve *9 total pages* if it selects the sequential path, or if the same
+capacity promise must cover either selection. A successful mixed trace at nine pages
+establishes existence. The capacity promise quantifies over every allowed sequence of
+readings for the selected path, including simultaneous peak occupancy.
+
+Position 21 is the zero-based index of B's next write. Its third page covers 16–23.
+A starts with length 12 and ends at 15, within its existing two pages. The example has
+disjoint base mappings, up to two other occupied pages and one additional live COW page.
+When these peaks coincide, eight pages can already be occupied on entry. If the greatest
+B position written or promised before A finishes is =j=, recurrent-state charges
+=2 + 1 + 2 + ceil((j+1)/8)= pages at peak. A final mixed grant writes B in that round.
+A final standalone grant must leave room for the B it owes.
+
+| Path fixed at admission | Successful dispatches through A's third input | Last B position charged | Minimum total |
+|-------------------------+-------------------------------------------------+-------------------------+---------------|
+| Mixed | A+B21, A+B22, A+B23 | 23 written | 8 |
+| Sequential | B21, B22, A, B23, B24, A, B25, B26, A | 27 reserved for the next dispatch | 9 |
+
+Gerbil's coalescer takes each timely mixed offer. All three ordinary writes fit even with
+one tick queued. On the sequential path the skip limit is two. After serving A and repaying
+B23, the skip count is one when B24 opens the fourth page. With zero ticks queued the pair
+would fit the deadline of ten. With one tick queued it would cost eleven. Both cases dispatch
+B24 because the next standalone A grant is not due yet. The skip count then reaches two,
+and the next ordinary pair fits. Neither path reaches the fifth B page at position 32.
+The original 12-round mixed bound charges through position 33 and remains a sufficient
+ten-page reservation when using that horizon.
+
+The lower bounds use one permitted occupancy pattern. Seven pages cannot cover the entry
+with all three non-base pages live. With eight pages, the sequential path can retire its
+first four commands. At that point two A inputs remain, B must write position 24 and
+the retained pages can all still be occupied. The ninth page is required by that next
+write. Waiting for a release has no bounded guarantee under this profile. Relative to the
+eight pages already live in that case, mixed needs zero additional pages and sequential
+needs one.
+
+LeanPoo checks each possible next reading at each reachable ledger, then proves by
+induction that an arbitrary sequence follows the stated cursor through completion. Other
+occupancy ranges from 0 to 2, while COW pages, size and queued ticks each range from 0 to 1
+independently per round. The target stays legal, B stays ready, and the clock counts successful
+retirements. The registry fixes the path, the actor starts with zero skips and a fresh B
+deadline, and the coalescer follows the grants above. Changing the path mid-suffix or
+allowing the actor to defer a timely mixed grant changes the set of schedules. Capacity
+after the last written or owed B token belongs to B's next admission.
+[[file:../../dev/proofs/lean/PrefillService.lean][CursorReserve.guarantee_iff, eitherPath_iff and sequentialOpening]] ·
+[[file:../../dev/sysml/clause/resource-service-window.sysml][ThreeInputsFromCursor21 and its queue projections]]
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'ResourceServiceWindow::ThreeInputsFromCursor21()' project.sysml dev/sysml
+#+end_src
+
+***** Minimum reservation at every B page offset
+
+Let =b= be B's next zero-based write position. Keep the same three A inputs, page width
+eight, skip limit two, cost bounds and fixed path. At their simultaneous peak, A's mapping,
+other occupancy and COW account for five pages. The exact total capacity is
+
+#+begin_example
+mixed       5 + ceil((b + 3) / 8)
+sequential  5 + ceil((b + 7) / 8)
+#+end_example
+
+| Offset of next write | B start in page 16–23 | Mixed total pages | Sequential total pages |
+|----------------------+-----------------------+-------------------+------------------------|
+|                    0 |                    16 |                 8 |                      8 |
+|                    1 |                    17 |                 8 |                      8 |
+|                    2 |                    18 |                 8 |                      9 |
+|                    3 |                    19 |                 8 |                      9 |
+|                    4 |                    20 |                 8 |                      9 |
+|                    5 |                    21 |                 8 |                      9 |
+|                    6 |                    22 |                 9 |                      9 |
+|                    7 |                    23 |                 9 |                      9 |
+
+Every additional full page before the starting cursor adds one page to both totals.
+At offset zero, the first write opens the page that contains =b=. The counts include that
+page. A registry promise covering either fixed path uses the sequential column.
+
+At =b = 23=, mixed serves A+B23 first. With zero ticks queued at the opening, A+B24
+costs ten ticks and A+B25 finishes the suffix in round three. With one tick queued, the
+mixed offer costs eleven against a deadline of ten. B24 runs alone, then A+B25 and A+B26
+finish in round four. Both traces need the fourth B page at position 24. With all eight
+previous pages occupied, one fewer page already blocks that second write. Sequential
+serves B23 and B24 before A's first turn. It completes A in round nine and still owes
+B29, on that same fourth page.
+
+For the lower bound, take a legal trace with peak occupancy and zero queued ticks at
+every opening. Three mixed grants use B through =b + 2=. On the sequential path each
+standalone A grant follows two B services. The third A grant reserves =b + 6= after six
+B writes. These endpoints force the two page counts above. For sufficiency, LeanPoo checks
+each reachable ledger with either queue reading and either permitted size at every round.
+An opening can delay an A grant enough to advance B farther within its final page. The
+proof checks available space before every grant, including that last reserved B write,
+and proves completion within four mixed or ten sequential retirements. Translation by a
+whole page preserves opening decisions and adds exactly one occupied B page. The resulting
+equivalence quantifies over arbitrary starting cursors, capacities and independent legal
+readings. SysML evaluates the formula and both constant-queue projections for all eight
+rows. [[file:../../dev/proofs/lean/PrefillService.lean][CursorReserve.guaranteeAt_iff, minimumByOffset and cursor23Opening]] ·
+[[file:../../dev/sysml/clause/resource-service-window.sysml][ThreeInputMinimum and ThreeInputsAllPageOffsets]]
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'ResourceServiceWindow::ThreeInputsAllPageOffsets()' project.sysml dev/sysml
+#+end_src
+
+***** Exact admission for arbitrary suffix lengths
+
+The goal is to decide at admission how many total pages guarantee completion for every
+legal schedule, and how many successful retirements A may have to wait. The acceptance
+criteria are a sufficient capacity for arbitrary length and starting phase, a legal
+schedule requiring that capacity, and a trace crossing consecutive page openings that
+distinguishes repeated delay from a change of phase. The three-input table above is a
+specialization of the same theorem.
+
+Let =N > 0= be A's suffix length and =b= B's next write position. Retain the width-eight
+disjoint dense mappings, A's starting length of twelve, two other retained pages and one
+extra COW page at peak. The registry fixes the path for the suffix. The substrate's
+ordinary bound of eight ticks must cover each reachable A and B context, including A's
+page growth and its final output. An opening on B costs up to two additional ticks. The
+fresh queue can vary independently between zero and one against the ten-tick deadline.
+The coalescer still serves B continuously with skip limit two.
+
+| Fixed path | Minimum total arena pages for every legal schedule | Worst retirements through the last A grant |
+|------------+-----------------------------------------------------+--------------------------------------------|
+| Mixed | =3 + ceil((12+N)/8) + ceil((b+N+d)/8)= | =N+d= |
+| Sequential | =3 + ceil((12+N)/8) + ceil((b+2N+1)/8)= | =3N+e= |
+
+For mixed, let =h = (8 − (b mod 8)) mod 8= count the ordinary positions before the
+next opening. The number of extra rounds in the worst case is
+=d = ceil(max(0,N−h)/7)=. At each busy opening B runs alone, then the page has seven
+ordinary positions for mixed grants. A long suffix can therefore pay several extra
+rounds and cross into a page that a zero-queue trace would never need.
+
+For sequential, =e= is one if the progression =b+2, b+4, …, b+2N= contains a multiple
+of eight, and zero otherwise. Each A grant follows two B services. A missed eligible
+opening shifts that grant forward one position. Subsequent candidates advance by two
+from an odd position, so no later opening can delay A again. The last promised B write
+in the worst case is at =b+2N+e=. When the displacement is one, =b+2N= is even and the
+next position belongs to the same page. The round count includes the final A retirement.
+The page count also covers the B command owed after it.
+
+The recurrent-state owner reserves A through length =12+N=. Its growth over the two
+existing A pages is =ceil((12+N)/8) − 2=. The formula counts all simultaneous base,
+other and COW pages once. With an empty suffix the actor issues no command and needs
+no suffix reservation. Existing cache ownership continues independently.
+
+For the upper bound Lean tracks the latest possible B position at the last A grant.
+At each funded retirement it can only stay fixed or decrease. Every legal reading
+therefore keeps the current write within the reserved pages. The service clock proves
+that A actually finishes. For necessity, keep all three other/COW pages live and
+queue one tick at every opening. That allowed schedule preserves the latest position
+at every step, reaches the worst retirement count, and requires the full predicted
+capacity at the last written or owed B position. This argument includes readings that
+change on every dispatch in the universal direction.
+
+With B starting at 22 and ten A inputs, A grows from two pages to three. In mixed service the busy
+openings at 24 and 32 each displace one A grant. In sequential service the missed grant at
+24 moves to 25. The later openings at 32 and 40 occur during B service with no A grant due.
+
+| Path | Queue ticks at openings | Last B written or owed | A completion round | Peak total pages |
+|------+-------------------------+------------------------+--------------------+------------------|
+| Mixed | 0 | 31 written | 10 | 10 |
+| Mixed | 1 | 33 written | 12 | 11 |
+| Sequential | 0 | 42 owed | 30 | 12 |
+| Sequential | 1 | 43 owed | 31 | 12 |
+
+Lean's =Suffix.capacity_iff=, =completesBy= and =busyAttainsHorizon= establish necessity,
+bounded completion and attainability for the actual quote and retirement rules.
+=threeInputSpecialization= checks the previous capacity formula for every cursor.
+SysML's =MinimumSuffixPages= uses the same worst grant recurrence and delegates slab
+accounting to recurrent-state. The two concrete queue projections replay the existing
+coalescer decisions under the same cost profile.
+[[file:../../dev/proofs/lean/PrefillService.lean][LeanPoo suffix theorems]] ·
+[[file:../../dev/sysml/clause/resource-service-window.sysml][Exact admission and two-opening replay]] ·
+[[file:../../dev/sysml/runtime/recurrent-state/service-reserve.sysml][KV page accounting]]
+
+#+begin_src sh
+just verify-lean-poo-service "$LEAN_POO_DIR"
+sysml -strict -no-record-cache -validate -calc 'ResourceServiceWindow::TenInputsAcrossOpenings()' project.sysml dev/sysml
+#+end_src
+
+***** When admission cannot promise a window
+
+At =T=7= in the same cost model B alone still fits.
+Even an ordinary unit of A work exceeds the available certified budget. If this is the only
+A-capable path, indefinitely many successful B rounds give no A offer. The =excluded= theorem
+also covers missing physical pages or invalid target approval, including different reasons
+on different rounds. Separate sightings of free pages and spare time establish a window only
+if they coincide in a valid admission. In particular, counting allocator free pages at tool
+return, average token latency, or an unknown fence release time cannot supply this certificate.
+
+Failure of the conservative horizon check calls for a tighter bound, such as the
+cursor calculation above, or a separately admitted path. Permanent physical impossibility
+would require a capacity shortfall or a *lower* cost
+bound ruling out every legal path. Continuous B service on a finite dense arena also requires
+its own context limit or replenishment beyond this suffix.
+
+** What changes the amount of work
+
+For plain streaming decode, the proposal groups the numerical operations within each forward
+pass and rows across branches. Each next token still depends on the previous target result. For
+prefill, a grant may cover a chunk of already known inputs. For speculative verification, a
+grant covers the pending token and one admitted draft block. A short grant falls back to
+ordinary target decoding. An unknown mask or unsupported optimized lowering returns to the exact
+reference path, provided the requested model and semantics are supported. The same rules apply
+to a part identifier, a JSON field or prose.
+
+On the edit-00 illustration with both engines hitting the prefix, the two target verification
+windows still run. In the second window, if all four physical pages and the published row
+binding survive, the actor can reuse its handle without allocating a new slab or refilling the
+page-ID table. The new command still pins the root and supplies current inputs. FlashInfer's
+per-step work plan may also need rebuilding. A baseline already performing these operations at
+the same frequency yields zero savings on those counters.
+[[file:code-edit-two-rounds.org][Illustrative offsets 6 → 13 → 9 → 13 and baseline accounting]]
+
+** First implementation boundary and evidence
+
+The first implementation slice is ordinary greedy prefill/decode over the published modules,
+with two programs, one device and one in-flight wait per branch. Reuse the existing scalar path
+to compare token IDs, per-program effect order and branch-visible state. Keep the per-branch RNG
+stream and grammar transition in the equivalence contract for subsequent sampling and
+constrained-output support. Admission under pressure must bound both retained bytes and queue
+wait.
+
+For a later matched comparison, hold weights, tokenizer, precision, adapter, backend/device,
+prefix hits, batching limits, stopping and streaming policy fixed. Compare the same scheduled
+input rows with the resident handoff enabled and disabled first. Then compare supported
+equivalent paths in vLLM and SGLang on shared hardware. Record target input positions and calls
+separately from native submits, Scheme wakeups, command pins, page-ID writes and bytes
+allocated. Record first-token latency, inter-token latency and per-program completion tails at
+the same offered load. If target work and host counts already match, this design has established
+an interface but no measured speed advantage.
+
+Three finite calculations exercise co-admission as one program parks, capacity and effect
+boundaries with scalar fallback, and delivery from a shared command after one branch is
+replaced. The last case checks that the live peer can still adopt its original result once.
+These are model evaluations. Runtime scheduling, allocation cost and device execution need
+separate evidence. [[file:../../dev/sysml/clause/program-batch.sysml][Executable SysML cases]]
+
+Two additional calculations check the tool suffix and reordered output bindings, plus selection,
+residency and admission misses. [[file:../../dev/sysml/clause/tool-reentry.sysml][Tool re-entry cases]]
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate \
+  -calc 'ProgramBatchExecution::TwoProgramsThenOneWaits()' \
+  -calc 'ProgramBatchExecution::StopAtProgramBoundary()' \
+  -calc 'ProgramBatchExecution::ReturnOnlyToCurrentWait()' \
+  -calc 'ToolReentry::ResumeAndChangeRowOrder()' \
+  -calc 'ToolReentry::ReentryMisses()' \
+  -calc 'ToolPrefillDecode::ThreePlusOne()' \
+  -calc 'ToolPrefillDecode::CarryPrefillCredit()' \
+  -calc 'ResourceServiceWindow::ThreeInputsWithTenPages()' project.sysml dev/sysml
+#+end_src

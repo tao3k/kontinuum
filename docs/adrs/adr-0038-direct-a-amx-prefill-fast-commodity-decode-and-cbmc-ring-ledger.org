@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0038 — Direct-A =64x64= (=BK=64=) Zero-Copy AMX Prefill, Barrier-Halved =8x32= Fusion, Dual-Regime =FastCommodity= Zero-SRAM =B=1= Decode & CBMC/PBT Coverage for Lock-Free SPSC Ring & Epoch Ledger
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0038 — Direct-A =64x64= (=BK=64=) Zero-Copy AMX Prefill, Barrier-Halved =8x32= Fusion, Dual-Regime =FastCommodity= Zero-SRAM =B=1= Decode & CBMC/PBT Coverage for Lock-Free SPSC Ring & Epoch Ledger :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0038
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted and Implemented (2026-12-02).
+
+** Context
+
+Empirical profiling of real =Qwen2.5-3B-Instruct= (=BF16=, 36 layers, 6.17 GB) on
+Apple M2 Pro Metal across =B = 1..128= exposed three concrete systems gaps plus
+two remaining C11 formal verification gaps flagged in ADR-0037:
+
+1. *Prefill Occupancy Bottleneck in Extended =64x64= AMX*:
+   =kont_msl_ext_gemm_64x64_body= allocated =sA[64][36] + sW[64][36] = 18,432 B=
+   of threadgroup SRAM (> 16 KiB -> 1 TG/core on M2 Pro) and split its 256
+   threads across =A= and =W= with =BK=32= (64B half cache lines for BF16).
+2. *Unnecessary Cross-Simdgroup Barriers in =8x32= Fused =Gate+Up+SwiGLU=*:
+   In =kont_msl_ext_fused_swiglu_8x32_body=, each simdgroup =sg= exclusively
+   loads and reads its own disjoint 8 rows =sW[sg*8 .. sg*8+7]= while =sA= is
+   read-only across Pass 1 -> Pass 2, yet Pass 2 paid two full
+   =threadgroup_barrier= stalls.
+3. *Single-Token =FastCommodity= Bandwidth Headroom*:
+   Under =Audit0ULP= (=deterministic_gemm == 1=), the =8x32= AMX tile is
+   mandatory to guarantee literal =memcmp == 0= across =B = 1..2048=. Under
+   =FastCommodity= (=deterministic_gemm == 0=) at =B = 1=, eliminating TG SRAM
+   staging entirely via an ultra-lean ~16-register 128-bit =uint4= direct-register
+   GEMV / Fused SwiGLU / Fused Multi-Proj achieves ~160 GB/s on standalone
+   layers and cuts real 36L =Qwen2.5-3B-BF16= =B=1= decode latency while keeping
+   =Audit0ULP= fail-closed unreachable (=AuditNonDowngrade=).
+4. *Closing C11 Formal Assurance Gaps (CBMC + Official =:clan/poo/testing= PBT)*:
+   Extending CBMC bit-accurate C11 & weak-memory =--mm pso= verification to the
+   lock-free SPSC command ring (=kont_ring_t= in =csrc/core/arena.c=) and the
+   crash-safe monotonic coordinator epoch ledger (=csrc/core/epoch_ledger.c=),
+   paired with official =:clan/poo/testing/property/model= stateful PBT verifying
+   Scheme =Kernel.ring-buffer= == live C11 =kont_ring_t= parity.
+
+** Decision
+
+1. *Direct-A Zero-Copy =64x64= (=BK=64=, =16,384 B <= 16 KiB=) 0-ULP AMX Prefill
+   (=csrc/backends/metal/shaders_quant_ext.h=, =metal_quant_dispatch.m=)*:
+   - Eliminates =sA= staging completely; loads =A= directly via
+     =simdgroup_load(a0, A + ...)= while all 256 threads cooperatively fill
+     =sW[64][64]= (full 128B BF16 cache lines, 2x fewer barriers, 2 TGs/core).
+   - Dispatched automatically across all 6 frontier dtypes (=BF16=, =2D-FP8=,
+     =Q8_0=, =Q4_K_M=, =Q6_K=, =MXFP4=) whenever
+     =(B & 63) == 0 && (N & 63) == 0 && (K & 63) == 0=, preserving literal
+     =0-ULP (memcmp == 0)= against =8x32= and =64x64= (Lean Thm 168).
+
+2. *Barrier-Halved =8x32= Fused =Gate+Up+SwiGLU= & Vectorized Output Stores
+   (=csrc/backends/metal/shaders_fused_ext.h=, =shaders_quant_ext.h=)*:
+   - Replaces Pass-2 cross-simdgroup =threadgroup_barrier=s with per-simdgroup
+     =simdgroup_barrier(mem_flags::mem_threadgroup)= (soundness proven by
+     disjoint row intervals =[sg*8, sg*8+8)=, Lean Thm 169) and vectorizes
+     aligned =8x32= output stores with =float2=, keeping =memcmp == 0=.
+
+3. *Dual-Regime =FastCommodity= Zero-SRAM =B == 1= Direct-Register Decode
+   (=csrc/backends/metal/shaders_decode_fast.h=, =metal_frontier_fusion.m=,
+   =metal_exec.m=)*:
+   - Ultra-lean 8-threads/row, 4-rows/simdgroup, =0 B= TG SRAM, ~16-register
+     direct-register =GEMV=, fused =Gate+Up+SwiGLU=, and fused =Multi-Proj=
+     across all 6 frontier dtypes (+ specialized 128B-line =uint4= BF16 paths).
+   - Strictly gated on =!deterministic_gemm && B == 1 && (K % 16 == 0)=:
+     =Audit0ULP= (=deterministic_gemm == 1=) and =B >= 2= unconditionally stay
+     on 0-ULP AMX (=AuditNonDowngrade=, Lean Thm 170).
+   - Empirical A/B calibration explicitly rejected register-heavy =B=1..4= GEMV
+     and =16x32= SwiGLU where hardware showed regressions against =8x32=/=16x64=
+     AMX, shipping ONLY hardware-proven winners.
+
+4. *Four-Pillar Formal Verification Expansion*:
+   - *CBMC 6.11.0 (auto-discovered, 5 harnesses / 16 negative mutants)*:
+     - =dev/proofs/cbmc/spsc-ring-pso/harness.c= (=--mm pso=, explicit scalar
+       slot symbols proving CBMC catches =MUTANT_RELAXED_HEAD_STORE=,
+       =MUTANT_OFF_BY_ONE_FULL=, and =MUTANT_SKIP_EPOCH_INC= with =rc=10=).
+     - =dev/proofs/cbmc/epoch-ledger-c11/harness.c= (24-byte ="KONTEP01"=
+       codec, bit-flip rejection =-1=, strict monotonicity =-2=, crash-atomic
+       rename + 3 negative mutants).
+   - *Official =:clan/poo/testing/property/model= Stateful PBT*:
+     =t/yanxu/Kernel/ring-buffer/ring-buffer-test.ss= verifies 120 stateful
+     traces x 25 ops (60 Scheme + 60 live C11 =kont_ring_t= FFI = 3,000 ops)
+     proving wrap-around backpressure, FIFO checksum parity, and epoch fence.
+   - *Lean 4 (Theorems 168--171)* (=DirectAPrefillAndRingLedgerSafety.lean=) &
+     *Quint Spec #46* (=direct-a-and-fast-decode-ring=, 5 adversarial mutants).
+
+** Consequences
+
+- Zero edits to =server/=, =bin/=, =dev/just/proofs.just=, or
+  =.github/workflows/ci-portable-posix.yml=.
+- Real M2 Pro =Qwen2.5-3B-Instruct (BF16, 36L, 6.17 GB)= verified:
+  - =Audit0ULP= (=B=1/4/8=): bit-exact =fnv64 = 0x4a7cfa0de6ddaa16= (=0.00e+00=);
+    =B=64= prefill =158.43 ms= (=404.0 tok/s=), standalone =64x64_dirA= +12%
+    over =64x64= at =B=128= (=2.113 vs 2.368 ms=, =memcmp == 0=).
+  - =FastCommodity= (=B=1=): =47.25 ms= best / =47.83 ms= avg (=21.2 tok/s=,
+    =1.07x= best / =1.30x= avg vs =Audit0ULP=, =1.14x--1.16x= vs pre-ADR-0037),
+    exact =top1=103= greedy match; =B=4= stays on 0-ULP AMX (=0.00e+00=).

@@ -12,11 +12,12 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORT = ROOT / "dev/architecture/engine-optimization-results.org"
+REPORT = ROOT / "docs/architecture/engine-optimization-results.org"
 ADR = re.compile(r"adr-\d{4}-.+\.org")
 LINK = re.compile(r"\[\[([^\]]+)\]\[([^\]]+)\]\]")
 BLOB = "https://github.com/tao3k/kontinuum/blob/"
-AREAS = ("dev/architecture", "dev/proofs", "dev/sysml", "docs", "project.sysml", "justfile")
+AREAS = ("docs", "dev/proofs", "dev/sysml", "project.sysml", "justfile")
+PINNED_AREAS = ("dev/architecture", "dev/proofs", "dev/sysml", "docs", "project.sysml", "justfile")
 SOURCE_BRANCH = "feat/inward-convergence-v2"
 ARTIFACTS = ROOT / "dev/evidence/artifacts"
 
@@ -51,7 +52,7 @@ def pinned_files(revision):
     paths = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", revision], cwd=ROOT)
     other_org = [s for s in paths.decode().split("\0") if design(s) and not s.startswith(
         ("dev/architecture/", "dev/proofs/", "docs/"))]
-    archive = subprocess.check_output(["git", "archive", revision, "--", *AREAS, *other_org], cwd=ROOT)
+    archive = subprocess.check_output(["git", "archive", revision, "--", *PINNED_AREAS, *other_org], cwd=ROOT)
     with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
         return {m.name: tree.extractfile(m).read() for m in tree if m.isfile()}
 

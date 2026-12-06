@@ -1,0 +1,146 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0026 — Zero-Recompute Speculative Hybrid DeltaNet SSM Step-Ring, HuggingFace Safetensors Hybrid Adaptation & NVIDIA CUDA Hybrid SSM Full-Engine Convergence
+#+DATE: 2026-12-02
+#+STATUS: Accepted & Implemented (All 7 Acceptance Gates Verified)
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0026 — Zero-Recompute Speculative Hybrid DeltaNet SSM Step-Ring, HuggingFace Safetensors Hybrid Adaptation & NVIDIA CUDA Hybrid SSM Full-Engine Convergence :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0026
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** 1. Context & Fundamental Codebase Audit
+
+A fundamental architectural audit of Kontinuum (immediately following
+[[file:adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]
+and
+[[file:adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR-0025]])
+exposed one latent soundness defect and two cross-ecosystem convergence gaps in
+the =KONT_STATE_SSM_SNAPSHOT = 2= substrate:
+
+1. *Latent Mid-Block Speculative Corruption on Hybrid Gated DeltaNet SSM*:
+   - Across =csrc/core/speculative.c= (=kont_engine_spec_verify_step= &
+     =kont_engine_spec_tree_verify_step=) and =csrc/core/spec_batch.c=
+     (=spec_batch_verify_core=, called directly by live =server/spec-batch.ss=),
+     speculative verification executes =1 + w= tokens on a COW =scratch= fork
+     and commits =keep_blks = (cur_pos + accepted + tpb - 1) / tpb=.
+   - For =KONT_STATE_PAGED_KV= and =KONT_STATE_MLA_LATENT=, each position writes
+     to its own disjoint slot =pos % tpb= inside a slab, so rejected draft slots
+     remain harmless dead tail entries.
+   - For =KONT_STATE_SSM_SNAPSHOT=, each slab stores ONE mutable recurrent
+     snapshot =(conv_state, S_matrix)= per SSM layer. Advancing a causal chain
+     across =cur_pos .. cur_pos + w= overwrites =scratch->block_ids[tail_blk]=
+     with the state at =cur_pos + w=. Whenever ANY draft is rejected
+     (=accepted < 1 + w=), adopting =scratch->block_ids[win_blk]= silently
+     commits the *polluted* recurrent state from rejected draft tokens!
+   - Disabling speculation on SSM models would be a shallow stopgap patch that
+     forfeits 2x--4x structured-output speculative speedup. The principled native
+     solution is an *In-Wave Step-Snapshot Ring* (=kont_spec_ssm_ring_t=) that
+     captures step-indexed =(conv, S)= directly from registers during the single
+     verify forward pass, enabling *O(1) exact partial-accept commit with ZERO
+     extra forward pass* and *literal =memcmp == 0= (=w=W == w=0=)* parity across
+     single-request, multi-branch COW tree, and coalesced multi-request Byte-DFA
+     + SplitMix64 speculative waves!
+2. *Missing HuggingFace =safetensors= Adaptation for Hybrid Gated DeltaNet SSM*:
+   - ADR-0024 brought full 8-dtype HuggingFace =safetensors= parity to MLA/DSA/MoE
+     (=csrc/formats/safetensors_mla_moe.c=), leaving =KONT_STATE_SSM_SNAPSHOT=
+     supported only in GGUF v3.
+   - Adding =csrc/formats/safetensors_hybrid_ssm.c= parses orthogonal
+     =config.json= capability descriptors (=layer_types= array of
+     ="linear_attention"=/="full_attention"= or ="ssm"=/="attention"=,
+     =linear_num_value_heads=, =linear_key_head_dim=, =linear_value_head_dim=,
+     =linear_conv_kernel_dim=), supports both fused =in_proj_qkv= and split
+     =in_proj_{q,k,v}= plus 3D stacked or per-expert MoE across all 8 weight
+     dtypes with *Safetensors == GGUF =memcmp == 0=* equivalence on CPU & Metal.
+3. *Missing NVIDIA CUDA Full-Engine Execution for Hybrid Gated DeltaNet SSM*:
+   - =csrc/backends/cuda/cuda_exec.cuh= currently handles =KONT_STATE_PAGED_KV=
+     and =KONT_STATE_MLA_LATENT= only; dispatching a =KONT_STATE_SSM_SNAPSHOT=
+     model on CUDA lacked causal-chain DeltaNet kernels and slab-offset GQA
+     dispatch.
+   - Adding modular =csrc/backends/cuda/cuda_hybrid_ssm.cuh= completes the full
+     =3 State Kinds x 2 Formats x 3 GPU/SIMD Backends x 8 Weight Dtypes=
+     orthogonal matrix with unified =spec_ssm_ring= capture and C++17 CI E2E
+     =CUDA == CPU= verification.
+
+** 2. Adversarial Self-Reflection (Falsification Before Implementation)
+
+| Adversarial Attack | Why Naive Designs Fail | Architectural Resolution in ADR-0026 |
+|--------------------+------------------------+--------------------------------------|
+| *B1: Cross-block partial rejection (=cur_pos=14, tpb=16, w=4, a=1..5=)* | When a speculative chain spans =blk 0= (=14, 15=) and =blk 1= (=16, 17, 18=), rejecting =draft[0]= (=a=1=) leaves =blk 0= overwritten by =pos=15= (the block-boundary flush!), while rejecting =draft[2]= (=a=3=) leaves =blk 1= overwritten by =pos=18=. | Invariant (Lean Thm 120): for EVERY =a in [1 .. 1+w]=, let =win_pos = cur_pos + a - 1= and =win_blk = win_pos / tpb = keep_blks - 1=. Blocks =0 .. win_blk - 1= are finalized at boundaries =< win_pos= and never mutated afterward; restoring ONLY the SSM regions of =win_blk= from =ring[row_off + a - 1]= yields bit-exact equality with serial =B=1= across ALL =a in [1..1+w]=! |
+| *B2: Restoring =ring[win_row]= into a shared COW slab corrupts siblings* | If a caller passes a fork whose =win_blk= still has =refcount > 1=, writing =ring[win_row]= in-place corrupts the parent or sibling sequence. | =kont_hybrid_ssm_commit_spec_row= enforces defense-in-depth =kont_seq_ensure_writable_block(seq, win_blk)= BEFORE copying SSM layer regions, preserving parent/sibling immutability unconditionally (Quint #34 =invSpecRingCowPreservesParent=). |
+| *B3: Multi-branch COW tree 0-match fallback (=win == -1=)* | In =kont_engine_spec_tree_verify_step=, when NO branch matches =y_0=, =commit_src = forks[0]= already advanced =1 + eff_lens[0]= steps; naive =keep_blks= commits =eff_lens[0]= rejected tokens into SSM state! | Pass exact =win_row = (win >= 0) ? (root_rows[win] + accepted - 1) : root_rows[0]= to =kont_hybrid_ssm_commit_spec_row=, restoring branch 0's exact root-step (=pos = cur_pos=) state on 0-match (Lean Thm 121). |
+| *B4: Memory bloat on non-SSM models or normal prefill/decode* | Pre-allocating step snapshot buffers unconditionally wastes tens of MB on GQA/MLA models or non-speculative waves. | Lazy allocation on =kont_batch_ctx_t=: *0 bytes* for =PAGED_KV= / =MLA_LATENT= and *0 bytes* until a speculative verify wave runs on =SSM_SNAPSHOT=. Zero-copy unified-memory =MTLBuffer= wrapping on Apple Silicon Metal eliminates extra GPU blits (Lean Thm 122). |
+| *B5: Preserving GQA KV slots inside =win_blk= when restoring SSM regions* | Overwriting the entire slab =win_blk= from a snapshot would clobber GQA KV slots if the ring did not store GQA KV or if misaligned offsets overlapped. | =ring= stores ONLY the SSM layer slices (=sum_{l: layer_kinds[l] == S} layer_slab_bytes[l]=); =kont_hybrid_ssm_commit_spec_row= copies ONLY =layer_kinds[l] == S= regions at =[layer_slab_offsets[l], +layer_slab_bytes[l])=, leaving every =layer_kinds[l] == A= GQA KV slot in =win_blk= untouched! |
+| *B6: Safetensors fused =in_proj_qkv= vs split =in_proj_{q,k,v}= & per-expert MoE* | Real HuggingFace Hybrid DeltaNet checkpoints may export either fused QKV or split Q/K/V linear projections and either 3D stacked or per-expert MoE weights. | =safetensors_hybrid_ssm.c= supports both fused and split QKV projections (packing split Q/K/V row-contiguously into canonical =[2*D_k + D_v, H]=), both 3D stacked and per-expert MoE, and exact canonical 8-dtype packing verified by =Safetensors == GGUF memcmp == 0= (Lean Thm 123). |
+| *B7: CUDA Hybrid SSM slab offset & speculative capture drift vs CPU* | Naive CUDA GQA dispatch assumes uniform =layer * layer_bytes= slab stride, which fails on heterogeneous hybrid slabs; missing =spec_ssm_ring= capture breaks CUDA speculative SSM verification. | =cuda_hybrid_ssm.cuh= passes =slab_mem + m->layer_slab_offsets[l]= with =layer = 0= to reuse =cuda_exec.cuh= GQA kernels with zero duplication, executes causal-chain conv1d + column-parallel DeltaNet with =d_k > 64= spill and =spec_ssm_ring= capture, and passes C++17 CI =CUDA == CPU= E2E + speculative =w=4 == w=0 memcmp == 0=. |
+
+** 3. Formal Verification Leverage Points (Stage 26A)
+
+- *Quint Spec #34* ([[file:../../dev/proofs/quint/speculative-hybrid-ssm-ring/speculative_hybrid_ssm_ring.qnt][speculative_hybrid_ssm_ring.qnt]] + [[file:../../dev/proofs/quint/speculative-hybrid-ssm-ring/speculative_hybrid_ssm_ring_adversarial.qnt][adversarial suite]]):
+  7 safety invariants (=invPartialAcceptExactStepSnapshot=, =invCrossBlockPartialRejectClean=,
+  =invMultiBranchTreeWinnerExactState=, =invSpecRingCowPreservesParent=,
+  =invZeroExtraForwardPassConservation=, =invSafetensorsGgufHybridWeightParity=,
+  =invCudaCpuHybridSpecParity=) verified across 2,000 random traces (=max-steps=25=)
+  with 7 adversarial negative-control mutants (including Mutant 1 reproducing the exact
+  pre-ADR-0026 mid-block partial-reject corruption!) + 2 positive lifecycle tests (=9/9=).
+- *Lean 4 Suite #26* ([[file:../../dev/proofs/lean/SpeculativeHybridSsmConvergence.lean][SpeculativeHybridSsmConvergence.lean]], =-DwarningAsError=true=, 0 warnings):
+  4 unbounded machine-checked theorems (*Theorems 120--123*, bringing Kontinuum to
+  *123 numbered Lean 4 theorems*):
+  - *Thm 120 (=spec_step_ring_partial_accept_equals_serial_b1=)*
+  - *Thm 121 (=multi_branch_cow_tree_ssm_winner_exact_and_slab_conserved=)*
+  - *Thm 122 (=spec_ssm_ring_zero_replay_cost_and_memory_bound=)*
+  - *Thm 123 (=hybrid_ssm_safetensors_gguf_and_cuda_parity=)*
+
+** 4. Code-to-Proof Checklist & 7 Scientific Acceptance Gates
+
+1. *Gate 1 (Formal Proofs)*: =just verify-formal= passes 100% (34 Quint specs / 210 mutants + 123 Lean 4 theorems, =-DwarningAsError=true=, 0 warnings).
+2. *Gate 2 (Portable POSIX C11 & CUDA Hybrid SSM CI)*: =just verify-portable-c11= passes on ARM64 NEON + C11 scalar + CUDA full-engine CI (all 3 state kinds: GQA+MoE, DSA-MLA+MoE, Hybrid-DeltaNet-SSM+GQA+MoE + speculative =w=4 == w=0 memcmp == 0=) + Ascend/ROCm/Vulkan CI under =-Wall -Wextra -Werror=.
+3. *Gate 3 (Zero-Recompute Speculative SSM & 8-Dtype Safetensors==GGUF 0-ULP)*: =kont_verify_hybrid_ssm_spec_0ulp= & =kont_verify_hybrid_ssm_safetensors_0ulp= pass on BOTH CPU SIMD & Apple Metal with literal =memcmp == 0= across mid-block partial reject, cross-block reject (=a=1..5=), 0-match, full-accept, multi-branch COW tree (=M=3=), coalesced multi-request Byte-DFA + SplitMix64 sampling, mid-block SRFI-226 COW rollback, all 8 Safetensors==GGUF dtypes, and =live_blocks == 0=.
+4. *Gate 4 (Server Unit & Full Yuanxu Suite)*: =just build-serve && just test-server-unit= and =just build && just test= pass 100%.
+5. *Gate 5 (Live HTTP/SSE OpenAI E2E)*: =sealed-hybrid-ssm-e2e-test.ss= passes on real =kontinuum-serve= across CPU & Metal for BOTH GGUF v3 AND HuggingFace =safetensors= Hybrid SSM fixtures with live speculative co-execution (=w > 0=), Byte-DFA JSON, COW =n=4=, Tier-3 Disk warm-boot, and =live_cow_slabs=0= (with *ZERO edits* to =server/*.ss= / =bin/kontinuum-serve.ss=!).
+6. *Gate 6 (Apple M2 Pro Silicon ABBA Benchmark)*: Live Metal ABBA comparing =w=0= vs =w=4= / =w=8= speculative Hybrid Gated DeltaNet SSM decoding (wall speedup, =w=W == w=0 memcmp == 0=, zero replay passes, =live_slabs=0=).
+7. *Gate 7 (Repo Hygiene & Modularity)*: 0 broken =.org= links, 100% ADR index coverage, all touched/new source files =< 1,000= lines, 100% REUSE SPDX, zero =Any=/:t= in new =.ss=.
+
+** 5. Apple M2 Pro Silicon ABBA Evidence & Code-to-Proof Mapping
+
+Measured on *Apple M2 Pro (19-core Metal GPU, 32 GB Unified Memory)* via
+=kont_bench_hybrid_ssm_spec_ms= (4L =SSSA= 3:1 Hybrid Gated DeltaNet + GQA +
+QK-Norm + 16-expert Top-2 Sparse MoE, =H=1024=, =ssm_h=8=, =d_k=d_v=64=, =Q8_0= KV,
+64 decode steps, ~75% draft acceptance triggering mid-block & cross-block
+partial rejections every 4th token, 6-trial ABBA order =w=0, 4, 8, 8, 4, 0=):
+
+| Weight Dtype | Context | =w=0= Serial (ms / tok/s) | =w=4= Step-Ring (ms / tok/s / Gain) | =w=8= Step-Ring (ms / tok/s / Gain) | Parity & Leaks |
+|--------------+---------+---------------------------+-------------------------------------+-------------------------------------+----------------|
+| =Q8_0= | =512= | =174.51 ms= (=366.7=) | *70.78 ms* (*904.2 tok/s*, *2.47x*) | =88.08 ms= (=726.6 tok/s=, =1.98x=) | =parity=1=, =live=0= |
+| =Q8_0= | =2048= | =177.11 ms= (=361.4=) | *71.67 ms* (*892.9 tok/s*, *2.47x*) | =89.55 ms= (=714.7 tok/s=, =1.98x=) | =parity=1=, =live=0= |
+| =Q4_K_M= | =512= | =185.34 ms= (=345.3=) | *75.02 ms* (*853.2 tok/s*, *2.47x*) | =95.35 ms= (=671.2 tok/s=, =1.94x=) | =parity=1=, =live=0= |
+| =Q4_K_M= | =2048= | =188.59 ms= (=339.4=) | *76.30 ms* (*838.8 tok/s*, *2.47x*) | =94.16 ms= (=679.7 tok/s=, =2.00x=) | =parity=1=, =live=0= |
+
+- *O(1) Context Scaling*: expanding context 4x (=512 -> 2048=) adds only =+0.89 ms=
+  (=+1.26%=) on =Q8_0 w=4= and =+1.28 ms= (=+1.71%=) on =Q4_K_M w=4= with
+  *zero extra replay forward passes*.
+- *Honest Tile-Ridge Attribution*: under a 4-token-per-pass acceptance ceiling,
+  =w=4= (=B=5 <= 8= AMX row tile) reaches *2.47x*, whereas over-drafting at =w=8=
+  (=B=9 > 8= crosses into 2 AMX row tiles with 4 rejected tail rows) drops to
+  =1.94x--2.00x=, validating Kontinuum's hardware-calibrated adaptive windowing.
+
+*** Implementation Correspondence
+
+| Formal Artifact / Invariant | Production Code & Verifier |
+|-----------------------------+----------------------------|
+| Quint #34 =invPartialAcceptExactStepSnapshot= / =invCrossBlockPartialRejectClean= & Lean Thm 120 | [[file:../../csrc/core/model.c][model.c]] (=kont_batch_ensure_spec_ssm_ring=), [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]] (=kont_hybrid_ssm_commit_spec_row=), [[file:../../csrc/core/spec_frontier.c][spec_frontier.c]], [[file:../../csrc/core/spec_frontier_wave.c][spec_frontier_wave.c]], [[file:../../csrc/backends/metal/shaders_hybrid_ssm.h][shaders_hybrid_ssm.h]], [[file:../../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]] |
+| Quint #34 =invMultiBranchTreeWinnerExactState= / =invSpecRingCowPreservesParent= & Lean Thm 121 | [[file:../../csrc/core/spec_frontier.c][spec_frontier.c]] (=kont_engine_spec_tree_verify_step=), [[file:../../csrc/verify/verify_hybrid_ssm_spec.c][verify_hybrid_ssm_spec.c]] (=kont_verify_hybrid_ssm_spec_0ulp= CPU/Metal/CUDA) |
+| Quint #34 =invZeroExtraForwardPassConservation= & Lean Thm 122 | Lazy page-aligned zero-copy Metal =MTLBuffer= ring (=0 B= on non-spec / non-SSM); =kont_bench_hybrid_ssm_spec_ms= |
+| Quint #34 =invSafetensorsGgufHybridWeightParity= & Lean Thm 123 | [[file:../../csrc/formats/safetensors_hybrid_ssm.c][safetensors_hybrid_ssm.c]], [[file:../../csrc/formats/safetensors.c][safetensors.c]] (=Safetensors == GGUF memcmp == 0= across all 8 dtypes, fused/split QKV, 3D/per-expert MoE on CPU & Metal) |
+| Quint #34 =invCudaCpuHybridSpecParity= & Lean Thm 123 | [[file:../../csrc/backends/cuda/cuda_hybrid_ssm.cuh][cuda_hybrid_ssm.cuh]], [[file:../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]], [[file:../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] (34 registered kernels), [[file:../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]] (=CUDA == CPU= & speculative =w=4 == w=0 memcmp == 0=) |
+| Zero-edit live HTTP/SSE dual-format serving | [[file:../../t/integration/server/hybrid-ssm-test.ss][hybrid-ssm-test.ss]], [[file:../../t/integration/http/sealed-hybrid-ssm-e2e-test.ss][sealed-hybrid-ssm-e2e-test.ss]] (0 edits to =server/*.ss= / =bin/kontinuum-serve.ss=) |

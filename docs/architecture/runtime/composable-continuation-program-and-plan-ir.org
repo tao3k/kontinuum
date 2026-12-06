@@ -1,0 +1,433 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architectural Leap Charter: Composable Continuation-Native Inference VM, Scheme Plan Bytecode & Issue-Anchored Competitive Wedges
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Architectural Leap Charter: Composable Continuation-Native Inference VM, Scheme Plan Bytecode & Issue-Anchored Competitive Wedges :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-composable-continuation-program-and-plan-ir
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Accepted architectural charter and formal specification contract under feature
+namespace =Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr= /
+=composable_continuation_program_and_plan_ir=.
+
+- *Priority 1 (Wedge A Foundation & Bench 1/2)*, *Priority 2 (Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*, *Priority 3 (Route 2 Levels 1--3: Scheme Plan Bytecode, Homoiconic Apple Silicon MSL Staging & Layer-4 NVIDIA CUDA Provider ABI)*, *Priority 4 (POO Algebraic 4-Axis MSL Tile Staging, Dynamic =dlopen()= Layer-4 CUDA Provider Plugins + =libcublasLt.so= Bridge, Live =rmsnorm_fwht_f32= Metal PSO Promotion, Relocatable Single-Bundle Workstation Distribution & CBMC #41--#42, [[file:../../adrs/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*, and *Pure-Engine Convergence (Live Embedded =:gerbil-ascent= Semi-Naive Datalog inside C4 Graph-KV + Continuation VM Global Spine, Tier-3 SHA-256 Disk KV-Cartridge Hydration & Coalesced Multi-Turn GPU Feedback Prefill)*: *IMPLEMENTED & VERIFIED LIVE* on Portable C11 CPU, Apple M2 Pro Metal (including relocated =env -i= 27B =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= HTTP/SSE serving and live =Qwen2.5-3B-Instruct= =Q4_0= 0-ULP benchmarks), C++17 CUDA CI (native kernel registry frozen at =93u=), and formal proofs (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 18/18 cold FunFlow nodes, CBMC #40--#42).
+- *Next Pure-Engine Convergence Phase*: real =csrc/= net LOC reduction via parametric MSL templates & Scheme staging consolidation, and every-layer 27B =residual_rmsnorm_fwht_f32= specialized MSL staging (127/128 norm+Hadamard dispatches/token); gateway routing, coding-agent HTTP proxies, and Cedar governance live strictly in *Weaver* per =REQ-GATEWAY-ENGINE-SEPARATION=.
+
+** 1. Honest Structural Audit: Why Incremental Optimization Alone Cannot Separate Kontinuum from vLLM and SGLang
+A static structure and live-import audit of Kontinuum reveals three structural
+inversions that prevent current strengths from translating into an order-of-magnitude
+user-visible advantage over vLLM and SGLang:
+
+| Layer | Files | LOC | Observed Live Involvement |
+|-------+-------+-----+---------------------------|
+| =csrc/= (handwritten C / Obj-C / CUDA) | 150 | 71,850 | Owns almost all model execution loops, architecture switches, and 93 handwritten CUDA kernels |
+| =dev/proofs/= (CBMC + Lean + Quint) | 625 | 95,803 | Larger than the engine itself; heavy concentration on local helper models |
+| =server/= + =bin/= (live service) | 41 | 17,269 | Exposes primarily OpenAI =/v1/chat/completions= HTTP/SSE |
+| =compiler/= + =runtime/= + =models/= + =kernel/= | 112 | 20,409 | Fewer than 15% of files are imported by =kontinuum-serve= |
+
+Three concrete architectural warning signs confirm this inversion:
+1. *32-bit Flag Exhaustion in =kont_dag_desc_t=*:
+   [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]] has reached
+   bit 27 (=+dag-cuda-lineage-mla+=), leaving only 3 unused bits before the
+   64-byte bitflag descriptor saturates. Meanwhile,
+   [[file:../../../csrc/include/kont_model_spec.h][kont_model_spec.h]] derives its
+   layer op list in C from weight names while =models/*.ss= and
+   [[file:../../../kernel/tile-pipeline/objects.ss][tile-pipeline/objects.ss]] do
+   not drive live forward execution or emit executable GPU/CPU code.
+2. *Under-Leveraging Scheme's Unique Capabilities*:
+   Using Gambit-SMP primarily to parallelize individual C helper loops and write
+   PBT reference oracles delivers capabilities that Rust + Rayon or C++ thread
+   pools can replicate, while leaving Scheme's defining advantages ---
+   *first-class delimited continuations (SRFI-226)*, *homoiconic staging /
+   code generation*, and *embedded relational reasoning (Gerbil-Ascent)* ---
+   largely unused on the user-facing hot path.
+3. *Narrow-Pipe Compression of Differentiators*:
+   Compressing O(1) persistent prefix-segment COW, unified KV/MLA/SSM
+   checkpoints, 0-ULP batch invariance, C4 Graph-KV, Looped dynamic depth, and
+   distributed Actor trees behind optional JSON fields on =/v1/chat/completions=
+   forces users to judge Kontinuum solely on single-prompt tok/s and Day-0
+   model ecosystem breadth against 500-contributor vLLM/SGLang communities.
+
+** 2. Real-World GitHub Issue Evidence: Five Bleeding Production Failure Clusters
+Rather than guessing user pain points, an audit of live GitHub Issues and
+Discussions across =vllm-project/vllm=, =sgl-project/sglang=, =volcengine/verl=,
+=ml-explore/mlx-lm=, and =ggml-org/llama.cpp= exposes five recurring production
+failure clusters:
+
+| Cluster | Real GitHub Issues / Discussions | Documented User Failure Mode | Structural Root Cause in Incumbent Engines | Kontinuum Structural Resolution |
+|---------+----------------------------------+------------------------------+--------------------------------------------+---------------------------------|
+| *1. Hybrid SSM/GDN + Prefix Cache + Speculative Decoding* | vLLM =#53912=, =#54360=, =#53670=, =#53504=, =#47194=, =#43559=, =#45238=, =#51250= | Output corruption on Qwen3.5/3.6/3.8 hybrid GDN models, ~20% accuracy drop, tool-call cross-request leakage, prefix cache hit rate silently dropping to 0%, or last-block drop forcing 1,648-token recompute per hit (-30--40% throughput) | Paged KV blocks, in-place mutable Mamba/GDN recurrent state slots, and speculative draft slots are three decoupled mutable imperative state machines | Unified block-boundary immutable COW snapshots (=KONT_STATE_SSM_SNAPSHOT=) + zero-replay Speculative Step-Ring + cross-block rollback, bit-exact 0-ULP |
+| *2. Structured Outputs (XGrammar) + Speculative + Reasoning Boundaries* | vLLM =#49210=, =#42619=, =#44006=; SGLang =#9187=, =#432= | 100% CPU core-thread livelock (no crash, refuses all requests) or infinite stall at =</think>= / =\n= when MTP/EAGLE rejects drafts under XGrammar | External mutable C++ FSM rollback is non-atomic with Python scheduler and GPU draft verification | Atomic immutable transaction tuple =(Continuation, COW_KV_MLA_SSM, ByteDFA, RNG)= with lock-free CAS Byte-DFA and 1-to-1 =step_token=/=mask= bijection |
+| *3. Coding Agent Compaction & Dynamic Prefix Cache Collapse* | SGLang Discussion =#46591=, Issues =#49550=, =#53151=; =llama.cpp= / =mlx-lm= Claude Code reports | Context Compaction collapses RadixAttention hit rate from *99.6% to 10.1%*; dynamic =git status= / late system messages force full 20K+ token re-prefill every tool turn (+10--13 s stall); community requests AOT pinned KV-Cartridges (=#53151=) | Radix trees index only flat linear token prefixes; any early/mid-prompt edit invalidates the entire suffix | *C4 Stratified Causal Graph-KV* + embedded Ascent Datalog minimal causal invalidation + Lossless Epoch Rebase + existing *Tier-3 SHA-256 KV-Cartridges* |
+| *4. Local / Edge High-Concurrency Cross-Contamination & OOM* | =mlx-lm #965=, =#1097=; =llama.cpp #28286= & Paged-KV / slot-isolation threads | 16+ concurrent tool-calling requests or =--spec-type draft-mtp --parallel > 1= bleed responses/tool calls across requests; in-place array mutations corrupt RoPE offsets; static =[n_ctx x n_seq_max]= OOMs or serializes to FIFO | Missing paged O(1) COW isolation, immutable shared prefixes, and continuous-batching concurrency control | Formally verified Paged O(1) COW Arena + 4-tuple physical =kv_scope= isolation + true continuous batching + single-binary 32 GB (< 6 GB RAM) 27B =PTQ1_0=/=Q2T= + Looped execution |
+| *5. RLVR / GRPO Deterministic Tax, Multi-Turn Hangs & Long-Tail Drag* | vLLM =#27433=; SGLang =#15481=, =#25823=; VeRL =#3619= & multi-turn rollout drift/hang issues | Deterministic flags incur 30--60% throughput loss while still drifting at prefill/decode, FP8, or MoE boundaries; multi-turn tool loops hang from trajectory-length ambiguity and leaked worker memory; long tails stall synchronous batches | 0-ULP is bolted on by disabling optimizations; multi-turn trajectory control lives outside the engine and fights memory reclamation | Native default 0-ULP (=B=1 == B=N=) + in-engine first-class Trajectory Program (unified budget, structured Nursery cancellation, O(1) COW group sharing + verifier pruning) |
+
+**Unified Root-Cause Diagnosis**:
+Every one of these five failure clusters stems from the same architectural flaw:
+incumbent engines stitch together five independent mutable imperative state
+machines (Paged KV, mutable SSM state, external FSM grammar, draft trees, and
+out-of-process agent control flow). Combining any two or three modern agentic
+features triggers combinatorial state corruption.
+
+Kontinuum resolves all five structurally by modeling an executing inference
+branch as a single *composable immutable algebraic state tuple*:
+
+#+begin_example
+BranchState = (Continuation_k, COW_KV_MLA_SSM, ByteDFA_State, Sampler_RNG, CausalGraph_C4, ProducerDigest)
+#+end_example
+
+Fork, pause, rewind, compaction, pruning, and cross-node migration operate
+atomically on this single tuple rather than coordinating ad-hoc mutable patches.
+
+** 3. Three-Route Compound Leverage Architecture
+The three architectural routes multiply one another rather than competing:
+
+*** Route 1: Continuation-Native Programmable Inference-Time Compute VM
+Analogous to a database engine executing SQL query plans without becoming an
+application server, Kontinuum strictly preserves the Weaver <-> Kontinuum
+separation ([[file:../../adrs/adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]: zero
+gateway routing, Cedar policy, authority ledgers, or durable multi-tenant
+workflow orchestration) while elevating *single-task inference computation*
+from a stateless prompt-to-string call to a first-class bounded program executing
+at zero distance from the COW KV/SSM arena:
+
+1. =fork-k=: O(1) atomic fork of SRFI-226 continuation + COW KV/MLA/SSM +
+   Byte-DFA + RNG, automatically eligible for same-wave Lineage Attention.
+2. =gen-until=: sub-millisecond algebraic-effect suspension (=shift/perform=)
+   triggered by *token entropy spike*, *top-2 margin*, *syntactic AST clause
+   boundary*, or *fact invalidation*, resuming in-place without re-prefill.
+3. =rewind-with-constraint=: microsecond atomic rollback of =BranchState= with
+   counterfactual logit mask / tightened Byte-DFA / minimal diagnostic delta.
+4. =race-verified=: concurrent shared-prefix branches in one GPU batch overlapped
+   with SMP-parallel external verifiers (=pytest=, compiler, SQLite, Lean 4,
+   semantic contracts); upon first valid winner, atomic CAS cancels all losing
+   siblings and reclaims their private COW slabs immediately.
+5. =set-loop-depth!=: zero-refold dynamic Looped-Depth escalation (=T=1 <-> T=3=)
+   at high-entropy reasoning tokens.
+6. =with-linear-effect=: strict one-shot external effect isolation and
+   transactional output buffering (backtracking never replays committed external
+   tool writes and never leaks unvalidated tentative clauses).
+7. =dispatch-tree-cluster!=: seamless distribution of continuation search trees
+   over =:std/ensemble/network= Actors with cluster-wide loser cancellation.
+
+*Zero-Scheme-Friction Pure-Engine Ingress & Safety Sandbox*:
+- External callers do NOT need to write Scheme. Kontinuum exposes a bounded,
+  non-Turing-complete *Kontinuum Program IR* (JSON / S-expr with mandatory hard
+  budgets: =max_tokens=, =max_branches=, =max_rewinds=, =max_wall_ms=) directly
+  on its sealed 5-route OpenAI HTTP surface alongside built-in AOT-compiled
+  signed Scheme strategies.
+- Untrusted client requests NEVER execute arbitrary =eval=.
+- Per =REQ-GATEWAY-ENGINE-SEPARATION=
+  ([[file:../../adrs/adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]),
+  thin Python/TypeScript client SDKs, coding-agent HTTP proxies, IDE
+  middleware, model routing, and Cedar governance belong exclusively in
+  *Weaver* (=github.com/tao3k/weaver=) and MUST NOT be hosted in Kontinuum.
+
+*** Route 2: Scheme True Compiler, Plan Bytecode & Staging Metaprogramming
+Reverses the 71.8k LOC handwritten C inversion across three staged levels:
+
+1. *Level 1 — Scheme Plan Bytecode (=kont_plan_op_t[]=) Replacing 64B Bitmask*:
+   [[file:../../../models/spec/objects.ss][models/]] and
+   [[file:../../../compiler/graph-ir/dag-lowerer.ss][compiler/graph-ir/]] compile
+   declarative orthogonal model graphs (Attention x FFN x State x Looped x Dtype)
+   via homoiconic S-expr rewriting (cross-layer fusion, static scratch-slot
+   liveness coloring, per-op =Audit0ULP= custody verification) into a flat,
+   unbounded =kont_plan_op_t[]= bytecode stream. C execution loops shrink to a
+   thin (< 500L) backend dispatcher; onboarding new frontier architectures takes
+   ~100 lines of declarative Scheme with zero C dispatch rewrites.
+2. *Level 2 — Scheme Tile Staging for Apple Silicon MSL*:
+   Activate [[file:../../../kernel/tile-pipeline/objects.ss][kernel/tile-pipeline/]]
+   and [[file:../../../runtime/evolution/engine.ss][runtime/evolution/]] as a
+   zero-LLVM multi-stage MSL fused-kernel generator (combining dequantizer
+   traits, tile shapes, RMSNorm/FWHT, and activations), gated by isolated OS
+   subprocess 0-ULP qualification and SHA-256 CAS PSO caching.
+3. *Level 3 — NVIDIA CUDA Provider Pivot (Stop-Loss on Unprofiled Kernels)*:
+   Freeze naive handwritten CUDA kernel expansion. Consume high-throughput
+   NVIDIA vendor libraries (FlashInfer / cuBLASLt / CUTLASS / DeepGEMM) through
+   the Layer-4 Pure-C Provider ABI
+   ([[file:../../adrs/adr-0036-declarative-graph-fusion-mlir-boundary-and-cuda-parity.org][Declarative Graph Fusion & Layer-4 Provider ABI]]),
+   focusing custom native work exclusively on Kontinuum's differentiated cores
+   (0-ULP deterministic reductions, O(1) COW prefix segments, Lineage Attention,
+   Hybrid GDN & Looped state).
+4. *Live Ascent Datalog Integration (Completed)*:
+   [[file:../../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
+   embeds live =:gerbil-ascent/program/api= semi-naive Datalog inside
+   [[file:../../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]] at
+   compile boundaries (=REQ-COMPILER-CONTRACT=, never per-token hot path) for
+   fail-closed cycle rejection (including disconnected cyclic fragments),
+   certified transitive causal invalidation cuts, stratified-negation Tier-2
+   PIC independence admission, active-view dead-override detection, and
+   cross-session content-addressed Global Spine peer discovery.
+
+*** Route 3: Two Issue-Anchored Killer Wedges & Four End-to-End Benchmarks
+1. *Wedge A (Primary Local/Private Entrypoint) — Unbreakable Coding Agent & Hybrid-SSM Workstation*:
+   Single native zero-Python binary targeting Apple Silicon / Linux unified
+   memory (32 GB--512 GB) for Claude Code / OpenCode / multi-subagent coding
+   swarms: Compaction-resistant C4 Graph-KV + AOT Tier-3 KV-Cartridges,
+   4-in-1 Hybrid-GDN + Prefix Cache + Speculative + Byte-DFA with zero
+   corruption/livelock, and in-engine Verifier-in-the-Loop patch search.
+2. *Wedge B (High-Value Post-Training Entrypoint) — 0-ULP RLVR / GRPO Multi-Turn Rollout Engine*:
+   Zero train-inference batch drift (=max |lp(B=1) - lp(B=N)| == 0 ULP= without
+   a 30--60% afterthought penalty), unified trajectory-level budgets with
+   structured Nursery zero-hang cleanup, and O(1) COW group sharing + verifier
+   pruning.
+
+*Four Binding End-to-End Benchmarks*:
+- *Bench 1 (Hybrid-SSM 4-in-1 Stress Matrix — vLLM =#53912/#54360/#49210=, =llama.cpp #28286=)*:
+  16-way concurrent Hybrid GDN + Prefix Cache + Speculative + Byte-DFA/Tool-Call
+  with 0 cross-talk, 0 livelock, 0 cache drop, 0-ULP exactness.
+- *Bench 2 (Coding Agent Compaction & Dynamic Header Resistance — SGLang =#46591/#49550/#53151=)*:
+  20K static repo spine + per-turn dynamic =git status= / single-file edits +
+  Context Compaction maintaining >85--95% physical KV reuse vs ~10% linear Radix.
+- *Bench 3 (Verifier-in-the-Loop Continuation Tree Search)*:
+  Real external verifiers (=pytest= / SQLite / Lean 4 tactic) targeting
+  *3x--10x* faster Time-to-Verified-Solution and >= 60% wasted-branch token
+  reduction vs external HTTP loops over MLX-LM / SGLang.
+- *Bench 4 (0-ULP GRPO/RLVR Multi-Turn Group Rollout — vLLM =#27433=, VeRL =#3619=)*:
+  =G=16= multi-turn tool rollouts proving =0 ULP= batch invariance, 0 hangs,
+  0 leaks, and superior verified rollouts/sec.
+
+** 4. Prioritized Execution Roadmap & Mandatory Stop-Loss Discipline
+
+*** Priority Order & Implementation Status
+- *Priority 0 (Completed)*:
+  Living architecture charter, SysML v2 invariants, and formal architecture
+  contract (Lean 4 + Quint + =PureCAS.= FunFlow).
+- *Priority 1 (Completed — Stage I-A: Wedge A Foundation, Bench 1 & Bench 2)*:
+  Landed pure single-source Coding Agent C4 Compaction & Dynamic-Header Shield
+  (=compiler/c4-graph-kv/agent-shield.ss= + =server/agent-context-shield.ss=),
+  fail-closed route contract validation (=c4_shield=, =agent_shield=,
+  =kv_cartridge= in =server/route-contract.ss=), stateless Global Spine
+  pinning (=server/rollback-engine.ss=), deeper Tier-3 Disk KV-Cartridge
+  hydration with immediate HBM spine re-pinning (=server/spec-pipeline.ss=,
+  =server/kv-disk-store.ss=), 19/19 True-SMP server unit suites
+  (=agent-context-shield-test.ss=), 200/200 official PBT cases
+  (=agent-shield-pbt-test.ss=), live HTTP/SSE E2E suite
+  (=sealed-wedge-a-agent-hybrid-e2e-test.ss=), and verified Apple M2 Pro
+  Bench 1 & Bench 2 harness
+  ([[file:../../../benchmarks/bench-wedge-a-coding-agent-and-hybrid-ssm.ss][bench-wedge-a-coding-agent-and-hybrid-ssm.ss]]):
+  - *Bench 1 (16-way Concurrent Hybrid-SSM 4-in-1 Stress Matrix)*:
+    Metal =16/16= valid JSON, =16/16= 0-ULP =logits_chain_fnv64= parity vs
+    serial =B=1 w=0=, =14/16= Global Spine hits across 2 isolated =kv_scope=
+    tenants, *1.69x* wall speedup (=1,194.4 -> 707.0 ms=, =SIGTERM rc=0=);
+    CPU =16/16= valid JSON, =16/16= 0-ULP parity, *1.28x* speedup
+    (=3,267.6 -> 2,559.4 ms=).
+  - *Bench 2 (Coding Agent Compaction + Dynamic Header + AOT KV-Cartridge on
+    =Qwen2.5-3B-Instruct= Q4_0 Metal, ~3,748 tokens, ABBA)*:
+    Turns 2..6 cache hit rises from *0.4%* (=shield=OFF=) to *96.3%*
+    (=shield=ON=), post-compaction Turn 4 stays *95.5%* vs *0.4%*, yielding
+    *25.44x* prefill speedup (=12,146.6 -> 477.4 ms=) and *11.66x* end-to-end
+    turn wall speedup (=12,996.5 -> 1,115.1 ms=); cold process restart
+    hydrates *3,632/3,784 (96.0%)* tokens from Tier-3 SHA-256 Disk Cartridge
+    (=disk_restored=#t=, *5.95x* cold-restart speedup =13,074.0 -> 2,196.4 ms=)
+    and immediately pins HBM Global Spine for the next stateless turn
+    (=global_spine_hit=#t=, =1,094.8 ms=).
+- *Priority 2 (Completed — Stage I-B: Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*:
+  Landed pure single-source Bounded Kontinuum Program IR & 0-ULP RLVR rollout
+  schema ([[file:../../../compiler/program-ir/core.ss][compiler/program-ir/core.ss]],
+  fail-closed hard budgets, zero =eval=/=shell_cmd=, atomic 6-tuple rollback
+  & COW prefix conservation algebra), True-SMP parallel verifier pipeline
+  ([[file:../../../server/program-verifiers.ss][server/program-verifiers.ss]]:
+  built-in JSON/keys/substrings, Byte-DFA regex, and opt-in
+  =KONTINUUM_ALLOW_EXTERNAL_VERIFIER=1= isolated =sqlite3 :memory:= &
+  =python3 -I -S=), and the 6-primitive Continuation Program VM & multi-turn
+  0-ULP RLVR executor
+  ([[file:../../../server/continuation-vm.ss][server/continuation-vm.ss]]:
+  =vm-fork-k!=, =vm-gen-until!=, =vm-rewind-with-constraint!=,
+  =vm-race-verified!=, =vm-set-loop-depth!=, =vm-with-linear-effect!=) wired
+  into the sealed 5-route OpenAI surface
+  (=server/route-contract.ss=, =server/metrics-routes.ss=,
+  =bin/kontinuum-serve.ss=). Verified by =22/22= True-SMP server unit suites
+  ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
+  =200/200= official PBT cases
+  ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
+  live HTTP E2E suite across =Qwen2.5-0.5B-Instruct= + Hybrid-SSM GGUF
+  ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]],
+  =8/8= 0-ULP =G=8= parity + =ssm-snapshot= atomic rewind), and live Apple M2
+  Pro Metal Bench 3 & Bench 4 on =Qwen2.5-3B-Instruct= (=Q4_0=, =audit= 0-ULP)
+  ([[file:../../../benchmarks/bench-route1-continuation-vm-and-rlvr.ss][bench-route1-continuation-vm-and-rlvr.ss]]):
+  - *Bench 3 (Verifier-in-the-Loop Continuation Tree Search, =K=4= COW + SMP
+    =sqlite3 :memory:= / =python3 -I -S= + SRFI-226 Rewind)*:
+    ABBA SQLite search cuts end-to-end wall from =13,525.8 ms= (4x external
+    HTTP, =4,960= prefilled prompt tokens) to =3,615.4 ms= (*3.74x* speedup,
+    =1= shared prefill of =1,240= tokens, =reprefilled=0=, =234= COW blocks
+    saved, =3= CAS-pruned losers, =23.66--25.42 ms= SMP verification,
+    =verified=#t=, =slabs_delta=0=); live =python3 -I -S= =race_verified=
+    (=K=4=, branch 0 initial ban) verifies =fib(7)==13= in =2,422.2 ms=
+    (=72= COW blocks saved, =3= losers pruned, =slabs_delta=0=); live
+    =verify_and_rewind= on 1,239 prompt tokens executes =3= SRFI-226
+    counterfactual rewinds in =4,185.6 ms= with =reprefilled=0= and
+    =slabs_delta=0=.
+  - *Bench 4 (=G=16= 0-ULP RLVR / GRPO Multi-Turn Group Rollout)*:
+    =G=16, T=1= (=1,543= prompt tokens, =408= completion tokens, =temp=0.7=)
+    finishes in =6,135.8 ms= (=2.61 rollouts/s=) vs =76,837.2 ms= estimated
+    for 16x independent =G=1= calls (=avg 4,802.3 ms=) -> *12.52x* speedup,
+    saving exact =1,455= (=15 x 97=) COW prefix blocks with
+    =reprefilled=0=; cross-verification against standalone =G=1= proves
+    =4/4= bit-exact =token_ids=, =4/4= exact =logits_chain_fnv64=, and exact
+    =max |lp(B=1) - lp(B=16)| == 0.0= (*0 ULP*); multi-turn =G=16, T=2=
+    (=489= completion tokens + in-engine verifier feedback delta append)
+    finishes in =7,607.9 ms= (=prompt_prefills=1=, =reprefilled=0=, lifting
+    verified count =0/16 -> 1/16=, =0= hangs, =live_cow_slabs=0=,
+    =SIGTERM rc=0=).
+- *Priority 3 (Completed — Stage II: Route 2 Scheme Plan Bytecode, MSL Staging & CUDA Layer-4 Provider ABI)*:
+  - *Level 1 (Scheme Plan Bytecode)*: [[file:../../../compiler/graph-ir/plan-bytecode.ss][compiler/graph-ir/plan-bytecode.ss]] (zero =:clan/poo/*= imports) compiles declarative Scheme architectures and arbitrary caller S-expressions through 4 passes (normalize -> cross-layer =RESIDUAL_RMS_NEXT= fusion -> static scratch-slot non-aliasing + =Audit0ULP= custody -> little-endian =u32vector= encoding + canonical FNV-64 digest) into unbounded =kont_plan_op_t[]= bytecode ([[file:../../../csrc/include/kont_plan_bytecode.h][kont_plan_bytecode.h]], [[file:../../../csrc/core/plan_bytecode.c][plan_bytecode.c]], up to 4,096 ops) executed live across CPU, Metal, and CUDA and exposed on =/health= + =/metrics= via [[file:../../../server/dag-compiler.ss][server/dag-compiler.ss]].
+  - *Level 2 (Scheme Homoiconic MSL Staging)*: [[file:../../../kernel/tile-pipeline/msl-staging.ss][kernel/tile-pipeline/msl-staging.ss]] synthesizes model-dimension-specialized 0-ULP Metal shaders (=rmsnorm_f32=, =residual_rmsnorm_f32=, =flash_gqa_s8_merge=, and fused PrismML Hadamard =rmsnorm_fwht_f32= with =block=1024= for =H >= 1024=; register-calibrated at =k-iters <= 8= vs zero-spill constant-bound streaming for =H > 2048= such as 27B =H=5120=), wired live via [[file:../../../server/kernel-staging.ss][server/kernel-staging.ss]] + [[file:../../../runtime/evolution/engine.ss][runtime/evolution/engine.ss]] through CAS disk caching, isolated OS subprocess 0-ULP qualification (=kontinuum-metal-eval-worker=), and atomic live Metal PSO promotion (=KONTINUUM_STAGE_MSL=1= -> *4/4* promoted on GQA and *3/3* promoted on 27B =H=5120=).
+  - *Level 3 (NVIDIA CUDA Layer-4 Bare-Device-Pointer Provider Pivot)*: enforces Stop-Loss #2 (native CUDA kernel registry frozen at =93u=), adds =KONT_LINEAR_PROV_CUDA_CUTLASS = 6= and the Layer-4 External Attention Provider ABI (=kont_attn_provider_ops_t= for FlashInfer / cuDNN SDPA) in [[file:../../../csrc/include/kont_linear_backend.h][kont_linear_backend.h]] & [[file:../../../csrc/backends/linear/kontinuum_linear_registry.c][kontinuum_linear_registry.c]], wired fail-closed under =Audit0ULP= into [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]] & [[file:../../../csrc/backends/cuda/cuda_mla_dispatch.cuh][cuda_mla_dispatch.cuh]] and verified by [[file:../../../csrc/tools/verify_cuda_plan_provider.hpp][verify_cuda_plan_provider.hpp]].
+  - *Live Apple M2 Pro 27B Verification (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, =q2t-mmap=, =q8_0= decoupled SSM, =KONTINUUM_MAX_MEM_MB=2048=)*: executes 64-layer unrolled =369=-op Scheme Plan Bytecode (=63= fused ops saved, =hot_loop_env_scans=0=), promotes *3/3* specialized =H=5120= MSL shaders including =kont_staged_rmsnorm_fwht_h5120_b1024= (=metal_pso_generation=3=, =3/3= warm CAS cache hits), produces bit-exact identical output across =staged-3of3-plugin= and =genesis=, holds =291--343 MB= anonymous =phys_footprint= (=6,775--6,827 MB= honest total unified RAM), and drains cleanly (=SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0=).
+- *Priority 4 (Completed — POO Algebraic 4-Axis MSL Tile Staging, Dynamic =dlopen()= Layer-4 CUDA Provider Plugins + =libcublasLt.so= Bridge, Relocatable Single-Bundle Workstation Distribution, Zero-Scheme Thin Clients & CBMC #41--#42 — [[file:../../adrs/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*:
+  - *POO Algebraic 4-Axis MSL Tile Staging & Zero-Scheme Thin Clients*: shipped POO-lowered AOT 4-axis MSL tile algebra (=kernel/tile-pipeline/tile-algebra.ss=: 5 Dequant x 3 Accum x 4 Epilogue -> 60 valid kernels in =56.19 ms=, static 32 KiB TG SRAM & =Audit0ULP= S-expr AST linter) + open =:clan/poo/object= C4 prototype algebra (=kernel/tile-pipeline/poo-tile-prototypes.ss=), wired live into =server/kernel-staging.ss= (Apple M2 Pro Metal =Q4_0 8x64 AMX= =memcmp == 0= & =B=1 == B=N=, negative mutant =rc == 0=; combined with =rmsnorm_fwht_f32= promotion, *5/5* shaders promote live with =pso_gen=5=); shipped zero-dependency Python 3 (=sdk/python/kontinuum_client.py=) and Node 24 TypeScript (=sdk/typescript/kontinuum_client.ts=) thin clients (=sdk/README.org=) matching the sealed 5-route HTTP contract; mounted portable C11 program-budget & rollout-custody verification (CBMC #41 =program-ir-budget-and-rollout-c11=, 4/4 mutants). Strictly per =REQ-GATEWAY-ENGINE-SEPARATION= ([[file:../../adrs/adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]), gateway routing, coding-agent HTTP proxies, virtual models, and Cedar governance remain exclusively in *Weaver* (=github.com/tao3k/weaver=).
+  - *Dynamic =dlopen()= Layer-4 CUDA Provider Plugin ABI, =libcublasLt.so= Bridge & CBMC #42*: [[file:../../../csrc/include/kont_provider_plugin.h][kont_provider_plugin.h]] + [[file:../../../csrc/backends/linear/kontinuum_cuda_providers.c][kontinuum_cuda_providers.c]] + standalone zero-linkage reference plugin [[file:../../../csrc/tools/kontinuum_provider_plugin_ref.c][kontinuum_provider_plugin_ref.c]] enable runtime =dlopen()= loading of external CUTLASS / FlashInfer / cuBLASLt shared libraries via =KONTINUUM_PROVIDER_PLUGINS= / =KONTINUUM_CUDA_CUBLASLT_SO= (surfaced under =provider_plugins= on =/health=, cleanly unloaded on =SIGTERM=, fail-closed rejecting unprobed =Audit0ULP= claims via CBMC #42 =provider-plugin-abi-c11=; native CUDA kernel count strictly frozen at =93u=).
+  - *Self-Contained Relocatable Single-Bundle Workstation Packager*: [[file:../../../dev/package-workstation.sh][dev/package-workstation.sh]] (=just package-workstation=) recursively relocates all non-system Mach-O dylibs via =@executable_path/../lib= & =@rpath=, ad-hoc signs arm64 binaries, enforces a zero-hardcoded-path audit, emits =MANIFEST.sha256=, and ships =bin/kontinuum doctor|serve= (39 MB =.tar.gz=, verified live under clean =env -i= relocation to =/tmp= with live =H=5120= MSL promotion + live =dlopen()= plugin on real 27B).
+- *Pure-Engine Convergence (Completed — Live =:gerbil-ascent= Datalog in C4 Graph-KV + Continuation VM Global Spine, Tier-3 Disk Cartridge & Coalesced Multi-Turn GPU Feedback Prefill)*:
+  - *Live Embedded =:gerbil-ascent= Semi-Naive Datalog*:
+    [[file:../../../compiler/c4-graph-kv/ascent-live.ss][compiler/c4-graph-kv/ascent-live.ss]]
+    (zero =:clan/poo= imports) wired directly into
+    [[file:../../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]]
+    (=graph-kv-compile-request!=) with fail-closed cycle rejection (even
+    disconnected cyclic fragments, zero mutex deadlock), certified transitive
+    invalidation cuts, stratified-negation Tier-2 PIC admission, active-view
+    =dead_override= detection, cross-session content-addressed
+    =shared_spine_peers= discovery, and live =/metrics -> c4_graph_kv=
+    telemetry (=ascent_datalog_evals=, =ascent_pic_admitted_total=,
+    =ascent_invalidated_total=, =ascent_shared_spine_hits=,
+    =ascent_cycles_rejected=). Verified by =200/200= official PBT cases
+    ([[file:../../../t/yanxu/Compiler/c4-graph-kv/ascent-live-pbt-test.ss][ascent-live-pbt-test.ss]])
+    and live server unit suite
+    ([[file:../../../t/integration/server/ascent-c4-live-test.ss][ascent-c4-live-test.ss]]).
+  - *Continuation VM Global Spine + Tier-3 Disk KV-Cartridge + Coalesced Lockstep GPU Feedback Waves*:
+    [[file:../../../server/continuation-vm-prefill.ss][server/continuation-vm-prefill.ss]]
+    + [[file:../../../server/continuation-vm.ss][server/continuation-vm.ss]]
+    unify Continuation Program & 0-ULP RLVR/GRPO prefix acquisition with
+    state-aware O(1) COW HBM Global Spine fork (=s.spine-seqs=), cold-restart
+    Tier-3 SHA-256 Disk KV-Cartridge hydration (=kv-disk-restore-prefix!=) with
+    immediate HBM spine re-pinning, exact multi-stratum net-pinned slab delta
+    accounting, and lockstep coalesced multi-sequence GPU feedback prefill
+    waves (=vm-coalesced-feedback-prefill!=), surfacing telemetry under
+    =/metrics -> continuation_vm.prefill=. Verified across =24/24= True-SMP
+    server unit suites
+    ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
+    =4/4= live HTTP E2E suites
+    ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]]),
+    and live Apple M2 Pro Metal =Qwen2.5-3B-Instruct= (=Q4_0=, =audit= 0-ULP)
+    benchmark
+    ([[file:../../../benchmarks/bench-vm-spine-cartridge-and-ascent.ss][bench-vm-spine-cartridge-and-ascent.ss]]):
+    - *Warm HBM Global Spine (=G=16, T=1=, =1,750= prompt tok)*: cuts wall from
+      =6,413.8 ms= (Cold =G=16=, =2.49 rollouts/s=, =109= pinned slabs) to
+      =2,127.4 ms= (*7.52 rollouts/s*, *3.01x* faster than Cold =G=16=,
+      =1,732/1,750= =99.0%= cached, =17= prefilled, =slabs_delta=0=), with
+      *16/16* bit-exact =token_ids=, *16/16* exact =logits_chain_fnv64=, and
+      exact *max |lp_warm - lp_cold| == 0.0 (0 ULP)*.
+    - *Cold Process Restart -> Tier-3 SHA-256 Disk KV-Cartridge Hydration
+      (=G=16, T=1=)*: hydrates =1,744/1,750 (99.7%)= tokens from disk
+      (=disk_restored=#t=, =5= prefilled) in =2,398.8 ms= (*6.67 rollouts/s*,
+      *2.67x* faster than Cold =G=16=, =slabs_delta=0=) with *16/16* bit-exact
+      =token_ids=, *16/16* exact =logits_chain_fnv64=, and exact
+      *max |lp_disk - lp_cold| == 0.0 (0 ULP)*, immediately re-pinning HBM
+      Global Spine for the follow-up wave (=2,389.4 ms=, *2.68x* vs Cold,
+      =spine_hit=#t=, =slabs_delta=0=).
+    - *Coalesced Multi-Turn Feedback (=G=16, T=2=, =512= completion tok)*:
+      executes =12= lockstep coalesced GPU feedback waves (vs =192= serial
+      calls) in =3,926.4 ms= (=spine_hit=#t=, =cached=1,732=, =prefilled=13=,
+      =slabs_delta=0=); Live Ascent Datalog reports
+      =engine=gerbil-ascent-semi-naive=, =pic_admitted=2=,
+      =shared_spine_peers=["bench-asc-1"]=, =/metrics= =ascent_datalog_evals=2=
+      & =ascent_shared_spine_hits=1=, both server instances exit cleanly with
+      =SIGTERM rc=0=.
+  - *Cooperative Wave-Granular Interleaving, 0-ULP Cross-Sibling Lineage-Shared Speculative Rollouts & SRFI-226 Margin-Triggered Counterfactual Fork*:
+    [[file:../../../server/continuation-vm-spec.ss][server/continuation-vm-spec.ss]],
+    [[file:../../../server/actor-protocol/semantic-repair-actor.ss][semantic-repair-actor.ss]],
+    [[file:../../../server/scheduler-core.ss][scheduler-core.ss]],
+    [[file:../../../server/continuation-vm-prefill.ss][continuation-vm-prefill.ss]],
+    [[file:../../../server/continuation-vm.ss][continuation-vm.ss]], and
+    [[file:../../../compiler/program-ir/core.ss][compiler/program-ir/core.ss]]
+    replace monolithic exclusive GPU holding with single-wave FIFO cooperative
+    quanta (=enqueue-scheduler-wave-quantum!= / =drain-scheduler-wave-quantum-one!=,
+    active-VM shutdown drain guard, per-wave scoped =loop_passes=, and
+    out-of-lock True-SMP external verifier overlap), wire 0-ULP cross-sibling
+    Lineage-Shared Speculative Decoding (=speculative_w= in =[0, 8]=,
+    =smp-exec-spec-wave-core!= + =ProducerDigest=/=kv_scope=-salted
+    =lineage_pool= + sub-wave batch packing), and add zero-recompute
+    top-2-margin SRFI-226 counterfactual forking (=strategy: "fork_on_uncertainty"=,
+    =fork_margin_threshold=). Verified by =280/280= official PBT cases
+    ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
+    =26/26= True-SMP server unit suites
+    ([[file:../../../t/integration/server/continuation-vm-spec-and-fork-test.ss][continuation-vm-spec-and-fork-test.ss]]),
+    =4/4= live HTTP E2E suites
+    ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]]),
+    and quiet-host Apple M2 Pro Metal =Qwen2.5-3B-Instruct= (=Q4_0=, =audit=
+    0-ULP, =load=4.92=) benchmark
+    ([[file:../../../benchmarks/bench-vm-spec-interleave-and-fork.ss][bench-vm-spec-interleave-and-fork.ss]]):
+    - *Live Concurrent SSE Victim during Active =G=16= RLVR (=3,099.1 ms=)*:
+      SSE TTFT =*82.4 ms*= (eliminating the =2.4--3.1 s= monolithic freeze),
+      ITL =p50=102.5 ms=, =p95=108.4 ms=, =MAX=108.5 ms= (=20/20= chunks,
+      completing in =1,907.6 ms= before RLVR ends, =interleaved=#t=,
+      =/metrics interleaved_with_active_sse=19=).
+    - *0-ULP Cross-Sibling Lineage-Shared Speculation (Warm Global Spine)*:
+      Greedy structured =K=4, 48t= drops =1,998.3 -> 921.4 ms= (*2.17x*,
+      waves =48 -> 10=, =152/156= drafts accepted, $\bar{\tau}=4.70$, *4/4*
+      exact =token_ids=, =logits_chain_fnv64= & *0.0 ULP*); seeded stochastic
+      RLVR =G=16, T=0.7, 32t= drops =2,391.4 -> 2,072.5 ms= (*1.15x*, =6.69 -> 7.72 rollouts/s=,
+      waves =32 -> 14=, =368/368= drafts accepted under =64=-row sub-wave cap,
+      *16/16* exact *0.0 ULP*, =slabs_delta=0=).
+    - *SRFI-226 Margin-Triggered Counterfactual Fork (=fork_on_uncertainty=)*:
+      High-confidence SQLite query (=threshold=1.5=) stays single-trunk
+      (=17= vs =68= tokens, *-75.0%* wasted tokens, =trunk_saved=51=,
+      =738.0= vs =777.3 ms=, =verified=#t=); ambiguous SQL alias prompt
+      (=threshold=2.5=) triggers live fork at =margin=0.69= (=forked=#t=,
+      =spawned=4=, =pruned=3=, =slabs_delta=0=, =SIGTERM rc=0=).
+- *Next Pure-Engine Work*: real =csrc/= net LOC reduction via parametric MSL
+  templates & Scheme staging consolidation, every-layer 27B
+  =residual_rmsnorm_fwht_f32= specialized MSL staging, and comprehensive 27B
+  multi-dimensional serving dominance vs SGLang / vLLM / MLX baselines.
+
+*** Four Binding Stop-Loss Rules
+1. *No more isolated single-function C -> =smp-pool= micro-loop sprints* that
+   do not move end-to-end Bench 1--4 outcomes.
+2. *Freeze naive handwritten CUDA kernel expansion* (no further unprofiled CUDA
+   GEMM/attention kernels without real hardware roofline justification or
+   Layer-4 provider integration).
+3. *Zero unlinked Scheme layers*: every new module under =compiler/=, =models/=,
+   =runtime/=, or =kernel/= must be wired into live =kontinuum-serve= execution.
+4. *Focused formal verification*: concentrate formal proofs on the four global
+   architectural invariants (atomic =BranchState= rollback, bounded Program IR
+   and linear effects, Plan Bytecode custody and scratch disjointness, and
+   C4 Spine / 0-ULP rollout invariance) rather than per-helper companion models.
+
+** 5. Formal Architecture Contract
+- *Lean 4 Unbounded Proofs (=0 imports=, =0 sorry=, =-DwarningAsError=true=)*:
+  [[file:../../../dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean][ComposableContinuationProgramAndPlanIr.lean]]
+  (6 theorems: =atomic_branch_tuple_rollback_sync=,
+  =bounded_program_ir_termination_and_zero_leak=,
+  =plan_bytecode_unbounded_capacity_and_audit_custody=,
+  =plan_bytecode_static_scratch_coloring_disjoint=,
+  =c4_stratified_spine_immune_to_tail_compaction=, and
+  =rollout_group_0ulp_and_cow_prefix_conservation=).
+- *Quint + CBMC #40--#42 + Interface-Mounted =PureCAS.= FunFlow (18 nodes)*:
+  [[file:../../../dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt][composable_continuation_program_and_plan_ir.qnt]]
+  & [[file:../../../dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt][composable_continuation_program_and_plan_ir_adversarial.qnt]]
+  (=2,000 x 25= simulation + 7/7 adversarial negative-control mutants caught)
+  + CBMC Harness #40 [[file:../../../dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c][plan-bytecode-provider-c11/harness.c]]
+  (directly =#include='s= production =csrc/core/plan_bytecode.c=; 4/4 negative
+  mutants caught with =rc=10=)
+  + CBMC Harness #41 [[file:../../../dev/proofs/cbmc/program-ir-budget-and-rollout-c11/harness.c][program-ir-budget-and-rollout-c11/harness.c]]
+  (directly =#include='s= production =csrc/core/program_budget.c=; 4/4 negative
+  mutants caught with =rc=10=)
+  + CBMC Harness #42 [[file:../../../dev/proofs/cbmc/provider-plugin-abi-c11/harness.c][provider-plugin-abi-c11/harness.c]]
+  (directly =#include='s= production =csrc/backends/linear/kontinuum_cuda_providers.c=; 4/4 negative
+  mutants caught with =rc=10=) mounted on
+  [[file:../../../dev/proofs/quint/composable-continuation-program-and-plan-ir/interface.ss][interface.ss]]
+  and verified by
+  [[file:../../../t/yanxu/Proofs.Quint/composable-continuation-program-and-plan-ir/composable-continuation-program-and-plan-ir-test.ss][composable-continuation-program-and-plan-ir-test.ss]].

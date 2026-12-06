@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0058: Stage VIII 27B Zero-Spill 2-SG Cooperative All-FP32 AMX Flash-GQA (`head_dim=256`) & Pure-AST Output-Gated GQA Synthesis
+#+DATE: 2026-12-03
+#+STATUS: Accepted
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0058: Stage VIII 27B Zero-Spill 2-SG Cooperative All-FP32 AMX Flash-GQA (`head_dim=256`) & Pure-AST Output-Gated GQA Synthesis :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0058
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context
+
+On the 27B main battlefield (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 16 GQA
+layers; and =Looped-Qwen3.8-27B= =v3.1/ckpt_200.safetensors=, =T=3= -> 24 GQA
+layers), every GQA layer uses *=n_heads=24, n_kv_heads=4 (kv_mul=6),
+head_dim=256=* (=q_dim=6144=, =KV=1024=) with =tokens_per_block= in ={16, 64}=.
+
+Prior to Stage VIII, =csrc/backends/metal/metal_exec.m= restricted Split-8
+Flash-GQA strictly to =head_dim in {64, 128}= and =tokens_per_block == 16=. As
+a result, *100% of 27B's 16/24 GQA layers* fell back to scalar
+=kont_msl_paged_cow_gqa_*= (zero Apple Silicon AMX utilization, 6x redundant KV
+DRAM reads across the 6 query heads sharing each KV head, and no Split-8
+long-context parallelism), costing *=893 ms= (16L Base) / =1,340 ms= (24L
+Looped =T=3=)* at =P=1024= (=Q8_0= KV) and *=29.4--44.1 ms=* on =B=8= COW
+decode at =ctx=2048=.
+
+Naive 1-simdgroup =head_dim=256= instantiation fails on two hardware limits of
+Apple8 (M2 Pro) GPUs:
+1. *TG SRAM Overflow*: =sK[16][260] + sV[16][260] = 32.5 KiB > 32.0 KiB=.
+2. *Register Spill Collapse*: holding =q_reg[32] + o_reg[32]= requires 128+
+   32-bit registers/thread (exceeding Apple8's 128-register ceiling), which we
+   empirically measured as a *0.62x--0.94x regression* on =B=1= decode and only
+   =1.15x= on =P=512= prefill.
+
+** Decision
+
+Ship a strictly zero-conflict Stage VIII upgrade scoped to
+=csrc/backends/metal/shaders_flash_gqa_d256.h=,
+=csrc/backends/metal/metal_exec.m=,
+=kernel/tile-pipeline/ssm-ast.ss=, and
+=t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss=:
+
+1. *Zero-Spill 2-SG Cooperative All-FP32 AMX Flash-GQA (=head_dim=256=)*:
+   - Pair two simdgroups (=sg_d = 0= owns =d in [0..127]=, =sg_d = 1= owns
+     =d in [128..255]=), halving per-thread register pressure to =32=
+     =simdgroup_float8x8= registers/SG (identical to =d=128=, *zero spill*).
+   - Share a single =16.25 KiB= =sKV[16][260]= TG buffer across =K= then =V=,
+     exchange partial =Q @ K^T= dot products directly via =thread_elements()=
+     in =1--4 KiB= =sSc=, and execute identical online softmax in registers.
+   - Support *all three KV modes* (=F32=, =F16=, =Q8_0=) and *any
+     =tokens_per_block= positive multiple of 16* (=16, 32, 64, 128=).
+   - Provide two complementary regimes with fail-closed custody in
+     =metal_exec.m= (privately compiled via =dispatch_once=, zero edits to
+     =metal_internal.h= or =metal_runtime.m=):
+     - *=Audit0ULP= & Decode/COW (=1row_2sg_s8= B<=2, =cow4_2sg_s8= B>=3 +
+       =s8_merge_d256=)*: literal *=memcmp == 0=* 0-ULP batch invariance
+       (=B=1 == B=2048=), =<= 4.84e-8= parity vs scalar =paged_cow_gqa=.
+     - *=FastCommodity= Contiguous Single-Sequence Prefill (=fa2_d256=,
+       B>=32)*: =BM=32= Q-tiled all-FP32 AMX (100% 8/8 AMX row utilization,
+       zero Split-8 merge dispatch), =<= 2.09e-7= parity, verified contiguous
+       page-table & monotonic positions on host before dispatch.
+2. *Pure-AST 27B Output-Gated GQA Kernels (=kernel/tile-pipeline/ssm-ast.ss=)*:
+   - Extend our zero-=(raw ...)= pure Scheme S-expression MSL synthesizer
+     (=render-msl-ast=) from 6 to *9* 27B kernels by adding
+     =stage-msl-flash-gqa-s8-merge-d256=, =stage-msl-gqa-split-qg-d256=
+     (zero-division bitmask =>> 6= / =& 63= for =d=256=), and
+     =stage-msl-gqa-sigmoid-gate-f4=, verified *9/9 live Apple M2 Pro Metal JIT*
+     in =tile-pipeline-test.ss= and =benchmarks/bench-27b-ssm-amx-and-ast.ss=.
+
+** Empirical Verification (Apple M2 Pro, Uncontended Thermally-Interleaved ABBA)
+
+*** 1. Exhaustive Torture (=tpb in {16, 64}= x =KV in {F32, F16, Q8_0}=)
+
+- *6/6* combinations pass *literal =B=1 == B=13 memcmp == 0=* (=cow4= max diff
+  =1.68e-8..4.84e-8= vs scalar =paged_cow_gqa=) and *mid-block non-aligned
+  =B=65= (=pos=5..69=)* =FA2= max diff =8.94e-8..2.09e-7=.
+
+*** 2. Uncontended ABBA (=A -> B -> B -> A=) 27B =head_dim=256= GQA Silicon Table (=tpb=64=)
+
+| 27B GQA =d=256= Workload (=24H/4KVH=, =tpb=64=) | Baseline (=paged_cow_gqa=) | Stage VIII (ADR-0058) | Speedup | 16L Base / 24L Looped =T=3= Saved |
+|-------------------------------------------------+----------------------------+-----------------------+---------+-----------------------------------|
+| =F16= Decode =B=1 ctx=1024= / =4096= | =0.358= / =1.113 ms=/L | =0.249= / =0.772 ms=/L | *1.44x* / *1.44x* | =-1.8..-5.5 ms= / =-2.6..-8.2 ms= |
+| =F16= COW =B=8 ctx=2048= | =1.671 ms=/L | =0.629 ms=/L | *2.66x* | *-16.7 ms* / *-25.0 ms* |
+| =F16= Prefill =P=128= / =P=512= / =P=1024= | =0.825= / =11.176= / =45.797 ms=/L | =0.350= / =3.199= / =10.992 ms=/L | *2.36x* / *3.49x* / *4.17x* | *-556.9 ms* / *-835.3 ms* (@1024) |
+| =Q8_0= Decode =B=1 ctx=1024= / =4096= | =0.248= / =0.978 ms=/L | =0.163= / =0.621 ms=/L | *1.52x* / *1.58x* | =-1.4..-5.7 ms= / =-2.0..-8.6 ms= |
+| =Q8_0= COW =B=8 ctx=2048= | =1.836 ms=/L | =0.545 ms=/L | *3.37x* | *-20.7 ms* / *-31.0 ms* |
+| =Q8_0= Prefill =P=128= / =P=512= / =P=1024= | =0.890= / =13.139= / =55.813 ms=/L | =0.391= / =2.913= / =9.596 ms=/L | *2.28x* / *4.51x* / *5.82x* | *-739.5 ms* / *-1,109.2 ms* (@1024) |
+
+** Rejected Hypotheses (Documented for Future Work)
+
+1. *1-SG =q_reg[32] + o_reg[32]= =d=256= Flash-GQA*: spilled past Apple8's
+   128-register ceiling, regressing =B=1= decode to =0.62x--0.94x= and capping
+   =P=512= at =1.15x=. Replaced by zero-spill 2-SG cooperative =d=128+128=.
+2. *Mixed =half8x8 -> float8x8= =FA2= =d=256= Prefill (=12.45 KiB=)*: despite
+   fitting =<= 16 KiB= TG SRAM, Apple8's mixed-precision format conversion
+   made it slower than pure FP32 =float8x8= (=2.952= vs =2.734 ms=/L at
+   =P=512=, =0.529= vs =0.346 ms=/L at =P=128=) while degrading accuracy
+   *2,400x* (=2.91e-4= vs =1.19e-7=). Rejected in favor of all-FP32 =fa2_d256=.
+
+** Consequences
+
+- Zero ABI or header edits outside =shaders_flash_gqa_d256.h= and
+  =metal_exec.m=; 100% disjoint from all parallel sibling worktrees.
+- Together, Stage VII (48L/72L Hybrid-SSM) + Stage VIII (16L/24L GQA =d=256=)
+  save *=~670 ms= (Base 64L) / =~1,005 ms= (Looped =T=3= 96L)* at =P=512=, and
+  over *=~1.75--2.6 s=* at =P=1024= on Apple M2 Pro.

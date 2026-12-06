@@ -1,0 +1,266 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: M7 + M5b + H18 Apple Silicon Single-Host Triple-Overlap & Unified Slab Ring
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: M7 + M5b + H18 Apple Silicon Single-Host Triple-Overlap & Unified Slab Ring :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-m7-m5b-h18
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0076][ADR 0076: Platform Header Layer, Apple Silicon Single-Host Concurrency & Byte-DFA x Memo-Tree Compaction]]
+:SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols
+:END:
+
+** 1. Scope, Owning Decisions & Non-Goals
+
+This engineering delivery specification unifies three tightly coupled single-host
+Apple Silicon execution tracks into one zero-copy, zero-false-sharing runtime
+pipeline targeting Apple M2 Pro (=8= P-cores across =2x4= 16 MiB L2 clusters,
+=4= E-cores sharing =4 MiB= L2, =19=-core Metal GPU, =148.9 GB/s= DRAM,
+=128 B= cacheline, =16 KiB= Mach VM page):
+
+- *=M7= Wait-Free 16 KiB SPSC Command Ring*: replaces mutex-serialized
+  =msg-channel= + =dispatch-mu= in [[file:../../server/smp-pool.ss::(defstruct smp-worker-pool][server/smp-pool.ss]] with per-worker
+  off-heap SPSC rings aligned to =KONT_PLATFORM_VM_PAGE_BYTES= (=16,384 B=) and
+  isolated on disjoint =KONT_PLATFORM_CACHELINE_BYTES= (=128 B=) lines.
+- *=M5b= Native 16 KiB =MTLBuffer(bytesNoCopy:)= Ring & Live Triple-Overlap*:
+  wraps page-aligned unified rings directly into Metal without copies so
+  *Metal GPU Wave =t=*, *P-core =Byte-DFA x H19= Wave =t+1=*, and *E-core
+  Ascent/=F_RDADVISE= cold PLE/Expert prefetch* execute concurrently with wave
+  critical path =max(t_gpu, t_pcore, t_ecore)=.
+- *=H18= Unified Disaggregated =PLE + Expert + KV= Ring under 4-Domain QSBR*:
+  connects [[file:../../server/actor-protocol/offheap-session.ss::offheap-session-send-addr!][offheap-session-send-addr!]] with
+  [[file:../../server/actor-protocol/expert-raw-slab-lane.ss::expert-raw-slab-send!][expert-raw-slab-lane.ss]] and
+  [[file:../../runtime/residency/c4-lazy-loader.ss][runtime/residency/c4-lazy-loader.ss]], aliasing 16 KiB hot slabs into Metal
+  via =newBufferWithBytesNoCopy:= under strict 4-domain QSBR reclamation.
+
+Owning decisions:
+- [[file:../adrs/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]] (Platform header layer, M1-M9 single-host concurrency)
+- [[file:../adrs/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]] (Zero-copy off-heap fabric & 4-domain QSBR)
+- [[file:../adrs/adr-0074-open-cadence-federated-evolution-and-c4-residency.org][ADR-0074]] (Open-cadence federated evolution & C4 lazy expert slab)
+- [[file:../adrs/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073]] (=Qwen4-35B-A3B= 20.5B PLE cold strata & escape-velocity pipeline)
+
+Explicit non-goals:
+- No speculative relaxation of =Audit0ULP= custody (=0-ULP= exactness is non-negotiable).
+- No POSIX =4 KiB= fallback silently admitted to Metal =bytesNoCopy:= on macOS ARM64.
+- No monolithic file exceeding =800L= (hard repo ceiling: =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=).
+
+** 2. Architecture, C11 ABI, POO/MOP Interfaces & Module Budget
+
+*** 2.1 C11 ABI Layout for =M7= 16 KiB SPSC Command Ring
+
+Every worker slot ring resides inside one =16,384 B= Mach VM page allocated via
+=posix_memalign(&ptr, KONT_PLATFORM_VM_PAGE_BYTES, KONT_PLATFORM_VM_PAGE_BYTES)=:
+
+#+begin_src c
+/* Strictly aligned to Apple Silicon 128 B cachelines inside one 16 KiB page. */
+typedef struct KONT_ALIGN_CACHELINE kont_spsc_cmd_desc {
+    uint64_t epoch;       /* monotonic wave epoch for Dekker/QSBR fencing   */
+    uint32_t op_kind;     /* 1=BPE, 2=DFA_GRAFT, 3=SAMPLE, 4=PLE_PREFETCH   */
+    uint32_t flags;       /* bit0=AUDIT_0ULP, bit1=L2_CLUSTER_PINNED        */
+    uint64_t arg0_addr;   /* 16 KiB-aligned unified buffer or slab address  */
+    uint64_t arg1_len;    /* payload byte length (multiple of 16 KiB if GPU)*/
+    uint64_t arg2_aux;    /* token count / expert index / wave mask         */
+    uint64_t arg3_aux;    /* caller ticket / continuation epoch             */
+    uint64_t _pad[2];     /* total descriptor size = 64 B (2 per 128 B line)*/
+} kont_spsc_cmd_desc_t;
+
+typedef struct kont_spsc_cmd_ring {
+    /* Cacheline 0 (offset 0..127): Producer-owned cursor */
+    KONT_ALIGN_CACHELINE _Atomic uint64_t head;
+    uint32_t capacity;        /* power-of-two in [2, 64], default 64        */
+    uint32_t mask;            /* capacity - 1                               */
+    uint8_t  _pad0[128 - 16];
+
+    /* Cacheline 1 (offset 128..255): Consumer-owned cursor + Dekker flag   */
+    KONT_ALIGN_CACHELINE _Atomic uint64_t tail;
+    _Atomic uint32_t sleeping; /* 1 iff worker parked on condvar after spin */
+    uint32_t lane_class;       /* KONT_LANE_HOT_P_CORE | KONT_LANE_BG_E_CORE*/
+    uint8_t  _pad1[128 - 16];
+
+    /* Offset 256..4351: 64 x 64 B descriptors (4,096 B) inside 16 KiB page */
+    KONT_ALIGN_CACHELINE kont_spsc_cmd_desc_t slots[64];
+} kont_spsc_cmd_ring_t;
+#+end_src
+
+Static invariants enforced at compile time (=_Static_assert=) and CBMC:
+1. =offsetof(kont_spsc_cmd_ring_t, head) == 0= and =offsetof(kont_spsc_cmd_ring_t, tail) == 128=.
+2. =sizeof(kont_spsc_cmd_ring_t) <= KONT_PLATFORM_VM_PAGE_BYTES= (=16,384 B=).
+3. Enqueue performs *zero mutex acquisitions* and publishes via =memory_order_release=
+   on =head=, checking =sleeping= with a Dekker full fence before optional condvar wake.
+4. Consumer spins at most =KONT_PLATFORM_BARRIER_SPIN_ITERS= (=256=) iterations using
+   [[file:../../csrc/include/platform/apple_silicon.h::static inline void kont_platform_cpu_pause(void)][kont_platform_cpu_pause()]] before setting =sleeping = 1= and re-checking =head != tail=.
+
+*** 2.2 =M5b= + =H18= Unified Triple-Overlap & 4-Domain QSBR Pipeline
+
+1. *Page-Aligned Zero-Copy Metal Aliasing*:
+   Any unified buffer or C4 hot-expert/PLE slab passed to
+   [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m::newBufferWithBytesNoCopy:ptr][newBufferWithBytesNoCopy:]] MUST satisfy:
+   =byte_len > 0 && (addr % KONT_PLATFORM_VM_PAGE_BYTES) == 0 && (byte_len % KONT_PLATFORM_VM_PAGE_BYTES) == 0=.
+   Non-conforming spans fail closed (never silently memcpy on the hot path).
+2. *Triple-Overlap Wave Scheduling*:
+   - *GPU Stream*: executes Metal AMX/FlashGQA/MoE on Wave =t= using =MTLBuffer(bytesNoCopy:)= slab/ring =R[t & 1]=.
+   - *P-Core Lane (=QOS_CLASS_USER_INTERACTIVE=, <= 4 workers per L2 cluster)*:
+     runs =Byte-DFA x H19= compaction + greedy =Audit0ULP= verification for Wave =t+1= on =R[(t+1) & 1]= via =M7= SPSC ring.
+   - *E-Core Lane (=QOS_CLASS_BACKGROUND=, <= 4 workers)*:
+     executes Ascent fact indexing + =F_RDADVISE= cold PLE/expert prefetch into inactive C4 slab slots.
+3. *4-Domain QSBR Reclamation Barrier (=REQ-AOFP-4=)*:
+   A retired unified slab/ring slot at epoch =E_retire= MAY be reclaimed iff:
+   =E_retire < min(cpu_safe_epoch, gpu_fence_epoch, min_parked_cont_epoch, peer_ack_epoch)=.
+
+*** 2.3 POO/MOP Scheme Protocol Interfaces
+
+Following [[file:../architecture/poo-mop-coding-style.org][POO/MOP Coding Style]], runtime policies are first-class POO prototypes
+(zero =getenv= hot-path branching, zero hardcoded core counts):
+
+- =SpscWorkerRingPolicy.=: =page-bytes=, =cacheline-bytes=, =slot-capacity=,
+  =spin-iters=, =lane-class= (=hot-p-core= | =bg-e-core=), =enqueue-wait-free!=, =drain-wave!=.
+- =TripleOverlapSchedulePolicy.=: composes =gpu-ring-pair=, =pcore-spsc-pool=,
+  =ecore-prefetch-pool=, =audit-custody= (=Audit0ULP= | =FastCommodity=).
+- =UnifiedSlabQsbrPolicy.=: binds =offheap-session-send-addr!=,
+  =c4-lazy-loader= slot states, and 4-domain QSBR epoch watermarks.
+
+*** 2.4 Module Decomposition & =< 800L= File Budget
+
+| Module | Layer | Current Lines | Max Budget | Engineering Delta (=M7= / =M5b= / =H18=) |
+|--------+-------+---------------+------------+------------------------------------------|
+| [[file:../../csrc/include/platform/apple_silicon.h][csrc/include/platform/apple_silicon.h]] | C11 Platform | 55L | 120L | Single source for =128 B= cacheline, =16 KiB= page, =256= spin cap |
+| [[file:../../csrc/include/platform/platform.h][csrc/include/platform/platform.h]] | C11 Platform | 54L | 120L | =KONT_ALIGN_CACHELINE=, =kont_platform_align_up= |
+| [[file:../../csrc/include/kont_spsc_worker_ring.h::kont_spsc_pool_t][csrc/include/kont_spsc_worker_ring.h]] | C11 Header | 321L | 400L | Pure C11 =M7/M10/M11= ABI + CBMC predicates (=REQ-SHSC-9..12=) |
+| [[file:../../csrc/core/spsc_worker_ring.c::kont_spsc_pool_create][csrc/core/spsc_worker_ring.c]] | C11 Core | 638L | 750L | Wait-free 16 KiB SPSC worker ring + adaptive sub-wake + triple-overlap |
+| [[file:../../server/actor-protocol/triple-overlap-scheduler.ss::open-triple-overlap-coordinator!][server/actor-protocol/triple-overlap-scheduler.ss]] | Scheme POO | 170L | 300L | =M5b= live GPU/P-core/E-core triple-overlap coordinator |
+| [[file:../../server/smp-pool.ss][server/smp-pool.ss]] | Scheme SMP | 290L | 450L | Swap =msg-channel=/=dispatch-mu= hot dispatch to =SpscWorkerRingPolicy.= |
+| [[file:../../server/actor-protocol/silicon-concurrency.ss][server/actor-protocol/silicon-concurrency.ss]] | Scheme POO | 127L | 300L | Expose =TripleOverlapSchedulePolicy.= & 16 KiB ring validator |
+| [[file:../../server/actor-protocol/offheap-session.ss][server/actor-protocol/offheap-session.ss]] | Scheme Fabric | 388L | 550L | Bind 4-domain QSBR epoch into =offheap-session-send-addr!= |
+| [[file:../../server/actor-protocol/expert-raw-slab-lane.ss][server/actor-protocol/expert-raw-slab-lane.ss]] | Scheme Slab | 169L | 320L | Route =H18= PLE/expert slabs onto 16 KiB zero-copy unified ring |
+| [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][csrc/backends/metal/metal_mla_moe_lifecycle.m]] | ObjC Metal | < 400L | 500L | Enforce 16 KiB fail-closed guard on =MTLBuffer(bytesNoCopy:)= ring alias |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Wait-Free 16 KiB Page-Aligned 128 B-Isolated SPSC Command Ring (M7)
+:PROPERTIES:
+:ID: kont-design-m7-m5b-h18-req-1
+:SYSML_REQ: REQ-SHSC-9
+:REQ_MODALITY: MUST
+:END:
+
+Per-worker CPU dispatch rings MUST reside in =KONT_PLATFORM_VM_PAGE_BYTES=
+(=16,384 B=) aligned memory with =head= and =tail= isolated onto disjoint
+=KONT_PLATFORM_CACHELINE_BYTES= (=128 B=) cachelines, bounded capacity
+=ringSlots in [2, 64]=, and zero mutex acquisitions on the producer hot path.
+
+**** Scenario: Back-to-Back Wave Enqueue Without Mutex Contention or Lost Wakeup
+- WHEN the dispatcher enqueues a =W <= 63= Byte-DFA/sampling wave across 4 P-core
+  SPSC rings while 1 worker is parked (=sleeping == 1=) and 3 workers are spinning
+- THEN producer enqueue executes =0= mutex locks, the Dekker fence wakes the
+  parked worker with zero lost wakeups, and all 4 workers observe exact epoch order.
+
+*** Requirement: Native 16 KiB =MTLBuffer(bytesNoCopy:)= & Triple-Overlap Dominance (M5b)
+:PROPERTIES:
+:ID: kont-design-m7-m5b-h18-req-2
+:SYSML_REQ: REQ-SHSC-8
+:REQ_MODALITY: MUST
+:END:
+
+Zero-copy Metal buffer aliasing MUST reject any region whose base address or
+byte length is not an exact positive multiple of =16,384 B=, and concurrent
+GPU + P-core + E-core wave execution MUST overlap with critical path
+=max(t_gpu, t_pcore, t_ecore)=.
+
+**** Scenario: Reject Unaligned 4 KiB Ring While Admitting 16 KiB Triple-Overlap
+- WHEN a caller supplies a =4,096 B=-aligned pointer to the Metal unified ring
+  constructor
+- THEN admission fails closed before =newBufferWithBytesNoCopy:= is invoked;
+  when a =16,384 B=-aligned double-buffered ring is supplied, Metal Wave =t=
+  overlaps P-core Wave =t+1= and E-core prefetch with zero host-GPU copies.
+
+*** Requirement: Asymmetric P-Core / E-Core L2-Cluster & Mach QoS Lane Isolation
+:PROPERTIES:
+:ID: kont-design-m7-m5b-h18-req-3
+:SYSML_REQ: REQ-SHSC-2
+:REQ_MODALITY: MUST
+:END:
+
+Synchronous hot waves (=HOT_P_CORE=, =QOS_CLASS_USER_INTERACTIVE=) MUST stay
+capped at =<= p_cores= and keep L2-resident small waves within one =4=-core
+cluster, while background prefetch/Ascent lanes (=BG_E_CORE=,
+=QOS_CLASS_BACKGROUND=) MUST remain bounded to =<= e_cores= with zero P-core
+preemption.
+
+**** Scenario: E-Core Cold PLE Prefetch Under Saturated P-Core Verification
+- WHEN 4 E-core workers run =F_RDADVISE= cold PLE prefetch concurrently with 4
+  P-core workers executing =Byte-DFA x H19= compaction
+- THEN E-core worker count never exceeds =4= and P-core wave P99 latency
+  exhibits zero cross-cluster thrashing.
+
+*** Requirement: Unified 4-Domain QSBR Reclamation for PLE/Expert/KV Slabs (H18)
+:PROPERTIES:
+:ID: kont-design-m7-m5b-h18-req-4
+:SYSML_REQ: REQ-AOFP-4
+:REQ_MODALITY: MUST
+:END:
+
+No unified slab or Metal-aliased ring slot may be reclaimed or overwritten
+while its retirement epoch is =<= any of the four live horizons
+(CPU reader epoch, Metal GPU completion fence, minimum parked SRFI-226
+continuation epoch, or peer off-heap session acknowledgement epoch).
+
+**** Scenario: In-Flight Metal Command Buffer Protects Retired C4 Expert Slab
+- WHEN an E-core evictor retires a cold expert slab at epoch =E= while Metal
+  Wave =t= still holds a =MTLBuffer(bytesNoCopy:)= view at GPU fence =E-1=
+- THEN QSBR defers reclamation until the Metal completion handler advances
+  =gpu_fence_epoch > E=, guaranteeing zero UAF and bit-exact =Audit0ULP= output.
+
+** 4. Failure Modes & Adversarial Negative Mutants
+
+Every invariant in Section 3 is paired with an explicit fail-closed mutant
+required before code merge:
+
+| Failure Mode | Adversarial Mutant | Detection Gate | Fail-Closed Behavior |
+|--------------+--------------------+----------------+----------------------|
+| Apple Silicon 128 B false sharing | Place =tail= at offset =64= (=MUTANT_M7_FALSE_SHARING_64B=) | SysML =REQ-SHSC-9= + =_Static_assert= + CBMC | Compile/SysML audit rejects immediately |
+| Unaligned 4 KiB Metal =bytesNoCopy:= | Pass =addr = 4096= (=MUTANT_M5_ALLOW_UNALIGNED_4K_NOCOPY=) | SysML =REQ-SHSC-8= + Lean =bytes_nocopy_16k_alignment_sound= | Admission returns error; zero Metal call |
+| Dekker lost wakeup under spin-sleep | Skip condvar signal when =sleeping == 1= (=rejectedLostWakeupSkippedSignal=) | Lean =dekker_spin_sleep_no_lost_wakeup= + CBMC | Model checker emits counterexample trace |
+| Premature QSBR slab reclaim (GPU UAF) | Reclaim ignoring =gpuFence= or =minParked= | Lean =tri_domain_qsbr_strict_reclaim_safety= + Quint =dual_epoch_qsbr= | Invariant violation aborts verification |
+| Hot P-core wave spilling to E-cores | Assign =9= hot workers on 8P+4E M2 Pro | SysML =rejectedHotLaneSpillsECore= + Lean =hot_pcore_lane_never_spills_to_ecores= | Lane cap clamps/rejects overflow |
+| Ring buffer overflow under burst | Enqueue when =head - tail == capacity= | CBMC ring harness + =SpscCommandRingAdmitted= | Backpressure spin/yield; never overwrites live slot |
+| Silent =Audit0ULP= custody downgrade | Strip =AUDIT_0ULP= flag on compacted wave | Lean =h21_compact_draft_zero_decay_and_forced_no_reject= | Dispatcher rejects fast-math variant |
+
+** 5. Verification, Cross-Asset Traceability & Hardware Exit Criteria
+
+*** 5.1 Live SysML v2, Lean 4 & Quint Anchors (Checked by =just verify-docs=)
+
+- SysML v2 Single-Host Package & Requirements:
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::package KontinuumSingleHostSiliconConcurrencyProtocols][KontinuumSingleHostSiliconConcurrencyProtocols]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-9'> singlePageWaitFreeSpscWorkerRing][REQ-SHSC-9 (M7 Single-Page Wait-Free SPSC Worker Ring)]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-10'> nativePageBufferAndTripleOverlapSavings][REQ-SHSC-10 (M5b Native Page Buffer & Triple-Overlap Savings)]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-8'> nativeVmPageBytesNoCopyAndTripleOverlap][REQ-SHSC-8 (M5b 16 KiB bytesNoCopy & Triple-Overlap)]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-2'> asymmetricPeCoreAndL2LaneIsolation][REQ-SHSC-2 (Asymmetric P/E-Core Lane Isolation)]]
+  - [[file:../../dev/sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml::requirement <'REQ-AOFP-4'> unifiedFourDomainQsbr][REQ-AOFP-4 (H18 4-Domain QSBR)]]
+- Machine-Checked Lean 4 Theorems (=0 sorryAx=, =-DwarningAsError=true=):
+  - [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean::theorem dekker_spin_sleep_no_lost_wakeup][dekker_spin_sleep_no_lost_wakeup]]
+  - [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean::theorem bytes_nocopy_16k_alignment_sound][bytes_nocopy_16k_alignment_sound]]
+  - [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean::theorem triple_overlap_wave_dominates_serial][triple_overlap_wave_dominates_serial]]
+  - [[file:../../dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean::theorem cacheline128_stripe_disjoint][cacheline128_stripe_disjoint]]
+  - [[file:../../dev/proofs/lean/C4LazyExpertOverclockSafety.lean::theorem tri_domain_qsbr_strict_reclaim_safety][tri_domain_qsbr_strict_reclaim_safety]]
+- Quint Bounded Models:
+  - [[file:../../dev/proofs/quint/dual-epoch-qsbr/dual_epoch_qsbr.qnt][dual_epoch_qsbr.qnt]]
+  - [[file:../../dev/proofs/quint/c4-lazy-expert-overclock/c4_lazy_expert_overclock.qnt][c4_lazy_expert_overclock.qnt]]
+
+*** 5.2 Anti-Cheat M2 Pro Hardware Exit Gates
+
+| Gate | Command / Measurement | Acceptance Threshold |
+|------+-----------------------+----------------------|
+| SysML v2 Strict Audit | =sysml -strict -no-record-cache -validate -calc 'KontinuumSingleHostSiliconConcurrencyProtocols::Audit()' project.sysml dev/sysml= | =true=, 0 errors |
+| Org-SDD + Anti-Drift | =just verify-docs= | 0 contract fails, 0 dead links, 100% adversarial mutants killed |
+| M7 SPSC Dispatch Latency | AOT =gxc -O -:p8,max-heap=6G=, 100k back-to-back waves | Median dispatch =< 1.0 us= (vs mutex baseline), 0 lost wakeups |
+| M5b Triple-Overlap Efficiency | Live Metal Wave =t= + P-core =H21= + E-core =F_RDADVISE= | =T_wave <= 1.08 * max(t_gpu, t_pcore, t_ecore)=, 0 host copies |
+| H18 Custody & Shutdown | =Audit0ULP= 3-workload matrix (=Qwen3-27B= / =Qwen4-35B-A3B=) | =0-ULP= exact parity, peak RSS =<= 28 GiB=, =SHUTDOWN_OK 0/0/0= |

@@ -1,0 +1,588 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Capturing and resuming an inference clause
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Capturing and resuming an inference clause :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-clause-continuation
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Decision
+
+Capture the rest of the Scheme computation at the same logical boundary as
+the model prefix and decoder state. A single branch owner admits the capture
+and orders invalidation, resume and publication for that branch. This is a
+proposed refinement of the [[file:../rfcs/architecture-rfc.org][architecture RFC]]. The [[file:../../project.sysml][project structure]] declares the
+Runtime, Compiler and Kernel modules. Their behavioral contracts live under =dev/sysml/=.
+
+Each proposed interface belongs to an existing Yuanxu module. The SysML
+directories follow the module paths published by [[file:../../init.ss][the Loader]].
+
+| Module and interface | Input | Output and authority |
+|----------------------+-------+----------------------|
+| [[file:../../dev/sysml/compiler/graph-ir/snapshots.sysml][Compiler.graph-ir / PublishPooSnapshot]] | Prepared =GraphChange= and the authoritative base snapshot. | POO publishes the new immutable head and its index together. The emitted change identifies the previous and new heads, changed keys and changed relations. |
+| [[file:../../dev/sysml/compiler/ascent-scheduler/clause-impact.sysml][Compiler.ascent-scheduler / SelectClauseObservations]] | Published change and a read-only query carrying the branch instance, cut, generation, certified base and observed reads. | The retained Ascent session returns =ClauseImpact= for the entire base-to-head interval. It reports =unchanged=, =changed= or =incomplete=. A complete report carries refreshed reads for the target snapshot. |
+| [[file:../../dev/sysml/runtime/inference-engine/branch-decision.sysml][Runtime.inference-engine / InstallClauseDecision]] | Complete impact report, branch authority, live cursor and current POO head at installation. | The Gerbil branch actor can preserve the cut or reserve one replacement generation at the repair cut. On a current incomplete report, the actor first reserves full observation evaluation with Ascent. |
+
+These action names specify the architectural interfaces. The current graph-ir
+exports cover graph generation and incremental repair, ascent-scheduler exports
+the retained invalidation query, and inference-engine exports branch-search
+and suspend scenarios. See the existing [[file:../../compiler/graph-ir/interface.ss][GraphIr]], [[file:../../compiler/ascent-scheduler/interface.ss][AscentScheduler]] and
+[[file:../../runtime/inference-engine/interface.ss][InferenceEngine]] interfaces.
+
+The supporting contracts follow the same allocation.
+
+- [[file:../../dev/sysml/compiler/contract-decoder/reads.sysml][Compiler.contract-decoder]] records the clause's observed inputs, keys and relation queries.
+  The engine issues the [[file:../../dev/sysml/runtime/inference-engine/branch-identity.sysml][branch instance key]] carried across these interfaces.
+- =Runtime.fiber-scheduler= delivers wakes through Gerbil's thread/actor protocol.
+  The inference-engine actor claims the wait once. [[file:../../dev/sysml/runtime/continuation/resumption.sysml][Runtime.continuation]] invokes the delimited suffix with that grant.
+- [[file:../../dev/sysml/runtime/recurrent-state/host-kv.sysml][Runtime.recurrent-state]] owns host KV custody and safe detach.
+  [[file:../../dev/sysml/kernel/substrate/metal-retirement.sysml][Kernel.substrate]] owns Metal completion and retirement of the original submission's pins.
+
+The [[file:../../dev/sysml/clause/graph-handoff.sysml][clause flow]] composes those interfaces and the [[file:../../dev/sysml/clause/allocation.sysml][allocation model]]
+links them to the project structure and verification artifacts. System-wide
+requirements stay in [[file:../../dev/sysml/system-requirements.sysml][the requirements model]].
+
+Consider a program that reads a tool result, chooses among several legal
+continuations and emits a validated clause. Place the prompt around the
+replayable suffix, after acquiring the tool receipt. Capture at the choice.
+The same Scheme source can now express a single wake after a wait, two
+alternative branches, or a repair from the last valid clause. Each case needs
+an explicit account of the computations and resources that the continuation owns.
+
+** One logical boundary
+
+Define a cut as the state immediately before the next clause consumes input.
+It identifies a branch, its generation and its accepted token prefix. The
+prefix uses the same model weights, tokenizer, adapter and numerical mode
+on restore. Store the materialized KV cursor and any accepted token still
+awaiting its forward pass separately. This accounts for the common one-token
+lag between sampled output and KV without ambiguity. Each participant
+attests its own position before the owner publishes the checkpoint. Copying
+the same ID onto independently captured states would invalidate the argument.
+
+| Participant | State at the boundary | Owner and lifetime |
+|-------------+-----------------------+--------------------|
+| Gambit and Gerbil | Delimited suffix, prompt tag, dynamic bindings, marks and handler context | Gerbil owns the resume capability. Gambit owns stack/heap representation, roots, unwind and rewind. |
+| Inference runtime | Immutable prefix identity, native recurrent-state handle, cursor and pending input | Branch retains a checkpoint handle. A child gets a distinct writable tail. In-flight device commands hold independent leases. |
+| Parser and sampler | Lexer remainder, LR checkpoint, position, stopping state and sampler position or RNG state when applicable | Branch-local state restored at the same logical cut. First consumer uses greedy decoding. |
+| POO and Ascent | Handle into the resident graph and the clause's declared reads, including query membership | Graph-ir publishes POO snapshots and indexes. Ascent reports the affected observations. The branch owner orders its own decision against the published head. |
+| Output and external writes | Last visible clause and references to completed operations | Publication is monotonic. Tool owner supplies operation identity, idempotency and durable receipts if required. |
+
+At the proposed clause prompt the owner retains a stable
+native prefix, snapshots decoder state and performs the Gerbil effect there.
+The handler receives the delimited suffix and installs the bundle only if all
+components still describe the same cut and generation. On partial failure it
+releases its provisional retains and leaves the previous cut usable. A child
+of a multishot capture gets its own branch identity, COW handle and one-shot
+resume authority for each wait. Pure computation can run again. An external
+write stays outside this extent, or its owner must resolve it by receipt.
+
+** Control and device handoff
+
+| Event | Linearization point and consequence |
+|-------+-------------------------------------|
+| Submit | Bind the branch, generation, cut and a unique ticket to a retained device lease before the device can observe its buffers. Undo provisional retains on submission failure. |
+| Fence and retirement | The Metal callback signals completion. The ticket owner retires the matching submission after its last device access. It transfers a live result to the branch owner before dropping the device pin. An obsolete submission can retire while a replacement runs. |
+| Resume | The owner checks identity and liveness and consumes the one-shot permit. The answer enters the captured suffix. Competing deliveries cannot consume the same permit. |
+| Invalidate or cancel | Serialize revocation with resume and publication. In a fresh generation, rebind the latest valid cut at or before the first affected input or clause, or terminate. Running device work retains its lease through retirement. |
+| Publish | Recheck generation, dependent fact versions, target acceptance and the complete clause contract together at the owner's commit point. Expose only the committed prefix. Later changes create a revision. |
+
+The owner can be a Gerbil Actor or an existing serialized scheduler section.
+Shared fact writers must participate in the same publication order, through
+a snapshot compare-and-commit or a critical section spanning check and append.
+Independent branches can prepare drafts and verify relations on separate SMP
+workers. A callback posts a ticket to its owner. The owner schedules the Fiber.
+The verified native prefix, pending input and parser position advance together.
+The model treats commit as an ordered log append. Delivery over SSE and crash
+recovery across processes require their own refinement.
+
+** Where Gambit and Gerbil change the design
+
+- Express the stable control program in Gerbil with =perform=, handlers and
+  =resume=. Keeping actual control in the suspended suffix avoids a second
+  handwritten program counter for every tool, decoder and application.
+  Native/model state stays explicit so it can be retained and audited.
+- A single-consumer wait can use Gerbil's atomic one-shot claim. In the
+  inspected SMP source a single value, same Scheme thread, prompt frame and
+  empty prefix/marks/handlers allow an attempt at Gambit's stack rewind.
+  A failed native guard or an ineligible capture uses the checked resumption
+  path. Fiber stealing must preserve handler, dynamic-wind and GC semantics.
+  A portable kernel ticket contains identities and retained handles. Worker
+  identity or a captured native frame pointer cannot grant a right to resume.
+- Multi-shot execution pays for forks only where alternatives exist. Versioned
+  reads can be shared until invalidation. Lowering one-shot effects and
+  trimming live roots are possible compiler optimizations once the expansion
+  proves non-escape, liveness and replayable effects. Unknown FFI, writes and
+  dynamic context changes bound those transformations.
+
+The current [[file:../../runtime/continuation/objects.ss][Kontinuum control objects]] include tagged control built over
+=call/cc=. The [[file:../../bin/kontinuum-serve.ss][HTTP path]] imports =:std/control=. Its
+=save-clause-checkpoint!= saves native state and token bookkeeping.
+=trigger-plan-rollback!= performs the capture and resume later in the rollback
+handler. Moving capture into the original clause extent and joining it to the
+owned state is the first implementation change implied by this design.
+The [[file:../../csrc/core/arena.c][arena]] retains each referenced slab at fork, so fork cost includes this
+walk. The existing =REQ-CONT-COW= constant-time performance target remains
+open for the complete operation. [[file:../../csrc/backends/metal/metal_exec.m][Metal]] has submit/await and per-submission pins.
+The [[file:../../dev/evidence/fact-change-gambit-smp.org::*Compiler priorities][Gambit/Gerbil source audit]] identifies the guarded rewind and compiler
+entry points. Existing implementations establish these individual capabilities.
+Their composition at the original clause boundary remains open.
+
+** Resident dependency graphs in the inference engine
+
+A checkpoint also identifies what the computation read. Across concurrent
+requests, POO can share an admitted graph base, hash indexes and prepared
+inverse lookups. Forks share the immutable base and record their own read
+footprints. A retained Ascent session can apply a fact delta once and answer
+bound queries for individual consumers. The server can carry a snapshot
+handle across a tool wait without serializing the entire graph into the
+prompt or copying it into each Fiber. The graph is scoped to the caller's
+authorized facts and rule program. The application supplies domain facts and
+pure rules. The engine owns the link to a branch, cut and model input.
+
+| Owner | Work reusable across clauses | When a fact changes |
+|-------+------------------------------+---------------------|
+| Compiler.graph-ir (POO) | Persistent owner index, pure derived objects and reverse lookup by provider or query key. | Publish the next snapshot with its changes, including added and removed bindings. Index even an empty relation query so that a later insertion can find its readers. |
+| Compiler.ascent-scheduler | Retained rule relations, shared derivations and bound selection over a clause's declared observations. | Recheck candidate observations and supply refreshed reads even when the observed answer is equal. A provider change can alter the next lookup while preserving every model input. |
+| Runtime.inference-engine (Gerbil branch actor) | Suspended suffix, compatible model prefix and existing verifier ticket. | Install the refreshed footprint when keeping a cut. Reserve a replacement generation when an input changes. Only an affected model input or invalid clause requiring generation schedules new model work. |
+
+For example, two clauses read the same price. One uses only the predicate
+“within budget” and never presents the price to the model. The other puts the
+exact price in its prompt. A price increase within budget can retain the
+first clause after semantic revalidation. The second clause's KV becomes
+unusable from the first changed input token. Moving an equal
+price from provider A to B can preserve the token prefix while changing which
+provider must notify the clause next.
+
+For cache admission, POO's construction cache requires a matching pure program,
+base identity and clean dependencies. A changed dependency requires a fresh
+evaluation of the affected result. At that point the engine may preserve
+a model cut if its prompt tokens, decoding constraints, sampler state and
+contract observations still agree. A hash hit alone authorizes neither action.
+Prepare and share immutable versions across SMP readers. Publish the source
+revision and derived selection consistently, or defer decisions until both
+are current. The graph decision supplies the fact evidence for the owner's
+publication guard. Target acceptance, cut coherence and device retirement
+remain separately owned. A missing or evicted
+index, incomplete footprint, rule change, or untracked provider read requires
+full evaluation of the uncertain scope. Release retained graph versions when
+their last reader finishes. GPU leases have their own lifetime.
+
+Existing measurements support this design choice. POO admitted
+10 million owners on each of three packed graph shapes. On the chain its
+100,000 group-size lookups took 28.93 ms wall in one native run. With the
+local Ascent build the restored 10,240,000-row logical closure
+returned all 3,200 rows for one target in 83.79 microseconds p95 over 32
+cycles. Restoring and publishing the version took 3.754 ms p95 separately.
+Cold construction, high fan-out traversals and materializing a complete
+relation each have their own costs. See the [[file:competitive-leverage-audit.org::*Capacity and cost by operation][capacity evidence by operation]].
+The [[file:../../benchmarks/fact-change/select.ss][existing selection probe]] already links POO inverse lookup and retained
+Ascent rules to an independent validator. The general checkpoint interface
+and the single-process serving integration are proposed here.
+
+The [[file:../../dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt][selection model]] checks indexed repair against full reevaluation for
+all 1,024 ordered pairs of 32 snapshots. Its finite graph has two optional
+keys, a switchable provider, a transitive predicate and five observations.
+It covers insertions that invalidate empty answers, retractions, an unchanged
+predicate with a changed literal, and equal output with a changed read set.
+The model assumes complete indexes for each revision. Snapshot publication,
+arbitrary recursive rule programs and native hash/index performance require
+separate evidence. For eventual 7B evaluation, count index candidates,
+changed observations, resumed Fibers and actual regenerated tokens separately.
+
+** From graph publication to a clause commit
+
+The [[file:../../dev/sysml/clause/graph-handoff.sysml][SysML v2]] behavior =ReconcileGraphClause= has two independent inputs to
+the final authorization. POO publishes the head, Ascent evaluates reads, and
+the Gerbil branch actor checks the impact report and installs its decision. The GPU fence can arrive at any point
+on this path. Retirement of its ticket can deliver a tentative result. Any
+KV that the result still needs acquires a host reference before the device
+pin is dropped.
+
+| Event | Owner decision | Effect on outstanding work |
+|-------+----------------+----------------------------|
+| POO publishes revision R | Claim, dispatch and commit now consult R. A cut certified at an earlier revision awaits classification even if its notification is delayed. | Running device commands can finish. The head check avoids broadcasting a cancellation to every Fiber. |
+| Ascent returns an impact report | Carry scope, rule program, branch instance, cut, generation, certified base B and target R. Evaluate the entire interval B to R. For readers outside the affected set, a complete index can certify coverage collectively. | The branch actor deduplicates current incomplete reports before dispatching full evaluation. Until coverage is available, the cut stays pending. |
+| Gerbil installs keep | Compare B with the live certified base and R with the published head. Match branch, generation and cut. Atomically rebind the reads and advance the cursor. | Keep the same generation, one-shot permit and ticket, including an already completed or claimed result. A committed clause can carry forward without a second append. |
+| Gerbil installs repair | Under the same compare-and-install, bind the new reads and reserve one replacement generation at the valid repair cut. Duplicate or superseded verdicts have no effect. | Dispatch once for that work key when it is still current. An older job may physically finish. Its callback only retires its own lease. |
+| The fence arrives while selection is pending | Signal the original ticket. At retirement, retain its tentative payload if the generation is still live. | A subsequent keep may consume it. A repair discards it. Treating every pending fence as obsolete can strand a kept clause. |
+| Gerbil claims or commits a result | Re-read the authoritative head at each operation. Require =TicketHasGraphClearance= as well as the existing permit or clause-publication checks. | A graph update between claim and append blocks the append. A result committed before the update remains valid in its original revision. |
+
+Only =repairCut= emits =replacementWork=, keyed by the branch instance,
+repair cut, new generation and target snapshot. The next dispatch can use
+that reservation while the old Metal submission is still retiring. A kept
+cut can use its existing ticket without issuing another verification round.
+
+The publication of the head and a conditional owner action must admit one
+order. Checking a version before enqueueing an unguarded append leaves a race.
+Ticket identity is scoped to the submission. Reusing a queue slot or seeing
+the same value after a change and reversal grants no authority. If two graph
+publications overtake a decision, the owner can coalesce them by evaluating
+from its last certified base to the newest head. This design serves the latest
+valid result and preserves the history of actual commits. Delivering a
+distinct business event for every intermediate graph revision would require
+a different contract.
+
+*** When full observation evaluation enters the inference path
+
+A fixed prompt, including a RAG prompt materialized from a pinned snapshot,
+goes directly through normal prefill and decode. This handoff applies when a
+suspended clause explicitly follows changes to its declared reads. Its possible
+inference benefit is retaining an already verified clause or avoiding another
+target-model pass. A comparison must count that work against a warm prefix
+cache and include the time spent evaluating the reads. vLLM reuses compatible
+prefix blocks. SGLang finds the reusable token prefix in a radix tree. Both
+can already save prefill on resubmission. See [[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM's cache design]] and the
+[[https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/][SGLang authors' cache design]].
+
+In the [[file:../../dev/sysml/clause/full-evaluation.sysml][full-evaluation handoff]], the =Runtime.inference-engine= branch actor
+owns one pending reservation per branch instance, cut and generation. Its key
+includes that address, the certified base snapshot and the requested target
+snapshot. Each snapshot names its scope, rule program and revision. At mailbox
+delivery the actor reads the authoritative head. It reserves the key and
+enqueues work in the same serialized operation. A duplicate joins the pending
+request. =Compiler.ascent-scheduler= evaluates all declared observations for
+that clause on the captured versions and returns their original binding and
+refreshed reads. This operation consumes graph/rule work.
+
+| Event while the branch is certified at R0 | Actor effect | Pending target |
+|-------------------------------------------+--------------+----------------|
+| Two incomplete indexed reports for R1 arrive while R1 is current | The first dispatches one evaluation for R0 to R1. The second joins it. | R1 |
+| POO publishes R2 before the full R1 result arrives | Publication immediately makes R1 ineligible. Even before the R2 notification reaches the actor, an R1 result or another R1 incomplete report is ignored. | R1 until superseded or cleared |
+| The indexed R0 to R2 report is also incomplete | The actor replaces the reservation and dispatches one evaluation against R2. The base is still R0. | R2 |
+| The R1 evaluator now returns a changed result | The result fails both the target-head check and the reservation match. It cannot remove the R2 reservation or trigger repair. | R2 |
+| The R2 evaluator returns a complete result while R2 is current | In one owner operation, consume the reservation and install the result. Unchanged observations keep the ticket. Changed observations reserve one replacement generation. A repeated reply is ignored. | Empty |
+
+A complete indexed report can also settle the current interval and clear
+the reservation before the full evaluator returns. Revocation closes admission
+for that incarnation and discards its pending record. Superseded workers may
+finish and release their own snapshot handles. Only an installed decision
+can feed the normal claim and publication checks, which read the head again.
+
+The SysML routing calculation was checked on all 24 combinations of a
+current interval, full-result origin, matching reservation and the three
+observations. The critical case below returns =EvaluationRoute::ignore=.
+R1 still matches the pending reservation but POO already reads R2.
+
+#+begin_src sh
+sysml -no-record-cache -calc 'ClauseFullEvaluation::RouteEvaluation(InferenceBranch::MatchesPendingInterval(0,0,1,2,true,true),true,true,AscentClauseSelection::ObservationChange::changed)' project.sysml dev/sysml
+#+end_src
+
+*** Branch cancellation while an Ascent impact report is outstanding
+
+In =CancelGraphClause= the cancel path and =ReconcileGraphClause= share one
+=BranchAuthority= for a particular branch incarnation. Suppose POO publishes
+R1 while an R0 ticket is in flight. Until Ascent covers R1, the branch may
+retain a completed payload, but cannot claim or publish it. Two handoffs
+determine what happens next.
+
+| Handoff | Who acts and when | What late delivery can do |
+|---------+--------------------+---------------------------|
+| Revoke the right to run or publish | The nursery requests cancellation. At =RevokeBranch= the Gerbil branch owner changes live to revoked for this incarnation, ordered with install, dispatch, one-shot claim and commit. | The actor discards a queued wake or a late Ascent report. A runner that won the claim earlier can reach its safe point. Its pending append still checks liveness and the POO head. An earlier committed receipt remains valid at its recorded revision. |
+| Return KV to its owners | The branch owner detaches its active and checkpoint handles, plus any adopted result, once the last CPU borrower acknowledges quiescence. Independently the Metal completion handler signals the submission. Its retirement owner consumes the matching ticket once and drops its device pin after final device access. | A duplicate cancel, drain, fence or retirement has no additional debit. The canceled branch can reach CPU quiescence with an old GPU ticket still pinned. Other branches and cache entries keep their own retains until they release them. |
+
+If retirement wins while the R0 generation is still live, the branch adopts
+the tentative result before the ticket releases its pin. Cancellation then
+drains that result with the other host handles. If revocation wins, retirement
+only releases the pin. This also covers cancellation between the callback
+signal and the FIFO await. If the borrow set is already empty, closing admission
+can issue a receipt immediately. A parked or running thread with a borrow
+must finish using its handles, including unwind handlers that access them. Physical slab
+reuse becomes possible only after the last retain across all holders drops.
+
+The current [[file:../../csrc/backends/metal/metal_exec.m::kont_metal_batch_await_ticket][Metal submit/await code]] pins each distinct sequence in a batch.
+Its callback captures a submission-specific fence with an immutable ticket
+and signals that fence's semaphore. FIFO await reads the completed command
+buffer's status, copies successful output and releases the submission's pins.
+The proposed Runtime contract gives recurrent-state custody of the active and
+checkpoint handles. Each physical batch has one retirement owner,
+even when several clauses share it. The two interfaces below fix the identities
+carried across worker and device queues. Failure
+completion also owes retirement. Error reporting/retry requires a separate
+transition from successful result adoption.
+
+*** Identity across branch and Metal slot reuse
+
+| Interface | Identity captured by the producer | Receiver and atomic effect |
+|-----------+-----------------------------------+----------------------------|
+| CPU safe-point acknowledgment (=CpuQuiescence=) | A Gerbil thread or actor returns its original =(branchId, incarnation, borrowId)= after final KV access. The recurrent-state owner issues a receipt for =(branchId, incarnation)= once admission is closed and that instance's borrow set is empty. | Route by both fields within the issuing runtime. =AcceptSafePointAck= checks the live custody record and claims its attached host handles once. A missing record, a different incarnation or an already detached record has no effect. |
+| Metal retirement (=CompletionNotice= and keyed await) | Submit allocates =(queueInstance, slotId, submitEpoch)=, captures it by value in the completion handler and returns it to the retirement caller. The submission record owns the physical batch pins and an immutable row-to-ticket table. | The callback delivers the original key and status. Before touching a reusable semaphore, error field, output or pin list, validate the full key or use storage private to the original submission. Under the queue owner, =AcceptMetalRetirement= requires observed device completion, matching outstanding key and first retirement. Transfer any successful, admissible row with its original binding and debit each submission pin once. |
+
+An allocator can reassign a branch number while its revoked record is still
+waiting for CPU quiescence. Keep that record addressable by its full key
+until detach. An old acknowledgment can then release the old branch's KV.
+The new branch retains its own handles even if it has also been canceled.
+
+The [[file:../../init.ss][Runtime mount]] publishes the existing owners. The proposed interaction assigns the
+following responsibilities to those owners.
+
+- =Runtime.inference-engine= owns the branch decision. Accepting cancellation revokes
+  resume and publication and closes borrow admission for the same incarnation in
+  one serialized decision. A concurrent admission either registers first and must
+  be drained, or sees the closed record.
+- =Runtime.fiber-scheduler= uses Gerbil's thread/actor protocol. Each CPU user
+  registers before accessing KV and returns its borrow after its last read,
+  including unwind. A worker change preserves the borrow identity. Returning one
+  borrow twice removes only that ID. =Runtime.continuation= applies the one-shot
+  resume decision. SRFI 226 control and SRFI 230 atomics implement these operations
+  behind the Gerbil protocol.
+- =Runtime.recurrent-state= retains each incarnation's custody record. Either
+  closing an empty record or returning its last borrow after close can produce
+  the receipt. A later mailbox delivery resolves the original record and claims
+  its active, checkpoint and any adopted-result retains together. The winning
+  delivery owes all claimed releases. Repeated delivery claims none.
+- =Kernel.substrate= owns the independent device retain through ticket retirement.
+  The host receipt does not authorize device retirement or result publication.
+
+The physical Metal slot can be reassigned only after the original device
+accesses and retirement finish. A queued copy of its completion, a duplicate
+callback or a delayed await can still arrive after reassignment. It cannot
+signal, consume or read the new occupant. Native submit and the Gerbil FFI
+return a by-value ticket. Each Metal execution context has a fresh queue
+instance and issues monotonically increasing 64-bit epochs. Await checks
+the complete key and claims retirement under the context lock before waiting
+on that submission's fence. This leaves other slots available during the wait.
+The [[file:../../t/integration/metal/ticket-reuse-test.ss][native ticket reuse regression]] exercises the FFI with a one-layer seeded
+model. The first mask forces token 11. After slot reuse the host releases
+its sequence, leaving the new GPU pin as the sole KV holder. Awaiting the
+old ticket leaves the pin count at 1 and the output sentinel at -1. The new
+ticket then returns one row with token 29 and leaves zero live slabs. Run
+=just test-metal-ticket= on a Metal host. Per-row branch publication remains
+the responsibility of the Gerbil branch owner.
+
+Mint a fresh incarnation on every branch allocation and a fresh epoch on
+every submission. Keep acknowledgments within the issuing runtime and give
+a recreated Metal queue a fresh identity. At counter exhaustion, drain all
+possible senders and queued deliveries before reusing a full key, or switch
+to a fresh namespace. A row binds its original branch key and submission key
+to ticket ID, cut and generation. At claim and again at append, the branch
+owner compares that binding with the live request under the existing graph
+and publication guards. Reading either identity back from a recycled slot
+would relabel the old bytes as new.
+
+The [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Quint reuse scenario]] starts with a real claimed result at R0. POO
+publishes R1, and the old branch is revoked before the actor installs a decision for R1.
+Branch 7 changes incarnation from 1 to 2. Metal queue 3 reassigns slot 0
+from epoch 41 to 42 after the old pin has retired. Both requests have the
+same cut, generation and logical ticket number. The old checkpoint and
+adopted result still await their first CPU acknowledgment.
+
+From this reachable prefix the check enumerates every modeled delivery
+order, including duplicates, cancellation of the new borrower and delivery
+of its own completion. It compares each exposed row with its original
+producer and counts KV releases per holder. Three negative controls expose
+the actual failures caused by routing a CPU acknowledgment by branch number,
+routing a GPU callback by slot, or appending a queued old row under the new
+claim, even if the two payload values agree. The fourth check follows both
+canceled incarnations explicitly. Branch =(7,1)= returns borrow 0 while
+=(7,2)= still holds borrows 0 and 1. Delivering and replaying the old
+receipt releases each old host retain once. Returning borrow 0 twice leaves
+borrow 1 outstanding. After borrow 1 returns, the new handles stay attached
+until delivery of the new receipt. Its GPU pin survives host detach and the
+new ticket retires it. Neither canceled branch publishes a row.
+
+The one-slot, two-incarnation model reaches 240 states, 652 state-changing
+edges and four terminal states. All four Quint checks pass. The SysML receipt
+issuance guard matched independent comparisons on 96 inputs with zero, one
+or two borrowers. The host detach and Metal retirement guards matched on 128
+and 256 inputs respectively, using two values per identity field and all Boolean combinations. A positive
+trace also drains the old branch and commits the new row when the replacement
+stays live. The model fixes the initial borrows, treats return as final KV use
+and assumes eventual delivery for reclamation. Native unwind, mailbox delivery,
+hardware completion, counter rollover and multiple queues are outside this finite check.
+
+*** Fiber scheduling and continuation resumption
+
+The branch actor matches a Gerbil reply against the current incarnation,
+generation, cut, wait and required graph clearance. It claims the wait once.
+The local Completion path publishes a result to the caller. For an explicit
+Gambit fiber wait, a channel wake targets the parked fiber's home scheduler.
+Either delivery path still requires a serialized owner turn. A multishot fork
+gives each child its own branch authority and writable tail while sharing
+the immutable prefix.
+
+[[https://srfi.schemers.org/srfi-226/][SRFI 226]] supplies the control vocabulary for prompts, marks and dynamic
+extent. [[https://srfi.schemers.org/srfi-230/][SRFI 230]] supplies atomics and memory ordering. In the inspected Gerbil
+SMP tree the actor nursery publishes cancellation with release/acquire and
+the effect continuation uses CAS to consume its one-shot state. A guarded
+rewind requires the same logical thread and eligible dynamic state. Checked
+resumption restores the relevant handlers and marks. A throw during winding
+can leave the continuation consumed and the cut unsealed. See the
+[[file:lineage-attention.org::*Reusing the modern-c proofs][Gambit scheduler, effect and nursery proof composition]]. A CPU atomic
+can order owner state, while Metal completion supplies the independent
+device fence. Ordering a POO head check with a clause append still requires
+the shared conditional publication operation. See the [[file:../../dev/evidence/fact-change-gambit-smp.org::*Compiler priorities][Gambit/Gerbil source audit]].
+
+*** Combined verification and counterexamples
+
+The [[file:../../dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt][combined Quint model]] imports the resident graph's candidate selection
+and repair functions and the device model's submit, finish, invalidate, resume
+and publish functions. A shared POO head, asynchronous decision mailbox per
+clause and a versioned owner cursor connect them. The next event can be graph
+publication, decision creation or redelivery, installation, dispatch, fence,
+claim or append. The cancellation workloads also interleave revocation, CPU
+quiescence, host drain, callback signal and ticket retirement separately.
+Each device result carries the observation at submission.
+Every append is compared with a cold evaluation at its linearization point.
+This catches stale payloads independently of the indexed selection path.
+OpenSysML passed strict validation. For revision IDs 0 through 2, the
+composed interval and branch-decision calculations agreed on all 972 combinations
+of base, certified, target and head revisions, identity match, liveness and the
+three Ascent observations. The installation calculation agreed with the expected result in all 648 cases
+and ticket clearance in all 36 cases. Host drain and device release each
+matched the expected result on all eight Boolean combinations. Quint passed
+all 21 checks (13 in this composition and eight imported). For the first
+four workloads the model groups signal and retirement into a single event.
+For the last two workloads every callback can race with cancellation.
+
+| Exhaustively explored histories | States | State-changing edges | Terminal states |
+|---------------------------------+--------+----------------------+-----------------|
+| One update with two concurrent clauses, a literal that changes and a predicate that stays true | 445 | 924 | 8 |
+| Two updates, first changes the literal and second edits an unrelated key | 203 | 260 | 20 |
+| Equal-valued provider switch followed by a change at the new provider | 123 | 144 | 13 |
+| Literal changes, then returns to its original value | 263 | 346 | 24 |
+| One update, cancelable literal branch and independently live predicate sibling | 3,065 | 7,901 | 56 |
+| Two updates, literal changes then reverts, cancellation can race with either repair | 1,661 | 2,959 | 166 |
+
+Each reachable set is closed under the modeled events. For every edge the
+owner advances the generation exactly when its cold observation changes across
+the installed interval. Each generation dispatches, claims and appends at most
+once. In a terminal state every device pin has retired. A live branch has
+committed the latest correct clause and retains its active and checkpoint
+handles. A revoked branch has drained every retain it owned. Every state-changing edge increases
+a finite rank. Thus an outstanding clause settles if enabled progress events
+are eventually delivered. Repeated duplicate deliveries can otherwise stutter
+indefinitely. One old command already submitted before an edit and one
+necessary replacement can both consume GPU time.
+
+| Fault injected into a reachable schedule | Observable failure |
+|-----------------------------------------+--------------------|
+| Fence and claim at R0, publish R1, append without rechecking the head | The literal result has the R0 value at R1. For the unchanged predicate the value check passes, but the commit-authorization check still rejects the append. |
+| Drop a pending fence payload merely because R1 is ahead of the certified cut | A later keep leaves the only ticket retired and the live clause unable to finish. The terminal-state check detects the lost work. |
+| Dispatch again on redelivery of an already installed repair | The dispatch history contains two submissions for the same generation. Duplicate old fences also exercise lease ownership while a replacement is in flight. |
+| Classify only R1 to R2 while the owner's certified base is R0 | The R1 edit is omitted. The independent generation check requires a replacement even though the final delta is unrelated. |
+| Debit the device pin at cancellation, or a second time at retirement | The raw debit count plus the live pin differs from the number of issued tickets for that generation. |
+| Mark the host drained while skipping its checkpoint or adopted result, or debit a handle twice | The per-handle balance fails even if another holder still keeps the same physical slab allocated. |
+| Append after revocation using a claim that succeeded before cancellation | The commit would extend the revoked branch's history. The edge check rejects it even when the clause value still matches the graph. |
+
+This finite composition covers a fixed scope and rule program, one cut per
+clause, reliable delivery for progress, one ticket per generation and atomic
+owner actions. It checks at most two updates per history and tracks each
+logical retain on a representative shared slab. A lane has a fixed branch
+incarnation. Cold observations stand in for deterministic target output.
+Progress assumes eventual owner service, CPU quiescence and ticket retirement.
+Native correspondence still requires evidence for the check-and-append
+linearization, slot reuse, safe-point acknowledgment, successful and failed
+physical batch retirement, and cross-worker memory ordering.
+
+*** Which properties also belong in Lean
+
+Quint checks which orderings can arise from publication, delayed selection,
+revocation and device completion. [[file:../../dev/proofs/lean/GraphCancelCustody.lean][GraphCancelCustody.lean]] handles two facts
+that do not depend on the number of events or branch/ticket identities.
+
+- For every outstanding retain after revocation and every finite event list,
+  =outstanding_debits= proves that a matching admitted host drain or ticket
+  retirement debits it exactly once. Until such an event occurs it remains
+  held with zero debits. Duplicate deliveries and other owners' events can
+  occur anywhere. Safe CPU drain and completed device retirement are premises
+  of those event constructors.
+- The publication guard instantiates the actual [[https://github.com/tao3k/lean-poo/blob/feat/generalized-prototype-protocol/LeanPoo/Functional/ComponentPublication.lean][LeanPoo component publication]].
+  =revoked_refuses= and =stale_refuses= preserve the existing published value.
+  =accepted_requires_live_head= requires matching head, live branch and valid
+  ticket/clause approval. These theorems assume the inputs were read inside
+  one conditional publication.
+
+Run the bridge against a built LeanPoo checkout using its Lean
+4.34.0 toolchain. Kontinuum's existing conservation proof uses Lean 4.36.0.
+The bridge has a separate entry point to use the library's compiled environment.
+
+** What the models establish
+
+=REQ-CONT-CUT= uses the SysML calculation =SameLogicalCut=. For a normalized
+control, model and decoder cut, all three must agree. =REQ-CONT-PUBLISH= uses
+=MayPublishClause=. =REQ-CONT-RETIRE= links the independent device lifetime
+to ticket retirement. =TicketLifecycle= gives the allowed per-ticket signals.
+Identity checks and guard evaluation precede signal routing.
+
+The [[file:../../dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt][Quint handoff model]] explores the ordering between these owners. One
+branch has two possible generations and one ticket in each. Invalidation can
+replace the first generation once. A fence can arrive before or after
+replacement, cancellation, or publication by the other generation. Duplicate
+delivery stutters. The model enumerates successors to a fixed point and
+checks every outgoing edge. It checks that obsolete tickets cannot publish,
+one permit authorizes at most one resume, completed output stays ordered,
+and all outstanding device tickets keep their pins. Three deliberately
+invalid edges cover early unpin, duplicate resume and stale publication.
+The local check with Quint 0.33.0 reached 77 states, closed the successor set
+and passed all four model checks. With OpenSysML 0.10.1 the model passed strict
+validation. The cut calculation returned the expected value for all 27 triples
+of three cut IDs, and the publication calculation for all 32 Boolean inputs.
+
+The handoff model assumes a coherent capture, an atomic owner decision and a
+correct device result for the represented clause. It abstracts token values,
+dynamic-wind, physical refcounts, external durability and scheduling fairness.
+The existing [[file:../../dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt][rollback model]] covers committed output and effect receipts.
+The [[file:../../dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt][device model]] covers slab holders during cancellation and completion.
+Each has its own transition system. A refinement proof connecting these
+models to native execution is still open. The combined protocol above checks
+the graph-selection and ticket-handoff composition at the owner boundary.
+
+From the repository root, check the architecture independently of any weights.
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate project.sysml
+sysml -strict -no-record-cache -validate project.sysml dev/sysml
+sysml -no-record-cache -calc 'InferenceBranch::SameLogicalCut(4,4,5)' -calc 'InferenceBranch::MayPublishClause(true,true,true,true,true)' project.sysml dev/sysml
+sysml -no-record-cache -calc 'InferenceBranch::DecideClauseImpact(true,AscentClauseSelection::ObservationChange::changed)' project.sysml dev/sysml
+quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt
+quint typecheck dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt
+quint typecheck dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt
+quint test --backend=typescript --match '^reuse' dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt
+just verify-lean
+just verify-lean-poo-cancel "$LEAN_POO_DIR"
+#+end_src
+
+Reproduce the state, edge and terminal counts from the model directory.
+
+#+begin_src sh
+cd dev/proofs/quint/transactional-plan-rollback
+quint repl --quiet --backend=typescript --require graph_clause_handoff.qnt::graph_clause_handoff 'coverage(bothClauses)' 'coverage(skippedDelta)' 'coverage(equalThenChanged)' 'coverage(reverted)' </dev/null
+quint repl --quiet --backend=typescript --require graph_clause_handoff.qnt::graph_clause_handoff 'coverage(cancelWithSibling)' 'coverage(cancelAcrossRepairs)' </dev/null
+quint repl --quiet --backend=typescript --require branch_slot_reuse.qnt::branch_slot_reuse coverage </dev/null
+#+end_src
+
+** First consumer and later acceptance
+
+A document edit can reuse unchanged text as a draft even when an edit to the
+left invalidates its old KV. Start from a valid checkpoint for the new prefix,
+fork private recurrent state and verify the draft under the target model.
+Accept the longest consecutive sequence of matches, respecting EOS, the
+remaining budget and the parser. At a mismatch, keep accepted state and use
+the target token with its correct pending-input cursor. Discard the rejected
+tail after device retirement. A validated draft can still form an incomplete
+clause, so publication waits for the clause contract.
+
+To establish implementation correspondence, record a real capture at the
+original clause boundary, exercise both resume paths, and tie cancellation
+and publication to the matching ticket. Then qualify target-token equality
+and KV alignment on Qwen2.5-7B. For SonicBoom's ten fixed edits, A runs
+greedy and B verifies text-matched drafts. C uses B's proposals and verifier
+and resumes a suspended wait with the original submission and KV cursor.
+Each new draft still needs its first verification. If B retains the same
+result, both paths submit that block once. The [[file:code-edit-verification.org][edit verification contract]]
+maps the ten requests, the owner of each step and the counters required to
+attribute any difference after token equality is established.

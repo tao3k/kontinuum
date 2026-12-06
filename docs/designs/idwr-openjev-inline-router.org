@@ -1,0 +1,236 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: IDWR (Inline Decision-Wave Router) — Single-Backbone OpenJev-4B Unified POO Architecture
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: IDWR (Inline Decision-Wave Router) — Single-Backbone OpenJev-4B Unified POO Architecture :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-idwr-openjev
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0073][ADR-0073 Neuro-Symbolic Escape-Velocity]]
+:SYSML_PACKAGE: KontinuumInlineDecisionWaveRouter
+:END:
+
+** 1. Scope, First-Principles Pruning & Deployment Topology Policy
+
+IDWR (Inline Decision-Wave Router) replaces external HTTP text-classifying
+routers with a single-backbone, non-generative, typed decision governor
+embedded inside Kontinuum's SRFI-226 continuation hot loop and unified with
+[[file:../architecture/structural-decision-panel.org][PolicyPanel]] and
+[[file:h21-h22-neuro-symbolic-cascade-and-codec-split.org][H21 + H22 Cascade]]:
+
+- *First-Principles Decision (Why ONE Decision Model — No Foreign =Julia-1= Encoder)*:
+  Per [[file:../adrs/adr-0013-inward-convergence-and-anti-fragmentation.org][ADR-0013]]
+  (Inward Convergence & Anti-Fragmentation), introducing a second foreign
+  bidirectional encoder (=mmBERT-small= / ModernBERT) into the single-host
+  Apple Silicon hot loop is strictly net-negative:
+  1. It breaks Kontinuum's zero-re-tokenization moat (requires a second tokenizer);
+  2. It forces a second non-causal bidirectional C operator stack;
+  3. On Apple M2 Pro Unified Memory, CPU RAM and GPU RAM share the exact same
+     =32 GiB= LPDDR5 pool and =148.9 GB/s= bus ("0 GPU VRAM" only applies to
+     discrete-VRAM multi-tenant CUDA servers);
+  4. Stage 0 (Ascent + =H17= + Byte-DFA =|legal|=1= + =H19= Seqlock) already
+     resolves deterministic/cached decisions in =~0.15-0.5 us= (=10,000x= faster
+     than a =2-8 ms= 144M CPU encoder), while double-hopping uncertain queries
+     through a small sentinel adds pure serial tail latency.
+  5. If fast/deep tiering is ever required, it uses *Layer-Slice early exit*
+     on the *same* =OpenJev-4B= Qwen3.5 backbone (reusing =ADR-0063/0064=),
+     never a foreign second model stack.
+- *Single Unified Decision Backbone (=shenjunhao/OpenJev-4B=)*:
+  Built on =Qwen3.5-4B= hybrid GDN + GQA, sharing 100% of Qwen BPE token IDs
+  and existing [[file:../../csrc/core/qwen35_ops.h][qwen35_ops.h]] /
+  [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]] operators with
+  =Qwen3.5/3.8-27B= and =Qwen4-35B-A3B=, evaluating =K in [2..20]= transient
+  option branches in one =CB_BEGIN..CB_END= wave via =OP_SET_INTERACT_DECIDE=.
+- *Unified =DecisionRouterTransportPolicy.= POO Topology Abstraction*:
+  - *Phase 1 Default (Single-Host Workstation — Apple M2 Pro)*:
+    calibrated =OpenJev-4B= co-resides in Unified RAM with =0 B= persistent KV
+    for option branches and =16 KiB= [[file:m7-m5b-h18-apple-silicon-triple-overlap.org][M5b =MTLBuffer(bytesNoCopy:)=]] handoff.
+  - *Phase 2 Deferred Scale-Out (Multi-Node Ensemble Specialization)*:
+    swapping only the POO transport policy dispatches Stage 1 over Bit-30
+    =opcode 16= (=IDWR_DECIDE=, gated on the =fast-rpc-codec.ss= =< 800L= split)
+    to a dedicated =OpenJev-4B= node (=0 B= decision VRAM on base-model workers).
+
+Explicit non-goals:
+- No foreign second tokenizer or ModernBERT encoder stack inside the core engine.
+- No second parallel router competing with =PolicyPanel= or =H22=.
+- No uncalibrated 1-bit/2-bit quantization admitted without passing Brier calibration gates.
+- No multi-node cluster rollout before Phase 1 single-host workstation benchmarks close.
+
+** 2. Architecture, Real POO Profiles, Plan Bytecode ABI & Module Budget
+
+*** 2.1 Three-Stage Monotonic Entropy-Reduction Funnel (Unified with =PolicyPanel= & =H22=)
+
+| Stage | Execution Plane & Hardware | Trigger / Primitive | Work Eliminated |
+|-------+----------------------------+---------------------+-----------------|
+| Stage 0 | Ascent + =H17= SingleFlight + Byte-DFA (=|legal|=1=) + =H19= Seqlock (=~0.5 us=) | Query subsumption, memo hit, or deterministic singleton | 0 neural invocations |
+| Stage 1 | =OpenJev4bDecisionProfile.= (Qwen3.5 backbone, =~4-10 ms=, 0 re-tokenization) | Tri-Head Inline Dispatch (=Q_halt= + =Q_route= + =Q_risk=) | Cuts =<think>= overthinking & cold-page faults |
+| Stage 2 | =3B Specialist= <-> =Qwen-35B= (=H19= =284 B= + =H21= + SRFI-226 trap) | DFA friction trap, =opt_0= escape, or high-entropy rescue | Restricts 35B wakeups to =< 15%= hard points |
+
+*** 2.2 Idiomatic Kontinuum POO Profiles (Zero Macro Invention)
+
+Following [[file:../../profiles/inference/qwen4-moe.ss::(.def (Qwen4MoeModelProfile. @ ModelProfile.)][profiles/inference/qwen4-moe.ss]],
+IDWR compiles cleanly via standard =:clan/poo/object= prototypes:
+
+#+begin_src scheme
+;; Idiomatic POO prototypes (profiles/inference/openjev-4b.ss)
+(def DecisionRouterTransportPolicy.
+  (.o mode:                  'single-host-unified  ;; Phase 2: 'ensemble-rpc-op16
+      openjev-quant:         'q4_0                 ;; 'q2t/'ptq1_0 iff Brier gate passes
+      shared-tokenizer?:     #t                    ;; REQ-IDWR-5: 0 re-tokenization
+      extra-encoder-stacks:  0                     ;; REQ-IDWR-5: ADR-0013 anti-fragmentation
+      tau-escape-milli:      550
+      tau-up-milli:          750
+      tau-down-milli:        550
+      max-brier-delta-milli: 15))
+
+(.def (OpenJev4bDecisionProfile. @ ModelProfile.)
+  profile-id:        'openjev-4b-decision
+  family:            'qwen35-hybrid-decision
+  tokenizer-shared:  'qwen35-bpe-shared
+  state-kind:        'prefix-cow-plus-transient-options
+  max-options:       20
+  option-persist-kv?: #f
+  writeback-bytes:   96) ;; <= 128 B: [20 x f32 probs] + confidence + chosen + flags
+#+end_src
+
+*** 2.3 Exact ABI Boundary: =OP_SET_INTERACT_DECIDE= & 8-Byte =Audit0ULP= Witness Frame
+
+1. *=OP_SET_INTERACT_DECIDE=*: registered in
+   [[file:../../csrc/include/kont_plan_bytecode.h::KONT_PLAN_OP_SSM_DELTANET][csrc/include/kont_plan_bytecode.h]],
+   [[file:../../compiler/graph-ir/plan-bytecode.ss][compiler/graph-ir/plan-bytecode.ss]],
+   and synthesized from pure Scheme CST in =kernel/tile-pipeline/= (zero hand-written
+   Metal shaders), reusing [[file:../../benchmarks/choice-prefix-metal.cpp][choice-prefix-metal.cpp]]
+   shared-prefix fork geometry and writing back =<= 128 B= per decision wave.
+2. *=Audit0ULP= 8-Byte Gear-Shift Witness Frame*: every semantic shift emits
+   =(range_offset:u32, profile_slot:u8, confidence_u8:u8, trigger_tag:u8, flags:u8)=
+   (=8 B= total) into the execution evidence stream so deterministic replay
+   follows the recorded witness instead of re-sampling live =C_mmap_fault=.
+
+*** 2.4 Module Decomposition & =< 800L= Budget
+
+| Module | Layer | Current / Max Lines | Responsibility |
+|--------+-------+---------------------+----------------|
+| [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][inline-decision-wave-router.sysml]] | SysML v2 | 265L / 450L | Executable =REQ-IDWR-1..5= + 11-witness =Audit()= |
+| [[file:../../dev/sysml/clause/policy-panel.sysml::package PolicyPanel][dev/sysml/clause/policy-panel.sysml]] | SysML v2 | existing | Upstream exact policy-panel formal foundation |
+| =kernel/tile-pipeline/option-interact-ast.ss= (Phase 1) | CST Codegen | 0L / 260L | Pure Scheme CST for =OP_SET_INTERACT_DECIDE= (bidir nopos attn + equivariant head) |
+| =profiles/inference/openjev-4b.ss= (Phase 1) | Scheme POO | 0L / 180L | =OpenJev4bDecisionProfile.= + =DecisionRouterTransportPolicy.= |
+| [[file:../../csrc/include/kont_plan_bytecode.h][csrc/include/kont_plan_bytecode.h]] | C11 ABI | 289L / 380L | Register =KONT_PLAN_OP_SET_INTERACT_DECIDE= + 8 B witness struct |
+| [[file:../../server/actor-protocol/cluster-request-cascade.ss][server/actor-protocol/cluster-request-cascade.ss]] | Scheme Cascade | 123L / 240L | Wire Stage 1 IDWR hook into =H22= cascade + hysteresis/clause lock |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Permutation-Equivariant =<= 128 B= Decision Writeback & Transient Options
+:PROPERTIES:
+:ID: kont-design-idwr-req-1
+:SYSML_REQ: REQ-IDWR-1
+:REQ_MODALITY: MUST
+:END:
+
+=OP_SET_INTERACT_DECIDE= MUST evaluate =2..20= option branches with =0 B=
+persistent KV allocation, permutation equivariance across option orderings,
+and =<= 128 B= off-heap writeback.
+
+**** Scenario: Permuting 12 Option Descriptions Preserves Optimal Choice & Compact Writeback
+- WHEN 12 Ascent-filtered candidate actions are supplied in two distinct permutations
+- THEN =OP_SET_INTERACT_DECIDE= produces matching permuted probabilities, allocates
+  =0 B= persistent KV, and writes =<= 128 B= to the off-heap ring.
+
+*** Requirement: Mandatory =opt_0= Escape Sentinel Against Null-Option Collapse
+:PROPERTIES:
+:ID: kont-design-idwr-req-2
+:SYSML_REQ: REQ-IDWR-2
+:REQ_MODALITY: MUST
+:END:
+
+Every candidate set MUST reserve slot =0= (=opt_0=) as the escape sentinel;
+selecting =opt_0= or falling below =tau_escape= MUST abort closed routing and
+escalate to full base-model abductive exploration.
+
+**** Scenario: All Supplied Tools Invalid Triggers =opt_0= Escape
+- WHEN none of options =1..8= satisfy the current compilation failure
+- THEN =OpenJev-4B= selects =opt_0= (or =confidence < 0.55=) and the router
+  immediately escalates to open abductive generation without executing a bogus tool.
+
+*** Requirement: Dual-Threshold Hysteresis & SRFI-226 Clause Lock Against Gear Chattering
+:PROPERTIES:
+:ID: kont-design-idwr-req-3
+:SYSML_REQ: REQ-IDWR-3
+:REQ_MODALITY: MUST
+:END:
+
+Inline gear-shifting MUST enforce =tau_up > tau_down= and forbid downshifting
+while an SRFI-226 syntactic/logical clause =prompt-tag= remains open.
+
+**** Scenario: Borderline Confidence Mid-Clause Holds High-Tier Specialist Until Closure
+- WHEN confidence oscillates between =0.60= and =0.68= inside an open code-edit clause
+- THEN the clause lock blocks downshifting until the closing delimiter completes,
+  preventing mmap page-cache thrashing.
+
+*** Requirement: =Audit0ULP= 8-Byte Gear-Shift Witness Frame Replay Equivalence
+:PROPERTIES:
+:ID: kont-design-idwr-req-4
+:SYSML_REQ: REQ-IDWR-4
+:REQ_MODALITY: MUST
+:END:
+
+Under =Audit0ULP=, any semantic gear shift influenced by live =C_mmap_fault=
+MUST emit an =8 B= witness frame, and deterministic replay MUST follow the
+recorded witness slot rather than re-sampling OS page residency.
+
+**** Scenario: Cold-Cache Audit Replay Matches Warm-Cache Run Bit-for-Bit
+- WHEN a run recorded under warm page cache is replayed on a cold-cache host
+  under =Audit0ULP=
+- THEN the replayer consumes the =8 B= witness frames and reproduces the exact
+  profile transitions and token stream (=0-ULP=).
+
+*** Requirement: Single-Backbone Zero-Re-Tokenization & Brier Calibration Gate
+:PROPERTIES:
+:ID: kont-design-idwr-req-5
+:SYSML_REQ: REQ-IDWR-5
+:REQ_MODALITY: MUST
+:END:
+
+Core IDWR MUST share the base model's Qwen BPE tokenizer with zero foreign
+encoder operator stacks (=extraEncoderStacks == 0=), and any low-bit
+quantization (=Q4_0=/=Q2T=/=PTQ1_0=) of =OpenJev-4B= MUST satisfy
+=brierDelta <= 0.015= relative to FP16/BF16 before single-host admission.
+
+**** Scenario: Foreign Second Tokenizer or Uncalibrated 1-Bit Head Rejected
+- WHEN a configuration attempts to attach a foreign ModernBERT tokenizer stack
+  OR a =PTQ1_0= head with =brierDelta = 0.042 > 0.015=
+- THEN admission fails closed before single-host deployment.
+
+** 4. Failure Modes & Adversarial Negative Mutants
+
+| Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
+|--------------+--------------------+------------+----------------------|
+| Full vocab logits copied per wave | =writebackBytes = 65536= (=MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY=) | =REQ-IDWR-1= | Rejected by =DecisionWavePrimitiveAdmitted= |
+| Option branches leak persistent KV | =persistentKvBytes = 131072= (=MUTANT_IDWR_PERSIST_OPTION_KV=) | =REQ-IDWR-1= | Rejected; scratchpad freed at =CB_END= |
+| Null-Option Collapse (bogus argmax) | Drop =opt_0= sentinel (=MUTANT_IDWR_DROP_OPT0_SENTINEL=) | =REQ-IDWR-2= | Rejected; forced open-abductive escape |
+| Gear Chattering oscillation | =tauUp < tauDown= (=MUTANT_IDWR_INVERTED_HYSTERESIS=) or break clause lock | =REQ-IDWR-3= | Rejected by =EscapeAndHysteresisAdmitted= |
+| Non-deterministic =Audit0ULP= replay | Re-sample =C_mmap_fault= instead of 8 B witness (=MUTANT_IDWR_NONDET_REPLAY=) | =REQ-IDWR-4= | Rejected by =CustodyAndCalibrationAdmitted= |
+| Second foreign tokenizer/encoder stack | =sharedTokenizerWithBase = false, extraEncoderStacks = 1= (=MUTANT_IDWR_SECOND_TOKENIZER_STACK=) | =REQ-IDWR-5= | Rejected; enforces ADR-0013 single-backbone convergence |
+| Collapsed 1-bit decision calibration | =brierDeltaMilli = 42 > 15= (=MUTANT_IDWR_COLLAPSED_BRIER_CALIBRATION=) | =REQ-IDWR-5= | Rejected; fallback to =Q4_0= |
+
+** 5. Verification, Cross-Asset Traceability & Phase 1 Exit Criteria
+
+- SysML v2 Executable Contracts:
+  - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..5=, 3 admitted + 8 rejected witnesses)
+  - [[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ExactPolicyPanel][PolicyPanel::ExactPolicyPanel]]
+- Formal & Empirical Anchors:
+  - [[file:../../dev/proofs/lean/StructuralDecisionPanel.lean][StructuralDecisionPanel.lean]]
+  - [[file:../../benchmarks/choice-prefix-metal.cpp][benchmarks/choice-prefix-metal.cpp]]
+  - [[file:../../csrc/core/qwen35_ops.h][csrc/core/qwen35_ops.h]]
+- Phase 1 Single-Host M2 Pro Exit Gates:
+  1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
+  2. =just verify-docs= (0 contract failures, 0 dead links/anchors).
+  3. =OpenJev-4B= Tri-Head wave =<= 10 ms=, =0= re-tokenization passes, Brier delta =<= 0.015= vs BF16, and end-to-end multi-hop refactor benchmark showing measurable FLOPs reduction + =0-ULP= witness-replay parity.
