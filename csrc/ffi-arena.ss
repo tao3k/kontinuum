@@ -158,6 +158,8 @@
     (c-kont-bitset-allow           (kont_bitset_t* unsigned-int32) void "kont_bitset_allow")
     (c-kont-bitset-ban             (kont_bitset_t* unsigned-int32) void "kont_bitset_ban")
     (c-kont-bitset-intersect       (kont_bitset_t* kont_bitset_t* kont_bitset_t*) void "kont_bitset_intersect")
+    (c-kont-bitset-intersect-nonempty (kont_bitset_t* kont_bitset_t* kont_bitset_t*) int32 "kont_bitset_intersect_nonempty")
+    (c-kont-bitset-has-any         (kont_bitset_t*) int32 "kont_bitset_has_any")
     (c-kont-bitset-popcount        (kont_bitset_t*) unsigned-int32 "kont_bitset_popcount")
     (c-kont-bitset-allows          (kont_bitset_t* int32) int32 "kont_bitset_allows")
     (c-kont-bitset-apply-and-argmax-f32 (kont_bitset_t* scheme-object unsigned-int32) int32 "kont_bitset_argmax_f32_shim")

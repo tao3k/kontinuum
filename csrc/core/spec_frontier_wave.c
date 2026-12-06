@@ -15,6 +15,7 @@
 #include "kont_spec_policy.h"
 #include "kont_dfa.h"
 #include "kont_sampler.h"
+#include "kont_hotpath_kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +32,55 @@ static inline int bitset_allows_tok(const kont_bitset_t *bs, int32_t tid) {
     return (w < bs->n_words) ? (int)((bs->words[w] >> ((uint32_t)tid & 63u)) & 1ULL) : 0;
 }
 
-static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx_t *bc,
+struct kont_spec_wave {
+    uint32_t max_reqs, max_w, count;
+    kont_seq_t **seqs;
+    uint32_t *cur_positions, *draft_lens;
+    int32_t *cur_tokens, *draft_tokens, *hist_buf, *bias_id_buf;
+    double *bias_val_buf;
+    const kont_bitset_t **masks;
+    kont_spec_coexec_t *coexecs;
+    uint8_t *has_coexec;
+    kont_bitset_t **slab_masks;
+    uint32_t slab_cap, slab_vocab;
+};
+
+static kont_bitset_t *wave_acquire_tmp_mask(kont_spec_wave_t *owner,
+                                            kont_bitset_t **tmp_masks,
+                                            uint32_t *n_tmp_masks,
+                                            uint32_t *slab_used,
+                                            uint32_t vocab_size) {
+    if (owner) {
+        if (!kont_wave_bitset_slab_can_alloc(*slab_used, KONT_SPEC_TMP_MASK_CAP)) return NULL;
+        if (owner->slab_vocab != vocab_size) {
+            for (uint32_t i = 0u; i < owner->slab_cap; ++i) kont_bitset_destroy(owner->slab_masks[i]);
+            free(owner->slab_masks);
+            owner->slab_masks = NULL;
+            owner->slab_cap = 0u;
+            owner->slab_vocab = vocab_size;
+        }
+        if (!owner->slab_masks) {
+            owner->slab_masks = (kont_bitset_t **)calloc(KONT_SPEC_TMP_MASK_CAP, sizeof(kont_bitset_t *));
+            if (!owner->slab_masks) return NULL;
+            owner->slab_cap = KONT_SPEC_TMP_MASK_CAP;
+        }
+        uint32_t slot = *slab_used;
+        if (!owner->slab_masks[slot]) {
+            owner->slab_masks[slot] = kont_bitset_create(vocab_size);
+            if (!owner->slab_masks[slot]) return NULL;
+        }
+        *slab_used = slot + 1u;
+        return owner->slab_masks[slot];
+    }
+    if (!kont_wave_bitset_slab_can_alloc(*n_tmp_masks, KONT_SPEC_TMP_MASK_CAP)) return NULL;
+    kont_bitset_t *bs = kont_bitset_create(vocab_size);
+    if (!bs) return NULL;
+    tmp_masks[(*n_tmp_masks)++] = bs;
+    return bs;
+}
+
+static int32_t spec_frontier_wave_verify_core(kont_spec_wave_t *slab_owner,
+                                              kont_engine_t *eng, kont_batch_ctx_t *bc,
                                               kont_seq_t **seqs, const uint32_t *cur_positions,
                                               const int32_t *cur_tokens, const int32_t *draft_tokens,
                                               const uint32_t *draft_lens, uint32_t num_reqs,
@@ -72,7 +121,7 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
     const kont_bitset_t *row_masks[KONT_MAX_COALESCED_SPEC_REQS][KONT_SPEC_WAVE_MAX_W + 1u];
     kont_bitset_t *tmp_masks[KONT_SPEC_TMP_MASK_CAP];
     kont_spec_frontier_replay_t replays[KONT_MAX_COALESCED_SPEC_REQS];
-    uint32_t n_tmp_masks = 0u, n_replays = 0u;
+    uint32_t n_tmp_masks = 0u, slab_used = 0u, n_replays = 0u;
     int any_committed = 0, any_ssm_drafts = 0;
 
     memset(scratches, 0, sizeof(scratches));
@@ -101,22 +150,25 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
 
         int32_t cur_s = (cx && cx->dfa) ? cx->dfa_state : -1;
         const kont_bitset_t *m0 = base_m;
+        int32_t m0_nonempty = 1;
         if (cx && cx->dfa) {
             if (!cx->tok || cur_s < 0) goto fail;
             kont_bitset_t *dfa_bs = kont_dfa_get_state_mask(cx->dfa, cx->tok, V, cur_s);
             if (!dfa_bs) goto fail;
             if (base_m) {
-                kont_bitset_t *inter = kont_bitset_create(V);
-                if (!inter || n_tmp_masks >= KONT_SPEC_TMP_MASK_CAP) { if (inter) kont_bitset_destroy(inter); goto fail; }
-                kont_bitset_intersect(inter, dfa_bs, base_m);
-                tmp_masks[n_tmp_masks++] = inter;
+                kont_bitset_t *inter = wave_acquire_tmp_mask(slab_owner, tmp_masks, &n_tmp_masks, &slab_used, V);
+                if (!inter) goto fail;
+                m0_nonempty = kont_bitset_intersect_nonempty(inter, dfa_bs, base_m);
                 m0 = inter;
             } else {
                 m0 = dfa_bs;
+                m0_nonempty = kont_bitset_has_any(m0);
             }
+        } else if (m0) {
+            m0_nonempty = kont_bitset_has_any(m0);
         }
         row_masks[r][0] = m0;
-        if (m0 && kont_bitset_popcount(m0) == 0u) {
+        if (m0 && !m0_nonempty) {
             req_unsat[r] = 1u;
             if (out_eff_draft_lens) out_eff_draft_lens[r] = 0u;
             continue;
@@ -138,16 +190,17 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
                 if (next_s < 0) break;
                 kont_bitset_t *dfa_bs = kont_dfa_get_state_mask(cx->dfa, cx->tok, V, next_s);
                 if (!dfa_bs) break;
+                int32_t mj1_nonempty = 1;
                 if (base_m) {
-                    kont_bitset_t *inter = kont_bitset_create(V);
-                    if (!inter || n_tmp_masks >= KONT_SPEC_TMP_MASK_CAP) { if (inter) kont_bitset_destroy(inter); goto fail; }
-                    kont_bitset_intersect(inter, dfa_bs, base_m);
-                    tmp_masks[n_tmp_masks++] = inter;
+                    kont_bitset_t *inter = wave_acquire_tmp_mask(slab_owner, tmp_masks, &n_tmp_masks, &slab_used, V);
+                    if (!inter) goto fail;
+                    mj1_nonempty = kont_bitset_intersect_nonempty(inter, dfa_bs, base_m);
                     mj1 = inter;
                 } else {
                     mj1 = dfa_bs;
+                    mj1_nonempty = kont_bitset_has_any(mj1);
                 }
-                if (mj1 && kont_bitset_popcount(mj1) == 0u) break;
+                if (!mj1_nonempty) break;
                 cur_s = next_s;
             }
             row_masks[r][j + 1u] = mj1;
@@ -214,7 +267,13 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
         const int32_t eos_id = cx ? cx->eos_id : -1;
         const int use_hist = (use_samp && (cx->repetition_penalty > 1.0 ||
                               cx->presence_penalty != 0.0 || cx->frequency_penalty != 0.0));
-        int32_t step_hist[KONT_SPEC_HIST_CAP];
+        int32_t step_hist[KONT_SPEC_WAVE_MAX_W + KONT_SPEC_HIST_CAP];
+        const uint32_t hist_base_off = eff_w[r];
+        uint32_t base_hlen = 0u;
+        if (use_hist && cx->hist_ids && cx->hist_len > 0u) {
+            base_hlen = (cx->hist_len < KONT_SPEC_HIST_CAP) ? cx->hist_len : KONT_SPEC_HIST_CAP;
+            memcpy(step_hist + hist_base_off, cx->hist_ids, (size_t)base_hlen * sizeof(int32_t));
+        }
         uint32_t accepted = 0u;
 
         for (uint32_t i = 0u; i <= eff_w[r]; ++i) {
@@ -224,14 +283,10 @@ static int32_t spec_frontier_wave_verify_core(kont_engine_t *eng, kont_batch_ctx
             if (use_samp) {
                 const int32_t *hptr = NULL; uint32_t hlen = 0u;
                 if (use_hist) {
-                    uint32_t k = 0u;
-                    for (uint32_t p = 0u; p < i && k < KONT_SPEC_HIST_CAP; ++p) step_hist[k++] = dst_toks[i - 1u - p];
-                    if (cx->hist_ids && cx->hist_len > 0u && k < KONT_SPEC_HIST_CAP) {
-                        uint32_t take = (cx->hist_len < KONT_SPEC_HIST_CAP - k) ? cx->hist_len : (KONT_SPEC_HIST_CAP - k);
-                        memcpy(step_hist + k, cx->hist_ids, (size_t)take * sizeof(int32_t));
-                        k += take;
-                    }
-                    hptr = step_hist; hlen = k;
+                    uint32_t soff = kont_wave_step_hist_start(hist_base_off, i);
+                    if (i > 0u) step_hist[soff] = dst_toks[i - 1u];
+                    hptr = step_hist + soff;
+                    hlen = kont_wave_step_hist_len(i, base_hlen, KONT_SPEC_HIST_CAP);
                 }
                 kont_sampler_cfg_t scfg;
                 memset(&scfg, 0, sizeof(scfg));
@@ -308,21 +363,10 @@ int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng, kont_batch_ctx_t 
                                            int32_t *out_accepted_tokens,
                                            uint32_t *out_accepted_counts,
                                            uint64_t *out_logits_fnv64) {
-    return spec_frontier_wave_verify_core(eng, bc, seqs, cur_positions, cur_tokens, draft_tokens,
+    return spec_frontier_wave_verify_core(NULL, eng, bc, seqs, cur_positions, cur_tokens, draft_tokens,
         draft_lens, num_reqs, draft_stride, masks, NULL, NULL, deterministic_gemm, collect_logits_hash,
         out_accepted_tokens, out_accepted_counts, NULL, out_logits_fnv64, NULL, NULL, NULL, NULL);
 }
-
-struct kont_spec_wave {
-    uint32_t max_reqs, max_w, count;
-    kont_seq_t **seqs;
-    uint32_t *cur_positions, *draft_lens;
-    int32_t *cur_tokens, *draft_tokens, *hist_buf, *bias_id_buf;
-    double *bias_val_buf;
-    const kont_bitset_t **masks;
-    kont_spec_coexec_t *coexecs;
-    uint8_t *has_coexec;
-};
 
 kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w) {
     if (max_reqs == 0u) max_reqs = 16u;
@@ -350,6 +394,10 @@ kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w) {
 
 void kont_spec_wave_destroy(kont_spec_wave_t *w) {
     if (!w) return;
+    if (w->slab_masks) {
+        for (uint32_t i = 0u; i < w->slab_cap; ++i) kont_bitset_destroy(w->slab_masks[i]);
+        free(w->slab_masks);
+    }
     free(w->seqs); free(w->cur_positions); free(w->cur_tokens); free(w->draft_tokens);
     free(w->draft_lens); free(w->masks); free(w->coexecs); free(w->has_coexec);
     free(w->hist_buf); free(w->bias_id_buf); free(w->bias_val_buf);
@@ -412,7 +460,7 @@ int32_t kont_spec_wave_exec(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_
                             int32_t *out_accepted_tokens, uint32_t *out_accepted_counts,
                             uint64_t *out_logits_fnv64) {
     if (!w || w->count == 0u) return 0;
-    return spec_frontier_wave_verify_core(eng, bc, w->seqs, w->cur_positions, w->cur_tokens,
+    return spec_frontier_wave_verify_core(w, eng, bc, w->seqs, w->cur_positions, w->cur_tokens,
         w->draft_tokens, w->draft_lens, w->count, w->max_w, w->masks, w->coexecs, w->has_coexec,
         deterministic_gemm, collect_logits_hash, out_accepted_tokens, out_accepted_counts,
         NULL, out_logits_fnv64, NULL, NULL, NULL, NULL);
@@ -425,7 +473,7 @@ int32_t kont_spec_wave_exec_ex(kont_spec_wave_t *w, kont_engine_t *eng, kont_bat
                                double *out_chosen_logprobs, int32_t *out_top_counts,
                                int32_t *out_top_ids, double *out_top_logprobs) {
     if (!w || w->count == 0u) return 0;
-    return spec_frontier_wave_verify_core(eng, bc, w->seqs, w->cur_positions, w->cur_tokens,
+    return spec_frontier_wave_verify_core(w, eng, bc, w->seqs, w->cur_positions, w->cur_tokens,
         w->draft_tokens, w->draft_lens, w->count, w->max_w, w->masks, w->coexecs, w->has_coexec,
         deterministic_gemm, collect_logits_hash, out_accepted_tokens, out_accepted_counts,
         out_eff_draft_lens, out_logits_fnv64, out_chosen_logprobs, out_top_counts,

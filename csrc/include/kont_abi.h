@@ -225,6 +225,8 @@ void           kont_bitset_set_all(kont_bitset_t *bs);
 void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
 void           kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id);
 void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
+int32_t        kont_bitset_intersect_nonempty(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
+int32_t        kont_bitset_has_any(const kont_bitset_t *bs);
 uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
 int32_t        kont_bitset_allows(const kont_bitset_t *bs, int32_t token_id);
 int32_t        kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);

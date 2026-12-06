@@ -455,6 +455,103 @@ static inline int32_t kont_stop_tail_covers(uint64_t decoded_bytes,
 #endif
 }
 
+/* =========================================================================
+ * Single-Host NEON PTQ1_0 Trit Unpack, Exact Bitset Argmax, and Zero-Alloc
+ * Speculative Wave Scratch/History Invariants (`ADR-0083`).
+ * ========================================================================= */
+
+/* Branchless ternary trit decode for `q in [0..255]`, algebraically identical
+ * to `((uint32_t)q * 3u >> 8u) - 1` (`-1` if `q < 86`, `0` if `86..170`, `+1` if `q >= 171`). */
+static inline int8_t kont_ptq1_trit_from_u8(uint8_t q) {
+#ifdef MUTANT_PTQ1_LOW_THRESH_OFF
+    int8_t neg = (q < 85u) ? 1 : 0;
+    int8_t pos = (q >= 171u) ? 1 : 0;
+    return (int8_t)(pos - neg);
+#elif defined(MUTANT_PTQ1_HIGH_THRESH_OFF)
+    int8_t neg = (q < 86u) ? 1 : 0;
+    int8_t pos = (q >= 170u) ? 1 : 0;
+    return (int8_t)(pos - neg);
+#else
+    int8_t neg = (q < 86u) ? 1 : 0;
+    int8_t pos = (q >= 171u) ? 1 : 0;
+    return (int8_t)(pos - neg);
+#endif
+}
+
+/* Exact lowest-index finite-guarded argmax candidate comparator used by 16-wide
+ * NEON horizontal reduction (`kont_bitset_apply_and_argmax_f32`). */
+static inline int32_t kont_argmax_cand_beats(int32_t cur_valid, int32_t cur_score, uint32_t cur_idx,
+                                             int32_t cand_valid, int32_t cand_score, uint32_t cand_idx) {
+#ifdef MUTANT_ARGMAX_ACCEPT_NONFINITE
+    (void)cand_valid;
+    if (!cur_valid) return 1;
+    if (cand_score > cur_score) return 1;
+    if (cand_score == cur_score && cand_idx < cur_idx) return 1;
+    return 0;
+#elif defined(MUTANT_ARGMAX_TIE_HIGHER_WINS)
+    if (!cand_valid) return 0;
+    if (!cur_valid) return 1;
+    if (cand_score > cur_score) return 1;
+    if (cand_score == cur_score && cand_idx >= cur_idx) return 1;
+    return 0;
+#else
+    if (!cand_valid) return 0;
+    if (!cur_valid) return 1;
+    if (cand_score > cur_score) return 1;
+    if (cand_score == cur_score && cand_idx < cur_idx) return 1;
+    return 0;
+#endif
+}
+
+/* Fused single-pass bitwise intersection non-empty check over `n_words` u64 words. */
+static inline int32_t kont_bitset_words_intersect_has_any(uint64_t *dst,
+                                                          const uint64_t *a,
+                                                          const uint64_t *b,
+                                                          uint32_t n_words) {
+    uint64_t acc = 0ULL;
+#ifdef MUTANT_BITSET_NONEMPTY_STALE_WORD
+    uint32_t lim = (n_words > 0u) ? (n_words - 1u) : 0u;
+#else
+    uint32_t lim = n_words;
+#endif
+    for (uint32_t i = 0u; i < lim; ++i) {
+        uint64_t v = a[i] & b[i];
+        dst[i] = v;
+        acc |= v;
+    }
+    return (acc != 0ULL) ? 1 : 0;
+}
+
+/* Bounded scratch bitset slab admission (`used < cap`). */
+static inline int32_t kont_wave_bitset_slab_can_alloc(uint32_t used, uint32_t cap) {
+#ifdef MUTANT_WAVE_SLAB_OVERFLOW_ALLOW
+    return (used <= cap) ? 1 : 0;
+#else
+    return (used < cap) ? 1 : 0;
+#endif
+}
+
+/* O(1) prepend step-history window geometry (`start_off = max_w - step_i`,
+ * `eff_len = min(hist_cap, step_i + base_hist_len)`). */
+static inline uint32_t kont_wave_step_hist_start(uint32_t max_w, uint32_t step_i) {
+#ifdef MUTANT_STEP_HIST_WRONG_ORDER
+    return max_w + step_i;
+#else
+    return (step_i <= max_w) ? (max_w - step_i) : 0u;
+#endif
+}
+
+static inline uint32_t kont_wave_step_hist_len(uint32_t step_i, uint32_t base_hist_len,
+                                               uint32_t hist_cap) {
+#ifdef MUTANT_STEP_HIST_TRUNC_LEN_BUG
+    (void)hist_cap;
+    return step_i + base_hist_len;
+#else
+    uint64_t tot = (uint64_t)step_i + (uint64_t)base_hist_len;
+    return (tot < (uint64_t)hist_cap) ? (uint32_t)tot : hist_cap;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

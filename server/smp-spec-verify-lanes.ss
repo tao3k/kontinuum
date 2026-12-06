@@ -143,10 +143,12 @@
     (let* ((dfa-bs   (if (and dfa tok (fx>= cur-s 0))
                        (c-kont-dfa-get-state-mask dfa tok V cur-s)
                        #f))
+           (inter-nonempty? #f)
            (inter    (if (and dfa dfa-bs base-m)
                        (let ((bs (c-kont-bitset-create V)))
                          (when bs
-                           (c-kont-bitset-intersect bs dfa-bs base-m)
+                           (set! inter-nonempty?
+                                 (fx> (c-kont-bitset-intersect-nonempty bs dfa-bs base-m) 0))
                            (set! tmps (cons bs tmps)))
                          bs)
                        #f))
@@ -154,7 +156,10 @@
                       ((and dfa base-m) inter)
                       (dfa dfa-bs)
                       (else base-m)))
-           (pop0     (if m0 (c-kont-bitset-popcount m0) 0))
+           (pop0     (cond
+                      ((and dfa base-m inter) (if inter-nonempty? 1 0))
+                      (m0 (c-kont-bitset-has-any m0))
+                      (else 0)))
            (outcome0 (smp-spec-resolve-mask-outcome
                        (not (not dfa)) (not (not dfa-bs))
                        (not (not base-m)) (not (not inter))
@@ -190,15 +195,20 @@
                          (if (fx< ns 0)
                            j
                            (let* ((dbs   (c-kont-dfa-get-state-mask dfa tok V ns))
+                                  (inter1-nonempty? #f)
                                   (inter1 (if (and dbs base-m)
                                             (let ((bs (c-kont-bitset-create V)))
                                               (when bs
-                                                (c-kont-bitset-intersect bs dbs base-m)
+                                                (set! inter1-nonempty?
+                                                      (fx> (c-kont-bitset-intersect-nonempty bs dbs base-m) 0))
                                                 (set! tmps (cons bs tmps)))
                                               bs)
                                             #f))
                                   (mj1    (if base-m inter1 dbs))
-                                  (pop1   (if mj1 (c-kont-bitset-popcount mj1) 0))
+                                  (pop1   (cond
+                                           ((and dbs base-m inter1) (if inter1-nonempty? 1 0))
+                                           (mj1 (c-kont-bitset-has-any mj1))
+                                           (else 0)))
                                   (out1   (smp-spec-resolve-mask-outcome
                                             #t (not (not dbs))
                                             (not (not base-m)) (not (not inter1))
