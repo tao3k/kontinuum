@@ -611,6 +611,75 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> nanInfCount = 0;
     }
 
+    requirement def <'REQ-IDWR-26'> RealDarwinKernelPressureGovernorSoundness {
+        doc /* Real Darwin Mach/sysctl kernel memory pressure governor MUST throttle to ultra-lean sliding (mode == 0, slab <= 320 MiB) whenever kernelPressureLevel >= 2 or availRamMb < minDesktopHeadroomMb, and preserve desktop headroom (chosenSlabMb + minDesktopHeadroomMb <= availRamMb) under normal pressure. */
+    }
+
+    part def KernelPressureGovernorContract {
+        attribute totalRamMb : Integer;
+        attribute availRamMb : Integer;
+        attribute kernelPressureLevel : Integer;
+        attribute minDesktopHeadroomMb : Integer;
+        attribute governorThrottleHigh : Integer;
+        attribute chosenMode : Integer;
+        attribute chosenSlabMb : Integer;
+        attribute activeBigModels : Integer;
+        attribute nanInfCount : Integer;
+    }
+
+    calc def KernelPressureGovernorAdmitted {
+        in c : KernelPressureGovernorContract;
+        return ok : Boolean =
+            c.totalRamMb >= 8192 and c.availRamMb <= c.totalRamMb and
+            (c.kernelPressureLevel == 1 or c.kernelPressureLevel == 2 or c.kernelPressureLevel == 4) and
+            c.minDesktopHeadroomMb >= 4096 and c.minDesktopHeadroomMb <= 16384 and
+            c.governorThrottleHigh >= 0 and c.governorThrottleHigh <= 1 and
+            c.chosenMode >= 0 and c.chosenMode <= 1 and
+            c.chosenSlabMb >= 128 and c.chosenSlabMb <= 1024 and
+            (not (c.kernelPressureLevel >= 2 or c.availRamMb < c.minDesktopHeadroomMb) or c.governorThrottleHigh == 1) and
+            (c.governorThrottleHigh == 0 or (c.chosenMode == 0 and c.chosenSlabMb <= 320)) and
+            (c.governorThrottleHigh == 1 or (c.chosenSlabMb + c.minDesktopHeadroomMb <= c.availRamMb)) and
+            c.activeBigModels <= 1 and c.nanInfCount == 0;
+    }
+
+    part admittedGovNormal32g : KernelPressureGovernorContract {
+        attribute :>> totalRamMb = 32768; attribute :>> availRamMb = 14000;
+        attribute :>> kernelPressureLevel = 1; attribute :>> minDesktopHeadroomMb = 6144;
+        attribute :>> governorThrottleHigh = 0; attribute :>> chosenMode = 1;
+        attribute :>> chosenSlabMb = 832; attribute :>> activeBigModels = 1; attribute :>> nanInfCount = 0;
+    }
+
+    part admittedGovWarnThrottle : KernelPressureGovernorContract {
+        attribute :>> totalRamMb = 32768; attribute :>> availRamMb = 5000;
+        attribute :>> kernelPressureLevel = 2; attribute :>> minDesktopHeadroomMb = 6144;
+        attribute :>> governorThrottleHigh = 1; attribute :>> chosenMode = 0;
+        attribute :>> chosenSlabMb = 288; attribute :>> activeBigModels = 1; attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedGovIgnoreKernelWarn : KernelPressureGovernorContract {
+        attribute :>> totalRamMb = 32768; attribute :>> availRamMb = 10000;
+        attribute :>> kernelPressureLevel = 2; attribute :>> minDesktopHeadroomMb = 6144;
+        attribute :>> governorThrottleHigh = 0; // MUTANT_IDWR_GOV_IGNORE_KERNEL_WARN
+        attribute :>> chosenMode = 1; attribute :>> chosenSlabMb = 600;
+        attribute :>> activeBigModels = 1; attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedGovExceedLeanSlab : KernelPressureGovernorContract {
+        attribute :>> totalRamMb = 32768; attribute :>> availRamMb = 4500;
+        attribute :>> kernelPressureLevel = 2; attribute :>> minDesktopHeadroomMb = 6144;
+        attribute :>> governorThrottleHigh = 1; attribute :>> chosenMode = 0;
+        attribute :>> chosenSlabMb = 600; // MUTANT_IDWR_GOV_EXCEED_LEAN_SLAB
+        attribute :>> activeBigModels = 1; attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedGovBreachHeadroom : KernelPressureGovernorContract {
+        attribute :>> totalRamMb = 32768; attribute :>> availRamMb = 6500;
+        attribute :>> kernelPressureLevel = 1; attribute :>> minDesktopHeadroomMb = 6144;
+        attribute :>> governorThrottleHigh = 0; attribute :>> chosenMode = 1;
+        attribute :>> chosenSlabMb = 832; // MUTANT_IDWR_GOV_BREACH_DESKTOP_HEADROOM
+        attribute :>> activeBigModels = 1; attribute :>> nanInfCount = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
@@ -624,6 +693,8 @@ package KontinuumIdwrPhase4SparsePager {
             RemoteMoeHotSwapAdmitted(admittedRemoteStepFull40l) and
             VmReclaimAdaptiveRouteAdmitted(admittedLowPressureFull1cbReclaim) and
             VmReclaimAdaptiveRouteAdmitted(admittedHighPressureUltraLean) and
+            KernelPressureGovernorAdmitted(admittedGovNormal32g) and
+            KernelPressureGovernorAdmitted(admittedGovWarnThrottle) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
@@ -643,6 +714,9 @@ package KontinuumIdwrPhase4SparsePager {
             not RemoteMoeHotSwapAdmitted(rejectedRpcUnverifiedSeq) and
             not VmReclaimAdaptiveRouteAdmitted(rejectedMallocMagazineLeak) and
             not VmReclaimAdaptiveRouteAdmitted(rejectedNoPhysicalReclaim) and
-            not VmReclaimAdaptiveRouteAdmitted(rejectedIgnoreDesktopPressure);
+            not VmReclaimAdaptiveRouteAdmitted(rejectedIgnoreDesktopPressure) and
+            not KernelPressureGovernorAdmitted(rejectedGovIgnoreKernelWarn) and
+            not KernelPressureGovernorAdmitted(rejectedGovExceedLeanSlab) and
+            not KernelPressureGovernorAdmitted(rejectedGovBreachHeadroom);
     }
 }

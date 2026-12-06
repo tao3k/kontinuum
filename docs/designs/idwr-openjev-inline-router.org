@@ -461,6 +461,18 @@ stay within =staticSramBytes <= 16384= (16 KiB).
         - Instant Reclaim Hot-Swap -> Full-40L =Qwen4-35B-A3B IQ4_XS+Q4_K= 1-CB hit: =1,056 -> 287 -> 810 MiB= (=769 MiB= reclaimed!), =13.51 ms= (=gpu=12.88 ms=, =591.98 MoE tok/s=, =0.34 ms/layer=).
         - High Desktop Pressure Autonomous Throttle -> 30L =Gemma-4-26B= Ultra-Lean =288 MiB= Sliding Window: =810 -> 288 -> 546 MiB= (=522 MiB= reclaimed, => 31.4 GiB= free for macOS!), clean Worker exit =status=0=.
       - Formal verification expanded to =REQ-IDWR-25= in [[file:../../dev/sysml/compiler/structural-context/idwr-phase4-sparse-pager.sysml::package KontinuumIdwrPhase4SparsePager][KontinuumIdwrPhase4SparsePager]] (=Audit() = true=, 11 admitted + 20 rejected witnesses) and CBMC 6.11 =--z3= (=60/60= adversarial negative mutants killed).
+    - Phase 29 Real Darwin Mach/sysctl Kernel Memory Pressure Governor & Formalized Systems Magic Synthesis ([[file:../../csrc/core/idwr_sliding_window_moe.c][idwr_sliding_window_moe.c]], [[file:../../server/actor-protocol/idwr-remote-moe-worker.ss][idwr-remote-moe-worker.ss]], [[file:../../t/yanxu/Server/idwr-kernel-pressure-governor-test.ss][idwr-kernel-pressure-governor-test.ss]], =REQ-IDWR-26=):
+      - Real Darwin Kernel Telemetry Sensor (=kont_idwr_darwin_vm_pressure_probe=): reads live =sysctlbyname("hw.memsize")=, =sysctlbyname("kern.memorystatus_vm_pressure_level")= (=1=NORMAL, 2=WARN, 4=CRITICAL=), and =host_statistics64(HOST_VM_INFO64)= reclaimable memory directly from the macOS kernel (zero simulation).
+      - Gerbil-POO =KernelPressureGovernor.= + =OP_IDWR_MOE_VM_TELEMETRY (22)= + ='auto-kernel= mode: Worker OS process autonomously scales between Full-Depth 1-CB (=484–592 MoE tok/s=) and Ultra-Lean =288 MiB= Sliding Window (=~546 MiB= total RSS) based on real-time macOS desktop headroom.
+      - Formal verification expanded to =REQ-IDWR-26= in [[file:../../dev/sysml/compiler/structural-context/idwr-phase4-sparse-pager.sysml::package KontinuumIdwrPhase4SparsePager][KontinuumIdwrPhase4SparsePager]] (=Audit() = true=, 13 admitted + 23 rejected witnesses) and CBMC 6.11 =--z3= (=63/63= adversarial negative mutants killed).
+* Formalized Systems Magic: Paradigm Shift vs Mainstream Inference Engines
+  Rather than ad-hoc hacks, Phases 1–29 establish four first-principles architectural laws that break mainstream monolithic LLM runtime dogma (=llama.cpp= / =vLLM= / =MLX=):
+  | Architectural Dimension | Mainstream Monolithic Engines | Kontinuum IDWR (Formalized Systems Magic) |
+  |-------------------------+-------------------------------+-------------------------------------------|
+  | Weight Residency | Static monolithic 14–30 GB resident blob | Demand-driven Strata Virtualization (=KIDX0002= + =F_NOCACHE= + =bytesNoCopy= + =mmap(MAP_ANON)/munmap= returning =99.6%= RAM in ms) |
+  | Control vs Execution Plane | Hardcoded C++/Python graph coupled to GPU | Reflexive Gerbil-POO (=:clan/poo/object=, Gambit =-p4=) steering 0-shader Metal 3 AMX across 0-MB-GPU Coordinator + hot-swap Workers |
+  | Cold Expert Prefetch | Reactive blind miss stalls | Epistemic =OpenJev-4B= inline routing + FNV-1a-sealed =MarkovExpertTrajectoryPredictor.= (=13.5 ms= 40L 1-CB =592 MoE tok/s=) |
+  | Safety & Desktop Coexistence | Informal heuristics / OOM risk | Single-source C11 = SysML v2 =-strict= = CBMC Z3 (=63/63= mutants killed) + live Darwin kernel pressure governor (=active_big <= 1=) |
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
   2. =just verify-docs= (0 contract failures, 0 dead links/anchors).

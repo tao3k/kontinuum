@@ -576,5 +576,32 @@ int main(void) {
         assert(kont_idwr_vm_reclaim_adaptive_route_admitted(1u, 1054u, 290u, 400u, 1u, 1u, 832u, 1u, 0u, 0u) == 0);
     }
 
+    /* 26. REQ-IDWR-26: Real Darwin Mach/sysctl Kernel Memory Pressure Governor Soundness */
+    {
+        uint32_t g_tr = nondet_u32();
+        uint32_t g_av = nondet_u32();
+        uint32_t g_kp = nondet_u32();
+        uint32_t g_mh = nondet_u32();
+        uint32_t g_th = nondet_u32();
+        uint32_t g_cm = nondet_u32();
+        uint32_t g_cs = nondet_u32();
+        uint32_t g_ab = nondet_u32();
+        uint32_t g_nf = nondet_u32();
+        if (kont_idwr_kernel_pressure_governor_admitted(g_tr, g_av, g_kp, g_mh, g_th, g_cm, g_cs, g_ab, g_nf)) {
+            assert(g_tr >= 8192u && g_av <= g_tr);
+            assert(g_kp == 1u || g_kp == 2u || g_kp == 4u);
+            assert(g_mh >= 4096u && g_mh <= 16384u);
+            if (g_kp >= 2u || g_av < g_mh) assert(g_th == 1u);
+            if (g_th == 1u) assert(g_cm == 0u && g_cs <= 320u);
+            else assert((uint64_t)g_cs + (uint64_t)g_mh <= (uint64_t)g_av);
+            assert(g_ab <= 1u && g_nf == 0u);
+        }
+        assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 14000u, 1u, 6144u, 0u, 1u, 832u, 1u, 0u) == 1);
+        assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 5000u, 2u, 6144u, 1u, 0u, 288u, 1u, 0u) == 1);
+        assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 10000u, 2u, 6144u, 0u, 1u, 600u, 1u, 0u) == 0);
+        assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 4500u, 2u, 6144u, 1u, 0u, 600u, 1u, 0u) == 0);
+        assert(kont_idwr_kernel_pressure_governor_admitted(32768u, 6500u, 1u, 6144u, 0u, 1u, 832u, 1u, 0u) == 0);
+    }
+
     return 0;
 }

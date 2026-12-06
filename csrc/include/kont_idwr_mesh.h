@@ -335,6 +335,43 @@ static inline int32_t kont_idwr_vm_reclaim_adaptive_route_admitted(uint32_t mmap
     return 1;
 }
 
+static inline int32_t kont_idwr_kernel_pressure_governor_admitted(uint32_t total_ram_mb,
+                                                                  uint32_t avail_ram_mb,
+                                                                  uint32_t kernel_pressure_level,
+                                                                  uint32_t min_desktop_headroom_mb,
+                                                                  uint32_t governor_throttle_high,
+                                                                  uint32_t chosen_mode,
+                                                                  uint32_t chosen_slab_mb,
+                                                                  uint32_t active_big_models,
+                                                                  uint32_t nan_inf_count) {
+    if (total_ram_mb < 8192u || avail_ram_mb > total_ram_mb) return 0;
+    if (kernel_pressure_level != 1u && kernel_pressure_level != 2u && kernel_pressure_level != 4u) return 0;
+    if (min_desktop_headroom_mb < 4096u || min_desktop_headroom_mb > 16384u) return 0;
+    if (governor_throttle_high > 1u || chosen_mode > 1u) return 0;
+    if (chosen_slab_mb < 128u || chosen_slab_mb > 1024u) return 0;
+    uint32_t must_throttle = (kernel_pressure_level >= 2u || avail_ram_mb < min_desktop_headroom_mb) ? 1u : 0u;
+#ifdef MUTANT_IDWR_GOV_IGNORE_KERNEL_WARN
+    (void)must_throttle;
+#else
+    if (must_throttle == 1u && governor_throttle_high != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_GOV_EXCEED_LEAN_SLAB
+    (void)chosen_mode; (void)chosen_slab_mb;
+#else
+    if (governor_throttle_high == 1u && (chosen_mode != 0u || chosen_slab_mb > 320u)) return 0;
+#endif
+#ifdef MUTANT_IDWR_GOV_BREACH_DESKTOP_HEADROOM
+    (void)min_desktop_headroom_mb;
+#else
+    if (governor_throttle_high == 0u &&
+        ((uint64_t)chosen_slab_mb + (uint64_t)min_desktop_headroom_mb > (uint64_t)avail_ram_mb)) {
+        return 0;
+    }
+#endif
+    if (active_big_models > 1u || nan_inf_count != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

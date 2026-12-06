@@ -27,6 +27,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/vm_statistics.h>
+#include <sys/sysctl.h>
+#endif
+
 #define SLIDE_MAX_LAYERS 64u
 #define SLIDE_MAX_TOPK   16u
 #define SLIDE_MAX_SLOTS  512u
@@ -548,5 +554,40 @@ int32_t kont_idwr_sliding_moe_run(kont_idwr_sliding_moe_t *sm,
     out_u64_10[5] = nan_inf; out_u64_10[6] = req23_ok; out_u64_10[7] = rss_mb;
     out_u64_10[8] = (uint64_t)((2u * sm->bank_bytes) / (1024u * 1024u));
     out_u64_10[9] = total_bytes;
+    return 1;
+}
+
+int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]) {
+    if (!out_u32_5) return 0;
+    uint32_t total_mb = 32768u, avail_mb = 16384u, plevel = 1u;
+    uint32_t proc_rss_mb = (uint32_t)(kont_idwr_process_phys_footprint_kb() / 1024ULL);
+#if defined(__APPLE__)
+    uint64_t memsize = 0ULL;
+    size_t sz_m = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &sz_m, NULL, 0) == 0 && memsize > 0ULL) {
+        total_mb = (uint32_t)(memsize / (1024ULL * 1024ULL));
+    }
+    int kpl = 1;
+    size_t sz_p = sizeof(kpl);
+    if (sysctlbyname("kern.memorystatus_vm_pressure_level", &kpl, &sz_p, NULL, 0) == 0) {
+        plevel = (kpl == 2 || kpl == 4) ? (uint32_t)kpl : 1u;
+    }
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t cnt = HOST_VM_INFO64_COUNT;
+    vm_size_t page_sz = 16384u;
+    (void)host_page_size(mach_host_self(), &page_sz);
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &cnt) == KERN_SUCCESS) {
+        uint64_t reclaim_pages = (uint64_t)vm.free_count + (uint64_t)vm.inactive_count +
+                                 (uint64_t)vm.speculative_count + (uint64_t)vm.purgeable_count;
+        uint64_t am = (reclaim_pages * (uint64_t)page_sz) / (1024ULL * 1024ULL);
+        avail_mb = (am <= (uint64_t)total_mb) ? (uint32_t)am : total_mb;
+    }
+#endif
+    uint32_t throttle = (plevel >= 2u || avail_mb < min_desktop_headroom_mb) ? 1u : 0u;
+    out_u32_5[0] = total_mb;
+    out_u32_5[1] = avail_mb;
+    out_u32_5[2] = plevel;
+    out_u32_5[3] = proc_rss_mb;
+    out_u32_5[4] = throttle;
     return 1;
 }

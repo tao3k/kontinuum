@@ -24,8 +24,13 @@
   +op-idwr-moe-stats+
   +op-idwr-moe-shutdown+
   +op-idwr-moe-route-step+
+  +op-idwr-moe-vm-telemetry+
   idwr-remote-moe-hotswap-admitted?
   idwr-vm-reclaim-adaptive-route-admitted?
+  idwr-kernel-pressure-governor-admitted?
+  darwin-vm-pressure-probe
+  KernelPressureGovernor.
+  make-kernel-pressure-governor
   SingleActiveBigMoeHost.
   make-single-active-big-moe-host
   moe-host-swap!
@@ -40,16 +45,18 @@
   remote-moe-swap!
   remote-moe-step!
   remote-moe-route-step!
+  remote-moe-vm-telemetry
   remote-moe-stats
   remote-moe-shutdown!)
 
-(def +moe-rpc-magic+          #x4B4D4F45)
-(def +moe-rpc-frame-bytes+    64)
-(def +op-idwr-moe-step+       17)
-(def +op-idwr-moe-swap+       18)
-(def +op-idwr-moe-stats+      19)
-(def +op-idwr-moe-shutdown+   20)
-(def +op-idwr-moe-route-step+ 21)
+(def +moe-rpc-magic+           #x4B4D4F45)
+(def +moe-rpc-frame-bytes+     64)
+(def +op-idwr-moe-step+        17)
+(def +op-idwr-moe-swap+        18)
+(def +op-idwr-moe-stats+       19)
+(def +op-idwr-moe-shutdown+    20)
+(def +op-idwr-moe-route-step+  21)
+(def +op-idwr-moe-vm-telemetry+ 22)
 
 (def (idwr-remote-moe-hotswap-admitted? coord-gpu-mb worker-active-big prev-unloaded
                                         opcode seq-match status-ok
@@ -64,6 +71,32 @@
   (= 1 (c-kont-idwr-vm-reclaim-route-admitted
          mmap-anon rss-before rss-after min-reclaim
          pressure-high chosen-mode chosen-slab worker-active coord-gpu nan-inf)))
+
+(def (idwr-kernel-pressure-governor-admitted? total-ram avail-ram klevel min-headroom
+                                              throttle-high mode slab active-big nan-inf)
+  (= 1 (c-kont-idwr-kernel-gov-admitted
+         total-ram avail-ram klevel min-headroom
+         throttle-high mode slab active-big nan-inf)))
+
+(def (darwin-vm-pressure-probe (min-desktop-headroom-mb 6144))
+  (let ((u5 (make-u32vector 5 0)))
+    (unless (= 1 (c-kont-idwr-darwin-vm-pressure-probe min-desktop-headroom-mb u5))
+      (error "kont_idwr_darwin_vm_pressure_probe failed"))
+    `((total-ram-mb    . ,(u32vector-ref u5 0))
+      (avail-ram-mb    . ,(u32vector-ref u5 1))
+      (kernel-pressure . ,(u32vector-ref u5 2))
+      (proc-rss-mb     . ,(u32vector-ref u5 3))
+      (throttle-high   . ,(= 1 (u32vector-ref u5 4))))))
+
+(.def (KernelPressureGovernor. self [EpistemicEngine.])
+  engine-id:              'darwin-kernel-pressure-governor
+  role:                   'pressure-governor
+  min-desktop-headroom-mb: 6144
+  probe!:                 (lambda () (darwin-vm-pressure-probe (.@ self min-desktop-headroom-mb))))
+
+(def (make-kernel-pressure-governor (p-headroom-mb 6144))
+  (.o (:: @ KernelPressureGovernor.)
+    min-desktop-headroom-mb: p-headroom-mb))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Fixed 64-Byte Binary TCP `fast-rpc` Wire Codec (16 x uint32 little-endian)
@@ -199,19 +232,18 @@
       (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
       (cons (cons 'active-slot slot) r))))
 
-(def (moe-host-route-and-step! host task-kind pressure-high seed)
-  ;; Phase 28 Closed-Loop OpenJev-4B + Desktop-Pressure Adaptive Policy Router:
-  ;;   1. Evaluates task via live OpenJev-4B Metal GPU decision head when attached.
-  ;;   2. Selects target big MoE profile slot and residency regime:
-  ;;      - pressure-high == 1 -> strictly ultra-lean sliding window (`slab <= 288 MiB`, `mode = 0`)
-  ;;      - pressure-high == 0 -> full-depth 1-CB hot slab (`mode = 1`)
-  ;;   3. Hot-swaps ONLY when `(target-slot != cur-slot)` or `(target-slab != cur-slab)`.
+(def (moe-host-route-and-step! host task-kind pressure-arg seed)
+  ;; Phase 28–29 Closed-Loop OpenJev-4B + Real Darwin Kernel Pressure Governor:
+  ;;   - pressure-arg == 2 ('auto-kernel): reads live Darwin Mach/sysctl telemetry;
+  ;;     uses `seed` as headroom threshold when >= 4096, else 6144 MiB.
+  ;;   - pressure-arg == 1: forced high pressure; 0: low pressure.
   (let-values (((oj-slot oj-conf-m)
                 (let ((fn (.@ host openjev-fn)))
                   (if fn (fn task-kind) (values (.@ host openjev-slot) 950)))))
-    (let* ((reg (.@ host profile-registry))
+    (let* ((headroom (if (and (= pressure-arg 2) (>= seed 4096)) seed 6144))
+           (vm-probe (if (= pressure-arg 2) (darwin-vm-pressure-probe headroom) #f))
+           (reg (.@ host profile-registry))
            (n-prof (length reg))
-           ;; Combine OpenJev-4B signal with task-kind routing into open profile registry
            (target-slot (if (assv task-kind reg)
                           task-kind
                           (car (list-ref reg (modulo (+ oj-slot task-kind) n-prof)))))
@@ -220,6 +252,14 @@
            (full-slab (list-ref spec 4))
            (win-l (list-ref spec 5))
            (lean-slab (if (= target-slot 1) 288 256))
+           (pressure-high
+             (cond
+              ((= pressure-arg 2)
+               (let ((av (cdr (assq 'avail-ram-mb vm-probe)))
+                     (th (cdr (assq 'throttle-high vm-probe))))
+                 (if (or th (< av (+ full-slab headroom))) 1 0)))
+              ((= pressure-arg 1) 1)
+              (else 0)))
            (chosen-mode (if (= pressure-high 1) 0 1))
            (chosen-slab (if (= pressure-high 1) lean-slab full-slab))
            (cur-slot (unbox (.@ host active-slot-box)))
@@ -234,7 +274,7 @@
                    (rss-unload-mb . ,rss-now)
                    (rss-after-mb  . ,rss-now)
                    (swap-us       . 0))))
-           (st (moe-host-step! host chosen-mode win-l seed)))
+           (st (moe-host-step! host chosen-mode win-l (if (= pressure-arg 2) 0 seed))))
       `((chosen-slot   . ,target-slot)
         (chosen-mode   . ,chosen-mode)
         (chosen-slab   . ,chosen-slab)
@@ -334,6 +374,15 @@
                                                       (cdr (assq 'tok-s-x100 r))
                                                       (cdr (assq 'nan-inf r))
                                                       (cdr (assq 'openjev-conf r))))))
+                                           ((= op +op-idwr-moe-vm-telemetry+)
+                                            (let* ((hr (let ((v (%get-u32-le req 4))) (if (>= v 4096) v 6144)))
+                                                   (vm (darwin-vm-pressure-probe hr)))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'total-ram-mb vm))
+                                                      (cdr (assq 'avail-ram-mb vm))
+                                                      (cdr (assq 'kernel-pressure vm))
+                                                      (cdr (assq 'proc-rss-mb vm))
+                                                      (if (cdr (assq 'throttle-high vm)) 1 0)))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
                                             (set-box! run-box #f)
@@ -415,8 +464,10 @@
                          0 1 1 +op-idwr-moe-step+ 1 1
                          (%get-u32-le rep 11) 6144 (%get-u32-le rep 10))))))
 
-(def (remote-moe-route-step! client task-kind (pressure-high? #f) (seed 0) (min-reclaim-mb 0))
-  (let* ((ph (if pressure-high? 1 0))
+(def (remote-moe-route-step! client task-kind (pressure-mode #f) (seed 0) (min-reclaim-mb 0))
+  (let* ((ph (cond ((eq? pressure-mode 'auto-kernel) 2)
+                   (pressure-mode 1)
+                   (else 0)))
          (rep (%rpc-call client +op-idwr-moe-route-step+ (list task-kind ph seed)))
          (c-slot (%get-u32-le rep 4))
          (c-mode (%get-u32-le rep 5))
@@ -425,7 +476,8 @@
          (rss-b (%get-u32-le rep 8))
          (rss-u (%get-u32-le rep 9))
          (rss-a (%get-u32-le rep 10))
-         (nan-i (%get-u32-le rep 14)))
+         (nan-i (%get-u32-le rep 14))
+         (eff-ph (if (= c-mode 0) 1 0)))
     `((chosen-slot   . ,c-slot)
       (chosen-mode   . ,c-mode)
       (chosen-slab   . ,c-slab)
@@ -440,7 +492,15 @@
       (nan-inf       . ,nan-i)
       (openjev-conf  . ,(/ (%get-u32-le rep 15) 1000.0))
       (req25-ok      . ,(idwr-vm-reclaim-adaptive-route-admitted?
-                          1 rss-b rss-u min-reclaim-mb ph c-mode c-slab 1 0 nan-i)))))
+                          1 rss-b rss-u min-reclaim-mb eff-ph c-mode c-slab 1 0 nan-i)))))
+
+(def (remote-moe-vm-telemetry client (min-headroom-mb 6144))
+  (let ((rep (%rpc-call client +op-idwr-moe-vm-telemetry+ (list min-headroom-mb))))
+    `((total-ram-mb    . ,(%get-u32-le rep 4))
+      (avail-ram-mb    . ,(%get-u32-le rep 5))
+      (kernel-pressure . ,(%get-u32-le rep 6))
+      (proc-rss-mb     . ,(%get-u32-le rep 7))
+      (throttle-high   . ,(= 1 (%get-u32-le rep 8))))))
 
 (def (remote-moe-stats client)
   (let ((rep (%rpc-call client +op-idwr-moe-stats+ '())))

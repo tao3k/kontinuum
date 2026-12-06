@@ -587,6 +587,11 @@ int32_t kont_idwr_sliding_moe_run(kont_idwr_sliding_moe_t *sm,
                                   double out_f64_6[6],
                                   uint64_t out_u64_10[10]);
 
+/* Phase 29: Real Darwin Mach/sysctl Kernel Memory Pressure Sensor (`REQ-IDWR-26`).
+ * out_u32_5: [0]=total_ram_mb, [1]=avail_ram_mb, [2]=kernel_pressure_level (1/2/4),
+ *            [3]=proc_rss_mb, [4]=recommended_throttle_high (0/1). */
+int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
+
 #ifdef __cplusplus
 }
 #endif
