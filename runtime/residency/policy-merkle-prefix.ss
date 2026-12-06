@@ -29,7 +29,11 @@
         policy-merkle-key
         seal-and-dedup-policy-merkle-prefix!
         seal-and-dedup-policy-merkle-subgroups!
-        verify-phys-slot-map-isolation)
+        seal-and-dedup-policy-merkle-radix!
+        compute-layer-causal-prefix-seals
+        seal-and-dedup-layer-causal-radix!
+        verify-phys-slot-map-isolation
+        verify-phys-slot-map-prefix-soundness)
 
 (def +u32-mask+ #xFFFFFFFF)
 
@@ -262,3 +266,272 @@
                            (fx= (vector-ref prev 2) blk))
                     (klp (fx+ blk 1))
                     #f))))))))))
+
+(def (%pm-hex64 (v : :integer)) => :string
+  (let* ((s   (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
+         (pad (max 0 (- 16 (string-length s)))))
+    (string-append (make-string pad #\0) s)))
+
+(def (%tok-block-equal? (tok-ids : :u32vector) (b1 : :fixnum) (b2 : :fixnum)
+                        (blk : :fixnum) (n-blocks : :fixnum) (blk-tokens : :fixnum))
+  (let* ((row-tok (fx* n-blocks blk-tokens))
+         (off1    (fx+ (fx* b1 row-tok) (fx* blk blk-tokens)))
+         (off2    (fx+ (fx* b2 row-tok) (fx* blk blk-tokens))))
+    (let lp ((i 0))
+      (cond ((fx>= i blk-tokens) #t)
+            ((not (= (u32vector-ref tok-ids (fx+ off1 i))
+                     (u32vector-ref tok-ids (fx+ off2 i))))
+             #f)
+            (else (lp (fx+ i 1)))))))
+
+;; Block-level Merkle hash radix/trie prefix coalescing backed by a SINGLE real
+;; C11 `seal-and-dedup-emmu-merkle-prefix!` call (`ADR-0105`).
+;; Solves uneven-fork drag (where 1 short request drags down 3 long-shared requests
+;; inside the same subgroup) while remaining 100% collision-free against BOTH
+;; 32-bit effective-domain fold collisions AND 64-bit FNV-64 hash collisions:
+;;   - Trie key binds `(domain, policy_seal, blk, parent_slot, h64)`.
+;;   - `parent_slot` enforces strict prefix chaining (`0..blk-1` already shared).
+;;   - `verify-exact-tokens?: #t` (default) verifies the exact `blk-tokens` slice
+;;     on every candidate bucket hit and chains bucket entries on collision!
+(def (seal-and-dedup-policy-merkle-radix! (tok-ids-u32 : :u32vector)
+                                          (branch-domains : :u32vector)
+                                          (policy-seals : :list)
+                                          (batch-size : :fixnum)
+                                          (n-blocks : :fixnum)
+                                          (blk-tokens : :fixnum)
+                                          (layer-kind : :fixnum)
+                                          domain-derive-fn: (derive-fn derive-policy-merkle-domain-u32)
+                                          verify-exact-tokens?: (verify-exact? #t)
+                                          hash-override-fn: (hash-ovr #f))
+  (%validate-batch-inputs tok-ids-u32 branch-domains policy-seals batch-size n-blocks blk-tokens)
+  (let ((eff-doms (make-u32vector batch-size 0))
+        (svec     (list->vector policy-seals)))
+    (let lp ((b 0))
+      (when (fx< b batch-size)
+        (let ((ed (derive-fn (u32vector-ref branch-domains b) (vector-ref svec b))))
+          (unless (and (integer? ed) (>= ed 1) (<= ed +u32-mask+))
+            (error "seal-and-dedup-policy-merkle-radix!: derived u32 domain out of range" ed))
+          (u32vector-set! eff-doms b ed))
+        (lp (fx+ b 1))))
+    (let* ((rec        (seal-and-dedup-emmu-merkle-prefix!
+                         tok-ids-u32 eff-doms batch-size n-blocks blk-tokens layer-kind))
+           (hashes     (emmu-merkle-prefix-receipt-hashes rec))
+           (total-blks (fx* batch-size n-blocks))
+           (pmap       (make-u32vector total-blks 0))
+           (rc-tmp     (make-u32vector total-blks 0))
+           (trie-ht    (make-hash-table))
+           (next-slot  0)
+           (saved      0)
+           (collisions 0))
+      (let blp ((b 0))
+        (when (fx< b batch-size)
+          (let ((dom   (u32vector-ref branch-domains b))
+                (pseal (vector-ref svec b))
+                (row   (fx* b n-blocks)))
+            (let klp ((blk 0) (parent-slot -1))
+              (when (fx< blk n-blocks)
+                (let* ((idx   (fx+ row blk))
+                       (raw-h (u64vector-ref hashes idx))
+                       (hval  (if (procedure? hash-ovr) (hash-ovr b blk raw-h) raw-h))
+                       (bkey  (string-append (number->string dom) "|" pseal "|"
+                                             (number->string blk) "|"
+                                             (number->string parent-slot) "|"
+                                             (number->string hval)))
+                       (bkt   (or (hash-get trie-ht bkey) '()))
+                       (hit   (let slp ((xs bkt))
+                                (cond
+                                 ((null? xs) #f)
+                                 ((or (not verify-exact?)
+                                      (%tok-block-equal?
+                                        tok-ids-u32 b (caar xs) blk n-blocks blk-tokens))
+                                  (cdar xs))
+                                 (else
+                                  (set! collisions (fx+ collisions 1))
+                                  (slp (cdr xs)))))))
+                  (if hit
+                    (begin
+                      (u32vector-set! pmap idx hit)
+                      (u32vector-set! rc-tmp hit (fx+ (u32vector-ref rc-tmp hit) 1))
+                      (set! saved (fx+ saved 1))
+                      (klp (fx+ blk 1) hit))
+                    (let ((slot next-slot))
+                      (set! next-slot (fx+ next-slot 1))
+                      (u32vector-set! pmap idx slot)
+                      (u32vector-set! rc-tmp slot 1)
+                      (hash-put! trie-ht bkey (cons (cons b slot) bkt))
+                      (klp (fx+ blk 1) slot)))))))
+          (blp (fx+ b 1))))
+      (let ((refcounts (make-u32vector next-slot 0))
+            (shared    0))
+        (let rlp ((s 0))
+          (when (fx< s next-slot)
+            (let ((rc (u32vector-ref rc-tmp s)))
+              (u32vector-set! refcounts s rc)
+              (when (fx> rc 1) (set! shared (fx+ shared 1))))
+            (rlp (fx+ s 1))))
+        (hash ("batch_size"              batch-size)
+              ("n_blocks"                n-blocks)
+              ("naive_blocks"            total-blks)
+              ("dedup_blocks"            next-slot)
+              ("saved_blocks"            saved)
+              ("shared_prefix_blocks"    shared)
+              ("hash_collisions_guarded" collisions)
+              ("effective_domains"       eff-doms)
+              ("slot_refcounts"          refcounts)
+              ("phys_slot_map"           pmap)
+              ("hashes"                  hashes))))))
+
+;; Compute causal layer-cumulative FNV-64 prefix policy seals for layers `0..n-layers-1`.
+;;   - `pre-sigs`: non-`lm_head` negative-layer deltas (e.g. `embed_tokens`) — conservatively
+;;     folded into `s_{-1}` so they isolate ALL backbone layers `0..n-layers-1`.
+;;   - `layer-sigs-ht`: fixnum `L` -> ordered list of canonical content-signature strings
+;;     for active deltas at layer `L` (omitting bundle/delta names when empty).
+;;   - `lm-head-sigs`: post-backbone `layer = -1, target = 'lm_head` delta signatures —
+;;     folded ONLY into `lm-head-seal` so `lm_head`-only LoRAs share 100% of backbone KV!
+;; Returns `(values prefix-seals-vector pre-backbone-seal lm-head-seal)`.
+(def (compute-layer-causal-prefix-seals (base-model : :string)
+                                        (dtag : :integer)
+                                        (pre-sigs : :list)
+                                        layer-sigs-ht
+                                        (lm-head-sigs : :list)
+                                        (n-layers : :fixnum))
+  (unless (and (string? base-model) (> (string-length base-model) 0)
+               (integer? dtag) (> dtag 0)
+               (fixnum? n-layers) (fx>= n-layers 1) (fx<= n-layers 256))
+    (error "compute-layer-causal-prefix-seals: invalid arguments" base-model dtag n-layers))
+  (let* ((join-sigs (lambda (xs)
+                      (if (null? xs)
+                        "none"
+                        (apply string-append
+                               (cons (car xs)
+                                     (map (lambda (s) (string-append ";" s)) (cdr xs)))))))
+         (pre-seal  (%pm-hex64
+                      (fnv64-string
+                        (string-append "lcp-pre-v1|" base-model "|"
+                                       (number->string dtag) "|"
+                                       (join-sigs pre-sigs)))))
+         (lm-seal   (%pm-hex64
+                      (fnv64-string
+                        (string-append "lcp-lm-v1|" base-model "|"
+                                       (number->string dtag) "|"
+                                       (join-sigs lm-head-sigs)))))
+         (out       (make-vector n-layers "")))
+    (let lp ((l 0) (prev pre-seal))
+      (when (fx< l n-layers)
+        (let* ((lsigs (or (and (hash-table? layer-sigs-ht) (hash-get layer-sigs-ht l)) '()))
+               (cur   (%pm-hex64
+                        (fnv64-string
+                          (string-append "L" (number->string l) "|" prev "|" (join-sigs lsigs))))))
+          (vector-set! out l cur)
+          (lp (fx+ l 1) cur))))
+    (values out pre-seal lm-seal)))
+
+;; Multi-layer hybrid-schedule causal Merkle radix deduplication.
+;; `branch-layer-seals`: list of `B` vectors (each length `n-layers`) from
+;; `compute-layer-causal-prefix-seals` / `(.call cp .layer-prefix-fingerprints ...)`.
+;; Caches identical `(layer-kind, layer-seals-at-L)` tuples to skip redundant C11 calls
+;; across consecutive homogeneous shallow layers while keeping per-layer receipts exact.
+(def (seal-and-dedup-layer-causal-radix! (tok-ids-u32 : :u32vector)
+                                         (branch-domains : :u32vector)
+                                         (branch-layer-seals : :list)
+                                         (batch-size : :fixnum)
+                                         (n-blocks : :fixnum)
+                                         (blk-tokens : :fixnum)
+                                         (layer-kinds : :u8vector)
+                                         verify-exact-tokens?: (verify-exact? #t))
+  (let ((nl (u8vector-length layer-kinds)))
+    (unless (and (fx>= nl 1) (fx<= nl 256)
+                 (= (length branch-layer-seals) batch-size)
+                 (let lp ((xs branch-layer-seals))
+                   (or (null? xs)
+                       (and (vector? (car xs)) (fx= (vector-length (car xs)) nl)
+                            (lp (cdr xs))))))
+      (error "seal-and-dedup-layer-causal-radix!: invalid branch-layer-seals or layer-kinds"
+             batch-size nl))
+    (let ((receipts   (make-vector nl #f))
+          (rcache     (make-hash-table))
+          (tot-naive  0)
+          (tot-dedup  0)
+          (tot-saved  0)
+          (shallow    0)
+          (first-div  -1)
+          (c11-calls  0)
+          (reused     0))
+      (let lp ((l 0))
+        (when (fx< l nl)
+          (let* ((lkind  (u8vector-ref layer-kinds l))
+                 (lseals (map (lambda (v) (vector-ref v l)) branch-layer-seals))
+                 (same?  (%all-same-cohort? branch-domains lseals batch-size))
+                 (ckey   (apply string-append
+                                (cons (string-append (number->string lkind) ":")
+                                      (map (lambda (s) (string-append s "|")) lseals))))
+                 (cached (hash-get rcache ckey))
+                 (lrec   (if cached
+                           (begin (set! reused (fx+ reused 1)) cached)
+                           (let ((r (seal-and-dedup-policy-merkle-radix!
+                                      tok-ids-u32 branch-domains lseals
+                                      batch-size n-blocks blk-tokens lkind
+                                      verify-exact-tokens?: verify-exact?)))
+                             (set! c11-calls (fx+ c11-calls 1))
+                             (hash-put! rcache ckey r)
+                             r))))
+            (when same? (set! shallow (fx+ shallow 1)))
+            (when (and (not same?) (fx= first-div -1)) (set! first-div l))
+            (set! tot-naive (fx+ tot-naive (hash-get lrec "naive_blocks")))
+            (set! tot-dedup (fx+ tot-dedup (hash-get lrec "dedup_blocks")))
+            (set! tot-saved (fx+ tot-saved (hash-get lrec "saved_blocks")))
+            (vector-set! receipts l lrec)
+            (lp (fx+ l 1)))))
+      (hash ("n_layers"              nl)
+            ("batch_size"            batch-size)
+            ("n_blocks"              n-blocks)
+            ("total_naive_blocks"    tot-naive)
+            ("total_dedup_blocks"    tot-dedup)
+            ("total_saved_blocks"    tot-saved)
+            ("shallow_shared_layers" shallow)
+            ("first_divergent_layer" first-div)
+            ("c11_seal_calls"        c11-calls)
+            ("cache_reused_layers"   reused)
+            ("layer_receipts"        receipts)))))
+
+;; Exhaustive prefix-chain soundness auditor: verifies that whenever two logical
+;; entries `(b1, k1)` and `(b2, k2)` map to the SAME physical slot:
+;;   1. `k1 == k2` (never aliases across block depths),
+;;   2. `domain(b1) == domain(b2)` and `policy_seal(b1) == policy_seal(b2)`, AND
+;;   3. EVERY token block `0..k1` is bit-identical across `b1` and `b2`!
+(def (verify-phys-slot-map-prefix-soundness (phys-slot-map : :u32vector)
+                                            (tok-ids-u32 : :u32vector)
+                                            (branch-domains : :u32vector)
+                                            (policy-seals : :list)
+                                            (batch-size : :fixnum)
+                                            (n-blocks : :fixnum)
+                                            (blk-tokens : :fixnum))
+  (let ((owner (make-hash-table-eq))
+        (svec  (list->vector policy-seals)))
+    (let blp ((b 0))
+      (if (fx>= b batch-size)
+        #t
+        (let ((d   (u32vector-ref branch-domains b))
+              (s   (vector-ref svec b))
+              (row (fx* b n-blocks)))
+          (let klp ((blk 0))
+            (if (fx>= blk n-blocks)
+              (blp (fx+ b 1))
+              (let* ((slot (u32vector-ref phys-slot-map (fx+ row blk)))
+                     (prev (hash-get owner slot)))
+                (if (not prev)
+                  (begin
+                    (hash-put! owner slot (vector b d s blk))
+                    (klp (fx+ blk 1)))
+                  (let ((pb (vector-ref prev 0)))
+                    (if (and (= (vector-ref prev 1) d)
+                             (equal? (vector-ref prev 2) s)
+                             (fx= (vector-ref prev 3) blk)
+                             (let plp ((j 0))
+                               (cond ((fx> j blk) #t)
+                                     ((not (%tok-block-equal?
+                                             tok-ids-u32 b pb j n-blocks blk-tokens))
+                                      #f)
+                                     (else (plp (fx+ j 1))))))
+                      (klp (fx+ blk 1))
+                      #f)))))))))))

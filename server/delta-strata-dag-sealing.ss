@@ -30,6 +30,8 @@
         verify-fork-edge
         compute-merge-seal
         verify-merge-node
+        compute-prune-seal
+        verify-prune-edge
         expected-merged-policy-seal
         canonical-snapshot-payload)
 
@@ -225,6 +227,36 @@
               (string? adm) (integer? cur) (string? mfs)
               (equal? mfs (compute-merge-seal tgt lid rid ls rs lca dt ms mp adm cur))))))
 
+(def (compute-prune-seal (tgt : :string) (win : :string) (prn : :string)
+                         (at-turn : :integer) (dtag : :integer)
+                         (kms : :string) (kps : :string)
+                         (pms : :string) (pps : :string)
+                         (reason : :string)) => :string
+  (tl-hex64 (fnv64-string
+              (string-append "prune-v1|" tgt "|" win "|" prn "|"
+                             (number->string at-turn) "|" (number->string dtag) "|"
+                             kms "|" kps "|" pms "|" pps "|" reason))))
+
+(def (verify-prune-edge pe)
+  (and (hash-table? pe)
+       (let ((tgt (hash-get pe "target_session"))
+             (win (hash-get pe "winner_session"))
+             (prn (hash-get pe "pruned_session"))
+             (at  (hash-get pe "at_turn"))
+             (dt  (hash-get pe "domain_tag"))
+             (kms (hash-get pe "kept_model_spec"))
+             (kps (hash-get pe "kept_policy_seal"))
+             (pms (hash-get pe "pruned_model_spec"))
+             (pps (hash-get pe "pruned_policy_seal"))
+             (rsn (hash-get pe "reason"))
+             (pfs (hash-get pe "prune_fnv64_seal")))
+         (and (string? tgt) (string? win) (string? prn)
+              (integer? at) (integer? dt)
+              (string? kms) (string? kps)
+              (string? pms) (string? pps)
+              (string? rsn) (string? pfs)
+              (equal? pfs (compute-prune-seal tgt win prn at dt kms kps pms pps rsn))))))
+
 (def (expected-merged-policy-seal (base : :string) (dtag : :integer) (bundle-seals : :list)) => :string
   (tl-hex64
     (fnv64-string
@@ -235,7 +267,8 @@
                         bundle-seals))))))
 
 (def (canonical-snapshot-payload sessions-ht (edges : :list)
-                                 (forks : :list := '()) (merges : :list := '()))
+                                 (forks : :list := '()) (merges : :list := '())
+                                 (prunes : :list := '()))
   (let* ((sids (tl-sort-strings (hash-keys sessions-ht)))
          (sparts
            (map (lambda (sid)
@@ -270,6 +303,13 @@
              (cons "|M:"
                    (map (lambda (mn)
                           (string-append (or (hash-get mn "merge_fnv64_seal") "") ";"))
-                        merges)))))
+                        merges))))
+         (pparts
+           (if (null? prunes)
+             '()
+             (cons "|P:"
+                   (map (lambda (pe)
+                          (string-append (or (hash-get pe "prune_fnv64_seal") "") ";"))
+                        prunes)))))
     (apply string-append
-           (append (list +policy-timeline-schema+ "|") sparts (list "|") eparts fparts mparts))))
+           (append (list +policy-timeline-schema+ "|") sparts (list "|") eparts fparts mparts pparts))))

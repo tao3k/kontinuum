@@ -49,6 +49,7 @@
         (edges-b     (box '()))           ;; counterfactual branch audit edges (oldest-first)
         (forks-b     (box '()))           ;; non-destructive DAG fork edges
         (merges-b    (box '()))           ;; dual-parent DAG merge nodes
+        (prunes-b    (box '()))           ;; sealed failed-branch policy prune audit edges
         (mtx         (make-mutex 'policy-bound-timeline)))
     (def (with-lock thunk)
       (mutex-lock! mtx)
@@ -358,6 +359,38 @@
                                                   (hash-put! mnode "materialized_cut_seal" cseal)))
                                               (set-box! merges-b (append (unbox merges-b) (list mnode)))
                                               (values #t 200 mnode))))))))))))))))))))
+        .record-prune-edge!:
+          ;; Record an immutable FNV-64 sealed audit edge when a single-survivor merge
+          ;; isolates the verified winner from a failed branch's degraded LoRA policy.
+          (lambda ((target-sid : :string) (winner-sid : :string) (pruned-sid : :string)
+                   (at-turn : :integer) (dtag : :integer)
+                   (kept-model : :string) (kept-pseal : :string)
+                   (pruned-model : :string) (pruned-pseal : :string)
+                   reason: (rsn "failed-branch-verification"))
+            (if (or (= (string-length target-sid) 0)
+                    (= (string-length winner-sid) 0)
+                    (= (string-length pruned-sid) 0)
+                    (< at-turn 1) (<= dtag 0)
+                    (not (string? rsn)) (= (string-length rsn) 0))
+              (values #f 400 'invalid-prune-edge-fields)
+              (with-lock
+                (lambda ()
+                  (let* ((pseal (compute-prune-seal
+                                  target-sid winner-sid pruned-sid at-turn dtag
+                                  kept-model kept-pseal pruned-model pruned-pseal rsn))
+                         (edge  (hash ("target_session"     target-sid)
+                                      ("winner_session"     winner-sid)
+                                      ("pruned_session"     pruned-sid)
+                                      ("at_turn"            at-turn)
+                                      ("domain_tag"         dtag)
+                                      ("kept_model_spec"    kept-model)
+                                      ("kept_policy_seal"   kept-pseal)
+                                      ("pruned_model_spec"  pruned-model)
+                                      ("pruned_policy_seal" pruned-pseal)
+                                      ("reason"             rsn)
+                                      ("prune_fnv64_seal"   pseal))))
+                    (set-box! prunes-b (append (unbox prunes-b) (list edge)))
+                    (values #t 200 edge))))))
         .save-disk!:
           ;; Double-sealed atomic persistence (`.tmp` + `rename-file`, REQ-IDWR-42..45 style).
           (lambda ((out-path : :string))
@@ -366,8 +399,10 @@
                 (let* ((edges  (unbox edges-b))
                        (forks  (unbox forks-b))
                        (merges (unbox merges-b))
+                       (prunes (unbox prunes-b))
                        (outer  (tl-hex64 (fnv64-string
-                                         (canonical-snapshot-payload sessions-ht edges forks merges))))
+                                         (canonical-snapshot-payload
+                                           sessions-ht edges forks merges prunes))))
                        (smap   (let ((h (make-hash-table)))
                                  (for-each (lambda (k) (hash-put! h k (hash-get sessions-ht k)))
                                            (tl-sort-strings (hash-keys sessions-ht)))
@@ -377,6 +412,7 @@
                                      ("branch_edges"     edges)
                                      ("fork_edges"       forks)
                                      ("merge_nodes"      merges)
+                                     ("prune_edges"      prunes)
                                      ("outer_fnv64_seal" outer)))
                        (tmp    (string-append out-path ".tmp")))
                   (call-with-output-file tmp
@@ -388,10 +424,11 @@
                                 ("branch_edges"     (length edges))
                                 ("fork_edges"       (length forks))
                                 ("merge_nodes"      (length merges))
+                                ("prune_edges"      (length prunes))
                                 ("outer_fnv64_seal" outer)))))))
         .load-disk!:
           ;; Fail-closed reload: verifies schema, every per-turn FNV-64 chain, every
-          ;; branch/fork/merge seal, and outer FNV-64 seal BEFORE swapping live memory!
+          ;; branch/fork/merge/prune seal, and outer FNV-64 seal BEFORE swapping live memory!
           (lambda ((in-path : :string))
             (if (not (file-exists? in-path))
               (values #f 404 'snapshot-not-found)
@@ -404,12 +441,14 @@
                         (edges  (hash-get doc "branch_edges"))
                         (forks  (or (hash-get doc "fork_edges") '()))
                         (merges (or (hash-get doc "merge_nodes") '()))
+                        (prunes (or (hash-get doc "prune_edges") '()))
                         (outer  (hash-get doc "outer_fnv64_seal")))
                     (if (not (and (equal? sch +policy-timeline-schema+)
                                   (hash-table? smap)
                                   (list? edges)
                                   (list? forks)
                                   (list? merges)
+                                  (list? prunes)
                                   (string? outer)))
                       (values #f 422 'invalid-timeline-schema)
                       (let* ((chains-ok?
@@ -431,9 +470,15 @@
                                (let lp ((ms merges))
                                  (if (null? ms) #t
                                    (and (verify-merge-node (car ms)) (lp (cdr ms))))))
+                             (prunes-ok?
+                               (let lp ((ps prunes))
+                                 (if (null? ps) #t
+                                   (and (verify-prune-edge (car ps)) (lp (cdr ps))))))
                              (calc (tl-hex64 (fnv64-string
-                                             (canonical-snapshot-payload smap edges forks merges)))))
-                        (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? (equal? outer calc)))
+                                             (canonical-snapshot-payload
+                                               smap edges forks merges prunes)))))
+                        (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? prunes-ok?
+                                      (equal? outer calc)))
                           (values #f 422 'tampered-timeline-snapshot)
                           (with-lock
                             (lambda ()
@@ -443,12 +488,14 @@
                               (set-box! edges-b edges)
                               (set-box! forks-b forks)
                               (set-box! merges-b merges)
+                              (set-box! prunes-b prunes)
                               (values #t 200
                                       (hash ("path"             in-path)
                                             ("session_count"    (hash-length sessions-ht))
                                             ("branch_edges"     (length edges))
                                             ("fork_edges"       (length forks))
                                             ("merge_nodes"      (length merges))
+                                            ("prune_edges"      (length prunes))
                                             ("outer_fnv64_seal" outer)))))))))))))
         .summary:
           (lambda ()
@@ -467,7 +514,8 @@
                                               sids))
                         ("branch_edges"  (unbox edges-b))
                         ("fork_edges"    (unbox forks-b))
-                        ("merge_nodes"   (unbox merges-b)))))))
+                        ("merge_nodes"   (unbox merges-b))
+                        ("prune_edges"   (unbox prunes-b)))))))
         ;; Test/audit hook returning direct session list reference (never mutates seal).
         .session-history:
           (lambda ((sid : :string))
