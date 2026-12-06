@@ -434,5 +434,22 @@ int main(void) {
         assert(kont_idwr_zerocopy_async_ring_admitted(0u, 0u, 256u, 0u, 1u, 0u, 40u, 1u, 0u) == 0);
         assert(kont_idwr_zerocopy_async_ring_admitted(0u, 0u, 56u, 1u, 0u, 500u, 16u, 1u, 0u) == 0);
     }
+
+    /* 59. REQ-IDWR-59: Epistemic Elastic Wavefront (Zero-Copy + Elastic Top-K + Layer-Major Union) */
+    {
+        uint32_t e_as = nondet_u32(), e_cc = nondet_u32(), e_mm = nondet_u32();
+        uint32_t e_ax = nondet_u32(), e_ps = nondet_u32(), e_cs = nondet_u32();
+        uint32_t e_ly = nondet_u32(), e_ab = nondet_u32(), e_nf = nondet_u32();
+        if (kont_idwr_elastic_wavefront_moe_admitted(e_as, e_cc, e_mm, e_ax, e_ps, e_cs, e_ly, e_ab, e_nf)) {
+            assert(e_as == 0u && e_cc == 0u);
+            assert(e_ax >= 16u && e_ax <= 1024u && e_ps >= 1u);
+            assert(e_mm >= 1u && e_mm <= 64u && e_cs >= 900u && e_cs <= 1000u && e_ly >= 30u && e_ly <= 64u);
+            assert(e_ab <= 1u && e_nf == 0u);
+        }
+        assert(kont_idwr_elastic_wavefront_moe_admitted(0u, 0u, 28u, 64u, 6400u, 985u, 40u, 1u, 0u) == 1);
+        assert(kont_idwr_elastic_wavefront_moe_admitted(600u, 600u, 28u, 64u, 6400u, 985u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_elastic_wavefront_moe_admitted(0u, 0u, 28u, 1u, 0u, 985u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_elastic_wavefront_moe_admitted(0u, 0u, 256u, 64u, 6400u, 450u, 12u, 1u, 0u) == 0);
+    }
     return 0;
 }

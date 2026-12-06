@@ -642,6 +642,29 @@ int32_t kont_idwr_zerocopy_file_moe_run(kont_idwr_zerocopy_file_moe_t *zm,
                                         double out_f64_6[6],
                                         uint64_t out_u64_12[12]);
 
+/* Epistemic Elastic Wavefront Metal 3 AMX MoE Engine (`csrc/core/idwr_elastic_wavefront_moe.c`,
+ * `REQ-IDWR-59`): fuses direct-from-GGUF zero-copy strata (`0 B` MAP_ANON, `0 B` copy) +
+ * cumulative-mass elastic Top-K pruning (`tau_milli`) + Layer-Major multi-branch/speculative
+ * wavefront union coalescing (`B_wave = 1..64`) + E-Core double-buffered async ring. */
+typedef struct kont_idwr_elastic_wavefront kont_idwr_elastic_wavefront_t;
+
+kont_idwr_elastic_wavefront_t *kont_idwr_elastic_wavefront_open(kont_idwr_sparse_pager_t *pager,
+                                                                uint32_t total_layers,
+                                                                uint32_t wave_tokens,
+                                                                uint32_t max_top_k);
+void kont_idwr_elastic_wavefront_close(kont_idwr_elastic_wavefront_t *ew);
+int32_t kont_idwr_elastic_wavefront_run(kont_idwr_elastic_wavefront_t *ew,
+                                        const uint32_t *eids_l_b_k,
+                                        const float *wts_l_b_k,
+                                        uint32_t k_max,
+                                        uint32_t k_min,
+                                        uint32_t tau_milli,
+                                        uint32_t release_pages_after,
+                                        float *out_act_f32,
+                                        uint32_t out_act_cap,
+                                        double out_f64_6[6],
+                                        uint64_t out_u64_12[12]);
+
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
 #ifdef __cplusplus

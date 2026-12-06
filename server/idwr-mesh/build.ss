@@ -10,4 +10,5 @@
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"
-        "zerocopy-file-moe")))
+        "zerocopy-file-moe"
+        "elastic-wavefront-moe")))

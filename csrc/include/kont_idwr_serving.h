@@ -631,6 +631,38 @@ static inline int32_t kont_idwr_zerocopy_async_ring_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_elastic_wavefront_moe_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t peak_mtl_mb,
+    uint32_t load_amortization_x,
+    uint32_t pruned_slots,
+    uint32_t cos_sim_milli,
+    uint32_t layers_executed,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_EWAV_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_EWAV_SKIP_ELASTIC_UNION
+    (void)load_amortization_x; (void)pruned_slots;
+#else
+    if (load_amortization_x < 16u || load_amortization_x > 1024u ||
+        pruned_slots == 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_EWAV_SKIP_RAM_FIDELITY
+    (void)peak_mtl_mb; (void)cos_sim_milli; (void)layers_executed;
+#else
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 64u ||
+        cos_sim_milli < 900u || cos_sim_milli > 1000u ||
+        layers_executed < 30u || layers_executed > 64u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
