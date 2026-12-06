@@ -44,6 +44,36 @@ static inline int32_t kont_idwr_http_resilient_search_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_http_chat_resilience_telemetry_admitted(
+    uint32_t sigkill_recovered,
+    uint32_t chat_http_200_zero_500,
+    uint32_t chat_chunks_completed,
+    uint32_t chat_done_sentinel,
+    uint32_t telemetry_http_200,
+    uint32_t telemetry_reports_heal,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (chat_chunks_completed < 4u || chat_chunks_completed > 4096u) return 0;
+#ifdef MUTANT_IDWR_CHAT_HEAL_DROP_SIGKILL
+    (void)sigkill_recovered; (void)chat_http_200_zero_500; (void)chat_done_sentinel;
+#else
+    if (sigkill_recovered < 1u || chat_http_200_zero_500 != 1u || chat_done_sentinel != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CHAT_HEAL_SKIP_TELEMETRY
+    (void)telemetry_http_200; (void)telemetry_reports_heal;
+#else
+    if (telemetry_http_200 != 1u || telemetry_reports_heal != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CHAT_HEAL_LEAK_GPU
+    (void)coord_gpu_mb; (void)max_active_big_models;
+#else
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

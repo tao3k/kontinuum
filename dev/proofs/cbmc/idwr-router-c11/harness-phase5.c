@@ -112,5 +112,22 @@ int main(void) {
         assert(kont_idwr_http_resilient_search_admitted(3u, 1u, 12u, 0u, 0u, 0u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_http_resilient_search_admitted(3u, 1u, 12u, 1u, 1u, 1u, 2u, 0u, 0u) == 0);
     }
+
+    /* 40. REQ-IDWR-40: Primary OpenAI /v1/chat/completions SIGKILL Self-Healing & Unified /v1/telemetry */
+    {
+        uint32_t c_sk = nondet_u32(), c_ok = nondet_u32(), c_ch = nondet_u32();
+        uint32_t c_dn = nondet_u32(), c_t2 = nondet_u32(), c_th = nondet_u32();
+        uint32_t c_ab = nondet_u32(), c_cg = nondet_u32(), c_nf = nondet_u32();
+        if (kont_idwr_http_chat_resilience_telemetry_admitted(c_sk, c_ok, c_ch, c_dn, c_t2, c_th, c_ab, c_cg, c_nf)) {
+            assert(c_ch >= 4u && c_ch <= 4096u);
+            assert(c_sk >= 1u && c_ok == 1u && c_dn == 1u);
+            assert(c_t2 == 1u && c_th == 1u);
+            assert(c_ab <= 1u && c_cg == 0u && c_nf == 0u);
+        }
+        assert(kont_idwr_http_chat_resilience_telemetry_admitted(1u, 1u, 10u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_http_chat_resilience_telemetry_admitted(0u, 0u, 10u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_chat_resilience_telemetry_admitted(1u, 1u, 10u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_chat_resilience_telemetry_admitted(1u, 1u, 10u, 1u, 1u, 1u, 1u, 256u, 0u) == 0);
+    }
     return 0;
 }

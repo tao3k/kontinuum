@@ -202,6 +202,71 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 2; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-40'> HttpChatSigkillSelfHealAndTelemetrySoundness {
+        doc /* Primary OpenAI POST /v1/chat/completions endpoint MUST transparently self-heal a real OS SIGKILL Worker crash before SSE header flush by respawning a distinct Worker OS PID and delivering 200 OK with full BPE SSE chunks and [DONE] (zero HTTP 500s), while lock-free GET /v1/telemetry reports unified delimited-control metrics (sigkill_recovered, max_active_big <= 1, coord_gpu_mb == 0, total_nan_inf == 0). */
+    }
+
+    part def HttpChatResilienceTelemetryContract {
+        attribute sigkillRecovered : Integer;
+        attribute chatHttp200Zero500 : Integer;
+        attribute chatChunksCompleted : Integer;
+        attribute chatDoneSentinel : Integer;
+        attribute telemetryHttp200 : Integer;
+        attribute telemetryReportsHeal : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def HttpChatResilienceTelemetryAdmitted {
+        in c : HttpChatResilienceTelemetryContract;
+        return ok : Boolean =
+            c.chatChunksCompleted >= 4 and c.chatChunksCompleted <= 4096 and
+            c.sigkillRecovered >= 1 and
+            c.chatHttp200Zero500 == 1 and
+            c.chatDoneSentinel == 1 and
+            c.telemetryHttp200 == 1 and
+            c.telemetryReportsHeal == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedChatSigkillHealQwen : HttpChatResilienceTelemetryContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> chatHttp200Zero500 = 1;
+        attribute :>> chatChunksCompleted = 10; attribute :>> chatDoneSentinel = 1;
+        attribute :>> telemetryHttp200 = 1; attribute :>> telemetryReportsHeal = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedChatSigkillHealGemma : HttpChatResilienceTelemetryContract {
+        attribute :>> sigkillRecovered = 2; attribute :>> chatHttp200Zero500 = 1;
+        attribute :>> chatChunksCompleted = 8; attribute :>> chatDoneSentinel = 1;
+        attribute :>> telemetryHttp200 = 1; attribute :>> telemetryReportsHeal = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedChatHealDropSigkill : HttpChatResilienceTelemetryContract {
+        attribute :>> sigkillRecovered = 0; attribute :>> chatHttp200Zero500 = 0;
+        attribute :>> chatChunksCompleted = 10; attribute :>> chatDoneSentinel = 0;
+        attribute :>> telemetryHttp200 = 1; attribute :>> telemetryReportsHeal = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedChatHealSkipTelemetry : HttpChatResilienceTelemetryContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> chatHttp200Zero500 = 1;
+        attribute :>> chatChunksCompleted = 10; attribute :>> chatDoneSentinel = 1;
+        attribute :>> telemetryHttp200 = 0; attribute :>> telemetryReportsHeal = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedChatHealLeakGpu : HttpChatResilienceTelemetryContract {
+        attribute :>> sigkillRecovered = 1; attribute :>> chatHttp200Zero500 = 1;
+        attribute :>> chatChunksCompleted = 10; attribute :>> chatDoneSentinel = 1;
+        attribute :>> telemetryHttp200 = 1; attribute :>> telemetryReportsHeal = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 256; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -218,6 +283,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             HttpResilientSearchAdmitted(c = admittedQuadBranchPrunedSigkillHeal) and
             not HttpResilientSearchAdmitted(c = rejectedHsrchSkipPrune) and
             not HttpResilientSearchAdmitted(c = rejectedHsrchDropCrashHeal) and
-            not HttpResilientSearchAdmitted(c = rejectedHsrchExceedActiveBig);
+            not HttpResilientSearchAdmitted(c = rejectedHsrchExceedActiveBig) and
+            HttpChatResilienceTelemetryAdmitted(c = admittedChatSigkillHealQwen) and
+            HttpChatResilienceTelemetryAdmitted(c = admittedChatSigkillHealGemma) and
+            not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealDropSigkill) and
+            not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealSkipTelemetry) and
+            not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealLeakGpu);
     }
 }

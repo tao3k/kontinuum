@@ -12,5 +12,6 @@
         "resilient-search"
         "checkpoint"
         "streaming"
+        "http-agent-routes"
         "http-sse"
         (exe: "cli" bin: "kontinuum"))))
