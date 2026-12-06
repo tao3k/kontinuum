@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator)
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-agent-protocol)
 
 (export epistemic-mmu-test)
 
@@ -576,4 +577,88 @@
                        => 'firewall-quarantined)))
             (finally
               (emmu-coordinator-close! coord)
-              (when (file-exists? ppath) (delete-file ppath))))))))))
+              (when (file-exists? ppath) (delete-file ppath)))))))
+
+    (test-case "REQ-EMMU-15/16: >=1200 task-tok/s Escape-Velocity Engine & Marlin Agent Protocol"
+      (let* ((q4-path "/tmp/kont-emmu-esc-qwen4.pack")
+             (g4-path "/tmp/kont-emmu-esc-gemma4.pack")
+             (dom     (emmu-domain-from-kv-scope "tenant:alpha/marlin-agent"))
+             (sp      (make-u8vector 32 #x71))
+             (dr      (make-u8vector 32 #x72))
+             (gh      (make-u8vector 16 #x73))
+             (fr      (make-emmu-interop-frame sp dr +emmu-role-scope-hdr+ '((0 . 128)) 500000 dom))
+             (bud-q4  (make-emmu-escape-budget 12 #t #t 1200.0))
+             (bud-g4  (make-emmu-escape-budget 16 #t #t 1200.0))
+             (req-q4  (make-emmu-agent-request +emmu-agent-protocol-version+ "marlin-req-qwen4-001"
+                                               'qwen4-35b-a3b-moe 'sse 'cognitive-fast fr bud-q4))
+             (req-g4  (make-emmu-agent-request +emmu-agent-protocol-version+ "marlin-req-gemma4-001"
+                                               'gemma4-26b-a4b-moe 'websocket 'cognitive-fast fr bud-g4)))
+        ;; 1. Protocol S-expr round-trip & fail-closed ingress validation
+        (check (emmu-agent-request-valid? req-q4) => #t)
+        (check (sexp->emmu-agent-request (emmu-agent-request->sexp req-q4)) => req-q4)
+        (check (emmu-agent-request-valid?
+                (make-emmu-agent-request "wrong.version" "id-1" 'qwen4-35b-a3b-moe 'sse 'cognitive-fast fr bud-q4)) => #f)
+        (check (emmu-agent-request-valid?
+                (make-emmu-agent-request +emmu-agent-protocol-version+ "bad\nid" 'qwen4-35b-a3b-moe 'sse 'cognitive-fast fr bud-q4)) => #f)
+        (check (emmu-agent-request-valid?
+                (make-emmu-agent-request +emmu-agent-protocol-version+ "id-2" 'qwen4-35b-a3b-moe 'sse 'cognitive-fast fr
+                                         (make-emmu-escape-budget 64 #t #t 1200.0))) => #f)
+        ;; 2. Live Qwen4-35B-A3B (d=256) closed-loop >= 1200 effective task-tok/s + quarantine demotion
+        (let ((cq4 (emmu-coordinator-create-for-profile Qwen4MoeModelProfile. 32 q4-path 32 64 (* 1024 1024) 64))
+              (cg4 (emmu-coordinator-create-for-profile Gemma4Moe26BModelProfile. 32 g4-path 32 64 (* 1024 1024) 64)))
+          (try
+            (let ((aq4 (emmu-coordinator-arena cq4))
+                  (sq4 (emmu-coordinator-super32 cq4))
+                  (ag4 (emmu-coordinator-arena cg4))
+                  (sg4 (emmu-coordinator-super32 cg4))
+                  (q256 (make-f32vector 256 0.20))
+                  (hk256 (make-f32vector (* 16 256) 0.5))
+                  (ck256 (make-f32vector (* 16 256) -0.4))
+                  (q512 (make-f32vector 512 0.15))
+                  (hk512 (make-f32vector (* 16 512) 0.4))
+                  (ck512 (make-f32vector (* 16 512) -0.35)))
+              ;; Publish & verify milestone in both Qwen4 & Gemma-4 arenas
+              (emmu-publish! aq4 0 sp gh dom 1024 65000 +emmu-role-scope-hdr+ 0 1)
+              (emmu-verify-milestone! aq4 0)
+              (emmu-publish! ag4 0 sp gh dom 1024 65000 +emmu-role-scope-hdr+ 0 1)
+              (emmu-verify-milestone! ag4 0)
+              (do ((b 0 (+ b 1))) ((= b 64))
+                (emmu-super32-build-block! sq4 b (if (= (modulo b 16) 0) hk256 ck256) 16 dom 0)
+                (emmu-super32-build-block! sg4 b (if (= (modulo b 16) 0) hk512 ck512) 16 dom 0))
+              ;; Execute Qwen4-35B-A3B Escape-Velocity turn
+              (let* ((resp-q4 (emmu-agent-protocol-handle
+                               cq4 req-q4 0 gh q256 64 8.0 1000 560 255 33024 32192 240.0))
+                     (tel-q4  (emmu-agent-response-telemetry resp-q4))
+                     (js-q4   (emmu-agent-response->json-alist resp-q4)))
+                (check (emmu-agent-response-admitted? resp-q4) => #t)
+                (check (emmu-agent-response-status resp-q4) => 'ok)
+                (check (emmu-agent-response-effective-mode resp-q4) => 'cognitive-fast)
+                (check (emmu-escape-telemetry-plane-b-used? tel-q4) => #t)
+                (check (emmu-escape-telemetry-plane-a-used? tel-q4) => #t)
+                (check (emmu-escape-telemetry-ghost-hit-found? tel-q4) => #t)
+                (check (emmu-escape-telemetry-escape-velocity-met? tel-q4) => #t)
+                (check (>= (emmu-escape-telemetry-effective-task-tok-s tel-q4) 1200.0) => #t)
+                (check (> (emmu-escape-telemetry-s32-pruned-blocks tel-q4) 20) => #t)
+                (check (pair? js-q4) => #t)
+                (check (emmu-frame-valid? (emmu-agent-response-next-frame resp-q4)) => #t))
+              ;; Execute Gemma-4-26B-A4B (d=512) Escape-Velocity turn
+              (let* ((resp-g4 (emmu-agent-protocol-handle
+                               cg4 req-g4 0 gh q512 64 10.0 1000 612 244 33024 32192 180.0))
+                     (tel-g4  (emmu-agent-response-telemetry resp-g4)))
+                (check (emmu-agent-response-admitted? resp-g4) => #t)
+                (check (emmu-escape-telemetry-escape-velocity-met? tel-g4) => #t)
+                (check (>= (emmu-escape-telemetry-effective-task-tok-s tel-g4) 1200.0) => #t))
+              ;; Anti-Trap quarantine MUST demote cognitive-fast -> exact-0ulp & disable Plane B!
+              (emmu-record-coupled-rollback! aq4)
+              (emmu-record-coupled-rollback! aq4)
+              (let* ((resp-q (emmu-agent-protocol-handle
+                              cq4 req-q4 0 gh q256 64 8.0 1000 560 255 33024 32192 240.0))
+                     (tel-q  (emmu-agent-response-telemetry resp-q)))
+                (check (emmu-agent-response-effective-mode resp-q) => 'exact-0ulp)
+                (check (emmu-escape-telemetry-plane-b-used? tel-q) => #f)
+                (check (emmu-escape-telemetry-think-elided-tokens tel-q) => 0)))
+            (finally
+              (emmu-coordinator-close! cq4)
+              (emmu-coordinator-close! cg4)
+              (when (file-exists? q4-path) (delete-file q4-path))
+              (when (file-exists? g4-path) (delete-file g4-path))))))))))

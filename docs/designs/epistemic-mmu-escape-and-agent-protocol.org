@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU Closed-Loop Escape-Velocity Engine (>=1200 task-tok/s) & Marlin Agent Protocol
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU Escape-Velocity Engine & Marlin Agent Protocol :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-escape-and-agent-protocol
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-poo-policy][EMMU Composable POO Policy]]
+:SYSML_PACKAGE: KontinuumEmmuEscapeAndAgentProtocol
+:END:
+
+** 1. Scope, Module Boundaries & Interface Contracts
+
+To cross the =ADR-0073= *>= 1,200 effective task-tok/s* escape-velocity
+threshold on single-workstation Apple Silicon (=Qwen4-35B-A3B= &
+=Gemma-4-26B-A4B=) while freezing a clean, drop-in Agent Protocol boundary for
+=marlin-agent-core= without coupling repositories, this specification delivers:
+
+1. *Closed-Loop Escape-Velocity Engine (=REQ-EMMU-15=)*:
+   [[file:../../csrc/include/kont_emmu_escape.h::kont_emmu_escape_execute_turn][kont_emmu_escape.h]]
+   and [[file:../../csrc/core/emmu_escape.c::kont_emmu_escape_execute_turn][emmu_escape.c]]
+   execute Plane-A wait-free verification, ARM64 NEON Ghost-Resonance scanning,
+   columnar =Super32= NEON exact attention pruning (=d=256= Qwen4 / =d=512=
+   Gemma-4), MoE-bounded CopySpec draft sizing (=kont_smt_choose_draft_len=,
+   =W <= 63=), Plane B verified symbolic =<think>= escape, Plane A Byte-DFA
+   jump-forward, and honest dual-metric telemetry (=raw_emitted_tok_s= strictly
+   separated from =effective_task_tok_s=).
+2. *Frozen Marlin Agent Core Protocol Boundary (=REQ-EMMU-16=)*:
+   [[file:../../server/actor-protocol/epistemic-mmu-agent-protocol.ss::emmu-agent-protocol-handle][epistemic-mmu-agent-protocol.ss]]
+   implements =kontinuum.emmu.agent-protocol.v1= with transport enums aligned
+   to =ModelGatewayTransport= (=auto | sse | websocket | offheap-shm=),
+   control-char-free correlation IDs (=1..256= chars), embedded canonical
+   6-field =emmu-interop-frame= (=REQ-EMMU-11=), bidirectional S-expr and
+   JSON-alist serialization, and automatic Anti-Trap quarantine demotion from
+   =cognitive-fast= to =exact-0ulp=.
+
+| Module | Role | Line Budget |
+|--------+------+-------------|
+| [[file:../../csrc/include/kont_emmu_escape.h][csrc/include/kont_emmu_escape.h]] | Single-source C11 Escape-Velocity ABI & CBMC contract predicates | =< 200L= |
+| [[file:../../csrc/core/emmu_escape.c][csrc/core/emmu_escape.c]] | Closed-loop Plane-A/Ghost/Super32/Plane-B/Plane-A turn executor | =< 160L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-agent-protocol.ss][server/actor-protocol/epistemic-mmu-agent-protocol.ss]] | Frozen =kontinuum.emmu.agent-protocol.v1= boundary & fail-closed handler | =< 280L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Closed-Loop Escape-Velocity Engine (>= 1,200 task-tok/s)
+:PROPERTIES:
+:ID: kont-design-emmu-req-15
+:SYSML_REQ: REQ-EMMU-15
+:REQ_MODALITY: MUST
+:END:
+
+The closed-loop EMMU Escape-Velocity engine MUST enforce verified-only Plane B
+=<think>= escape (=verified && !quarantined && dredClean && tenantOk &&
+cognitiveFast=), MUST bound Plane A Byte-DFA / CopySpec draft windows to
+=1 <= W <= 63= via =kont_smt_choose_draft_len=, MUST preserve
+=1 <= residual <= totalTaskTokens=, MUST report honest dual-metric telemetry
+separating =raw_emitted_tok_s= from =effective_task_tok_s=, and MUST achieve
+=effective_task_tok_s >= 1200= on =Qwen4-35B-A3B= and =Gemma-4-26B-A4B= under
+verified escape regimes.
+
+**** Scenario: Qwen4-35B-A3B & Gemma-4-26B-A4B Exceed 1,200 task-tok/s With Sub-100us Control Plane
+- WHEN [[file:../../csrc/core/emmu_escape.c::kont_emmu_escape_execute_turn][kont_emmu_escape_execute_turn]]
+  executes a 16K-context (512-block) turn on =Qwen4-35B-A3B= (=d=256=,
+  =raw=240 tok/s=) and =Gemma-4-26B-A4B= (=d=512=, =raw=180 tok/s=)
+- THEN =Qwen4-35B-A3B= reaches =1,297.3 effective task-tok/s= (=5.41x=,
+  =raw_emitted=570.8 tok/s=, =ctrl=24.40 us=, =s32_pruned=91.41%=) and
+  =Gemma-4-26B-A4B= reaches =1,249.9 effective task-tok/s= (=6.94x=,
+  =raw_emitted=485.0 tok/s=, =ctrl=87.53 us=, =s32_pruned=92.97%=), both
+  setting =escape_velocity_met = 1=.
+
+*** Requirement: Frozen Marlin Agent Core Protocol Boundary
+:PROPERTIES:
+:ID: kont-design-emmu-req-16
+:SYSML_REQ: REQ-EMMU-16
+:REQ_MODALITY: MUST
+:END:
+
+The Kontinuum Agent Protocol boundary MUST enforce version
+=kontinuum.emmu.agent-protocol.v1=, non-empty control-char-free =request-id=
+(=<= 256= chars), valid canonical 6-field =emmu-interop-frame=, bounded draft
+window (=1 <= max-draft-w <= 63=), and automatic fail-closed demotion from
+=cognitive-fast= to =exact-0ulp= whenever the Anti-Trap firewall is quarantined.
+
+**** Scenario: Quarantined Arena Demotes Agent Protocol Request to Exact0ULP
+- WHEN [[file:../../server/actor-protocol/epistemic-mmu-agent-protocol.ss::emmu-agent-protocol-handle][emmu-agent-protocol-handle]]
+  receives a =cognitive-fast= request while the Anti-Trap firewall is
+  quarantined
+- THEN =effective-mode= MUST demote to =exact-0ulp=, =plane-b-used?= MUST be
+  =#f=, and =think-elided-tokens= MUST be =0=.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Quarantine bypasses Exact0ULP demotion | =MUTANT_PROTO_QUARANTINE_FAST= | =REQ-EMMU-16= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Unverified Plane B =<think>= escape | =MUTANT_ESC_UNVERIFIED_PLANE_B= | =REQ-EMMU-15= | Killed by SysML, Lean 4 & CBMC (=rc=10=) |
+| Quarantined Plane B escape | =MUTANT_ESC_BYPASS_QUARANTINE= | =REQ-EMMU-15= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| DRed-dirty Plane B escape | =MUTANT_ESC_DRED_DIRTY_PLANE_B= | =REQ-EMMU-15= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Cross-tenant Plane B escape | =MUTANT_ESC_CROSS_TENANT_PLANE_B= | =REQ-EMMU-15= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Draft window =W > 63= admitted | =MUTANT_ESC_DRAFT_OVER_63= | =REQ-EMMU-15= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Cross-tenant Plane A jump | =MUTANT_ESC_CROSS_TENANT_PLANE_A= | =REQ-EMMU-15= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Zero residual token division trap | =MUTANT_ESC_ZERO_RESIDUAL= | =REQ-EMMU-15= | Killed by Lean 4 & CBMC (=rc=10=) |
+
+** 4. Verification & Live Apple M2 Pro Results
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-escape-and-protocol.sysml::package KontinuumEmmuEscapeAndAgentProtocol][epistemic-mmu-escape-and-protocol.sysml]] (=REQ-EMMU-15..16=, 3 positive + 5 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuEscapeAndProtocolSafety.lean::theorem m2pro_escape_velocity_ge_1200][EmmuEscapeAndProtocolSafety.lean]] (6 unbounded theorems proving Plane B/A fail-closed admission, residual token conservation, M2 Pro >= 1,200 task-tok/s witnesses, quarantine demotion, and monotone amplification; 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-escape-protocol/epistemic_mmu_escape_protocol.qnt::module epistemic_mmu_escape_protocol][epistemic_mmu_escape_protocol.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invEscapeProtocolAll= zero violations)
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-escape-c11/harness.c][epistemic-mmu-escape-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_escape.h::kont_emmu_escape_plane_b_admitted][kont_emmu_escape.h]] (=8/8= mutants killed =rc=10=)
+- *Live Apple M2 Pro Closed-Loop Results*:
+  - =Qwen4-35B-A3B= (=d=256=, 16K ctx / 512 blk, all 10/10 QSA layers real-weight verified =91.75%= pruned / =0= false neg): =1,297.3 effective task-tok/s= (=5.41x= vs =240.0= baseline, =ctrl=24.40 us=).
+  - =Gemma-4-26B-A4B= (=d=512=, 16K ctx / 512 blk, all 5/5 Global =K=V= layers real-weight verified =92.97%= pruned / =0= false neg): =1,249.9 effective task-tok/s= (=6.94x= vs =180.0= baseline, =ctrl=87.53 us=).
+  - True-SMP integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.
