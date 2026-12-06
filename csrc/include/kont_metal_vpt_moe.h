@@ -327,6 +327,69 @@ int kont_metal_vpt_moe_dispatch_full_ffn_concurrent_dynk(kont_metal_vpt_moe_ctx_
                                                          uint64_t gpu_dispatch_epoch,
                                                          double *out_gpu_ms);
 
+/* GPU Super32 Block-Sparse Flash-Attention Descriptor (`REQ-EMMU-46`):
+ *   Plane-A `[K_min, K_max]` outward-rounded FP16 interval bounds + Weaver
+ *   domain + 2-bit Seqlock metadata -> Plane-B exact KV Flash-Attention. */
+typedef struct {
+    uint32_t batch_tokens;
+    uint32_t n_q_heads;
+    uint32_t n_kv_heads;
+    uint32_t n_blocks;
+    uint32_t head_dim;
+    uint32_t wave_domain;
+    uint32_t sink_blocks;
+    uint32_t local_blocks;
+    float    attn_scale;
+    float    score_threshold;
+    uint32_t causal_base_pos;
+    uint32_t flags; /* bit0: causal, bit1: relative_margin, bit2: add_residual */
+    void    *buf_q_opaque;
+    void    *buf_k_min_opaque;
+    void    *buf_k_max_opaque;
+    void    *buf_meta_opaque;
+    void    *buf_k_cache_opaque;
+    void    *buf_v_cache_opaque;
+    void    *buf_o_opaque;
+} kont_metal_super32_attn_desc_t;
+
+int kont_metal_vpt_dispatch_super32_attn(kont_metal_vpt_moe_ctx_t *ctx,
+                                         void *mtl_command_queue_opaque,
+                                         const kont_metal_super32_attn_desc_t *desc,
+                                         double *out_gpu_ms);
+
+/* Unified Single-CB Full-Transformer-Layer Dispatcher (`REQ-EMMU-46..47`):
+ *   Executes GPU Super32 Sparse Flash-Attention (on `attn_layer_mask` layers) +
+ *   FP16-direct RMSNorm + Concurrent (Router || WS128-2Bar Shared Expert) +
+ *   Concurrent 6-Bucket WS128-2Bar Sparse MoE + Dynamic Top-K + Fused Residual
+ *   across ALL `layer_count` layers in ONE single concurrent CB with ZERO host sync! */
+int kont_metal_vpt_dispatch_unified_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
+                                                   void *mtl_command_queue_opaque,
+                                                   uint32_t layer_start,
+                                                   uint32_t layer_count,
+                                                   uint64_t attn_layer_mask,
+                                                   const kont_metal_super32_attn_desc_t *attn_desc,
+                                                   uint32_t batch_tokens,
+                                                   uint32_t top_k,
+                                                   uint32_t k_min,
+                                                   uint32_t mass_threshold_bps,
+                                                   uint32_t hidden_dim,
+                                                   uint32_t sparse_ffn_dim,
+                                                   uint32_t shared_ffn_dim,
+                                                   uint32_t shared_dtype_code,
+                                                   uint32_t act_kind,
+                                                   uint32_t add_residual,
+                                                   uint64_t strata_mask,
+                                                   uint32_t hint_gu_dtype,
+                                                   uint32_t hint_dn_dtype,
+                                                   const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                   void *buf_x_ping_opaque,
+                                                   void *buf_y_pong_opaque,
+                                                   void *buf_ids_all_layers_opaque,
+                                                   void *buf_wts_all_layers_opaque,
+                                                   void *buf_mid_opaque,
+                                                   uint64_t gpu_dispatch_epoch,
+                                                   double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

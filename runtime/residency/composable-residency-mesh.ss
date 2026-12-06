@@ -17,8 +17,7 @@
 ;;;       control), guaranteeing zero Plane-3 -> Scheme callbacks, zero
 ;;;       hardcoded model names, and zero closed 2-tier/3-tier cardinality locks.
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
-        ./pressure-adaptive-strata)
+(import (only-in :clan/poo/object .def .o .@ .call .mix))
 
 (export +plane-2-scheme-policy+
         +plane-3-native-actuator+
@@ -41,10 +40,6 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
-        compute-pressure-adaptive-stratum-bps
-        mesh-classify-expert-under-pressure
-        vpt-migration-admitted-with-hysteresis
-        make-pressure-adaptive-vpt-migration-stage
         mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
@@ -57,7 +52,9 @@
         WaveAffinityPackerProto.
         make-speculative-wave-packing-stage
         DynamicTopKPolicyProto.
-        make-adaptive-topk-policy-stage)
+        make-adaptive-topk-policy-stage
+        Super32AttnPolicyProto.
+        make-super32-unified-layer-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -635,38 +632,55 @@
             dec))))
 
 ;;; =========================================================================
-;;; 7. Pressure-Adaptive Stratum Classification & Hysteresis VPT Migration
+;;; 7. Plane-2 GPU Super32 Flash-Attention & Unified Layer Policy (`REQ-EMMU-46..47`)
 ;;; =========================================================================
 
-(def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
-                                          host-pressure headroom-ratio-x100)
-  (%mesh-classify-expert-under-pressure
-    mesh hit-ratio-bps is-pinned-hot?
-    host-pressure headroom-ratio-x100
-    +stratum-native-zero-copy+))
+(def Super32AttnPolicyProto.
+  (.o (:: @ [])
+      block-tokens: 32
+      sink-blocks: 2
+      local-blocks: 2
+      max-blocks: 2048
+      fp16-xnorm-direct?: #t
+      .eligible?:
+        (lambda (block-domain wave-domain seq-ver)
+          (and (> wave-domain 0)
+               (= block-domain wave-domain)
+               (= (bitwise-and seq-ver 3) 0)))
+      .admit-block?:
+        (lambda (block-domain wave-domain seq-ver blk-idx n-blocks interval-ub threshold)
+          ;; Fail-closed: Weaver tenant + 2-bit Seqlock BEFORE sink/local pinning!
+          (and (.call @ .eligible? block-domain wave-domain seq-ver)
+               (> n-blocks 0) (< blk-idx n-blocks) (<= n-blocks max-blocks)
+               (or (< blk-idx sink-blocks)
+                   (>= (+ blk-idx local-blocks) n-blocks)
+                   (>= interval-ub threshold))))
+      .plan-ok?:
+        (lambda (batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
+          (and (> batch-tokens 0) (<= batch-tokens 512)
+               (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
+               (= (modulo n-q-heads n-kv-heads) 0)
+               (> n-blocks 0) (<= n-blocks max-blocks)
+               (or (= head-dim 64) (= head-dim 128) (= head-dim 256))
+               (> wave-domain 0)))))
 
-(def (vpt-migration-admitted-with-hysteresis mesh-obj hit-bps pinned? cur-sid
-                                             eff-primary base-bps host-pressure
-                                             promo-hyst-bps elapsed-runs cooldown-runs)
-  (%vpt-migration-admitted-with-hysteresis
-    mesh-obj hit-bps pinned? cur-sid
-    eff-primary base-bps host-pressure
-    promo-hyst-bps elapsed-runs cooldown-runs
-    +stratum-native-zero-copy+))
-
-(def (make-pressure-adaptive-vpt-migration-stage mesh-obj port-obj candidates-fn
-                                                 vpt-ref: (vpt-handle #f)
-                                                 epoch-fn: (epoch-fn #f)
-                                                 base-stratum-bps: (base-bps 2000)
-                                                 promo-hyst-bps: (promo-hyst 500)
-                                                 migrate-cooldown-runs: (migrate-cd 2)
-                                                 max-cooldown-entries: (max-cd-cap 4096)
-                                                 trigger-every: (every-n 1)
-                                                 stage-name: (st-name 'pressure-vpt-migration))
-  (%make-pressure-adaptive-vpt-migration-stage
-    mesh-obj port-obj candidates-fn
-    +stratum-native-zero-copy+
-    make-plane2-residency-cmd
-    (lambda (cmd) (.call ResidencyBoundaryContract. .validate-command! cmd))
-    vpt-handle epoch-fn base-bps promo-hyst migrate-cd
-    max-cd-cap every-n st-name))
+(def (make-super32-unified-layer-stage mesh-obj
+                                       attn-policy: (apol Super32AttnPolicyProto.)
+                                       trigger-every: (every-n 1))
+  (.o name: 'gpu-super32-unified-layer-stage
+      trigger-every: every-n
+      strata-mesh: mesh-obj
+      attn-policy: apol
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .verify-and-bind!:
+        (lambda (batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
+          (unless (.call apol .plan-ok? batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
+            (error "Invalid Super32 GPU Attention plan bounds"))
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (hash ("super32_plan_ok" #t)
+                  ("fp16_xnorm_direct" (.@ apol fp16-xnorm-direct?))
+                  ("single_cb_host_syncs" 0)
+                  ("contract_verified" #t))))))

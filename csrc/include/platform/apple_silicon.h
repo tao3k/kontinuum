@@ -272,6 +272,35 @@ static inline int kont_apple_vpt_ws128_2bar_ok(uint32_t hidden_dim,
     return 1;
 }
 
+/* Apple Silicon Metal 3 Super32 Block-Sparse Flash-Attention & WS128 Shared-Expert
+ * Contract (`REQ-EMMU-46..47`):
+ *   - Super32 Flash-Attention: 4 simdgroups (128 threads/TG) cooperatively scan
+ *     outward-rounded FP16 [K_min, K_max] boxes (0 Plane-B reads on pruned/dirty/
+ *     cross-tenant blocks) and execute online-softmax Flash-Attention over surviving
+ *     32-token blocks (`head_dim in {64, 128, 256}`).
+ *   - WS128 Shared Expert (`Q8_0` & `Q4_0`): 256 threads (8 SGs, `15,360 B <= 16 KiB`
+ *     half-core SRAM, 2 barriers/K32) reading FP16-direct `x_norm_h`! */
+#define KONT_APPLE_SUPER32_ATTN_SG_PER_TG      4u
+#define KONT_APPLE_SUPER32_ATTN_BLK_TOKS       32u
+#define KONT_APPLE_SHARED_WS128_THREADS        256u
+
+static inline int kont_apple_super32_flash_attn_ok(uint32_t head_dim,
+                                                   uint32_t blk_tokens,
+                                                   uint32_t sg_per_tg) {
+    if (sg_per_tg != KONT_APPLE_SUPER32_ATTN_SG_PER_TG) return 0;
+    if (blk_tokens != KONT_APPLE_SUPER32_ATTN_BLK_TOKS) return 0;
+    if (head_dim != 64u && head_dim != 128u && head_dim != 256u) return 0;
+    return 1;
+}
+
+static inline int kont_apple_shared_ws128_ok(uint32_t hidden_dim,
+                                             uint32_t shared_ffn_dim,
+                                             uint32_t shared_dtype_code) {
+    if (shared_dtype_code != 0u && shared_dtype_code != 4u) return 0; /* Q4_0 or Q8_0 */
+    return kont_apple_vpt_ws128_2bar_ok(hidden_dim, shared_ffn_dim,
+                                        KONT_APPLE_VPT_WS128_M, KONT_APPLE_VPT_WS128_BARRIERS);
+}
+
 /* Apple Silicon Mach VM telemetry snapshot (`REQ-EMMU-39`). */
 typedef struct kont_apple_vm_snapshot {
     uint64_t phys_footprint_bytes;

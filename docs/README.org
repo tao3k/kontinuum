@@ -46,9 +46,7 @@ Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
 - [[file:adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][ADR-0077 — Wait-Free Seqlock Lineage Pool (M12) & 0-ULP NEON+SPSC Batch Sampling (M13)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org][ADR-0078 — Sparse-Delta NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Penalized SPSC (M14c) & Dynamic Top-K Heap (M14d)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org][ADR-0079 — First-Byte CSR Byte-DFA (M15a), Estrin NEON FP64 Exp Pass-2 Logprobs (M15b) & SPSC Multi-State DFA Compile (M15c)]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0080-onlogn-bpe-heap-encoder-and-spsc-batch-tokenization.org][ADR-0080 — O(N log N) Min-Heap BPE Encoder (M16a) & Wait-Free 16 KiB SPSC Parallel Batch Tokenization (M16b)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0082-live-decode-wave-chaining-neon-ngram-and-o1-stop-tail.org][ADR-0082 — Live Decode Wave Chaining, Single-Pass 16-Wide NEON N-Gram Scanner & O(1) Stop-Tail Matcher]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
 
 ** Engineering Delivery Design Specs (=docs/designs/=)
@@ -82,9 +80,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-sw8-router-async-ring.org][SRS & Design — Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue]] (=KontinuumEmmuSw8RouterAsyncRing=, =REQ-EMMU-40..41=)
 - [[file:designs/epistemic-mmu-full-ffn-wave-packer.org][SRS & Design — Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer]] (=KontinuumEmmuFullFfnWavePacker=, =REQ-EMMU-42..43=)
 - [[file:designs/epistemic-mmu-ws128-concurrent-dynk.org][SRS & Design — 6-Bucket Weight-Stationary 2-Barrier WS128 AMX, Concurrent Full-FFN Encoder & Mass-Preserving Dynamic Top-K Pruning]] (=KontinuumEmmuWs128ConcurrentDynK=, =REQ-EMMU-44..45=)
-- [[file:designs/oopp-and-epistemic-attention-execution.org][SRS & Theoretical Spec — Out-of-Order Pyramidal & Phase-Disaggregated Prefill (OOPP) and Epistemic Next-Gen Attention / Execution]] (=KontinuumOoppAndEpistemicAttention=, =REQ-OOPP-1..6=, =REQ-ATTN-1..4=, =REQ-EXEC-5..7=)
-- [[file:designs/emmu-unified-inference-os-and-post-kv-paradigm.org][SRS & Theoretical Spec — De-KV-ified EMMU Unified Inference OS & Six-Dimension Mainstream Challenge]] (=KontinuumEmmuUnifiedInferenceOs=, =REQ-EOS-1..5=, =REQ-REDLINE-1..4=)
-- [[file:designs/post-oopp-ceilings-executable-profile-and-delta-strata.org][SRS & Theoretical Spec — Post-OOPP Ceilings, Executable C4 Profile Algebra & Unified Quantized Delta-Strata]] (=KontinuumExecutableProfileAndDeltaStrata=, =REQ-CEIL-1..3=, =REQ-PROF-1..3=, =REQ-DELTA-1..4=)
+- [[file:designs/epistemic-mmu-gpu-super32-unified-layer.org][SRS & Design — GPU Super32 Block-Sparse Flash-Attention (Decode & Br=32 AMX Prefill) & Unified Single-CB Full-Transformer Layer]] (=KontinuumEmmuGpuSuper32UnifiedLayer=, =REQ-EMMU-46..47=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -94,7 +90,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 100 ADRs (=adr-0002= through =adr-0101=, including deduplicated
+All 78 ADRs (=adr-0002= through =adr-0079=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

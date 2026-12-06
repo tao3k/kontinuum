@@ -47,6 +47,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_bucket6_indirect;
     id<MTLBuffer>                buf_bucket6_params;
     id<MTLBuffer>                buf_ffn_xnorm;
+    id<MTLBuffer>                buf_ffn_xnorm_h;
     id<MTLBuffer>                buf_ffn_sh_mid;
     id<MTLBuffer>                buf_ffn_sh_out;
     id<MTLBuffer>                buf_ffn_sh_gate;
@@ -54,6 +55,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_ffn_logits;
     size_t                       out_bk_cap;
     size_t                       ffn_xnorm_cap;
+    size_t                       ffn_xnorm_h_cap;
     size_t                       ffn_sh_mid_cap;
     size_t                       ffn_sh_out_cap;
     size_t                       ffn_sh_gate_cap;
@@ -67,10 +69,15 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_topk_logits;
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
+    id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
+    id<MTLComputePipelineState>  pso_super32_flash_attn;
+    id<MTLComputePipelineState>  pso_super32_flash_attn_amx;
     id<MTLComputePipelineState>  pso_sh_gu_sw8;
     id<MTLComputePipelineState>  pso_sh_dn_sw8;
     id<MTLComputePipelineState>  pso_sh_gu_amx;
     id<MTLComputePipelineState>  pso_sh_dn_amx;
+    id<MTLComputePipelineState>  pso_sh_gu_ws128;
+    id<MTLComputePipelineState>  pso_sh_dn_ws128;
     id<MTLComputePipelineState>  pso_fused_ffn_reduce;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
@@ -89,6 +96,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_gemv_fp16_gu_m4[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_fp16_dn_m4[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_gu[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws128_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
