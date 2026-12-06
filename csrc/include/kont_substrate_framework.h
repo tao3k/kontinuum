@@ -51,6 +51,8 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_BITSET_NEON      (1u << 7)
 #define KONT_SUBSTRATE_CAP_PLAN_BYTECODE    (1u << 8)
 #define KONT_SUBSTRATE_CAP_LOCKFREE_POOL    (1u << 9)
+#define KONT_SUBSTRATE_CAP_ARM_SDOT         (1u << 10)
+#define KONT_SUBSTRATE_CAP_ARM_I8MM         (1u << 11)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {

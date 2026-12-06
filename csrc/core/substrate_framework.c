@@ -12,6 +12,19 @@
 #include "kont_substrate_framework.h"
 
 #include <string.h>
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
+#include <sys/sysctl.h>
+#endif
+
+#if !defined(KONT_CPU_FORCE_SCALAR) && !defined(KONT_FORCE_SCALAR_SIMD) && \
+    defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
+static int32_t kont_substrate_sysctl_flag(const char *name) {
+    int32_t val = 0;
+    size_t sz = sizeof(val);
+    if (sysctlbyname(name, &val, &sz, NULL, 0) == 0 && val != 0) return 1;
+    return 0;
+}
+#endif
 
 void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
     if (!out) return;
@@ -31,6 +44,21 @@ void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
                 KONT_SUBSTRATE_CAP_BITSET_NEON;
 #if defined(__ARM_FP16_FORMAT_IEEE) || defined(__ARM_FEATURE_FP16_SCALAR_ARITHMETIC)
     isa_mask |= KONT_SUBSTRATE_CAP_HW_FP16;
+#endif
+#if defined(__APPLE__)
+    if (kont_substrate_sysctl_flag("hw.optional.arm.FEAT_DotProd")) {
+        isa_mask |= KONT_SUBSTRATE_CAP_ARM_SDOT;
+    }
+    if (kont_substrate_sysctl_flag("hw.optional.arm.FEAT_I8MM")) {
+        isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM;
+    }
+#else
+#if defined(__ARM_FEATURE_DOTPROD)
+    isa_mask |= KONT_SUBSTRATE_CAP_ARM_SDOT;
+#endif
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+    isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM;
+#endif
 #endif
 #endif
 

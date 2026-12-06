@@ -31,13 +31,22 @@
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/spec-wave-cascade
+        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
 (export dispatch-decode-wave!
+        spec-batch-compile-wave-dispatch-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
+
+(def (spec-batch-compile-wave-dispatch-plan (dtype : :symbol)
+                                            (batch-tokens : :fixnum)
+                                            (rows : :fixnum)
+                                            (cols : :fixnum)
+                                            (require-f32-0ulp? : :boolean := #f)) => gemm-dispatch-plan
+  (compile-gemm-dispatch-plan dtype batch-tokens rows cols require-f32-0ulp?))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

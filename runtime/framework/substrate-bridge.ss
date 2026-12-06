@@ -26,6 +26,10 @@
         +cap-bitset-neon+
         +cap-plan-bytecode+
         +cap-lockfree-pool+
+        +cap-arm-sdot+
+        +cap-arm-i8mm+
+        substrate-has-sdot?
+        substrate-has-i8mm?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -61,6 +65,8 @@
 (def +cap-bitset-neon+            (arithmetic-shift 1 7))
 (def +cap-plan-bytecode+          (arithmetic-shift 1 8))
 (def +cap-lockfree-pool+          (arithmetic-shift 1 9))
+(def +cap-arm-sdot+               (arithmetic-shift 1 10))
+(def +cap-arm-i8mm+               (arithmetic-shift 1 11))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -170,6 +176,12 @@
               (set! *cached-substrate-caps* fresh)
               (mutex-unlock! *cached-substrate-caps-mu*)
               fresh)))))))
+
+(def (substrate-has-sdot?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-arm-sdot+))
+
+(def (substrate-has-i8mm?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-arm-i8mm+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))

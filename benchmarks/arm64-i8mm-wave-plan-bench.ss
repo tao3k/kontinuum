@@ -1,0 +1,188 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; AOT Benchmark for ADR-0090:
+;;;   Gerbil-Scheme Dynamic Quantized Wave-Plan & MoE Expert-Coalescing Compiler
+;;;   over Stateless ARM64 I8MM (`SMMLA`) / `SDOT` C Microkernels
+;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B-A4B-it` / `Gemma-4-31B-it` shapes.
+
+(import :tao3k/kontinuum/runtime/framework/substrate-bridge
+        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
+        :tao3k/kontinuum/runtime/framework/wave-plan-compiler)
+
+(export main)
+
+(def (%now-us) => :flonum
+  (fl* (exact->inexact (time->seconds (current-time))) 1000000.0))
+
+(def (%f32-eq? (a : :f32vector) (b : :f32vector)) => :boolean
+  (let ((n (f32vector-length a)))
+    (and (fx= n (f32vector-length b))
+         (let lp ((i 0 :- :fixnum)) => :boolean
+           (if (fx>= i n) #t
+               (if (fl= (f32vector-ref a i) (f32vector-ref b i))
+                 (lp (fx+ i 1))
+                 #f))))))
+
+(def (%fill-f32 (n : :fixnum)) => :f32vector
+  (let ((v (make-f32vector n 0.0)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i n)
+        (f32vector-set! v i (fl* (fl- (fl/ (exact->inexact (fxand (fx* i 37) 1023)) 512.0) 1.0) 1.5))
+        (lp (fx+ i 1))))
+    v))
+
+(def (%fill-q4 (M : :fixnum) (K : :fixnum))
+  (let* ((nb     (fxarithmetic-shift-right K 5))
+         (qs-off (fx* (fx* M nb) 16))
+         (buf    (make-u8vector (fx+ qs-off (fx* (fx* M nb) 2)) #x5A)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i (fx* M nb))
+        (let ((off (fx+ qs-off (fx* i 2))))
+          (u8vector-set! buf off #x00)
+          (u8vector-set! buf (fx+ off 1) #x2C))
+        (lp (fx+ i 1))))
+    (values buf qs-off)))
+
+(def (%fill-q8 (M : :fixnum) (K : :fixnum)) => :u8vector
+  (let* ((nb  (fxarithmetic-shift-right K 5))
+         (buf (make-u8vector (fx* (fx* M nb) 34) 17)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i (fx* M nb))
+        (let ((base (fx* i 34)))
+          (u8vector-set! buf base #x00)
+          (u8vector-set! buf (fx+ base 1) #x28))
+        (lp (fx+ i 1))))
+    buf))
+
+(def (%bench-gemm (label : :string) (dtype : :symbol) (B : :fixnum) (M : :fixnum) (K : :fixnum)
+                  (iters : :fixnum) (sp : worker-slab-pool))
+  (let ((x (%fill-f32 (fx* B K))))
+    (if (eq? dtype 'q4_0)
+      (let-values (((w qs-off) (%fill-q4 M K)))
+        (%bench-gemm-run label dtype B M K iters sp x w qs-off))
+      (let ((w (%fill-q8 M K)))
+        (%bench-gemm-run label dtype B M K iters sp x w 0)))))
+
+(def (%bench-gemm-run (label : :string) (dtype : :symbol) (B : :fixnum) (M : :fixnum) (K : :fixnum)
+                      (iters : :fixnum) (sp : worker-slab-pool)
+                      (x : :f32vector) (w : :u8vector) (qs-off : :integer))
+  (let* ((p1    (compile-gemm-dispatch-plan dtype B M K #f 1))
+         (p8    (compile-gemm-dispatch-plan dtype B M K #f 8))
+         (o-sd1 (make-f32vector (fx* B M) 0.0))
+         (o-mm1 (make-f32vector (fx* B M) 0.0))
+         (o-mm8 (make-f32vector (fx* B M) 0.0)))
+    ;; Warmup & 0-ULP parity check
+    (execute-gemm-plan-smp! p1 x w qs-off o-sd1 sp +i8mm-mode-sdot+)
+    (execute-gemm-plan-smp! p1 x w qs-off o-mm1 sp +i8mm-mode-smmla+)
+    (execute-gemm-plan-smp! p8 x w qs-off o-mm8 sp +i8mm-mode-smmla+)
+    (unless (and (%f32-eq? o-sd1 o-mm1) (%f32-eq? o-mm1 o-mm8))
+      (error "0-ULP parity violation in benchmark" label))
+    (let* ((t0 (%now-us))
+           (_  (let lp ((i 0 :- :fixnum))
+                 (when (fx< i iters)
+                   (execute-gemm-plan-smp! p1 x w qs-off o-sd1 sp +i8mm-mode-sdot+)
+                   (lp (fx+ i 1)))))
+           (sd1-us (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
+           (t1 (%now-us))
+           (_  (let lp ((i 0 :- :fixnum))
+                 (when (fx< i iters)
+                   (execute-gemm-plan-smp! p1 x w qs-off o-mm1 sp +i8mm-mode-smmla+)
+                   (lp (fx+ i 1)))))
+           (mm1-us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
+           (t2 (%now-us))
+           (_  (let lp ((i 0 :- :fixnum))
+                 (when (fx< i iters)
+                   (execute-gemm-plan-smp! p8 x w qs-off o-mm8 sp +i8mm-mode-smmla+)
+                   (lp (fx+ i 1)))))
+           (mm8-us (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
+           (gops   (fl/ (fl* 2.0 (fl* (exact->inexact B) (fl* (exact->inexact M) (exact->inexact K))))
+                        (fl* mm8-us 1000.0))))
+      (displayln "BENCH_I8MM " label
+                 " B=" B " M=" M " K=" K
+                 " sdot_1W_us=" (fl/ (flround (fl* sd1-us 10.0)) 10.0)
+                 " smmla_1W_us=" (fl/ (flround (fl* mm1-us 10.0)) 10.0)
+                 " smmla_8W_us=" (fl/ (flround (fl* mm8-us 10.0)) 10.0)
+                 " smmla_vs_sdot_1W=" (fl/ (flround (fl* (fl/ sd1-us mm1-us) 100.0)) 100.0) "x"
+                 " smp_scale=" (fl/ (flround (fl* (fl/ mm1-us mm8-us) 100.0)) 100.0) "x"
+                 " GOPs=" (fl/ (flround (fl* gops 10.0)) 10.0)
+                 " 0ULP_SDOT_EQ_SMMLA_1W_EQ_8W_OK"))))
+
+(def (%bench-moe (label : :string) (B : :fixnum) (top-k : :fixnum) (E : :fixnum)
+                 (M : :fixnum) (K : :fixnum) (iters : :fixnum) (sp : worker-slab-pool))
+  (let* ((total (fx* B top-k))
+         (eids  (make-s32vector total 0))
+         (wts   (make-f32vector total (fl/ 1.0 (exact->inexact top-k))))
+         ;; Zipf-like active subset (~32-48 hot experts out of E=128/256)
+         (hot-e (fxmin E 36)))
+    (let lp-b ((b 0 :- :fixnum))
+      (when (fx< b B)
+        (let lp-s ((s 0 :- :fixnum))
+          (when (fx< s top-k)
+            (let* ((idx (fx+ (fx* b top-k) s))
+                   (eid (fxmodulo (fx+ (fx* s 5) (fxand b 7)) hot-e)))
+              (s32vector-set! eids idx eid))
+            (lp-s (fx+ s 1))))
+        (lp-b (fx+ b 1))))
+    (let* ((nb       (fxarithmetic-shift-right K 5))
+           (e-qs-off (fx* (fx* M nb) 16))
+           (e-stride (fx+ e-qs-off (fx* (fx* M nb) 2)))
+           (e-buf    (make-u8vector (fx* hot-e e-stride) #x5A))
+           (x        (%fill-f32 (fx* B K)))
+           (p1       (compile-moe-wave-plan B top-k E eids wts 1))
+           (p8       (compile-moe-wave-plan B top-k E eids wts 8))
+           (y1       (make-f32vector (fx* B M) 0.0))
+           (y8       (make-f32vector (fx* B M) 0.0)))
+      ;; Set valid FP16 scales in e-buf
+      (let lp-e ((e 0 :- :fixnum))
+        (when (fx< e hot-e)
+          (let ((sbase (fx+ (fx* e e-stride) e-qs-off)))
+            (let lp-i ((i 0 :- :fixnum))
+              (when (fx< i (fx* M nb))
+                (u8vector-set! e-buf (fx+ sbase (fx* i 2)) #x00)
+                (u8vector-set! e-buf (fx+ sbase (fx+ (fx* i 2) 1)) #x2C)
+                (lp-i (fx+ i 1)))))
+          (lp-e (fx+ e 1))))
+      (execute-moe-wave-plan-smp! p1 x e-buf e-stride e-qs-off M K y1 sp)
+      (execute-moe-wave-plan-smp! p8 x e-buf e-stride e-qs-off M K y8 sp)
+      (unless (%f32-eq? y1 y8)
+        (error "MoE 1W == 8W parity violation" label))
+      (let* ((t0 (%now-us))
+             (_  (let lp ((i 0 :- :fixnum))
+                   (when (fx< i iters)
+                     (execute-moe-wave-plan-smp! p1 x e-buf e-stride e-qs-off M K y1 sp)
+                     (lp (fx+ i 1)))))
+             (t1-us (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
+             (t1 (%now-us))
+             (_  (let lp ((i 0 :- :fixnum))
+                   (when (fx< i iters)
+                     (execute-moe-wave-plan-smp! p8 x e-buf e-stride e-qs-off M K y8 sp)
+                     (lp (fx+ i 1)))))
+             (t8-us (fl/ (fl- (%now-us) t1) (exact->inexact iters))))
+        (displayln "BENCH_MOE_CSR " label
+                   " B=" B " E=" E " activeE=" (moe-wave-plan-active-experts p1)
+                   " bw_reduction=" (fl/ (flround (fl* (moe-wave-plan-bw-reduction p1) 100.0)) 100.0) "x"
+                   " 1W_us=" (fl/ (flround (fl* t1-us 10.0)) 10.0)
+                   " 8W_us=" (fl/ (flround (fl* t8-us 10.0)) 10.0)
+                   " smp_scale=" (fl/ (flround (fl* (fl/ t1-us t8-us) 100.0)) 100.0) "x"
+                   " 1W_EQ_8W_0ULP_OK")))))
+
+(def (main . _args)
+  (let ((caps (active-substrate-caps))
+        (sp   (create-worker-slab-pool 8)))
+    (displayln "SUBSTRATE_I8MM_CAPS policy_bits=" (substrate-caps-policy-bits caps)
+               " sdot=" (substrate-has-sdot?)
+               " i8mm=" (substrate-has-i8mm?)
+               " pool_threads=" (substrate-caps-pool-threads caps))
+    ;; Qwen4-35B-A3B & Gemma-4-26B / Gemma-4-31B batched verify waves (B=16, B=32)
+    (%bench-gemm "Qwen4_Q4_H2048_M4096"   'q4_0 16 4096 2048 8 sp)
+    (%bench-gemm "Qwen4_Q4_H2048_M4096"   'q4_0 32 4096 2048 6 sp)
+    (%bench-gemm "Gemma4_26B_Q4_H3840"    'q4_0 16 3840 3840 6 sp)
+    (%bench-gemm "Gemma4_31B_Q4_H5376"    'q4_0 16 5376 5376 4 sp)
+    (%bench-gemm "Qwen4_Q8_LMH_Slice8192" 'q8_0 16 8192 2048 6 sp)
+    (%bench-gemm "Gemma4_Q8_LMH_Slice8192" 'q8_0 16 8192 3840 4 sp)
+    ;; Coalesced CSR MoE waves (Qwen4 E=256 topK=8, Gemma-4-26B E=128 topK=8)
+    (%bench-moe  "Qwen4_35B_A3B_MoE_B32"   32 8 256 512  2048 6 sp)
+    (%bench-moe  "Gemma4_26B_A4B_MoE_B32"  32 8 128 704  3840 4 sp)
+    (displayln "ALL_ADR0090_BENCH_AND_PARITY_OK")))
