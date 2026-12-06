@@ -74,6 +74,7 @@ symbol/link anti-drift checks:
 - [[file:designs/composable-residency-mesh-boundary.org][SRS & Design — Plane-2 / Plane-3 Boundary Contract, Open Composable Residency Mesh & Multi-Shard GGUF->KEXB1 Pipeline]] (=KontinuumComposableResidencyMesh=, =REQ-EMMU-23..25=)
 - [[file:designs/epistemic-mmu-ephemeral-wave-mesh.org][SRS & Design — OS-Page-Aligned QSBR Ephemeral Re-Expansion Arena & Lock-Free Speculative Wave Coalescer]] (=KontinuumEmmuEphemeralWaveMesh=, =REQ-EMMU-26..27=)
 - [[file:designs/epistemic-mmu-gpu-vpt-mesh.org][SRS & Design — Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch]] (=KontinuumEmmuGpuVptMesh=, =REQ-EMMU-28..29=)
+- [[file:designs/epistemic-mmu-vpt-amx-mixed-dtype.org][SRS & Design — Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX MoE Platform Specialization]] (=KontinuumEmmuVptAmxMixedDtype=, =REQ-EMMU-30..31=)
 
 ** Core RFCs (=docs/rfcs/=)
 

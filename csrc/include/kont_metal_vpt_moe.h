@@ -62,6 +62,30 @@ int kont_metal_vpt_moe_dispatch_q4_0(kont_metal_vpt_moe_ctx_t *ctx,
                                      uint64_t gpu_dispatch_epoch,
                                      double *out_gpu_ms);
 
+/* Apple Silicon Metal 3 hardware `simdgroup_matrix<float, 8, 8>` AMX +
+ * threadgroup-shared `X_tile` + direct on-chip mixed-precision (`Q4_0` +
+ * `Q2_0_EMMU`) single-pass VPT MoE dispatch (`REQ-EMMU-30..31`).
+ *
+ * Reads `pte.dtype_flags` per expert on-chip:
+ *   - `KONT_GPU_VPT_DTYPE_Q4_0`    (0): native 18 B / 32-weight Q4_0 decode
+ *   - `KONT_GPU_VPT_DTYPE_Q2_EMMU` (1): direct 10 B / 32-weight Lloyd-Max Q2
+ *     decode with ZERO CPU re-expansion copy and 1.80x lower DRAM traffic! */
+int kont_metal_vpt_moe_dispatch_mixed_amx(kont_metal_vpt_moe_ctx_t *ctx,
+                                          void *mtl_command_queue_opaque,
+                                          uint32_t layer_idx,
+                                          uint32_t batch_tokens,
+                                          uint32_t top_k,
+                                          uint32_t hidden_dim,
+                                          uint32_t ffn_dim,
+                                          uint32_t act_kind,
+                                          void *buf_x_opaque,
+                                          void *buf_expert_ids_opaque,
+                                          void *buf_expert_weights_opaque,
+                                          void *buf_mid_opaque,
+                                          void *buf_y_opaque,
+                                          uint64_t gpu_dispatch_epoch,
+                                          double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

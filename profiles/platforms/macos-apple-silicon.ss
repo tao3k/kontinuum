@@ -24,6 +24,7 @@
         +macos-apple-silicon-ptq1-amx-specs+
         +macos-apple-silicon-ptq1-s18-roofline-specs+
         +macos-apple-silicon-ptq1-x3-fast-specs+
+        +macos-apple-silicon-vpt-amx-specs+
         +kernel-profile-apple8-base+
         +kernel-profile-apple8-gqa+
         +kernel-profile-apple8-hybrid-ssm+
@@ -32,7 +33,8 @@
         +kernel-profile-apple8-ssm-gqa+
         +kernel-profile-apple8-ptq1-amx+
         +kernel-profile-apple8-ptq1-s18-roofline+
-        +kernel-profile-apple8-ptq1-x3-fast+)
+        +kernel-profile-apple8-ptq1-x3-fast+
+        +kernel-profile-apple8-vpt-amx+)
 
 ;; Empirically verified Apple M2 Pro (Apple8) Metal dispatch rules:
 ;;   - Fused Gate+Up+SwiGLU (2.89 GiB across 64L): NR=1 BM=8 wins in BOTH regimes.
@@ -235,3 +237,19 @@
     state-kind: 2
     weight-dtype: 'ptq1_0
     require-audit-0ulp?: #f))
+
+;; Apple Silicon Metal 3 Open-Strata GPU VPT + simdgroup_matrix<float,8,8> AMX
+;; Direct On-Chip Mixed-Precision (Q4_0 + Q2_0_EMMU) Kernel Profile (`REQ-EMMU-30..31`).
+(def +macos-apple-silicon-vpt-amx-specs+
+  (make-staged-specs
+    '((vpt-amx-gate-up-mixed-8x32  hidden 32 32 8 #t #t)
+      (vpt-amx-down-mixed-8x32     hidden 32 32 8 #t #t)
+      (vpt-canonical-reduce        hidden  4  4 8 #t #t))))
+
+(def +kernel-profile-apple8-vpt-amx+
+  (overlay-kernel-profile
+    +kernel-profile-apple8-base+ 'apple8-vpt-amx
+    extra-specs: +macos-apple-silicon-vpt-amx-specs+
+    state-kind: 2
+    weight-dtype: 'any
+    require-audit-0ulp?: #t))

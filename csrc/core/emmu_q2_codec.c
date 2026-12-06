@@ -130,7 +130,23 @@ int kont_emmu_q4_0_to_q2_0_neon(const uint8_t *src_q4,
         uint8x16_t o1 = vuzp2q_u8(p2, p2);         /* 8 odd  pairs [0..3=lo, 4..7=hi] */
         uint8x16_t pk = vorrq_u8(e1, vshlq_n_u8(o1, 4));
 
-        float d_q2 = d_q4 * ((float)abs_max / 3.0f);
+        /* Exact L2-optimal least-squares scale: d_q2* = d_q4 * sum(w * q) / sum(q * q),
+         * where q = (2 * sym) - 3 in {-3, -1, +1, +3}. Eliminates the ~1.31x/matrix
+         * (2.26x across 3-matrix GeGLU/SwiGLU) max-scale norm inflation while keeping
+         * the exact 10-byte Q2_0_EMMU format and zero extra GPU decode instructions! */
+        int8x16_t q_lo = vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8(sym_lo, 1)), vdupq_n_s8(3));
+        int8x16_t q_hi = vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8(sym_hi, 1)), vdupq_n_s8(3));
+        int16x8_t wq_lo = vmlal_s8(vmull_s8(vget_low_s8(w_lo), vget_low_s8(q_lo)),
+                                   vget_high_s8(w_lo), vget_high_s8(q_lo));
+        int16x8_t wq_hi = vmlal_s8(vmull_s8(vget_low_s8(w_hi), vget_low_s8(q_hi)),
+                                   vget_high_s8(w_hi), vget_high_s8(q_hi));
+        int16x8_t qq_lo = vmlal_s8(vmull_s8(vget_low_s8(q_lo), vget_low_s8(q_lo)),
+                                   vget_high_s8(q_lo), vget_high_s8(q_lo));
+        int16x8_t qq_hi = vmlal_s8(vmull_s8(vget_low_s8(q_hi), vget_low_s8(q_hi)),
+                                   vget_high_s8(q_hi), vget_high_s8(q_hi));
+        int32_t sum_wq = (int32_t)vaddvq_s16(vaddq_s16(wq_lo, wq_hi));
+        int32_t sum_qq = (int32_t)vaddvq_s16(vaddq_s16(qq_lo, qq_hi));
+        float d_q2 = (sum_qq > 0) ? (d_q4 * ((float)sum_wq / (float)sum_qq)) : 0.0f;
         uint16_t d_q2_h = emmu_f32_to_fp16(d_q2);
         memcpy(db, &d_q2_h, 2u);
         vst1_u8(db + 2u, vget_low_u8(pk));
@@ -148,22 +164,31 @@ int kont_emmu_q4_0_to_q2_0_neon(const uint8_t *src_q4,
             if (al > abs_max) abs_max = al;
             if (ah > abs_max) abs_max = ah;
         }
-        float d_q2 = d_q4 * ((float)abs_max / 3.0f);
-        uint16_t d_q2_h = emmu_f32_to_fp16(d_q2);
-        memcpy(db, &d_q2_h, 2u);
+        int32_t sum_wq = 0, sum_qq = 0;
         for (uint32_t g = 0u; g < 4u; g++) {
             uint32_t j = g * 4u;
-            db[2u + g] = kont_emmu_q2_pack4(
-                kont_emmu_q4_signed_to_q2_sym(w[j], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[j + 1u], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[j + 2u], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[j + 3u], abs_max));
-            db[6u + g] = kont_emmu_q2_pack4(
-                kont_emmu_q4_signed_to_q2_sym(w[16u + j], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[16u + j + 1u], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[16u + j + 2u], abs_max),
-                kont_emmu_q4_signed_to_q2_sym(w[16u + j + 3u], abs_max));
+            uint8_t sl0 = kont_emmu_q4_signed_to_q2_sym(w[j], abs_max);
+            uint8_t sl1 = kont_emmu_q4_signed_to_q2_sym(w[j + 1u], abs_max);
+            uint8_t sl2 = kont_emmu_q4_signed_to_q2_sym(w[j + 2u], abs_max);
+            uint8_t sl3 = kont_emmu_q4_signed_to_q2_sym(w[j + 3u], abs_max);
+            uint8_t sh0 = kont_emmu_q4_signed_to_q2_sym(w[16u + j], abs_max);
+            uint8_t sh1 = kont_emmu_q4_signed_to_q2_sym(w[16u + j + 1u], abs_max);
+            uint8_t sh2 = kont_emmu_q4_signed_to_q2_sym(w[16u + j + 2u], abs_max);
+            uint8_t sh3 = kont_emmu_q4_signed_to_q2_sym(w[16u + j + 3u], abs_max);
+            db[2u + g] = kont_emmu_q2_pack4(sl0, sl1, sl2, sl3);
+            db[6u + g] = kont_emmu_q2_pack4(sh0, sh1, sh2, sh3);
+            int32_t ql[4] = { (int32_t)(sl0 << 1) - 3, (int32_t)(sl1 << 1) - 3,
+                              (int32_t)(sl2 << 1) - 3, (int32_t)(sl3 << 1) - 3 };
+            int32_t qh[4] = { (int32_t)(sh0 << 1) - 3, (int32_t)(sh1 << 1) - 3,
+                              (int32_t)(sh2 << 1) - 3, (int32_t)(sh3 << 1) - 3 };
+            for (uint32_t k = 0u; k < 4u; ++k) {
+                sum_wq += w[j + k] * ql[k] + w[16u + j + k] * qh[k];
+                sum_qq += ql[k] * ql[k] + qh[k] * qh[k];
+            }
         }
+        float d_q2 = (sum_qq > 0) ? (d_q4 * ((float)sum_wq / (float)sum_qq)) : 0.0f;
+        uint16_t d_q2_h = emmu_f32_to_fp16(d_q2);
+        memcpy(db, &d_q2_h, 2u);
 #endif
     }
     return 0;

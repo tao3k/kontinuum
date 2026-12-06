@@ -336,10 +336,21 @@ int kont_emmu_gpu_vpt_collect_active_strata(const kont_emmu_gpu_vpt_t *vpt,
                                             void **out_metal_bufs,
                                             uint32_t cap_out,
                                             uint32_t *out_count) {
+    return kont_emmu_gpu_vpt_collect_strata_for_mask(vpt, UINT64_MAX,
+                                                     out_metal_bufs, cap_out, out_count);
+}
+
+int kont_emmu_gpu_vpt_collect_strata_for_mask(const kont_emmu_gpu_vpt_t *vpt,
+                                              uint64_t stratum_mask,
+                                              void **out_metal_bufs,
+                                              uint32_t cap_out,
+                                              uint32_t *out_count) {
     if (!vpt || !out_metal_bufs || !out_count) return -1;
     uint32_t n = 0u;
-    for (uint32_t s = 0u; s < vpt->cap_strata && n < cap_out; ++s) {
-        if (vpt->strata[s].active != 0u && vpt->strata[s].metal_buf_opaque != NULL) {
+    for (uint32_t s = 0u; s < vpt->cap_strata && s < 64u && n < cap_out; ++s) {
+        if (((stratum_mask >> s) & 1ULL) != 0ULL &&
+            vpt->strata[s].active != 0u &&
+            vpt->strata[s].metal_buf_opaque != NULL) {
             out_metal_bufs[n++] = vpt->strata[s].metal_buf_opaque;
         }
     }

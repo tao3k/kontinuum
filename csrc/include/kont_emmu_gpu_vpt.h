@@ -26,6 +26,17 @@ extern "C" {
 #define KONT_GPU_VPT_MIN_BANKS       2u
 #define KONT_GPU_VPT_MAX_BANKS       4u
 
+/* Open per-tensor on-chip GPU quantization dtype codes (`REQ-EMMU-30`):
+ *   0 = Q4_0      (18 B / 32 weights: 2B fp16 scale + 16B nibbles)
+ *   1 = Q2_0_EMMU (10 B / 32 weights: 2B fp16 abs_max + 8B Lloyd-Max 2-bit) */
+#define KONT_GPU_VPT_DTYPE_Q4_0      0u
+#define KONT_GPU_VPT_DTYPE_Q2_EMMU   1u
+#define KONT_GPU_VPT_PACK_DTYPES(g, u, d) \
+    (((uint32_t)(g) & 0xFFu) | (((uint32_t)(u) & 0xFFu) << 8) | (((uint32_t)(d) & 0xFFu) << 16))
+#define KONT_GPU_VPT_GATE_DTYPE(flags) ((uint32_t)(flags) & 0xFFu)
+#define KONT_GPU_VPT_UP_DTYPE(flags)   (((uint32_t)(flags) >> 8) & 0xFFu)
+#define KONT_GPU_VPT_DOWN_DTYPE(flags) (((uint32_t)(flags) >> 16) & 0xFFu)
+
 /* Cache-line aligned 64-byte GPU Expert Virtual Page Table Entry.
  * Exact binary layout matches Metal 3 MSL `struct kont_gpu_expert_pte_t`. */
 typedef struct __attribute__((aligned(64))) {
@@ -143,6 +154,47 @@ static inline int kont_gpu_vpt_index(uint32_t layer,
     return 1;
 }
 
+/* Open per-dtype block byte length (32 weights per block); 0 => unsupported/rejected. */
+static inline uint32_t kont_gpu_vpt_dtype_block_bytes(uint32_t dtype_code) {
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0) return 18u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU) return 10u;
+    return 0u;
+}
+
+/* Overflow-safe expected tensor byte length for `[rows, cols]` at `dtype_code`. */
+static inline int kont_gpu_vpt_dtype_tensor_bytes(uint32_t rows,
+                                                  uint32_t cols,
+                                                  uint32_t dtype_code,
+                                                  uint64_t *out_bytes) {
+    if (!out_bytes || rows == 0u || cols == 0u || (cols & 31u) != 0u) return 0;
+    uint32_t blk = kont_gpu_vpt_dtype_block_bytes(dtype_code);
+    if (blk == 0u) return 0;
+    uint64_t n_blocks = (uint64_t)rows * (uint64_t)(cols >> 5);
+    uint64_t max_blocks = (blk == 18u) ? (UINT64_MAX / 18ULL) : (UINT64_MAX / 10ULL);
+    if (n_blocks > max_blocks) return 0;
+    *out_bytes = n_blocks * (uint64_t)blk;
+    return 1;
+}
+
+/* Verify that a PTE's declared `(gate, up, down)` byte lengths cover the exact
+ * on-chip dtype strides for `(hidden_dim, ffn_dim)` without truncation. */
+static inline int kont_gpu_vpt_pte_dtype_covers(const kont_gpu_expert_pte_t *pte,
+                                                uint32_t hidden_dim,
+                                                uint32_t ffn_dim) {
+    if (!pte) return 0;
+    uint64_t need_g = 0ULL, need_u = 0ULL, need_d = 0ULL;
+    if (!kont_gpu_vpt_dtype_tensor_bytes(ffn_dim, hidden_dim,
+                                         KONT_GPU_VPT_GATE_DTYPE(pte->dtype_flags), &need_g)) return 0;
+    if (!kont_gpu_vpt_dtype_tensor_bytes(ffn_dim, hidden_dim,
+                                         KONT_GPU_VPT_UP_DTYPE(pte->dtype_flags), &need_u)) return 0;
+    if (!kont_gpu_vpt_dtype_tensor_bytes(hidden_dim, ffn_dim,
+                                         KONT_GPU_VPT_DOWN_DTYPE(pte->dtype_flags), &need_d)) return 0;
+    if ((uint64_t)pte->gate_bytes < need_g) return 0;
+    if ((uint64_t)pte->up_bytes   < need_u) return 0;
+    if ((uint64_t)pte->down_bytes < need_d) return 0;
+    return 1;
+}
+
 /* -------------------------------------------------------------------------
  * Plane-3 Actuator Lifecycle & Atomic Bank-Flip API
  * ------------------------------------------------------------------------- */
@@ -202,6 +254,15 @@ int kont_emmu_gpu_vpt_collect_active_strata(const kont_emmu_gpu_vpt_t *vpt,
                                             void **out_metal_bufs,
                                             uint32_t cap_out,
                                             uint32_t *out_count);
+
+/* Demand-driven wave-scoped stratum residency filter: collects ONLY active
+ * strata selected by `stratum_mask` so GPU encoders never declare unreferenced
+ * multi-model strata against hardware working-set ceilings (`24.96 GiB`). */
+int kont_emmu_gpu_vpt_collect_strata_for_mask(const kont_emmu_gpu_vpt_t *vpt,
+                                              uint64_t stratum_mask,
+                                              void **out_metal_bufs,
+                                              uint32_t cap_out,
+                                              uint32_t *out_count);
 
 int kont_emmu_gpu_vpt_get_stats(const kont_emmu_gpu_vpt_t *vpt,
                                 kont_gpu_vpt_stats_t *out_stats);

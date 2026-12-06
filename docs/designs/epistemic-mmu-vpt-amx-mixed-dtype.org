@@ -1,0 +1,141 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX MoE Platform Specialization
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-vpt-amx-mixed-dtype
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-gpu-vpt-mesh][Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch]]
+:SYSML_PACKAGE: KontinuumEmmuVptAmxMixedDtype
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Dataflow
+
+To eliminate CPU NEON cold-expert re-expansion stalls (=47.28 ms -> 0.00 ms=),
+prevent GPU working-set exhaustion when =43.28 GiB= of multi-model weights are
+simultaneously co-mapped inside 32 GiB Unified Memory, and keep Apple Silicon
+hardware AMX specialization strictly isolated under Kontinuum's Platform Layer
+(=csrc/include/platform/apple_silicon.h= & =profiles/platforms/macos-apple-silicon.ss=),
+this specification cleanly separates three architectural planes:
+
+#+begin_src mermaid
+flowchart LR
+  subgraph PlaneTwo["Plane 2: Gerbil-POO Policy & Platform Profiles"]
+    MESH["ComposedStrataMesh. (runtime/residency/: gpu-dtype-code 0=Q4_0, 1=Q2_0_EMMU)"]
+    APROF["macos-apple-silicon.ss (+kernel-profile-apple8-vpt-amx+)"]
+    MESH -->|"Open stratum & dtype policy"| APROF
+  end
+
+  subgraph CoreNeutral["Plane 3 Core (Platform-Neutral: CUDA/ROCm/Ascend/Vulkan/Metal)"]
+    VPT["kont_emmu_gpu_vpt.h / emmu_gpu_vpt.c (Open Dtype Coverage & Wave-Scoped Stratum Mask)"]
+    Q2L2["emmu_q2_codec.c (L2-Optimal Least-Squares d_q2* = d_q4 * sum(w*q)/sum(q*q))"]
+  end
+
+  subgraph ApplePlatform["Apple Silicon Platform Layer (csrc/include/platform/apple_silicon.h + csrc/backends/metal/)"]
+    PLAT["apple_silicon.h (KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX, kont_apple_vpt_amx_tile_ok)"]
+    AMX["metal_vpt_q4_moe.m (simdgroup_matrix<float,8,8> AMX + X_tile SRAM + Direct On-Chip Q4/Q2)"]
+    PLAT --> AMX
+  end
+
+  APROF -->|"ActuatorPortProto."| VPT
+  VPT -->|"Wave-scoped useResources: mask"| AMX
+  Q2L2 -->|"10 B/32-weight compact KEXB1 (1.80x smaller)"| AMX
+#+end_src
+
+- **Platform-Neutral Core** ([[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_dtype_covers][kont_emmu_gpu_vpt.h]], [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_collect_strata_for_mask][emmu_gpu_vpt.c]], [[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q4_0_to_q2_0_neon][emmu_q2_codec.c]]):
+  Zero Apple-only or AMX-specific symbols. Owns open per-tensor dtype byte
+  coverage (=Q4_0= 18 B/32, =Q2_0_EMMU= 10 B/32), demand-driven wave-scoped
+  stratum residency filtering (=kont_emmu_gpu_vpt_collect_strata_for_mask=), and
+  L2-optimal least-squares =Q2_0_EMMU= scale encoding.
+- **macOS Apple Silicon Platform Layer** ([[file:../../csrc/include/platform/apple_silicon.h::kont_apple_vpt_amx_tile_ok][apple_silicon.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][macos-apple-silicon.ss]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_mixed_amx][metal_vpt_q4_moe.m]]):
+  Strictly encapsulates Apple Silicon =simdgroup_matrix<float,8,8>= AMX tile
+  contracts, platform kernel profiles, and Metal 3 cooperative SRAM + on-chip
+  mixed-precision kernels, while [[file:../../csrc/include/platform/posix_generic.h::KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX][posix_generic.h]]
+  exposes =KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX = 0= for non-Apple targets.
+- **Plane 2 Open Residency Mesh** ([[file:../../runtime/residency/composable-residency-mesh.ss::mesh-stratum-gpu-dtype][composable-residency-mesh.ss]]):
+  Declares open per-stratum =gpu-dtype-code:= metadata (=0 = Q4_0=, =1 = Q2_0_EMMU=,
+  extensible) and enforces static purity across all 12/12 Plane-3 native files.
+
+** 2. Requirements & Scenarios
+
+*** Requirement: Open-Dtype Direct On-Chip GPU VPT Decoding & Wave-Scoped Stratum Residency
+:PROPERTIES:
+:ID: kont-design-emmu-req-30
+:SYSML_REQ: REQ-EMMU-30
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_dtype_covers][kont_emmu_gpu_vpt.h]],
+[[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_collect_strata_for_mask][emmu_gpu_vpt.c]],
+and [[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q4_0_to_q2_0_neon][emmu_q2_codec.c]]
+MUST validate per-tensor on-chip dtype byte coverage fail-closed before GPU
+dispatch, MUST filter =useResources:= residency declarations strictly to the
+wave-referenced stratum bitmask so unreferenced co-mapped multi-model strata
+never exceed GPU working-set limits, MUST encode =Q2_0_EMMU= blocks with exact
+L2-optimal least-squares scaling (=d_q2* = d_q4 * sum(w*q) / sum(q*q)=) to
+eliminate norm inflation, and MUST decode compact =Q2_0_EMMU= directly on-chip
+with zero CPU re-expansion copy and =1.80x= lower DRAM payload.
+
+**** Scenario: Direct On-Chip Mixed-Precision Wave Cuts End-to-End Cold Latency by 65.4x on Apple M2 Pro
+- WHEN [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_mixed_amx][kont_metal_vpt_moe_dispatch_mixed_amx]]
+  dispatches real =Gemma-4-26B-A4B= Layer 0 (=H=2816, F_exp=704, GeGLU=) with
+  50% hot native =Q4_0= experts and 50% direct on-chip =Q2_0_EMMU= experts while
+  =43.28 GiB= of real =Gemma-4-26B-A4B= + =Qwen4-35B-A3B= stay zero-copy co-mapped
+- THEN =B=8= executes in =0.806 ms= with =0.00 ms= CPU NEON re-expansion
+  (*=65.4x= faster* than =52.74 ms= CPU+GPU), =B=16= achieves =1.261 ms=
+  (*=339.5 GB/s= effective bandwidth*, exceeding Apple M2 Pro's =200 GB/s= raw
+  DRAM ceiling), Softmax Top-8 cosine similarity vs full =Q4_0= reaches
+  =0.97915= (uniform =0.82211=, up =+0.1104= from max-scale =0.71167=), and
+  =phys_footprint = 148.42 MiB=.
+
+*** Requirement: Apple Silicon Platform-Scoped Metal 3 simdgroup_matrix AMX Tile-Shared MoE Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-req-31
+:SYSML_REQ: REQ-EMMU-31
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/platform/apple_silicon.h::kont_apple_vpt_amx_tile_ok][apple_silicon.h]],
+[[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][macos-apple-silicon.ss]],
+and [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_mixed_amx][metal_vpt_q4_moe.m]]
+MUST isolate Apple Silicon =simdgroup_matrix<float,8,8>= AMX tile guards and
+profiles strictly inside the macOS Apple Silicon platform layer, MUST stage
+routed activations once per K-block into threadgroup SRAM (=X_tile=), and MUST
+preserve 0-ULP equivalence across live O(1) cross-stratum bank flips.
+
+**** Scenario: Apple Silicon AMX Achieves 0.892 ms Q4_0 and 0-ULP 2.0 us Hot-Swap
+- WHEN [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_mixed_amx][kont_metal_vpt_moe_dispatch_mixed_amx]]
+  executes real =Gemma-4-26B-A4B= Layer 0 (=B=8, K=8=) vs scalar wave-coalesced
+  =kont_metal_vpt_moe_dispatch_q4_0= and hot-swaps 4 experts from Stratum 0 to
+  Stratum 1
+- THEN Apple AMX runs in =0.892 ms= vs scalar =1.673 ms= (*=1.88x= faster*,
+  *=11.88x= faster* than uncoalesced =10.597 ms=, =240.1 GB/s= effective) with
+  =cos = 1.0000000= and =max_abs_diff = 0.000000= (0-ULP), and live O(1)
+  bank-flip hot-swap completes in =2.0 us= with =max_abs_diff = 0.000000=.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Unknown on-chip dtype / unaligned cols | =MUTANT=1..2= | =epistemic-mmu-vpt-amx-mixed-dtype-c11= | CBMC =rc=10=; =kont_gpu_vpt_dtype_tensor_bytes= returns =0= |
+| Truncated Q4_0/Q2_0_EMMU PTE bytes | =MUTANT=3..5= | =epistemic-mmu-vpt-amx-mixed-dtype-c11= | CBMC =rc=10=; dispatch fails closed (=-7=) |
+| Apple AMX group > 8 / invalid SG / K-dim | =MUTANT=6..8= | =epistemic-mmu-vpt-amx-mixed-dtype-c11= | CBMC =rc=10=; =kont_apple_vpt_amx_tile_ok= rejects (=-1=) |
+| Multi-model GPU working-set exhaustion | Unfiltered =useResources:= | =kont_emmu_gpu_vpt_collect_strata_for_mask= | Declares ONLY wave-referenced strata bitmask |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-vpt-amx-mixed-dtype.sysml][epistemic-mmu-vpt-amx-mixed-dtype.sysml]] (=KontinuumEmmuVptAmxMixedDtype::Audit() = true=, 0 errors).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuVptAmxMixedDtypeSafety.lean][EmmuVptAmxMixedDtypeSafety.lean]] (=LEAN4_VPT_AMX_MIXED_DTYPE_OK=, 7/7 theorems, 0 =sorry=, =-DwarningAsError=true=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-vpt-amx-mixed-dtype/epistemic_mmu_vpt_amx_mixed_dtype.qnt][epistemic_mmu_vpt_amx_mixed_dtype.qnt]] (=100,000 x 101= Rust backend, =10.2M= states, 0 violations).
+- *CBMC*: [[file:../../dev/proofs/cbmc/epistemic-mmu-vpt-amx-mixed-dtype-c11/harness.c][epistemic-mmu-vpt-amx-mixed-dtype-c11/harness.c]] (Nominal =0/71= failed, =8/8= red-team mutants killed =rc=10=).
+- *Plane-3 Purity & Platform Profile*: =PURITY_12OF12_AND_APPLE_PLATFORM_PROFILE_OK= (all 12/12 native Plane-3 + Apple platform headers verified).

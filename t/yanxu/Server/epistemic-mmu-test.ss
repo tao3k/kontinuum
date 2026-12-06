@@ -753,8 +753,11 @@
             "csrc/core/emmu_ephemeral_arena.c"
             "csrc/include/kont_emmu_gpu_vpt.h"
             "csrc/core/emmu_gpu_vpt.c"
+            "csrc/include/platform/apple_silicon.h"
             "csrc/include/kont_metal_vpt_moe.h"
             "csrc/backends/metal/metal_vpt_q4_moe.m"))
+        (check (mesh-stratum-gpu-dtype m4 +stratum-native-zero-copy+) => 0)
+        (check (mesh-stratum-gpu-dtype m4 +stratum-compact-q2+) => 1)
         ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages
         (let* ((called 0)
                (staged-vpt 0)

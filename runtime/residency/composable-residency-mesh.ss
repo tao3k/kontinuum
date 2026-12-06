@@ -36,6 +36,7 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
+        mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
         make-composable-residency-driver
@@ -58,6 +59,7 @@
   (.o (:: @ [])
       name: 'unnamed-stratum
       stratum-id: 0
+      gpu-dtype-code: 0 ;; Open on-chip GPU dtype (`0 = Q4_0`, `1 = Q2_0_EMMU`, extensible)
       bits-per-weight-x100: 450
       zero-copy-direct?: #t
       min-hit-ratio-bps: 0
@@ -78,8 +80,9 @@
 (.def (CompactQ2Stratum. @ StratumSpecProto.)
   name: 'compact-q2-emmu
   stratum-id: +stratum-compact-q2+
+  gpu-dtype-code: 1 ;; Direct on-chip Q2_0_EMMU decode (1.80x smaller, 0 CPU copy)
   bits-per-weight-x100: 250
-  zero-copy-direct?: #f
+  zero-copy-direct?: #t
   min-hit-ratio-bps: 0
   c4-evict-priority: 40
   .admits?:
@@ -133,6 +136,16 @@
 
 (def (mesh-classify-expert mesh hit-ratio-bps is-pinned-hot?)
   (.call mesh .classify-expert hit-ratio-bps is-pinned-hot?))
+
+;; Resolve open on-chip GPU quantization dtype code declared by a stratum
+;; (`0 = Q4_0`, `1 = Q2_0_EMMU`, extensible for future Plane-2 strata).
+(def (mesh-stratum-gpu-dtype mesh target-stratum-id)
+  (let lp ((ss (.@ mesh strata)))
+    (cond
+      ((null? ss) 0)
+      ((= (.@ (car ss) stratum-id) target-stratum-id)
+       (.@ (car ss) gpu-dtype-code))
+      (else (lp (cdr ss))))))
 
 ;;; =========================================================================
 ;;; 2. Fail-Closed Plane-2 <-> Plane-3 Boundary Contract (`REQ-EMMU-25`)

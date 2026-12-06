@@ -22,7 +22,28 @@
 #define KONT_PLATFORM_IS_APPLE_SILICON      1
 #define KONT_PLATFORM_HAS_ASYMMETRIC_CORES  1
 #define KONT_PLATFORM_HAS_MACH_QOS          1
-#define KONT_PLATFORM_HAS_UNIFIED_MEMORY    1
+#define KONT_PLATFORM_HAS_UNIFIED_MEMORY       1
+#define KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX  1
+
+/* Apple Silicon Metal 3 `simdgroup_matrix<float, 8, 8>` AMX tile contract (`REQ-EMMU-31`):
+ * Strictly scoped to macOS Apple Silicon (`csrc/include/platform/apple_silicon.h`
+ * & `profiles/platforms/macos-apple-silicon.ss`), keeping core VPT headers 100%
+ * platform-neutral for CUDA / ROCm / Ascend / Vulkan / CPU backends. */
+#define KONT_APPLE_AMX_TILE_M                  8u
+#define KONT_APPLE_AMX_TILE_N_PER_SG           8u
+#define KONT_APPLE_AMX_TILE_K                  32u
+#define KONT_APPLE_AMX_MAX_SG_PER_TG           4u
+
+static inline int kont_apple_vpt_amx_tile_ok(uint32_t group_tokens,
+                                             uint32_t hidden_dim,
+                                             uint32_t ffn_dim,
+                                             uint32_t simdgroups_per_tg) {
+    if (group_tokens == 0u || group_tokens > KONT_APPLE_AMX_TILE_M) return 0;
+    if (simdgroups_per_tg == 0u || simdgroups_per_tg > KONT_APPLE_AMX_MAX_SG_PER_TG) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_AMX_TILE_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_TILE_K - 1u)) != 0u) return 0;
+    return 1;
+}
 
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
