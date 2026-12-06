@@ -83,7 +83,11 @@ typedef enum {
     KONT_PLAN_OP_QSA_SPARSE_ATTN        = 28, /* QSA sparse GQA attention + sigmoid gate + o_proj */
     KONT_PLAN_OP_GDN_MOE_SUPER_RUN      = 29, /* param0: consecutive GDN+MoE layer run length */
     KONT_PLAN_OP_QSA_POST_MOE_FUSED     = 30, /* Fused QSA sparse_attn + o_proj + HC post + MoE + HC post */
-    KONT_PLAN_OP_COUNT                  = 31
+    /* IDWR (Inline Decision-Wave Router, REQ-IDWR-1): unpositioned option-set
+     * bidirectional interactor + shared permutation-equivariant decision head
+     * (0 B persistent KV, <= 128 B off-heap result writeback). */
+    KONT_PLAN_OP_SET_INTERACT_DECIDE    = 31,
+    KONT_PLAN_OP_COUNT                  = 32
 } kont_plan_opcode_t;
 
 /* Per-instruction custody & fusion flags (bitmask in `kont_plan_op_t.flags`). */

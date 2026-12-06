@@ -1,0 +1,280 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Single-Backbone IDWR (Inline Decision-Wave Router) Pure C11 Reference Kernel
+ * & Thermodynamic Silicon-Aware Wave Router (`csrc/core/idwr_router.c`).
+ *
+ * Implements `REQ-IDWR-1..5`:
+ *   1. `kont_idwr_set_interact_decide_f32`: unpositioned bidirectional
+ *      option-set self-attention + residual + shared scalar decision head +
+ *      exact stable Softmax & normalized entropy concentration (`confidence`).
+ *      Strict permutation equivariance across any sigma in S_K, `0 B`
+ *      persistent KV, exact `96 B <= 128 B` result writeback.
+ *   2. `kont_idwr_route_wave`: fuses semantic log-probabilities with live
+ *      physical page-fault cost and Weaver burn budget, enforces `opt_0`
+ *      Null-Option Collapse escape, dual-threshold hysteresis + SRFI-226
+ *      clause lock, and emits/replays exact `8 B` `Audit0ULP` witness frames.
+ */
+
+#include "kont_idwr.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define KONT_IDWR_STACK_MAX_DIM 256u
+
+static float idwr_dot_f32(const float *a, const float *b, uint32_t n) {
+    double acc = 0.0;
+    for (uint32_t i = 0u; i < n; ++i) {
+        acc += (double)a[i] * (double)b[i];
+    }
+    return (float)acc;
+}
+
+/* Linear projection y[d] = sum_j W[d * dim + j] * x[j] (row-major [dim, dim]). */
+static void idwr_matvec_f32(const float *w, const float *x, float *y, uint32_t dim) {
+    for (uint32_t r = 0u; r < dim; ++r) {
+        y[r] = idwr_dot_f32(w + (size_t)r * (size_t)dim, x, dim);
+    }
+}
+
+int32_t kont_idwr_set_interact_decide_f32(const float *opt_h,
+                                          const float *wq,
+                                          const float *wk,
+                                          const float *wv,
+                                          const float *head_w,
+                                          float head_b,
+                                          uint32_t num_options,
+                                          uint32_t dim,
+                                          kont_idwr_result_t *out_res) {
+    if (opt_h == NULL || wq == NULL || wk == NULL || wv == NULL ||
+        head_w == NULL || out_res == NULL || dim == 0u) {
+        return 0;
+    }
+    if (!kont_idwr_primitive_admitted(num_options, 0u, (uint32_t)sizeof(kont_idwr_result_t))) {
+        return 0;
+    }
+    memset(out_res, 0, sizeof(*out_res));
+
+    /* Transient scratchpad freed before return (`0 B` persistent KV, REQ-IDWR-1). */
+    size_t kd = (size_t)num_options * (size_t)dim;
+    float stack_q[KONT_IDWR_MAX_OPTIONS * KONT_IDWR_STACK_MAX_DIM];
+    float stack_k[KONT_IDWR_MAX_OPTIONS * KONT_IDWR_STACK_MAX_DIM];
+    float stack_v[KONT_IDWR_MAX_OPTIONS * KONT_IDWR_STACK_MAX_DIM];
+    float stack_ctx[KONT_IDWR_STACK_MAX_DIM];
+    float *q_buf = stack_q;
+    float *k_buf = stack_k;
+    float *v_buf = stack_v;
+    float *ctx_buf = stack_ctx;
+    int heap_alloc = 0;
+
+    if (dim > KONT_IDWR_STACK_MAX_DIM) {
+        q_buf   = (float *)malloc(kd * sizeof(float));
+        k_buf   = (float *)malloc(kd * sizeof(float));
+        v_buf   = (float *)malloc(kd * sizeof(float));
+        ctx_buf = (float *)malloc((size_t)dim * sizeof(float));
+        if (q_buf == NULL || k_buf == NULL || v_buf == NULL || ctx_buf == NULL) {
+            free(q_buf); free(k_buf); free(v_buf); free(ctx_buf);
+            return 0;
+        }
+        heap_alloc = 1;
+    }
+
+    /* 1. Project each option independently (zero positional embedding -> S_K equivariant). */
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        const float *hi = opt_h + (size_t)i * (size_t)dim;
+        idwr_matvec_f32(wq, hi, q_buf + (size_t)i * (size_t)dim, dim);
+        idwr_matvec_f32(wk, hi, k_buf + (size_t)i * (size_t)dim, dim);
+        idwr_matvec_f32(wv, hi, v_buf + (size_t)i * (size_t)dim, dim);
+    }
+
+    /* 2. Unpositioned bidirectional option-set attention + residual + shared scalar head.
+     *    Because attention weights sum over all j in [0..K-1] symmetrically, any
+     *    permutation of input rows yields the exact same permuted logits (up to FP64
+     *    associative rounding; accumulate in double for permutation stability). */
+    double inv_sqrt_d = 1.0 / sqrt((double)dim);
+    double logits[KONT_IDWR_MAX_OPTIONS];
+    double max_logit = -1e300;
+
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        const float *qi = q_buf + (size_t)i * (size_t)dim;
+        double scores[KONT_IDWR_MAX_OPTIONS];
+        double smax = -1e300;
+        for (uint32_t j = 0u; j < num_options; ++j) {
+            const float *kj = k_buf + (size_t)j * (size_t)dim;
+            double dot = 0.0;
+            for (uint32_t d = 0u; d < dim; ++d) {
+                dot += (double)qi[d] * (double)kj[d];
+            }
+            scores[j] = dot * inv_sqrt_d;
+            if (scores[j] > smax) {
+                smax = scores[j];
+            }
+        }
+        double denom = 0.0;
+        double attn[KONT_IDWR_MAX_OPTIONS];
+        for (uint32_t j = 0u; j < num_options; ++j) {
+            attn[j] = exp(scores[j] - smax);
+            denom += attn[j];
+        }
+        double inv_denom = (denom > 0.0) ? (1.0 / denom) : (1.0 / (double)num_options);
+        for (uint32_t j = 0u; j < num_options; ++j) {
+            attn[j] *= inv_denom;
+        }
+
+        /* Weighted sum of V_j + residual opt_h[i] -> shared scalar head projection. */
+        const float *hi = opt_h + (size_t)i * (size_t)dim;
+        for (uint32_t d = 0u; d < dim; ++d) {
+            double s = (double)hi[d];
+            for (uint32_t j = 0u; j < num_options; ++j) {
+                s += attn[j] * (double)v_buf[(size_t)j * (size_t)dim + (size_t)d];
+            }
+            ctx_buf[d] = (float)s;
+        }
+        double z = (double)head_b;
+        for (uint32_t d = 0u; d < dim; ++d) {
+            z += (double)head_w[d] * (double)ctx_buf[d];
+        }
+        logits[i] = z;
+        if (z > max_logit) {
+            max_logit = z;
+        }
+    }
+
+    /* 3. Stable Softmax + normalized entropy concentration `confidence in [0, 1]`. */
+    double sum_exp = 0.0;
+    double p64[KONT_IDWR_MAX_OPTIONS];
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        p64[i] = exp(logits[i] - max_logit);
+        sum_exp += p64[i];
+    }
+    double inv_sum = (sum_exp > 0.0) ? (1.0 / sum_exp) : (1.0 / (double)num_options);
+    double entropy = 0.0;
+    uint32_t best = 0u;
+    double best_p = -1.0;
+
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        double p = p64[i] * inv_sum;
+        out_res->probs[i] = (float)p;
+        if (p > 1e-12) {
+            entropy -= p * log(p);
+        }
+        if (p > best_p) {
+            best_p = p;
+            best = i;
+        }
+    }
+
+    double max_ent = log((double)num_options);
+    double conf = (max_ent > 0.0) ? (1.0 - entropy / max_ent) : 1.0;
+    if (conf < 0.0) conf = 0.0;
+    if (conf > 1.0) conf = 1.0;
+
+    out_res->confidence  = (float)conf;
+    out_res->chosen_slot = best;
+    out_res->num_options = num_options;
+    out_res->flags       = KONT_IDWR_FLAG_AUDIT_0ULP;
+
+    if (heap_alloc) {
+        free(q_buf); free(k_buf); free(v_buf); free(ctx_buf);
+    }
+    return 1;
+}
+
+int32_t kont_idwr_route_wave(const kont_idwr_result_t *res,
+                             const float *fault_costs,
+                             const float *burn_costs,
+                             const uint8_t *action_profiles,
+                             float lambda_fault,
+                             float lambda_burn,
+                             uint32_t tau_escape_milli,
+                             uint32_t tau_up_milli,
+                             uint32_t tau_down_milli,
+                             uint32_t clause_open,
+                             uint32_t cur_profile,
+                             uint32_t range_offset,
+                             uint32_t audit_0ulp,
+                             uint32_t replay_mode,
+                             uint64_t recorded_witness_u64,
+                             uint32_t *out_chosen_action,
+                             uint32_t *out_next_profile,
+                             uint64_t *out_witness_u64) {
+    if (res == NULL || action_profiles == NULL ||
+        out_chosen_action == NULL || out_next_profile == NULL || out_witness_u64 == NULL) {
+        return 0;
+    }
+    uint32_t k = res->num_options;
+    if (!kont_idwr_primitive_admitted(k, 0u, (uint32_t)sizeof(kont_idwr_result_t))) {
+        return 0;
+    }
+    if (tau_up_milli <= tau_down_milli) {
+        return 0;
+    }
+
+    /* 1. Compute thermodynamic silicon-aware utility argmax across [0..K-1]. */
+    uint32_t best_a = 0u;
+    double best_u = -1e300;
+    for (uint32_t i = 0u; i < k; ++i) {
+        double p = (double)res->probs[i];
+        double lp = log(p + 1e-7);
+        double fc = (fault_costs != NULL) ? (double)fault_costs[i] : 0.0;
+        double bc = (burn_costs  != NULL) ? (double)burn_costs[i]  : 0.0;
+        double u = lp - (double)lambda_fault * fc - (double)lambda_burn * bc;
+        if (u > best_u) {
+            best_u = u;
+            best_a = i;
+        }
+    }
+
+    double cf = (double)res->confidence;
+    if (cf < 0.0) cf = 0.0;
+    if (cf > 1.0) cf = 1.0;
+    uint32_t conf_milli = (uint32_t)(cf * 1000.0 + 0.5);
+    uint8_t  conf_u8    = (uint8_t)(cf * 255.0 + 0.5);
+
+    /* 2. Null-Option Collapse guard (REQ-IDWR-2) + Hysteresis & Clause Lock (REQ-IDWR-3). */
+    uint32_t live_profile = cur_profile;
+    uint8_t  trig         = KONT_IDWR_TRIG_NONE;
+    uint8_t  wflags       = (audit_0ulp != 0u) ? (uint8_t)KONT_IDWR_FLAG_AUDIT_0ULP : 0u;
+
+    if (kont_idwr_must_escape(1u, best_a, conf_milli, tau_escape_milli)) {
+        live_profile = KONT_IDWR_PROFILE_BASE_35B;
+        trig = (best_a == 0u) ? KONT_IDWR_TRIG_OPT0_ESCAPE : KONT_IDWR_TRIG_LOW_CONFIDENCE;
+        wflags |= (uint8_t)KONT_IDWR_FLAG_ESCAPED_ABDUCTIVE;
+    } else {
+        uint32_t want = (uint32_t)action_profiles[best_a];
+        if (kont_idwr_hysteresis_admitted(tau_up_milli, tau_down_milli,
+                                          conf_milli, clause_open, cur_profile, want)) {
+            live_profile = want;
+            if (want != cur_profile) {
+                trig = KONT_IDWR_TRIG_UTILITY_SHIFT;
+            }
+        } else {
+            live_profile = cur_profile;
+            trig = KONT_IDWR_TRIG_HYSTERESIS_HOLD;
+            if (clause_open != 0u) {
+                wflags |= (uint8_t)KONT_IDWR_FLAG_CLAUSE_LOCKED;
+            }
+        }
+    }
+
+    /* 3. `Audit0ULP` deterministic replay override (REQ-IDWR-4). */
+    kont_idwr_witness_frame_t rec = kont_idwr_witness_unpack_u64(recorded_witness_u64);
+    uint32_t eff_profile = kont_idwr_select_effective_profile(
+        audit_0ulp, replay_mode, live_profile, (uint32_t)rec.profile_slot);
+    if (audit_0ulp != 0u && replay_mode != 0u) {
+        wflags |= (uint8_t)KONT_IDWR_FLAG_REPLAY_WITNESS;
+    }
+
+    kont_idwr_witness_frame_t wf;
+    wf.range_offset  = range_offset;
+    wf.profile_slot  = (uint8_t)(eff_profile & 0xFFu);
+    wf.confidence_u8 = conf_u8;
+    wf.trigger_tag   = trig;
+    wf.flags         = wflags;
+
+    *out_chosen_action = best_a;
+    *out_next_profile  = eff_profile;
+    *out_witness_u64   = kont_idwr_witness_pack_u64(wf);
+    return 1;
+}

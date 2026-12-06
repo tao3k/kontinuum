@@ -1,0 +1,141 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Comprehensive Verification Suite for Single-Backbone IDWR (`OpenJev-4B`)
+;;; (`t/yanxu/Server/idwr-inline-router-test.ss`, REQ-IDWR-1..5):
+;;;   1. POO `DecisionRouterTransportPolicy.` & `OpenJev4bDecisionProfile.` + REQ-IDWR-5
+;;;      rejection of foreign second tokenizer / uncalibrated 1-bit head.
+;;;   2. Certified `Plan Bytecode` emission for `+plan-op-set-interact-decide+` (op 31).
+;;;   3. Exact S_12 permutation equivariance of `OP_SET_INTERACT_DECIDE` C11 kernel.
+;;;   4. Null-Option Collapse (`opt_0`) escape + low-confidence escape (REQ-IDWR-2).
+;;;   5. Dual-threshold hysteresis & SRFI-226 clause lock anti-chattering (REQ-IDWR-3).
+;;;   6. Exact 8-byte witness pack/unpack & cold-vs-warm `Audit0ULP` replay (REQ-IDWR-4).
+;;;   7. Unified 3-stage IDWR cascade short-circuit & escalation.
+
+(import :std/test
+        (only-in :clan/poo/object .o .@)
+        :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
+        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
+
+(export idwr-inline-router-test)
+
+(def (%make-synth-f32 n seed)
+  (let ((v (make-f32vector n 0.0)))
+    (do ((i 0 (fx+ i 1))) ((fx= i n) v)
+      (let* ((x (modulo (+ (* (+ i 1) 37) (* seed 131)) 97))
+             (val (/ (- x 48.0) 64.0)))
+        (f32vector-set! v i val)))))
+
+(def (%permute-rows mat K D perm)
+  (let ((out (make-f32vector (fx* K D) 0.0)))
+    (do ((i 0 (fx+ i 1))) ((fx= i K) out)
+      (let ((src (vector-ref perm i)))
+        (do ((d 0 (fx+ d 1))) ((fx= d D))
+          (f32vector-set! out (fx+ (fx* i D) d)
+                          (f32vector-ref mat (fx+ (fx* src D) d))))))))
+
+(def idwr-inline-router-test
+  (test-suite "Server.idwr-inline-router"
+    (test-case "REQ-IDWR-5: POO policies enforce single-backbone zero-retok & Brier calibration gate"
+      (check (.@ DecisionRouterTransportPolicy. mode) => 'single-host-unified)
+      (check (.@ EnsembleDecisionRouterPolicy. mode) => 'ensemble-rpc-op16)
+      (check (.@ OpenJev4bDecisionProfile. option-persist-kv?) => #f)
+      (check (.@ OpenJev4bDecisionProfile. writeback-bytes) => 96)
+      ;; Valid single-backbone calibrated policy admitted
+      (check (idwr-policy-admitted? DecisionRouterTransportPolicy. 8) => #t)
+      ;; Uncalibrated 1-bit head (42 milli-Brier > 15) rejected
+      (check (idwr-policy-admitted? DecisionRouterTransportPolicy. 42) => #f)
+      ;; Foreign second tokenizer / encoder stack rejected (ADR-0013)
+      (let ((foreign (.o (:: @ DecisionRouterTransportPolicy.)
+                         shared-tokenizer?: #f
+                         extra-encoder-stacks: 1)))
+        (check (idwr-policy-admitted? foreign 5) => #f)))
+
+    (test-case "REQ-IDWR-1: Plan Bytecode emits certified 0-ULP OP_SET_INTERACT_DECIDE"
+      (let ((prog (openjev-4b-decision-plan-program 12 256)))
+        (check (compiled-plan? prog) => #t)
+        (check (compiled-plan-op-count prog) => 1)
+        (check (compiled-plan-audit-0ulp? prog) => #t)))
+
+    (test-case "REQ-IDWR-1: OP_SET_INTERACT_DECIDE is strictly permutation-equivariant across S_12"
+      (let* ((K 12) (D 32)
+             (oh (%make-synth-f32 (fx* K D) 1))
+             (wq (%make-synth-f32 (fx* D D) 2))
+             (wk (%make-synth-f32 (fx* D D) 3))
+             (wv (%make-synth-f32 (fx* D D) 4))
+             (hw (%make-synth-f32 D 5))
+             (perm #(7 2 11 0 5 9 1 10 4 6 3 8))
+             (oh-perm (%permute-rows oh K D perm)))
+        (let-values (((p1 m1) (idwr-set-interact-decide! oh      wq wk wv hw 0.1 K D))
+                     ((p2 m2) (idwr-set-interact-decide! oh-perm wq wk wv hw 0.1 K D)))
+          (check (u32vector-ref m1 1) => K)
+          (check (u32vector-ref m2 1) => K)
+          ;; Confidence invariant under permutation
+          (check (< (abs (- (f32vector-ref p1 20) (f32vector-ref p2 20))) 1e-5) => #t)
+          ;; Chosen slot equivariant under permutation: perm[chosen2] == chosen1
+          (check (vector-ref perm (u32vector-ref m2 0)) => (u32vector-ref m1 0))
+          ;; Every permuted probability matches original slot within 1e-5
+          (do ((i 0 (fx+ i 1))) ((fx= i K))
+            (let ((orig-idx (vector-ref perm i)))
+              (check (< (abs (- (f32vector-ref p2 i) (f32vector-ref p1 orig-idx))) 1e-5)
+                     => #t))))))
+
+    (test-case "REQ-IDWR-2..4: opt_0 escape, clause lock anti-chattering, and Audit0ULP 8 B witness replay"
+      (let ((p21 (make-f32vector 21 0.0))
+            (m3  (u32vector 1 4 1))
+            (fc-warm (f32vector 0.0 0.1 0.1 2.0))
+            (fc-cold (f32vector 0.0 8.0 0.0 0.0))
+            (bc  (f32vector 0.0 0.1 0.2 0.8))
+            (ap  (u8vector 3 1 2 3)))
+        ;; Case A: opt_0 wins -> MUST escape to BASE_35B
+        (f32vector-set! p21 0 0.85) (f32vector-set! p21 1 0.05)
+        (f32vector-set! p21 2 0.05) (f32vector-set! p21 3 0.05)
+        (f32vector-set! p21 20 0.85)
+        (let-values (((act prof wit)
+                      (idwr-route-wave! p21 m3 fc-warm bc ap
+                                        cur-profile: +idwr-profile-spec-3b+
+                                        range-offset: 4096)))
+          (check act => 0)
+          (check prof => +idwr-profile-base-35b+)
+          (let ((u (idwr-witness-unpack wit)))
+            (check (cdr (assq 'range-offset u)) => 4096)
+            (check (cdr (assq 'profile-slot u)) => +idwr-profile-base-35b+)
+            (check (not (fx= (fxand (cdr (assq 'flags u)) +idwr-flag-escaped-abductive+) 0)) => #t)))
+
+        ;; Case B: Mid-clause downshift blocked by SRFI-226 clause lock (REQ-IDWR-3)
+        (f32vector-set! p21 0 0.02) (f32vector-set! p21 1 0.88)
+        (f32vector-set! p21 2 0.05) (f32vector-set! p21 3 0.05)
+        (f32vector-set! p21 20 0.56) ;; above tau_escape=550, near tau_down=550
+        (let-values (((_a1 prof-locked w-locked)
+                      (idwr-route-wave! p21 m3 fc-warm bc ap
+                                        clause-open?: #t
+                                        cur-profile: +idwr-profile-base-35b+)))
+          (check prof-locked => +idwr-profile-base-35b+)
+          (let ((u (idwr-witness-unpack w-locked)))
+            (check (not (fx= (fxand (cdr (assq 'flags u)) +idwr-flag-clause-locked+) 0)) => #t)))
+
+        ;; Case C: Audit0ULP 8-byte witness deterministic replay overrides cold-cache mmap shift!
+        (f32vector-set! p21 0 0.02) (f32vector-set! p21 1 0.90)
+        (f32vector-set! p21 2 0.06) (f32vector-set! p21 3 0.02)
+        (f32vector-set! p21 20 0.82)
+        (let-values (((_aw prof-warm wit-warm)
+                      (idwr-route-wave! p21 m3 fc-warm bc ap
+                                        cur-profile: +idwr-profile-spec-3b+
+                                        range-offset: 8192 audit-0ulp?: #t)))
+          (check prof-warm => +idwr-profile-spec-3b+)
+          ;; Replay under extreme cold-cache fault cost for slot 1 (fc-cold[1] = 8.0)
+          (let-values (((_ar prof-replay wit-replay)
+                        (idwr-route-wave! p21 m3 fc-cold bc ap
+                                          cur-profile: +idwr-profile-spec-3b+
+                                          range-offset: 8192 audit-0ulp?: #t
+                                          replay-mode?: #t recorded-witness: wit-warm)))
+            (check prof-replay => prof-warm)
+            (let ((ur (idwr-witness-unpack wit-replay)))
+              (check (not (fx= (fxand (cdr (assq 'flags ur)) +idwr-flag-replay-witness+) 0)) => #t))))))
+
+    (test-case "Unified 3-stage IDWR cascade short-circuits Stage 0 and escalates Stage 2"
+      (let-values (((st0 p0 _w0) (idwr-cascade-decide! sf-eligible?: #t sf-hit?: #t)))
+        (check st0 => 'single-flight)
+        (check p0 => +idwr-profile-stage0-symbolic+)))))

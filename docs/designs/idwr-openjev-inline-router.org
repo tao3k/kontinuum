@@ -121,10 +121,13 @@ IDWR compiles cleanly via standard =:clan/poo/object= prototypes:
 |--------+-------+---------------------+----------------|
 | [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][inline-decision-wave-router.sysml]] | SysML v2 | 265L / 450L | Executable =REQ-IDWR-1..5= + 11-witness =Audit()= |
 | [[file:../../dev/sysml/clause/policy-panel.sysml::package PolicyPanel][dev/sysml/clause/policy-panel.sysml]] | SysML v2 | existing | Upstream exact policy-panel formal foundation |
-| =kernel/tile-pipeline/option-interact-ast.ss= (Phase 1) | CST Codegen | 0L / 260L | Pure Scheme CST for =OP_SET_INTERACT_DECIDE= (bidir nopos attn + equivariant head) |
-| =profiles/inference/openjev-4b.ss= (Phase 1) | Scheme POO | 0L / 180L | =OpenJev4bDecisionProfile.= + =DecisionRouterTransportPolicy.= |
-| [[file:../../csrc/include/kont_plan_bytecode.h][csrc/include/kont_plan_bytecode.h]] | C11 ABI | 289L / 380L | Register =KONT_PLAN_OP_SET_INTERACT_DECIDE= + 8 B witness struct |
-| [[file:../../server/actor-protocol/cluster-request-cascade.ss][server/actor-protocol/cluster-request-cascade.ss]] | Scheme Cascade | 123L / 240L | Wire Stage 1 IDWR hook into =H22= cascade + hysteresis/clause lock |
+| [[file:../../csrc/include/kont_idwr.h::kont_idwr_result_t][csrc/include/kont_idwr.h]] | C11 ABI | 240L / 300L | =REQ-IDWR-1..5= ABI (=96 B= result, =8 B= witness) & CBMC predicates |
+| [[file:../../csrc/core/idwr_router.c::kont_idwr_set_interact_decide_f32][csrc/core/idwr_router.c]] | C11 Core | 235L / 350L | Permutation-equivariant Option-Set Interactor + thermodynamic router |
+| [[file:../../kernel/tile-pipeline/option-interact-ast.ss::stage-msl-idwr-option-interact-decide-0ulp][kernel/tile-pipeline/option-interact-ast.ss]] | CST Codegen | 135L / 260L | Pure Scheme CST for =OP_SET_INTERACT_DECIDE= (0 B SRAM, Metal 3.1) |
+| [[file:../../profiles/inference/openjev-4b.ss::OpenJev4bDecisionProfile.][profiles/inference/openjev-4b.ss]] | Scheme POO | 85L / 180L | =OpenJev4bDecisionProfile.= + =DecisionRouterTransportPolicy.= |
+| [[file:../../server/actor-protocol/idwr-inline-router.ss::idwr-cascade-decide!][server/actor-protocol/idwr-inline-router.ss]] | Scheme Cascade | 130L / 240L | Unified 3-stage IDWR cascade bridge + 8 B witness & clause lock |
+| [[file:../../csrc/include/kont_plan_bytecode.h::KONT_PLAN_OP_SET_INTERACT_DECIDE][csrc/include/kont_plan_bytecode.h]] | C11 ABI | 294L / 380L | Registered =KONT_PLAN_OP_SET_INTERACT_DECIDE = 31= |
+| [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][dev/proofs/cbmc/idwr-router-c11/harness.c]] | CBMC 6.11 | 105L / 200L | 0 failures + 8/8 adversarial negative mutants killed (=rc=10=) |
 
 ** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
 

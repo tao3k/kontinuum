@@ -1,0 +1,267 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Single-Backbone IDWR (Inline Decision-Wave Router) C11 ABI & Formal Contract
+ * Predicates (`csrc/include/kont_idwr.h`).
+ *
+ * Implements SysML v2 `KontinuumInlineDecisionWaveRouter` (`REQ-IDWR-1..5`)
+ * and `docs/designs/idwr-openjev-inline-router.org`:
+ *   - REQ-IDWR-1: `OP_SET_INTERACT_DECIDE` over `2 <= K <= 20` transient
+ *     option branches (`0 B` persistent KV, permutation equivariance,
+ *     exact `96 B <= 128 B` off-heap `kont_idwr_result_t` writeback).
+ *   - REQ-IDWR-2: Mandatory `opt_0` Null-Option Collapse escape sentinel &
+ *     `confidence < tau_escape` escalation to open abductive base exploration.
+ *   - REQ-IDWR-3: Dual-threshold hysteresis (`tau_up > tau_down`) + SRFI-226
+ *     `prompt-tag` clause lock preventing mmap page-cache chattering.
+ *   - REQ-IDWR-4: Exact `8 B` `Audit0ULP` gear-shift witness frame packing
+ *     and deterministic witness-driven replay (never re-sampling live OS RSS).
+ *   - REQ-IDWR-5: ADR-0013 single-backbone invariant (`shared_tokenizer == 1`,
+ *     `extra_encoder_stacks == 0`) & Brier calibration delta gate (`<= 15` milli).
+ *
+ * Verified by CBMC 6.11.0 (`dev/proofs/cbmc/idwr-router-c11/harness.c`,
+ * 0 failures + 8/8 adversarial negative mutants rejected with rc=10).
+ */
+
+#ifndef KONT_IDWR_H
+#define KONT_IDWR_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KONT_IDWR_MIN_OPTIONS            2u
+#define KONT_IDWR_MAX_OPTIONS            20u
+#define KONT_IDWR_MAX_WRITEBACK_BYTES    128u
+#define KONT_IDWR_WITNESS_BYTES          8u
+#define KONT_IDWR_MAX_BRIER_DELTA_MILLI  15u
+
+/* Logical execution profile slots recorded in 8-byte witness frames. */
+#define KONT_IDWR_PROFILE_STAGE0_SYMBOLIC 0u
+#define KONT_IDWR_PROFILE_SPEC_3B         1u
+#define KONT_IDWR_PROFILE_OPENJEV_4B      2u
+#define KONT_IDWR_PROFILE_BASE_35B        3u
+
+/* Result & witness flags */
+#define KONT_IDWR_FLAG_AUDIT_0ULP        (1u << 0)
+#define KONT_IDWR_FLAG_ESCAPED_ABDUCTIVE (1u << 1)
+#define KONT_IDWR_FLAG_CLAUSE_LOCKED     (1u << 2)
+#define KONT_IDWR_FLAG_REPLAY_WITNESS    (1u << 3)
+#define KONT_IDWR_FLAG_HALT_THINK        (1u << 4)
+
+/* Trigger tags for 8-byte witness frames */
+#define KONT_IDWR_TRIG_NONE              0u
+#define KONT_IDWR_TRIG_OPT0_ESCAPE       1u
+#define KONT_IDWR_TRIG_LOW_CONFIDENCE    2u
+#define KONT_IDWR_TRIG_UTILITY_SHIFT     3u
+#define KONT_IDWR_TRIG_DFA_TRAP          4u
+#define KONT_IDWR_TRIG_HYSTERESIS_HOLD   5u
+
+/* Exact 96-byte (<= 128 B) off-heap result written by `OP_SET_INTERACT_DECIDE`. */
+typedef struct kont_idwr_result {
+    float    probs[KONT_IDWR_MAX_OPTIONS]; /* 80 B: permutation-equivariant distribution */
+    float    confidence;                   /*  4 B: normalized concentration in [0, 1]   */
+    uint32_t chosen_slot;                  /*  4 B: argmax slot in [0, num_options - 1]  */
+    uint32_t num_options;                  /*  4 B: K in [2, 20]                         */
+    uint32_t flags;                        /*  4 B: KONT_IDWR_FLAG_*                     */
+} kont_idwr_result_t;
+
+/* Exact 8-byte gear-shift witness frame emitted under `Audit0ULP` (`REQ-IDWR-4`). */
+typedef struct kont_idwr_witness_frame {
+    uint32_t range_offset;
+    uint8_t  profile_slot;
+    uint8_t  confidence_u8;
+    uint8_t  trigger_tag;
+    uint8_t  flags;
+} kont_idwr_witness_frame_t;
+
+#if !defined(__cplusplus)
+_Static_assert(sizeof(kont_idwr_result_t) == 96u,
+               "kont_idwr_result_t must be 96 bytes (<= 128 B REQ-IDWR-1)");
+_Static_assert(sizeof(kont_idwr_result_t) <= KONT_IDWR_MAX_WRITEBACK_BYTES,
+               "kont_idwr_result_t must fit inside 128 B off-heap writeback");
+_Static_assert(sizeof(kont_idwr_witness_frame_t) == KONT_IDWR_WITNESS_BYTES,
+               "kont_idwr_witness_frame_t must be exactly 8 bytes (REQ-IDWR-4)");
+#endif
+
+/* --- Pure C11 Formal Contract Predicates (CBMC-verified, REQ-IDWR-1..5) --- */
+
+/* REQ-IDWR-1: Admit OP_SET_INTERACT_DECIDE invocation parameters. */
+static inline int32_t kont_idwr_primitive_admitted(uint32_t num_options,
+                                                   uint32_t persistent_kv_bytes,
+                                                   uint32_t writeback_bytes) {
+#ifdef MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY
+    (void)writeback_bytes;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS &&
+            num_options <= KONT_IDWR_MAX_OPTIONS &&
+            persistent_kv_bytes == 0u) ? 1 : 0;
+#elif defined(MUTANT_IDWR_PERSIST_OPTION_KV)
+    (void)persistent_kv_bytes;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS &&
+            num_options <= KONT_IDWR_MAX_OPTIONS &&
+            writeback_bytes > 0u &&
+            writeback_bytes <= KONT_IDWR_MAX_WRITEBACK_BYTES) ? 1 : 0;
+#else
+    return (num_options >= KONT_IDWR_MIN_OPTIONS &&
+            num_options <= KONT_IDWR_MAX_OPTIONS &&
+            persistent_kv_bytes == 0u &&
+            writeback_bytes > 0u &&
+            writeback_bytes <= KONT_IDWR_MAX_WRITEBACK_BYTES) ? 1 : 0;
+#endif
+}
+
+/* REQ-IDWR-2: Null-Option Collapse escape decision.
+ * Returns 1 iff router MUST escape to full base-model open abductive mode. */
+static inline int32_t kont_idwr_must_escape(uint32_t has_opt0_sentinel,
+                                            uint32_t chosen_slot,
+                                            uint32_t confidence_milli,
+                                            uint32_t tau_escape_milli) {
+#ifdef MUTANT_IDWR_DROP_OPT0_SENTINEL
+    (void)has_opt0_sentinel;
+    (void)chosen_slot;
+    return (confidence_milli < tau_escape_milli) ? 1 : 0;
+#else
+    if (!has_opt0_sentinel) {
+        return 1; /* Fail closed: missing opt_0 sentinel forbids closed commit */
+    }
+    return (chosen_slot == 0u || confidence_milli < tau_escape_milli) ? 1 : 0;
+#endif
+}
+
+/* REQ-IDWR-3: Dual-threshold hysteresis & SRFI-226 clause lock admission.
+ * Returns 1 iff a gear transition from `cur_profile` to `want_profile` is legal. */
+static inline int32_t kont_idwr_hysteresis_admitted(uint32_t tau_up_milli,
+                                                    uint32_t tau_down_milli,
+                                                    uint32_t confidence_milli,
+                                                    uint32_t clause_open,
+                                                    uint32_t cur_profile,
+                                                    uint32_t want_profile) {
+#ifdef MUTANT_IDWR_INVERTED_HYSTERESIS
+    (void)tau_up_milli; (void)tau_down_milli;
+    if (want_profile < cur_profile && clause_open) return 0;
+    return (confidence_milli > 0u) ? 1 : 0;
+#elif defined(MUTANT_IDWR_BREAK_CLAUSE_LOCK)
+    (void)clause_open;
+    if (tau_up_milli <= tau_down_milli) return 0;
+    if (want_profile > cur_profile) return (confidence_milli >= tau_up_milli) ? 1 : 0;
+    if (want_profile < cur_profile) return (confidence_milli <= tau_down_milli) ? 1 : 0;
+    return 1;
+#else
+    if (tau_up_milli <= tau_down_milli) {
+        return 0; /* Strict hysteresis invariant: tau_up > tau_down */
+    }
+    if (want_profile == cur_profile) {
+        return 1;
+    }
+    if (want_profile > cur_profile) {
+        /* Upshifting requires crossing tau_up (or explicit escape handled separately) */
+        return (confidence_milli >= tau_up_milli) ? 1 : 0;
+    }
+    /* Downshifting is forbidden while SRFI-226 clause prompt-tag is open */
+    if (clause_open != 0u) {
+        return 0;
+    }
+    return (confidence_milli <= tau_down_milli) ? 1 : 0;
+#endif
+}
+
+/* REQ-IDWR-4: Canonical little-endian 8-byte witness frame pack/unpack bijection. */
+static inline uint64_t kont_idwr_witness_pack_u64(kont_idwr_witness_frame_t f) {
+    return ((uint64_t)f.range_offset) |
+           ((uint64_t)f.profile_slot  << 32) |
+           ((uint64_t)f.confidence_u8 << 40) |
+           ((uint64_t)f.trigger_tag   << 48) |
+           ((uint64_t)f.flags         << 56);
+}
+
+static inline kont_idwr_witness_frame_t kont_idwr_witness_unpack_u64(uint64_t word) {
+    kont_idwr_witness_frame_t f;
+    f.range_offset  = (uint32_t)(word & 0xFFFFFFFFULL);
+    f.profile_slot  = (uint8_t)((word >> 32) & 0xFFu);
+    f.confidence_u8 = (uint8_t)((word >> 40) & 0xFFu);
+    f.trigger_tag   = (uint8_t)((word >> 48) & 0xFFu);
+    f.flags         = (uint8_t)((word >> 56) & 0xFFu);
+    return f;
+}
+
+/* REQ-IDWR-4: Deterministic `Audit0ULP` replay profile selection.
+ * Under `audit_0ulp && replay_mode`, MUST return `recorded_witness_slot`
+ * regardless of live OS page-fault-driven `live_profile_slot`. */
+static inline uint32_t kont_idwr_select_effective_profile(uint32_t audit_0ulp,
+                                                          uint32_t replay_mode,
+                                                          uint32_t live_profile_slot,
+                                                          uint32_t recorded_witness_slot) {
+#ifdef MUTANT_IDWR_NONDET_REPLAY
+    (void)audit_0ulp; (void)replay_mode; (void)recorded_witness_slot;
+    return live_profile_slot;
+#else
+    if (audit_0ulp != 0u && replay_mode != 0u) {
+        return recorded_witness_slot;
+    }
+    return live_profile_slot;
+#endif
+}
+
+/* REQ-IDWR-5: Single-backbone zero-re-tokenization + Brier calibration admission. */
+static inline int32_t kont_idwr_profile_admitted(uint32_t shared_tokenizer_with_base,
+                                                 uint32_t extra_encoder_stacks,
+                                                 uint32_t brier_delta_milli,
+                                                 uint32_t max_brier_delta_milli) {
+#ifdef MUTANT_IDWR_SECOND_TOKENIZER_STACK
+    (void)shared_tokenizer_with_base; (void)extra_encoder_stacks;
+    return (brier_delta_milli <= max_brier_delta_milli &&
+            max_brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI) ? 1 : 0;
+#elif defined(MUTANT_IDWR_COLLAPSED_BRIER_CALIBRATION)
+    (void)brier_delta_milli; (void)max_brier_delta_milli;
+    return (shared_tokenizer_with_base != 0u && extra_encoder_stacks == 0u) ? 1 : 0;
+#else
+    return (shared_tokenizer_with_base != 0u &&
+            extra_encoder_stacks == 0u &&
+            max_brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            brier_delta_milli <= max_brier_delta_milli) ? 1 : 0;
+#endif
+}
+
+/* --- Runtime C11 API (`csrc/core/idwr_router.c`) --- */
+
+/* Exact permutation-equivariant Option-Set Interactor + Shared Decision Head
+ * (unpositioned bidirectional self-attention over K transient options, 0 B KV,
+ * writes 96 B `kont_idwr_result_t`). */
+int32_t kont_idwr_set_interact_decide_f32(const float *opt_h,
+                                          const float *wq,
+                                          const float *wk,
+                                          const float *wv,
+                                          const float *head_w,
+                                          float head_b,
+                                          uint32_t num_options,
+                                          uint32_t dim,
+                                          kont_idwr_result_t *out_res);
+
+/* Select thermodynamic silicon-aware action + hysteresis + 8-byte witness frame.
+ * Computes `log(prob[i] + eps) - lambda_fault * fault_cost[i] - lambda_burn * burn_cost[i]`. */
+int32_t kont_idwr_route_wave(const kont_idwr_result_t *res,
+                             const float *fault_costs,
+                             const float *burn_costs,
+                             const uint8_t *action_profiles,
+                             float lambda_fault,
+                             float lambda_burn,
+                             uint32_t tau_escape_milli,
+                             uint32_t tau_up_milli,
+                             uint32_t tau_down_milli,
+                             uint32_t clause_open,
+                             uint32_t cur_profile,
+                             uint32_t range_offset,
+                             uint32_t audit_0ulp,
+                             uint32_t replay_mode,
+                             uint64_t recorded_witness_u64,
+                             uint32_t *out_chosen_action,
+                             uint32_t *out_next_profile,
+                             uint64_t *out_witness_u64);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_IDWR_H */

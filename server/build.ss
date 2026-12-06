@@ -20,6 +20,7 @@
         "actor-protocol/spec-memo-tree"
         "actor-protocol/silicon-concurrency"
         "actor-protocol/cluster-request-cascade"
+        "actor-protocol/idwr-inline-router"
         "actor-protocol/triple-overlap-scheduler"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"

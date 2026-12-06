@@ -70,6 +70,7 @@
         +plan-op-qsa-sparse-attn+
         +plan-op-gdn-moe-super-run+
         +plan-op-qsa-post-moe-fused+
+        +plan-op-set-interact-decide+
         +plan-op-count+
         +plan-flag-audit-0ulp-ok+
         +plan-flag-allow-inplace+
@@ -138,7 +139,8 @@
 (def +plan-op-qsa-sparse-attn+        28)
 (def +plan-op-gdn-moe-super-run+      29)
 (def +plan-op-qsa-post-moe-fused+     30)
-(def +plan-op-count+                  31)
+(def +plan-op-set-interact-decide+    31)
+(def +plan-op-count+                  32)
 
 ;;; Per-op custody & fusion flags.
 (def +plan-flag-audit-0ulp-ok+  1)
