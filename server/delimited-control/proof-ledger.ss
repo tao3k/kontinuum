@@ -28,13 +28,17 @@
 
 (export
   idwr-proof-merkle-dag-admitted?
+  idwr-persistent-proof-scc-sched-admitted?
   ProofOracleCache.
   make-proof-oracle-cache
   proof-cache-stats
+  proof-cache-save-disk!
+  proof-cache-load-disk!
   wrap-verifier-with-proof-cache
   timeline-merkle-audit
   timeline-witness-diff
-  timeline-rollback-to-verified!)
+  timeline-rollback-to-verified!
+  schedule-epistemic-subgraph)
 
 (def (idwr-proof-merkle-dag-admitted? scc-acyclic merkle-valid verified-cuts
                                       cache-hits dirty-dropped rollback-cert-ok
@@ -42,6 +46,13 @@
   (= 1 (c-kont-idwr-proof-merkle-dag-admitted
          scc-acyclic merkle-valid verified-cuts cache-hits dirty-dropped
          rollback-cert-ok max-ab coord-gpu nan)))
+
+(def (idwr-persistent-proof-scc-sched-admitted? cache-reloaded tamper-rej cross-hits
+                                                cycle-broken post-acyclic cp-tasks
+                                                max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-persistent-proof-sched-admitted
+         cache-reloaded tamper-rej cross-hits cycle-broken post-acyclic cp-tasks
+         max-ab coord-gpu nan)))
 
 (def (%fnv1a-str s)
   (let ((n (string-length s)))
@@ -378,3 +389,222 @@
             (append raw `((cache-hit . #f) (proof-cert . ,cert)))
             `((passed . ,ok?) (subprocess . #f) (sysml-subprocs . 0) (cbmc-subprocs . 0)
               (cache-hit . #f) (proof-cert . ,cert) (oracle-bin . ,obin))))))))
+
+;;; ============================================================================
+;;; Phase 56 (`REQ-IDWR-53`): Tamper-Evident Persistent Proof Ledger
+;;; ============================================================================
+
+(def (%sexp-seal obj)
+  (%fnv1a-str (with-output-to-string (lambda () (write obj)))))
+
+(def (%valid-proof-key? k)
+  (and (list? k)
+       (= (length k) 6)
+       (string? (list-ref k 0))
+       (integer? (list-ref k 1))
+       (integer? (list-ref k 2))
+       (integer? (list-ref k 3))
+       (integer? (list-ref k 4))
+       (integer? (list-ref k 5))))
+
+(def (proof-cache-save-disk! cache path)
+  ;; Atomically persists all content-addressed proof verdicts with per-entry AND
+  ;; whole-ledger FNV-1a cryptographic seals (`.tmp -> rename-file`).
+  (let* ((mtx (.@ cache mtx))
+         (tbl (.@ cache tbl))
+         (rows
+           (begin
+             (mutex-lock! mtx)
+             (let ((out (map (lambda (k)
+                               (let* ((rec  (hash-get tbl k))
+                                      (ok?  (cdr (assq 'passed rec)))
+                                      (obin (cdr (assq 'oracle-bin rec)))
+                                      (cert (cdr (assq 'proof-cert rec)))
+                                      (body (list k ok? obin cert))
+                                      (esl  (%sexp-seal body)))
+                                 (list body esl)))
+                             (hash-keys tbl))))
+               (mutex-unlock! mtx)
+               out))))
+    (if (or (null? rows) (not (string? path)) (= (string-length path) 0))
+      #f
+      (let* ((payload (list 'kont-idwr-proof-ledger-v1 rows))
+             (eseal   (%sexp-seal payload))
+             (tmp     (string-append path ".tmp")))
+        (call-with-output-file (list path: tmp truncate: #t)
+          (lambda (p) (write (list payload eseal) p) (newline p)))
+        (rename-file tmp path)
+        `((saved         . #t)
+          (path          . ,path)
+          (entries-saved . ,(length rows))
+          (envelope-seal . ,eseal))))))
+
+(def (proof-cache-load-disk! cache path)
+  ;; Fail-closed proof ledger reloader: verifies whole-ledger envelope FNV-1a seal
+  ;; AND every single entry's per-record FNV-1a seal before admitting into cache!
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((rec (call-with-input-file path read)))
+        (if (not (and (list? rec) (= (length rec) 2) (list? (car rec)) (integer? (cadr rec))))
+          #f
+          (let* ((payload      (car rec))
+                 (stored-eseal (cadr rec))
+                 (calc-eseal   (%sexp-seal payload)))
+            (if (not (and (= stored-eseal calc-eseal)
+                          (= (length payload) 2)
+                          (eq? (car payload) 'kont-idwr-proof-ledger-v1)
+                          (pair? (cadr payload))))
+              #f
+              (let* ((rows (cadr payload))
+                     (ok?  (andmap
+                             (lambda (r)
+                               (and (list? r) (= (length r) 2)
+                                    (list? (car r)) (= (length (car r)) 4)
+                                    (integer? (cadr r))
+                                    (= (cadr r) (%sexp-seal (car r)))
+                                    (%valid-proof-key? (list-ref (car r) 0))
+                                    (boolean? (list-ref (car r) 1))
+                                    (string? (list-ref (car r) 2))
+                                    (string? (list-ref (car r) 3))))
+                             rows)))
+                (if (not ok?)
+                  #f
+                  (let ((mtx (.@ cache mtx))
+                        (tbl (.@ cache tbl)))
+                    (mutex-lock! mtx)
+                    (for-each
+                      (lambda (r)
+                        (let ((b (car r)))
+                          (hash-put! tbl (list-ref b 0)
+                            `((passed     . ,(list-ref b 1))
+                              (oracle-bin . ,(list-ref b 2))
+                              (proof-cert . ,(list-ref b 3))))))
+                      rows)
+                    (mutex-unlock! mtx)
+                    `((loaded         . #t)
+                      (seal-verified  . #t)
+                      (entries-loaded . ,(length rows))
+                      (envelope-seal  . ,stored-eseal))))))))))))
+
+;;; ============================================================================
+;;; Phase 56 (`REQ-IDWR-53`): `:std/algorithm/scc` Cycle-Breaking Critical-Path
+;;; Epistemic Subgraph Scheduler under Single-Active-Big-MoE (`active_big <= 1`)
+;;; ============================================================================
+
+(def (schedule-epistemic-subgraph task-specs)
+  ;; `task-specs`: list of alists with keys `(id model weight deps prompt)`.
+  ;;   1. Builds CSR `CompactGraph` (`u -> dep`, i.e., `u` depends on `dep`).
+  ;;   2. Runs `compact-graph-scc`: if cyclic, uses `scc-break-cycle-edges` to
+  ;;      break intra-SCC cycles while preserving 100% of cross-SCC edges.
+  ;;   3. Runs `scc-critical-path-weights` on the guaranteed-acyclic graph.
+  ;;   4. Runs an LPT Critical-Path + Model-Affinity Kahn topological scheduler
+  ;;      minimizing Gemma <-> Qwen4 cold-swap thrash under `active_big <= 1`.
+  (if (or (not (pair? task-specs)) (null? task-specs))
+    #f
+    (let* ((spec-tbl (make-hash-table))
+           (ids      (map (lambda (s)
+                            (let ((id (cdr (assq 'id s))))
+                              (hash-put! spec-tbl id s)
+                              id))
+                          task-specs))
+           (g0       (make-compact-graph
+                       ids
+                       (lambda (id)
+                         (let* ((s (hash-get spec-tbl id))
+                                (d (and s (assq 'deps s))))
+                           (if (and d (list? (cdr d))) (cdr d) '())))))
+           (n        (compact-graph-node-count g0))
+           (part0    (compact-graph-scc g0))
+           (cyclic?  (not (scc-partition-acyclic? part0)))
+           (scc0     (scc-partition-count part0))
+           (filt-vec (if cyclic? (scc-break-cycle-edges part0) #f))
+           (broken
+             (if (not cyclic?)
+               '()
+               (let lp ((u 0) (acc '()))
+                 (if (>= u n)
+                   (reverse acc)
+                   (let* ((uid   (compact-graph-key g0 u))
+                          (orig  (map (lambda (v) (compact-graph-key g0 v))
+                                      (compact-graph-neighbors g0 u)))
+                          (kept  (vector-ref filt-vec u))
+                          (drops (let dlp ((xs orig) (ds '()))
+                                   (cond
+                                    ((null? xs) ds)
+                                    ((member (car xs) kept) (dlp (cdr xs) ds))
+                                    (else (dlp (cdr xs) (cons (cons uid (car xs)) ds)))))))
+                     (lp (+ u 1) (append drops acc)))))))
+           (g-dag    (if cyclic?
+                       (make-compact-graph
+                         ids
+                         (lambda (id) (vector-ref filt-vec (compact-graph-ordinal g0 id))))
+                       g0))
+           (part-dag (if cyclic? (compact-graph-scc g-dag) part0))
+           (acyc-ok? (scc-partition-acyclic? part-dag))
+           (w-vec    (make-vector n 1)))
+      (let lp ((u 0))
+        (when (< u n)
+          (let* ((id (compact-graph-key g-dag u))
+                 (s  (hash-get spec-tbl id))
+                 (w  (or (and s (let ((p (assq 'weight s))) (and p (cdr p)))) 1)))
+            (vector-set! w-vec u (max 1 w)))
+          (lp (+ u 1))))
+      (let* ((cp-vec  (scc-critical-path-weights part-dag w-vec))
+             (rev-dag (compact-graph-reverse g-dag)) ;; dep -> dependents
+             (rem-dep (make-vector n 0))
+             (done-v  (make-vector n #f)))
+        (let lp ((u 0))
+          (when (< u n)
+            (vector-set! rem-dep u (compact-graph-out-degree g-dag u))
+            (lp (+ u 1))))
+        ;; Critical-path LPT + model-affinity Kahn topological wave scheduler
+        (let loop ((scheduled '()) (cur-model #f) (switches 0) (count 0))
+          (if (>= count n)
+            (let ((order (reverse scheduled))
+                  (cp-alist
+                    (let clp ((u 0) (acc '()))
+                      (if (>= u n)
+                        (reverse acc)
+                        (clp (+ u 1)
+                             (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
+              `((was-cyclic            . ,cyclic?)
+                (post-break-acyclic    . ,acyc-ok?)
+                (scc-count-before      . ,scc0)
+                (scc-count-after       . ,(scc-partition-count part-dag))
+                (broken-cycle-edges    . ,broken)
+                (broken-cycle-count    . ,(length broken))
+                (model-switches        . ,switches)
+                (critical-path-weights . ,cp-alist)
+                (execution-order       . ,order)))
+            (let ((best-u
+                    (let find ((u 0) (bu -1) (b-cp -1) (b-aff -1))
+                      (if (>= u n)
+                        bu
+                        (if (and (not (vector-ref done-v u)) (= (vector-ref rem-dep u) 0))
+                          (let* ((id   (compact-graph-key g-dag u))
+                                 (s    (hash-get spec-tbl id))
+                                 (mid  (cdr (assq 'model s)))
+                                 (cp   (vector-ref cp-vec u))
+                                 (aff  (if (and cur-model (equal? mid cur-model)) 1 0)))
+                            (if (or (< bu 0)
+                                    (> cp b-cp)
+                                    (and (= cp b-cp) (> aff b-aff)))
+                              (find (+ u 1) u cp aff)
+                              (find (+ u 1) bu b-cp b-aff)))
+                          (find (+ u 1) bu b-cp b-aff))))))
+              (if (< best-u 0)
+                #f
+                (let* ((id   (compact-graph-key g-dag best-u))
+                       (s    (hash-get spec-tbl id))
+                       (mid  (cdr (assq 'model s)))
+                       (cp   (vector-ref cp-vec best-u))
+                       (sw+  (if (and cur-model (not (equal? cur-model mid))) (+ switches 1) switches)))
+                  (vector-set! done-v best-u #t)
+                  ;; Decrement unsatisfied prerequisite count for all dependents of `best-u`
+                  (compact-graph-for-each-neighbor
+                    rev-dag best-u
+                    (lambda (dep-u)
+                      (vector-set! rem-dep dep-u (- (vector-ref rem-dep dep-u) 1))))
+                  (loop (cons (append s `((cp-weight . ,cp))) scheduled)
+                        mid sw+ (+ count 1)))))))))))

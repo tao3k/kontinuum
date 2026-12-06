@@ -458,6 +458,74 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-53'> PersistentProofSccSchedulerRequirement {
+        doc /* Phase 56: Cross-PID tamper-evident persistent ProofOracleCache ledger
+               (atomic save/reload + FNV-1a seal tamper rejection + 0-subprocess
+               cache hits across OS restarts) and std/algorithm/scc cycle-breaking
+               critical-path LPT subgraph execution under active_big <= 1. */
+    }
+
+    part def PersistentProofSccSchedContract {
+        attribute cacheCrossPidReloaded : Integer;
+        attribute cacheTamperRejected : Integer;
+        attribute crossPidCacheHits : Integer;
+        attribute cycleDetectedAndBroken : Integer;
+        attribute postBreakAcyclic : Integer;
+        attribute criticalPathTasksExec : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def PersistentProofSccSchedAdmitted {
+        in c : PersistentProofSccSchedContract;
+        return ok : Boolean =
+            c.cacheCrossPidReloaded == 1 and
+            c.cacheTamperRejected == 1 and
+            c.crossPidCacheHits >= 1 and c.crossPidCacheHits <= 256 and
+            c.cycleDetectedAndBroken >= 1 and c.cycleDetectedAndBroken <= 256 and
+            c.postBreakAcyclic == 1 and
+            c.criticalPathTasksExec >= 2 and c.criticalPathTasksExec <= 256 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedCrossPidProofCacheAndSccSched : PersistentProofSccSchedContract {
+        attribute :>> cacheCrossPidReloaded = 1; attribute :>> cacheTamperRejected = 1;
+        attribute :>> crossPidCacheHits = 2; attribute :>> cycleDetectedAndBroken = 1;
+        attribute :>> postBreakAcyclic = 1; attribute :>> criticalPathTasksExec = 3;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiCycleSccSched : PersistentProofSccSchedContract {
+        attribute :>> cacheCrossPidReloaded = 1; attribute :>> cacheTamperRejected = 1;
+        attribute :>> crossPidCacheHits = 4; attribute :>> cycleDetectedAndBroken = 2;
+        attribute :>> postBreakAcyclic = 1; attribute :>> criticalPathTasksExec = 5;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPschedSkipCacheReload : PersistentProofSccSchedContract {
+        attribute :>> cacheCrossPidReloaded = 0; attribute :>> cacheTamperRejected = 1;
+        attribute :>> crossPidCacheHits = 0; attribute :>> cycleDetectedAndBroken = 1;
+        attribute :>> postBreakAcyclic = 1; attribute :>> criticalPathTasksExec = 3;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPschedSkipTamperReject : PersistentProofSccSchedContract {
+        attribute :>> cacheCrossPidReloaded = 1; attribute :>> cacheTamperRejected = 0;
+        attribute :>> crossPidCacheHits = 2; attribute :>> cycleDetectedAndBroken = 1;
+        attribute :>> postBreakAcyclic = 1; attribute :>> criticalPathTasksExec = 3;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPschedSkipCycleBreak : PersistentProofSccSchedContract {
+        attribute :>> cacheCrossPidReloaded = 1; attribute :>> cacheTamperRejected = 1;
+        attribute :>> crossPidCacheHits = 2; attribute :>> cycleDetectedAndBroken = 0;
+        attribute :>> postBreakAcyclic = 0; attribute :>> criticalPathTasksExec = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -489,6 +557,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             ProofMerkleDagRollbackAdmitted(c = admittedDeepMerkleProofRollback) and
             not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipSccMerkle) and
             not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipCacheHit) and
-            not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipDirtyRollback);
+            not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipDirtyRollback) and
+            PersistentProofSccSchedAdmitted(c = admittedCrossPidProofCacheAndSccSched) and
+            PersistentProofSccSchedAdmitted(c = admittedMultiCycleSccSched) and
+            not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipCacheReload) and
+            not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipTamperReject) and
+            not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipCycleBreak);
     }
 }

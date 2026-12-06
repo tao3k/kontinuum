@@ -444,6 +444,38 @@ static inline int32_t kont_idwr_proof_merkle_dag_rollback_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_persistent_proof_scc_sched_admitted(
+    uint32_t cache_cross_pid_reloaded,
+    uint32_t cache_tamper_rejected,
+    uint32_t cross_pid_cache_hits,
+    uint32_t cycle_detected_and_broken,
+    uint32_t post_break_acyclic,
+    uint32_t critical_path_tasks_exec,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_PSCHED_SKIP_CACHE_RELOAD
+    (void)cache_cross_pid_reloaded; (void)cross_pid_cache_hits;
+#else
+    if (cache_cross_pid_reloaded != 1u ||
+        cross_pid_cache_hits < 1u || cross_pid_cache_hits > 256u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PSCHED_SKIP_TAMPER_REJECT
+    (void)cache_tamper_rejected;
+#else
+    if (cache_tamper_rejected != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PSCHED_SKIP_CYCLE_BREAK
+    (void)cycle_detected_and_broken; (void)post_break_acyclic; (void)critical_path_tasks_exec;
+#else
+    if (cycle_detected_and_broken < 1u || cycle_detected_and_broken > 256u ||
+        post_break_acyclic != 1u ||
+        critical_path_tasks_exec < 2u || critical_path_tasks_exec > 256u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

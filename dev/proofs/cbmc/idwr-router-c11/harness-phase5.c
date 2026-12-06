@@ -332,5 +332,22 @@ int main(void) {
         assert(kont_idwr_proof_merkle_dag_rollback_admitted(1u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_proof_merkle_dag_rollback_admitted(1u, 1u, 2u, 2u, 0u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 53. REQ-IDWR-53: Cross-PID Persistent Proof Ledger + std/algorithm/scc Cycle-Breaking Critical-Path Scheduler */
+    {
+        uint32_t s_cr = nondet_u32(), s_tr = nondet_u32(), s_ch = nondet_u32();
+        uint32_t s_cb = nondet_u32(), s_pa = nondet_u32(), s_tx = nondet_u32();
+        uint32_t s_ab = nondet_u32(), s_cg = nondet_u32(), s_nf = nondet_u32();
+        if (kont_idwr_persistent_proof_scc_sched_admitted(s_cr, s_tr, s_ch, s_cb, s_pa, s_tx, s_ab, s_cg, s_nf)) {
+            assert(s_cr == 1u && s_tr == 1u && s_ch >= 1u && s_ch <= 256u);
+            assert(s_cb >= 1u && s_cb <= 256u && s_pa == 1u);
+            assert(s_tx >= 2u && s_tx <= 256u);
+            assert(s_ab <= 1u && s_cg == 0u && s_nf == 0u);
+        }
+        assert(kont_idwr_persistent_proof_scc_sched_admitted(1u, 1u, 2u, 1u, 1u, 3u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_persistent_proof_scc_sched_admitted(0u, 1u, 0u, 1u, 1u, 3u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_persistent_proof_scc_sched_admitted(1u, 0u, 2u, 1u, 1u, 3u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_persistent_proof_scc_sched_admitted(1u, 1u, 2u, 0u, 0u, 1u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }
