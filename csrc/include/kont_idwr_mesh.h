@@ -170,6 +170,38 @@ static inline int32_t kont_idwr_pingpong_lfu_overlap_admitted(uint32_t active_bi
     return 1;
 }
 
+static inline int32_t kont_idwr_metal_moe_markov_admitted(uint32_t active_big_models,
+                                                          uint32_t gpu_slot,
+                                                          uint32_t io_slot,
+                                                          uint32_t vpt_active_bank,
+                                                          uint32_t vpt_staging_bank,
+                                                          uint32_t slot_used_bytes,
+                                                          uint32_t slot_cap_bytes,
+                                                          uint32_t markov_hit_pct,
+                                                          uint32_t nan_inf_count) {
+    if (active_big_models > 1u) return 0;
+    if (gpu_slot >= 2u || io_slot >= 2u || gpu_slot == io_slot) return 0;
+    if (vpt_active_bank >= 2u || vpt_staging_bank >= 2u) return 0;
+#ifdef MUTANT_IDWR_VPT_MUTATE_ACTIVE_BANK
+    (void)vpt_active_bank; (void)vpt_staging_bank;
+#else
+    if (vpt_active_bank == vpt_staging_bank) return 0;
+#endif
+    if (slot_cap_bytes < (16u * 1024u * 1024u) || slot_used_bytes == 0u) return 0;
+#ifdef MUTANT_IDWR_GPU_SLOT_SPAN_OVERFLOW
+    (void)slot_used_bytes;
+#else
+    if (slot_used_bytes > slot_cap_bytes) return 0;
+#endif
+    if (markov_hit_pct > 100u) return 0;
+#ifdef MUTANT_IDWR_GPU_NAN_OUTPUT_UNCHECKED
+    (void)nan_inf_count;
+#else
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

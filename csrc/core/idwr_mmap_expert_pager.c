@@ -35,13 +35,25 @@ enum {
     PAGER_STRATUM_COLD_PLE      = 2u
 };
 
-#define KIDX_MAGIC "KIDX0001"
+#define KIDX_MAGIC "KIDX0002"
 #define PAGER_SCRATCH_RING_BYTES (16u * 1024u * 1024u)
+
+enum {
+    PAGER_ROLE_OTHER   = 0u,
+    PAGER_ROLE_GATE    = 1u,
+    PAGER_ROLE_UP      = 2u,
+    PAGER_ROLE_DOWN    = 3u,
+    PAGER_ROLE_GATE_UP = 4u
+};
 
 typedef struct {
     int32_t  layer_idx;
     uint32_t stratum;
     uint32_t n_experts;
+    uint32_t role;
+    uint32_t ggml_type;
+    uint32_t dim0;
+    uint32_t dim1;
     uint32_t reserved;
     uint64_t byte_off;
     uint64_t byte_len;
@@ -340,6 +352,14 @@ kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_pa
         }
         ts[i].layer_idx = parse_blk_layer(namebuf);
         ts[i].n_experts = 1u;
+        ts[i].ggml_type = tt;
+        ts[i].dim0 = (uint32_t)dims[0];
+        ts[i].dim1 = (uint32_t)dims[1];
+        if (strstr(namebuf, "gate_up_exps") != NULL) ts[i].role = PAGER_ROLE_GATE_UP;
+        else if (strstr(namebuf, "gate_exps") != NULL) ts[i].role = PAGER_ROLE_GATE;
+        else if (strstr(namebuf, "up_exps") != NULL) ts[i].role = PAGER_ROLE_UP;
+        else if (strstr(namebuf, "down_exps") != NULL) ts[i].role = PAGER_ROLE_DOWN;
+        else ts[i].role = PAGER_ROLE_OTHER;
         if (strstr(namebuf, "per_layer_token_embd") != NULL) {
             ts[i].stratum = PAGER_STRATUM_COLD_PLE;
         } else if ((strstr(namebuf, "exps") != NULL || strstr(namebuf, "experts") != NULL) &&
@@ -591,4 +611,83 @@ int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_
     }
     *out_bytes = wrote;
     return (wrote > 0u) ? 1 : 0;
+}
+
+static uint32_t pager_ggml_to_vpt_dtype(uint32_t ggml_type) {
+    if (ggml_type == 2u)  return 0u; /* KONT_GPU_VPT_DTYPE_Q4_0 */
+    if (ggml_type == 23u) return 2u; /* KONT_GPU_VPT_DTYPE_IQ4_XS */
+    if (ggml_type == 12u) return 3u; /* KONT_GPU_VPT_DTYPE_Q4_K */
+    return 0xFFFFFFFFu;
+}
+
+static int32_t pager_pread_exact(int fd, uint8_t *dst, size_t len, uint64_t file_off) {
+    size_t done = 0u;
+    while (done < len) {
+        ssize_t nr = pread(fd, dst + done, len - done, (off_t)(file_off + done));
+        if (nr <= 0) return 0;
+        done += (size_t)nr;
+    }
+    return 1;
+}
+
+int32_t kont_idwr_sparse_pager_copy_expert_tensors_nocache(const kont_idwr_sparse_pager_t *p,
+                                                           uint32_t layer_idx,
+                                                           uint32_t expert_id,
+                                                           uint8_t *dst_buf,
+                                                           size_t dst_cap,
+                                                           kont_idwr_expert_tensor_layout_t *out_layout) {
+    if (!p || p->nocache_fd < 0 || !dst_buf || !out_layout) return 0;
+    memset(out_layout, 0, sizeof(*out_layout));
+    size_t wrote = 0u;
+    int got_g = 0, got_u = 0, got_d = 0;
+    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
+        const pager_tensor_t *t = &p->tensors[i];
+        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
+        if (expert_id >= t->n_experts || t->role == PAGER_ROLE_OTHER) continue;
+        uint32_t vdt = pager_ggml_to_vpt_dtype(t->ggml_type);
+        if (vdt == 0xFFFFFFFFu) return 0;
+        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
+        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
+        if (eoff + slice > (uint64_t)p->file_bytes) return 0;
+        wrote = (wrote + 63u) & ~(size_t)63u;
+        if (wrote + (size_t)slice > dst_cap) return 0;
+        if (!pager_pread_exact(p->nocache_fd, dst_buf + wrote, (size_t)slice, eoff)) return 0;
+        out_layout->n_experts_layer = t->n_experts;
+        if (t->role == PAGER_ROLE_GATE_UP) {
+            uint32_t half = (uint32_t)(slice / 2u);
+            out_layout->gate_off = (uint32_t)wrote;
+            out_layout->gate_bytes = half;
+            out_layout->gate_vpt_dtype = vdt;
+            out_layout->up_off = (uint32_t)wrote + half;
+            out_layout->up_bytes = half;
+            out_layout->up_vpt_dtype = vdt;
+            out_layout->hidden_dim = t->dim0;
+            out_layout->ffn_dim = t->dim1 / 2u;
+            out_layout->act_kind = 1u; /* GEGLU */
+            got_g = 1; got_u = 1;
+        } else if (t->role == PAGER_ROLE_GATE) {
+            out_layout->gate_off = (uint32_t)wrote;
+            out_layout->gate_bytes = (uint32_t)slice;
+            out_layout->gate_vpt_dtype = vdt;
+            out_layout->hidden_dim = t->dim0;
+            out_layout->ffn_dim = t->dim1;
+            out_layout->act_kind = 0u; /* SiLU */
+            got_g = 1;
+        } else if (t->role == PAGER_ROLE_UP) {
+            out_layout->up_off = (uint32_t)wrote;
+            out_layout->up_bytes = (uint32_t)slice;
+            out_layout->up_vpt_dtype = vdt;
+            got_u = 1;
+        } else if (t->role == PAGER_ROLE_DOWN) {
+            out_layout->down_off = (uint32_t)wrote;
+            out_layout->down_bytes = (uint32_t)slice;
+            out_layout->down_vpt_dtype = vdt;
+            if (out_layout->hidden_dim == 0u) out_layout->hidden_dim = t->dim1;
+            if (out_layout->ffn_dim == 0u) out_layout->ffn_dim = t->dim0;
+            got_d = 1;
+        }
+        wrote += (size_t)slice;
+    }
+    out_layout->total_bytes = (uint32_t)wrote;
+    return (got_g && got_u && got_d && out_layout->hidden_dim > 0u && out_layout->ffn_dim > 0u) ? 1 : 0;
 }

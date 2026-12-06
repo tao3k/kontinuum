@@ -58,3 +58,41 @@ void kont_metal_release_nocopy(void *mtl_buf) {
         (void)buf;
     }
 }
+
+void *kont_metal_default_device(void) {
+    @autoreleasepool {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        if (!dev) return NULL;
+        return (__bridge_retained void *)dev;
+    }
+}
+
+void *kont_metal_new_command_queue(void *mtl_dev) {
+    if (!mtl_dev) return NULL;
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)mtl_dev;
+        id<MTLCommandQueue> q = [dev newCommandQueue];
+        if (!q) return NULL;
+        return (__bridge_retained void *)q;
+    }
+}
+
+void *kont_metal_new_shared_buffer(void *mtl_dev, size_t len, void **out_ptr) {
+    if (!mtl_dev || len == 0u) return NULL;
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)mtl_dev;
+        id<MTLBuffer> buf = [dev newBufferWithLength:(NSUInteger)len
+                                             options:MTLResourceStorageModeShared];
+        if (!buf) return NULL;
+        if (out_ptr) *out_ptr = [buf contents];
+        return (__bridge_retained void *)buf;
+    }
+}
+
+void kont_metal_release_obj(void *obj) {
+    if (!obj) return;
+    @autoreleasepool {
+        id o = (__bridge_transfer id)obj;
+        (void)o;
+    }
+}

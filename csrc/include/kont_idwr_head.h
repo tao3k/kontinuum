@@ -479,9 +479,38 @@ int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_
                                                    size_t dst_cap,
                                                    size_t *out_bytes);
 
+/* Phase 24: Data-driven GGUF `(gate, up, down)` tensor layout for Metal 3 AMX VPT dispatch. */
+typedef struct {
+    uint32_t gate_off;
+    uint32_t gate_bytes;
+    uint32_t up_off;
+    uint32_t up_bytes;
+    uint32_t down_off;
+    uint32_t down_bytes;
+    uint32_t total_bytes;
+    uint32_t gate_vpt_dtype;
+    uint32_t up_vpt_dtype;
+    uint32_t down_vpt_dtype;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;        /* 0 = SiLU (split gate/up), 1 = GEGLU (fused gate_up) */
+    uint32_t n_experts_layer;
+} kont_idwr_expert_tensor_layout_t;
+
+int32_t kont_idwr_sparse_pager_copy_expert_tensors_nocache(const kont_idwr_sparse_pager_t *p,
+                                                           uint32_t layer_idx,
+                                                           uint32_t expert_id,
+                                                           uint8_t *dst_buf,
+                                                           size_t dst_cap,
+                                                           kont_idwr_expert_tensor_layout_t *out_layout);
+
 /* Phase 23: Double-Buffered Zero-Copy Metal `bytesNoCopy` Ping-Pong Ring & Bounded LFU-Zipf L1 Pool (`REQ-IDWR-20`). */
 typedef struct kont_idwr_pingpong_lfu kont_idwr_pingpong_lfu_t;
 
+void    *kont_metal_default_device(void);
+void    *kont_metal_new_command_queue(void *mtl_dev);
+void    *kont_metal_new_shared_buffer(void *mtl_dev, size_t len, void **out_ptr);
+void     kont_metal_release_obj(void *obj);
 void    *kont_metal_wrap_bytes_nocopy(void *page_aligned_ptr, size_t len);
 uint64_t kont_metal_nocopy_gpu_addr(void *mtl_buf);
 uint64_t kont_metal_nocopy_verify_fnv64(void *mtl_buf, size_t n_bytes);
@@ -503,6 +532,30 @@ int32_t kont_idwr_pingpong_lfu_bench_overlap(kont_idwr_pingpong_lfu_t *r,
                                              uint32_t sim_compute_us,
                                              double out_f64_6[6],
                                              uint64_t out_u64_8[8]);
+
+/* Phase 24: Real Metal 3 AMX Zero-Copy Sparse MoE Executor on Ping-Pong `bytesNoCopy` Slots (`REQ-IDWR-21`). */
+typedef struct kont_idwr_metal_moe_exec kont_idwr_metal_moe_exec_t;
+
+kont_idwr_metal_moe_exec_t *kont_idwr_metal_moe_exec_open(kont_idwr_sparse_pager_t *pager,
+                                                          uint32_t n_layers,
+                                                          uint32_t l1_cap_mb,
+                                                          uint32_t batch_tokens,
+                                                          uint32_t top_k);
+void kont_idwr_metal_moe_exec_close(kont_idwr_metal_moe_exec_t *ex);
+int32_t kont_idwr_metal_moe_exec_prewarm_layer(kont_idwr_metal_moe_exec_t *ex,
+                                               uint32_t layer_idx,
+                                               const uint32_t *expert_ids,
+                                               uint32_t n_experts,
+                                               uint32_t *out_warmed,
+                                               uint32_t *out_l1_used_mb);
+int32_t kont_idwr_metal_moe_exec_run_wave(kont_idwr_metal_moe_exec_t *ex,
+                                          uint32_t n_layers_run,
+                                          const uint32_t *layer_eids_flat,
+                                          uint32_t top_k,
+                                          uint32_t overlap_enabled,
+                                          uint32_t promote_l1,
+                                          double out_f64_6[6],
+                                          uint64_t out_u64_10[10]);
 
 #ifdef __cplusplus
 }

@@ -450,5 +450,29 @@ int main(void) {
         assert(kont_idwr_pingpong_lfu_overlap_admitted(1u, 2u, 1u, 0u, 1u, 768u, 512u) == 0);
     }
 
+    /* 21. REQ-IDWR-21: Real Metal 3 AMX zero-copy Ping-Pong VPT bank + Markov prefetch soundness */
+    {
+        uint32_t m_ab = nondet_u32();
+        uint32_t m_gs = nondet_u32();
+        uint32_t m_is = nondet_u32();
+        uint32_t m_va = nondet_u32();
+        uint32_t m_vs = nondet_u32();
+        uint32_t m_su = nondet_u32();
+        uint32_t m_sc = nondet_u32();
+        uint32_t m_hp = nondet_u32();
+        uint32_t m_nf = nondet_u32();
+        if (kont_idwr_metal_moe_markov_admitted(m_ab, m_gs, m_is, m_va, m_vs, m_su, m_sc, m_hp, m_nf)) {
+            assert(m_ab <= 1u);
+            assert(m_gs < 2u && m_is < 2u && m_gs != m_is);
+            assert(m_va < 2u && m_vs < 2u && m_va != m_vs);
+            assert(m_sc >= (16u * 1024u * 1024u) && m_su > 0u && m_su <= m_sc);
+            assert(m_hp <= 100u && m_nf == 0u);
+        }
+        assert(kont_idwr_metal_moe_markov_admitted(1u, 0u, 1u, 0u, 1u, 26763264u, 33554432u, 100u, 0u) == 1);
+        assert(kont_idwr_metal_moe_markov_admitted(1u, 0u, 1u, 1u, 1u, 13631488u, 33554432u, 95u, 0u) == 0);
+        assert(kont_idwr_metal_moe_markov_admitted(1u, 0u, 1u, 0u, 1u, 40000000u, 33554432u, 90u, 0u) == 0);
+        assert(kont_idwr_metal_moe_markov_admitted(1u, 0u, 1u, 0u, 1u, 13631488u, 33554432u, 100u, 3u) == 0);
+    }
+
     return 0;
 }

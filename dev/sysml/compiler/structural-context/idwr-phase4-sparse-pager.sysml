@@ -153,15 +153,100 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> l1CapMb = 512;
     }
 
+    requirement def <'REQ-IDWR-21'> ZeroCopyMetalMoeAndMarkovPrefetchSoundness {
+        doc /* Real Metal 3 AMX sparse MoE compute on F_NOCACHE bytesNoCopy Ping-Pong slots MUST enforce activeBigModels <= 1, disjoint GPU/IO slots, disjoint VPT active/staging banks, strict slot span containment, bounded Markov hit telemetry, and zero NaN/Inf outputs. */
+    }
+
+    part def MetalMoeMarkovContract {
+        attribute activeBigModels : Integer;
+        attribute gpuSlot : Integer;
+        attribute ioSlot : Integer;
+        attribute vptActiveBank : Integer;
+        attribute vptStagingBank : Integer;
+        attribute slotUsedBytes : Integer;
+        attribute slotCapBytes : Integer;
+        attribute markovHitPct : Integer;
+        attribute nanInfCount : Integer;
+    }
+
+    calc def MetalMoeMarkovAdmitted {
+        in c : MetalMoeMarkovContract;
+        return ok : Boolean =
+            c.activeBigModels <= 1 and
+            c.gpuSlot >= 0 and c.gpuSlot < 2 and
+            c.ioSlot >= 0 and c.ioSlot < 2 and
+            c.gpuSlot != c.ioSlot and
+            c.vptActiveBank >= 0 and c.vptActiveBank < 2 and
+            c.vptStagingBank >= 0 and c.vptStagingBank < 2 and
+            c.vptActiveBank != c.vptStagingBank and
+            c.slotCapBytes >= 16777216 and
+            c.slotUsedBytes > 0 and
+            c.slotUsedBytes <= c.slotCapBytes and
+            c.markovHitPct >= 0 and c.markovHitPct <= 100 and
+            c.nanInfCount == 0;
+    }
+
+    part admittedMetalMoeMarkovWave : MetalMoeMarkovContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> gpuSlot = 0;
+        attribute :>> ioSlot = 1;
+        attribute :>> vptActiveBank = 0;
+        attribute :>> vptStagingBank = 1;
+        attribute :>> slotUsedBytes = 26763264;
+        attribute :>> slotCapBytes = 33554432;
+        attribute :>> markovHitPct = 100;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedVptMutateActiveBank : MetalMoeMarkovContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> gpuSlot = 0;
+        attribute :>> ioSlot = 1;
+        attribute :>> vptActiveBank = 1;
+        attribute :>> vptStagingBank = 1; // MUTANT_IDWR_VPT_MUTATE_ACTIVE_BANK
+        attribute :>> slotUsedBytes = 13631488;
+        attribute :>> slotCapBytes = 33554432;
+        attribute :>> markovHitPct = 95;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedGpuSlotSpanOverflow : MetalMoeMarkovContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> gpuSlot = 0;
+        attribute :>> ioSlot = 1;
+        attribute :>> vptActiveBank = 0;
+        attribute :>> vptStagingBank = 1;
+        attribute :>> slotUsedBytes = 40000000; // MUTANT_IDWR_GPU_SLOT_SPAN_OVERFLOW
+        attribute :>> slotCapBytes = 33554432;
+        attribute :>> markovHitPct = 90;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedGpuNanOutput : MetalMoeMarkovContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> gpuSlot = 0;
+        attribute :>> ioSlot = 1;
+        attribute :>> vptActiveBank = 0;
+        attribute :>> vptStagingBank = 1;
+        attribute :>> slotUsedBytes = 13631488;
+        attribute :>> slotCapBytes = 33554432;
+        attribute :>> markovHitPct = 100;
+        attribute :>> nanInfCount = 3; // MUTANT_IDWR_GPU_NAN_OUTPUT_UNCHECKED
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
             SparsePagerBudgetAdmitted(admittedQwen35bAndOpenJevUltraLean) and
             PingPongLfuAdmitted(admittedPingPongLfuOverlap) and
+            MetalMoeMarkovAdmitted(admittedMetalMoeMarkovWave) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
             not PingPongLfuAdmitted(rejectedPingPongSameSlotRace) and
-            not PingPongLfuAdmitted(rejectedLfuExceedL1Cap);
+            not PingPongLfuAdmitted(rejectedLfuExceedL1Cap) and
+            not MetalMoeMarkovAdmitted(rejectedVptMutateActiveBank) and
+            not MetalMoeMarkovAdmitted(rejectedGpuSlotSpanOverflow) and
+            not MetalMoeMarkovAdmitted(rejectedGpuNanOutput);
     }
 }
