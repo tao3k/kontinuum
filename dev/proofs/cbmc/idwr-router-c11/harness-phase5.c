@@ -485,5 +485,22 @@ int main(void) {
         assert(kont_idwr_ascent_spine_migration_admitted(0u, 0u, 160u, 0u, 0u, 0u, 100u, 5u, 1u, 0u) == 0);
         assert(kont_idwr_ascent_spine_migration_admitted(0u, 0u, 1024u, 1u, 80u, 80u, 0u, 0u, 1u, 0u) == 0);
     }
+
+    /* 62. REQ-IDWR-62: 4D Depth x Width Early-Exit + Zero-Recompute Continuation Escalation */
+    {
+        uint32_t d_as = nondet_u32(), d_cc = nondet_u32(), d_mm = nondet_u32();
+        uint32_t d_sk = nondet_u32(), d_fa = nondet_u32(), d_rp = nondet_u32();
+        uint32_t d_pp = nondet_u32(), d_hd = nondet_u32(), d_ab = nondet_u32(), d_nf = nondet_u32();
+        if (kont_idwr_depth_width_wavefront_admitted(d_as, d_cc, d_mm, d_sk, d_fa, d_rp, d_pp, d_hd, d_ab, d_nf)) {
+            assert(d_as == 0u && d_cc == 0u && d_mm >= 1u && d_mm <= 320u);
+            assert(d_sk >= 1u && d_fa == 1u);
+            assert(d_rp == 0u && d_pp <= 10u && d_hd == 1u);
+            assert(d_ab <= 1u && d_nf == 0u);
+        }
+        assert(kont_idwr_depth_width_wavefront_admitted(0u, 0u, 145u, 16u, 1u, 0u, 0u, 1u, 1u, 0u) == 1);
+        assert(kont_idwr_depth_width_wavefront_admitted(600u, 600u, 1024u, 16u, 1u, 0u, 0u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_depth_width_wavefront_admitted(0u, 0u, 145u, 0u, 0u, 0u, 0u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_depth_width_wavefront_admitted(0u, 0u, 145u, 16u, 1u, 24u, 5000u, 0u, 1u, 0u) == 0);
+    }
     return 0;
 }

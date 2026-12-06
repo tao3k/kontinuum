@@ -728,6 +728,38 @@ static inline int32_t kont_idwr_ascent_spine_migration_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_depth_width_wavefront_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t peak_mtl_mb,
+    uint32_t early_exit_layers_skipped,
+    uint32_t early_exit_faster_than_full,
+    uint32_t resume_prefix_recomputed,
+    uint32_t resume_parity_ppm,
+    uint32_t hard_query_full_depth_ok,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_DWW_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes; (void)peak_mtl_mb;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u ||
+        peak_mtl_mb == 0u || peak_mtl_mb > 320u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DWW_SKIP_EARLY_EXIT_GAIN
+    (void)early_exit_layers_skipped; (void)early_exit_faster_than_full;
+#else
+    if (early_exit_layers_skipped == 0u || early_exit_faster_than_full != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DWW_SKIP_ZERO_RECOMP_PARITY
+    (void)resume_prefix_recomputed; (void)resume_parity_ppm; (void)hard_query_full_depth_ok;
+#else
+    if (resume_prefix_recomputed != 0u || resume_parity_ppm > 10u ||
+        hard_query_full_depth_ok != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

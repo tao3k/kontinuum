@@ -700,6 +700,26 @@ int32_t kont_idwr_spine_lda_run(kont_idwr_spine_lda_wavefront_t *ew,
                                 uint32_t out_act_cap,
                                 double out_f64_6[6],
                                 uint64_t out_u64_14[14]);
+int32_t kont_idwr_spine_lda_run_depth_gated(kont_idwr_spine_lda_wavefront_t *ew,
+                                            const uint32_t *eids_l_b_k,
+                                            const float *wts_l_b_k,
+                                            uint32_t k_max,
+                                            uint32_t k_min,
+                                            uint32_t tau_milli,
+                                            uint32_t max_cold_per_layer,
+                                            uint32_t align_mode,
+                                            uint32_t start_layer,
+                                            uint32_t end_layer,
+                                            uint32_t min_exit_layer,
+                                            uint32_t openjev_conf_milli,
+                                            uint32_t exit_conf_threshold_milli,
+                                            uint32_t init_activations,
+                                            uint32_t in_parity,
+                                            uint32_t release_cold_after,
+                                            float *out_act_f32,
+                                            uint32_t out_act_cap,
+                                            double out_f64_6[6],
+                                            uint64_t out_u64_14[14]);
 
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 

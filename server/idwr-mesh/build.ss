@@ -13,4 +13,5 @@
         "zerocopy-file-moe"
         "elastic-wavefront-moe"
         "spine-lda-wavefront"
-        "ascent-spine-migration")))
+        "ascent-spine-migration"
+        "depth-width-wavefront")))

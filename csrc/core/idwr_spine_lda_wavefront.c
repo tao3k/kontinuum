@@ -28,29 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <time.h>
 #include <unistd.h>
-
-static double slda_now_us(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
-}
-
-static kont_residency_cmd_t slda_cmd(uint32_t open_n, uint32_t sid) {
-    kont_residency_cmd_t c;
-    uint32_t cap = (open_n == 0u) ? 1u
-                 : (open_n > KONT_RESIDENCY_MAX_OPEN_STRATA) ? KONT_RESIDENCY_MAX_OPEN_STRATA
-                 : open_n;
-    c.contract_version = KONT_RESIDENCY_CONTRACT_VER;
-    c.plane_origin = KONT_PLANE_2_SCHEME_POLICY;
-    c.open_strata_count = cap;
-    c.target_stratum_id = (sid < cap) ? sid : (cap - 1u);
-    c.zero_hotpath_callback = 1u;
-    c.lookahead_depth = 1u;
-    c.cooldown_epochs = 0u;
-    return c;
-}
 
 static void slda_rdadvise(int fd, uint64_t off, uint32_t len) {
 #if defined(__APPLE__) && defined(F_RDADVISE)
@@ -177,9 +155,9 @@ static void *slda_worker_main(void *arg) {
     return NULL;
 }
 
-static void slda_submit_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b,
-                             uint32_t layer_idx, const uint32_t *ceids, uint32_t nc,
-                             uint32_t drop_old, uint32_t unmap_only) {
+void kont_slda_submit_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b,
+                           uint32_t layer_idx, const uint32_t *ceids, uint32_t nc,
+                           uint32_t drop_old, uint32_t unmap_only) {
     pthread_mutex_lock(&ew->mu);
     slda_cold_bank_t *bk = &ew->banks[b & 1u];
     bk->layer_idx = layer_idx;
@@ -192,7 +170,7 @@ static void slda_submit_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b,
     pthread_mutex_unlock(&ew->mu);
 }
 
-static int slda_wait_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b) {
+int kont_slda_wait_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b) {
     pthread_mutex_lock(&ew->mu);
     slda_cold_bank_t *bk = &ew->banks[b & 1u];
     while (!bk->done) pthread_cond_wait(&ew->done_cv, &ew->mu);
@@ -200,6 +178,11 @@ static int slda_wait_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b) {
     pthread_mutex_unlock(&ew->mu);
     return ok;
 }
+
+#define slda_submit_bank    kont_slda_submit_bank
+#define slda_wait_bank      kont_slda_wait_bank
+#define slda_bind_spine_exp kont_slda_bind_spine_exp
+#define slda_clear_pte      kont_slda_clear_pte
 
 kont_idwr_spine_lda_wavefront_t *kont_idwr_spine_lda_open(kont_idwr_sparse_pager_t *pager,
                                                           uint32_t total_layers,
@@ -454,10 +437,10 @@ void kont_idwr_spine_lda_close(kont_idwr_spine_lda_wavefront_t *ew) {
     free(ew);
 }
 
-static int slda_bind_spine_exp(kont_idwr_spine_lda_wavefront_t *ew,
-                               uint32_t vpt_layer,
-                               const slda_spine_exp_t *sp,
-                               uint32_t *io_next_sid) {
+int kont_slda_bind_spine_exp(kont_idwr_spine_lda_wavefront_t *ew,
+                             uint32_t vpt_layer,
+                             const slda_spine_exp_t *sp,
+                             uint32_t *io_next_sid) {
     uint32_t base_sid = *io_next_sid;
     if (base_sid + sp->n_strata > SLDA_MAX_STRATA) return 0;
     for (uint32_t i = 0u; i < sp->n_strata; ++i) {
@@ -488,7 +471,7 @@ static int slda_bind_spine_exp(kont_idwr_spine_lda_wavefront_t *ew,
     return 1;
 }
 
-static int slda_clear_pte(kont_idwr_spine_lda_wavefront_t *ew, uint32_t vpt_layer, uint32_t eid) {
+int kont_slda_clear_pte(kont_idwr_spine_lda_wavefront_t *ew, uint32_t vpt_layer, uint32_t eid) {
     kont_gpu_expert_pte_t z;
     memset(&z, 0, sizeof(z));
     z.gate_gpu_va = ew->sentinel_va; z.gate_bytes = 16u;

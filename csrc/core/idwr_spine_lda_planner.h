@@ -20,6 +20,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #define SLDA_MAX_LAYERS       64u
 #define SLDA_MAX_WAVE         64u
@@ -294,5 +295,34 @@ static inline int slda_plan_layer(const kont_idwr_spine_lda_wavefront_t *ew,
     *out_n_cold = n_cold;
     return (n_sp + n_cold > 0u) ? 1 : 0;
 }
+
+static inline double slda_now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
+}
+
+static inline kont_residency_cmd_t slda_cmd(uint32_t open_n, uint32_t sid) {
+    kont_residency_cmd_t c;
+    uint32_t cap = (open_n == 0u) ? 1u
+                 : (open_n > KONT_RESIDENCY_MAX_OPEN_STRATA) ? KONT_RESIDENCY_MAX_OPEN_STRATA
+                 : open_n;
+    c.contract_version = KONT_RESIDENCY_CONTRACT_VER;
+    c.plane_origin = KONT_PLANE_2_SCHEME_POLICY;
+    c.open_strata_count = cap;
+    c.target_stratum_id = (sid < cap) ? sid : (cap - 1u);
+    c.zero_hotpath_callback = 1u;
+    c.lookahead_depth = 1u;
+    c.cooldown_epochs = 0u;
+    return c;
+}
+
+void kont_slda_submit_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b,
+                           uint32_t layer_idx, const uint32_t *ceids, uint32_t nc,
+                           uint32_t drop_old, uint32_t unmap_only);
+int  kont_slda_wait_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t b);
+int  kont_slda_bind_spine_exp(kont_idwr_spine_lda_wavefront_t *ew, uint32_t vpt_layer,
+                              const slda_spine_exp_t *sp, uint32_t *io_next_sid);
+int  kont_slda_clear_pte(kont_idwr_spine_lda_wavefront_t *ew, uint32_t vpt_layer, uint32_t eid);
 
 #endif /* KONT_IDWR_SPINE_LDA_PLANNER_H */
