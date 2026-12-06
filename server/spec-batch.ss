@@ -36,6 +36,7 @@
         :tao3k/kontinuum/runtime/framework/mixed-quant-layer-graph
         :tao3k/kontinuum/runtime/framework/vocab-wave-compiler
         :tao3k/kontinuum/runtime/framework/gdn-chunk-wave-compiler
+        :tao3k/kontinuum/runtime/framework/emmu-wave-executor
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
@@ -45,6 +46,8 @@
         spec-batch-compile-mixed-quant-ffn-block-plan
         spec-batch-compile-vocab-wave-plan
         spec-batch-compile-gdn-chunk-wave-plan
+        spec-batch-compile-emmu-super32-attn-plan
+        spec-batch-compile-emmu-strat-gdn-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -82,6 +85,22 @@
                                              (dv : :fixnum := 128)
                                              (speculative-verify? : :boolean := #f)) => gdn-chunk-wave-plan
   (compile-gdn-chunk-wave-plan n-heads chunk-len dk dv speculative-verify?))
+
+(def (spec-batch-compile-emmu-super32-attn-plan (n-q-heads : :fixnum)
+                                                (n-kv-heads : :fixnum)
+                                                (n-blocks : :fixnum)
+                                                (n-kept : :fixnum)
+                                                (blk-tokens : :fixnum)
+                                                (head-dim : :fixnum)
+                                                (weaver-domain : :fixnum)) => emmu-super32-attn-plan
+  (compile-emmu-super32-attn-plan n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim weaver-domain))
+
+(def (spec-batch-compile-emmu-strat-gdn-plan (tiers-u8 : :u8vector)
+                                             (n-heads : :fixnum)
+                                             (chunk-len : :fixnum)
+                                             (dk : :fixnum := 128)
+                                             (dv : :fixnum := 128)) => emmu-strat-gdn-plan
+  (compile-emmu-strat-gdn-plan tiers-u8 n-heads chunk-len dk dv))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

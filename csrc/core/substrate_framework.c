@@ -59,7 +59,9 @@ static void kont_substrate_probe_isa_once(void) {
                     KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED |
                     KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD |
                     KONT_SUBSTRATE_CAP_GDN_CHUNKED_WY |
-                    KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT;
+                    KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT |
+                    KONT_SUBSTRATE_CAP_EMMU_SUPER32_ATTN |
+                    KONT_SUBSTRATE_CAP_EMMU_STRAT_GDN_WY;
     }
 #else
 #if defined(__ARM_FEATURE_DOTPROD)
@@ -74,7 +76,9 @@ static void kont_substrate_probe_isa_once(void) {
                 KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED |
                 KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD |
                 KONT_SUBSTRATE_CAP_GDN_CHUNKED_WY |
-                KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT;
+                KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT |
+                KONT_SUBSTRATE_CAP_EMMU_SUPER32_ATTN |
+                KONT_SUBSTRATE_CAP_EMMU_STRAT_GDN_WY;
 #endif
 #endif
 #endif
