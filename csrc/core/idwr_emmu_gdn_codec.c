@@ -271,6 +271,18 @@ int32_t kont_idwr_emmu_scope_park_cartridge(kont_idwr_emmu_scope_t *scope,
     return ok ? 1 : 0;
 }
 
+int32_t kont_idwr_emmu_scope_repark_symbolic(kont_idwr_emmu_scope_t *scope,
+                                             uint32_t nvme_block_id) {
+    kont_emmu_arena_t *emmu = NULL;
+    uint32_t slot = 0u, pub = 0u;
+    if (!kont_idwr_emmu_scope_inspect_internal(scope, NULL, NULL, NULL, &emmu,
+                                               &slot, NULL, NULL, &pub, NULL, NULL) || !pub) {
+        return 0;
+    }
+    return (kont_emmu_ecore_verify_milestone(emmu, slot) &&
+            kont_emmu_ecore_symbolic_escape(emmu, slot, 1u, nvme_block_id)) ? 1 : 0;
+}
+
 int32_t kont_idwr_emmu_scope_recall_cartridge(kont_idwr_emmu_scope_t *scope,
                                               uint32_t req_weaver_domain,
                                               const char *cart_path,

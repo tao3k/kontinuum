@@ -14,10 +14,13 @@
 ;;;   7. Unified 3-stage IDWR cascade short-circuit & escalation.
 
 (import :std/test
-        (only-in :clan/poo/object .o .@)
+        (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/qwen4-moe
+        :tao3k/kontinuum/profiles/inference/gemma4
         :tao3k/kontinuum/runtime/residency/lane-actuators
+        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
@@ -408,4 +411,91 @@
                           (check (idwr-emmu-scope-recall-cartridge! sc 42 cart-p) => #t)
                           (when (file-exists? cart-p) (delete-file cart-p))))))
                   (finally (idwr-emmu-scope-close! sc))))
-              (finally (idwr-emmu-rt-close! rt))))))))))
+              (finally (idwr-emmu-rt-close! rt))))))
+
+    (test-case "Phase 15 REQ-IDWR-11..12 Contracts, Open-World POO EpistemicEngineMesh (N-Engine) & Tenant-Safe EMMU-MemTree"
+      (check (idwr-hier-level-admitted? 8 3 850 700 2 1000) => #t)
+      (check (idwr-hier-level-admitted? 20 3 850 700 1 1000) => #f)
+      (check (idwr-hier-level-admitted? 8 2 850 700 2 1250) => #f)
+      (check (idwr-memtree-leaf-admitted? 42 42 1 1) => #t)
+      (check (idwr-memtree-leaf-admitted? 42 999 1 1) => #f)
+      (check (idwr-memtree-leaf-admitted? 42 42 0 1) => #f)
+      (check (idwr-backtrack-budget-admitted? 2 2 1 3 1) => #t)
+      (check (idwr-backtrack-budget-admitted? 4 2 1 3 1) => #f)
+
+      ;; Compose a heterogeneous 5-engine POO mesh (2 ModelProfile proposers + 1 evaluator + 2 verifiers + custom critic role).
+      (let* ((prop-qwen4  (make-proposer-engine 'proposer-qwen4 Qwen4MoeModelProfile.
+                            (lambda (_self _sc _qt _ctx)
+                              (values (s32vector 3100 3101) (u32vector 2) 1))))
+             (prop-gemma4 (make-proposer-engine 'proposer-gemma4 Gemma4Moe26BModelProfile.
+                            (lambda (_self _sc _qt _ctx)
+                              (values (s32vector 3200 3201 3300 3301) (u32vector 2 2) 2))))
+             (eval-openjev (make-evaluator-engine 'eval-openjev-4b))
+             (meta-q       (.call prop-qwen4 profile-meta))
+             (meta-g       (.call prop-gemma4 profile-meta)))
+        (check (not (eq? (cdr (assq 'profile-id meta-q)) (cdr (assq 'profile-id meta-g)))) => #t)
+
+        (let ((gguf-path ".cache/models/openjev-4b/backbone-mxfp4.gguf")
+              (head-path ".cache/models/openjev-4b/decision_head.safetensors"))
+          (when (and (file-exists? gguf-path) (file-exists? head-path))
+            (let ((rt (idwr-emmu-rt-open gguf-path head-path backend: "metal" max-ssm-slots: 2 max-batch: 128 max-seq-len: 512 emmu-capacity: 8)))
+              (try
+                (let ((sc (idwr-emmu-scope-open rt emmu-slot: 0 weaver-domain: 42 max-blocks: 32)))
+                  (try
+                    (let ((sig   (string->bytes "p15-engine-mesh"))
+                          (ghost (u8vector 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16))
+                          (ptoks (s32vector 100 200 300 400 500 600 700 800 900 1000 1100 1200 1300 1400 1500 1600)))
+                      (check (idwr-emmu-scope-publish! sc sig ptoks ghost) => #t)
+                      (let* ((seen (box 0))
+                             (critic-calls (box 0))
+                             (ver-syntax (make-verifier-engine 'verifier-syntax
+                                           (lambda (_self _child _ci _probs _prov)
+                                             (values #t 'syntax-ok))))
+                             (ver-formal (make-verifier-engine 'verifier-formal
+                                           (lambda (_self _child _ci _probs _prov)
+                                             (let ((n (unbox seen)))
+                                               (set-box! seen (fx+ n 1))
+                                               (if (fx< n 2)
+                                                 (values #f 'formal-rejected-attempt)
+                                                 (values #t 'formal-passed-after-two-backtracks))))))
+                             (critic-eng (.o (:: @ EpistemicEngine.)
+                                           engine-id: 'custom-critic
+                                           role:      'critic
+                                           critique:  (lambda (_self _child _ci _notes _prov)
+                                                        (set-box! critic-calls (fx+ (unbox critic-calls) 1)))))
+                             (mesh0 (make-engine-mesh
+                                      (list prop-qwen4 prop-gemma4 eval-openjev ver-syntax ver-formal)
+                                      weaver-domain: 42 child-emmu-slot: 1 max-ssm-slots: 2 max-backtracks: 2
+                                      park-cartridge-path: "/tmp/kont_p15_mesh_bt.emmu"))
+                             (mesh  (.call mesh0 with-engine critic-eng))
+                             (res   (.call mesh collaborate-step sc (s32vector 2100 2101) ghost)))
+                        (check (cdr (assq 'verified? res)) => #t)
+                        (check (cdr (assq 'attempts res)) => 3)
+                        (check (cdr (assq 'backtracks res)) => 2)
+                        (check (cdr (assq 'peak-ssm-slots res)) => 2)
+                        (check (length (cdr (assq 'engine-roster res))) => 6)
+                        (check (unbox critic-calls) => 2)
+                        (check (pair? (cdr (assq 'winning-source res))) => #t)
+                        (idwr-emmu-scope-close! (cdr (assq 'winner-scope res))))
+                      (let* ((opt0  (s32vector 9001 9002))
+                             (meta  (u32vector
+                                      0 0   1 4 0 2
+                                      1 100 0 0 2 2
+                                      1 101 0 0 4 2
+                                      1 102 0 0 6 2
+                                      1 103 0 0 8 2))
+                             (guard (u32vector 0 1  42 1  999 1  42 0  42 1))
+                             (lbls  (s32vector 500 501 510 511 520 521 530 531 540 541))
+                             (mr    (idwr-emmu-memtree-recall! sc 42 (s32vector 2100 2101) opt0 meta guard lbls 5)))
+                        (check (cdr (assq 'pruned-leaves mr)) => 2)
+                        (check (not (fx= (cdr (assq 'chosen-leaf-id mr)) 101)) => #t)
+                        (check (not (fx= (cdr (assq 'chosen-leaf-id mr)) 102)) => #t))
+                      (let* ((opt0  (s32vector 9001 9002))
+                             (meta  (u32vector 0 0 1 2 0 2  1 101 0 0 2 2  1 102 0 0 4 2))
+                             (guard (u32vector 0 1  999 1  42 0))
+                             (lbls  (s32vector 500 501 520 521 530 531))
+                             (mr0   (idwr-emmu-memtree-recall! sc 42 (s32vector 2100 2101) opt0 meta guard lbls 3)))
+                        (check (cdr (assq 'escaped? mr0)) => #t)
+                        (check (cdr (assq 'pruned-leaves mr0)) => 2)))
+                    (finally (idwr-emmu-scope-close! sc))))
+                (finally (idwr-emmu-rt-close! rt))))))))))))

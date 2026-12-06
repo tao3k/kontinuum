@@ -280,12 +280,127 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> staticSramBytes = 32768; // MUTANT_IDWR_FUSED_SRAM_OVER_16K
     }
 
+    // -------------------------------------------------------------------------
+    // Phase 14/15: REQ-IDWR-11..12 (EMMU-HDS O(log K) Tree, MemTree & O(1) Backtrack)
+    // -------------------------------------------------------------------------
+    part def HierarchicalTreeContract {
+        attribute numChildren : Integer;
+        attribute depth : Integer;
+        attribute tauEscapeMilli : Integer;
+        attribute tauBeamMilli : Integer;
+        attribute beamWidth : Integer;
+        attribute priorSumMilli : Integer;
+    }
+
+    part def MemTreeAndBacktrackContract {
+        attribute reqDomain : Integer;
+        attribute leafDomain : Integer;
+        attribute leafDredAlive : Integer;
+        attribute peakLiveSsmSlots : Integer;
+        attribute maxSsmBudget : Integer;
+        attribute backtracksUsed : Integer;
+        attribute maxBacktracks : Integer;
+        attribute tier3HSpineMatch : Integer;
+    }
+
+    requirement <'REQ-IDWR-11'> hierarchicalOlogKTreeSoundness {
+        doc /* Every internal level of `EMMU-HDS` (`kont_idwr_emmu_scope_decide_hier`) MUST reserve slot 0 for mandatory `opt_0` escape (`1 <= numChildren <= 19`), bound depth `<= 16`, enforce calibrated internal escape `tauEscapeMilli in [750, 1000]`, and normalize Beam-2 Bayesian priors strictly to `1000 milli`. */
+    }
+
+    requirement <'REQ-IDWR-12'> memTreeIsolationAndO1Backtrack {
+        doc /* `EMMU-MemTree` MUST mask out cross-tenant (`leafDomain != reqDomain`) and DRed-retracted (`leafDredAlive == 0`) memory leaves fail-closed BEFORE GPU evaluation; Open-World Epistemic Engine Mesh Backtracking MUST bound live SSM slots `<= 2` (O(1) VRAM) and verify cryptographic `h_spine` on every Tier-3 Cartridge recall. */
+    }
+
+    calc def HierarchicalTreeAdmitted {
+        in c : HierarchicalTreeContract;
+        return ok : Boolean =
+            (c.numChildren >= 1) and (c.numChildren <= 19) and
+            (c.depth >= 1) and (c.depth <= 16) and
+            (c.tauEscapeMilli >= 750) and (c.tauEscapeMilli <= 1000) and
+            (c.tauBeamMilli >= 500) and (c.tauBeamMilli <= 990) and
+            ((c.beamWidth == 1) or (c.beamWidth == 2)) and
+            (c.priorSumMilli == 1000);
+    }
+
+    calc def MemTreeAndBacktrackAdmitted {
+        in c : MemTreeAndBacktrackContract;
+        return ok : Boolean =
+            (c.reqDomain >= 1) and (c.leafDomain == c.reqDomain) and
+            (c.leafDredAlive == 1) and
+            (c.maxSsmBudget >= 1) and (c.maxSsmBudget <= 2) and
+            (c.peakLiveSsmSlots <= c.maxSsmBudget) and
+            (c.backtracksUsed <= c.maxBacktracks) and
+            (c.tier3HSpineMatch == 1);
+    }
+
+    part admittedHier512Depth3Beam2 : HierarchicalTreeContract {
+        attribute :>> numChildren = 8;
+        attribute :>> depth = 3;
+        attribute :>> tauEscapeMilli = 850;
+        attribute :>> tauBeamMilli = 700;
+        attribute :>> beamWidth = 2;
+        attribute :>> priorSumMilli = 1000;
+    }
+
+    part rejectedHierDropOpt0Slot : HierarchicalTreeContract {
+        attribute :>> numChildren = 20; // MUTANT_IDWR_HIER_DROP_OPT0_SLOT
+        attribute :>> depth = 3;
+        attribute :>> tauEscapeMilli = 850;
+        attribute :>> tauBeamMilli = 700;
+        attribute :>> beamWidth = 1;
+        attribute :>> priorSumMilli = 1000;
+    }
+
+    part rejectedHierUnbalancedBeam2Prior : HierarchicalTreeContract {
+        attribute :>> numChildren = 8;
+        attribute :>> depth = 2;
+        attribute :>> tauEscapeMilli = 850;
+        attribute :>> tauBeamMilli = 700;
+        attribute :>> beamWidth = 2;
+        attribute :>> priorSumMilli = 1250; // MUTANT_IDWR_HIER_UNBALANCED_BEAM2_PRIOR
+    }
+
+    part admittedMemTreeAndO1Backtrack : MemTreeAndBacktrackContract {
+        attribute :>> reqDomain = 42;
+        attribute :>> leafDomain = 42;
+        attribute :>> leafDredAlive = 1;
+        attribute :>> peakLiveSsmSlots = 2;
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> backtracksUsed = 1;
+        attribute :>> maxBacktracks = 3;
+        attribute :>> tier3HSpineMatch = 1;
+    }
+
+    part rejectedMemTreeCrossTenantLeak : MemTreeAndBacktrackContract {
+        attribute :>> reqDomain = 42;
+        attribute :>> leafDomain = 999; // MUTANT_IDWR_MEMTREE_LEAK_CROSS_TENANT
+        attribute :>> leafDredAlive = 1;
+        attribute :>> peakLiveSsmSlots = 2;
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> backtracksUsed = 0;
+        attribute :>> maxBacktracks = 3;
+        attribute :>> tier3HSpineMatch = 1;
+    }
+
+    part rejectedBacktrackExceedO1Ssm : MemTreeAndBacktrackContract {
+        attribute :>> reqDomain = 42;
+        attribute :>> leafDomain = 42;
+        attribute :>> leafDredAlive = 1;
+        attribute :>> peakLiveSsmSlots = 4; // MUTANT_IDWR_BACKTRACK_EXCEED_O1_SSM
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> backtracksUsed = 1;
+        attribute :>> maxBacktracks = 3;
+        attribute :>> tier3HSpineMatch = 1;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
             ParasiticProbeAdmitted(admittedParasiticL12HaltProbe) and
             FiveLaneGovernorAdmitted(admittedFiveLaneNominalAndPressureCollapse) and
             FusedGatherWvFoldAdmitted(admittedFusedGatherWvFold6880B) and
+            HierarchicalTreeAdmitted(admittedHier512Depth3Beam2) and
+            MemTreeAndBacktrackAdmitted(admittedMemTreeAndO1Backtrack) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -297,6 +412,10 @@ package KontinuumIdwrPhase3HyperLeverage {
             not FusedGatherWvFoldAdmitted(rejectedFusedGatherRunsWvGemm) and
             not FusedGatherWvFoldAdmitted(rejectedFusedGatherAllocatesQkvDram) and
             not FusedGatherWvFoldAdmitted(rejectedFusedGatherTerminalRowOob) and
-            not FusedGatherWvFoldAdmitted(rejectedFusedGatherSramOver16KiB);
+            not FusedGatherWvFoldAdmitted(rejectedFusedGatherSramOver16KiB) and
+            not HierarchicalTreeAdmitted(rejectedHierDropOpt0Slot) and
+            not HierarchicalTreeAdmitted(rejectedHierUnbalancedBeam2Prior) and
+            not MemTreeAndBacktrackAdmitted(rejectedMemTreeCrossTenantLeak) and
+            not MemTreeAndBacktrackAdmitted(rejectedBacktrackExceedO1Ssm);
     }
 }

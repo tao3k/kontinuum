@@ -261,6 +261,8 @@ int32_t  kont_idwr_emmu_scope_park_cartridge(kont_idwr_emmu_scope_t *scope,
                                              uint32_t nvme_block_id,
                                              kont_emmu_strat_summary_t *out_strat,
                                              kont_emmu_cart_stats_t *out_cart);
+int32_t  kont_idwr_emmu_scope_repark_symbolic(kont_idwr_emmu_scope_t *scope,
+                                              uint32_t nvme_block_id);
 int32_t  kont_idwr_emmu_scope_recall_cartridge(kont_idwr_emmu_scope_t *scope,
                                                uint32_t req_weaver_domain,
                                                const char *cart_path,
@@ -335,6 +337,64 @@ int32_t kont_idwr_emmu_search_step_fork(kont_idwr_emmu_scope_t *parent_scope,
                                         kont_idwr_result_t *out_decision,
                                         kont_idwr_emmu_scope_t **out_winner_scope,
                                         kont_idwr_wave_stats_t *out_stats);
+
+/* Phase 15 (`EMMU-MemTree` & Verifier-Guided $O(1)$-VRAM Backtracking Engine):
+ *   - Tenant-isolated & DRed-safe `O(log M)` contextual memory retrieval (`memtree_recall`),
+ *     pruning cross-tenant and DRed-retracted leaves fail-closed BEFORE GPU evaluation.
+ *   - Profile-agnostic Verifier-Guided Backtracking Loop (`search_verify_loop`) driving any
+ *     Open-World POO Epistemic Engine Mesh collaboration with `<= 2` live SSM slots. */
+typedef struct {
+    uint32_t    weaver_domain_tag; /* Tenant owner of this memory node/leaf (0 = shared internal dir) */
+    uint32_t    dred_alive;        /* 1 = valid live memory, 0 = DRed-retracted (fail-closed masked!) */
+    const char *opt_cart_path;     /* Optional Tier-3 cartridge path for 64 ms teleport recall */
+} kont_idwr_memtree_guard_t;
+
+int32_t kont_idwr_emmu_memtree_recall(kont_idwr_emmu_scope_t *query_scope,
+                                      uint32_t req_weaver_domain,
+                                      const int32_t *question_tokens,
+                                      uint32_t n_question,
+                                      const int32_t *opt0_absent_tokens,
+                                      uint32_t n_opt0_absent,
+                                      const kont_idwr_hier_node_t *nodes,
+                                      const kont_idwr_memtree_guard_t *guards,
+                                      uint32_t num_nodes,
+                                      uint32_t root_idx,
+                                      uint32_t tau_escape_internal_milli,
+                                      uint32_t tau_beam_milli,
+                                      float temperature,
+                                      kont_idwr_hier_result_t *out_res,
+                                      uint32_t *out_pruned_leaves);
+
+typedef int32_t (*kont_idwr_verifier_cb_t)(kont_idwr_emmu_scope_t *candidate_scope,
+                                           uint32_t candidate_idx,
+                                           void *user_ctx);
+
+typedef struct {
+    uint32_t verified_ok;       /* 1 if a candidate passed the execution oracle */
+    uint32_t winning_cand_idx;  /* Index in [0..num_candidates-1], or UINT32_MAX if all failed */
+    uint32_t attempts;          /* Total verifier oracle executions */
+    uint32_t backtracks;        /* Total 64 ms Tier-3 cartridge backtrack recalls performed */
+    uint32_t peak_live_ssm;     /* Strictly <= 2 (O(1) VRAM bound regardless of candidate count) */
+    double   recall_us_total;   /* Cumulative Tier-3 cartridge recall microseconds */
+    double   total_us;
+} kont_idwr_search_episode_stats_t;
+
+int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
+                                          uint32_t req_weaver_domain,
+                                          uint32_t child_emmu_slot,
+                                          const int32_t *question_tokens,
+                                          uint32_t n_question,
+                                          const int32_t *cand_tokens_flat,
+                                          const uint32_t *cand_lens,
+                                          uint32_t num_candidates,
+                                          const uint8_t child_ghost_sig[16],
+                                          const char *park_cart_path,
+                                          uint32_t max_backtracks,
+                                          float temperature,
+                                          kont_idwr_verifier_cb_t verifier_cb,
+                                          void *verifier_ctx,
+                                          kont_idwr_emmu_scope_t **out_verified_scope,
+                                          kont_idwr_search_episode_stats_t *out_stats);
 
 #ifdef __cplusplus
 }

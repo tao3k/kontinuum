@@ -34,6 +34,10 @@
  *  22. MUTANT_IDWR_FUSED_ALLOC_QKV_DRAM
  *  23. MUTANT_IDWR_FUSED_GATHER_ROW_OOB
  *  24. MUTANT_IDWR_FUSED_SRAM_OVER_16K
+ *  25. MUTANT_IDWR_HIER_DROP_OPT0_SLOT
+ *  26. MUTANT_IDWR_HIER_UNBALANCED_BEAM2_PRIOR
+ *  27. MUTANT_IDWR_MEMTREE_LEAK_CROSS_TENANT
+ *  28. MUTANT_IDWR_BACKTRACK_EXCEED_O1_SSM
  */
 
 #include "../../../../csrc/include/kont_idwr.h"
@@ -231,6 +235,50 @@ int main(void) {
     assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 0u, 393216u, 6880u) == 0);
     assert(kont_idwr_fused_gather_admitted(12u, 64u, 48u, 0u, 0u, 6880u) == 0);
     assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 0u, 0u, 32768u) == 0);
+
+    /* 11. REQ-IDWR-11: Hierarchical O(log K) tree soundness & Beam-2 normalization */
+    uint32_t hc = nondet_u32();
+    uint32_t hd = nondet_u32();
+    uint32_t he = nondet_u32();
+    uint32_t hb = nondet_u32();
+    uint32_t hw = nondet_u32();
+    uint32_t hprior = nondet_u32();
+    if (kont_idwr_hier_level_admitted(hc, hd, he, hb, hw, hprior)) {
+        assert(hc >= 1u && hc <= (KONT_IDWR_MAX_OPTIONS - 1u));
+        assert(hd >= 1u && hd <= 16u);
+        assert(he >= 750u && he <= 1000u);
+        assert(hb >= 500u && hb <= 990u);
+        assert(hw == 1u || hw == 2u);
+        assert(hprior == 1000u);
+    }
+    assert(kont_idwr_hier_level_admitted(8u, 3u, 850u, 700u, 2u, 1000u) == 1);
+    assert(kont_idwr_hier_level_admitted(20u, 3u, 850u, 700u, 1u, 1000u) == 0);
+    assert(kont_idwr_hier_level_admitted(8u, 2u, 850u, 700u, 2u, 1250u) == 0);
+
+    /* 12. REQ-IDWR-12: EMMU-MemTree tenant/DRed isolation & O(1)-VRAM backtracking bound */
+    uint32_t mr = nondet_u32();
+    uint32_t ml = nondet_u32();
+    uint32_t ma = nondet_u32();
+    uint32_t ms = nondet_u32();
+    if (kont_idwr_memtree_leaf_admitted(mr, ml, ma, ms)) {
+        assert(mr != 0u && mr == ml);
+        assert(ma == 1u && ms == 1u);
+    }
+    assert(kont_idwr_memtree_leaf_admitted(42u, 42u, 1u, 1u) == 1);
+    assert(kont_idwr_memtree_leaf_admitted(42u, 999u, 1u, 1u) == 0);
+    assert(kont_idwr_memtree_leaf_admitted(42u, 42u, 0u, 1u) == 0);
+
+    uint32_t bp = nondet_u32();
+    uint32_t bm = nondet_u32();
+    uint32_t bu = nondet_u32();
+    uint32_t bx = nondet_u32();
+    uint32_t bh = nondet_u32();
+    if (kont_idwr_backtrack_budget_admitted(bp, bm, bu, bx, bh)) {
+        assert(bm >= 1u && bm <= 2u);
+        assert(bp <= bm && bu <= bx && bh == 1u);
+    }
+    assert(kont_idwr_backtrack_budget_admitted(2u, 2u, 1u, 3u, 1u) == 1);
+    assert(kont_idwr_backtrack_budget_admitted(4u, 2u, 1u, 3u, 1u) == 0);
 
     return 0;
 }

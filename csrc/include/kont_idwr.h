@@ -655,6 +655,68 @@ int32_t kont_metal_idwr_vm_dispatch(void *idwr_ext_ptr,
                                     uint32_t layer,
                                     const void *plan_op_ptr);
 
+/* =========================================================================
+ * Phase 14/15 Formal Contract Predicates (`REQ-IDWR-11..12`):
+ *   - REQ-IDWR-11: Hierarchical `O(log K)` soundness (slot 0 strictly reserved
+ *     for `opt_0` escape, `1 <= B <= 19`, `1 <= depth <= 16`, Beam-2 normalized
+ *     priors `== 1000 milli`, calibrated internal escape `tau_escape >= 750`).
+ *   - REQ-IDWR-12: Tenant-isolated & DRed-safe `EMMU-MemTree` leaf custody and
+ *     $O(1)$-VRAM (`<= 2` live SSM slots) Tier-3 Cartridge backtracking bound.
+ * ========================================================================= */
+static inline int32_t kont_idwr_hier_level_admitted(uint32_t num_children,
+                                                    uint32_t depth,
+                                                    uint32_t tau_escape_milli,
+                                                    uint32_t tau_beam_milli,
+                                                    uint32_t beam_w,
+                                                    uint32_t prior_sum_milli) {
+#ifdef MUTANT_IDWR_HIER_DROP_OPT0_SLOT
+    if (num_children == 0u || num_children > KONT_IDWR_MAX_OPTIONS) return 0;
+#else
+    if (num_children == 0u || num_children > (KONT_IDWR_MAX_OPTIONS - 1u)) return 0;
+#endif
+    if (depth == 0u || depth > 16u) return 0;
+    if (tau_escape_milli < 750u || tau_escape_milli > 1000u) return 0;
+    if (tau_beam_milli < 500u || tau_beam_milli > 990u) return 0;
+    if (beam_w != 1u && beam_w != 2u) return 0;
+#ifdef MUTANT_IDWR_HIER_UNBALANCED_BEAM2_PRIOR
+    (void)prior_sum_milli;
+#else
+    if (prior_sum_milli != 1000u) return 0;
+#endif
+    return 1;
+}
+
+static inline int32_t kont_idwr_memtree_leaf_admitted(uint32_t req_domain,
+                                                      uint32_t leaf_domain,
+                                                      uint32_t leaf_dred_alive,
+                                                      uint32_t spine_matched) {
+#ifdef MUTANT_IDWR_MEMTREE_LEAK_CROSS_TENANT
+    (void)req_domain; (void)leaf_domain; (void)leaf_dred_alive;
+    return (spine_matched == 1u) ? 1 : 0;
+#else
+    if (req_domain == 0u || leaf_domain == 0u || req_domain != leaf_domain) return 0;
+    if (leaf_dred_alive != 1u || spine_matched != 1u) return 0;
+    return 1;
+#endif
+}
+
+static inline int32_t kont_idwr_backtrack_budget_admitted(uint32_t peak_live_ssm_slots,
+                                                          uint32_t max_ssm_budget,
+                                                          uint32_t backtracks_used,
+                                                          uint32_t max_backtracks,
+                                                          uint32_t tier3_h_spine_match) {
+#ifdef MUTANT_IDWR_BACKTRACK_EXCEED_O1_SSM
+    (void)peak_live_ssm_slots; (void)max_ssm_budget;
+    return (backtracks_used <= max_backtracks && tier3_h_spine_match == 1u) ? 1 : 0;
+#else
+    if (max_ssm_budget == 0u || max_ssm_budget > 2u) return 0;
+    if (peak_live_ssm_slots > max_ssm_budget) return 0;
+    if (backtracks_used > max_backtracks) return 0;
+    if (tier3_h_spine_match != 1u) return 0;
+    return 1;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

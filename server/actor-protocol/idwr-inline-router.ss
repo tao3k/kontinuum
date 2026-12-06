@@ -63,7 +63,13 @@
         idwr-emmu-scope-h-spine
         idwr-emmu-scope-decide-hier!
         idwr-emmu-search-step-fork!
+        idwr-emmu-scope-park-cartridge!
+        idwr-emmu-scope-repark-symbolic!
         idwr-emmu-scope-recall-cartridge!
+        idwr-emmu-memtree-recall!
+        idwr-hier-level-admitted?
+        idwr-memtree-leaf-admitted?
+        idwr-backtrack-budget-admitted?
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -539,5 +545,57 @@
       (error "kont_idwr_emmu_search_step_fork failed" child-emmu-slot num-cands))
     (values win op om (%unpack-emmu-wave-stats st))))
 
+(def (idwr-emmu-scope-park-cartridge! scope (cart-path : :string)
+                                      verify-and-escape?: (ve? : :boolean := #t)) => :boolean
+  (fx= (c-kont-idwr-emmu-scope-park scope cart-path (if ve? 1 0)) 1))
+
+(def (idwr-emmu-scope-repark-symbolic! scope nvme-block-id: (bid : :fixnum := 1)) => :boolean
+  (fx= (c-kont-idwr-emmu-scope-repark-sym scope bid) 1))
+
 (def (idwr-emmu-scope-recall-cartridge! scope (req-domain : :fixnum) (cart-path : :string)) => :boolean
   (fx= (c-kont-idwr-emmu-scope-recall scope req-domain cart-path) 1))
+
+;; Phase 15: Tenant-Isolated & DRed-Safe `EMMU-MemTree` (`O(log M)` Contextual Memory Recall)
+;; and pure C11 `REQ-IDWR-11..12` formal contract predicates.
+(def (idwr-emmu-memtree-recall! query-scope (req-domain : :fixnum)
+                                (q-tokens : :s32vector) (opt0-absent-tokens : :s32vector)
+                                (node-meta-u32 : :u32vector) (guard-u32 : :u32vector)
+                                (label-tokens-flat : :s32vector) (num-nodes : :fixnum)
+                                root-idx:            (root : :fixnum := 0)
+                                tau-escape-internal: (tesc : :fixnum := 850)
+                                tau-beam-milli:      (tbm : :fixnum := 700)
+                                temperature:         (temp : :real := 1.0)) => :list
+  (let ((ou (make-u32vector 7 0))
+        (of (make-f64vector 4 0.0)))
+    (unless (fx= (c-kont-idwr-emmu-memtree-recall
+                   query-scope req-domain q-tokens (s32vector-length q-tokens)
+                   opt0-absent-tokens (s32vector-length opt0-absent-tokens)
+                   node-meta-u32 guard-u32 label-tokens-flat num-nodes root
+                   tesc tbm (exact->inexact temp) ou of)
+                 1)
+      (error "kont_idwr_emmu_memtree_recall failed" req-domain num-nodes))
+    `((chosen-leaf-id  . ,(u32vector-ref ou 0))
+      (escaped?        . ,(fx= (u32vector-ref ou 1) 1))
+      (depth-traversed . ,(u32vector-ref ou 2))
+      (nodes-expanded  . ,(u32vector-ref ou 3))
+      (beam2-triggers  . ,(u32vector-ref ou 4))
+      (early-exits     . ,(u32vector-ref ou 5))
+      (pruned-leaves   . ,(u32vector-ref ou 6))
+      (joint-prob      . ,(f64vector-ref of 0))
+      (backbone-us     . ,(f64vector-ref of 1))
+      (head-gpu-us     . ,(f64vector-ref of 2))
+      (total-us        . ,(f64vector-ref of 3)))))
+
+(def (idwr-hier-level-admitted? (num-children : :fixnum) (depth : :fixnum)
+                                (tau-esc : :fixnum) (tau-beam : :fixnum)
+                                (beam-w : :fixnum) (prior-sum : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-hier-level-admitted num-children depth tau-esc tau-beam beam-w prior-sum) 1))
+
+(def (idwr-memtree-leaf-admitted? (req-dom : :fixnum) (leaf-dom : :fixnum)
+                                  (dred-alive : :fixnum) (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-memtree-leaf-admitted req-dom leaf-dom dred-alive spine-ok) 1))
+
+(def (idwr-backtrack-budget-admitted? (peak-ssm : :fixnum) (max-ssm : :fixnum)
+                                      (used-bt : :fixnum) (max-bt : :fixnum)
+                                      (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-backtrack-budget-admitted peak-ssm max-ssm used-bt max-bt spine-ok) 1))

@@ -9,6 +9,7 @@
 #include "kont_idwr_head.h"
 #include "kont_internal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -294,4 +295,242 @@ int32_t kont_idwr_emmu_search_step_fork(kont_idwr_emmu_scope_t *parent_scope,
     st.total_us = hds_now_us() - t0;
     if (out_stats) *out_stats = st;
     return 1;
+}
+
+/* =========================================================================
+ * Phase 15: Tenant-Isolated & DRed-Safe `EMMU-MemTree` (`O(log M)` Recall)
+ * ========================================================================= */
+static uint32_t memtree_filter_rec(const kont_idwr_hier_node_t *src,
+                                   const kont_idwr_memtree_guard_t *guards,
+                                   uint32_t num_src, uint32_t idx, uint32_t req_dom,
+                                   kont_idwr_hier_node_t *dst, uint32_t *dst_cnt,
+                                   uint32_t *pruned_leaves) {
+    if (idx >= num_src) return UINT32_MAX;
+    const kont_idwr_hier_node_t *sn = &src[idx];
+    const kont_idwr_memtree_guard_t *gd = &guards[idx];
+    if (sn->is_leaf) {
+        if (!kont_idwr_memtree_leaf_admitted(req_dom, gd->weaver_domain_tag, gd->dred_alive, 1u)) {
+            if (pruned_leaves) (*pruned_leaves)++;
+            return UINT32_MAX;
+        }
+        uint32_t di = (*dst_cnt)++;
+        dst[di] = *sn;
+        return di;
+    }
+    if (gd->dred_alive == 0u || (gd->weaver_domain_tag != 0u && gd->weaver_domain_tag != req_dom)) {
+        if (pruned_leaves) (*pruned_leaves) += sn->num_children;
+        return UINT32_MAX;
+    }
+    /* First collect surviving children into temporary array so they sit contiguously in dst[]. */
+    uint32_t kept_src[KONT_IDWR_MAX_OPTIONS];
+    uint32_t n_kept = 0u;
+    for (uint32_t i = 0u; i < sn->num_children && (sn->first_child + i) < num_src; ++i) {
+        uint32_t cidx = sn->first_child + i;
+        const kont_idwr_hier_node_t *cn = &src[cidx];
+        const kont_idwr_memtree_guard_t *cg = &guards[cidx];
+        if (cn->is_leaf) {
+            if (!kont_idwr_memtree_leaf_admitted(req_dom, cg->weaver_domain_tag, cg->dred_alive, 1u)) {
+                if (pruned_leaves) (*pruned_leaves)++;
+                continue;
+            }
+        } else if (cg->dred_alive == 0u || (cg->weaver_domain_tag != 0u && cg->weaver_domain_tag != req_dom)) {
+            if (pruned_leaves) (*pruned_leaves) += cn->num_children;
+            continue;
+        }
+        if (n_kept < (KONT_IDWR_MAX_OPTIONS - 1u)) kept_src[n_kept++] = cidx;
+    }
+    if (n_kept == 0u) return UINT32_MAX;
+
+    uint32_t my_idx = (*dst_cnt)++;
+    dst[my_idx] = *sn;
+    uint32_t child_base = *dst_cnt;
+    *dst_cnt += n_kept;
+    uint32_t valid_children = 0u;
+    for (uint32_t i = 0u; i < n_kept; ++i) {
+        uint32_t cidx = kept_src[i];
+        const kont_idwr_hier_node_t *cn = &src[cidx];
+        if (cn->is_leaf) {
+            dst[child_base + valid_children] = *cn;
+            valid_children++;
+        } else {
+            uint32_t sub = memtree_filter_rec(src, guards, num_src, cidx, req_dom, dst, dst_cnt, pruned_leaves);
+            if (sub != UINT32_MAX) {
+                dst[child_base + valid_children] = dst[sub];
+                valid_children++;
+            }
+        }
+    }
+    if (valid_children == 0u) return UINT32_MAX;
+    dst[my_idx].first_child  = child_base;
+    dst[my_idx].num_children = valid_children;
+    return my_idx;
+}
+
+int32_t kont_idwr_emmu_memtree_recall(kont_idwr_emmu_scope_t *query_scope,
+                                      uint32_t req_weaver_domain,
+                                      const int32_t *question_tokens,
+                                      uint32_t n_question,
+                                      const int32_t *opt0_absent_tokens,
+                                      uint32_t n_opt0_absent,
+                                      const kont_idwr_hier_node_t *nodes,
+                                      const kont_idwr_memtree_guard_t *guards,
+                                      uint32_t num_nodes,
+                                      uint32_t root_idx,
+                                      uint32_t tau_escape_internal_milli,
+                                      uint32_t tau_beam_milli,
+                                      float temperature,
+                                      kont_idwr_hier_result_t *out_res,
+                                      uint32_t *out_pruned_leaves) {
+    if (!query_scope || !nodes || !guards || num_nodes == 0u || root_idx >= num_nodes || !out_res) return 0;
+    if (req_weaver_domain == 0u) return 0;
+    uint32_t pruned = 0u;
+    kont_idwr_hier_node_t *filtered = (kont_idwr_hier_node_t *)calloc((size_t)num_nodes * 2u + 4u, sizeof(*filtered));
+    if (!filtered) return 0;
+    uint32_t dst_cnt = 0u;
+    uint32_t f_root = memtree_filter_rec(nodes, guards, num_nodes, root_idx, req_weaver_domain,
+                                         filtered, &dst_cnt, &pruned);
+    if (out_pruned_leaves) *out_pruned_leaves = pruned;
+    if (f_root == UINT32_MAX) {
+        /* All leaves pruned by tenant isolation or DRed retraction -> clean fail-closed MEMORY_ABSENT! */
+        memset(out_res, 0, sizeof(*out_res));
+        out_res->chosen_leaf_id = KONT_IDWR_HIER_ESCAPED_ID;
+        out_res->escaped = 1u;
+        out_res->joint_prob = 1.0f;
+        free(filtered);
+        return 1;
+    }
+    int32_t ok = kont_idwr_emmu_scope_decide_hier(query_scope, req_weaver_domain,
+                                                  question_tokens, n_question,
+                                                  opt0_absent_tokens, n_opt0_absent,
+                                                  filtered, dst_cnt, f_root,
+                                                  tau_escape_internal_milli, tau_beam_milli,
+                                                  0u, 0u, 0u, temperature, out_res);
+    free(filtered);
+    return ok;
+}
+
+/* =========================================================================
+ * Phase 15: Verifier-Guided O(1)-VRAM Tier-3 Backtracking Search Loop
+ * ========================================================================= */
+int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
+                                          uint32_t req_weaver_domain,
+                                          uint32_t child_emmu_slot,
+                                          const int32_t *question_tokens,
+                                          uint32_t n_question,
+                                          const int32_t *cand_tokens_flat,
+                                          const uint32_t *cand_lens,
+                                          uint32_t num_candidates,
+                                          const uint8_t child_ghost_sig[16],
+                                          const char *park_cart_path,
+                                          uint32_t max_backtracks,
+                                          float temperature,
+                                          kont_idwr_verifier_cb_t verifier_cb,
+                                          void *verifier_ctx,
+                                          kont_idwr_emmu_scope_t **out_verified_scope,
+                                          kont_idwr_search_episode_stats_t *out_stats) {
+    if (!parent_scope || !cand_tokens_flat || !cand_lens || !child_ghost_sig ||
+        !park_cart_path || !park_cart_path[0] || !verifier_cb || !out_verified_scope) return 0;
+    if (num_candidates < KONT_IDWR_MIN_OPTIONS || num_candidates > KONT_IDWR_MAX_OPTIONS) return 0;
+    *out_verified_scope = NULL;
+
+    double t_all0 = hds_now_us();
+    kont_idwr_search_episode_stats_t est;
+    memset(&est, 0, sizeof(est));
+    est.winning_cand_idx = UINT32_MAX;
+    est.peak_live_ssm = 2u;
+
+    /* 1. Single Zero-Decode S_K-Equivariant ForkStar wave ranks ALL K candidates cleanly (0 clones!). */
+    kont_idwr_result_t rank_res;
+    if (!kont_idwr_emmu_scope_decide(parent_scope, req_weaver_domain,
+                                     question_tokens, n_question,
+                                     cand_tokens_flat, cand_lens, num_candidates,
+                                     0u, 0u, 0u, temperature, &rank_res, NULL)) return 0;
+
+    /* Sort candidate indices descending by S_K posterior probability. */
+    uint32_t order[KONT_IDWR_MAX_OPTIONS];
+    for (uint32_t i = 0u; i < num_candidates; ++i) order[i] = i;
+    for (uint32_t i = 0u; i < num_candidates; ++i) {
+        for (uint32_t j = i + 1u; j < num_candidates; ++j) {
+            if (rank_res.probs[order[j]] > rank_res.probs[order[i]]) {
+                uint32_t tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+            }
+        }
+    }
+
+    uint32_t cand_offs[KONT_IDWR_MAX_OPTIONS];
+    uint32_t off = 0u;
+    for (uint32_t k = 0u; k < num_candidates; ++k) { cand_offs[k] = off; off += cand_lens[k]; }
+
+    uint8_t parent_h[32];
+    if (!kont_idwr_emmu_scope_h_spine(parent_scope, parent_h)) return 0;
+
+    uint32_t max_tries = 1u + max_backtracks;
+    if (max_tries > num_candidates) max_tries = num_candidates;
+    int parent_parked = 0;
+    int cart_sealed = 0;
+    int loop_ok = 1;
+
+    for (uint32_t a = 0u; a < max_tries; ++a) {
+        uint32_t ci = order[a];
+        if (parent_parked) {
+            double tr0 = hds_now_us();
+            kont_emmu_cart_stats_t rcs;
+            if (!kont_idwr_emmu_scope_recall_cartridge(parent_scope, req_weaver_domain,
+                                                       park_cart_path, NULL, NULL, &rcs)) {
+                loop_ok = 0; break;
+            }
+            est.recall_us_total += (hds_now_us() - tr0);
+            est.backtracks++;
+            parent_parked = 0;
+        }
+        kont_idwr_emmu_scope_t *child = kont_idwr_emmu_scope_fork(parent_scope, child_emmu_slot);
+        if (!child) { loop_ok = 0; break; }
+
+        uint32_t dlen = n_question + cand_lens[ci];
+        int32_t *dtoks = (int32_t *)malloc((size_t)dlen * sizeof(int32_t));
+        if (!dtoks) { kont_idwr_emmu_scope_close(child); loop_ok = 0; break; }
+        if (n_question > 0u) memcpy(dtoks, question_tokens, (size_t)n_question * sizeof(int32_t));
+        memcpy(dtoks + n_question, cand_tokens_flat + cand_offs[ci], (size_t)cand_lens[ci] * sizeof(int32_t));
+
+        uint8_t sig_buf[40];
+        memcpy(sig_buf, parent_h, 32u);
+        memcpy(sig_buf + 32u, &ci, 4u);
+        memcpy(sig_buf + 36u, &dlen, 4u);
+        int pub_ok = kont_idwr_emmu_scope_publish(child, sig_buf, sizeof(sig_buf),
+                                                  dtoks, dlen, child_ghost_sig, 2u);
+        free(dtoks);
+        if (!pub_ok) { kont_idwr_emmu_scope_close(child); loop_ok = 0; break; }
+
+        /* Park parent to Tier-3 Stratified Cartridge ONCE (write-once immutable!), then O(1) repark! */
+        if (a + 1u < max_tries) {
+            int pk_ok = 0;
+            if (!cart_sealed) {
+                kont_emmu_cart_stats_t pcs;
+                pk_ok = kont_idwr_emmu_scope_park_cartridge(parent_scope, park_cart_path,
+                                                            16u, NULL, NULL, 1u, 1u, NULL, &pcs);
+                if (pk_ok) cart_sealed = 1;
+            } else {
+                pk_ok = kont_idwr_emmu_scope_repark_symbolic(parent_scope, 1u);
+            }
+            if (!pk_ok) {
+                kont_idwr_emmu_scope_close(child);
+                loop_ok = 0; break;
+            }
+            parent_parked = 1;
+        }
+
+        est.attempts++;
+        if (verifier_cb(child, ci, verifier_ctx) == 1) {
+            est.verified_ok = 1u;
+            est.winning_cand_idx = ci;
+            *out_verified_scope = child;
+            break;
+        }
+        kont_idwr_emmu_scope_close(child);
+    }
+
+    if (cart_sealed) (void)remove(park_cart_path);
+    est.total_us = hds_now_us() - t_all0;
+    if (out_stats) *out_stats = est;
+    return loop_ok ? 1 : 0;
 }
