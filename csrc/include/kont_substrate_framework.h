@@ -55,6 +55,8 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_ARM_I8MM         (1u << 11)
 #define KONT_SUBSTRATE_CAP_Q4K_I8MM         (1u << 12)
 #define KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM   (1u << 13)
+#define KONT_SUBSTRATE_CAP_Q6K_I8MM         (1u << 14)
+#define KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH (1u << 15)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {
