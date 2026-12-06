@@ -146,6 +146,34 @@ int kont_metal_vpt_moe_dispatch_multilayer_gpu_indirect(kont_metal_vpt_moe_ctx_t
                                                         uint64_t gpu_dispatch_epoch,
                                                         double *out_gpu_ms);
 
+/* 5-bucket heterogeneous per-group GPU-resident indirect dispatch + zero-staging
+ * streaming SIMD GEMV (`M1..4`) fast path (`REQ-EMMU-38`):
+ *   - Routes every expert group dynamically on GPU by its ACTUAL token count
+ *     `c`: `[1..4]` -> streaming SIMD GEMV (`0` weight SRAM, `0` K-barriers),
+ *     `[5..8]` -> `M8` AMX, `[9..16]` -> `M16` AMX, `[17..32]` -> `M32` AMX,
+ *     `[33..64]` -> 256-thread `M64` 2D-Mesh AMX.
+ *   - Eliminates both `B=1` single-stream AMX under-utilization AND high-entropy
+ *     sparse-scatter `M64` zero-padding cliffs in one hardware-indirect CB! */
+int kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect(kont_metal_vpt_moe_ctx_t *ctx,
+                                                             void *mtl_command_queue_opaque,
+                                                             uint32_t layer_start,
+                                                             uint32_t layer_count,
+                                                             uint32_t batch_tokens,
+                                                             uint32_t top_k,
+                                                             uint32_t hidden_dim,
+                                                             uint32_t ffn_dim,
+                                                             uint32_t act_kind,
+                                                             uint64_t strata_mask,
+                                                             uint32_t hint_gu_dtype,
+                                                             uint32_t hint_dn_dtype,
+                                                             void *buf_x_ping_opaque,
+                                                             void *buf_y_pong_opaque,
+                                                             void *buf_ids_all_layers_opaque,
+                                                             void *buf_wts_all_layers_opaque,
+                                                             void *buf_mid_opaque,
+                                                             uint64_t gpu_dispatch_epoch,
+                                                             double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

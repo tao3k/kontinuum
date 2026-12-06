@@ -21,7 +21,9 @@
 #include "metal_vpt_msl_k32.h"
 #include "metal_vpt_msl_fp16_splitn.h"
 #include "metal_vpt_msl_fp16_splitm.h"
+#include "metal_vpt_msl_gemv_m4.h"
 #include "metal_vpt_moe_lifecycle.h"
+#include "metal_vpt_moe_bucketed.h"
 
 static int vpt_dispatch_internal(kont_metal_vpt_moe_ctx_t *ctx,
                                  void *mtl_command_queue_opaque,

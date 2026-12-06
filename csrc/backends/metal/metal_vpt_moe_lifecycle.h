@@ -20,7 +20,10 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         MTLCompileOptions *opts = [MTLCompileOptions new];
         opts.languageVersion = MTLLanguageVersion3_0;
         NSError *err = nil;
-        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@", kKontMetalVptMslDecoders, kKontMetalVptMslK32, kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM];
+        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@",
+            kKontMetalVptMslDecoders, kKontMetalVptMslK32,
+            kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM,
+            kKontMetalVptMslGemvM4];
         id<MTLLibrary> lib = [dev newLibraryWithSource:msl_src options:opts error:&err];
         if (!lib) return -2;
 
@@ -33,8 +36,9 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLFunction> fn_red         = [lib newFunctionWithName:@"kont_msl_vpt_canonical_reduce"];
         id<MTLFunction> fn_red_v4      = [lib newFunctionWithName:@"kont_msl_vpt_canonical_reduce_vec4"];
         id<MTLFunction> fn_coal        = [lib newFunctionWithName:@"kont_msl_vpt_gpu_coalesce_groups"];
+        id<MTLFunction> fn_coal_bkt    = [lib newFunctionWithName:@"kont_msl_vpt_gpu_coalesce_bucketed"];
         if (!fn_gu || !fn_dn || !fn_m8_gu || !fn_m8_dn || !fn_amx_gu || !fn_amx_dn ||
-            !fn_red || !fn_red_v4 || !fn_coal) return -3;
+            !fn_red || !fn_red_v4 || !fn_coal || !fn_coal_bkt) return -3;
 
         id<MTLComputePipelineState> pso_gu          = [dev newComputePipelineStateWithFunction:fn_gu error:&err];
         id<MTLComputePipelineState> pso_dn          = [dev newComputePipelineStateWithFunction:fn_dn error:&err];
@@ -45,8 +49,9 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLComputePipelineState> pso_red         = [dev newComputePipelineStateWithFunction:fn_red error:&err];
         id<MTLComputePipelineState> pso_red_v4      = [dev newComputePipelineStateWithFunction:fn_red_v4 error:&err];
         id<MTLComputePipelineState> pso_coal        = [dev newComputePipelineStateWithFunction:fn_coal error:&err];
+        id<MTLComputePipelineState> pso_coal_bkt    = [dev newComputePipelineStateWithFunction:fn_coal_bkt error:&err];
         if (!pso_gu || !pso_dn || !pso_m8_gu || !pso_m8_dn || !pso_amx_gu || !pso_amx_dn ||
-            !pso_red || !pso_red_v4 || !pso_coal) return -4;
+            !pso_red || !pso_red_v4 || !pso_coal || !pso_coal_bkt) return -4;
 
         kont_metal_vpt_moe_ctx_t *ctx = (kont_metal_vpt_moe_ctx_t *)calloc(1u, sizeof(*ctx));
         if (!ctx) return -5;
@@ -54,6 +59,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         ctx->vpt = vpt;
         ctx->bank_count = bank_count;
         ctx->pso_gpu_coalesce = pso_coal;
+        ctx->pso_gpu_coalesce_bucketed = pso_coal_bkt;
         ctx->pso_gate_up_coalesced = pso_gu;
         ctx->pso_down_coalesced = pso_dn;
         ctx->pso_amx_gate_up_m8 = pso_m8_gu;
@@ -77,7 +83,9 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             id<MTLFunction> fd16 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m16" constantValues:cv error:&err];
             id<MTLFunction> fd32 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m32" constantValues:cv error:&err];
             id<MTLFunction> fd64 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m64" constantValues:cv error:&err];
-            if (!fg8 || !fg16 || !fg32 || !fg64 || !fd8 || !fd16 || !fd32 || !fd64) {
+            id<MTLFunction> fgv4 = [lib newFunctionWithName:@"kont_msl_vpt_gemv_fp16_gu_m4"     constantValues:cv error:&err];
+            id<MTLFunction> fdv4 = [lib newFunctionWithName:@"kont_msl_vpt_gemv_fp16_dn_m4"     constantValues:cv error:&err];
+            if (!fg8 || !fg16 || !fg32 || !fg64 || !fd8 || !fd16 || !fd32 || !fd64 || !fgv4 || !fdv4) {
                 kont_metal_vpt_moe_destroy(ctx); return -3;
             }
             ctx->pso_amx_fp16_k64_gu_m8[s]  = [dev newComputePipelineStateWithFunction:fg8  error:&err];
@@ -88,10 +96,13 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             ctx->pso_amx_fp16_k64_dn_m16[s] = [dev newComputePipelineStateWithFunction:fd16 error:&err];
             ctx->pso_amx_fp16_k64_dn_m32[s] = [dev newComputePipelineStateWithFunction:fd32 error:&err];
             ctx->pso_amx_fp16_k64_dn_m64[s] = [dev newComputePipelineStateWithFunction:fd64 error:&err];
+            ctx->pso_gemv_fp16_gu_m4[s]     = [dev newComputePipelineStateWithFunction:fgv4 error:&err];
+            ctx->pso_gemv_fp16_dn_m4[s]     = [dev newComputePipelineStateWithFunction:fdv4 error:&err];
             if (!ctx->pso_amx_fp16_k64_gu_m8[s] || !ctx->pso_amx_fp16_k64_gu_m16[s] ||
                 !ctx->pso_amx_fp16_k64_gu_m32[s] || !ctx->pso_amx_fp16_k64_gu_m64[s] ||
                 !ctx->pso_amx_fp16_k64_dn_m8[s] || !ctx->pso_amx_fp16_k64_dn_m16[s] ||
-                !ctx->pso_amx_fp16_k64_dn_m32[s] || !ctx->pso_amx_fp16_k64_dn_m64[s]) {
+                !ctx->pso_amx_fp16_k64_dn_m32[s] || !ctx->pso_amx_fp16_k64_dn_m64[s] ||
+                !ctx->pso_gemv_fp16_gu_m4[s] || !ctx->pso_gemv_fp16_dn_m4[s]) {
                 kont_metal_vpt_moe_destroy(ctx); return -4;
             }
         }
@@ -99,9 +110,14 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         ctx->buf_groups     = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared];
         ctx->buf_sorted_tok = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
         ctx->buf_sorted_bk  = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
-        ctx->buf_indirect   = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared];
-        ctx->buf_params     = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared];
-        if (!ctx->buf_groups || !ctx->buf_sorted_tok || !ctx->buf_sorted_bk || !ctx->buf_indirect || !ctx->buf_params) {
+        ctx->buf_indirect        = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared];
+        ctx->buf_params          = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared];
+        ctx->buf_bucket_groups   = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET_COUNT * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared];
+        ctx->buf_bucket_indirect = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET_COUNT * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared];
+        ctx->buf_bucket_params   = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET_COUNT * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared];
+        if (!ctx->buf_groups || !ctx->buf_sorted_tok || !ctx->buf_sorted_bk ||
+            !ctx->buf_indirect || !ctx->buf_params ||
+            !ctx->buf_bucket_groups || !ctx->buf_bucket_indirect || !ctx->buf_bucket_params) {
             kont_metal_vpt_moe_destroy(ctx);
             return -5;
         }
@@ -139,7 +155,11 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
         ctx->buf_out_bk = nil;
         ctx->buf_indirect = nil;
         ctx->buf_params = nil;
+        ctx->buf_bucket_groups = nil;
+        ctx->buf_bucket_indirect = nil;
+        ctx->buf_bucket_params = nil;
         ctx->pso_gpu_coalesce = nil;
+        ctx->pso_gpu_coalesce_bucketed = nil;
         ctx->pso_gate_up_coalesced = nil;
         ctx->pso_down_coalesced = nil;
         ctx->pso_amx_gate_up_m8 = nil;
@@ -155,6 +175,8 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
             ctx->pso_amx_fp16_k64_dn_m16[s] = nil;
             ctx->pso_amx_fp16_k64_dn_m32[s] = nil;
             ctx->pso_amx_fp16_k64_dn_m64[s] = nil;
+            ctx->pso_gemv_fp16_gu_m4[s] = nil;
+            ctx->pso_gemv_fp16_dn_m4[s] = nil;
         }
         ctx->pso_canonical_reduce = nil;
         ctx->pso_canonical_reduce_vec4 = nil;

@@ -163,6 +163,110 @@ static inline int kont_apple_vpt_amx_mesh2d_m64_ok(uint32_t hidden_dim,
     return 1;
 }
 
+/* Apple Silicon Metal 3 5-bucket heterogeneous per-group indirect dispatch &
+ * zero-staging streaming SIMD GEMV (`M1..4`) contract (`REQ-EMMU-38`):
+ *   - Bucket 0 (`count in [1..4]`):  Zero-staging streaming SIMD GEMV (`M1..4`),
+ *     4 SGs x 1 output row/SG, 0 B weight SRAM, 0 K-loop barriers, saturating
+ *     unified DRAM bandwidth for B=1 decode and high-entropy sparse scatter.
+ *   - Bucket 1 (`count in [5..8]`):  FP16-K64 Split-N AMX (`M8`)
+ *   - Bucket 2 (`count in [9..16]`): FP16-K64 Split-N AMX (`M16`)
+ *   - Bucket 3 (`count in [17..32]`):FP16-K64 Split-M AMX (`M32`)
+ *   - Bucket 4 (`count in [33..64]`):256-thread 4M x 2N 2D-Mesh AMX (`M64`) */
+#define KONT_APPLE_VPT_BUCKET_GEMV_M4          0u
+#define KONT_APPLE_VPT_BUCKET_AMX_M8           1u
+#define KONT_APPLE_VPT_BUCKET_AMX_M16          2u
+#define KONT_APPLE_VPT_BUCKET_AMX_M32          3u
+#define KONT_APPLE_VPT_BUCKET_AMX_M64          4u
+#define KONT_APPLE_VPT_BUCKET_COUNT            5u
+#define KONT_APPLE_VPT_GEMV_MAX_TOKS           4u
+#define KONT_APPLE_VPT_GEMV_SG_PER_TG          4u
+#define KONT_APPLE_VPT_GEMV_TG_ROWS            4u
+#define KONT_APPLE_VPT_GEMV_SRAM_BYTES         64u
+
+static inline uint32_t kont_apple_vpt_bucket_for_count(uint32_t group_count) {
+    if (group_count == 0u || group_count > KONT_APPLE_AMX_MESH2D_M) {
+        return KONT_APPLE_VPT_BUCKET_COUNT;
+    }
+    if (group_count <= KONT_APPLE_VPT_GEMV_MAX_TOKS)   return KONT_APPLE_VPT_BUCKET_GEMV_M4;
+    if (group_count <= KONT_APPLE_AMX_TILE_M)          return KONT_APPLE_VPT_BUCKET_AMX_M8;
+    if (group_count <= KONT_APPLE_AMX_M_STRIP_MEDIUM)  return KONT_APPLE_VPT_BUCKET_AMX_M16;
+    if (group_count <= KONT_APPLE_AMX_M_STRIP_LARGE)   return KONT_APPLE_VPT_BUCKET_AMX_M32;
+    return KONT_APPLE_VPT_BUCKET_AMX_M64;
+}
+
+static inline int kont_apple_vpt_gemv_m4_ok(uint32_t hidden_dim,
+                                            uint32_t ffn_dim,
+                                            uint32_t simdgroups_per_tg) {
+    if (simdgroups_per_tg != KONT_APPLE_VPT_GEMV_SG_PER_TG) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_AMX_FP16_TILE_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_FP16_TILE_K - 1u)) != 0u) return 0;
+    if (KONT_APPLE_VPT_GEMV_SRAM_BYTES > KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    return 1;
+}
+
+/* Apple Silicon Mach VM telemetry snapshot (`REQ-EMMU-39`). */
+typedef struct kont_apple_vm_snapshot {
+    uint64_t phys_footprint_bytes;
+    uint64_t resident_bytes;
+    uint64_t compressed_bytes;
+    uint64_t host_pageins;
+    uint64_t host_pageouts;
+    uint64_t host_compressions;
+    uint64_t proc_majflt;
+    uint64_t proc_minflt;
+} kont_apple_vm_snapshot_t;
+
+#if defined(__APPLE__) && !defined(__CPROVER__)
+#include <mach/mach.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+
+static inline int kont_apple_vm_probe(kont_apple_vm_snapshot_t *out) {
+    if (!out) return -1;
+    out->phys_footprint_bytes = 0ULL;
+    out->resident_bytes = 0ULL;
+    out->compressed_bytes = 0ULL;
+    out->host_pageins = 0ULL;
+    out->host_pageouts = 0ULL;
+    out->host_compressions = 0ULL;
+    out->proc_majflt = 0ULL;
+    out->proc_minflt = 0ULL;
+
+    task_vm_info_data_t vmi;
+    mach_msg_type_number_t vcnt = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vmi, &vcnt) == KERN_SUCCESS) {
+        out->phys_footprint_bytes = (uint64_t)vmi.phys_footprint;
+        out->resident_bytes       = (uint64_t)vmi.resident_size;
+        out->compressed_bytes     = (uint64_t)vmi.compressed;
+    }
+    vm_statistics64_data_t hvm;
+    mach_msg_type_number_t hcnt = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&hvm, &hcnt) == KERN_SUCCESS) {
+        out->host_pageins      = (uint64_t)hvm.pageins;
+        out->host_pageouts     = (uint64_t)hvm.pageouts;
+        out->host_compressions = (uint64_t)hvm.compressions;
+    }
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) {
+        out->proc_majflt = (uint64_t)ru.ru_majflt;
+        out->proc_minflt = (uint64_t)ru.ru_minflt;
+    }
+    return 0;
+}
+
+/* Cooperative 16 KiB page-aligned cold-range page-cache reclamation (`MADV_DONTNEED`). */
+static inline int kont_apple_reclaim_cold_pages(void *addr, size_t byte_len) {
+    if (!addr || byte_len < 16384u) return -1;
+    uintptr_t p = (uintptr_t)addr;
+    uintptr_t aligned_p = (p + 16383u) & ~(uintptr_t)16383u;
+    if (aligned_p >= p + byte_len) return -1;
+    size_t rem = (size_t)((p + byte_len) - aligned_p);
+    size_t aligned_len = rem & ~(size_t)16383u;
+    if (aligned_len == 0u) return -1;
+    return madvise((void *)aligned_p, aligned_len, MADV_DONTNEED);
+}
+#endif /* defined(__APPLE__) && !defined(__CPROVER__) */
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */

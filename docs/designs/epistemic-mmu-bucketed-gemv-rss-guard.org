@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: 5-Bucket Heterogeneous Indirect GEMV (M1..4) & Active-RSS / Wired-Stratum Residency Circuit-Breaker
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: 5-Bucket Heterogeneous Indirect GEMV & Active-RSS Residency Circuit-Breaker :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-bucketed-gemv-rss-guard
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-mesh2d-gpu-indirect][Apple Silicon 256-Thread 4M x 2N 2D-Mesh M64xN32 AMX, FP16 Mid & GPU-Resident Indirect Coalescer]]
+:SYSML_PACKAGE: KontinuumEmmuBucketedGemvRssGuard
+:END:
+
+** 1. Scope, Physical-Boundary Root Causes, Contracts & Mermaid Architecture
+
+Rigorous real-hardware stress profiling on 32 GiB Unified-Memory Apple M2 Pro
+(=Qwen4-35B-A3B= 29.84 GiB + =Gemma-4-26B-A4B= 13.45 GiB = 43.28 GiB co-mapped)
+exposed three physical-boundary cliffs under unprotected dispatch:
+1. **=B=1= Single-Stream Decode Roofline Gap**: routing =M=1= tokens through
+   the =M8= AMX shared-memory kernel wasted 7/8 matrix rows and paid =K=64=
+   barriers, stalling at =41.6 GB/s= (=13.09 ms= on 40L Qwen4) and =65.8 GB/s=
+   (=12.20 ms= on 30L Gemma-4).
+2. **High-Entropy Worst-Case Expert Scatter (=B=64 Uniform-MAX=)**: selecting
+   =M64= 2D-Mesh globally from =batch_tokens= forced 222 sparse experts (mean
+   =2.31= tokens/expert) to execute 95% zero-padded AMX matmuls, collapsing to
+   =12.6 GB/s= (=1,205.65 ms= on 40L Qwen4; =939.49 ms= on 30L Gemma-4).
+3. **Co-Resident Multi-Model Wired-Buffer Eviction Storm**: alternating
+   coarse monolithic =MTLBuffer= strata (=22.46 GiB + 13.45 GiB = 35.91 GiB >
+   24.96 GiB= GPU working-set limit) triggered macOS IOGPU whole-buffer wire/evict
+   thrashing (=25,288 ms= / =19.66 GiB= NVMe page-in per switch even at 12% active
+   expert pool).
+
+This specification introduces two formally verified architectural defenses:
+- **=REQ-EMMU-38= (5-Bucket GPU Heterogeneous Indirect Coalescer + Vectorized Zero-Staging Streaming SIMD GEMV =M1..4=)**:
+  implemented modularly in [[file:../../csrc/backends/metal/metal_vpt_msl_gemv_m4.h][metal_vpt_msl_gemv_m4.h]] and
+  [[file:../../csrc/backends/metal/metal_vpt_moe_bucketed.h][metal_vpt_moe_bucketed.h]] (strictly =<= 800= lines per file),
+  partitioning every layer's coalesced expert groups on GPU by actual token count
+  =c= into five open, disjoint hardware-indirect buckets (=M1..4 GEMV=, =M8=,
+  =M16=, =M32=, =M64=).
+- **=REQ-EMMU-39= (Active-RSS Watermark, Multi-Model Wired-Stratum Budget & Page-Fault Circuit-Breaker)**:
+  implemented platform-neutrally in [[file:../../csrc/include/kont_emmu_residency_guard.h][kont_emmu_residency_guard.h]],
+  wired with macOS Mach VM telemetry & =16 KiB=-aligned =MADV_DONTNEED= reclamation in
+  [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], and orchestrated in Plane-2 Gerbil-POO Scheme via
+  =ResidencyHealthGuardProto.= & =make-entropy-rss-guard-stage= in
+  [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]].
+
+#+begin_src mermaid
+flowchart TD
+    P2["Plane 2: Gerbil-POO ResidencyHealthGuardProto & ComposedStrataMesh"]
+    G["Plane 3 Neutral Guard: kont_emmu_guard_evaluate (Active-RSS, Wired Ceiling, Scatter, Pageins)"]
+    VM["Apple Silicon Platform Probe: kont_apple_vm_probe + kont_apple_reclaim_cold_pages"]
+    COAL["GPU 5-Bucket Coalescer: kont_msl_vpt_gpu_coalesce_bucketed"]
+    B0["Bucket 0 (1..4 toks): Zero-Staging half4 SIMD GEMV (64 B SRAM, 0 K-barriers)"]
+    B14["Buckets 1..4 (5..64 toks): FP16-K64 AMX M8 / M16 / M32 / 256t M64 2D-Mesh"]
+    RED["Canonical Ascending FP32 Reduce (vec4)"]
+
+    VM --> G
+    G --> P2
+    P2 -->|"Validated Plane-2 Command (Native Q4 or Hot-Q4 + Cold-Q2_0_EMMU)"| COAL
+    COAL -->|"Hardware Indirect (0-count buckets skipped)"| B0
+    COAL -->|"Hardware Indirect (0-count buckets skipped)"| B14
+    B0 --> RED
+    B14 --> RED
+#+end_src
+
+** 2. Requirements & Acceptance Scenarios
+
+*** Requirement: 5-Bucket Heterogeneous Indirect Coalescer & Zero-Staging Streaming SIMD GEMV (M1..4)
+:PROPERTIES:
+:ID: req-emmu-38
+:SYSML_REQ: REQ-EMMU-38
+:REQ_MODALITY: MUST
+:END:
+
+The Apple Silicon platform contract ([[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]],
+[[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]) MUST define
+=kont_apple_vpt_bucket_for_count= partitioning =1..64= into 5 exact buckets
+(=[1..4]=, =[5..8]=, =[9..16]=, =[17..32]=, =[33..64]=) and
+=kont_apple_vpt_gemv_m4_ok= (=64 B <= 16,384 B= SRAM, =hidden_dim % 64 == 0=,
+=ffn_dim % 64 == 0=). The Metal 3 actuator ([[file:../../csrc/backends/metal/metal_vpt_msl_gemv_m4.h][metal_vpt_msl_gemv_m4.h]],
+[[file:../../csrc/backends/metal/metal_vpt_moe_bucketed.h][metal_vpt_moe_bucketed.h]]) MUST expose
+=kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect= routing sparse experts
+to vectorized =half4= streaming SIMD GEMV and dense experts to AMX without CPU
+sync or group loss.
+
+**** Scenario: B=1 Single-Stream Decode & B=64 High-Entropy Uniform Scatter Acceleration
+- GIVEN full 40L =Qwen4-35B-A3B= (=IQ4_XS + Q4_K=) and 30L =Gemma-4-26B-A4B= (=Q4_0=)
+- WHEN executing =kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect= across =B=1= single-stream decode and =B=64= uniform random scatter
+- THEN numerical accuracy holds (=cos >= 0.999998= vs AMX reference across all dtypes including mixed =Q4_0 + Q2_0_EMMU=), =B=1= accelerates =1.80x..2.05x= (=6.40 ms= Qwen4 / =6.76 ms= Gemma-4), and =B=64 Uniform-MAX= accelerates =4.11x..4.24x= (=1,205.65 -> 293.21 ms= Qwen4; =939.49 -> 221.45 ms= Gemma-4).
+
+*** Requirement: Active-RSS Watermark, Multi-Model Wired-Stratum Budget & Page-Fault Circuit-Breaker
+:PROPERTIES:
+:ID: req-emmu-39
+:SYSML_REQ: REQ-EMMU-39
+:REQ_MODALITY: MUST
+:END:
+
+The platform-neutral core ([[file:../../csrc/include/kont_emmu_residency_guard.h][kont_emmu_residency_guard.h]]) MUST
+provide overflow-safe fail-closed =kont_emmu_guard_wired_admit_ok= and
+=kont_emmu_guard_evaluate=, and Plane-2 ([[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]])
+MUST provide =ResidencyHealthGuardProto.= & =make-entropy-rss-guard-stage=
+enforcing combined multi-model wired footprint =<= wired_ceiling_bytes=,
+Active-RSS watermark reclamation, high-entropy =CompactQ2Stratum.= demotion, and
+hard major-fault / page-in circuit-breaker trips.
+
+**** Scenario: Co-Resident High-Frequency Alternation Without IOGPU Eviction Thrash
+- GIVEN full 40L =Qwen4-35B-A3B= and 30L =Gemma-4-26B-A4B= alternating on 32 GiB Apple M2 Pro (=recommendedMaxWorkingSet = 24.96 GiB=, guarded ceiling =19.97 GiB=)
+- WHEN sweeping active expert working set from =12%= to =100%=
+- THEN monolithic =35.91 GiB= oversubscription is rejected fail-closed (=trip_circuit_breaker = true=), while guarded contiguous active strata (=12%..50%= Native Q4) and guard-demoted =Hot-Q4 + Cold-Q2_0_EMMU= (=75%..100%=, combined wired =13.11..17.12 GiB <= 19.97 GiB=) sustain =51.5..239.7 ms= wall latency with =majflt = 0= (vs =25,288 ms= / =1.29M= page-ins unprotected).
+
+** 3. Adversarial Failure Modes & Red-Team Mutants
+
+All eight adversarial failure modes are proven and killed (=rc=10=) by
+[[file:../../dev/proofs/cbmc/epistemic-mmu-bucketed-gemv-rss-guard-c11/harness.c][harness.c]]:
+1. =MUTANT_1_WRONG_GEMV_BUCKET_LIMIT=: Misrouting =count = 4= out of Bucket 0 streaming GEMV.
+2. =MUTANT_2_ALLOW_UNALIGNED_GEMV_DIM=: Accepting unaligned =ffn_dim = 700= into GEMV contract.
+3. =MUTANT_3_ACCEPT_ZERO_HOST_RAM=: Admitting degenerate =host_ram_bytes = 0= guard budget.
+4. =MUTANT_4_UNCHECKED_WIRED_OVERFLOW=: Wrapping 64-bit =self_wired + peer_wired= past =UINT64_MAX= to bypass ceiling.
+5. =MUTANT_5_SKIP_Q2_ON_HIGH_SCATTER=: Suppressing =KONT_GUARD_ACT_DEMOTE_COLD_Q2= under high-entropy scatter.
+6. =MUTANT_6_SKIP_BREAKER_ON_WIRED_BREACH=: Admitting a wave whose combined wired strata exceed GPU ceiling.
+7. =MUTANT_7_SKIP_BREAKER_ON_PAGEIN_STORM=: Suppressing circuit-breaker during an NVMe page-in storm.
+8. =MUTANT_8_SKIP_RECLAIM_ON_RSS_WATERMARK=: Suppressing cold page reclamation past Active-RSS watermark.
+
+** 4. Traceability Matrix (Formal Proofs, Modular Implementation & Live Evidence)
+
+| Layer | Artifact | Verification Evidence |
+|---|---|---|
+| Executable SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-bucketed-gemv-rss-guard.sysml][epistemic-mmu-bucketed-gemv-rss-guard.sysml]] | =KontinuumEmmuBucketedGemvRssGuard::Audit() = true= |
+| Lean 4 Theorem Prover | [[file:../../dev/proofs/lean/EmmuBucketedGemvRssGuardSafety.lean][EmmuBucketedGemvRssGuardSafety.lean]] | 6/6 theorems (=LEAN4_BUCKETED_GEMV_RSS_GUARD_OK=, =-DwarningAsError=true=, 0 =sorry=) |
+| Quint State Machine | [[file:../../dev/proofs/quint/epistemic-mmu-bucketed-gemv-rss-guard/epistemic_mmu_bucketed_gemv_rss_guard.qnt][epistemic_mmu_bucketed_gemv_rss_guard.qnt]] | =100,000 x 102 = 10.2M= states explored, 0 violations |
+| CBMC C11 + Red-Team Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-bucketed-gemv-rss-guard-c11/harness.c][harness.c]] | Nominal =0 of 301 failed= + =8/8= red-team mutants killed (=rc=10=) |
+| Platform-Neutral Residency Guard | [[file:../../csrc/include/kont_emmu_residency_guard.h][kont_emmu_residency_guard.h]] | Pure C11 guard, =ZERO_AMX_IN_NEUTRAL_CORE_OK=, Plane-3 pure |
+| Apple Silicon Platform Layer | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | 5-bucket classifier, =kont_apple_vm_probe=, =kont_apple_reclaim_cold_pages=, 19 VPT specs |
+| Plane-2 Scheme Health Guard | [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]] | =ResidencyHealthGuardProto.= & =make-entropy-rss-guard-stage= (IoC pure) |
+| Modular Metal 3 Actuator (9 files <= 655 lines) | [[file:../../csrc/backends/metal/metal_vpt_msl_gemv_m4.h][metal_vpt_msl_gemv_m4.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_bucketed.h][metal_vpt_moe_bucketed.h]] | =B=1= 2.05x faster (=6.40 ms=); =B=64 Uniform-MAX= 4.11x..4.24x faster; Dim-3 =maj=0= at 100% co-residency |

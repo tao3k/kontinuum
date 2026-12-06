@@ -40,8 +40,12 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_out_bk;
     id<MTLBuffer>                buf_indirect;
     id<MTLBuffer>                buf_params;
+    id<MTLBuffer>                buf_bucket_groups;
+    id<MTLBuffer>                buf_bucket_indirect;
+    id<MTLBuffer>                buf_bucket_params;
     size_t                       out_bk_cap;
     id<MTLComputePipelineState>  pso_gpu_coalesce;
+    id<MTLComputePipelineState>  pso_gpu_coalesce_bucketed;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
     id<MTLComputePipelineState>  pso_amx_gate_up_m8;
@@ -56,6 +60,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m16[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m32[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m64[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_gemv_fp16_gu_m4[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_gemv_fp16_dn_m4[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
 };
@@ -83,5 +89,18 @@ typedef struct {
     uint32_t tg_x_gu;
     uint32_t tg_x_dn;
 } kont_vpt_coalesce_params_t;
+
+typedef struct {
+    uint32_t layer_start;
+    uint32_t n_experts;
+    uint32_t batch_tokens;
+    uint32_t top_k;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;
+    uint32_t group_cap;
+    uint32_t tg_x_gu[KONT_APPLE_VPT_BUCKET_COUNT];
+    uint32_t tg_x_dn[KONT_APPLE_VPT_BUCKET_COUNT];
+} kont_vpt_bucket_coalesce_params_t;
 
 #endif /* KONT_METAL_VPT_MOE_INTERNAL_H */

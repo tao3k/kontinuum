@@ -256,8 +256,11 @@
       (vpt-amx-fp16-k64-down-64x64     hidden 64 64 64 #f #t)
       (vpt-amx-fp16-k64-mesh2d-gu-64x32 hidden 64 64 64 #f #t)
       (vpt-amx-fp16-k64-mesh2d-dn-64x32 hidden 64 64 64 #f #t)
-      (vpt-gpu-coalesce-indirect       hidden  4  4 64 #t #t)
-      (vpt-canonical-reduce            hidden  4  4  8 #t #t))))
+      (vpt-gemv-fp16-gu-m4              hidden 64 64  4 #f #t)
+      (vpt-gemv-fp16-dn-m4              hidden 64 64  4 #f #t)
+      (vpt-gpu-coalesce-indirect        hidden  4  4 64 #t #t)
+      (vpt-gpu-coalesce-bucketed        hidden  4  4 64 #t #t)
+      (vpt-canonical-reduce             hidden  4  4  8 #t #t))))
 
 (def +kernel-profile-apple8-vpt-amx+
   (overlay-kernel-profile
