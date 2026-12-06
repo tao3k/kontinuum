@@ -34,7 +34,8 @@
   timeline-checkout!
   timeline-compare
   timeline-merge!
-  timeline-multishot-compare-merge!
+  timeline-fork-prefix
+  timeline-install-branch-cut!
   timeline-tree
   timeline-save-disk!
   timeline-load-disk!
@@ -503,16 +504,9 @@
                   (merge-seal          . ,(cdr (assq 'seal mentry)))
                   (max-active-big      . ,(unbox (.@ plane max-active-big-box))))))))))))
 
-(def (timeline-multishot-compare-merge! store plane session-id source-branch target-turn
-                                        branch-prefix prompt max-toks)
-  ;; Native `:std/control` multi-shot delimited continuation (`with-epistemic-fork-scope`
-  ;; + `promote-one-shot-continuation!`) under Single-Active-Big-MoE (`active_big <= 1`):
-  ;;   1. Verifies base cut FNV-1a seal at `(source-branch, target-turn)`.
-  ;;   2. Promotes one-shot continuation to COW multi-shot and explores BOTH
-  ;;      `Gemma-4-26B` 30L and `Qwen4-35B` 40L + Cold PLE sequentially from exact `base-cursor`.
-  ;;   3. Materializes both sealed DAG candidate branches without mutating `source-branch`.
-  ;;   4. Runs `timeline-compare` (cryptographic LCA + epistemic scoring) and automatically
-  ;;      invokes `timeline-merge!` to merge the winning candidate back into `source-branch`.
+(def (timeline-fork-prefix store session-id source-branch target-turn new-branch-names)
+  ;; Validates source branch, target-turn, FNV-1a cut seal, and branch name uniqueness.
+  ;; Returns `((src-name . ...) (kept . ...) (base-cursor . ...))` or `#f`.
   (let* ((mtx (.@ store mtx))
          (tbl (.@ store timelines-tbl))
          (dag (begin
@@ -528,74 +522,29 @@
              (src-rec  (%dag-get-branch dag src-name))
              (src-hist (if src-rec (cdr (assq 'entries src-rec)) '()))
              (src-len  (length src-hist))
-             (b-gemma  (string-append branch-prefix "-gemma30l"))
-             (b-qwen   (string-append branch-prefix "-qwen40l")))
-        (if (or (not src-rec) (< target-turn 1) (> target-turn src-len)
-                (%dag-get-branch dag b-gemma) (%dag-get-branch dag b-qwen))
+             (dup?     (ormap (lambda (nm) (%dag-get-branch dag nm)) new-branch-names)))
+        (if (or (not src-rec) dup? (< target-turn 1) (> target-turn src-len))
           #f
           (let* ((kept (%slice-entries-to-turn src-hist target-turn))
                  (base-entry (and (pair? kept) (car kept))))
             (if (or (not base-entry) (not (%verify-cut-seal base-entry)))
               #f
-              (let* ((base-cur (cdr (assq 'cursor-tok base-entry)))
-                     (cands    (list (list b-gemma 1 "gemma-4-26b-a4b")
-                                     (list b-qwen  2 "qwen4-35b-a3b")))
-                     (explored
-                       (with-idwr-control-plane plane
-                         (lambda ()
-                           (with-epistemic-fork-scope plane
-                             (lambda ()
-                               (let* ((cand (idwr-eff-fork-epistemic! plane cands))
-                                      (slot (list-ref cand 1)))
-                                 (idwr-eff-decode! plane prompt slot max-toks 6144 0 base-cur)))))))
-                     (bturn (+ target-turn 1))
-                     (seed  (prompt->seed-token prompt)))
-                ;; Materialize both COW multi-shot candidate branches into DAG
-                (mutex-lock! mtx)
-                (let lp ((xs explored) (cur-dag (or (hash-get tbl session-id) dag)))
-                  (if (null? xs)
-                    (hash-put! tbl session-id cur-dag)
-                    (let* ((cand   (caar xs))
-                           (res    (cdar xs))
-                           (bname  (list-ref cand 0))
-                           (slot   (list-ref cand 1))
-                           (mid    (list-ref cand 2))
-                           (entry  (%make-cut-entry bturn slot mid
-                                                    (cdr (assq 'last-token-id res))
-                                                    (cdr (assq 'total-tokens res))
-                                                    (cdr (assq 'total-ple-lookups res))
-                                                    seed))
-                           (brec   (%make-branch-rec src-name target-turn (cons entry kept))))
-                      (lp (cdr xs) (%dag-put-branch cur-dag bname brec src-name)))))
-                (mutex-unlock! mtx)
-                ;; Automatic counterfactual compare + winning branch merge into `src-name`!
-                (let ((cmp (timeline-compare store session-id b-gemma b-qwen)))
-                  (if (not cmp)
-                    #f
-                    (let* ((winner    (cdr (assq 'recommended-winner cmp)))
-                           (win-slot  (if (equal? winner b-qwen) 2 1))
-                           (win-model (if (equal? winner b-qwen) "qwen4-35b-a3b" "gemma-4-26b-a4b"))
-                           (mrg (timeline-merge! store plane session-id winner src-name
-                                                 win-slot win-model
-                                                 (string-append "Auto-merge winner " winner ": " prompt)
-                                                 max-toks)))
-                      (if (not mrg)
-                        #f
-                        `((session-id         . ,session-id)
-                          (source-branch      . ,src-name)
-                          (branch-gemma       . ,b-gemma)
-                          (branch-qwen        . ,b-qwen)
-                          (multishot-promoted . ,(= 1 (unbox (.@ plane multishot-promoted-box))))
-                          (lca-turn           . ,(cdr (assq 'lca-turn cmp)))
-                          (score-gemma        . ,(cdr (assq 'score (cdr (assq 'branch-a-stats cmp)))))
-                          (score-qwen         . ,(cdr (assq 'score (cdr (assq 'branch-b-stats cmp)))))
-                          (winner-branch      . ,winner)
-                          (merged-into        . ,src-name)
-                          (merge-turn         . ,(cdr (assq 'merge-turn mrg)))
-                          (merge-tokens       . ,(cdr (assq 'merge-tokens mrg)))
-                          (merge-ple          . ,(cdr (assq 'merge-ple mrg)))
-                          (merge-seal         . ,(cdr (assq 'merge-seal mrg)))
-                          (max-active-big     . ,(unbox (.@ plane max-active-big-box))))))))))))))))
+              `((src-name    . ,src-name)
+                (kept        . ,kept)
+                (base-cursor . ,(cdr (assq 'cursor-tok base-entry)))))))))))
+
+(def (timeline-install-branch-cut! store session-id src-name target-turn branch-name
+                                   slot model-id kept cursor-tok ntoks ple seed)
+  (let* ((mtx    (.@ store mtx))
+         (tbl    (.@ store timelines-tbl))
+         (bturn  (+ target-turn 1))
+         (entry  (%make-cut-entry bturn slot model-id cursor-tok ntoks ple seed))
+         (brec   (%make-branch-rec src-name target-turn (cons entry kept))))
+    (mutex-lock! mtx)
+    (let ((cur-dag (or (hash-get tbl session-id) (%empty-dag))))
+      (hash-put! tbl session-id (%dag-put-branch cur-dag branch-name brec (%dag-active-branch cur-dag))))
+    (mutex-unlock! mtx)
+    entry))
 
 (def (timeline-session-count store)
   (let ((mtx (.@ store mtx))

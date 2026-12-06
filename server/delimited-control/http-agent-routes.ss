@@ -29,7 +29,8 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
-        :tao3k/kontinuum/server/delimited-control/session-timeline)
+        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
 
 (export
   http-str-contains?
@@ -287,34 +288,108 @@
       (let* ((req      (http-parse-json body))
              (store    (.@ gw timeline-store))
              (plane    (.@ gw plane))
+             (eng      (.@ gw search-eng))
+             (sess     (.@ gw session))
              (sid      (http-json-string req "session_id" "default"))
              (src-br   (http-json-string req "source_branch" "main"))
              (tgt-turn (http-json-int req "target_turn" 1))
              (prefix   (http-json-string req "branch_prefix" "auto"))
-             (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8))))
-             (res      (timeline-multishot-compare-merge!
-                         store plane sid src-br tgt-turn prefix body max-toks)))
-        (if (not res)
-          (http-send-json! conn "400 Bad Request"
-            (hash ("auto_merged" #f)
-                  ("error" "invalid_multishot_auto_merge_target")))
-          (http-send-json! conn "200 OK"
-            (hash ("auto_merged" #t)
-                  ("session_id" sid)
-                  ("multishot_promoted" (cdr (assq 'multishot-promoted res)))
-                  ("branch_gemma" (cdr (assq 'branch-gemma res)))
-                  ("branch_qwen" (cdr (assq 'branch-qwen res)))
-                  ("lca_turn" (cdr (assq 'lca-turn res)))
-                  ("score_gemma" (cdr (assq 'score-gemma res)))
-                  ("score_qwen" (cdr (assq 'score-qwen res)))
-                  ("winner_branch" (cdr (assq 'winner-branch res)))
-                  ("merged_into" (cdr (assq 'merged-into res)))
-                  ("merge_turn" (cdr (assq 'merge-turn res)))
-                  ("merge_tokens" (cdr (assq 'merge-tokens res)))
-                  ("merge_ple" (cdr (assq 'merge-ple res)))
-                  ("merge_seal" (cdr (assq 'merge-seal res)))
-                  ("max_active_big" (cdr (assq 'max-active-big res)))
-                  ("coord_gpu_mb" 0))))))))
+             (stream?  (eq? (hash-get req "stream") #t))
+             (probe-n  (max 2 (min 8 (http-json-int req "probe_tokens" 4))))
+             (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8)))))
+        (if stream?
+          (let ((disconn? (box #f)))
+            (def (send-sse! obj)
+              (unless (unbox disconn?)
+                (with-catch
+                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda () (http-send-sse-json! conn obj)))))
+            (with-catch
+              (lambda (_e) (set-box! disconn? #t))
+              (lambda ()
+                (display (string-append "HTTP/1.1 200 OK\r\n"
+                                        "Content-Type: text/event-stream\r\n"
+                                        "Cache-Control: no-cache\r\n"
+                                        "Connection: close\r\n\r\n")
+                         conn)
+                (force-output conn)))
+            (set-box! (.@ gw barrier-armed-box) 1)
+            (unless (unbox disconn?)
+              (let ((res (timeline-pruned-multishot-auto-merge!
+                           store plane eng sid src-br tgt-turn prefix body probe-n max-toks
+                           (lambda (kind ev)
+                             (cond
+                              ((eq? kind 'branch-pruned)
+                               (send-sse!
+                                 (hash ("object" "dag.branch_pruned")
+                                       ("branch" (cdr (assq 'branch ev)))
+                                       ("probe_tokens" (cdr (assq 'probe-tokens ev)))
+                                       ("saved_tokens" (cdr (assq 'saved-tokens ev))))))
+                              ((eq? kind 'branch-complete)
+                               (send-sse!
+                                 (hash ("object" "dag.branch_complete")
+                                       ("branch" (cdr (assq 'branch ev)))
+                                       ("model" (cdr (assq 'model ev)))
+                                       ("tokens" (cdr (assq 'tokens ev)))
+                                       ("ple_lookups" (cdr (assq 'ple-lookups ev))))))
+                              ((eq? kind 'compare-winner)
+                               (send-sse!
+                                 (hash ("object" "dag.compare_winner")
+                                       ("lca_turn" (cdr (assq 'lca-turn ev)))
+                                       ("score_gemma" (cdr (assq 'score-gemma ev)))
+                                       ("score_qwen" (cdr (assq 'score-qwen ev)))
+                                       ("winner_branch" (cdr (assq 'winner ev)))))))))))
+                (if (not res)
+                  (send-sse! (hash ("object" "dag.auto_merge_error")
+                                   ("error" "invalid_pruned_auto_merge")))
+                  (send-sse!
+                    (hash ("object" "dag.auto_merge_complete")
+                          ("auto_merged" #t)
+                          ("session_id" sid)
+                          ("branches_explored" (cdr (assq 'branches-explored res)))
+                          ("branches_pruned" (cdr (assq 'branches-pruned res)))
+                          ("tokens_saved" (cdr (assq 'tokens-saved res)))
+                          ("sigkill_recovered" (cdr (assq 'sigkill-recovered res)))
+                          ("worker_pid" (session-worker-pid sess))
+                          ("lca_turn" (cdr (assq 'lca-turn res)))
+                          ("score_gemma" (cdr (assq 'score-gemma res)))
+                          ("score_qwen" (cdr (assq 'score-qwen res)))
+                          ("winner_branch" (cdr (assq 'winner-branch res)))
+                          ("merged_into" (cdr (assq 'merged-into res)))
+                          ("merge_turn" (cdr (assq 'merge-turn res)))
+                          ("merge_tokens" (cdr (assq 'merge-tokens res)))
+                          ("merge_ple" (cdr (assq 'merge-ple res)))
+                          ("merge_seal" (cdr (assq 'merge-seal res)))
+                          ("max_active_big" (cdr (assq 'max-active-big res)))
+                          ("coord_gpu_mb" 0))))
+                (unless (unbox disconn?)
+                  (with-catch void
+                    (lambda ()
+                      (display "data: [DONE]\n\n" conn)
+                      (force-output conn)))))))
+          (let ((res (timeline-multishot-compare-merge!
+                       store plane sid src-br tgt-turn prefix body max-toks)))
+            (if (not res)
+              (http-send-json! conn "400 Bad Request"
+                (hash ("auto_merged" #f)
+                      ("error" "invalid_multishot_auto_merge_target")))
+              (http-send-json! conn "200 OK"
+                (hash ("auto_merged" #t)
+                      ("session_id" sid)
+                      ("multishot_promoted" (cdr (assq 'multishot-promoted res)))
+                      ("branch_gemma" (cdr (assq 'branch-gemma res)))
+                      ("branch_qwen" (cdr (assq 'branch-qwen res)))
+                      ("lca_turn" (cdr (assq 'lca-turn res)))
+                      ("score_gemma" (cdr (assq 'score-gemma res)))
+                      ("score_qwen" (cdr (assq 'score-qwen res)))
+                      ("winner_branch" (cdr (assq 'winner-branch res)))
+                      ("merged_into" (cdr (assq 'merged-into res)))
+                      ("merge_turn" (cdr (assq 'merge-turn res)))
+                      ("merge_tokens" (cdr (assq 'merge-tokens res)))
+                      ("merge_ple" (cdr (assq 'merge-ple res)))
+                      ("merge_seal" (cdr (assq 'merge-seal res)))
+                      ("max_active_big" (cdr (assq 'max-active-big res)))
+                      ("coord_gpu_mb" 0))))))))))
 
 (def (handle-http-session-tree! gw conn req-line body)
   (let* ((req   (http-parse-json body))

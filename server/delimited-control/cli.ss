@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (export

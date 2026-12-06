@@ -13,6 +13,7 @@
         "checkpoint"
         "streaming"
         "session-timeline"
+        "dag-auto-merge"
         "http-agent-routes"
         "http-sse"
         (exe: "cli" bin: "kontinuum"))))

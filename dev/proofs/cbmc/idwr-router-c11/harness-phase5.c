@@ -213,5 +213,22 @@ int main(void) {
         assert(kont_idwr_cli_dag_workflow_admitted(9u, 1u, 1u, 0u, 1u, 1u, 0u, 1u, 0u) == 0);
         assert(kont_idwr_cli_dag_workflow_admitted(9u, 1u, 1u, 1u, 0u, 1u, 0u, 1u, 0u) == 0);
     }
+
+    /* 46. REQ-IDWR-46: Streaming SSE N-Way Pruned Multi-Shot DAG Auto-Merge + SIGKILL Self-Healing */
+    {
+        uint32_t g_ex = nondet_u32(), g_pr = nondet_u32(), g_sv = nondet_u32();
+        uint32_t g_sk = nondet_u32(), g_wm = nondet_u32(), g_dn = nondet_u32();
+        uint32_t g_ab = nondet_u32(), g_cg = nondet_u32(), g_nf = nondet_u32();
+        if (kont_idwr_pruned_dag_automerge_admitted(g_ex, g_pr, g_sv, g_sk, g_wm, g_dn, g_ab, g_cg, g_nf)) {
+            assert(g_ex >= 3u && g_ex <= 64u);
+            assert(g_pr >= 1u && g_pr < g_ex && g_sv >= 4u);
+            assert(g_sk >= 1u && g_wm == 1u && g_dn == 1u);
+            assert(g_ab <= 1u && g_cg == 0u && g_nf == 0u);
+        }
+        assert(kont_idwr_pruned_dag_automerge_admitted(3u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_pruned_dag_automerge_admitted(3u, 0u, 0u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_pruned_dag_automerge_admitted(3u, 1u, 8u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_pruned_dag_automerge_admitted(3u, 1u, 8u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

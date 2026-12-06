@@ -613,6 +613,78 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-46'> PrunedDagAutomergeRequirement {
+        doc /* Phase 49: Streaming SSE N-Way COW Multi-Shot Exploration with
+             * `abort-current-continuation` Entropy Pruning, Epistemic Winner Auto-Merge &
+             * Live OS `SIGKILL` Crash Recovery (`server/delimited-control/dag-auto-merge.ss`,
+             * `POST /v1/sessions/auto-merge` with `stream: true`). Must compose 3 nested
+             * native `:std/control` prompts (outer SIGKILL supervisor -> middle COW
+             * multi-shot exploration -> inner entropy-pruned branch abort), materialize
+             * surviving DAG branches, merge the cryptographic LCA winner into `main`,
+             * close SSE cleanly with `[DONE]`, and uphold `active_big <= 1` + `0 MB` GPU. */
+    }
+
+    part def PrunedDagAutomergeContract {
+        attribute branchesExplored : Integer;
+        attribute branchesPruned : Integer;
+        attribute tokensSavedByPrune : Integer;
+        attribute sigkillRecovered : Integer;
+        attribute winnerMergedOk : Integer;
+        attribute sseDoneSentinel : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def PrunedDagAutomergeAdmitted {
+        in c : PrunedDagAutomergeContract;
+        return ok : Boolean =
+            c.branchesExplored >= 3 and c.branchesExplored <= 64 and
+            c.branchesPruned >= 1 and c.branchesPruned < c.branchesExplored and
+            c.tokensSavedByPrune >= 4 and
+            c.sigkillRecovered >= 1 and
+            c.winnerMergedOk == 1 and
+            c.sseDoneSentinel == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedTriBranchPrunedSigkillAutomerge : PrunedDagAutomergeContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 8; attribute :>> sigkillRecovered = 1;
+        attribute :>> winnerMergedOk = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedQuadBranchPrunedAutomerge : PrunedDagAutomergeContract {
+        attribute :>> branchesExplored = 4; attribute :>> branchesPruned = 2;
+        attribute :>> tokensSavedByPrune = 16; attribute :>> sigkillRecovered = 1;
+        attribute :>> winnerMergedOk = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPdagSkipPrune : PrunedDagAutomergeContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 0;
+        attribute :>> tokensSavedByPrune = 0; attribute :>> sigkillRecovered = 1;
+        attribute :>> winnerMergedOk = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPdagDropSigkillHeal : PrunedDagAutomergeContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 8; attribute :>> sigkillRecovered = 0;
+        attribute :>> winnerMergedOk = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPdagSkipWinnerMerge : PrunedDagAutomergeContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 8; attribute :>> sigkillRecovered = 1;
+        attribute :>> winnerMergedOk = 0; attribute :>> sseDoneSentinel = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -659,6 +731,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             CliDagWorkflowAdmitted(c = admittedCliMinimalDagLifecycle) and
             not CliDagWorkflowAdmitted(c = rejectedCliDagSkipBranchCheckout) and
             not CliDagWorkflowAdmitted(c = rejectedCliDagSkipCompareMerge) and
-            not CliDagWorkflowAdmitted(c = rejectedCliDagSkipSaveLoad);
+            not CliDagWorkflowAdmitted(c = rejectedCliDagSkipSaveLoad) and
+            PrunedDagAutomergeAdmitted(c = admittedTriBranchPrunedSigkillAutomerge) and
+            PrunedDagAutomergeAdmitted(c = admittedQuadBranchPrunedAutomerge) and
+            not PrunedDagAutomergeAdmitted(c = rejectedPdagSkipPrune) and
+            not PrunedDagAutomergeAdmitted(c = rejectedPdagDropSigkillHeal) and
+            not PrunedDagAutomergeAdmitted(c = rejectedPdagSkipWinnerMerge);
     }
 }
