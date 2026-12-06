@@ -472,6 +472,37 @@ int32_t kont_idwr_sparse_pager_lookup_ple_row(kont_idwr_sparse_pager_t *p,
                                               uint64_t *out_checksum,
                                               double *out_us);
 int32_t kont_idwr_sparse_pager_evict_cold(kont_idwr_sparse_pager_t *p);
+int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_t *p,
+                                                   uint32_t layer_idx,
+                                                   uint32_t expert_id,
+                                                   uint8_t *dst_buf,
+                                                   size_t dst_cap,
+                                                   size_t *out_bytes);
+
+/* Phase 23: Double-Buffered Zero-Copy Metal `bytesNoCopy` Ping-Pong Ring & Bounded LFU-Zipf L1 Pool (`REQ-IDWR-20`). */
+typedef struct kont_idwr_pingpong_lfu kont_idwr_pingpong_lfu_t;
+
+void    *kont_metal_wrap_bytes_nocopy(void *page_aligned_ptr, size_t len);
+uint64_t kont_metal_nocopy_gpu_addr(void *mtl_buf);
+uint64_t kont_metal_nocopy_verify_fnv64(void *mtl_buf, size_t n_bytes);
+void     kont_metal_release_nocopy(void *mtl_buf);
+
+kont_idwr_pingpong_lfu_t *kont_idwr_pingpong_lfu_open(kont_idwr_sparse_pager_t *pager,
+                                                      uint32_t l1_cap_mb);
+void kont_idwr_pingpong_lfu_close(kont_idwr_pingpong_lfu_t *r);
+int32_t kont_idwr_pingpong_lfu_prewarm(kont_idwr_pingpong_lfu_t *r,
+                                       uint32_t n_layers,
+                                       const uint32_t *expert_ids,
+                                       uint32_t n_experts_per_layer,
+                                       uint32_t *out_warmed_count,
+                                       uint32_t *out_l1_used_mb);
+int32_t kont_idwr_pingpong_lfu_bench_overlap(kont_idwr_pingpong_lfu_t *r,
+                                             uint32_t n_layers,
+                                             const uint32_t *expert_ids,
+                                             uint32_t n_experts_per_layer,
+                                             uint32_t sim_compute_us,
+                                             double out_f64_6[6],
+                                             uint64_t out_u64_8[8]);
 
 #ifdef __cplusplus
 }

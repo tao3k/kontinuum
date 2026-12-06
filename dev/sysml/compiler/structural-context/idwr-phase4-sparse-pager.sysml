@@ -96,12 +96,72 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> zeroCacheReclaimEnabled = 0; // MUTANT_IDWR_PAGER_DISABLE_MADVISE_RECLAIM
     }
 
+    requirement def <'REQ-IDWR-20'> PingPongBytesNoCopyAndLfuPoolSoundness {
+        doc /* Double-buffered F_NOCACHE -> Metal bytesNoCopy expert streaming MUST keep producer/consumer slots strictly disjoint (producerSlot != consumerSlot) and bound LFU-Zipf L1 residency strictly within <= 1024 MiB under activeBigModels <= 1. */
+    }
+
+    part def PingPongLfuContract {
+        attribute activeBigModels : Integer;
+        attribute pingPongSlots : Integer;
+        attribute producerSlot : Integer;
+        attribute consumerSlot : Integer;
+        attribute nocacheBytesNoCopy : Integer;
+        attribute l1UsedMb : Integer;
+        attribute l1CapMb : Integer;
+    }
+
+    calc def PingPongLfuAdmitted {
+        in c : PingPongLfuContract;
+        return ok : Boolean =
+            c.activeBigModels <= 1 and
+            c.pingPongSlots == 2 and
+            c.producerSlot >= 0 and c.producerSlot < 2 and
+            c.consumerSlot >= 0 and c.consumerSlot < 2 and
+            c.producerSlot != c.consumerSlot and
+            c.nocacheBytesNoCopy == 1 and
+            c.l1CapMb >= 64 and c.l1CapMb <= 1024 and
+            c.l1UsedMb <= c.l1CapMb;
+    }
+
+    part admittedPingPongLfuOverlap : PingPongLfuContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> pingPongSlots = 2;
+        attribute :>> producerSlot = 1;
+        attribute :>> consumerSlot = 0;
+        attribute :>> nocacheBytesNoCopy = 1;
+        attribute :>> l1UsedMb = 256;
+        attribute :>> l1CapMb = 512;
+    }
+
+    part rejectedPingPongSameSlotRace : PingPongLfuContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> pingPongSlots = 2;
+        attribute :>> producerSlot = 0;
+        attribute :>> consumerSlot = 0; // MUTANT_IDWR_PINGPONG_SAME_SLOT_RACE
+        attribute :>> nocacheBytesNoCopy = 1;
+        attribute :>> l1UsedMb = 256;
+        attribute :>> l1CapMb = 512;
+    }
+
+    part rejectedLfuExceedL1Cap : PingPongLfuContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> pingPongSlots = 2;
+        attribute :>> producerSlot = 1;
+        attribute :>> consumerSlot = 0;
+        attribute :>> nocacheBytesNoCopy = 1;
+        attribute :>> l1UsedMb = 768; // MUTANT_IDWR_LFU_EXCEED_L1_CAP
+        attribute :>> l1CapMb = 512;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
             SparsePagerBudgetAdmitted(admittedQwen35bAndOpenJevUltraLean) and
+            PingPongLfuAdmitted(admittedPingPongLfuOverlap) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
-            not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim);
+            not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
+            not PingPongLfuAdmitted(rejectedPingPongSameSlotRace) and
+            not PingPongLfuAdmitted(rejectedLfuExceedL1Cap);
     }
 }

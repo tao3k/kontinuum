@@ -25,7 +25,9 @@
         sparse-pager-stream-cold-expert!
         sparse-pager-lookup-ple-row!
         sparse-pager-single-model-budget-check
-        sparse-pager-blackmagic-wave!)
+        sparse-pager-blackmagic-wave!
+        idwr-pingpong-lfu-overlap-admitted?
+        sparse-pager-pingpong-lfu-bench!)
 
 (def (%bytes->mb b)
   (quotient b (* 1024 1024)))
@@ -241,3 +243,59 @@
       (checksum-exact-parity? . ,(equal? (cdr (assq 'checksum cold)) (cdr (assq 'checksum mm))))
       (rss-before-mb . ,rss0)
       (rss-after-mb . ,rss1))))
+
+(def (idwr-pingpong-lfu-overlap-admitted? (active-big : :fixnum) (pp-slots : :fixnum)
+                                          (prod-slot : :fixnum) (cons-slot : :fixnum)
+                                          (nocopy : :fixnum) (l1-used : :fixnum)
+                                          (l1-cap : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-pingpong-admitted active-big pp-slots prod-slot cons-slot nocopy l1-used l1-cap) 1))
+
+;; Phase 23: Runs full 3-stage Apple Silicon live benchmark on ONE active big MoE:
+;;   1) Sequential cold F_NOCACHE + compute baseline,
+;;   2) Double-Buffered Ping-Pong E-core F_NOCACHE -> MTLBuffer(bytesNoCopy) Overlap,
+;;   3) IDWR-prewarmed bounded LFU-Zipf L1 Pool pass (strictly <= l1-cap-mb).
+(def (sparse-pager-pingpong-lfu-bench! pager-engine regime-sym
+                                       n-layers: (nl 8)
+                                       l1-cap-mb: (l1-cap 256)
+                                       sim-compute-us: (sim-us 3000)
+                                       prewarm-regime?: (prewarm? #t))
+  (let* ((ps (.@ pager-engine shard-pagers))
+         (exp-pg (let lp ((xs ps))
+                   (if (null? xs)
+                     (error "No expert shard found in SparseMmapPagerEngine.")
+                     (if (> (cdr (assq 'n-expert-tensors (idwr-sparse-pager-stats (car xs)))) 0)
+                       (car xs)
+                       (lp (cdr xs))))))
+         (rmap (.@ pager-engine regime-expert-map))
+         (hit (assq regime-sym rmap))
+         (eids (if hit (cdr hit) (u32vector 0 1 2 3 4 5 6 7)))
+         (ring (c-kont-idwr-pingpong-open exp-pg l1-cap)))
+    (unless ring (error "kont_idwr_pingpong_lfu_open failed" l1-cap))
+    (try
+      (let ((warm-out (make-u32vector 2 0))
+            (of6 (make-f64vector 6 0.0))
+            (ou8 (make-u64vector 8 0)))
+        (when prewarm?
+          (unless (fx= (c-kont-idwr-pingpong-prewarm ring nl eids (u32vector-length eids) warm-out) 1)
+            (error "kont_idwr_pingpong_lfu_prewarm failed")))
+        (unless (fx= (c-kont-idwr-pingpong-bench ring nl eids (u32vector-length eids) sim-us of6 ou8) 1)
+          (error "kont_idwr_pingpong_lfu_bench_overlap failed"))
+        `((regime             . ,regime-sym)
+          (n-layers           . ,nl)
+          (prewarmed-experts  . ,(u32vector-ref warm-out 0))
+          (prewarm-l1-used-mb . ,(u32vector-ref warm-out 1))
+          (seq-ms             . ,(f64vector-ref of6 0))
+          (overlap-ms         . ,(f64vector-ref of6 1))
+          (lfu-warm-ms        . ,(f64vector-ref of6 2))
+          (overlap-speedup    . ,(f64vector-ref of6 3))
+          (lfu-speedup        . ,(f64vector-ref of6 4))
+          (l1-hit-rate-pct    . ,(f64vector-ref of6 5))
+          (l1-hits            . ,(u64vector-ref ou8 0))
+          (l1-misses          . ,(u64vector-ref ou8 1))
+          (l1-used-mb         . ,(u64vector-ref ou8 2))
+          (l1-cap-mb          . ,(u64vector-ref ou8 3))
+          (l1-evictions       . ,(u64vector-ref ou8 4))
+          (mtl-gpu-addr-0     . ,(u64vector-ref ou8 5))
+          (mtl-gpu-addr-1     . ,(u64vector-ref ou8 6))
+          (phys-footprint-mb  . ,(u64vector-ref ou8 7))))
+      (finally (c-kont-idwr-pingpong-close ring)))))

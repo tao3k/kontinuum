@@ -563,3 +563,32 @@ int32_t kont_idwr_sparse_pager_evict_cold(kont_idwr_sparse_pager_t *p) {
     }
     return 1;
 }
+
+int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_t *p,
+                                                   uint32_t layer_idx,
+                                                   uint32_t expert_id,
+                                                   uint8_t *dst_buf,
+                                                   size_t dst_cap,
+                                                   size_t *out_bytes) {
+    if (!p || p->nocache_fd < 0 || !dst_buf || !out_bytes) return 0;
+    *out_bytes = 0u;
+    size_t wrote = 0u;
+    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
+        const pager_tensor_t *t = &p->tensors[i];
+        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
+        if (expert_id >= t->n_experts) continue;
+        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
+        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
+        if (eoff + slice > (uint64_t)p->file_bytes || wrote + (size_t)slice > dst_cap) return 0;
+        uint64_t rem = slice, cur = eoff;
+        while (rem > 0u) {
+            ssize_t nr = pread(p->nocache_fd, dst_buf + wrote, (size_t)rem, (off_t)cur);
+            if (nr <= 0) return 0;
+            wrote += (size_t)nr;
+            cur += (uint64_t)nr;
+            rem -= (uint64_t)nr;
+        }
+    }
+    *out_bytes = wrote;
+    return (wrote > 0u) ? 1 : 0;
+}

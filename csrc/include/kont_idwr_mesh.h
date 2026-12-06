@@ -145,6 +145,31 @@ static inline int32_t kont_idwr_sparse_pager_budget_admitted(uint32_t active_big
     return 1;
 }
 
+static inline int32_t kont_idwr_pingpong_lfu_overlap_admitted(uint32_t active_big_models,
+                                                              uint32_t ping_pong_slots,
+                                                              uint32_t producer_slot,
+                                                              uint32_t consumer_slot,
+                                                              uint32_t nocache_bytes_nocopy,
+                                                              uint32_t l1_used_mb,
+                                                              uint32_t l1_cap_mb) {
+    if (active_big_models > 1u) return 0;
+    if (ping_pong_slots != 2u) return 0;
+    if (producer_slot >= 2u || consumer_slot >= 2u) return 0;
+#ifdef MUTANT_IDWR_PINGPONG_SAME_SLOT_RACE
+    (void)producer_slot; (void)consumer_slot;
+#else
+    if (producer_slot == consumer_slot) return 0;
+#endif
+    if (nocache_bytes_nocopy != 1u) return 0;
+    if (l1_cap_mb < 64u || l1_cap_mb > 1024u) return 0;
+#ifdef MUTANT_IDWR_LFU_EXCEED_L1_CAP
+    (void)l1_used_mb;
+#else
+    if (l1_used_mb > l1_cap_mb) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

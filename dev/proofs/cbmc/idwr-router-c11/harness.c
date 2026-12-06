@@ -430,5 +430,25 @@ int main(void) {
         assert(kont_idwr_sparse_pager_budget_admitted(1u, 32802u, 4637u, 1024u, 128u, 5500u, 6144u, 0u) == 0);
     }
 
+    /* 20. REQ-IDWR-20: Double-buffered Ping-Pong bytesNoCopy race freedom & bounded LFU L1 pool */
+    {
+        uint32_t o_ab = nondet_u32();
+        uint32_t o_pp = nondet_u32();
+        uint32_t o_pr = nondet_u32();
+        uint32_t o_co = nondet_u32();
+        uint32_t o_nc = nondet_u32();
+        uint32_t o_lu = nondet_u32();
+        uint32_t o_lc = nondet_u32();
+        if (kont_idwr_pingpong_lfu_overlap_admitted(o_ab, o_pp, o_pr, o_co, o_nc, o_lu, o_lc)) {
+            assert(o_ab <= 1u && o_pp == 2u);
+            assert(o_pr < 2u && o_co < 2u && o_pr != o_co);
+            assert(o_nc == 1u);
+            assert(o_lc >= 64u && o_lc <= 1024u && o_lu <= o_lc);
+        }
+        assert(kont_idwr_pingpong_lfu_overlap_admitted(1u, 2u, 1u, 0u, 1u, 256u, 512u) == 1);
+        assert(kont_idwr_pingpong_lfu_overlap_admitted(1u, 2u, 0u, 0u, 1u, 256u, 512u) == 0);
+        assert(kont_idwr_pingpong_lfu_overlap_admitted(1u, 2u, 1u, 0u, 1u, 768u, 512u) == 0);
+    }
+
     return 0;
 }
