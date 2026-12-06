@@ -37,9 +37,14 @@
       tau-escape-milli:      550
       tau-up-milli:          750
       tau-down-milli:        550
-      max-brier-delta-milli: 15
-      lambda-fault:          1.0
-      lambda-burn:           0.25))
+      max-brier-delta-milli:   15
+      early-exit-layer:        12
+      early-exit-tau-milli:    880
+      early-exit-margin-milli: 250
+      prefetch-risk-tau-milli: 600
+      max-prefetch-mb:         512
+      lambda-fault:            1.0
+      lambda-burn:             0.25))
 
 ;; Phase 2 deferred multi-node Ensemble override (swaps ONLY transport mode).
 (def EnsembleDecisionRouterPolicy.
@@ -64,7 +69,8 @@
       tokenizer-shared:      'qwen35-bpe-shared
       max-options:           20
       option-persist-kv?:    #f
-      writeback-bytes:       96))
+      writeback-bytes:       96
+      early-exit-layer:      12))
 
 ;; Optional low-bit `Q2T` profile — admitted ONLY when Brier delta <= 0.015 (REQ-IDWR-5).
 (def OpenJev4bQ2tDecisionProfile.

@@ -278,3 +278,89 @@ int32_t kont_idwr_route_wave(const kont_idwr_result_t *res,
     *out_witness_u64   = kont_idwr_witness_pack_u64(wf);
     return 1;
 }
+
+int32_t kont_idwr_eval_early_exit(const kont_idwr_result_t *probe_res,
+                                  uint32_t probe_layer,
+                                  uint32_t total_layers,
+                                  uint32_t tau_ee_milli,
+                                  uint32_t tau_margin_milli,
+                                  uint32_t brier_delta_milli,
+                                  kont_idwr_early_exit_plan_t *out_plan) {
+    if (probe_res == NULL || out_plan == NULL) return 0;
+    uint32_t k = probe_res->num_options;
+    if (!kont_idwr_primitive_admitted(k, 0u, (uint32_t)sizeof(kont_idwr_result_t))) return 0;
+    if (probe_layer == 0u || probe_layer >= total_layers) return 0;
+
+    /* Compute top1 - top2 probability margin (invariant under option permutation). */
+    double top1 = -1.0, top2 = -1.0;
+    for (uint32_t i = 0u; i < k; ++i) {
+        double p = (double)probe_res->probs[i];
+        if (p > top1) { top2 = top1; top1 = p; }
+        else if (p > top2) { top2 = p; }
+    }
+    if (top2 < 0.0) top2 = 0.0;
+    double margin = top1 - top2;
+    if (margin < 0.0) margin = 0.0;
+    if (margin > 1.0) margin = 1.0;
+    uint32_t margin_milli = (uint32_t)(margin * 1000.0 + 0.5);
+
+    double cf = (double)probe_res->confidence;
+    if (cf < 0.0) cf = 0.0;
+    if (cf > 1.0) cf = 1.0;
+    uint32_t conf_milli = (uint32_t)(cf * 1000.0 + 0.5);
+
+    out_plan->probe_layer  = probe_layer;
+    out_plan->margin_milli = margin_milli;
+    if (kont_idwr_early_exit_admitted(probe_layer, total_layers, probe_res->chosen_slot,
+                                      conf_milli, tau_ee_milli, margin_milli,
+                                      tau_margin_milli, brier_delta_milli)) {
+        out_plan->status         = KONT_IDWR_EE_STATUS_EXIT_DONE;
+        out_plan->next_ls        = probe_layer;
+        out_plan->next_le        = probe_layer;
+        out_plan->layers_skipped = total_layers - probe_layer;
+    } else {
+        out_plan->status = (probe_res->chosen_slot == 0u)
+            ? KONT_IDWR_EE_STATUS_ESCAPE_FULL
+            : KONT_IDWR_EE_STATUS_CONTINUE_SLICE;
+        out_plan->next_ls        = kont_idwr_continuation_start_layer(probe_layer, total_layers);
+        out_plan->next_le        = total_layers;
+        out_plan->layers_skipped = 0u;
+    }
+    return 1;
+}
+
+int32_t kont_idwr_plan_prefetch(const kont_idwr_result_t *res,
+                                uint32_t stage0_short_circuit,
+                                uint32_t slab_already_warm,
+                                uint32_t risk_score_milli,
+                                uint32_t tau_risk_milli,
+                                uint32_t tau_escape_milli,
+                                uint32_t target_profile,
+                                uint32_t requested_mb,
+                                kont_idwr_prefetch_plan_t *out_plan) {
+    if (res == NULL || out_plan == NULL) return 0;
+    uint32_t k = res->num_options;
+    if (!kont_idwr_primitive_admitted(k, 0u, (uint32_t)sizeof(kont_idwr_result_t))) return 0;
+
+    double cf = (double)res->confidence;
+    if (cf < 0.0) cf = 0.0;
+    if (cf > 1.0) cf = 1.0;
+    uint32_t conf_milli = (uint32_t)(cf * 1000.0 + 0.5);
+
+    uint32_t clamped_mb = requested_mb;
+    if (clamped_mb > KONT_IDWR_MAX_PREFETCH_MB) clamped_mb = KONT_IDWR_MAX_PREFETCH_MB;
+
+    memset(out_plan, 0, sizeof(*out_plan));
+    if (kont_idwr_prefetch_admitted(stage0_short_circuit, slab_already_warm,
+                                    risk_score_milli, tau_risk_milli,
+                                    res->chosen_slot, conf_milli,
+                                    tau_escape_milli, clamped_mb)) {
+        out_plan->issue_prefetch = 1u;
+        out_plan->target_profile = target_profile;
+        out_plan->prefetch_mb    = clamped_mb;
+        if (res->chosen_slot == 0u) out_plan->reason_tag = 2u;
+        else if (risk_score_milli >= tau_risk_milli) out_plan->reason_tag = 1u;
+        else out_plan->reason_tag = 3u;
+    }
+    return 1;
+}

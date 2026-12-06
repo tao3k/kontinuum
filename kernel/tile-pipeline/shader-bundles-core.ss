@@ -15,7 +15,8 @@
         "./q2t-core-ast.ss"
         "./q2t-core-amx-ast.ss"
         "./spec-tree-ast.ss"
-        "./p3c-decode-bw-ast.ss")
+        "./p3c-decode-bw-ast.ss"
+        "./option-interact-ast.ss")
 
 (export emit-gemm-bundle
         emit-f16-gemm-bundle
@@ -23,7 +24,8 @@
         emit-p3b-decode-bundle
         emit-q2t-bundle
         emit-spec-tree-bundle
-        emit-p3c-decode-bw-bundle)
+        emit-p3c-decode-bw-bundle
+        emit-idwr-bundle)
 
 (def (emit-gemm-bundle)
   (assemble-metal-shader-bundle (emit-gemm-core-kernels) #f))
@@ -68,4 +70,10 @@
   (assemble-metal-shader-bundle
     (list
       (cons (stage-msl-fused-qkv-q4-8x32)             "kont_msl_fused_qkv_q4_8x32"))
+    #t))
+
+(def (emit-idwr-bundle)
+  (assemble-metal-shader-bundle
+    (list
+      (cons (stage-msl-idwr-option-interact-decide-0ulp 256) "kont_msl_idwr_option_interact_decide_0ulp"))
     #t))

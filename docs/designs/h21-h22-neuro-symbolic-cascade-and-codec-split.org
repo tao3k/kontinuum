@@ -32,7 +32,8 @@ decomposition required before admitting =opcode 16= (IDWR remote decision RPC):
 - *=H22= Unified 4-Stage Actor Request Cascade*: enforces strict
   cost-elimination precedence in [[file:../../server/actor-protocol/cluster-request-cascade.ss::select-cluster-cascade-stage][cluster-request-cascade.ss]]:
   =1=H17 SingleFlight > 2=H19 MemoGraft > 3=H14b/H20a PrefixRoute (>=512 tok) > 4=H15 BranchSteal (victimQueue>=2) > 0=LocalExec=.
-- *Mandatory =fast-rpc-codec.ss= =< 800L= Split*: [[file:../../server/actor-protocol/fast-rpc-codec.ss::+frpc-op-draft-graft+][server/actor-protocol/fast-rpc-codec.ss]]
+- *Mandatory =fast-rpc-codec.ss= =< 800L= Split*: [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-draft-graft+][server/actor-protocol/fast-rpc-wire.ss]]
+  (split from 766L into =fast-rpc-{wire,encode,decode}.ss= + thin facade [[file:../../server/actor-protocol/fast-rpc-codec.ss][fast-rpc-codec.ss]])
   currently sits at =766L= (only =34L= below the hard =SERVER_GE_800L == 0=
   ceiling). Before adding =opcode 16= (=IDWR_DECIDE=), split it into three
   domain-pure modules plus a thin backward-compatible re-export facade.

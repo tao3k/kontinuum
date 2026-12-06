@@ -9,7 +9,7 @@
  *   4. REQ-IDWR-4: Exact 8-byte witness pack/unpack bijection & `Audit0ULP` replay
  *   5. REQ-IDWR-5: Single-backbone zero-re-tokenization & Brier calibration gate
  *
- * 8 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
+ * 12 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
  *   1. MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY
  *   2. MUTANT_IDWR_PERSIST_OPTION_KV
  *   3. MUTANT_IDWR_DROP_OPT0_SENTINEL
@@ -18,6 +18,10 @@
  *   6. MUTANT_IDWR_NONDET_REPLAY
  *   7. MUTANT_IDWR_SECOND_TOKENIZER_STACK
  *   8. MUTANT_IDWR_COLLAPSED_BRIER_CALIBRATION
+ *   9. MUTANT_IDWR_EE_IGNORE_MARGIN
+ *  10. MUTANT_IDWR_EE_RECOMPUTE_FROM_ZERO
+ *  11. MUTANT_IDWR_EE_IGNORE_OPT0
+ *  12. MUTANT_IDWR_PREFETCH_UNBOUNDED_FLOOR
  */
 
 #include "../../../../csrc/include/kont_idwr.h"
@@ -106,6 +110,41 @@ int main(void) {
     assert(kont_idwr_profile_admitted(1u, 0u, 8u, 15u) == 1);
     assert(kont_idwr_profile_admitted(0u, 1u, 5u, 15u) == 0);
     assert(kont_idwr_profile_admitted(1u, 0u, 42u, 15u) == 0);
+
+    /* 6. REQ-IDWR-6: Zero-recompute split-depth early exit & bounded E-core prefetch */
+    uint32_t pl = nondet_u32();
+    uint32_t tl = nondet_u32();
+    uint32_t cs = nondet_u32();
+    uint32_t cee = nondet_u32();
+    uint32_t tee = nondet_u32();
+    uint32_t mm = nondet_u32();
+    uint32_t tm = nondet_u32();
+    uint32_t be = nondet_u32();
+    if (kont_idwr_early_exit_admitted(pl, tl, cs, cee, tee, mm, tm, be)) {
+        assert(pl > 0u && pl < tl);
+        assert(cs != 0u);
+        assert(be <= KONT_IDWR_MAX_BRIER_DELTA_MILLI);
+        assert(cee >= tee);
+        assert(mm >= tm);
+    }
+    assert(kont_idwr_early_exit_admitted(12u, 36u, 2u, 920u, 880u, 340u, 250u, 8u) == 1);
+    assert(kont_idwr_early_exit_admitted(12u, 36u, 2u, 910u, 880u, 80u, 250u, 8u) == 0);
+    assert(kont_idwr_early_exit_admitted(12u, 36u, 0u, 950u, 880u, 500u, 250u, 8u) == 0);
+    assert(kont_idwr_continuation_start_layer(12u, 36u) == 12u);
+
+    uint32_t s0 = nondet_u32();
+    uint32_t sw = nondet_u32();
+    uint32_t rk = nondet_u32();
+    uint32_t tr = nondet_u32();
+    uint32_t pf_mb = nondet_u32();
+    if (kont_idwr_prefetch_admitted(s0, sw, rk, tr, cs, cee, tee, pf_mb)) {
+        assert(s0 == 0u);
+        assert(sw == 0u);
+        assert(pf_mb > 0u && pf_mb <= KONT_IDWR_MAX_PREFETCH_MB);
+    }
+    assert(kont_idwr_prefetch_admitted(0u, 0u, 800u, 600u, 2u, 700u, 550u, 256u) == 1);
+    assert(kont_idwr_prefetch_admitted(0u, 0u, 800u, 600u, 2u, 700u, 550u, 2048u) == 0);
+    assert(kont_idwr_prefetch_admitted(1u, 0u, 900u, 600u, 0u, 200u, 550u, 128u) == 0);
 
     return 0;
 }

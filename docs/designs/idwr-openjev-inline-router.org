@@ -212,6 +212,29 @@ quantization (=Q4_0=/=Q2T=/=PTQ1_0=) of =OpenJev-4B= MUST satisfy
   OR a =PTQ1_0= head with =brierDelta = 0.042 > 0.015=
 - THEN admission fails closed before single-host deployment.
 
+*** Requirement: Zero-Recompute Split-Depth Early Exit & Bounded E-Core Predictive Prefetch
+:PROPERTIES:
+:ID: kont-design-idwr-req-6
+:SYSML_REQ: REQ-IDWR-6
+:REQ_MODALITY: MUST
+:END:
+
+Single-backbone =OpenJev-4B= MUST support zero-recompute split-depth early exit
+via =kont_slice_plan_t= (=probe_layer = 12 / 36=): early exit is admitted ONLY
+when calibrated (=brierDelta <= 0.015=), =chosen_slot != 0=,
+=confidence >= tau_ee=, and =top1 - top2 >= tau_margin=; on continuation,
+execution MUST resume strictly at =next_ls == probe_layer= (zero wasted prefix
+recompute). Asynchronous E-core =F_RDADVISE= cold-expert prefetch MUST be
+bounded (=<= 512 MB=) and suppressed when Stage 0 short-circuits or the target
+slab is already warm.
+
+**** Scenario: High-Margin Probe Skips 24/36 Layers; Borderline Probe Resumes Losslessly at Layer 12
+- WHEN =OpenJev-4B= evaluates =L=0..12= and observes =confidence=0.92, margin=0.77=
+- THEN =kont_idwr_eval_early_exit= returns =EXIT_DONE= (=24= layers skipped,
+  =~66.7%= DRAM read reduction); when =margin=0.04 < 0.25=, it resumes at
+  =[ls=12, le=36]= with zero wasted recomputation and issues a bounded E-core
+  =F_RDADVISE= prefetch (=<= 512 MB=) via [[file:../../server/actor-protocol/triple-overlap-scheduler.ss][triple-overlap-scheduler.ss]].
+
 ** 4. Failure Modes & Adversarial Negative Mutants
 
 | Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
@@ -223,16 +246,20 @@ quantization (=Q4_0=/=Q2T=/=PTQ1_0=) of =OpenJev-4B= MUST satisfy
 | Non-deterministic =Audit0ULP= replay | Re-sample =C_mmap_fault= instead of 8 B witness (=MUTANT_IDWR_NONDET_REPLAY=) | =REQ-IDWR-4= | Rejected by =CustodyAndCalibrationAdmitted= |
 | Second foreign tokenizer/encoder stack | =sharedTokenizerWithBase = false, extraEncoderStacks = 1= (=MUTANT_IDWR_SECOND_TOKENIZER_STACK=) | =REQ-IDWR-5= | Rejected; enforces ADR-0013 single-backbone convergence |
 | Collapsed 1-bit decision calibration | =brierDeltaMilli = 42 > 15= (=MUTANT_IDWR_COLLAPSED_BRIER_CALIBRATION=) | =REQ-IDWR-5= | Rejected; fallback to =Q4_0= |
+| Premature early exit on low margin or =opt_0= | =marginMilli = 80 < 250= (=MUTANT_IDWR_EE_IGNORE_MARGIN=) or =chosenSlot = 0= (=MUTANT_IDWR_EE_IGNORE_OPT0=) | =REQ-IDWR-6= | Rejected; lossless continuation at =L=12..36= |
+| Continuation wastes prefix recompute | =resumeStartLayer = 0= (=MUTANT_IDWR_EE_RECOMPUTE_FROM_ZERO=) | =REQ-IDWR-6= | Rejected; MUST resume strictly at =probe_layer= |
+| Unbounded E-core prefetch breaches 5 GB floor | =prefetchMb = 2048 > 512= (=MUTANT_IDWR_PREFETCH_UNBOUNDED_FLOOR=) | =REQ-IDWR-6= | Rejected; clamped =<= 512 MB= & suppressed on warm/Stage-0 |
 
-** 5. Verification, Cross-Asset Traceability & Phase 1 Exit Criteria
+** 5. Verification, Cross-Asset Traceability & Phase 1/2 Exit Criteria
 
 - SysML v2 Executable Contracts:
-  - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..5=, 3 admitted + 8 rejected witnesses)
+  - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..6=, 4 admitted + 12 rejected witnesses)
   - [[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ExactPolicyPanel][PolicyPanel::ExactPolicyPanel]]
-- Formal & Empirical Anchors:
-  - [[file:../../dev/proofs/lean/StructuralDecisionPanel.lean][StructuralDecisionPanel.lean]]
-  - [[file:../../benchmarks/choice-prefix-metal.cpp][benchmarks/choice-prefix-metal.cpp]]
-  - [[file:../../csrc/core/qwen35_ops.h][csrc/core/qwen35_ops.h]]
+- Formal, Codegen & Runtime Anchors:
+  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 12/12 adversarial mutants killed)
+  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, algebraic projection fusion + K-simdgroup single-CB fused Metal encoder)
+  - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-codec.ss][fast-rpc-codec.ss]] (=fast-rpc-{wire,encode,decode}.ss= =< 300L= split)
+  - [[file:../../csrc/core/qwen35_ops.h][qwen35_ops.h]]
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).
   2. =just verify-docs= (0 contract failures, 0 dead links/anchors).

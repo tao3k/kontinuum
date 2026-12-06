@@ -224,6 +224,100 @@ static inline int32_t kont_idwr_profile_admitted(uint32_t shared_tokenizer_with_
 #endif
 }
 
+/* REQ-IDWR-6: Zero-recompute split-depth early exit (`kont_slice_plan_t`) +
+ * bounded asynchronous E-core `F_RDADVISE` cold-expert prefetch (`<= 512 MB`). */
+#define KONT_IDWR_DEFAULT_EARLY_EXIT_LAYER 12u
+#define KONT_IDWR_DEFAULT_TOTAL_LAYERS     36u
+#define KONT_IDWR_MAX_PREFETCH_MB          512u
+#define KONT_IDWR_EE_STATUS_EXIT_DONE      1u
+#define KONT_IDWR_EE_STATUS_CONTINUE_SLICE 2u
+#define KONT_IDWR_EE_STATUS_ESCAPE_FULL    3u
+
+typedef struct {
+    uint32_t status;         /* EXIT_DONE / CONTINUE_SLICE / ESCAPE_FULL */
+    uint32_t probe_layer;    /* e.g. 12 */
+    uint32_t next_ls;        /* Resume start layer (== probe_layer, 0 recompute!) */
+    uint32_t next_le;        /* Resume end layer (probe_layer if done, else total) */
+    uint32_t layers_skipped; /* total_layers - probe_layer when EXIT_DONE, else 0 */
+    uint32_t margin_milli;   /* round((top1 - top2) * 1000) */
+} kont_idwr_early_exit_plan_t;
+
+_Static_assert(sizeof(kont_idwr_early_exit_plan_t) == 24u,
+               "kont_idwr_early_exit_plan_t must remain 24 bytes");
+
+typedef struct {
+    uint32_t issue_prefetch; /* 1 => submit E-core F_RDADVISE / MADV_WILLNEED */
+    uint32_t target_profile; /* e.g. KONT_IDWR_PROFILE_BASE_35B */
+    uint32_t prefetch_mb;    /* Bounded <= KONT_IDWR_MAX_PREFETCH_MB (512 MB) */
+    uint32_t reason_tag;     /* 1=high_risk, 2=opt0_escape, 3=low_conf */
+} kont_idwr_prefetch_plan_t;
+
+_Static_assert(sizeof(kont_idwr_prefetch_plan_t) == 16u,
+               "kont_idwr_prefetch_plan_t must remain 16 bytes");
+
+/* REQ-IDWR-6: Split-depth early-exit admission gate (CBMC-verified). */
+static inline int32_t kont_idwr_early_exit_admitted(uint32_t probe_layer,
+                                                    uint32_t total_layers,
+                                                    uint32_t chosen_slot,
+                                                    uint32_t conf_milli,
+                                                    uint32_t tau_ee_milli,
+                                                    uint32_t margin_milli,
+                                                    uint32_t tau_margin_milli,
+                                                    uint32_t brier_delta_milli) {
+#ifdef MUTANT_IDWR_EE_IGNORE_MARGIN
+    (void)margin_milli; (void)tau_margin_milli;
+    return (probe_layer > 0u && probe_layer < total_layers &&
+            chosen_slot != 0u &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            conf_milli >= tau_ee_milli) ? 1 : 0;
+#elif defined(MUTANT_IDWR_EE_IGNORE_OPT0)
+    (void)chosen_slot;
+    return (probe_layer > 0u && probe_layer < total_layers &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            conf_milli >= tau_ee_milli &&
+            margin_milli >= tau_margin_milli) ? 1 : 0;
+#else
+    return (probe_layer > 0u && probe_layer < total_layers &&
+            chosen_slot != 0u &&
+            brier_delta_milli <= KONT_IDWR_MAX_BRIER_DELTA_MILLI &&
+            conf_milli >= tau_ee_milli &&
+            margin_milli >= tau_margin_milli) ? 1 : 0;
+#endif
+}
+
+/* REQ-IDWR-6: Lossless continuation start layer (MUST equal probe_layer, never 0). */
+static inline uint32_t kont_idwr_continuation_start_layer(uint32_t probe_layer,
+                                                          uint32_t total_layers) {
+#ifdef MUTANT_IDWR_EE_RECOMPUTE_FROM_ZERO
+    (void)probe_layer; (void)total_layers;
+    return 0u;
+#else
+    return (probe_layer < total_layers) ? probe_layer : total_layers;
+#endif
+}
+
+/* REQ-IDWR-6: Bounded asynchronous E-core F_RDADVISE cold-expert prefetch gate. */
+static inline int32_t kont_idwr_prefetch_admitted(uint32_t stage0_short_circuit,
+                                                  uint32_t slab_already_warm,
+                                                  uint32_t risk_score_milli,
+                                                  uint32_t tau_risk_milli,
+                                                  uint32_t chosen_slot,
+                                                  uint32_t conf_milli,
+                                                  uint32_t tau_escape_milli,
+                                                  uint32_t requested_mb) {
+#ifdef MUTANT_IDWR_PREFETCH_UNBOUNDED_FLOOR
+    (void)stage0_short_circuit; (void)slab_already_warm;
+    return (requested_mb > 0u &&
+            (risk_score_milli >= tau_risk_milli || chosen_slot == 0u || conf_milli < tau_escape_milli)) ? 1 : 0;
+#else
+    if (stage0_short_circuit != 0u || slab_already_warm != 0u) return 0;
+    if (requested_mb == 0u || requested_mb > KONT_IDWR_MAX_PREFETCH_MB) return 0;
+    return (risk_score_milli >= tau_risk_milli ||
+            chosen_slot == 0u ||
+            conf_milli < tau_escape_milli) ? 1 : 0;
+#endif
+}
+
 /* --- Runtime C11 API (`csrc/core/idwr_router.c`) --- */
 
 /* Exact permutation-equivariant Option-Set Interactor + Shared Decision Head
@@ -238,6 +332,27 @@ int32_t kont_idwr_set_interact_decide_f32(const float *opt_h,
                                           uint32_t num_options,
                                           uint32_t dim,
                                           kont_idwr_result_t *out_res);
+
+/* Evaluate Layer-Slice early-exit probe (`L=probe_layer/total_layers`) using
+ * `kont_slice_plan_t` continuation bounds (zero prefix/layer recomputation). */
+int32_t kont_idwr_eval_early_exit(const kont_idwr_result_t *probe_res,
+                                  uint32_t probe_layer,
+                                  uint32_t total_layers,
+                                  uint32_t tau_ee_milli,
+                                  uint32_t tau_margin_milli,
+                                  uint32_t brier_delta_milli,
+                                  kont_idwr_early_exit_plan_t *out_plan);
+
+/* Plan bounded asynchronous E-core `F_RDADVISE` cold-expert slab prefetch. */
+int32_t kont_idwr_plan_prefetch(const kont_idwr_result_t *res,
+                                uint32_t stage0_short_circuit,
+                                uint32_t slab_already_warm,
+                                uint32_t risk_score_milli,
+                                uint32_t tau_risk_milli,
+                                uint32_t tau_escape_milli,
+                                uint32_t target_profile,
+                                uint32_t requested_mb,
+                                kont_idwr_prefetch_plan_t *out_plan);
 
 /* Select thermodynamic silicon-aware action + hysteresis + 8-byte witness frame.
  * Computes `log(prob[i] + eps) - lambda_fault * fault_cost[i] - lambda_burn * burn_cost[i]`. */
@@ -259,6 +374,16 @@ int32_t kont_idwr_route_wave(const kont_idwr_result_t *res,
                              uint32_t *out_chosen_action,
                              uint32_t *out_next_profile,
                              uint64_t *out_witness_u64);
+
+/* Metal single-CB fused `OP_SET_INTERACT_DECIDE` benchmark (`csrc/backends/metal/metal_idwr.m`).
+ * Measures N waves standalone CB submit vs N waves fused into one CB encoder on live Apple GPU. */
+int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
+                                                  uint32_t dim,
+                                                  uint32_t n_waves,
+                                                  double *out_standalone_us_per_wave,
+                                                  double *out_fused_us_per_wave,
+                                                  double *out_max_prob_err,
+                                                  uint32_t *out_chosen_gpu);
 
 #ifdef __cplusplus
 }

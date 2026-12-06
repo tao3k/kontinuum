@@ -48,8 +48,8 @@ generate-metal-shaders: prepare-store
       need_groups="${need_groups}ptq1"$'\n'; \
     fi; \
     if group_stale core \
-      "$gen_dir/shaders_gemm.gen.h $gen_dir/shaders_f16_gemm.gen.h $gen_dir/shaders_decode_fast.gen.h $gen_dir/shaders_p3b_decode.gen.h $gen_dir/shaders_q2t.gen.h $gen_dir/shaders_spec_tree.gen.h $gen_dir/shaders_p3c_decode_bw.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-core.ss $root/kernel/tile-pipeline/c4-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss $root/kernel/tile-pipeline/gemm-core-ast.ss $root/kernel/tile-pipeline/f16-gemm-ast.ss $root/kernel/tile-pipeline/decode-fast-ast.ss $root/kernel/tile-pipeline/p3b-decode-ast.ss $root/kernel/tile-pipeline/q2t-core-ast.ss $root/kernel/tile-pipeline/q2t-core-amx-ast.ss $root/kernel/tile-pipeline/spec-tree-ast.ss $root/kernel/tile-pipeline/p3c-decode-bw-ast.ss"; then \
+      "$gen_dir/shaders_gemm.gen.h $gen_dir/shaders_f16_gemm.gen.h $gen_dir/shaders_decode_fast.gen.h $gen_dir/shaders_p3b_decode.gen.h $gen_dir/shaders_q2t.gen.h $gen_dir/shaders_spec_tree.gen.h $gen_dir/shaders_p3c_decode_bw.gen.h $gen_dir/shaders_idwr.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-core.ss $root/kernel/tile-pipeline/c4-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss $root/kernel/tile-pipeline/gemm-core-ast.ss $root/kernel/tile-pipeline/f16-gemm-ast.ss $root/kernel/tile-pipeline/decode-fast-ast.ss $root/kernel/tile-pipeline/p3b-decode-ast.ss $root/kernel/tile-pipeline/q2t-core-ast.ss $root/kernel/tile-pipeline/q2t-core-amx-ast.ss $root/kernel/tile-pipeline/spec-tree-ast.ss $root/kernel/tile-pipeline/p3c-decode-bw-ast.ss $root/kernel/tile-pipeline/option-interact-ast.ss"; then \
       need_groups="${need_groups}core"$'\n'; \
     fi; \
     if group_stale attn \

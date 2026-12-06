@@ -13,7 +13,8 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/profiles/inference/openjev-4b
-        :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade)
+        :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
+        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
 
 (export +idwr-profile-stage0-symbolic+
         +idwr-profile-spec-3b+
@@ -23,22 +24,32 @@
         +idwr-flag-escaped-abductive+
         +idwr-flag-clause-locked+
         +idwr-flag-replay-witness+
+        +idwr-ee-status-exit-done+
+        +idwr-ee-status-continue-slice+
+        +idwr-ee-status-escape-full+
         idwr-policy-admitted?
         idwr-set-interact-decide!
         idwr-route-wave!
         idwr-witness-pack
         idwr-witness-unpack
-        idwr-cascade-decide!)
+        idwr-eval-early-exit
+        idwr-plan-prefetch
+        idwr-cascade-decide!
+        idwr-decide-triple-overlap!)
 
-(def +idwr-profile-stage0-symbolic+ 0)
-(def +idwr-profile-spec-3b+         1)
-(def +idwr-profile-openjev-4b+      2)
-(def +idwr-profile-base-35b+        3)
+(def +idwr-profile-stage0-symbolic+  0)
+(def +idwr-profile-spec-3b+          1)
+(def +idwr-profile-openjev-4b+       2)
+(def +idwr-profile-base-35b+         3)
 
-(def +idwr-flag-audit-0ulp+         1)
-(def +idwr-flag-escaped-abductive+  2)
-(def +idwr-flag-clause-locked+      4)
-(def +idwr-flag-replay-witness+     8)
+(def +idwr-flag-audit-0ulp+          1)
+(def +idwr-flag-escaped-abductive+   2)
+(def +idwr-flag-clause-locked+       4)
+(def +idwr-flag-replay-witness+      8)
+
+(def +idwr-ee-status-exit-done+      1)
+(def +idwr-ee-status-continue-slice+ 2)
+(def +idwr-ee-status-escape-full+    3)
 
 ;; REQ-IDWR-5 fail-closed admission check on a POO transport policy + observed Brier delta.
 (def (idwr-policy-admitted? (policy : :t := DecisionRouterTransportPolicy.)
@@ -143,3 +154,57 @@
                  prof wit)))
       (else
        (values 'local-exec cp 0)))))
+
+;; REQ-IDWR-6: Evaluate zero-recompute split-depth early-exit probe (`kont_slice_plan_t`).
+(def (idwr-eval-early-exit probs21-f32 meta3-u32
+                           probe-layer:       (pl : :fixnum := 12)
+                           total-layers:      (tl : :fixnum := 36)
+                           policy:            (pol : :t := DecisionRouterTransportPolicy.)
+                           brier-delta-milli: (bd : :fixnum := 8)) => :list
+  (let ((out6 (make-u32vector 6 0)))
+    (unless (fx= (c-kont-idwr-eval-early-exit
+                   probs21-f32 meta3-u32 pl tl
+                   (:- (.@ pol early-exit-tau-milli) :fixnum)
+                   (:- (.@ pol early-exit-margin-milli) :fixnum)
+                   bd out6)
+                 1)
+      (error "kont_idwr_eval_early_exit failed" pl tl))
+    `((status         . ,(:- (u32vector-ref out6 0) :fixnum))
+      (probe-layer    . ,(:- (u32vector-ref out6 1) :fixnum))
+      (next-ls        . ,(:- (u32vector-ref out6 2) :fixnum))
+      (next-le        . ,(:- (u32vector-ref out6 3) :fixnum))
+      (layers-skipped . ,(:- (u32vector-ref out6 4) :fixnum))
+      (margin-milli   . ,(:- (u32vector-ref out6 5) :fixnum)))))
+
+;; REQ-IDWR-6: Plan bounded asynchronous E-core `F_RDADVISE` cold-expert slab prefetch.
+(def (idwr-plan-prefetch probs21-f32 meta3-u32
+                         stage0-short-circuit?: (s0? : :boolean := #f)
+                         slab-already-warm?:    (sw? : :boolean := #f)
+                         risk-score-milli:      (rk : :fixnum := 0)
+                         target-profile:        (tp : :fixnum := +idwr-profile-base-35b+)
+                         requested-mb:          (rmb : :fixnum := 256)
+                         policy:                (pol : :t := DecisionRouterTransportPolicy.)) => :list
+  (let ((out4 (make-u32vector 4 0)))
+    (unless (fx= (c-kont-idwr-plan-prefetch
+                   probs21-f32 meta3-u32
+                   (if s0? 1 0) (if sw? 1 0)
+                   rk
+                   (:- (.@ pol prefetch-risk-tau-milli) :fixnum)
+                   (:- (.@ pol tau-escape-milli) :fixnum)
+                   tp rmb out4)
+                 1)
+      (error "kont_idwr_plan_prefetch failed" rk rmb))
+    `((issue-prefetch? . ,(fx= (u32vector-ref out4 0) 1))
+      (target-profile  . ,(:- (u32vector-ref out4 1) :fixnum))
+      (prefetch-mb     . ,(:- (u32vector-ref out4 2) :fixnum))
+      (reason-tag      . ,(:- (u32vector-ref out4 3) :fixnum)))))
+
+;; Closed-loop IDWR x M8/M11 Apple Silicon Triple-Overlap wave execution:
+;;   - Lane 0 (GPU/AMX): `OpenJev-4B` early-exit probe + fused `OP_SET_INTERACT_DECIDE`
+;;   - Lane 1 (P-Core SPSC 16 KiB ring): next-wave candidate staging / Seqlock telemetry
+;;   - Lane 2 (E-Core BG): bounded asynchronous `F_RDADVISE` cold-expert prefetch planner
+(def (idwr-decide-triple-overlap! (coord : triple-overlap-coordinator)
+                                  gpu-decision-thunk
+                                  pcore-stage-next-fn
+                                  ecore-prefetch-thunk)
+  (triple-overlap-run-wave! coord gpu-decision-thunk pcore-stage-next-fn ecore-prefetch-thunk))

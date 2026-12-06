@@ -60,6 +60,18 @@ package KontinuumInlineDecisionWaveRouter {
              * Phase 1 single-host admission alongside a 27B/35B base model. */
     }
 
+    requirement <'REQ-IDWR-6'> splitDepthEarlyExitAndPredictivePrefetch : 'KontinuumInvariant' {
+        doc /* Single-backbone `OpenJev-4B` MUST support zero-recompute split-depth
+             * early exit via `kont_slice_plan_t` (`0 < probeLayer < totalLayers`):
+             * early exit is admitted ONLY when calibrated (`brierDeltaMilli <= 15`),
+             * `chosenSlot != 0`, `confidenceMilli >= tauEarlyExitMilli`, and
+             * `marginMilli >= tauMarginMilli`; on continuation, execution MUST resume
+             * strictly at `resumeStartLayer == probeLayer` (zero wasted recompute).
+             * Asynchronous E-core `F_RDADVISE` cold-expert prefetch MUST be bounded
+             * (`prefetchMb <= 512`) and suppressed when `stage0ShortCircuit` or
+             * `slabAlreadyWarm` holds. */
+    }
+
     // =========================================================================
     // Executable Contract Definitions & Admission Predicates
     // =========================================================================
@@ -126,6 +138,43 @@ package KontinuumInlineDecisionWaveRouter {
             (c.singleHostAdmitted implies (c.brierDeltaMilli <= c.maxBrierDeltaMilli));
     }
 
+    part def SplitDepthAndPrefetchContract {
+        attribute probeLayer : Integer;
+        attribute totalLayers : Integer;
+        attribute resumeStartLayer : Integer;
+        attribute chosenSlot : Integer;
+        attribute confidenceMilli : Integer;
+        attribute tauEarlyExitMilli : Integer;
+        attribute marginMilli : Integer;
+        attribute tauMarginMilli : Integer;
+        attribute brierDeltaMilli : Integer;
+        attribute earlyExitTaken : Boolean;
+        attribute stage0ShortCircuit : Boolean;
+        attribute slabAlreadyWarm : Boolean;
+        attribute prefetchIssued : Boolean;
+        attribute prefetchMb : Integer;
+    }
+
+    calc def SplitDepthAndPrefetchAdmitted {
+        in c : SplitDepthAndPrefetchContract;
+        return ok : Boolean =
+            (c.probeLayer > 0) and
+            (c.probeLayer < c.totalLayers) and
+            (c.earlyExitTaken implies (
+                (c.chosenSlot != 0) and
+                (c.brierDeltaMilli <= 15) and
+                (c.confidenceMilli >= c.tauEarlyExitMilli) and
+                (c.marginMilli >= c.tauMarginMilli)
+            )) and
+            ((not c.earlyExitTaken) implies (c.resumeStartLayer == c.probeLayer)) and
+            (c.prefetchIssued implies (
+                (not c.stage0ShortCircuit) and
+                (not c.slabAlreadyWarm) and
+                (c.prefetchMb > 0) and
+                (c.prefetchMb <= 512)
+            ));
+    }
+
     // =========================================================================
     // Admitted Witnesses
     // =========================================================================
@@ -160,6 +209,23 @@ package KontinuumInlineDecisionWaveRouter {
         attribute :>> brierDeltaMilli = 8;
         attribute :>> maxBrierDeltaMilli = 15;
         attribute :>> singleHostAdmitted = true;
+    }
+
+    part admittedEarlyExitL12AndBoundedPrefetch : SplitDepthAndPrefetchContract {
+        attribute :>> probeLayer = 12;
+        attribute :>> totalLayers = 36;
+        attribute :>> resumeStartLayer = 12;
+        attribute :>> chosenSlot = 2;
+        attribute :>> confidenceMilli = 920;
+        attribute :>> tauEarlyExitMilli = 880;
+        attribute :>> marginMilli = 340;
+        attribute :>> tauMarginMilli = 250;
+        attribute :>> brierDeltaMilli = 8;
+        attribute :>> earlyExitTaken = true;
+        attribute :>> stage0ShortCircuit = false;
+        attribute :>> slabAlreadyWarm = false;
+        attribute :>> prefetchIssued = true;
+        attribute :>> prefetchMb = 256;
     }
 
     // =========================================================================
@@ -255,11 +321,80 @@ package KontinuumInlineDecisionWaveRouter {
         attribute :>> singleHostAdmitted = true;
     }
 
+    part rejectedEarlyExitLowMargin : SplitDepthAndPrefetchContract {
+        attribute :>> probeLayer = 12;
+        attribute :>> totalLayers = 36;
+        attribute :>> resumeStartLayer = 12;
+        attribute :>> chosenSlot = 2;
+        attribute :>> confidenceMilli = 910;
+        attribute :>> tauEarlyExitMilli = 880;
+        attribute :>> marginMilli = 80; // MUTANT_IDWR_EE_IGNORE_MARGIN
+        attribute :>> tauMarginMilli = 250;
+        attribute :>> brierDeltaMilli = 8;
+        attribute :>> earlyExitTaken = true;
+        attribute :>> stage0ShortCircuit = false;
+        attribute :>> slabAlreadyWarm = true;
+        attribute :>> prefetchIssued = false;
+        attribute :>> prefetchMb = 0;
+    }
+
+    part rejectedEarlyExitWastesPrefixWork : SplitDepthAndPrefetchContract {
+        attribute :>> probeLayer = 12;
+        attribute :>> totalLayers = 36;
+        attribute :>> resumeStartLayer = 0; // MUTANT_IDWR_EE_RECOMPUTE_FROM_ZERO
+        attribute :>> chosenSlot = 2;
+        attribute :>> confidenceMilli = 620;
+        attribute :>> tauEarlyExitMilli = 880;
+        attribute :>> marginMilli = 110;
+        attribute :>> tauMarginMilli = 250;
+        attribute :>> brierDeltaMilli = 8;
+        attribute :>> earlyExitTaken = false;
+        attribute :>> stage0ShortCircuit = false;
+        attribute :>> slabAlreadyWarm = true;
+        attribute :>> prefetchIssued = false;
+        attribute :>> prefetchMb = 0;
+    }
+
+    part rejectedEarlyExitIgnoresOpt0 : SplitDepthAndPrefetchContract {
+        attribute :>> probeLayer = 12;
+        attribute :>> totalLayers = 36;
+        attribute :>> resumeStartLayer = 12;
+        attribute :>> chosenSlot = 0; // MUTANT_IDWR_EE_IGNORE_OPT0
+        attribute :>> confidenceMilli = 950;
+        attribute :>> tauEarlyExitMilli = 880;
+        attribute :>> marginMilli = 500;
+        attribute :>> tauMarginMilli = 250;
+        attribute :>> brierDeltaMilli = 8;
+        attribute :>> earlyExitTaken = true;
+        attribute :>> stage0ShortCircuit = false;
+        attribute :>> slabAlreadyWarm = true;
+        attribute :>> prefetchIssued = false;
+        attribute :>> prefetchMb = 0;
+    }
+
+    part rejectedPrefetchExceeds512MbFloor : SplitDepthAndPrefetchContract {
+        attribute :>> probeLayer = 12;
+        attribute :>> totalLayers = 36;
+        attribute :>> resumeStartLayer = 12;
+        attribute :>> chosenSlot = 2;
+        attribute :>> confidenceMilli = 920;
+        attribute :>> tauEarlyExitMilli = 880;
+        attribute :>> marginMilli = 340;
+        attribute :>> tauMarginMilli = 250;
+        attribute :>> brierDeltaMilli = 8;
+        attribute :>> earlyExitTaken = true;
+        attribute :>> stage0ShortCircuit = false;
+        attribute :>> slabAlreadyWarm = false;
+        attribute :>> prefetchIssued = true;
+        attribute :>> prefetchMb = 2048; // MUTANT_IDWR_PREFETCH_UNBOUNDED_FLOOR
+    }
+
     calc def Audit {
         return ok : Boolean =
             DecisionWavePrimitiveAdmitted(admittedOpenJev12OptCompactWave) and
             EscapeAndHysteresisAdmitted(admittedNullSentinelEscapeAndClauseLock) and
             CustodyAndCalibrationAdmitted(admittedSingleBackboneAudit0UlpCalibrated) and
+            SplitDepthAndPrefetchAdmitted(admittedEarlyExitL12AndBoundedPrefetch) and
             not DecisionWavePrimitiveAdmitted(rejectedWritebackOver128B) and
             not DecisionWavePrimitiveAdmitted(rejectedOptionBranchesLeakKv) and
             not EscapeAndHysteresisAdmitted(rejectedMissingNullSentinel) and
@@ -267,6 +402,10 @@ package KontinuumInlineDecisionWaveRouter {
             not EscapeAndHysteresisAdmitted(rejectedDownshiftMidClause) and
             not CustodyAndCalibrationAdmitted(rejectedAudit0UlpResamplesMmap) and
             not CustodyAndCalibrationAdmitted(rejectedForeignSecondTokenizerStack) and
-            not CustodyAndCalibrationAdmitted(rejectedUncalibrated1BitDecisionHead);
+            not CustodyAndCalibrationAdmitted(rejectedUncalibrated1BitDecisionHead) and
+            not SplitDepthAndPrefetchAdmitted(rejectedEarlyExitLowMargin) and
+            not SplitDepthAndPrefetchAdmitted(rejectedEarlyExitWastesPrefixWork) and
+            not SplitDepthAndPrefetchAdmitted(rejectedEarlyExitIgnoresOpt0) and
+            not SplitDepthAndPrefetchAdmitted(rejectedPrefetchExceeds512MbFloor);
     }
 }

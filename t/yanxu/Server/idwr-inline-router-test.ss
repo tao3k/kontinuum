@@ -17,6 +17,7 @@
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
 
 (export idwr-inline-router-test)
@@ -138,4 +139,47 @@
     (test-case "Unified 3-stage IDWR cascade short-circuits Stage 0 and escalates Stage 2"
       (let-values (((st0 p0 _w0) (idwr-cascade-decide! sf-eligible?: #t sf-hit?: #t)))
         (check st0 => 'single-flight)
-        (check p0 => +idwr-profile-stage0-symbolic+)))))
+        (check p0 => +idwr-profile-stage0-symbolic+)))
+
+    (test-case "REQ-IDWR-6: Split-depth early exit (L=12/36), zero-recompute continuation, bounded E-core prefetch & triple-overlap"
+      (let ((p21 (make-f32vector 21 0.0))
+            (m3  (u32vector 2 4 1)))
+        ;; High-confidence + wide margin (0.85 - 0.08 = 0.77 >= 0.25) -> EXIT_DONE skipping 24/36 layers!
+        (f32vector-set! p21 0 0.02) (f32vector-set! p21 1 0.08)
+        (f32vector-set! p21 2 0.85) (f32vector-set! p21 3 0.05)
+        (f32vector-set! p21 20 0.92)
+        (let ((ee (idwr-eval-early-exit p21 m3 probe-layer: 12 total-layers: 36 brier-delta-milli: 8)))
+          (check (cdr (assq 'status ee)) => +idwr-ee-status-exit-done+)
+          (check (cdr (assq 'next-ls ee)) => 12)
+          (check (cdr (assq 'next-le ee)) => 12)
+          (check (cdr (assq 'layers-skipped ee)) => 24))
+        ;; Low margin (0.48 - 0.44 = 0.04 < 0.25) -> CONTINUE_SLICE resuming strictly at L=12..36 (0 recompute!)
+        (f32vector-set! p21 1 0.44) (f32vector-set! p21 2 0.48)
+        (f32vector-set! p21 3 0.06) (f32vector-set! p21 20 0.91)
+        (let ((ee2 (idwr-eval-early-exit p21 m3 probe-layer: 12 total-layers: 36 brier-delta-milli: 8)))
+          (check (cdr (assq 'status ee2)) => +idwr-ee-status-continue-slice+)
+          (check (cdr (assq 'next-ls ee2)) => 12)
+          (check (cdr (assq 'next-le ee2)) => 36)
+          (check (cdr (assq 'layers-skipped ee2)) => 0))
+        ;; Bounded E-core F_RDADVISE prefetch: clamps <= 512 MB, suppresses on warm/Stage-0
+        (let ((pf-cold (idwr-plan-prefetch p21 m3 risk-score-milli: 750 requested-mb: 2048))
+              (pf-warm (idwr-plan-prefetch p21 m3 slab-already-warm?: #t risk-score-milli: 900 requested-mb: 256))
+              (pf-s0   (idwr-plan-prefetch p21 m3 stage0-short-circuit?: #t risk-score-milli: 900 requested-mb: 256)))
+          (check (cdr (assq 'issue-prefetch? pf-cold)) => #t)
+          (check (cdr (assq 'prefetch-mb pf-cold)) => 512)
+          (check (cdr (assq 'issue-prefetch? pf-warm)) => #f)
+          (check (cdr (assq 'issue-prefetch? pf-s0)) => #f))
+        ;; Closed-loop M8/M11 Triple-Overlap wave connecting GPU IDWR + P-core SPSC + E-core prefetch
+        (let ((coord (open-triple-overlap-coordinator! p-workers: 2 staging-bytes: 16384)))
+          (try
+            (let-values (((g-res p-res e-res metrics)
+                          (idwr-decide-triple-overlap!
+                            coord
+                            (lambda () (idwr-eval-early-exit p21 m3 probe-layer: 12 total-layers: 36))
+                            (lambda (_pool) 'next-wave-staged)
+                            (lambda () (idwr-plan-prefetch p21 m3 risk-score-milli: 820 requested-mb: 256)))))
+              (check (cdr (assq 'next-ls g-res)) => 12)
+              (check p-res => 'next-wave-staged)
+              (check (cdr (assq 'issue-prefetch? e-res)) => #t)
+              (check (> (cdr (assq 'wall-ns metrics)) 0) => #t))
+            (finally (close-triple-overlap-coordinator! coord))))))))
