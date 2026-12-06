@@ -23,11 +23,14 @@
 
 (import :clan/poo/object
         :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
+        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors)
 
 (export +slab-tier-ranks+
         slab-tier-rank
         slab-tier-bytes-per-elem
+        slab-tier-half-bytes-per-elem
         slab-can-demote?
         slab-tier->attn-backend
         attn-backend->slab-tier
@@ -36,33 +39,44 @@
         make-emmu-slab-demotion-governor)
 
 (def +slab-tier-ranks+
-  '((fp32 . 0) (fp16 . 1) (int8 . 2)))
+  '((fp32 . 0) (fp16 . 1) (int8 . 2) (mixed-q4 . 3)))
 
 (def (slab-tier-rank (tier : :symbol)) => :fixnum
-  (cond ((eq? tier 'fp32) 0)
-        ((eq? tier 'fp16) 1)
-        ((eq? tier 'int8) 2)
+  (cond ((eq? tier 'fp32)     0)
+        ((eq? tier 'fp16)     1)
+        ((eq? tier 'int8)     2)
+        ((eq? tier 'mixed-q4) 3)
         (else (error "slab-tier-rank: unknown EMMU slab tier" tier))))
 
 (def (slab-tier-bytes-per-elem (tier : :symbol)) => :fixnum
   (cond ((eq? tier 'fp32) 4)
         ((eq? tier 'fp16) 2)
         ((eq? tier 'int8) 1)
-        (else (error "slab-tier-bytes-per-elem: unknown EMMU slab tier" tier))))
+        (else (error "slab-tier-bytes-per-elem: unknown integer-byte EMMU slab tier" tier))))
+
+;; Exact half-byte (nibble) units per warm element (`4B=8, 2B=4, 1B=2, 0.5B=1`).
+(def (slab-tier-half-bytes-per-elem (tier : :symbol)) => :fixnum
+  (cond ((eq? tier 'fp32)     8)
+        ((eq? tier 'fp16)     4)
+        ((eq? tier 'int8)     2)
+        ((eq? tier 'mixed-q4) 1)
+        (else (error "slab-tier-half-bytes-per-elem: unknown EMMU slab tier" tier))))
 
 (def (slab-can-demote? (from-tier : :symbol) (to-tier : :symbol)) => :boolean
   (fx< (slab-tier-rank from-tier) (slab-tier-rank to-tier)))
 
 (def (slab-tier->attn-backend (tier : :symbol)) => :symbol
-  (cond ((eq? tier 'fp32) 'fp32-batched-super32)
-        ((eq? tier 'fp16) 'fp16-kv-2d-super32)
-        ((eq? tier 'int8) 'int8-i8mm-kv-2d-super32)
+  (cond ((eq? tier 'fp32)     'fp32-batched-super32)
+        ((eq? tier 'fp16)     'fp16-kv-2d-super32)
+        ((eq? tier 'int8)     'int8-i8mm-kv-2d-super32)
+        ((eq? tier 'mixed-q4) 'mixed-q8-q4-kv-2d-super32)
         (else (error "slab-tier->attn-backend: unknown tier" tier))))
 
 (def (attn-backend->slab-tier (backend : :symbol))
-  (cond ((eq? backend 'fp32-batched-super32) 'fp32)
-        ((eq? backend 'fp16-kv-2d-super32) 'fp16)
-        ((eq? backend 'int8-i8mm-kv-2d-super32) 'int8)
+  (cond ((eq? backend 'fp32-batched-super32)     'fp32)
+        ((eq? backend 'fp16-kv-2d-super32)       'fp16)
+        ((eq? backend 'int8-i8mm-kv-2d-super32)  'int8)
+        ((eq? backend 'mixed-q8-q4-kv-2d-super32) 'mixed-q4)
         (else #f)))
 
 (def (%f32-finite? (v : :flonum)) => :boolean
@@ -255,6 +269,104 @@
                               (cp2 (fx+ t 1))))
                           (b-lp (fx+ b 1)))))))))))))))
 
+;; Demote an existing `Q8_0` INT8 slab to ADR-0103 dual-tier (`Q8_0` Hot Sink/Local +
+;; Split-8 `Q4_0` Warm Interior). Uses REAL C11 Seqlock `migrate-emmu-block-tier!`
+;; (ADR-0104, zero FP32 scratch!) when `blk_dom`/`blk_seq` are available, else falls
+;; back to single-block `O(bt * hd)` scratch fed into real C11 `quantize-emmu-q4-kv-slab!`.
+(def (%demote-int8->mixed-q4 (k8 : :u8vector) (k8s : :f32vector)
+                             (v8 : :u8vector) (v8s : :f32vector)
+                             (nkvh : :fixnum) (nblks : :fixnum)
+                             (btoks : :fixnum) (hdim : :fixnum)
+                             (nsink : :fixnum) (nloc : :fixnum)
+                             (cmask : :u8vector) bdom bseq)
+  (if (not (and (fx>= hdim 16) (fx= (fxand hdim 15) 0)))
+    (values #f 'invalid-q4-head-dim #f #f #f #f #f 0 0)
+    (let* ((half-hd   (fxarithmetic-shift-right hdim 1))
+           (n-vecs    (fx* nkvh (fx* nblks btoks)))
+           (q4-sz     (fx* n-vecs half-hd))
+           (blk-elems (fx* btoks hdim))
+           (blk-q4    (fx* btoks half-hd))
+           (k4        (make-u8vector q4-sz 0))
+           (k4s       (make-f32vector n-vecs 0.0))
+           (v4        (make-u8vector q4-sz 0))
+           (v4s       (make-f32vector n-vecs 0.0))
+           (btier     (make-u8vector (fx* nkvh nblks) +emmu-kv-tier-q8-hot+))
+           (migs      0))
+      (if (and (u32vector? bdom) (u32vector? bseq))
+        ;; Fast path: direct C11 Seqlock atomic `Q8_0 -> Split-8 Q4_0` migration (`0` scratch!)
+        (with-catch
+          (lambda (_) (values #f 'seqlock-migration-rejected #f #f #f #f #f 0 0))
+          (lambda ()
+            (let kh-lp ((kh 0))
+              (when (fx< kh nkvh)
+                (let b-lp ((b 0))
+                  (when (fx< b nblks)
+                    (let ((mb (fx+ (fx* kh nblks) b)))
+                      (unless (%block-is-anchor? b nblks nsink nloc)
+                        (if (fx= (u8vector-ref cmask b) 1)
+                          (u8vector-set! btier mb +emmu-kv-tier-q4-warm+)
+                          (let ((wdom (u32vector-ref bdom mb)))
+                            (migrate-emmu-block-tier!
+                              bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+                              kh b nkvh nblks btoks hdim wdom nsink nloc +emmu-kv-tier-q4-warm+)
+                            (set! migs (fx+ migs 1))))))
+                    (b-lp (fx+ b 1))))
+                (kh-lp (fx+ kh 1))))
+            (values #t btier k4 k4s v4 v4s 'seqlock-c11 0 migs)))
+        ;; Standalone path without `blk_dom`/`blk_seq`: 1-block `O(bt*hd)` scratch -> C11 Q4 quantizer.
+        (let ((tmp-f32 (make-f32vector blk-elems 0.0))
+              (tmp-u8  (make-u8vector blk-q4 0))
+              (tmp-sc  (make-f32vector btoks 0.0))
+              (scr     (+ (* blk-elems 4) blk-q4 (* btoks 4))))
+          (def (deq-and-q4! src-u8 src-sc dst-u8 dst-sc vbase ebase qbase)
+            (let t-lp ((t 0))
+              (when (fx< t btoks)
+                (let ((sc (f32vector-ref src-sc (fx+ vbase t)))
+                      (ro (fx* t hdim)))
+                  (let d-lp ((d 0))
+                    (when (fx< d hdim)
+                      (let* ((u  (u8vector-ref src-u8 (fx+ ebase (fx+ ro d))))
+                             (s8 (if (fx>= u 128) (fx- u 256) u)))
+                        (f32vector-set! tmp-f32 (fx+ ro d) (fl* (exact->inexact s8) sc))
+                        (d-lp (fx+ d 1))))))
+                (t-lp (fx+ t 1))))
+            (quantize-emmu-q4-kv-slab! tmp-f32 btoks hdim tmp-u8 tmp-sc)
+            (let c1 ((i 0))
+              (when (fx< i blk-q4)
+                (u8vector-set! dst-u8 (fx+ qbase i) (u8vector-ref tmp-u8 i))
+                (c1 (fx+ i 1))))
+            (let c2 ((t 0))
+              (when (fx< t btoks)
+                (f32vector-set! dst-sc (fx+ vbase t) (f32vector-ref tmp-sc t))
+                (c2 (fx+ t 1)))))
+          (with-catch
+            (lambda (_) (values #f 'q4-quantize-rejected #f #f #f #f #f scr 0))
+            (lambda ()
+              (let kh-lp ((kh 0))
+                (when (fx< kh nkvh)
+                  (let b-lp ((b 0))
+                    (when (fx< b nblks)
+                      (let ((mb (fx+ (fx* kh nblks) b)))
+                        (unless (%block-is-anchor? b nblks nsink nloc)
+                          (u8vector-set! btier mb +emmu-kv-tier-q4-warm+)
+                          (when (fx= (u8vector-ref cmask b) 0)
+                            (let ((vb (fx* mb btoks))
+                                  (eb (fx* mb blk-elems))
+                                  (qb (fx* mb blk-q4)))
+                              (deq-and-q4! k8 k8s k4 k4s vb eb qb)
+                              (deq-and-q4! v8 v8s v4 v4s vb eb qb)))))
+                      (b-lp (fx+ b 1))))
+                  (kh-lp (fx+ kh 1))))
+              (values #t btier k4 k4s v4 v4s 'block-scratch-c11 scr 0))))))))
+
+(def (%count-mixed-tiers (btier : :u8vector) (total-blks : :fixnum))
+  (let lp ((i 0) (hot 0) (warm 0))
+    (if (fx>= i total-blks)
+      (values hot warm)
+      (if (fx= (u8vector-ref btier i) +emmu-kv-tier-q8-hot+)
+        (lp (fx+ i 1) (fx+ hot 1) warm)
+        (lp (fx+ i 1) hot (fx+ warm 1))))))
+
 (def EmmuSlabDemotionGovernorProto.
   (.o (:: @ [])
       n-kv-heads: 0
@@ -301,6 +413,13 @@
           (slab-b       (box (hash ("tier" 'fp32) ("k_f32" k-init-f32) ("v_f32" v-init-f32))))
           (act-pay-b    (box (* total-elems 4)))
           (act-scl-b    (box 0))
+          ;; Explicit physical dense C11 buffer backing bytes (differs from logical
+          ;; `active_payload_bytes` on `'mixed-q4` because ADR-0103 C11 kernel takes
+          ;; parallel dense `k8[tok*hd]` + `k4[tok*hd/2]` indexed by `[kh, blk]`).
+          (backing-b    (box (* total-elems 4)))
+          (hot-blks-b   (box (* nkvh nblks)))
+          (warm-blks-b  (box 0))
+          (seql-mig-b   (box 0))
           ;; Each retired entry: `#(tier retire-epoch total-bytes payload-box)`
           (retired-b    (box '()))
           (kmin-b       (box kmin-in))
@@ -334,11 +453,38 @@
                 (set-box! kmin-b rmin)
                 (set-box! kmax-b rmax)
                 #t)))))
-      (def (retire-current! rep)
+      (def (retire-current! rep (override-bytes #f) (clear-payload? #f))
         (let* ((old-tier (unbox tier-b))
-               (old-tot  (+ (unbox act-pay-b) (unbox act-scl-b)))
-               (old-box  (box (unbox slab-b))))
+               (old-tot  (if override-bytes override-bytes (+ (unbox act-pay-b) (unbox act-scl-b))))
+               (old-box  (box (if clear-payload? #f (unbox slab-b)))))
           (set-box! retired-b (cons (vector old-tier rep old-tot old-box) (unbox retired-b)))))
+      (def (logical-mixed-payload hot warm)
+        ;; Both K and V: `hot * bt * hd * 1 + warm * bt * (hd / 2)` times 2.
+        (* 2 (+ (* hot btoks hdim)
+                (* warm btoks (fxarithmetic-shift-right hdim 1)))))
+      (def (mixed-backing-bytes)
+        (let ((q4-side (* per-side-vecs (fxarithmetic-shift-right hdim 1))))
+          (+ (* 2 per-side-elems) (* 2 q4-side) (* 2 scale-bytes-i8))))
+      (def (commit-mixed-q4! btier k8 k8s v8 v8s k4 k4s v4 v4s
+                             retire-epoch scr migs rsn (reuse-k8? #f))
+        (let-values (((hot warm) (%count-mixed-tiers btier (* nkvh nblks))))
+          (if reuse-k8?
+            (retire-current! retire-epoch 0 #t)
+            (retire-current! retire-epoch))
+          (set-box! tier-b 'mixed-q4)
+          (set-box! slab-b (hash ("tier" 'mixed-q4) ("blk_tier_u8" btier)
+                                 ("k8_u8" k8) ("k8_scales" k8s) ("v8_u8" v8) ("v8_scales" v8s)
+                                 ("k4_u8" k4) ("k4_scales" k4s) ("v4_u8" v4) ("v4_scales" v4s)))
+          (set-box! hot-blks-b hot)
+          (set-box! warm-blks-b warm)
+          (set-box! act-pay-b (logical-mixed-payload hot warm))
+          (set-box! act-scl-b scale-bytes-i8)
+          (set-box! backing-b (mixed-backing-bytes))
+          (set-box! last-scr-b scr)
+          (set-box! seql-mig-b (+ (unbox seql-mig-b) migs))
+          (set-box! dem-cnt-b (+ (unbox dem-cnt-b) 1))
+          (note-peak! scr)
+          (values #t rsn (snapshot-unlocked))))
       (def (snapshot-unlocked)
         (let* ((ap (unbox act-pay-b))
                (as (unbox act-scl-b))
@@ -349,9 +495,12 @@
                 ("active_backend"         (slab-tier->attn-backend (unbox tier-b)))
                 ("active_slabs"           1)
                 ("retired_slabs"          (length (unbox retired-b)))
+                ("hot_blocks"             (unbox hot-blks-b))
+                ("warm_blocks"            (unbox warm-blks-b))
                 ("active_payload_bytes"   ap)
                 ("active_scale_bytes"     as)
                 ("active_bytes"           at)
+                ("backing_buffer_bytes"   (unbox backing-b))
                 ("retired_bytes"          rb)
                 ("resident_bytes"         rs)
                 ("fp32_bytes"             (* total-elems 4))
@@ -361,6 +510,7 @@
                 ("last_scratch_bytes"     (unbox last-scr-b))
                 ("reclaimed_slabs_total"  (unbox recl-cnt-b))
                 ("reclaimed_bytes_total"  (unbox recl-byt-b))
+                ("seqlock_migrations_total" (unbox seql-mig-b))
                 ("demotions_total"        (unbox dem-cnt-b)))))
       (.o (:: @ [EmmuSlabDemotionGovernorProto.])
           n-kv-heads: nkvh
@@ -377,11 +527,14 @@
                 (lambda ()
                   (let ((t (unbox tier-b)))
                     (cond ((eq? t 'fp32)
-                           '(fp32-batched-super32 fp16-kv-2d-super32 int8-i8mm-kv-2d-super32))
+                           '(fp32-batched-super32 fp16-kv-2d-super32
+                             int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
                           ((eq? t 'fp16)
-                           '(fp16-kv-2d-super32 int8-i8mm-kv-2d-super32))
+                           '(fp16-kv-2d-super32 int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
+                          ((eq? t 'int8)
+                           '(int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
                           (else
-                           '(int8-i8mm-kv-2d-super32)))))))
+                           '(mixed-q8-q4-kv-2d-super32)))))))
           .plane-a-bounds:
             (lambda ()
               (with-lock
@@ -396,7 +549,7 @@
                 (lambda ()
                   (let ((cur-tier (unbox tier-b)))
                     (cond
-                     ((not (memq target-tier '(fp32 fp16 int8)))
+                     ((not (memq target-tier '(fp32 fp16 int8 mixed-q4)))
                       (values #f 'unknown-slab-tier (snapshot-unlocked)))
                      ((eq? cur-tier target-tier)
                       (values #t 'already-at-tier (snapshot-unlocked)))
@@ -420,6 +573,7 @@
                                     (set-box! slab-b (hash ("tier" 'fp16) ("k_u16" k16) ("v_u16" v16)))
                                     (set-box! act-pay-b (* total-elems 2))
                                     (set-box! act-scl-b 0)
+                                    (set-box! backing-b (* total-elems 2))
                                     (set-box! last-scr-b 0)
                                     (set-box! dem-cnt-b (+ (unbox dem-cnt-b) 1))
                                     (note-peak! 0)
@@ -444,6 +598,7 @@
                                                            ("v_u8" vu8) ("v_scales" vsc)))
                                     (set-box! act-pay-b total-elems)
                                     (set-box! act-scl-b scale-bytes-i8)
+                                    (set-box! backing-b (+ total-elems scale-bytes-i8))
                                     (set-box! last-scr-b scr)
                                     (set-box! dem-cnt-b (+ (unbox dem-cnt-b) 1))
                                     (note-peak! scr)
@@ -466,10 +621,59 @@
                                                          ("v_u8" vu8) ("v_scales" vsc)))
                                   (set-box! act-pay-b total-elems)
                                   (set-box! act-scl-b scale-bytes-i8)
+                                  (set-box! backing-b (+ total-elems scale-bytes-i8))
                                   (set-box! last-scr-b scr)
                                   (set-box! dem-cnt-b (+ (unbox dem-cnt-b) 1))
                                   (note-peak! scr)
                                   (values #t 'demoted-fp16-to-int8 (snapshot-unlocked)))))))))
+                     ((and (eq? cur-tier 'int8) (eq? target-tier 'mixed-q4))
+                      (let* ((sl (unbox slab-b))
+                             (k8 (hash-get sl "k_u8")) (k8s (hash-get sl "k_scales"))
+                             (v8 (hash-get sl "v_u8")) (v8s (hash-get sl "v_scales")))
+                        (let-values (((okm btier k4 k4s v4 v4s _mode scr migs)
+                                      (%demote-int8->mixed-q4
+                                        k8 k8s v8 v8s nkvh nblks btoks hdim
+                                        nsink nloc cmask (unbox bdom-b) (unbox bseq-b))))
+                          (if (not okm)
+                            (values #f btier (snapshot-unlocked))
+                            (commit-mixed-q4! btier k8 k8s v8 v8s k4 k4s v4 v4s
+                                              retire-epoch scr migs 'demoted-int8-to-mixed-q4 #t)))))
+                     ((and (eq? cur-tier 'fp32) (eq? target-tier 'mixed-q4))
+                      (let* ((sl (unbox slab-b)) (kf (hash-get sl "k_f32")) (vf (hash-get sl "v_f32")))
+                        (if (not (ensure-plane-a! kf))
+                          (values #f 'non-finite-slab (snapshot-unlocked))
+                          (let-values (((okk k8 k8s sk) (%quantize-f32-slab->int8 kf nkvh nblks btoks hdim cmask)))
+                            (if (not okk)
+                              (values #f k8 (snapshot-unlocked))
+                              (let-values (((okv v8 v8s sv) (%quantize-f32-slab->int8 vf nkvh nblks btoks hdim cmask)))
+                                (if (not okv)
+                                  (values #f v8 (snapshot-unlocked))
+                                  (let-values (((okm btier k4 k4s v4 v4s _mode sm migs)
+                                                (%demote-int8->mixed-q4
+                                                  k8 k8s v8 v8s nkvh nblks btoks hdim
+                                                  nsink nloc cmask (unbox bdom-b) (unbox bseq-b))))
+                                    (if (not okm)
+                                      (values #f btier (snapshot-unlocked))
+                                      (commit-mixed-q4! btier k8 k8s v8 v8s k4 k4s v4 v4s
+                                                        retire-epoch (max sk sv sm) migs
+                                                        'demoted-fp32-to-mixed-q4))))))))))
+                     ((and (eq? cur-tier 'fp16) (eq? target-tier 'mixed-q4))
+                      (let* ((sl (unbox slab-b)) (k16 (hash-get sl "k_u16")) (v16 (hash-get sl "v_u16")))
+                        (let-values (((okk k8 k8s sk) (%demote-f16-slab->int8 k16 nkvh nblks btoks hdim cmask)))
+                          (if (not okk)
+                            (values #f k8 (snapshot-unlocked))
+                            (let-values (((okv v8 v8s sv) (%demote-f16-slab->int8 v16 nkvh nblks btoks hdim cmask)))
+                              (if (not okv)
+                                (values #f v8 (snapshot-unlocked))
+                                (let-values (((okm btier k4 k4s v4 v4s _mode sm migs)
+                                              (%demote-int8->mixed-q4
+                                                k8 k8s v8 v8s nkvh nblks btoks hdim
+                                                nsink nloc cmask (unbox bdom-b) (unbox bseq-b))))
+                                  (if (not okm)
+                                    (values #f btier (snapshot-unlocked))
+                                    (commit-mixed-q4! btier k8 k8s v8 v8s k4 k4s v4 v4s
+                                                      retire-epoch (max sk sv sm) migs
+                                                      'demoted-fp16-to-mixed-q4)))))))))
                      (else
                       (values #f 'unsupported-transition (snapshot-unlocked))))))))
           .reclaim-retired!:
@@ -499,6 +703,37 @@
                             (set-box! pbox #f)
                             (lp (cdr xs) keep (+ rcnt 1) (+ rbyt ebyt) bcnt))
                           (lp (cdr xs) (cons ent keep) rcnt rbyt (+ bcnt 1)))))))))
+          .migrate-block-tier!:
+            ;; Live per-block ADR-0104 C11 Seqlock migration (`Q4_WARM <-> Q8_HOT`) on `'mixed-q4`.
+            (lambda ((kh : :fixnum) (blk : :fixnum) (wdom : :fixnum) (tgt-u8 : :fixnum))
+              (with-lock
+                (lambda ()
+                  (let ((bdom (unbox bdom-b))
+                        (bseq (unbox bseq-b)))
+                    (cond
+                     ((not (eq? (unbox tier-b) 'mixed-q4))
+                      (values #f 'not-in-mixed-q4-tier (snapshot-unlocked)))
+                     ((not (and (u32vector? bdom) (u32vector? bseq)))
+                      (values #f 'missing-plane-a-seqlock (snapshot-unlocked)))
+                     (else
+                      (let ((sl (unbox slab-b)))
+                        (with-catch
+                          (lambda (_) (values #f 'seqlock-migration-rejected (snapshot-unlocked)))
+                          (lambda ()
+                            (migrate-emmu-block-tier!
+                              bdom bseq (hash-get sl "blk_tier_u8")
+                              (hash-get sl "k8_u8") (hash-get sl "k8_scales")
+                              (hash-get sl "v8_u8") (hash-get sl "v8_scales")
+                              (hash-get sl "k4_u8") (hash-get sl "k4_scales")
+                              (hash-get sl "v4_u8") (hash-get sl "v4_scales")
+                              kh blk nkvh nblks btoks hdim wdom nsink nloc tgt-u8)
+                            (let-values (((hot warm)
+                                          (%count-mixed-tiers (hash-get sl "blk_tier_u8") (* nkvh nblks))))
+                              (set-box! hot-blks-b hot)
+                              (set-box! warm-blks-b warm)
+                              (set-box! act-pay-b (logical-mixed-payload hot warm))
+                              (set-box! seql-mig-b (+ (unbox seql-mig-b) 1))
+                              (values #t 'migrated (snapshot-unlocked))))))))))))
           .reset-fp32-slab!:
             ;; Only sanctioned way to restore `'fp32`: caller supplies a fresh lossless re-prefill.
             ;; Old active slab is retired safely through the exact same GPU QSBR queue.
@@ -515,6 +750,9 @@
                       (set-box! slab-b (hash ("tier" 'fp32) ("k_f32" new-k-f32) ("v_f32" new-v-f32)))
                       (set-box! act-pay-b (* total-elems 4))
                       (set-box! act-scl-b 0)
+                      (set-box! backing-b (* total-elems 4))
+                      (set-box! hot-blks-b (* nkvh nblks))
+                      (set-box! warm-blks-b 0)
                       (set-box! kmin-b new-kmin)
                       (set-box! kmax-b new-kmax)
                       (set-box! last-scr-b 0)

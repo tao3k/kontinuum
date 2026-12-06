@@ -326,7 +326,8 @@
           (let-values (((up2 r2 _) (.call gov .demote-to! 'fp32 3)))
             (check up2 => #f)
             (check r2 => 'irreversible-lossy-promotion-denied))
-          (check (.call gov .reachable-backends) => '(int8-i8mm-kv-2d-super32))
+          (check (.call gov .reachable-backends)
+                 => '(int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
           ;; Fresh lossless re-prefill via .reset-fp32-slab! retires old int8 slab to QSBR.
           (let-values (((rok rrsn rsn) (.call gov .reset-fp32-slab! kf vf 4)))
             (check rok => #t)

@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/emmu/wave-executor
         :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
         :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
+        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
@@ -82,21 +83,26 @@
                       ("trace"             trace)))
               (resume-effect-k! ek 'alive))))))
 
-;; Algebraic effect handler for `'attention/select-kv-backend` (ADR-0096 / 0101 / 0102):
+;; Algebraic effect handler for `'attention/select-kv-backend` (ADR-0096 / 0101 / 0102 / 0103):
 ;; Dynamically selects real C11 EMMU Plane-B KV backend from live host memory pressure
 ;; and co-dispatches `quant-recovery` LoRA deltas whenever KV is compressed (`p >= 1`):
-;;   - `pressure = 0` (NOMINAL) -> `'fp32-batched-super32` (4B/elem, no extra delta)
-;;   - `pressure = 1` (WARN)    -> `'fp16-kv-2d-super32` (2B/elem, 2x DRAM cut, ADR-0101)
-;;   - `pressure >= 2` (CRIT)   -> `'int8-i8mm-kv-2d-super32` (1B/elem, 4x DRAM cut, ADR-0102)
+;;   - `pressure = 0` (NOMINAL)  -> `'fp32-batched-super32` (4B/elem, no extra delta)
+;;   - `pressure = 1` (WARN)     -> `'fp16-kv-2d-super32` (2B/elem, 2x DRAM cut, ADR-0101)
+;;   - `pressure = 2` (CRIT)     -> `'int8-i8mm-kv-2d-super32` (1B/elem, 4x DRAM cut, ADR-0102)
+;;   - `pressure >= 3` (EXTREME) -> `'mixed-q8-q4-kv-2d-super32` (Q8 hot + Q4 warm, ADR-0103)
+;; Preserves `quant-recovery` when host pressure recovers after an irreversible demotion.
 ;; Resumes with `(list backend-symbol extra-recovery-delta-ids)`.
 (def (make-pressure-adaptive-kv-backend-handler
        recovery-delta-ids-fp16: (rec-fp16 '())
-       recovery-delta-ids-int8: (rec-int8 '()))
+       recovery-delta-ids-int8: (rec-int8 '())
+       recovery-delta-ids-mixed-q4: (rec-mq4 '()))
   (cons 'attention/select-kv-backend
         (lambda (payload ek)
           (let ((pressure (list-ref payload 0))
                 (avail    (list-ref payload 1)))
             (cond
+             ((and (>= pressure 3) (memq 'mixed-q8-q4-kv-2d-super32 avail))
+              (resume-effect-k! ek (list 'mixed-q8-q4-kv-2d-super32 rec-mq4)))
              ((and (>= pressure 2) (memq 'int8-i8mm-kv-2d-super32 avail))
               (resume-effect-k! ek (list 'int8-i8mm-kv-2d-super32 rec-int8)))
              ((and (>= pressure 1) (memq 'fp16-kv-2d-super32 avail))
@@ -108,8 +114,9 @@
                 (resume-effect-k!
                   ek
                   (list fallback
-                        (cond ((eq? fallback 'int8-i8mm-kv-2d-super32) rec-int8)
-                              ((eq? fallback 'fp16-kv-2d-super32)      rec-fp16)
+                        (cond ((eq? fallback 'mixed-q8-q4-kv-2d-super32) rec-mq4)
+                              ((eq? fallback 'int8-i8mm-kv-2d-super32)   rec-int8)
+                              ((eq? fallback 'fp16-kv-2d-super32)        rec-fp16)
                               (else '())))))))))))
 
 (def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
@@ -120,9 +127,10 @@
 (def (%available-kv-backends cfg)
   (let ((gov (hash-get cfg "kv_slab_governor"))
         (acc '()))
-    (when (hash-get cfg "attn_int8_plan") (set! acc (cons 'int8-i8mm-kv-2d-super32 acc)))
-    (when (hash-get cfg "attn_fp16_plan") (set! acc (cons 'fp16-kv-2d-super32 acc)))
-    (when (hash-get cfg "attn_plan")      (set! acc (cons 'fp32-batched-super32 acc)))
+    (when (hash-get cfg "attn_mixed_q4_plan") (set! acc (cons 'mixed-q8-q4-kv-2d-super32 acc)))
+    (when (hash-get cfg "attn_int8_plan")     (set! acc (cons 'int8-i8mm-kv-2d-super32 acc)))
+    (when (hash-get cfg "attn_fp16_plan")     (set! acc (cons 'fp16-kv-2d-super32 acc)))
+    (when (hash-get cfg "attn_plan")          (set! acc (cons 'fp32-batched-super32 acc)))
     (let ((configured (reverse acc)))
       (if (not gov)
         configured
@@ -200,8 +208,10 @@
                         (attn-plan (emmu-batched-super32-plan-batch-size attn-plan))
                         ((hash-get cfg "attn_fp16_plan")
                          (emmu-fp16-kv-2d-plan-batch-size (hash-get cfg "attn_fp16_plan")))
+                        ((hash-get cfg "attn_int8_plan")
+                         (emmu-int8-i8mm-kv-2d-plan-batch-size (hash-get cfg "attn_int8_plan")))
                         (else
-                         (emmu-int8-i8mm-kv-2d-plan-batch-size (hash-get cfg "attn_int8_plan")))))
+                         (emmu-mixed-kv-2d-plan-batch-size (hash-get cfg "attn_mixed_q4_plan")))))
          (kv-eff?     (hash-get cfg "kv_backend_select?"))
          (host-press  (or (hash-get cfg "host_pressure") 0))
          (B-ffn       (fused-ffn-wave-plan-batch ffn-plan))
@@ -255,6 +265,29 @@
            (bseq-use (or (and gov-pa (hash-get gov-pa "blk_seq_u32")) (hash-get cfg "attn_blk_seq_u32")))
            (epi-attn
              (cond
+              ((eq? backend 'mixed-q8-q4-kv-2d-super32)
+               (let ((pmq   (hash-get cfg "attn_mixed_q4_plan"))
+                     (kout  (hash-get cfg "attn_kept_out"))
+                     (btier (if gov-slab (hash-get gov-slab "blk_tier_u8") (hash-get cfg "attn_blk_tier_u8")))
+                     (k8    (if gov-slab (hash-get gov-slab "k8_u8")       (hash-get cfg "attn_k_slab_u8")))
+                     (k8s   (if gov-slab (hash-get gov-slab "k8_scales")   (hash-get cfg "attn_k_scales_f32")))
+                     (v8    (if gov-slab (hash-get gov-slab "v8_u8")       (hash-get cfg "attn_v_slab_u8")))
+                     (v8s   (if gov-slab (hash-get gov-slab "v8_scales")   (hash-get cfg "attn_v_scales_f32")))
+                     (k4    (if gov-slab (hash-get gov-slab "k4_u8")       (hash-get cfg "attn_k4_slab_u8")))
+                     (k4s   (if gov-slab (hash-get gov-slab "k4_scales")   (hash-get cfg "attn_k4_scales_f32")))
+                     (v4    (if gov-slab (hash-get gov-slab "v4_u8")       (hash-get cfg "attn_v4_slab_u8")))
+                     (v4s   (if gov-slab (hash-get gov-slab "v4_scales")   (hash-get cfg "attn_v4_scales_f32"))))
+                 (execute-emmu-mixed-kv-2d-smp!
+                   pmq attn-q kmin-use kmax-use bdom-use bseq-use btier
+                   k8 k8s v8 v8s k4 k4s v4 v4s attn-rdoms attn-out kout pool)
+                 (hash ("backend" 'mixed-q8-q4-kv-2d-super32)
+                       ("n_blocks" (emmu-mixed-kv-2d-plan-n-blocks pmq))
+                       ("hot_blocks" (emmu-mixed-kv-2d-plan-hot-blocks pmq))
+                       ("warm_blocks" (emmu-mixed-kv-2d-plan-warm-blocks pmq))
+                       ("kv_bytes" (emmu-mixed-kv-2d-plan-plane-b-mixed-bytes pmq))
+                       ("fp32_bytes" (emmu-mixed-kv-2d-plan-plane-b-fp32-bytes pmq))
+                       ("compound_saving_milli" 875)
+                       ("quant_recovery_applied" (pair? rec-ids)))))
               ((eq? backend 'fp16-kv-2d-super32)
                (let ((p16  (hash-get cfg "attn_fp16_plan"))
                      (kout (hash-get cfg "attn_kept_out"))
@@ -311,6 +344,8 @@
         (hash-put! epi-attn "triple_residency_bytes" (hash-get gov-snap "triple_residency_bytes"))
         (hash-put! trace "demotion_status" dem-stat)
         (hash-put! trace "resident_bytes" (hash-get gov-snap "resident_bytes"))
+        (hash-put! trace "backing_buffer_bytes" (hash-get gov-snap "backing_buffer_bytes"))
+        (hash-put! trace "active_payload_bytes" (hash-get gov-snap "active_payload_bytes"))
         (hash-put! trace "retired_slabs" (hash-get gov-snap "retired_slabs")))
       (when (pair? all-oids)
         (let ((ds (perform! 'resolve-delta-strata (list dtag all-oids))))

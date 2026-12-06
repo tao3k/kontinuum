@@ -21,21 +21,20 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/runtime/residency/overclock-telemetry)
+        :tao3k/kontinuum/runtime/residency/overclock-telemetry
+        :tao3k/kontinuum/server/delta-strata-http-framing)
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
         +default-rest-read-timeout-sec+
+        +default-rest-max-conns+
+        loopback-server-stats
         parse-adapted-model-spec
         DeltaStrataControlPlaneProto.
         make-delta-strata-control-plane
         dispatch-delta-strata-route
         start-delta-strata-loopback-server!
         stop-delta-strata-loopback-server!)
-
-(def +max-rest-header-bytes+         16384)
-(def +max-rest-body-bytes+           (* 1024 1024))
-(def +default-rest-read-timeout-sec+ 5.0)
 
 (def (%fnv64-hex (v : :integer)) => :string
   (let* ((s   (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
@@ -173,12 +172,27 @@
                                       (req-comp? : :boolean := #t))
   (let ((reg          (make-delta-stratum-registry ncap-bps req-comp?))
         (bundles-ht   (make-hash-table-eq))   ;; bundle-sym -> bundle-obj
+        (bundle-fp-ht (make-hash-table-eq))   ;; bundle-sym -> cached FNV-64 hex (O(1) post-load!)
         (retired-ht   (make-hash-table-eq))   ;; delta-id-sym -> retire-epoch
         (epoch-b      (box 1))
+        (fp-comp-b    (box 0))
+        (fp-hits-b    (box 0))
         (mtx          (make-mutex 'delta-strata-cp)))
     (def (with-lock thunk)
       (mutex-lock! mtx)
       (unwind-protect (thunk) (mutex-unlock! mtx)))
+    (def (cache-bundle-fp! bid bdl)
+      (let ((dig (%bundle-content-fnv64 bdl)))
+        (hash-put! bundle-fp-ht bid dig)
+        (set-box! fp-comp-b (+ (unbox fp-comp-b) 1))
+        dig))
+    (def (lookup-bundle-fp! bid bdl)
+      (let ((hit (hash-get bundle-fp-ht bid)))
+        (if hit
+          (begin
+            (set-box! fp-hits-b (+ (unbox fp-hits-b) 1))
+            hit)
+          (cache-bundle-fp! bid bdl))))
     (def (all-compressed? deltas)
       (or (not req-comp?)
           (let lp ((xs deltas))
@@ -191,6 +205,7 @@
         norm-cap-bps: ncap-bps
         require-compressed?: req-comp?
         .registry: (lambda () reg)
+        .norm-cap-bps: (lambda () ncap-bps)
         .current-epoch: (lambda () (unbox epoch-b))
         .load-package!:
           (lambda ((dir : :string) (bid : :symbol) (dtag : :integer)
@@ -216,11 +231,13 @@
                         (values #f code bk-or-rsn))
                       (begin
                         (hash-put! bundles-ht bid bdl)
-                        (set-box! epoch-b (+ (unbox epoch-b) 1))
-                        (values #t 200
-                                (hash ("bundle" (.call bdl .summary))
-                                      ("active_bank" bk-or-rsn)
-                                      ("epoch" (unbox epoch-b))))))))))))
+                        (let ((cfp (cache-bundle-fp! bid bdl)))
+                          (set-box! epoch-b (+ (unbox epoch-b) 1))
+                          (values #t 200
+                                  (hash ("bundle" (.call bdl .summary))
+                                        ("content_fnv64" cfp)
+                                        ("active_bank" bk-or-rsn)
+                                        ("epoch" (unbox epoch-b)))))))))))))
         .swap-package!:
           ;; Tight-cap atomic bundle replacement: checks `(cur - old + new) <= cap`
           ;; BEFORE mutating active registry; retires old deltas into GPU QSBR queue.
@@ -268,19 +285,22 @@
                                   (hash-put! retired-ht oid rep)))
                               old-ds)
                             (hash-remove! bundles-ht old-bid)
+                            (hash-remove! bundle-fp-ht old-bid)
                             (let lp ((xs new-ds) (last-bk 0))
                               (if (null? xs)
-                                (let ((sealed (make-peft-adapter-bundle
-                                                new-bid dtag new-ds
-                                                default-rank: (.@ new-bdl-or-rsn default-rank)
-                                                default-alpha: (.@ new-bdl-or-rsn default-alpha)
-                                                total-bytes: (.@ new-bdl-or-rsn total-bytes)
-                                                active-bank: last-bk)))
+                                (let* ((sealed (make-peft-adapter-bundle
+                                                 new-bid dtag new-ds
+                                                 default-rank: (.@ new-bdl-or-rsn default-rank)
+                                                 default-alpha: (.@ new-bdl-or-rsn default-alpha)
+                                                 total-bytes: (.@ new-bdl-or-rsn total-bytes)
+                                                 active-bank: last-bk))
+                                       (cfp (cache-bundle-fp! new-bid sealed)))
                                   (hash-put! bundles-ht new-bid sealed)
                                   (set-box! epoch-b (+ (max (unbox epoch-b) rep) 1))
                                   (values #t 200
                                           (hash ("swapped_from"  (symbol->string old-bid))
                                                 ("bundle"        (.call sealed .summary))
+                                                ("content_fnv64" cfp)
                                                 ("retired_count" (length old-ds))
                                                 ("retire_epoch"  rep)
                                                 ("active_bank"   last-bk)
@@ -397,7 +417,7 @@
                              (else
                               (lp (cdr xs)
                                   (cons (hash ("bundle_id"     (symbol->string bid))
-                                              ("content_fnv64" (%bundle-content-fnv64 bdl))
+                                              ("content_fnv64" (lookup-bundle-fp! bid bdl))
                                               ("total_norm_bps" (.@ bdl total-norm-bps)))
                                         acc)))))))))))))
         .list-bundles:
@@ -414,7 +434,9 @@
             (with-lock
               (lambda ()
                 (let ((rs (.call reg .snapshot)))
-                  (hash ("delta_strata" rs))))))
+                  (hash ("delta_strata"              rs)
+                        ("fingerprint_hash_computes" (unbox fp-comp-b))
+                        ("fingerprint_cache_hits"    (unbox fp-hits-b)))))))
         .prometheus-text:
           (lambda ()
             (with-lock
@@ -514,192 +536,32 @@
    (else
     (%err-resp 404 'route-not-found))))
 
-(def (%status-reason (code : :fixnum)) => :string
-  (cond ((= code 200) "OK")
-        ((= code 400) "Bad Request")
-        ((= code 403) "Forbidden")
-        ((= code 404) "Not Found")
-        ((= code 408) "Request Timeout")
-        ((= code 409) "Conflict")
-        ((= code 413) "Payload Too Large")
-        ((= code 422) "Unprocessable Entity")
-        (else "Internal Server Error")))
-
-(def (%read-header-bytes conn (max-hdr : :fixnum))
-  ;; Pure binary header read terminated by CRLFCRLF or LFLF (zero char/byte desync!).
-  (let ((buf (make-u8vector max-hdr 0)))
-    (let lp ((i 0))
-      (if (fx>= i max-hdr)
-        'too-large
-        (let ((b (read-u8 conn)))
-          (cond
-           ((eof-object? b) (if (fx= i 0) #f (subu8vector buf 0 i)))
-           (else
-            (u8vector-set! buf i b)
-            (let ((n (fx+ i 1)))
-              (cond
-               ((and (fx>= n 4)
-                     (fx= (u8vector-ref buf (fx- n 4)) 13)
-                     (fx= (u8vector-ref buf (fx- n 3)) 10)
-                     (fx= (u8vector-ref buf (fx- n 2)) 13)
-                     (fx= (u8vector-ref buf (fx- n 1)) 10))
-                (subu8vector buf 0 (fx- n 4)))
-               ((and (fx>= n 2)
-                     (fx= (u8vector-ref buf (fx- n 2)) 10)
-                     (fx= (u8vector-ref buf (fx- n 1)) 10))
-                (subu8vector buf 0 (fx- n 2)))
-               (else (lp n)))))))))))
-
-(def (%read-exact-bytes conn (n : :fixnum)) => :u8vector
-  (let ((buf (make-u8vector n 0)))
-    (let lp ((off 0))
-      (if (fx>= off n)
-        buf
-        (let ((got (read-subu8vector buf off n conn)))
-          (if (or (not (integer? got)) (<= got 0))
-            (subu8vector buf 0 off)
-            (lp (fx+ off got))))))))
-
-(def (%write-http-response! conn (code : :fixnum) (ctype : :string) (rbody : :string))
-  (let* ((rb  (string->bytes rbody))
-         (hb  (string->bytes
-                (string-append
-                  "HTTP/1.1 " (number->string code) " " (%status-reason code) "\r\n"
-                  "Content-Type: " ctype "\r\n"
-                  "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
-                  "Connection: close\r\n\r\n"))))
-    (write-subu8vector hb 0 (u8vector-length hb) conn)
-    (when (> (u8vector-length rb) 0)
-      (write-subu8vector rb 0 (u8vector-length rb) conn))
-    (force-output conn)))
-
-(def (%handle-http-conn! cp conn (max-body : :fixnum) rtimeout extra-router)
-  (with-catch void
-    (lambda ()
-      (unwind-protect
-        (let ((timed-out? (box #f)))
-          ;; Single absolute socket read deadline defeats both idle and trickle slowloris!
-          (when (and (real? rtimeout) (> rtimeout 0))
-            (input-port-timeout-set! conn rtimeout (lambda () (set-box! timed-out? #t) #f)))
-          (let ((hb (%read-header-bytes conn +max-rest-header-bytes+)))
-            (cond
-             ((unbox timed-out?)
-              (let-values (((c ct b) (%err-resp 408 'request-timeout)))
-                (%write-http-response! conn c ct b)))
-             ((eq? hb 'too-large)
-              (let-values (((c ct b) (%err-resp 413 'header-too-large)))
-                (%write-http-response! conn c ct b)))
-             ((u8vector? hb)
-              (let* ((hstr  (bytes->string hb))
-                     (lines (map %trim-cr (%split-char hstr #\newline))))
-                (when (pair? lines)
-                  (let ((parts (%split-char (car lines) #\space)))
-                    (when (>= (length parts) 2)
-                      (let ((method (car parts))
-                            (target (car (%split-char (cadr parts) #\?)))
-                            (clen   0)
-                            (bad-cl? #f))
-                        (for-each
-                          (lambda (th)
-                            (let ((cp-idx (let lp ((i 0) (n (string-length th)))
-                                            (cond ((fx>= i n) #f)
-                                                  ((char=? (string-ref th i) #\:) i)
-                                                  (else (lp (fx+ i 1) n))))))
-                              (when cp-idx
-                                (let ((kn (%ascii-downcase (substring th 0 cp-idx)))
-                                      (kv (string-trim-both (substring th (+ cp-idx 1) (string-length th)))))
-                                  (when (equal? kn "content-length")
-                                    (let ((v (string->number kv)))
-                                      (if (and (integer? v) (exact? v) (>= v 0))
-                                        (set! clen v)
-                                        (set! bad-cl? #t))))))))
-                          (cdr lines))
-                        (cond
-                         (bad-cl?
-                          (let-values (((c ct b) (%err-resp 400 'invalid-content-length)))
-                            (%write-http-response! conn c ct b)))
-                         ((> clen max-body)
-                          (let-values (((c ct b) (%err-resp 413 'payload-too-large)))
-                            (%write-http-response! conn c ct b)))
-                         (else
-                          (let ((raw (if (> clen 0) (%read-exact-bytes conn clen) #u8())))
-                            (cond
-                             ((unbox timed-out?)
-                              (let-values (((c ct b) (%err-resp 408 'request-timeout)))
-                                (%write-http-response! conn c ct b)))
-                             ((< (u8vector-length raw) clen)
-                              (let-values (((c ct b) (%err-resp 400 'truncated-body)))
-                                (%write-http-response! conn c ct b)))
-                             (else
-                              (let* ((body (bytes->string raw))
-                                     (ext  (and (procedure? extra-router)
-                                                (call-with-values
-                                                  (lambda () (extra-router method target body))
-                                                  (lambda vals
-                                                    (if (and (= (length vals) 3) (integer? (car vals)))
-                                                      vals
-                                                      #f))))))
-                                (if ext
-                                  (%write-http-response! conn (car ext) (cadr ext) (caddr ext))
-                                  (let-values (((code ctype rbody)
-                                                (dispatch-delta-strata-route cp method target body)))
-                                    (%write-http-response! conn code ctype rbody))))))))))))))))))
-        (with-catch void (lambda () (close-port conn)))))))
-
-(def (%trim-cr (s : :string)) => :string
-  (let ((n (string-length s)))
-    (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
-      (substring s 0 (- n 1))
-      s)))
-
-(def (%ascii-downcase (s : :string)) => :string
-  (let* ((n (string-length s))
-         (out (make-string n)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (string-set! out i (char-downcase (string-ref s i)))
-        (lp (fx+ i 1))))
-    out))
-
-(def (string-trim-both (s : :string)) => :string
-  (let* ((n (string-length s))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
-
 ;; Launch ephemeral `127.0.0.1:0` HTTP/1.1 loopback control-plane server.
-;; Pure byte-framed header/body reader with exact UTF-8 decoding, `413` cap,
-;; and fail-closed `408 Request Timeout` slowloris deadline.
-;; Optional `extra-router` `(lambda (method path body) -> (values code ctype body) | #f)`.
-;; Returns handle vector `#(srv-port port-num stop-box accept-thread)`.
+;; Delegates byte framing, UTF-8 decoding, `408` slowloris deadline, `413` cap,
+;; `400` truncation check, and `503` active-connection semaphore to
+;; `server/delta-strata-http-framing.ss`.
+;; Optional `extra-router`: `(lambda (method path body) -> (values code ctype body) | #f)`.
 (def (start-delta-strata-loopback-server! cp (port : :fixnum := 0)
                                           max-body-bytes: (max-body +max-rest-body-bytes+)
                                           read-timeout-sec: (rtimeout +default-rest-read-timeout-sec+)
+                                          max-conns: (max-conns +default-rest-max-conns+)
                                           extra-router: (extra-router #f))
-  (let* ((srv   (open-tcp-server (list server-address: "127.0.0.1"
-                                       port-number: port
-                                       reuse-address: #t)))
-         (pnum  (socket-info-port-number (tcp-server-socket-info srv)))
-         (stopb (box #f))
-         (thr   (thread-start!
-                  (make-thread
-                    (lambda ()
-                      (let lp ()
-                        (unless (unbox stopb)
-                          (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
-                            (when (and conn (not (eof-object? conn)) (not (unbox stopb)))
-                              (thread-start!
-                                (make-thread
-                                  (lambda () (%handle-http-conn! cp conn max-body rtimeout extra-router))))
-                              (lp))))))
-                    'delta-strata-rest-accept))))
-    (vector srv pnum stopb thr)))
+  (start-byte-framed-loopback-server!
+    (lambda (method target body)
+      (let ((ext (and (procedure? extra-router)
+                      (call-with-values
+                        (lambda () (extra-router method target body))
+                        (lambda vals
+                          (if (and (= (length vals) 3) (integer? (car vals)))
+                            vals
+                            #f))))))
+        (if ext
+          (values (car ext) (cadr ext) (caddr ext))
+          (dispatch-delta-strata-route cp method target body))))
+    port
+    max-body-bytes: max-body
+    read-timeout-sec: rtimeout
+    max-conns: max-conns))
 
 (def (stop-delta-strata-loopback-server! handle)
-  (let ((srv   (vector-ref handle 0))
-        (stopb (vector-ref handle 2)))
-    (set-box! stopb #t)
-    (with-catch void (lambda () (close-port srv)))
-    (void)))
+  (stop-byte-framed-loopback-server! handle))

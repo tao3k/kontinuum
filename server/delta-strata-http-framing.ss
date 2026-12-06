@@ -1,0 +1,283 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Byte-Accurate HTTP/1.1 Loopback Framing & Admission Guard
+;;; (`server/delta-strata-http-framing.ss`, ADR-0099 Phase 64).
+;;;
+;;; Extracted from `server/delta-strata-rest.ss` for clean Plane-3 modularity:
+;;;   - Pure binary `read-u8` / `read-subu8vector` / `write-subu8vector` framing
+;;;     with exact multi-byte UTF-8 round-trip fidelity (zero char/byte desync).
+;;;   - Fail-closed HTTP `413 Payload Too Large` header & body caps.
+;;;   - Single absolute socket read deadline via `input-port-timeout-set!`
+;;;     returning fail-closed HTTP `408 Request Timeout` (defeats idle & trickle slowloris).
+;;;   - Fail-closed HTTP `400 Bad Request` on invalid `Content-Length` or early TCP FIN
+;;;     (`truncated-body`).
+;;;   - Mutex-protected active-connection semaphore (`active < max-conns`), returning
+;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
+
+(import :std/encoding/json)
+
+(export +max-rest-header-bytes+
+        +max-rest-body-bytes+
+        +default-rest-read-timeout-sec+
+        +default-rest-max-conns+
+        http-status-reason
+        make-http-error-response
+        write-http-response!
+        start-byte-framed-loopback-server!
+        stop-byte-framed-loopback-server!
+        loopback-server-stats)
+
+(def +max-rest-header-bytes+         16384)
+(def +max-rest-body-bytes+           (* 1024 1024))
+(def +default-rest-read-timeout-sec+ 5.0)
+(def +default-rest-max-conns+        64)
+
+(def (%json-encode obj)
+  (let ((sp (open-output-string)))
+    (write-json sp obj)
+    (get-output-string sp)))
+
+(def (http-status-reason (code : :fixnum)) => :string
+  (cond ((= code 200) "OK")
+        ((= code 400) "Bad Request")
+        ((= code 403) "Forbidden")
+        ((= code 404) "Not Found")
+        ((= code 408) "Request Timeout")
+        ((= code 409) "Conflict")
+        ((= code 413) "Payload Too Large")
+        ((= code 422) "Unprocessable Entity")
+        ((= code 503) "Service Unavailable")
+        (else "Internal Server Error")))
+
+(def (make-http-error-response (code : :fixnum) rsn)
+  (values code "application/json"
+          (%json-encode (hash ("ok" #f)
+                              ("error" (if (symbol? rsn) (symbol->string rsn) rsn))))))
+
+(def (%split-ch (s : :string) (ch : :char))
+  (let ((n (string-length s)))
+    (let lp ((i 0) (start 0) (acc '()))
+      (cond
+       ((fx>= i n) (reverse (cons (substring s start n) acc)))
+       ((char=? (string-ref s i) ch)
+        (lp (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc)))
+       (else (lp (fx+ i 1) start acc))))))
+
+(def (%trim-cr (s : :string)) => :string
+  (let ((n (string-length s)))
+    (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
+      (substring s 0 (- n 1))
+      s)))
+
+(def (%ascii-lower (s : :string)) => :string
+  (let* ((n (string-length s))
+         (out (make-string n)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (string-set! out i (char-downcase (string-ref s i)))
+        (lp (fx+ i 1))))
+    out))
+
+(def (%trim-ws (s : :string)) => :string
+  (let* ((n (string-length s))
+         (lo (let lp ((i 0))
+               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
+         (hi (let lp ((j n))
+               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
+    (substring s lo hi)))
+
+(def (%read-header-bytes conn (max-hdr : :fixnum))
+  (let ((buf (make-u8vector max-hdr 0)))
+    (let lp ((i 0))
+      (if (fx>= i max-hdr)
+        'too-large
+        (let ((b (read-u8 conn)))
+          (cond
+           ((eof-object? b) (if (fx= i 0) #f (subu8vector buf 0 i)))
+           (else
+            (u8vector-set! buf i b)
+            (let ((n (fx+ i 1)))
+              (cond
+               ((and (fx>= n 4)
+                     (fx= (u8vector-ref buf (fx- n 4)) 13)
+                     (fx= (u8vector-ref buf (fx- n 3)) 10)
+                     (fx= (u8vector-ref buf (fx- n 2)) 13)
+                     (fx= (u8vector-ref buf (fx- n 1)) 10))
+                (subu8vector buf 0 (fx- n 4)))
+               ((and (fx>= n 2)
+                     (fx= (u8vector-ref buf (fx- n 2)) 10)
+                     (fx= (u8vector-ref buf (fx- n 1)) 10))
+                (subu8vector buf 0 (fx- n 2)))
+               (else (lp n)))))))))))
+
+(def (%read-exact-bytes conn (n : :fixnum)) => :u8vector
+  (let ((buf (make-u8vector n 0)))
+    (let lp ((off 0))
+      (if (fx>= off n)
+        buf
+        (let ((got (read-subu8vector buf off n conn)))
+          (if (or (not (integer? got)) (<= got 0))
+            (subu8vector buf 0 off)
+            (lp (fx+ off got))))))))
+
+(def (write-http-response! conn (code : :fixnum) (ctype : :string) (rbody : :string))
+  (let* ((rb (string->bytes rbody))
+         (hb (string->bytes
+               (string-append
+                 "HTTP/1.1 " (number->string code) " " (http-status-reason code) "\r\n"
+                 "Content-Type: " ctype "\r\n"
+                 "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
+                 "Connection: close\r\n\r\n"))))
+    (write-subu8vector hb 0 (u8vector-length hb) conn)
+    (when (> (u8vector-length rb) 0)
+      (write-subu8vector rb 0 (u8vector-length rb) conn))
+    (force-output conn)))
+
+(def (%bump-stat! mtx bx)
+  (mutex-lock! mtx)
+  (set-box! bx (+ (unbox bx) 1))
+  (mutex-unlock! mtx))
+
+(def (%serve-conn! conn handler (max-body : :fixnum) rtimeout st-mtx to408-b trunc400-b)
+  (with-catch void
+    (lambda ()
+      (let ((timed-out? (box #f)))
+        (when (and (real? rtimeout) (> rtimeout 0))
+          (input-port-timeout-set! conn rtimeout (lambda () (set-box! timed-out? #t) #f)))
+        (let ((hb (%read-header-bytes conn +max-rest-header-bytes+)))
+          (cond
+           ((unbox timed-out?)
+            (%bump-stat! st-mtx to408-b)
+            (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
+              (write-http-response! conn c ct b)))
+           ((eq? hb 'too-large)
+            (let-values (((c ct b) (make-http-error-response 413 'header-too-large)))
+              (write-http-response! conn c ct b)))
+           ((u8vector? hb)
+            (let* ((hstr  (bytes->string hb))
+                   (lines (map %trim-cr (%split-ch hstr #\newline))))
+              (when (pair? lines)
+                (let ((parts (%split-ch (car lines) #\space)))
+                  (when (>= (length parts) 2)
+                    (let ((method (car parts))
+                          (target (car (%split-ch (cadr parts) #\?)))
+                          (clen   0)
+                          (bad-cl? #f))
+                      (for-each
+                        (lambda (th)
+                          (let ((cp-idx (let lp ((i 0) (n (string-length th)))
+                                          (cond ((fx>= i n) #f)
+                                                ((char=? (string-ref th i) #\:) i)
+                                                (else (lp (fx+ i 1) n))))))
+                            (when cp-idx
+                              (let ((kn (%ascii-lower (substring th 0 cp-idx)))
+                                    (kv (%trim-ws (substring th (+ cp-idx 1) (string-length th)))))
+                                (when (equal? kn "content-length")
+                                  (let ((v (string->number kv)))
+                                    (if (and (integer? v) (exact? v) (>= v 0))
+                                      (set! clen v)
+                                      (set! bad-cl? #t))))))))
+                        (cdr lines))
+                      (cond
+                       (bad-cl?
+                        (let-values (((c ct b) (make-http-error-response 400 'invalid-content-length)))
+                          (write-http-response! conn c ct b)))
+                       ((> clen max-body)
+                        (let-values (((c ct b) (make-http-error-response 413 'payload-too-large)))
+                          (write-http-response! conn c ct b)))
+                       (else
+                        (let ((raw (if (> clen 0) (%read-exact-bytes conn clen) #u8())))
+                          (cond
+                           ((unbox timed-out?)
+                            (%bump-stat! st-mtx to408-b)
+                            (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
+                              (write-http-response! conn c ct b)))
+                           ((< (u8vector-length raw) clen)
+                            (%bump-stat! st-mtx trunc400-b)
+                            (let-values (((c ct b) (make-http-error-response 400 'truncated-body)))
+                              (write-http-response! conn c ct b)))
+                           (else
+                            (let-values (((code ctype rbody) (handler method target (bytes->string raw))))
+                              (write-http-response! conn code ctype rbody)))))))))))))))))))
+
+;; Launch ephemeral `127.0.0.1:0` byte-framed HTTP/1.1 loopback server with
+;; fail-closed `408` timeout, `413` body cap, `400` truncation guard, and
+;; `503 Service Unavailable` active-connection cap.
+;; Handle layout: `#(srv-port port-num stop-box accept-thread stats-thunk)`.
+(def (start-byte-framed-loopback-server! handler
+                                         (port : :fixnum := 0)
+                                         max-body-bytes: (max-body +max-rest-body-bytes+)
+                                         read-timeout-sec: (rtimeout +default-rest-read-timeout-sec+)
+                                         max-conns: (max-conns +default-rest-max-conns+))
+  (unless (and (fixnum? max-conns) (fx>= max-conns 1))
+    (error "start-byte-framed-loopback-server!: max-conns must be >= 1" max-conns))
+  (let* ((srv       (open-tcp-server (list server-address: "127.0.0.1"
+                                           port-number: port
+                                           reuse-address: #t)))
+         (pnum      (socket-info-port-number (tcp-server-socket-info srv)))
+         (stopb     (box #f))
+         (st-mtx    (make-mutex 'kont-http-framing-stats))
+         (active-b  (box 0))
+         (peak-b    (box 0))
+         (rej503-b  (box 0))
+         (to408-b   (box 0))
+         (trunc-b   (box 0))
+         (stats-fn  (lambda ()
+                      (mutex-lock! st-mtx)
+                      (let ((h (hash ("active_conns"       (unbox active-b))
+                                     ("peak_conns"         (unbox peak-b))
+                                     ("max_conns"          max-conns)
+                                     ("rejected_503_total" (unbox rej503-b))
+                                     ("timeout_408_total"  (unbox to408-b))
+                                     ("truncated_400_total" (unbox trunc-b)))))
+                        (mutex-unlock! st-mtx)
+                        h)))
+         (thr       (thread-start!
+                      (make-thread
+                        (lambda ()
+                          (let lp ()
+                            (unless (unbox stopb)
+                              (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                                (when (and conn (not (eof-object? conn)) (not (unbox stopb)))
+                                  (mutex-lock! st-mtx)
+                                  (let ((cur (unbox active-b)))
+                                    (if (fx>= cur max-conns)
+                                      (begin
+                                        (set-box! rej503-b (+ (unbox rej503-b) 1))
+                                        (mutex-unlock! st-mtx)
+                                        (with-catch void
+                                          (lambda ()
+                                            (let-values (((c ct b)
+                                                          (make-http-error-response 503 'too-many-connections)))
+                                              (write-http-response! conn c ct b))
+                                            (close-port conn))))
+                                      (let ((nxt (fx+ cur 1)))
+                                        (set-box! active-b nxt)
+                                        (when (fx> nxt (unbox peak-b)) (set-box! peak-b nxt))
+                                        (mutex-unlock! st-mtx)
+                                        (thread-start!
+                                          (make-thread
+                                            (lambda ()
+                                              (unwind-protect
+                                                (%serve-conn! conn handler max-body rtimeout
+                                                              st-mtx to408-b trunc-b)
+                                                (begin
+                                                  (with-catch void (lambda () (close-port conn)))
+                                                  (mutex-lock! st-mtx)
+                                                  (set-box! active-b (fxmax 0 (fx- (unbox active-b) 1)))
+                                                  (mutex-unlock! st-mtx)))))))))
+                                  (lp))))))
+                        'delta-strata-rest-accept))))
+    (vector srv pnum stopb thr stats-fn)))
+
+(def (stop-byte-framed-loopback-server! handle)
+  (let ((srv   (vector-ref handle 0))
+        (stopb (vector-ref handle 2)))
+    (set-box! stopb #t)
+    (with-catch void (lambda () (close-port srv)))
+    (void)))
+
+(def (loopback-server-stats handle)
+  ((vector-ref handle 4)))

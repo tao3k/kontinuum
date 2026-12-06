@@ -16,6 +16,7 @@
         :tao3k/kontinuum/server/oopp-effect-handlers
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
+        :tao3k/kontinuum/server/delta-strata-http-framing
         :tao3k/kontinuum/server/delta-strata-rest
         :tao3k/kontinuum/server/delta-strata-sse-bridge
         :tao3k/kontinuum/server/delta-strata-timeline-binding)
