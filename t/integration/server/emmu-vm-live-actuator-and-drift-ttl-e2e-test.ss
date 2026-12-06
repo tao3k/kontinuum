@@ -320,8 +320,8 @@
         (check (caar c5) => 'emmu-expert-vm-thrash-boost)
         (check (apply + (map cdr (cdar c5))) => 100)
         (check (cdr (assq 'lookahead-ring (cdar c5))) => 20)
-        ;; 6-lane topology (`'emmu-vm` present): Rule #8 splits +10% evenly (`+5` each) across BOTH
-        ;; `'emmu-vm` (`15 -> 20`) AND `'lookahead-ring` (`15 -> 20`) with ZERO cannibalization!
+        ;; 6-lane topology (`'emmu-vm` present): Rule #8 applies weighted 70/30 apportionment (`+7` / `+3`)
+        ;; across `'emmu-vm` (`15 -> 22`) AND `'lookahead-ring` (`15 -> 18`) with ZERO cannibalization!
         (.call mut .propose (%make-strat 'p54-6 lw6) win 4096 1 ex-em
                (lambda (nm lw _cd _res _pt _ha) (set! c6 (cons (cons nm lw) c6))))
         (check (length c6) => 1)
@@ -329,5 +329,87 @@
         (let ((nlw (cdar c6)))
           (check (apply + (map cdr nlw)) => 100)
           (check (andmap (lambda (e) (>= (cdr e) 5)) nlw) => #t)
-          (check (cdr (assq 'emmu-vm nlw)) => 20)
-          (check (cdr (assq 'lookahead-ring nlw)) => 20))))))
+          (check (cdr (assq 'emmu-vm nlw)) => 22)
+          (check (cdr (assq 'lookahead-ring nlw)) => 18))))
+
+    (test-case "6. Phase 55: production bootstrap live EMMU actuator -> VPT pressure migration stage demotion & promotion"
+      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+             (slot-bytes (* 4 ps))
+             (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
+             (shard-path (path-expand (string-append "kont-p55-vpt-mig-" (number->string (getpid)) ".bin")
+                                      tmp-dir))
+             (vm         #f)
+             (pressure-b (box 0))
+             ;; Two live experts: expert 0 = pinned hot (stratum 0), expert 1 = warm 3000 bps (stratum 0)
+             (exp1-sid-b (box +stratum-native-zero-copy+))
+             (staged-log '())
+             (bank-cnt-b (box 0))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (port       (.mix (.o vpt-stage-pte-fn:
+                                     (lambda (_h cmd layer exp _pte _ep)
+                                       (set! staged-log
+                                         (cons (list layer exp (hash-get cmd "target_stratum_id")) staged-log))
+                                       0)
+                                   vpt-publish-bank-fn:
+                                     (lambda (_h _cmd _ep)
+                                       (let ((nxt (+ (unbox bank-cnt-b) 1)))
+                                         (set-box! bank-cnt-b nxt)
+                                         nxt)))
+                               ActuatorPortProto.))
+             (vpt-stage  (make-pressure-adaptive-vpt-migration-stage
+                           mesh port
+                           (lambda ()
+                             (list (list 0 0 1500 #t 'pte-pin +stratum-native-zero-copy+)
+                                   (list 0 1 3000 #f 'pte-warm (unbox exp1-sid-b)
+                                         (lambda (nsid) (set-box! exp1-sid-b nsid))))))))
+        (let-values (((st arena eng bctx radix m) (%make-live-test-state "p55-vpt" 16 4096)))
+          (unwind-protect
+            (begin
+              (%write-temp-shard! shard-path (* 6 slot-bytes))
+              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 slot-bytes slot-bytes 0 1 0) => 1)
+              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 8
+                              actuator-every: 1
+                              reserve-bytes: (* 2 slot-bytes)
+                              usable-bytes-fn: (lambda () (* 40 slot-bytes))
+                              floor-bytes-fn: (lambda () (* 2 slot-bytes))
+                              probe-fn: (lambda () (values (* 36 slot-bytes) (unbox pressure-b)))
+                              emmu-vm: vm
+                              emmu-min-budget-bytes: 0
+                              emmu-max-budget-bytes: (* 5 slot-bytes)
+                              vpt-migration-stage: vpt-stage)))
+                ;; Wave 1 (normal pressure = 0): both experts already in stratum 0 -> ZERO PTE churn!
+                (.call orch .observe-wave! 4 8000)
+                (let ((vs0 (.call vpt-stage .snapshot)))
+                  (check (hash-get vs0 "migrations_total") => 0)
+                  (check (hash-get vs0 "active_bank") => 0))
+                ;; Wave 2 (WARN pressure = 1): threshold tightens 2000 -> 4000; warm expert 1 (3000 bps)
+                ;; demotes automatically to CompactQ2 (`1`) & flips bank; pinned expert 0 stays in Q4 (`0`)!
+                (set-box! pressure-b 1)
+                (.call orch .observe-wave! 4 8000)
+                (let ((vs1 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-compact-q2+)
+                  (check (hash-get vs1 "last_threshold_bps") => 4000)
+                  (check (hash-get vs1 "demotions_to_compact_total") => 1)
+                  (check (hash-get vs1 "pinned_protected_total") => 1)
+                  (check (hash-get vs1 "active_bank") => 1)
+                  (check (car staged-log) => (list 0 1 +stratum-compact-q2+)))
+                ;; Wave 3 (pressure returns to 0): threshold relaxes 4000 -> 2000; warm expert 1
+                ;; automatically promotes back to Native Q4 (`0`) & flips bank (`active_bank == 2`)!
+                (set-box! pressure-b 0)
+                (.call orch .observe-wave! 4 8000)
+                (let ((vs2 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-native-zero-copy+)
+                  (check (hash-get vs2 "promotions_to_hot_total") => 1)
+                  (check (hash-get vs2 "migrations_total") => 2)
+                  (check (hash-get vs2 "active_bank") => 2))))
+            (when vm (c-kont-emmu-vm-free vm))
+            (%destroy-live-test-state! arena eng bctx radix m)
+            (when (file-exists? shard-path) (delete-file shard-path))))))))

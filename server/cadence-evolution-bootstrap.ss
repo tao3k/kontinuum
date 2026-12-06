@@ -121,7 +121,10 @@
        emmu-vm-epoch-fn: (emmu-vm-epoch-fn #f)
        emmu-min-budget-bytes: (emmu-min-budget-bytes 0)
        emmu-max-budget-bytes: (emmu-max-budget-bytes 0)
+       emmu-base-stratum-bps: (emmu-base-stratum-bps 2000)
        on-emmu-budget-update!: (on-emmu-budget-update! #f)
+       on-stratum-threshold-update!: (on-stratum-threshold-update! #f)
+       vpt-migration-stage: (vpt-migration-stage #f)
        lane-weights:     (lane-weights #f)
        ema-alpha-x100:   (ema-alpha-x100 #f)
        max-wave-us:      (max-wave-us #f)
@@ -271,6 +274,11 @@
                                  (c-kont-emmu-vm-set-budget emmu-vm exp-b cpu-ep gpu-ep))))
                            (when (procedure? on-emmu-budget-update!)
                              (on-emmu-budget-update! budget pressure))))
+           (eff-stratum-cb (lambda ((abps : :integer) (pressure : :fixnum))
+                             (when vpt-migration-stage
+                               (.call vpt-migration-stage .update-pressure! abps pressure))
+                             (when (procedure? on-stratum-threshold-update!)
+                               (on-stratum-threshold-update! abps pressure))))
            (emmu-act     (and emmu-vm
                               (make-emmu-expert-vm-budget-actuator
                                 emmu-pin-fn eff-emmu-cb
@@ -278,7 +286,11 @@
                                   (:- emmu-min-budget-bytes :integer)
                                   0)
                                 eff-emmu-max
-                                'emmu-vm)))
+                                'emmu-vm
+                                (if (and (integer? emmu-base-stratum-bps) (> emmu-base-stratum-bps 0))
+                                  (:- emmu-base-stratum-bps :integer)
+                                  2000)
+                                eff-stratum-cb)))
            (eff-emmu-fn  (or emmu-vm-stats-fn
                              (and emmu-vm
                                   (lambda ()
@@ -344,8 +356,11 @@
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))
                            probe-fn actuator-every 'host-lane-actuators))
+           (init-stages  (if vpt-migration-stage
+                           (list wm-stage evo-stage act-stage vpt-migration-stage)
+                           (list wm-stage evo-stage act-stage)))
            (orch         (make-cadence-orchestrator
-                           #f (list wm-stage evo-stage act-stage) wire-metrics?)))
+                           #f init-stages wire-metrics?)))
       (when (serve-ensemble-handle? ens-hdl)
         (attach-ensemble-federated-evolution!
           ens-hdl ctrl orch peer-dids eff-epoch gossip-every regime-mem))

@@ -376,6 +376,43 @@ package RegimeMarkovEvolution {
         pinnedStratum == 0 and sumBefore == sumAfter
     }
 
+    // Weighted open multi-target waterfill exact apportionment & non-cannibalization (Phase 55 Thm #103).
+    calc def WeightedMultiTargetWaterfillSafe {
+        in delta : Integer;
+        in w1 : Integer;
+        in w2 : Integer;
+        in share1 : Integer;
+        in share2 : Integer;
+        in outDonor : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        (w1 + w2) > 0 and (share1 + share2 == delta) and
+        share1 >= ((delta * w1) / (w1 + w2)) and outDonor >= minFloor
+    }
+
+    // Pressure-adaptive VPT migration protects pinned hot experts & skips no-op churn (Phase 55 Thm #104).
+    calc def VptPressureMigrationSafe {
+        in pinnedTargetSid : Integer;
+        in pinnedStaged : Boolean;
+        in warmDemoteSid : Integer;
+        in warmStaged : Boolean;
+        in noopStaged : Boolean;
+        return : Boolean;
+        pinnedTargetSid == 0 and (not pinnedStaged) and
+        warmDemoteSid == 1 and warmStaged and (not noopStaged)
+    }
+
+    // Phase 55 end-to-end weighted waterfill + VPT pressure migration master audit (Thm #105).
+    calc def Phase55VptWeightedClosedLoopSafe {
+        in share1 : Integer;
+        in share2 : Integer;
+        in delta : Integer;
+        in pinnedTargetSid : Integer;
+        in activeBank : Integer;
+        return : Boolean;
+        (share1 + share2 == delta) and pinnedTargetSid == 0 and activeBank >= 1
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -473,6 +510,12 @@ package RegimeMarkovEvolution {
         // 61. Multi-target non-cannibalizing waterfill conservation (Thm 18 / #101)
         MultiTargetWaterfillSafe(25, 15, 15, 15, 20, 20, 5) and
         // 62. Phase 54 Century master closed-loop audit (Thm 19 / #102)
-        Phase54CenturyClosedLoopSafe(2000, 4000, 10000, 0, 100, 100)
+        Phase54CenturyClosedLoopSafe(2000, 4000, 10000, 0, 100, 100) and
+        // 63. Weighted open multi-target waterfill exact apportionment (AdaptiveStrataVpt Thm 1 / #103)
+        WeightedMultiTargetWaterfillSafe(10, 7, 3, 7, 3, 15, 5) and
+        // 64. Pressure-adaptive VPT migration pinned safety & zero-churn no-op (Thm 2 / #104)
+        VptPressureMigrationSafe(0, false, 1, true, false) and
+        // 65. Phase 55 end-to-end VPT pressure & weighted waterfill composition (Thm 3 / #105)
+        Phase55VptWeightedClosedLoopSafe(7, 3, 10, 0, 1)
     }
 }

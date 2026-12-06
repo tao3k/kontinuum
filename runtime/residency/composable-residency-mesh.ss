@@ -48,7 +48,8 @@
         make-composable-residency-driver
         make-composed-residency-stage
         make-ephemeral-promotion-stage
-        make-vpt-migration-stage)
+        make-vpt-migration-stage
+        make-pressure-adaptive-vpt-migration-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -140,15 +141,15 @@
                 (else (lp (cdr xs)))))))))
 
 (def (compose-strata-mesh strata-list
-                          lookahead-depth: (lookahead-depth 2)
-                          ring-capacity: (ring-capacity 64))
+                          lookahead-depth: (depth 2)
+                          ring-capacity: (rcap 64))
   (when (or (not (list? strata-list)) (null? strata-list))
     (error "compose-strata-mesh: strata-list must be non-empty" strata-list))
   (when (> (length strata-list) +residency-max-open-strata+)
     (error "compose-strata-mesh: exceeds max open strata" (length strata-list)))
   (.mix (.o strata: strata-list
-            lookahead-depth: lookahead-depth
-            ring-capacity: ring-capacity)
+            lookahead-depth: depth
+            ring-capacity: rcap)
         ComposedStrataMesh.))
 
 (def (mesh-register-stratum mesh stratum-proto)
@@ -452,3 +453,116 @@
                              (= (stage-fn vpt-handle cmd l e pte gpu-safe-epoch) 0)
                              #t)))
                   (lp (cdr ms) (if ok (+ staged 1) staged)))))))))
+
+;; Plane-2 Pressure-Adaptive GPU VPT Migration Cadence Stage (Phase 55,
+;; `AdaptiveStrataVptAndWeightedWaterfill.lean` Theorem 2 / #104):
+;;   - Conforms directly to `CadenceOrchestratorProto.` (`name:`, `trigger-every:`,
+;;     `.should-fire?`, `.on-fire!`, `.snapshot`, `.shutdown!`) AND exposes
+;;     `.update-pressure!` for live coupling with `make-emmu-expert-vm-budget-actuator`.
+;;   - Pure Plane-2 IoC (`ActuatorPortProto.`, ZERO direct `csrc/ffi-*` imports):
+;;     reads live `(layer expert hit-ratio-bps is-pinned-hot? pte-desc cur-stratum-id)`
+;;     candidates from `candidates-fn`, reclassifies under live pressure/threshold,
+;;     NEVER demotes `is-pinned-hot? = #t`, skips no-op matches (`dst == cur-sid`) for
+;;     zero redundant PTE churn, and flips the GPU VPT bank atomically via `ActuatorPortProto.`.
+(def (make-pressure-adaptive-vpt-migration-stage mesh-obj port-obj candidates-fn
+                                                 vpt-ref: (vpt-handle #f)
+                                                 epoch-fn: (epoch-fn #f)
+                                                 base-stratum-bps: (base-bps 2000)
+                                                 trigger-every: (every-n 1)
+                                                 stage-name: (st-name 'pressure-vpt-migration))
+  (let ((thresh-b   (box (max 0 (min 10000 base-bps))))
+        (pressure-b (box 0))
+        (migs-b     (box 0))
+        (demotes-b  (box 0))
+        (promotes-b (box 0))
+        (pinprot-b  (box 0))
+        (bank-b     (box 0))
+        (runs-b     (box 0)))
+    (let ((classify-at (lambda (hit-bps pinned?)
+                         (let ((ss (.@ mesh-obj strata))
+                               (eff-primary (unbox thresh-b))
+                               (pr (unbox pressure-b)))
+                           (if pinned?
+                             +stratum-native-zero-copy+
+                             (let ((shift (max 0 (- eff-primary (max 0 (min 10000 base-bps))))))
+                               (let lp ((xs ss))
+                                 (if (null? xs)
+                                   (.@ (car ss) stratum-id)
+                                   (let* ((s    (car xs))
+                                          (mbps (.@ s min-hit-ratio-bps))
+                                          (req  (cond
+                                                 ((<= mbps 0) 0)
+                                                 ((>= pr 2) 10000)
+                                                 (else (min 10000 (+ mbps shift))))))
+                                     (if (and (>= hit-bps req)
+                                              (.call s .admits? hit-bps pinned?))
+                                       (.@ s stratum-id)
+                                       (lp (cdr xs))))))))))))
+      (.o name: st-name
+          trigger-every: every-n
+          should-fire?: #f
+          strata-mesh: mesh-obj
+          actuator-port: port-obj
+          .should-fire?:
+            (lambda (_ctx event-seq)
+              (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+          .update-pressure!:
+            (lambda (abps host-pressure)
+              (set-box! thresh-b (max 0 (min 10000 abps)))
+              (set-box! pressure-b host-pressure)
+              (void))
+          .on-fire!:
+            (lambda (_ctx)
+              (set-box! runs-b (+ (unbox runs-b) 1))
+              (let ((cands    (if (procedure? candidates-fn) (candidates-fn) '()))
+                    (gpu-ep   (if (procedure? epoch-fn) (epoch-fn) 1))
+                    (stage-fn (.@ port-obj vpt-stage-pte-fn))
+                    (pub-fn   (.@ port-obj vpt-publish-bank-fn))
+                    (staged   0)
+                    (last-dst +stratum-native-zero-copy+))
+                (for-each
+                  (lambda (c)
+                    ;; Candidate tuple: `(list layer expert hit-bps pinned? pte-desc cur-sid [on-apply!])`
+                    (let* ((layer   (list-ref c 0))
+                           (expert  (list-ref c 1))
+                           (hit-bps (list-ref c 2))
+                           (pinned? (and (list-ref c 3) #t))
+                           (pte     (list-ref c 4))
+                           (cur-sid (list-ref c 5))
+                           (cb!     (and (>= (length c) 7) (list-ref c 6)))
+                           (dst-sid (classify-at hit-bps pinned?)))
+                      (when (and pinned? (> (unbox pressure-b) 0))
+                        (set-box! pinprot-b (+ (unbox pinprot-b) 1)))
+                      (when (not (= dst-sid cur-sid))
+                        (let ((cmd (make-plane2-residency-cmd mesh-obj dst-sid 2)))
+                          (.call ResidencyBoundaryContract. .validate-command! cmd)
+                          (let ((ok (if (procedure? stage-fn)
+                                      (= (stage-fn vpt-handle cmd layer expert pte gpu-ep) 0)
+                                      #t)))
+                            (when ok
+                              (set! staged (+ staged 1))
+                              (set! last-dst dst-sid)
+                              (set-box! migs-b (+ (unbox migs-b) 1))
+                              (if (= dst-sid +stratum-native-zero-copy+)
+                                (set-box! promotes-b (+ (unbox promotes-b) 1))
+                                (set-box! demotes-b (+ (unbox demotes-b) 1)))
+                              (when (procedure? cb!) (cb! dst-sid))))))))
+                  cands)
+                (when (and (> staged 0) (procedure? pub-fn))
+                  (let* ((cmd (make-plane2-residency-cmd mesh-obj last-dst 2))
+                         (bk  (pub-fn vpt-handle cmd gpu-ep)))
+                    (when (integer? bk) (set-box! bank-b bk))))
+                staged))
+          .snapshot:
+            (lambda ()
+              (hash ("stage"                      (symbol->string st-name))
+                    ("runs_total"                 (unbox runs-b))
+                    ("last_threshold_bps"         (unbox thresh-b))
+                    ("last_pressure"              (unbox pressure-b))
+                    ("migrations_total"           (unbox migs-b))
+                    ("demotions_to_compact_total" (unbox demotes-b))
+                    ("promotions_to_hot_total"    (unbox promotes-b))
+                    ("pinned_protected_total"     (unbox pinprot-b))
+                    ("active_bank"                (unbox bank-b))))
+          .shutdown!:
+            (lambda () (void))))))

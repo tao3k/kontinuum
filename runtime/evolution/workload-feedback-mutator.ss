@@ -245,11 +245,13 @@
                   nxt
                   (lp nxt (- rem got) (- steps 1)))))))))))
 
-;; Open multi-target non-cannibalizing water-filling transfer (Phase 54,
-;; `ContextualMarkovFederatedBounds.lean` Thm 18):
-;;   - Filters `target-lanes` dynamically to lanes present in `lane-weights` (adapting
-;;     automatically across 5-lane, 6-lane, and arbitrary N-lane topologies!).
-;;   - Splits `delta-pct` evenly (`q = delta / k`, remainder distributed +1 to leading targets).
+;; Open multi-target non-cannibalizing water-filling transfer (Phases 54–55,
+;; `ContextualMarkovFederatedBounds.lean` Thm 18 & `AdaptiveStrataVptAndWeightedWaterfill.lean` Thm 1):
+;;   - Accepts EITHER bare target symbols (`'emmu-vm`, weight 1) OR weighted pairs
+;;     (`'(emmu-vm . 7)`), normalizing automatically over whichever targets are present
+;;     in `lane-weights` (adapting seamlessly across 5-lane, 6-lane, and arbitrary N-lane topologies!).
+;;   - Computes pure-integer proportional apportionment `want_i = quotient(delta * w_i, total_w)`,
+;;     distributing the integer remainder `+1` across leading targets so `sum(want_i) == delta`.
 ;;   - Never drains any target lane in `present` to fund a sibling target (`out_t >= in_t`).
 ;;   - Strictly conserves total N-lane sum and every lane floor `>= min-floor`!
 (def (shift-lane-weight-multi-target-waterfill (lane-weights : :list)
@@ -258,26 +260,34 @@
                                                (delta-pct : :integer)
                                                (min-floor : :integer := 5))
   => :list
-  (let ((present (let lp ((ts target-lanes) (acc '()))
-                   (if (null? ts)
-                     (reverse acc)
-                     (let ((t (car ts)))
-                       (if (and (symbol? t) (assq t lane-weights) (not (memq t acc)))
-                         (lp (cdr ts) (cons t acc))
-                         (lp (cdr ts) acc)))))))
+  (let* ((present-w (let lp ((ts target-lanes) (seen '()) (acc '()))
+                      (if (null? ts)
+                        (reverse acc)
+                        (let* ((item (car ts))
+                               (sym  (if (pair? item) (car item) item))
+                               (w    (if (and (pair? item) (integer? (cdr item)) (> (cdr item) 0))
+                                       (:- (cdr item) :integer)
+                                       1)))
+                          (if (and (symbol? sym) (assq sym lane-weights) (not (memq sym seen)))
+                            (lp (cdr ts) (cons sym seen) (cons (cons sym w) acc))
+                            (lp (cdr ts) seen acc))))))
+         (present   (map car present-w)))
     (cond
-     ((or (<= delta-pct 0) (null? present)) lane-weights)
-     ((null? (cdr present))
-      (shift-lane-weight-waterfill lane-weights donor-lane (car present) delta-pct min-floor))
+     ((or (<= delta-pct 0) (null? present-w)) lane-weights)
+     ((null? (cdr present-w))
+      (shift-lane-weight-waterfill lane-weights donor-lane (caar present-w) delta-pct min-floor))
      (else
-      (let* ((k (length present))
-             (q (quotient delta-pct k))
-             (r (remainder delta-pct k)))
-        (let loop-t ((ts present) (rem-r r) (cur lane-weights))
+      (let* ((tot-w (apply + (map cdr present-w)))
+             (bases (map (lambda (pw)
+                           (cons (car pw) (quotient (* delta-pct (:- (cdr pw) :integer)) tot-w)))
+                         present-w))
+             (rem0  (- delta-pct (apply + (map cdr bases)))))
+        (let loop-t ((ts bases) (rem-r rem0) (cur lane-weights))
           (if (null? ts)
             cur
-            (let* ((tgt  (car ts))
-                   (want (+ q (if (> rem-r 0) 1 0)))
+            (let* ((tgt  (caar ts))
+                   (base (:- (cdar ts) :integer))
+                   (want (+ base (if (> rem-r 0) 1 0)))
                    (lw1  (if (or (eq? donor-lane 'auto)
                                  (memq donor-lane present)
                                  (<= want 0))
@@ -459,13 +469,13 @@
                   (lambda (m)
                     (> (%metric-int m "prefill_chunk_clamped_waves") 0)))
             WorkloadRuleProto.)
-      ;; 8. EMMU 32 GiB Zero-Copy Expert-VM eviction thrash -> dynamically expand `'emmu-vm`
-      ;;    (when present in 6/N-lane topologies) + `'lookahead-ring` via open multi-target
-      ;;    non-cannibalizing water-filling (`ContextualMarkovFederatedBounds.lean` Thms 9 & 18)
+      ;; 8. EMMU 32 GiB Zero-Copy Expert-VM eviction thrash -> weighted 70/30 open multi-target
+      ;;    non-cannibalizing water-filling into `'emmu-vm` (70%) + `'lookahead-ring` (30%) when
+      ;;    both exist, or 100% into `'lookahead-ring` on 5-lane servers (`Thm #103`)!
       (.mix (.o rule-name: 'emmu-expert-vm-thrash-boost
                 donor-lane: 'auto
                 target-lane: 'lookahead-ring
-                target-lanes: '(emmu-vm lookahead-ring)
+                target-lanes: '((emmu-vm . 7) (lookahead-ring . 3))
                 delta-pct: 10
                 min-floor: 5
                 boost-ratio-x100: 111

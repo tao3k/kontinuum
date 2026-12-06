@@ -283,6 +283,10 @@ orthogonal formal engines:
      17. =pressure_adaptive_stratum_threshold_monotone_and_pinned_invariant=
      18. =multi_target_waterfill_conserves_sum_floors_and_non_cannibalization=
      19. =phase54_century_closed_loop_strata_and_multi_target_waterfill=
+   - [[file:../proofs/lean/AdaptiveStrataVptAndWeightedWaterfill.lean][AdaptiveStrataVptAndWeightedWaterfill.lean]] (=3/3= Theorems, =-DwarningAsError=true=, total =105/105=):
+     1. =weighted_apportionment_exact_sum_and_proportional_bounds=
+     2. =vpt_pressure_migration_never_demotes_pinned_and_skips_noop=
+     3. =phase55_end_to_end_vpt_pressure_and_weighted_waterfill_safety=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] + modular [[file:../sysml/clause/regime-markov-evolution.sysml][dev/sysml/clause/regime-markov-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -509,15 +513,18 @@ orthogonal formal engines:
     =make-emmu-expert-vm-budget-actuator= pinned-backbone preservation & CRIT
     pressure collapse, JSON v4 persistence, and Prometheus telemetry).
   - [[file:../t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss][t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss]]
-    (Phase 53–54 live C11 =kont_emmu_vm_set_budget= hot budget resize + inward
+    (Phase 53–55 live C11 =kont_emmu_vm_set_budget= hot budget resize + inward
     page-aligned =MADV_DONTNEED= reclamation + pinned-backbone preservation +
     in-flight GPU QSBR race guard, full 6/6 production
     =cadence-evolution-bootstrap.ss= automatic EMMU Expert-VM sensor/actuator
     closed-loop wiring under normal & CRIT host pressure, bounded drift-epoch
     TTL automatic fail-closed re-locking of stale drifting Markov rows,
     pressure-adaptive open strata Q4/IQ4_XS/Q4_K -> Q2 graceful demotion with
-    pinned-hot invariance, and open multi-target non-cannibalizing waterfill
-    across 5/6/N-lane topologies with Prometheus telemetry).
+    pinned-hot invariance, weighted open multi-target non-cannibalizing
+    waterfill (70/30 ='((emmu-vm . 7) (lookahead-ring . 3))=) across 5/6/N-lane
+    topologies, live =make-pressure-adaptive-vpt-migration-stage= automatic
+    zero-churn GPU VPT bank-flip demotion/promotion orchestration, and
+    Prometheus telemetry).
 
 ** Decision & Requirements (Org-SDD Binding)
 
