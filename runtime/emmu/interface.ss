@@ -36,4 +36,5 @@
               spec-tree-verify
               metal-async-ffn
               batched-tree-emmu
-              superwave-unify))
+              superwave-unify
+              vpt-megawave-live))

@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0110 — Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge: 0-ULP Merkle Compaction (B<=4096), Monotone Spine-Join, Online GPU ExFold & 2-Bank Async Overlap
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0110 — Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge (Runtime.emmu +vpt-megawave-live) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0110
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0109][ADR 0109 — Whole-Layer EMMU Super-Wave Unification (Runtime.emmu +superwave-unify)]]
+:SYSML_PACKAGE: KontinuumEmmuVptMegawaveLiveProtocols
+:END:
+
+** Context
+
+Rebasing onto =origin/feat/inward-convergence-v2= surfaced Kontinuum's complete Plane-3 Metal 3 VPT
+Mega-Wave stack (=REQ-EMMU-62..67=): =kont_metal_vpt_dispatch_megawave_slc_async= (layer-stationary
+weight-amortized Mega-Wave up to =B = 4,096=, 7-bucket =WS256/WS-Shuf=, serpentine cross-wave SLC
+scheduling, Epistemic Shared-Only Bypass =K_eff = 0=, and Wave-Local Hot-Set =ExFold-2=) plus
+=kont_metal_vpt_online_exfold_slc_update= (=0 B= offline table GPU =W_router= cosine self-learning
+and =18 MiB < 24 MiB= SLC hot-expert pinning). However, zero Gerbil-Scheme modules called these
+Metal 3 VPT entry points directly, and combining Merkle prefix compaction (=B_logical -> B_unique=)
+with Epistemic Bypass requires a formally proven compositional invariant so merging a non-protected
+low-surprisal token with a protected spine token sharing the same prefix can NEVER drop Protected
+Spine Immunity.
+
+** Decision
+
+1. *Extended 0-ULP Mega-Wave Radix Merkle Compaction (=B_logical <= 4,096 -> B_unique=) + Monotone Spine-Join*:
+   - [[file:../../csrc/include/kont_emmu_vpt_megawave_bridge.h][kont_emmu_vpt_megawave_bridge.h]]
+     extends stack-only zero-heap Radix Merkle compaction to =B_logical <= 4,096= and enforces
+     compositional =unique_spine[u] = OR_{i -> u} logical_spine[i]= (Monotone Join) and
+     =unique_surprisal[u] = MAX_{i -> u} logical_surprisal[i]= (Conservative Sup), preserving
+     =prot_bypasses == 0= and bit-exact =0-ULP= Audit-Exact parity (=memcmp == 0=).
+2. *Pure-C11 Live Metal 3 VPT Mega-Wave Engine Bridge (=policy_bits == 0=, Zero Handwritten Shaders)*:
+   - [[file:../../csrc/core/substrate_vpt_megawave_bridge.c][substrate_vpt_megawave_bridge.c]]
+     directly invokes =kont_metal_vpt_dispatch_megawave_slc_async=,
+     =kont_metal_vpt_online_exfold_slc_update=, and =kont_metal_vpt_await_cb= over two strictly
+     disjoint UMA ping-pong banks governed by a linear =IDLE -> INFLIGHT -> IDLE= tenant-bound FSM
+     and live Mach available-RAM admission.
+3. *Isolated Lever-E Domain FFI & Explicit Yuanxu DI (=Runtime.emmu +vpt-megawave-live=)*:
+   - Adds [[file:../../csrc/ffi-vpt-megawave.ss][ffi-vpt-megawave.ss]] and mounts
+     =(emmu ... +vpt-megawave-live)= in [[file:../../init.ss][init.ss]] with
+     =execute-vpt-megawave-2bank-overlapped-smp!= overlapping live Metal 3 VPT Mega-Waves with
+     4 E-Core TDP-paced =ATTN-3= Stage-0 workers.
+
+** Requirements & Scenarios
+
+*** Requirement: Live Metal 3 VPT Mega-Wave Merkle Compaction, Monotone Spine-Join & 2-Bank Async FSM
+:PROPERTIES:
+:ID: kont-adr-0110-req-1
+:REQ_ID: REQ-EMMUMW-1
+:SYSML_REQ: REQ-EMMUMW-1
+:END:
+
+Direct Scheme->Metal 3 VPT Mega-Wave dispatch SHALL isolate cross-tenant and cross-LoRA prefixes
+fail-closed up to =B_logical <= 4,096=, aggregate protected-spine bits via Monotone OR-Join and
+surprisal via Conservative Max, enforce linear 2-bank =IDLE -> INFLIGHT -> IDLE= tenant ownership,
+and respect strict SLC headroom (=n_pinned * expert_bytes <= slc_budget < slc_total=) with
+=policy_bits == 0=.
+
+**** Scenario: Live Apple Silicon Metal 3 Mega-Wave With Monotone Spine-Join & Online ExFold
+- WHEN a multi-tenant, multi-LoRA Mega-Wave (=B_logical <= 4,096=) containing shared prefixes
+  where unprotected low-surprisal tokens collide with protected spine tokens executes through
+  =submit-vpt-megawave-async!=, =await-vpt-megawave!=, and =refresh-vpt-online-exfold-slc!=.
+- THEN Audit-Exact compacted outputs match uncompacted Metal 3 outputs bit-for-bit (=0-ULP=),
+  epistemic mode yields =prot_bypasses == 0= and =nan_count == 0=, online GPU ExFold refreshes
+  with zero offline tables, and 2-bank async execution overlaps cleanly with 4 E-Core =ATTN-3=.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuVptMegawaveLiveSafety.lean][EmmuVptMegawaveLiveSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-vpt-megawave-live-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-vpt-megawave-live-protocols.sysml][emmu-vpt-megawave-live-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/vpt-megawave-live.ss][vpt-megawave-live.ss]], [[file:../../t/integration/server/emmu-vpt-megawave-live-redteam-test.ss][emmu-vpt-megawave-live-redteam-test.ss]], [[file:../../benchmarks/emmu-vpt-megawave-live-bench.ss][emmu-vpt-megawave-live-bench.ss]].
