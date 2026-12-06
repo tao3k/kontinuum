@@ -53,6 +53,17 @@
   (let ((v (and (hash-table? h) (hash-get h k))))
     (if (number? v) v defv)))
 
+(def (%vpt-stages-sum stgs key)
+  (if (not (hash-table? stgs))
+    0
+    (let lp ((ks (hash-keys stgs)) (acc 0))
+      (if (null? ks)
+        acc
+        (let ((v (hash-get stgs (car ks))))
+          (if (and (hash-table? v) (hash-key? v "migrations_total"))
+            (lp (cdr ks) (+ acc (%hnum v key)))
+            (lp (cdr ks) acc)))))))
+
 ;; Render Prometheus exposition text from any overclock/evolution telemetry hash.
 (def (render-overclock-prometheus-text (snap :~ hash-table?)) => :string
   (let* ((evo   (hash-get snap "self_evolution"))
@@ -66,14 +77,6 @@
          (amx-a (and (hash-table? acts) (hash-get acts "amx-pretrans")))
          (emv-a (and (hash-table? acts) (hash-get acts "emmu-vm")))
          (stgs  (hash-get snap "stages"))
-         (vpt-s (and (hash-table? stgs)
-                     (let lp ((ks (hash-keys stgs)))
-                       (if (null? ks)
-                         #f
-                         (let ((v (hash-get stgs (car ks))))
-                           (if (and (hash-table? v) (hash-key? v "migrations_total"))
-                             v
-                             (lp (cdr ks))))))))
          (fed   (hash-get snap "federated_gossip"))
          (lines (list
                   (string-append "kontinuum_overclock_usable_bytes "
@@ -171,17 +174,17 @@
                   (string-append "kontinuum_lane_emmu_vm_adaptive_stratum_min_bps "
                                  (number->string (%hnum emv-a "adaptive_stratum_min_bps")))
                   (string-append "kontinuum_vpt_pressure_migrations_total "
-                                 (number->string (%hnum vpt-s "migrations_total")))
+                                 (number->string (%vpt-stages-sum stgs "migrations_total")))
                   (string-append "kontinuum_vpt_pressure_demotions_to_compact_total "
-                                 (number->string (%hnum vpt-s "demotions_to_compact_total")))
+                                 (number->string (%vpt-stages-sum stgs "demotions_to_compact_total")))
                   (string-append "kontinuum_vpt_pressure_promotions_to_hot_total "
-                                 (number->string (%hnum vpt-s "promotions_to_hot_total")))
+                                 (number->string (%vpt-stages-sum stgs "promotions_to_hot_total")))
                   (string-append "kontinuum_vpt_pressure_pinned_protected_total "
-                                 (number->string (%hnum vpt-s "pinned_protected_total")))
+                                 (number->string (%vpt-stages-sum stgs "pinned_protected_total")))
                   (string-append "kontinuum_vpt_pressure_hysteresis_blocks_total "
-                                 (number->string (%hnum vpt-s "hysteresis_blocks_total")))
+                                 (number->string (%vpt-stages-sum stgs "hysteresis_blocks_total")))
                   (string-append "kontinuum_vpt_pressure_cooldown_blocks_total "
-                                 (number->string (%hnum vpt-s "cooldown_blocks_total")))
+                                 (number->string (%vpt-stages-sum stgs "cooldown_blocks_total")))
                   (string-append "kontinuum_federated_gossip_published_total "
                                  (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "

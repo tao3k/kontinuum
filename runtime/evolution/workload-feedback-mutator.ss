@@ -485,6 +485,26 @@
                     (let ((ev (%metric-int m "emmu_vm_evictions"))
                           (ph (%metric-int m "emmu_vm_prefetch_hits")))
                       (and (> ev 0) (> ev ph)))))
+            WorkloadRuleProto.)
+      ;; 9. Bidirectional VPT compact-Q2 demotion / hysteresis precision-loss feedback (Phase 57,
+      ;;    `AdaptiveStrataVptAndWeightedWaterfill.lean` Thm #109): when GPU VPT is actively
+      ;;    demoting experts into compact strata (or stalling in promotion deadband) faster than
+      ;;    it recovers Native Q4, allocate weighted 80/20 waterfill (`emmu-vm` +8 / `lookahead-ring` +2)
+      ;;    to expand EMMU headroom and restore native precision!
+      (.mix (.o rule-name: 'vpt-compact-demotion-precision-recovery
+                donor-lane: 'auto
+                target-lane: 'lookahead-ring
+                target-lanes: '((emmu-vm . 8) (lookahead-ring . 2))
+                delta-pct: 10
+                min-floor: 5
+                boost-ratio-x100: 112
+                fallback-auto?: #t
+                .matches?:
+                  (lambda (m)
+                    (let ((dem (%metric-int m "vpt_demotions_to_compact"))
+                          (hb  (%metric-int m "vpt_hysteresis_blocks"))
+                          (pro (%metric-int m "vpt_promotions_to_hot")))
+                      (and (> dem 0) (> (+ dem hb) pro)))))
             WorkloadRuleProto.))
     mut-name))
 

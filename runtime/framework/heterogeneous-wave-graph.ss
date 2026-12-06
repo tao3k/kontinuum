@@ -50,6 +50,8 @@
         heterogeneous-split-plan-align
         heterogeneous-split-plan-gpu-share
         compile-heterogeneous-split-plan
+        compute-pressure-gpu-scale-bps
+        compile-heterogeneous-split-plan/pressure
         heterogeneous-throughput-ema
         make-heterogeneous-throughput-ema
         heterogeneous-throughput-ema?
@@ -249,6 +251,48 @@
                   (fl/ (exact->inexact split) (exact->inexact total-rows))
                   0.0)))
     (make-heterogeneous-split-plan total-rows 0 split split total-rows align share)))
+
+;; Cross-ADR (ADR-0074 x ADR-0091) Memory-Pressure & VPT-Demotion Heterogeneous
+;; Spillover Modulator (`AdaptiveStrataVptAndWeightedWaterfill.lean` Thm #110):
+;; Computes a pure-integer GPU throughput derating scale in `[10000 - max-derate, 10000]`
+;; so GPU unified-memory pressure (`WARN >= 1`, `CRIT >= 2`) or active VPT Q2 demotion
+;; monotonically spills FFN rows onto stateless ARM64 I8MM CPU cores without hardcoding
+;; machine specs or model names. Returns `10000` (exact identity) when healthy.
+(def (compute-pressure-gpu-scale-bps (host-pressure : :fixnum)
+                                     (vpt-demote-bps : :fixnum := 0)
+                                     (warn-derate-bps : :fixnum := 2500)
+                                     (crit-derate-bps : :fixnum := 5000)
+                                     (max-derate-bps : :fixnum := 7500)) => :fixnum
+  (let* ((cap-der   (fxmin 10000 (fxmax 0 max-derate-bps)))
+         (w-der     (fxmin cap-der (fxmax 0 warn-derate-bps)))
+         (c-der     (fxmin cap-der (fxmax w-der crit-derate-bps)))
+         (p-der     (cond
+                     ((fx>= host-pressure 2) c-der)
+                     ((fx>= host-pressure 1) w-der)
+                     (else 0)))
+         (vpt-extra (fxmin cap-der (fxmax 0 vpt-demote-bps)))
+         (total-der (fxmin cap-der (fx+ p-der vpt-extra))))
+    (fx- 10000 total-der)))
+
+;; Pressure-aware heterogeneous CPU(I8MM)-GPU split compiler:
+;; Derates effective GPU throughput proportionally under unified-memory pressure or
+;; VPT compact demotion to shift bounded FFN rows onto ARM64 I8MM CPU cores while
+;; failing safe (`eff-gpu = gpu-gops`) whenever `cpu-gops <= 0.0`.
+(def (compile-heterogeneous-split-plan/pressure (total-rows : :fixnum)
+                                                (gpu-gops : :flonum)
+                                                (cpu-gops : :flonum)
+                                                (host-pressure : :fixnum)
+                                                (vpt-demote-bps : :fixnum := 0)
+                                                (align : :fixnum := 8)
+                                                (warn-derate-bps : :fixnum := 2500)
+                                                (crit-derate-bps : :fixnum := 5000)
+                                                (max-derate-bps : :fixnum := 7500)) => heterogeneous-split-plan
+  (let* ((scale-bps (compute-pressure-gpu-scale-bps
+                      host-pressure vpt-demote-bps warn-derate-bps crit-derate-bps max-derate-bps))
+         (eff-gpu   (if (fl<= cpu-gops 0.0)
+                      gpu-gops
+                      (fl* gpu-gops (fl/ (exact->inexact scale-bps) 10000.0)))))
+    (compile-heterogeneous-split-plan total-rows eff-gpu cpu-gops align)))
 
 ;; Overlap heterogeneous GPU closure [gpu-lo, gpu-hi) and True-SMP CPU closure [cpu-lo, cpu-hi)
 ;; concurrently via Gambit SMP threads, joining both before returning total processed rows.

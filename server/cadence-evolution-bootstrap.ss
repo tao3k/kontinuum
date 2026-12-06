@@ -309,7 +309,10 @@
                            "kv_pf_zero_stall_hits"
                            "prefill_chunk_clamped_waves"
                            "emmu_vm_evictions"
-                           "emmu_vm_prefetch_hits"))
+                           "emmu_vm_prefetch_hits"
+                           "vpt_demotions_to_compact"
+                           "vpt_promotions_to_hot"
+                           "vpt_hysteresis_blocks"))
            (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
                            (:- ema-alpha-x100 :integer)
                            (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
@@ -322,7 +325,13 @@
                                         (em  (and (procedure? eff-emmu-fn)
                                                   (with-catch (lambda (_) #f) (lambda () (eff-emmu-fn)))))
                                         (em-ev (if (hash-table? em) (or (hash-get em "emmu_vm_evictions") 0) 0))
-                                        (em-ph (if (hash-table? em) (or (hash-get em "emmu_vm_prefetch_hits") 0) 0)))
+                                        (em-ph (if (hash-table? em) (or (hash-get em "emmu_vm_prefetch_hits") 0) 0))
+                                        (vs  (and vpt-migration-stage
+                                                  (with-catch (lambda (_) #f)
+                                                    (lambda () (.call vpt-migration-stage .snapshot)))))
+                                        (vd  (if (hash-table? vs) (or (hash-get vs "demotions_to_compact_total") 0) 0))
+                                        (vp  (if (hash-table? vs) (or (hash-get vs "promotions_to_hot_total") 0) 0))
+                                        (vh  (if (hash-table? vs) (or (hash-get vs "hysteresis_blocks_total") 0) 0)))
                                    (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
                                          ("kv_dram_misses"              (c-kont-arena-dram-pool-misses s.arena))
                                          ("radix_live_entries"          (c-kont-radix-live-entries s.radix))
@@ -338,7 +347,10 @@
                                                                                  (hash-get pf "adaptive_chunk_waves_clamped"))
                                                                             0))
                                          ("emmu_vm_evictions"           em-ev)
-                                         ("emmu_vm_prefetch_hits"       em-ph))))
+                                         ("emmu_vm_prefetch_hits"       em-ph)
+                                         ("vpt_demotions_to_compact"    vd)
+                                         ("vpt_promotions_to_hot"       vp)
+                                         ("vpt_hysteresis_blocks"       vh))))
                                cum-keys)))
            (eff-xmetrics (if (< eff-alpha 100)
                            (make-ema-metrics-filter base-xmet eff-alpha cum-keys)

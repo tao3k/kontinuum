@@ -452,6 +452,43 @@ package RegimeMarkovEvolution {
         promotions >= 1 and activeBank >= 2
     }
 
+    // Bidirectional VPT compact-demotion precision-recovery Rule #9 80/20 conservation (Phase 57 Thm #109).
+    calc def VptPrecisionRecoveryRuleSafe {
+        in demotes : Integer;
+        in hystBlocks : Integer;
+        in promotes : Integer;
+        in triggered : Boolean;
+        in emmuGain : Integer;
+        in laGain : Integer;
+        in delta : Integer;
+        return : Boolean;
+        ((demotes > 0 and (demotes + hystBlocks) > promotes) == triggered) and
+        (emmuGain + laGain == delta) and emmuGain >= ((delta * 8) / 10)
+    }
+
+    // Pressure-aware heterogeneous ARM64 I8MM CPU spillover monotonicity & bounds (Phase 57 Thm #110).
+    calc def PressureAwareHetSpilloverSafe {
+        in scaleHealthy : Integer;
+        in scaleWarn : Integer;
+        in scaleCrit : Integer;
+        in minScale : Integer;
+        return : Boolean;
+        scaleHealthy == 10000 and scaleCrit <= scaleWarn and scaleWarn <= scaleHealthy and
+        scaleCrit >= minScale
+    }
+
+    // Phase 57 master cross-ADR precision-recovery + multi-stage Prometheus + I8MM spillover audit (Thm #111).
+    calc def Phase57PrecisionAndI8mmSpilloverSafe {
+        in emmuGain : Integer;
+        in laGain : Integer;
+        in delta : Integer;
+        in sumVptMigs : Integer;
+        in gpuRowsNormal : Integer;
+        in gpuRowsCrit : Integer;
+        return : Boolean;
+        (emmuGain + laGain == delta) and sumVptMigs >= 2 and gpuRowsCrit <= gpuRowsNormal
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -561,6 +598,13 @@ package RegimeMarkovEvolution {
         // 67. Per-expert cooldown anti-ping-pong & unconditional emergency/pinned safety (Thm 5 / #107)
         VptCooldownAntiPingPongSafe(1, 2, true, true, false) and
         // 68. Phase 56 master anti-ping-pong hysteresis + cooldown + Prometheus observability (Thm 6 / #108)
-        Phase56AntiPingPongMasterSafe(1, 1, 1, 1, 2)
+        Phase56AntiPingPongMasterSafe(1, 1, 1, 1, 2) and
+        // 69. Bidirectional VPT precision-recovery Rule #9 80/20 conservation (Thm 7 / #109)
+        VptPrecisionRecoveryRuleSafe(2, 1, 0, true, 8, 2, 10) and
+        VptPrecisionRecoveryRuleSafe(0, 2, 0, false, 8, 2, 10) and
+        // 70. Pressure-aware heterogeneous ARM64 I8MM spillover monotonicity (Thm 8 / #110)
+        PressureAwareHetSpilloverSafe(10000, 7500, 5000, 2500) and
+        // 71. Phase 57 master cross-ADR precision-recovery + multi-stage VPT + I8MM spillover (Thm 9 / #111)
+        Phase57PrecisionAndI8mmSpilloverSafe(8, 2, 10, 5, 192, 144)
     }
 }

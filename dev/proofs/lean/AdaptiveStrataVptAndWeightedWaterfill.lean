@@ -324,4 +324,149 @@ theorem phase56_anti_pingpong_vpt_hysteresis_master_safety
     hitDemote baseBps 2 hr promoHyst 0 cooldownRuns).2.2.2
   exact ⟨hW.2.2.1, hW.2.2.2.1, hDem, hCdBlk, hHystBlk, hPromo, hPin⟩
 
+/-! ## Section 4: Bidirectional VPT Precision-Recovery & Pressure-Aware I8MM Spillover (Phase 57) -/
+
+/-- Rule #9 (`vpt-compact-demotion-precision-recovery`) predicate matching
+    `runtime/evolution/workload-feedback-mutator.ss`. -/
+def vptPrecisionRecoveryTriggers (demotes hystBlocks promotes : Nat) : Bool :=
+  decide (demotes > 0 ∧ demotes + hystBlocks > promotes)
+
+/-- Theorem 7 (#109 — Bidirectional VPT Precision-Recovery Rule #9 Conservation & 80/20 Dominance):
+    1. Rule #9 triggers if and only if `demotes > 0 ∧ demotes + hystBlocks > promotes` (zero false
+       trigger when `demotes = 0`).
+    2. Its weighted 80/20 waterfill (`w1 = 8, w2 = 2`) conserves exact total lane mass, respects
+       `minFloor`, never decreases either target lane, and apportions at least `80%` of `delta`
+       to `emmu-vm` (`(delta * 8) / 10 ≤ (weightedSplit2 delta 8 2).1`). -/
+theorem vpt_demotion_precision_recovery_rule_conserves_sum_and_floors
+    (donor emmu lookahead delta minFloor demotes hystBlocks promotes : Nat)
+    (hFloor : minFloor ≤ donor) :
+    vptPrecisionRecoveryTriggers 0 hystBlocks promotes = false ∧
+    (demotes > 0 → demotes + hystBlocks > promotes →
+      vptPrecisionRecoveryTriggers demotes hystBlocks promotes = true) ∧
+    (let out := weightedDualWaterfill donor emmu lookahead delta 8 2 minFloor
+     out.1 + out.2.1 + out.2.2 = donor + emmu + lookahead ∧
+     minFloor ≤ out.1 ∧
+     emmu ≤ out.2.1 ∧
+     lookahead ≤ out.2.2 ∧
+     (delta * 8) / 10 ≤ (weightedSplit2 delta 8 2).1) := by
+  have hW := weighted_apportionment_exact_sum_and_proportional_bounds
+    donor emmu lookahead delta 8 2 minFloor (by omega) hFloor
+  refine ⟨?_, ?_, ?_⟩
+  · unfold vptPrecisionRecoveryTriggers; simp
+  · intro hD hGt
+    unfold vptPrecisionRecoveryTriggers
+    simp [hD, hGt]
+  · exact ⟨hW.2.2.1, hW.2.2.2.1, hW.2.2.2.2.1, hW.2.2.2.2.2, hW.2.1⟩
+
+private def clampU (x hi : Nat) : Nat := if x ≤ hi then x else hi
+
+private theorem clampU_le (x hi : Nat) : clampU x hi ≤ hi := by
+  unfold clampU; split <;> omega
+
+private theorem clampU_idem (x hi : Nat) : clampU (clampU x hi) hi = clampU x hi := by
+  unfold clampU; repeat (first | split | omega)
+
+private theorem clampU_mono {a b hi : Nat} (h : a ≤ b) : clampU a hi ≤ clampU b hi := by
+  unfold clampU; split <;> split <;> omega
+
+/-- Pure-integer GPU throughput derating scale matching `compute-pressure-gpu-scale-bps`
+    in `runtime/framework/heterogeneous-wave-graph.ss` (cross-ADR ADR-0074 x ADR-0091). -/
+def pressureGpuScaleBps (hostPressure vptDemoteBps warnDer critDer maxDer : Nat) : Nat :=
+  let capDer := clampU maxDer 10000
+  let wDer   := clampU warnDer capDer
+  let cRaw   := if wDer ≤ critDer then critDer else wDer
+  let cDer   := clampU cRaw capDer
+  let pDer   := if hostPressure ≥ 2 then cDer else if hostPressure ≥ 1 then wDer else 0
+  let vExtra := clampU vptDemoteBps capDer
+  let totDer := clampU (pDer + vExtra) capDer
+  10000 - totDer
+
+/-- Theorem 8 (#110 — Pressure-Aware Heterogeneous ARM64 I8MM Spillover Monotonicity & Bounds):
+    1. Exact identity when healthy: `pressureGpuScaleBps 0 0 w c m = 10000`.
+    2. Strictly bounded in `[10000 - min(m, 10000), 10000]`.
+    3. Monotonically non-increasing in `hostPressure` (`p=2 ≤ p=1 ≤ p=0`) so memory pressure
+       monotonically shifts bounded FFN rows onto stateless ARM64 I8MM CPU cores.
+    4. Monotonically non-increasing in `vptDemoteBps` (`v1 ≤ v2 → scale(v2) ≤ scale(v1)`). -/
+theorem pressure_modulated_het_gpu_scale_monotone_and_bounded
+    (hostPressure v1 v2 warnDer critDer maxDer : Nat) (hV : v1 ≤ v2) :
+    let cap := if maxDer ≤ 10000 then maxDer else 10000
+    pressureGpuScaleBps 0 0 warnDer critDer maxDer = 10000 ∧
+    10000 - cap ≤ pressureGpuScaleBps hostPressure v1 warnDer critDer maxDer ∧
+    pressureGpuScaleBps hostPressure v1 warnDer critDer maxDer ≤ 10000 ∧
+    pressureGpuScaleBps 2 v1 warnDer critDer maxDer ≤ pressureGpuScaleBps 1 v1 warnDer critDer maxDer ∧
+    pressureGpuScaleBps 1 v1 warnDer critDer maxDer ≤ pressureGpuScaleBps 0 v1 warnDer critDer maxDer ∧
+    pressureGpuScaleBps hostPressure v2 warnDer critDer maxDer ≤ pressureGpuScaleBps hostPressure v1 warnDer critDer maxDer := by
+  dsimp only
+  have hWleC : clampU warnDer (clampU maxDer 10000) ≤
+      clampU (if clampU warnDer (clampU maxDer 10000) ≤ critDer then critDer
+              else clampU warnDer (clampU maxDer 10000)) (clampU maxDer 10000) := by
+    calc clampU warnDer (clampU maxDer 10000)
+        = clampU (clampU warnDer (clampU maxDer 10000)) (clampU maxDer 10000) :=
+          (clampU_idem warnDer (clampU maxDer 10000)).symm
+      _ ≤ clampU (if clampU warnDer (clampU maxDer 10000) ≤ critDer then critDer
+                  else clampU warnDer (clampU maxDer 10000)) (clampU maxDer 10000) :=
+          clampU_mono (by split <;> omega)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold pressureGpuScaleBps clampU; dsimp only; simp
+  · unfold pressureGpuScaleBps; dsimp only
+    have hLe := clampU_le ((if hostPressure ≥ 2 then
+      clampU (if clampU warnDer (clampU maxDer 10000) ≤ critDer then critDer
+              else clampU warnDer (clampU maxDer 10000)) (clampU maxDer 10000)
+      else if hostPressure ≥ 1 then clampU warnDer (clampU maxDer 10000) else 0) +
+      clampU v1 (clampU maxDer 10000)) (clampU maxDer 10000)
+    have hCapEq : clampU maxDer 10000 = if maxDer ≤ 10000 then maxDer else 10000 := rfl
+    omega
+  · unfold pressureGpuScaleBps; dsimp only; omega
+  · unfold pressureGpuScaleBps; dsimp only
+    simp only [Nat.le_refl, ite_true, show ¬ (1 ≥ 2) by omega, ite_false]
+    have hMono := clampU_mono (hi := clampU maxDer 10000)
+      (Nat.add_le_add_right hWleC (clampU v1 (clampU maxDer 10000)))
+    omega
+  · unfold pressureGpuScaleBps; dsimp only
+    simp only [show ¬ (1 ≥ 2) by omega, show ¬ (0 ≥ 2) by omega,
+               show ¬ (0 ≥ 1) by omega, Nat.le_refl, ite_true, ite_false]
+    have hMono := clampU_mono (hi := clampU maxDer 10000)
+      (Nat.add_le_add_right (Nat.zero_le (clampU warnDer (clampU maxDer 10000)))
+        (clampU v1 (clampU maxDer 10000)))
+    omega
+  · unfold pressureGpuScaleBps; dsimp only
+    have hVm := clampU_mono (hi := clampU maxDer 10000) hV
+    have hMono := clampU_mono (hi := clampU maxDer 10000)
+      (Nat.add_le_add_left hVm
+        (if hostPressure ≥ 2 then
+          clampU (if clampU warnDer (clampU maxDer 10000) ≤ critDer then critDer
+                  else clampU warnDer (clampU maxDer 10000)) (clampU maxDer 10000)
+         else if hostPressure ≥ 1 then clampU warnDer (clampU maxDer 10000) else 0))
+    omega
+
+/-- Theorem 9 (#111 — Phase 57 Master Cross-ADR Safety Composition):
+    Unites ADR-0074 bidirectional VPT precision-recovery self-evolution (Rule #9 80/20
+    waterfill, Thm #109), ADR-0091 monotone pressure-aware ARM64 I8MM CPU spillover (Thm #110),
+    instant emergency WARN demotion, and unconditional pinned-hot invariance under CRIT pressure. -/
+theorem phase57_bidirectional_precision_and_i8mm_spillover_master_safety
+    (donor emmu lookahead delta minFloor baseBps hr promoHyst cooldownRuns
+     hitDemote demotes hystBlocks promotes warnDer critDer maxDer vptBps : Nat)
+    (hFloor : minFloor ≤ donor)
+    (hDemPos : demotes > 0) (hPrecLoss : demotes + hystBlocks > promotes)
+    (hWarnDemote : hitDemote < adaptiveThreshBps baseBps 1 hr) :
+    let out := weightedDualWaterfill donor emmu lookahead delta 8 2 minFloor
+    vptPrecisionRecoveryTriggers demotes hystBlocks promotes = true ∧
+    out.1 + out.2.1 + out.2.2 = donor + emmu + lookahead ∧
+    minFloor ≤ out.1 ∧
+    pressureGpuScaleBps 0 0 warnDer critDer maxDer = 10000 ∧
+    pressureGpuScaleBps 2 vptBps warnDer critDer maxDer ≤ pressureGpuScaleBps 1 vptBps warnDer critDer maxDer ∧
+    pressureGpuScaleBps 1 vptBps warnDer critDer maxDer ≤ pressureGpuScaleBps 0 vptBps warnDer critDer maxDer ∧
+    vptMigrationDecisionHyst hitDemote baseBps 1 hr 0 promoHyst 0 cooldownRuns false = (true, 1) ∧
+    vptMigrationDecisionHyst hitDemote baseBps 2 hr 0 promoHyst 0 cooldownRuns true = (false, 0) := by
+  have hR9 := vpt_demotion_precision_recovery_rule_conserves_sum_and_floors
+    donor emmu lookahead delta minFloor demotes hystBlocks promotes hFloor
+  have hSp := pressure_modulated_het_gpu_scale_monotone_and_bounded
+    1 vptBps vptBps warnDer critDer maxDer (Nat.le_refl _)
+  have hDem := (vpt_asymmetric_hysteresis_blocks_boundary_pingpong_and_keeps_instant_demotion
+    hitDemote baseBps 1 hr promoHyst 0 cooldownRuns).1 (by omega) hWarnDemote
+  have hPin := (vpt_per_expert_cooldown_bounds_oscillation_frequency_and_preserves_pinned
+    hitDemote baseBps 2 hr promoHyst 0 cooldownRuns).2.2.2
+  exact ⟨hR9.2.1 hDemPos hPrecLoss, hR9.2.2.1, hR9.2.2.2.1,
+         hSp.1, hSp.2.2.2.1, hSp.2.2.2.2.1, hDem, hPin⟩
+
 end Kontinuum.Adr0074.AdaptiveStrataVptAndWeightedWaterfill

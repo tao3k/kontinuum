@@ -28,6 +28,7 @@
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
+        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
@@ -520,4 +521,83 @@
                   (check (%substr? prom "kontinuum_vpt_pressure_cooldown_blocks_total 1\n") => #t))))
             (when vm (c-kont-emmu-vm-free vm))
             (%destroy-live-test-state! arena eng bctx radix m)
-            (when (file-exists? shard-path) (delete-file shard-path))))))))
+            (when (file-exists? shard-path) (delete-file shard-path))))))
+
+    (test-case "8. Phase 57: multi-stage Prometheus VPT sum, Rule #9 precision recovery (80/20) & pressure-aware I8MM spillover"
+      ;; (a) Multi-stage Prometheus summation across 2 independent custom-named VPT stages
+      (let* ((snap (hash ("stage_count" 2)
+                         ("stages"
+                          (hash ("vpt-domain-a" (hash ("migrations_total" 3)
+                                                      ("demotions_to_compact_total" 2)
+                                                      ("promotions_to_hot_total" 1)
+                                                      ("pinned_protected_total" 4)
+                                                      ("hysteresis_blocks_total" 2)
+                                                      ("cooldown_blocks_total" 1)))
+                                ("vpt-domain-b" (hash ("migrations_total" 5)
+                                                      ("demotions_to_compact_total" 3)
+                                                      ("promotions_to_hot_total" 2)
+                                                      ("pinned_protected_total" 1)
+                                                      ("hysteresis_blocks_total" 3)
+                                                      ("cooldown_blocks_total" 2)))))))
+             (prom (render-overclock-prometheus-text snap)))
+        (check (%substr? prom "kontinuum_vpt_pressure_migrations_total 8\n") => #t)
+        (check (%substr? prom "kontinuum_vpt_pressure_demotions_to_compact_total 5\n") => #t)
+        (check (%substr? prom "kontinuum_vpt_pressure_promotions_to_hot_total 3\n") => #t)
+        (check (%substr? prom "kontinuum_vpt_pressure_pinned_protected_total 5\n") => #t)
+        (check (%substr? prom "kontinuum_vpt_pressure_hysteresis_blocks_total 5\n") => #t)
+        (check (%substr? prom "kontinuum_vpt_pressure_cooldown_blocks_total 3\n") => #t))
+      ;; (b) Bidirectional VPT precision-recovery Rule #9 (`80/20` weighted waterfill)
+      (let* ((mut  (make-default-tri-subsystem-mutator))
+             (win  (make-overclock-telemetry-window 120 0 0 0 0 0 65536 0 #t))
+             (lw6  '((amx-pretrans . 25) (spec-tree . 15) (cow-prefix . 15)
+                     (lookahead-ring . 15) (kv-paged . 15) (emmu-vm . 15)))
+             (ex-v (hash ("vpt_demotions_to_compact" 2)
+                         ("vpt_hysteresis_blocks" 1)
+                         ("vpt_promotions_to_hot" 0)))
+             (ex-ok (hash ("vpt_demotions_to_compact" 0)
+                          ("vpt_hysteresis_blocks" 2)
+                          ("vpt_promotions_to_hot" 0)))
+             (c-hit '())
+             (c-no  '()))
+        (.call mut .propose (%make-strat 'p57-6 lw6) win 4096 1 ex-v
+               (lambda (nm lw _cd _res _pt _ha) (set! c-hit (cons (cons nm lw) c-hit))))
+        (check (length c-hit) => 1)
+        (check (caar c-hit) => 'vpt-compact-demotion-precision-recovery)
+        (let ((nlw (cdar c-hit)))
+          (check (apply + (map cdr nlw)) => 100)
+          (check (andmap (lambda (e) (>= (cdr e) 5)) nlw) => #t)
+          (check (cdr (assq 'emmu-vm nlw)) => 23)
+          (check (cdr (assq 'lookahead-ring nlw)) => 17))
+        ;; Zero false trigger when `vpt_demotions_to_compact == 0`
+        (.call mut .propose (%make-strat 'p57-no lw6) win 4096 1 ex-ok
+               (lambda (nm lw _cd _res _pt _ha) (set! c-no (cons (cons nm lw) c-no))))
+        (check (length c-no) => 0))
+      ;; (c) Cross-ADR (ADR-0074 x ADR-0091) pressure-aware ARM64 I8MM CPU spillover monotonicity
+      (let* ((sc0  (compute-pressure-gpu-scale-bps 0 0))
+             (sc1  (compute-pressure-gpu-scale-bps 1 0))
+             (sc1v (compute-pressure-gpu-scale-bps 1 1500))
+             (sc2  (compute-pressure-gpu-scale-bps 2 0))
+             (p0   (compile-heterogeneous-split-plan/pressure 256 1200.0 400.0 0 0 8))
+             (p1   (compile-heterogeneous-split-plan/pressure 256 1200.0 400.0 1 0 8))
+             (p1v  (compile-heterogeneous-split-plan/pressure 256 1200.0 400.0 1 1500 8))
+             (p2   (compile-heterogeneous-split-plan/pressure 256 1200.0 400.0 2 0 8))
+             (pfs  (compile-heterogeneous-split-plan/pressure 256 1200.0 0.0 2 5000 8)))
+        (check sc0 => 10000)
+        (check sc1 => 7500)
+        (check sc1v => 6000)
+        (check sc2 => 5000)
+        ;; Exact partition & alignment-8 invariants + strictly monotone CPU I8MM spillover
+        (check (heterogeneous-split-plan-gpu-row-lo p0) => 0)
+        (check (heterogeneous-split-plan-gpu-row-hi p0) => (heterogeneous-split-plan-cpu-row-lo p0))
+        (check (heterogeneous-split-plan-cpu-row-hi p0) => 256)
+        (check (= (modulo (heterogeneous-split-plan-gpu-row-hi p1) 8) 0) => #t)
+        (check (= (modulo (heterogeneous-split-plan-gpu-row-hi p2) 8) 0) => #t)
+        (check (> (heterogeneous-split-plan-gpu-row-hi p0)
+                  (heterogeneous-split-plan-gpu-row-hi p1)) => #t)
+        (check (> (heterogeneous-split-plan-gpu-row-hi p1)
+                  (heterogeneous-split-plan-gpu-row-hi p1v)) => #t)
+        (check (>= (heterogeneous-split-plan-gpu-row-hi p1v)
+                   (heterogeneous-split-plan-gpu-row-hi p2)) => #t)
+        ;; Fail-safe: when CPU I8MM is unavailable (`cpu-gops == 0.0`), GPU keeps 100% of rows!
+        (check (heterogeneous-split-plan-gpu-row-hi pfs) => 256)
+        (check (heterogeneous-split-plan-cpu-row-lo pfs) => 256)))))
