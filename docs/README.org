@@ -83,6 +83,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-gpu-super32-unified-layer.org][SRS & Design — GPU Super32 Block-Sparse Flash-Attention (Decode & Br=32 AMX Prefill) & Unified Single-CB Full-Transformer Layer]] (=KontinuumEmmuGpuSuper32UnifiedLayer=, =REQ-EMMU-46..47=)
 - [[file:designs/epistemic-mmu-gpu-gdn-ws64.org][SRS & Design — Independent OOPP Prefill & Epistemic Attention Scheme Modules, GPU Chunked-WY GDN & Half-Core WS32/WS64 Concurrent Shared-Sparse Overlap]] (=KontinuumEmmuGpuGdnWs64=, =REQ-EMMU-48..49=)
 - [[file:designs/epistemic-mmu-gpu-gdn-fused-ws16.org][SRS & Design — Split-Stage Half-Core GPU Chunked-WY GDN, Single-TG Fused DynK-Coalescer & Quarter-Core WS16-2Bar AMX]] (=KontinuumEmmuGpuGdnFusedWs16=, =REQ-EMMU-50..51=)
+- [[file:designs/epistemic-mmu-oopp-epistemic-attn.org][SRS & Design — Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN & B<=512 Fused Coalescer]] (=KontinuumEmmuOoppEpistemicAttn=, =REQ-EMMU-52..53=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -92,7 +93,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 103 ADRs (=adr-0002= through =adr-0104=, including deduplicated
+All 78 ADRs (=adr-0002= through =adr-0079=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

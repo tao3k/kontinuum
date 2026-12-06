@@ -1,0 +1,206 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN & B<=512 Fused Coalescer
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Epistemic Attention & B<=512 Fused Coalescer :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-oopp-epistemic-attn
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-gpu-gdn-fused-ws16][Split-Stage Half-Core GPU Chunked-WY GDN, Fused DynK-Coalescer & Quarter-Core WS16-2Bar AMX]]
+:SYSML_PACKAGE: KontinuumEmmuOoppEpistemicAttn
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Aligned with [[id:kont-adr-0097][ADR-0097]] (Out-of-Order Pyramidal & Phase-Disaggregated Prefill
+=OOPP= and Next-Gen Epistemic Attention), this specification deepens both
+independent Plane-2 Gerbil-POO runtime modules (=runtime/oopp-prefill/= and
+=runtime/epistemic-attention/=) and lands their end-to-end Plane-3 Metal 3 GPU
+actuators inside a single zero-host-sync Command Buffer, breaking the
+*3,000+ tok/s* real-weight barrier on Apple Silicon unified memory:
+
+1. *=REQ-EMMU-52= (Deep =runtime/oopp-prefill/= + On-GPU OOPP-1 AST-Protected Pyramidal Compaction & OOPP-3 Loss-Gated ExFold)*:
+   - Plane-2 [[file:../../runtime/oopp-prefill/interface.ss][runtime/oopp-prefill/]] (=OoppPrefill=):
+     extends the standalone module with =OoppPyramidCurve.= (monotonic depth
+     retention >= 2500 bps + explicit GDN =pyramidal-prunable-mask= protection),
+     =OoppExFoldGpuPolicy.= (bridging [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]]
+     Protected Spine =N= immunity, =tau_fold == 0= Audit0ULP exact mode, and
+     per-token fan-in ceiling), and =OoppPriorityWaveQueue.= (out-of-order
+     priority wave sorting + bounded streaming lease settlement).
+   - Plane-3 [[file:../../csrc/include/kont_emmu_oopp_pyramid.h][kont_emmu_oopp_pyramid.h]] +
+     [[file:../../csrc/backends/metal/metal_vpt_msl_oopp_pyramid.h][metal_vpt_msl_oopp_pyramid.h]] +
+     [[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]]:
+     executes quarter-core (=6,144 B <= 16,384 B=) on-GPU pyramidal rank-compaction
+     preserving Sink, Local Tail, Protected Spine =N=, and strict ascending causal
+     order (=orig_idx[k] < orig_idx[k+1]=), plus GPU-native per-token =ExFold=
+     cold-expert folding inside the single-TG =B<=512= fused coalescer.
+2. *=REQ-EMMU-53= (Deep =runtime/epistemic-attention/= + ATTN-1/3/4 Anchor-First Head-Role Epistemic Attention, 4-SG GDN & B<=512 Coalescer)*:
+   - Plane-2 [[file:../../runtime/epistemic-attention/interface.ss][runtime/epistemic-attention/]] (=EpistemicAttention=):
+     extends the strictly separated attention module with =HeadRoleSplitPolicy.=
+     (=ATTN-3= ~15% Retrieval Heads vs ~85% constant =O(sink + local)= Induction
+     Heads), =AnchorFirstSuper32Attention.= (=ATTN-1= beat-1 anchor softmax max
+     + conservative upper-bound short-circuit), =EpistemicEpilogueChannel.=
+     (=ATTN-4= zero-HBM register attention-mass export -> JTMS + Sink-Collapse
+     trap + OOPP-1 importance), and =SpectralChunkedGdnRecurrence.= (=OOPP-5=
+     per-head spectral decay horizon + multi-stream batched =S x H <= 512= GDN).
+   - Plane-3 upgrades Stage-B GDN triangular delta solve to 4-SG parallel
+     (=8= cols/SG across all 4 SGs) and extends the single-TG 256-thread fused
+     DynK-ExFold-Coalescer to =B <= 512= (=2= tokens/thread, eliminating 40
+     fallback GPU pipeline barriers at =B = 384/512=).
+
+*** Architectural Closed-Loop Diagram
+
+#+begin_src mermaid
+flowchart LR
+  subgraph P2A["Plane 2: runtime/oopp-prefill/ (OoppPrefill)"]
+    PC["OoppPyramidCurve.\n(Depth >= 25%, GDN-Safe)"]
+    EF["OoppExFoldGpuPolicy.\n(Spine N Immune, Audit0ULP)"]
+    WQ["OoppPriorityWaveQueue.\n(OOO Sort + Bounded Lease)"]
+  end
+
+  subgraph P2B["Plane 2: runtime/epistemic-attention/ (EpistemicAttention)"]
+    HR["HeadRoleSplitPolicy.\n(ATTN-3: Retrieval vs O(1) Local)"]
+    AF["AnchorFirstSuper32Attention.\n(ATTN-1 + ATTN-4 Mass Epilogue)"]
+    SG["SpectralChunkedGdnRecurrence.\n(4-SG Delta + OOPP-5 Horizon)"]
+  end
+
+  subgraph P3["Plane 3: Single-CB Metal 3 Actuator (0 Host Syncs)"]
+    EA["Super32 Epistemic AMX\n(Anchor-First + Head-Role -> epistemic_score)"]
+    GDN["Split Half-Core 4-SG GDN\n(cos=1.0000000, RO=0 bytes)"]
+    CMP["OOPP-1 Quarter-Core Compactor\n(6,144 B SRAM, Ascending Spine-Safe)"]
+    F512["B<=512 Single-TG Fused\nDynK + ExFold + 6-Bucket Coalescer"]
+    MOE["Concurrent Shared || 6-Bucket Sparse\n(WS16/32/64/128-2Bar AMX)"]
+    EA -->|"epistemic_score (0 HBM scan)"| CMP
+    GDN --> F512
+    CMP --> F512 --> MOE
+  end
+
+  PC --> CMP
+  EF --> F512
+  HR --> EA
+  AF --> EA
+  SG --> GDN
+#+end_src
+
+** 2. Normative Requirements & Acceptance Scenarios
+
+*** Requirement: OOPP-1 AST-Protected GPU Pyramidal Compaction & OOPP-3 Loss-Gated ExFold
+:PROPERTIES:
+:ID: kont-req-emmu-52
+:SYSML_REQ: REQ-EMMU-52
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 contract (=kont_oopp_pyramid_plan_ok=, =kont_oopp_compact_indices_ok=,
+=kont_oopp_exfold_admit=) and Apple Silicon compactor (=kont_apple_oopp_compact_ok=)
+MUST enforce:
+- Monotonic non-increasing active tokens across layers with minimum retention
+  =layer_tokens[l] * 10000 >= batch_init * 2500= and zero token drops at any
+  non-prunable GDN layer boundary (=((pyramidal_prunable_mask >> l) & 1) == 0=).
+- Unconditional immunity of Sink, Local Tail, and Protected Spine =N= tokens in
+  both pyramidal compaction (preserving strict ascending causal order
+  =kept_idx[k] < kept_idx[k+1]=) and GPU =ExFold= (=is_protected != 0 => 0=).
+- Strict =Audit0ULP= zero-fold behavior when =tau_fold_bps == 0= and bounded
+  per-token fan-in (=fanin < max_fold_fanin=) when =tau_fold_bps > 0=.
+- Quarter-core compactor SRAM (=6,144 B <= 16,384 B=).
+
+**** Scenario: Pyramidal Compaction and High-Entropy ExFold Preserve Spine Immunity
+- Given real 40-layer Qwen4-35B-A3B weights at =B = 512= (domain wave) and
+  =B = 256= (worst-case random high-entropy scatter) with 48 Protected Spine =N= tokens.
+- When dispatched via =kont_metal_vpt_dispatch_oopp_epistemic_cb=.
+- Then =Audit0ULP= (=tau_fold = 0=, uniform 100%) matches prior baseline with
+  =nans = 0, cos = 1.0000000=, OOPP-1 reaches =3,226.7 tok/s= Full-FFN and
+  =2,705.8 tok/s= Full 40L E2E, and OOPP-3 =ExFold= collapses high-entropy
+  scatter from =188.8 -> 119.7 uniq/L= (+29.9% throughput) while keeping all 48
+  Protected Spine tokens unfolded.
+
+*** Requirement: ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN Delta & B<=512 Fused Coalescer
+:PROPERTIES:
+:ID: kont-req-emmu-53
+:SYSML_REQ: REQ-EMMU-53
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 contracts (=kont_epistemic_attn_head_role_ok=,
+=kont_gpu_fused_dynk_coalesce_b512_ok=, =kont_apple_gdn_4sg_delta_ok=) MUST enforce:
+- Intra-layer head-role split (=retrieval_head_mask=): Local Induction Heads
+  scan strictly =<= sink_blocks + local_blocks= (=O(1)= constant KV bandwidth),
+  while Retrieval Heads execute Anchor-First online softmax (=sink + local=
+  evaluated first) with zero-HBM register epistemic-mass emission (=ATTN-4=).
+- Fail-closed Weaver tenant + 2-bit Seqlock validation BEFORE sink/local pinning
+  at every head role.
+- 4-SG parallel triangular delta solve (=8= cols/SG across all 4 SGs) preserving
+  =cos = 1.0000000, max_abs = 0.000000= on both =O_out= and =S_state=.
+- Single-TG 256-thread fused DynK-ExFold-Coalescer supporting all =1 <= B <= 512=.
+
+**** Scenario: Head-Role Split Accelerates 30-Layer d=256 Attention Losslessly
+- Given real 30-layer Gemma-4-26B-A4B (=30A d=256 8K-ctx + 30F=, =B = 512=).
+- When switching from 16/16 full retrieval heads to 3/16 retrieval + 13/16 local
+  induction heads (=0x0007=) at 100% lossless tokens.
+- Then 30L E2E latency drops from =502.06 ms= (=1,019.8 tok/s=) to =424.05 ms=
+  (=1,207.4 tok/s=, =-78.01 ms=), and combined with OOPP-1 reaches =1,685.5 tok/s=
+  Full 30L E2E (=1,938.7 tok/s= Full-FFN).
+
+** 3. Gate-1 4-Layer Formal Proof & 8/8 Adversarial Red-Team Failure-Mode Evidence
+
+| Verification Layer | Artifact | Bound / Scope | Observed Result |
+|--------------------+----------+---------------+-----------------|
+| SysML v2 (=-strict -validate -calc=) | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-oopp-epistemic-attn.sysml][epistemic-mmu-oopp-epistemic-attn.sysml]] | =KontinuumEmmuOoppEpistemicAttn::Audit()= | =true= (0 errors) |
+| Lean 4 (=-DwarningAsError=true=) | [[file:../../dev/proofs/lean/EmmuOoppEpistemicAttnSafety.lean][EmmuOoppEpistemicAttnSafety.lean]] | 7 theorems (6,144 B SRAM, spine immune, Audit0ULP, fanin, GDN-safe, local head O(1), 4-SG) | =7/7= proved, 0 warnings |
+| Quint Model Checking | [[file:../../dev/proofs/quint/epistemic-mmu-oopp-epistemic-attn/epistemic_mmu_oopp_epistemic_attn.qnt][epistemic_mmu_oopp_epistemic_attn.qnt]] | =100,000= traces x =102= steps, =inv_all= | =[ok] No violation found= |
+| CBMC Exhaustive C11 + 8 Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-oopp-epistemic-attn-c11/harness.c][harness.c]] | =--bounds-check --pointer-check --signed/unsigned-overflow-check= | =0/84= failed, *8/8* KILLED (=rc=10=) |
+
+Red-Team Mutants Verified Killed (=rc=10=):
+1. =MUTANT_1_ALLOW_GDN_DROP= — dropping tokens on non-prunable GDN boundary rejected.
+2. =MUTANT_2_ALLOW_BELOW_25PCT= — violating 2500 bps retention floor rejected.
+3. =MUTANT_3_ALLOW_DROP_SINK= — dropping a pinned sink token rejected.
+4. =MUTANT_4_ALLOW_FOLD_PROTECTED= — folding a Protected Spine =N= token rejected.
+5. =MUTANT_5_ALLOW_AUDIT_FOLD= — folding under =tau_fold = 0= Audit0ULP rejected.
+6. =MUTANT_6_ALLOW_FANIN_OVERFLOW= — exceeding =max_fold_fanin= rejected.
+7. =MUTANT_7_ALLOW_OOB_HEAD_MASK= — out-of-range retrieval head mask bit rejected.
+8. =MUTANT_8_ALLOW_BATCH_GT_512= — exceeding =B <= 512= coalescer bound rejected.
+
+** 4. Live Apple M2 Pro (32 GiB) Real-Weight Empirical Qualification
+
+All runs execute inside ONE Metal 3 Command Buffer (=0= host syncs) on official
+real model weights with 100%-real model router projections:
+
+*** 1. Real 40-Layer Qwen4-35B-A3B (=29.84 GiB=, =cos = 1.0000000=)
+
+| Entropy Regime & Mode | =B= | DynK =tau= | =avg_k= | =uniq/L= | GPU Latency | Throughput |
+|-----------------------+-----+------------+---------+----------+-------------+------------|
+| Regime 1 (Domain Wave): Lossless 100% FFN | 512 | 6500 bps | 4.56 | 26.3 | =243.71 ms= | =2,100.9 tok/s= |
+| Regime 1 (Domain Wave): OOPP Gentle FFN | 512 | 6500 bps | 4.52 | 24.6 | =197.07 ms= | =2,598.1 tok/s= |
+| Regime 1 (Domain Wave): OOPP Gentle E2E (=10A+30G+40F=) | 512 | 6500 bps | 4.52 | 24.4 | =211.52 ms= | =2,420.5 tok/s= |
+| Regime 1 (Domain Wave): OOPP Aggr E2E Exact =K=8= | 512 | 10000 bps | 8.00 | 20.0 | =249.60 ms= | *=2,051.3 tok/s=* |
+| Regime 1 (Domain Wave): OOPP Aggr E2E (=10A+30G+40F=) | 512 | 6500 bps | 4.49 | 23.5 | =189.22 ms= | *=2,705.8 tok/s=* |
+| Regime 1 (Domain Wave): OOPP Aggr Full-FFN | 512 | 6500 bps | 4.49 | 23.4 | =158.68 ms= | *=3,226.7 tok/s=* |
+| Regime 2 (Multi-Doc 51% Active): Lossless 100% FFN | 512 | 6500 bps | 4.58 | 123.2 | =362.89 ms= | =1,410.9 tok/s= |
+| Regime 2 (Multi-Doc 51% Active): OOPP Aggr Full-FFN | 512 | 6500 bps | 4.51 | 105.5 | =236.11 ms= | *=2,168.5 tok/s=* |
+| Regime 2 (Multi-Doc 51% Active): OOPP Aggr E2E | 512 | 6500 bps | 4.51 | 105.6 | =259.77 ms= | *=1,971.0 tok/s=* |
+| Regime 3 (Worst-Case Random 74% Active): Audit0ULP | 256 | 6500 bps | 4.56 | 188.8 | =294.62 ms= | =868.9 tok/s= |
+| Regime 3 (Worst-Case Random): OOPP-3 GPU =ExFold= (Spine Immune) | 256 | 6500 bps | 4.46 | 119.7 | =226.88 ms= | *=1,128.4 tok/s=* (+29.9%) |
+
+*** 2. Real 30-Layer Gemma-4-26B-A4B (=13.45 GiB=, =30A d=256 8K-ctx + 30F=)
+
+| Mode (=B = 512=, =tau = 6500 bps=) | =avg_k= | =uniq/L= | GPU Latency | Throughput |
+|------------------------------------+---------+----------+-------------+------------|
+| Lossless 100% E2E (16/16 Retrieval) | 4.70 | 11.0 | =502.06 ms= | =1,019.8 tok/s= |
+| Lossless 100% E2E (=ATTN-3= 3/16 Retrieval + 13/16 Local) | 4.70 | 11.0 | =424.05 ms= | *=1,207.4 tok/s=* (-78.0 ms) |
+| OOPP Gentle E2E (=ATTN-3= HR3) | 4.66 | 10.7 | =343.37 ms= | *=1,491.1 tok/s=* |
+| OOPP Aggr E2E (=ATTN-3= HR3, =30A+30F=) | 4.64 | 10.4 | =303.77 ms= | *=1,685.5 tok/s=* (+65.3%) |
+| OOPP Aggr Full-FFN (30L) | 4.64 | 10.4 | =264.09 ms= | *=1,938.7 tok/s=* |
+
+** 5. Implementation Traceability Matrix
+
+| Requirement | Independent Plane-2 Modules | Platform-Neutral C11 | Apple Silicon Platform & Metal 3 | Formal Proofs |
+|-------------+-----------------------------+----------------------+----------------------------------+---------------|
+| =REQ-EMMU-52= | [[file:../../runtime/oopp-prefill/interface.ss][runtime/oopp-prefill/]] | [[file:../../csrc/include/kont_emmu_oopp_pyramid.h][kont_emmu_oopp_pyramid.h]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_oopp_pyramid.h][metal_vpt_msl_oopp_pyramid.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML, Lean 4 (7/7), Quint (100k x 102), CBMC (M1..M6) |
+| =REQ-EMMU-53= | [[file:../../runtime/epistemic-attention/interface.ss][runtime/epistemic-attention/]] | [[file:../../csrc/include/kont_emmu_oopp_pyramid.h][kont_emmu_oopp_pyramid.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_oopp_pyramid.h][metal_vpt_msl_oopp_pyramid.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_fused_ws16.h][metal_vpt_msl_gdn_fused_ws16.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML, Lean 4 (7/7), Quint (100k x 102), CBMC (M7..M8) |

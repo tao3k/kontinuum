@@ -54,6 +54,12 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_ffn_layers;
     id<MTLBuffer>                buf_ffn_logits;
     id<MTLBuffer>                buf_gdn_gram;
+    id<MTLBuffer>                buf_oopp_epistemic;
+    id<MTLBuffer>                buf_oopp_spine_bits;
+    id<MTLBuffer>                buf_oopp_orig_a;
+    id<MTLBuffer>                buf_oopp_orig_b;
+    id<MTLBuffer>                buf_oopp_kept_idx;
+    id<MTLBuffer>                buf_oopp_exfold;
     size_t                       out_bk_cap;
     size_t                       ffn_xnorm_cap;
     size_t                       ffn_xnorm_h_cap;
@@ -62,6 +68,7 @@ struct kont_metal_vpt_moe_ctx {
     size_t                       ffn_sh_gate_cap;
     size_t                       ffn_logits_cap;
     size_t                       gdn_gram_cap;
+    size_t                       oopp_exfold_cap;
     id<MTLComputePipelineState>  pso_gpu_coalesce;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucketed;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucket6;
@@ -72,10 +79,14 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_topk_logits;
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
+    id<MTLComputePipelineState>  pso_router_dynk_exfold_b512;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;
     id<MTLComputePipelineState>  pso_super32_flash_attn_amx;
+    id<MTLComputePipelineState>  pso_super32_epistemic_attn_amx;
+    id<MTLComputePipelineState>  pso_oopp_pyramid_select;
+    id<MTLComputePipelineState>  pso_oopp_pyramid_gather;
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_gdn_decode_t1;
     id<MTLComputePipelineState>  pso_gdn_wy_gram;

@@ -3,14 +3,17 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Plane-2 Standalone Epistemic Attention Runtime Module (`ADR-0097`,
-;;; `runtime/epistemic-attention/objects.ss`, `REQ-EMMU-46`, `REQ-EMMU-48`):
-;;;   - Strictly separated from `runtime/prefill-oopp/` (OOPP chunking/scheduling).
+;;; `runtime/epistemic-attention/objects.ss`, `REQ-EMMU-46`, `REQ-EMMU-48`, `REQ-EMMU-53`):
+;;;   - Strictly separated from `runtime/oopp-prefill/` (OOPP chunking/scheduling).
 ;;;   - Owns open-world `N >= 1` composable sequence-mixing mechanism policies:
-;;;       * `Super32SparseAttention.` (Plane-A outward-rounded FP16 [K_min, K_max],
-;;;         Weaver tenant + 2-bit Seqlock fail-closed BEFORE sink/local pinning,
-;;;         Decode vs Br=32 AMX FlashAttention-2 mode selection, JTMS mass hook).
-;;;       * `ChunkedWyGdnRecurrence.` (`ADR-0094` Chunked-WY Gated DeltaNet
-;;;         linear recurrence contracts & read-only speculative immutability).
+;;;       * `Super32SparseAttention.` & `AnchorFirstSuper32Attention.` (`ATTN-1`, `ATTN-4`):
+;;;         Anchor-First online softmax (`sink + local` first), outward-rounded FP16
+;;;         `[K_min, K_max]`, Weaver tenant + 2-bit Seqlock fail-closed BEFORE pinning,
+;;;         Decode vs Br=32 AMX FlashAttention-2, and zero-HBM register epistemic-mass epilogue.
+;;;       * `HeadRoleSplitPolicy.` (`ATTN-3`): intra-layer retrieval vs local-induction
+;;;         head physical split (`~15%` full Super32 pool vs `~85%` constant `O(sink+local)`).
+;;;       * `ChunkedWyGdnRecurrence.` & `SpectralChunkedGdnRecurrence.` (`ADR-0094`, `OOPP-5`):
+;;;         4-SG parallel delta solve, spectral decay horizon, and multi-stream batched GDN.
 ;;;   - Pure Plane-2 Gerbil-POO (ZERO direct native FFI imports; Plane-3
 ;;;     actuators bind exclusively via `EpistemicAttentionActuatorPort.`).
 
@@ -23,15 +26,25 @@
         +epistemic-attn-max-blocks+
         +epistemic-attn-max-heads+
         (struct-out epistemic-attn-dispatch-spec)
+        (struct-out head-role-split-plan)
+        (struct-out epistemic-epilogue-summary)
         EpistemicAttnDispatchSpecType
         SequenceMixingLayerContract
         SequenceMixingLayer.
         Super32SparseAttention.
+        AnchorFirstSuper32Attention.
+        HeadRoleSplitPolicy.
+        EpistemicEpilogueChannel.
         ChunkedWyGdnRecurrence.
+        SpectralChunkedGdnRecurrence.
         EpistemicAttentionActuatorPort.
         EpistemicAttentionBoundaryContract.
         make-super32-attention-spec
         make-chunked-gdn-spec
+        make-batched-gdn-spec
+        plan-head-role-split
+        evaluate-epistemic-epilogue
+        compute-spectral-replay-horizon
         make-super32-attention-stage
         make-chunked-gdn-stage)
 
@@ -52,6 +65,33 @@
    (emit-jtms-mass? : :boolean)
    (host-syncs     : :fixnum))
   id: tao3k/kontinuum#epistemic-attn-dispatch-spec
+  transparent: #t
+  final: #t)
+
+;;; Typed final descriptor for ATTN-3 Intra-Layer Head-Role Physical Split.
+(defstruct head-role-split-plan
+  ((n-q-heads            : :fixnum)
+   (n-kv-heads           : :fixnum)
+   (n-blocks             : :fixnum)
+   (sink-blocks          : :fixnum)
+   (local-blocks         : :fixnum)
+   (retrieval-head-mask  : :integer)
+   (retrieval-head-count : :fixnum)
+   (local-head-count     : :fixnum)
+   (anchor-first?        : :boolean)
+   (emit-epistemic-mass? : :boolean)
+   (kv-bandwidth-bps     : :fixnum))
+  id: tao3k/kontinuum#head-role-split-plan
+  transparent: #t
+  final: #t)
+
+;;; Typed summary emitted by ATTN-4 Zero-HBM Register Epistemic Epilogue -> Plane-B / OOPP-1.
+(defstruct epistemic-epilogue-summary
+  ((token-count          : :fixnum)
+   (sink-mass-bps        : :fixnum)
+   (sink-collapse-trap?  : :boolean)
+   (jtms-active-count    : :fixnum))
+  id: tao3k/kontinuum#epistemic-epilogue-summary
   transparent: #t
   final: #t)
 
@@ -222,3 +262,137 @@
       .build-spec!:
         (lambda (n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
           (make-chunked-gdn-spec n-heads chunk-tokens commit-len d-k d-v read-only-eval?))))
+
+;;; =========================================================================
+;;; 3. Deep ADR-0097 Extensions: ATTN-1 Anchor-First, ATTN-3 Head-Role Split,
+;;;    ATTN-4 Zero-HBM Epistemic Epilogue & OOPP-5 Spectral Batched GDN (`REQ-EMMU-53`)
+;;; =========================================================================
+
+(.def (AnchorFirstSuper32Attention. @ Super32SparseAttention.)
+  kind: 'anchor-first-super32-attn
+  anchor-first?: #t
+  theta-ulp: 18.0
+  emit-epistemic-mass?: #t
+  .short-circuit-safe?:
+    (lambda (s-upper m-running)
+      (< (+ s-upper theta-ulp) m-running)))
+
+(.def HeadRoleSplitPolicy.
+  default-sink-blocks: 2
+  default-local-blocks: 2
+  .valid-mask?:
+    (lambda (n-q-heads retrieval-mask)
+      (and (> n-q-heads 0) (<= n-q-heads +epistemic-attn-max-heads+)
+           (>= retrieval-mask 0)
+           (or (= n-q-heads 64)
+               (= (arithmetic-shift retrieval-mask (- n-q-heads)) 0))))
+  .popcount-mask:
+    (lambda (n-q-heads retrieval-mask)
+      (let lp ((i 0) (acc 0))
+        (if (>= i n-q-heads)
+          acc
+          (lp (+ i 1)
+              (if (= (bitwise-and (arithmetic-shift retrieval-mask (- i)) 1) 1)
+                (+ acc 1)
+                acc)))))
+  .estimate-kv-bandwidth-bps:
+    (lambda (n-q-heads ret-heads n-blocks sink-blocks local-blocks)
+      (if (or (<= n-q-heads 0) (<= n-blocks 0))
+        10000
+        (let* ((local-heads (- n-q-heads ret-heads))
+               (local-span (min n-blocks (+ sink-blocks local-blocks)))
+               (full-work (* n-q-heads n-blocks))
+               (eff-work (+ (* ret-heads n-blocks) (* local-heads local-span))))
+          (quotient (* eff-work 10000) full-work)))))
+
+(def (plan-head-role-split (n-q-heads : :fixnum)
+                                (n-kv-heads : :fixnum)
+                                (n-blocks : :fixnum)
+                                (sink-blocks : :fixnum)
+                                (local-blocks : :fixnum)
+                                (retrieval-head-mask : :integer)
+                                (anchor-first? : :boolean := #t)
+                                (emit-epistemic-mass? : :boolean := #t))
+  => head-role-split-plan
+  (unless (and (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
+               (= (modulo n-q-heads n-kv-heads) 0)
+               (> n-blocks 0) (<= n-blocks +epistemic-attn-max-blocks+)
+               (>= sink-blocks 0) (<= sink-blocks n-blocks)
+               (>= local-blocks 0) (<= local-blocks n-blocks)
+               (.call HeadRoleSplitPolicy. .valid-mask? n-q-heads retrieval-head-mask))
+    (error "Invalid HeadRoleSplitPolicy plan bounds" n-q-heads n-blocks retrieval-head-mask))
+  (let* ((ret-cnt (.call HeadRoleSplitPolicy. .popcount-mask n-q-heads retrieval-head-mask))
+         (loc-cnt (- n-q-heads ret-cnt))
+         (bw-bps (.call HeadRoleSplitPolicy. .estimate-kv-bandwidth-bps
+                        n-q-heads ret-cnt n-blocks sink-blocks local-blocks)))
+    (make-head-role-split-plan n-q-heads n-kv-heads n-blocks sink-blocks local-blocks
+                               retrieval-head-mask ret-cnt loc-cnt
+                               anchor-first? emit-epistemic-mass? bw-bps)))
+
+(.def EpistemicEpilogueChannel.
+  sink-collapse-threshold-bps: 8500
+  jtms-min-support-bps: 50
+  .sink-collapsed?:
+    (lambda (sink-mass-bps)
+      (> sink-mass-bps sink-collapse-threshold-bps))
+  .jtms-supported?:
+    (lambda (mass-bps)
+      (>= mass-bps jtms-min-support-bps)))
+
+(def (evaluate-epistemic-epilogue (token-mass-bps-list : :list)
+                                  (sink-mass-bps : :fixnum))
+  => epistemic-epilogue-summary
+  (let ((cnt (length token-mass-bps-list))
+        (active (let lp ((xs token-mass-bps-list) (acc 0))
+                  (if (null? xs)
+                    acc
+                    (lp (cdr xs)
+                        (if (.call EpistemicEpilogueChannel. .jtms-supported? (car xs))
+                          (+ acc 1)
+                          acc))))))
+    (make-epistemic-epilogue-summary
+      cnt sink-mass-bps
+      (.call EpistemicEpilogueChannel. .sink-collapsed? sink-mass-bps)
+      active)))
+
+(.def (SpectralChunkedGdnRecurrence. @ ChunkedWyGdnRecurrence.)
+  kind: 'spectral-chunked-wy-gdn
+  delta-parallel-sgs: 4
+  max-streams: 16
+  max-batched-heads: 512
+  theta-ulp-log-decay: 18.0
+  .batched-plan-ok?:
+    (lambda (n-streams n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
+      (and (> n-streams 0) (<= n-streams max-streams)
+           (<= (* n-streams n-heads) max-batched-heads)
+           (.call ChunkedWyGdnRecurrence. .plan-ok?
+                  n-heads chunk-tokens commit-len d-k d-v read-only-eval?))))
+
+(def (make-batched-gdn-spec (n-streams : :fixnum)
+                            (n-heads : :fixnum)
+                            (chunk-tokens : :fixnum)
+                            (commit-len : :fixnum)
+                            (d-k : :fixnum)
+                            (d-v : :fixnum)
+                            (read-only-eval? : :boolean))
+  => epistemic-attn-dispatch-spec
+  (unless (.call SpectralChunkedGdnRecurrence. .batched-plan-ok?
+                 n-streams n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
+    (error "Invalid SpectralChunkedGdnRecurrence batched plan"))
+  (let* ((tot (* n-streams n-heads))
+         (spec (make-epistemic-attn-dispatch-spec
+                 'chunked-wy-gdn chunk-tokens tot tot d-k
+                 0 1 'chunked-wy-gpu #f 0)))
+    (.call EpistemicAttentionBoundaryContract. .validate-spec! spec)
+    spec))
+
+;;; OOPP-5 minimal zero-loss backward replay chunk count for a head given
+;;; positive per-chunk `|G_j^(h)|` decay magnitudes (newest chunk first).
+(def (compute-spectral-replay-horizon (abs-log-decays : :list)
+                                      (theta-ulp : :flonum := 18.0))
+  => :fixnum
+  (let lp ((xs abs-log-decays) (acc 0.0) (k 0))
+    (cond
+     ((>= acc theta-ulp) k)
+     ((null? xs) k)
+     (else (lp (cdr xs) (+ acc (car xs)) (+ k 1))))))

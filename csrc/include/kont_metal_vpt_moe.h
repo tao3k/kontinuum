@@ -446,6 +446,58 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
                                                   uint64_t gpu_dispatch_epoch,
                                                   double *out_gpu_ms);
 
+/* OOPP-1/3 Pyramidal Prefill & GPU ExFold Descriptor (`ADR-0097`, `REQ-EMMU-52`):
+ *   - `layer_tokens[l]`: monotonic per-layer active token counts (`>= 25%` floor,
+ *     never drops on non-prunable GDN boundaries).
+ *   - `protected_spine_bits[16]`: 512-bit Protected Spine `N` immunity bitset.
+ *   - `exfold_table_all_layers`: optional `[layer_count * n_experts]` 8-byte entries
+ *     (`tau_fold_bps == 0` -> strict zero-fold Audit0ULP mode). */
+typedef struct {
+    uint32_t sink_tokens;
+    uint32_t local_tail_tokens;
+    uint32_t spine_pinned_count;
+    uint32_t tau_fold_bps;
+    uint32_t max_fold_fanin;
+    uint64_t pyramidal_prunable_mask;
+    uint32_t protected_spine_bits[16];
+    uint32_t layer_tokens[64];
+    const void *exfold_table_all_layers;
+} kont_metal_oopp_pyramid_desc_t;
+
+int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
+                                              void *mtl_command_queue_opaque,
+                                              uint32_t layer_start,
+                                              uint32_t layer_count,
+                                              uint64_t attn_layer_mask,
+                                              const kont_metal_super32_attn_desc_t *attn_desc,
+                                              uint64_t retrieval_head_mask,
+                                              float theta_ulp,
+                                              uint32_t epistemic_flags,
+                                              uint64_t gdn_layer_mask,
+                                              const kont_metal_gdn_wy_desc_t *gdn_desc,
+                                              const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                              uint32_t batch_tokens,
+                                              uint32_t top_k,
+                                              uint32_t k_min,
+                                              uint32_t mass_threshold_bps,
+                                              uint32_t hidden_dim,
+                                              uint32_t sparse_ffn_dim,
+                                              uint32_t shared_ffn_dim,
+                                              uint32_t shared_dtype_code,
+                                              uint32_t act_kind,
+                                              uint32_t add_residual,
+                                              uint64_t strata_mask,
+                                              uint32_t hint_gu_dtype,
+                                              uint32_t hint_dn_dtype,
+                                              const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                              void *buf_x_ping_opaque,
+                                              void *buf_y_pong_opaque,
+                                              void *buf_ids_all_layers_opaque,
+                                              void *buf_wts_all_layers_opaque,
+                                              void *buf_mid_opaque,
+                                              uint64_t gpu_dispatch_epoch,
+                                              double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -19,24 +19,45 @@
         (only-in "../epistemic-attention/objects.ss"
                  SequenceMixingLayerContract
                  Super32SparseAttention.
-                 ChunkedWyGdnRecurrence.))
+                 ChunkedWyGdnRecurrence.)
+        (only-in "../residency/moe-exfold-tripath.ss"
+                 ProtectedSpineMaskProto.
+                 make-protected-spine-mask
+                 ExFoldTableProto.
+                 make-exfold-table
+                 classify-single-moe-route))
 
 (export +oopp-prefill-contract-version+
         +oopp-prefill-max-layers+
         +oopp-prefill-default-chunk-tokens+
         (struct-out oopp-chunk-plan)
         (struct-out oopp-hybrid-schedule)
+        (struct-out oopp-pyramid-plan)
+        (struct-out oopp-exfold-policy)
+        (struct-out oopp-stream-lease)
         OoppChunkPlanType
         OoppHybridScheduleType
         OoppPrefillSchedulerContract
         OoppPrefillBoundaryContract.
         OoppPrefillScheduler.
+        OoppPyramidCurve.
+        OoppExFoldGpuPolicy.
+        OoppPriorityWaveQueue.
+        ProtectedSpineMaskProto.
+        make-protected-spine-mask
+        ExFoldTableProto.
+        make-exfold-table
         make-oopp-prefill-scheduler
         oopp-register-layer-kind
         oopp-layer-kind-count
         plan-oopp-chunk
         slice-prompt-into-oopp-chunks
         plan-oopp-hybrid-schedule
+        plan-oopp-pyramid-curve
+        oopp-effective-compute-ratio-bps
+        plan-oopp-exfold-policy
+        sort-oopp-waves-out-of-order
+        settle-oopp-stream-lease
         verify-oopp-prefill-plan!)
 
 (def +oopp-prefill-contract-version+     1)
@@ -67,6 +88,40 @@
    (fp16-xnorm-direct? : :boolean)
    (host-syncs         : :fixnum))
   id: tao3k/kontinuum#oopp-hybrid-schedule
+  transparent: #t
+  final: #t)
+
+;;; OOPP-1 AST-Protected Multi-Stage Pyramidal Depth Plan (`REQ-EMMU-52`, `ADR-0097`).
+(defstruct oopp-pyramid-plan
+  ((layer-count             : :fixnum)
+   (batch-init              : :fixnum)
+   (sink-tokens             : :fixnum)
+   (local-tail-tokens       : :fixnum)
+   (spine-pinned-count      : :fixnum)
+   (pyramidal-prunable-mask : :integer)
+   (layer-tokens            : :list)
+   (effective-compute-bps   : :fixnum))
+  id: tao3k/kontinuum#oopp-pyramid-plan
+  transparent: #t
+  final: #t)
+
+;;; OOPP-3 GPU Loss-Gated ExFold Policy (`REQ-EMMU-52`, `ADR-0097`).
+(defstruct oopp-exfold-policy
+  ((tau-fold-bps            : :fixnum)
+   (max-fold-fanin          : :fixnum)
+   (audit-zero-ulp?         : :boolean)
+   (protected-spine-immune? : :boolean))
+  id: tao3k/kontinuum#oopp-exfold-policy
+  transparent: #t
+  final: #t)
+
+;;; OOPP-4 Bounded Speculative Streaming Prefill Lease (`weaver` cancellation).
+(defstruct oopp-stream-lease
+  ((lease-quota-slices : :fixnum)
+   (executed-slices    : :fixnum)
+   (billed-slices      : :fixnum)
+   (cancelled?         : :boolean))
+  id: tao3k/kontinuum#oopp-stream-lease
   transparent: #t
   final: #t)
 
@@ -222,4 +277,144 @@
     (.call OoppPrefillBoundaryContract. .validate-chunk-plan! plan-or-sched))
    ((oopp-hybrid-schedule? plan-or-sched)
     (.call OoppPrefillBoundaryContract. .validate-hybrid-schedule! plan-or-sched))
+   ((oopp-pyramid-plan? plan-or-sched)
+    (.call OoppPyramidCurve. .validate-plan! plan-or-sched))
    (else (error "Unknown oopp-prefill plan artifact" plan-or-sched))))
+
+;;; =========================================================================
+;;; 3. Deep ADR-0097 OOPP Pillars: OOPP-1 Pyramidal Curve, OOPP-3 GPU ExFold,
+;;;    and OOPP-4 Out-of-Order Affinity Wave Queue & Bounded Lease (`REQ-EMMU-52`)
+;;; =========================================================================
+
+(.def OoppPyramidCurve.
+  min-retention-bps: 2500
+  max-retention-bps: 10000
+  .stage-bps-at-layer:
+    (lambda (stages layer-idx)
+      ;; `stages` is a list of `(start-layer . retention-bps)` ordered by ascending start-layer.
+      (let lp ((xs stages) (cur 10000))
+        (cond
+         ((null? xs) cur)
+         ((<= (caar xs) layer-idx) (lp (cdr xs) (cdar xs)))
+         (else cur))))
+  .validate-plan!:
+    (lambda (plan)
+      (unless (oopp-pyramid-plan? plan)
+        (error "OoppPyramidCurve.: expected oopp-pyramid-plan"))
+      (using (p plan :- oopp-pyramid-plan)
+        (let ((floor-p (max (+ p.sink-tokens p.local-tail-tokens) p.spine-pinned-count)))
+          (unless (and (> p.layer-count 0) (<= p.layer-count +oopp-prefill-max-layers+)
+                       (> p.batch-init 0) (<= p.batch-init 512)
+                       (<= floor-p p.batch-init)
+                       (= (length p.layer-tokens) p.layer-count)
+                       (= (car p.layer-tokens) p.batch-init))
+            (error "OoppPyramidCurve.: invalid top-level bounds" p))
+          (let lp ((l 0) (prev p.batch-init) (xs p.layer-tokens))
+            (unless (null? xs)
+              (let ((cur (car xs)))
+                (unless (and (> cur 0) (<= cur prev) (>= cur floor-p)
+                             (>= (* cur 10000) (* p.batch-init min-retention-bps))
+                             (or (= cur prev)
+                                 (= (bitwise-and (arithmetic-shift p.pyramidal-prunable-mask (- l)) 1) 1)))
+                  (error "OoppPyramidCurve.: invariant violation at layer" l cur prev))
+                (lp (+ l 1) cur (cdr xs)))))))
+      #t))
+
+(def (oopp-effective-compute-ratio-bps (batch-init : :fixnum) (layer-tokens : :list))
+  => :fixnum
+  (let ((n (length layer-tokens)))
+    (if (or (<= batch-init 0) (= n 0))
+      10000
+      (let ((sum (let lp ((xs layer-tokens) (acc 0))
+                   (if (null? xs) acc (lp (cdr xs) (+ acc (car xs)))))))
+        (quotient (* sum 10000) (* n batch-init))))))
+
+;;; Lowers an open-world depth retention curve into a verified per-layer active-token
+;;; vector while strictly protecting GDN non-prunable boundaries (`pyramidal-prunable-mask`).
+(def (plan-oopp-pyramid-curve (layer-count : :fixnum)
+                              (batch-init : :fixnum)
+                              (sink-tokens : :fixnum)
+                              (local-tail-tokens : :fixnum)
+                              (spine-pinned-count : :fixnum)
+                              (pyramidal-prunable-mask : :integer)
+                              (stages : :list))
+  => oopp-pyramid-plan
+  (let* ((floor-p (max (+ sink-tokens local-tail-tokens) spine-pinned-count))
+         (min-25 (quotient (+ (* batch-init 2500) 9999) 10000))
+         (hard-floor (max floor-p min-25))
+         (toks
+          (let lp ((l 0) (prev batch-init) (acc '()))
+            (if (>= l layer-count)
+              (reverse acc)
+              (let* ((bps (.call OoppPyramidCurve. .stage-bps-at-layer stages l))
+                     (raw (max hard-floor (quotient (* batch-init bps) 10000)))
+                     (prunable? (= (bitwise-and (arithmetic-shift pyramidal-prunable-mask (- l)) 1) 1))
+                     (cur (cond
+                           ((= l 0) batch-init)
+                           ((not prunable?) prev)
+                           (else (min prev raw)))))
+                (lp (+ l 1) cur (cons cur acc))))))
+         (eff-bps (oopp-effective-compute-ratio-bps batch-init toks))
+         (plan (make-oopp-pyramid-plan layer-count batch-init sink-tokens local-tail-tokens
+                                       spine-pinned-count pyramidal-prunable-mask toks eff-bps)))
+    (.call OoppPyramidCurve. .validate-plan! plan)
+    plan))
+
+(.def OoppExFoldGpuPolicy.
+  default-tau-fold-bps: 0
+  default-max-fold-fanin: 4
+  .admit?:
+    (lambda (policy is-protected? src-hot? dst-hot? loss-bps target-fanin)
+      (using (p policy :- oopp-exfold-policy)
+        (and (not is-protected?)
+             (not p.audit-zero-ulp?)
+             (> p.tau-fold-bps 0)
+             (not src-hot?)
+             dst-hot?
+             (< loss-bps p.tau-fold-bps)
+             (> p.max-fold-fanin 0)
+             (< target-fanin p.max-fold-fanin)))))
+
+(def (plan-oopp-exfold-policy (tau-fold-bps : :fixnum := 0)
+                              (max-fold-fanin : :fixnum := 4))
+  => oopp-exfold-policy
+  (unless (and (>= tau-fold-bps 0) (<= tau-fold-bps 10000)
+               (> max-fold-fanin 0) (<= max-fold-fanin 32))
+    (error "Invalid OoppExFoldGpuPolicy bounds" tau-fold-bps max-fold-fanin))
+  (make-oopp-exfold-policy tau-fold-bps max-fold-fanin (= tau-fold-bps 0) #t))
+
+(.def OoppPriorityWaveQueue.
+  .chunk-before?:
+    (lambda (a b)
+      (using ((pa a :- oopp-chunk-plan)
+              (pb b :- oopp-chunk-plan))
+        (or (> pa.arrival-priority pb.arrival-priority)
+            (and (= pa.arrival-priority pb.arrival-priority)
+                 (< pa.prompt-offset pb.prompt-offset))))))
+
+;;; Deterministic out-of-order insertion sort by `(arrival-priority DESC, prompt-offset ASC)`.
+(def (sort-oopp-waves-out-of-order (chunks : :list))
+  => :list
+  (let insert-all ((xs chunks) (sorted '()))
+    (if (null? xs)
+      sorted
+      (let ((item (car xs)))
+        (insert-all
+          (cdr xs)
+          (let ins ((ys sorted) (acc '()))
+            (cond
+             ((null? ys) (reverse (cons item acc)))
+             ((.call OoppPriorityWaveQueue. .chunk-before? item (car ys))
+              (append (reverse acc) (cons item ys)))
+             (else (ins (cdr ys) (cons (car ys) acc))))))))))
+
+;;; OOPP-4 bounded speculative-stream lease settlement (`billed <= executed <= lease-quota`).
+(def (settle-oopp-stream-lease (lease-quota : :fixnum)
+                               (executed : :fixnum)
+                               (cancelled? : :boolean))
+  => oopp-stream-lease
+  (unless (and (> lease-quota 0) (>= executed 0))
+    (error "Invalid OOPP stream lease bounds" lease-quota executed))
+  (let* ((clamped-exec (min executed lease-quota))
+         (billed clamped-exec))
+    (make-oopp-stream-lease lease-quota clamped-exec billed cancelled?)))

@@ -28,9 +28,21 @@
           plan-oopp-chunk: impl.plan-oopp-chunk
           slice-prompt-into-oopp-chunks: impl.slice-prompt-into-oopp-chunks
           plan-oopp-hybrid-schedule: impl.plan-oopp-hybrid-schedule
+          plan-oopp-pyramid-curve: impl.plan-oopp-pyramid-curve
+          oopp-effective-compute-ratio-bps: impl.oopp-effective-compute-ratio-bps
+          plan-oopp-exfold-policy: impl.plan-oopp-exfold-policy
+          sort-oopp-waves-out-of-order: impl.sort-oopp-waves-out-of-order
+          settle-oopp-stream-lease: impl.settle-oopp-stream-lease
+          make-protected-spine-mask: impl.make-protected-spine-mask
+          make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
           prototypes: (.o boundary-contract: impl.OoppPrefillBoundaryContract.
-                          scheduler: impl.OoppPrefillScheduler.)
+                          scheduler: impl.OoppPrefillScheduler.
+                          pyramid-curve: impl.OoppPyramidCurve.
+                          exfold-gpu-policy: impl.OoppExFoldGpuPolicy.
+                          priority-wave-queue: impl.OoppPriorityWaveQueue.
+                          protected-spine-mask: impl.ProtectedSpineMaskProto.
+                          exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract
                          chunk-plan: impl.OoppChunkPlanType
                          hybrid-schedule: impl.OoppHybridScheduleType)))

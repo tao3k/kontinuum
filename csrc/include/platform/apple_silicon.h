@@ -453,6 +453,27 @@ static inline int kont_apple_reclaim_cold_pages(void *addr, size_t byte_len) {
 }
 #endif /* defined(__APPLE__) && !defined(__CPROVER__) */
 
+/* Apple Silicon OOPP-1 Quarter-Core Pyramidal Compactor & 4-SG GDN Delta Solve (`REQ-EMMU-52..53`):
+ *   - Compactor SRAM: scores[512]*4 + idx[512]*4 + kept[512]*4 = 6,144 B <= 16,384 B (4 TGs/core!).
+ *   - 4-SG Parallel GDN Delta Solve: 32 cols / 4 SGs = 8 cols/SG (zero cross-column dependency!). */
+#define KONT_APPLE_OOPP_COMPACT_THREADS    256u
+#define KONT_APPLE_GDN_DELTA_PARALLEL_SGS  4u
+
+static inline uint32_t kont_apple_oopp_compact_sram_bytes(void) {
+    return (512u * 4u) + (512u * 4u) + (512u * 4u); /* 6,144 B <= 16,384 B */
+}
+
+static inline int kont_apple_oopp_compact_ok(uint32_t batch_max, uint32_t tg_threads) {
+    if (batch_max == 0u || batch_max > 512u) return 0;
+    if (tg_threads != KONT_APPLE_OOPP_COMPACT_THREADS) return 0;
+    return (kont_apple_oopp_compact_sram_bytes() <= 16384u) ? 1 : 0;
+}
+
+static inline int kont_apple_gdn_4sg_delta_ok(uint32_t col_strip, uint32_t n_sgs) {
+    if (col_strip != 32u || n_sgs != KONT_APPLE_GDN_DELTA_PARALLEL_SGS) return 0;
+    return ((col_strip % n_sgs) == 0u) ? 1 : 0;
+}
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */
