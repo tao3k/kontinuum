@@ -40,7 +40,11 @@
   timeline-save-disk!
   timeline-load-disk!
   timeline-session-count
-  timeline-list-summary)
+  timeline-list-summary
+  timeline-entry-seal-valid?
+  timeline-entry-proof-cert
+  timeline-dag-snapshot
+  timeline-set-branch-entries!)
 
 (def (idwr-session-rewind-admitted? sessions-n turns-before target-turn seal-ok
                                     cursor-match cross-branch-ok max-ab coord-gpu nan)
@@ -583,6 +587,36 @@
                      (hash-keys tbl))))
       (mutex-unlock! mtx)
       rows)))
+
+(def (timeline-entry-seal-valid? entry)
+  (%valid-entry-alist? entry))
+
+(def (timeline-entry-proof-cert entry)
+  (%entry-proof-cert entry))
+
+(def (timeline-dag-snapshot store session-id)
+  (let ((mtx (.@ store mtx))
+        (tbl (.@ store timelines-tbl)))
+    (mutex-lock! mtx)
+    (let ((d (hash-get tbl session-id)))
+      (mutex-unlock! mtx)
+      d)))
+
+(def (timeline-set-branch-entries! store session-id bname new-entries)
+  (let ((mtx (.@ store mtx))
+        (tbl (.@ store timelines-tbl)))
+    (mutex-lock! mtx)
+    (let* ((dag  (hash-get tbl session-id))
+           (brec (and dag (%dag-get-branch dag bname)))
+           (ok?  (and brec (pair? new-entries) (andmap %valid-entry-alist? new-entries))))
+      (when ok?
+        (let* ((new-rec (%make-branch-rec (cdr (assq 'parent brec))
+                                          (cdr (assq 'fork-turn brec))
+                                          new-entries))
+               (new-dag (%dag-put-branch dag bname new-rec (%dag-active-branch dag))))
+          (hash-put! tbl session-id new-dag)))
+      (mutex-unlock! mtx)
+      ok?)))
 
 (def (%fnv1a-string-seal s)
   (let ((n (string-length s)))

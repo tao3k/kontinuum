@@ -413,6 +413,37 @@ static inline int32_t kont_idwr_proof_carrying_dag_cut_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_proof_merkle_dag_rollback_admitted(
+    uint32_t scc_acyclic,
+    uint32_t merkle_audit_valid,
+    uint32_t verified_cuts_in_chain,
+    uint32_t proof_cache_hits,
+    uint32_t dirty_cone_dropped,
+    uint32_t rollback_cert_preserved,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_PMERKLE_SKIP_SCC_MERKLE
+    (void)scc_acyclic; (void)merkle_audit_valid;
+#else
+    if (scc_acyclic != 1u || merkle_audit_valid != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PMERKLE_SKIP_CACHE_HIT
+    (void)verified_cuts_in_chain; (void)proof_cache_hits;
+#else
+    if (verified_cuts_in_chain < 2u || verified_cuts_in_chain > 256u ||
+        proof_cache_hits < 1u || proof_cache_hits > 256u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PMERKLE_SKIP_DIRTY_ROLLBACK
+    (void)dirty_cone_dropped; (void)rollback_cert_preserved;
+#else
+    if (dirty_cone_dropped < 1u || dirty_cone_dropped > 256u ||
+        rollback_cert_preserved != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

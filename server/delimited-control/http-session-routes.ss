@@ -17,6 +17,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
@@ -29,6 +30,8 @@
   handle-http-session-merge!
   handle-http-session-auto-merge!
   handle-http-session-verified-merge!
+  handle-http-session-audit!
+  handle-http-session-rollback-verified!
   handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
@@ -313,6 +316,8 @@
              (prefix   (http-json-string req "branch_prefix" "ver"))
              (policy   (http-json-string req "verifier_policy" "require_cold_ple"))
              (stream?  (eq? (hash-get req "stream") #t))
+             (bypass?  (eq? (hash-get req "bypass_cache") #t))
+             (pcache   (.@ gw proof-cache))
              (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8)))))
         (if (not (formal-oracle-policy-allowed? policy))
           (http-send-json! conn "400 Bad Request"
@@ -321,11 +326,14 @@
                   ("error" "disallowed_verifier_policy")))
           (let ((vfn (cond
                       ((string=? policy "formal_dual_oracle")
-                       (make-formal-dual-oracle-verifier max-toks))
+                       (wrap-verifier-with-proof-cache
+                         pcache policy max-toks (make-formal-dual-oracle-verifier max-toks) bypass?))
                       ((string=? policy "formal_cbmc_oracle")
-                       (make-formal-cbmc-oracle-verifier max-toks))
+                       (wrap-verifier-with-proof-cache
+                         pcache policy max-toks (make-formal-cbmc-oracle-verifier max-toks) bypass?))
                       ((string=? policy "formal_sysml_oracle")
-                       (make-formal-sysml-oracle-verifier max-toks))
+                       (wrap-verifier-with-proof-cache
+                         pcache policy max-toks (make-formal-sysml-oracle-verifier max-toks) bypass?))
                       ((string=? policy "strict_fail_all")
                        (lambda (_b _s _m _r) #f))
                       ((string=? policy "require_min_tokens")
@@ -345,6 +353,8 @@
                     ("subprocess_oracles_run" (cdr (assq 'subprocess-oracles-run res)))
                     ("sysml_subprocs_run" (cdr (assq 'sysml-subprocs-run res)))
                     ("cbmc_subprocs_run" (cdr (assq 'cbmc-subprocs-run res)))
+                    ("proof_cache_hits" (cdr (assq 'proof-cache-hits res)))
+                    ("proof_cache_misses" (cdr (assq 'proof-cache-misses res)))
                     ("oracle_exit_zero_passed" (cdr (assq 'oracle-exit0-passed res)))
                     ("candidates_verified" (cdr (assq 'candidates-verified res)))
                     ("failed_pruned" (cdr (assq 'failed-pruned res)))
@@ -390,6 +400,7 @@
                                            ("oracle_bin" (cdr (assq 'oracle-bin ev)))
                                            ("sysml_subprocs" (cdr (assq 'sysml-subprocs ev)))
                                            ("cbmc_subprocs" (cdr (assq 'cbmc-subprocs ev)))
+                                           ("cache_hit" (cdr (assq 'cache-hit ev)))
                                            ("parked_active_big" (cdr (assq 'parked-active-big ev)))
                                            ("parked_reclaimed_mb" (cdr (assq 'parked-reclaimed-mb ev))))))
                                   ((eq? kind 'branch-verified)
@@ -401,6 +412,7 @@
                                            ("oracle_bin" (cdr (assq 'oracle-bin ev)))
                                            ("sysml_subprocs" (cdr (assq 'sysml-subprocs ev)))
                                            ("cbmc_subprocs" (cdr (assq 'cbmc-subprocs ev)))
+                                           ("cache_hit" (cdr (assq 'cache-hit ev)))
                                            ("parked_active_big" (cdr (assq 'parked-active-big ev)))
                                            ("parked_reclaimed_mb" (cdr (assq 'parked-reclaimed-mb ev)))))))))))
                     (if (not res)
@@ -547,4 +559,88 @@
               ("latest_cursor" (cdr (assq 'latest-cursor res)))
               ("latest_proof_cert" (cdr (assq 'latest-proof-cert res)))
               ("envelope_seal" (cdr (assq 'envelope-seal res)))
+              ("coord_gpu_mb" 0))))))
+
+(def (%extract-session-id-from-req req-line body)
+  (let* ((req   (http-parse-json body))
+         (sid-b (http-json-string req "session_id" "")))
+    (if (> (string-length sid-b) 0)
+      sid-b
+      (let* ((pat "session_id=")
+             (rn  (string-length req-line))
+             (pn  (string-length pat)))
+        (let lp ((i 0))
+          (cond
+           ((> (+ i pn) rn) "default")
+           ((string=? (substring req-line i (+ i pn)) pat)
+            (let scan ((j (+ i pn)))
+              (if (or (>= j rn)
+                      (char=? (string-ref req-line j) #\space)
+                      (char=? (string-ref req-line j) #\&))
+                (substring req-line (+ i pn) j)
+                (scan (+ j 1)))))
+           (else (lp (+ i 1)))))))))
+
+(def (handle-http-session-audit! gw conn req-line body)
+  (let* ((sid   (%extract-session-id-from-req req-line body))
+         (aud   (timeline-merkle-audit (.@ gw timeline-store) sid))
+         (cstat (proof-cache-stats (.@ gw proof-cache))))
+    (if (not aud)
+      (http-send-json! conn "404 Not Found"
+        (hash ("error" "session_not_found")))
+      (let ((ledger-json
+              (map (lambda (row)
+                     (hash ("turn_idx" (cdr (assq 'turn-idx row)))
+                           ("model_id" (cdr (assq 'model-id row)))
+                           ("seal" (cdr (assq 'seal row)))
+                           ("proof_cert" (cdr (assq 'proof-cert row)))
+                           ("merkle_digest" (cdr (assq 'merkle-digest row)))
+                           ("verified" (cdr (assq 'verified row)))))
+                   (cdr (assq 'turn-ledger aud)))))
+        (http-send-json! conn "200 OK"
+          (hash ("session_id" (cdr (assq 'session-id aud)))
+                ("active_branch" (cdr (assq 'active-branch aud)))
+                ("branch_count" (cdr (assq 'branch-count aud)))
+                ("node_count" (cdr (assq 'node-count aud)))
+                ("edge_count" (cdr (assq 'edge-count aud)))
+                ("scc_count" (cdr (assq 'scc-count aud)))
+                ("scc_acyclic" (cdr (assq 'scc-acyclic aud)))
+                ("acyclic_fast" (cdr (assq 'acyclic-fast aud)))
+                ("all_seals_valid" (cdr (assq 'all-seals-valid aud)))
+                ("chain_valid" (cdr (assq 'chain-valid aud)))
+                ("dag_merkle_root" (cdr (assq 'dag-merkle-root aud)))
+                ("active_head_merkle" (cdr (assq 'active-head-merkle aud)))
+                ("active_turns" (cdr (assq 'active-turns aud)))
+                ("verified_cuts" (cdr (assq 'verified-cuts aud)))
+                ("latest_verified_turn" (cdr (assq 'latest-verified-turn aud)))
+                ("latest_proof_cert" (cdr (assq 'latest-proof-cert aud)))
+                ("proof_cache_hits" (cdr (assq 'hits cstat)))
+                ("proof_cache_misses" (cdr (assq 'misses cstat)))
+                ("proof_cache_entries" (cdr (assq 'entries cstat)))
+                ("turn_ledger" ledger-json)
+                ("coord_gpu_mb" 0)))))))
+
+(def (handle-http-session-rollback-verified! gw conn body)
+  (let* ((req (http-parse-json body))
+         (sid (http-json-string req "session_id" "default"))
+         (res (timeline-rollback-to-verified! (.@ gw timeline-store) sid)))
+    (if (not res)
+      (http-send-json! conn "400 Bad Request"
+        (hash ("rolled_back" #f)
+              ("error" "no_verified_cut_or_nothing_to_rollback")))
+      (http-send-json! conn "200 OK"
+        (hash ("rolled_back" #t)
+              ("session_id" (cdr (assq 'session-id res)))
+              ("active_branch" (cdr (assq 'active-branch res)))
+              ("restored_turn" (cdr (assq 'restored-turn res)))
+              ("restored_cursor" (cdr (assq 'restored-cursor res)))
+              ("restored_proof_cert" (cdr (assq 'restored-proof-cert res)))
+              ("dropped_turns" (cdr (assq 'dropped-turns res)))
+              ("dirty_cone_nodes" (cdr (assq 'dirty-cone-nodes res)))
+              ("dirty_cone_dropped" (cdr (assq 'dirty-cone-dropped res)))
+              ("scc_acyclic" (cdr (assq 'scc-acyclic res)))
+              ("chain_valid" (cdr (assq 'chain-valid res)))
+              ("dag_merkle_root" (cdr (assq 'dag-merkle-root res)))
+              ("active_turns" (cdr (assq 'active-turns res)))
+              ("verified_cuts" (cdr (assq 'verified-cuts res)))
               ("coord_gpu_mb" 0))))))

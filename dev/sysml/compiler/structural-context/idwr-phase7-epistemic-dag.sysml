@@ -391,6 +391,73 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-52'> ProofMerkleDagCacheRollbackRequirement {
+        doc /* Phase 55: std/algorithm/{graph,scc,witness} CSR Tarjan SCC acyclicity
+               proof, transitive Merkle DAG audit, content-addressed formal proof
+               cache hits, and dirty-cone verified-cut rollback under active_big<=1. */
+    }
+
+    part def ProofMerkleDagRollbackContract {
+        attribute sccAcyclic : Integer;
+        attribute merkleAuditValid : Integer;
+        attribute verifiedCutsInChain : Integer;
+        attribute proofCacheHits : Integer;
+        attribute dirtyConeDropped : Integer;
+        attribute rollbackCertPreserved : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def ProofMerkleDagRollbackAdmitted {
+        in c : ProofMerkleDagRollbackContract;
+        return ok : Boolean =
+            c.sccAcyclic == 1 and
+            c.merkleAuditValid == 1 and
+            c.verifiedCutsInChain >= 2 and c.verifiedCutsInChain <= 256 and
+            c.proofCacheHits >= 1 and c.proofCacheHits <= 256 and
+            c.dirtyConeDropped >= 1 and c.dirtyConeDropped <= 256 and
+            c.rollbackCertPreserved == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedMerkleProofChainRollback : ProofMerkleDagRollbackContract {
+        attribute :>> sccAcyclic = 1; attribute :>> merkleAuditValid = 1;
+        attribute :>> verifiedCutsInChain = 2; attribute :>> proofCacheHits = 2;
+        attribute :>> dirtyConeDropped = 1; attribute :>> rollbackCertPreserved = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedDeepMerkleProofRollback : ProofMerkleDagRollbackContract {
+        attribute :>> sccAcyclic = 1; attribute :>> merkleAuditValid = 1;
+        attribute :>> verifiedCutsInChain = 4; attribute :>> proofCacheHits = 3;
+        attribute :>> dirtyConeDropped = 2; attribute :>> rollbackCertPreserved = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPmerkleSkipSccMerkle : ProofMerkleDagRollbackContract {
+        attribute :>> sccAcyclic = 0; attribute :>> merkleAuditValid = 0;
+        attribute :>> verifiedCutsInChain = 2; attribute :>> proofCacheHits = 2;
+        attribute :>> dirtyConeDropped = 1; attribute :>> rollbackCertPreserved = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPmerkleSkipCacheHit : ProofMerkleDagRollbackContract {
+        attribute :>> sccAcyclic = 1; attribute :>> merkleAuditValid = 1;
+        attribute :>> verifiedCutsInChain = 1; attribute :>> proofCacheHits = 0;
+        attribute :>> dirtyConeDropped = 1; attribute :>> rollbackCertPreserved = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPmerkleSkipDirtyRollback : ProofMerkleDagRollbackContract {
+        attribute :>> sccAcyclic = 1; attribute :>> merkleAuditValid = 1;
+        attribute :>> verifiedCutsInChain = 2; attribute :>> proofCacheHits = 2;
+        attribute :>> dirtyConeDropped = 0; attribute :>> rollbackCertPreserved = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -417,6 +484,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             ProofCarryingDagCutAdmitted(c = admittedMultiEventProofCarryingDag) and
             not ProofCarryingDagCutAdmitted(c = rejectedPccSkipCertSeal) and
             not ProofCarryingDagCutAdmitted(c = rejectedPccSkipTamperReject) and
-            not ProofCarryingDagCutAdmitted(c = rejectedPccSkipSseStream);
+            not ProofCarryingDagCutAdmitted(c = rejectedPccSkipSseStream) and
+            ProofMerkleDagRollbackAdmitted(c = admittedMerkleProofChainRollback) and
+            ProofMerkleDagRollbackAdmitted(c = admittedDeepMerkleProofRollback) and
+            not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipSccMerkle) and
+            not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipCacheHit) and
+            not ProofMerkleDagRollbackAdmitted(c = rejectedPmerkleSkipDirtyRollback);
     }
 }

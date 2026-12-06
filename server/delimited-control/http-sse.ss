@@ -23,6 +23,7 @@
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes)
 
@@ -122,6 +123,7 @@
   ckptr:                 #f
   search-eng:            #f
   timeline-store:        #f
+  proof-cache:           #f
   tok-gemma:             #f
   tok-qwen:              #f
   admission-mtx:         #f
@@ -146,6 +148,7 @@
     ckptr:                 (make-portable-continuation-checkpointer)
     search-eng:            (make-resilient-search-engine p-plane (+ p-http-port 10))
     timeline-store:        (make-session-timeline-store)
+    proof-cache:           (make-proof-oracle-cache)
     tok-gemma:             p-tok-gemma
     tok-qwen:              p-tok-qwen
     admission-mtx:         (make-mutex 'kont-big-moe-admission)
@@ -326,6 +329,10 @@
                 (handle-http-session-list! gw conn))
                ((http-str-contains? rl "GET /v1/sessions/tree")
                 (handle-http-session-tree! gw conn rl bd))
+               ((http-str-contains? rl "GET /v1/sessions/audit")
+                (handle-http-session-audit! gw conn rl bd))
+               ((http-str-contains? rl "POST /v1/sessions/rollback-verified")
+                (handle-http-session-rollback-verified! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/save")
                 (handle-http-session-save! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/load")

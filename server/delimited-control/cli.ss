@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
@@ -82,6 +83,7 @@
          (ckptr        (make-portable-continuation-checkpointer))
          (search-eng   (make-resilient-search-engine (unbox plane-box) (+ port-base 10)))
          (dag-store    (make-session-timeline-store))
+         (proof-cache  (make-proof-oracle-cache))
          (dag-sid      "cli")
          (next-port    (box (+ port-base 1)))
          (last-cut     (box #f))
@@ -361,9 +363,11 @@
             (let* ((tgt (or (string->number tstr) 1))
                    (bp  (if (string=? pfx "") "dver" pfx))
                    (pr  (if (string=? prompt "") "CLI zero-park dual SysML+CBMC oracle merge" prompt))
+                   (vfn (wrap-verifier-with-proof-cache
+                          proof-cache "formal_dual_oracle" 8
+                          (make-formal-dual-oracle-verifier 8)))
                    (r   (timeline-verified-multishot-merge!
-                          dag-store (unbox plane-box) search-eng dag-sid "main" tgt bp pr 8
-                          (make-formal-dual-oracle-verifier 8))))
+                          dag-store (unbox plane-box) search-eng dag-sid "main" tgt bp pr 8 vfn)))
               (bump-ab!)
               (when r
                 (set-box! dag-am-ok 1)
@@ -372,10 +376,34 @@
                          " oracle=" (if r (cdr (assq 'oracle-bin r)) "none")
                          " sysml=" (if r (cdr (assq 'sysml-subprocs-run r)) 0)
                          " cbmc=" (if r (cdr (assq 'cbmc-subprocs-run r)) 0)
+                         " cache_hits=" (if r (cdr (assq 'proof-cache-hits r)) 0)
                          " parked_ab=" (if r (cdr (assq 'parked-active-big r)) 99)
                          " reclaimed=" (if r (cdr (assq 'parked-reclaimed-mb r)) 0) " MiB"
                          " winner=" (if r (cdr (assq 'winner-branch r)) "none")
                          " proof_cert=" (if r (cdr (assq 'proof-cert r)) ""))))
+          #t)
+         ((string=? cmd "/audit")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let* ((aud   (timeline-merkle-audit dag-store dag-sid))
+                 (cstat (proof-cache-stats proof-cache)))
+            (displayln "  [cli /audit] ok=" (not (not aud))
+                       " scc_acyclic=" (if aud (cdr (assq 'scc-acyclic aud)) #f)
+                       " chain_valid=" (if aud (cdr (assq 'chain-valid aud)) #f)
+                       " verified_cuts=" (if aud (cdr (assq 'verified-cuts aud)) 0)
+                       " latest_cert=" (if aud (cdr (assq 'latest-proof-cert aud)) "")
+                       " merkle_root=" (if aud (cdr (assq 'dag-merkle-root aud)) 0)
+                       " cache_hits=" (cdr (assq 'hits cstat))))
+          #t)
+         ((string=? cmd "/rollback-verified")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let ((r (timeline-rollback-to-verified! dag-store dag-sid)))
+            (displayln "  [cli /rollback-verified] ok=" (not (not r))
+                       " restored_turn=" (if r (cdr (assq 'restored-turn r)) 0)
+                       " dirty_dropped=" (if r (cdr (assq 'dirty-cone-dropped r)) 0)
+                       " restored_cert=" (if r (cdr (assq 'restored-proof-cert r)) "")
+                       " merkle_root=" (if r (cdr (assq 'dag-merkle-root r)) 0)))
           #t)
          ((string=? cmd "/save")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))

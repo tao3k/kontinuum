@@ -13,6 +13,7 @@
         "checkpoint"
         "streaming"
         "session-timeline"
+        "proof-ledger"
         "dag-auto-merge"
         "http-agent-routes"
         "http-session-routes"

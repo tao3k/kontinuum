@@ -315,5 +315,22 @@ int main(void) {
         assert(kont_idwr_proof_carrying_dag_cut_admitted(1u, 3u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_proof_carrying_dag_cut_admitted(1u, 0u, 0u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 52. REQ-IDWR-52: std/algorithm/{graph,scc,witness} Merkle Proof DAG Audit + Cache + Dirty-Cone Rollback */
+    {
+        uint32_t m_sa = nondet_u32(), m_ma = nondet_u32(), m_vc = nondet_u32();
+        uint32_t m_ch = nondet_u32(), m_dc = nondet_u32(), m_rc = nondet_u32();
+        uint32_t m_ab = nondet_u32(), m_cg = nondet_u32(), m_nf = nondet_u32();
+        if (kont_idwr_proof_merkle_dag_rollback_admitted(m_sa, m_ma, m_vc, m_ch, m_dc, m_rc, m_ab, m_cg, m_nf)) {
+            assert(m_sa == 1u && m_ma == 1u);
+            assert(m_vc >= 2u && m_vc <= 256u && m_ch >= 1u && m_ch <= 256u);
+            assert(m_dc >= 1u && m_dc <= 256u && m_rc == 1u);
+            assert(m_ab <= 1u && m_cg == 0u && m_nf == 0u);
+        }
+        assert(kont_idwr_proof_merkle_dag_rollback_admitted(1u, 1u, 2u, 2u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_proof_merkle_dag_rollback_admitted(0u, 0u, 2u, 2u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_proof_merkle_dag_rollback_admitted(1u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_proof_merkle_dag_rollback_admitted(1u, 1u, 2u, 2u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }
