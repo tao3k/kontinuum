@@ -731,6 +731,36 @@ static inline int32_t kont_idwr_multiclient_delimited_serving_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_http_agent_tool_loop_admitted(
+    uint32_t pre_tool_chunks,
+    uint32_t parked_active_big,
+    uint32_t parked_reclaimed_mb,
+    uint32_t tool_executed_ok,
+    uint32_t post_tool_chunks,
+    uint32_t sse_done_sentinel,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (pre_tool_chunks < 2u || pre_tool_chunks > 1024u) return 0;
+#ifdef MUTANT_IDWR_TOOL_LOOP_SKIP_ZERO_PARK
+    (void)parked_active_big; (void)parked_reclaimed_mb;
+#else
+    if (parked_active_big != 0u || parked_reclaimed_mb < 200u) return 0;
+#endif
+#ifdef MUTANT_IDWR_TOOL_LOOP_SKIP_TOOL_EXEC
+    (void)tool_executed_ok;
+#else
+    if (tool_executed_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_TOOL_LOOP_DROP_RESUME
+    (void)post_tool_chunks; (void)sse_done_sentinel;
+#else
+    if (post_tool_chunks < 2u || post_tool_chunks > 1024u || sse_done_sentinel != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

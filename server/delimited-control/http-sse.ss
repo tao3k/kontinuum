@@ -30,6 +30,7 @@
   idwr-openai-sse-admitted?
   idwr-sse-disconnect-abort-admitted?
   idwr-multiclient-serving-admitted?
+  idwr-http-tool-loop-admitted?
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
   start-openai-sse-gateway!
@@ -49,6 +50,12 @@
                                          max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-multiclient-serving-admitted
          conc-clients comp-clients max-inflight nonstream-ok fork-ok hib-res-ok
+         max-ab coord-gpu nan)))
+
+(def (idwr-http-tool-loop-admitted? pre-chunks park-ab park-reclaim tool-ok
+                                    post-chunks done-ok max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-http-tool-loop-admitted
+         pre-chunks park-ab park-reclaim tool-ok post-chunks done-ok
          max-ab coord-gpu nan)))
 
 (def (%json-escape s)
@@ -382,6 +389,102 @@
                       "\"max_active_big\":" (number->string max-ab) ","
                       "\"coord_gpu_mb\":0}")))))))))))
 
+(def (%handle-http-tool-loop! gw conn body)
+  ;; Phase 41 (`REQ-IDWR-38`): Native `:std/control` zero-RAM-park agentic tool-loop
+  ;; over OpenAI-compatible HTTP/1.1 SSE.
+  ;;   1. Streams `pre_tokens` from initial model (`qwen4-35b-a3b` by default)
+  ;;   2. Emits `tool_call` SSE delta, then suspends via `idwr-eff-tool-suspend!`:
+  ;;      Worker `munmap`s Big-MoE to `active_big=0` (~275 MiB, reclaiming 500+ MiB),
+  ;;      runs Coordinator external tool while parked, and resumes `(k tool-result)`!
+  ;;   3. Emits `tool_result` SSE delta, streams `post_tokens` (optionally handing off
+  ;;      to `gemma-4-26b-a4b` when `"post_model":"gemma"` is requested), then `[DONE]`.
+  (%with-serialized-big-admission! gw
+    (lambda ()
+      (let* ((pre-gemma?  (%str-contains? body "\"model\":\"gemma"))
+             (pre-slot    (if pre-gemma? 1 2))
+             (pre-model   (if pre-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+             (pre-tok     (if pre-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
+             (post-gemma? (or (%str-contains? body "\"post_model\":\"gemma")
+                              (%str-contains? body "\"post_model\": \"gemma")))
+             (post-slot   (if post-gemma? 1 pre-slot))
+             (post-model  (if post-gemma? "gemma-4-26b-a4b" pre-model))
+             (post-tok    (if post-gemma? (.@ gw tok-gemma) pre-tok))
+             (pre-n       (max 2 (min 32 (%extract-json-int body "pre_tokens" 6))))
+             (post-n      (max 2 (min 32 (%extract-json-int body "post_tokens" 6))))
+             (plane       (.@ gw plane))
+             (strm        (.@ gw streamer))
+             (disconn?    (box #f)))
+        (def (send-sse! payload)
+          (unless (unbox disconn?)
+            (with-catch
+              (lambda (_e) (set-box! disconn? #t))
+              (lambda ()
+                (display (string-append "data: " payload "\n\n") conn)
+                (force-output conn)))))
+        (def (stream-phase! slot model-id tok prompt-text ntoks)
+          (unless (unbox disconn?)
+            (with-token-stream-handler
+              strm
+              (lambda (_step _tid piece)
+                (send-sse!
+                  (string-append
+                    "{\"id\":\"chatcmpl-kont-agent\",\"object\":\"chat.completion.chunk\","
+                    "\"model\":\"" model-id "\","
+                    "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                    (%json-escape piece)
+                    "\"},\"finish_reason\":null}]}")))
+              (lambda (_step _tid _piece) (unbox disconn?))
+              (lambda ()
+                (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
+        (with-catch
+          (lambda (_e) (set-box! disconn? #t))
+          (lambda ()
+            (display (string-append "HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: text/event-stream\r\n"
+                                    "Cache-Control: no-cache\r\n"
+                                    "Connection: close\r\n\r\n")
+                     conn)
+            (force-output conn)))
+        (set-box! (.@ gw barrier-armed-box) 1)
+        (unless (unbox disconn?)
+          (with-idwr-commit-barrier
+            (lambda ()
+              (with-idwr-control-plane plane
+                (lambda ()
+                  (stream-phase! pre-slot pre-model pre-tok body pre-n)
+                  (unless (unbox disconn?)
+                    (send-sse!
+                      (string-append
+                        "{\"id\":\"chatcmpl-kont-agent\",\"object\":\"chat.completion.tool_call\","
+                        "\"model\":\"" pre-model "\","
+                        "\"tool_call\":{\"name\":\"darwin_memory_inspect\",\"arguments\":{}}}"))
+                    ;; One-shot delimited continuation capture -> zero-slab park (`active_big=0`)!
+                    (let ((tool-obs
+                            (idwr-eff-tool-suspend! plane
+                              (lambda ()
+                                (let* ((vm      (darwin-vm-pressure-probe 6144))
+                                       (avail   (cdr (assq 'avail-ram-mb vm)))
+                                       (park-ab (unbox (.@ plane tool-park-active-box)))
+                                       (recl-mb (unbox (.@ plane tool-park-reclaim-box)))
+                                       (prss-mb (unbox (.@ plane tool-park-rss-box))))
+                                  (list avail park-ab recl-mb prss-mb))))))
+                      (send-sse!
+                        (string-append
+                          "{\"id\":\"chatcmpl-kont-agent\",\"object\":\"chat.completion.tool_result\","
+                          "\"tool_name\":\"darwin_memory_inspect\","
+                          "\"macOS_avail_mb\":" (number->string (list-ref tool-obs 0)) ","
+                          "\"parked_active_big\":" (number->string (list-ref tool-obs 1)) ","
+                          "\"parked_reclaimed_mb\":" (number->string (list-ref tool-obs 2)) ","
+                          "\"parked_rss_mb\":" (number->string (list-ref tool-obs 3)) "}"))
+                      (stream-phase! post-slot post-model post-tok
+                                     (string-append "Tool result avail=" (number->string (list-ref tool-obs 0)))
+                                     post-n)))))))
+          (unless (unbox disconn?)
+            (with-catch void
+              (lambda ()
+                (display "data: [DONE]\n\n" conn)
+                (force-output conn)))))))))
+
 (def (%dispatch-http-conn! gw conn)
   (try
     (with-catch
@@ -410,7 +513,11 @@
             (%send-json conn "200 OK"
               "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\"},{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\"}]}"))
            ((%str-contains? rl "POST /v1/chat/completions")
-            (%handle-sse-chat! gw conn bd))
+            (if (%str-contains? bd "\"tools\"")
+              (%handle-http-tool-loop! gw conn bd)
+              (%handle-sse-chat! gw conn bd)))
+           ((%str-contains? rl "POST /v1/agent/tool-loop")
+            (%handle-http-tool-loop! gw conn bd))
            ((%str-contains? rl "POST /v1/fork")
             (%handle-http-fork! gw conn bd))
            ((%str-contains? rl "POST /v1/hibernate")

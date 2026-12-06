@@ -77,5 +77,22 @@ int main(void) {
         assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 3u, 2u, 1u, 1u, 1u, 2u, 0u, 0u) == 0);
         assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 3u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
     }
+
+    /* 38. REQ-IDWR-38: HTTP/SSE Zero-Park Delimited-Continuation Agentic Tool-Loop */
+    {
+        uint32_t t_pr = nondet_u32(), t_pa = nondet_u32(), t_rm = nondet_u32();
+        uint32_t t_ex = nondet_u32(), t_po = nondet_u32(), t_dn = nondet_u32();
+        uint32_t t_ab = nondet_u32(), t_cg = nondet_u32(), t_nf = nondet_u32();
+        if (kont_idwr_http_agent_tool_loop_admitted(t_pr, t_pa, t_rm, t_ex, t_po, t_dn, t_ab, t_cg, t_nf)) {
+            assert(t_pr >= 2u && t_pr <= 1024u);
+            assert(t_pa == 0u && t_rm >= 200u && t_ex == 1u);
+            assert(t_po >= 2u && t_po <= 1024u && t_dn == 1u);
+            assert(t_ab <= 1u && t_cg == 0u && t_nf == 0u);
+        }
+        assert(kont_idwr_http_agent_tool_loop_admitted(6u, 0u, 522u, 1u, 8u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_http_agent_tool_loop_admitted(6u, 1u, 0u, 1u, 8u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_agent_tool_loop_admitted(6u, 0u, 522u, 0u, 8u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_agent_tool_loop_admitted(6u, 0u, 522u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

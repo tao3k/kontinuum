@@ -72,12 +72,82 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-38'> HttpAgentZeroParkToolLoopSoundness {
+        doc /* HTTP/SSE agentic tool-calling loop powered by native :std/control one-shot delimited continuations MUST stream pre-tool BPE reasoning chunks, suspend via idwr-eff-tool-suspend! parking activeBigModels to 0 (reclaiming >= 200 MiB back to macOS via munmap), execute the external Coordinator tool cleanly while parked, resume the exact captured continuation stack frame to stream post-tool BPE chunks and [DONE], and enforce maxActiveBigModels <= 1, coordGpuMb == 0, and zero NaN/Inf. */
+    }
+
+    part def HttpAgentToolLoopContract {
+        attribute preToolChunks : Integer;
+        attribute parkedActiveBig : Integer;
+        attribute parkedReclaimedMb : Integer;
+        attribute toolExecutedOk : Integer;
+        attribute postToolChunks : Integer;
+        attribute sseDoneSentinel : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def HttpAgentToolLoopAdmitted {
+        in c : HttpAgentToolLoopContract;
+        return ok : Boolean =
+            c.preToolChunks >= 2 and c.preToolChunks <= 1024 and
+            c.parkedActiveBig == 0 and
+            c.parkedReclaimedMb >= 200 and
+            c.toolExecutedOk == 1 and
+            c.postToolChunks >= 2 and c.postToolChunks <= 1024 and
+            c.sseDoneSentinel == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedQwenToGemmaToolLoop : HttpAgentToolLoopContract {
+        attribute :>> preToolChunks = 6; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 522; attribute :>> toolExecutedOk = 1;
+        attribute :>> postToolChunks = 8; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedQwenSelfResumeToolLoop : HttpAgentToolLoopContract {
+        attribute :>> preToolChunks = 4; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 480; attribute :>> toolExecutedOk = 1;
+        attribute :>> postToolChunks = 6; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedToolLoopSkipZeroPark : HttpAgentToolLoopContract {
+        attribute :>> preToolChunks = 6; attribute :>> parkedActiveBig = 1;
+        attribute :>> parkedReclaimedMb = 0; attribute :>> toolExecutedOk = 1;
+        attribute :>> postToolChunks = 8; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedToolLoopSkipToolExec : HttpAgentToolLoopContract {
+        attribute :>> preToolChunks = 6; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 522; attribute :>> toolExecutedOk = 0;
+        attribute :>> postToolChunks = 8; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedToolLoopDropResume : HttpAgentToolLoopContract {
+        attribute :>> preToolChunks = 6; attribute :>> parkedActiveBig = 0;
+        attribute :>> parkedReclaimedMb = 522; attribute :>> toolExecutedOk = 1;
+        attribute :>> postToolChunks = 0; attribute :>> sseDoneSentinel = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
             MulticlientDelimitedServingAdmitted(c = admittedTriClientServing) and
             not MulticlientDelimitedServingAdmitted(c = rejectedMcDropConcurrentClient) and
             not MulticlientDelimitedServingAdmitted(c = rejectedMcParallelBigRace) and
-            not MulticlientDelimitedServingAdmitted(c = rejectedMcSkipDelimitedRest);
+            not MulticlientDelimitedServingAdmitted(c = rejectedMcSkipDelimitedRest) and
+            HttpAgentToolLoopAdmitted(c = admittedQwenToGemmaToolLoop) and
+            HttpAgentToolLoopAdmitted(c = admittedQwenSelfResumeToolLoop) and
+            not HttpAgentToolLoopAdmitted(c = rejectedToolLoopSkipZeroPark) and
+            not HttpAgentToolLoopAdmitted(c = rejectedToolLoopSkipToolExec) and
+            not HttpAgentToolLoopAdmitted(c = rejectedToolLoopDropResume);
     }
 }
