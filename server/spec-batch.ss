@@ -48,6 +48,7 @@
         spec-batch-compile-gdn-chunk-wave-plan
         spec-batch-compile-emmu-super32-attn-plan
         spec-batch-compile-emmu-strat-gdn-plan
+        spec-batch-compile-emmu-batched-super32-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -101,6 +102,17 @@
                                              (dk : :fixnum := 128)
                                              (dv : :fixnum := 128)) => emmu-strat-gdn-plan
   (compile-emmu-strat-gdn-plan tiers-u8 n-heads chunk-len dk dv))
+
+(def (spec-batch-compile-emmu-batched-super32-plan (batch-size : :fixnum)
+                                                   (n-q-heads : :fixnum)
+                                                   (n-kv-heads : :fixnum)
+                                                   (n-blocks : :fixnum)
+                                                   (n-kept : :fixnum)
+                                                   (blk-tokens : :fixnum)
+                                                   (head-dim : :fixnum)
+                                                   (wave-domain : :fixnum)
+                                                   (req-domains : :u32vector)) => emmu-batched-super32-plan
+  (compile-emmu-batched-super32-plan batch-size n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim wave-domain req-domains))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

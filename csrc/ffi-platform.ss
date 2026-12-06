@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
-  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h" "kont_simd_i8mm_lmhead.h" "kont_simd_gdn_chunked_wy.h" "kont_simd_emmu_exec.h")
+  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h" "kont_simd_i8mm_lmhead.h" "kont_simd_gdn_chunked_wy.h" "kont_simd_emmu_exec.h" "kont_simd_emmu_batched.h")
   (decls
     "extern size_t kont_substrate_q8_prepack_bytes(uint32_t B, uint32_t K);
      extern int32_t kont_substrate_q8_prepack_acts(const float *x, uint32_t B, uint32_t K, int32_t even_odd_for_q4, uint8_t *buf, size_t buf_bytes);
@@ -243,6 +243,32 @@
          nh, lo, hi, T, clen, dk, dv,
          ___CAST(float*, ___BODY_AS(d_f32, ___tF32VECTOR)),
          ___CAST(float*, ___BODY_AS(o_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_emmu_super32_batched_attn_range(const float *q_batch, const float *k_slab, const float *v_slab, uint32_t B, uint32_t n_q_heads, uint32_t n_kv_heads, uint32_t kvh_lo, uint32_t kvh_hi, uint32_t n_blocks, uint32_t blk_tokens, uint32_t head_dim, uint32_t wave_domain, const uint32_t *req_domains, const uint32_t *kept_blocks, uint32_t n_kept, const uint8_t *vis_mask, float inv_sqrt_d, float *out_batch);
+     static int32_t kont_substrate_emmu_super32_batched_attn_shim(___SCMOBJ q_f32, ___SCMOBJ ks_f32, ___SCMOBJ vs_f32, uint32_t B, uint32_t nq, uint32_t nkv, uint32_t lo, uint32_t hi, uint32_t nb, uint32_t bt, uint32_t hd, uint32_t wdom, ___SCMOBJ rdom_u32, ___SCMOBJ kept_u32, uint32_t nk, ___SCMOBJ vis_u8, float isd, ___SCMOBJ out_f32) {
+       if (q_f32 == ___FAL || ks_f32 == ___FAL || vs_f32 == ___FAL || kept_u32 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t q_need = (size_t)B * (size_t)nq * (size_t)hd;
+       if ((size_t)___F32VECTORSIZE(q_f32) < q_need || (size_t)___F32VECTORSIZE(out_f32) < q_need) return 0;
+       size_t kv_need = (size_t)nkv * nb * bt * hd;
+       if ((size_t)___F32VECTORSIZE(ks_f32) < kv_need || (size_t)___F32VECTORSIZE(vs_f32) < kv_need) return 0;
+       if ((size_t)___U32VECTORSIZE(kept_u32) < (size_t)nk) return 0;
+       const uint32_t *rdom_p = NULL;
+       if (rdom_u32 != ___FAL) {
+         if ((size_t)___U32VECTORSIZE(rdom_u32) < (size_t)B) return 0;
+         rdom_p = ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR));
+       }
+       const uint8_t *vis_p = NULL;
+       if (vis_u8 != ___FAL) {
+         if ((size_t)___U8VECTORSIZE(vis_u8) < (size_t)B * (size_t)nk) return 0;
+         vis_p = ___CAST(const uint8_t*, ___BODY_AS(vis_u8, ___tU8VECTOR));
+       }
+       return kont_substrate_emmu_super32_batched_attn_range(
+         ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(ks_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(vs_f32, ___tF32VECTOR)),
+         B, nq, nkv, lo, hi, nb, bt, hd, wdom, rdom_p,
+         ___CAST(const uint32_t*, ___BODY_AS(kept_u32, ___tU32VECTOR)), nk,
+         vis_p, isd, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -311,6 +337,9 @@
     (c-kont-substrate-emmu-strat-gdn-wy-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_strat_gdn_wy_shim")
+    (c-kont-substrate-emmu-super32-batched-attn-range
+      (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object unsigned-int32 scheme-object float32 scheme-object)
+      int32 "kont_substrate_emmu_super32_batched_attn_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

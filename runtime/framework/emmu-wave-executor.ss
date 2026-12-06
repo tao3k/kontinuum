@@ -57,7 +57,24 @@
         emmu-tier-serialized-bytes
         compile-emmu-strat-gdn-plan/caps
         compile-emmu-strat-gdn-plan
-        execute-emmu-strat-gdn-wy-smp!)
+        execute-emmu-strat-gdn-wy-smp!
+        emmu-batched-super32-plan
+        make-emmu-batched-super32-plan
+        emmu-batched-super32-plan?
+        emmu-batched-super32-plan-batch-size
+        emmu-batched-super32-plan-n-q-heads
+        emmu-batched-super32-plan-n-kv-heads
+        emmu-batched-super32-plan-n-blocks
+        emmu-batched-super32-plan-n-kept
+        emmu-batched-super32-plan-blk-tokens
+        emmu-batched-super32-plan-head-dim
+        emmu-batched-super32-plan-wave-domain
+        emmu-batched-super32-plan-workers
+        emmu-batched-super32-plan-kv-load-groups
+        emmu-batched-super32-plan-compound-saving-milli
+        compile-emmu-batched-super32-plan/caps
+        compile-emmu-batched-super32-plan
+        execute-emmu-super32-batched-attn-smp!)
 
 (def +emmu-tier-cow-parent+  0)
 (def +emmu-tier-fast-elided+ 1)
@@ -85,6 +102,20 @@
    (workers        : :fixnum)
    (raw-fp32-bytes : :integer)
    (emmu-bytes     : :integer))
+  final: #t)
+
+(defstruct emmu-batched-super32-plan
+  ((batch-size            : :fixnum)
+   (n-q-heads             : :fixnum)
+   (n-kv-heads            : :fixnum)
+   (n-blocks              : :fixnum)
+   (n-kept                : :fixnum)
+   (blk-tokens            : :fixnum)
+   (head-dim              : :fixnum)
+   (wave-domain           : :fixnum)
+   (workers               : :fixnum)
+   (kv-load-groups        : :fixnum)
+   (compound-saving-milli : :fixnum))
   final: #t)
 
 (def (emmu-tier-serialized-bytes (tier : :fixnum)) => :fixnum
@@ -256,5 +287,110 @@
                            nh lo hi T commit-len dk dv delta-f32 out-f32)))
                 (unless (fx= ok 1)
                   (error "execute-emmu-strat-gdn-wy-smp!: C slice failed" lo hi T))))
+            slices 1)
+          slices)))))
+
+;;; --- ADR-0096: Red-Team / Blue-Team Hardened Batched Shared-Prefix EMMU Super32 ---
+
+(def (compile-emmu-batched-super32-plan/caps (caps : substrate-caps)
+                                             (batch-size : :fixnum)
+                                             (n-q-heads : :fixnum)
+                                             (n-kv-heads : :fixnum)
+                                             (n-blocks : :fixnum)
+                                             (n-kept : :fixnum)
+                                             (blk-tokens : :fixnum)
+                                             (head-dim : :fixnum)
+                                             (wave-domain : :fixnum)
+                                             (req-domains : :u32vector)
+                                             (desired-workers : :fixnum := 0)) => emmu-batched-super32-plan
+  (unless (and (substrate-caps-valid? caps)
+               (fx= (substrate-caps-policy-bits caps) 0))
+    (error "compile-emmu-batched-super32-plan/caps: C substrate boundary invalid"))
+  (unless (and (fx>= batch-size 1) (fx<= batch-size 64)
+               (fx>= (u32vector-length req-domains) batch-size)
+               (fx> wave-domain 0)
+               (fx> n-kv-heads 0) (fx> n-q-heads 0)
+               (fx= (fxmodulo n-q-heads n-kv-heads) 0)
+               (fx>= n-blocks 1) (fx>= n-kept 1) (fx<= n-kept n-blocks)
+               (fx>= blk-tokens 1)
+               (fx>= head-dim 16) (fx<= head-dim 256) (fx= (fxand head-dim 15) 0))
+    (error "compile-emmu-batched-super32-plan/caps: invalid batched EMMU Super32 dims"
+           batch-size n-q-heads n-kv-heads n-blocks n-kept head-dim wave-domain))
+  ;; Red-Team Defense (REQ-EMMUBATCH-1): Fail-closed Weaver tenant equality check.
+  (let lp ((b 0 :- :fixnum))
+    (when (fx< b batch-size)
+      (let ((rd (u32vector-ref req-domains b)))
+        (unless (fx= rd wave-domain)
+          (error "compile-emmu-batched-super32-plan/caps: cross-tenant Weaver domain violation"
+                 b rd wave-domain)))
+      (lp (fx+ b 1))))
+  ;; Shard across query heads (`n-q-heads`) so Qwen4 (`n_q=16, n_kv=2`) & Gemma-4 both scale to 8 P-cores!
+  (let* ((hw-thr   (fxmax 1 (substrate-caps-pool-threads caps)))
+         (workers  (fxmin n-q-heads
+                          (if (fx> desired-workers 0)
+                            (fxmin desired-workers hw-thr)
+                            hw-thr)))
+         (kv-grps  (fxquotient (fx+ batch-size 3) 4))
+         (dense-ld (* batch-size n-blocks))
+         (act-ld   (* kv-grps n-kept))
+         (sav-m    (quotient (* (- dense-ld act-ld) 1000) dense-ld)))
+    (make-emmu-batched-super32-plan
+      batch-size n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim
+      wave-domain workers kv-grps sav-m)))
+
+(def (compile-emmu-batched-super32-plan (batch-size : :fixnum)
+                                        (n-q-heads : :fixnum)
+                                        (n-kv-heads : :fixnum)
+                                        (n-blocks : :fixnum)
+                                        (n-kept : :fixnum)
+                                        (blk-tokens : :fixnum)
+                                        (head-dim : :fixnum)
+                                        (wave-domain : :fixnum)
+                                        (req-domains : :u32vector)
+                                        (desired-workers : :fixnum := 0)) => emmu-batched-super32-plan
+  (compile-emmu-batched-super32-plan/caps (active-substrate-caps)
+                                          batch-size n-q-heads n-kv-heads n-blocks n-kept
+                                          blk-tokens head-dim wave-domain req-domains desired-workers))
+
+(def (execute-emmu-super32-batched-attn-smp! (plan : emmu-batched-super32-plan)
+                                             (q-batch-f32 : :f32vector)
+                                             (k-slab : :f32vector)
+                                             (v-slab : :f32vector)
+                                             (req-domains : :u32vector)
+                                             (kept-u32 : :u32vector)
+                                             (vis-mask-u8 : :u8vector)
+                                             (out-batch-f32 : :f32vector)
+                                             (slab-pool : worker-slab-pool)) => :fixnum
+  (using (p plan :- emmu-batched-super32-plan)
+    (let* ((B       p.batch-size)
+           (nq      p.n-q-heads)
+           (nkv     p.n-kv-heads)
+           (nb      p.n-blocks)
+           (nk      p.n-kept)
+           (bt      p.blk-tokens)
+           (hd      p.head-dim)
+           (wdom    p.wave-domain)
+           (inv-sd  (fl/ 1.0 (flsqrt (exact->inexact hd))))
+           (workers p.workers)
+           (per     (fxquotient (fx+ nq (fx- workers 1)) workers))
+           (slices  (fxquotient (fx+ nq (fx- per 1)) per)))
+      (if (fx= slices 1)
+        (let ((ok (c-kont-substrate-emmu-super32-batched-attn-range
+                    q-batch-f32 k-slab v-slab B nq nkv 0 nq nb bt hd wdom
+                    req-domains kept-u32 nk vis-mask-u8 inv-sd out-batch-f32)))
+          (unless (fx= ok 1)
+            (error "execute-emmu-super32-batched-attn-smp!: C batched EMMU Super32 failed" B nq nk wdom))
+          1)
+        (begin
+          (dynamic-wave-execute-smp!
+            slices slab-pool
+            (lambda (_wid _slab sidx)
+              (let* ((lo (fx* sidx per))
+                     (hi (fxmin nq (fx+ lo per)))
+                     (ok (c-kont-substrate-emmu-super32-batched-attn-range
+                           q-batch-f32 k-slab v-slab B nq nkv lo hi nb bt hd wdom
+                           req-domains kept-u32 nk vis-mask-u8 inv-sd out-batch-f32)))
+                (unless (fx= ok 1)
+                  (error "execute-emmu-super32-batched-attn-smp!: C batched slice failed" lo hi B wdom))))
             slices 1)
           slices)))))

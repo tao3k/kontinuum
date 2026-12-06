@@ -63,6 +63,8 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT (1u << 19)
 #define KONT_SUBSTRATE_CAP_EMMU_SUPER32_ATTN (1u << 20)
 #define KONT_SUBSTRATE_CAP_EMMU_STRAT_GDN_WY (1u << 21)
+#define KONT_SUBSTRATE_CAP_EMMU_BATCHED_SUPER32 (1u << 22)
+#define KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC (1u << 23)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {

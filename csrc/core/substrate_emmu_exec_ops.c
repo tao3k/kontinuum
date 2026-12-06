@@ -1,20 +1,24 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * ADR-0095 C Mechanism Framework Exported Entrypoints (100% EMMU-Native):
+ * ADR-0095 & ADR-0096 C Mechanism Framework Exported Entrypoints (100% EMMU-Native):
  *   - `kont_substrate_emmu_super32_attn_range`:
  *       Stateless EMMU Super32-pruned sparse block attention over disjoint
  *       KV-head slice `[kvh_lo, kvh_hi)` (`0` Plane-B / KV reads on pruned blocks).
- *   - `kont_substrate_emmu_strat_gdn_wy_range`:
- *       Stateless EMMU 5-tier stratified Chunked-WY GDN executor over disjoint
- *       head slice `[h_lo, h_hi)` (`COW_PARENT` zero-copy read-only, `FAST_ELIDED`
- *       zero-state fast path, `FAST_Q4`/`MID_Q8`/`SLOW_FP16` EMMU codec bridge).
+ *   - `kont_substrate_emmu_super32_batched_attn_range` (ADR-0096):
+ *       Batched multi-query (`B <= 64`) shared-prefix EMMU Super32 sparse
+ *       attention with fail-closed Weaver tenant check & per-(query, block)
+ *       visibility mask (`4x` batch reuse x `8x-16x` Super32 skip = `32x-64x`).
+ *   - `kont_substrate_emmu_strat_gdn_wy_range` (ADR-0095 + ADR-0096):
+ *       Zero-stack-probe hot path for `COW_PARENT` & `FAST_ELIDED` heads;
+ *       `noinline` cold isolation + ARM64 NEON/FP16 vectorized codec for
+ *       `FAST_Q4`, `MID_Q8`, and `SLOW_FP16` heads.
  *
  * Strictly stateless (`policy_bits == 0`): zero heap allocation, zero thread
  * spawning, zero policy logic.
  */
 
-#include "kont_simd_emmu_exec.h"
+#include "kont_simd_emmu_batched.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -55,6 +59,75 @@ int32_t kont_substrate_emmu_super32_attn_range(const float *q_all,
     return 1;
 }
 
+int32_t kont_substrate_emmu_super32_batched_attn_range(const float *q_batch,
+                                                       const float *k_slab,
+                                                       const float *v_slab,
+                                                       uint32_t B,
+                                                       uint32_t n_q_heads,
+                                                       uint32_t n_kv_heads,
+                                                       uint32_t qh_lo, uint32_t qh_hi,
+                                                       uint32_t n_blocks,
+                                                       uint32_t blk_tokens,
+                                                       uint32_t head_dim,
+                                                       uint32_t wave_domain,
+                                                       const uint32_t *req_domains,
+                                                       const uint32_t *kept_blocks,
+                                                       uint32_t n_kept,
+                                                       const uint8_t *vis_mask,
+                                                       float inv_sqrt_d,
+                                                       float *out_batch) {
+    if (!q_batch || !k_slab || !v_slab || !kept_blocks || !out_batch) return 0;
+    if (!kont_emmu_wave_tenants_valid(wave_domain, req_domains, B)) return 0;
+    if (n_kv_heads == 0u || n_q_heads == 0u || (n_q_heads % n_kv_heads) != 0u) return 0;
+    if (qh_lo > qh_hi || qh_hi > n_q_heads) return 0;
+    if (blk_tokens == 0u || head_dim == 0u || head_dim > KONT_EMMU_EXEC_MAX_HDIM || (head_dim & 15u) != 0u) return 0;
+    if (!kont_emmu_s32_kept_valid(kept_blocks, n_kept, n_blocks)) return 0;
+
+    /* Shard by query head `[qh_lo, qh_hi)` so Qwen4 (`n_q=16, n_kv=2`) and Gemma-4
+     * (`n_q=16/32`) both scale cleanly across ALL 8 P-cores with 100% disjoint writes! */
+    const uint32_t kv_mul = n_q_heads / n_kv_heads;
+    for (uint32_t qh = qh_lo; qh < qh_hi; ++qh) {
+        const uint32_t kvh = qh / kv_mul;
+        kont_emmu_super32_batched_qhead(q_batch, B, n_q_heads, qh,
+                                        k_slab, v_slab, kvh,
+                                        n_blocks, blk_tokens, head_dim,
+                                        kept_blocks, n_kept, vis_mask,
+                                        inv_sqrt_d, out_batch);
+    }
+    return 1;
+}
+
+/* Cold-stack-isolated compressed-tier executor: keeps 64 KiB `s_work` strictly
+ * OFF the `COW_PARENT` / `FAST_ELIDED` hot path (zero Darwin `___chkstk` probe!)
+ * and uses ARM64 NEON/FP16 vectorized unpack/pack (10x-16x faster than scalar). */
+static KONT_EMMU_NOINLINE int32_t kont_emmu_strat_gdn_wy_compressed_head(uint32_t tier,
+                                                                         uint8_t *slot,
+                                                                         uint32_t cap,
+                                                                         const float *qh,
+                                                                         const float *kh,
+                                                                         const float *vh,
+                                                                         const float *ah,
+                                                                         const float *bh,
+                                                                         uint32_t T,
+                                                                         uint32_t commit_len,
+                                                                         uint32_t d_k,
+                                                                         uint32_t d_v,
+                                                                         float *dh,
+                                                                         float *oh) {
+    const uint32_t s_elems = d_k * d_v;
+    if (s_elems > (128u * 128u)) return 0;
+    if (s_elems == (128u * 128u) && !kont_emmu_strat_cap_valid(tier, cap)) return 0;
+
+    float s_work[128u * 128u];
+    if (!kont_emmu_gdn_unpack_neon(slot, (size_t)cap, tier, s_work, s_elems)) return 0;
+    kont_gdn_wy_eval_head(s_work, qh, kh, vh, ah, bh, T, d_k, d_v, dh, oh);
+    if (commit_len > 0u) {
+        kont_gdn_wy_commit_prefix_head(s_work, kh, dh, ah, T, commit_len, d_k, d_v);
+        if (kont_emmu_gdn_pack_neon(s_work, s_elems, tier, slot, (size_t)cap) == 0u) return 0;
+    }
+    return 1;
+}
+
 int32_t kont_substrate_emmu_strat_gdn_wy_range(const uint8_t *tiers,
                                                uint8_t *packed_slab,
                                                const uint32_t *packed_offs,
@@ -77,14 +150,11 @@ int32_t kont_substrate_emmu_strat_gdn_wy_range(const uint8_t *tiers,
     }
     if (!kont_gdn_wy_head_slice_valid(h_lo, h_hi, n_heads)) return 0;
     if (!kont_gdn_wy_dims_valid(T, d_k, d_v) || !kont_gdn_wy_commit_valid(commit_len, T)) return 0;
-    if ((size_t)d_k * (size_t)d_v > (size_t)KONT_GDN_WY_MAX_DIM * (size_t)KONT_GDN_WY_MAX_DIM) return 0;
+    const size_t s_elems = (size_t)d_k * (size_t)d_v;
+    if (s_elems > (128u * 128u)) return 0;
 
-    const size_t s_elems   = (size_t)d_k * (size_t)d_v;
     const size_t qk_stride = (size_t)T * (size_t)d_k;
     const size_t v_stride  = (size_t)T * (size_t)d_v;
-    /* Stack-resident L1 working matrix for compressed tier unpack/commit (<= 64 KiB for 128x128) */
-    float s_work[128u * 128u];
-    if (s_elems > (128u * 128u)) return 0;
 
     for (uint32_t h = h_lo; h < h_hi; ++h) {
         const uint32_t tier = (uint32_t)tiers[h];
@@ -99,27 +169,18 @@ int32_t kont_substrate_emmu_strat_gdn_wy_range(const uint8_t *tiers,
         float *oh = out_o_all     + (size_t)h * v_stride;
 
         if (tier == KONT_EMMU_HEAD_FAST_ELIDED) {
-            /* Zero-state fast path: 0 bytes of state matrix read! */
+            /* Zero-stack, zero-state-read fast path! */
             kont_emmu_gdn_wy_eval_zero_state(qh, kh, vh, ah, bh, T, d_k, d_v, dh, oh);
         } else if (tier == KONT_EMMU_HEAD_COW_PARENT) {
-            /* Immutable parent Scope-Header head: zero-copy read-only eval! */
+            /* Zero-stack, zero-copy immutable parent Scope-Header eval! */
             if (!parent_s_all) return 0;
             kont_gdn_wy_eval_head(parent_s_all + (size_t)h * s_elems,
                                   qh, kh, vh, ah, bh, T, d_k, d_v, dh, oh);
         } else {
-            /* Compressed EMMU tier (`FAST_Q4`, `MID_Q8`, `SLOW_FP16`): unpack -> WY -> commit -> pack */
             if (!packed_slab || !packed_offs || !packed_caps) return 0;
-            uint8_t *slot = packed_slab + packed_offs[h];
-            const size_t cap = (size_t)packed_caps[h];
-            if (!kont_emmu_gdn_unpack_head_f32(slot, cap, tier, NULL, s_work, (uint32_t)s_elems)) {
+            if (!kont_emmu_strat_gdn_wy_compressed_head(tier, packed_slab + packed_offs[h], packed_caps[h],
+                                                        qh, kh, vh, ah, bh, T, commit_len, d_k, d_v, dh, oh)) {
                 return 0;
-            }
-            kont_gdn_wy_eval_head(s_work, qh, kh, vh, ah, bh, T, d_k, d_v, dh, oh);
-            if (commit_len > 0u) {
-                kont_gdn_wy_commit_prefix_head(s_work, kh, dh, ah, T, commit_len, d_k, d_v);
-                if (kont_emmu_gdn_pack_head_f32(s_work, (uint32_t)s_elems, tier, slot, cap) == 0u) {
-                    return 0;
-                }
             }
         }
     }

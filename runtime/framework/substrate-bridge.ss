@@ -38,6 +38,8 @@
         +cap-gdn-prefix-commit+
         +cap-emmu-super32-attn+
         +cap-emmu-strat-gdn-wy+
+        +cap-emmu-batched-super32+
+        +cap-emmu-neon-strat-codec+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
@@ -50,6 +52,8 @@
         substrate-has-gdn-prefix-commit?
         substrate-has-emmu-super32-attn?
         substrate-has-emmu-strat-gdn-wy?
+        substrate-has-emmu-batched-super32?
+        substrate-has-emmu-neon-strat-codec?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -95,8 +99,10 @@
 (def +cap-stream-sparse-lmhead+   (arithmetic-shift 1 17))
 (def +cap-gdn-chunked-wy+         (arithmetic-shift 1 18))
 (def +cap-gdn-prefix-commit+      (arithmetic-shift 1 19))
-(def +cap-emmu-super32-attn+      (arithmetic-shift 1 20))
-(def +cap-emmu-strat-gdn-wy+      (arithmetic-shift 1 21))
+(def +cap-emmu-super32-attn+       (arithmetic-shift 1 20))
+(def +cap-emmu-strat-gdn-wy+       (arithmetic-shift 1 21))
+(def +cap-emmu-batched-super32+    (arithmetic-shift 1 22))
+(def +cap-emmu-neon-strat-codec+   (arithmetic-shift 1 23))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -242,6 +248,12 @@
 
 (def (substrate-has-emmu-strat-gdn-wy?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-strat-gdn-wy+))
+
+(def (substrate-has-emmu-batched-super32?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-batched-super32+))
+
+(def (substrate-has-emmu-neon-strat-codec?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-neon-strat-codec+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))
