@@ -35,6 +35,7 @@
 #include "metal_vpt_msl_epistemic_coalesce.h"
 #include "metal_vpt_msl_online_exfold.h"
 #include "metal_vpt_msl_megawave_pyramid.h"
+#include "metal_vpt_msl_requant_q2.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"
@@ -44,6 +45,7 @@
 #include "metal_vpt_moe_hybrid_cb.h"
 #include "metal_vpt_moe_oopp_cb.h"
 #include "metal_vpt_moe_hetero_cb.h"
+#include "metal_vpt_moe_tiered_ring.h"
 
 static int vpt_dispatch_internal(kont_metal_vpt_moe_ctx_t *ctx,
                                  void *mtl_command_queue_opaque,

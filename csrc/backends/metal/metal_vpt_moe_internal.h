@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include "kont_metal_vpt_moe.h"
+#include "kont_emmu_tiered_vpt_ring.h"
 #include "platform/apple_silicon.h"
 
 #include <stdlib.h>
@@ -120,6 +121,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
     id<MTLComputePipelineState>  pso_slc_hot_ema_update;
     id<MTLComputePipelineState>  pso_online_exfold_centroid;
+    id<MTLComputePipelineState>  pso_requant_q4k_to_q2_emmu;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;
@@ -175,7 +177,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
-    kont_vpt_async_scratch_bank_t async_banks[2];
+    kont_vpt_async_scratch_bank_t async_banks[KONT_MEGAWAVE_RING_MAX_BANKS];
     /* Persistent cross-wave SLC hot-expert EMA state & online GPU ExFold table (`REQ-EMMU-64..65`) */
     id<MTLBuffer>                buf_slc_ema_q8;
     id<MTLBuffer>                buf_slc_hot_ids;

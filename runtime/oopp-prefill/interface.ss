@@ -8,7 +8,8 @@
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "objects.ss" impl.)
-        (prefix-in "megawave-pyramid.ss" mwp.))
+        (prefix-in "megawave-pyramid.ss" mwp.)
+        (prefix-in "tiered-vpt-ring.ss" tvr.))
 
 (export OoppPrefill)
 
@@ -40,6 +41,7 @@
           plan-zero-penalty-context-regime: impl.plan-zero-penalty-context-regime
           plan-megawave-slc-dispatch: impl.plan-megawave-slc-dispatch
           plan-megawave-pyramid-schedule: mwp.plan-megawave-pyramid-schedule
+          plan-tiered-vpt-ring-execution: tvr.plan-tiered-vpt-ring-execution
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -56,6 +58,8 @@
                           megawave-amortization: impl.MegaWaveAmortizationPolicy.
                           serpentine-slc-schedule: impl.SerpentineSlcSchedulePolicy.
                           megawave-pyramid-curve: mwp.MegaWavePyramidCurvePolicy.
+                          tiered-vpt-precision: tvr.TieredVptPrecisionPolicy.
+                          megawave-disjoint-ring: tvr.MegawaveDisjointRingPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

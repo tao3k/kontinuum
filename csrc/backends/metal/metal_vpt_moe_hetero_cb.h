@@ -21,6 +21,7 @@
 #include "kont_emmu_online_exfold_slc.h"
 #include "kont_emmu_megawave_slc_schedule.h"
 #include "kont_emmu_megawave_pyramid_radix.h"
+#include "kont_emmu_tiered_vpt_ring.h"
 
 typedef struct {
     uint32_t prev_tokens; uint32_t next_tokens; uint32_t hidden_dim;
@@ -160,7 +161,10 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
 
     uint32_t gu_slot = (hint_gu_dtype < 4u) ? (hint_gu_dtype + 1u) : 0u;
     uint32_t dn_slot = (hint_dn_dtype < 4u) ? (hint_dn_dtype + 1u) : 0u;
-    uint32_t scratch_slot = kont_async_cb_pipeline_slot(gpu_dispatch_epoch, 2u);
+    uint32_t eff_ring_banks = (megawave_cfg != NULL && megawave_cfg->ring_banks >= KONT_MEGAWAVE_RING_MIN_BANKS &&
+                               megawave_cfg->ring_banks <= KONT_MEGAWAVE_RING_MAX_BANKS)
+                              ? megawave_cfg->ring_banks : KONT_MEGAWAVE_RING_MIN_BANKS;
+    uint32_t scratch_slot = kont_megawave_ring_slot(gpu_dispatch_epoch, eff_ring_banks);
     kont_vpt_async_scratch_bank_t *sb = &ctx->async_banks[scratch_slot];
     kont_emmu_gpu_vpt_mark_bank_in_flight(ctx->vpt, active_bank, gpu_dispatch_epoch);
 

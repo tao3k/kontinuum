@@ -647,6 +647,7 @@ typedef struct {
     uint32_t        min_live_headroom_mib;
     const uint32_t *ext_spine_bits;
     uint32_t        ext_spine_bit_count;
+    uint32_t        ring_banks;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
@@ -677,6 +678,57 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                                                void *buf_mid_opaque,
                                                uint64_t gpu_dispatch_epoch,
                                                void **out_mtl_cb_opaque);
+
+/* On-GPU Live Cold-Tail Q4_K -> Q2_EMMU Requantizer (`REQ-EMMU-70`):
+ * Converts `[n_rows, n_cols]` (`n_cols % 256 == 0`) from Q4_K (144 B/256w) into
+ * compact symmetric 2-bit Q2_EMMU (10 B/32w) directly on GPU with 0 offline tools. */
+int kont_metal_vpt_requant_q4k_to_q2_emmu(kont_metal_vpt_moe_ctx_t *ctx,
+                                          void *mtl_command_queue_opaque,
+                                          void *src_q4k_buf_opaque,
+                                          size_t src_byte_offset,
+                                          void *dst_q2_buf_opaque,
+                                          size_t dst_byte_offset,
+                                          uint32_t n_rows,
+                                          uint32_t n_cols,
+                                          double *out_gpu_ms);
+
+/* Open N-Bank Disjoint Overlapped Pyramidal Mega-Wave Ring Executor (`REQ-EMMU-71`):
+ * Overlaps `n_waves` consecutive Mega-Waves across `n_banks in [2..4]` disjoint
+ * scratch & wave buffer banks (`dispatch(w)` before `await(w - n_banks + 1)`). */
+typedef struct {
+    void *buf_x_ping_opaque;
+    void *buf_y_pong_opaque;
+    void *buf_ids_all_layers_opaque;
+    void *buf_wts_all_layers_opaque;
+    void *buf_mid_opaque;
+} kont_metal_megawave_ring_bank_t;
+
+int kont_metal_vpt_execute_megawave_ring(kont_metal_vpt_moe_ctx_t *ctx,
+                                         void *mtl_command_queue_opaque,
+                                         uint32_t layer_start,
+                                         uint32_t layer_count,
+                                         const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                         const kont_metal_epistemic_bypass_desc_t *bypass_desc,
+                                         const kont_metal_megawave_dispatch_cfg_t *megawave_cfg,
+                                         uint32_t n_waves,
+                                         uint32_t n_banks,
+                                         const kont_metal_megawave_ring_bank_t *ring_banks,
+                                         uint32_t batch_tokens,
+                                         uint32_t top_k,
+                                         uint32_t k_min,
+                                         uint32_t mass_threshold_bps,
+                                         uint32_t hidden_dim,
+                                         uint32_t sparse_ffn_dim,
+                                         uint32_t shared_ffn_dim,
+                                         uint32_t shared_dtype_code,
+                                         uint32_t act_kind,
+                                         uint32_t add_residual,
+                                         uint64_t strata_mask,
+                                         uint32_t hint_gu_dtype,
+                                         uint32_t hint_dn_dtype,
+                                         const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                         uint64_t base_dispatch_epoch,
+                                         double *out_total_gpu_ms);
 
 #ifdef __cplusplus
 }
