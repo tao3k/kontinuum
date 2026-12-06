@@ -643,6 +643,35 @@ static inline int32_t kont_idwr_gguf_streaming_emit_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_openai_sse_gateway_admitted(
+    uint32_t health_200_ok,
+    uint32_t models_200_ok,
+    uint32_t sse_200_ok,
+    uint32_t sse_data_chunks,
+    uint32_t sse_done_sentinel,
+    uint32_t commit_barrier_armed,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_SSE_SKIP_HEALTH_OR_MODELS
+    (void)health_200_ok; (void)models_200_ok;
+#else
+    if (health_200_ok != 1u || models_200_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SSE_MISSING_DONE_SENTINEL
+    (void)sse_200_ok; (void)sse_data_chunks; (void)sse_done_sentinel;
+#else
+    if (sse_200_ok != 1u || sse_data_chunks < 4u || sse_data_chunks > 4096u || sse_done_sentinel != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SSE_UNARMED_COMMIT_BARRIER
+    (void)commit_barrier_armed;
+#else
+    if (commit_barrier_armed != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -30,5 +30,21 @@ int main(void) {
         assert(kont_idwr_gguf_streaming_emit_admitted(248320u, 9u, 16u, 12u, 12u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_gguf_streaming_emit_admitted(248320u, 9u, 16u, 16u, 16u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 35. REQ-IDWR-35: OpenAI-Compatible HTTP/1.1 + SSE Delimited Streaming Gateway */
+    {
+        uint32_t g_hl = nondet_u32(), g_md = nondet_u32(), g_s2 = nondet_u32();
+        uint32_t g_ch = nondet_u32(), g_dn = nondet_u32(), g_cb = nondet_u32();
+        uint32_t g_ab = nondet_u32(), g_cg = nondet_u32(), g_nf = nondet_u32();
+        if (kont_idwr_openai_sse_gateway_admitted(g_hl, g_md, g_s2, g_ch, g_dn, g_cb, g_ab, g_cg, g_nf)) {
+            assert(g_hl == 1u && g_md == 1u && g_s2 == 1u);
+            assert(g_ch >= 4u && g_ch <= 4096u && g_dn == 1u && g_cb == 1u);
+            assert(g_ab <= 1u && g_cg == 0u && g_nf == 0u);
+        }
+        assert(kont_idwr_openai_sse_gateway_admitted(1u, 1u, 1u, 12u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_openai_sse_gateway_admitted(0u, 1u, 1u, 12u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_openai_sse_gateway_admitted(1u, 1u, 1u, 12u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_openai_sse_gateway_admitted(1u, 1u, 1u, 12u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

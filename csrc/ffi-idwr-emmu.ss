@@ -115,6 +115,7 @@
     (c-kont-idwr-portable-ckpt-admitted     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_portable_continuation_ckpt_admitted")
     (c-kont-idwr-desktop-cli-admitted       (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_desktop_cli_session_admitted")
     (c-kont-idwr-streaming-emit-admitted    (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_gguf_streaming_emit_admitted")
+    (c-kont-idwr-openai-sse-admitted        (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_openai_sse_gateway_admitted")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

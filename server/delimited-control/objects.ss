@@ -25,10 +25,11 @@
     entropy-gated-branch-pruning
     portable-continuation-checkpoint
     desktop-interactive-cli
-    streaming-token-emit))
+    streaming-token-emit
+    openai-http-sse-gateway))
 
 (def library-roots
-  '("control-plane" "resilient-search" "checkpoint" "streaming"))
+  '("control-plane" "resilient-search" "checkpoint" "streaming" "http-sse"))
 
 (def formal-requirements
-  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32" "REQ-IDWR-33" "REQ-IDWR-34"))
+  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32" "REQ-IDWR-33" "REQ-IDWR-34" "REQ-IDWR-35"))

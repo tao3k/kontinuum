@@ -576,6 +576,67 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-35'> OpenAiSseDelimitedStreamingGatewaySoundness {
+        doc /* The OpenAI-compatible HTTP/1.1 + SSE streaming gateway (+http-sse) MUST serve /health and /v1/models with HTTP 200 (health200Ok == 1, models200Ok == 1), stream /v1/chat/completions over text/event-stream with >= 4 data chunks and terminating [DONE] sentinel (sse200Ok == 1, sseDataChunks >= 4, sseDoneSentinel == 1), arm an unbypassable commit barrier before flushing SSE bytes (commitBarrierArmed == 1), and maintain maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def OpenAiSseGatewayContract {
+        attribute health200Ok : Integer;
+        attribute models200Ok : Integer;
+        attribute sse200Ok : Integer;
+        attribute sseDataChunks : Integer;
+        attribute sseDoneSentinel : Integer;
+        attribute commitBarrierArmed : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def OpenAiSseGatewayAdmitted {
+        in c : OpenAiSseGatewayContract;
+        return ok : Boolean =
+            c.health200Ok == 1 and c.models200Ok == 1 and
+            c.sse200Ok == 1 and c.sseDataChunks >= 4 and c.sseDataChunks <= 4096 and
+            c.sseDoneSentinel == 1 and c.commitBarrierArmed == 1 and
+            c.maxActiveBigModels <= 1 and c.coordGpuMb == 0 and c.totalNanInf == 0;
+    }
+
+    part admittedOpenAiSseQwen12 : OpenAiSseGatewayContract {
+        attribute :>> health200Ok = 1; attribute :>> models200Ok = 1; attribute :>> sse200Ok = 1;
+        attribute :>> sseDataChunks = 12; attribute :>> sseDoneSentinel = 1;
+        attribute :>> commitBarrierArmed = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedOpenAiSseGemma8 : OpenAiSseGatewayContract {
+        attribute :>> health200Ok = 1; attribute :>> models200Ok = 1; attribute :>> sse200Ok = 1;
+        attribute :>> sseDataChunks = 8; attribute :>> sseDoneSentinel = 1;
+        attribute :>> commitBarrierArmed = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedSseSkipHealth : OpenAiSseGatewayContract {
+        attribute :>> health200Ok = 0; // MUTANT_IDWR_SSE_SKIP_HEALTH_OR_MODELS
+        attribute :>> models200Ok = 1; attribute :>> sse200Ok = 1; attribute :>> sseDataChunks = 12;
+        attribute :>> sseDoneSentinel = 1; attribute :>> commitBarrierArmed = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedSseMissingDone : OpenAiSseGatewayContract {
+        attribute :>> health200Ok = 1; attribute :>> models200Ok = 1; attribute :>> sse200Ok = 1;
+        attribute :>> sseDataChunks = 12;
+        attribute :>> sseDoneSentinel = 0; // MUTANT_IDWR_SSE_MISSING_DONE_SENTINEL
+        attribute :>> commitBarrierArmed = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedSseUnarmedBarrier : OpenAiSseGatewayContract {
+        attribute :>> health200Ok = 1; attribute :>> models200Ok = 1; attribute :>> sse200Ok = 1;
+        attribute :>> sseDataChunks = 12; attribute :>> sseDoneSentinel = 1;
+        attribute :>> commitBarrierArmed = 0; // MUTANT_IDWR_SSE_UNARMED_COMMIT_BARRIER
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -617,6 +678,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             GgufStreamingEmitAdmitted(admittedGemma262kStreamEmit) and
             not GgufStreamingEmitAdmitted(rejectedStreamFakeTinyVocab) and
             not GgufStreamingEmitAdmitted(rejectedStreamDropEmittedPiece) and
-            not GgufStreamingEmitAdmitted(rejectedStreamIgnoreStopAbort);
+            not GgufStreamingEmitAdmitted(rejectedStreamIgnoreStopAbort) and
+            OpenAiSseGatewayAdmitted(admittedOpenAiSseQwen12) and
+            OpenAiSseGatewayAdmitted(admittedOpenAiSseGemma8) and
+            not OpenAiSseGatewayAdmitted(rejectedSseSkipHealth) and
+            not OpenAiSseGatewayAdmitted(rejectedSseMissingDone) and
+            not OpenAiSseGatewayAdmitted(rejectedSseUnarmedBarrier);
     }
 }

@@ -12,4 +12,5 @@
         "resilient-search"
         "checkpoint"
         "streaming"
+        "http-sse"
         (exe: "cli" bin: "kontinuum"))))
