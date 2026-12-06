@@ -599,4 +599,20 @@
         (let ((r3 (self-evolution-step! ctrl w-ok (list c-bad c-ok))))
           (check (self-evolution-step-result-action r3) => 'pareto-promoted)
           (check (canonical-lane-weights-key (strategy-lane-weights (self-evolution-step-result-active-strategy r3)))
-                 => (canonical-lane-weights-key (strategy-lane-weights c-ok))))))))
+                 => (canonical-lane-weights-key (strategy-lane-weights c-ok))))))
+
+    (test-case "11. Full-Graph Multi-Donor Water-Filling When Primary Donor Exhausted (Lean 4 Thms 11-12)"
+      ;; Primary donor `amx-pretrans` is at floor 5%, `spec-tree = 12` (surplus 7), `cow-prefix = 12` (surplus 7),
+      ;; `lookahead-ring = 11` (surplus 6), `kv-paged = 60` -> requesting +12 for `kv-paged` water-fills 7 + 5 across 2 donors!
+      (let* ((lw0 '((amx-pretrans . 5) (spec-tree . 12) (cow-prefix . 12) (lookahead-ring . 11) (kv-paged . 60)))
+             (wf  (shift-lane-weight-waterfill lw0 'amx-pretrans 'kv-paged 12 5)))
+        (check (cdr (assq 'kv-paged wf)) => 72)
+        (check (cdr (assq 'amx-pretrans wf)) => 5)
+        (check (apply + (map cdr wf)) => 100)
+        (check (andmap (lambda (e) (>= (cdr e) 5)) wf) => #t))
+      ;; Even requesting +99 saturates cleanly at every donor's floor (5%), transferring exact total surplus (20 -> 80)!
+      (let* ((lw0 '((amx-pretrans . 5) (spec-tree . 12) (cow-prefix . 12) (lookahead-ring . 11) (kv-paged . 60)))
+             (sat (shift-lane-weight-waterfill lw0 'amx-pretrans 'kv-paged 99 5)))
+        (check (cdr (assq 'kv-paged sat)) => 80)
+        (check (apply + (map cdr sat)) => 100)
+        (check (andmap (lambda (e) (>= (cdr e) 5)) sat) => #t)))))

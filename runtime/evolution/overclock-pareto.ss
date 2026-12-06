@@ -29,6 +29,8 @@
         shrink-federated-utility-x100
         project-federated-tok-s
         canonical-lane-weights-key
+        strategy->json-hash
+        parse-json-lane-weights
         pool-peer-evidence-x100
         pool-peer-evidence-lcb-x100
         compute-adaptive-cadence-period
@@ -301,6 +303,43 @@
         (let* ((e   (car xs))
                (seg (string-append (symbol->string (car e)) "=" (number->string (:- (cdr e) :integer)))))
           (lp (cdr xs) (if (fx= (string-length out) 0) seg (string-append out "," seg))))))))
+
+;; Canonical JSON-ready hash representation of any `OverclockStrategyCandidate.`.
+(def (strategy->json-hash s)
+  (let* ((lw (strategy-lane-weights s))
+         (lh (make-hash-table)))
+    (for-each (lambda (e) (hash-put! lh (symbol->string (car e)) (cdr e))) lw)
+    (hash ("name"               (symbol->string (:- (.@ s name) :symbol)))
+          ("lane_weights"       lh)
+          ("cooldown_epochs"    (:- (.@ s cooldown-epochs) :fixnum))
+          ("host_reserve_bytes" (:- (.@ s host-reserve-bytes) :integer))
+          ("predicted_tok_s"    (:- (.@ s predicted-tok-s) :integer))
+          ("ulp0_clean"         (:- (.@ s ulp0-clean?) :boolean)))))
+
+;; Parse arbitrary N-lane weights from JSON strategy hash (with 4-key schema fallback).
+(def (parse-json-lane-weights st)
+  (let ((lwh (hash-get st "lane_weights")))
+    (if (hash-table? lwh)
+      (let ((ks (hash-keys lwh))
+            (acc '())
+            (ok? #t))
+        (for-each
+          (lambda (k)
+            (let ((v (hash-get lwh k)))
+              (if (and (string? k) (integer? v))
+                (set! acc (cons (cons (string->symbol k) v) acc))
+                (set! ok? #f))))
+          ks)
+        (and ok? (reverse acc)))
+      (let ((w0 (hash-get st "amx_pretrans_pct"))
+            (w1 (hash-get st "spec_tree_pct"))
+            (w2 (hash-get st "cow_prefix_pct"))
+            (w3 (hash-get st "lookahead_ring_pct")))
+        (and (integer? w0) (integer? w1) (integer? w2) (integer? w3)
+             (list (cons 'amx-pretrans w0)
+                   (cons 'spec-tree w1)
+                   (cons 'cow-prefix w2)
+                   (cons 'lookahead-ring w3)))))))
 
 ;; Pool `(utility-x100 . evidence-count)` pairs from M distinct peers with per-peer
 ;; Sybil evidence cap (`max-peer-evidence >= 1`, `FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2).

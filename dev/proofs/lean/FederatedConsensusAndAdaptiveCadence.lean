@@ -372,4 +372,92 @@ theorem zero_sum_homeostasis_reversibility
   rw [hRevEff]
   omega
 
+/-- Phase 40: Multi-donor iterative water-filling reallocation step over arbitrary donor list. -/
+def waterfillStep (donors : List Nat) (target rem minFloor : Nat) : List Nat × Nat :=
+  match donors with
+  | [] => ([], target)
+  | d :: rest =>
+    if rem = 0 then (d :: rest, target)
+    else
+      let eff := Nat.min rem (d - minFloor)
+      let (rest', t') := waterfillStep rest (target + eff) (rem - eff) minFloor
+      ((d - eff) :: rest', t')
+
+/-- Theorem 11 (Full-Graph Multi-Donor Water-Filling: Exact Sum Conservation, Floor Safety & Monotonic Gain):
+    Across ANY finite sequence of donor lanes, iterative water-filling strictly preserves:
+    1. Exact total sum (`donors'.sum + target' = donors.sum + target`).
+    2. Every donor's floor (`∀ d' ∈ donors', minFloor ≤ d'`) whenever all donors start `≥ minFloor`.
+    3. Monotonic target gain (`target ≤ target'`). -/
+theorem waterfill_multi_donor_sum_floor_and_monotonicity
+    (donors : List Nat) (target rem minFloor : Nat)
+    (hFloors : ∀ d ∈ donors, minFloor ≤ d) :
+    let res := waterfillStep donors target rem minFloor
+    res.1.sum + res.2 = donors.sum + target ∧
+    (∀ d' ∈ res.1, minFloor ≤ d') ∧
+    target ≤ res.2 := by
+  induction donors generalizing target rem with
+  | nil => simp [waterfillStep]
+  | cons d rest ih =>
+    have hD : minFloor ≤ d := hFloors d (List.Mem.head rest)
+    have hRest : ∀ x ∈ rest, minFloor ≤ x := fun x hx => hFloors x (List.Mem.tail _ hx)
+    unfold waterfillStep
+    by_cases hR : rem = 0
+    · simp only [hR, ↓reduceIte]
+      exact ⟨trivial, hFloors, Nat.le_refl target⟩
+    · simp only [hR, ↓reduceIte]
+      have hEffLe : Nat.min rem (d - minFloor) ≤ d - minFloor := Nat.min_le_right _ _
+      have hRec := ih (target + Nat.min rem (d - minFloor)) (rem - Nat.min rem (d - minFloor)) hRest
+      refine ⟨?_, ?_, ?_⟩
+      · simp only [List.sum_cons]
+        omega
+      · intro x hx
+        cases hx with
+        | head => omega
+        | tail _ hIn => exact hRec.2.1 x hIn
+      · omega
+
+/-- Phase 40: Residual-tracking N-lane actuator dispatch matching `dispatch-named-lane-actuators!`. -/
+def dispatchResidualLoop (wants : List Nat) (rem : Nat) : List Nat :=
+  match wants with
+  | [] => []
+  | w :: rest =>
+    let give := Nat.min w rem
+    give :: dispatchResidualLoop rest (rem - give)
+
+def dispatchAllActuators (wants : List Nat) (safeHeadroom hostPressure : Nat) : List Nat :=
+  let initRem := if hostPressure ≥ 2 then 0 else safeHeadroom
+  dispatchResidualLoop wants initRem
+
+theorem dispatchResidualLoop_sum_le (wants : List Nat) (rem : Nat) :
+    (dispatchResidualLoop wants rem).sum ≤ rem := by
+  induction wants generalizing rem with
+  | nil => simp [dispatchResidualLoop]
+  | cons w rest ih =>
+    simp only [dispatchResidualLoop, List.sum_cons]
+    have hGive : Nat.min w rem ≤ rem := Nat.min_le_right w rem
+    have hSub := ih (rem - Nat.min w rem)
+    omega
+
+/-- Theorem 12 (5/5 Production Actuator Residual Dispatch Conservation & Critical Pressure Total Yield):
+    For ANY open list of N physical lane actuators (including all 5 production lanes):
+    1. Total dispatched bytes NEVER exceeds `safeHeadroom`.
+    2. Under critical host pressure (`hostPressure ≥ 2`), total dispatched bytes is strictly `0`. -/
+theorem five_lane_full_actuation_budget_conservation
+    (wants : List Nat) (safeHeadroom hostPressure : Nat) :
+    (dispatchAllActuators wants safeHeadroom hostPressure).sum ≤ safeHeadroom ∧
+    (hostPressure ≥ 2 → (dispatchAllActuators wants safeHeadroom hostPressure).sum = 0) := by
+  unfold dispatchAllActuators
+  dsimp only
+  refine ⟨?_, ?_⟩
+  · by_cases hC : hostPressure ≥ 2
+    · simp only [hC, ↓reduceIte]
+      have h0 := dispatchResidualLoop_sum_le wants 0
+      omega
+    · simp only [hC, ↓reduceIte]
+      exact dispatchResidualLoop_sum_le wants safeHeadroom
+  · intro hC
+    simp only [hC, ↓reduceIte]
+    have h0 := dispatchResidualLoop_sum_le wants 0
+    omega
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

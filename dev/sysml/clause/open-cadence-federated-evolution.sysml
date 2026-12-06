@@ -368,6 +368,31 @@ package OpenCadenceFederatedEvolution {
         (sameName and sameKey and activeTtl) == (if sameKey ? (sameName and activeTtl) else false)
     }
 
+    // Multi-donor water-filling transfer conserves exact total sum & every donor's floor (Thm 11).
+    calc def WaterfillMultiDonorSafe {
+        in d1 : Integer;
+        in d2 : Integer;
+        in target : Integer;
+        in e1 : Integer;
+        in e2 : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        e1 >= 0 and e2 >= 0 and
+        (d1 - e1) >= minFloor and (d2 - e2) >= minFloor and
+        ((d1 - e1) + (d2 - e2) + (target + e1 + e2)) == (d1 + d2 + target)
+    }
+
+    // 5/5 production actuator residual budget conservation & critical-pressure total yield (Thm 12).
+    calc def FiveLaneActuationConservationSafe {
+        in safeHeadroom : Integer;
+        in hostPressure : Integer;
+        in sumDispatched : Integer;
+        return : Boolean;
+        safeHeadroom >= 0 and sumDispatched >= 0 and
+        sumDispatched <= safeHeadroom and
+        (if hostPressure >= 2 ? sumDispatched == 0 else true)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -467,6 +492,12 @@ package OpenCadenceFederatedEvolution {
         RichestDonorHomeostasisSafe(12, 5, 10, 5) and
         // 24. Content-addressed local taboo isolates distinct weight vectors sharing a name (Thm 9)
         ContentAddressedTabooIsolationSafe(true, true, true) and
-        ContentAddressedTabooIsolationSafe(true, false, true)
+        ContentAddressedTabooIsolationSafe(true, false, true) and
+        // 25. Multi-donor waterfill conserves sum & all donor floors when primary donor is exhausted (Thm 11)
+        WaterfillMultiDonorSafe(5, 18, 20, 0, 12, 5) and
+        WaterfillMultiDonorSafe(10, 14, 20, 5, 7, 5) and
+        // 26. 5/5 production actuator residual conservation & CRIT total yield (Thm 12)
+        FiveLaneActuationConservationSafe(3145728, 0, 3145728) and
+        FiveLaneActuationConservationSafe(3145728, 2, 0)
     }
 }

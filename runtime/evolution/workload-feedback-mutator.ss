@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
 (export shift-lane-weight-conserving
+        shift-lane-weight-waterfill
         pick-richest-donor-lane
         compose-matching-workload-rules
         compute-monotonic-delta
@@ -130,8 +131,11 @@
              (tl    (:- (.@ rule target-lane) :symbol))
              (dp    (:- (.@ rule delta-pct) :integer))
              (mf    (:- (.@ rule min-floor) :integer))
+             (fb?   (and (.@ rule fallback-auto?) #t))
              (rx100 (:- (.@ rule boost-ratio-x100) :integer))
-             (nlw   (shift-lane-weight-conserving lw dl tl dp mf)))
+             (nlw   (if fb?
+                      (shift-lane-weight-waterfill lw dl tl dp mf)
+                      (shift-lane-weight-conserving lw dl tl dp mf))))
         (if (equal? nlw lw)
           (lp (cdr rs) lw cnt max-r)
           (lp (cdr rs) nlw (+ cnt 1) (if (> rx100 max-r) rx100 max-r)))))))
@@ -189,6 +193,37 @@
                        lane-weights)
                   :list))))))))
 
+;; Full-graph multi-donor water-filling transfer (`FederatedConsensusAndAdaptiveCadence.lean` Thm 11):
+;;   1. First transfers as much as possible from preferred `donor-lane` (if not `'auto`).
+;;   2. Iteratively drains the richest remaining non-target lane above `min-floor` until either
+;;      `delta-pct` is completely fulfilled OR every non-target lane reaches `min-floor`!
+;; Strictly preserves total N-lane sum and every lane's floor while eliminating ALL donor dead-ends.
+(def (shift-lane-weight-waterfill (lane-weights : :list)
+                                  (donor-lane : :symbol)
+                                  (target-lane : :symbol)
+                                  (delta-pct : :integer)
+                                  (min-floor : :integer := 5))
+  => :list
+  (if (or (<= delta-pct 0) (not (assq target-lane lane-weights)))
+    lane-weights
+    (let* ((t0   (:- (cdr (assq target-lane lane-weights)) :integer))
+           (lw1  (if (or (eq? donor-lane 'auto) (eq? donor-lane target-lane))
+                   lane-weights
+                   (shift-lane-weight-conserving lane-weights donor-lane target-lane delta-pct min-floor)))
+           (got1 (- (:- (cdr (assq target-lane lw1)) :integer) t0)))
+      (let lp ((cur lw1) (rem (- delta-pct got1)) (steps (length lane-weights)))
+        (if (or (<= rem 0) (<= steps 0))
+          cur
+          (let ((rich (pick-richest-donor-lane cur target-lane min-floor)))
+            (if (not rich)
+              cur
+              (let* ((tb  (:- (cdr (assq target-lane cur)) :integer))
+                     (nxt (shift-lane-weight-conserving cur rich target-lane rem min-floor))
+                     (got (- (:- (cdr (assq target-lane nxt)) :integer) tb)))
+                (if (<= got 0)
+                  nxt
+                  (lp nxt (- rem got) (- steps 1)))))))))))
+
 ;; Open declarative workload-adaptation rule prototype.
 (.def (WorkloadRuleProto. self [])
   rule-name: 'unnamed-workload-rule
@@ -197,6 +232,7 @@
   delta-pct: 10
   min-floor: 5
   boost-ratio-x100: 108
+  fallback-auto?: #f
   .matches?: (lambda (_extra-metrics) #f))
 
 ;; Compose ANY open list of `WorkloadRuleProto.` instances into an `EvolutionMutatorProto.`.
@@ -222,8 +258,11 @@
                                    (tl    (:- (.@ rule target-lane) :symbol))
                                    (dp    (:- (.@ rule delta-pct) :integer))
                                    (mf    (:- (.@ rule min-floor) :integer))
+                                   (fb?   (and (.@ rule fallback-auto?) #t))
                                    (rx100 (:- (.@ rule boost-ratio-x100) :integer))
-                                   (nlw   (shift-lane-weight-conserving lw dl tl dp mf)))
+                                   (nlw   (if fb?
+                                            (shift-lane-weight-waterfill lw dl tl dp mf)
+                                            (shift-lane-weight-conserving lw dl tl dp mf))))
                               (unless (equal? nlw lw)
                                 (add! nm nlw cur-cd cur-r
                                       (quotient (* tok (if (> rx100 100) rx100 101)) 100)
@@ -245,13 +284,14 @@
 (def (make-default-tri-subsystem-mutator (mut-name : :symbol := 'tri-subsystem-workload-feedback))
   (make-workload-feedback-mutator
     (list
-      ;; 1. KV DRAM pool miss pressure -> shift headroom into `'kv-paged`
+      ;; 1. KV DRAM pool miss pressure -> shift headroom into `'kv-paged` (waterfill fallback enabled)
       (.mix (.o rule-name: 'kv-dram-pressure-boost
                 donor-lane: 'amx-pretrans
                 target-lane: 'kv-paged
                 delta-pct: 12
                 min-floor: 5
                 boost-ratio-x100: 112
+                fallback-auto?: #t
                 .matches?:
                   (lambda (m)
                     (let ((misses (%metric-int m "kv_dram_misses"))
@@ -265,6 +305,7 @@
                 delta-pct: 10
                 min-floor: 5
                 boost-ratio-x100: 110
+                fallback-auto?: #t
                 .matches?:
                   (lambda (m)
                     (let ((dr (%metric-int m "spec_drafted_tokens"))
@@ -291,6 +332,7 @@
                 delta-pct: 10
                 min-floor: 5
                 boost-ratio-x100: 109
+                fallback-auto?: #t
                 .matches?:
                   (lambda (m)
                     (and (> (%metric-int m "radix_live_entries") 0)
@@ -314,18 +356,20 @@
                 delta-pct: 8
                 min-floor: 5
                 boost-ratio-x100: 108
+                fallback-auto?: #t
                 .matches?:
                   (lambda (m)
                     (> (%metric-int m "kv_pf_partial_waits") 0)))
             WorkloadRuleProto.)
-      ;; 7. Adaptive prefill chunk ITL clamping -> reclaim dynamically from richest lane into `'amx-pretrans`
-      ;; (closes 5/5 bidirectional zero-sum homeostasis — zero one-way donor ratchet trap!)
+      ;; 7. Adaptive prefill chunk ITL clamping -> reclaim dynamically from richest lanes into `'amx-pretrans`
+      ;; (closes 5/5 bidirectional full-graph waterfill homeostasis — zero one-way donor ratchet trap!)
       (.mix (.o rule-name: 'amx-prefill-clamp-boost
                 donor-lane: 'auto
                 target-lane: 'amx-pretrans
                 delta-pct: 10
                 min-floor: 5
                 boost-ratio-x100: 110
+                fallback-auto?: #t
                 .matches?:
                   (lambda (m)
                     (> (%metric-int m "prefill_chunk_clamped_waves") 0)))
