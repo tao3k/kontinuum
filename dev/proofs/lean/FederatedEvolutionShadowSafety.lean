@@ -523,4 +523,176 @@ theorem ema_fixed_point_convex_bounds_and_idempotence
     rw [h100]
     omega
 
+/-- Helper: indexing after `List.set` returns the new value at `i` and preserves all other indices. -/
+theorem set_getElem! (xs : List Nat) (i j v : Nat) (hj : j < xs.length) :
+    (xs.set i v)[j]! = if j = i then v else xs[j]! := by
+  induction xs generalizing i j with
+  | nil => simp at hj
+  | cons x xs ih =>
+    cases i with
+    | zero =>
+      cases j with
+      | zero => simp [List.set]
+      | succ k => simp [List.set]
+    | succ m =>
+      cases j with
+      | zero => simp [List.set]
+      | succ k =>
+        have hk : k < xs.length := by simp at hj; omega
+        simpa [List.set] using ih m k hk
+
+theorem applyIndexedShift_preserves_floor
+    (ws : List Nat) (dIdx tIdx deltaPct minFloor floor : Nat)
+    (hFloor : floor ≤ minFloor)
+    (hAll : ∀ i, i < ws.length → floor ≤ ws[i]!) :
+    (applyIndexedShift ws dIdx tIdx deltaPct minFloor).length = ws.length ∧
+    ∀ i, i < (applyIndexedShift ws dIdx tIdx deltaPct minFloor).length →
+      floor ≤ (applyIndexedShift ws dIdx tIdx deltaPct minFloor)[i]! := by
+  unfold applyIndexedShift
+  by_cases hBad : dIdx = tIdx ∨ dIdx ≥ ws.length ∨ tIdx ≥ ws.length
+  · simp only [hBad, ↓reduceIte]
+    exact ⟨trivial, hAll⟩
+  · simp only [hBad, ↓reduceIte]
+    have hD : dIdx < ws.length := by omega
+    have hT : tIdx < ws.length := by omega
+    split
+    · exact ⟨rfl, hAll⟩
+    · have hEffLe : Nat.min deltaPct (ws[dIdx]! - minFloor) ≤ ws[dIdx]! - minFloor := by
+        simp only [Nat.min_def]; split <;> omega
+      have hDFloor : floor ≤ ws[dIdx]! := hAll dIdx hD
+      have hNewD : floor ≤ ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor) := by omega
+      have hLen1 : (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor))).length = ws.length := by simp
+      have hAll1 : ∀ i, i < ws.length →
+          floor ≤ (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor)))[i]! := by
+        intro i hi
+        rw [set_getElem! ws dIdx i _ hi]
+        split
+        · exact hNewD
+        · exact hAll i hi
+      refine ⟨by simp, ?_⟩
+      intro i hi
+      have hiWs : i < ws.length := by simp at hi; omega
+      have hi1 : i < (ws.set dIdx (ws[dIdx]! - Nat.min deltaPct (ws[dIdx]! - minFloor))).length := by omega
+      rw [set_getElem! _ tIdx i _ hi1]
+      split
+      · have hT1 := hAll1 tIdx hT
+        omega
+      · exact hAll1 i hiWs
+
+/-- Theorem 14 (Multi-Objective Composite Workload Shift Fold Per-Lane Floor Preservation):
+    Folding ANY finite sequence of `K` conserving workload rules (each with `minFloor ≥ floor`)
+    over ANY `N`-lane vector where every lane initially satisfies `≥ floor` strictly preserves
+    vector length AND guarantees EVERY lane remains `≥ floor` after all `K` shifts. -/
+theorem conserving_shift_fold_preserves_floor
+    (ws : List Nat) (rules : List (Nat × Nat × Nat × Nat)) (floor : Nat)
+    (hRules : ∀ r ∈ rules, floor ≤ r.2.2.2)
+    (hAll : ∀ i, i < ws.length → floor ≤ ws[i]!) :
+    (foldIndexedShifts ws rules).length = ws.length ∧
+    ∀ i, i < (foldIndexedShifts ws rules).length → floor ≤ (foldIndexedShifts ws rules)[i]! := by
+  induction rules generalizing ws with
+  | nil => exact ⟨rfl, hAll⟩
+  | cons r rs ih =>
+    rcases r with ⟨d, t, dp, mf⟩
+    have hMf : floor ≤ mf := hRules (d, t, dp, mf) (List.Mem.head rs)
+    have hRs : ∀ r' ∈ rs, floor ≤ r'.2.2.2 := fun r' hr' => hRules r' (List.Mem.tail _ hr')
+    have hStep := applyIndexedShift_preserves_floor ws d t dp mf floor hMf hAll
+    simp only [foldIndexedShifts]
+    have hNext := ih (applyIndexedShift ws d t dp mf) hRs hStep.2
+    exact ⟨by rw [hNext.1, hStep.1], hNext.2⟩
+
+/-- Phase 35: Bounded exponential-backoff taboo cooldown matching `compute-taboo-backoff-gens`. -/
+def computeTabooBackoff (baseTtl strikes maxTtl : Nat) : Nat :=
+  if baseTtl = 0 then 0
+  else
+    let effMax := Nat.max baseTtl maxTtl
+    let s := Nat.max 1 strikes
+    let sh := Nat.min 6 (s - 1)
+    Nat.min effMax (baseTtl * (2 ^ sh))
+
+/-- Theorem 15 (Exponential-Backoff Taboo Boundedness & Liveness):
+    1. When `baseTtl > 0`, cooldown is strictly `≥ baseTtl` (blocking immediate re-selection).
+    2. Whenever `baseTtl ≤ maxTtl`, cooldown is bounded by `maxTtl` (guaranteeing finite expiry
+       and eliminating permanent taboo deadlock under non-stationary workloads).
+    3. When `baseTtl = 0`, explicit permanent-taboo opt-in returns `0`. -/
+theorem taboo_exponential_backoff_bounded_and_liveness
+    (baseTtl strikes maxTtl : Nat) :
+    (baseTtl > 0 → baseTtl ≤ computeTabooBackoff baseTtl strikes maxTtl) ∧
+    (baseTtl ≤ maxTtl → computeTabooBackoff baseTtl strikes maxTtl ≤ maxTtl) ∧
+    (baseTtl = 0 → computeTabooBackoff baseTtl strikes maxTtl = 0) := by
+  unfold computeTabooBackoff
+  refine ⟨?_, ?_, ?_⟩
+  · intro hPos
+    have hNe : baseTtl ≠ 0 := by omega
+    simp only [hNe, ↓reduceIte]
+    have hPow : 1 ≤ 2 ^ Nat.min 6 (Nat.max 1 strikes - 1) := Nat.one_le_two_pow
+    have hMul : baseTtl ≤ baseTtl * 2 ^ Nat.min 6 (Nat.max 1 strikes - 1) := by
+      simpa using Nat.mul_le_mul_left baseTtl hPow
+    have hMax : baseTtl ≤ Nat.max baseTtl maxTtl := Nat.le_max_left baseTtl maxTtl
+    exact Nat.le_min.mpr ⟨hMax, hMul⟩
+  · intro hLe
+    by_cases hZ : baseTtl = 0
+    · simp [hZ]
+    · simp only [hZ, ↓reduceIte]
+      have hMax : Nat.max baseTtl maxTtl = maxTtl := Nat.max_eq_right hLe
+      rw [hMax]
+      exact Nat.min_le_left _ _
+  · intro hZ
+    simp [hZ]
+
+/-- Phase 35: Closed-loop empirical utility EMA matching `update-empirical-utility-x100`. -/
+def updateEmpiricalUtility (prevU obsTok baseTok alpha : Nat) : Nat :=
+  let pu := Nat.max 50 (Nat.min 200 prevU)
+  let raw := if baseTok = 0 then 100 else (obsTok * 100) / baseTok
+  let clamped := Nat.max 50 (Nat.min 200 raw)
+  emaFixed pu clamped alpha
+
+/-- Phase 35: Empirical utility prediction calibrator matching `calibrate-predicted-tok-s`. -/
+def calibratePredictedTokS (rawPred empiricalU : Nat) : Nat :=
+  if empiricalU = 100 then rawPred
+  else
+    let u := Nat.max 50 (Nat.min 200 empiricalU)
+    Nat.max 1 ((Nat.max 1 rawPred * u) / 100)
+
+/-- Theorem 16 (Closed-Loop Empirical Utility Invariance & Unseen-Strategy Identity):
+    1. For ANY prior utility, observed throughput, baseline throughput, and EMA alpha,
+       `updateEmpiricalUtility` stays strictly closed inside `[50, 200]` (zero divergence/overflow).
+    2. Unseen strategies (`empiricalU = 100`) preserve exact identity `calibratePredictedTokS rawPred 100 = rawPred`.
+    3. Every calibrated positive prediction remains strictly positive (`≥ 1`). -/
+theorem empirical_utility_ema_closed_bounds_and_identity
+    (prevU obsTok baseTok alpha rawPred empiricalU : Nat) :
+    50 ≤ updateEmpiricalUtility prevU obsTok baseTok alpha ∧
+    updateEmpiricalUtility prevU obsTok baseTok alpha ≤ 200 ∧
+    calibratePredictedTokS rawPred 100 = rawPred ∧
+    (rawPred ≥ 1 → 1 ≤ calibratePredictedTokS rawPred empiricalU) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold updateEmpiricalUtility
+    dsimp only
+    have hEma := (ema_fixed_point_convex_bounds_and_idempotence
+      (Nat.max 50 (Nat.min 200 prevU))
+      (Nat.max 50 (Nat.min 200 (if baseTok = 0 then 100 else obsTok * 100 / baseTok)))
+      alpha).1
+    have h1 : 50 ≤ Nat.max 50 (Nat.min 200 prevU) := Nat.le_max_left _ _
+    have h2 : 50 ≤ Nat.max 50 (Nat.min 200 (if baseTok = 0 then 100 else obsTok * 100 / baseTok)) :=
+      Nat.le_max_left _ _
+    exact Nat.le_trans (Nat.le_min.mpr ⟨h1, h2⟩) hEma
+  · unfold updateEmpiricalUtility
+    dsimp only
+    have hEma := (ema_fixed_point_convex_bounds_and_idempotence
+      (Nat.max 50 (Nat.min 200 prevU))
+      (Nat.max 50 (Nat.min 200 (if baseTok = 0 then 100 else obsTok * 100 / baseTok)))
+      alpha).2.1
+    have h1 : Nat.max 50 (Nat.min 200 prevU) ≤ 200 :=
+      Nat.max_le.mpr ⟨by omega, Nat.min_le_left _ _⟩
+    have h2 : Nat.max 50 (Nat.min 200 (if baseTok = 0 then 100 else obsTok * 100 / baseTok)) ≤ 200 :=
+      Nat.max_le.mpr ⟨by omega, Nat.min_le_left _ _⟩
+    exact Nat.le_trans hEma (Nat.max_le.mpr ⟨h1, h2⟩)
+  · unfold calibratePredictedTokS
+    simp
+  · intro hPos
+    unfold calibratePredictedTokS
+    by_cases hEq : empiricalU = 100
+    · simp [hEq]; omega
+    · simp only [hEq, ↓reduceIte]
+      exact Nat.le_max_left 1 _
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

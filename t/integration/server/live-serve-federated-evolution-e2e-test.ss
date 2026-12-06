@@ -626,4 +626,136 @@
                       (check (hash-get (hash-get acts "spec-tree") "spec_window_cap") => 15)))
                   (lambda () (.call orch .shutdown!)))))
             (lambda ()
+              (%destroy-live-test-state! arena eng bctx radix m))))))
+
+    (test-case "7. Closed-Loop Empirical Utility, Backoff Taboo Expiry & Unified /metrics Prometheus (Lean 4 Thms 44-46)"
+      ;; 1. Pure exponential-backoff taboo TTL & bounded empirical utility math
+      (check (compute-taboo-backoff-gens 4 1 64) => 4)
+      (check (compute-taboo-backoff-gens 4 2 64) => 8)
+      (check (compute-taboo-backoff-gens 4 5 64) => 64)
+      (check (compute-taboo-backoff-gens 4 9 64) => 64)
+      (check (compute-taboo-backoff-gens 0 1 64) => 0)
+      (check (update-empirical-utility-x100 100 140 100 40) => 116)
+      (check (update-empirical-utility-x100 100 70 100 40) => 88)
+      (check (update-empirical-utility-x100 50 0 100 100) => 50)
+      (check (update-empirical-utility-x100 200 9999 100 100) => 200)
+      (check (calibrate-predicted-tok-s 250 100) => 250)
+      (check (calibrate-predicted-tok-s 200 116) => 232)
+
+      ;; 2. Controller closed-loop empirical utility learning + TTL taboo expiry + lineage persistence
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (base  (.mix (.o name: 'base-p35
+                              lane-weights: default-live-server-lane-weights
+                              cooldown-epochs: 2
+                              host-reserve-bytes: min-r
+                              predicted-tok-s: 100
+                              predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (cand-a (.mix (.o name: 'cand-flaky
+                               lane-weights: '((amx-pretrans . 25) (spec-tree . 15)
+                                               (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 30))
+                               cooldown-epochs: 2
+                               host-reserve-bytes: min-r
+                               predicted-tok-s: 180
+                               predicted-host-avail-bytes: (* 8 mib))
+                           OverclockStrategyCandidate.))
+             (cand-b (.mix (.o name: 'cand-winner
+                               lane-weights: '((amx-pretrans . 20) (spec-tree . 25)
+                                               (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 25))
+                               cooldown-epochs: 2
+                               host-reserve-bytes: min-r
+                               predicted-tok-s: 150
+                               predicted-host-avail-bytes: (* 8 mib))
+                           OverclockStrategyCandidate.))
+             (ctrl  (new-self-evolution-controller base min-r 1 '() '() 2 16 40))
+             (w-ok  (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t))
+             (w-bad (make-overclock-telemetry-window 70  0 0 0 0 0 (* 8 mib) 0 #t))
+             (w-win (make-overclock-telemetry-window 140 0 0 0 0 0 (* 8 mib) 0 #t)))
+        ;; Gen 1: promote cand-flaky (180 > 100)
+        (let ((r1 (self-evolution-step! ctrl w-ok (list cand-a))))
+          (check (self-evolution-step-result-action r1) => 'pareto-promoted)
+          (check (self-evolution-step-result-active-name r1) => 'cand-flaky))
+        ;; Gen 2: cand-flaky regresses (70 < 100) -> rollback + taboo TTL=2 (expires at gen 4) + utility=88
+        (let ((r2 (self-evolution-step! ctrl w-bad '())))
+          (check (self-evolution-step-result-action r2) => 'regression-rollback)
+          (check (self-evolution-step-result-taboo-count r2) => 1))
+        ;; Gen 3: cur-gen=2 < 4 -> cand-flaky STILL blocked!
+        (let ((r3 (self-evolution-step! ctrl w-ok (list cand-a))))
+          (check (self-evolution-step-result-action r3) => 'fail-closed-rollback))
+        ;; Gen 4: cur-gen=3 < 4 -> cand-flaky STILL blocked; cand-winner promotes!
+        (let ((r4 (self-evolution-step! ctrl w-ok (list cand-a cand-b))))
+          (check (self-evolution-step-result-active-name r4) => 'cand-winner))
+        ;; Gen 5: cand-winner confirms with +40% real gain -> empirical_utility['cand-winner] = 116!
+        (let* ((r5 (self-evolution-step! ctrl w-win '()))
+               (sn (self-evolution-controller-snapshot ctrl))
+               (um (hash-get sn "empirical_utility")))
+          (check (self-evolution-step-result-action r5) => 'promotion-confirmed)
+          (check (hash-get um "cand-flaky") => 88)
+          (check (hash-get um "cand-winner") => 116)
+          ;; At gen 5 >= expiry 4, cand-flaky's taboo has expired (zero deadlock!),
+          ;; AND its calibrated score (180*88/100=158) is now BELOW cand-winner's calibrated score (150*116/100=174)!
+          (check (hash-get sn "active_taboo_count") => 0)
+          (check (hash-get sn "learned_strategies_count") => 2)
+          ;; Save & restore lineage preserves empirical utility across restarts
+          (let ((lpath (path-expand (string-append "kont-p35-lin-" (number->string (getpid)) ".json")
+                                    (or (getenv "TMPDIR" #f) "/tmp"))))
+            (dynamic-wind
+              void
+              (lambda ()
+                (self-evolution-save-lineage! ctrl lpath)
+                (let ((ctrl2 (new-self-evolution-controller base min-r 1 '() '())))
+                  (check (self-evolution-restore-lineage! ctrl2 lpath) => #t)
+                  (let ((um2 (hash-get (self-evolution-controller-snapshot ctrl2) "empirical_utility")))
+                    (check (hash-get um2 "cand-winner") => 116)
+                    (check (hash-get um2 "cand-flaky") => 88))))
+              (lambda () (when (file-exists? lpath) (delete-file lpath)))))))
+
+      ;; 3. Gov-less production `build-live-server-cadence-orchestrator` unified `/metrics` + Prometheus text!
+      (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-p35-prom" 64 4096)))
+        (let ((mib 1048576))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              kv-min-blocks: 4
+                              kv-max-blocks: 512
+                              usable-bytes-fn:  (lambda () (* 48 mib))
+                              floor-bytes-fn:   (lambda () (* 8 mib))
+                              probe-fn:         (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn: (lambda ()
+                                                  (hash ("kv_dram_hits" 1) ("kv_dram_misses" 20)
+                                                        ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                                        ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)
+                                                        ("causal_kv_invalidations" 0)))
+                              mutators:         (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (.call orch .observe-wave! 4 8000)
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((snap (:- (.call orch .telemetry-snapshot) :t))
+                           (prom (render-overclock-prometheus-text snap))
+                           (has? (lambda (needle)
+                                   (let ((nlen (string-length needle))
+                                         (hlen (string-length prom)))
+                                     (let lp ((i 0))
+                                       (cond
+                                        ((> (+ i nlen) hlen) #f)
+                                        ((string=? (substring prom i (+ i nlen)) needle) #t)
+                                        (else (lp (+ i 1)))))))))
+                      (check (> (hash-get snap "host_safe_headroom") 0) => #t)
+                      (check (> (hash-get snap "usable_bytes") 0) => #t)
+                      (check (hash-table? (hash-get snap "self_evolution")) => #t)
+                      (check (hash-table? (hash-get snap "lane_actuators")) => #t)
+                      (check (has? "kontinuum_overclock_host_safe_headroom_bytes 3145728") => #t)
+                      (check (has? "kontinuum_self_evolution_generation 1") => #t)
+                      (check (has? "kontinuum_lane_kv_dram_cap_blocks 245") => #t)))
+                  (lambda () (.call orch .shutdown!)))))
+            (lambda ()
               (%destroy-live-test-state! arena eng bctx radix m))))))))

@@ -179,17 +179,24 @@
    (rejected-unsafe-b  : :t)      ;; atomic-fxbox
    (min-host-reserve   : :integer)
    (min-cooldown       : :fixnum)
-   (taboo-tbl          : :t)      ;; hash-table-eq: strategy-name -> #t
+   (taboo-tbl          : :t)      ;; hash-table-eq: strategy-name -> (expiry-gen . strikes)
    (lineage-b          :~ box?)   ;; immutable list of JSON-ready generation hash records
    (mutators-b         :~ box?)   ;; extensible list of `EvolutionMutatorProto.`
-   (guards-b           :~ box?))  ;; extensible list of `RegressionGuardProto.`
+   (guards-b           :~ box?)   ;; extensible list of `RegressionGuardProto.`
+   (utility-tbl        : :t)      ;; hash-table-eq: strategy-name -> empirical utility [50..200]
+   (taboo-base-ttl     : :fixnum) ;; exponential-backoff base TTL in generations (0 = permanent)
+   (taboo-max-ttl      : :fixnum) ;; exponential-backoff cap in generations
+   (utility-alpha-x100 : :fixnum));; integer EMA weight for empirical utility updates
   final: #t)
 
 (def (new-self-evolution-controller (initial-strat OverclockStrategyCandidate.)
                                     (min-host-reserve : :integer := (* 4 1024 1048576))
                                     (min-cooldown : :fixnum := 1)
                                     (mutators : :list := default-evolution-mutators)
-                                    (guards : :list := '()))
+                                    (guards : :list := '())
+                                    (taboo-base-ttl : :fixnum := 4)
+                                    (taboo-max-ttl : :fixnum := 64)
+                                    (utility-alpha-x100 : :fixnum := 40))
   => self-evolution-controller
   (make-self-evolution-controller
     (make-mutex 'kont-self-evo-ctrl)
@@ -206,7 +213,11 @@
     (make-hash-table-eq)
     (box '())
     (box mutators)
-    (box guards)))
+    (box guards)
+    (make-hash-table-eq)
+    (if (fx>= taboo-base-ttl 0) taboo-base-ttl 0)
+    (if (fx> taboo-max-ttl 0) taboo-max-ttl 64)
+    (max 0 (min 100 utility-alpha-x100))))
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
   (mutex-lock! (self-evolution-controller-mu ctrl))
@@ -238,6 +249,47 @@
          (>= res min-reserve)
          (>= ha min-reserve))))
 
+(def (%taboo-active? taboo-tbl (nm : :symbol) (cur-gen : :fixnum := 0)) => :boolean
+  (if (not (hash-table? taboo-tbl))
+    #f
+    (let ((v (hash-get taboo-tbl nm)))
+      (cond
+       ((not v) #f)
+       ((pair? v)
+        (let ((exp (:- (car v) :fixnum)))
+          (or (fx<= exp 0) (fx< cur-gen exp))))
+       (else #t)))))
+
+(def (%active-taboo-names taboo-tbl (cur-gen : :fixnum)) => :list
+  (filter (lambda (nm) (%taboo-active? taboo-tbl nm cur-gen))
+          (hash-keys taboo-tbl)))
+
+(def (%record-taboo-strike! (ctrl : self-evolution-controller) (nm : :symbol) (gen : :fixnum)) => :void
+  (let* ((tbl     (self-evolution-controller-taboo-tbl ctrl))
+         (old     (hash-get tbl nm))
+         (prev-st (if (pair? old) (:- (cdr old) :fixnum) 0))
+         (strikes (fx+ prev-st 1))
+         (ttl     (compute-taboo-backoff-gens
+                    (self-evolution-controller-taboo-base-ttl ctrl)
+                    strikes
+                    (self-evolution-controller-taboo-max-ttl ctrl)))
+         (expiry  (if (fx<= ttl 0) 0 (fx+ gen ttl))))
+    (hash-put! tbl nm (cons expiry strikes))
+    (void)))
+
+(def (%record-empirical-utility! (ctrl : self-evolution-controller)
+                                 (nm : :symbol)
+                                 (obs-tok : :integer)
+                                 (base-tok : :integer))
+  => :integer
+  (let* ((utbl (self-evolution-controller-utility-tbl ctrl))
+         (prev (or (hash-get utbl nm) 100))
+         (nxt  (update-empirical-utility-x100
+                 (:- prev :integer) obs-tok base-tok
+                 (self-evolution-controller-utility-alpha-x100 ctrl))))
+    (hash-put! utbl nm nxt)
+    nxt))
+
 ;; Invoke all registered `EvolutionMutatorProto.` prototypes to synthesize candidate
 ;; strategies over arbitrary N-lane weights and open `extra-metrics` (taboo-filtered).
 (def (synthesize-evolution-candidates incumbent
@@ -246,13 +298,14 @@
                                       (min-cooldown : :fixnum)
                                       (taboo-tbl #f)
                                       (mutators : :list := default-evolution-mutators)
-                                      (extra-metrics #f))
+                                      (extra-metrics #f)
+                                      (current-gen : :fixnum := 0))
   => :list
   (let* ((ok?   (overclock-telemetry-window-ulp0-clean? win))
          (cands '())
          (add!
           (lambda (nm raw-lw new-cd new-res pred-t pred-ha)
-            (unless (and taboo-tbl (hash-key? taboo-tbl nm))
+            (unless (%taboo-active? taboo-tbl nm current-gen)
               (let ((nlw (if (and (lane-weights-valid? raw-lw)
                                   (= (apply + (map cdr raw-lw)) 100))
                            raw-lw
@@ -339,38 +392,45 @@
              (obs-pr   (overclock-telemetry-window-host-pressure-level win))
              (obs-ulp? (overclock-telemetry-window-ulp0-clean? win))
              (taboo    (self-evolution-controller-taboo-tbl ctrl))
+             (utbl     (self-evolution-controller-utility-tbl ctrl))
+             (cur-gen  (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
              (min-res  (self-evolution-controller-min-host-reserve ctrl))
              (min-cd   (self-evolution-controller-min-cooldown ctrl))
              (guards-ok? (%all-guards-pass? guards win base-tok extra-metrics))
              (res
               (cond
-               ;; Phase A1: Core or custom guard breach -> fail-closed rollback + taboo (Lean Thms 26 & 30)
+               ;; Phase A1: Core or custom guard breach -> fail-closed rollback + exponential-backoff taboo
                ((and pending? (or (not obs-ulp?) (fx>= obs-pr 2) (< obs-tok base-tok) (not guards-ok?)))
                 (let* ((failed-name (:- (.@ inc name) :symbol))
                        (gen (fx+ 1 (atomic-fxbox-fetch-add!
                                      (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                  (hash-put! taboo failed-name #t)
+                  (%record-taboo-strike! ctrl failed-name gen)
+                  (%record-empirical-utility! ctrl failed-name obs-tok base-tok)
                   (set-box! (self-evolution-controller-incumbent-b ctrl) prev)
                   (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
                   (atomic-fxbox-fetch-add! (self-evolution-controller-rollbacks-b ctrl) 1 (memory-order relaxed))
                   (when (procedure? apply-fn!) (apply-fn! prev))
                   (%append-lineage! ctrl gen 'regression-rollback prev win)
                   (make-self-evolution-step-result
-                    gen 'regression-rollback (:- (.@ prev name) :symbol) prev #f #t 0 0 (hash-length taboo))))
+                    gen 'regression-rollback (:- (.@ prev name) :symbol) prev #f #t 0 0
+                    (length (%active-taboo-names taboo gen)))))
 
-               ;; Phase A2: Post-promotion window healthy across core + all guards -> confirm baseline!
+               ;; Phase A2: Post-promotion window healthy across core + all guards -> confirm baseline & credit utility!
                (pending?
-                (let ((gen (fx+ 1 (atomic-fxbox-fetch-add!
-                                    (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
+                (let* ((inc-name (:- (.@ inc name) :symbol))
+                       (gen (fx+ 1 (atomic-fxbox-fetch-add!
+                                     (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
+                  (%record-empirical-utility! ctrl inc-name obs-tok base-tok)
                   (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
                   (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
                   (%append-lineage! ctrl gen 'promotion-confirmed inc win)
                   (make-self-evolution-step-result
-                    gen 'promotion-confirmed (:- (.@ inc name) :symbol) inc #f #f 0 0 (hash-length taboo))))
+                    gen 'promotion-confirmed inc-name inc #f #f 0 0
+                    (length (%active-taboo-names taboo gen)))))
 
-               ;; Phase B: Synthesize via pluggable mutators + N-lane Pareto select + actuate
+               ;; Phase B: Synthesize via pluggable mutators + empirical calibration + N-lane Pareto select + actuate
                (else
-                (let* ((synth  (synthesize-evolution-candidates inc win min-res min-cd taboo muts extra-metrics))
+                (let* ((synth  (synthesize-evolution-candidates inc win min-res min-cd taboo muts extra-metrics cur-gen))
                        (all    (append synth extra-candidates))
                        (elig   '())
                        (rej    0))
@@ -378,9 +438,17 @@
                     (lambda (c)
                       (let ((nm (:- (.@ c name) :symbol)))
                         (cond
-                         ((hash-key? taboo nm) (void))
+                         ((%taboo-active? taboo nm cur-gen) (void))
                          ((%strategy-valid? c min-res min-cd)
-                          (set! elig (cons c elig)))
+                          (let* ((u  (hash-get utbl nm))
+                                 (cc (if (and (integer? u) (not (= u 100)))
+                                       (.mix (.o predicted-tok-s:
+                                                 (calibrate-predicted-tok-s
+                                                   (:- (.@ c predicted-tok-s) :integer)
+                                                   (:- u :integer)))
+                                             c)
+                                       c)))
+                            (set! elig (cons cc elig))))
                          (else (set! rej (fx+ rej 1))))))
                     all)
                   (when (fx> rej 0)
@@ -404,38 +472,48 @@
                         (%append-lineage! ctrl gen 'pareto-promoted winner win)
                         (make-self-evolution-step-result
                           gen 'pareto-promoted (:- (.@ winner name) :symbol) winner #t #f
-                          rej (length synth) (hash-length taboo)))
+                          rej (length synth) (length (%active-taboo-names taboo gen))))
                       (let ((act (evolution-pareto-decision-reason dec)))
                         (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
                         (%append-lineage! ctrl gen act inc win)
                         (make-self-evolution-step-result
                           gen act (:- (.@ inc name) :symbol) inc #f #f
-                          rej (length synth) (hash-length taboo))))))))))
+                          rej (length synth) (length (%active-taboo-names taboo gen)))))))))))
         (mutex-unlock! (self-evolution-controller-mu ctrl))
         res))))
 
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
   (mutex-lock! (self-evolution-controller-mu ctrl))
-  (let* ((inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
+  (let* ((gen   (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
+         (inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
          (prev  (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
-         (taboo (map symbol->string (hash-keys (self-evolution-controller-taboo-tbl ctrl))))
+         (act-t (%active-taboo-names (self-evolution-controller-taboo-tbl ctrl) gen))
+         (taboo (map symbol->string act-t))
+         (utbl  (self-evolution-controller-utility-tbl ctrl))
+         (uhash (let ((h (make-hash-table)))
+                  (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get utbl k)))
+                            (hash-keys utbl))
+                  h))
          (muts  (map (lambda (m) (symbol->string (:- (.@ m name) :symbol)))
                      (unbox (self-evolution-controller-mutators-b ctrl))))
          (grds  (map (lambda (g) (symbol->string (:- (.@ g name) :symbol)))
                      (unbox (self-evolution-controller-guards-b ctrl))))
          (lin   (reverse (unbox (self-evolution-controller-lineage-b ctrl))))
-         (snap  (hash ("generation"       (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
-                      ("promotions"       (atomic-fxbox-ref (self-evolution-controller-promotions-b ctrl) (memory-order acquire)))
-                      ("rollbacks"        (atomic-fxbox-ref (self-evolution-controller-rollbacks-b ctrl) (memory-order acquire)))
-                      ("rejected_unsafe"  (atomic-fxbox-ref (self-evolution-controller-rejected-unsafe-b ctrl) (memory-order acquire)))
-                      ("pending_verify"   (unbox (self-evolution-controller-pending-verify-b ctrl)))
-                      ("baseline_tok_s"   (unbox (self-evolution-controller-baseline-tok-s-b ctrl)))
-                      ("active_strategy"  (%strategy->hash inc))
-                      ("previous_name"    (symbol->string (:- (.@ prev name) :symbol)))
-                      ("taboo_strategies" taboo)
-                      ("mutators"         muts)
-                      ("guards"           grds)
-                      ("lineage"          lin))))
+         (snap  (hash ("generation"               gen)
+                      ("promotions"               (atomic-fxbox-ref (self-evolution-controller-promotions-b ctrl) (memory-order acquire)))
+                      ("rollbacks"                (atomic-fxbox-ref (self-evolution-controller-rollbacks-b ctrl) (memory-order acquire)))
+                      ("rejected_unsafe"          (atomic-fxbox-ref (self-evolution-controller-rejected-unsafe-b ctrl) (memory-order acquire)))
+                      ("pending_verify"           (unbox (self-evolution-controller-pending-verify-b ctrl)))
+                      ("baseline_tok_s"           (unbox (self-evolution-controller-baseline-tok-s-b ctrl)))
+                      ("active_strategy"          (%strategy->hash inc))
+                      ("previous_name"            (symbol->string (:- (.@ prev name) :symbol)))
+                      ("taboo_strategies"         taboo)
+                      ("active_taboo_count"       (length act-t))
+                      ("empirical_utility"        uhash)
+                      ("learned_strategies_count" (hash-length utbl))
+                      ("mutators"                 muts)
+                      ("guards"                   grds)
+                      ("lineage"                  lin))))
     (mutex-unlock! (self-evolution-controller-mu ctrl))
     snap))
 
@@ -522,12 +600,25 @@
                   (set-box! (self-evolution-controller-baseline-tok-s-b ctrl)
                             (if (integer? btok) btok 100))
                   (when (list? taboo)
-                    (for-each
-                      (lambda (ts)
-                        (when (string? ts)
-                          (hash-put! (self-evolution-controller-taboo-tbl ctrl)
-                                     (string->symbol ts) #t)))
-                      taboo))
+                    (let* ((cur-g (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
+                           (bttl  (self-evolution-controller-taboo-base-ttl ctrl))
+                           (exp   (if (fx<= bttl 0) 0 (fx+ cur-g bttl))))
+                      (for-each
+                        (lambda (ts)
+                          (when (string? ts)
+                            (hash-put! (self-evolution-controller-taboo-tbl ctrl)
+                                       (string->symbol ts) (cons exp 1))))
+                        taboo)))
+                  (let ((u-map (hash-get loaded "empirical_utility")))
+                    (when (hash-table? u-map)
+                      (for-each
+                        (lambda (k)
+                          (let ((v (hash-get u-map k)))
+                            (when (and (string? k) (integer? v))
+                              (hash-put! (self-evolution-controller-utility-tbl ctrl)
+                                         (string->symbol k)
+                                         (max 50 (min 200 (:- v :integer)))))))
+                        (hash-keys u-map))))
                   (mutex-unlock! (self-evolution-controller-mu ctrl))
                   (when (procedure? apply-fn!) (apply-fn! restored))
                   #t)))))))))

@@ -23,6 +23,9 @@
         lane-weights-valid?
         normalize-named-lane-weights
         adjust-named-lane-weight
+        compute-taboo-backoff-gens
+        update-empirical-utility-x100
+        calibrate-predicted-tok-s
         evolve-overclock-strategy)
 
 (defstruct evolution-pareto-decision
@@ -188,3 +191,48 @@
             #t (:- (.@ best name) :symbol) best unsafe (length front) 'pareto-promoted)
           (make-evolution-pareto-decision
             #f (:- (.@ current-strat name) :symbol) current-strat unsafe (length front) 'keep-incumbent))))))
+
+;;; =========================================================================
+;;; Closed-Loop Empirical Utility & Exponential-Backoff Taboo Math (Phase 35)
+;;; =========================================================================
+
+;; Bounded exponential-backoff taboo cooldown in generations (`FederatedEvolutionShadowSafety.lean` Thm 15):
+;;   - `base-ttl <= 0` -> `0` (explicit permanent taboo).
+;;   - Otherwise `base-ttl <= result <= max(base-ttl, max-ttl)`, doubling per strike (`2^(min(6, strikes-1))`).
+(def (compute-taboo-backoff-gens (base-ttl : :fixnum)
+                                 (strikes : :fixnum)
+                                 (max-ttl : :fixnum := 64))
+  => :fixnum
+  (if (fx<= base-ttl 0)
+    0
+    (let* ((eff-max (if (fx>= max-ttl base-ttl) max-ttl base-ttl))
+           (s       (if (fx> strikes 1) strikes 1))
+           (sh      (if (fx> (fx- s 1) 6) 6 (fx- s 1)))
+           (raw     (* base-ttl (arithmetic-shift 1 sh))))
+      (if (< raw eff-max) (:- raw :fixnum) eff-max))))
+
+;; Pure integer fixed-point EMA update of realized strategy throughput utility (`[50, 200]`,
+;; `100` = neutral baseline; `FederatedEvolutionShadowSafety.lean` Thm 16).
+(def (update-empirical-utility-x100 (prev-u : :integer)
+                                    (obs-tok : :integer)
+                                    (base-tok : :integer)
+                                    (alpha-x100 : :integer := 40))
+  => :integer
+  (let* ((pu      (max 50 (min 200 prev-u)))
+         (a       (max 0 (min 100 alpha-x100)))
+         (raw     (if (<= base-tok 0)
+                    100
+                    (quotient (* (max 0 obs-tok) 100) base-tok)))
+         (clamped (max 50 (min 200 raw))))
+    (quotient (+ (* a clamped) (* (- 100 a) pu)) 100)))
+
+;; Calibrate a candidate's prior `predicted-tok-s` using its learned empirical utility ratio:
+;; exact identity when `empirical-u-x100 == 100`, strictly `>= 1` whenever `raw-pred >= 1`.
+(def (calibrate-predicted-tok-s (raw-pred : :integer)
+                                (empirical-u-x100 : :integer))
+  => :integer
+  (if (= empirical-u-x100 100)
+    raw-pred
+    (let* ((u      (max 50 (min 200 empirical-u-x100)))
+           (scaled (quotient (* (max 1 raw-pred) u) 100)))
+      (if (> scaled 1) scaled 1))))

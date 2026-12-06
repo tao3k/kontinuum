@@ -56,6 +56,11 @@
 ;; Render Prometheus exposition text from any overclock/evolution telemetry hash.
 (def (render-overclock-prometheus-text (snap :~ hash-table?)) => :string
   (let* ((evo   (hash-get snap "self_evolution"))
+         (acts  (hash-get snap "lane_actuators"))
+         (kv-a  (and (hash-table? acts) (hash-get acts "kv-paged")))
+         (rx-a  (and (hash-table? acts) (hash-get acts "cow-prefix")))
+         (sp-a  (and (hash-table? acts) (hash-get acts "spec-tree")))
+         (fed   (hash-get snap "federated_gossip"))
          (lines (list
                   (string-append "kontinuum_overclock_usable_bytes "
                                  (number->string (%hnum snap "usable_bytes")))
@@ -79,6 +84,22 @@
                                  (number->string (%hnum evo "rollbacks")))
                   (string-append "kontinuum_self_evolution_rejected_unsafe_total "
                                  (number->string (%hnum evo "rejected_unsafe")))
+                  (string-append "kontinuum_self_evolution_active_taboo_count "
+                                 (number->string (%hnum evo "active_taboo_count")))
+                  (string-append "kontinuum_self_evolution_learned_strategies "
+                                 (number->string (%hnum evo "learned_strategies_count")))
+                  (string-append "kontinuum_lane_kv_dram_cap_blocks "
+                                 (number->string (%hnum kv-a "dram_cap_blocks")))
+                  (string-append "kontinuum_lane_kv_dram_live_blocks "
+                                 (number->string (%hnum kv-a "dram_live_blocks")))
+                  (string-append "kontinuum_lane_cow_radix_target_entries "
+                                 (number->string (%hnum rx-a "target_entries")))
+                  (string-append "kontinuum_lane_cow_radix_evicted_total "
+                                 (number->string (%hnum rx-a "evicted_total")))
+                  (string-append "kontinuum_lane_spec_window_cap "
+                                 (number->string (%hnum sp-a "spec_window_cap")))
+                  (string-append "kontinuum_federated_gossip_published_total "
+                                 (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "
                                  (number->string (%hnum snap "stage_count"))))))
     (let lp ((xs lines) (acc ""))
