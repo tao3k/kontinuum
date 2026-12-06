@@ -459,10 +459,7 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
         deterministic_rmsnorm_row_f32(ctx->x, lw->rms_ffn, ctx->xb, m->hidden_dim, m->rms_eps);
         kont_matvec_f32(ctx->hb,  lw->w_gate, ctx->xb, m->ffn_dim, m->hidden_dim);
         kont_matvec_f32(ctx->hb2, lw->w_up,   ctx->xb, m->ffn_dim, m->hidden_dim);
-        for (uint32_t i = 0; i < m->ffn_dim; ++i) {
-            float g = ctx->hb[i];
-            ctx->hb[i] = (g / (1.0f + expf(-g))) * ctx->hb2[i];
-        }
+        kont_cpu_swiglu_inplace_f32(ctx->hb, ctx->hb2, m->ffn_dim);
         kont_matvec_f32(ctx->xb, lw->w_down, ctx->hb, m->hidden_dim, m->ffn_dim);
         for (uint32_t i = 0; i < m->hidden_dim; ++i) ctx->x[i] += ctx->xb[i];
     }

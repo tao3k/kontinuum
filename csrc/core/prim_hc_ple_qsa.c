@@ -13,6 +13,7 @@
 #endif
 
 #include "kont_qwen4_moe.h"
+#include "kont_qwen4_qsa_neon.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +59,7 @@ static inline float qwen4_bf16_to_f32(uint16_t bits) {
 static inline float qwen4_sigmoid_f32(float x) { return 1.0f / (1.0f + expf(-x)); }
 static inline float qwen4_silu_f32(float x)    { return x / (1.0f + expf(-x)); }
 static inline float qwen4_dot_f32(const float *a, const float *b, size_t n) {
-    float s = 0.0f; for (size_t i = 0u; i < n; ++i) s += a[i] * b[i]; return s;
+    return kont_qwen4_dot_f32_fast(a, b, n);
 }
 
 /* ---- 1. Exact SplitMix64 PLE Multipliers & N-Gram Hasher ---- */
@@ -408,10 +409,7 @@ int32_t kont_qwen4_hc_pre_mix_f32(const float *h_4H, const float *hc_norm_w,
 
 void kont_qwen4_hc_post_inject_f32(float *h_4H, const float *y_H, const float *alpha_4, uint32_t H) {
     if (!h_4H || !y_H || !alpha_4 || H == 0u) return;
-    for (uint32_t c = 0u; c < KONT_QWEN4_HC_COUNT; ++c) {
-        float *hc = h_4H + (size_t)c * (size_t)H;
-        for (uint32_t i = 0u; i < H; ++i) hc[i] += alpha_4[c] * y_H[i];
-    }
+    kont_qwen4_hc_post_inject_fast(h_4H, y_H, alpha_4, H);
 }
 
 int32_t kont_qwen4_hc_final_collapse_f32(const float *h_4H, const float *hc_norm_w,
@@ -534,11 +532,7 @@ uint32_t kont_qwen4_qsa_index_select(const float *q_idx_HxD, const float *k_bars
                 uint32_t hsz = 0u;
                 for (uint32_t g = sink_end; g < local_start; ++g) {
                     const float *kg = k_bars_GxD + (size_t)g * (size_t)D;
-                    float sc = 0.0f;
-                    for (uint32_t h = 0u; h < n_q_heads; ++h) {
-                        const float dot = qwen4_dot_f32(q_idx_HxD + (size_t)h * (size_t)D, kg, D);
-                        if (dot > 0.0f) sc += dot;
-                    }
+                    const float sc = kont_qwen4_qsa_score_block_fast(q_idx_HxD, kg, n_q_heads, D);
                     qsa_heap_push(heap, &hsz, topk_k, (qsa_cand_t){ sc * inv_sd, g });
                 }
                 for (uint32_t i = 0u; i < hsz; ++i) sel[i] = heap[i].idx;

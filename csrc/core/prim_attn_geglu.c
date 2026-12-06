@@ -12,6 +12,7 @@
 
 #include "kont_internal.h"
 #include "kont_lazy_expert_overclock.h"
+#include "kont_activation_neon.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -210,7 +211,10 @@ void kont_model_free_ext_fields(kont_model_t *m) {
  * ========================================================================= */
 
 void kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n) {
-    if (!hb || !hb2) return;
+    if (!hb || !hb2 || n == 0u) return;
+#if defined(KONT_ACT_HAS_NEON)
+    kont_neon_geglu_inplace_f32(hb, hb2, n);
+#else
     for (size_t i = 0u; i < n; ++i) {
         float g = hb[i];
         float z = 0.7978845608028654f * (g + 0.044715f * g * g * g);
@@ -224,6 +228,24 @@ void kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n) {
         }
         hb[i] = (0.5f * g * (1.0f + th)) * hb2[i];
     }
+#endif
+}
+
+void kont_cpu_swiglu_inplace_f32(float *hb, const float *hb2, size_t n) {
+    if (!hb || !hb2 || n == 0u) return;
+#if defined(KONT_ACT_HAS_NEON)
+    kont_neon_swiglu_inplace_f32(hb, hb2, n);
+#else
+    for (size_t i = 0u; i < n; ++i) {
+        float g = hb[i];
+        if (g >= 0.0f) {
+            hb[i] = (g / (1.0f + expf(-g))) * hb2[i];
+        } else {
+            float e = expf(g);
+            hb[i] = ((g * e) / (1.0f + e)) * hb2[i];
+        }
+    }
+#endif
 }
 
 float kont_softcap_f32(float x, float cap) {
@@ -241,17 +263,25 @@ float kont_softcap_f32(float x, float cap) {
 }
 
 void kont_cpu_scale_inplace_f32(float *x, size_t n, float scale) {
-    if (!x) return;
+    if (!x || n == 0u) return;
+#if defined(KONT_ACT_HAS_NEON)
+    kont_neon_scale_inplace_f32(x, n, scale);
+#else
     for (size_t i = 0u; i < n; ++i) {
         x[i] *= scale;
     }
+#endif
 }
 
 void kont_cpu_softcap_inplace_f32(float *x, size_t n, float cap) {
-    if (!x || cap <= 0.0f) return;
+    if (!x || n == 0u || cap <= 0.0f) return;
+#if defined(KONT_ACT_HAS_NEON)
+    kont_neon_softcap_inplace_f32(x, n, cap);
+#else
     for (size_t i = 0u; i < n; ++i) {
         x[i] = kont_softcap_f32(x[i], cap);
     }
+#endif
 }
 
 /* =========================================================================

@@ -552,6 +552,84 @@ static inline uint32_t kont_wave_step_hist_len(uint32_t step_i, uint32_t base_hi
 #endif
 }
 
+/* =========================================================================
+ * Single-Host NEON Activations (Softcap / GeGLU / SwiGLU), 4-Head QSA Tile,
+ * and Parallel Pass-3 Speculative Wave Dispatch Invariants (`ADR-0084`).
+ * ========================================================================= */
+
+/* Exact binary32 tanh saturation threshold: for `|z| >= 9.01f`,
+ * `exp(-2*|z|) < 2^-26` so `tanh(z) == copysignf(1.0f, z)` bit-exactly.
+ * Modeled in fixed-point milli-units (`9010` = `9.010`) for exact CBMC Z3 checks. */
+static inline int32_t kont_act_tanh_saturates_milli(int32_t abs_z_milli) {
+#ifdef MUTANT_ACT_TANH_SAT_TOO_LOW
+    return (abs_z_milli >= 4000) ? 1 : 0;
+#else
+    return (abs_z_milli >= 9010) ? 1 : 0;
+#endif
+}
+
+/* Softcap active guard (`cap > 0`, fail-closed bypass on `cap <= 0`). */
+static inline int32_t kont_act_softcap_enabled_milli(int32_t cap_milli) {
+#ifdef MUTANT_ACT_SOFTCAP_NONPOS_ALLOW
+    return (cap_milli >= 0) ? 1 : 0;
+#else
+    return (cap_milli > 0) ? 1 : 0;
+#endif
+}
+
+/* Overflow-free symmetric SiLU denominator (`1000 + e_milli >= 1000` for `e_milli >= 0`). */
+static inline uint32_t kont_act_silu_denom_milli(uint32_t exp_neg_abs_milli) {
+#ifdef MUTANT_ACT_SILU_DENOM_ZERO
+    return exp_neg_abs_milli;
+#else
+    return 1000u + exp_neg_abs_milli;
+#endif
+}
+
+/* 4-head register-tiled QSA head coverage (`4 * full_tiles + rem == n_heads`). */
+static inline uint32_t kont_qsa_tiled_heads_covered(uint32_t n_heads) {
+    uint32_t full = (n_heads >> 2u) << 2u;
+#ifdef MUTANT_QSA_HEAD_TILE_DROP_REM
+    return full;
+#else
+    return full + (n_heads & 3u);
+#endif
+}
+
+/* ReLU score clamp for QSA compressed-key head dot product (`max(0, dot)`). */
+static inline int32_t kont_qsa_relu_i32(int32_t dot) {
+#ifdef MUTANT_QSA_RELU_ALLOW_NEG
+    return dot;
+#else
+    return (dot > 0) ? dot : 0;
+#endif
+}
+
+/* Parallel Pass-3 worker request slice `[lo, hi)` for worker `w in [0, n_workers)`. */
+static inline void kont_pass3_worker_slice(uint32_t w, uint32_t n_workers, uint32_t num_reqs,
+                                           uint32_t *out_lo, uint32_t *out_hi) {
+    if (n_workers == 0u || w >= n_workers) { *out_lo = 0u; *out_hi = 0u; return; }
+    uint32_t lo = (uint32_t)(((uint64_t)w * (uint64_t)num_reqs) / (uint64_t)n_workers);
+    uint32_t hi = (uint32_t)(((uint64_t)(w + 1u) * (uint64_t)num_reqs) / (uint64_t)n_workers);
+#ifdef MUTANT_PASS3_SLICE_OVERLAP
+    if (hi < num_reqs) hi += 1u;
+#elif defined(MUTANT_PASS3_SLICE_GAP)
+    if (w + 1u == n_workers && hi > lo) hi -= 1u;
+#endif
+    *out_lo = lo;
+    *out_hi = hi;
+}
+
+/* Parallel Pass-3 fan-out gate (`n_host_samp >= 2 && work_ops >= min_work_ops`). */
+static inline int32_t kont_pass3_should_parallel(uint32_t n_host_samp, uint64_t work_ops,
+                                                 uint64_t min_work_ops) {
+#ifdef MUTANT_PASS3_PAR_SINGLE_REQ
+    return (n_host_samp >= 1u && work_ops >= min_work_ops) ? 1 : 0;
+#else
+    return (n_host_samp >= 2u && work_ops >= min_work_ops) ? 1 : 0;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

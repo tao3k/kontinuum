@@ -235,10 +235,7 @@ static int32_t cpu_gqa_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *
         if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
             kont_cpu_geglu_inplace_f32(bc->HB, bc->HB2, (size_t)B * F);
         } else {
-            for (size_t i = 0; i < (size_t)B * F; ++i) {
-                float g = bc->HB[i];
-                bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
-            }
+            kont_cpu_swiglu_inplace_f32(bc->HB, bc->HB2, (size_t)B * F);
         }
         cpu_linear_dispatch(m, bc->XB2, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, &lw->wt_down, B, H, F, vc->deterministic_gemm);
         break;

@@ -655,6 +655,7 @@ uint32_t kont_model_layer_rope_dim(const kont_model_t *m, uint32_t layer);
 int      kont_model_recompute_gqa_slab_layout(kont_model_t *m);
 void     kont_model_free_ext_fields(kont_model_t *m);
 void     kont_cpu_geglu_inplace_f32(float *hb, const float *hb2, size_t n);
+void     kont_cpu_swiglu_inplace_f32(float *hb, const float *hb2, size_t n);
 float    kont_softcap_f32(float x, float cap);
 void     kont_cpu_scale_inplace_f32(float *x, size_t n, float scale);
 void     kont_cpu_softcap_inplace_f32(float *x, size_t n, float cap);

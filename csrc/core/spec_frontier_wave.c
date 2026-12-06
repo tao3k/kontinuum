@@ -79,6 +79,97 @@ static kont_bitset_t *wave_acquire_tmp_mask(kont_spec_wave_t *owner,
     return bs;
 }
 
+typedef struct {
+    kont_engine_t            *eng;
+    kont_batch_ctx_t         *bc;
+    const int32_t            *draft_tokens;
+    uint32_t                  draft_stride;
+    uint32_t                  out_stride;
+    const kont_spec_coexec_t *coexecs;
+    const uint8_t            *has_coexec;
+    int32_t                   collect_logits_hash;
+    const uint8_t            *req_unsat;
+    const uint32_t           *eff_w;
+    const uint32_t           *row_off;
+    const kont_bitset_t     *(*row_masks)[KONT_SPEC_WAVE_MAX_W + 1u];
+    int32_t                  *out_accepted_tokens;
+    uint32_t                 *out_accepted_counts;
+    uint64_t                 *out_logits_fnv64;
+    double                   *out_chosen_logprobs;
+    int32_t                  *out_top_counts;
+    int32_t                  *out_top_ids;
+    double                   *out_top_logprobs;
+    uint32_t                 *accepted_arr;
+} wave_pass3_ctx_t;
+
+static void wave_pass3_sample_range(const wave_pass3_ctx_t *p, uint32_t r_lo, uint32_t r_hi) {
+    for (uint32_t r = r_lo; r < r_hi; ++r) {
+        int32_t *dst_toks = p->out_accepted_tokens + (size_t)r * p->out_stride;
+        if (p->req_unsat[r]) {
+            dst_toks[0] = -1;
+            p->out_accepted_counts[r] = 1u;
+            p->accepted_arr[r] = 0u;
+            continue;
+        }
+        const kont_spec_coexec_t *cx = (p->coexecs && p->has_coexec && p->has_coexec[r]) ? &p->coexecs[r] : NULL;
+        const int32_t *dr = p->draft_tokens ? (p->draft_tokens + (size_t)r * p->draft_stride) : NULL;
+        uint64_t *dst_h = (p->collect_logits_hash && p->out_logits_fnv64)
+            ? (p->out_logits_fnv64 + (size_t)r * p->out_stride) : NULL;
+        const int use_samp = (cx && cx->use_host_sampler != 0);
+        const int want_lp = (use_samp && cx->want_logprobs != 0);
+        const int32_t eos_id = cx ? cx->eos_id : -1;
+        const int use_hist = (use_samp && (cx->repetition_penalty > 1.0 ||
+                              cx->presence_penalty != 0.0 || cx->frequency_penalty != 0.0));
+        int32_t step_hist[KONT_SPEC_WAVE_MAX_W + KONT_SPEC_HIST_CAP];
+        const uint32_t hist_base_off = p->eff_w[r];
+        uint32_t base_hlen = 0u;
+        if (use_hist && cx->hist_ids && cx->hist_len > 0u) {
+            base_hlen = (cx->hist_len < KONT_SPEC_HIST_CAP) ? cx->hist_len : KONT_SPEC_HIST_CAP;
+            memcpy(step_hist + hist_base_off, cx->hist_ids, (size_t)base_hlen * sizeof(int32_t));
+        }
+        uint32_t accepted = 0u;
+        for (uint32_t i = 0u; i <= p->eff_w[r]; ++i) {
+            uint32_t row = p->row_off[r] + i;
+            size_t slot_flat = (size_t)r * p->out_stride + accepted;
+            int32_t y_i = -1;
+            if (use_samp) {
+                const int32_t *hptr = NULL; uint32_t hlen = 0u;
+                if (use_hist) {
+                    uint32_t soff = kont_wave_step_hist_start(hist_base_off, i);
+                    if (i > 0u) step_hist[soff] = dst_toks[i - 1u];
+                    hptr = step_hist + soff;
+                    hlen = kont_wave_step_hist_len(i, base_hlen, KONT_SPEC_HIST_CAP);
+                }
+                kont_sampler_cfg_t scfg;
+                memset(&scfg, 0, sizeof(scfg));
+                scfg.temperature = cx->temperature; scfg.top_p = cx->top_p; scfg.min_p = cx->min_p;
+                scfg.top_k = cx->top_k; scfg.repetition_penalty = cx->repetition_penalty;
+                scfg.presence_penalty = cx->presence_penalty; scfg.frequency_penalty = cx->frequency_penalty;
+                scfg.seed = cx->seed; scfg.step = cx->base_step + i; scfg.top_n = want_lp ? cx->top_n : 0;
+                scfg.bias_ids = cx->bias_ids; scfg.bias_vals = cx->bias_vals; scfg.bias_len = cx->bias_len;
+                y_i = kont_engine_sample_batch_row_ex(
+                    p->eng, row, p->row_masks[r][i], hptr, hlen, &scfg,
+                    (want_lp && p->out_chosen_logprobs) ? &p->out_chosen_logprobs[slot_flat] : NULL,
+                    (want_lp && p->out_top_ids) ? (p->out_top_ids + slot_flat * KONT_SAMPLER_MAX_TOP_LOGPROBS) : NULL,
+                    (want_lp && p->out_top_logprobs) ? (p->out_top_logprobs + slot_flat * KONT_SAMPLER_MAX_TOP_LOGPROBS) : NULL,
+                    (want_lp && p->out_top_counts) ? &p->out_top_counts[slot_flat] : NULL);
+            } else {
+                y_i = kont_batch_result_token(p->bc, row);
+            }
+            dst_toks[accepted] = y_i;
+            if (dst_h) dst_h[accepted] = kont_engine_batch_logits_fnv64(p->eng, row);
+            accepted++;
+            if (y_i < 0 || (eos_id >= 0 && y_i == eos_id) || i == p->eff_w[r] || !dr || y_i != dr[i]) break;
+        }
+        p->accepted_arr[r] = accepted;
+    }
+}
+
+static void wave_pass3_pool_task(void *arg, uint32_t tid, uint32_t task_lo, uint32_t task_hi) {
+    (void)tid;
+    wave_pass3_sample_range((const wave_pass3_ctx_t *)arg, task_lo, task_hi);
+}
+
 static int32_t spec_frontier_wave_verify_core(kont_spec_wave_t *slab_owner,
                                               kont_engine_t *eng, kont_batch_ctx_t *bc,
                                               kont_seq_t **seqs, const uint32_t *cur_positions,
@@ -133,7 +224,7 @@ static int32_t spec_frontier_wave_verify_core(kont_spec_wave_t *slab_owner,
     memset(row_masks, 0, sizeof(row_masks));
 
     int any_dense_logits = (collect_logits_hash != 0);
-    uint32_t total_rows = 0u;
+    uint32_t total_rows = 0u, n_host_samp_reqs = 0u, total_samp_rows = 0u;
 
     /* Pass 1: Unified 4-state Byte-DFA mask resolution & draft pruning (ADR-0051). */
     for (uint32_t r = 0u; r < num_reqs; ++r) {
@@ -210,6 +301,10 @@ static int32_t spec_frontier_wave_verify_core(kont_spec_wave_t *slab_owner,
         if (out_eff_draft_lens) out_eff_draft_lens[r] = pruned_w;
         row_off[r] = total_rows;
         total_rows += 1u + pruned_w;
+        if (cx && cx->use_host_sampler) {
+            n_host_samp_reqs++;
+            total_samp_rows += 1u + pruned_w;
+        }
         if (is_ssm && pruned_w > 0u) any_ssm_drafts = 1;
     }
 
@@ -254,61 +349,29 @@ static int32_t spec_frontier_wave_verify_core(kont_spec_wave_t *slab_owner,
         if (ran != (int32_t)total_rows) goto fail;
     }
 
-    /* Pass 3: Verify, restore sparse anchor SSM slots, adopt prefixes, and coalesce replays. */
-    for (uint32_t r = 0u; r < num_reqs; ++r) {
-        int32_t *dst_toks = out_accepted_tokens + (size_t)r * out_stride;
-        if (req_unsat[r]) { dst_toks[0] = -1; out_accepted_counts[r] = 1u; continue; }
-        const kont_spec_coexec_t *cx = (coexecs && has_coexec && has_coexec[r]) ? &coexecs[r] : NULL;
-        const int32_t *dr = draft_tokens ? (draft_tokens + (size_t)r * draft_stride) : NULL;
-        uint64_t *dst_h = (collect_logits_hash && out_logits_fnv64)
-            ? (out_logits_fnv64 + (size_t)r * out_stride) : NULL;
-        const int use_samp = (cx && cx->use_host_sampler != 0);
-        const int want_lp = (use_samp && cx->want_logprobs != 0);
-        const int32_t eos_id = cx ? cx->eos_id : -1;
-        const int use_hist = (use_samp && (cx->repetition_penalty > 1.0 ||
-                              cx->presence_penalty != 0.0 || cx->frequency_penalty != 0.0));
-        int32_t step_hist[KONT_SPEC_WAVE_MAX_W + KONT_SPEC_HIST_CAP];
-        const uint32_t hist_base_off = eff_w[r];
-        uint32_t base_hlen = 0u;
-        if (use_hist && cx->hist_ids && cx->hist_len > 0u) {
-            base_hlen = (cx->hist_len < KONT_SPEC_HIST_CAP) ? cx->hist_len : KONT_SPEC_HIST_CAP;
-            memcpy(step_hist + hist_base_off, cx->hist_ids, (size_t)base_hlen * sizeof(int32_t));
-        }
-        uint32_t accepted = 0u;
+    /* Pass 3A: Disjoint parallel multi-request host sampling/verification (ADR-0084). */
+    uint32_t accepted_arr[KONT_MAX_COALESCED_SPEC_REQS];
+    memset(accepted_arr, 0, sizeof(accepted_arr));
+    wave_pass3_ctx_t p3 = {
+        eng, bc, draft_tokens, draft_stride, out_stride, coexecs, has_coexec,
+        collect_logits_hash, req_unsat, eff_w, row_off, row_masks,
+        out_accepted_tokens, out_accepted_counts, out_logits_fnv64,
+        out_chosen_logprobs, out_top_counts, out_top_ids, out_top_logprobs,
+        accepted_arr
+    };
+    const uint64_t p3_work_ops = (uint64_t)total_samp_rows * (uint64_t)V;
+    if (kont_pass3_should_parallel(n_host_samp_reqs, p3_work_ops, 65536ULL)) {
+        kont_cpu_pool_parallel_for_tasks_ex(wave_pass3_pool_task, &p3, num_reqs,
+                                            p3_work_ops, 65536ULL, 0u, 0);
+    } else {
+        wave_pass3_sample_range(&p3, 0u, num_reqs);
+    }
 
-        for (uint32_t i = 0u; i <= eff_w[r]; ++i) {
-            uint32_t row = row_off[r] + i;
-            size_t slot_flat = (size_t)r * out_stride + accepted;
-            int32_t y_i = -1;
-            if (use_samp) {
-                const int32_t *hptr = NULL; uint32_t hlen = 0u;
-                if (use_hist) {
-                    uint32_t soff = kont_wave_step_hist_start(hist_base_off, i);
-                    if (i > 0u) step_hist[soff] = dst_toks[i - 1u];
-                    hptr = step_hist + soff;
-                    hlen = kont_wave_step_hist_len(i, base_hlen, KONT_SPEC_HIST_CAP);
-                }
-                kont_sampler_cfg_t scfg;
-                memset(&scfg, 0, sizeof(scfg));
-                scfg.temperature = cx->temperature; scfg.top_p = cx->top_p; scfg.min_p = cx->min_p;
-                scfg.top_k = cx->top_k; scfg.repetition_penalty = cx->repetition_penalty;
-                scfg.presence_penalty = cx->presence_penalty; scfg.frequency_penalty = cx->frequency_penalty;
-                scfg.seed = cx->seed; scfg.step = cx->base_step + i; scfg.top_n = want_lp ? cx->top_n : 0;
-                scfg.bias_ids = cx->bias_ids; scfg.bias_vals = cx->bias_vals; scfg.bias_len = cx->bias_len;
-                y_i = kont_engine_sample_batch_row_ex(
-                    eng, row, row_masks[r][i], hptr, hlen, &scfg,
-                    (want_lp && out_chosen_logprobs) ? &out_chosen_logprobs[slot_flat] : NULL,
-                    (want_lp && out_top_ids) ? (out_top_ids + slot_flat * KONT_SAMPLER_MAX_TOP_LOGPROBS) : NULL,
-                    (want_lp && out_top_logprobs) ? (out_top_logprobs + slot_flat * KONT_SAMPLER_MAX_TOP_LOGPROBS) : NULL,
-                    (want_lp && out_top_counts) ? &out_top_counts[slot_flat] : NULL);
-            } else {
-                y_i = kont_batch_result_token(bc, row);
-            }
-            dst_toks[accepted] = y_i;
-            if (dst_h) dst_h[accepted] = kont_engine_batch_logits_fnv64(eng, row);
-            accepted++;
-            if (y_i < 0 || (eos_id >= 0 && y_i == eos_id) || i == eff_w[r] || !dr || y_i != dr[i]) break;
-        }
+    /* Pass 3B: Sequential O(1) COW prefix adoption & sparse anchor SSM replay staging. */
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        if (req_unsat[r]) continue;
+        const int32_t *dr = draft_tokens ? (draft_tokens + (size_t)r * draft_stride) : NULL;
+        const uint32_t accepted = accepted_arr[r];
 
         uint64_t ctoks = (uint64_t)cur_positions[r] + (uint64_t)accepted;
         uint32_t keep_blks = (uint32_t)((ctoks + (uint64_t)tpb - 1ULL) / (uint64_t)tpb);
