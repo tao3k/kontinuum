@@ -73,18 +73,21 @@
    (empirical-utility-x100 : :integer)
    (evidence-count         : :integer)
    (regime-signature       : :string)
-   (corroborating-peers    : :integer))
+   (corroborating-peers    : :integer)
+   (predicted-next-regime  : :string))
   constructor: :init!
   final: #t
   id: tao3k/kontinuum#federated-strategy-proposal)
 
 (defmethod {:init! federated-strategy-proposal}
-  (lambda (self origin epoch strat-name lw cd res obs ulp dig (emp-u 100) (ev-n 0) (reg-sig "") (peers 1))
+  (lambda (self origin epoch strat-name lw cd res obs ulp dig
+                (emp-u 100) (ev-n 0) (reg-sig "") (peers 1) (next-reg ""))
     (struct-instance-init! self origin epoch strat-name lw cd res obs ulp dig
                            (max 50 (min 200 (if (integer? emp-u) emp-u 100)))
                            (max 0 (if (integer? ev-n) ev-n 0))
                            (if (string? reg-sig) reg-sig "")
-                           (if (and (integer? peers) (> peers 0)) peers 1))))
+                           (if (and (integer? peers) (> peers 0)) peers 1)
+                           (if (string? next-reg) next-reg ""))))
 
 ;; Canonical deterministic FNV-64 over all semantic strategy fields (order-independent
 ;; over N named lanes by sorting lane names lexicographically).
@@ -109,7 +112,8 @@
                              (ulp0? : :boolean)
                              (empirical-u-x100 : :integer := 100)
                              (evidence-count : :integer := 0)
-                             (regime-sig : :string := ""))
+                             (regime-sig : :string := "")
+                             (predicted-next-reg : :string := ""))
   => :integer
   (let* ((h0 (%fnv64-str +fnv64-offset+ origin))
          (h1 (%fnv64-int h0 epoch))
@@ -129,10 +133,13 @@
                  :integer))
          (hu (if (and (= empirical-u-x100 100) (= evidence-count 0))
                hl
-               (%fnv64-int (%fnv64-int hl empirical-u-x100) evidence-count))))
-    (if (string=? regime-sig "")
-      hu
-      (%fnv64-str (%fnv64-str hu "reg=") regime-sig))))
+               (%fnv64-int (%fnv64-int hl empirical-u-x100) evidence-count)))
+         (hr (if (string=? regime-sig "")
+               hu
+               (%fnv64-str (%fnv64-str hu "reg=") regime-sig))))
+    (if (string=? predicted-next-reg "")
+      hr
+      (%fnv64-str (%fnv64-str hr "next=") predicted-next-reg))))
 
 (def (seal-federated-strategy-proposal (origin : :string)
                                        (epoch : :integer)
@@ -140,7 +147,8 @@
                                        (obs-tok-s : :integer)
                                        (empirical-u-x100 : :integer := 100)
                                        (evidence-count : :integer := 0)
-                                       (regime-sig : :string := ""))
+                                       (regime-sig : :string := "")
+                                       (predicted-next-reg : :string := ""))
   => federated-strategy-proposal
   (let* ((nm   (:- (.@ strat name) :symbol))
          (lw   (strategy-lane-weights strat))
@@ -150,8 +158,9 @@
          (eu   (max 50 (min 200 empirical-u-x100)))
          (en   (max 0 evidence-count))
          (rs   (if (string? regime-sig) regime-sig ""))
-         (dig  (compute-proposal-fnv64 origin epoch nm lw cd res obs-tok-s ulp? eu en rs)))
-    (make-federated-strategy-proposal origin epoch nm lw cd res obs-tok-s ulp? dig eu en rs)))
+         (nr   (if (string? predicted-next-reg) predicted-next-reg ""))
+         (dig  (compute-proposal-fnv64 origin epoch nm lw cd res obs-tok-s ulp? eu en rs nr)))
+    (make-federated-strategy-proposal origin epoch nm lw cd res obs-tok-s ulp? dig eu en rs 1 nr)))
 
 (def (verify-federated-strategy-proposal? (p : federated-strategy-proposal)) => :boolean
   (let ((lw (federated-strategy-proposal-lane-weights p)))
@@ -169,7 +178,8 @@
            (federated-strategy-proposal-ulp0-clean? p)
            (federated-strategy-proposal-empirical-utility-x100 p)
            (federated-strategy-proposal-evidence-count p)
-           (federated-strategy-proposal-regime-signature p))))))
+           (federated-strategy-proposal-regime-signature p)
+           (federated-strategy-proposal-predicted-next-regime p))))))
 
 (def (proposal->wire-hash (p : federated-strategy-proposal))
   (let ((lwh (make-hash-table)))
@@ -186,7 +196,8 @@
           ("payload_fnv64"          (federated-strategy-proposal-payload-fnv64 p))
           ("empirical_utility_x100" (federated-strategy-proposal-empirical-utility-x100 p))
           ("evidence_count"         (federated-strategy-proposal-evidence-count p))
-          ("regime_signature"       (federated-strategy-proposal-regime-signature p)))))
+          ("regime_signature"       (federated-strategy-proposal-regime-signature p))
+          ("predicted_next_regime"  (federated-strategy-proposal-predicted-next-regime p)))))
 
 (def (wire-hash->proposal h)
   (if (not (hash-table? h))
@@ -205,6 +216,8 @@
            (en   (let ((v (hash-get h "evidence_count")))
                    (if (and (integer? v) (>= v 0)) v 0)))
            (rs   (let ((v (hash-get h "regime_signature")))
+                   (if (string? v) v "")))
+           (nr   (let ((v (hash-get h "predicted_next_regime")))
                    (if (string? v) v ""))))
       (if (not (and (string? orig) (integer? ep) (string? nms) (hash-table? lwh)
                     (fixnum? cd) (integer? res) (integer? tok) (boolean? ulp) (integer? dig)))
@@ -219,7 +232,7 @@
             (hash-keys lwh))
           (and ok? (lane-weights-valid? lw)
                (make-federated-strategy-proposal
-                 orig ep (string->symbol nms) (%sort-lane-alist lw) cd res tok ulp dig eu en rs)))))))
+                 orig ep (string->symbol nms) (%sort-lane-alist lw) cd res tok ulp dig eu en rs 1 nr)))))))
 
 ;;; =========================================================================
 ;;; Fail-Closed Federated Strategy Inbox (Lean 4 Theorems 1 & 3)
@@ -379,7 +392,8 @@
                             (federated-strategy-proposal-empirical-utility-x100 p)
                             cn
                             (federated-strategy-proposal-regime-signature p)
-                            1)
+                            1
+                            (federated-strategy-proposal-predicted-next-regime p))
                           out))))
               ;; Multi-peer content-addressed consensus pool: Sybil cap + LCB dispersion penalty
               (let* ((pairs  (map (lambda (p)
@@ -396,7 +410,22 @@
                                      (lp (cdr xs) best))))))
                      (max-cd (apply max (map federated-strategy-proposal-cooldown-epochs plist)))
                      (max-r  (apply max (map federated-strategy-proposal-host-reserve-bytes plist)))
-                     (max-t  (apply max (map federated-strategy-proposal-observed-tok-s plist))))
+                     (max-t  (apply max (map federated-strategy-proposal-observed-tok-s plist)))
+                     (cons-nr (let ((votes (make-hash-table)) (best-nr "") (best-vc 0))
+                                (for-each
+                                  (lambda (p)
+                                    (let ((nr (federated-strategy-proposal-predicted-next-regime p)))
+                                      (when (> (string-length nr) 0)
+                                        (let ((c (+ 1 (or (hash-get votes nr) 0))))
+                                          (hash-put! votes nr c)
+                                          (when (or (> c best-vc)
+                                                    (and (= c best-vc)
+                                                         (> (string-length best-nr) 0)
+                                                         (string<? nr best-nr)))
+                                            (set! best-vc c)
+                                            (set! best-nr nr))))))
+                                  plist)
+                                best-nr)))
                 (let-values (((lcb-u pool-n _mad)
                               (pool-peer-evidence-lcb-x100 pairs max-peer-evidence beta-x100)))
                   (set! out
@@ -413,7 +442,8 @@
                             (:- lcb-u :integer)
                             (:- pool-n :integer)
                             (federated-strategy-proposal-regime-signature rep)
-                            (length plist))
+                            (length plist)
+                            cons-nr)
                           out)))))))
         (reverse order))
       (reverse out))))
@@ -465,12 +495,14 @@
                              (eu    (federated-strategy-proposal-empirical-utility-x100 p))
                              (en    (federated-strategy-proposal-evidence-count p))
                              (rs    (federated-strategy-proposal-regime-signature p))
+                             (nr    (federated-strategy-proposal-predicted-next-regime p))
                              (peers (federated-strategy-proposal-corroborating-peers p))
                              (ptok  (project-federated-tok-s
                                       ltok (federated-strategy-proposal-observed-tok-s p) eu en prior-weight)))
                         (if (and regime-mem (> (string-length rs) 0))
                           (begin
-                            ;; Pre-warm on strictly positive shrunk utility (`su > 100`, Thm 17)
+                            ;; Pre-warm on strictly positive shrunk utility (`su > 100`, Thm 17) +
+                            ;; bounded federated Markov transition edge seeding (`Aging/AntiFlap Thm 11`),
                             ;; OR Byzantine-safe quorum immune suppression (`su < 100` & `peers >= quorum`, Thms 19-20)!
                             (when (> en 0)
                               (let ((su (shrink-federated-utility-x100 eu en prior-weight))
@@ -485,7 +517,9 @@
                                 (cond
                                  ((> su 100)
                                   (.call regime-mem .seed-federated-champion!
-                                         rs st su min-res min-cd (min max-peer-evidence en)))
+                                         rs st su min-res min-cd (min max-peer-evidence en))
+                                  (when (and (> (string-length nr) 0) (not (string=? rs nr)))
+                                    (.call regime-mem .seed-federated-transition! rs nr 1)))
                                  ((and (< su 100) (>= peers min-neg-quorum))
                                   (.call regime-mem .suppress-federated-champion! rs st su peers min-neg-quorum)))))
                             ;; Only shadow-evaluate immediately if peer's regime matches current local regime;
@@ -589,15 +623,21 @@
                                      (if (and (integer? v) (>= v 0)) v 0)))
                              (rs   (let ((r (and (procedure? regime-fn) (regime-fn))))
                                      (if (string? r) r "")))
-                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs))
+                             (nr   (if (and regime-mem (> (string-length rs) 0))
+                                     (with-catch (lambda (_) "")
+                                       (lambda ()
+                                         (let-values (((pn _pc _pt) (.call regime-mem .predict-next-regime rs)))
+                                           (if (and (string? pn) (not (string=? pn rs))) pn ""))))
+                                     ""))
+                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs nr))
                              (prop (make-federated-strategy-proposal
-                                     local-node-id ep nm lw cd res btok ulp? dig eu en rs)))
+                                     local-node-id ep nm lw cd res btok ulp? dig eu en rs 1 nr)))
                         (set-box! last-pub-gen-b gen)
                         (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
                         (when (procedure? broadcast-fn!) (broadcast-fn! prop))
                         prop))
-                     ;; 3. Steady-state Anti-Entropy round-robin sync of confirmed regime catalog
-                     ;;    (strictly bounded to <= `ae-cap` proposals per tick; Lean 4 Consensus Thm 18!)
+                     ;; 3. Steady-state Anti-Entropy round-robin sync of confirmed regime catalog +
+                     ;;    high-confidence outgoing Markov transition hint (<= `ae-cap` proposals/tick)!
                      ((and regime-mem (fx> ae-cap 0))
                       (let* ((all-ch (:- (.call regime-mem .list-champions) :list))
                              (n      (length all-ch)))
@@ -614,7 +654,11 @@
                                        (cu   (max 101 (min 200 au)))
                                        (en   (let ((raw-e (if (pair? (cdddr ent)) (:- (cadddr ent) :integer) 2)))
                                                (max 1 (min 16 raw-e))))
-                                       (prop (seal-federated-strategy-proposal local-node-id ep st btok cu en rs)))
+                                       (nr   (with-catch (lambda (_) "")
+                                               (lambda ()
+                                                 (let-values (((pn _pc _pt) (.call regime-mem .predict-next-regime rs)))
+                                                   (if (and (string? pn) (not (string=? pn rs))) pn "")))))
+                                       (prop (seal-federated-strategy-proposal local-node-id ep st btok cu en rs nr)))
                                   (atomic-fxbox-fetch-add! ae-pub-b 1 (memory-order relaxed))
                                   (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
                                   (when (procedure? broadcast-fn!) (broadcast-fn! prop))

@@ -464,4 +464,100 @@ theorem adaptive_prestage_alpha_damps_to_zero_on_misses (curAlpha maxAlpha : Nat
   change dampMisses curAlpha maxAlpha 7 ≤ _ at h7
   omega
 
+/-- Phase 47: Shadow prediction probe decision matching `.propose` when `curAlpha = 0`.
+    Returns `(actuate, armShadow)`:
+    - `actuate`: emits a proactive pre-stage mutation (requires `curAlpha > 0` and `maxAlpha > 0`).
+    - `armShadow`: records shadow prediction without mutating lane weights (`curAlpha = 0`, `maxAlpha > 0`). -/
+def shadowProbeDecision (curAlpha maxAlpha : Nat) (hasPred : Bool) : Bool × Bool :=
+  if !hasPred || maxAlpha = 0 then (false, false)
+  else if curAlpha > 0 then (true, false)
+  else (false, true)
+
+/-- Theorem 10 (Zero-Actuation Shadow Probe & Single-Hit Re-Awakening):
+    When `curAlpha = 0`, `maxAlpha > 0`, and a high-confidence transition exists:
+    1. Shadow mode emits ZERO hardware mutations (`actuate = false`) while arming the shadow probe (`armShadow = true`).
+    2. A single shadow prediction hit strictly re-awakens `0 < out ≤ min(100, maxAlpha)`,
+       breaking the `alpha = 0` absorbing deadlock trap! -/
+theorem shadow_probe_zero_actuation_and_single_hit_recovery
+    (maxAlpha : Nat) (hMax : maxAlpha > 0) :
+    shadowProbeDecision 0 maxAlpha true = (false, true) ∧
+    0 < updateAdaptivePrestageAlpha 0 maxAlpha true ∧
+    updateAdaptivePrestageAlpha 0 maxAlpha true ≤ Nat.min 100 maxAlpha := by
+  have hCapPos : Nat.min 100 maxAlpha > 0 := by
+    unfold Nat.min; dsimp only [Min.min]; split <;> omega
+  have hCapNe : Nat.min 100 maxAlpha ≠ 0 := by omega
+  have hDec : shadowProbeDecision 0 maxAlpha true = (false, true) := by
+    unfold shadowProbeDecision
+    have hNe : maxAlpha ≠ 0 := by omega
+    simp [hNe]
+  have hOut : updateAdaptivePrestageAlpha 0 maxAlpha true =
+      Nat.min (Nat.min 100 maxAlpha) (0 + Nat.max 1 (Nat.min 100 maxAlpha / 4)) := by
+    unfold updateAdaptivePrestageAlpha
+    dsimp only
+    have hMin0 : Nat.min (Nat.min 100 maxAlpha) 0 = 0 := by
+      unfold Nat.min; dsimp only [Min.min]; simp
+    simp only [hCapNe, ↓reduceIte, hMin0]
+  have hStepPos : 0 < 0 + Nat.max 1 (Nat.min 100 maxAlpha / 4) := by
+    have h1 : 1 ≤ Nat.max 1 (Nat.min 100 maxAlpha / 4) := Nat.le_max_left _ _
+    omega
+  have hPos : 0 < updateAdaptivePrestageAlpha 0 maxAlpha true := by
+    rw [hOut]
+    exact Nat.lt_min.mpr ⟨hCapPos, hStepPos⟩
+  have hLe : updateAdaptivePrestageAlpha 0 maxAlpha true ≤ Nat.min 100 maxAlpha := by
+    rw [hOut]
+    exact Nat.min_le_left _ _
+  exact ⟨hDec, hPos, hLe⟩
+
+/-- Phase 47: Anti-Sybil bounded federated Markov transition hint seeding matching
+    `.seed-federated-transition!` (rejects empty/self-loop edges, clamps weight to `[1, 2]`). -/
+def federatedTransitionSeedWeight (fromId toId rawWeight : Nat) : Nat :=
+  if fromId = 0 ∨ toId = 0 ∨ fromId = toId then 0
+  else Nat.max 1 (Nat.min 2 rawWeight)
+
+/-- Theorem 11 (Federated Transition Hint Anti-Sybil Bound & No Self-Loop):
+    1. Any empty (`0`) or self-loop (`fromId = toId`) hint contributes `0` weight.
+    2. Any valid distinct edge contributes strictly bounded weight in `[1, 2]`.
+    3. Globally bounded by `≤ 2` per proposal regardless of peer-claimed weight. -/
+theorem federated_transition_seed_bounded_and_no_self_loop
+    (fromId toId rawWeight : Nat) :
+    ((fromId = 0 ∨ toId = 0 ∨ fromId = toId) →
+      federatedTransitionSeedWeight fromId toId rawWeight = 0) ∧
+    ((fromId ≠ 0 ∧ toId ≠ 0 ∧ fromId ≠ toId) →
+      1 ≤ federatedTransitionSeedWeight fromId toId rawWeight ∧
+      federatedTransitionSeedWeight fromId toId rawWeight ≤ 2) ∧
+    federatedTransitionSeedWeight fromId toId rawWeight ≤ 2 := by
+  unfold federatedTransitionSeedWeight
+  have hLo : 1 ≤ Nat.max 1 (Nat.min 2 rawWeight) := Nat.le_max_left _ _
+  have hHi : Nat.max 1 (Nat.min 2 rawWeight) ≤ 2 := by
+    have hM : Nat.min 2 rawWeight ≤ 2 := Nat.min_le_left _ _
+    unfold Nat.max; dsimp only [Max.max]; split <;> omega
+  by_cases hBad : fromId = 0 ∨ toId = 0 ∨ fromId = toId
+  · simp only [hBad, ↓reduceIte]
+    refine ⟨fun _ => trivial, fun hGood => ?_, by omega⟩
+    rcases hBad with rfl | rfl | hEq
+    · exact False.elim (hGood.1 rfl)
+    · exact False.elim (hGood.2.1 rfl)
+    · exact False.elim (hGood.2.2 hEq)
+  · simp only [hBad, ↓reduceIte]
+    exact ⟨fun h => False.elim h, fun _ => ⟨hLo, hHi⟩, hHi⟩
+
+/-- Theorem 12 (End-to-End Bidirectional Liveness: Random-Phase Shutdown & Periodic Re-Awakening):
+    Combines Theorem 9 (7-miss zero-overhead shutdown) and Theorem 10 (shadow probe zero-actuation
+    + 1-hit recovery): for ANY starting `curAlpha` and ANY `maxAlpha > 0`, random regimes damp to
+    exact `0` actuation overhead within 7 misses AND re-awaken strictly positive on the very first
+    shadow-verified periodic transition. -/
+theorem shadow_damping_and_recovery_bi_liveness
+    (curAlpha maxAlpha : Nat) (hMax : maxAlpha > 0) :
+    let damped := dampMisses curAlpha maxAlpha 7
+    damped = 0 ∧
+    (shadowProbeDecision damped maxAlpha true).1 = false ∧
+    0 < updateAdaptivePrestageAlpha damped maxAlpha true ∧
+    updateAdaptivePrestageAlpha damped maxAlpha true ≤ Nat.min 100 maxAlpha := by
+  have hDamp : dampMisses curAlpha maxAlpha 7 = 0 :=
+    adaptive_prestage_alpha_damps_to_zero_on_misses curAlpha maxAlpha
+  have hRec := shadow_probe_zero_actuation_and_single_hit_recovery maxAlpha hMax
+  dsimp only
+  rw [hDamp]
+  exact ⟨rfl, by rw [hRec.1], hRec.2.1, hRec.2.2⟩
+
 end Kontinuum.Adr0074.RegimeMemoryAgingAndAntiFlap

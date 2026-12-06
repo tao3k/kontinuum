@@ -554,6 +554,28 @@ package OpenCadenceFederatedEvolution {
         (if hit ? outAlpha >= curAlpha else outAlpha * 2 <= curAlpha)
     }
 
+    // Shadow probe breaks alpha=0 absorbing trap with zero actuation + 1-hit recovery (Thms 10 & 12).
+    calc def ShadowProbeRecoverySafe {
+        in curAlpha : Integer;
+        in maxAlpha : Integer;
+        in actuate : Boolean;
+        in armShadow : Boolean;
+        in recoveredAlpha : Integer;
+        return : Boolean;
+        curAlpha == 0 and maxAlpha > 0 and (not actuate) and armShadow and
+        recoveredAlpha > 0 and recoveredAlpha <= maxAlpha and recoveredAlpha <= 100
+    }
+
+    // Federated Markov transition hint rejects self-loops and clamps weight in [1, 2] (Thm 11).
+    calc def FederatedTransitionHintSafe {
+        in fromId : Integer;
+        in toId : Integer;
+        in seedWeight : Integer;
+        return : Boolean;
+        (if (fromId == 0 or toId == 0 or fromId == toId) ?
+            seedWeight == 0 else (seedWeight >= 1 and seedWeight <= 2))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -717,6 +739,14 @@ package OpenCadenceFederatedEvolution {
         // 40. Adaptive pre-stage alpha bounds, hit recovery & miss halving (Thms 8-9)
         AdaptivePrestageAlphaSafe(15, 30, true, 22) and
         AdaptivePrestageAlphaSafe(30, 30, false, 15) and
-        AdaptivePrestageAlphaSafe(1, 30, false, 0)
+        AdaptivePrestageAlphaSafe(1, 30, false, 0) and
+        // 41. Zero-actuation shadow probe breaks alpha=0 deadlock & recovers on 1 hit (Thms 10 & 12)
+        ShadowProbeRecoverySafe(0, 30, false, true, 7) and
+        ShadowProbeRecoverySafe(0, 3, false, true, 1) and
+        // 42. Federated Markov transition hint blocks self-loops & caps Sybil weight in [1, 2] (Thm 11)
+        FederatedTransitionHintSafe(1, 2, 1) and
+        FederatedTransitionHintSafe(1, 2, 2) and
+        FederatedTransitionHintSafe(1, 1, 0) and
+        FederatedTransitionHintSafe(0, 2, 0)
     }
 }

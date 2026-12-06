@@ -116,6 +116,10 @@
                                  (number->string (%hnum regm "prestage_misses_total")))
                   (string-append "kontinuum_self_evolution_regime_prestage_alpha_x100 "
                                  (number->string (%hnum regm "effective_prestage_alpha_x100")))
+                  (string-append "kontinuum_self_evolution_regime_shadow_probes_total "
+                                 (number->string (%hnum regm "shadow_probes_total")))
+                  (string-append "kontinuum_self_evolution_regime_federated_tx_seeds_total "
+                                 (number->string (%hnum regm "federated_tx_seeds_total")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "

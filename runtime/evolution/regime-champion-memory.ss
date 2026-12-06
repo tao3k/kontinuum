@@ -190,6 +190,8 @@
          (prestage-b   (make-atomic-fxbox 0))
          (phits-b      (make-atomic-fxbox 0))
          (pmiss-b      (make-atomic-fxbox 0))
+         (shprobe-b    (make-atomic-fxbox 0))
+         (fedtx-b      (make-atomic-fxbox 0))
          (inval-b      (make-atomic-fxbox 0))
          (fedseed-b    (make-atomic-fxbox 0))
          (fedsupp-b    (make-atomic-fxbox 0))
@@ -387,6 +389,24 @@
                   (record-tx! from-reg to-reg)
                   (mutex-unlock! mu)
                   (void))
+              ;; Anti-Sybil bounded federated Markov transition hint seeding (Aging/AntiFlap Thm 11):
+              ;; rejects empty/self-loop edges, clamps weight to [1, 2], respects `markov-row-cap` halving.
+              .seed-federated-transition!:
+                (lambda ((from-reg : :string) (to-reg : :string) (weight : :integer := 1))
+                  (if (not (and (string? from-reg) (string? to-reg)
+                                (> (string-length from-reg) 0)
+                                (> (string-length to-reg) 0)
+                                (not (string=? from-reg to-reg))))
+                    #f
+                    (let ((w (max 1 (min 2 weight))))
+                      (mutex-lock! mu)
+                      (let lp ((i 0))
+                        (when (< i w)
+                          (record-tx! from-reg to-reg)
+                          (lp (+ i 1))))
+                      (mutex-unlock! mu)
+                      (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
+                      #t)))
               .predict-next-regime:
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
@@ -540,7 +560,7 @@
                     (let ((hit   (hash-get champs reg))
                           (cur-a (cur-pa)))
                       (let-values (((pred-reg _conf _tot)
-                                    (if (> cur-a 0)
+                                    (if (> max-pa 0)
                                       (predict-next reg eff-pobs eff-pconf)
                                       (values #f 0 0))))
                         (let ((next-hit (and pred-reg (hash-get champs pred-reg))))
@@ -572,16 +592,31 @@
                                        (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
                                        (nulp  (:- (.@ nch ulp0-clean?) :boolean))
                                        (blw   (blend-lane-weights-convex clw nlw cur-a)))
-                                  (when (and culp nulp (>= nres min-res) (>= ncd min-cd)
-                                             (lane-weights-valid? blw)
-                                             (not (string=? (canonical-lane-weights-key blw)
-                                                            (canonical-lane-weights-key ilw))))
+                                  (cond
+                                   ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                         (lane-weights-valid? blw)
+                                         (not (string=? (canonical-lane-weights-key blw)
+                                                        (canonical-lane-weights-key ilw))))
                                     (set-box! pend-pred-b pred-reg)
                                     (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
                                     (add! 'predictive-regime-prestage
                                           blw ncd nres
                                           (calibrate-predicted-tok-s tok (if (> nu 108) nu 112))
-                                          ha))))))))))))
+                                          ha))
+                                   ;; Sub-quantum zero-delta blend (e.g. cur-a=1 rounding to ilw):
+                                   ;; still arm shadow probe so alpha cleanly damps 1->0 on miss or recovers on hit!
+                                   ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                         (string? pred-reg)
+                                         (not (equal? (unbox pend-pred-b) pred-reg)))
+                                    (set-box! pend-pred-b pred-reg)
+                                    (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))
+                               ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0` (`Thms 10 & 12`):
+                               ;; emits ZERO candidates (zero hardware risk) while arming `pend-pred-b` so a
+                               ;; single future periodic hit re-awakens `cur-a: 0 -> max(1, max-pa/4) > 0`!
+                               ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
+                                (when (not (equal? (unbox pend-pred-b) pred-reg))
+                                  (set-box! pend-pred-b pred-reg)
+                                  (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))))))))
               ;; Deterministic sorted export of `(regime-sig strat aged-utility-x100 evidence-count)`
               ;; for evidence-weighted Anti-Entropy sync (`Aging/AntiFlap Thms 1 & 3`).
               .list-champions:
@@ -640,6 +675,8 @@
                             ("proactive_prestages_total"    (atomic-fxbox-ref prestage-b (memory-order acquire)))
                             ("prestage_hits_total"          (atomic-fxbox-ref phits-b (memory-order acquire)))
                             ("prestage_misses_total"        (atomic-fxbox-ref pmiss-b (memory-order acquire)))
+                            ("shadow_probes_total"          (atomic-fxbox-ref shprobe-b (memory-order acquire)))
+                            ("federated_tx_seeds_total"     (atomic-fxbox-ref fedtx-b (memory-order acquire)))
                             ("invalidations_total"          (atomic-fxbox-ref inval-b (memory-order acquire)))
                             ("federated_seeds_total"        (atomic-fxbox-ref fedseed-b (memory-order acquire)))
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))
