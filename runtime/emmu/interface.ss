@@ -27,4 +27,5 @@
             exports: EmmuExports.)
   features: '(super32
               strat-gdn
-              pipeline))
+              pipeline
+              fp16-kv))

@@ -211,11 +211,13 @@
 (def (%query-yuanxu-server-spec (norm-srcdir : :string) (full-scan? : :boolean)) => :list
   (let ((init-path (path-expand "init.ss" norm-srcdir)))
     (eval `(begin
-             (import (only-in :clan/poo/object .get)
+             (import (only-in :clan/poo/object .get .slot?)
                      (only-in ,init-path Server))
              ,(if full-scan?
                 '(.get Server __std-make-spec)
-                '(.get Server server __std-make-spec))))))
+                '(if (.slot? Server 'server)
+                   (.get Server server __std-make-spec)
+                   (.get Server __std-make-spec)))))))
 
 (def (%read-cached-server-roots (norm-srcdir : :string) (libdir : :string)) => :list
   (let* ((cache-path (string-append libdir "/.yuanxu-server-roots.cache"))
@@ -283,11 +285,14 @@
               (reverse out))
             ;; Fast incremental projection from Yuanxu's leaf `Server.server.__std-make-spec`.
             (let* ((leaf-spec (%read-cached-server-roots norm-srcdir libdir))
-                   (roots     (append '("server/types" "server/objects" "server/interface")
+                   (roots     (append '("server/types" "server/objects" "server/interface"
+                                          "server/scheduler-core" "server/spec-batch")
                                       (filter-map
                                         (lambda (entry)
                                           (let ((m (%spec-entry->mod entry)))
-                                            (and m (string-append "server/" m))))
+                                            (and m (if (%str-prefix? "server/" m)
+                                                     m
+                                                     (string-append "server/" m)))))
                                         leaf-spec)))
                    (visited   (make-hash-table))
                    (order     '()))

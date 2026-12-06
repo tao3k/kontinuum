@@ -17,7 +17,8 @@
 ;;;       control), guaranteeing zero Plane-3 -> Scheme callbacks, zero
 ;;;       hardcoded model names, and zero closed 2-tier/3-tier cardinality locks.
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix))
+(import (only-in :clan/poo/object .def .o .@ .call .mix)
+        ./pressure-adaptive-strata)
 
 (export +plane-2-scheme-policy+
         +plane-3-native-actuator+
@@ -40,6 +41,10 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
+        compute-pressure-adaptive-stratum-bps
+        mesh-classify-expert-under-pressure
+        vpt-migration-admitted-with-hysteresis
+        make-pressure-adaptive-vpt-migration-stage
         mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
@@ -628,3 +633,40 @@
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash-put! dec "contract_verified" #t)
             dec))))
+
+;;; =========================================================================
+;;; 7. Pressure-Adaptive Stratum Classification & Hysteresis VPT Migration
+;;; =========================================================================
+
+(def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
+                                          host-pressure headroom-ratio-x100)
+  (%mesh-classify-expert-under-pressure
+    mesh hit-ratio-bps is-pinned-hot?
+    host-pressure headroom-ratio-x100
+    +stratum-native-zero-copy+))
+
+(def (vpt-migration-admitted-with-hysteresis mesh-obj hit-bps pinned? cur-sid
+                                             eff-primary base-bps host-pressure
+                                             promo-hyst-bps elapsed-runs cooldown-runs)
+  (%vpt-migration-admitted-with-hysteresis
+    mesh-obj hit-bps pinned? cur-sid
+    eff-primary base-bps host-pressure
+    promo-hyst-bps elapsed-runs cooldown-runs
+    +stratum-native-zero-copy+))
+
+(def (make-pressure-adaptive-vpt-migration-stage mesh-obj port-obj candidates-fn
+                                                 vpt-ref: (vpt-handle #f)
+                                                 epoch-fn: (epoch-fn #f)
+                                                 base-stratum-bps: (base-bps 2000)
+                                                 promo-hyst-bps: (promo-hyst 500)
+                                                 migrate-cooldown-runs: (migrate-cd 2)
+                                                 max-cooldown-entries: (max-cd-cap 4096)
+                                                 trigger-every: (every-n 1)
+                                                 stage-name: (st-name 'pressure-vpt-migration))
+  (%make-pressure-adaptive-vpt-migration-stage
+    mesh-obj port-obj candidates-fn
+    +stratum-native-zero-copy+
+    make-plane2-residency-cmd
+    (lambda (cmd) (.call ResidencyBoundaryContract. .validate-command! cmd))
+    vpt-handle epoch-fn base-bps promo-hyst migrate-cd
+    max-cd-cap every-n st-name))

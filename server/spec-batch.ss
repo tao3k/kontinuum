@@ -38,6 +38,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu/wave-executor
         :tao3k/kontinuum/runtime/emmu/pipeline-compiler
+        :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
@@ -52,6 +53,7 @@
         spec-batch-compile-emmu-batched-super32-plan
         spec-batch-compile-emmu-fused-pipeline-plan
         spec-batch-compile-emmu-dual-engine-overlap-plan
+        spec-batch-compile-emmu-fp16-kv-2d-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -129,6 +131,9 @@
                                                        (creg : :fixnum) (greg : :fixnum)
                                                        (cus : :fixnum) (gus : :fixnum)) => emmu-dual-engine-overlap-plan
   (compile-emmu-dual-engine-overlap-plan wdom cdom gdom wep fep creg greg cus gus))
+
+(def (spec-batch-compile-emmu-fp16-kv-2d-plan (B : :fixnum) (nq : :fixnum) (nkv : :fixnum) (nb : :fixnum) (bt : :fixnum) (hd : :fixnum) (wdom : :fixnum) (rdoms : :u32vector) (nsink : :fixnum) (nloc : :fixnum) (thresh : :flonum)) => emmu-fp16-kv-2d-plan
+  (compile-emmu-fp16-kv-2d-plan B nq nkv nb bt hd wdom rdoms nsink nloc thresh))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

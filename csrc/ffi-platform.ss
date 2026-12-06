@@ -300,6 +300,37 @@
          ___CAST(const float*, ___BODY_AS(vs_f32, ___tF32VECTOR)),
          B, nq, nkv, lo, hi, nb, bt, hd, wdom, rdom_p, nsink, nloc, thresh, isd,
          ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), kout_p);
+     }
+     extern int32_t kont_substrate_emmu_s32_fp16_kv_2d_range(const float *q_batch, const uint16_t *k_min_fp16, const uint16_t *k_max_fp16, const uint32_t *block_domain, const uint32_t *block_seq_ver, const uint16_t *k_slab_f16, const uint16_t *v_slab_f16, uint32_t B, uint32_t n_q_heads, uint32_t n_kv_heads, uint32_t pair_lo, uint32_t pair_hi, uint32_t n_blocks, uint32_t blk_tokens, uint32_t head_dim, uint32_t wave_domain, const uint32_t *req_domains, uint32_t n_sink, uint32_t n_local, float threshold, float inv_sqrt_d, float *out_batch, uint32_t *out_kept_per_pair);
+     static int32_t kont_substrate_emmu_s32_fp16_kv_2d_shim(___SCMOBJ q_f32, ___SCMOBJ kmin_u16, ___SCMOBJ kmax_u16, ___SCMOBJ bdom_u32, ___SCMOBJ bseq_u32, ___SCMOBJ ks_u16, ___SCMOBJ vs_u16, uint32_t B, uint32_t nq, uint32_t nkv, uint32_t plo, uint32_t phi, uint32_t nb, uint32_t bt, uint32_t hd, uint32_t wdom, ___SCMOBJ rdom_u32, uint32_t nsink, uint32_t nloc, float thresh, float isd, ___SCMOBJ out_f32, ___SCMOBJ kept_out_u32) {
+       if (q_f32 == ___FAL || kmin_u16 == ___FAL || kmax_u16 == ___FAL || bdom_u32 == ___FAL || bseq_u32 == ___FAL || ks_u16 == ___FAL || vs_u16 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t q_need = (size_t)B * (size_t)nq * (size_t)hd;
+       if ((size_t)___F32VECTORSIZE(q_f32) < q_need || (size_t)___F32VECTORSIZE(out_f32) < q_need) return 0;
+       size_t m_need = (size_t)nkv * (size_t)nb;
+       if ((size_t)___U16VECTORSIZE(kmin_u16) < m_need * hd || (size_t)___U16VECTORSIZE(kmax_u16) < m_need * hd) return 0;
+       if ((size_t)___U32VECTORSIZE(bdom_u32) < m_need || (size_t)___U32VECTORSIZE(bseq_u32) < m_need) return 0;
+       size_t kv_need = m_need * (size_t)bt * (size_t)hd;
+       if ((size_t)___U16VECTORSIZE(ks_u16) < kv_need || (size_t)___U16VECTORSIZE(vs_u16) < kv_need) return 0;
+       const uint32_t *rdom_p = NULL;
+       if (rdom_u32 != ___FAL) {
+         if ((size_t)___U32VECTORSIZE(rdom_u32) < (size_t)B) return 0;
+         rdom_p = ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR));
+       }
+       uint32_t *kout_p = NULL;
+       if (kept_out_u32 != ___FAL) {
+         if ((size_t)___U32VECTORSIZE(kept_out_u32) < (size_t)(nq >> 1u)) return 0;
+         kout_p = ___CAST(uint32_t*, ___BODY_AS(kept_out_u32, ___tU32VECTOR));
+       }
+       return kont_substrate_emmu_s32_fp16_kv_2d_range(
+         ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(kmin_u16, ___tU16VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(kmax_u16, ___tU16VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(bdom_u32, ___tU32VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(bseq_u32, ___tU32VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(ks_u16, ___tU16VECTOR)),
+         ___CAST(const uint16_t*, ___BODY_AS(vs_u16, ___tU16VECTOR)),
+         B, nq, nkv, plo, phi, nb, bt, hd, wdom, rdom_p, nsink, nloc, thresh, isd,
+         ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), kout_p);
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -374,6 +405,9 @@
     (c-kont-substrate-emmu-s32-fused-prune-batched-attn-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 float32 float32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_s32_fused_pipe_shim")
+    (c-kont-substrate-emmu-s32-fp16-kv-2d-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 float32 float32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_s32_fp16_kv_2d_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")
