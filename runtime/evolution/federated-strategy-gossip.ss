@@ -36,6 +36,7 @@
         inbox-ingest-proposal!
         inbox-quarantine-strategy!
         inbox-drain-admissible!
+        pool-admissible-proposals
         inbox-stats
         make-federated-shadow-mutator
         make-federated-gossip-stage)
@@ -308,6 +309,86 @@
     (mutex-unlock! (federated-strategy-inbox-mu inb))
     (reverse ok)))
 
+;; Deduplicate admissible proposals by `(strategy-name, origin-node-id)` (1 vote per peer,
+;; keeping latest epoch) and pool multi-peer evidence with per-peer Sybil cap & conservative
+;; `max(cooldown)` / `max(reserve)` safety envelopes (`FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2).
+(def (pool-admissible-proposals (props : :list) (max-peer-evidence : :integer := 16)) => :list
+  (let ((by-strat (make-hash-table-eq))
+        (order    '()))
+    (for-each
+      (lambda (p)
+        (let* ((nm  (federated-strategy-proposal-strategy-name p))
+               (org (federated-strategy-proposal-origin-node-id p))
+               (tbl (or (hash-get by-strat nm)
+                        (let ((t (make-hash-table)))
+                          (hash-put! by-strat nm t)
+                          (set! order (cons nm order))
+                          t)))
+               (prev (hash-get tbl org)))
+          (when (or (not prev)
+                    (>= (federated-strategy-proposal-epoch p)
+                        (federated-strategy-proposal-epoch prev)))
+            (hash-put! tbl org p))))
+      props)
+    (let ((out '()))
+      (for-each
+        (lambda (nm)
+          (let* ((tbl   (hash-get by-strat nm))
+                 (plist (map (lambda (k) (hash-get tbl k)) (hash-keys tbl))))
+            (if (null? (cdr plist))
+              (let* ((p  (car plist))
+                     (en (federated-strategy-proposal-evidence-count p))
+                     (cn (if (<= en 0) 0 (min en (if (> max-peer-evidence 0) max-peer-evidence 1)))))
+                (if (= cn en)
+                  (set! out (cons p out))
+                  (set! out
+                    (cons (make-federated-strategy-proposal
+                            (federated-strategy-proposal-origin-node-id p)
+                            (federated-strategy-proposal-epoch p)
+                            nm
+                            (federated-strategy-proposal-lane-weights p)
+                            (federated-strategy-proposal-cooldown-epochs p)
+                            (federated-strategy-proposal-host-reserve-bytes p)
+                            (federated-strategy-proposal-observed-tok-s p)
+                            (federated-strategy-proposal-ulp0-clean? p)
+                            (federated-strategy-proposal-payload-fnv64 p)
+                            (federated-strategy-proposal-empirical-utility-x100 p)
+                            cn)
+                          out))))
+              ;; Multi-peer consensus pool: cap each peer's evidence, take conservative max(cd) & max(res)
+              (let* ((pairs  (map (lambda (p)
+                                    (cons (federated-strategy-proposal-empirical-utility-x100 p)
+                                          (federated-strategy-proposal-evidence-count p)))
+                                  plist))
+                     (rep    (let lp ((xs (cdr plist)) (best (car plist)))
+                               (if (null? xs)
+                                 best
+                                 (let ((nx (car xs)))
+                                   (if (> (federated-strategy-proposal-epoch nx)
+                                          (federated-strategy-proposal-epoch best))
+                                     (lp (cdr xs) nx)
+                                     (lp (cdr xs) best))))))
+                     (max-cd (apply max (map federated-strategy-proposal-cooldown-epochs plist)))
+                     (max-r  (apply max (map federated-strategy-proposal-host-reserve-bytes plist)))
+                     (max-t  (apply max (map federated-strategy-proposal-observed-tok-s plist))))
+                (let-values (((pool-u pool-n) (pool-peer-evidence-x100 pairs max-peer-evidence)))
+                  (set! out
+                    (cons (make-federated-strategy-proposal
+                            (federated-strategy-proposal-origin-node-id rep)
+                            (federated-strategy-proposal-epoch rep)
+                            nm
+                            (federated-strategy-proposal-lane-weights rep)
+                            (:- max-cd :fixnum)
+                            (:- max-r :integer)
+                            (:- max-t :integer)
+                            #t
+                            (federated-strategy-proposal-payload-fnv64 rep)
+                            (:- pool-u :integer)
+                            (:- pool-n :integer))
+                          out)))))))
+        (reverse order))
+      (reverse out))))
+
 (def (inbox-stats (inb : federated-strategy-inbox))
   (mutex-lock! (federated-strategy-inbox-mu inb))
   (let* ((pend (length (unbox (federated-strategy-inbox-pending-b inb))))
@@ -331,7 +412,8 @@
 (def (make-federated-shadow-mutator (inb : federated-strategy-inbox)
                                     (epoch-fn (lambda () 0))
                                     (mut-name : :symbol := 'federated-shadow-eval)
-                                    (prior-weight : :integer := 4))
+                                    (prior-weight : :integer := 4)
+                                    (max-peer-evidence : :integer := 16))
   (.mix (.o name: mut-name
             inbox: inb
             .propose:
@@ -339,7 +421,8 @@
                 (let* ((now-ep (:- (epoch-fn) :integer))
                        (ha     (overclock-telemetry-window-host-avail-bytes win))
                        (ltok   (max 1 (overclock-telemetry-window-tok-s win)))
-                       (props  (inbox-drain-admissible! inb now-ep min-res min-cd)))
+                       (raw    (inbox-drain-admissible! inb now-ep min-res min-cd))
+                       (props  (pool-admissible-proposals raw max-peer-evidence)))
                   (for-each
                     (lambda (p)
                       (let ((ptok (project-federated-tok-s

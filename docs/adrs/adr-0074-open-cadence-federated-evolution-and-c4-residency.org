@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 48/48 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 52/52 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
@@ -285,24 +285,31 @@ orthogonal formal engines:
   - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, and integer fixed-point =make-ema-metrics-filter=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14, zero =server/= dependency)
   - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
     proposal sealing/verification via canonical FNV-64 authenticating both
-    N-lane weights and empirical utility/evidence counts, hardware-normalized
+    N-lane weights and empirical utility/evidence counts, per-origin Sybil
+    deduplication & capped multi-peer Bayesian consensus pooling
+    =pool-admissible-proposals= / =pool-peer-evidence-x100=, hardware-normalized
     Bayesian conservative shrinkage =shrink-federated-utility-x100= /
     =project-federated-tok-s= enabling bidirectional heterogeneous-silicon
     transfer while blocking fast-host scale-poisoning, fail-closed inbox with
     freshness & Byzantine quarantine, pluggable =make-federated-shadow-mutator=
     and =make-federated-gossip-stage=; =FederatedEvolutionShadowSafety.lean=
-    Theorems 1–3 & 17, zero =server/= dependency)
+    Theorems 1–3 & 17 + [[file:../dev/proofs/lean/FederatedConsensusAndAdaptiveCadence.lean][FederatedConsensusAndAdaptiveCadence.lean]]
+    Theorems 1–2, zero =server/= dependency)
   - [[file:../runtime/residency/cadence-orchestrator.ss][runtime/residency/cadence-orchestrator.ss]] (open N-cadence
-    =CadenceOrchestratorProto.= & =CadenceStageProto.= dynamically composing
-    arbitrary periodic or predicate-triggered stages with zero hardcoded cadence
-    count, automatic =/metrics= aggregation, =Pareto-KDT= wave coupling via
+    =CadenceOrchestratorProto.=, =CadenceStageProto.=, and bounded exponential
+    =make-adaptive-cadence-controller= dynamically composing arbitrary periodic,
+    adaptive, or predicate-triggered stages with zero hardcoded cadence count,
+    automatic =avg_wave_us= SLA telemetry & =/metrics= aggregation,
+    =Pareto-KDT= wave coupling via
     [[file:../server/pareto-kdt-governor.ss][server/pareto-kdt-governor.ss]],
+    pluggable wave-latency tail guard =make-wave-latency-sla-guard=,
     and idempotent zero-leak server lifecycle hosting wired via
     [[file:../server/cadence-evolution-bootstrap.ss][server/cadence-evolution-bootstrap.ss]],
     [[file:../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], and
     [[file:../server/actor-protocol/serve-ensemble.ss][server/actor-protocol/serve-ensemble.ss]]
-    (automatic live wave-meter + self-evolution + sliding-window delta workload-adaptive feedback mutator + KV-DRAM / COW-Prefix-Radix / Spec-Tree physical lane actuation + zero-static-config dynamic connected-peer mTLS federated strategy gossip + =/metrics= inbox observer on every running server);
-    =FederatedEvolutionShadowSafety.lean= Theorems 4–11)
+    (automatic live wave-meter + self-evolution + sliding-window delta workload-adaptive feedback mutator + KV-DRAM / COW-Prefix-Radix / Spec-Tree / Lookahead-Prefetch physical lane actuation + zero-static-config dynamic connected-peer mTLS federated strategy gossip + =/metrics= inbox observer on every running server);
+    =FederatedEvolutionShadowSafety.lean= Theorems 4–11 +
+    [[file:../dev/proofs/lean/FederatedConsensusAndAdaptiveCadence.lean][FederatedConsensusAndAdaptiveCadence.lean]] Theorems 3–4)
   - [[file:../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (CBMC-verified 3-tier
     adaptive federated transport selector + unified Prometheus/JSON observability
     bridge covering dense & MoE production =kontinuum-serve= instances, active

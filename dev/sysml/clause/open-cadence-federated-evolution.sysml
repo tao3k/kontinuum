@@ -287,6 +287,38 @@ package OpenCadenceFederatedEvolution {
              else (if rawSlabs > maxSlabs ? maxSlabs else rawSlabs))
     }
 
+    // Multi-peer Sybil-capped pooled consensus evidence & bounds (FederatedConsensusAndAdaptiveCadence Thms 1-2).
+    calc def PooledPeerConsensusSafe {
+        in peerCount : Integer;
+        in perPeerCap : Integer;
+        in totalCapped : Integer;
+        in pooledU : Integer;
+        return : Boolean;
+        peerCount >= 1 and perPeerCap >= 1 and
+        totalCapped >= 0 and totalCapped <= peerCount * perPeerCap and
+        pooledU >= 50 and pooledU <= 200
+    }
+
+    // Bounded exponential adaptive cadence dilation & snap-back (FederatedConsensusAndAdaptiveCadence Thm 3).
+    calc def AdaptiveCadencePeriodSafe {
+        in baseEvery : Integer;
+        in maxEvery : Integer;
+        in streak : Integer;
+        in period : Integer;
+        return : Boolean;
+        baseEvery >= 1 and maxEvery >= baseEvery and
+        period >= baseEvery and period <= maxEvery and
+        (if streak == 0 ? period == baseEvery else true)
+    }
+
+    // Fail-closed wave-latency SLA guard (FederatedConsensusAndAdaptiveCadence Thm 4).
+    calc def WaveLatencySlaAllow {
+        in maxWaveUs : Integer;
+        in avgWaveUs : Integer;
+        return : Boolean;
+        if maxWaveUs <= 0 ? true else avgWaveUs <= maxWaveUs
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -361,6 +393,17 @@ package OpenCadenceFederatedEvolution {
         // 17. Lookahead async prefetch slice cap bounds & CRIT immediate collapse (Lean Thm 18)
         LookaheadPrefetchCap(64, 4096, 8, 256, 0) == 64 and
         LookaheadPrefetchCap(64, 4096, 8, 256, 2) == 8 and
-        LookaheadPrefetchCap(500, 4096, 8, 256, 0) == 256
+        LookaheadPrefetchCap(500, 4096, 8, 256, 0) == 256 and
+        // 18. Multi-peer Sybil-capped pooled consensus bounds (FederatedConsensusAndAdaptiveCadence Thms 1-2)
+        PooledPeerConsensusSafe(3, 16, 12, 122) and
+        PooledPeerConsensusSafe(3, 16, 48, 96) and
+        // 19. Adaptive cadence bounded dilation & zero-lag snap-back (FederatedConsensusAndAdaptiveCadence Thm 3)
+        AdaptiveCadencePeriodSafe(2, 16, 0, 2) and
+        AdaptiveCadencePeriodSafe(2, 16, 2, 8) and
+        AdaptiveCadencePeriodSafe(2, 16, 9, 16) and
+        // 20. Wave-latency SLA tail guard fails closed on breach (FederatedConsensusAndAdaptiveCadence Thm 4)
+        WaveLatencySlaAllow(15000, 12000) and
+        not WaveLatencySlaAllow(15000, 25000) and
+        WaveLatencySlaAllow(0, 99999)
     }
 }

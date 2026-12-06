@@ -667,9 +667,13 @@
                              (let* ((win   (:- (vector-ref msg 1) overclock-telemetry-window))
                                     (extra (:- (vector-ref msg 2) :list))
                                     (mets  (vector-ref msg 3))
-                                    (comp  (vector-ref msg 4))
-                                    (res   (self-evolution-step! ctrl win extra apply-fn! mets)))
-                               (when comp (completion-try-post! comp res))
+                                    (comp  (vector-ref msg 4)))
+                               (with-catch
+                                 (lambda (e)
+                                   (when comp (completion-try-post! comp (cons 'evo-error e))))
+                                 (lambda ()
+                                   (let ((res (self-evolution-step! ctrl win extra apply-fn! mets)))
+                                     (when comp (completion-try-post! comp res)))))
                                (lp)))
                             ((and (vector? msg) (eq? (vector-ref msg 0) 'stop))
                              (atomic-fxbox-set! stop-b 1 (memory-order release)))
@@ -683,7 +687,10 @@
   => self-evolution-step-result
   (let ((comp (make-completion 'evo-tick-reply)))
     (thread-send (self-evolution-daemon-thread d) (vector 'tick win extra-candidates extra-metrics comp))
-    (:- (completion-wait! comp) self-evolution-step-result)))
+    (let ((out (completion-wait! comp)))
+      (if (and (pair? out) (eq? (car out) 'evo-error))
+        (raise (cdr out))
+        (:- out self-evolution-step-result)))))
 
 (def (stop-self-evolution-daemon! (d : self-evolution-daemon)) => :void
   (atomic-fxbox-set! (self-evolution-daemon-stop-b d) 1 (memory-order release))

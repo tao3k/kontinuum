@@ -264,4 +264,131 @@
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
+              (c-kont-model-destroy m))))))
+
+    (test-case "4. Multi-Peer Sybil-Capped Pooled Bayesian Consensus (Lean 4 Consensus Thms 1-2)"
+      ;; 3 honest peers agreeing reinforce each other: (4*120 + 6*126 + 2*114) / 12 = 122
+      (let-values (((pu pn) (pool-peer-evidence-x100 '((120 . 4) (126 . 6) (114 . 2)) 16)))
+        (check pu => 122)
+        (check pn => 12))
+      ;; Sybil peer claiming n=99999 gets capped to 16 -> overruled by 2 honest peers reporting u=70!
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (lw    '((amx-pretrans . 25) (spec-tree . 15) (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 30)))
+             (s-syb (.mix (.o name: 'sybil-strategy lane-weights: lw cooldown-epochs: 2
+                              host-reserve-bytes: min-r predicted-tok-s: 300 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-con (.mix (.o name: 'honest-consensus lane-weights: lw cooldown-epochs: 3
+                              host-reserve-bytes: (* 5 mib) predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (inb   (new-federated-strategy-inbox "local-node" 5)))
+        ;; Sybil peer spams 5 proposals with u=150, n=99999 from the SAME origin -> deduplicated to 1 vote capped at 16!
+        (for-each
+          (lambda (ep)
+            (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-sybil" ep s-syb 400 150 99999)))
+          '(10 11 12 13 14))
+        ;; 2 honest peers report u=70, n=16 -> pooled u = (16*150 + 16*70 + 16*70) / 48 = 96 < 100!
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h1" 14 s-syb 400 70 16))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h2" 14 s-syb 400 70 16))
+        ;; 3 honest peers agree on 'honest-consensus (max reserve = 5 MiB, max cd = 3)
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h1" 14 s-con 100 120 4))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h2" 14 s-con 100 126 6))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h3" 14 s-con 100 114 2))
+        (let* ((raw    (inbox-drain-admissible! inb 14 min-r 1))
+               (pooled (pool-admissible-proposals raw 16))
+               (p-syb  (find (lambda (p) (eq? (federated-strategy-proposal-strategy-name p) 'sybil-strategy)) pooled))
+               (p-con  (find (lambda (p) (eq? (federated-strategy-proposal-strategy-name p) 'honest-consensus)) pooled)))
+          (check (length pooled) => 2)
+          (check (federated-strategy-proposal-evidence-count p-syb) => 48)
+          (check (federated-strategy-proposal-empirical-utility-x100 p-syb) => 96)
+          ;; Sybil strategy projects < 100 -> blocked from hijacking local 100 tok/s host!
+          (check (< (project-federated-tok-s 100 400
+                      (federated-strategy-proposal-empirical-utility-x100 p-syb)
+                      (federated-strategy-proposal-evidence-count p-syb) 4)
+                    100)
+                 => #t)
+          (check (federated-strategy-proposal-evidence-count p-con) => 12)
+          (check (federated-strategy-proposal-empirical-utility-x100 p-con) => 122)
+          (check (federated-strategy-proposal-cooldown-epochs p-con) => 3)
+          (check (federated-strategy-proposal-host-reserve-bytes p-con) => (* 5 mib)))))
+
+    (test-case "5. Adaptive Cadence Dilation, Zero-Lag Snap-Back & Wave-Latency SLA Guard (Lean 4 Thms 3-4)"
+      (check (compute-adaptive-cadence-period 2 0 16) => 2)
+      (check (compute-adaptive-cadence-period 2 1 16) => 4)
+      (check (compute-adaptive-cadence-period 2 2 16) => 8)
+      (check (compute-adaptive-cadence-period 2 9 16) => 16)
+      (check (wave-latency-sla-allow? 15000 12000) => #t)
+      (check (wave-latency-sla-allow? 15000 25000) => #f)
+      (check (wave-latency-sla-allow? 0 99999) => #t)
+
+      (let-values (((st arena eng bctx radix m) (%make-min-server-state "serve-p37-adapt-sla" 64 4096)))
+        (let ((mib 1048576))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              adaptive-max-waves: 16
+                              max-wave-us: 15000
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              usable-bytes-fn: (lambda () (* 48 mib))
+                              floor-bytes-fn:  (lambda () (* 8 mib))
+                              probe-fn:        (lambda () (values (* 7 mib) 0))
+                              mutators:        '())))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Waves 1..2 with no candidates -> fires at wave 2 ('fail-closed-rollback -> non-steady),
+                    ;; let's supply a candidate equal to incumbent so it returns 'keep-incumbent and dilates 2 -> 4!
+                    (let ((same-c (.mix (.o name: 'same-speed-cand
+                                            lane-weights: default-live-server-lane-weights
+                                            cooldown-epochs: 2
+                                            host-reserve-bytes: (* 4 mib)
+                                            predicted-tok-s: 100
+                                            predicted-host-avail-bytes: (* 7 mib))
+                                        OverclockStrategyCandidate.))
+                          (fast-c (.mix (.o name: 'fast-but-high-tail
+                                            lane-weights: '((amx-pretrans . 25) (spec-tree . 25)
+                                                            (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 20))
+                                            cooldown-epochs: 2
+                                            host-reserve-bytes: (* 4 mib)
+                                            predicted-tok-s: 9000
+                                            predicted-host-avail-bytes: (* 7 mib))
+                                        OverclockStrategyCandidate.)))
+                      (.call orch .observe-wave! 4 8000)
+                      (.call orch .observe-wave! 4 8000 (list same-c))
+                      (let* ((ev1 (hash-get (.call orch .telemetry-snapshot) "self_evolution"))
+                             (ac1 (hash-get ev1 "adaptive_cadence")))
+                        ;; Steady keep-incumbent dilated period 2 -> 4 (next fire at wave 6)!
+                        (check (hash-get ev1 "generation") => 1)
+                        (check (hash-get ac1 "current_period") => 4)
+                        (check (hash-get ac1 "next_fire_seq") => 6))
+                      ;; Waves 3, 4, 5 skipped cleanly (generation stays 1 -> 2x idle overhead saved!)
+                      (.call orch .observe-wave! 4 8000)
+                      (.call orch .observe-wave! 4 8000)
+                      (.call orch .observe-wave! 4 8000)
+                      (check (hash-get (hash-get (.call orch .telemetry-snapshot) "self_evolution") "generation") => 1)
+                      ;; Wave 6 fires & promotes `fast-but-high-tail` -> adaptive cadence SNAPS BACK 4 -> 2 (next fire at wave 8)!
+                      (.call orch .observe-wave! 4 8000 (list fast-c))
+                      (let* ((ev2 (hash-get (.call orch .telemetry-snapshot) "self_evolution"))
+                             (ac2 (hash-get ev2 "adaptive_cadence")))
+                        (check (hash-get (hash-get ev2 "active_strategy") "name") => "fast-but-high-tail")
+                        (check (hash-get ac2 "current_period") => 2)
+                        (check (hash-get ac2 "next_fire_seq") => 8))
+                      ;; Waves 7..8: throughput rises (32 tok / 25000 us = 1280 tok/s > 500 baseline!),
+                      ;; BUT avg_wave_us = 25000 > max_wave_us (15000) -> SLA guard forces FAIL-CLOSED ROLLBACK!
+                      (.call orch .observe-wave! 32 25000)
+                      (.call orch .observe-wave! 32 25000)
+                      (let ((ev3 (hash-get (.call orch .telemetry-snapshot) "self_evolution")))
+                        (check (hash-get ev3 "rollbacks") => 1)
+                        (check (hash-get (hash-get ev3 "active_strategy") "name") => "live-server-baseline"))))
+                  (lambda () (.call orch .shutdown!)))))
+            (lambda ()
+              (c-kont-radix-destroy radix)
+              (c-kont-batch-ctx-destroy bctx)
+              (c-kont-engine-destroy eng)
+              (c-kont-arena-destroy arena)
               (c-kont-model-destroy m))))))))

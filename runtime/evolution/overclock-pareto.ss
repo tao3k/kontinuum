@@ -28,6 +28,9 @@
         calibrate-predicted-tok-s
         shrink-federated-utility-x100
         project-federated-tok-s
+        pool-peer-evidence-x100
+        compute-adaptive-cadence-period
+        wave-latency-sla-allow?
         evolve-overclock-strategy)
 
 (defstruct evolution-pareto-decision
@@ -271,3 +274,45 @@
       (if (> local-tok 1) local-tok 1)
       (shrink-federated-utility-x100 peer-u-x100 evidence-count prior-weight))
     peer-obs-tok))
+
+;;; =========================================================================
+;;; Multi-Peer Sybil-Capped Pooled Consensus, Adaptive Cadence & SLA Guard (Phase 37)
+;;; =========================================================================
+
+;; Pool `(utility-x100 . evidence-count)` pairs from M distinct peers with per-peer
+;; Sybil evidence cap (`max-peer-evidence >= 1`, `FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2).
+;; Returns `(values pooled-u-x100 total-capped-evidence)`.
+(def (pool-peer-evidence-x100 (pairs : :list) (max-peer-evidence : :integer := 16))
+  (let ((cap (if (> max-peer-evidence 0) max-peer-evidence 1)))
+    (let lp ((xs pairs) (wsum 0) (nsum 0))
+      (if (null? xs)
+        (if (<= nsum 0)
+          (values 100 0)
+          (values (quotient wsum nsum) nsum))
+        (let* ((e  (car xs))
+               (u  (max 50 (min 200 (:- (car e) :integer))))
+               (rn (:- (cdr e) :integer))
+               (n  (if (<= rn 0) 0 (if (< rn cap) rn cap))))
+          (lp (cdr xs) (+ wsum (* n u)) (+ nsum n)))))))
+
+;; Bounded exponential cadence dilation under steady state (`FederatedConsensusAndAdaptiveCadence.lean` Thm 3):
+;;   - `steady-streak == 0` snaps immediately back to `max(1, base-every)` for zero-lag reaction.
+;;   - Consecutive steady ticks dilate period `base * 2^(min(4, streak))` capped at `max(base, max-every)`.
+(def (compute-adaptive-cadence-period (base-every : :fixnum)
+                                      (steady-streak : :fixnum)
+                                      (max-every : :fixnum := 64))
+  => :fixnum
+  (let* ((b   (if (fx> base-every 1) base-every 1))
+         (hi  (if (fx>= max-every b) max-every b))
+         (sh  (if (fx<= steady-streak 0)
+                0
+                (if (fx> steady-streak 4) 4 steady-streak)))
+         (raw (* b (arithmetic-shift 1 sh))))
+    (if (< raw hi) (:- raw :fixnum) hi)))
+
+;; Fail-closed wave-latency SLA guard (`FederatedConsensusAndAdaptiveCadence.lean` Thm 4):
+;; `max-wave-us <= 0` disables the cap; otherwise requires `avg-wave-us <= max-wave-us`.
+(def (wave-latency-sla-allow? (max-wave-us : :integer) (avg-wave-us : :integer)) => :boolean
+  (if (<= max-wave-us 0)
+    #t
+    (<= avg-wave-us max-wave-us)))

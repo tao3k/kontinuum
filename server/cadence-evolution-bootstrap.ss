@@ -110,6 +110,8 @@
                                            (list (make-default-tri-subsystem-mutator))))
        extra-metrics-fn: (extra-metrics-fn #f)
        ema-alpha-x100:   (ema-alpha-x100 #f)
+       max-wave-us:      (max-wave-us #f)
+       adaptive-max-waves: (adaptive-max-waves #f)
        guards:           (guards '())
        extra-actuators:  (extra-actuators '())
        peer-dids:        (peer-dids '())
@@ -173,7 +175,18 @@
                                    host-reserve-bytes: min-res
                                    predicted-host-avail-bytes: (max min-res (eff-usable)))
                                OverclockStrategyCandidate.))
-           (ctrl         (new-self-evolution-controller init-strat min-res 1 mutators guards))
+           (eff-max-wus  (if (and (integer? max-wave-us) (> max-wave-us 0))
+                           (:- max-wave-us :integer)
+                           (%env-pos-int "KONTINUUM_EVOLUTION_MAX_WAVE_US" 0)))
+           (eff-guards   (if (> eff-max-wus 0)
+                           (append guards (list (make-wave-latency-sla-guard eff-max-wus)))
+                           guards))
+           (eff-ad-max   (if (and (fixnum? adaptive-max-waves) (fx> adaptive-max-waves 0))
+                           adaptive-max-waves
+                           (:- (%env-pos-int "KONTINUUM_EVOLUTION_ADAPTIVE_MAX_WAVES" 0) :fixnum)))
+           (adapt-ctrl   (and (fx> eff-ad-max eff-cad)
+                              (make-adaptive-cadence-controller eff-cad eff-ad-max)))
+           (ctrl         (new-self-evolution-controller init-strat min-res 1 mutators eff-guards))
            (apply-fn!    (lambda (strat)
                            (let ((nr (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
                                  (lw (strategy-lane-weights strat)))
@@ -225,7 +238,7 @@
            (evo-stage    (make-controller-evolution-stage
                            ctrl (:- (.@ wm-stage meter) wave-window-meter)
                            apply-fn! eff-cad eff-lin probe-fn #f
-                           (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics))
+                           (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics adapt-ctrl))
            (act-stage    (make-host-lane-actuator-stage
                            (append (list kv-act radix-act spec-act la-act) extra-actuators)
                            eff-usable eff-floor

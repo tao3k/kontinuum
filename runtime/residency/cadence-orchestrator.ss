@@ -32,6 +32,7 @@
         CadenceOrchestratorProto.
         make-cadence-orchestrator
         make-wave-meter-stage
+        make-adaptive-cadence-controller
         make-evolution-stage
         make-controller-evolution-stage
         make-host-lane-actuator-stage
@@ -279,6 +280,46 @@
                   (void)))
           CadenceStageProto.)))
 
+;; Open adaptive cadence dilation controller (`FederatedConsensusAndAdaptiveCadence.lean` Thm 3):
+;; dilates period exponentially under consecutive steady `'keep-incumbent` ticks (slashing idle
+;; overhead up to `max-every / base-every`), and snaps back immediately to `base-every` on any
+;; active promotion, confirmation, or rollback.
+(def (make-adaptive-cadence-controller (base-every : :fixnum := 4)
+                                       (max-every : :fixnum := 32))
+  (let* ((base       (if (fx> base-every 1) base-every 1))
+         (hi         (if (fx>= max-every base) max-every base))
+         (streak-b   (make-atomic-fxbox 0))
+         (period-b   (make-atomic-fxbox base))
+         (next-b     (make-atomic-fxbox base))
+         (last-seq-b (make-atomic-fxbox 0)))
+    (.o base-every: base
+        max-every: hi
+        .should-fire?:
+          (lambda (_ctx (seq : :fixnum))
+            (if (fx>= seq (atomic-fxbox-ref next-b (memory-order acquire)))
+              (begin
+                (atomic-fxbox-set! last-seq-b seq (memory-order release))
+                #t)
+              #f))
+        .record-action!:
+          (lambda ((action : :symbol))
+            (let* ((streak (if (eq? action 'keep-incumbent)
+                             (fx+ 1 (atomic-fxbox-ref streak-b (memory-order acquire)))
+                             0))
+                   (period (compute-adaptive-cadence-period base streak hi))
+                   (seq    (atomic-fxbox-ref last-seq-b (memory-order acquire))))
+              (atomic-fxbox-set! streak-b streak (memory-order release))
+              (atomic-fxbox-set! period-b period (memory-order release))
+              (atomic-fxbox-set! next-b (fx+ seq period) (memory-order release))
+              period))
+        .snapshot:
+          (lambda ()
+            (hash ("base_every"     base)
+                  ("max_every"      hi)
+                  ("current_period" (atomic-fxbox-ref period-b (memory-order acquire)))
+                  ("steady_streak"  (atomic-fxbox-ref streak-b (memory-order acquire)))
+                  ("next_fire_seq"  (atomic-fxbox-ref next-b (memory-order acquire))))))))
+
 ;; Model-agnostic autonomous self-evolution stage driven by ANY `self-evolution-controller`
 ;; (works identically on dense AND MoE servers with or without a C4 lazy-slab handle).
 (def (make-controller-evolution-stage (ctrl : self-evolution-controller)
@@ -291,23 +332,28 @@
                                       (ulp0-fn #f)
                                       (stage-name : :symbol := 'self-evolution)
                                       (trigger-pred #f)
-                                      (extra-metrics-fn #f))
+                                      (extra-metrics-fn #f)
+                                      (adaptive-ctrl #f))
   (let* ((warm?  (if (string? persist-path)
                    (self-evolution-restore-lineage! ctrl persist-path apply-fn!)
                    #f))
          (dm     (start-self-evolution-daemon! ctrl apply-fn!))
          (last-b (box #f))
          (cad    (if (fx> cadence-events 1) cadence-events 1))
+         (eff-pred (or trigger-pred
+                       (and adaptive-ctrl
+                            (lambda (ctx seq) (.call adaptive-ctrl .should-fire? ctx seq)))))
          (empty-tel (hash)))
     (.mix (.o name: stage-name
               trigger-every: cad
-              should-fire?: trigger-pred
+              should-fire?: eff-pred
               controller: ctrl
               meter: wm
               daemon: dm
               lineage-path: persist-path
               warm-started?: warm?
               last-result-b: last-b
+              adaptive-cadence: adaptive-ctrl
               .on-fire!:
                 (lambda (ctx)
                   (let* ((tel   (if (procedure? telemetry-fn) (telemetry-fn) empty-tel))
@@ -315,17 +361,19 @@
                          (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
                          (c-met (and (hash-table? ctx) (hash-get ctx "extra_metrics")))
                          (s-met (and (procedure? extra-metrics-fn) (extra-metrics-fn)))
-                         (mets  (cond
-                                 ((and (hash-table? s-met) (hash-table? c-met))
-                                  (let ((merged (make-hash-table)))
+                         (wm-st (wave-meter-stats wm))
+                         (w-cnt (:- (or (hash-get wm-st "window_waves") 0) :integer))
+                         (w-us  (:- (or (hash-get wm-st "window_us") 0) :integer))
+                         (avg-u (if (> w-cnt 0) (quotient w-us w-cnt) 0))
+                         (mets  (let ((merged (make-hash-table)))
+                                  (hash-put! merged "avg_wave_us" avg-u)
+                                  (when (hash-table? s-met)
                                     (for-each (lambda (k) (hash-put! merged k (hash-get s-met k)))
-                                              (hash-keys s-met))
+                                              (hash-keys s-met)))
+                                  (when (hash-table? c-met)
                                     (for-each (lambda (k) (hash-put! merged k (hash-get c-met k)))
-                                              (hash-keys c-met))
-                                    merged))
-                                 ((hash-table? c-met) c-met)
-                                 ((hash-table? s-met) s-met)
-                                 (else #f))))
+                                              (hash-keys c-met)))
+                                  merged)))
                     (let-values (((host-avail host-pressure)
                                   (if (procedure? probe-fn)
                                     (probe-fn)
@@ -334,6 +382,8 @@
                       (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
                              (res (trigger-self-evolution-tick! dm win extra mets)))
                         (set-box! last-b res)
+                        (when adaptive-ctrl
+                          (.call adaptive-ctrl .record-action! (self-evolution-step-result-action res)))
                         (when (and (string? persist-path)
                                    (memq (self-evolution-step-result-action res)
                                          '(pareto-promoted promotion-confirmed regression-rollback)))
@@ -343,6 +393,8 @@
                 (lambda ()
                   (let ((sn (self-evolution-controller-snapshot ctrl)))
                     (hash-put! sn "warm_started" warm?)
+                    (when adaptive-ctrl
+                      (hash-put! sn "adaptive_cadence" (.call adaptive-ctrl .snapshot)))
                     sn))
               .shutdown!:
                 (lambda ()

@@ -29,7 +29,8 @@
         make-ema-metrics-filter
         WorkloadRuleProto.
         make-workload-feedback-mutator
-        make-default-tri-subsystem-mutator)
+        make-default-tri-subsystem-mutator
+        make-wave-latency-sla-guard)
 
 (def (%metric-int (m : :t) (k : :string)) => :integer
   (let ((v (and (hash-table? m) (hash-get m k))))
@@ -296,3 +297,17 @@
                     (> (%metric-int m "kv_pf_partial_waits") 0)))
             WorkloadRuleProto.))
     mut-name))
+
+;; Pluggable ITL / wave-latency tail-protection `RegressionGuardProto.`
+;; (`FederatedConsensusAndAdaptiveCadence.lean` Thm 4):
+;; forces fail-closed rollback whenever `extra-metrics["avg_wave_us"] > limit-us`.
+(def (make-wave-latency-sla-guard (limit-us : :integer)
+                                  (guard-name : :symbol := 'wave-latency-sla-guard))
+  (.mix (.o name: guard-name
+            max-wave-us: limit-us
+            .allow?:
+              (lambda (_win _base-tok extra-metrics)
+                (if (or (<= limit-us 0) (not (hash-table? extra-metrics)))
+                  #t
+                  (wave-latency-sla-allow? limit-us (%metric-int extra-metrics "avg_wave_us")))))
+        RegressionGuardProto.))
