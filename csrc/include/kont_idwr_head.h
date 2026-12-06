@@ -122,6 +122,9 @@ int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
 #define KONT_IDWR_WAVE_OPTION_FOREST        3u /* Alias for unbounded zero-clone OptionForest */
 #define KONT_IDWR_WAVE_SESSION_SPECTREE     4u /* Phase 10: 1-Weight-Scan Zero-Mutation SpecTree on Persistent Prefix Session */
 #define KONT_IDWR_WAVE_FORK_STAR            5u /* Phase 11: Unbounded Register-Resident 1-Weight-Scan ForkStar (K<=20, any len, 1 SSM slot) */
+#define KONT_IDWR_WAVE_MULTI_FORK           6u /* Phase 12: Batched M-tree Multi-Fork (1..8 concurrent decisions in 1 weight scan) */
+#define KONT_IDWR_MAX_MULTI_TREES           8u
+#define KONT_IDWR_MAX_MULTI_BRANCHES        64u
 
 typedef struct {
     uint32_t path_kind;        /* KONT_IDWR_WAVE_* */
@@ -199,6 +202,8 @@ kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_open(struct kont_engine *eng,
                                                   uint32_t weaver_domain_tag,
                                                   uint32_t max_blocks,
                                                   int32_t deterministic_gemm);
+kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_fork(const kont_idwr_emmu_scope_t *parent,
+                                                  uint32_t child_emmu_slot);
 int32_t  kont_idwr_emmu_scope_publish(kont_idwr_emmu_scope_t *scope,
                                       const uint8_t *spine_sig,
                                       size_t spine_sig_len,
@@ -219,6 +224,17 @@ int32_t  kont_idwr_emmu_scope_decide(kont_idwr_emmu_scope_t *scope,
                                      float temperature,
                                      kont_idwr_result_t *out_res,
                                      kont_idwr_wave_stats_t *out_stats);
+int32_t  kont_idwr_emmu_scope_decide_multi(kont_idwr_emmu_scope_t *scope,
+                                           uint32_t req_weaver_domain,
+                                           uint32_t n_trees,
+                                           const int32_t *q_tokens_flat,
+                                           const uint32_t *q_lens,
+                                           const int32_t *opt_tokens_flat,
+                                           const uint32_t *opt_lens_flat,
+                                           const uint32_t *opt_counts,
+                                           float temperature,
+                                           kont_idwr_result_t *out_results,
+                                           kont_idwr_wave_stats_t *out_stats);
 int32_t  kont_idwr_emmu_scope_extract_gdn_f32(const kont_idwr_emmu_scope_t *scope,
                                               float *out_heads_f32,
                                               float *out_conv_f32);

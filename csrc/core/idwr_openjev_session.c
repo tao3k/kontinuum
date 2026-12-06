@@ -168,6 +168,25 @@ int32_t kont_idwr_emmu_scope_refresh_cap_internal(kont_idwr_emmu_scope_t *scope)
     return kont_emmu_cap_suspend(scope->emmu, scope->emmu_slot, &scope->virt_cap);
 }
 
+int32_t kont_idwr_emmu_scope_exec_handles_internal(kont_idwr_emmu_scope_t *scope,
+                                                   struct kont_engine **out_eng,
+                                                   struct kont_batch_ctx **out_bc,
+                                                   kont_metal_openjev_head_t **out_mhead,
+                                                   const kont_openjev_head_t **out_cpu_head,
+                                                   const float **out_last_h,
+                                                   kont_emmu_virt_cap_t **out_cap,
+                                                   int32_t *out_det) {
+    if (!scope) return 0;
+    if (out_eng)      *out_eng      = scope->eng;
+    if (out_bc)       *out_bc       = scope->bc;
+    if (out_mhead)    *out_mhead    = scope->mhead;
+    if (out_cpu_head) *out_cpu_head = scope->cpu_head;
+    if (out_last_h)   *out_last_h   = scope->last_h;
+    if (out_cap)      *out_cap      = &scope->virt_cap;
+    if (out_det)      *out_det      = scope->det;
+    return 1;
+}
+
 kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_open(struct kont_engine *eng,
                                                   const struct kont_model *model,
                                                   struct kont_arena *arena,
@@ -203,6 +222,35 @@ kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_open(struct kont_engine *eng,
     s->weaver_domain_tag = weaver_domain_tag;
     s->det               = deterministic_gemm;
     return s;
+}
+
+kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_fork(const kont_idwr_emmu_scope_t *parent,
+                                                  uint32_t child_emmu_slot) {
+    if (!parent || !parent->published || !parent->seq || !parent->emmu) return NULL;
+    if (child_emmu_slot >= parent->emmu->capacity || child_emmu_slot == parent->emmu_slot) return NULL;
+    kont_idwr_emmu_scope_t *c = (kont_idwr_emmu_scope_t *)calloc(1u, sizeof(*c));
+    if (!c) return NULL;
+    c->seq = kont_seq_fork(parent->seq);
+    c->last_h = (float *)malloc((size_t)parent->model->hidden_dim * sizeof(float));
+    if (!c->seq || !c->last_h) {
+        if (c->seq) kont_seq_release_all(c->seq);
+        free(c->last_h);
+        free(c);
+        return NULL;
+    }
+    memcpy(c->last_h, parent->last_h, (size_t)parent->model->hidden_dim * sizeof(float));
+    c->eng               = parent->eng;
+    c->model             = parent->model;
+    c->arena             = parent->arena;
+    c->bc                = parent->bc;
+    c->mhead             = parent->mhead;
+    c->cpu_head          = parent->cpu_head;
+    c->emmu              = parent->emmu;
+    c->emmu_slot         = child_emmu_slot;
+    c->weaver_domain_tag = parent->weaver_domain_tag;
+    c->len               = parent->len;
+    c->det               = parent->det;
+    return c;
 }
 
 void kont_idwr_emmu_scope_close(kont_idwr_emmu_scope_t *scope) {
@@ -270,8 +318,11 @@ int32_t kont_idwr_emmu_adapt_payload_plan(const kont_idwr_emmu_scope_t *scope,
     }
 
     uint32_t ssm_cap = m->ssm_decoupled_pool ? kont_arena_ssm_capacity(scope->arena) : 0u;
+    uint32_t ssm_live = (m->ssm_decoupled_pool && scope->arena->ssm_pool)
+                        ? kont_arena_live_blocks(scope->arena->ssm_pool) : 0u;
+    uint32_t ssm_free = (ssm_cap > ssm_live) ? (ssm_cap - ssm_live) : 0u;
     int is_metal = (kont_engine_backend_id(scope->eng) == (int32_t)KONT_BACKEND_METAL);
-    if (is_metal && (wave_tokens <= 64u || (m->ssm_decoupled_pool && ssm_cap < 2u) || host_pressure >= 2u)) {
+    if (is_metal && (wave_tokens <= 512u || (m->ssm_decoupled_pool && ssm_free < 1u) || host_pressure >= 2u)) {
         pl.recommended_path = KONT_IDWR_WAVE_FORK_STAR;
     } else {
         pl.recommended_path = KONT_IDWR_WAVE_OPTION_FOREST;
@@ -394,6 +445,7 @@ static int scope_decide_fork_star(kont_idwr_emmu_scope_t *scope,
     bc->spec_tree_base_pos = scope->len;
     bc->spec_tree_max_depth = max_depth;
     bc->fork_star_active = use_fork_star ? 1u : 0u;
+    bc->fork_star_n_trees = 1u;
     bc->fork_star_trunk_len = q_lcop_len;
     bc->fork_star_n_branches = K;
 
@@ -435,6 +487,7 @@ static int scope_decide_fork_star(kont_idwr_emmu_scope_t *scope,
     }
 
     bc->fork_star_active = 0u;
+    bc->fork_star_n_trees = 0u;
     free(qh);
     free(oh);
     st->path_kind = use_fork_star ? KONT_IDWR_WAVE_FORK_STAR : KONT_IDWR_WAVE_SESSION_SPECTREE;

@@ -477,10 +477,10 @@ struct kont_batch_ctx {
     uint8_t                            *spec_tree_kv_buf;
     size_t                              spec_tree_kv_cap_bytes;
     uint8_t                             ephemeral_ro_ssm; /* Phase 9 OptionForest: read-only shared SSM slot, 0 clones, 0 writeback */
-    uint8_t                             fork_star_active; /* Phase 11 ForkStar: unbounded 1-weight-scan register-resident trunk-fork */
-    uint32_t                            fork_star_trunk_len;
-    uint32_t                            fork_star_n_branches;
-    uint32_t                            fork_star_branch_off[24];
+    uint8_t                             fork_star_active; /* Phase 11/12 ForkStar/Multi-Fork: 1-weight-scan register-resident multi-tree */
+    uint32_t                            fork_star_n_trees, fork_star_trunk_len, fork_star_n_branches;
+    uint32_t                            fork_star_trunk_off[9], fork_star_branch_off[65];
+    uint32_t                            fork_star_branch_tree[64];
 };
 
 #include "layer_slice_bounds.h"
@@ -606,7 +606,9 @@ static inline uint32_t kont_ssm_resolve_ring_capture(const kont_batch_ctx_t *bc,
     uint32_t raw = (uint32_t)bc->spec_ssm_capture;
     uint32_t mode = ((raw & 0xFFu) == 2u && m->ssm_decoupled_pool != 0u && !bc->spec_tree_active) ? 2u : 1u;
     uint32_t stride = bc->spec_tree_active ? 0u : (raw >> 8u);
-    uint32_t need = bc->fork_star_active ? 1u : B;
+    uint32_t fs_need = (bc->fork_star_n_trees > m->ssm_n_layers && m->ssm_n_layers > 0u)
+                       ? ((bc->fork_star_n_trees + m->ssm_n_layers - 1u) / m->ssm_n_layers) : 1u;
+    uint32_t need = bc->fork_star_active ? fs_need : B;
     if (stride >= 2u && chain_offsets) {
         uint32_t acc = 0u;
         const int tail_skip = (mode == 2u);
