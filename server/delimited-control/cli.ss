@@ -2,19 +2,27 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 36: Unified Interactive & Scriptable Desktop Control-Plane CLI
-;;; (`server/delimited-control/cli.ss`, `REQ-IDWR-33`, built via
+;;; Phase 36 & 48: Unified Interactive & Scriptable Desktop Control-Plane CLI
+;;; (`server/delimited-control/cli.ss`, `REQ-IDWR-33`, `REQ-IDWR-45`, built via
 ;;; `server/delimited-control/build.ss` `(exe: "cli" bin: "kontinuum")`).
 ;;;   Runs in the 0-MB-GPU Coordinator OS process and exposes every Formalized
-;;;   Systems Magic primitive at the user's fingertips:
-;;;     /gemma <prompt>    - 30L Gemma-4-26B epoch-amortized burst decode
-;;;     /qwen <prompt>     - 40L Qwen4-35B + 11.52 GB Cold PLE burst decode
-;;;     /fork <prompt>     - Multi-shot promoted cross-model fork (active_big <= 1)
-;;;     /park              - One-shot zero-slab tool-park (munmap -> ~275 MiB RSS)
-;;;     /hibernate <path>  - FNV-1a-sealed cut + 0-MiB Worker OS exit
-;;;     /resume <path>     - Cold-boot replay into fresh Worker OS PID
-;;;     /status            - Live Darwin host_statistics64 + Coordinator RSS
-;;;     /quit              - Clean Worker OS shutdown (exit 0)
+;;;   Systems Magic primitive + Git-like Cognitive DAG command at the user's fingertips:
+;;;     /gemma <prompt>          - 30L Gemma-4-26B epoch-amortized burst decode
+;;;     /qwen <prompt>           - 40L Qwen4-35B + 11.52 GB Cold PLE burst decode
+;;;     /fork <prompt>           - Multi-shot promoted cross-model fork (active_big <= 1)
+;;;     /park                    - One-shot zero-slab tool-park (munmap -> ~275 MiB RSS)
+;;;     /hibernate <path>        - FNV-1a-sealed cut + 0-MiB Worker OS exit
+;;;     /resume <path>           - Cold-boot replay into fresh Worker OS PID
+;;;     /turn <gemma|qwen> <txt> - Commit FNV-1a-sealed turn onto active DAG branch
+;;;     /branch <br> <t> <m> <p> - Non-destructive named DAG fork from turn <t>
+;;;     /checkout <branch>       - O(1) FNV-1a-verified active branch switch
+;;;     /tree                    - Display multi-branch DAG topology & merge lineage
+;;;     /compare <brA> <brB>     - Cryptographic LCA comparison & epistemic winner
+;;;     /merge <src> <tgt> <m>   - Dual-parent specialist synthesis DAG merge
+;;;     /auto-merge <t> <pfx> <p>- COW multi-shot 2-branch fork -> compare -> auto-merge!
+;;;     /save <path>             - Atomic v2 multi-branch DAG FNV-1a snapshot
+;;;     /load <path>             - Fail-closed double-sealed DAG reload
+;;;     /status | /quit          - Live Darwin telemetry / clean Worker OS exit
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -23,16 +31,24 @@
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/checkpoint
+        :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (export
   idwr-desktop-cli-admitted?
+  idwr-cli-dag-workflow-admitted?
   run-idwr-desktop-cli!
   main)
 
 (def (idwr-desktop-cli-admitted? cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)
   (= 1 (c-kont-idwr-desktop-cli-admitted
          cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)))
+
+(def (idwr-cli-dag-workflow-admitted? dag-cmds branch-ok checkout-ok cmp-mrg-ok
+                                      save-load-ok max-ab coord-gpu exit-zero nan)
+  (= 1 (c-kont-idwr-cli-dag-workflow-admitted
+         dag-cmds branch-ok checkout-ok cmp-mrg-ok save-load-ok
+         max-ab coord-gpu exit-zero nan)))
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 
@@ -53,21 +69,35 @@
                 (if (< i n) (%trim (substring t i n)) ""))
         (lp (+ i 1))))))
 
+(def (%parse-model-tag tag)
+  (if (or (string=? tag "gemma") (string=? tag "gemma-4-26b-a4b"))
+    (values 1 "gemma-4-26b-a4b")
+    (values 2 "qwen4-35b-a3b")))
+
 (def (run-idwr-desktop-cli! (port-base 19437) (script-lines #f))
-  (let* ((sess-box  (box (make-desktop-session-controller port-base)))
-         (plane-box (box (make-idwr-delimited-control-plane (unbox sess-box))))
-         (ckptr     (make-portable-continuation-checkpointer))
-         (next-port (box (+ port-base 1)))
-         (last-cut  (box #f))
-         (cmds-cnt  (box 0))
-         (fork-ok   (box 0))
-         (park-ok   (box 0))
-         (hib-ok    (box 0))
-         (res-ok    (box 0))
-         (max-ab    (box 0))
-         (nan-sum   (box 0))
-         (hib-pid   (box 0))
-         (alive?    (box #f)))
+  (let* ((sess-box     (box (make-desktop-session-controller port-base)))
+         (plane-box    (box (make-idwr-delimited-control-plane (unbox sess-box))))
+         (ckptr        (make-portable-continuation-checkpointer))
+         (dag-store    (make-session-timeline-store))
+         (dag-sid      "cli")
+         (next-port    (box (+ port-base 1)))
+         (last-cut     (box #f))
+         (cmds-cnt     (box 0))
+         (fork-ok      (box 0))
+         (park-ok      (box 0))
+         (hib-ok       (box 0))
+         (res-ok       (box 0))
+         (dag-cmds     (box 0))
+         (dag-br-ok    (box 0))
+         (dag-co-ok    (box 0))
+         (dag-cm-ok    (box 0))
+         (dag-am-ok    (box 0))
+         (dag-sl-ok    (box 0))
+         (dag-saved    (box 0))
+         (max-ab       (box 0))
+         (nan-sum      (box 0))
+         (hib-pid      (box 0))
+         (alive?       (box #f)))
     (def (ensure-worker!)
       (unless (unbox alive?)
         (session-open-worker! (unbox sess-box))
@@ -183,6 +213,135 @@
                        " e2e=" (%r2 (cdr (assq 'replay-e2e-tok-s rep))) " tok/s"
                        " rss=" (cdr (assq 'replay-end-rss-mb rep)) " MiB"))
           #t)
+         ;; Phase 48: Git-like Cognitive DAG Commands + Multi-Shot Auto-Compare & Winner Merge
+         ((string=? cmd "/turn")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let-values (((mtag prompt) (%split-cmd arg)))
+            (let-values (((slot mid) (%parse-model-tag mtag)))
+              (let ((r (timeline-step! dag-store (unbox plane-box) dag-sid slot mid
+                                       (if (string=? prompt "") "CLI DAG turn" prompt) 6)))
+                (bump-ab!)
+                (displayln "  [cli /turn] branch=" (cdr (assq 'branch r))
+                           " turn=" (cdr (assq 'turn-idx r))
+                           " model=" mid " cursor=" (cdr (assq 'cursor-tok r))
+                           " seal=" (cdr (assq 'seal r))))))
+          #t)
+         ((string=? cmd "/branch")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let*-values (((bname rest1) (%split-cmd arg))
+                        ((tstr  rest2) (%split-cmd rest1))
+                        ((mtag prompt) (%split-cmd rest2))
+                        ((slot mid)    (%parse-model-tag mtag)))
+            (let* ((tgt (or (string->number tstr) 1))
+                   (r   (timeline-branch! dag-store (unbox plane-box) dag-sid "" tgt bname
+                                          slot mid (if (string=? prompt "") "CLI fork branch" prompt) 8)))
+              (bump-ab!)
+              (when r (set-box! dag-br-ok 1))
+              (displayln "  [cli /branch] ok=" (not (not r))
+                         " new=" bname " fork_turn=" tgt
+                         " preserved=" (if r (cdr (assq 'source-turns-preserved r)) 0)
+                         " model=" mid)))
+          #t)
+         ((string=? cmd "/checkout")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let ((r (timeline-checkout! dag-store dag-sid arg)))
+            (when r (set-box! dag-co-ok 1))
+            (displayln "  [cli /checkout] ok=" (not (not r))
+                       " active=" (if r (cdr (assq 'active-branch r)) "none")
+                       " head_cursor=" (if r (cdr (assq 'head-cursor r)) 0)))
+          #t)
+         ((string=? cmd "/tree")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let ((tr (timeline-tree dag-store dag-sid)))
+            (displayln "  [cli /tree] active=" (if tr (cdr (assq 'active-branch tr)) "none")
+                       " branches=" (if tr (cdr (assq 'branch-count tr)) 0))
+            (when tr
+              (for-each
+                (lambda (b)
+                  (displayln "    - " (cdr (assq 'name b))
+                             (if (cdr (assq 'active b)) "*" "")
+                             " turns=" (cdr (assq 'turns b))
+                             " parent=" (cdr (assq 'parent b))
+                             " merge_parent=" (cdr (assq 'merge-parent b))
+                             " model=" (cdr (assq 'latest-model b))))
+                (cdr (assq 'branches tr)))))
+          #t)
+         ((string=? cmd "/compare")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let-values (((ba bb) (%split-cmd arg)))
+            (let ((r (timeline-compare dag-store dag-sid ba bb)))
+              (displayln "  [cli /compare] ok=" (not (not r))
+                         " lca=" (if r (cdr (assq 'lca-turn r)) 0)
+                         " winner=" (if r (cdr (assq 'recommended-winner r)) "none"))))
+          #t)
+         ((string=? cmd "/merge")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let*-values (((src rest1)   (%split-cmd arg))
+                        ((tgt rest2)   (%split-cmd rest1))
+                        ((mtag prompt) (%split-cmd rest2))
+                        ((slot mid)    (%parse-model-tag mtag)))
+            (let ((r (timeline-merge! dag-store (unbox plane-box) dag-sid src tgt
+                                      slot mid (if (string=? prompt "") "CLI DAG merge" prompt) 8)))
+              (bump-ab!)
+              (when r (set-box! dag-cm-ok 1))
+              (displayln "  [cli /merge] ok=" (not (not r))
+                         " " src " -> " tgt
+                         " merge_turn=" (if r (cdr (assq 'merge-turn r)) 0)
+                         " ple=" (if r (cdr (assq 'merge-ple r)) 0))))
+          #t)
+         ((string=? cmd "/auto-merge")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (ensure-worker!)
+          (let*-values (((tstr rest1)  (%split-cmd arg))
+                        ((pfx prompt)  (%split-cmd rest1)))
+            (let* ((tgt (or (string->number tstr) 1))
+                   (bp  (if (string=? pfx "") "auto" pfx))
+                   (pr  (if (string=? prompt "") "Multi-shot counterfactual auto-merge" prompt))
+                   (r   (timeline-multishot-compare-merge!
+                          dag-store (unbox plane-box) dag-sid "main" tgt bp pr 8)))
+              (bump-ab!)
+              (when (and r (cdr (assq 'multishot-promoted r)))
+                (set-box! dag-am-ok 1)
+                (set-box! dag-cm-ok 1))
+              (displayln "  [cli /auto-merge] ok=" (not (not r))
+                         " multishot=" (if r (cdr (assq 'multishot-promoted r)) #f)
+                         " lca=" (if r (cdr (assq 'lca-turn r)) 0)
+                         " winner=" (if r (cdr (assq 'winner-branch r)) "none")
+                         " merged_into=" (if r (cdr (assq 'merged-into r)) "none")
+                         " merge_turn=" (if r (cdr (assq 'merge-turn r)) 0)
+                         " max_active_big=" (unbox max-ab))))
+          #t)
+         ((string=? cmd "/save")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let* ((path (if (string=? arg "") "/tmp/kont_cli_dag.tl" arg))
+                 (r    (timeline-save-disk! dag-store dag-sid path)))
+            (when r (set-box! dag-saved 1))
+            (displayln "  [cli /save] ok=" (not (not r))
+                       " branches=" (if r (cdr (assq 'branch-count r)) 0)
+                       " seal=" (if r (cdr (assq 'envelope-seal r)) 0)))
+          #t)
+         ((string=? cmd "/load")
+          (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
+          (set-box! dag-cmds (+ (unbox dag-cmds) 1))
+          (let* ((path (if (string=? arg "") "/tmp/kont_cli_dag.tl" arg))
+                 (r    (timeline-load-disk! dag-store path)))
+            (when (and r (= (unbox dag-saved) 1)) (set-box! dag-sl-ok 1))
+            (displayln "  [cli /load] ok=" (not (not r))
+                       " seal_verified=" (if r (cdr (assq 'seal-verified r)) #f)
+                       " branches=" (if r (cdr (assq 'branch-count r)) 0)
+                       " active=" (if r (cdr (assq 'active-branch r)) "none")))
+          #t)
          (else
           (displayln "  [cli] unknown command: " cmd)
           #t))))
@@ -201,16 +360,27 @@
              (ez (if (= exit-st 0) 1 0))
              (req33 (idwr-desktop-cli-admitted?
                       (unbox cmds-cnt) (unbox fork-ok) (unbox park-ok)
-                      (unbox hib-ok) (unbox res-ok) (unbox max-ab) 0 ez (unbox nan-sum))))
-        `((commands-executed . ,(unbox cmds-cnt))
-          (fork-ok           . ,(= 1 (unbox fork-ok)))
-          (park-ok           . ,(= 1 (unbox park-ok)))
-          (hibernate-ok      . ,(= 1 (unbox hib-ok)))
-          (resume-ok         . ,(= 1 (unbox res-ok)))
-          (max-active-big    . ,(unbox max-ab))
-          (worker-exit       . ,exit-st)
-          (total-nan-inf     . ,(unbox nan-sum))
-          (req33-ok          . ,req33)))
+                      (unbox hib-ok) (unbox res-ok) (unbox max-ab) 0 ez (unbox nan-sum)))
+             (req45 (idwr-cli-dag-workflow-admitted?
+                      (unbox dag-cmds) (unbox dag-br-ok) (unbox dag-co-ok)
+                      (unbox dag-cm-ok) (unbox dag-sl-ok)
+                      (unbox max-ab) 0 ez (unbox nan-sum))))
+        `((commands-executed  . ,(unbox cmds-cnt))
+          (fork-ok            . ,(= 1 (unbox fork-ok)))
+          (park-ok            . ,(= 1 (unbox park-ok)))
+          (hibernate-ok       . ,(= 1 (unbox hib-ok)))
+          (resume-ok          . ,(= 1 (unbox res-ok)))
+          (dag-commands       . ,(unbox dag-cmds))
+          (dag-branch-ok      . ,(= 1 (unbox dag-br-ok)))
+          (dag-checkout-ok    . ,(= 1 (unbox dag-co-ok)))
+          (dag-compare-merge  . ,(= 1 (unbox dag-cm-ok)))
+          (dag-auto-merge-ok  . ,(= 1 (unbox dag-am-ok)))
+          (dag-save-load-ok   . ,(= 1 (unbox dag-sl-ok)))
+          (max-active-big     . ,(unbox max-ab))
+          (worker-exit        . ,exit-st)
+          (total-nan-inf      . ,(unbox nan-sum))
+          (req33-ok           . ,req33)
+          (req45-ok           . ,req45)))
       (finally
         (when (unbox alive?)
           (with-catch void (lambda () (session-close! (unbox sess-box)))))))))

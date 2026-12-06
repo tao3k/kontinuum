@@ -543,6 +543,76 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-45'> CliDagWorkflowRequirement {
+        doc /* Phase 48: Unified Desktop CLI Cognitive DAG Control Plane (`kontinuum`
+             * REPL/Script `/turn`, `/branch`, `/checkout`, `/tree`, `/compare`, `/merge`,
+             * `/save`, `/load`). Must execute a complete interactive/scripted Git-like
+             * counterfactual branching, O(1) checkout, LCA comparison, dual-parent
+             * specialist synthesis merge, and atomic v2 DAG save/load workflow inside
+             * the 0-MB-GPU Coordinator CLI with `active_big <= 1` and clean Worker exit. */
+    }
+
+    part def CliDagWorkflowContract {
+        attribute dagCmdsExecuted : Integer;
+        attribute branchOk : Integer;
+        attribute checkoutOk : Integer;
+        attribute compareMergeOk : Integer;
+        attribute saveLoadOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute workerExitZero : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def CliDagWorkflowAdmitted {
+        in c : CliDagWorkflowContract;
+        return ok : Boolean =
+            c.dagCmdsExecuted >= 6 and c.dagCmdsExecuted <= 4096 and
+            c.branchOk == 1 and
+            c.checkoutOk == 1 and
+            c.compareMergeOk == 1 and
+            c.saveLoadOk == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.workerExitZero == 1 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedCliFullDagLifecycle : CliDagWorkflowContract {
+        attribute :>> dagCmdsExecuted = 9; attribute :>> branchOk = 1;
+        attribute :>> checkoutOk = 1; attribute :>> compareMergeOk = 1;
+        attribute :>> saveLoadOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedCliMinimalDagLifecycle : CliDagWorkflowContract {
+        attribute :>> dagCmdsExecuted = 6; attribute :>> branchOk = 1;
+        attribute :>> checkoutOk = 1; attribute :>> compareMergeOk = 1;
+        attribute :>> saveLoadOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliDagSkipBranchCheckout : CliDagWorkflowContract {
+        attribute :>> dagCmdsExecuted = 9; attribute :>> branchOk = 0;
+        attribute :>> checkoutOk = 0; attribute :>> compareMergeOk = 1;
+        attribute :>> saveLoadOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliDagSkipCompareMerge : CliDagWorkflowContract {
+        attribute :>> dagCmdsExecuted = 9; attribute :>> branchOk = 1;
+        attribute :>> checkoutOk = 1; attribute :>> compareMergeOk = 0;
+        attribute :>> saveLoadOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliDagSkipSaveLoad : CliDagWorkflowContract {
+        attribute :>> dagCmdsExecuted = 9; attribute :>> branchOk = 1;
+        attribute :>> checkoutOk = 1; attribute :>> compareMergeOk = 1;
+        attribute :>> saveLoadOk = 0; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -584,6 +654,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             SessionDagMergeAdmitted(c = admittedDeepDagSynthesisMerge) and
             not SessionDagMergeAdmitted(c = rejectedMergeSkipDualSeal) and
             not SessionDagMergeAdmitted(c = rejectedMergeAllowSelfMerge) and
-            not SessionDagMergeAdmitted(c = rejectedMergeDropLineage);
+            not SessionDagMergeAdmitted(c = rejectedMergeDropLineage) and
+            CliDagWorkflowAdmitted(c = admittedCliFullDagLifecycle) and
+            CliDagWorkflowAdmitted(c = admittedCliMinimalDagLifecycle) and
+            not CliDagWorkflowAdmitted(c = rejectedCliDagSkipBranchCheckout) and
+            not CliDagWorkflowAdmitted(c = rejectedCliDagSkipCompareMerge) and
+            not CliDagWorkflowAdmitted(c = rejectedCliDagSkipSaveLoad);
     }
 }

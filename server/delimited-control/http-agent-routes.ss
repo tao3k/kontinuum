@@ -45,6 +45,7 @@
   handle-http-session-checkout!
   handle-http-session-compare!
   handle-http-session-merge!
+  handle-http-session-auto-merge!
   handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
@@ -279,6 +280,41 @@
                       ("merge_seal" (cdr (assq 'merge-seal res)))
                       ("max_active_big" (cdr (assq 'max-active-big res)))
                       ("coord_gpu_mb" 0))))))))))
+
+(def (handle-http-session-auto-merge! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((req      (http-parse-json body))
+             (store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (sid      (http-json-string req "session_id" "default"))
+             (src-br   (http-json-string req "source_branch" "main"))
+             (tgt-turn (http-json-int req "target_turn" 1))
+             (prefix   (http-json-string req "branch_prefix" "auto"))
+             (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8))))
+             (res      (timeline-multishot-compare-merge!
+                         store plane sid src-br tgt-turn prefix body max-toks)))
+        (if (not res)
+          (http-send-json! conn "400 Bad Request"
+            (hash ("auto_merged" #f)
+                  ("error" "invalid_multishot_auto_merge_target")))
+          (http-send-json! conn "200 OK"
+            (hash ("auto_merged" #t)
+                  ("session_id" sid)
+                  ("multishot_promoted" (cdr (assq 'multishot-promoted res)))
+                  ("branch_gemma" (cdr (assq 'branch-gemma res)))
+                  ("branch_qwen" (cdr (assq 'branch-qwen res)))
+                  ("lca_turn" (cdr (assq 'lca-turn res)))
+                  ("score_gemma" (cdr (assq 'score-gemma res)))
+                  ("score_qwen" (cdr (assq 'score-qwen res)))
+                  ("winner_branch" (cdr (assq 'winner-branch res)))
+                  ("merged_into" (cdr (assq 'merged-into res)))
+                  ("merge_turn" (cdr (assq 'merge-turn res)))
+                  ("merge_tokens" (cdr (assq 'merge-tokens res)))
+                  ("merge_ple" (cdr (assq 'merge-ple res)))
+                  ("merge_seal" (cdr (assq 'merge-seal res)))
+                  ("max_active_big" (cdr (assq 'max-active-big res)))
+                  ("coord_gpu_mb" 0))))))))
 
 (def (handle-http-session-tree! gw conn req-line body)
   (let* ((req   (http-parse-json body))

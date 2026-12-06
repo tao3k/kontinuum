@@ -195,6 +195,36 @@ static inline int32_t kont_idwr_session_dag_merge_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_cli_dag_workflow_admitted(
+    uint32_t dag_cmds_executed,
+    uint32_t branch_ok,
+    uint32_t checkout_ok,
+    uint32_t compare_merge_ok,
+    uint32_t save_load_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t worker_exit_zero,
+    uint32_t total_nan_inf) {
+    if (dag_cmds_executed < 6u || dag_cmds_executed > 4096u) return 0;
+#ifdef MUTANT_IDWR_CLIDAG_SKIP_BRANCH_CHECKOUT
+    (void)branch_ok; (void)checkout_ok;
+#else
+    if (branch_ok != 1u || checkout_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CLIDAG_SKIP_COMPARE_MERGE
+    (void)compare_merge_ok;
+#else
+    if (compare_merge_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CLIDAG_SKIP_SAVE_LOAD
+    (void)save_load_ok; (void)worker_exit_zero;
+#else
+    if (save_load_ok != 1u || worker_exit_zero != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

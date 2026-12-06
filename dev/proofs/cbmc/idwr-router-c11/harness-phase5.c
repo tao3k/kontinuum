@@ -196,5 +196,22 @@ int main(void) {
         assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 1u, 0u, 1u, 8u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_session_dag_merge_admitted(1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 45. REQ-IDWR-45: Unified Desktop CLI Cognitive DAG Control Plane Workflow */
+    {
+        uint32_t k_cm = nondet_u32(), k_br = nondet_u32(), k_co = nondet_u32();
+        uint32_t k_mg = nondet_u32(), k_sl = nondet_u32(), k_ab = nondet_u32();
+        uint32_t k_cg = nondet_u32(), k_ez = nondet_u32(), k_nf = nondet_u32();
+        if (kont_idwr_cli_dag_workflow_admitted(k_cm, k_br, k_co, k_mg, k_sl, k_ab, k_cg, k_ez, k_nf)) {
+            assert(k_cm >= 6u && k_cm <= 4096u);
+            assert(k_br == 1u && k_co == 1u && k_mg == 1u);
+            assert(k_sl == 1u && k_ez == 1u);
+            assert(k_ab <= 1u && k_cg == 0u && k_nf == 0u);
+        }
+        assert(kont_idwr_cli_dag_workflow_admitted(9u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 0u) == 1);
+        assert(kont_idwr_cli_dag_workflow_admitted(9u, 0u, 0u, 1u, 1u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_cli_dag_workflow_admitted(9u, 1u, 1u, 0u, 1u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_cli_dag_workflow_admitted(9u, 1u, 1u, 1u, 0u, 1u, 0u, 1u, 0u) == 0);
+    }
     return 0;
 }
