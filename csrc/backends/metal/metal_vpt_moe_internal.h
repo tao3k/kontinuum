@@ -1,0 +1,87 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Internal Types & Context Layout for Apple Silicon Metal 3 VPT MoE Actuator
+ * (`csrc/backends/metal/metal_vpt_moe_internal.h`).
+ */
+
+#ifndef KONT_METAL_VPT_MOE_INTERNAL_H
+#define KONT_METAL_VPT_MOE_INTERNAL_H
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include "kont_metal_vpt_moe.h"
+#include "platform/apple_silicon.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define KONT_VPT_MAX_WAVE_GROUPS  512u
+#define KONT_VPT_MAX_WAVE_PAIRS   4096u
+#define KONT_VPT_MAX_GROUP_TOKS   16u
+#define KONT_VPT_MAX_PIPE_LAYERS  64u
+#define KONT_VPT_SPEC_SLOTS       5u /* 0=dynamic(255), 1=Q4_0(0), 2=Q2(1), 3=IQ4_XS(2), 4=Q4_K(3) */
+
+typedef struct {
+    uint32_t expert_id;
+    uint32_t offset;
+    uint32_t count;
+    uint32_t _pad;
+} kont_vpt_group_desc_t;
+
+struct kont_metal_vpt_moe_ctx {
+    id<MTLDevice>                device;
+    kont_emmu_gpu_vpt_t         *vpt;
+    uint32_t                     bank_count;
+    id<MTLBuffer>                bank_bufs[KONT_GPU_VPT_MAX_BANKS];
+    id<MTLBuffer>                buf_groups;
+    id<MTLBuffer>                buf_sorted_tok;
+    id<MTLBuffer>                buf_sorted_bk;
+    id<MTLBuffer>                buf_out_bk;
+    id<MTLBuffer>                buf_indirect;
+    id<MTLBuffer>                buf_params;
+    size_t                       out_bk_cap;
+    id<MTLComputePipelineState>  pso_gpu_coalesce;
+    id<MTLComputePipelineState>  pso_gate_up_coalesced;
+    id<MTLComputePipelineState>  pso_down_coalesced;
+    id<MTLComputePipelineState>  pso_amx_gate_up_m8;
+    id<MTLComputePipelineState>  pso_amx_down_m8;
+    id<MTLComputePipelineState>  pso_amx_gate_up_mixed;
+    id<MTLComputePipelineState>  pso_amx_down_mixed;
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_gu_m8[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_gu_m16[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_gu_m32[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_gu_m64[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m8[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m16[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m32[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m64[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_canonical_reduce;
+    id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
+};
+
+typedef struct {
+    uint32_t layer_idx;
+    uint32_t n_experts;
+    uint32_t batch_tokens;
+    uint32_t top_k;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;
+    uint32_t n_groups;
+} kont_vpt_moe_params_t;
+
+typedef struct {
+    uint32_t layer_start;
+    uint32_t n_experts;
+    uint32_t batch_tokens;
+    uint32_t top_k;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;
+    uint32_t group_cap;
+    uint32_t tg_x_gu;
+    uint32_t tg_x_dn;
+} kont_vpt_coalesce_params_t;
+
+#endif /* KONT_METAL_VPT_MOE_INTERNAL_H */

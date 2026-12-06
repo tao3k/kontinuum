@@ -114,6 +114,38 @@ int kont_metal_vpt_moe_dispatch_multilayer_amx(kont_metal_vpt_moe_ctx_t *ctx,
                                                uint64_t gpu_dispatch_epoch,
                                                double *out_gpu_ms);
 
+/* GPU-resident lock-free multi-layer wave coalescer + hardware Metal indirect
+ * dispatch (`REQ-EMMU-36..37`):
+ *   - Performs ZERO host CPU reads of `buf_ids_all_layers_opaque`!
+ *   - Launches ONE GPU coalescer grid (`layer_count` threadgroups) to build
+ *     per-layer expert histograms, prefix sums, sorted `(tok, bk)` tables, and
+ *     hardware `MTLDispatchThreadgroupsIndirectArguments`, followed by
+ *     `dispatchThreadgroupsWithIndirectBuffer:` across all `layer_count` layers
+ *     inside ONE single Metal command buffer.
+ *   - `strata_mask`: demand-driven residency bitmask (`0ULL` = all active strata
+ *     registered in `vpt`).
+ *   - `hint_gu_dtype` / `hint_dn_dtype`: `255u` for open dynamic multi-strata
+ *     mixed-dtype waves, or `0..3` for compile-time specialized fast-path. */
+int kont_metal_vpt_moe_dispatch_multilayer_gpu_indirect(kont_metal_vpt_moe_ctx_t *ctx,
+                                                        void *mtl_command_queue_opaque,
+                                                        uint32_t layer_start,
+                                                        uint32_t layer_count,
+                                                        uint32_t batch_tokens,
+                                                        uint32_t top_k,
+                                                        uint32_t hidden_dim,
+                                                        uint32_t ffn_dim,
+                                                        uint32_t act_kind,
+                                                        uint64_t strata_mask,
+                                                        uint32_t hint_gu_dtype,
+                                                        uint32_t hint_dn_dtype,
+                                                        void *buf_x_ping_opaque,
+                                                        void *buf_y_pong_opaque,
+                                                        void *buf_ids_all_layers_opaque,
+                                                        void *buf_wts_all_layers_opaque,
+                                                        void *buf_mid_opaque,
+                                                        uint64_t gpu_dispatch_epoch,
+                                                        double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

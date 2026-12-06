@@ -120,6 +120,49 @@ static inline int kont_apple_vpt_amx_fp16_k64_ok(uint32_t group_cap,
     return 1;
 }
 
+/* Apple Silicon Metal 3 256-thread (8-SG 4M x 2N 2D-Mesh) M64 x N32 x K64
+ * super-wave contract (`REQ-EMMU-36`):
+ *   - 8 simdgroups arranged as 4 M-groups (16 tokens/SG) x 2 N-groups (16 rows/SG)
+ *     cut X_in & FP16 mid global memory traffic in half vs 128-thread M64 x N16.
+ *   - Gate+Up SRAM = (64 + 64) * 72 * 2 + 512 = 18,944 B <= 32,768 B (8 SGs/core).
+ *   - Down SRAM    = (64 + 32) * 72 * 2 + 256 = 14,080 B <= 16,384 B (16 SGs/core = 512 thr/core!).
+ *   - Zero-extra-SRAM in-place FP32 staging: g_out/d_out (8,192 B) reuse x_raw/m_raw (9,216 B),
+ *     u_out splits cleanly across wg_raw (4,096 B <= 4,608 B) and wu_raw (4,096 B <= 4,608 B). */
+#define KONT_APPLE_AMX_MESH2D_SG_COUNT         8u
+#define KONT_APPLE_AMX_MESH2D_THREADS          256u
+#define KONT_APPLE_AMX_MESH2D_M                64u
+#define KONT_APPLE_AMX_MESH2D_N                32u
+#define KONT_APPLE_AMX_MESH2D_K                64u
+#define KONT_APPLE_AMX_CORE_SRAM_BYTES         32768u
+
+static inline uint64_t kont_apple_vpt_amx_mesh2d_gu_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_AMX_MESH2D_M + 2ULL * (uint64_t)KONT_APPLE_AMX_MESH2D_N) *
+           (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL +
+           (uint64_t)KONT_APPLE_AMX_MESH2D_M * 8ULL;
+}
+
+static inline uint64_t kont_apple_vpt_amx_mesh2d_dn_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_AMX_MESH2D_M + (uint64_t)KONT_APPLE_AMX_MESH2D_N) *
+           (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL +
+           (uint64_t)KONT_APPLE_AMX_MESH2D_M * 4ULL;
+}
+
+static inline int kont_apple_vpt_amx_mesh2d_m64_ok(uint32_t hidden_dim,
+                                                   uint32_t ffn_dim,
+                                                   uint32_t simdgroups_per_tg) {
+    if (simdgroups_per_tg != KONT_APPLE_AMX_MESH2D_SG_COUNT) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_AMX_MESH2D_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_AMX_MESH2D_K - 1u)) != 0u) return 0;
+    if (kont_apple_vpt_amx_mesh2d_gu_sram_bytes() > (uint64_t)KONT_APPLE_AMX_CORE_SRAM_BYTES) return 0;
+    if (kont_apple_vpt_amx_mesh2d_dn_sram_bytes() * 2ULL > (uint64_t)KONT_APPLE_AMX_CORE_SRAM_BYTES) return 0;
+    uint64_t x_tile_bytes = (uint64_t)KONT_APPLE_AMX_MESH2D_M * (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL;
+    uint64_t w_tile_bytes = (uint64_t)KONT_APPLE_AMX_MESH2D_N * (uint64_t)KONT_APPLE_AMX_FP16_SRAM_STRIDE * 2ULL;
+    uint64_t full_out_bytes = (uint64_t)KONT_APPLE_AMX_MESH2D_M * (uint64_t)KONT_APPLE_AMX_MESH2D_N * 4ULL;
+    if (x_tile_bytes < full_out_bytes) return 0;
+    if (w_tile_bytes < full_out_bytes / 2ULL) return 0;
+    return 1;
+}
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */

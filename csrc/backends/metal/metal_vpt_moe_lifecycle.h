@@ -1,0 +1,219 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Metal 3 VPT MoE Pipeline Lifecycle & Host Wave-Coalescing Helper
+ * (`csrc/backends/metal/metal_vpt_moe_lifecycle.h`).
+ */
+
+#ifndef KONT_METAL_VPT_MOE_LIFECYCLE_H
+#define KONT_METAL_VPT_MOE_LIFECYCLE_H
+
+int kont_metal_vpt_moe_create(void *mtl_device_opaque,
+                              kont_emmu_gpu_vpt_t *vpt,
+                              uint32_t bank_count,
+                              kont_metal_vpt_moe_ctx_t **out_ctx) {
+    if (!mtl_device_opaque || !vpt || !out_ctx) return -1;
+    if (bank_count < KONT_GPU_VPT_MIN_BANKS || bank_count > KONT_GPU_VPT_MAX_BANKS) return -1;
+
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)mtl_device_opaque;
+        MTLCompileOptions *opts = [MTLCompileOptions new];
+        opts.languageVersion = MTLLanguageVersion3_0;
+        NSError *err = nil;
+        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@", kKontMetalVptMslDecoders, kKontMetalVptMslK32, kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM];
+        id<MTLLibrary> lib = [dev newLibraryWithSource:msl_src options:opts error:&err];
+        if (!lib) return -2;
+
+        id<MTLFunction> fn_gu     = [lib newFunctionWithName:@"kont_msl_vpt_q4_gate_up_coalesced"];
+        id<MTLFunction> fn_dn     = [lib newFunctionWithName:@"kont_msl_vpt_q4_down_coalesced"];
+        id<MTLFunction> fn_m8_gu  = [lib newFunctionWithName:@"kont_msl_vpt_amx_gate_up_m8"];
+        id<MTLFunction> fn_m8_dn  = [lib newFunctionWithName:@"kont_msl_vpt_amx_down_m8"];
+        id<MTLFunction> fn_amx_gu      = [lib newFunctionWithName:@"kont_msl_vpt_amx_gate_up_mixed"];
+        id<MTLFunction> fn_amx_dn      = [lib newFunctionWithName:@"kont_msl_vpt_amx_down_mixed"];
+        id<MTLFunction> fn_red         = [lib newFunctionWithName:@"kont_msl_vpt_canonical_reduce"];
+        id<MTLFunction> fn_red_v4      = [lib newFunctionWithName:@"kont_msl_vpt_canonical_reduce_vec4"];
+        id<MTLFunction> fn_coal        = [lib newFunctionWithName:@"kont_msl_vpt_gpu_coalesce_groups"];
+        if (!fn_gu || !fn_dn || !fn_m8_gu || !fn_m8_dn || !fn_amx_gu || !fn_amx_dn ||
+            !fn_red || !fn_red_v4 || !fn_coal) return -3;
+
+        id<MTLComputePipelineState> pso_gu          = [dev newComputePipelineStateWithFunction:fn_gu error:&err];
+        id<MTLComputePipelineState> pso_dn          = [dev newComputePipelineStateWithFunction:fn_dn error:&err];
+        id<MTLComputePipelineState> pso_m8_gu       = [dev newComputePipelineStateWithFunction:fn_m8_gu error:&err];
+        id<MTLComputePipelineState> pso_m8_dn       = [dev newComputePipelineStateWithFunction:fn_m8_dn error:&err];
+        id<MTLComputePipelineState> pso_amx_gu      = [dev newComputePipelineStateWithFunction:fn_amx_gu error:&err];
+        id<MTLComputePipelineState> pso_amx_dn      = [dev newComputePipelineStateWithFunction:fn_amx_dn error:&err];
+        id<MTLComputePipelineState> pso_red         = [dev newComputePipelineStateWithFunction:fn_red error:&err];
+        id<MTLComputePipelineState> pso_red_v4      = [dev newComputePipelineStateWithFunction:fn_red_v4 error:&err];
+        id<MTLComputePipelineState> pso_coal        = [dev newComputePipelineStateWithFunction:fn_coal error:&err];
+        if (!pso_gu || !pso_dn || !pso_m8_gu || !pso_m8_dn || !pso_amx_gu || !pso_amx_dn ||
+            !pso_red || !pso_red_v4 || !pso_coal) return -4;
+
+        kont_metal_vpt_moe_ctx_t *ctx = (kont_metal_vpt_moe_ctx_t *)calloc(1u, sizeof(*ctx));
+        if (!ctx) return -5;
+        ctx->device = dev;
+        ctx->vpt = vpt;
+        ctx->bank_count = bank_count;
+        ctx->pso_gpu_coalesce = pso_coal;
+        ctx->pso_gate_up_coalesced = pso_gu;
+        ctx->pso_down_coalesced = pso_dn;
+        ctx->pso_amx_gate_up_m8 = pso_m8_gu;
+        ctx->pso_amx_down_m8 = pso_m8_dn;
+        ctx->pso_amx_gate_up_mixed = pso_amx_gu;
+        ctx->pso_amx_down_mixed = pso_amx_dn;
+        ctx->pso_canonical_reduce = pso_red;
+        ctx->pso_canonical_reduce_vec4 = pso_red_v4;
+
+        static const uint32_t kSpecDtypes[KONT_VPT_SPEC_SLOTS] = { 255u, 0u, 1u, 2u, 3u };
+        for (uint32_t s = 0u; s < KONT_VPT_SPEC_SLOTS; ++s) {
+            MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new];
+            uint32_t dt = kSpecDtypes[s];
+            [cv setConstantValue:&dt type:MTLDataTypeUInt atIndex:0];
+            [cv setConstantValue:&dt type:MTLDataTypeUInt atIndex:1];
+            id<MTLFunction> fg8  = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_gu_m8"  constantValues:cv error:&err];
+            id<MTLFunction> fg16 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_gu_m16" constantValues:cv error:&err];
+            id<MTLFunction> fg32 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_gu_m32" constantValues:cv error:&err];
+            id<MTLFunction> fg64 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_gu_m64" constantValues:cv error:&err];
+            id<MTLFunction> fd8  = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m8"  constantValues:cv error:&err];
+            id<MTLFunction> fd16 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m16" constantValues:cv error:&err];
+            id<MTLFunction> fd32 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m32" constantValues:cv error:&err];
+            id<MTLFunction> fd64 = [lib newFunctionWithName:@"kont_msl_vpt_amx_fp16_k64_dn_m64" constantValues:cv error:&err];
+            if (!fg8 || !fg16 || !fg32 || !fg64 || !fd8 || !fd16 || !fd32 || !fd64) {
+                kont_metal_vpt_moe_destroy(ctx); return -3;
+            }
+            ctx->pso_amx_fp16_k64_gu_m8[s]  = [dev newComputePipelineStateWithFunction:fg8  error:&err];
+            ctx->pso_amx_fp16_k64_gu_m16[s] = [dev newComputePipelineStateWithFunction:fg16 error:&err];
+            ctx->pso_amx_fp16_k64_gu_m32[s] = [dev newComputePipelineStateWithFunction:fg32 error:&err];
+            ctx->pso_amx_fp16_k64_gu_m64[s] = [dev newComputePipelineStateWithFunction:fg64 error:&err];
+            ctx->pso_amx_fp16_k64_dn_m8[s]  = [dev newComputePipelineStateWithFunction:fd8  error:&err];
+            ctx->pso_amx_fp16_k64_dn_m16[s] = [dev newComputePipelineStateWithFunction:fd16 error:&err];
+            ctx->pso_amx_fp16_k64_dn_m32[s] = [dev newComputePipelineStateWithFunction:fd32 error:&err];
+            ctx->pso_amx_fp16_k64_dn_m64[s] = [dev newComputePipelineStateWithFunction:fd64 error:&err];
+            if (!ctx->pso_amx_fp16_k64_gu_m8[s] || !ctx->pso_amx_fp16_k64_gu_m16[s] ||
+                !ctx->pso_amx_fp16_k64_gu_m32[s] || !ctx->pso_amx_fp16_k64_gu_m64[s] ||
+                !ctx->pso_amx_fp16_k64_dn_m8[s] || !ctx->pso_amx_fp16_k64_dn_m16[s] ||
+                !ctx->pso_amx_fp16_k64_dn_m32[s] || !ctx->pso_amx_fp16_k64_dn_m64[s]) {
+                kont_metal_vpt_moe_destroy(ctx); return -4;
+            }
+        }
+
+        ctx->buf_groups     = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared];
+        ctx->buf_sorted_tok = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+        ctx->buf_sorted_bk  = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+        ctx->buf_indirect   = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared];
+        ctx->buf_params     = [dev newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared];
+        if (!ctx->buf_groups || !ctx->buf_sorted_tok || !ctx->buf_sorted_bk || !ctx->buf_indirect || !ctx->buf_params) {
+            kont_metal_vpt_moe_destroy(ctx);
+            return -5;
+        }
+
+        for (uint32_t b = 0u; b < bank_count; ++b) {
+            void *base = NULL;
+            size_t aligned_bytes = 0u;
+            if (kont_emmu_gpu_vpt_bank_backing(vpt, b, &base, &aligned_bytes) != 0) {
+                kont_metal_vpt_moe_destroy(ctx);
+                return -6;
+            }
+            ctx->bank_bufs[b] = [dev newBufferWithBytesNoCopy:base
+                                                       length:aligned_bytes
+                                                      options:MTLResourceStorageModeShared
+                                                  deallocator:nil];
+            if (!ctx->bank_bufs[b]) {
+                kont_metal_vpt_moe_destroy(ctx);
+                return -7;
+            }
+        }
+        *out_ctx = ctx;
+        return 0;
+    }
+}
+
+void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
+    if (!ctx) return;
+    @autoreleasepool {
+        for (uint32_t b = 0u; b < KONT_GPU_VPT_MAX_BANKS; ++b) {
+            ctx->bank_bufs[b] = nil;
+        }
+        ctx->buf_groups = nil;
+        ctx->buf_sorted_tok = nil;
+        ctx->buf_sorted_bk = nil;
+        ctx->buf_out_bk = nil;
+        ctx->buf_indirect = nil;
+        ctx->buf_params = nil;
+        ctx->pso_gpu_coalesce = nil;
+        ctx->pso_gate_up_coalesced = nil;
+        ctx->pso_down_coalesced = nil;
+        ctx->pso_amx_gate_up_m8 = nil;
+        ctx->pso_amx_down_m8 = nil;
+        ctx->pso_amx_gate_up_mixed = nil;
+        ctx->pso_amx_down_mixed = nil;
+        for (uint32_t s = 0u; s < KONT_VPT_SPEC_SLOTS; ++s) {
+            ctx->pso_amx_fp16_k64_gu_m8[s] = nil;
+            ctx->pso_amx_fp16_k64_gu_m16[s] = nil;
+            ctx->pso_amx_fp16_k64_gu_m32[s] = nil;
+            ctx->pso_amx_fp16_k64_gu_m64[s] = nil;
+            ctx->pso_amx_fp16_k64_dn_m8[s] = nil;
+            ctx->pso_amx_fp16_k64_dn_m16[s] = nil;
+            ctx->pso_amx_fp16_k64_dn_m32[s] = nil;
+            ctx->pso_amx_fp16_k64_dn_m64[s] = nil;
+        }
+        ctx->pso_canonical_reduce = nil;
+        ctx->pso_canonical_reduce_vec4 = nil;
+        ctx->device = nil;
+    }
+    free(ctx);
+}
+
+static uint32_t vpt_build_coalesced_groups(const uint32_t *eids,
+                                           uint32_t batch_tokens,
+                                           uint32_t top_k,
+                                           uint32_t n_experts,
+                                           uint32_t max_group_toks,
+                                           kont_vpt_group_desc_t *out_groups,
+                                           uint32_t *out_sorted_tok,
+                                           uint32_t *out_sorted_bk) {
+    uint32_t pairs = batch_tokens * top_k;
+    if (n_experts == 0u || n_experts > KONT_VPT_MAX_WAVE_GROUPS || pairs > KONT_VPT_MAX_WAVE_PAIRS ||
+        max_group_toks == 0u) {
+        return 0u;
+    }
+    uint32_t counts[KONT_VPT_MAX_WAVE_GROUPS];
+    uint32_t offsets[KONT_VPT_MAX_WAVE_GROUPS];
+    memset(counts, 0, n_experts * sizeof(uint32_t));
+    for (uint32_t s = 0u; s < pairs; ++s) {
+        uint32_t e = eids[s];
+        if (e >= n_experts) return 0u;
+        counts[e] += 1u;
+    }
+    uint32_t acc = 0u;
+    for (uint32_t e = 0u; e < n_experts; ++e) {
+        offsets[e] = acc;
+        acc += counts[e];
+    }
+    uint32_t cursors[KONT_VPT_MAX_WAVE_GROUPS];
+    memcpy(cursors, offsets, n_experts * sizeof(uint32_t));
+    for (uint32_t s = 0u; s < pairs; ++s) {
+        uint32_t e = eids[s];
+        uint32_t dst = cursors[e]++;
+        out_sorted_tok[dst] = s / top_k;
+        out_sorted_bk[dst]  = s;
+    }
+    uint32_t n_groups = 0u;
+    for (uint32_t e = 0u; e < n_experts; ++e) {
+        uint32_t rem = counts[e];
+        uint32_t off = offsets[e];
+        while (rem > 0u && n_groups < KONT_VPT_MAX_WAVE_GROUPS) {
+            uint32_t take = (rem > max_group_toks) ? max_group_toks : rem;
+            out_groups[n_groups].expert_id = e;
+            out_groups[n_groups].offset = off;
+            out_groups[n_groups].count = take;
+            out_groups[n_groups]._pad = 0u;
+            n_groups += 1u;
+            off += take;
+            rem -= take;
+        }
+    }
+    return n_groups;
+}
+
+
+#endif /* KONT_METAL_VPT_MOE_LIFECYCLE_H */

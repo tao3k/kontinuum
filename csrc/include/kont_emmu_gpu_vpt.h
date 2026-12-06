@@ -238,6 +238,33 @@ static inline int kont_gpu_vpt_pte_dtype_covers(const kont_gpu_expert_pte_t *pte
     return 1;
 }
 
+/* Platform-neutral GPU-resident lock-free wave coalescer & indirect dispatch
+ * capacity contract (`REQ-EMMU-37`): proves that for ANY adversarial router
+ * output `(B * K)` over `n_experts` experts split into chunks of `<= max_group_toks`,
+ * the emitted group count `sum_e ceil(c_e / max_group_toks)` NEVER overflows
+ * `max_groups`, and total routed pairs NEVER overflow `max_pairs`. */
+static inline int kont_gpu_vpt_indirect_plan_ok(uint32_t n_experts,
+                                                uint32_t batch_tokens,
+                                                uint32_t top_k,
+                                                uint32_t max_group_toks,
+                                                uint32_t max_groups,
+                                                uint32_t max_pairs,
+                                                uint32_t *out_worst_groups) {
+    if (n_experts == 0u || batch_tokens == 0u || top_k == 0u || max_group_toks == 0u) return 0;
+    if (max_groups == 0u || max_pairs == 0u) return 0;
+    if (n_experts > max_groups) return 0;
+    /* Require power-of-2 group capacity (8/16/32/64) for branchless GPU shift division. */
+    if ((max_group_toks & (max_group_toks - 1u)) != 0u) return 0;
+    uint64_t pairs = (uint64_t)batch_tokens * (uint64_t)top_k;
+    if (pairs == 0ULL || pairs > (uint64_t)max_pairs) return 0;
+    uint64_t min_ep = ((uint64_t)n_experts < pairs) ? (uint64_t)n_experts : pairs;
+    uint64_t extra = pairs / (uint64_t)max_group_toks;
+    uint64_t worst = min_ep + extra;
+    if (worst > (uint64_t)max_groups) return 0;
+    if (out_worst_groups) *out_worst_groups = (uint32_t)worst;
+    return 1;
+}
+
 /* -------------------------------------------------------------------------
  * Plane-3 Actuator Lifecycle & Atomic Bank-Flip API
  * ------------------------------------------------------------------------- */
