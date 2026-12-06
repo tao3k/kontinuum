@@ -31,11 +31,13 @@ extern "C" {
  *   0 = Q4_0      ( 18 B /  32 weights: 2B fp16 scale + 16B nibbles)
  *   1 = Q2_0_EMMU ( 10 B /  32 weights: 2B fp16 L2-opt scale + 8B 2-bit symbols)
  *   2 = IQ4_XS    (136 B / 256 weights: GGML non-linear 4-bit super-block)
- *   3 = Q4_K      (144 B / 256 weights: GGML K-quant 4-bit super-block) */
+ *   3 = Q4_K      (144 B / 256 weights: GGML K-quant 4-bit super-block)
+ *   4 = Q8_0      ( 34 B /  32 weights: GGML 8-bit shared-expert/dense block) */
 #define KONT_GPU_VPT_DTYPE_Q4_0           0u
 #define KONT_GPU_VPT_DTYPE_Q2_EMMU        1u
 #define KONT_GPU_VPT_DTYPE_IQ4_XS         2u
 #define KONT_GPU_VPT_DTYPE_Q4_K           3u
+#define KONT_GPU_VPT_DTYPE_Q8_0           4u
 #define KONT_GPU_VPT_PACK_DTYPES(g, u, d) \
     (((uint32_t)(g) & 0xFFu) | (((uint32_t)(u) & 0xFFu) << 8) | (((uint32_t)(d) & 0xFFu) << 16))
 #define KONT_GPU_VPT_GATE_DTYPE(flags) ((uint32_t)(flags) & 0xFFu)
@@ -183,9 +185,11 @@ static inline int kont_gpu_vpt_index(uint32_t layer,
     return 1;
 }
 
-/* Open per-dtype weights-per-block (`32` for Q4_0/Q2_0_EMMU, `256` for IQ4_XS/Q4_K). */
+/* Open per-dtype weights-per-block (`32` for Q4_0/Q2_0_EMMU/Q8_0, `256` for IQ4_XS/Q4_K). */
 static inline uint32_t kont_gpu_vpt_dtype_group_weights(uint32_t dtype_code) {
-    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0 || dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU) return 32u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0 ||
+        dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU ||
+        dtype_code == KONT_GPU_VPT_DTYPE_Q8_0) return 32u;
     if (dtype_code == KONT_GPU_VPT_DTYPE_IQ4_XS || dtype_code == KONT_GPU_VPT_DTYPE_Q4_K) return 256u;
     return 0u;
 }
@@ -196,6 +200,7 @@ static inline uint32_t kont_gpu_vpt_dtype_block_bytes(uint32_t dtype_code) {
     if (dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU) return 10u;
     if (dtype_code == KONT_GPU_VPT_DTYPE_IQ4_XS)  return 136u;
     if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_K)    return 144u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q8_0)    return 34u;
     return 0u;
 }
 
@@ -212,6 +217,7 @@ static inline int kont_gpu_vpt_dtype_tensor_bytes(uint32_t rows,
     uint64_t n_blocks = (uint64_t)rows * (uint64_t)(cols >> shift);
     uint64_t max_blocks = (blk == 144u) ? (UINT64_MAX / 144ULL)
                         : (blk == 136u) ? (UINT64_MAX / 136ULL)
+                        : (blk == 34u)  ? (UINT64_MAX / 34ULL)
                         : (blk == 18u)  ? (UINT64_MAX / 18ULL)
                                         : (UINT64_MAX / 10ULL);
     if (n_blocks > max_blocks) return 0;
@@ -262,6 +268,27 @@ static inline int kont_gpu_vpt_indirect_plan_ok(uint32_t n_experts,
     uint64_t worst = min_ep + extra;
     if (worst > (uint64_t)max_groups) return 0;
     if (out_worst_groups) *out_worst_groups = (uint32_t)worst;
+    return 1;
+}
+
+/* Platform-neutral Full-FFN fused block admissibility contract (`REQ-EMMU-42`):
+ * Validates RMSNorm + Fused Router-TopK-Softmax + Zero-Copy Shared Expert +
+ * Sparse MoE + Residual Add dimensions and shared-expert dtype before encoding. */
+static inline int kont_gpu_vpt_full_ffn_plan_ok(uint32_t batch_tokens,
+                                                uint32_t n_experts,
+                                                uint32_t top_k,
+                                                uint32_t hidden_dim,
+                                                uint32_t sparse_ffn_dim,
+                                                uint32_t shared_ffn_dim,
+                                                uint32_t shared_dtype_code) {
+    if (batch_tokens == 0u || n_experts == 0u || top_k == 0u || top_k > n_experts) return 0;
+    if (n_experts > 512u || top_k > 16u) return 0;
+    if (hidden_dim == 0u || (hidden_dim & 63u) != 0u) return 0;
+    if (sparse_ffn_dim == 0u || (sparse_ffn_dim & 63u) != 0u) return 0;
+    if (shared_ffn_dim > 0u) {
+        if ((shared_ffn_dim & 31u) != 0u) return 0;
+        if (kont_gpu_vpt_dtype_block_bytes(shared_dtype_code) == 0u) return 0;
+    }
     return 1;
 }
 

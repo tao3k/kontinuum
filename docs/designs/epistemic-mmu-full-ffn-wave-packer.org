@@ -1,0 +1,164 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Single-CB Fused Full-FFN Block & Speculative Affinity Wave Packer :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-full-ffn-wave-packer
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-sw8-router-async-ring][Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue]]
+:SYSML_PACKAGE: KontinuumEmmuFullFfnWavePacker
+:END:
+
+** 1. Scope, Architectural Leverage, Contracts & Mermaid Architecture
+
+Following the =REQ-EMMU-40..41= =SW8-BLK32= roofline and open =N=-slot async ring
+breakthroughs, end-to-end qualification of real production MoE blocks exposed two
+remaining system-level levers:
+1. **=REQ-EMMU-42= (Single-CB Multi-Layer Fused Full-FFN Block with Open =Q8_0= / =Q4_0= Shared Expert & Multi-Core Router)**:
+   - Real official model weights on disk require far more than sparse expert GEMMs:
+     - =Qwen4-35B-A3B= (40 layers): =blk.%u.ffn_gate_inp.weight= (FP32 =[2048, 256]=),
+       =blk.%u.ffn_gate_inp_shexp.weight= (FP32 =[2048]= sigmoid gate),
+       =blk.%u.ffn_gate/up/down_shexp.weight= (**native GGML =Q8_0=**, =34 B / 32w=,
+       =[2048, 512]= / =[512, 2048]=), plus =IQ4_XS= / =Q4_K= sparse experts.
+     - =Gemma-4-26B-A4B= (30 layers): =blk.%u.ffn_norm.weight= (FP32 =[2816]=),
+       =blk.%u.ffn_gate_inp.weight= (FP32 =[2816, 128]=),
+       =blk.%u.ffn_gate/up/down.weight= (**native GGML =Q4_0=**, =18 B / 32w=,
+       =[2816, 2112]= / =[2112, 2816]=), plus =Q4_0= sparse experts.
+   - [[file:../../csrc/include/kont_emmu_gpu_vpt.h][kont_emmu_gpu_vpt.h]] adds
+     platform-neutral open dtype =KONT_GPU_VPT_DTYPE_Q8_0 = 4u= (=34 B / 32w=)
+     and fail-closed admission predicate =kont_gpu_vpt_full_ffn_plan_ok=.
+   - [[file:../../csrc/backends/metal/metal_vpt_msl_full_ffn.h][metal_vpt_msl_full_ffn.h]]
+     and [[file:../../csrc/backends/metal/metal_vpt_moe_full_ffn.h][metal_vpt_moe_full_ffn.h]]
+     fuse all 5 Full-FFN stages across all =L= layers into ONE single Metal 3
+     command buffer with ZERO host-CPU sync or weight copies:
+     - Stage 1: Vectorized =float4= RMSNorm (learned weights or optional unit
+       RMSNorm) + shared-expert sigmoid gate scalar in ONE pass.
+     - Stage 2: Multi-core **=SW8= FP32 router logits** (=16= experts/TG across
+       all GPU cores for =B <= 4=, avoiding single-core under-utilization) and
+       bit-exact **=FP32 AMX M16 x N32 x K32= router GEMM** (=B > 4=), followed
+       by L2-resident Top-K + max-shifted Softmax and 5-bucket GPU coalescer.
+     - Stage 3: Zero-copy =Q8_0= (strict 2-byte-aligned =char2= loads for =34 B=
+       blocks) / =Q4_0= Shared Expert using =SW8-BLK32= (=B <= 4=) or
+       =FP16-K64 AMX M16 x N32= (=B > 4=).
+     - Stage 4: 5-Bucket Heterogeneous Sparse MoE (=SW8-BLK32= + =FP16-K64 AMX=).
+     - Stage 5: Single-pass canonical FP32 merge
+       =y_out = x_res + sh_gate * sh_out + sum_k(w_k * sparse_out_k)=.
+2. **=REQ-EMMU-43= (Starvation-Free Speculative / Multi-Agent Affinity Wave Packer)**:
+   - Under interleaved multi-agent serving (e.g., 4 concurrent agent domains),
+     naive FIFO batching inflates per-layer unique active experts (=63.7/L= on
+     40L Qwen4; =38.9/L= on 30L Gemma-4), hitting the DRAM bandwidth wall.
+   - [[file:../../csrc/include/kont_emmu_wave_packer.h][kont_emmu_wave_packer.h]]
+     (platform-neutral C11 with O(1) branchless SWAR =kont_wave_popcount64=) and
+     Plane-2 =WaveAffinityPackerProto.= / =make-speculative-wave-packing-stage=
+     in [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+     greedily pack pending requests sharing 64-bit Layer-0 hot-expert affinity
+     sketches within =max_union_bits= while enforcing a strict starvation-free
+     ceiling (=wait_epochs >= max_defer_epochs= unconditionally force-admits).
+
+#+begin_src mermaid
+flowchart TD
+  P2["Plane-2 Gerbil-POO: WaveAffinityPackerProto. + make-speculative-wave-packing-stage"] -->|"64-bit sketch greedy pack + bounded wait <= max_defer"| WP["Plane-3 C11: kont_emmu_wave_packer.h (SWAR popcount64)"]
+  WP -->|"Low-entropy coalesced wave X[B,H]"| S1["Stage 1: kont_msl_vpt_rmsnorm_and_shgate_f32 (RMSNorm + Sigmoid Gate)"]
+  S1 -->|"x_norm + sh_gate_s"| S2["Stage 2: Multi-Core SW8 (B<=4) / FP32-AMX (B>4) Router -> TopK-Softmax -> 5-Bucket Coalescer"]
+  S1 -->|"x_norm"| S3["Stage 3: Zero-Copy Q8_0 (34B/32w) / Q4_0 Shared Expert (SW8 or FP16-K64 AMX)"]
+  S2 -->|"ids, wts, 5-bucket indirect args"| S4["Stage 4: 5-Bucket Heterogeneous Sparse MoE (SW8-BLK32 + FP16-K64 AMX)"]
+  S3 -->|"sh_out"| S5["Stage 5: kont_msl_vpt_fused_ffn_reduce_residual (x_res + sh_gate*sh_out + sum_k w_k*sparse_k)"]
+  S4 -->|"sparse_out_bk"| S5
+  S5 -->|"Ping-pong to next layer (40L / 30L in ONE Metal CB)"| S1
+#+end_src
+
+** 2. Requirements & Acceptance Scenarios
+
+*** Requirement: Single-CB Multi-Layer Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual)
+:PROPERTIES:
+:ID: req-emmu-42
+:SYSML_REQ: REQ-EMMU-42
+:REQ_MODALITY: MUST
+:END:
+
+The platform-neutral core ([[file:../../csrc/include/kont_emmu_gpu_vpt.h][kont_emmu_gpu_vpt.h]]) MUST register
+open dtype =KONT_GPU_VPT_DTYPE_Q8_0 = 4u= (=34 B / 32w=) and fail-closed
+=kont_gpu_vpt_full_ffn_plan_ok=. The Apple Silicon Metal 3 actuator
+([[file:../../csrc/backends/metal/metal_vpt_msl_full_ffn.h][metal_vpt_msl_full_ffn.h]],
+[[file:../../csrc/backends/metal/metal_vpt_moe_full_ffn.h][metal_vpt_moe_full_ffn.h]])
+MUST fuse RMSNorm + optional sigmoid gate, multi-core =SW8= (=B <= 4=) /
+bit-exact =FP32 AMX= (=B > 4=) Router-TopK-Softmax, zero-copy =Q8_0= (strict
+2-byte-aligned =char2= loads) / =Q4_0= Shared Expert, 5-bucket sparse MoE, and
+fused canonical residual merge across all =L= layers inside ONE Metal 3 command
+buffer.
+
+**** Scenario: Live Bit-Exact & Multi-Layer Full-FFN Qualification on Official Weights
+- GIVEN official 40L =Qwen4-35B-A3B= (=Q8_0= shared expert + sigmoid gate + =IQ4_XS=/=Q4_K= sparse) and 30L =Gemma-4-26B-A4B= (=ffn_norm= + =Q4_0= dense + =Q4_0= sparse) GGUF weights on Apple M2 Pro
+- WHEN executing =kont_metal_vpt_moe_dispatch_full_ffn_multilayer= with 100% real =ffn_gate_inp= on-GPU routing
+- THEN L0 matches independent CPU FP32 reference with =0= router ID mismatches and =cos = 0.9999997..1.0000000=, 40L Qwen4 Full-FFN achieves =12.21 ms= at =B=1= (=81.9 tok/s=) and =89.69 ms= at =B=64= (=713.5 Full-FFN tok/s=), and 30L Gemma-4 Full-FFN achieves =12.01 ms= at =B=1= (=83.3 tok/s=, =95.6 GB/s=) and =124.75 ms= at =B=64= (=513.0 Full-FFN tok/s=).
+
+*** Requirement: Starvation-Free Speculative & Multi-Agent Affinity Wave Packer
+:PROPERTIES:
+:ID: req-emmu-43
+:SYSML_REQ: REQ-EMMU-43
+:REQ_MODALITY: MUST
+:END:
+
+The platform-neutral C11 packer ([[file:../../csrc/include/kont_emmu_wave_packer.h][kont_emmu_wave_packer.h]])
+and Plane-2 Gerbil-POO stage =WaveAffinityPackerProto.= /
+=make-speculative-wave-packing-stage= in
+[[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+MUST greedily pack pending requests sharing 64-bit Layer-0 hot-expert affinity
+sketches within =max_union_bits= and =max_batch_tokens <= 64=, while
+unconditionally force-admitting any request with =wait_epochs >= max_defer_epochs=
+to guarantee bounded latency fairness.
+
+**** Scenario: Live Multi-Agent 4-Domain Interleaved Wave Packing on 40L Qwen4 & 30L Gemma-4
+- GIVEN 256 interleaved 4-domain requests dispatched as 4 waves of =B=64= on real 40L Qwen4 and 30L Gemma-4 Full-FFN
+- WHEN replacing naive FIFO batching with =kont_wave_packer_build_plan= using Layer-0 router 64-bit sketches (=max_union_bits = 16=, =max_defer_epochs = 4=)
+- THEN all 256 requests retire starvation-free, active unique experts per layer drop by =2.44x= (Qwen4: =63.7 -> 26.1=) and =2.53x= (Gemma-4: =38.9 -> 15.4=), and total 4-wave Full-FFN latency improves by =1.29x= (Qwen4: =482.82 -> 374.69 ms=, =683.2 tok/s=) and =1.36x= (Gemma-4: =640.32 -> 469.42 ms=, =545.4 tok/s=).
+
+** 3. Formal Verification Matrix (4-Layer Formal-Model-First)
+
+| Layer | Artifact | Scope & Verified Property | Result |
+|-------+----------+---------------------------+--------|
+| SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-full-ffn-wave-packer.sysml][epistemic-mmu-full-ffn-wave-packer.sysml]] | =KontinuumEmmuFullFfnWavePacker::Audit()=: =Q8_0= block math, Full-FFN alignment/dimension guards, starvation-free fairness & wave capacity invariants | =true= (0 errors) |
+| Lean 4 | [[file:../../dev/proofs/lean/EmmuFullFfnWavePackerSafety.lean][EmmuFullFfnWavePackerSafety.lean]] | 6 machine-checked theorems: =q8_0_block_exact=, =full_ffn_residual_linearity=, =wave_packer_starvation_free=, =wave_packer_capacity_bound=, =wave_packer_cohesion_bound=, =wave_packer_forward_progress= | =LEAN4_FULL_FFN_WAVE_PACKER_OK= (=0 sorry=, =-DwarningAsError=true=) |
+| Quint | [[file:../../dev/proofs/quint/epistemic-mmu-full-ffn-wave-packer/epistemic_mmu_full_ffn_wave_packer.qnt][epistemic_mmu_full_ffn_wave_packer.qnt]] | Stateful multi-wave queue + Full-FFN lifecycle invariants (=inv_batch_bound=, =inv_starvation_free=, =inv_cohesion_bound=, =inv_ffn_plan_valid=) | =100,000 x 102 = 10.2M= states, 0 violations |
+| CBMC | [[file:../../dev/proofs/cbmc/epistemic-mmu-full-ffn-wave-packer-c11/harness.c][harness.c]] | Exhaustive C11 verification of =kont_gpu_vpt_full_ffn_plan_ok=, =KONT_GPU_VPT_DTYPE_Q8_0= (=34 B=), =kont_wave_popcount64=, =kont_wave_packer_can_admit=, =kont_wave_packer_build_plan= | =0 of 226 failed= + =8/8= red-team mutants killed (=rc=10=) |
+
+** 4. Adversarial Failure Modes & Red-Team Mutants
+
+1. **=MUTANT_Q8_BLOCK_SIZE_DRIFT=**: Corrupting =Q8_0= block byte size from =34 B= to =32 B= silently truncates the 2-byte FP16 scale header across every shared-expert row. Caught statically by Lean 4 (=q8_0_block_exact=) and exhaustively by CBMC (=rc=10=).
+2. **=MUTANT_Q8_CHAR4_MISALIGNED_LOAD=**: Because =34 B= is only 2-byte aligned (not 4-byte aligned), casting =blk + 2= to =char4 *= violates Metal 4-byte alignment on even blocks. Prevented structurally in =metal_vpt_msl_full_ffn.h= via strict 2-byte-aligned =char2 *= loads and verified against CPU FP32 reference (=cos = 1.0000000=).
+3. **=MUTANT_SHARED_DIM_MISALIGNED=**: Allowing =shared_ffn_dim= not divisible by 32 causes out-of-bounds block addressing in =SW8-BLK32=. Rejected fail-closed by =kont_gpu_vpt_full_ffn_plan_ok= (CBMC mutant killed, =rc=10=).
+4. **=MUTANT_ROUTER_SINGLE_CORE_STARVATION=**: Launching =1= threadgroup per token at =B=1= restricts =[256, 2048] FP32= router reads to =1/19= of M2 Pro GPU cores (=11.96 ms=, =7.0 GB/s=). Eliminated by multi-core =SW8= (=16= experts/TG across all cores, =B <= 4=) and bit-exact =FP32 AMX M16 x N32 x K32= (=B > 4=), cutting 40L Qwen4 =B=1= Full-FFN from =20.79 ms= to =12.21 ms=.
+5. **=MUTANT_WAVE_CAPACITY_OVERFLOW=**: Omitting overflow-safe subtraction =req->token_count > p->max_batch_tokens - cur_tokens= permits batch overflow beyond =64=. Killed by CBMC (=rc=10=) and Quint (=inv_batch_bound=).
+6. **=MUTANT_STARVATION_OVERRIDE_BROKEN=**: Failing to force-admit requests with =wait_epochs >= max_defer_epochs= starves outlier agent domains indefinitely under high-affinity arrival streams. Killed by CBMC (=rc=10=), Lean 4 (=wave_packer_starvation_free=), and Quint (=inv_starvation_free=).
+7. **=MUTANT_UNION_COHESION_BYPASS=**: Admitting non-starving requests whose =popcount(cur_mask | req.mask) > max_union_bits= collapses affinity packing back to high-entropy FIFO scatter. Killed by CBMC (=rc=10=) and Quint (=inv_cohesion_bound=).
+8. **=MUTANT_SWAR_POPCOUNT_CORRUPTION=**: Any bit-mask defect in branchless O(1) SWAR =kont_wave_popcount64= corrupts both union-cohesion admission and greedy overlap ranking. Killed by CBMC differential proof against reference popcount (=rc=10=).
+
+** 5. Empirical Qualification on Real Official Model Weights (Apple M2 Pro, 32 GiB)
+
+All measurements execute **100% real official GGUF tensors** (real =ffn_gate_inp= router, real =ffn_norm= / sigmoid gate, real =Q8_0= / =Q4_0= shared expert, real =IQ4_XS= / =Q4_K= / =Q4_0= sparse experts, and fused residual merge) inside ONE Metal 3 command buffer with ZERO synthetic routing:
+
+| Qualification Suite | Configuration | Accuracy / Exactness | Measured Latency / Throughput |
+|---------------------+---------------+----------------------+-------------------------------|
+| L0 CPU FP32 Ref Verify | =Qwen4-35B-A3B= =B=1= (=SW8=) / =B=16= (=AMX=) | =0/8= & =0/128= router mismatch; =cos = 1.0000000= (=max_abs <= 0.00098=) | Bit-exact Q8_0 + sigmoid + router + sparse + residual |
+| L0 CPU FP32 Ref Verify | =Gemma-4-26B-A4B= =B=1= (=SW8=) / =B=16= (=AMX=) | =0/8= & =0/128= router mismatch; =cos = 0.9999997..1.0000000= | Bit-exact RMSNorm + router + Q4_0 dense + sparse + residual |
+| Full 40L =Qwen4-35B-A3B= | =B=1= / =4= / =16= / =32= / =64= (real router) | =real_uniq/L = 8.0 / 15.4 / 21.4 / 23.0 / 24.6= | =12.21= / =23.07= / =47.09= / =62.84= / =89.69 ms= (**=81.9=..=713.5= Full-FFN tok/s**) |
+| Full 30L =Gemma-4-26B-A4B= | =B=1= / =4= / =16= / =32= / =64= (real router) | =real_uniq/L = 8.0 / 14.1 / 17.2 / 17.7 / 18.3= | =12.01= / =27.80= / =52.69= / =83.47= / =124.75 ms= (**=83.3=..=513.0= Full-FFN tok/s**, =95.6 GB/s= at =B=1=) |
+| =REQ-EMMU-43= Wave Packer | 40L =Qwen4= 256 interleaved 4-domain reqs (=4 x B=64=) | FIFO =uniq/L = 63.7= -> Packed =uniq/L = 26.1= (=2.44x= lower) | FIFO =482.82 ms= (=530.2 tok/s=) -> Packed **=374.69 ms= (=683.2 tok/s=, =1.29x= speedup)** |
+| =REQ-EMMU-43= Wave Packer | 30L =Gemma-4= 256 interleaved 4-domain reqs (=4 x B=64=) | FIFO =uniq/L = 38.9= -> Packed =uniq/L = 15.4= (=2.53x= lower) | FIFO =640.32 ms= (=399.8 tok/s=) -> Packed **=469.42 ms= (=545.4 tok/s=, =1.36x= speedup)** |
+
+** 6. Requirement Traceability Matrix
+
+| Requirement | Platform-Neutral C11 / Plane-2 | Apple Silicon Platform Implementation | Formal Proofs |
+|-------------+--------------------------------+---------------------------------------+---------------|
+| =REQ-EMMU-42= | [[file:../../csrc/include/kont_emmu_gpu_vpt.h][kont_emmu_gpu_vpt.h]] (=Q8_0=, =full_ffn_plan_ok=), [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]] | [[file:../../csrc/backends/metal/metal_vpt_msl_full_ffn.h][metal_vpt_msl_full_ffn.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_full_ffn.h][metal_vpt_moe_full_ffn.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML + Lean 4 + Quint + CBMC (=8/8=) |
+| =REQ-EMMU-43= | [[file:../../csrc/include/kont_emmu_wave_packer.h][kont_emmu_wave_packer.h]], [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]] (=WaveAffinityPackerProto.=) | Multi-agent 4-domain live qualification on 40L Qwen4 (=1.29x=) & 30L Gemma-4 (=1.36x=) | SysML + Lean 4 + Quint + CBMC (=8/8=) |

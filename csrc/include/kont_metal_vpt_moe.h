@@ -234,6 +234,47 @@ int kont_metal_vpt_moe_wait_ticket(kont_metal_vpt_moe_async_ring_t *ring,
                                    uint64_t ticket_seq,
                                    double *out_gpu_ms);
 
+/* Single-CB Multi-Layer Fused Full-FFN Block (`REQ-EMMU-42`):
+ *   64-byte cacheline-aligned per-layer zero-copy 64-bit GPU-VA descriptor
+ *   covering RMSNorm + real Router-TopK-Softmax + optional Q8_0/Q4_0 Shared
+ *   Expert (with optional Sigmoid Gate) + 5-Bucket Sparse MoE + Fused Residual. */
+typedef struct __attribute__((aligned(64))) {
+    uint64_t norm_gpu_va;
+    uint64_t router_gpu_va;
+    uint64_t sh_gate_inp_gpu_va;
+    uint64_t sh_gate_gpu_va;
+    uint64_t sh_up_gpu_va;
+    uint64_t sh_down_gpu_va;
+    uint32_t shared_ffn_dim;
+    uint32_t shared_dtype;
+    float    rms_eps;
+    uint32_t flags;
+} kont_metal_full_ffn_layer_desc_t;
+
+int kont_metal_vpt_moe_dispatch_full_ffn_multilayer(kont_metal_vpt_moe_ctx_t *ctx,
+                                                    void *mtl_command_queue_opaque,
+                                                    uint32_t layer_start,
+                                                    uint32_t layer_count,
+                                                    uint32_t batch_tokens,
+                                                    uint32_t top_k,
+                                                    uint32_t hidden_dim,
+                                                    uint32_t sparse_ffn_dim,
+                                                    uint32_t shared_ffn_dim,
+                                                    uint32_t shared_dtype_code,
+                                                    uint32_t act_kind,
+                                                    uint32_t add_residual,
+                                                    uint64_t strata_mask,
+                                                    uint32_t hint_gu_dtype,
+                                                    uint32_t hint_dn_dtype,
+                                                    const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                    void *buf_x_ping_opaque,
+                                                    void *buf_y_pong_opaque,
+                                                    void *buf_ids_all_layers_opaque,
+                                                    void *buf_wts_all_layers_opaque,
+                                                    void *buf_mid_opaque,
+                                                    uint64_t gpu_dispatch_epoch,
+                                                    double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -40,8 +40,6 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
-        compute-pressure-adaptive-stratum-bps
-        mesh-classify-expert-under-pressure
         mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
@@ -49,10 +47,10 @@
         make-composed-residency-stage
         make-ephemeral-promotion-stage
         make-vpt-migration-stage
-        vpt-migration-admitted-with-hysteresis
-        make-pressure-adaptive-vpt-migration-stage
         ResidencyHealthGuardProto.
-        make-entropy-rss-guard-stage)
+        make-entropy-rss-guard-stage
+        WaveAffinityPackerProto.
+        make-speculative-wave-packing-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -144,15 +142,15 @@
                 (else (lp (cdr xs)))))))))
 
 (def (compose-strata-mesh strata-list
-                          lookahead-depth: (depth 2)
-                          ring-capacity: (rcap 64))
+                          lookahead-depth: (lookahead-depth 2)
+                          ring-capacity: (ring-capacity 64))
   (when (or (not (list? strata-list)) (null? strata-list))
     (error "compose-strata-mesh: strata-list must be non-empty" strata-list))
   (when (> (length strata-list) +residency-max-open-strata+)
     (error "compose-strata-mesh: exceeds max open strata" (length strata-list)))
   (.mix (.o strata: strata-list
-            lookahead-depth: depth
-            ring-capacity: rcap)
+            lookahead-depth: lookahead-depth
+            ring-capacity: ring-capacity)
         ComposedStrataMesh.))
 
 (def (mesh-register-stratum mesh stratum-proto)
@@ -167,48 +165,6 @@
 
 (def (mesh-classify-expert mesh hit-ratio-bps is-pinned-hot?)
   (.call mesh .classify-expert hit-ratio-bps is-pinned-hot?))
-
-;; Pure-integer pressure-adaptive stratum admission threshold in basis points (`0..10000`,
-;; Phase 54, `ContextualMarkovFederatedBounds.lean` Theorem 17 / Milestone #100):
-;;   - Under normal pressure (`0`) & healthy headroom (`>= 50%`), returns exact `base-bps`.
-;;   - Under WARN pressure (`1`) or tight headroom (`< 50%`), monotonically tightens threshold
-;;     so borderline warm experts gracefully migrate on-chip to compact strata (e.g. Q2 1.80x)
-;;     BEFORE triggering NVMe evictions.
-;;   - Under CRIT pressure (`>= 2`), tightens to `10000` while NEVER downgrading pinned hot experts!
-(def (compute-pressure-adaptive-stratum-bps base-bps host-pressure headroom-ratio-x100)
-  (let* ((base (max 0 (min 10000 base-bps)))
-         (hr   (max 0 (min 100 headroom-ratio-x100))))
-    (if (>= host-pressure 2)
-      10000
-      (let* ((headroom-pen (if (< hr 50) (* (- 50 hr) 60) 0))
-             (warn-pen     (if (= host-pressure 1) 2000 0))
-             (raw          (+ base headroom-pen warn-pen)))
-        (if (< raw 10000) raw 10000)))))
-
-;; Open N-stratum pressure-aware classification (ZERO closed tier cardinality):
-;;   - Pinned hot experts (`is-pinned-hot? = #t`) ALWAYS remain in `+stratum-native-zero-copy+`.
-;;   - Every stratum with `min-hit-ratio-bps > 0` tightens via `compute-pressure-adaptive-stratum-bps`;
-;;     fallback compact strata (`min-hit-ratio-bps == 0`, e.g. `CompactQ2Stratum.`) catch demotions.
-(def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
-                                          host-pressure headroom-ratio-x100)
-  (let ((ss (.@ mesh strata)))
-    (when (null? ss)
-      (error "mesh-classify-expert-under-pressure: mesh requires at least 1 stratum"))
-    (if is-pinned-hot?
-      +stratum-native-zero-copy+
-      (let lp ((xs ss))
-        (if (null? xs)
-          (.@ (car ss) stratum-id)
-          (let* ((s     (car xs))
-                 (mbps  (.@ s min-hit-ratio-bps))
-                 (eff   (if (> mbps 0)
-                          (compute-pressure-adaptive-stratum-bps
-                            mbps host-pressure headroom-ratio-x100)
-                          0)))
-            (if (and (>= hit-ratio-bps eff)
-                     (.call s .admits? hit-ratio-bps is-pinned-hot?))
-              (.@ s stratum-id)
-              (lp (cdr xs)))))))))
 
 ;; Resolve open on-chip GPU quantization dtype code declared by a stratum
 ;; (`0 = Q4_0`, `1 = Q2_0_EMMU`, extensible for future Plane-2 strata).
@@ -460,225 +416,6 @@
                              #t)))
                   (lp (cdr ms) (if ok (+ staged 1) staged)))))))))
 
-;; Internal open-strata precedence index helper (`0` = highest-precision/hottest
-;; stratum in `mesh-obj.strata`, larger = more compact). Zero hardcoded stratum count.
-(def (%mesh-stratum-rank ss sid)
-  (let lp ((xs ss) (idx 0))
-    (cond
-     ((null? xs) idx)
-     ((= (.@ (car xs) stratum-id) sid) idx)
-     (else (lp (cdr xs) (+ idx 1))))))
-
-;; Pure Plane-2 Asymmetric Hysteresis & Cooldown VPT Migration Policy (Phase 56,
-;; `AdaptiveStrataVptAndWeightedWaterfill.lean` Theorems 4–6 / #106–#108):
-;;   - Returns `(values admit? dst-sid reason)` where `reason` is one of:
-;;     `'noop`, `'pinned-restore`, `'demote`, `'promote`, `'cooldown-block`,
-;;     `'hysteresis-block`.
-;;   - Emergency demotion under host pressure (`host-pressure >= 1`) fires with
-;;     ZERO hysteresis delay and bypasses cooldown so memory reclaim never stalls.
-;;   - Pinned hot experts (`pinned? = #t`) ALWAYS target Native Q4 (`0`) and are
-;;     NEVER demoted.
-;;   - Promotions to strictly hotter strata (`rank < cur-rank`) require BOTH
-;;     `elapsed-runs >= cooldown-runs` AND `hit-bps >= min(10000, req + promo-hyst-bps)`.
-(def (vpt-migration-admitted-with-hysteresis mesh-obj hit-bps pinned? cur-sid
-                                             eff-primary base-bps host-pressure
-                                             promo-hyst-bps elapsed-runs cooldown-runs)
-  (let* ((ss       (.@ mesh-obj strata))
-         (cl-base  (max 0 (min 10000 base-bps)))
-         (cl-eff   (max 0 (min 10000 eff-primary)))
-         (hyst     (max 0 promo-hyst-bps))
-         (cd       (max 0 cooldown-runs))
-         (shift    (max 0 (- cl-eff cl-base)))
-         (cur-rank (%mesh-stratum-rank ss cur-sid))
-         (eval-strata
-           (lambda (extra-hyst-for-hotter?)
-             (if pinned?
-               +stratum-native-zero-copy+
-               (let lp ((xs ss) (idx 0))
-                 (if (null? xs)
-                   (.@ (car ss) stratum-id)
-                   (let* ((s    (car xs))
-                          (mbps (.@ s min-hit-ratio-bps))
-                          (base-req (cond
-                                     ((<= mbps 0) 0)
-                                     ((>= host-pressure 2) 10000)
-                                     (else (min 10000 (+ mbps shift)))))
-                          (req  (if (and extra-hyst-for-hotter?
-                                         (< idx cur-rank)
-                                         (> mbps 0))
-                                  (min 10000 (+ base-req hyst))
-                                  base-req)))
-                     (if (and (>= hit-bps req)
-                              (.call s .admits? hit-bps pinned?))
-                       (.@ s stratum-id)
-                       (lp (cdr xs) (+ idx 1)))))))))
-         (raw-dst  (eval-strata #f))
-         (raw-rank (%mesh-stratum-rank ss raw-dst)))
-    (cond
-     ((= raw-dst cur-sid)
-      (values #f cur-sid 'noop))
-     (pinned?
-      (values #t +stratum-native-zero-copy+ 'pinned-restore))
-     ((> raw-rank cur-rank)
-      ;; Demotion to a more compact stratum: zero hysteresis; emergency pressure bypasses cooldown.
-      (if (or (>= host-pressure 1) (>= elapsed-runs cd))
-        (values #t raw-dst 'demote)
-        (values #f cur-sid 'cooldown-block)))
-     (else
-      ;; Promotion to a hotter/higher-precision stratum: enforce cooldown + asymmetric hysteresis.
-      (if (< elapsed-runs cd)
-        (values #f cur-sid 'cooldown-block)
-        (let* ((hyst-dst  (eval-strata #t))
-               (hyst-rank (%mesh-stratum-rank ss hyst-dst)))
-          (if (< hyst-rank cur-rank)
-            (values #t hyst-dst 'promote)
-            (values #f cur-sid 'hysteresis-block))))))))
-
-;; Plane-2 Pressure-Adaptive GPU VPT Migration Cadence Stage (Phases 55–56,
-;; `AdaptiveStrataVptAndWeightedWaterfill.lean` Theorems 2 & 4–6 / #104, #106–#108):
-;;   - Conforms directly to `CadenceOrchestratorProto.` (`name:`, `trigger-every:`,
-;;     `.should-fire?`, `.on-fire!`, `.snapshot`, `.shutdown!`) AND exposes
-;;     `.update-pressure!` for live coupling with `make-emmu-expert-vm-budget-actuator`.
-;;   - Pure Plane-2 IoC (`ActuatorPortProto.`, ZERO direct `csrc/ffi-*` imports):
-;;     enforces asymmetric promotion hysteresis (`promo-hyst-bps`) + bounded `O(1)`
-;;     per-`(layer, expert)` cooldown (`migrate-cooldown-runs`, `max-cooldown-entries`)
-;;     while keeping emergency WARN/CRIT demotions zero-latency and pinned experts safe.
-(def (make-pressure-adaptive-vpt-migration-stage mesh-obj port-obj candidates-fn
-                                                 vpt-ref: (vpt-handle #f)
-                                                 epoch-fn: (epoch-fn #f)
-                                                 base-stratum-bps: (base-bps 2000)
-                                                 promo-hyst-bps: (promo-hyst 500)
-                                                 migrate-cooldown-runs: (migrate-cd 2)
-                                                 max-cooldown-entries: (max-cd-cap 4096)
-                                                 trigger-every: (every-n 1)
-                                                 stage-name: (st-name 'pressure-vpt-migration))
-  (let ((thresh-b    (box (max 0 (min 10000 base-bps))))
-        (pressure-b  (box 0))
-        (migs-b      (box 0))
-        (demotes-b   (box 0))
-        (promotes-b  (box 0))
-        (pinprot-b   (box 0))
-        (hyst-blk-b  (box 0))
-        (cd-blk-b    (box 0))
-        (bank-b      (box 0))
-        (runs-b      (box 0))
-        (last-mig-ht (make-hash-table))
-        (eff-cd-cap  (max 16 max-cd-cap))
-        (eff-cd      (max 0 migrate-cd))
-        (eff-hyst    (max 0 promo-hyst)))
-    (let ((record-mig!
-            (lambda (key run-seq)
-              (when (and (not (hash-key? last-mig-ht key))
-                         (>= (hash-length last-mig-ht) eff-cd-cap))
-                ;; Bounded O(1) memory closure: sweep expired cooldown entries first,
-                ;; then evict oldest entry if still at cap.
-                (for-each
-                  (lambda (k)
-                    (let ((lr (hash-get last-mig-ht k)))
-                      (when (and (integer? lr) (>= (- run-seq lr) eff-cd))
-                        (hash-remove! last-mig-ht k))))
-                  (hash-keys last-mig-ht))
-                (when (>= (hash-length last-mig-ht) eff-cd-cap)
-                  (let lp ((ks (hash-keys last-mig-ht)) (old-k #f) (old-r #f))
-                    (if (null? ks)
-                      (when old-k (hash-remove! last-mig-ht old-k))
-                      (let* ((k (car ks))
-                             (r (or (hash-get last-mig-ht k) 0)))
-                        (if (or (not old-r) (< r old-r))
-                          (lp (cdr ks) k r)
-                          (lp (cdr ks) old-k old-r)))))))
-              (hash-put! last-mig-ht key run-seq))))
-      (.o name: st-name
-          trigger-every: every-n
-          should-fire?: #f
-          strata-mesh: mesh-obj
-          actuator-port: port-obj
-          .should-fire?:
-            (lambda (_ctx event-seq)
-              (and (> every-n 0) (= (modulo event-seq every-n) 0)))
-          .update-pressure!:
-            (lambda (abps host-pressure)
-              (set-box! thresh-b (max 0 (min 10000 abps)))
-              (set-box! pressure-b host-pressure)
-              (void))
-          .on-fire!:
-            (lambda (_ctx)
-              (let ((run-seq (+ (unbox runs-b) 1)))
-                (set-box! runs-b run-seq)
-                (let ((cands    (if (procedure? candidates-fn) (candidates-fn) '()))
-                      (gpu-ep   (if (procedure? epoch-fn) (epoch-fn) 1))
-                      (stage-fn (.@ port-obj vpt-stage-pte-fn))
-                      (pub-fn   (.@ port-obj vpt-publish-bank-fn))
-                      (eff-th   (unbox thresh-b))
-                      (pr       (unbox pressure-b))
-                      (staged   0)
-                      (last-dst +stratum-native-zero-copy+))
-                  (for-each
-                    (lambda (c)
-                      ;; Candidate tuple: `(list layer expert hit-bps pinned? pte-desc cur-sid [on-apply!])`
-                      (let* ((layer   (list-ref c 0))
-                             (expert  (list-ref c 1))
-                             (hit-bps (list-ref c 2))
-                             (pinned? (and (list-ref c 3) #t))
-                             (pte     (list-ref c 4))
-                             (cur-sid (list-ref c 5))
-                             (cb!     (and (>= (length c) 7) (list-ref c 6)))
-                             (key     (cons layer expert))
-                             (last-r  (hash-get last-mig-ht key))
-                             (elapsed (if (integer? last-r)
-                                        (max 0 (- run-seq last-r))
-                                        (+ eff-cd 1))))
-                        (when (and pinned? (> pr 0))
-                          (set-box! pinprot-b (+ (unbox pinprot-b) 1)))
-                        (let-values (((admit? dst-sid reason)
-                                      (vpt-migration-admitted-with-hysteresis
-                                        mesh-obj hit-bps pinned? cur-sid
-                                        eff-th base-bps pr eff-hyst elapsed eff-cd)))
-                          (cond
-                           ((eq? reason 'hysteresis-block)
-                            (set-box! hyst-blk-b (+ (unbox hyst-blk-b) 1)))
-                           ((eq? reason 'cooldown-block)
-                            (set-box! cd-blk-b (+ (unbox cd-blk-b) 1)))
-                           (admit?
-                            (let ((cmd (make-plane2-residency-cmd mesh-obj dst-sid 2)))
-                              (.call ResidencyBoundaryContract. .validate-command! cmd)
-                              (let ((ok (if (procedure? stage-fn)
-                                          (= (stage-fn vpt-handle cmd layer expert pte gpu-ep) 0)
-                                          #t)))
-                                (when ok
-                                  (record-mig! key run-seq)
-                                  (set! staged (+ staged 1))
-                                  (set! last-dst dst-sid)
-                                  (set-box! migs-b (+ (unbox migs-b) 1))
-                                  (if (eq? reason 'demote)
-                                    (set-box! demotes-b (+ (unbox demotes-b) 1))
-                                    (set-box! promotes-b (+ (unbox promotes-b) 1)))
-                                  (when (procedure? cb!) (cb! dst-sid))))))))))
-                    cands)
-                  (when (and (> staged 0) (procedure? pub-fn))
-                    (let* ((cmd (make-plane2-residency-cmd mesh-obj last-dst 2))
-                           (bk  (pub-fn vpt-handle cmd gpu-ep)))
-                      (when (integer? bk) (set-box! bank-b bk))))
-                  staged)))
-          .snapshot:
-            (lambda ()
-              (hash ("stage"                      (symbol->string st-name))
-                    ("runs_total"                 (unbox runs-b))
-                    ("last_threshold_bps"         (unbox thresh-b))
-                    ("last_pressure"              (unbox pressure-b))
-                    ("promo_hyst_bps"             eff-hyst)
-                    ("migrate_cooldown_runs"      eff-cd)
-                    ("tracked_cooldown_entries"   (hash-length last-mig-ht))
-                    ("migrations_total"           (unbox migs-b))
-                    ("demotions_to_compact_total" (unbox demotes-b))
-                    ("promotions_to_hot_total"    (unbox promotes-b))
-                    ("pinned_protected_total"     (unbox pinprot-b))
-                    ("hysteresis_blocks_total"    (unbox hyst-blk-b))
-                    ("cooldown_blocks_total"      (unbox cd-blk-b))
-                    ("active_bank"                (unbox bank-b))))
-          .shutdown!:
-            (lambda () (void))))))
-
 ;;; =========================================================================
 ;;; 4. Plane-2 Active-RSS Watermark, Wired-Stratum & Entropy Guard (REQ-EMMU-39)
 ;;; =========================================================================
@@ -754,3 +491,85 @@
             (hash-put! decision "target_stratum_id" dst-sid)
             (hash-put! decision "contract_verified" #t)
             decision))))
+
+;;; =========================================================================
+;;; 5. Plane-2 Starvation-Free Affinity Wave Packer (`REQ-EMMU-43`)
+;;; =========================================================================
+
+(def (bitmask-popcount x)
+  (let lp ((v x) (c 0))
+    (if (<= v 0)
+      c
+      (lp (bitwise-and v (- v 1)) (+ c 1)))))
+
+(def WaveAffinityPackerProto.
+  (.o (:: @ [])
+      max-batch-tokens: 64
+      max-union-bits: 16
+      max-defer-epochs: 4
+      .can-admit?:
+        (lambda (cur-tokens cur-mask req-tokens wait-epochs req-mask)
+          (cond
+            ((or (<= req-tokens 0) (> (+ cur-tokens req-tokens) max-batch-tokens)) #f)
+            ((>= wait-epochs max-defer-epochs) #t) ;; Starvation-free override!
+            ((= cur-tokens 0) #t)                  ;; Anchor progress guarantee!
+            (else (<= (bitmask-popcount (bitwise-ior cur-mask req-mask)) max-union-bits))))
+      .pack-wave:
+        (lambda (pending-reqs)
+          ;; Each req is `(list req-id token-count wait-epochs sketch-mask)`.
+          (let* ((starving (filter (lambda (r) (>= (caddr r) max-defer-epochs)) pending-reqs))
+                 (fresh    (filter (lambda (r) (<  (caddr r) max-defer-epochs)) pending-reqs)))
+            ;; Pass 1: admit starving requests first
+            (let lp1 ((xs starving) (sel '()) (tok 0) (umask 0) (forced 0))
+              (if (pair? xs)
+                (let* ((r (car xs)) (rt (cadr r)) (rw (caddr r)) (rm (cadddr r)))
+                  (if (.call @ .can-admit? tok umask rt rw rm)
+                    (lp1 (cdr xs) (cons r sel) (+ tok rt) (bitwise-ior umask rm) (+ forced 1))
+                    (lp1 (cdr xs) sel tok umask forced)))
+                ;; Pass 2: greedily coalesce cohesive fresh requests maximizing overlap
+                (let lp2 ((rem fresh) (sel sel) (tok tok) (umask umask))
+                  (let* ((admissible
+                          (filter (lambda (r)
+                                    (.call @ .can-admit? tok umask (cadr r) (caddr r) (cadddr r)))
+                                  rem)))
+                    (if (null? admissible)
+                      (hash ("selected_reqs"     (reverse sel))
+                            ("selected_count"    (length sel))
+                            ("total_tokens"      tok)
+                            ("union_sketch_mask" umask)
+                            ("union_bits"        (bitmask-popcount umask))
+                            ("forced_fair_count" forced))
+                      (let* ((score (lambda (r)
+                                      (if (= tok 0)
+                                        (caddr r)
+                                        (bitmask-popcount (bitwise-and umask (cadddr r))))))
+                             (best  (let best-lp ((as (cdr admissible)) (b (car admissible)) (bs (score (car admissible))))
+                                      (if (null? as)
+                                        b
+                                        (let ((cs (score (car as))))
+                                          (if (> cs bs)
+                                            (best-lp (cdr as) (car as) cs)
+                                            (best-lp (cdr as) b bs))))))
+                             (next-rem (filter (lambda (r) (not (eq? r best))) rem)))
+                        (lp2 next-rem
+                             (cons best sel)
+                             (+ tok (cadr best))
+                             (bitwise-ior umask (cadddr best)))))))))))))
+
+(def (make-speculative-wave-packing-stage mesh-obj
+                                          packer-proto: (packer WaveAffinityPackerProto.)
+                                          trigger-every: (every-n 1))
+  (.o name: 'speculative-wave-affinity-packer-stage
+      trigger-every: every-n
+      strata-mesh: mesh-obj
+      wave-packer: packer
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .pack!:
+        (lambda (pending-reqs)
+          (let ((plan (.call packer .pack-wave pending-reqs))
+                (cmd  (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (hash-put! plan "contract_verified" #t)
+            plan))))
