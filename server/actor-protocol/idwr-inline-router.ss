@@ -73,6 +73,7 @@
         idwr-symbolic-prune-admitted?
         idwr-smp-amb-admitted?
         idwr-actor-coalesce-admitted?
+        idwr-multi-oracle-consolidate-admitted?
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -617,3 +618,8 @@
                                     (same-dom : :fixnum) (max-m : :fixnum)
                                     (replies : :fixnum)) => :boolean
   (fx= (c-kont-idwr-actor-coalesce-admitted batch-m same-scope same-dom max-m replies) 1))
+
+(def (idwr-multi-oracle-consolidate-admitted? (n-oracles : :fixnum) (all-pass : :fixnum)
+                                              (req-dom : :fixnum) (tgt-dom : :fixnum)
+                                              (sealed : :fixnum) (atomic : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-consolidate-admitted n-oracles all-pass req-dom tgt-dom sealed atomic) 1))

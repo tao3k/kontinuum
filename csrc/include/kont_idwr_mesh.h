@@ -34,6 +34,27 @@ static inline int32_t kont_idwr_actor_coalesce_admitted(uint32_t batch_m,
     return 1;
 }
 
+static inline int32_t kont_idwr_multi_oracle_consolidate_admitted(uint32_t n_oracles,
+                                                                  uint32_t all_passed,
+                                                                  uint32_t req_domain,
+                                                                  uint32_t target_domain,
+                                                                  uint32_t digest_sealed,
+                                                                  uint32_t atomic_commit) {
+    if (n_oracles == 0u || n_oracles > 16u) return 0;
+#ifdef MUTANT_IDWR_CONSOLIDATE_UNVERIFIED_PATCH
+    (void)all_passed;
+#else
+    if (all_passed != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CONSOLIDATE_CROSS_TENANT_MEM
+    (void)req_domain; (void)target_domain;
+#else
+    if (req_domain == 0u || target_domain == 0u || req_domain != target_domain) return 0;
+#endif
+    if (digest_sealed != 1u || atomic_commit != 1u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -51,4 +51,5 @@
     (c-kont-idwr-symbolic-prune-admitted   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_symbolic_prune_admitted")
     (c-kont-idwr-smp-amb-admitted          (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_smp_amb_admitted")
     (c-kont-idwr-actor-coalesce-admitted   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_actor_coalesce_admitted")
+    (c-kont-idwr-consolidate-admitted      (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_multi_oracle_consolidate_admitted")
     (c-kont-idwr-emmu-scope-close          (kont_idwr_emmu_scope_t*) void "kont_idwr_emmu_scope_close")))

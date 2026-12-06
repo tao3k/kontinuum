@@ -337,5 +337,24 @@ int main(void) {
         assert(kont_idwr_actor_coalesce_admitted(4u, 1u, 1u, 8u, 3u) == 0);
     }
 
+    /* 16. REQ-IDWR-16: Multi-Oracle unanimous consensus & same-tenant atomic MemTree consolidation */
+    {
+        uint32_t mo_n = nondet_u32();
+        uint32_t mo_p = nondet_u32();
+        uint32_t mo_r = nondet_u32();
+        uint32_t mo_t = nondet_u32();
+        uint32_t mo_s = nondet_u32();
+        uint32_t mo_a = nondet_u32();
+        if (kont_idwr_multi_oracle_consolidate_admitted(mo_n, mo_p, mo_r, mo_t, mo_s, mo_a)) {
+            assert(mo_n >= 1u && mo_n <= 16u);
+            assert(mo_p == 1u);
+            assert(mo_r != 0u && mo_t != 0u && mo_r == mo_t);
+            assert(mo_s == 1u && mo_a == 1u);
+        }
+        assert(kont_idwr_multi_oracle_consolidate_admitted(2u, 1u, 42u, 42u, 1u, 1u) == 1);
+        assert(kont_idwr_multi_oracle_consolidate_admitted(2u, 0u, 42u, 42u, 1u, 1u) == 0);
+        assert(kont_idwr_multi_oracle_consolidate_admitted(2u, 1u, 42u, 999u, 1u, 1u) == 0);
+    }
+
     return 0;
 }

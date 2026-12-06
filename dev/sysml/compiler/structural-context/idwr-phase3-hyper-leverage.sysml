@@ -543,6 +543,57 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> replyCount = 3; // MUTANT_IDWR_ACTOR_DROP_COALESCED_REPLY
     }
 
+    requirement <'REQ-IDWR-16'> multiOracleFormalConsensusAndMemTreeConsolidation {
+        doc /* Self-learning `EMMU-MemTree` episodic consolidation MUST require unanimous formal multi-oracle consensus (`allPassed == 1` across `clang` + `cbmc --z3` + `sysml`), strict same-tenant isolation (`reqDomain == targetDomain`), cryptographic integrity sealing (`digestSealed == 1`), and atomic persistence (`atomicCommit == 1`). */
+    }
+
+    part def MultiOracleConsolidateContract {
+        attribute nOracles : Integer;
+        attribute allPassed : Integer;
+        attribute reqDomain : Integer;
+        attribute targetDomain : Integer;
+        attribute digestSealed : Integer;
+        attribute atomicCommit : Integer;
+    }
+
+    calc def MultiOracleConsolidateAdmitted {
+        in m : MultiOracleConsolidateContract;
+        return ok : Boolean =
+            m.nOracles >= 1 and m.nOracles <= 16 and
+            m.allPassed == 1 and
+            m.reqDomain > 0 and m.targetDomain > 0 and
+            m.reqDomain == m.targetDomain and
+            m.digestSealed == 1 and
+            m.atomicCommit == 1;
+    }
+
+    part admittedMultiOracleClangCbmcConsolidate : MultiOracleConsolidateContract {
+        attribute :>> nOracles = 2;
+        attribute :>> allPassed = 1;
+        attribute :>> reqDomain = 42;
+        attribute :>> targetDomain = 42;
+        attribute :>> digestSealed = 1;
+        attribute :>> atomicCommit = 1;
+    }
+
+    part rejectedConsolidateUnverifiedPatch : MultiOracleConsolidateContract {
+        attribute :>> nOracles = 2;
+        attribute :>> allPassed = 0; // MUTANT_IDWR_CONSOLIDATE_UNVERIFIED_PATCH
+        attribute :>> reqDomain = 42;
+        attribute :>> targetDomain = 42;
+        attribute :>> digestSealed = 1;
+        attribute :>> atomicCommit = 1;
+    }
+
+    part rejectedConsolidateCrossTenantMem : MultiOracleConsolidateContract {
+        attribute :>> nOracles = 2;
+        attribute :>> allPassed = 1;
+        attribute :>> reqDomain = 42;
+        attribute :>> targetDomain = 999; // MUTANT_IDWR_CONSOLIDATE_CROSS_TENANT_MEM
+        attribute :>> digestSealed = 1;
+        attribute :>> atomicCommit = 1;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -554,6 +605,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             SymbolicPruneAdmitted(admittedSymbolicPruneUniqueZeroGpu) and
             SmpAmbAdmitted(admittedSmp4CoreNestedAmb) and
             ActorCoalesceAdmitted(admittedActorCoalesce4SameTenant) and
+            MultiOracleConsolidateAdmitted(admittedMultiOracleClangCbmcConsolidate) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -575,6 +627,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not SmpAmbAdmitted(rejectedSmpUnorderedParallelMerge) and
             not SmpAmbAdmitted(rejectedAmbExceedO1SsmDepth) and
             not ActorCoalesceAdmitted(rejectedActorCoalesceCrossTenant) and
-            not ActorCoalesceAdmitted(rejectedActorDropCoalescedReply);
+            not ActorCoalesceAdmitted(rejectedActorDropCoalescedReply) and
+            not MultiOracleConsolidateAdmitted(rejectedConsolidateUnverifiedPatch) and
+            not MultiOracleConsolidateAdmitted(rejectedConsolidateCrossTenantMem);
     }
 }
