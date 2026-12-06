@@ -25,6 +25,7 @@
 (export classify-workload-regime
         age-utility-toward-neutral-x100
         blend-lane-weights-convex
+        update-adaptive-prestage-alpha
         make-regime-champion-memory)
 
 (def %regime-json-read-opts
@@ -150,17 +151,36 @@
                        (give  (if (and (> rem 0) (> slack 0)) (min rem slack) 0)))
                   (lp (cdr xs) (- rem give) (cons (cons k (+ b give)) acc))))))))))))
 
+;; Closed-loop hit/miss adaptive pre-staging alpha controller
+;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 8–9):
+;;   - Bounded strictly in `[0, min(100, max-alpha)]`.
+;;   - Prediction HIT grows alpha smoothly toward `max-alpha` (`+ max(1, cap/4)`).
+;;   - Prediction MISS halves alpha (`quotient(cur, 2)`), shutting off pre-staging to `0`
+;;     within at most 7 consecutive misses on random/unpredictable workloads!
+(def (update-adaptive-prestage-alpha (cur-alpha : :integer)
+                                     (max-alpha : :integer)
+                                     (hit? : :boolean))
+  => :integer
+  (let* ((cap (max 0 (min 100 max-alpha)))
+         (cur (max 0 (min cap cur-alpha))))
+    (cond
+     ((<= cap 0) 0)
+     (hit? (min cap (+ cur (max 1 (quotient cap 4)))))
+     (else (quotient cur 2)))))
+
 ;; Contextual Regime Champion Memory (`EvolutionMutatorProto.`):
 ;; Each regime slot stores `#(strategy utility-x100 evidence-count last-gen)`.
-;; Also maintains an open online 1st-order Markov transition table `transitions[from][to]`
-;; enabling proactive convex-blend pre-staging (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–6).
+;; Maintains a bounded exponentially-decaying online 1st-order Markov transition table
+;; `transitions[from][to]` (`row-cap` halving for O(log cap) non-stationary drift adaptation)
+;; and closed-loop hit/miss adaptive pre-staging alpha (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–9).
 (def (make-regime-champion-memory (rule-list : :list)
                                   (mut-name : :symbol := 'regime-champion-recall)
                                   (aging-half-life : :integer := 64)
                                   (suppress-cooldown : :integer := 8)
                                   (prestage-alpha-x100 : :integer := 30)
                                   (prestage-min-obs : :integer := 3)
-                                  (prestage-min-conf-x100 : :integer := 75))
+                                  (prestage-min-conf-x100 : :integer := 75)
+                                  (markov-row-cap : :integer := 32))
   (let* ((mu           (make-mutex 'kont-regime-champ))
          (champs       (make-hash-table))
          (supp-until   (make-hash-table))
@@ -168,18 +188,32 @@
          (gen-b        (make-atomic-fxbox 0))
          (recalls-b    (make-atomic-fxbox 0))
          (prestage-b   (make-atomic-fxbox 0))
+         (phits-b      (make-atomic-fxbox 0))
+         (pmiss-b      (make-atomic-fxbox 0))
          (inval-b      (make-atomic-fxbox 0))
          (fedseed-b    (make-atomic-fxbox 0))
          (fedsupp-b    (make-atomic-fxbox 0))
          (antiflap-b   (make-atomic-fxbox 0))
          (restored-b   (make-atomic-fxbox 0))
          (last-reg-b   (box "steady"))
+         (pend-pred-b  (box #f))
          (eff-hl       (if (> aging-half-life 0) aging-half-life 64))
          (eff-cd       (if (> suppress-cooldown 0) suppress-cooldown 0))
-         (eff-pa       (max 0 (min 100 prestage-alpha-x100)))
+         (max-pa       (max 0 (min 100 prestage-alpha-x100)))
+         (eff-pa-b     (make-atomic-fxbox (:- max-pa :fixnum)))
          (eff-pobs     (if (> prestage-min-obs 0) prestage-min-obs 3))
          (eff-pconf    (max 1 (min 100 prestage-min-conf-x100)))
+         (eff-rcap     (if (>= markov-row-cap 4) markov-row-cap 4))
          (cur-gen      (lambda () (atomic-fxbox-ref gen-b (memory-order acquire))))
+         (cur-pa       (lambda () (atomic-fxbox-ref eff-pa-b (memory-order acquire))))
+         (feedback-pa! (lambda (hit?)
+                         (let* ((old (cur-pa))
+                                (nxt (update-adaptive-prestage-alpha old max-pa hit?)))
+                           (atomic-fxbox-set! eff-pa-b (:- nxt :fixnum) (memory-order release))
+                           (if hit?
+                             (atomic-fxbox-fetch-add! phits-b 1 (memory-order relaxed))
+                             (atomic-fxbox-fetch-add! pmiss-b 1 (memory-order relaxed)))
+                           nxt)))
          (record-tx!   (lambda (from-r to-r)
                          (when (and (string? from-r) (string? to-r)
                                     (> (string-length from-r) 0)
@@ -189,8 +223,24 @@
                                            (let ((h (make-hash-table)))
                                              (hash-put! transitions from-r h)
                                              h)))
-                                  (old (or (hash-get row to-r) 0)))
-                             (hash-put! row to-r (+ old 1))))))
+                                  (tot (let lp ((ks (hash-keys row)) (acc 0))
+                                         (if (null? ks)
+                                           acc
+                                           (let ((v (hash-get row (car ks))))
+                                             (lp (cdr ks) (+ acc (if (integer? v) v 0))))))))
+                             ;; Bounded exponential-halving scaling when row reaches `eff-rcap` (Thm 7):
+                             ;; preserves dominance order while adapting in O(log cap) to day/night drift!
+                             (when (>= tot eff-rcap)
+                               (for-each
+                                 (lambda (k)
+                                   (let* ((v (hash-get row k))
+                                          (h (if (integer? v) (quotient v 2) 0)))
+                                     (if (> h 0)
+                                       (hash-put! row k h)
+                                       (hash-remove! row k))))
+                                 (hash-keys row)))
+                             (let ((old (or (hash-get row to-r) 0)))
+                               (hash-put! row to-r (+ old 1)))))))
          (predict-next (lambda (from-r min-obs min-conf)
                          (let ((row (hash-get transitions from-r)))
                            (if (not (hash-table? row))
@@ -249,19 +299,23 @@
                                      (hash-put! tmap fr cp)))))
                              (hash-keys transitions))
                            (mutex-unlock! mu)
-                           (hash ("version"          3)
-                                 ("logical_gen"      nowg)
-                                 ("champions"        cmap)
-                                 ("suppressed_until" smap)
-                                 ("transitions"      tmap)))))
+                           (hash ("version"                   3)
+                                 ("logical_gen"               nowg)
+                                 ("effective_prestage_alpha"  (cur-pa))
+                                 ("champions"                 cmap)
+                                 ("suppressed_until"          smap)
+                                 ("transitions"               tmap)))))
          (restore-impl (lambda (h min-res min-cd)
                          (let ((cmap (and (hash-table? h) (hash-get h "champions")))
                                (smap (and (hash-table? h) (hash-get h "suppressed_until")))
                                (tmap (and (hash-table? h) (hash-get h "transitions")))
                                (lgen (and (hash-table? h) (hash-get h "logical_gen")))
+                               (epa  (and (hash-table? h) (hash-get h "effective_prestage_alpha")))
                                (cnt  0))
                            (when (and (fixnum? lgen) (> lgen (cur-gen)))
                              (atomic-fxbox-set! gen-b lgen (memory-order release)))
+                           (when (and (integer? epa) (>= epa 0))
+                             (atomic-fxbox-set! eff-pa-b (:- (min max-pa epa) :fixnum) (memory-order release)))
                            (let ((nowg (cur-gen)))
                              (when (hash-table? smap)
                                (mutex-lock! mu)
@@ -381,6 +435,9 @@
                 (lambda (failed-strat (extra-metrics #f))
                   (let ((evicted 0)
                         (nowg    (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
+                    (when (eq? (:- (.@ failed-strat name) :symbol) 'predictive-regime-prestage)
+                      (set-box! pend-pred-b #f)
+                      (feedback-pa! #f))
                     (mutex-lock! mu)
                     (if (hash-table? extra-metrics)
                       (let* ((reg (classify-workload-regime rule-list extra-metrics))
@@ -475,10 +532,15 @@
                     (set-box! last-reg-b reg)
                     (mutex-lock! mu)
                     (when (not (string=? prev reg))
-                      (record-tx! prev reg))
-                    (let ((hit (hash-get champs reg)))
+                      (record-tx! prev reg)
+                      (let ((pp (unbox pend-pred-b)))
+                        (when (string? pp)
+                          (set-box! pend-pred-b #f)
+                          (feedback-pa! (string=? pp reg)))))
+                    (let ((hit   (hash-get champs reg))
+                          (cur-a (cur-pa)))
                       (let-values (((pred-reg _conf _tot)
-                                    (if (> eff-pa 0)
+                                    (if (> cur-a 0)
                                       (predict-next reg eff-pobs eff-pconf)
                                       (values #f 0 0))))
                         (let ((next-hit (and pred-reg (hash-get champs pred-reg))))
@@ -501,20 +563,20 @@
                                       clw ccd cres
                                       (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
                                       ha))
-                               ;; 2. Proactive Markov convex-blend pre-staging once steady on current champion
-                               ;;    and high-confidence next regime has a safe champion (`Thms 4–6`)!
-                               ((and same? (> eff-pa 0) (vector? next-hit))
+                               ;; 2. Proactive Markov convex-blend pre-staging with closed-loop adaptive alpha (`Thms 4–9`)!
+                               ((and same? (> cur-a 0) (vector? next-hit))
                                 (let* ((nch   (vector-ref next-hit 0))
                                        (nu    (aged-u next-hit nowg))
                                        (nlw   (strategy-lane-weights nch))
                                        (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
                                        (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
                                        (nulp  (:- (.@ nch ulp0-clean?) :boolean))
-                                       (blw   (blend-lane-weights-convex clw nlw eff-pa)))
+                                       (blw   (blend-lane-weights-convex clw nlw cur-a)))
                                   (when (and culp nulp (>= nres min-res) (>= ncd min-cd)
                                              (lane-weights-valid? blw)
                                              (not (string=? (canonical-lane-weights-key blw)
                                                             (canonical-lane-weights-key ilw))))
+                                    (set-box! pend-pred-b pred-reg)
                                     (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
                                     (add! 'predictive-regime-prestage
                                           blw ncd nres
@@ -573,8 +635,11 @@
                       (hash ("champions_count"              cnt)
                             ("logical_gen"                  nowg)
                             ("active_suppression_cooldowns" act-cd)
+                            ("effective_prestage_alpha_x100" (cur-pa))
                             ("recalls_total"                (atomic-fxbox-ref recalls-b (memory-order acquire)))
                             ("proactive_prestages_total"    (atomic-fxbox-ref prestage-b (memory-order acquire)))
+                            ("prestage_hits_total"          (atomic-fxbox-ref phits-b (memory-order acquire)))
+                            ("prestage_misses_total"        (atomic-fxbox-ref pmiss-b (memory-order acquire)))
                             ("invalidations_total"          (atomic-fxbox-ref inval-b (memory-order acquire)))
                             ("federated_seeds_total"        (atomic-fxbox-ref fedseed-b (memory-order acquire)))
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))

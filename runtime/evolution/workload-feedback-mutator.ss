@@ -35,6 +35,7 @@
         classify-workload-regime
         age-utility-toward-neutral-x100
         blend-lane-weights-convex
+        update-adaptive-prestage-alpha
         make-regime-champion-memory
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator

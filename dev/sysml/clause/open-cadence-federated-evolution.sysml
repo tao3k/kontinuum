@@ -531,6 +531,29 @@ package OpenCadenceFederatedEvolution {
         total > 0 and total >= minObs and bestCnt <= total and (bestCnt * 100) >= (minConf * total)
     }
 
+    // Bounded exponential-halving Markov row keeps sum bounded & preserves dominance order (Thm 7).
+    calc def MarkovRowHalvingSafe {
+        in oldSum : Integer;
+        in halvedSum : Integer;
+        in c1 : Integer;
+        in c2 : Integer;
+        in h1 : Integer;
+        in h2 : Integer;
+        return : Boolean;
+        halvedSum * 2 <= oldSum and (if c1 <= c2 ? h1 <= h2 else true)
+    }
+
+    // Closed-loop hit/miss adaptive pre-stage alpha bounds & damping (Thms 8-9).
+    calc def AdaptivePrestageAlphaSafe {
+        in curAlpha : Integer;
+        in maxAlpha : Integer;
+        in hit : Boolean;
+        in outAlpha : Integer;
+        return : Boolean;
+        outAlpha >= 0 and outAlpha <= maxAlpha and outAlpha <= 100 and
+        (if hit ? outAlpha >= curAlpha else outAlpha * 2 <= curAlpha)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -688,6 +711,12 @@ package OpenCadenceFederatedEvolution {
         // 38. Online Markov predictor gate enforces min-obs & confidence floor (Thm 6)
         MarkovPredictorGateSafe(3, 4, 3, 75) and
         not MarkovPredictorGateSafe(2, 2, 3, 75) and
-        not MarkovPredictorGateSafe(2, 4, 3, 75)
+        not MarkovPredictorGateSafe(2, 4, 3, 75) and
+        // 39. Non-stationary Markov row halving bounds & order preservation (Thm 7)
+        MarkovRowHalvingSafe(32, 16, 10, 22, 5, 11) and
+        // 40. Adaptive pre-stage alpha bounds, hit recovery & miss halving (Thms 8-9)
+        AdaptivePrestageAlphaSafe(15, 30, true, 22) and
+        AdaptivePrestageAlphaSafe(30, 30, false, 15) and
+        AdaptivePrestageAlphaSafe(1, 30, false, 0)
     }
 }

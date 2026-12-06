@@ -354,4 +354,114 @@ theorem markov_predictor_gate_bounds_confidence_and_samples
   exact Nat.div_le_of_le_mul (by
     calc bestCnt * 100 ≤ total * 100 := Nat.mul_le_mul_right 100 hLe)
 
+/-- Phase 46: Bounded exponential-halving Markov transition row matching `record-tx!`. -/
+def halveRow (xs : List Nat) : List Nat := xs.map (fun c => c / 2)
+
+private theorem halveRow_sum_le_half (xs : List Nat) :
+    (halveRow xs).sum * 2 ≤ xs.sum := by
+  induction xs with
+  | nil => simp [halveRow]
+  | cons x rest ih =>
+    simp only [halveRow, List.map_cons, List.sum_cons] at *
+    omega
+
+/-- Theorem 7 (Non-Stationary Markov Row Halving Bounds & Dominance Order Preservation):
+    1. Halving reduces total row count to `≤ sum / 2`, bounding memory and enabling O(log cap)
+       adaptation to day/night non-stationary regime drift.
+    2. Pairwise dominance order is strictly preserved (`c1 ≤ c2 → c1 / 2 ≤ c2 / 2`). -/
+theorem markov_row_halving_bounded_and_preserves_order
+    (xs : List Nat) (c1 c2 : Nat) :
+    (halveRow xs).sum ≤ xs.sum / 2 ∧
+    (c1 ≤ c2 → c1 / 2 ≤ c2 / 2) := by
+  have h2 := halveRow_sum_le_half xs
+  refine ⟨by omega, fun hLe => Nat.div_le_div_right hLe⟩
+
+/-- Phase 46: Closed-loop hit/miss adaptive pre-staging alpha update matching
+    `update-adaptive-prestage-alpha`. -/
+def updateAdaptivePrestageAlpha (curAlpha maxAlpha : Nat) (hit : Bool) : Nat :=
+  let cap := Nat.min 100 maxAlpha
+  let cur := Nat.min cap curAlpha
+  if cap = 0 then 0
+  else if hit then
+    Nat.min cap (cur + Nat.max 1 (cap / 4))
+  else
+    cur / 2
+
+/-- Theorem 8 (Adaptive Pre-Stage Alpha Bounds, Hit Recovery & Miss Damping):
+    1. Output is ALWAYS bounded in `[0, min(100, maxAlpha)]`.
+    2. On a prediction hit (`hit = true`), alpha never decreases (`min cap cur ≤ out`).
+    3. On a prediction miss (`hit = false`), alpha halves (`out ≤ (min cap cur) / 2`). -/
+theorem adaptive_prestage_alpha_bounded_and_monotone (curAlpha maxAlpha : Nat) (hit : Bool) :
+    let cap := Nat.min 100 maxAlpha
+    let out := updateAdaptivePrestageAlpha curAlpha maxAlpha hit
+    out ≤ cap ∧
+    out ≤ 100 ∧
+    (hit = true → Nat.min cap curAlpha ≤ out) ∧
+    (hit = false → out ≤ Nat.min cap curAlpha / 2) := by
+  unfold updateAdaptivePrestageAlpha
+  dsimp only
+  have hCap100 : Nat.min 100 maxAlpha ≤ 100 := Nat.min_le_left 100 maxAlpha
+  by_cases hZ : Nat.min 100 maxAlpha = 0
+  · simp only [hZ, ↓reduceIte]
+    have hMin0 : Nat.min 0 curAlpha = 0 := by
+      unfold Nat.min; dsimp only [Min.min]; simp
+    refine ⟨by omega, by omega, fun _ => by omega, fun _ => by omega⟩
+  · simp only [hZ, ↓reduceIte]
+    cases hit
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      have hLeCap : Nat.min (Nat.min 100 maxAlpha) curAlpha ≤ Nat.min 100 maxAlpha :=
+        Nat.min_le_left _ _
+      exact ⟨by omega, by omega, fun h => False.elim h, fun _ => Nat.le_refl _⟩
+    · simp only [↓reduceIte]
+      have hOutLeCap : Nat.min (Nat.min 100 maxAlpha)
+          (Nat.min (Nat.min 100 maxAlpha) curAlpha + Nat.max 1 (Nat.min 100 maxAlpha / 4))
+          ≤ Nat.min 100 maxAlpha := Nat.min_le_left _ _
+      have hCurLeCap : Nat.min (Nat.min 100 maxAlpha) curAlpha ≤ Nat.min 100 maxAlpha :=
+        Nat.min_le_left _ _
+      have hCurLeSum : Nat.min (Nat.min 100 maxAlpha) curAlpha ≤
+          Nat.min (Nat.min 100 maxAlpha) curAlpha + Nat.max 1 (Nat.min 100 maxAlpha / 4) :=
+        Nat.le_add_right _ _
+      exact ⟨hOutLeCap, by omega,
+             fun _ => Nat.le_min.mpr ⟨hCurLeCap, hCurLeSum⟩,
+             fun h => by cases h⟩
+
+/-- Iterated consecutive-miss damping of `updateAdaptivePrestageAlpha`. -/
+def dampMisses (curAlpha maxAlpha : Nat) : Nat → Nat
+  | 0 => Nat.min (Nat.min 100 maxAlpha) curAlpha
+  | k + 1 => updateAdaptivePrestageAlpha (dampMisses curAlpha maxAlpha k) maxAlpha false
+
+/-- Theorem 9 (Finite-Step Zero-Overhead Shutdown Under Consecutive Random Misses):
+    For ANY `curAlpha` and `maxAlpha` (since `cap ≤ 100 < 2^7 = 128`), 7 consecutive
+    prediction misses strictly drive `effective_prestage_alpha` to `0`, guaranteeing
+    zero steady-state overhead on unpredictable random workloads. -/
+theorem adaptive_prestage_alpha_damps_to_zero_on_misses (curAlpha maxAlpha : Nat) :
+    dampMisses curAlpha maxAlpha 7 = 0 := by
+  have hStep : ∀ x, updateAdaptivePrestageAlpha x maxAlpha false ≤ x / 2 := by
+    intro x
+    unfold updateAdaptivePrestageAlpha
+    dsimp only
+    by_cases hZ : Nat.min 100 maxAlpha = 0
+    · simp only [hZ, ↓reduceIte]; omega
+    · simp only [hZ, ↓reduceIte, Bool.false_eq_true]
+      have hLe : Nat.min (Nat.min 100 maxAlpha) x ≤ x := Nat.min_le_right _ _
+      exact Nat.div_le_div_right hLe
+  have h0 : dampMisses curAlpha maxAlpha 0 ≤ 100 := by
+    unfold dampMisses
+    exact Nat.le_trans (Nat.min_le_left _ _) (Nat.min_le_left 100 maxAlpha)
+  have h1 := hStep (dampMisses curAlpha maxAlpha 0)
+  have h2 := hStep (dampMisses curAlpha maxAlpha 1)
+  have h3 := hStep (dampMisses curAlpha maxAlpha 2)
+  have h4 := hStep (dampMisses curAlpha maxAlpha 3)
+  have h5 := hStep (dampMisses curAlpha maxAlpha 4)
+  have h6 := hStep (dampMisses curAlpha maxAlpha 5)
+  have h7 := hStep (dampMisses curAlpha maxAlpha 6)
+  change dampMisses curAlpha maxAlpha 1 ≤ _ at h1
+  change dampMisses curAlpha maxAlpha 2 ≤ _ at h2
+  change dampMisses curAlpha maxAlpha 3 ≤ _ at h3
+  change dampMisses curAlpha maxAlpha 4 ≤ _ at h4
+  change dampMisses curAlpha maxAlpha 5 ≤ _ at h5
+  change dampMisses curAlpha maxAlpha 6 ≤ _ at h6
+  change dampMisses curAlpha maxAlpha 7 ≤ _ at h7
+  omega
+
 end Kontinuum.Adr0074.RegimeMemoryAgingAndAntiFlap

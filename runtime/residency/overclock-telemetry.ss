@@ -110,6 +110,12 @@
                                  (number->string (%hnum regm "antiflap_blocks_total")))
                   (string-append "kontinuum_self_evolution_regime_proactive_prestages_total "
                                  (number->string (%hnum regm "proactive_prestages_total")))
+                  (string-append "kontinuum_self_evolution_regime_prestage_hits_total "
+                                 (number->string (%hnum regm "prestage_hits_total")))
+                  (string-append "kontinuum_self_evolution_regime_prestage_misses_total "
+                                 (number->string (%hnum regm "prestage_misses_total")))
+                  (string-append "kontinuum_self_evolution_regime_prestage_alpha_x100 "
+                                 (number->string (%hnum regm "effective_prestage_alpha_x100")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "
