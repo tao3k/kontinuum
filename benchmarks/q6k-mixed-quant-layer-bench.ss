@@ -7,10 +7,10 @@
 ;;;   FFN Layer Wave Graph (`Q4_K_M` Fused SwiGLU/GeGLU -> `Q6_K` Fused Down+Residual)
 ;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B/31B` shapes across True-SMP Chase-Lev.
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
-        :tao3k/kontinuum/runtime/framework/mixed-quant-layer-graph)
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph)
 
 (export main)
 

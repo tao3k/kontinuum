@@ -1,0 +1,30 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Canonical independent `Runtime.emmu` Yuanxu DI Module Interface (`ADR-0097`).
+;;; Mirrors `poo-flow/modules/sandbox/interface.ss`: EMMU owns its own Runtime DI
+;;; folder and composes `+super32`, `+strat-gdn`, and `+pipeline` explicitly under
+;;; `./features/` via `mode: explicit` in `init.ss`.
+
+(import (only-in :clan/poo/object .def .o)
+        "types.ss"
+        "objects.ss")
+
+(export Emmu
+        (import: "types.ss")
+        (import: "objects.ss"))
+
+(.def Emmu
+  identity: 'emmu
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.emmu
+          kontinuum.cap.super32
+          kontinuum.cap.stratified-gdn)
+  core: (.o admissions: (.o)
+            scope-contract: EmmuScopeType
+            exports: EmmuExports.)
+  features: '(super32
+              strat-gdn
+              pipeline))

@@ -21,8 +21,8 @@
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
 
 (import :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline)
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
 (export +emmu-tier-cow-parent+
         +emmu-tier-fast-elided+

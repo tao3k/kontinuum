@@ -24,7 +24,7 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/concurrency/micro-stream)
 
 (export +dynamic-slab-vhist-cap+

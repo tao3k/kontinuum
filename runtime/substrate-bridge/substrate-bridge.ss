@@ -40,6 +40,7 @@
         +cap-emmu-strat-gdn-wy+
         +cap-emmu-batched-super32+
         +cap-emmu-neon-strat-codec+
+        +cap-emmu-fused-pipeline+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
@@ -54,6 +55,7 @@
         substrate-has-emmu-strat-gdn-wy?
         substrate-has-emmu-batched-super32?
         substrate-has-emmu-neon-strat-codec?
+        substrate-has-emmu-fused-pipeline?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -103,6 +105,7 @@
 (def +cap-emmu-strat-gdn-wy+       (arithmetic-shift 1 21))
 (def +cap-emmu-batched-super32+    (arithmetic-shift 1 22))
 (def +cap-emmu-neon-strat-codec+   (arithmetic-shift 1 23))
+(def +cap-emmu-fused-pipeline+     (arithmetic-shift 1 24))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -254,6 +257,9 @@
 
 (def (substrate-has-emmu-neon-strat-codec?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-neon-strat-codec+))
+
+(def (substrate-has-emmu-fused-pipeline?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-fused-pipeline+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))

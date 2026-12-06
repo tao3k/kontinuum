@@ -8,10 +8,10 @@
 ;;;   `Q6_K` Vocab-Head on `Qwen4-35B-A3B` (`H=2048`) & `Gemma-4-26B` (`H=3840`).
 
 (import :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
-        :tao3k/kontinuum/runtime/framework/vocab-wave-compiler)
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler)
 
 (export main)
 

@@ -18,7 +18,7 @@
  * spawning, zero policy logic.
  */
 
-#include "kont_simd_emmu_batched.h"
+#include "kont_simd_emmu_pipeline.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -183,6 +183,56 @@ int32_t kont_substrate_emmu_strat_gdn_wy_range(const uint8_t *tiers,
                 return 0;
             }
         }
+    }
+    return 1;
+}
+
+/* ADR-0097: Stateless Fused Plane-A EMMU Super32 Interval Prune -> Plane-B Batched Attention */
+int32_t kont_substrate_emmu_s32_fused_prune_batched_attn_range(
+    const float *q_batch,
+    const uint16_t *k_min_fp16,
+    const uint16_t *k_max_fp16,
+    const uint32_t *block_domain,
+    const uint32_t *block_seq_ver,
+    const float *k_slab,
+    const float *v_slab,
+    uint32_t B,
+    uint32_t n_q_heads,
+    uint32_t n_kv_heads,
+    uint32_t qh_lo, uint32_t qh_hi,
+    uint32_t n_blocks,
+    uint32_t blk_tokens,
+    uint32_t head_dim,
+    uint32_t wave_domain,
+    const uint32_t *req_domains,
+    uint32_t n_sink,
+    uint32_t n_local,
+    float threshold,
+    float inv_sqrt_d,
+    float *out_batch,
+    uint32_t *out_kept_per_qh) {
+    if (!q_batch || !k_min_fp16 || !k_max_fp16 || !block_domain || !block_seq_ver ||
+        !k_slab || !v_slab || !out_batch) {
+        return 0;
+    }
+    if (!kont_emmu_wave_tenants_valid(wave_domain, req_domains, B)) return 0;
+    if (n_kv_heads == 0u || n_q_heads == 0u || (n_q_heads % n_kv_heads) != 0u) return 0;
+    if (qh_lo > qh_hi || qh_hi > n_q_heads) return 0;
+    if (n_blocks == 0u || n_blocks > KONT_EMMU_PIPE_MAX_BLOCKS) return 0;
+    if (blk_tokens == 0u || head_dim == 0u || head_dim > KONT_EMMU_EXEC_MAX_HDIM || (head_dim & 15u) != 0u) return 0;
+
+    const uint32_t kv_mul = n_q_heads / n_kv_heads;
+    for (uint32_t qh = qh_lo; qh < qh_hi; ++qh) {
+        const uint32_t kvh = qh / kv_mul;
+        uint32_t kept_cnt = 0u;
+        if (!kont_emmu_pipe_fused_qhead(q_batch, B, n_q_heads, qh,
+                                        k_min_fp16, k_max_fp16, block_domain, block_seq_ver,
+                                        k_slab, v_slab, kvh, n_blocks, blk_tokens, head_dim,
+                                        wave_domain, n_sink, n_local, threshold, inv_sqrt_d,
+                                        out_batch, &kept_cnt)) {
+            return 0;
+        }
+        if (out_kept_per_qh) out_kept_per_qh[qh] = kept_cnt;
     }
     return 1;
 }

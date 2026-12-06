@@ -9,9 +9,9 @@
 ;;;   2. Zero-Stack-Probe ARM64 NEON/FP16 5-Tier EMMU Stratified Chunked-WY GDN
 ;;;      (`Qwen4-35B-A3B` 32H, `T=16`, `commit=8`, 7.64x state compression).
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/emmu-wave-executor)
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu/wave-executor)
 
 (export main)
 

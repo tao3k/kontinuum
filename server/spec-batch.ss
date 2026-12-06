@@ -31,12 +31,13 @@
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/spec-wave-cascade
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
-        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
-        :tao3k/kontinuum/runtime/framework/mixed-quant-layer-graph
-        :tao3k/kontinuum/runtime/framework/vocab-wave-compiler
-        :tao3k/kontinuum/runtime/framework/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/framework/emmu-wave-executor
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
+        :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph
+        :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
+        :tao3k/kontinuum/runtime/emmu/wave-executor
+        :tao3k/kontinuum/runtime/emmu/pipeline-compiler
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
@@ -49,6 +50,8 @@
         spec-batch-compile-emmu-super32-attn-plan
         spec-batch-compile-emmu-strat-gdn-plan
         spec-batch-compile-emmu-batched-super32-plan
+        spec-batch-compile-emmu-fused-pipeline-plan
+        spec-batch-compile-emmu-dual-engine-overlap-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -113,6 +116,19 @@
                                                    (wave-domain : :fixnum)
                                                    (req-domains : :u32vector)) => emmu-batched-super32-plan
   (compile-emmu-batched-super32-plan batch-size n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim wave-domain req-domains))
+
+(def (spec-batch-compile-emmu-fused-pipeline-plan (B : :fixnum) (nq : :fixnum) (nkv : :fixnum)
+                                                  (nb : :fixnum) (bt : :fixnum) (hd : :fixnum)
+                                                  (wdom : :fixnum) (rdoms : :u32vector)
+                                                  (nsink : :fixnum) (nloc : :fixnum)
+                                                  (thresh : :flonum)) => emmu-fused-pipeline-plan
+  (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd wdom rdoms nsink nloc thresh))
+
+(def (spec-batch-compile-emmu-dual-engine-overlap-plan (wdom : :fixnum) (cdom : :fixnum) (gdom : :fixnum)
+                                                       (wep : :fixnum) (fep : :fixnum)
+                                                       (creg : :fixnum) (greg : :fixnum)
+                                                       (cus : :fixnum) (gus : :fixnum)) => emmu-dual-engine-overlap-plan
+  (compile-emmu-dual-engine-overlap-plan wdom cdom gdom wep fep creg greg cus gus))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

@@ -7,10 +7,10 @@
 ;;;   Down + Residual Add, and Gerbil-Scheme Unified Mixed-Quant FFN Layer Graph.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
-        :tao3k/kontinuum/runtime/framework/mixed-quant-layer-graph
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph
         :tao3k/kontinuum/server/spec-batch)
 
 (export q6k-mixed-quant-layer-test)

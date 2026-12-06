@@ -14,7 +14,7 @@
 ;;; `1-worker == W-worker` parity.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped

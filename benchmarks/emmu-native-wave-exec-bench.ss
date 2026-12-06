@@ -7,10 +7,10 @@
 ;;;   `head_dim=256` & `Qwen4-35B-A3B` `head_dim=128`, `8,192` ctx, 87.5% cold
 ;;;   KV skip) + EMMU 5-Tier Stratified Chunked-WY GDN (`Qwen4-35B-A3B` 32H).
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/framework/emmu-wave-executor)
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
+        :tao3k/kontinuum/runtime/emmu/wave-executor)
 
 (export main)
 

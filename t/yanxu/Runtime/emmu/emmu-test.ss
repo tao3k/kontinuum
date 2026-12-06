@@ -1,0 +1,37 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Owner Qualification Test for independent `Runtime.emmu` DI Module (ADR-0097):
+;;; Verifies `(emmu +super32 +strat-gdn +pipeline)` explicit feature composition.
+
+(import :std/test
+        :clan/poo/object
+        :tao3k/kontinuum/init)
+
+(export emmu-test)
+
+(def emmu-test
+  (test-suite "Runtime.emmu Explicit DI Module & Features (+super32 +strat-gdn +pipeline)"
+
+    (test-case "Runtime.emmu exposes core tier tags and all 3 EMMU features"
+      (let ((em (.get Runtime emmu)))
+        (check (object? em) => #t)
+        (check ((.get em substrate-has-emmu-fused-pipeline?)) => #t)
+        (for-each
+          (lambda (feat)
+            (let ((fobj (.ref em feat)))
+              (check (object? fobj) => #t)
+              (check (.ref fobj 'feature) => feat)))
+          '(super32 strat-gdn pipeline))))
+
+    (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
+      (let* ((em    (.get Runtime emmu))
+             (ep    (.get em pipeline))
+             (rdoms (make-u32vector 4 77))
+             (fp    ((.get ep compile-emmu-fused-pipeline-plan)
+                     4 16 2 32 32 128 77 rdoms 2 2 0.25))
+             (op    ((.get ep compile-emmu-dual-engine-overlap-plan)
+                     77 77 77 10 10 1 2 450 520)))
+        (check (not (not fp)) => #t)
+        (check (not (not op)) => #t)))))

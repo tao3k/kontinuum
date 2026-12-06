@@ -8,8 +8,8 @@
 ;;;   Baseline (`W=1`) across `R = 16, 32, 64` heterogeneous concurrent waves
 ;;;   (Qwen4 / Gemma-4 4K..16K history + Seqlock Memo-Tree + NEON CopySpec).
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/server/spec-wave-cascade)
 
 (export main)

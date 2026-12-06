@@ -7,10 +7,10 @@
 ;;;   Fused `Gate + Up + SwiGLU / GeGLU` on `Qwen4-35B-A3B-Q4_K_M` &
 ;;;   `Gemma-4-26B/31B-Q4_K_M` shapes across Gerbil-Scheme True-SMP Chase-Lev.
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
-        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph)
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph)
 
 (export main)
 

@@ -6,9 +6,9 @@
 ;;;   Chunked-WY Gated DeltaNet (GDN) & Zero-Rollback Speculative Prefix Commit
 ;;;   on `Qwen4-35B-A3B` (`32` heads, `d_k = d_v = 128`, `2 MiB/layer` state).
 
-(import :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/gdn-chunk-wave-compiler)
+(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler)
 
 (export main)
 

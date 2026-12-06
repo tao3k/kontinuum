@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
+        :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve

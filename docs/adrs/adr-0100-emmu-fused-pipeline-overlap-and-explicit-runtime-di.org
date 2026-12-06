@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0100 — Fused EMMU Super32 Plane-A->Plane-B Pipeline, Async Dual-Engine Overlap & Explicit Yuanxu Runtime DI Feature Architecture
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0100 — Fused EMMU Super32 Plane-A->Plane-B Pipeline, Async Dual-Engine Overlap & Explicit Yuanxu Runtime DI Feature Architecture :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0100
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0096][ADR-0096 Red-Team Hardened Batched Shared-Prefix EMMU Super32 Sparse Attention & Zero-Stack-Probe NEON/FP16 5-Tier EMMU Stratified GDN]]
+:SYSML_PACKAGE: KontinuumEmmuPipelineAndRuntimeDiProtocols
+:END:
+
+** 1. Context: Explicit Organizational Runtime DI & End-to-End 2,000+ TKS Convergence
+
+Two architectural priorities converged:
+1. *Explicit Yuanxu Runtime DI (Zero =mode: auto= & Drop Catch-All =runtime/framework/=)*: Previously =init.ss= mounted =./runtime= with =mode: auto= and grouped unrelated compilers under =runtime/framework/=. Adopting the explicit organizational model of =poo-flow/init.ss= (=sandbox=), =runtime/framework/= is dropped completely and replaced by focused, domain-named independent DI modules under =mode: explicit=:
+   - =(substrate-bridge)= (=runtime/substrate-bridge/=): C-Substrate capability manifest & zero-policy boundary bridge.
+   - =(wave-pipeline)= (=runtime/wave-pipeline/=): True-SMP Chase-Lev synchronous & asynchronous dynamic wave executor.
+   - =(emmu +super32 +strat-gdn +pipeline)= (=runtime/emmu/=): Independent EMMU Runtime DI module owning its own =+super32=, =+strat-gdn=, and =+pipeline= features under =runtime/emmu/features/=.
+   - =(wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)= (=runtime/wave-compiler/=): Independent quantized & heterogeneous wave-compiler Runtime DI module owning its own features under =runtime/wave-compiler/features/=.
+2. *Closing the Plane-A->Plane-B Seam & Serial CPU/GPU Bottleneck*: Separating Plane-A EMMU Super32 pruning from Plane-B batched attention left a Red-Team tampered-=kept_blocks= surface and cross-call overhead, while serial CPU-EMMU + GPU-VPT dispatch capped throughput at =1 / (T_cpu + T_gpu)= instead of =1 / max(T_cpu, T_gpu)=.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_FUSED_PIPELINE= (=1u << 24=).
+- =csrc/include/kont_simd_emmu_pipeline.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_s32_fused_prune_batched_attn_range=: Single-pass zero-heap Plane-A outward-rounded FP16 =[K_min, K_max]= NEON/HW-FP16 interval pruner fused directly into Plane-B 4-query shared-KV batched block-softmax attention. Strictly enforces Weaver tenant equality (=block_domain == wave_domain > 0=) and 2-bit Seqlock/DRed cleanliness (=(seq_ver & 3) == 0=) even on sink/local blocks (verified via =+nan.0= poison on all non-admitted blocks). Sharded by =qh_lo..qh_hi= so both =Qwen4= (=16Q/2KV=) and =Gemma-4= (=16Q/8KV=) scale across all 8 P-cores with =1W == 8W= and =B=1 == B=16 slot 0= =0-ULP=.
+- =csrc/ffi-platform.ss=: Thin zero-copy FFI shim =c-kont-substrate-emmu-s32-fused-prune-batched-attn-range=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & Explicit Yuanxu Runtime DI
+- =init.ss=: Switch =./runtime= from =mode: auto= to =mode: explicit= with explicit independent DI modules =(substrate-bridge)=, =(wave-pipeline)=, =(emmu +super32 +strat-gdn +pipeline)=, and =(wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)= (dropping =runtime/framework/= completely).
+- =runtime/substrate-bridge/=, =runtime/wave-pipeline/=, =runtime/emmu/= (+ =features/{super32,strat-gdn,pipeline}/=), and =runtime/wave-compiler/= (+ =features/{i8mm,heterogeneous-glu,mixed-quant,vocab-head,gdn-chunk}/=).
+- =runtime/emmu/pipeline-compiler.ss=: Compiles and executes fused Plane-A->Plane-B EMMU pipelines (=execute-emmu-fused-pipeline-smp!=) and asynchronous dual-engine CPU-EMMU / GPU-VPT overlap waves (=execute-emmu-overlap-wave-smp!=) using =dynamic-wave-execute-async!= / =dynamic-wave-await!= with fail-closed Weaver tenant, epoch-fence, and disjoint write-region guards.
+- =server/spec-batch.ss=: Export =spec-batch-compile-emmu-fused-pipeline-plan= and =spec-batch-compile-emmu-dual-engine-overlap-plan=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuPipelineAndRuntimeDiSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =322/322= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-pipeline-di-c11/harness.c= — =0 of 62= failed + =8/8= Red-Team adversarial mutants killed (=245/245= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-pipeline-di-protocols.sysml= — 20th strict executable package =KontinuumEmmuPipelineAndRuntimeDiProtocols::Audit() = true= (=REQ-EMMUPIPE-1..3=, =12= witnesses, =346= total witnesses).
+- *Tests & Bench*: =t/yanxu/Runtime/{substrate-bridge,wave-pipeline,emmu,wave-compiler}/*-test.ss=, =t/integration/server/emmu-pipeline-and-runtime-di-test.ss=, and =benchmarks/emmu-fused-pipeline-overlap-bench.ss=.

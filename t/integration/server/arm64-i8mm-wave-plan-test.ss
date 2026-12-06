@@ -8,9 +8,9 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
-        :tao3k/kontinuum/runtime/framework/wave-plan-compiler
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/server/spec-batch)
 
 (export arm64-i8mm-wave-plan-test)

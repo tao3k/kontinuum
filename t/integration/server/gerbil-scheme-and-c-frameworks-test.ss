@@ -12,8 +12,8 @@
 ;;;        bit-exact deterministic parity across heterogeneous skewed waves
 
 (import :std/test
-        :tao3k/kontinuum/runtime/framework/substrate-bridge
-        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/server/spec-wave-cascade)
 
 (export gerbil-scheme-and-c-frameworks-test)

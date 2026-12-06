@@ -63,7 +63,8 @@ static void kont_substrate_probe_isa_once(void) {
                     KONT_SUBSTRATE_CAP_EMMU_SUPER32_ATTN |
                     KONT_SUBSTRATE_CAP_EMMU_STRAT_GDN_WY |
                     KONT_SUBSTRATE_CAP_EMMU_BATCHED_SUPER32 |
-                    KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC;
+                    KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC |
+                    KONT_SUBSTRATE_CAP_EMMU_FUSED_PIPELINE;
     }
 #else
 #if defined(__ARM_FEATURE_DOTPROD)
@@ -82,7 +83,8 @@ static void kont_substrate_probe_isa_once(void) {
                 KONT_SUBSTRATE_CAP_EMMU_SUPER32_ATTN |
                 KONT_SUBSTRATE_CAP_EMMU_STRAT_GDN_WY |
                 KONT_SUBSTRATE_CAP_EMMU_BATCHED_SUPER32 |
-                KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC;
+                KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC |
+                KONT_SUBSTRATE_CAP_EMMU_FUSED_PIPELINE;
 #endif
 #endif
 #endif

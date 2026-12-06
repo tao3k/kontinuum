@@ -1,0 +1,22 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Published Core POO Scope Object for `Runtime.substrate-bridge` DI Module (ADR-0097).
+
+(import (only-in :clan/poo/object .o)
+        "substrate-bridge.ss")
+
+(export SubstrateBridgeExports.)
+
+(def SubstrateBridgeExports.
+  (.o (library := 'tao3k/kontinuum/runtime/substrate-bridge/interface)
+      (substrate-caps-valid? := substrate-caps-valid?)
+      (active-substrate-caps := active-substrate-caps)
+      (substrate-framework-boundary-admissible? := substrate-framework-boundary-admissible?)
+      (substrate-has-i8mm? := substrate-has-i8mm?)
+      (substrate-has-emmu-super32-attn? := substrate-has-emmu-super32-attn?)
+      (substrate-has-emmu-strat-gdn-wy? := substrate-has-emmu-strat-gdn-wy?)
+      (substrate-has-emmu-batched-super32? := substrate-has-emmu-batched-super32?)
+      (substrate-has-emmu-neon-strat-codec? := substrate-has-emmu-neon-strat-codec?)
+      (substrate-has-emmu-fused-pipeline? := substrate-has-emmu-fused-pipeline?)))
