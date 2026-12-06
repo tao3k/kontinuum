@@ -554,5 +554,22 @@ int main(void) {
         assert(kont_idwr_e2e_4d_pipeline_admitted(0u, 145u, 17u, 0u, 0u, 16u, 1u, 0u, 1u, 0u) == 0);
         assert(kont_idwr_e2e_4d_pipeline_admitted(0u, 145u, 17u, 20u, 8u, 0u, 0u, 128u, 1u, 0u) == 0);
     }
+
+    /* 66. REQ-IDWR-66: Zero-Copy Layer-Streaming Dense Skeleton + Real GGUF F32 NEON Router & Shared-Expert */
+    {
+        uint32_t d_as = nondet_u32(), d_td = nondet_u32(), d_pl = nondet_u32();
+        uint32_t d_cx = nondet_u32(), d_rl = nondet_u32(), d_sh = nondet_u32();
+        uint32_t d_fw = nondet_u32(), d_ab = nondet_u32(), d_nf = nondet_u32();
+        if (kont_idwr_zc_dense_router_admitted(d_as, d_td, d_pl, d_cx, d_rl, d_sh, d_fw, d_ab, d_nf)) {
+            assert(d_as == 0u && d_pl >= 1u && d_pl <= 96u && d_cx >= 15u);
+            assert(d_td >= 500u && d_rl >= 30u && d_rl <= 64u && d_sh == 1u);
+            assert(d_fw >= 1u && d_fw <= 320u);
+            assert(d_ab <= 1u && d_nf == 0u);
+        }
+        assert(kont_idwr_zc_dense_router_admitted(0u, 1613u, 79u, 20u, 40u, 1u, 255u, 1u, 0u) == 1);
+        assert(kont_idwr_zc_dense_router_admitted(1613u, 1613u, 1613u, 1u, 40u, 1u, 255u, 1u, 0u) == 0);
+        assert(kont_idwr_zc_dense_router_admitted(0u, 100u, 79u, 20u, 0u, 0u, 255u, 1u, 0u) == 0);
+        assert(kont_idwr_zc_dense_router_admitted(0u, 1613u, 79u, 20u, 40u, 1u, 2048u, 1u, 0u) == 0);
+    }
     return 0;
 }

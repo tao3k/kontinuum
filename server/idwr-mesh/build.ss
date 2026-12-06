@@ -16,4 +16,5 @@
         "ascent-spine-migration"
         "depth-width-wavefront"
         "zerocopy-head-and-breath"
-        "epistemic-4d-pipeline")))
+        "epistemic-4d-pipeline"
+        "zerocopy-dense-router")))

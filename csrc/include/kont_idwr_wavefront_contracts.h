@@ -115,6 +115,37 @@ static inline int32_t kont_idwr_e2e_4d_pipeline_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_zc_dense_router_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t total_dense_mb,
+    uint32_t peak_layer_dense_mb,
+    uint32_t dense_compression_x,
+    uint32_t real_router_layers,
+    uint32_t real_shexp_executed,
+    uint32_t full_model_working_set_mb,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_ZDR_SKIP_ZERO_COPY_DENSE
+    (void)anon_slab_bytes; (void)peak_layer_dense_mb; (void)dense_compression_x;
+#else
+    if (anon_slab_bytes != 0u || peak_layer_dense_mb == 0u || peak_layer_dense_mb > 96u ||
+        dense_compression_x < 15u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZDR_SKIP_REAL_ROUTER_SHEXP
+    (void)total_dense_mb; (void)real_router_layers; (void)real_shexp_executed;
+#else
+    if (total_dense_mb < 500u || real_router_layers < 30u || real_router_layers > 64u ||
+        real_shexp_executed != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZDR_SKIP_SUB300_FULL_MODEL
+    (void)full_model_working_set_mb;
+#else
+    if (full_model_working_set_mb == 0u || full_model_working_set_mb > 320u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
