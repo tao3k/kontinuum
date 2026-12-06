@@ -323,6 +323,74 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-51'> ProofCarryingDagCutRequirement {
+        doc /* Dual-formal-oracle verified continuation cuts must carry an FNV-1a
+             * sealed proof certificate preserved across cross-PID disk reload,
+             * fail closed on proof certificate tampering, and stream live SSE
+             * verification events under zero-parked Single-Active-Big-MoE. */
+    }
+
+    part def ProofCarryingDagCutContract {
+        attribute dualProofSealed : Integer;
+        attribute sseEventsEmitted : Integer;
+        attribute sseDoneOk : Integer;
+        attribute diskReloadCertVerified : Integer;
+        attribute certTamperRejected : Integer;
+        attribute parkedActiveBig : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def ProofCarryingDagCutAdmitted {
+        in c : ProofCarryingDagCutContract;
+        return ok : Boolean =
+            c.dualProofSealed == 1 and
+            c.diskReloadCertVerified == 1 and
+            c.certTamperRejected == 1 and
+            c.sseEventsEmitted >= 3 and c.sseEventsEmitted <= 256 and
+            c.sseDoneOk == 1 and
+            c.parkedActiveBig == 0 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedProofCarryingDualSseDag : ProofCarryingDagCutContract {
+        attribute :>> dualProofSealed = 1; attribute :>> sseEventsEmitted = 3;
+        attribute :>> sseDoneOk = 1; attribute :>> diskReloadCertVerified = 1;
+        attribute :>> certTamperRejected = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiEventProofCarryingDag : ProofCarryingDagCutContract {
+        attribute :>> dualProofSealed = 1; attribute :>> sseEventsEmitted = 5;
+        attribute :>> sseDoneOk = 1; attribute :>> diskReloadCertVerified = 1;
+        attribute :>> certTamperRejected = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPccSkipCertSeal : ProofCarryingDagCutContract {
+        attribute :>> dualProofSealed = 0; attribute :>> sseEventsEmitted = 3;
+        attribute :>> sseDoneOk = 1; attribute :>> diskReloadCertVerified = 0;
+        attribute :>> certTamperRejected = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPccSkipTamperReject : ProofCarryingDagCutContract {
+        attribute :>> dualProofSealed = 1; attribute :>> sseEventsEmitted = 3;
+        attribute :>> sseDoneOk = 1; attribute :>> diskReloadCertVerified = 1;
+        attribute :>> certTamperRejected = 0; attribute :>> parkedActiveBig = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedPccSkipSseStream : ProofCarryingDagCutContract {
+        attribute :>> dualProofSealed = 1; attribute :>> sseEventsEmitted = 0;
+        attribute :>> sseDoneOk = 0; attribute :>> diskReloadCertVerified = 1;
+        attribute :>> certTamperRejected = 1; attribute :>> parkedActiveBig = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -344,6 +412,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             DualFormalOracleMergeAdmitted(c = admittedTriDualFormalMerge) and
             not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipSysml) and
             not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipCbmc) and
-            not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipZeroPark);
+            not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipZeroPark) and
+            ProofCarryingDagCutAdmitted(c = admittedProofCarryingDualSseDag) and
+            ProofCarryingDagCutAdmitted(c = admittedMultiEventProofCarryingDag) and
+            not ProofCarryingDagCutAdmitted(c = rejectedPccSkipCertSeal) and
+            not ProofCarryingDagCutAdmitted(c = rejectedPccSkipTamperReject) and
+            not ProofCarryingDagCutAdmitted(c = rejectedPccSkipSseStream);
     }
 }

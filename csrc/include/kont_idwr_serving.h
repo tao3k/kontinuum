@@ -383,6 +383,36 @@ static inline int32_t kont_idwr_dual_formal_oracle_merge_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_proof_carrying_dag_cut_admitted(
+    uint32_t dual_proof_sealed,
+    uint32_t sse_events_emitted,
+    uint32_t sse_done_ok,
+    uint32_t disk_reload_cert_verified,
+    uint32_t cert_tamper_rejected,
+    uint32_t parked_active_big,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_PCC_SKIP_CERT_SEAL
+    (void)dual_proof_sealed; (void)disk_reload_cert_verified;
+#else
+    if (dual_proof_sealed != 1u || disk_reload_cert_verified != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PCC_SKIP_TAMPER_REJECT
+    (void)cert_tamper_rejected;
+#else
+    if (cert_tamper_rejected != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_PCC_SKIP_SSE_STREAM
+    (void)sse_events_emitted; (void)sse_done_ok;
+#else
+    if (sse_events_emitted < 3u || sse_events_emitted > 256u || sse_done_ok != 1u) return 0;
+#endif
+    if (parked_active_big != 0u || max_active_big_models > 1u ||
+        coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

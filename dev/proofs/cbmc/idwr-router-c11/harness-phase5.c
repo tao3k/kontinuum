@@ -299,5 +299,21 @@ int main(void) {
         assert(kont_idwr_dual_formal_oracle_merge_admitted(2u, 0u, 1u, 1u, 0u, 769u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_dual_formal_oracle_merge_admitted(2u, 2u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 51. REQ-IDWR-51: Proof-Carrying Continuation Cuts + Streaming SSE + Cross-PID Tamper-Evident Reload */
+    {
+        uint32_t p_ds = nondet_u32(), p_se = nondet_u32(), p_sd = nondet_u32();
+        uint32_t p_dr = nondet_u32(), p_ct = nondet_u32(), p_pa = nondet_u32();
+        uint32_t p_ab = nondet_u32(), p_cg = nondet_u32(), p_nf = nondet_u32();
+        if (kont_idwr_proof_carrying_dag_cut_admitted(p_ds, p_se, p_sd, p_dr, p_ct, p_pa, p_ab, p_cg, p_nf)) {
+            assert(p_ds == 1u && p_dr == 1u && p_ct == 1u);
+            assert(p_se >= 3u && p_se <= 256u && p_sd == 1u);
+            assert(p_pa == 0u && p_ab <= 1u && p_cg == 0u && p_nf == 0u);
+        }
+        assert(kont_idwr_proof_carrying_dag_cut_admitted(1u, 3u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_proof_carrying_dag_cut_admitted(0u, 3u, 1u, 0u, 1u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_proof_carrying_dag_cut_admitted(1u, 3u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_proof_carrying_dag_cut_admitted(1u, 0u, 0u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

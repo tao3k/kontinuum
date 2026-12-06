@@ -29,6 +29,7 @@
   idwr-verified-park-merge-admitted?
   idwr-formal-oracle-merge-admitted?
   idwr-dual-formal-oracle-admitted?
+  idwr-proof-carrying-dag-admitted?
   formal-oracle-policy-allowed?
   make-formal-sysml-oracle-verifier
   make-formal-cbmc-oracle-verifier
@@ -72,6 +73,12 @@
   (= 1 (c-kont-idwr-dual-formal-oracle-admitted
          sysml-run cbmc-run dual-passed fail-pruned park-ab park-reclaim
          max-ab coord-gpu nan)))
+
+(def (idwr-proof-carrying-dag-admitted? dual-sealed sse-evs sse-done reload-ok tamper-rej
+                                        park-ab max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-proof-carrying-dag-admitted
+         dual-sealed sse-evs sse-done reload-ok tamper-rej
+         park-ab max-ab coord-gpu nan)))
 
 (def (%sub-contains? hay needle)
   (let ((hn (string-length hay)) (nn (string-length needle)))
@@ -521,6 +528,9 @@
                       (when on-event!
                         (on-event! 'branch-verify-failed
                                    `((branch . ,bname) (model . ,mid)
+                                     (oracle-bin . ,(or (list-ref vobs 4) "inline"))
+                                     (sysml-subprocs . ,(list-ref vobs 5))
+                                     (cbmc-subprocs . ,(list-ref vobs 6))
                                      (parked-active-big . ,(list-ref vobs 1))
                                      (parked-reclaimed-mb . ,(list-ref vobs 2)))))
                       (idwr-eff-prune-branch! eng max-toks 'external-verifier-rejected))
@@ -536,6 +546,9 @@
                       (when on-event!
                         (on-event! 'branch-verified
                                    `((branch . ,bname) (model . ,mid) (conf-milli . ,cm)
+                                     (oracle-bin . ,(or (list-ref vobs 4) "inline"))
+                                     (sysml-subprocs . ,(list-ref vobs 5))
+                                     (cbmc-subprocs . ,(list-ref vobs 6))
                                      (parked-active-big . ,(list-ref vobs 1))
                                      (parked-reclaimed-mb . ,(list-ref vobs 2)))))
                       res)))))))
@@ -552,10 +565,15 @@
                    (win-sl  (list-ref best 1))
                    (win-mid (list-ref best 2))
                    (win-cm  (list-ref best 3))
+                   (pcert   (let ((sy (unbox sysml-cnt)) (cb (unbox cbmc-cnt)))
+                              (cond ((and (> sy 0) (> cb 0)) "sysml+cbmc:ok")
+                                    ((> sy 0) "sysml:ok")
+                                    ((> cb 0) "cbmc:ok")
+                                    (else "verifier:ok"))))
                    (mrg (timeline-merge! store plane session-id win-br src-name
                                          win-sl win-mid
                                          (string-append "Verified auto-merge " win-br ": " prompt)
-                                         max-toks)))
+                                         max-toks pcert)))
               (if (not mrg)
                 #f
                 `((session-id             . ,session-id)
@@ -567,6 +585,7 @@
                   (cbmc-subprocs-run      . ,(unbox cbmc-cnt))
                   (oracle-exit0-passed    . ,(unbox subproc-ok))
                   (oracle-bin             . ,(unbox oracle-bin-b))
+                  (proof-cert             . ,pcert)
                   (parked-active-big      . ,(unbox park-ab-min))
                   (parked-reclaimed-mb    . ,(unbox park-recl-max))
                   (winner-branch       . ,win-br)
