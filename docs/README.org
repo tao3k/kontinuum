@@ -48,6 +48,7 @@ Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
 - [[file:adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org][ADR-0079 — First-Byte CSR Byte-DFA (M15a), Estrin NEON FP64 Exp Pass-2 Logprobs (M15b) & SPSC Multi-State DFA Compile (M15c)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0080-onlogn-bpe-heap-encoder-and-spsc-batch-tokenization.org][ADR-0080 — O(N log N) Min-Heap BPE Encoder (M16a) & Wait-Free 16 KiB SPSC Parallel Batch Tokenization (M16b)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0082-live-decode-wave-chaining-neon-ngram-and-o1-stop-tail.org][ADR-0082 — Live Decode Wave Chaining, Single-Pass 16-Wide NEON N-Gram Scanner & O(1) Stop-Tail Matcher]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
 
 ** Engineering Delivery Design Specs (=docs/designs/=)
@@ -70,7 +71,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 79 ADRs (=adr-0002= through =adr-0080=, including deduplicated
+All 81 ADRs (=adr-0002= through =adr-0082=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

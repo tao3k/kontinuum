@@ -380,6 +380,81 @@ static inline int32_t kont_m16_bpe_batch_span_valid(uint64_t off, uint64_t len, 
 #endif
 }
 
+/* --- Single-Host Live Decode Cascade: Wave Chaining, Single-Pass NEON N-Gram & O(1) Stop-Tail --- */
+
+/* Valid history / n-gram window bounds (`hist_len >= 4`, `1 <= min_n <= max_n < hist_len`). */
+static inline int32_t kont_spec_ngram_window_valid(uint32_t hist_len, uint32_t min_n, uint32_t max_n) {
+#ifdef MUTANT_SPEC_NGRAM_ALLOW_MAX_N_GE_HIST
+    return (hist_len >= 4u && min_n >= 1u && min_n <= max_n && max_n <= hist_len) ? 1 : 0;
+#else
+    return (hist_len >= 4u && min_n >= 1u && min_n <= max_n && max_n < hist_len) ? 1 : 0;
+#endif
+}
+
+/* Rightmost-first single-pass rule: only the FIRST recorded end_pos wins (never overwrite). */
+static inline int32_t kont_spec_ngram_first_hit_wins(int32_t cur_best_end, int32_t cand_end) {
+#ifdef MUTANT_SPEC_NGRAM_OVERWRITE_RIGHTMOST
+    (void)cur_best_end;
+    return (cand_end >= 0) ? 1 : 0;
+#else
+    return (cur_best_end < 0 && cand_end >= 0) ? 1 : 0;
+#endif
+}
+
+/* Exact early-exit predicate for single-pass NEON N-gram scanner (`match_len >= max_n`). */
+static inline int32_t kont_spec_ngram_early_exit(uint32_t match_len, uint32_t max_n) {
+#ifdef MUTANT_SPEC_NGRAM_EARLY_EXIT_BELOW_MAX_N
+    return (match_len + 1u >= max_n) ? 1 : 0;
+#else
+    return (match_len >= max_n) ? 1 : 0;
+#endif
+}
+
+/* Remaining wave budget after forced DFA span (`0` when `forced_len >= max_w`). */
+static inline uint32_t kont_spec_chain_rem_w(uint32_t forced_len, uint32_t max_w) {
+#ifdef MUTANT_SPEC_CHAIN_UNDERFLOW_REM
+    return max_w - forced_len;
+#else
+    return (forced_len < max_w) ? (max_w - forced_len) : 0u;
+#endif
+}
+
+/* Chained wave total capacity invariant (`forced_len + cont_len <= max_w`, zero wrap). */
+static inline int32_t kont_spec_chain_total_valid(uint32_t forced_len, uint32_t cont_len,
+                                                  uint32_t max_w) {
+#ifdef MUTANT_SPEC_CHAIN_ALLOW_OVERFLOW
+    return (forced_len <= max_w && cont_len <= max_w) ? 1 : 0;
+#else
+    return (forced_len <= max_w && cont_len <= max_w - forced_len) ? 1 : 0;
+#endif
+}
+
+/* Minimal exact tail-window byte budget covering any newly-completed stop sequence
+ * (`max_stop_bytes - 1 + newest_piece_bytes + 3` for multi-byte UTF-8 boundary slack). */
+static inline uint64_t kont_stop_tail_window_bytes(uint32_t max_stop_bytes,
+                                                   uint32_t newest_piece_bytes) {
+    if (max_stop_bytes == 0u) return 0ULL;
+#ifdef MUTANT_STOP_TAIL_DROP_NEWEST_PIECE
+    (void)newest_piece_bytes;
+    return (uint64_t)max_stop_bytes;
+#elif defined(MUTANT_STOP_TAIL_UNDERCOUNT_PREFIX)
+    return (uint64_t)newest_piece_bytes;
+#else
+    return (uint64_t)(max_stop_bytes - 1u) + (uint64_t)newest_piece_bytes + 3ULL;
+#endif
+}
+
+static inline int32_t kont_stop_tail_covers(uint64_t decoded_bytes,
+                                            uint32_t max_stop_bytes,
+                                            uint32_t newest_piece_bytes) {
+#ifdef MUTANT_STOP_TAIL_SKIP_CHECK
+    (void)decoded_bytes; (void)max_stop_bytes; (void)newest_piece_bytes;
+    return 1;
+#else
+    return (decoded_bytes >= kont_stop_tail_window_bytes(max_stop_bytes, newest_piece_bytes)) ? 1 : 0;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

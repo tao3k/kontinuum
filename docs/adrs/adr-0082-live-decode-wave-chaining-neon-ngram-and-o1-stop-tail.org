@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0082 — Live Decode Wave Chaining (DFA Forced + Seqlock Memo-Tree + CopySpec), Single-Pass 16-Wide NEON N-Gram Scanner & O(1) Zero-Alloc Stop-Sequence Tail Matcher
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0082 — Live Decode Wave Chaining, Single-Pass 16-Wide NEON N-Gram Scanner & O(1) Zero-Alloc Stop-Sequence Tail Matcher :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0082
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0080][ADR-0080 O(N log N) Min-Heap BPE Encoder & SPSC Batch Tokenization]]
+:SYSML_PACKAGE: KontinuumSingleHostDecodeCascadeProtocols
+:END:
+
+** 1. Context & Live Decode Hot-Path Audit
+
+Following =ADR-0080=, an end-to-end audit of the live speculative decode loop
+(=server/spec-batch.ss=, =server/scheduler-admission.ss=,
+=server/http-json.ss=, and =csrc/core/spec_frontier.c=) on the path to
+*=Qwen4-35B-A3B=* and *=Gemma-4-26B/31B=* high-throughput single-host decoding
+exposed three high-leverage structural bottlenecks:
+
+1. *Unchained Byte-DFA Forced Spans & Unwired Cross-Request Seqlock Memo-Tree*:
+   In =server/spec-batch.ss=, whenever Byte-DFA Jump-Forward found a short
+   globally-forced span (`1..4` tokens), drafting stopped immediately and
+   discarded the remaining `max-w - L` slots of the coalesced GPU wave, while
+   the lock-free Boehm-seqlock algebraic speculative memo-tree remained unwired
+   from live cross-request drafting and committed-wave recording.
+2. *Multi-Pass Scalar N-Gram Suffix Scanning (=csrc/core/spec_frontier.c=)*:
+   =kont_spec_propose_ngram= executed `max_n - min_ngram + 1` (up to `7`)
+   separate scalar backward scans over the full token history (`4K--32K`
+   tokens), wasting `~36--73 us` per cold decode wave.
+3. *Quadratic `O(N^2)` Per-Token Stop-Sequence Redecoding & Substring Churn*:
+   On every emitted token when =stop_seqs= was non-empty, both
+   =server/spec-batch.ss= and =server/scheduler-admission.ss= reversed the
+   entire =r.gen-ids= list, re-decoded all `1..N` tokens via FFI, and ran
+   =substring=-allocating =%string-find-index= across the entire string
+   (`O(N^2)` FFI calls and millions of heap string allocations on long replies).
+
+** 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../../dev/sysml/compiler/structural-context/single-host-decode-cascade-protocols.sysml][single-host-decode-cascade-protocols.sysml]]
+(=package KontinuumSingleHostDecodeCascadeProtocols=, =REQ-SHDC-1..3=,
+*12 executable witnesses: 4 admitted + 8 rejected*, =Audit() = true=, 0 errors,
+`181L < 800L`).
+
+*** 2.1 Live Decode Wave Chaining & Seqlock Memo-Tree Feed (=server/spec-wave-cascade.ss=, =REQ-SHDC-1=)
+
+- Introduced dedicated module
+  [[file:../../server/spec-wave-cascade.ss][spec-wave-cascade.ss]] (`232L < 800L`)
+  wired directly into [[file:../../server/spec-batch.ss][spec-batch.ss]]
+  (`685L < 800L`):
+  - Chains wait-free Boehm-seqlock memo-tree grafts (and single-pass NEON
+    CopySpec fallback on the virtual `(hist ++ forced)` tail) immediately after
+    Byte-DFA forced spans via =h21-compact-draft-raw!=, strictly bounded by
+    =kont_spec_chain_rem_w= / =kont_spec_chain_total_valid= (`forced + cont <= max_w`).
+  - Feeds committed deterministic suffixes back into the process-global
+    wait-free seqlock memo-tree (=spec-cascade-record-committed!=) keyed by
+    `(model_digest, quant_mode)` for cross-request `~18 ns` draft reuse.
+  - Hoists per-wave =ascent-think= decode/encode lambdas outside the inner
+    per-token commit loop.
+
+*** 2.2 Single-Pass 16-Wide ARM64 NEON Exact N-Gram Suffix Scanner (=REQ-SHDC-2=)
+
+- Added [[file:../../csrc/include/kont_spec_ngram_neon.h][kont_spec_ngram_neon.h]]
+  (`146L < 800L`) invoked by
+  [[file:../../csrc/core/spec_frontier.c][spec_frontier.c]] (`784L < 800L`):
+  - Replaces `max_n - min_n + 1` separate backward passes with ONE right-to-left
+    16-wide ARM64 NEON scan (`4 x vld1q_s32 + 4 x vceqq_s32 + vmaxvq_u32`)
+    comparing `history[end_pos] == last_tok`.
+  - Records strictly the first (rightmost) occurrence for each match length
+    (`kont_spec_ngram_first_hit_wins`) and early-exits immediately at
+    `match_len >= max_n` (`kont_spec_ngram_early_exit`), guaranteeing *100%
+    bit-exact parity* with multi-pass nested search.
+
+*** 2.3 Zero-Allocation Substring Search & `O(1)` Tail-Window Stop-Sequence Matching (=REQ-SHDC-3=)
+
+- Rewrote =%string-find-index=, =string-contains?=, =string-prefix?=, and
+  =string-suffix?= in [[file:../../server/http-json.ss][http-json.ss]]
+  (`693L < 800L`) using character-level zero-allocation loops.
+- Exported =gen-ids-hit-stop-tail?=, walking newest-first =gen-ids= in-place
+  (zero =reverse=) and decoding strictly the trailing byte budget
+  `(max_stop_bytes - 1) + newest_piece_bytes + 3`
+  (=kont_stop_tail_window_bytes=), wired into both
+  [[file:../../server/spec-batch.ss][spec-batch.ss]] and
+  [[file:../../server/scheduler-admission.ss][scheduler-admission.ss]].
+
+** 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../../dev/sysml/compiler/structural-context/single-host-decode-cascade-protocols.sysml][single-host-decode-cascade-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHDC-1..3=, 4 admitted + 8 rejected | =Audit() = true= (0 errors; *166* combined across 5 packages) |
+| [[file:../../dev/proofs/lean/SingleHostSpecCascadeNeonNgramAndStopTailSafety.lean][SingleHostSpecCascadeNeonNgramAndStopTailSafety.lean]] | Lean 4 =-DwarningAsError=true= | Rightmost-first equivalence, early-exit optimality, wave-chain bounds, stop-tail exact coverage | =10/10= (=0 sorryAx=; *172/172* cumulative) |
+| [[file:../../dev/proofs/cbmc/spec-cascade-neon-ngram-stop-c11/harness.c][spec-cascade-neon-ngram-stop-c11/harness.c]] | CBMC =6.11.0 --z3= | =kont_hotpath_kernels.h= decode-cascade contracts | =BASE rc=0=, =8/8= mutants (*125/125* cumulative) |
+
+** 4. Empirical Verification (=Apple M2 Pro, Native O3 / AOT, exact=1 / exact=#t=)
+
+| Benchmark | Pre-Change Baseline | New Kernel Median / Peak | Speedup | Parity & GC |
+|-----------+---------------------+--------------------------+---------+-------------|
+| NEON N-Gram =Cold_NoMatch_4K= (`4,096 tok`) | `9.20 / 9.19 us` | *=0.22 / 0.21 us=* | *=42.58x=* | =exact=1= (+1,000 dense fuzz) |
+| NEON N-Gram =Cold_NoMatch_16K= (`16,384 tok`) | `36.51 / 36.49 us` | *=0.81 / 0.80 us=* | *=45.35x=* | =exact=1= (`80.9 GB/s`) |
+| NEON N-Gram =Cold_NoMatch_32K= (`32,768 tok`) | `73.38 / 73.34 us` | *=1.60 / 1.60 us=* | *=45.86x=* | =exact=1= (`81.9 GB/s`) |
+| NEON N-Gram =Hit3gram_16K= (`16,384 tok`) | `30.81 / 30.80 us` | *=0.83 / 0.83 us=* | *=37.12x=* | =exact=1= |
+| NEON N-Gram =Hit8gram_16K= (`16,384 tok`) | `3.00 / 3.00 us` | *=0.44 / 0.43 us=* | *=6.83x=* | =exact=1= |
+| Stop-Tail Stream =N=512= (4 stops, AOT) | `142,959.1 us (gc=1)` | *=3,192.9 us (gc=0)=* | *=44.8x=* | =exact=#t, gc=0= |
+| Stop-Tail Stream =N=900= (4 stops, AOT) | `62,001.0 us (gc=2)` | *=5,793.1 us (gc=0)=* | *=10.7x=* | =exact=#t, gc=0= |
+
+Verified by [[file:../../t/integration/server/spec-cascade-neon-ngram-and-stop-tail-test.ss][spec-cascade-neon-ngram-and-stop-tail-test.ss]]
+(=STRESS_8X_PARALLEL_OK=) and
+[[file:../../benchmarks/spec-cascade-neon-ngram-and-stop-tail-bench.ss][spec-cascade-neon-ngram-and-stop-tail-bench.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Bit-Exact Wave Chaining, Single-Pass NEON N-Gram & O(1) Stop-Tail Matching
+:PROPERTIES:
+:ID: kont-adr-0082-req-1
+:END:
+
+Live speculative wave chaining SHALL strictly respect `forced_len + cont_len <= max_w`,
+single-pass 16-wide NEON N-gram proposing SHALL return bit-identical drafts to
+multi-pass nested search across all histories, and per-token stop-sequence
+checking SHALL match full-history decoding step-for-step using strictly
+`O(max_stop_bytes)` decoded tail bytes with zero full-history reversal.
+
+**** Scenario: Chained Byte-DFA + Memo Waves, Dense Fuzz Parity & 900-Token Stop Streams
+- WHEN a deterministic Byte-DFA forces a prefix followed by a seeded seqlock memo-tree continuation, 1,000 dense randomized histories are probed for N-grams, and a 900-token stream with multi-byte UTF-8 stop sequences is decoded token-by-token
+- THEN chained drafts strictly extend forced spans within `max_w`, single-pass NEON matches the reference on 1,000/1,000 cases, and =gen-ids-hit-stop-tail?= matches full-history scanning on 100% of steps with =gc=0=.

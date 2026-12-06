@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/spec-wave-cascade
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
@@ -312,37 +313,19 @@
                              (else
                               (let ((t-p0 (now-s))
                                     (lkey (req-lineage-key r)))
-                                (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
-                                       ;; Plane B (ADR-0073): Forced `</think>` / verified-conclusion injection span.
-                                       (pb-nw (ascent-think-stage-forced-drafts! r.id max-w *shared-draft-buf*))
-                                       ;; Plane A (ADR-0073 + Seam C2 x C1): 0-ms Byte-DFA Jump-Forward uniquely-forced chain,
-                                       ;; chunked to `L_c <= floor(qCap / coldPerTok)` on hybrid-SSM/PLE models.
-                                       (ple-qcap (if (and s.model (fx= (c-kont-model-state-kind s.model) 2)) 16 0))
-                                       (dfa-nw (if (fx> pb-nw 0)
-                                                 pb-nw
-                                                 (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
-                                                   (dfa-jump-forward-spec-drafts!
-                                                     r.dfa s.tok V r.dfa-state max-w *shared-draft-buf* ple-qcap 4)
-                                                   0)))
-                                       ;; Plane D (ADR-0073): Native 1-layer `MTPHead` draft projector (`mtp.*`).
-                                       (mtp-nw (if (fx> dfa-nw 0)
-                                                 dfa-nw
-                                                 (if (and s.model (fx= (c-kont-model-has-mtp-head s.model) 1))
-                                                   (c-kont-model-mtp-propose-s32
-                                                     s.model #f r.last-tok (fxmin 8 max-w) eos *shared-draft-buf*)
-                                                   0)))
-                                       (nw (if (fx> mtp-nw 0)
-                                             mtp-nw
-                                             (let-values (((hist hlen) (get-req-history-s32! r)))
-                                               (if (> lkey 0)
-                                                 (c-kont-lineage-pool-propose-ngram-s32
-                                                   (ensure-lineage-pool!) lkey hist hlen max-w 2 *shared-draft-buf*)
-                                                 (c-kont-spec-propose-ngram-s32
-                                                   hist hlen max-w 2 *shared-draft-buf*)))))
-                                       (prop-us (* (- (now-s) t-p0) 1000000.0)))
-                                  (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
-                                  (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
-                                  nw)))))
+                                (let-values (((hist hlen) (get-req-history-s32! r)))
+                                  (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
+                                         (mdig (if s.model (fx+ (fx* V 31) (c-kont-model-state-kind s.model)) 1))
+                                         (qmode (if s.deterministic-gemm 1 0))
+                                         (nw (spec-cascade-propose-drafts!
+                                               r.id s.model s.tok V r.dfa r.dfa-state
+                                               r.last-tok eos max-w lkey hist hlen
+                                               (ensure-lineage-pool!) mdig qmode
+                                               *shared-draft-buf*))
+                                         (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                                    (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
+                                    (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                                    nw))))))
                            (drafts-buf (cond (use-pre? staged-drafts)
                                              (use-smp? *smp-wave-drafts*)
                                              (else *shared-draft-buf*)))
@@ -457,55 +440,59 @@
                             (atomic-fxbox-fetch-add! s.spec-accepted-t draft-hits (memory-order relaxed))
                             (update-adaptive-ctrl! r e.ctrl e.struct-trig? eff-dlen acc draft-hits v-ms)
                             (record-wave-feedback! r e.assigned-w eff-dlen acc wave-rows v-ms)
-                            (let ((st-sym
-                                   (let tok-lp ((i 0 :- :fixnum))
-                                     => :symbol
-                                     (if (fx>= i acc)
-                                       'continue
-                                       (let* ((slot (fx+ base i))
-                                              (nt (s32vector-ref *shared-out-toks* slot)))
-                                         (cond
-                                          ((fx< nt 0)
-                                           (when r.dfa (record-dfa-empty-intersection!))
-                                           'constraint_unsat)
-                                          ((fx= nt eos)
-                                           'stop)
-                                          (else
-                                           (when r.verify-logits?
-                                             (set! r.logits-chain
-                                                   (fnv64-chain r.logits-chain
-                                                                (u64vector-ref *shared-out-hashes* slot))))
-                                           (set! r.gen-ids (cons nt r.gen-ids))
-                                           (when want-lp?
-                                             (let ((clp (f64vector-ref *shared-out-chosen-lps* slot))
-                                                   (tcnt (s32vector-ref *shared-out-top-cnts* slot)))
-                                               (set! r.logprob-entries
-                                                     (cons (build-logprob-entry-from-arrays
-                                                             s.tok nt clp tcnt
-                                                             *shared-out-top-ids* *shared-out-top-lps*
-                                                             (fx* slot 20))
-                                                           r.logprob-entries))))
-                                           (set! r.last-tok nt)
-                                           (set! r.decode-step (fx+ r.decode-step 1))
-                                           (advance-req-dfa! s r nt)
-                                           ;; Plane B (ADR-0073): O(1) fast-path live `<think>` clause observation.
-                                           (when s.tok
-                                             (ascent-think-observe-live-token!
-                                               r.id nt
-                                               (lambda (tid) (c-kont-tok-decode-piece s.tok tid))
-                                               (lambda (txt) (c-kont-tok-encode-vector s.tok txt))))
-                                           (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                                 (hit-stop? (and (pair? r.stop-seqs)
-                                                                 (find-earliest-stop-index
-                                                                   (decode-token-list s.tok (reverse r.gen-ids))
-                                                                   r.stop-seqs)
-                                                                 #t)))
-                                             (when r.stream?
-                                               (smp-post-emit-token! s r nt))
-                                             (cond
-                                              (hit-stop? 'stop)
-                                              (hit-len? 'length)
-                                              (else (tok-lp (fx+ i 1))))))))))))
+                            (let* ((dec-fn (and s.tok (lambda (tid) (c-kont-tok-decode-piece s.tok tid))))
+                                   (enc-fn (and s.tok (lambda (txt) (c-kont-tok-encode-vector s.tok txt))))
+                                   (st-sym
+                                    (let tok-lp ((i 0 :- :fixnum))
+                                      => :symbol
+                                      (if (fx>= i acc)
+                                        'continue
+                                        (let* ((slot (fx+ base i))
+                                               (nt (s32vector-ref *shared-out-toks* slot)))
+                                          (cond
+                                           ((fx< nt 0)
+                                            (when r.dfa (record-dfa-empty-intersection!))
+                                            'constraint_unsat)
+                                           ((fx= nt eos)
+                                            'stop)
+                                           (else
+                                            (when r.verify-logits?
+                                              (set! r.logits-chain
+                                                    (fnv64-chain r.logits-chain
+                                                                 (u64vector-ref *shared-out-hashes* slot))))
+                                            (set! r.gen-ids (cons nt r.gen-ids))
+                                            (when want-lp?
+                                              (let ((clp (f64vector-ref *shared-out-chosen-lps* slot))
+                                                    (tcnt (s32vector-ref *shared-out-top-cnts* slot)))
+                                                (set! r.logprob-entries
+                                                      (cons (build-logprob-entry-from-arrays
+                                                              s.tok nt clp tcnt
+                                                              *shared-out-top-ids* *shared-out-top-lps*
+                                                              (fx* slot 20))
+                                                            r.logprob-entries))))
+                                            (set! r.last-tok nt)
+                                            (set! r.decode-step (fx+ r.decode-step 1))
+                                            (advance-req-dfa! s r nt)
+                                            ;; Plane B (ADR-0073): O(1) fast-path live `<think>` clause observation.
+                                            (when s.tok
+                                              (ascent-think-observe-live-token! r.id nt dec-fn enc-fn))
+                                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                                  (hit-stop? (and (pair? r.stop-seqs)
+                                                                  (gen-ids-hit-stop-tail?
+                                                                    s.tok r.gen-ids r.stop-seqs))))
+                                              (when r.stream?
+                                                (smp-post-emit-token! s r nt))
+                                              (cond
+                                               (hit-stop? 'stop)
+                                               (hit-len? 'length)
+                                               (else (tok-lp (fx+ i 1))))))))))))
+                              ;; Feed committed deterministic suffix into wait-free seqlock memo-tree.
+                              (when (and (not stochastic?) (fx>= acc 1))
+                                (let-values (((chist chlen) (get-req-history-s32! r)))
+                                  (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
+                                         (mdig (if s.model (fx+ (fx* V 31) (c-kont-model-state-kind s.model)) 1))
+                                         (qmode (if s.deterministic-gemm 1 0)))
+                                    (spec-cascade-record-committed! mdig qmode chist chlen))))
                               ;; Phase K1: cursor-tracked verified-only streaming publish across deterministic waves.
                               (when (and (eq? st-sym 'continue) (not stochastic?))
                                 (maybe-publish-stream-chunk! r))

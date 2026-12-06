@@ -204,10 +204,7 @@
         (advance-req-dfa! s r nt)
         (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
                (hit-stop? (and (pair? r.stop-seqs)
-                               (find-earliest-stop-index
-                                 (decode-token-list s.tok (reverse r.gen-ids))
-                                 r.stop-seqs)
-                               #t))
+                               (gen-ids-hit-stop-tail? s.tok r.gen-ids r.stop-seqs)))
                (piece (and contract
                            (c-kont-tok-decode-piece s.tok nt))))
           (unless (or contract hit-len? hit-stop?)

@@ -25,6 +25,7 @@
         string-suffix?
         parse-stop-sequences
         find-earliest-stop-index
+        gen-ids-hit-stop-tail?
         trim-at-stop-sequences
         hash-bytes-fnv1a
         hash-bytes-fnv1a-salted
@@ -85,29 +86,45 @@
             (fill (cdr xs) (fx+ off n)))))
       (:- (c-kont-utf8-decode-slice buf 0 total) :string))))
 
+(def (%string-match-at? (hay : :string) (i : :fixnum)
+                        (needle : :string) (nl : :fixnum)) => :boolean
+  (let lp ((k 0 :- :fixnum)) => :boolean
+    (cond
+     ((fx>= k nl) #t)
+     ((char=? (string-ref hay (fx+ i k)) (string-ref needle k))
+      (lp (fx+ k 1)))
+     (else #f))))
+
 (def (string-contains? (haystack : :string) (needle : :string))
   => :boolean
   (let ((hl (string-length haystack))
         (nl (string-length needle)))
-    (if (fx> nl hl) #f
-      (let outer ((i 0 :- :fixnum))
-        => :boolean
-        (cond
-         ((fx> (fx+ i nl) hl) #f)
-         ((string=? (substring haystack i (fx+ i nl)) needle) #t)
-         (else (outer (fx+ i 1))))))))
+    (cond
+     ((fx= nl 0) #t)
+     ((fx> nl hl) #f)
+     (else
+      (let ((c0 (string-ref needle 0))
+            (lim (fx- hl nl)))
+        (let outer ((i 0 :- :fixnum)) => :boolean
+          (cond
+           ((fx> i lim) #f)
+           ((and (char=? (string-ref haystack i) c0)
+                 (%string-match-at? haystack i needle nl))
+            #t)
+           (else (outer (fx+ i 1))))))))))
 
 (def (string-prefix? (s : :string) (pre : :string))
   => :boolean
-  (and (fx>= (string-length s) (string-length pre))
-       (string=? (substring s 0 (string-length pre)) pre)))
+  (let ((pl (string-length pre)))
+    (and (fx>= (string-length s) pl)
+         (%string-match-at? s 0 pre pl))))
 
 (def (string-suffix? (s : :string) (suf : :string))
   => :boolean
   (let ((sl (string-length s))
         (fl (string-length suf)))
     (and (fx>= sl fl)
-         (string=? (substring s (fx- sl fl) sl) suf))))
+         (%string-match-at? s (fx- sl fl) suf fl))))
 
 (def (%string-find-index (hay : :string) (needle : :string))
   => :fixnum
@@ -115,12 +132,15 @@
         (nl (string-length needle)))
     (if (or (fx= nl 0) (fx> nl hl))
       -1
-      (let lp ((i 0 :- :fixnum))
-        => :fixnum
-        (cond
-         ((fx> (fx+ i nl) hl) -1)
-         ((string=? (substring hay i (fx+ i nl)) needle) i)
-         (else (lp (fx+ i 1))))))))
+      (let ((c0 (string-ref needle 0))
+            (lim (fx- hl nl)))
+        (let lp ((i 0 :- :fixnum)) => :fixnum
+          (cond
+           ((fx> i lim) -1)
+           ((and (char=? (string-ref hay i) c0)
+                 (%string-match-at? hay i needle nl))
+            i)
+           (else (lp (fx+ i 1)))))))))
 
 (def (parse-stop-sequences obj)
   => :list
@@ -148,6 +168,43 @@
                     (lp (cdr xs)
                         (if (and (fx>= idx 0) (or (fx< b 0) (fx< idx b))) idx b)))))))
     (if (fx>= best 0) best #f)))
+
+;; Exact `O(1)` tail-window stop-sequence check (`REQ-SHDC-3`).
+;; Walks newest-first `gen-ids-rev` in-place (0 `reverse`) decoding ONLY the
+;; minimal trailing byte budget `(max_stop_bytes - 1) + newest_piece_bytes + 3`
+;; (Lean 4 `stop_new_match_lies_in_tail` & `decoded_tail_covers_new_stop`).
+(def (gen-ids-hit-stop-tail? (tok : :foreign) (gen-ids-rev : :list) (stops : :list))
+  => :boolean
+  (if (or (null? stops) (null? gen-ids-rev))
+    #f
+    (let ((max-stop-b
+           (let mlp ((xs stops :- :list) (mx 0 :- :fixnum)) => :fixnum
+             (if (null? xs) mx
+               (let ((sb (fx* (string-length (:- (car xs) :string)) 4)))
+                 (mlp (cdr xs) (if (fx> sb mx) sb mx)))))))
+      (if (fx<= max-stop-b 0)
+        #f
+        (let* ((u0 (:- (c-kont-tok-decode-piece-u8 tok (:- (car gen-ids-rev) :fixnum)) :u8vector))
+               (n0 (u8vector-length u0))
+               (need-b (fx+ (fx- max-stop-b 1) n0 3)))
+          (let walk ((xs (cdr gen-ids-rev) :- :list)
+                     (chunks (list u0) :- :list)
+                     (total n0 :- :fixnum)) => :boolean
+            (if (or (null? xs) (fx>= total need-b))
+              (let ((buf (make-u8vector total 0)))
+                (let fill ((cs chunks :- :list) (off 0 :- :fixnum))
+                  (when (pair? cs)
+                    (let* ((c (:- (car cs) :u8vector))
+                           (cn (u8vector-length c)))
+                      (when (fx> cn 0) (subu8vector-move! c 0 cn buf off))
+                      (fill (cdr cs) (fx+ off cn)))))
+                (and (find-earliest-stop-index
+                       (:- (c-kont-utf8-decode-slice buf 0 total) :string)
+                       stops)
+                     #t))
+              (let* ((uk (:- (c-kont-tok-decode-piece-u8 tok (:- (car xs) :fixnum)) :u8vector))
+                     (nk (u8vector-length uk)))
+                (walk (cdr xs) (cons uk chunks) (fx+ total nk))))))))))
 
 (def (trim-at-stop-sequences (text : :string) (stops : :list))
   => :string

@@ -13,6 +13,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_spec_ngram_neon.h"
 #include "kont_abi_spec_frontier.h"
 #include "kont_spec_policy.h"
 #include "looped_depth.h"
@@ -348,22 +349,8 @@ int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
     if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
     uint32_t max_n = (hist_len > sp.max_ngram + 1u) ? sp.max_ngram : (hist_len - 2u);
     if (max_n < min_ngram) return 0;
-    for (uint32_t n = max_n; n >= min_ngram; --n) {
-        const int32_t *pat = history + (hist_len - n);
-        uint32_t limit = hist_len - n;
-        for (int64_t pos = (int64_t)limit - 1; pos >= 0; --pos) {
-            if (history[pos] != pat[0] || history[pos + (int64_t)(n - 1u)] != pat[n - 1u]) continue;
-            if (memcmp(history + pos, pat, (size_t)n * sizeof(int32_t)) == 0) {
-                uint32_t start = (uint32_t)pos + n;
-                uint32_t avail = hist_len - start;
-                if (avail == 0u) continue;
-                uint32_t take = (avail < max_w) ? avail : max_w;
-                memcpy(out_drafts, history + start, (size_t)take * sizeof(int32_t));
-                return (int32_t)take;
-            }
-        }
-    }
-    return 0;
+    return kont_spec_propose_ngram_single_pass(history, hist_len, max_w,
+                                               min_ngram, max_n, out_drafts);
 }
 
 int32_t kont_spec_propose_tree_branches(const int32_t *history, uint32_t hist_len,
