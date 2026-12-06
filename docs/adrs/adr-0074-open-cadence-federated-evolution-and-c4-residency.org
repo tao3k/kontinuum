@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 111/111 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 114/114 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
@@ -283,7 +283,7 @@ orthogonal formal engines:
      17. =pressure_adaptive_stratum_threshold_monotone_and_pinned_invariant=
      18. =multi_target_waterfill_conserves_sum_floors_and_non_cannibalization=
      19. =phase54_century_closed_loop_strata_and_multi_target_waterfill=
-   - [[file:../proofs/lean/AdaptiveStrataVptAndWeightedWaterfill.lean][AdaptiveStrataVptAndWeightedWaterfill.lean]] (=9/9= Theorems, =-DwarningAsError=true=, total =111/111=):
+   - [[file:../proofs/lean/AdaptiveStrataVptAndWeightedWaterfill.lean][AdaptiveStrataVptAndWeightedWaterfill.lean]] (=12/12= Theorems, =-DwarningAsError=true=, total =114/114=):
      1. =weighted_apportionment_exact_sum_and_proportional_bounds=
      2. =vpt_pressure_migration_never_demotes_pinned_and_skips_noop=
      3. =phase55_end_to_end_vpt_pressure_and_weighted_waterfill_safety=
@@ -293,6 +293,9 @@ orthogonal formal engines:
      7. =vpt_demotion_precision_recovery_rule_conserves_sum_and_floors=
      8. =pressure_modulated_het_gpu_scale_monotone_and_bounded=
      9. =phase57_bidirectional_precision_and_i8mm_spillover_master_safety=
+     10. =het_spillover_signal_bitpack_lossless_bijection=
+     11. =concurrent_rule8_and_rule9_composite_waterfill_conserves_sum_and_floors=
+     12. =phase58_last_mile_lockfree_spillover_and_dual_rule_master_safety=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] + modular [[file:../sysml/clause/regime-markov-evolution.sysml][dev/sysml/clause/regime-markov-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -519,7 +522,7 @@ orthogonal formal engines:
     =make-emmu-expert-vm-budget-actuator= pinned-backbone preservation & CRIT
     pressure collapse, JSON v4 persistence, and Prometheus telemetry).
   - [[file:../t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss][t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss]]
-    (Phase 53–57 live C11 =kont_emmu_vm_set_budget= hot budget resize + inward
+    (Phase 53–58 live C11 =kont_emmu_vm_set_budget= hot budget resize + inward
     page-aligned =MADV_DONTNEED= reclamation + pinned-backbone preservation +
     in-flight GPU QSBR race guard, full 6/6 production
     =cadence-evolution-bootstrap.ss= automatic EMMU Expert-VM sensor/actuator
@@ -532,11 +535,11 @@ orthogonal formal engines:
     bank-flip demotion/promotion orchestration with asymmetric promotion
     hysteresis deadband, bounded =O(1)= per-expert anti-ping-pong cooldown,
     instant zero-latency WARN demotion, bidirectional VPT compact-demotion
-    precision-recovery Rule #9 (80/20 ='((emmu-vm . 8) (lookahead-ring . 2))=)
-    coupled into =cadence-evolution-bootstrap.ss=, multi-stage summation
-    =kontinuum_vpt_pressure_*= Prometheus exposition, and cross-ADR ADR-0091
-    pressure-aware ARM64 I8MM CPU-GPU heterogeneous spillover
-    =compile-heterogeneous-split-plan/pressure=).
+    precision-recovery Rule #9 (80/20) + concurrent Rule #8+#9 storm
+    conservation, multi-stage summation =kontinuum_vpt_pressure_*= Prometheus
+    exposition, and last-mile lock-free SRFI-230 atomic spillover coupling from
+    =cadence-evolution-bootstrap.ss= directly into live
+    =server/spec-batch.ss= =spec-batch-compile-heterogeneous-split-plan=).
 
 ** Decision & Requirements (Org-SDD Binding)
 

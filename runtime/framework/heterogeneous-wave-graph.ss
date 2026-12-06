@@ -16,7 +16,8 @@
 ;;;     ARM64 I8MM (`SMMLA`) / `SDOT` `Q4_K_M` super-block & fused GLU microkernels.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/framework/substrate-bridge
         :tao3k/kontinuum/runtime/framework/dynamic-pipeline
         :tao3k/kontinuum/runtime/framework/wave-plan-compiler)
@@ -52,6 +53,14 @@
         compile-heterogeneous-split-plan
         compute-pressure-gpu-scale-bps
         compile-heterogeneous-split-plan/pressure
+        compute-vpt-demote-pressure-bps
+        pack-het-spillover-signal
+        unpack-het-spillover-pressure
+        unpack-het-spillover-vpt-bps
+        publish-het-spillover-signal!
+        reset-het-spillover-signal!
+        current-het-spillover-signal
+        compile-heterogeneous-split-plan/live
         heterogeneous-throughput-ema
         make-heterogeneous-throughput-ema
         heterogeneous-throughput-ema?
@@ -293,6 +302,65 @@
                       gpu-gops
                       (fl* gpu-gops (fl/ (exact->inexact scale-bps) 10000.0)))))
     (compile-heterogeneous-split-plan total-rows eff-gpu cpu-gops align)))
+
+;; Pure-integer normalized VPT demotion pressure signal in `[0, 10000]` bps
+;; (`AdaptiveStrataVptAndWeightedWaterfill.lean` Thm #112): exact `0` when
+;; `demotes <= 0`, strictly bounded and monotone in `demotes`.
+(def (compute-vpt-demote-pressure-bps (demotes : :fixnum)
+                                      (promotes : :fixnum)
+                                      (runs : :fixnum)) => :fixnum
+  (if (fx<= demotes 0)
+    0
+    (let ((denom (fx+ demotes (fx+ (fxmax 0 promotes) (fxmax 1 runs)))))
+      (fxmin 10000 (fxquotient (fx* demotes 10000) denom)))))
+
+;; Lock-free, zero-allocation SRFI-230 atomic fixnum spillover signal (`Thm #112`):
+;; Low 4 bits = clamped `host-pressure` (`0..15`), bits 4..17 = clamped `vpt-demote-bps` (`0..10000`).
+;; Word `0` encodes the healthy fast-path identity (`host-pressure = 0, vpt-demote-bps = 0`).
+(def *live-het-spillover-word* (make-atomic-fxbox 0))
+
+(def (pack-het-spillover-signal (host-pressure : :fixnum)
+                                (vpt-demote-bps : :fixnum := 0)) => :fixnum
+  (let ((p (fxmin 15 (fxmax 0 host-pressure)))
+        (v (fxmin 10000 (fxmax 0 vpt-demote-bps))))
+    (fxior (fxarithmetic-shift-left v 4) p)))
+
+(def (unpack-het-spillover-pressure (word : :fixnum)) => :fixnum
+  (fxand word 15))
+
+(def (unpack-het-spillover-vpt-bps (word : :fixnum)) => :fixnum
+  (fxmin 10000 (fxarithmetic-shift-right (fxmax 0 word) 4)))
+
+(def (publish-het-spillover-signal! (host-pressure : :fixnum)
+                                    (vpt-demote-bps : :fixnum := 0)) => :fixnum
+  (let ((w (pack-het-spillover-signal host-pressure vpt-demote-bps)))
+    (atomic-fxbox-set! *live-het-spillover-word* w (memory-order release))
+    w))
+
+(def (reset-het-spillover-signal!) => :void
+  (atomic-fxbox-set! *live-het-spillover-word* 0 (memory-order release))
+  (void))
+
+(def (current-het-spillover-signal) => :fixnum
+  (atomic-fxbox-ref *live-het-spillover-word* (memory-order acquire)))
+
+;; Live zero-lock hot-path heterogeneous split compiler wired into `server/spec-batch.ss`:
+;; Single atomic acquire load; when word == 0 (healthy), takes exact zero-overhead baseline path.
+(def (compile-heterogeneous-split-plan/live (total-rows : :fixnum)
+                                            (gpu-gops : :flonum)
+                                            (cpu-gops : :flonum)
+                                            (align : :fixnum := 8)
+                                            (warn-derate-bps : :fixnum := 2500)
+                                            (crit-derate-bps : :fixnum := 5000)
+                                            (max-derate-bps : :fixnum := 7500)) => heterogeneous-split-plan
+  (let ((w (current-het-spillover-signal)))
+    (if (fx= w 0)
+      (compile-heterogeneous-split-plan total-rows gpu-gops cpu-gops align)
+      (compile-heterogeneous-split-plan/pressure
+        total-rows gpu-gops cpu-gops
+        (unpack-het-spillover-pressure w)
+        (unpack-het-spillover-vpt-bps w)
+        align warn-derate-bps crit-derate-bps max-derate-bps))))
 
 ;; Overlap heterogeneous GPU closure [gpu-lo, gpu-hi) and True-SMP CPU closure [cpu-lo, cpu-hi)
 ;; concurrently via Gambit SMP threads, joining both before returning total processed rows.

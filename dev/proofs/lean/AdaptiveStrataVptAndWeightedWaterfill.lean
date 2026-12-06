@@ -469,4 +469,110 @@ theorem phase57_bidirectional_precision_and_i8mm_spillover_master_safety
   exact ⟨hR9.2.1 hDemPos hPrecLoss, hR9.2.2.1, hR9.2.2.2.1,
          hSp.1, hSp.2.2.2.1, hSp.2.2.2.2.1, hDem, hPin⟩
 
+/-! ## Section 5: Lock-Free Atomic Spillover Signal & Concurrent Rule #8+#9 Composition (Phase 58) -/
+
+/-- Pure arithmetic model of `pack-het-spillover-signal` / `unpack-het-spillover-*`
+    in `runtime/framework/heterogeneous-wave-graph.ss` (`v * 16 + p`, low 4 bits = pressure). -/
+def packHetSpillover (hostPressure vptDemoteBps : Nat) : Nat :=
+  let p := clampU hostPressure 15
+  let v := clampU vptDemoteBps 10000
+  v * 16 + p
+
+def unpackHetPressure (word : Nat) : Nat := word % 16
+
+def unpackHetVptBps (word : Nat) : Nat := clampU (word / 16) 10000
+
+/-- Pure-integer model of `compute-vpt-demote-pressure-bps`. -/
+def vptDemotePressureBps (demotes promotes runs : Nat) : Nat :=
+  if demotes = 0 then 0
+  else
+    let r := if runs ≥ 1 then runs else 1
+    clampU ((demotes * 10000) / (demotes + promotes + r)) 10000
+
+/-- Theorem 10 (#112 — Lossless Lock-Free Atomic Spillover Bit-Packing Bijection & Signal Bounds):
+    1. Healthy identity: `packHetSpillover 0 0 = 0` (zero-overhead fast path in `spec-batch.ss`).
+    2. Lossless round-trip for ALL `hostPressure ≤ 15` and `vptDemoteBps ≤ 10000`.
+    3. `vptDemotePressureBps` is strictly `0` when `demotes = 0` and always bounded by `10000`. -/
+theorem het_spillover_signal_bitpack_lossless_bijection
+    (hostPressure vptDemoteBps demotes promotes runs : Nat)
+    (hP : hostPressure ≤ 15) (hV : vptDemoteBps ≤ 10000) :
+    packHetSpillover 0 0 = 0 ∧
+    unpackHetPressure (packHetSpillover hostPressure vptDemoteBps) = hostPressure ∧
+    unpackHetVptBps (packHetSpillover hostPressure vptDemoteBps) = vptDemoteBps ∧
+    vptDemotePressureBps 0 promotes runs = 0 ∧
+    vptDemotePressureBps demotes promotes runs ≤ 10000 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rfl
+  · unfold unpackHetPressure packHetSpillover clampU
+    dsimp only
+    simp only [hP, hV, ite_true]
+    omega
+  · unfold unpackHetVptBps packHetSpillover clampU
+    dsimp only
+    simp only [hP, hV, ite_true]
+    have hDiv : (vptDemoteBps * 16 + hostPressure) / 16 = vptDemoteBps := by omega
+    rw [hDiv]
+    simp only [hV, ite_true]
+  · rfl
+  · unfold vptDemotePressureBps
+    split
+    · omega
+    · exact clampU_le _ 10000
+
+/-- Theorem 11 (#113 — Concurrent Rule #8 (70/30) + Rule #9 (80/20) Dual-Storm Conservation):
+    When BOTH EMMU eviction thrash (Rule #8) AND VPT compact-Q2 demotion (Rule #9) fire
+    concurrently in the same evolution wave, composing their weighted waterfills sequentially
+    strictly conserves total lane mass, preserves `minFloor` on the donor, and never decreases
+    either co-targeted lane (`emmu-vm` or `lookahead-ring`). -/
+theorem concurrent_rule8_and_rule9_composite_waterfill_conserves_sum_and_floors
+    (donor emmu lookahead delta8 delta9 minFloor : Nat)
+    (hFloor : minFloor ≤ donor) :
+    let mid := weightedDualWaterfill donor emmu lookahead delta8 7 3 minFloor
+    let fin := weightedDualWaterfill mid.1 mid.2.1 mid.2.2 delta9 8 2 minFloor
+    fin.1 + fin.2.1 + fin.2.2 = donor + emmu + lookahead ∧
+    minFloor ≤ fin.1 ∧
+    emmu ≤ fin.2.1 ∧
+    lookahead ≤ fin.2.2 := by
+  have h1 := weighted_apportionment_exact_sum_and_proportional_bounds
+    donor emmu lookahead delta8 7 3 minFloor (by omega) hFloor
+  have h2 := weighted_apportionment_exact_sum_and_proportional_bounds
+    (weightedDualWaterfill donor emmu lookahead delta8 7 3 minFloor).1
+    (weightedDualWaterfill donor emmu lookahead delta8 7 3 minFloor).2.1
+    (weightedDualWaterfill donor emmu lookahead delta8 7 3 minFloor).2.2
+    delta9 8 2 minFloor (by omega) h1.2.2.2.1
+  dsimp only
+  refine ⟨?_, h2.2.2.2.1, Nat.le_trans h1.2.2.2.2.1 h2.2.2.2.2.1,
+          Nat.le_trans h1.2.2.2.2.2 h2.2.2.2.2.2⟩
+  omega
+
+/-- Theorem 12 (#114 — Phase 58 Master Last-Mile Lock-Free Spillover & Dual-Storm Safety):
+    Unites lossless SRFI-230 atomic fixnum spillover bit-packing (Thm #112), concurrent
+    Rule #8+#9 storm mass/floor conservation (Thm #113), monotone ARM64 I8MM CPU spillover
+    (Thm #110), and unconditional pinned-hot invariance under CRIT pressure. -/
+theorem phase58_last_mile_lockfree_spillover_and_dual_rule_master_safety
+    (donor emmu lookahead delta8 delta9 minFloor baseBps hr promoHyst cooldownRuns
+     hitDemote hostP vptBps warnDer critDer maxDer : Nat)
+    (hFloor : minFloor ≤ donor) (hP : hostP ≤ 15) (hV : vptBps ≤ 10000) :
+    let w   := packHetSpillover hostP vptBps
+    let mid := weightedDualWaterfill donor emmu lookahead delta8 7 3 minFloor
+    let fin := weightedDualWaterfill mid.1 mid.2.1 mid.2.2 delta9 8 2 minFloor
+    packHetSpillover 0 0 = 0 ∧
+    unpackHetPressure w = hostP ∧
+    unpackHetVptBps w = vptBps ∧
+    fin.1 + fin.2.1 + fin.2.2 = donor + emmu + lookahead ∧
+    minFloor ≤ fin.1 ∧
+    pressureGpuScaleBps 2 (unpackHetVptBps w) warnDer critDer maxDer ≤
+      pressureGpuScaleBps 0 (unpackHetVptBps w) warnDer critDer maxDer ∧
+    vptMigrationDecisionHyst hitDemote baseBps 2 hr 0 promoHyst 0 cooldownRuns true = (false, 0) := by
+  have hB := het_spillover_signal_bitpack_lossless_bijection hostP vptBps 0 0 1 hP hV
+  have hC := concurrent_rule8_and_rule9_composite_waterfill_conserves_sum_and_floors
+    donor emmu lookahead delta8 delta9 minFloor hFloor
+  have hS := pressure_modulated_het_gpu_scale_monotone_and_bounded
+    hostP (unpackHetVptBps (packHetSpillover hostP vptBps))
+    (unpackHetVptBps (packHetSpillover hostP vptBps)) warnDer critDer maxDer (Nat.le_refl _)
+  have hPin := (vpt_per_expert_cooldown_bounds_oscillation_frequency_and_preserves_pinned
+    hitDemote baseBps 2 hr promoHyst 0 cooldownRuns).2.2.2
+  exact ⟨hB.1, hB.2.1, hB.2.2.1, hC.1, hC.2.1,
+         Nat.le_trans hS.2.2.2.1 hS.2.2.2.2.1, hPin⟩
+
 end Kontinuum.Adr0074.AdaptiveStrataVptAndWeightedWaterfill

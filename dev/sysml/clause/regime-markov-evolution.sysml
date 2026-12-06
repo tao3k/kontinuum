@@ -489,6 +489,41 @@ package RegimeMarkovEvolution {
         (emmuGain + laGain == delta) and sumVptMigs >= 2 and gpuRowsCrit <= gpuRowsNormal
     }
 
+    // Lock-free atomic spillover signal lossless bit-packing & zero healthy fast-path (Phase 58 Thm #112).
+    calc def HetSpilloverBitpackSafe {
+        in hostP : Integer;
+        in vptBps : Integer;
+        in packedWord : Integer;
+        in unpackedP : Integer;
+        in unpackedV : Integer;
+        return : Boolean;
+        hostP >= 0 and hostP <= 15 and vptBps >= 0 and vptBps <= 10000 and
+        packedWord == (vptBps * 16 + hostP) and unpackedP == hostP and unpackedV == vptBps
+    }
+
+    // Concurrent Rule #8 (70/30) + Rule #9 (80/20) dual-storm composite waterfill conservation (Phase 58 Thm #113).
+    calc def DualRuleStormWaterfillSafe {
+        in sumBefore : Integer;
+        in sumAfter : Integer;
+        in donorAfter : Integer;
+        in minFloor : Integer;
+        in emmuBefore : Integer;
+        in emmuAfter : Integer;
+        return : Boolean;
+        sumBefore == sumAfter and donorAfter >= minFloor and emmuAfter >= emmuBefore
+    }
+
+    // Phase 58 last-mile lock-free spec-batch spillover + dual-storm master audit (Thm #114).
+    calc def Phase58LastMileSpilloverMasterSafe {
+        in healthyWord : Integer;
+        in warnWord : Integer;
+        in gpuRowsHealthy : Integer;
+        in gpuRowsWarn : Integer;
+        in dualRuleSum : Integer;
+        return : Boolean;
+        healthyWord == 0 and warnWord > 0 and gpuRowsWarn < gpuRowsHealthy and dualRuleSum == 100
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -605,6 +640,13 @@ package RegimeMarkovEvolution {
         // 70. Pressure-aware heterogeneous ARM64 I8MM spillover monotonicity (Thm 8 / #110)
         PressureAwareHetSpilloverSafe(10000, 7500, 5000, 2500) and
         // 71. Phase 57 master cross-ADR precision-recovery + multi-stage VPT + I8MM spillover (Thm 9 / #111)
-        Phase57PrecisionAndI8mmSpilloverSafe(8, 2, 10, 5, 192, 144)
+        Phase57PrecisionAndI8mmSpilloverSafe(8, 2, 10, 5, 192, 144) and
+        // 72. Lock-free atomic spillover signal bit-packing lossless bijection (Thm 10 / #112)
+        HetSpilloverBitpackSafe(0, 0, 0, 0, 0) and
+        HetSpilloverBitpackSafe(1, 2500, 40001, 1, 2500) and
+        // 73. Concurrent Rule #8 + Rule #9 dual-storm composite waterfill conservation (Thm 11 / #113)
+        DualRuleStormWaterfillSafe(100, 100, 5, 5, 15, 30) and
+        // 74. Phase 58 last-mile lock-free spec-batch spillover + dual-storm master audit (Thm 12 / #114)
+        Phase58LastMileSpilloverMasterSafe(0, 40001, 192, 144, 100)
     }
 }

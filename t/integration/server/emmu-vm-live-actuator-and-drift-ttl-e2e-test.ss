@@ -32,6 +32,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/spec-batch
         :tao3k/kontinuum/server/cadence-evolution-bootstrap)
 
 (export emmu-vm-live-actuator-and-drift-ttl-e2e-test)
@@ -600,4 +601,100 @@
                    (heterogeneous-split-plan-gpu-row-hi p2)) => #t)
         ;; Fail-safe: when CPU I8MM is unavailable (`cpu-gops == 0.0`), GPU keeps 100% of rows!
         (check (heterogeneous-split-plan-gpu-row-hi pfs) => 256)
-        (check (heterogeneous-split-plan-cpu-row-lo pfs) => 256)))))
+        (check (heterogeneous-split-plan-cpu-row-lo pfs) => 256)))
+
+    (test-case "9. Phase 58: last-mile lock-free spec-batch spillover & concurrent Rule #8 + Rule #9 storm conservation"
+      ;; (a) Lossless SRFI-230 atomic bit-pack round-trip & normalized VPT pressure bps
+      (check (pack-het-spillover-signal 0 0) => 0)
+      (let ((w (pack-het-spillover-signal 1 2500)))
+        (check (unpack-het-spillover-pressure w) => 1)
+        (check (unpack-het-spillover-vpt-bps w) => 2500))
+      (check (compute-vpt-demote-pressure-bps 0 0 1) => 0)
+      (check (> (compute-vpt-demote-pressure-bps 2 0 2) 0) => #t)
+      (check (<= (compute-vpt-demote-pressure-bps 100 0 1) 10000) => #t)
+      ;; (b) Live last-mile loop: `cadence-evolution-bootstrap` -> atomic spillover -> `spec-batch`
+      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+             (slot-bytes (* 4 ps))
+             (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
+             (shard-path (path-expand (string-append "kont-p58-lastmile-" (number->string (getpid)) ".bin")
+                                      tmp-dir))
+             (vm         #f)
+             (pressure-b (box 0))
+             (exp1-sid-b (box +stratum-native-zero-copy+))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
+                                   vpt-publish-bank-fn: (lambda (_h _cmd _ep) 1))
+                               ActuatorPortProto.))
+             (vpt-stage  (make-pressure-adaptive-vpt-migration-stage
+                           mesh port
+                           (lambda ()
+                             (list (list 0 1 2200 #f 'pte-w (unbox exp1-sid-b)
+                                         (lambda (nsid) (set-box! exp1-sid-b nsid))))))))
+        (let-values (((st arena eng bctx radix m) (%make-live-test-state "p58-lm" 16 4096)))
+          (unwind-protect
+            (begin
+              (reset-het-spillover-signal!)
+              (%write-temp-shard! shard-path (* 6 slot-bytes))
+              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 8
+                              actuator-every: 1
+                              reserve-bytes: (* 2 slot-bytes)
+                              usable-bytes-fn: (lambda () (* 40 slot-bytes))
+                              floor-bytes-fn: (lambda () (* 2 slot-bytes))
+                              probe-fn: (lambda () (values (* 36 slot-bytes) (unbox pressure-b)))
+                              emmu-vm: vm
+                              emmu-min-budget-bytes: 0
+                              emmu-max-budget-bytes: (* 5 slot-bytes)
+                              vpt-migration-stage: vpt-stage)))
+                ;; Healthy wave (p=0): spillover word == 0, `spec-batch` keeps nominal 192/256 GPU rows!
+                (.call orch .observe-wave! 4 8000)
+                (check (current-het-spillover-signal) => 0)
+                (let ((pl0 (spec-batch-compile-heterogeneous-split-plan 256 1200.0 400.0 8)))
+                  (check (heterogeneous-split-plan-gpu-row-hi pl0) => 192))
+                ;; WARN pressure (p=1): bootstrap publishes live atomic spillover -> `spec-batch`
+                ;; automatically and lock-free shifts FFN rows onto ARM64 I8MM CPU!
+                (set-box! pressure-b 1)
+                (.call orch .observe-wave! 4 8000)
+                (check (> (current-het-spillover-signal) 0) => #t)
+                (let ((pl1 (spec-batch-compile-heterogeneous-split-plan 256 1200.0 400.0 8)))
+                  (check (< (heterogeneous-split-plan-gpu-row-hi pl1) 192) => #t)
+                  (check (= (modulo (heterogeneous-split-plan-gpu-row-hi pl1) 8) 0) => #t)
+                  (check (heterogeneous-split-plan-cpu-row-hi pl1) => 256))
+                ;; Clean teardown resets spillover signal back to 0 -> nominal 192 restored!
+                (reset-het-spillover-signal!)
+                (check (heterogeneous-split-plan-gpu-row-hi
+                         (spec-batch-compile-heterogeneous-split-plan 256 1200.0 400.0 8))
+                       => 192)))
+            (reset-het-spillover-signal!)
+            (when vm (c-kont-emmu-vm-free vm))
+            (%destroy-live-test-state! arena eng bctx radix m)
+            (when (file-exists? shard-path) (delete-file shard-path)))))
+      ;; (c) Concurrent Rule #8 (EMMU eviction thrash) + Rule #9 (VPT compact demotion) storm
+      ;;     must strictly conserve sum == 100 and preserve `min-floor == 5` on every lane!
+      (let* ((mut   (make-default-tri-subsystem-mutator))
+             (win   (make-overclock-telemetry-window 120 0 0 0 0 0 65536 0 #t))
+             (lw6   '((amx-pretrans . 25) (spec-tree . 15) (cow-prefix . 15)
+                      (lookahead-ring . 15) (kv-paged . 15) (emmu-vm . 15)))
+             (storm (hash ("emmu_vm_evictions" 20)
+                          ("emmu_vm_prefetch_hits" 2)
+                          ("vpt_demotions_to_compact" 3)
+                          ("vpt_hysteresis_blocks" 1)
+                          ("vpt_promotions_to_hot" 0)))
+             (cands '()))
+        (.call mut .propose (%make-strat 'p58-storm lw6) win 4096 1 storm
+               (lambda (nm lw _cd _res _pt _ha) (set! cands (cons (cons nm lw) cands))))
+        ;; Must emit BOTH individual rules AND their composite candidate (3 total), ALL conserving 100 & >= 5!
+        (check (>= (length cands) 3) => #t)
+        (for-each
+          (lambda (c)
+            (let ((nlw (cdr c)))
+              (check (apply + (map cdr nlw)) => 100)
+              (check (andmap (lambda (e) (>= (cdr e) 5)) nlw) => #t)
+              (check (> (cdr (assq 'emmu-vm nlw)) 15) => #t)))
+          cands)))))

@@ -56,7 +56,7 @@
                                                   (gpu-gops : :flonum)
                                                   (cpu-gops : :flonum)
                                                   (align : :fixnum := 8)) => heterogeneous-split-plan
-  (compile-heterogeneous-split-plan total-rows gpu-gops cpu-gops align))
+  (compile-heterogeneous-split-plan/live total-rows gpu-gops cpu-gops align))
 
 (def (spec-batch-compile-mixed-quant-ffn-block-plan (act-sym : :symbol)
                                                     (batch-tokens : :fixnum)

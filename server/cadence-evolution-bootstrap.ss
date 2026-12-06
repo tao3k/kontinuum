@@ -31,6 +31,7 @@
         :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
+        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/hw-calibration
@@ -275,8 +276,18 @@
                            (when (procedure? on-emmu-budget-update!)
                              (on-emmu-budget-update! budget pressure))))
            (eff-stratum-cb (lambda ((abps : :integer) (pressure : :fixnum))
-                             (when vpt-migration-stage
-                               (.call vpt-migration-stage .update-pressure! abps pressure))
+                             (let ((vpt-bps 0))
+                               (when vpt-migration-stage
+                                 (.call vpt-migration-stage .update-pressure! abps pressure)
+                                 (let ((vs (with-catch (lambda (_) #f)
+                                             (lambda () (.call vpt-migration-stage .snapshot)))))
+                                   (when (hash-table? vs)
+                                     (set! vpt-bps
+                                       (compute-vpt-demote-pressure-bps
+                                         (:- (or (hash-get vs "demotions_to_compact_total") 0) :fixnum)
+                                         (:- (or (hash-get vs "promotions_to_hot_total") 0) :fixnum)
+                                         (:- (or (hash-get vs "runs_total") 0) :fixnum))))))
+                               (publish-het-spillover-signal! pressure vpt-bps))
                              (when (procedure? on-stratum-threshold-update!)
                                (on-stratum-threshold-update! abps pressure))))
            (emmu-act     (and emmu-vm
@@ -393,5 +404,6 @@
 ;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
 (def (shutdown-live-server-cadence-evolution!) => :void
   (set-box! *live-server-evo-ctrl* #f)
+  (reset-het-spillover-signal!)
   (shutdown-live-cadence-orchestrator!)
   (void))
