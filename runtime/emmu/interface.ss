@@ -31,4 +31,5 @@
               fp16-kv
               int8-i8mm-kv
               mixed-kv-tier
-              async-overlap))
+              async-overlap
+              merkle-hybrid))

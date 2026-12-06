@@ -18,7 +18,7 @@
  * spawning, zero policy logic.
  */
 
-#include "kont_simd_emmu_tier_migrate.h"
+#include "kont_simd_emmu_merkle_prefix.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -479,4 +479,18 @@ int32_t kont_substrate_emmu_migrate_block_tier(
         k_slab_q4, k_scales_q4, v_slab_q4, v_scales_q4,
         kv_head, blk, n_kv_heads, n_blocks, blk_tokens, head_dim,
         wave_domain, n_sink, n_local, target_tier);
+}
+
+/* ADR-0105: Stateless Chained Merkle Prefix Seal & Longest-Common-Prefix Computation */
+int32_t kont_substrate_emmu_merkle_seal_wave(
+    const uint32_t *tok_ids,
+    const uint32_t *branch_domains,
+    uint32_t B,
+    uint32_t n_blocks,
+    uint32_t blk_tokens,
+    uint32_t layer_kind,
+    uint64_t *out_hashes,
+    uint32_t *out_lcp) {
+    return kont_emmu_merkle_seal_wave_blocks(
+        tok_ids, branch_domains, B, n_blocks, blk_tokens, layer_kind, out_hashes, out_lcp);
 }

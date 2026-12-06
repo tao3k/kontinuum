@@ -45,6 +45,7 @@
         +cap-emmu-int8-i8mm-kv+
         +cap-emmu-mixed-kv-1024x+
         +cap-emmu-tier-migrate-overlap+
+        +cap-emmu-merkle-hybrid+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
@@ -64,6 +65,7 @@
         substrate-has-emmu-int8-i8mm-kv?
         substrate-has-emmu-mixed-kv-1024x?
         substrate-has-emmu-tier-migrate-overlap?
+        substrate-has-emmu-merkle-hybrid?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -118,6 +120,7 @@
 (def +cap-emmu-int8-i8mm-kv+       (arithmetic-shift 1 26))
 (def +cap-emmu-mixed-kv-1024x+     (arithmetic-shift 1 27))
 (def +cap-emmu-tier-migrate-overlap+ (arithmetic-shift 1 28))
+(def +cap-emmu-merkle-hybrid+        (arithmetic-shift 1 29))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -284,6 +287,9 @@
 
 (def (substrate-has-emmu-tier-migrate-overlap?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-tier-migrate-overlap+))
+
+(def (substrate-has-emmu-merkle-hybrid?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-emmu-merkle-hybrid+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))

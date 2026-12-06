@@ -455,6 +455,23 @@
          ___CAST(uint8_t*, ___BODY_AS(v4_u8, ___tU8VECTOR)),
          ___CAST(float*, ___BODY_AS(v4s_f32, ___tF32VECTOR)),
          kvh, blk, nkv, nb, bt, hd, wdom, nsink, nloc, tgt);
+     }
+     extern int32_t kont_substrate_emmu_merkle_seal_wave(const uint32_t *tok_ids, const uint32_t *branch_domains, uint32_t B, uint32_t n_blocks, uint32_t blk_tokens, uint32_t layer_kind, uint64_t *out_hashes, uint32_t *out_lcp);
+     static int32_t kont_substrate_emmu_merkle_seal_wave_shim(___SCMOBJ toks_u32, ___SCMOBJ doms_u32, uint32_t B, uint32_t nb, uint32_t bt, uint32_t lkind, ___SCMOBJ hashes_u64, ___SCMOBJ lcp_out_u32) {
+       if (toks_u32 == ___FAL || doms_u32 == ___FAL || hashes_u64 == ___FAL) return 0;
+       size_t h_need = (size_t)B * (size_t)nb;
+       if ((size_t)___U32VECTORSIZE(doms_u32) < (size_t)B || (size_t)___U64VECTORSIZE(hashes_u64) < h_need) return 0;
+       if ((size_t)___U32VECTORSIZE(toks_u32) < h_need * (size_t)bt) return 0;
+       uint32_t *lcp_p = NULL;
+       if (lcp_out_u32 != ___FAL) {
+         if ((size_t)___U32VECTORSIZE(lcp_out_u32) < 1u) return 0;
+         lcp_p = ___CAST(uint32_t*, ___BODY_AS(lcp_out_u32, ___tU32VECTOR));
+       }
+       return kont_substrate_emmu_merkle_seal_wave(
+         ___CAST(const uint32_t*, ___BODY_AS(toks_u32, ___tU32VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(doms_u32, ___tU32VECTOR)),
+         B, nb, bt, lkind,
+         ___CAST(uint64_t*, ___BODY_AS(hashes_u64, ___tU64VECTOR)), lcp_p);
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -547,6 +564,9 @@
     (c-kont-substrate-emmu-migrate-block-tier
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
       int32 "kont_substrate_emmu_migrate_block_tier_shim")
+    (c-kont-substrate-emmu-merkle-seal-wave
+      (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_merkle_seal_wave_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

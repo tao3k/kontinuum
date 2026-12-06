@@ -34,7 +34,7 @@
     (evolution)
     (substrate-bridge)
     (wave-pipeline)
-    (emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv +mixed-kv-tier +async-overlap)
+    (emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv +mixed-kv-tier +async-overlap +merkle-hybrid)
     (wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
