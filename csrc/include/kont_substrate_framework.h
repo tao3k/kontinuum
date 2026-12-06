@@ -67,6 +67,7 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC (1u << 23)
 #define KONT_SUBSTRATE_CAP_EMMU_FUSED_PIPELINE  (1u << 24)
 #define KONT_SUBSTRATE_CAP_EMMU_FP16_KV_2D      (1u << 25)
+#define KONT_SUBSTRATE_CAP_EMMU_INT8_I8MM_KV    (1u << 26)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {

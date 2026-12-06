@@ -28,4 +28,5 @@
   features: '(super32
               strat-gdn
               pipeline
-              fp16-kv))
+              fp16-kv
+              int8-i8mm-kv))

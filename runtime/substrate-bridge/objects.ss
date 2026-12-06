@@ -20,4 +20,5 @@
       (substrate-has-emmu-batched-super32? := substrate-has-emmu-batched-super32?)
       (substrate-has-emmu-neon-strat-codec? := substrate-has-emmu-neon-strat-codec?)
       (substrate-has-emmu-fused-pipeline? := substrate-has-emmu-fused-pipeline?)
-      (substrate-has-emmu-fp16-kv-2d? := substrate-has-emmu-fp16-kv-2d?)))
+      (substrate-has-emmu-fp16-kv-2d? := substrate-has-emmu-fp16-kv-2d?)
+      (substrate-has-emmu-int8-i8mm-kv? := substrate-has-emmu-int8-i8mm-kv?)))
