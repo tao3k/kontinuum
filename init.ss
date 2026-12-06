@@ -104,7 +104,7 @@
     (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune +continuation-checkpoint +streaming-emit +http-sse)
     (idwr-mesh +sparse-pager +metal-amx +darwin-governor +epoch-burst +gguf-tokenizer)
     (actor-protocol)
-    (scheduler-plane)
+    (scheduler-plane +delta-strata +oopp-hybrid-wave +sse-zero-rollback)
     (kv-tiering-plane)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──

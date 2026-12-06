@@ -14,5 +14,7 @@
         :tao3k/kontinuum/server/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/smp-quant
         :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
+        :tao3k/kontinuum/server/oopp-hybrid-wave-effects
+        :tao3k/kontinuum/server/delta-strata-rest
+        :tao3k/kontinuum/server/delta-strata-sse-bridge)
 (export)

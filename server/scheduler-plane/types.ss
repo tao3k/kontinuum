@@ -10,5 +10,4 @@
   (.cc (Record name: [Symbol]
                runtime-plane: [Symbol]
                library-roots: [(List String)])
-       identity: 'server/scheduler-plane/scope
-       sealed: #t))
+       identity: 'server/scheduler-plane/scope))
