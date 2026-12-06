@@ -137,6 +137,71 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-39'> HttpResilientPrunedSearchSoundness {
+        doc /* HTTP/SSE speculative tree-search (/v1/search) and SIGKILL-resilient serving powered by native :std/control promote-one-shot-continuation! + abort-current-continuation + one-shot crash-recovery supervisor MUST explore >= 3 branches, entropy-prune >= 1 low-confidence branch saving >= 4 full-depth AMX tokens, transparently self-heal >= 1 real OS SIGKILL Worker crash with zero HTTP 500 errors seen by clients, emit SSE [DONE], and enforce maxActiveBigModels <= 1, coordGpuMb == 0, and zero NaN/Inf. */
+    }
+
+    part def HttpResilientSearchContract {
+        attribute branchesExplored : Integer;
+        attribute branchesPruned : Integer;
+        attribute tokensSavedByPrune : Integer;
+        attribute sigkillRecovered : Integer;
+        attribute httpZero500Ok : Integer;
+        attribute sseDoneSentinel : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def HttpResilientSearchAdmitted {
+        in c : HttpResilientSearchContract;
+        return ok : Boolean =
+            c.branchesExplored >= 3 and c.branchesExplored <= 64 and
+            c.branchesPruned >= 1 and c.branchesPruned < c.branchesExplored and
+            c.tokensSavedByPrune >= 4 and
+            c.sigkillRecovered >= 1 and
+            c.httpZero500Ok == 1 and
+            c.sseDoneSentinel == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedTriBranchPrunedSigkillHeal : HttpResilientSearchContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 12; attribute :>> sigkillRecovered = 1;
+        attribute :>> httpZero500Ok = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedQuadBranchPrunedSigkillHeal : HttpResilientSearchContract {
+        attribute :>> branchesExplored = 4; attribute :>> branchesPruned = 2;
+        attribute :>> tokensSavedByPrune = 20; attribute :>> sigkillRecovered = 1;
+        attribute :>> httpZero500Ok = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHsrchSkipPrune : HttpResilientSearchContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 0;
+        attribute :>> tokensSavedByPrune = 0; attribute :>> sigkillRecovered = 1;
+        attribute :>> httpZero500Ok = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHsrchDropCrashHeal : HttpResilientSearchContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 12; attribute :>> sigkillRecovered = 0;
+        attribute :>> httpZero500Ok = 0; attribute :>> sseDoneSentinel = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHsrchExceedActiveBig : HttpResilientSearchContract {
+        attribute :>> branchesExplored = 3; attribute :>> branchesPruned = 1;
+        attribute :>> tokensSavedByPrune = 12; attribute :>> sigkillRecovered = 1;
+        attribute :>> httpZero500Ok = 1; attribute :>> sseDoneSentinel = 1;
+        attribute :>> maxActiveBigModels = 2; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -148,6 +213,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             HttpAgentToolLoopAdmitted(c = admittedQwenSelfResumeToolLoop) and
             not HttpAgentToolLoopAdmitted(c = rejectedToolLoopSkipZeroPark) and
             not HttpAgentToolLoopAdmitted(c = rejectedToolLoopSkipToolExec) and
-            not HttpAgentToolLoopAdmitted(c = rejectedToolLoopDropResume);
+            not HttpAgentToolLoopAdmitted(c = rejectedToolLoopDropResume) and
+            HttpResilientSearchAdmitted(c = admittedTriBranchPrunedSigkillHeal) and
+            HttpResilientSearchAdmitted(c = admittedQuadBranchPrunedSigkillHeal) and
+            not HttpResilientSearchAdmitted(c = rejectedHsrchSkipPrune) and
+            not HttpResilientSearchAdmitted(c = rejectedHsrchDropCrashHeal) and
+            not HttpResilientSearchAdmitted(c = rejectedHsrchExceedActiveBig);
     }
 }

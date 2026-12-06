@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include "kont_idwr_mesh.h"
+#include "kont_idwr_serving.h"
 
 extern uint32_t nondet_u32(void);
 
@@ -93,6 +94,23 @@ int main(void) {
         assert(kont_idwr_http_agent_tool_loop_admitted(6u, 1u, 0u, 1u, 8u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_http_agent_tool_loop_admitted(6u, 0u, 522u, 0u, 8u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_http_agent_tool_loop_admitted(6u, 0u, 522u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
+
+    /* 39. REQ-IDWR-39: HTTP/SSE Speculative Tree-Search Pruning & Live SIGKILL Crash Self-Healing */
+    {
+        uint32_t r_ex = nondet_u32(), r_pr = nondet_u32(), r_sv = nondet_u32();
+        uint32_t r_sk = nondet_u32(), r_z5 = nondet_u32(), r_dn = nondet_u32();
+        uint32_t r_ab = nondet_u32(), r_cg = nondet_u32(), r_nf = nondet_u32();
+        if (kont_idwr_http_resilient_search_admitted(r_ex, r_pr, r_sv, r_sk, r_z5, r_dn, r_ab, r_cg, r_nf)) {
+            assert(r_ex >= 3u && r_ex <= 64u);
+            assert(r_pr >= 1u && r_pr < r_ex && r_sv >= 4u);
+            assert(r_sk >= 1u && r_z5 == 1u && r_dn == 1u);
+            assert(r_ab <= 1u && r_cg == 0u && r_nf == 0u);
+        }
+        assert(kont_idwr_http_resilient_search_admitted(3u, 1u, 12u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_http_resilient_search_admitted(3u, 0u, 0u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_resilient_search_admitted(3u, 1u, 12u, 0u, 0u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_http_resilient_search_admitted(3u, 1u, 12u, 1u, 1u, 1u, 2u, 0u, 0u) == 0);
     }
     return 0;
 }

@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-idwr-emmu#"
-  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "<stdlib.h>" "<string.h>")
+  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "kont_idwr_serving.h" "<stdlib.h>" "<string.h>")
   (ptr-types kont_idwr_emmu_rt_t kont_idwr_emmu_scope_t kont_emmu_packstore_t kont_idwr_sparse_pager_t kont_idwr_pingpong_lfu_t kont_idwr_metal_moe_exec_t kont_idwr_sliding_moe_t kont_tokenizer_t)
   (decls
     "typedef struct kont_idwr_emmu_rt { kont_model_t *m; kont_arena_t *arena; kont_engine_t *eng; kont_batch_ctx_t *bc; kont_metal_openjev_head_t *mhead; kont_openjev_head_t *chead; kont_emmu_arena_t *emmu; } kont_idwr_emmu_rt_t;"
@@ -119,6 +119,7 @@
     (c-kont-idwr-sse-disconn-abort-admitted (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_sse_disconnect_abort_admitted")
     (c-kont-idwr-multiclient-serving-admitted (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_multiclient_delimited_serving_admitted")
     (c-kont-idwr-http-tool-loop-admitted    (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_http_agent_tool_loop_admitted")
+    (c-kont-idwr-http-resilient-search-admitted (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_http_resilient_search_admitted")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

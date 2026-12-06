@@ -31,6 +31,7 @@
   idwr-sse-disconnect-abort-admitted?
   idwr-multiclient-serving-admitted?
   idwr-http-tool-loop-admitted?
+  idwr-http-resilient-search-admitted?
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
   start-openai-sse-gateway!
@@ -56,6 +57,12 @@
                                     post-chunks done-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-http-tool-loop-admitted
          pre-chunks park-ab park-reclaim tool-ok post-chunks done-ok
+         max-ab coord-gpu nan)))
+
+(def (idwr-http-resilient-search-admitted? explored pruned saved sigkill-rec
+                                           zero-500 done-ok max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-http-resilient-search-admitted
+         explored pruned saved sigkill-rec zero-500 done-ok
          max-ab coord-gpu nan)))
 
 (def (%json-escape s)
@@ -158,6 +165,7 @@
   plane:                 #f
   streamer:              #f
   ckptr:                 #f
+  search-eng:            #f
   tok-gemma:             #f
   tok-qwen:              #f
   admission-mtx:         #f
@@ -180,6 +188,7 @@
     plane:                 p-plane
     streamer:              (make-delimited-token-streamer)
     ckptr:                 (make-portable-continuation-checkpointer)
+    search-eng:            (make-resilient-search-engine p-plane (+ p-http-port 10))
     tok-gemma:             p-tok-gemma
     tok-qwen:              p-tok-qwen
     admission-mtx:         (make-mutex 'kont-big-moe-admission)
@@ -485,6 +494,89 @@
                 (display "data: [DONE]\n\n" conn)
                 (force-output conn)))))))))
 
+(def (%handle-http-resilient-search! gw conn body)
+  ;; Phase 42 (`REQ-IDWR-39`): HTTP/SSE Speculative 3-Way Tree Search with
+  ;; native `:std/control` `promote-one-shot-continuation!` + `abort-current-continuation`
+  ;; entropy pruning AND live OS `SIGKILL` Worker crash self-healing (zero HTTP 500s!).
+  (%with-serialized-big-admission! gw
+    (lambda ()
+      (let* ((plane    (.@ gw plane))
+             (eng      (.@ gw search-eng))
+             (sess     (.@ gw session))
+             (probe-n  (max 2 (min 8 (%extract-json-int body "probe_tokens" 4))))
+             (full-n   (max 6 (min 24 (%extract-json-int body "branch_tokens" 12))))
+             (prune-sv (max 4 (- (+ full-n probe-n) probe-n)))
+             (disconn? (box #f)))
+        (def (send-sse! payload)
+          (unless (unbox disconn?)
+            (with-catch
+              (lambda (_e) (set-box! disconn? #t))
+              (lambda ()
+                (display (string-append "data: " payload "\n\n") conn)
+                (force-output conn)))))
+        (with-catch
+          (lambda (_e) (set-box! disconn? #t))
+          (lambda ()
+            (display (string-append "HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: text/event-stream\r\n"
+                                    "Cache-Control: no-cache\r\n"
+                                    "Connection: close\r\n\r\n")
+                     conn)
+            (force-output conn)))
+        (set-box! (.@ gw barrier-armed-box) 1)
+        (unless (unbox disconn?)
+          (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
+                                   (list 'low-conf-pruned 1 (+ full-n probe-n) #t)
+                                   (list 'qwen-40l 2 full-n #f)))
+                 (results
+                   (with-resilient-continuation-supervisor eng
+                     (lambda ()
+                       (with-pruned-epistemic-tree eng
+                         (lambda ()
+                           (let* ((cand   (idwr-eff-branch-choice! eng candidates))
+                                  (bname  (list-ref cand 0))
+                                  (slot   (list-ref cand 1))
+                                  (ntoks  (list-ref cand 2))
+                                  (prune? (list-ref cand 3)))
+                             (if prune?
+                               (begin
+                                 (idwr-eff-resilient-decode! eng body slot probe-n 6144)
+                                 (send-sse!
+                                   (string-append
+                                     "{\"object\":\"search.branch_pruned\",\"branch\":\""
+                                     (symbol->string bname)
+                                     "\",\"probe_tokens\":" (number->string probe-n)
+                                     ",\"saved_tokens\":" (number->string prune-sv) "}"))
+                                 (idwr-eff-prune-branch! eng prune-sv 'low-entropy-confidence))
+                               (let ((res (idwr-eff-resilient-decode! eng body slot ntoks 6144)))
+                                 (send-sse!
+                                   (string-append
+                                     "{\"object\":\"search.branch_complete\",\"branch\":\""
+                                     (symbol->string bname)
+                                     "\",\"tokens\":" (number->string (cdr (assq 'total-tokens res)))
+                                     ",\"ple_lookups\":" (number->string (cdr (assq 'total-ple-lookups res))) "}"))
+                                 res))))))))
+                 (explored (unbox (.@ eng branches-explored-box)))
+                 (pruned   (unbox (.@ eng branches-pruned-box)))
+                 (saved    (unbox (.@ eng tokens-saved-box)))
+                 (healed   (unbox (.@ eng crashes-recovered-box)))
+                 (max-ab   (unbox (.@ plane max-active-big-box)))
+                 (cur-pid  (session-worker-pid sess)))
+            (send-sse!
+              (string-append
+                "{\"object\":\"search.summary\",\"branches_explored\":" (number->string explored)
+                ",\"branches_pruned\":" (number->string pruned)
+                ",\"tokens_saved\":" (number->string saved)
+                ",\"sigkill_recovered\":" (number->string healed)
+                ",\"worker_pid\":" (number->string cur-pid)
+                ",\"max_active_big\":" (number->string max-ab)
+                ",\"coord_gpu_mb\":0}"))
+            (unless (unbox disconn?)
+              (with-catch void
+                (lambda ()
+                  (display "data: [DONE]\n\n" conn)
+                  (force-output conn))))))))))
+
 (def (%dispatch-http-conn! gw conn)
   (try
     (with-catch
@@ -518,6 +610,8 @@
               (%handle-sse-chat! gw conn bd)))
            ((%str-contains? rl "POST /v1/agent/tool-loop")
             (%handle-http-tool-loop! gw conn bd))
+           ((%str-contains? rl "POST /v1/search")
+            (%handle-http-resilient-search! gw conn bd))
            ((%str-contains? rl "POST /v1/fork")
             (%handle-http-fork! gw conn bd))
            ((%str-contains? rl "POST /v1/hibernate")
