@@ -61,5 +61,21 @@ int main(void) {
         assert(kont_idwr_sse_disconnect_abort_admitted(24u, 24u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_sse_disconnect_abort_admitted(24u, 8u, 1u, 16u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 37. REQ-IDWR-37: Multi-Client Serialized Single-Active-Big-MoE Admission & Delimited REST Surface */
+    {
+        uint32_t m_cc = nondet_u32(), m_ok = nondet_u32(), m_if = nondet_u32();
+        uint32_t m_ns = nondet_u32(), m_fk = nondet_u32(), m_hr = nondet_u32();
+        uint32_t m_ab = nondet_u32(), m_cg = nondet_u32(), m_nf = nondet_u32();
+        if (kont_idwr_multiclient_delimited_serving_admitted(m_cc, m_ok, m_if, m_ns, m_fk, m_hr, m_ab, m_cg, m_nf)) {
+            assert(m_cc >= 2u && m_cc <= 64u && m_ok == m_cc);
+            assert(m_if == 1u && m_ab <= 1u);
+            assert(m_ns == 1u && m_fk == 1u && m_hr == 1u && m_cg == 0u && m_nf == 0u);
+        }
+        assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 3u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 3u, 2u, 1u, 1u, 1u, 2u, 0u, 0u) == 0);
+        assert(kont_idwr_multiclient_delimited_serving_admitted(3u, 3u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

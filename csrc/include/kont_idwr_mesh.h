@@ -701,6 +701,36 @@ static inline int32_t kont_idwr_sse_disconnect_abort_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_multiclient_delimited_serving_admitted(
+    uint32_t concurrent_clients,
+    uint32_t completed_clients,
+    uint32_t max_in_flight_big,
+    uint32_t nonstream_json_ok,
+    uint32_t http_fork_ok,
+    uint32_t http_hibernate_resume_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (concurrent_clients < 2u || concurrent_clients > 64u) return 0;
+#ifdef MUTANT_IDWR_MC_DROP_CONCURRENT_CLIENT
+    (void)completed_clients;
+#else
+    if (completed_clients != concurrent_clients) return 0;
+#endif
+#ifdef MUTANT_IDWR_MC_ALLOW_PARALLEL_BIG_RACE
+    (void)max_in_flight_big; (void)max_active_big_models;
+#else
+    if (max_in_flight_big != 1u || max_active_big_models > 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_MC_SKIP_DELIMITED_REST
+    (void)nonstream_json_ok; (void)http_fork_ok; (void)http_hibernate_resume_ok;
+#else
+    if (nonstream_json_ok != 1u || http_fork_ok != 1u || http_hibernate_resume_ok != 1u) return 0;
+#endif
+    if (coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -2,15 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 38: OpenAI-Compatible HTTP/1.1 + SSE Delimited Streaming Gateway
-;;; (`server/delimited-control/http-sse.ss`, `+http-sse`, `REQ-IDWR-35`).
-;;;   Runs in the 0-MB-GPU Coordinator OS process and exposes:
+;;; Phase 38-40: OpenAI-Compatible HTTP/1.1 + SSE & Delimited-Control Gateway
+;;; (`server/delimited-control/http-sse.ss`, `+http-sse`, `REQ-IDWR-35..37`).
+;;;   Runs in the 0-MB-GPU Coordinator OS process with concurrent TCP accept +
+;;;   mutex-serialized single-active-big-MoE admission (`max_in_flight_big == 1`):
 ;;;     - `GET  /health`              -> 200 OK JSON (live Darwin avail + coord_gpu_mb=0)
 ;;;     - `GET  /v1/models`           -> 200 OK OpenAI model catalog
-;;;     - `POST /v1/chat/completions` -> 200 OK `text/event-stream` armed with
-;;;       `with-idwr-commit-barrier`, streaming real GGUF BPE UTF-8 pieces via
-;;;       `with-token-stream-handler` + `idwr-eff-stream-decode!` + `data: [DONE]`
+;;;     - `POST /v1/chat/completions` -> SSE (`stream: true`, commit barrier + broken-pipe
+;;;                                      delimited abort) OR full JSON (`stream: false`)
 ;;;     - `POST /v1/park`             -> One-shot zero-slab tool-park (`active_big=0`)
+;;;     - `POST /v1/fork`             -> COW multi-shot counterfactual cross-model fork
+;;;     - `POST /v1/hibernate`        -> FNV-1a-sealed continuation cut + 0 MiB Worker exit
+;;;     - `POST /v1/resume`           -> Fail-closed FNV-1a verify + cold-boot new Worker PID
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -19,11 +22,14 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/resilient-search
+        :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming)
 
 (export
   idwr-openai-sse-admitted?
   idwr-sse-disconnect-abort-admitted?
+  idwr-multiclient-serving-admitted?
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
   start-openai-sse-gateway!
@@ -37,6 +43,13 @@
                                           healthy-after max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-sse-disconn-abort-admitted
          req-toks sent-before abort-trig saved-toks healthy-after max-ab coord-gpu nan)))
+
+(def (idwr-multiclient-serving-admitted? conc-clients comp-clients max-inflight
+                                         nonstream-ok fork-ok hib-res-ok
+                                         max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-multiclient-serving-admitted
+         conc-clients comp-clients max-inflight nonstream-ok fork-ok hib-res-ok
+         max-ab coord-gpu nan)))
 
 (def (%json-escape s)
   (let* ((n (string-length s)))
@@ -131,20 +144,26 @@
   (force-output conn))
 
 (.def (IdwrOpenAiSseGateway. self [EpistemicEngine.])
-  engine-id:          'idwr-openai-sse-gateway
-  role:               'openai-sse-http-gateway
-  http-port:          19440
-  session:            #f
-  plane:              #f
-  streamer:           #f
-  tok-gemma:          #f
-  tok-qwen:           #f
-  srv-box:            #f
-  run-box:            #f
-  thread-box:           #f
-  barrier-armed-box:    #f
+  engine-id:             'idwr-openai-sse-gateway
+  role:                  'openai-sse-http-gateway
+  http-port:             19440
+  session:               #f
+  plane:                 #f
+  streamer:              #f
+  ckptr:                 #f
+  tok-gemma:             #f
+  tok-qwen:              #f
+  admission-mtx:         #f
+  in-flight-box:         #f
+  max-in-flight-box:     #f
+  serialized-count-box:  #f
+  hibernated-box:        #f
+  srv-box:               #f
+  run-box:               #f
+  thread-box:            #f
+  barrier-armed-box:     #f
   disconnect-aborts-box: #f
-  tokens-saved-box:     #f
+  tokens-saved-box:      #f
   last-disconn-sent-box: #f)
 
 (def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen)
@@ -153,8 +172,14 @@
     session:               p-session
     plane:                 p-plane
     streamer:              (make-delimited-token-streamer)
+    ckptr:                 (make-portable-continuation-checkpointer)
     tok-gemma:             p-tok-gemma
     tok-qwen:              p-tok-qwen
+    admission-mtx:         (make-mutex 'kont-big-moe-admission)
+    in-flight-box:         (box 0)
+    max-in-flight-box:     (box 0)
+    serialized-count-box:  (box 0)
+    hibernated-box:        (box #f)
     srv-box:               (box #f)
     run-box:               (box #f)
     thread-box:            (box #f)
@@ -163,60 +188,247 @@
     tokens-saved-box:      (box 0)
     last-disconn-sent-box: (box 0)))
 
+(def (%with-serialized-big-admission! gw thunk)
+  ;; Strictly serializes big-MoE Worker RPCs across concurrent HTTP client threads
+  ;; so `max_in_flight_big == 1` and `max_active_big_models <= 1` on 32 GB desktop Mac.
+  (let ((mtx (.@ gw admission-mtx)))
+    (mutex-lock! mtx)
+    (try
+      (let ((cur (+ (unbox (.@ gw in-flight-box)) 1)))
+        (set-box! (.@ gw in-flight-box) cur)
+        (when (> cur (unbox (.@ gw max-in-flight-box)))
+          (set-box! (.@ gw max-in-flight-box) cur))
+        (set-box! (.@ gw serialized-count-box) (+ (unbox (.@ gw serialized-count-box)) 1))
+        (thunk))
+      (finally
+        (set-box! (.@ gw in-flight-box) (max 0 (- (unbox (.@ gw in-flight-box)) 1)))
+        (mutex-unlock! mtx)))))
+
+(def (%handle-nonstream-chat! gw conn body slot model-id tok max-toks)
+  (let* ((plane  (.@ gw plane))
+         (strm   (.@ gw streamer))
+         (pieces (box '()))
+         (res
+           (with-token-stream-handler
+             strm
+             (lambda (_step _tid piece)
+               (set-box! pieces (cons piece (unbox pieces))))
+             (lambda (_step _tid _piece) #f)
+             (lambda ()
+               (with-idwr-control-plane plane
+                 (lambda ()
+                   (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144))))))
+         (text   (apply string-append (reverse (unbox pieces))))
+         (ntoks  (length (unbox pieces)))
+         (max-ab (unbox (.@ plane max-active-big-box))))
+    (%send-json conn "200 OK"
+      (string-append
+        "{\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion\","
+        "\"model\":\"" model-id "\","
+        "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
+        (%json-escape text)
+        "\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"completion_tokens\":" (number->string ntoks) "},"
+        "\"active_big_max\":" (number->string max-ab) "}"))))
+
 (def (%handle-sse-chat! gw conn body)
-  (let* ((is-gemma? (%str-contains? body "gemma"))
-         (slot      (if is-gemma? 1 2))
-         (model-id  (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
-         (tok       (if is-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
-         (max-toks  (max 1 (min 64 (%extract-json-int body "max_tokens" 12))))
-         (plane     (.@ gw plane))
-         (strm      (.@ gw streamer))
-         (disconn?  (box #f)))
-    ;; Flush HTTP SSE headers and IMMEDIATELY arm unbypassable commit barrier!
-    (with-catch
-      (lambda (_e) (set-box! disconn? #t))
+  (let* ((is-gemma?     (%str-contains? body "gemma"))
+         (slot          (if is-gemma? 1 2))
+         (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+         (tok           (if is-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
+         (max-toks      (max 1 (min 64 (%extract-json-int body "max_tokens" 12))))
+         (stream-false? (or (%str-contains? body "\"stream\":false")
+                            (%str-contains? body "\"stream\": false"))))
+    (%with-serialized-big-admission! gw
       (lambda ()
-        (display (string-append "HTTP/1.1 200 OK\r\n"
-                                "Content-Type: text/event-stream\r\n"
-                                "Cache-Control: no-cache\r\n"
-                                "Connection: close\r\n\r\n")
-                 conn)
-        (force-output conn)))
-    (set-box! (.@ gw barrier-armed-box) 1)
-    (unless (unbox disconn?)
-      (with-idwr-commit-barrier
-        (lambda ()
-          (with-token-stream-handler
-            strm
-            (lambda (step _tid piece)
-              (with-catch
-                (lambda (_e)
-                  (set-box! disconn? #t)
-                  (set-box! (.@ gw disconnect-aborts-box)
-                            (+ (unbox (.@ gw disconnect-aborts-box)) 1))
-                  (set-box! (.@ gw last-disconn-sent-box) (max 1 step))
-                  (set-box! (.@ gw tokens-saved-box)
-                            (+ (unbox (.@ gw tokens-saved-box))
-                               (max 0 (- max-toks (+ step 1))))))
+        (if stream-false?
+          (%handle-nonstream-chat! gw conn body slot model-id tok max-toks)
+          (let* ((plane    (.@ gw plane))
+                 (strm     (.@ gw streamer))
+                 (disconn? (box #f)))
+            ;; Flush HTTP SSE headers and IMMEDIATELY arm unbypassable commit barrier!
+            (with-catch
+              (lambda (_e) (set-box! disconn? #t))
+              (lambda ()
+                (display (string-append "HTTP/1.1 200 OK\r\n"
+                                        "Content-Type: text/event-stream\r\n"
+                                        "Cache-Control: no-cache\r\n"
+                                        "Connection: close\r\n\r\n")
+                         conn)
+                (force-output conn)))
+            (set-box! (.@ gw barrier-armed-box) 1)
+            (unless (unbox disconn?)
+              (with-idwr-commit-barrier
                 (lambda ()
-                  (display (string-append
-                             "data: {\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion.chunk\","
-                             "\"model\":\"" model-id "\","
-                             "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                             (%json-escape piece)
-                             "\"},\"finish_reason\":null}]}\n\n")
-                           conn)
-                  (force-output conn))))
-            (lambda (_step _tid _piece) (unbox disconn?))
-            (lambda ()
-              (with-idwr-control-plane plane
-                (lambda ()
-                  (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144)))))))
-      (unless (unbox disconn?)
+                  (with-token-stream-handler
+                    strm
+                    (lambda (step _tid piece)
+                      (with-catch
+                        (lambda (_e)
+                          (set-box! disconn? #t)
+                          (set-box! (.@ gw disconnect-aborts-box)
+                                    (+ (unbox (.@ gw disconnect-aborts-box)) 1))
+                          (set-box! (.@ gw last-disconn-sent-box) (max 1 step))
+                          (set-box! (.@ gw tokens-saved-box)
+                                    (+ (unbox (.@ gw tokens-saved-box))
+                                       (max 0 (- max-toks (+ step 1))))))
+                        (lambda ()
+                          (display (string-append
+                                     "data: {\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion.chunk\","
+                                     "\"model\":\"" model-id "\","
+                                     "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                                     (%json-escape piece)
+                                     "\"},\"finish_reason\":null}]}\n\n")
+                                   conn)
+                          (force-output conn))))
+                    (lambda (_step _tid _piece) (unbox disconn?))
+                    (lambda ()
+                      (with-idwr-control-plane plane
+                        (lambda ()
+                          (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144)))))))
+              (unless (unbox disconn?)
+                (with-catch void
+                  (lambda ()
+                    (display "data: [DONE]\n\n" conn)
+                    (force-output conn)))))))))))
+
+(def (%handle-http-fork! gw conn body)
+  (%with-serialized-big-admission! gw
+    (lambda ()
+      (let* ((plane    (.@ gw plane))
+             (max-toks (max 2 (min 32 (%extract-json-int body "max_tokens" 6))))
+             (branches
+               (with-idwr-control-plane plane
+                 (lambda ()
+                   (with-epistemic-fork-scope plane
+                     (lambda ()
+                       (let ((slot (idwr-eff-fork-epistemic! plane '(1 2))))
+                         (idwr-eff-decode! plane body slot max-toks 6144)))))))
+             (g-res  (cdr (assq 1 branches)))
+             (q-res  (cdr (assq 2 branches)))
+             (g-toks (cdr (assq 'total-tokens g-res)))
+             (q-toks (cdr (assq 'total-tokens q-res)))
+             (max-ab (unbox (.@ plane max-active-big-box))))
+        (%send-json conn "200 OK"
+          (string-append
+            "{\"forked\":true,\"multishot_promoted\":true,\"branches\":2,"
+            "\"gemma_tokens\":" (number->string g-toks) ","
+            "\"qwen_tokens\":" (number->string q-toks) ","
+            "\"max_active_big\":" (number->string max-ab) ","
+            "\"coord_gpu_mb\":0}"))))))
+
+(def (%handle-http-hibernate! gw conn body)
+  (%with-serialized-big-admission! gw
+    (lambda ()
+      (let* ((sess      (.@ gw session))
+             (plane     (.@ gw plane))
+             (ckptr     (.@ gw ckptr))
+             (is-gemma? (%str-contains? body "gemma"))
+             (slot      (if is-gemma? 1 2))
+             (pre-toks  (max 2 (min 16 (%extract-json-int body "pre_tokens" 4))))
+             (rem-toks  (max 2 (min 16 (%extract-json-int body "remaining_tokens" 4))))
+             (path      (string-append "/tmp/kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt"))
+             (hib
+               (with-hibernating-continuation ckptr sess
+                 (lambda ()
+                   (let* ((pre (with-idwr-control-plane plane
+                                 (lambda () (idwr-eff-decode! plane body slot pre-toks 6144))))
+                          (cur (cdr (assq 'last-token-id pre)))
+                          (ple (cdr (assq 'total-ple-lookups pre))))
+                     (idwr-eff-hibernate-at-cut!
+                       ckptr path slot cur (+ pre-toks rem-toks) pre-toks ple rem-toks 42)))))
+             (old-pid   (cdr (assq 'hibernated-pid hib)))
+             (cand-port (+ (.@ sess tcp-port) 1))
+             (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
+        (set-box! (.@ gw hibernated-box) (list path old-pid next-port))
+        (%send-json conn "200 OK"
+          (string-append
+            "{\"hibernated\":true,\"worker_rss_mb\":0,"
+            "\"hibernated_pid\":" (number->string old-pid) ","
+            "\"seal\":" (number->string (cdr (assq 'seal hib))) ","
+            "\"cursor_tok\":" (number->string (cdr (assq 'cursor-tok hib))) "}"))))))
+
+(def (%handle-http-resume! gw conn)
+  (%with-serialized-big-admission! gw
+    (lambda ()
+      (let ((hinfo (unbox (.@ gw hibernated-box))))
+        (if (not hinfo)
+          (%send-json conn "400 Bad Request" "{\"error\":\"not_hibernated\"}")
+          (let* ((path     (list-ref hinfo 0))
+                 (old-pid  (list-ref hinfo 1))
+                 (new-port (list-ref hinfo 2))
+                 (cut      (continuation-checkpoint-load path)))
+            (if (not cut)
+              (%send-json conn "400 Bad Request" "{\"error\":\"invalid_checkpoint_seal\"}")
+              (let* ((sess     (.@ gw session))
+                     (plane    (.@ gw plane))
+                     (slot     (cdr (assq 'slot cut)))
+                     (cursor   (cdr (assq 'cursor-tok cut)))
+                     (rem-toks (cdr (assq 'remaining-toks cut))))
+                (session-open-worker! sess (car (command-line)) new-port)
+                (let* ((new-pid (session-worker-pid sess))
+                       (post    (with-idwr-control-plane plane
+                                  (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks 6144 0 cursor))))
+                       (ptoks   (cdr (assq 'total-tokens post)))
+                       (max-ab  (unbox (.@ plane max-active-big-box))))
+                  (set-box! (.@ gw hibernated-box) #f)
+                  (%send-json conn "200 OK"
+                    (string-append
+                      "{\"resumed\":true,\"seal_verified\":true,"
+                      "\"old_pid\":" (number->string old-pid) ","
+                      "\"new_pid\":" (number->string new-pid) ","
+                      "\"pid_distinct\":" (if (and (> new-pid 0) (not (= new-pid old-pid))) "true" "false") ","
+                      "\"post_tokens\":" (number->string ptoks) ","
+                      "\"max_active_big\":" (number->string max-ab) ","
+                      "\"coord_gpu_mb\":0}")))))))))))
+
+(def (%dispatch-http-conn! gw conn)
+  (try
+    (with-catch
+      (lambda (e)
         (with-catch void
           (lambda ()
-            (display "data: [DONE]\n\n" conn)
-            (force-output conn)))))))
+            (%send-json conn "500 Internal Server Error"
+              (string-append "{\"error\":\"" (%json-escape (with-output-to-string (lambda () (display-exception e)))) "\"}")))))
+      (lambda ()
+        (let ((req (%read-http-request conn)))
+      (when req
+        (let ((rl (car req))
+              (bd (cadr req)))
+          (cond
+           ((%str-contains? rl "GET /health")
+            (let* ((hib?  (not (not (unbox (.@ gw hibernated-box)))))
+                   (vm    (darwin-vm-pressure-probe 6144))
+                   (avail (cdr (assq 'avail-ram-mb vm))))
+              (%send-json conn "200 OK"
+                (string-append
+                  "{\"status\":\"ok\",\"coord_gpu_mb\":0,\"active_big_max\":1,"
+                  "\"hibernated\":" (if hib? "true" "false") ","
+                  "\"max_in_flight_big\":" (number->string (unbox (.@ gw max-in-flight-box))) ","
+                  "\"macOS_avail_mb\":" (number->string avail) "}"))))
+           ((%str-contains? rl "GET /v1/models")
+            (%send-json conn "200 OK"
+              "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\"},{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\"}]}"))
+           ((%str-contains? rl "POST /v1/chat/completions")
+            (%handle-sse-chat! gw conn bd))
+           ((%str-contains? rl "POST /v1/fork")
+            (%handle-http-fork! gw conn bd))
+           ((%str-contains? rl "POST /v1/hibernate")
+            (%handle-http-hibernate! gw conn bd))
+           ((%str-contains? rl "POST /v1/resume")
+            (%handle-http-resume! gw conn))
+           ((%str-contains? rl "POST /v1/park")
+            (%with-serialized-big-admission! gw
+              (lambda ()
+                (let ((pl (.@ gw plane)))
+                  (with-idwr-control-plane pl
+                    (lambda () (idwr-eff-tool-suspend! pl (lambda () 'parked))))
+                  (%send-json conn "200 OK"
+                    (string-append "{\"parked\":true,\"active_big\":0,\"worker_rss_mb\":"
+                                   (number->string (unbox (.@ pl tool-park-rss-box))) "}"))))))
+           (else
+            (%send-json conn "404 Not Found" "{\"error\":\"not_found\"}"))))))))
+    (finally (with-catch void (lambda () (close-port conn))))))
 
 (def (start-openai-sse-gateway! gw)
   (let* ((port (.@ gw http-port))
@@ -232,34 +444,10 @@
                     (when (unbox run-b)
                       (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                         (when (and conn (port? conn))
-                          (try
-                            (let ((req (%read-http-request conn)))
-                              (when req
-                                (let ((rl (car req))
-                                      (bd (cadr req)))
-                                  (cond
-                                   ((%str-contains? rl "GET /health")
-                                    (let* ((cl (unbox (.@ (.@ gw session) client-box)))
-                                           (vm (remote-moe-vm-telemetry cl 6144)))
-                                      (%send-json conn "200 OK"
-                                        (string-append
-                                          "{\"status\":\"ok\",\"coord_gpu_mb\":0,\"active_big_max\":1,"
-                                          "\"macOS_avail_mb\":" (number->string (cdr (assq 'avail-ram-mb vm))) "}"))))
-                                   ((%str-contains? rl "GET /v1/models")
-                                    (%send-json conn "200 OK"
-                                      "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\"},{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\"}]}"))
-                                   ((%str-contains? rl "POST /v1/chat/completions")
-                                    (%handle-sse-chat! gw conn bd))
-                                   ((%str-contains? rl "POST /v1/park")
-                                    (let ((pl (.@ gw plane)))
-                                      (with-idwr-control-plane pl
-                                        (lambda () (idwr-eff-tool-suspend! pl (lambda () 'parked))))
-                                      (%send-json conn "200 OK"
-                                        (string-append "{\"parked\":true,\"active_big\":0,\"worker_rss_mb\":"
-                                                       (number->string (unbox (.@ pl tool-park-rss-box))) "}"))))
-                                   (else
-                                    (%send-json conn "404 Not Found" "{\"error\":\"not_found\"}"))))))
-                            (finally (with-catch void (lambda () (close-port conn))))))
+                          (thread-start!
+                            (make-thread
+                              (lambda () (%dispatch-http-conn! gw conn))
+                              'kont-http-client-worker)))
                         (when (unbox run-b) (lp))))))
                 (list 'kont-openai-sse-gw port))))
       (set-box! (.@ gw thread-box) th)
