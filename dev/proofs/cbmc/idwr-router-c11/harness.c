@@ -280,5 +280,26 @@ int main(void) {
     assert(kont_idwr_backtrack_budget_admitted(2u, 2u, 1u, 3u, 1u) == 1);
     assert(kont_idwr_backtrack_budget_admitted(4u, 2u, 1u, 3u, 1u) == 0);
 
+    /* 13. REQ-IDWR-13: Neuro-Symbolic Datalog pruning conservation & Zero-GPU short-circuit soundness */
+    uint32_t pk_raw  = nondet_u32();
+    uint32_t pk_surv = nondet_u32();
+    uint32_t pk_elim = nondet_u32();
+    uint32_t pk_tnt  = nondet_u32();
+    uint32_t pk_fw   = nondet_u32();
+    uint32_t pk_skip = nondet_u32();
+    if (kont_idwr_symbolic_prune_admitted(pk_raw, pk_surv, pk_elim, pk_tnt, pk_fw, pk_skip)) {
+        assert(pk_raw >= 1u && pk_raw <= KONT_IDWR_MAX_OPTIONS);
+        assert(pk_surv <= pk_raw && pk_elim <= pk_raw);
+        assert(pk_surv + pk_elim == pk_raw);
+        if (pk_skip == 1u) {
+            assert(pk_surv <= 1u);
+            if (pk_surv == 1u) assert(pk_fw == 1u);
+        }
+        if (pk_surv == 0u) assert(pk_fw == 0u);
+    }
+    assert(kont_idwr_symbolic_prune_admitted(4u, 1u, 3u, 2u, 1u, 1u) == 1);
+    assert(kont_idwr_symbolic_prune_admitted(4u, 2u, 2u, 0u, 0u, 1u) == 0);
+    assert(kont_idwr_symbolic_prune_admitted(4u, 2u, 1u, 0u, 0u, 0u) == 0);
+
     return 0;
 }

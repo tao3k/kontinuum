@@ -70,6 +70,7 @@
         idwr-hier-level-admitted?
         idwr-memtree-leaf-admitted?
         idwr-backtrack-budget-admitted?
+        idwr-symbolic-prune-admitted?
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -599,3 +600,8 @@
                                       (used-bt : :fixnum) (max-bt : :fixnum)
                                       (spine-ok : :fixnum)) => :boolean
   (fx= (c-kont-idwr-backtrack-budget-admitted peak-ssm max-ssm used-bt max-bt spine-ok) 1))
+
+(def (idwr-symbolic-prune-admitted? (k-raw : :fixnum) (k-surv : :fixnum)
+                                    (n-elim : :fixnum) (n-tainted : :fixnum)
+                                    (forced-ok : :fixnum) (gpu-skip : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-symbolic-prune-admitted k-raw k-surv n-elim n-tainted forced-ok gpu-skip) 1))

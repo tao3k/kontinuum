@@ -717,6 +717,35 @@ static inline int32_t kont_idwr_backtrack_budget_admitted(uint32_t peak_live_ssm
 #endif
 }
 
+static inline int32_t kont_idwr_symbolic_prune_admitted(uint32_t k_raw,
+                                                        uint32_t k_surviving,
+                                                        uint32_t n_eliminated,
+                                                        uint32_t n_dred_tainted,
+                                                        uint32_t forced_winner_valid,
+                                                        uint32_t gpu_skipped) {
+    (void)n_dred_tainted;
+    if (k_raw == 0u || k_raw > KONT_IDWR_MAX_OPTIONS) return 0;
+#ifdef MUTANT_IDWR_PRUNE_DROP_CANDIDATE_CONSERVATION
+    (void)n_eliminated;
+    if (k_surviving > k_raw) return 0;
+#else
+    if (k_surviving > k_raw || n_eliminated > k_raw) return 0;
+    if (k_surviving + n_eliminated != k_raw) return 0;
+#endif
+    if (forced_winner_valid > 1u || gpu_skipped > 1u) return 0;
+    if (k_surviving == 0u && forced_winner_valid != 0u) return 0;
+    if (k_surviving >= 2u && forced_winner_valid != 0u) return 0;
+#ifdef MUTANT_IDWR_PRUNE_SKIP_GPU_WHILE_AMBIGUOUS
+    return 1;
+#else
+    if (gpu_skipped == 1u) {
+        if (k_surviving >= 2u) return 0;
+        if (k_surviving == 1u && forced_winner_valid != 1u) return 0;
+    }
+    return 1;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

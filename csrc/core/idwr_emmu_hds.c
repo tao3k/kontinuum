@@ -501,7 +501,17 @@ int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
         free(dtoks);
         if (!pub_ok) { kont_idwr_emmu_scope_close(child); loop_ok = 0; break; }
 
-        /* Park parent to Tier-3 Stratified Cartridge ONCE (write-once immutable!), then O(1) repark! */
+        est.attempts++;
+        if (verifier_cb(child, ci, verifier_ctx) == 1) {
+            est.verified_ok = 1u;
+            est.winning_cand_idx = ci;
+            *out_verified_scope = child;
+            break;
+        }
+        kont_idwr_emmu_scope_close(child);
+
+        /* Lazy on-failure Tier-3 park: zero NVMe overhead on attempt-0 success,
+         * write-once immutable cartridge on first backtrack, < 1 us symbolic repark thereafter! */
         if (a + 1u < max_tries) {
             int pk_ok = 0;
             if (!cart_sealed) {
@@ -513,20 +523,10 @@ int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
                 pk_ok = kont_idwr_emmu_scope_repark_symbolic(parent_scope, 1u);
             }
             if (!pk_ok) {
-                kont_idwr_emmu_scope_close(child);
                 loop_ok = 0; break;
             }
             parent_parked = 1;
         }
-
-        est.attempts++;
-        if (verifier_cb(child, ci, verifier_ctx) == 1) {
-            est.verified_ok = 1u;
-            est.winning_cand_idx = ci;
-            *out_verified_scope = child;
-            break;
-        }
-        kont_idwr_emmu_scope_close(child);
     }
 
     if (cart_sealed) (void)remove(park_cart_path);

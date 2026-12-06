@@ -393,6 +393,59 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> tier3HSpineMatch = 1;
     }
 
+    requirement <'REQ-IDWR-13'> neuroSymbolicDatalogPruneAndCdclSoundness {
+        doc /* Embedded `:gerbil-ascent` pre-GPU candidate pruning & CDCL backjumping MUST conserve candidate count (`kSurviving + nEliminated == kRaw`) and MAY skip GPU evaluation ONLY when `kSurviving == 0` (fail-closed escape) or `kSurviving == 1 and forcedWinnerValid == 1` (unique survivor). */
+    }
+
+    part def SymbolicPruneContract {
+        attribute kRaw : Integer;
+        attribute kSurviving : Integer;
+        attribute nEliminated : Integer;
+        attribute nDredTainted : Integer;
+        attribute forcedWinnerValid : Integer;
+        attribute gpuSkipped : Integer;
+    }
+
+    calc def SymbolicPruneAdmitted {
+        in s : SymbolicPruneContract;
+        return ok : Boolean =
+            s.kRaw >= 1 and s.kRaw <= 20 and
+            s.kSurviving >= 0 and s.nEliminated >= 0 and
+            (s.kSurviving + s.nEliminated == s.kRaw) and
+            (s.forcedWinnerValid == 0 or s.forcedWinnerValid == 1) and
+            (s.gpuSkipped == 0 or s.gpuSkipped == 1) and
+            (s.kSurviving != 0 or s.forcedWinnerValid == 0) and
+            (s.kSurviving < 2 or s.forcedWinnerValid == 0) and
+            (s.gpuSkipped == 0 or (s.kSurviving == 0 or (s.kSurviving == 1 and s.forcedWinnerValid == 1)));
+    }
+
+    part admittedSymbolicPruneUniqueZeroGpu : SymbolicPruneContract {
+        attribute :>> kRaw = 4;
+        attribute :>> kSurviving = 1;
+        attribute :>> nEliminated = 3;
+        attribute :>> nDredTainted = 2;
+        attribute :>> forcedWinnerValid = 1;
+        attribute :>> gpuSkipped = 1;
+    }
+
+    part rejectedSymbolicPruneSkipGpuAmbiguous : SymbolicPruneContract {
+        attribute :>> kRaw = 4;
+        attribute :>> kSurviving = 2;
+        attribute :>> nEliminated = 2;
+        attribute :>> nDredTainted = 0;
+        attribute :>> forcedWinnerValid = 0;
+        attribute :>> gpuSkipped = 1; // MUTANT_IDWR_PRUNE_SKIP_GPU_WHILE_AMBIGUOUS
+    }
+
+    part rejectedSymbolicPruneDropConservation : SymbolicPruneContract {
+        attribute :>> kRaw = 4;
+        attribute :>> kSurviving = 2;
+        attribute :>> nEliminated = 1; // MUTANT_IDWR_PRUNE_DROP_CANDIDATE_CONSERVATION
+        attribute :>> nDredTainted = 0;
+        attribute :>> forcedWinnerValid = 0;
+        attribute :>> gpuSkipped = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -401,6 +454,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             FusedGatherWvFoldAdmitted(admittedFusedGatherWvFold6880B) and
             HierarchicalTreeAdmitted(admittedHier512Depth3Beam2) and
             MemTreeAndBacktrackAdmitted(admittedMemTreeAndO1Backtrack) and
+            SymbolicPruneAdmitted(admittedSymbolicPruneUniqueZeroGpu) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -416,6 +470,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not HierarchicalTreeAdmitted(rejectedHierDropOpt0Slot) and
             not HierarchicalTreeAdmitted(rejectedHierUnbalancedBeam2Prior) and
             not MemTreeAndBacktrackAdmitted(rejectedMemTreeCrossTenantLeak) and
-            not MemTreeAndBacktrackAdmitted(rejectedBacktrackExceedO1Ssm);
+            not MemTreeAndBacktrackAdmitted(rejectedBacktrackExceedO1Ssm) and
+            not SymbolicPruneAdmitted(rejectedSymbolicPruneSkipGpuAmbiguous) and
+            not SymbolicPruneAdmitted(rejectedSymbolicPruneDropConservation);
     }
 }

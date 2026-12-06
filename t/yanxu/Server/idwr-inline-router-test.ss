@@ -21,6 +21,7 @@
         :tao3k/kontinuum/profiles/inference/gemma4
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
@@ -41,6 +42,17 @@
         (do ((d 0 (fx+ d 1))) ((fx= d D))
           (f32vector-set! out (fx+ (fx* i D) d)
                           (f32vector-ref mat (fx+ (fx* src D) d))))))))
+
+(def (%resolve-openjev-paths)
+  (let loop ((prefixes '("" "../../../")))
+    (if (null? prefixes)
+      (values #f #f)
+      (let* ((p  (car prefixes))
+             (g  (string-append p ".cache/models/openjev-4b/backbone-mxfp4.gguf"))
+             (h  (string-append p ".cache/models/openjev-4b/decision_head.safetensors")))
+        (if (and (file-exists? g) (file-exists? h))
+          (values g h)
+          (loop (cdr prefixes)))))))
 
 (def idwr-inline-router-test
   (test-suite "Server.idwr-inline-router"
@@ -337,9 +349,8 @@
               (finally (idwr-openjev-head-close! h))))))
 
     (test-case "Phase 11-13 EMMU Scope-Native OpenJev-4B Multi-Fork, Selective Compaction & CoW Scope Fork"
-      (let ((gguf-path ".cache/models/openjev-4b/backbone-mxfp4.gguf")
-            (head-path ".cache/models/openjev-4b/decision_head.safetensors"))
-        (when (and (file-exists? gguf-path) (file-exists? head-path))
+      (let-values (((gguf-path head-path) (%resolve-openjev-paths)))
+        (when (and gguf-path head-path)
           (let ((rt (idwr-emmu-rt-open gguf-path head-path backend: "metal" max-ssm-slots: 2 max-batch: 128 max-seq-len: 512 emmu-capacity: 8)))
             (try
               (let ((sc (idwr-emmu-scope-open rt emmu-slot: 0 weaver-domain: 42 max-blocks: 32)))
@@ -435,9 +446,8 @@
              (meta-g       (.call prop-gemma4 profile-meta)))
         (check (not (eq? (cdr (assq 'profile-id meta-q)) (cdr (assq 'profile-id meta-g)))) => #t)
 
-        (let ((gguf-path ".cache/models/openjev-4b/backbone-mxfp4.gguf")
-              (head-path ".cache/models/openjev-4b/decision_head.safetensors"))
-          (when (and (file-exists? gguf-path) (file-exists? head-path))
+        (let-values (((gguf-path head-path) (%resolve-openjev-paths)))
+          (when (and gguf-path head-path)
             (let ((rt (idwr-emmu-rt-open gguf-path head-path backend: "metal" max-ssm-slots: 2 max-batch: 128 max-seq-len: 512 emmu-capacity: 8)))
               (try
                 (let ((sc (idwr-emmu-scope-open rt emmu-slot: 0 weaver-domain: 42 max-blocks: 32)))
@@ -461,7 +471,7 @@
                              (critic-eng (.o (:: @ EpistemicEngine.)
                                            engine-id: 'custom-critic
                                            role:      'critic
-                                           critique:  (lambda (_self _child _ci _notes _prov)
+                                           critique:  (lambda (_child _ci _notes _prov)
                                                         (set-box! critic-calls (fx+ (unbox critic-calls) 1)))))
                              (mesh0 (make-engine-mesh
                                       (list prop-qwen4 prop-gemma4 eval-openjev ver-syntax ver-formal)
@@ -498,4 +508,176 @@
                         (check (cdr (assq 'escaped? mr0)) => #t)
                         (check (cdr (assq 'pruned-leaves mr0)) => 2)))
                     (finally (idwr-emmu-scope-close! sc))))
+                (finally (idwr-emmu-rt-close! rt))))))))
+
+    (test-case "Phase 16 Gerbil-Ascent Neuro-Symbolic Amplification (Transitive DRed, Zero-GPU Short-Circuit, CDCL Backjump & DSL)"
+      ;; 1. REQ-IDWR-13 C11 formal predicate checks
+      (check (idwr-symbolic-prune-admitted? 4 1 3 2 1 1) => #t)
+      (check (idwr-symbolic-prune-admitted? 4 0 4 0 0 1) => #t)
+      (check (idwr-symbolic-prune-admitted? 4 2 2 0 0 0) => #t)
+      (check (idwr-symbolic-prune-admitted? 4 2 2 0 0 1) => #f)
+      (check (idwr-symbolic-prune-admitted? 4 2 1 0 0 0) => #f)
+
+      ;; 2. Compiled :gerbil-ascent Transitive DRed Taint + Delegation Guard Compiler
+      ;; Node 0=root(0), 1=leaf100(dom 42, retracted!), 2=leaf101(dom 42, derived from 1 -> TAINTED!),
+      ;; 3=leaf102(dom 77 delegated->42, derived from 2 -> TAINTED!), 4=leaf103(dom 77 delegated->42, ALIVE!)
+      (let-values (((guard-u32 t-cnt auth-doms)
+                    (ascent-compile-memtree-guards
+                      (u32vector 0 42 42 77 77)
+                      '(1)
+                      '((2 . 1) (3 . 2))
+                      '((77 . 42))
+                      42)))
+        (check t-cnt => 3)
+        (check (and (member 42 auth-doms) (member 77 auth-doms) #t) => #t)
+        (check (u32vector-ref guard-u32 3) => 0)   ;; node 1 retracted
+        (check (u32vector-ref guard-u32 5) => 0)   ;; node 2 transitively tainted
+        (check (u32vector-ref guard-u32 7) => 0)   ;; node 3 2-hop transitively tainted
+        (check (u32vector-ref guard-u32 8) => 42)  ;; node 4 dom 77 delegated to 42!
+        (check (u32vector-ref guard-u32 9) => 1)   ;; node 4 alive!
+
+        ;; Live Apple M2 Pro OpenJev-4B MXFP4 verification of ALL 4 Phase 16 capabilities:
+        (let-values (((gguf-path head-path) (%resolve-openjev-paths)))
+          (when (and gguf-path head-path)
+            (let ((rt (idwr-emmu-rt-open gguf-path head-path backend: "metal" max-ssm-slots: 2 max-batch: 128 max-seq-len: 512 emmu-capacity: 12)))
+              (try
+                (with-epistemic-scope (sc rt emmu-slot: 0 weaver-domain: 42 max-blocks: 64)
+                  (let ((sig   (string->bytes "p16-ascent-mesh"))
+                        (ghost (u8vector 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17))
+                        (ptoks (s32vector 100 200 300 400 500 600 700 800 900 1000 1100 1200 1300 1400 1500 1600)))
+                    (check (idwr-emmu-scope-publish! sc sig ptoks ghost) => #t)
+
+                    ;; (A) Live Transitive DRed EMMU-MemTree Recall: 3 tainted leaves pruned pre-GPU -> ONLY leaf 103 survives!
+                    (let* ((opt0 (s32vector 9001 9002))
+                           (meta (u32vector 0 0 1 4 0 2  1 100 0 0 2 2  1 101 0 0 4 2  1 102 0 0 6 2  1 103 0 0 8 2))
+                           (lbls (s32vector 500 501 510 511 520 521 530 531 540 541))
+                           (mr   (idwr-emmu-memtree-recall! sc 42 (s32vector 2100 2101) opt0 meta guard-u32 lbls 5)))
+                      (check (cdr (assq 'pruned-leaves mr)) => 3)
+                      (check (not (fx= (cdr (assq 'chosen-leaf-id mr)) 100)) => #t)
+                      (check (not (fx= (cdr (assq 'chosen-leaf-id mr)) 101)) => #t)
+                      (check (not (fx= (cdr (assq 'chosen-leaf-id mr)) 102)) => #t))
+
+                    ;; (B) Zero-GPU Datalog Short-Circuit via `define-epistemic-mesh` DSL:
+                    ;; 3 candidates -> Datalog eliminates 2 via transitive `tag_implies` -> 1 survivor -> `gpu-calls = 0`!
+                    (let ()
+                      (define-epistemic-mesh ZeroGpuMesh.
+                        (weaver-domain: 42 child-emmu-slot: 1 max-ssm-slots: 2 max-backtracks: 2
+                         park-cartridge-path: "/tmp/kont_p16_zgpu.emmu")
+                        (make-proposer-engine 'prop-qwen4 Qwen4MoeModelProfile.
+                          (lambda (_s _sc _qt _ctx)
+                            (values (s32vector 3100 3101 3200 3201 3300 3301) (u32vector 2 2 2) 3)))
+                        (make-ascent-pruner-engine 'pruner-hard
+                          (lambda (ci _prov _ctx)
+                            (cond ((fx= ci 0) '(uses-mmap-realloc))
+                                  ((fx= ci 1) '(disables-seqlock))
+                                  (else       '(cow-safe))))
+                          implications:   '((uses-mmap-realloc . violates-static-slab)
+                                            (disables-seqlock  . unsafe-concurrency))
+                          forbidden-tags: '(violates-static-slab unsafe-concurrency))
+                        (make-evaluator-engine 'eval-openjev-4b)
+                        (make-verifier-engine 'ver-ok (lambda (_s _ch _ci _ps _pr) (values #t 'pass))))
+                      (let ((rz (.call ZeroGpuMesh. collaborate-step sc (s32vector 2100 2101) ghost)))
+                        (check (cdr (assq 'verified? rz)) => #t)
+                        (check (cdr (assq 'winning-idx rz)) => 2)
+                        (check (cdr (assq 'pre-pruned rz)) => 2)
+                        (check (cdr (assq 'gpu-calls rz)) => 0)
+                        (idwr-emmu-scope-close! (cdr (assq 'winner-scope rz)))))
+
+                    ;; (C) Live CDCL Neuro-Symbolic Backjumping on OpenJev-4B MXFP4:
+                    ;; 4 candidates from Qwen4+Gemma4 -> Pre-prune 1 -> GPU ranks 3 ->
+                    ;; Verifier rejects Rank-1 with `'dynamic-alloc-bug` -> CDCL Critic learns clause ->
+                    ;; Backjumps over sibling sharing `'dynamic-alloc-bug` (`cdcl-skipped = 1`, `attempts = 2`)!
+                    (let* ((cstore (make-cdcl-clause-store))
+                           (ranked-seen (box '()))
+                           (prop-q (make-proposer-engine 'prop-qwen4 Qwen4MoeModelProfile.
+                                     (lambda (_s _sc _qt _ctx)
+                                       (values (s32vector 3100 3101 3200 3201) (u32vector 2 2) 2))))
+                           (prop-g (make-proposer-engine 'prop-gemma4 Gemma4Moe26BModelProfile.
+                                     (lambda (_s _sc _qt _ctx)
+                                       (values (s32vector 3300 3301 3400 3401) (u32vector 2 2) 2))))
+                           ;; Candidate 0: hard-forbidden (pre-pruned pre-GPU).
+                           ;; Candidates 1 & 2: both tagged `'family-bad-alloc` -> if either fails with
+                           ;; `'violates-slab`, CDCL immediately skips the other without CoW/Tier-3 waste!
+                           ;; Candidate 3: `'clean-cow` -> always passes!
+                           (pruner (make-ascent-pruner-engine 'ascent-cdcl-pruner
+                                     (lambda (ci _prov _ctx)
+                                       (cond ((fx= ci 0) '(hard-illegal))
+                                             ((or (fx= ci 1) (fx= ci 2)) '(family-bad-alloc))
+                                             (else '(clean-cow))))
+                                     implications:   '((family-bad-alloc . violates-slab))
+                                     forbidden-tags: '(hard-illegal)
+                                     clause-store:   cstore))
+                           (critic (make-ascent-cdcl-critic-engine 'ascent-cdcl-critic cstore))
+                           (eval-e (make-evaluator-engine 'eval-openjev-4b))
+                           (ver-cdcl (make-verifier-engine 'ver-cdcl
+                                       (lambda (_s _ch ci _ps _pr)
+                                         (set-box! ranked-seen (cons ci (unbox ranked-seen)))
+                                         (if (fx= ci 3)
+                                           (values #t 'verified-clean-cow)
+                                           (values #f 'violates-slab)))))
+                           (mesh-cdcl (make-engine-mesh
+                                        (list prop-q prop-g pruner eval-e ver-cdcl critic)
+                                        weaver-domain: 42 child-emmu-slot: 2 max-ssm-slots: 2 max-backtracks: 3
+                                        park-cartridge-path: "/tmp/kont_p16_cdcl.emmu"))
+                           (rc (.call mesh-cdcl collaborate-step sc (s32vector 2100 2101) ghost)))
+                      (check (cdr (assq 'verified? rc)) => #t)
+                      (check (cdr (assq 'winning-idx rc)) => 3)
+                      (check (cdr (assq 'pre-pruned rc)) => 1)
+                      (check (cdr (assq 'gpu-calls rc)) => 1)
+                      ;; If OpenJev ranked 1 or 2 before 3, CDCL skipped the sibling (attempts=2, cdcl-skipped=1);
+                      ;; if OpenJev already ranked 3 first, attempts=1. Either way attempts <= 2 (NEVER 3!).
+                      (check (fx<= (cdr (assq 'attempts rc)) 2) => #t)
+                      (idwr-emmu-scope-close! (cdr (assq 'winner-scope rc))))
+
+                    ;; (D) Multi-Step O(1)-VRAM Horizon Search (`epistemic-search-horizon`, depth = 2):
+                    (let* ((h-mesh (make-engine-mesh
+                                     (list
+                                       (make-proposer-engine 'prop-h Qwen4MoeModelProfile.
+                                         (lambda (_s _sc _qt _ctx)
+                                           (values (s32vector 3500 3501 3600 3601) (u32vector 2 2) 2)))
+                                       (make-evaluator-engine 'eval-h)
+                                       (make-verifier-engine 'ver-h (lambda (_s _ch _ci _ps _pr) (values #t 'step-ok))))
+                                     weaver-domain: 42 child-emmu-slot: 4 max-ssm-slots: 2 max-backtracks: 1
+                                     park-cartridge-path: "/tmp/kont_p16_horiz.emmu"))
+                           (hr (epistemic-search-horizon
+                                 h-mesh sc
+                                 (list (cons (s32vector 2100 2101) #f)
+                                       (cons (s32vector 2200 2201) #f))
+                                 ghost)))
+                      (check (cdr (assq 'horizon-verified? hr)) => #t)
+                      (check (cdr (assq 'depth-completed hr)) => 2)
+                      (idwr-emmu-scope-close! (cdr (assq 'final-scope hr))))
+
+                    ;; (E) Deterministic CDCL Backjump Guarantee (0 evaluators -> fixed order 1,2,3):
+                    ;; Attempt 0 tries cand 1 -> rejected with `'violates-slab` -> CDCL skips cand 2 (`cdcl-skipped=1`)
+                    ;; -> teleports via Tier-3 Cartridge directly to cand 3 (`attempts=2, backtracks=1, verified?=#t`)!
+                    (let* ((cs2 (make-cdcl-clause-store))
+                           (m-det (make-engine-mesh
+                                    (list
+                                      (make-proposer-engine 'prop-det Qwen4MoeModelProfile.
+                                        (lambda (_s _sc _qt _ctx)
+                                          (values (s32vector 3100 3101 3200 3201 3300 3301 3400 3401)
+                                                  (u32vector 2 2 2 2) 4)))
+                                      (make-ascent-pruner-engine 'pr-det
+                                        (lambda (ci _prov _ctx)
+                                          (cond ((fx= ci 0) '(hard-illegal))
+                                                ((or (fx= ci 1) (fx= ci 2)) '(family-bad-alloc))
+                                                (else '(clean-cow))))
+                                        implications:   '((family-bad-alloc . violates-slab))
+                                        forbidden-tags: '(hard-illegal)
+                                        clause-store:   cs2)
+                                      (make-verifier-engine 'v-det
+                                        (lambda (_s _ch ci _ps _pr)
+                                          (if (fx= ci 3) (values #t 'pass) (values #f 'violates-slab))))
+                                      (make-ascent-cdcl-critic-engine 'cr-det cs2))
+                                    weaver-domain: 42 child-emmu-slot: 7 max-ssm-slots: 2 max-backtracks: 3
+                                    park-cartridge-path: "/tmp/kont_p16_det_cdcl.emmu"))
+                           (rd (.call m-det collaborate-step sc (s32vector 2100 2101) ghost)))
+                      (check (cdr (assq 'verified? rd)) => #t)
+                      (check (cdr (assq 'winning-idx rd)) => 3)
+                      (check (cdr (assq 'pre-pruned rd)) => 1)
+                      (check (cdr (assq 'cdcl-skipped rd)) => 1)
+                      (check (cdr (assq 'attempts rd)) => 2)
+                      (check (cdr (assq 'backtracks rd)) => 1)
+                      (idwr-emmu-scope-close! (cdr (assq 'winner-scope rd))))))
                 (finally (idwr-emmu-rt-close! rt))))))))))))
