@@ -6,6 +6,7 @@
 // Fail-Closed Federated Strategy Shadow-Evaluation (ADR-0074).
 package OpenCadenceFederatedEvolution {
     private import ScalarValues::*;
+    private import RegimeMarkovEvolution::*;
 
     enum def ShadowDecision {
         enum keepIncumbent;
@@ -479,103 +480,6 @@ package OpenCadenceFederatedEvolution {
         peers >= (if minQuorum >= 2 ? minQuorum else 2) and sameId
     }
 
-    // Neutral-mean utility aging convex contraction & idempotence (RegimeMemoryAgingAndAntiFlap Thm 1).
-    calc def UtilityAgingConvexSafe {
-        in u : Integer;
-        in aged : Integer;
-        return : Boolean;
-        aged >= 50 and aged <= 200 and
-        aged >= (if u < 100 ? u else 100) and
-        aged <= (if u > 100 ? u else 100)
-    }
-
-    // Anti-flapping suppression cooldown blocks lagging re-seed & recovers on expiry (Thm 2).
-    calc def AntiFlapCooldownSafe {
-        in curGen : Integer;
-        in expiryGen : Integer;
-        in blocked : Boolean;
-        return : Boolean;
-        if curGen < expiryGen ? blocked else (not blocked)
-    }
-
-    // Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3).
-    calc def AntiEntropyEvidenceSybilSafe {
-        in rawEn : Integer;
-        in maxCap : Integer;
-        in emittedEn : Integer;
-        return : Boolean;
-        maxCap >= 1 and emittedEn >= 1 and emittedEn <= maxCap and
-        (if (rawEn >= 1 and rawEn <= maxCap) ? emittedEn == rawEn else true)
-    }
-
-    // Pure-integer convex lane-weight blend conserves exact sum & per-lane convex hull (Thms 4-5).
-    calc def ConvexBlendLaneSafe {
-        in c1 : Integer;
-        in n1 : Integer;
-        in b1 : Integer;
-        in sumCur : Integer;
-        in sumBlend : Integer;
-        return : Boolean;
-        sumBlend == sumCur and
-        b1 >= (if c1 < n1 ? c1 else n1) and
-        b1 <= (if c1 > n1 ? c1 else n1)
-    }
-
-    // Online Markov regime predictor gate enforces min-samples & confidence floor (Thm 6).
-    calc def MarkovPredictorGateSafe {
-        in bestCnt : Integer;
-        in total : Integer;
-        in minObs : Integer;
-        in minConf : Integer;
-        return : Boolean;
-        total > 0 and total >= minObs and bestCnt <= total and (bestCnt * 100) >= (minConf * total)
-    }
-
-    // Bounded exponential-halving Markov row keeps sum bounded & preserves dominance order (Thm 7).
-    calc def MarkovRowHalvingSafe {
-        in oldSum : Integer;
-        in halvedSum : Integer;
-        in c1 : Integer;
-        in c2 : Integer;
-        in h1 : Integer;
-        in h2 : Integer;
-        return : Boolean;
-        halvedSum * 2 <= oldSum and (if c1 <= c2 ? h1 <= h2 else true)
-    }
-
-    // Closed-loop hit/miss adaptive pre-stage alpha bounds & damping (Thms 8-9).
-    calc def AdaptivePrestageAlphaSafe {
-        in curAlpha : Integer;
-        in maxAlpha : Integer;
-        in hit : Boolean;
-        in outAlpha : Integer;
-        return : Boolean;
-        outAlpha >= 0 and outAlpha <= maxAlpha and outAlpha <= 100 and
-        (if hit ? outAlpha >= curAlpha else outAlpha * 2 <= curAlpha)
-    }
-
-    // Shadow probe breaks alpha=0 absorbing trap with zero actuation + 1-hit recovery (Thms 10 & 12).
-    calc def ShadowProbeRecoverySafe {
-        in curAlpha : Integer;
-        in maxAlpha : Integer;
-        in actuate : Boolean;
-        in armShadow : Boolean;
-        in recoveredAlpha : Integer;
-        return : Boolean;
-        curAlpha == 0 and maxAlpha > 0 and (not actuate) and armShadow and
-        recoveredAlpha > 0 and recoveredAlpha <= maxAlpha and recoveredAlpha <= 100
-    }
-
-    // Federated Markov transition hint rejects self-loops and clamps weight in [1, 2] (Thm 11).
-    calc def FederatedTransitionHintSafe {
-        in fromId : Integer;
-        in toId : Integer;
-        in seedWeight : Integer;
-        return : Boolean;
-        (if (fromId == 0 or toId == 0 or fromId == toId) ?
-            seedWeight == 0 else (seedWeight >= 1 and seedWeight <= 2))
-    }
-
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -714,39 +618,8 @@ package OpenCadenceFederatedEvolution {
         QuorumNegativeSuppressionSafe(true, 75, 2, 2, true) and
         not QuorumNegativeSuppressionSafe(true, 75, 2, 2, false) and
         not QuorumNegativeSuppressionSafe(true, 105, 3, 2, true) and
-        // 34. Neutral-mean utility aging convex contraction (RegimeMemoryAgingAndAntiFlap Thm 1)
-        UtilityAgingConvexSafe(140, 120) and
-        UtilityAgingConvexSafe(140, 140) and
-        UtilityAgingConvexSafe(60, 80) and
-        UtilityAgingConvexSafe(100, 100) and
-        // 35. Anti-flapping suppression cooldown blocks lagging re-seed & recovers cleanly (Thm 2)
-        AntiFlapCooldownSafe(5, 13, true) and
-        AntiFlapCooldownSafe(13, 13, false) and
-        AntiFlapCooldownSafe(20, 13, false) and
-        // 36. Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3)
-        AntiEntropyEvidenceSybilSafe(6, 16, 6) and
-        AntiEntropyEvidenceSybilSafe(99, 16, 16) and
-        AntiEntropyEvidenceSybilSafe(0, 16, 1) and
-        // 37. Pure-integer convex blend preserves exact sum & per-lane convex hull (Thms 4-5)
-        ConvexBlendLaneSafe(15, 45, 24, 100, 100) and
-        ConvexBlendLaneSafe(45, 15, 36, 100, 100) and
-        // 38. Online Markov predictor gate enforces min-obs & confidence floor (Thm 6)
-        MarkovPredictorGateSafe(3, 4, 3, 75) and
-        not MarkovPredictorGateSafe(2, 2, 3, 75) and
-        not MarkovPredictorGateSafe(2, 4, 3, 75) and
-        // 39. Non-stationary Markov row halving bounds & order preservation (Thm 7)
-        MarkovRowHalvingSafe(32, 16, 10, 22, 5, 11) and
-        // 40. Adaptive pre-stage alpha bounds, hit recovery & miss halving (Thms 8-9)
-        AdaptivePrestageAlphaSafe(15, 30, true, 22) and
-        AdaptivePrestageAlphaSafe(30, 30, false, 15) and
-        AdaptivePrestageAlphaSafe(1, 30, false, 0) and
-        // 41. Zero-actuation shadow probe breaks alpha=0 deadlock & recovers on 1 hit (Thms 10 & 12)
-        ShadowProbeRecoverySafe(0, 30, false, true, 7) and
-        ShadowProbeRecoverySafe(0, 3, false, true, 1) and
-        // 42. Federated Markov transition hint blocks self-loops & caps Sybil weight in [1, 2] (Thm 11)
-        FederatedTransitionHintSafe(1, 2, 1) and
-        FederatedTransitionHintSafe(1, 2, 2) and
-        FederatedTransitionHintSafe(1, 1, 0) and
-        FederatedTransitionHintSafe(0, 2, 0)
+        // 34-44. Modular Regime Memory, Aging, Anti-Flap, Adaptive Shadow Probe,
+        //        Per-Peer Sybil Transition Quota & 2nd-Order -> 1st-Order Markov Backoff
+        RegimeMarkovAudit()
     }
 }

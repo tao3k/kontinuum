@@ -20,6 +20,7 @@
         :std/encoding/json
         :std/sync/atomic
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/runtime/evolution/regime-markov-predictor
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
 (export classify-workload-regime
@@ -107,72 +108,10 @@
       u
       (+ 100 (quotient (* (- u 100) half-life-gens) (+ half-life-gens elapsed-gens))))))
 
-;; Pure-integer exact-sum & convex-hull-preserving N-lane weight blend
-;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–5):
-;;   - `alpha-x100 = 0` -> exact `lw-cur`; `alpha-x100 = 100` -> exact `lw-next`.
-;;   - For every lane `i`, `min(c_i, n_i) <= out_i <= max(c_i, n_i)` (strictly preserves
-;;     every lane's floor & never overshoots either endpoint) AND `sum(out) == sum(lw-cur)`!
-(def (blend-lane-weights-convex (lw-cur : :list)
-                                (lw-next : :list)
-                                (alpha-x100 : :integer := 30))
-  => :list
-  (let ((a (max 0 (min 100 alpha-x100))))
-    (cond
-     ((or (null? lw-cur) (null? lw-next) (= a 0)) lw-cur)
-     ((= a 100)
-      (if (and (lane-weights-valid? lw-next)
-               (= (length lw-cur) (length lw-next)))
-        lw-next
-        lw-cur))
-     (else
-      (let* ((sum-c (apply + (map cdr lw-cur)))
-             (sum-n (apply + (map cdr lw-next)))
-             (ok?   (and (= sum-c sum-n)
-                         (= (length lw-cur) (length lw-next))
-                         (andmap (lambda (e) (and (assq (car e) lw-next) #t)) lw-cur))))
-        (if (not ok?)
-          lw-cur
-          (let* ((bases (map (lambda (e)
-                               (let* ((k  (car e))
-                                      (c  (:- (cdr e) :integer))
-                                      (n  (:- (cdr (assq k lw-next)) :integer))
-                                      (b  (quotient (+ (* c (- 100 a)) (* n a)) 100))
-                                      (hi (max c n)))
-                                 (list k b (- hi b))))
-                             lw-cur))
-                 (rem0  (- sum-c (apply + (map cadr bases)))))
-            (let lp ((xs bases) (rem rem0) (acc '()))
-              (if (null? xs)
-                (reverse acc)
-                (let* ((item  (car xs))
-                       (k     (car item))
-                       (b     (:- (cadr item) :integer))
-                       (slack (:- (caddr item) :integer))
-                       (give  (if (and (> rem 0) (> slack 0)) (min rem slack) 0)))
-                  (lp (cdr xs) (- rem give) (cons (cons k (+ b give)) acc))))))))))))
-
-;; Closed-loop hit/miss adaptive pre-staging alpha controller
-;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 8–9):
-;;   - Bounded strictly in `[0, min(100, max-alpha)]`.
-;;   - Prediction HIT grows alpha smoothly toward `max-alpha` (`+ max(1, cap/4)`).
-;;   - Prediction MISS halves alpha (`quotient(cur, 2)`), shutting off pre-staging to `0`
-;;     within at most 7 consecutive misses on random/unpredictable workloads!
-(def (update-adaptive-prestage-alpha (cur-alpha : :integer)
-                                     (max-alpha : :integer)
-                                     (hit? : :boolean))
-  => :integer
-  (let* ((cap (max 0 (min 100 max-alpha)))
-         (cur (max 0 (min cap cur-alpha))))
-    (cond
-     ((<= cap 0) 0)
-     (hit? (min cap (+ cur (max 1 (quotient cap 4)))))
-     (else (quotient cur 2)))))
-
 ;; Contextual Regime Champion Memory (`EvolutionMutatorProto.`):
 ;; Each regime slot stores `#(strategy utility-x100 evidence-count last-gen)`.
-;; Maintains a bounded exponentially-decaying online 1st-order Markov transition table
-;; `transitions[from][to]` (`row-cap` halving for O(log cap) non-stationary drift adaptation)
-;; and closed-loop hit/miss adaptive pre-staging alpha (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–9).
+;; Delegates bounded 2nd-order -> 1st-order backoff Markov transitions and cross-epoch
+;; per-peer Sybil transition quotas to `regime-markov-table` (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–15).
 (def (make-regime-champion-memory (rule-list : :list)
                                   (mut-name : :symbol := 'regime-champion-recall)
                                   (aging-half-life : :integer := 64)
@@ -180,11 +119,12 @@
                                   (prestage-alpha-x100 : :integer := 30)
                                   (prestage-min-obs : :integer := 3)
                                   (prestage-min-conf-x100 : :integer := 75)
-                                  (markov-row-cap : :integer := 32))
+                                  (markov-row-cap : :integer := 32)
+                                  (fed-tx-peer-cap : :integer := 2))
   (let* ((mu           (make-mutex 'kont-regime-champ))
          (champs       (make-hash-table))
          (supp-until   (make-hash-table))
-         (transitions  (make-hash-table))
+         (markov-tbl   (new-regime-markov-table markov-row-cap fed-tx-peer-cap))
          (gen-b        (make-atomic-fxbox 0))
          (recalls-b    (make-atomic-fxbox 0))
          (prestage-b   (make-atomic-fxbox 0))
@@ -192,11 +132,13 @@
          (pmiss-b      (make-atomic-fxbox 0))
          (shprobe-b    (make-atomic-fxbox 0))
          (fedtx-b      (make-atomic-fxbox 0))
+         (o2hits-b     (make-atomic-fxbox 0))
          (inval-b      (make-atomic-fxbox 0))
          (fedseed-b    (make-atomic-fxbox 0))
          (fedsupp-b    (make-atomic-fxbox 0))
          (antiflap-b   (make-atomic-fxbox 0))
          (restored-b   (make-atomic-fxbox 0))
+         (prev2-reg-b  (box ""))
          (last-reg-b   (box "steady"))
          (pend-pred-b  (box #f))
          (eff-hl       (if (> aging-half-life 0) aging-half-life 64))
@@ -205,7 +147,6 @@
          (eff-pa-b     (make-atomic-fxbox (:- max-pa :fixnum)))
          (eff-pobs     (if (> prestage-min-obs 0) prestage-min-obs 3))
          (eff-pconf    (max 1 (min 100 prestage-min-conf-x100)))
-         (eff-rcap     (if (>= markov-row-cap 4) markov-row-cap 4))
          (cur-gen      (lambda () (atomic-fxbox-ref gen-b (memory-order acquire))))
          (cur-pa       (lambda () (atomic-fxbox-ref eff-pa-b (memory-order acquire))))
          (feedback-pa! (lambda (hit?)
@@ -216,54 +157,6 @@
                              (atomic-fxbox-fetch-add! phits-b 1 (memory-order relaxed))
                              (atomic-fxbox-fetch-add! pmiss-b 1 (memory-order relaxed)))
                            nxt)))
-         (record-tx!   (lambda (from-r to-r)
-                         (when (and (string? from-r) (string? to-r)
-                                    (> (string-length from-r) 0)
-                                    (> (string-length to-r) 0)
-                                    (not (string=? from-r to-r)))
-                           (let* ((row (or (hash-get transitions from-r)
-                                           (let ((h (make-hash-table)))
-                                             (hash-put! transitions from-r h)
-                                             h)))
-                                  (tot (let lp ((ks (hash-keys row)) (acc 0))
-                                         (if (null? ks)
-                                           acc
-                                           (let ((v (hash-get row (car ks))))
-                                             (lp (cdr ks) (+ acc (if (integer? v) v 0))))))))
-                             ;; Bounded exponential-halving scaling when row reaches `eff-rcap` (Thm 7):
-                             ;; preserves dominance order while adapting in O(log cap) to day/night drift!
-                             (when (>= tot eff-rcap)
-                               (for-each
-                                 (lambda (k)
-                                   (let* ((v (hash-get row k))
-                                          (h (if (integer? v) (quotient v 2) 0)))
-                                     (if (> h 0)
-                                       (hash-put! row k h)
-                                       (hash-remove! row k))))
-                                 (hash-keys row)))
-                             (let ((old (or (hash-get row to-r) 0)))
-                               (hash-put! row to-r (+ old 1)))))))
-         (predict-next (lambda (from-r min-obs min-conf)
-                         (let ((row (hash-get transitions from-r)))
-                           (if (not (hash-table? row))
-                             (values #f 0 0)
-                             (let ((tot 0) (best-r #f) (best-c 0))
-                               (for-each
-                                 (lambda (to-r)
-                                   (let ((c (hash-get row to-r)))
-                                     (when (and (integer? c) (> c 0))
-                                       (set! tot (+ tot c))
-                                       (when (or (> c best-c)
-                                                 (and (= c best-c) best-r (string<? to-r best-r)))
-                                         (set! best-c c)
-                                         (set! best-r to-r)))))
-                                 (hash-keys row))
-                               (if (or (<= tot 0) (< tot min-obs) (not best-r))
-                                 (values #f 0 tot)
-                                 (let ((conf (quotient (* best-c 100) tot)))
-                                   (if (>= conf min-conf)
-                                     (values best-r conf tot)
-                                     (values #f conf tot)))))))))
          (aged-u       (lambda (ent now-g)
                          (age-utility-toward-neutral-x100
                            (:- (vector-ref ent 1) :integer)
@@ -272,7 +165,6 @@
          (export-impl  (lambda ()
                          (let ((cmap (make-hash-table))
                                (smap (make-hash-table))
-                               (tmap (make-hash-table))
                                (nowg (cur-gen)))
                            (mutex-lock! mu)
                            (for-each
@@ -291,29 +183,23 @@
                                  (when (and (integer? exp) (> exp nowg))
                                    (hash-put! smap sk exp))))
                              (hash-keys supp-until))
-                           (for-each
-                             (lambda (fr)
-                               (let ((row (hash-get transitions fr)))
-                                 (when (hash-table? row)
-                                   (let ((cp (make-hash-table)))
-                                     (for-each (lambda (tr) (hash-put! cp tr (hash-get row tr)))
-                                               (hash-keys row))
-                                     (hash-put! tmap fr cp)))))
-                             (hash-keys transitions))
-                           (mutex-unlock! mu)
-                           (hash ("version"                   3)
-                                 ("logical_gen"               nowg)
-                                 ("effective_prestage_alpha"  (cur-pa))
-                                 ("champions"                 cmap)
-                                 ("suppressed_until"          smap)
-                                 ("transitions"               tmap)))))
+                           (let-values (((tmap1 tmap2) (markov-export-json markov-tbl)))
+                             (mutex-unlock! mu)
+                             (hash ("version"                   4)
+                                   ("logical_gen"               nowg)
+                                   ("effective_prestage_alpha"  (cur-pa))
+                                   ("champions"                 cmap)
+                                   ("suppressed_until"          smap)
+                                   ("transitions"               tmap1)
+                                   ("transitions2"              tmap2))))))
          (restore-impl (lambda (h min-res min-cd)
-                         (let ((cmap (and (hash-table? h) (hash-get h "champions")))
-                               (smap (and (hash-table? h) (hash-get h "suppressed_until")))
-                               (tmap (and (hash-table? h) (hash-get h "transitions")))
-                               (lgen (and (hash-table? h) (hash-get h "logical_gen")))
-                               (epa  (and (hash-table? h) (hash-get h "effective_prestage_alpha")))
-                               (cnt  0))
+                         (let ((cmap  (and (hash-table? h) (hash-get h "champions")))
+                               (smap  (and (hash-table? h) (hash-get h "suppressed_until")))
+                               (tmap1 (and (hash-table? h) (hash-get h "transitions")))
+                               (tmap2 (and (hash-table? h) (hash-get h "transitions2")))
+                               (lgen  (and (hash-table? h) (hash-get h "logical_gen")))
+                               (epa   (and (hash-table? h) (hash-get h "effective_prestage_alpha")))
+                               (cnt   0))
                            (when (and (fixnum? lgen) (> lgen (cur-gen)))
                              (atomic-fxbox-set! gen-b lgen (memory-order release)))
                            (when (and (integer? epa) (>= epa 0))
@@ -330,24 +216,9 @@
                                            (hash-put! supp-until sk exp))))))
                                  (hash-keys smap))
                                (mutex-unlock! mu))
-                             (when (hash-table? tmap)
+                             (when (or (hash-table? tmap1) (hash-table? tmap2))
                                (mutex-lock! mu)
-                               (for-each
-                                 (lambda (fr)
-                                   (let ((row (hash-get tmap fr)))
-                                     (when (and (string? fr) (> (string-length fr) 0) (hash-table? row))
-                                       (let ((dst (or (hash-get transitions fr)
-                                                      (let ((nh (make-hash-table)))
-                                                        (hash-put! transitions fr nh)
-                                                        nh))))
-                                         (for-each
-                                           (lambda (tr)
-                                             (let ((c (hash-get row tr)))
-                                               (when (and (string? tr) (> (string-length tr) 0)
-                                                          (not (string=? fr tr)) (integer? c) (> c 0))
-                                                 (hash-put! dst tr (max c (or (hash-get dst tr) 0))))))
-                                           (hash-keys row))))))
-                                 (hash-keys tmap))
+                               (markov-restore-json! markov-tbl tmap1 tmap2)
                                (mutex-unlock! mu))
                              (when (hash-table? cmap)
                                (for-each
@@ -384,35 +255,32 @@
                 (lambda (extra-metrics)
                   (classify-workload-regime rule-list extra-metrics))
               .record-transition!:
-                (lambda ((from-reg : :string) (to-reg : :string))
+                (lambda ((from-reg : :string) (to-reg : :string) (prev-reg : :string := ""))
                   (mutex-lock! mu)
-                  (record-tx! from-reg to-reg)
+                  (markov-record-local! markov-tbl prev-reg from-reg to-reg)
                   (mutex-unlock! mu)
                   (void))
-              ;; Anti-Sybil bounded federated Markov transition hint seeding (Aging/AntiFlap Thm 11):
-              ;; rejects empty/self-loop edges, clamps weight to [1, 2], respects `markov-row-cap` halving.
+              ;; Anti-Sybil bounded federated Markov transition hint seeding (Aging/AntiFlap Thms 11, 13–14):
+              ;; rejects empty/self-loop edges, clamps weight to [1, 2], enforces cross-epoch per-peer quota!
               .seed-federated-transition!:
-                (lambda ((from-reg : :string) (to-reg : :string) (weight : :integer := 1))
-                  (if (not (and (string? from-reg) (string? to-reg)
-                                (> (string-length from-reg) 0)
-                                (> (string-length to-reg) 0)
-                                (not (string=? from-reg to-reg))))
-                    #f
-                    (let ((w (max 1 (min 2 weight))))
-                      (mutex-lock! mu)
-                      (let lp ((i 0))
-                        (when (< i w)
-                          (record-tx! from-reg to-reg)
-                          (lp (+ i 1))))
-                      (mutex-unlock! mu)
-                      (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
-                      #t)))
+                (lambda ((from-reg : :string) (to-reg : :string)
+                         (weight : :integer := 1) (origin-id : :string := ""))
+                  (mutex-lock! mu)
+                  (let ((granted (markov-seed-federated! markov-tbl from-reg to-reg weight origin-id)))
+                    (mutex-unlock! mu)
+                    (if granted
+                      (begin
+                        (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
+                        #t)
+                      #f)))
               .predict-next-regime:
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
-                         (min-conf-x100 : :integer := eff-pconf))
+                         (min-conf-x100 : :integer := eff-pconf)
+                         (prev-reg : :string := ""))
                   (mutex-lock! mu)
-                  (let-values (((pred conf tot) (predict-next from-reg min-obs min-conf-x100)))
+                  (let-values (((pred conf tot _ord)
+                                (markov-predict-backoff markov-tbl prev-reg from-reg min-obs min-conf-x100)))
                     (mutex-unlock! mu)
                     (values pred conf tot)))
               .advance-gen!:
@@ -431,7 +299,10 @@
                          (u    (max 50 (min 200 utility-x100)))
                          (incn (max 1 (min 64 ev-count)))
                          (nowg (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
-                    (set-box! last-reg-b reg)
+                    (let ((prev (unbox last-reg-b)))
+                      (when (not (string=? prev reg))
+                        (set-box! prev2-reg-b prev)
+                        (set-box! last-reg-b reg)))
                     (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
                       #f
                       (begin
@@ -549,74 +420,80 @@
                          (tok  (max 1 (overclock-telemetry-window-tok-s win)))
                          (ha   (overclock-telemetry-window-host-avail-bytes win))
                          (ilw  (strategy-lane-weights inc)))
-                    (set-box! last-reg-b reg)
-                    (mutex-lock! mu)
-                    (when (not (string=? prev reg))
-                      (record-tx! prev reg)
-                      (let ((pp (unbox pend-pred-b)))
-                        (when (string? pp)
-                          (set-box! pend-pred-b #f)
-                          (feedback-pa! (string=? pp reg)))))
-                    (let ((hit   (hash-get champs reg))
-                          (cur-a (cur-pa)))
-                      (let-values (((pred-reg _conf _tot)
-                                    (if (> max-pa 0)
-                                      (predict-next reg eff-pobs eff-pconf)
-                                      (values #f 0 0))))
-                        (let ((next-hit (and pred-reg (hash-get champs pred-reg))))
-                          (mutex-unlock! mu)
-                          (when (vector? hit)
-                            (let* ((ch   (vector-ref hit 0))
-                                   (cu   (aged-u hit nowg))
-                                   (clw  (strategy-lane-weights ch))
-                                   (ccd  (:- (.@ ch cooldown-epochs) :fixnum))
-                                   (cres (:- (.@ ch host-reserve-bytes) :integer))
-                                   (culp (:- (.@ ch ulp0-clean?) :boolean))
-                                   (same? (string=? (canonical-lane-weights-key clw)
-                                                    (canonical-lane-weights-key ilw))))
-                              (cond
-                               ;; 1. Reactive O(1) exact recall when incumbent differs from current regime champion
-                               ((and culp (>= cres min-res) (>= ccd min-cd)
-                                     (lane-weights-valid? clw) (not same?))
-                                (atomic-fxbox-fetch-add! recalls-b 1 (memory-order relaxed))
-                                (add! (:- (.@ ch name) :symbol)
-                                      clw ccd cres
-                                      (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
-                                      ha))
-                               ;; 2. Proactive Markov convex-blend pre-staging with closed-loop adaptive alpha (`Thms 4–9`)!
-                               ((and same? (> cur-a 0) (vector? next-hit))
-                                (let* ((nch   (vector-ref next-hit 0))
-                                       (nu    (aged-u next-hit nowg))
-                                       (nlw   (strategy-lane-weights nch))
-                                       (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
-                                       (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
-                                       (nulp  (:- (.@ nch ulp0-clean?) :boolean))
-                                       (blw   (blend-lane-weights-convex clw nlw cur-a)))
-                                  (cond
-                                   ((and culp nulp (>= nres min-res) (>= ncd min-cd)
-                                         (lane-weights-valid? blw)
-                                         (not (string=? (canonical-lane-weights-key blw)
-                                                        (canonical-lane-weights-key ilw))))
+                    (let* ((prev2 (unbox prev2-reg-b))
+                           (cur-prev prev2))
+                      (mutex-lock! mu)
+                      (when (not (string=? prev reg))
+                        (markov-record-local! markov-tbl prev2 prev reg)
+                        (set-box! prev2-reg-b prev)
+                        (set-box! last-reg-b reg)
+                        (set! cur-prev prev)
+                        (let ((pp (unbox pend-pred-b)))
+                          (when (string? pp)
+                            (set-box! pend-pred-b #f)
+                            (feedback-pa! (string=? pp reg)))))
+                      (let ((hit   (hash-get champs reg))
+                            (cur-a (cur-pa)))
+                        (let-values (((pred-reg _conf _tot active-ord)
+                                      (if (> max-pa 0)
+                                        (markov-predict-backoff markov-tbl cur-prev reg eff-pobs eff-pconf)
+                                        (values #f 0 0 0))))
+                          (when (and pred-reg (= active-ord 2))
+                            (atomic-fxbox-fetch-add! o2hits-b 1 (memory-order relaxed)))
+                          (let ((next-hit (and pred-reg (hash-get champs pred-reg))))
+                            (mutex-unlock! mu)
+                            (when (vector? hit)
+                              (let* ((ch   (vector-ref hit 0))
+                                     (cu   (aged-u hit nowg))
+                                     (clw  (strategy-lane-weights ch))
+                                     (ccd  (:- (.@ ch cooldown-epochs) :fixnum))
+                                     (cres (:- (.@ ch host-reserve-bytes) :integer))
+                                     (culp (:- (.@ ch ulp0-clean?) :boolean))
+                                     (same? (string=? (canonical-lane-weights-key clw)
+                                                      (canonical-lane-weights-key ilw))))
+                                (cond
+                                 ;; 1. Reactive O(1) exact recall when incumbent differs from current regime champion
+                                 ((and culp (>= cres min-res) (>= ccd min-cd)
+                                       (lane-weights-valid? clw) (not same?))
+                                  (atomic-fxbox-fetch-add! recalls-b 1 (memory-order relaxed))
+                                  (add! (:- (.@ ch name) :symbol)
+                                        clw ccd cres
+                                        (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
+                                        ha))
+                                 ;; 2. Proactive Markov convex-blend pre-staging with closed-loop adaptive alpha (`Thms 4–9`)!
+                                 ((and same? (> cur-a 0) (vector? next-hit))
+                                  (let* ((nch   (vector-ref next-hit 0))
+                                         (nu    (aged-u next-hit nowg))
+                                         (nlw   (strategy-lane-weights nch))
+                                         (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
+                                         (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
+                                         (nulp  (:- (.@ nch ulp0-clean?) :boolean))
+                                         (blw   (blend-lane-weights-convex clw nlw cur-a)))
+                                    (cond
+                                     ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                           (lane-weights-valid? blw)
+                                           (not (string=? (canonical-lane-weights-key blw)
+                                                          (canonical-lane-weights-key ilw))))
+                                      (set-box! pend-pred-b pred-reg)
+                                      (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
+                                      (add! 'predictive-regime-prestage
+                                            blw ncd nres
+                                            (calibrate-predicted-tok-s tok (if (> nu 108) nu 112))
+                                            ha))
+                                     ;; Sub-quantum zero-delta blend (e.g. cur-a=1 rounding to ilw):
+                                     ;; still arm shadow probe so alpha cleanly damps 1->0 on miss or recovers on hit!
+                                     ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                           (string? pred-reg)
+                                           (not (equal? (unbox pend-pred-b) pred-reg)))
+                                      (set-box! pend-pred-b pred-reg)
+                                      (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))
+                                 ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0` (`Thms 10 & 12`):
+                                 ;; emits ZERO candidates (zero hardware risk) while arming `pend-pred-b` so a
+                                 ;; single future periodic hit re-awakens `cur-a: 0 -> max(1, max-pa/4) > 0`!
+                                 ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
+                                  (when (not (equal? (unbox pend-pred-b) pred-reg))
                                     (set-box! pend-pred-b pred-reg)
-                                    (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
-                                    (add! 'predictive-regime-prestage
-                                          blw ncd nres
-                                          (calibrate-predicted-tok-s tok (if (> nu 108) nu 112))
-                                          ha))
-                                   ;; Sub-quantum zero-delta blend (e.g. cur-a=1 rounding to ilw):
-                                   ;; still arm shadow probe so alpha cleanly damps 1->0 on miss or recovers on hit!
-                                   ((and culp nulp (>= nres min-res) (>= ncd min-cd)
-                                         (string? pred-reg)
-                                         (not (equal? (unbox pend-pred-b) pred-reg)))
-                                    (set-box! pend-pred-b pred-reg)
-                                    (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))
-                               ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0` (`Thms 10 & 12`):
-                               ;; emits ZERO candidates (zero hardware risk) while arming `pend-pred-b` so a
-                               ;; single future periodic hit re-awakens `cur-a: 0 -> max(1, max-pa/4) > 0`!
-                               ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
-                                (when (not (equal? (unbox pend-pred-b) pred-reg))
-                                  (set-box! pend-pred-b pred-reg)
-                                  (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))))))))
+                                    (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed)))))))))))))
               ;; Deterministic sorted export of `(regime-sig strat aged-utility-x100 evidence-count)`
               ;; for evidence-weighted Anti-Entropy sync (`Aging/AntiFlap Thms 1 & 3`).
               .list-champions:
@@ -659,7 +536,8 @@
                         (act-cd 0))
                     (mutex-lock! mu)
                     (let ((cnt  (hash-length champs))
-                          (regs (hash-keys champs)))
+                          (regs (hash-keys champs))
+                          (syb  (markov-sybil-blocks markov-tbl)))
                       (for-each
                         (lambda (sk)
                           (let ((exp (hash-get supp-until sk)))
@@ -677,6 +555,8 @@
                             ("prestage_misses_total"        (atomic-fxbox-ref pmiss-b (memory-order acquire)))
                             ("shadow_probes_total"          (atomic-fxbox-ref shprobe-b (memory-order acquire)))
                             ("federated_tx_seeds_total"     (atomic-fxbox-ref fedtx-b (memory-order acquire)))
+                            ("markov_order2_hits_total"     (atomic-fxbox-ref o2hits-b (memory-order acquire)))
+                            ("fed_tx_sybil_blocks_total"    syb)
                             ("invalidations_total"          (atomic-fxbox-ref inval-b (memory-order acquire)))
                             ("federated_seeds_total"        (atomic-fxbox-ref fedseed-b (memory-order acquire)))
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))

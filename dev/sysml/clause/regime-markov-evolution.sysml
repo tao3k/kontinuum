@@ -1,0 +1,186 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+// SysML v2 Modular Architecture & Verification Clause for Contextual Regime
+// Champion Memory, Neutral-Mean Aging, Anti-Flapping, Bounded 2nd-Order -> 1st-Order
+// Markov Backoff Prediction, Adaptive Pre-Staging, and Per-Peer Sybil Transition Quotas
+// (ADR-0074 Phases 44–48, `RegimeMemoryAgingAndAntiFlap.lean` Theorems 1–15).
+package RegimeMarkovEvolution {
+    private import ScalarValues::*;
+
+    // Neutral-mean utility aging convex contraction & idempotence (Thm 1).
+    calc def UtilityAgingConvexSafe {
+        in u : Integer;
+        in aged : Integer;
+        return : Boolean;
+        aged >= 50 and aged <= 200 and
+        aged >= (if u < 100 ? u else 100) and
+        aged <= (if u > 100 ? u else 100)
+    }
+
+    // Anti-flapping suppression cooldown blocks lagging re-seed & recovers on expiry (Thm 2).
+    calc def AntiFlapCooldownSafe {
+        in curGen : Integer;
+        in expiryGen : Integer;
+        in blocked : Boolean;
+        return : Boolean;
+        if curGen < expiryGen ? blocked else (not blocked)
+    }
+
+    // Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3).
+    calc def AntiEntropyEvidenceSybilSafe {
+        in rawEn : Integer;
+        in maxCap : Integer;
+        in emittedEn : Integer;
+        return : Boolean;
+        maxCap >= 1 and emittedEn >= 1 and emittedEn <= maxCap and
+        (if (rawEn >= 1 and rawEn <= maxCap) ? emittedEn == rawEn else true)
+    }
+
+    // Pure-integer convex lane-weight blend conserves exact sum & per-lane convex hull (Thms 4-5).
+    calc def ConvexBlendLaneSafe {
+        in c1 : Integer;
+        in n1 : Integer;
+        in b1 : Integer;
+        in sumCur : Integer;
+        in sumBlend : Integer;
+        return : Boolean;
+        sumBlend == sumCur and
+        b1 >= (if c1 < n1 ? c1 else n1) and
+        b1 <= (if c1 > n1 ? c1 else n1)
+    }
+
+    // Online Markov regime predictor gate enforces min-samples & confidence floor (Thm 6).
+    calc def MarkovPredictorGateSafe {
+        in bestCnt : Integer;
+        in total : Integer;
+        in minObs : Integer;
+        in minConf : Integer;
+        return : Boolean;
+        total > 0 and total >= minObs and bestCnt <= total and (bestCnt * 100) >= (minConf * total)
+    }
+
+    // Bounded exponential-halving Markov row keeps sum bounded & preserves dominance order (Thm 7).
+    calc def MarkovRowHalvingSafe {
+        in oldSum : Integer;
+        in halvedSum : Integer;
+        in c1 : Integer;
+        in c2 : Integer;
+        in h1 : Integer;
+        in h2 : Integer;
+        return : Boolean;
+        halvedSum * 2 <= oldSum and (if c1 <= c2 ? h1 <= h2 else true)
+    }
+
+    // Closed-loop hit/miss adaptive pre-stage alpha bounds & damping (Thms 8-9).
+    calc def AdaptivePrestageAlphaSafe {
+        in curAlpha : Integer;
+        in maxAlpha : Integer;
+        in hit : Boolean;
+        in outAlpha : Integer;
+        return : Boolean;
+        outAlpha >= 0 and outAlpha <= maxAlpha and outAlpha <= 100 and
+        (if hit ? outAlpha >= curAlpha else outAlpha * 2 <= curAlpha)
+    }
+
+    // Shadow probe breaks alpha=0 absorbing trap with zero actuation + 1-hit recovery (Thms 10 & 12).
+    calc def ShadowProbeRecoverySafe {
+        in curAlpha : Integer;
+        in maxAlpha : Integer;
+        in actuate : Boolean;
+        in armShadow : Boolean;
+        in recoveredAlpha : Integer;
+        return : Boolean;
+        curAlpha == 0 and maxAlpha > 0 and (not actuate) and armShadow and
+        recoveredAlpha > 0 and recoveredAlpha <= maxAlpha and recoveredAlpha <= 100
+    }
+
+    // Federated Markov transition hint rejects self-loops and clamps weight in [1, 2] (Thm 11).
+    calc def FederatedTransitionHintSafe {
+        in fromId : Integer;
+        in toId : Integer;
+        in seedWeight : Integer;
+        return : Boolean;
+        (if (fromId == 0 or toId == 0 or fromId == toId) ?
+            seedWeight == 0 else (seedWeight >= 1 and seedWeight <= 2))
+    }
+
+    // Cross-epoch per-peer Sybil transition quota blocks single-peer flooding across arbitrary epochs
+    // (`peerCap < minObs`) while 2 distinct peers or 1 peer + 1 local edge reach `>= minObs` (Thms 13-14).
+    calc def PerPeerTransitionSybilCapSafe {
+        in singlePeerCum : Integer;
+        in peerCap : Integer;
+        in minObs : Integer;
+        in twoPeerCombined : Integer;
+        return : Boolean;
+        peerCap >= 2 and peerCap < minObs and
+        singlePeerCum <= peerCap and singlePeerCum < minObs and
+        twoPeerCombined >= minObs
+    }
+
+    // Hierarchical 2nd-order -> 1st-order backoff resolves branching cycles (`A->B->C` vs `D->B->E`)
+    // where 1st-order is 50/50 blind while enforcing min-obs & min-conf on the active order (Thm 15).
+    calc def Order2MarkovBackoffSafe {
+        in best2 : Integer;
+        in tot2 : Integer;
+        in best1 : Integer;
+        in tot1 : Integer;
+        in minObs : Integer;
+        in minConf : Integer;
+        in activeOrder : Integer;
+        return : Boolean;
+        if activeOrder == 2 ?
+            MarkovPredictorGateSafe(best2, tot2, minObs, minConf)
+        else if activeOrder == 1 ?
+            (not MarkovPredictorGateSafe(best2, tot2, minObs, minConf) and
+             MarkovPredictorGateSafe(best1, tot1, minObs, minConf))
+        else
+            (not MarkovPredictorGateSafe(best2, tot2, minObs, minConf) and
+             not MarkovPredictorGateSafe(best1, tot1, minObs, minConf))
+    }
+
+    calc def RegimeMarkovAudit {
+        return : Boolean;
+        // 34. Neutral-mean utility aging convex contraction (Thm 1)
+        UtilityAgingConvexSafe(140, 120) and
+        UtilityAgingConvexSafe(140, 140) and
+        UtilityAgingConvexSafe(60, 80) and
+        UtilityAgingConvexSafe(100, 100) and
+        // 35. Anti-flapping suppression cooldown blocks lagging re-seed & recovers cleanly (Thm 2)
+        AntiFlapCooldownSafe(5, 13, true) and
+        AntiFlapCooldownSafe(13, 13, false) and
+        AntiFlapCooldownSafe(20, 13, false) and
+        // 36. Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3)
+        AntiEntropyEvidenceSybilSafe(6, 16, 6) and
+        AntiEntropyEvidenceSybilSafe(99, 16, 16) and
+        AntiEntropyEvidenceSybilSafe(0, 16, 1) and
+        // 37. Pure-integer convex blend preserves exact sum & per-lane convex hull (Thms 4-5)
+        ConvexBlendLaneSafe(15, 45, 24, 100, 100) and
+        ConvexBlendLaneSafe(45, 15, 36, 100, 100) and
+        // 38. Online Markov predictor gate enforces min-obs & confidence floor (Thm 6)
+        MarkovPredictorGateSafe(3, 4, 3, 75) and
+        not MarkovPredictorGateSafe(2, 2, 3, 75) and
+        not MarkovPredictorGateSafe(2, 4, 3, 75) and
+        // 39. Non-stationary Markov row halving bounds & order preservation (Thm 7)
+        MarkovRowHalvingSafe(32, 16, 10, 22, 5, 11) and
+        // 40. Adaptive pre-stage alpha bounds, hit recovery & miss halving (Thms 8-9)
+        AdaptivePrestageAlphaSafe(15, 30, true, 22) and
+        AdaptivePrestageAlphaSafe(30, 30, false, 15) and
+        AdaptivePrestageAlphaSafe(1, 30, false, 0) and
+        // 41. Zero-actuation shadow probe breaks alpha=0 deadlock & recovers on 1 hit (Thms 10 & 12)
+        ShadowProbeRecoverySafe(0, 30, false, true, 7) and
+        ShadowProbeRecoverySafe(0, 3, false, true, 1) and
+        // 42. Federated Markov transition hint blocks self-loops & caps Sybil weight in [1, 2] (Thm 11)
+        FederatedTransitionHintSafe(1, 2, 1) and
+        FederatedTransitionHintSafe(1, 2, 2) and
+        FederatedTransitionHintSafe(1, 1, 0) and
+        FederatedTransitionHintSafe(0, 2, 0) and
+        // 43. Cross-epoch per-peer Sybil transition quota blocks single-peer flooding & preserves 2-peer liveness (Thms 13-14)
+        PerPeerTransitionSybilCapSafe(2, 2, 3, 4) and
+        PerPeerTransitionSybilCapSafe(2, 2, 3, 3) and
+        // 44. 2nd-order -> 1st-order backoff resolves 50/50 branching cycles & falls back safely (Thm 15)
+        Order2MarkovBackoffSafe(3, 3, 3, 6, 3, 75, 2) and
+        Order2MarkovBackoffSafe(1, 1, 4, 4, 3, 75, 1) and
+        Order2MarkovBackoffSafe(1, 1, 2, 4, 3, 75, 0)
+    }
+}

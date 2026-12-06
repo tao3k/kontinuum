@@ -560,4 +560,142 @@ theorem shadow_damping_and_recovery_bi_liveness
   rw [hDamp]
   exact ⟨rfl, by rw [hRec.1], hRec.2.1, hRec.2.2⟩
 
+/-- Phase 48: Single-epoch per-peer federated transition seed update under cumulative
+    quota `peerCap`, matching `markov-seed-federated!` in `regime-markov-predictor.ss`. -/
+def seedPeerTransitionStep (used peerCap rawWeight : Nat) : Nat :=
+  if used ≥ peerCap then used
+  else used + Nat.min (peerCap - used) (Nat.max 1 (Nat.min 2 rawWeight))
+
+/-- Repeated federated transition seeding attempts by a single peer across `epochs` epochs. -/
+def seedPeerTransitionEpochs (used peerCap rawWeight : Nat) : Nat → Nat
+  | 0 => used
+  | n + 1 => seedPeerTransitionEpochs (seedPeerTransitionStep used peerCap rawWeight) peerCap rawWeight n
+
+private theorem seedPeerTransitionStep_le (used peerCap rawWeight : Nat) (hUsed : used ≤ peerCap) :
+    seedPeerTransitionStep used peerCap rawWeight ≤ peerCap := by
+  unfold seedPeerTransitionStep
+  split
+  · exact hUsed
+  · have hM : Nat.min (peerCap - used) (Nat.max 1 (Nat.min 2 rawWeight)) ≤ peerCap - used :=
+      Nat.min_le_left _ _
+    omega
+
+/-- Theorem 13 (Cross-Epoch Single-Peer Transition Sybil Flooding Impossibility):
+    For ANY number of epochs `epochs` and ANY peer-claimed weight `rawWeight`, a single
+    peer starting at `0` NEVER exceeds `peerCap`. Consequently, whenever `peerCap < minObs`
+    (default `2 < 3`), 1 Byzantine peer can NEVER unilaterally trigger cold-node prediction! -/
+theorem per_peer_transition_quota_blocks_single_sybil_flooding
+    (peerCap rawWeight epochs minObs : Nat) (hStrict : peerCap < minObs) :
+    let cum := seedPeerTransitionEpochs 0 peerCap rawWeight epochs
+    cum ≤ peerCap ∧ cum < minObs := by
+  have hGen : ∀ (k u : Nat), u ≤ peerCap →
+      seedPeerTransitionEpochs u peerCap rawWeight k ≤ peerCap := by
+    intro k
+    induction k with
+    | zero => intro u hu; exact hu
+    | succ n ih =>
+      intro u hu
+      exact ih _ (seedPeerTransitionStep_le u peerCap rawWeight hu)
+  have hLe : seedPeerTransitionEpochs 0 peerCap rawWeight epochs ≤ peerCap :=
+    hGen epochs 0 (Nat.zero_le peerCap)
+  exact ⟨hLe, Nat.lt_of_le_of_lt hLe hStrict⟩
+
+/-- Theorem 14 (Multi-Peer & Local-Assisted Liveness under Per-Peer Sybil Quota):
+    For ANY `peerCap ≥ 2` and ANY peer-claimed weights `rawA`, `rawB`:
+    1. Two distinct honest peers over 2 epochs each contribute `≥ 2`, achieving combined
+       count `≥ 3 = minObs` for zero-shot cold-node activation.
+    2. Even 1 honest peer over 2 epochs (`≥ 2`) plus 1 real local transition (`+1`)
+       immediately reaches `≥ 3 = minObs`. -/
+theorem two_honest_peers_overcome_per_peer_cap
+    (peerCap rawA rawB : Nat) (hCap : peerCap ≥ 2) :
+    let pA := seedPeerTransitionEpochs 0 peerCap rawA 2
+    let pB := seedPeerTransitionEpochs 0 peerCap rawB 2
+    pA ≥ 2 ∧ pB ≥ 2 ∧ pA + pB ≥ 3 ∧ pA + 1 ≥ 3 := by
+  have hTwo : ∀ r, seedPeerTransitionEpochs 0 peerCap r 2 ≥ 2 := by
+    intro r
+    have hwLo : 1 ≤ Nat.max 1 (Nat.min 2 r) := Nat.le_max_left _ _
+    have hwHi : Nat.max 1 (Nat.min 2 r) ≤ 2 := by
+      have hm : Nat.min 2 r ≤ 2 := Nat.min_le_left _ _
+      unfold Nat.max; dsimp only [Max.max]; split <;> omega
+    have hStep1 : seedPeerTransitionStep 0 peerCap r = Nat.max 1 (Nat.min 2 r) := by
+      unfold seedPeerTransitionStep
+      have h0Not : ¬ (0 ≥ peerCap) := by omega
+      simp only [h0Not, ↓reduceIte, Nat.sub_zero, Nat.zero_add]
+      exact Nat.min_eq_right (by omega)
+    have hStep2 : seedPeerTransitionStep (Nat.max 1 (Nat.min 2 r)) peerCap r ≥ 2 := by
+      unfold seedPeerTransitionStep
+      by_cases hGe : Nat.max 1 (Nat.min 2 r) ≥ peerCap
+      · simp only [hGe, ↓reduceIte]; omega
+      · simp only [hGe, ↓reduceIte]
+        have hMinGe : 1 ≤ Nat.min (peerCap - Nat.max 1 (Nat.min 2 r)) (Nat.max 1 (Nat.min 2 r)) :=
+          Nat.le_min.mpr ⟨by omega, hwLo⟩
+        omega
+    change seedPeerTransitionStep (seedPeerTransitionStep 0 peerCap r) peerCap r ≥ 2
+    rw [hStep1]
+    exact hStep2
+  have hA := hTwo rawA
+  have hB := hTwo rawB
+  exact ⟨hA, hB, by omega, by omega⟩
+
+/-- Phase 48: Hierarchical 2nd-order -> 1st-order Markov backoff decision matching
+    `markov-predict-backoff`: returns `2` if 2nd-order `(prev, cur)` passes gate,
+    `1` if falling back to 1st-order `cur`, or `0` if neither passes. -/
+def markovBackoffActiveOrder
+    (hasPrev : Bool) (best2 tot2 best1 tot1 minObs minConf : Nat) : Nat :=
+  if hasPrev && markovPredictorAdmissible best2 tot2 minObs minConf then 2
+  else if markovPredictorAdmissible best1 tot1 minObs minConf then 1
+  else 0
+
+/-- Theorem 15 (2nd-Order -> 1st-Order Backoff Soundness & Branching Disambiguation):
+    1. Whenever backoff emits a prediction (`order = 2` or `1`), the active order strictly
+       satisfies both `tot ≥ minObs` and `(best * 100) / tot ≥ minConf`.
+    2. On balanced branching cycles (`A->B->C` & `D->B->E`, where 1st-order `B` is 50/50 blind:
+       `best1 = k, tot1 = 2*k` with `minConf = 75`), 1st-order emits `false` while 2nd-order
+       (`best2 = k, tot2 = k` for any `k ≥ 3`) strictly disambiguates at order `2`! -/
+theorem order2_markov_backoff_sound_and_resolves_branching
+    (hasPrev : Bool) (best2 tot2 best1 tot1 minObs minConf : Nat) :
+    (markovBackoffActiveOrder hasPrev best2 tot2 best1 tot1 minObs minConf = 2 →
+      minObs ≤ tot2 ∧ minConf ≤ (best2 * 100) / tot2) ∧
+    (markovBackoffActiveOrder hasPrev best2 tot2 best1 tot1 minObs minConf = 1 →
+      minObs ≤ tot1 ∧ minConf ≤ (best1 * 100) / tot1) ∧
+    (∀ k : Nat, k ≥ 3 →
+      markovPredictorAdmissible k (2 * k) 3 75 = false ∧
+      markovBackoffActiveOrder true k k k (2 * k) 3 75 = 2) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro h2
+    unfold markovBackoffActiveOrder at h2
+    split at h2
+    · rename_i hCond
+      simp only [Bool.and_eq_true] at hCond
+      have hOk := markov_predictor_gate_bounds_confidence_and_samples best2 tot2 minObs minConf hCond.2
+      exact ⟨hOk.2.1, hOk.2.2.1⟩
+    · split at h2 <;> omega
+  · intro h1
+    unfold markovBackoffActiveOrder at h1
+    split at h1
+    · omega
+    · split at h1
+      · rename_i hCond
+        have hOk := markov_predictor_gate_bounds_confidence_and_samples best1 tot1 minObs minConf hCond
+        exact ⟨hOk.2.1, hOk.2.2.1⟩
+      · omega
+  · intro k hk
+    have hDiv1 : (k * 100) / (2 * k) = 50 := by
+      have hEq : k * 100 = (2 * k) * 50 := by omega
+      rw [hEq, Nat.mul_div_cancel_left 50 (by omega : 0 < 2 * k)]
+    have h1False : markovPredictorAdmissible k (2 * k) 3 75 = false := by
+      unfold markovPredictorAdmissible
+      rw [hDiv1]
+      simp
+    have hDiv2 : (k * 100) / k = 100 := by
+      rw [Nat.mul_div_cancel_left 100 (by omega : 0 < k)]
+    have h2True : markovPredictorAdmissible k k 3 75 = true := by
+      unfold markovPredictorAdmissible
+      rw [hDiv2]
+      have hPos : 0 < k := by omega
+      simp [hPos, hk]
+    refine ⟨h1False, ?_⟩
+    unfold markovBackoffActiveOrder
+    simp [h2True]
+
 end Kontinuum.Adr0074.RegimeMemoryAgingAndAntiFlap

@@ -120,6 +120,10 @@
                                  (number->string (%hnum regm "shadow_probes_total")))
                   (string-append "kontinuum_self_evolution_regime_federated_tx_seeds_total "
                                  (number->string (%hnum regm "federated_tx_seeds_total")))
+                  (string-append "kontinuum_self_evolution_regime_markov_order2_hits_total "
+                                 (number->string (%hnum regm "markov_order2_hits_total")))
+                  (string-append "kontinuum_self_evolution_regime_fed_tx_sybil_blocks_total "
+                                 (number->string (%hnum regm "fed_tx_sybil_blocks_total")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "

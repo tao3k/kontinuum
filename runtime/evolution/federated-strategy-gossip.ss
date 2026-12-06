@@ -519,7 +519,29 @@
                                   (.call regime-mem .seed-federated-champion!
                                          rs st su min-res min-cd (min max-peer-evidence en))
                                   (when (and (> (string-length nr) 0) (not (string=? rs nr)))
-                                    (.call regime-mem .seed-federated-transition! rs nr 1)))
+                                    ;; Attribute each distinct corroborating peer's transition vote so
+                                    ;; per-peer cross-epoch Sybil quota blocks single-peer flooding (Thm 13)
+                                    ;; while 2+ honest peers immediately unlock cold-node pre-staging (Thm 14)!
+                                    (let ((seen (make-hash-table))
+                                          (lwk  (canonical-lane-weights-key lw))
+                                          (cnt  0))
+                                      (for-each
+                                        (lambda (rp)
+                                          (when (and (eq? (federated-strategy-proposal-strategy-name rp) nm)
+                                                     (string=? (federated-strategy-proposal-regime-signature rp) rs)
+                                                     (string=? (federated-strategy-proposal-predicted-next-regime rp) nr)
+                                                     (string=? (canonical-lane-weights-key
+                                                                 (federated-strategy-proposal-lane-weights rp))
+                                                               lwk))
+                                            (let ((oid (federated-strategy-proposal-origin-node-id rp)))
+                                              (when (not (hash-get seen oid))
+                                                (hash-put! seen oid #t)
+                                                (set! cnt (+ cnt 1))
+                                                (.call regime-mem .seed-federated-transition! rs nr 1 oid)))))
+                                        raw)
+                                      (when (= cnt 0)
+                                        (.call regime-mem .seed-federated-transition!
+                                               rs nr 1 (federated-strategy-proposal-origin-node-id p))))))
                                  ((and (< su 100) (>= peers min-neg-quorum))
                                   (.call regime-mem .suppress-federated-champion! rs st su peers min-neg-quorum)))))
                             ;; Only shadow-evaluate immediately if peer's regime matches current local regime;
