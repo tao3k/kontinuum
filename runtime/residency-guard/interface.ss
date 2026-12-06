@@ -1,0 +1,38 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Standard Kontinuum Scope Module Facade for `runtime/residency-guard/`
+;;; (Platform-Adaptive Residency & OS-Headroom Admission Guardrail, `REQ-EMMU-55`).
+
+(import (only-in :clan/poo/object .def .o)
+        "types.ss"
+        (prefix-in "objects.ss" impl.))
+
+(export ResidencyGuard)
+
+(.def ResidencyGuard
+  identity: 'residency-guard
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.residency-guard
+          kontinuum.cap.os-headroom-protection
+          kontinuum.cap.single-primary-mutex)
+  core:
+  (.o admissions: (.o)
+      scope-contract: ResidencyGuardScopeType
+      exports:
+      (.o make-platform-headroom-policy: impl.make-platform-headroom-policy
+          make-residency-guard-state: impl.make-residency-guard-state
+          evaluate-residency-admission: impl.evaluate-residency-admission
+          admit-model-residency: impl.admit-model-residency
+          release-model-residency: impl.release-model-residency
+          update-os-memory-pressure: impl.update-os-memory-pressure
+          prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
+                          desktop-unified: impl.DesktopUnifiedMemoryPolicy.
+                          server-discrete-vram: impl.DedicatedVramServerPolicy.
+                          edge-constrained: impl.EdgeConstrainedMemoryPolicy.
+                          guard: impl.PlatformResidencyGuard.)
+          contracts: (.o platform-headroom-policy: impl.PlatformHeadroomPolicyContract
+                         admission-state: impl.ResidencyAdmissionStateType)))
+  features: (.o))

@@ -498,6 +498,49 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                                               uint64_t gpu_dispatch_epoch,
                                               double *out_gpu_ms);
 
+/* ATTN-1 Conservative FWHT 1-Bit Sign-Sketch d=256 Descriptor (`REQ-EMMU-55`, `ADR-0097`) */
+typedef struct {
+    uint32_t batch_tokens;
+    uint32_t n_q_heads;
+    uint32_t n_kv_heads;
+    uint32_t n_blocks;
+    uint32_t wave_domain;
+    uint32_t sink_blocks;
+    uint32_t local_blocks;
+    uint32_t flags;
+    float    attn_scale;
+    float    beta_sigma;
+    float    theta_ulp;
+    void    *buf_q_opaque;
+    void    *buf_q_bits_opaque;
+    void    *buf_k_bits_opaque;
+    void    *buf_k_norms_opaque;
+    void    *buf_meta_opaque;
+    void    *buf_k_cache_opaque;
+    void    *buf_v_cache_opaque;
+    void    *buf_o_opaque;
+} kont_metal_fwht_1bit_attn_desc_t;
+
+int kont_metal_vpt_dispatch_fwht_1bit_attn(kont_metal_vpt_moe_ctx_t *ctx,
+                                           void *mtl_command_queue_opaque,
+                                           const kont_metal_fwht_1bit_attn_desc_t *desc,
+                                           uint32_t *out_skipped_blocks,
+                                           double *out_gpu_ms);
+
+/* EXEC-5 Grammar-Pruned Sparse LM-Head Projection (`REQ-EMMU-55`, `|V_valid| <= 2,048`) */
+int kont_metal_vpt_dispatch_sparse_lm_head(kont_metal_vpt_moe_ctx_t *ctx,
+                                           void *mtl_command_queue_opaque,
+                                           uint32_t batch_tokens,
+                                           uint32_t hidden_dim,
+                                           uint32_t vocab_size,
+                                           uint32_t n_valid,
+                                           uint32_t dtype_code,
+                                           void *buf_x_opaque,
+                                           void *buf_w_vocab_opaque,
+                                           void *buf_valid_ids_opaque,
+                                           void *buf_logits_out_opaque,
+                                           double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

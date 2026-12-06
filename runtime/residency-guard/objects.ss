@@ -1,0 +1,253 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Plane-2 Standalone Platform-Adaptive Residency & OS-Headroom Guardrail Module
+;;; (`runtime/residency-guard/objects.ss`, `REQ-EMMU-55`):
+;;;   - Strictly separated from `runtime/oopp-prefill/` and `runtime/epistemic-attention/`.
+;;;   - Owns cross-platform physical memory headroom reservation, live OS pressure
+;;;     circuit-breaking (`'nominal | 'warn | 'critical`), single-primary mutual
+;;;     exclusion (`active-primaries <= 1`), and Easy-mode bounded auxiliary decision
+;;;     model admission (`aux-decision <= aux-cap-mib`).
+;;;   - Open-world `:clan/poo/object` platform profiles (ZERO hardcoded model names
+;;;     or fixed machine GiB assumptions; desktop unified-memory, server discrete-VRAM,
+;;;     and edge policies compose cleanly via `.cc`).
+;;;   - Pure Plane-2 Gerbil-POO (ZERO direct native FFI imports; ZERO server-layer imports).
+
+(import :clan/poo/object
+        (only-in :clan/poo/type Type. define-type String Bool Symbol Object element?)
+        (only-in :clan/poo/number Integer)
+        :clan/poo/types/object-contract)
+
+(export +residency-guard-contract-version+
+        (struct-out residency-admission-state)
+        (struct-out residency-admission-decision)
+        ResidencyAdmissionStateType
+        PlatformHeadroomPolicyContract
+        PlatformHeadroomPolicy.
+        DesktopUnifiedMemoryPolicy.
+        DedicatedVramServerPolicy.
+        EdgeConstrainedMemoryPolicy.
+        PlatformResidencyGuard.
+        make-platform-headroom-policy
+        make-residency-guard-state
+        evaluate-residency-admission
+        admit-model-residency
+        release-model-residency
+        update-os-memory-pressure)
+
+(def +residency-guard-contract-version+ 1)
+
+;;; Typed final state tracked by the platform-adaptive Residency Guardrail.
+(defstruct residency-admission-state
+  ((platform-kind    : :symbol)   ;; 'desktop-unified | 'server-discrete-vram | 'edge
+   (total-ram-mib    : :fixnum)
+   (os-reserve-mib   : :fixnum)
+   (aux-cap-mib      : :fixnum)
+   (wired-mib        : :fixnum)
+   (active-primaries : :fixnum)
+   (active-aux       : :fixnum)
+   (pressure-level   : :symbol))  ;; 'nominal | 'warn | 'critical
+  id: tao3k/kontinuum#residency-admission-state
+  transparent: #t
+  final: #t)
+
+;;; Structured fail-closed admission verdict with machine-readable reason.
+(defstruct residency-admission-decision
+  ((admitted?            : :boolean)
+   (reason               : :symbol)
+   (remaining-budget-mib : :fixnum)
+   (reclaim-required?    : :boolean))
+  id: tao3k/kontinuum#residency-admission-decision
+  transparent: #t
+  final: #t)
+
+(define-type (ResidencyAdmissionStateType @ Type.)
+  .element?: residency-admission-state?)
+
+(def PlatformHeadroomPolicyContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.residency-guard.platform-headroom-policy
+       extra-fields: 'delegate
+       constraints: (list Object)
+       responsibilities:
+       (.o policy-id: String
+           platform-kind: Symbol
+           min-os-reserve-pct: Integer
+           min-os-reserve-floor-mib: Integer
+           max-active-primaries: Integer
+           max-active-aux: Integer
+           default-aux-cap-mib: Integer
+           unified-memory?: Bool)))
+
+;;; =========================================================================
+;;; 1. Open-World Platform-Specific Headroom Policies (Extensible via `.cc`)
+;;; =========================================================================
+
+(.def PlatformHeadroomPolicy.
+  policy-id: "abstract-platform-headroom-policy"
+  platform-kind: 'generic
+  min-os-reserve-pct: 25
+  min-os-reserve-floor-mib: 4096
+  max-active-primaries: 1
+  max-active-aux: 1
+  default-aux-cap-mib: 4096
+  unified-memory?: #t
+  .compute-os-reserve-mib:
+    (lambda (policy total-ram-mib)
+      (let* ((pct (.@ policy min-os-reserve-pct))
+             (flr (.@ policy min-os-reserve-floor-mib))
+             (pct-mib (quotient (+ (* total-ram-mib pct) 99) 100)))
+        (max flr pct-mib))))
+
+;;; Desktop unified-memory policy (e.g., macOS 32 GiB desktop):
+;;; Reserves >= 30% (and at least 10 GiB on 32 GiB systems) strictly for the OS,
+;;; compositor, browser, IDE, and interactive desktop workloads so GPU compute
+;;; NEVER triggers swap stutter or VM thrash! Strictly forbids 2 primary models.
+(.def (DesktopUnifiedMemoryPolicy. @ PlatformHeadroomPolicy.)
+  policy-id: "desktop-unified-memory-smooth-os"
+  platform-kind: 'desktop-unified
+  min-os-reserve-pct: 31
+  min-os-reserve-floor-mib: 8192
+  max-active-primaries: 1
+  max-active-aux: 1
+  default-aux-cap-mib: 4096
+  unified-memory?: #t)
+
+;;; Dedicated discrete-VRAM server policy (host OS RAM is separate from GPU VRAM):
+;;; Still preserves >= 25% host/VRAM safety headroom and single-primary mutex by default.
+(.def (DedicatedVramServerPolicy. @ PlatformHeadroomPolicy.)
+  policy-id: "server-dedicated-vram-policy"
+  platform-kind: 'server-discrete-vram
+  min-os-reserve-pct: 25
+  min-os-reserve-floor-mib: 4096
+  max-active-primaries: 1
+  max-active-aux: 1
+  default-aux-cap-mib: 4096
+  unified-memory?: #f)
+
+;;; Edge / tight-memory desktop policy (reserves >= 35% for OS stability).
+(.def (EdgeConstrainedMemoryPolicy. @ PlatformHeadroomPolicy.)
+  policy-id: "edge-constrained-memory-policy"
+  platform-kind: 'edge
+  min-os-reserve-pct: 35
+  min-os-reserve-floor-mib: 4096
+  max-active-primaries: 1
+  max-active-aux: 1
+  default-aux-cap-mib: 2048
+  unified-memory?: #t)
+
+(def (make-platform-headroom-policy (base-policy DesktopUnifiedMemoryPolicy.)
+                                    policy-id: (pid #f)
+                                    min-os-reserve-pct: (pct #f)
+                                    min-os-reserve-floor-mib: (flr #f)
+                                    default-aux-cap-mib: (acap #f))
+  (let ((p (.cc base-policy
+                policy-id: (or pid (.@ base-policy policy-id))
+                min-os-reserve-pct: (or pct (.@ base-policy min-os-reserve-pct))
+                min-os-reserve-floor-mib: (or flr (.@ base-policy min-os-reserve-floor-mib))
+                default-aux-cap-mib: (or acap (.@ base-policy default-aux-cap-mib)))))
+    (unless (and (element? PlatformHeadroomPolicyContract p)
+                 (>= (.@ p min-os-reserve-pct) 25)
+                 (= (.@ p max-active-primaries) 1))
+      (error "Invalid PlatformHeadroomPolicy (must enforce >=25% OS headroom & single-primary mutex)" p))
+    p))
+
+;;; =========================================================================
+;;; 2. Platform-Adaptive Residency Guardrail & Live Memory Pressure Breaker
+;;; =========================================================================
+
+(.def PlatformResidencyGuard.
+  contract-version: +residency-guard-contract-version+
+  .budget-mib:
+    (lambda (st)
+      (using (s st :- residency-admission-state)
+        (- s.total-ram-mib s.os-reserve-mib)))
+  .evaluate:
+    (lambda (st role model-mib)
+      (using (s st :- residency-admission-state)
+        (let* ((budget (- s.total-ram-mib s.os-reserve-mib))
+               (rem (- budget s.wired-mib)))
+          (cond
+           ((<= model-mib 0)
+            (make-residency-admission-decision #f 'invalid-model-size rem #f))
+           ((< (* s.os-reserve-mib 100) (* s.total-ram-mib 25))
+            (make-residency-admission-decision #f 'os-reserve-below-25pct rem #t))
+           ((eq? s.pressure-level 'critical)
+            (make-residency-admission-decision #f 'os-pressure-critical-circuit-open rem #t))
+           ((and (eq? role 'aux-decision) (eq? s.pressure-level 'warn))
+            (make-residency-admission-decision #f 'os-pressure-warn-deny-aux rem #t))
+           ((eq? role 'primary)
+            (cond
+             ((>= s.active-primaries 1)
+              (make-residency-admission-decision #f 'single-primary-mutex-violation rem #f))
+             ((> (+ s.wired-mib model-mib) budget)
+              (make-residency-admission-decision #f 'os-headroom-budget-exceeded rem #t))
+             (else
+              (make-residency-admission-decision #t 'admitted (- rem model-mib) #f))))
+           ((eq? role 'aux-decision)
+            (cond
+             ((>= s.active-aux 1)
+              (make-residency-admission-decision #f 'aux-slot-occupied rem #f))
+             ((> model-mib s.aux-cap-mib)
+              (make-residency-admission-decision #f 'aux-cap-exceeded rem #f))
+             ((> (+ s.wired-mib model-mib) budget)
+              (make-residency-admission-decision #f 'os-headroom-budget-exceeded rem #t))
+             (else
+              (make-residency-admission-decision #t 'admitted (- rem model-mib) #f))))
+           (else
+            (make-residency-admission-decision #f 'unknown-model-role rem #f)))))))
+
+(def (make-residency-guard-state (total-ram-mib : :fixnum)
+                                 (policy DesktopUnifiedMemoryPolicy.)
+                                 aux-cap-mib: (aux-cap #f))
+  => residency-admission-state
+  (unless (and (> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
+    (error "make-residency-guard-state: invalid RAM or policy" total-ram-mib policy))
+  (let* ((res-mib (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+         (budget (- total-ram-mib res-mib))
+         (eff-aux (min (or aux-cap (.@ policy default-aux-cap-mib)) budget)))
+    (unless (and (> budget 0) (>= (* res-mib 100) (* total-ram-mib 25)))
+      (error "make-residency-guard-state: insufficient OS headroom" total-ram-mib res-mib))
+    (make-residency-admission-state
+      (.@ policy platform-kind) total-ram-mib res-mib eff-aux 0 0 0 'nominal)))
+
+(def (evaluate-residency-admission st (role : :symbol) (model-mib : :fixnum))
+  => residency-admission-decision
+  (.call PlatformResidencyGuard. .evaluate st role model-mib))
+
+(def (admit-model-residency st (role : :symbol) (model-mib : :fixnum))
+  => residency-admission-state
+  (let ((dec (evaluate-residency-admission st role model-mib)))
+    (using (d dec :- residency-admission-decision)
+      (unless d.admitted?
+        (error "PlatformResidencyGuard.: admission denied" d.reason role model-mib st)))
+    (using (s st :- residency-admission-state)
+      (make-residency-admission-state
+        s.platform-kind s.total-ram-mib s.os-reserve-mib s.aux-cap-mib
+        (+ s.wired-mib model-mib)
+        (if (eq? role 'primary) (+ s.active-primaries 1) s.active-primaries)
+        (if (eq? role 'aux-decision) (+ s.active-aux 1) s.active-aux)
+        s.pressure-level))))
+
+(def (release-model-residency st (role : :symbol) (model-mib : :fixnum))
+  => residency-admission-state
+  (using (s st :- residency-admission-state)
+    (unless (and (>= model-mib 0) (<= model-mib s.wired-mib)
+                 (if (eq? role 'primary) (>= s.active-primaries 1) (>= s.active-aux 1)))
+      (error "PlatformResidencyGuard.: invalid release" role model-mib st))
+    (make-residency-admission-state
+      s.platform-kind s.total-ram-mib s.os-reserve-mib s.aux-cap-mib
+      (- s.wired-mib model-mib)
+      (if (eq? role 'primary) (- s.active-primaries 1) s.active-primaries)
+      (if (eq? role 'aux-decision) (- s.active-aux 1) s.active-aux)
+      s.pressure-level)))
+
+(def (update-os-memory-pressure st (level : :symbol))
+  => residency-admission-state
+  (unless (memq level '(nominal warn critical))
+    (error "PlatformResidencyGuard.: invalid OS pressure level" level))
+  (using (s st :- residency-admission-state)
+    (make-residency-admission-state
+      s.platform-kind s.total-ram-mib s.os-reserve-mib s.aux-cap-mib
+      s.wired-mib s.active-primaries s.active-aux level)))

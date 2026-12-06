@@ -86,7 +86,7 @@ int kont_metal_vpt_dispatch_gdn_wy(kont_metal_vpt_moe_ctx_t *ctx,
             }
             if (!kont_gpu_gdn_split_plan_ok(desc->n_heads, desc->chunk_tokens, desc->commit_len,
                                             desc->d_k, desc->d_v, ro_eval, (uint64_t)ctx->gdn_gram_cap)) return -1;
-            [enc setComputePipelineState:ctx->pso_gdn_wy_gram];
+            [enc setComputePipelineState:ctx->pso_gdn_wy_gram_amx];
             [enc setBuffer:bq offset:0 atIndex:0]; [enc setBuffer:bk offset:0 atIndex:1];
             [enc setBuffer:ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
             [enc setBytes:&gp length:sizeof(gp) atIndex:4];
@@ -338,7 +338,7 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
                     [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                     [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                 } else {
-                    [enc setComputePipelineState:ctx->pso_gdn_wy_gram];
+                    [enc setComputePipelineState:ctx->pso_gdn_wy_gram_amx];
                     [enc setBuffer:gdn_bq offset:0 atIndex:0]; [enc setBuffer:gdn_bk offset:0 atIndex:1];
                     [enc setBuffer:gdn_ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
                     [enc setBytes:&gp length:sizeof(gp) atIndex:4];

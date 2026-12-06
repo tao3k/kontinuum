@@ -29,6 +29,7 @@
 #include "metal_vpt_msl_gdn_ws64.h"
 #include "metal_vpt_msl_gdn_fused_ws16.h"
 #include "metal_vpt_msl_oopp_pyramid.h"
+#include "metal_vpt_msl_ws256_fwht.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"

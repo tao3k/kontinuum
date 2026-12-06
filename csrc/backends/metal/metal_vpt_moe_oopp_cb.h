@@ -10,6 +10,7 @@
 #define KONT_METAL_VPT_MOE_OOPP_CB_H
 
 #include "kont_emmu_oopp_pyramid.h"
+#include "kont_emmu_ws256_fwht_lmhead.h"
 
 typedef struct {
     uint32_t batch_tokens; uint32_t n_q_heads; uint32_t n_kv_heads; uint32_t n_blocks;
@@ -340,7 +341,7 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                     [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                     [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                 } else {
-                    [enc setComputePipelineState:ctx->pso_gdn_wy_gram];
+                    [enc setComputePipelineState:ctx->pso_gdn_wy_gram_amx];
                     [enc setBuffer:gdn_bq offset:0 atIndex:0]; [enc setBuffer:gdn_bk offset:0 atIndex:1];
                     [enc setBuffer:gdn_ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
                     [enc setBytes:&gp length:sizeof(gp) atIndex:4];
@@ -366,7 +367,7 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             [enc dispatchThreadgroups:MTLSizeMake(cur_B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Stage 2: Router Logits -> Single-TG B<=512 Fused DynK + OOPP-3 ExFold + Parallel 6-Bucket Coalescer! */
+            /* Stage 2A (CONCURRENT): Router Logits || Shared Expert GU (100% disjoint buffers!) */
             NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
             NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
             NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
@@ -381,8 +382,24 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 31u) / 32u, (cur_B + 15u) / 16u, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             }
+            if (shared_ffn_dim > 0u) {
+                if (use_sh_ws128) {
+                    [enc setComputePipelineState:ctx->pso_sh_gu_ws128];
+                    [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else {
+                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_gu_amx : ctx->pso_sh_gu_sw8)];
+                    [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
+                                                          : MTLSizeMake((shared_ffn_dim + 15u) / 16u, cur_B, 1))
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                }
+            }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
+            /* Stage 2B (CONCURRENT): 1-TG B<=512 Fused DynK-ExFold-Coalescer || Shared Expert DN (fills 15 idle GPU cores!) */
             kont_vpt_fused_b512_coalesce_params_t fbp = {
                 layer_start + li, st.n_experts, cur_B, top_k, k_min, mass_threshold_bps,
                 hidden_dim, sparse_ffn_dim, act_kind, KONT_APPLE_VPT_WS128_M,
@@ -401,24 +418,24 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:9]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:10];
             [enc setBytes:&fbp length:sizeof(fbp) atIndex:11];
             [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
-
-            /* Stage 3 (CONCURRENT): Shared Expert GU || ALL 6 Sparse GU Buckets */
             if (shared_ffn_dim > 0u) {
                 if (use_sh_ws128) {
-                    [enc setComputePipelineState:ctx->pso_sh_gu_ws128];
-                    [enc setBuffer:ctx->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
+                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 } else {
-                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_gu_amx : ctx->pso_sh_gu_sw8)];
-                    [enc setBuffer:ctx->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
-                                                          : MTLSizeMake((shared_ffn_dim + 15u) / 16u, cur_B, 1))
+                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
+                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
+                                                          : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
                         threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                 }
             }
+            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+
+            /* Stage 3 (CONCURRENT): ALL 6 Sparse GU Buckets (full 16 GPU cores dedicated!) */
             for (uint32_t b = 0u; b <= max_bkt; ++b) {
                 uint32_t slot = li * 6u + b;
                 [enc setComputePipelineState:pso_gu[b]];
@@ -435,22 +452,7 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Stage 4 (CONCURRENT): Shared Expert DN || ALL 6 Sparse DN Buckets */
-            if (shared_ffn_dim > 0u) {
-                if (use_sh_ws128) {
-                    [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-                } else {
-                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
-                    [enc setBuffer:ctx->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:ctx->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
-                                                          : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
-                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-                }
-            }
+            /* Stage 4 (CONCURRENT): ALL 6 Sparse DN Buckets (full 16 GPU cores dedicated!) */
             for (uint32_t b = 0u; b <= max_bkt; ++b) {
                 uint32_t slot = li * 6u + b;
                 [enc setComputePipelineState:pso_dn[b]];
@@ -480,6 +482,95 @@ int kont_metal_vpt_dispatch_oopp_epistemic_cb(kont_metal_vpt_moe_ctx_t *ctx,
         [cb commit];
         [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return -6;
+        if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        return 0;
+    }
+}
+
+typedef struct {
+    uint32_t batch_tokens; uint32_t n_q_heads; uint32_t n_kv_heads; uint32_t n_blocks;
+    uint32_t wave_domain;  uint32_t sink_blocks; uint32_t local_blocks; uint32_t flags;
+    float    attn_scale;   float    beta_sigma; float theta_ulp; uint32_t _pad;
+} kont_vpt_fwht_1bit_params_t;
+
+typedef struct {
+    uint32_t batch_tokens; uint32_t hidden_dim; uint32_t vocab_size; uint32_t n_valid; uint32_t dtype_code;
+} kont_vpt_sparse_lm_head_params_t;
+
+int kont_metal_vpt_dispatch_fwht_1bit_attn(kont_metal_vpt_moe_ctx_t *ctx,
+                                           void *mtl_command_queue_opaque,
+                                           const kont_metal_fwht_1bit_attn_desc_t *desc,
+                                           uint32_t *out_skipped_blocks,
+                                           double *out_gpu_ms) {
+    if (!ctx || !mtl_command_queue_opaque || !desc) return -1;
+    if (!kont_fwht_1bit_plan_ok(256u, 32u, desc->n_blocks)) return -1;
+    if (desc->batch_tokens == 0u || desc->batch_tokens > 512u || desc->n_q_heads == 0u ||
+        desc->n_kv_heads == 0u || (desc->n_q_heads % desc->n_kv_heads) != 0u) return -1;
+    if (!desc->buf_q_opaque || !desc->buf_q_bits_opaque || !desc->buf_k_bits_opaque ||
+        !desc->buf_k_norms_opaque || !desc->buf_meta_opaque || !desc->buf_k_cache_opaque ||
+        !desc->buf_v_cache_opaque || !desc->buf_o_opaque) return -1;
+    @autoreleasepool {
+        id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)mtl_command_queue_opaque;
+        id<MTLBuffer> bstat = [ctx->device newBufferWithLength:sizeof(uint32_t) options:MTLResourceStorageModeShared];
+        *(uint32_t *)bstat.contents = 0u;
+        kont_vpt_fwht_1bit_params_t fp = {
+            desc->batch_tokens, desc->n_q_heads, desc->n_kv_heads, desc->n_blocks,
+            desc->wave_domain, desc->sink_blocks, desc->local_blocks, desc->flags,
+            desc->attn_scale, desc->beta_sigma, desc->theta_ulp, 0u
+        };
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:ctx->pso_fwht_1bit_attn_d256];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_q_opaque offset:0 atIndex:0];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_q_bits_opaque offset:0 atIndex:1];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_k_bits_opaque offset:0 atIndex:2];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_k_norms_opaque offset:0 atIndex:3];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_meta_opaque offset:0 atIndex:4];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_k_cache_opaque offset:0 atIndex:5];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_v_cache_opaque offset:0 atIndex:6];
+        [enc setBuffer:(__bridge id<MTLBuffer>)desc->buf_o_opaque offset:0 atIndex:7];
+        [enc setBuffer:bstat offset:0 atIndex:8];
+        [enc setBytes:&fp length:sizeof(fp) atIndex:9];
+        [enc dispatchThreadgroups:MTLSizeMake(desc->batch_tokens, desc->n_q_heads, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return -4;
+        if (out_skipped_blocks) *out_skipped_blocks = *(const uint32_t *)bstat.contents;
+        if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        return 0;
+    }
+}
+
+int kont_metal_vpt_dispatch_sparse_lm_head(kont_metal_vpt_moe_ctx_t *ctx,
+                                           void *mtl_command_queue_opaque,
+                                           uint32_t batch_tokens,
+                                           uint32_t hidden_dim,
+                                           uint32_t vocab_size,
+                                           uint32_t n_valid,
+                                           uint32_t dtype_code,
+                                           void *buf_x_opaque,
+                                           void *buf_w_vocab_opaque,
+                                           void *buf_valid_ids_opaque,
+                                           void *buf_logits_out_opaque,
+                                           double *out_gpu_ms) {
+    if (!ctx || !mtl_command_queue_opaque || !buf_x_opaque || !buf_w_vocab_opaque ||
+        !buf_valid_ids_opaque || !buf_logits_out_opaque) return -1;
+    if (!kont_sparse_lm_head_plan_ok(vocab_size, n_valid, hidden_dim, batch_tokens)) return -1;
+    @autoreleasepool {
+        id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)mtl_command_queue_opaque;
+        kont_vpt_sparse_lm_head_params_t sp = { batch_tokens, hidden_dim, vocab_size, n_valid, dtype_code };
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:ctx->pso_sparse_lm_head_q4];
+        [enc setBuffer:(__bridge id<MTLBuffer>)buf_x_opaque offset:0 atIndex:0];
+        [enc setBuffer:(__bridge id<MTLBuffer>)buf_w_vocab_opaque offset:0 atIndex:1];
+        [enc setBuffer:(__bridge id<MTLBuffer>)buf_valid_ids_opaque offset:0 atIndex:2];
+        [enc setBuffer:(__bridge id<MTLBuffer>)buf_logits_out_opaque offset:0 atIndex:3];
+        [enc setBytes:&sp length:sizeof(sp) atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((n_valid + 3u) / 4u, batch_tokens, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return -4;
         if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
         return 0;
     }

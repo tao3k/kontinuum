@@ -474,6 +474,28 @@ static inline int kont_apple_gdn_4sg_delta_ok(uint32_t col_strip, uint32_t n_sgs
     return ((col_strip % n_sgs) == 0u) ? 1 : 0;
 }
 
+/* Apple Silicon WS256 Weight-Pinned Multi-Tile Reuse & AMX GDN Gram (`REQ-EMMU-54..55`):
+ *   - WS256 streams 2 x 128 sub-tiles against ONE pinned W tile -> exact 15,360 B <= 16,384 B!
+ *   - AMX GDN Gram: Q_tile[32*32] + K_tile[32*32] + G_sh[32*32] = 12,288 B <= 16,384 B! */
+#define KONT_APPLE_VPT_WS256_M              256u
+#define KONT_APPLE_VPT_WS256_SUBTILE_M      128u
+#define KONT_APPLE_FWHT_1BIT_U64_WORDS_D256 4u
+
+static inline uint32_t kont_apple_vpt_ws256_sram_bytes(void) {
+    return (128u * 40u * 2u) + (32u * 40u * 2u) + (32u * 40u * 2u); /* 15,360 B <= 16,384 B */
+}
+
+static inline int kont_apple_vpt_ws256_ok(uint32_t group_cap, uint32_t hidden_dim, uint32_t ffn_dim) {
+    if (group_cap != KONT_APPLE_VPT_WS256_M) return 0;
+    if (hidden_dim == 0u || (hidden_dim & 31u) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & 31u) != 0u) return 0;
+    return (kont_apple_vpt_ws256_sram_bytes() <= 16384u) ? 1 : 0;
+}
+
+static inline uint32_t kont_apple_gdn_gram_amx_sram_bytes(void) {
+    return (32u * 32u * 4u) * 3u; /* 12,288 B <= 16,384 B */
+}
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */

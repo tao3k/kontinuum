@@ -90,7 +90,10 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_gdn_decode_t1;
     id<MTLComputePipelineState>  pso_gdn_wy_gram;
+    id<MTLComputePipelineState>  pso_gdn_wy_gram_amx;
     id<MTLComputePipelineState>  pso_gdn_wy_sweep_hc;
+    id<MTLComputePipelineState>  pso_fwht_1bit_attn_d256;
+    id<MTLComputePipelineState>  pso_sparse_lm_head_q4;
     id<MTLComputePipelineState>  pso_sh_gu_sw8;
     id<MTLComputePipelineState>  pso_sh_dn_sw8;
     id<MTLComputePipelineState>  pso_sh_gu_amx;
@@ -123,6 +126,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws128_2bar_gu[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws256_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
 };
