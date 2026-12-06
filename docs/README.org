@@ -14,6 +14,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:architecture-rfc.org][RFC 0001 — Continuation-Based Inference Architecture]]
 - [[file:continuation-aware-co-design.org][RFC 0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
 - [[file:adr-0009-multi-os-hardware-backends.org][ADR 0009 — Multi-OS & Multi-Accelerator Hardware Targets]]
+- [[file:adr-0074-open-cadence-federated-evolution-and-c4-residency.org][*ADR 0074* — Open Multi-Cadence Federated Self-Evolution, Hardware-Normalized Utility Transfer & Emergent C4 Residency]]
 - [[file:adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][*ADR 0077* — Wait-Free Boehm Seqlock Lineage Pool (M12) & 0-ULP 16-Wide ARM64 NEON + Wait-Free SPSC Batch Logits Sampling (M13)]]
 - [[file:kernel-moat-roadmap.org][Kernel Research Roadmap]]
 

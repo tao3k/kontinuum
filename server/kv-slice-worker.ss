@@ -42,6 +42,7 @@
         kv-async-prefetch-enabled?
         kv-prefetch-gate-mode
         kv-slice-slabs-config
+        set-kv-slice-slabs-cap!
         active-has-victim?
         current-copy-ms-per-blk
         record-copy-rate-obs!
@@ -92,6 +93,13 @@
 (def *kv-cfg-async-pf?*   (and *kv-cfg-offload?* (%env-enabled? "KONTINUUM_KV_ASYNC_PREFETCH")))
 (def *kv-cfg-gate-mode*   (%read-kv-gate-mode))
 (def *kv-cfg-slice-slabs* (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))
+(def *kv-cfg-slice-slabs-override* (make-atomic-fxbox 0))
+
+(def (set-kv-slice-slabs-cap! (slabs : :fixnum)) => :void
+  (atomic-fxbox-set! *kv-cfg-slice-slabs-override*
+                     (if (fx> slabs 0) slabs 0)
+                     (memory-order release))
+  (void))
 
 (def (refresh-kv-tiering-env-cache!) => :void
   (let* ((off (%env-enabled? "KONTINUUM_KV_OFFLOAD"))
@@ -116,9 +124,11 @@
 ;; Reads live POO `ConcurrencyProfile.kv-slice-slabs` once installed; otherwise cached env.
 (def (kv-slice-slabs-config)
   => :fixnum
-  (if (smp-exec-policy-installed?)
-    (smp-exec-kv-slice-slabs)
-    *kv-cfg-slice-slabs*))
+  (let ((ov (atomic-fxbox-ref *kv-cfg-slice-slabs-override* (memory-order acquire))))
+    (cond
+     ((fx> ov 0) ov)
+     ((smp-exec-policy-installed?) (smp-exec-kv-slice-slabs))
+     (else *kv-cfg-slice-slabs*))))
 
 (def (active-has-victim? (active : :list) (now : :integer))
   => :boolean

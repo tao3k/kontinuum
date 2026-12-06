@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 46/46 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 48/48 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 * 1. Architectural Thesis: Emergent Physical Floor as a Dynamic Overclocking Lever
@@ -209,53 +209,53 @@ orthogonal formal engines:
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
-     - [[file:../../project.sysml][project.sysml]] (updated =runtimePlane=, =verificationPlane=, and =placements=)
+     - [[file:../project.sysml][project.sysml]] (updated =runtimePlane=, =verificationPlane=, and =placements=)
 3. *CBMC Bit-Accurate C11 Verification + 5 Negative Mutants*:
    - [[file:../proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]]
-   - Directly includes production [[file:../../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
-     [[file:../../csrc/core/lazy_expert_overclock.c][lazy_expert_overclock.c]]
+   - Directly includes production [[file:../csrc/include/kont_lazy_expert_overclock.h][kont_lazy_expert_overclock.h]] and
+     [[file:../csrc/core/lazy_expert_overclock.c][lazy_expert_overclock.c]]
      under =--bounds-check --signed-overflow-check --unsigned-overflow-check=.
 
 * 5. Modular Implementation Map
 
 - *C11 Substrate*:
-  - [[file:../../csrc/include/kont_lazy_expert_overclock.h][csrc/include/kont_lazy_expert_overclock.h]] (open N-lane =KONT_OC_MAX_LANES=16= physical accounting)
-  - [[file:../../csrc/core/lazy_expert_overclock.c][csrc/core/lazy_expert_overclock.c]] (core 6-state atomic engine, dynamic =active_oc_lanes= & reverse-priority shedding)
-  - [[file:../../csrc/core/lazy_expert_telemetry.c][csrc/core/lazy_expert_telemetry.c]] (modular telemetry, N-lane query & cluster policy wrappers)
-  - [[file:../../csrc/core/lazy_expert_slab_xfer.c][csrc/core/lazy_expert_slab_xfer.c]] (modular contiguous =(gate|up|down)= slab transfer, live Tier-1 resolution & Metal =newBufferWithBytesNoCopy:= verifier)
-  - [[file:../../csrc/core/lazy_expert_model.c][csrc/core/lazy_expert_model.c]] (emergent physical floor introspection,
+  - [[file:../csrc/include/kont_lazy_expert_overclock.h][csrc/include/kont_lazy_expert_overclock.h]] (open N-lane =KONT_OC_MAX_LANES=16= physical accounting)
+  - [[file:../csrc/core/lazy_expert_overclock.c][csrc/core/lazy_expert_overclock.c]] (core 6-state atomic engine, dynamic =active_oc_lanes= & reverse-priority shedding)
+  - [[file:../csrc/core/lazy_expert_telemetry.c][csrc/core/lazy_expert_telemetry.c]] (modular telemetry, N-lane query & cluster policy wrappers)
+  - [[file:../csrc/core/lazy_expert_slab_xfer.c][csrc/core/lazy_expert_slab_xfer.c]] (modular contiguous =(gate|up|down)= slab transfer, live Tier-1 resolution & Metal =newBufferWithBytesNoCopy:= verifier)
+  - [[file:../csrc/core/lazy_expert_model.c][csrc/core/lazy_expert_model.c]] (emergent physical floor introspection,
     3-segment =(gate, up, down)= physical =mmap= extent mapping, XNU active-vs-
     reclaimable OS =mincore()= physical RSS probe, CPU MoE automatic wave
-    reconciler invoked from [[file:../../csrc/core/mla_moe.c][mla_moe.c]], and
+    reconciler invoked from [[file:../csrc/core/mla_moe.c][mla_moe.c]], and
     zero-sync Metal GPU wave retirement + hardware =gpu_fence_epoch= publisher
-    wired directly from [[file:../../csrc/backends/metal/metal_ticket.m][metal_ticket.m]]
-    and zero-copy offset-bound [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]] /
-    [[file:../../csrc/backends/metal/metal_mla_moe.m][metal_mla_moe.m]], plus
+    wired directly from [[file:../csrc/backends/metal/metal_ticket.m][metal_ticket.m]]
+    and zero-copy offset-bound [[file:../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]] /
+    [[file:../csrc/backends/metal/metal_mla_moe.m][metal_mla_moe.m]], plus
     Phase 19 Tier-1 Overclock Zipfian Hot-Expert Contiguous Slab Pool driven
     directly by =oc_amx_pretrans_bytes= with =memcmp == 0= 0-ULP verification
     and cross-engine strictly monotonic hardware GPU fence advancement)
-  - FFI bindings in [[file:../../csrc/ffi-engine.ss][csrc/ffi-engine.ss]]
+  - FFI bindings in [[file:../csrc/ffi-engine.ss][csrc/ffi-engine.ss]]
 - *Scheme Prototype-Object C4 Residency, Governor & Headroom Overclocking Engine*:
-  - [[file:../../profiles/inference/headroom-overclock.ss][profiles/inference/headroom-overclock.ss]] (100% hardware-blind, model-blind,
+  - [[file:../profiles/inference/headroom-overclock.ss][profiles/inference/headroom-overclock.ss]] (100% hardware-blind, model-blind,
     zero-hardcoded-floor =HeadroomOverclockEngine.=, =MoeHeadroomOverclockPolicy.=,
     =DenseRollingFloorPolicy.=, =estimate-model-emergent-floor-mib=, and
     =derive-overclock-actuator-plan=; concrete model extensions live in
-    [[file:../../profiles/inference/gemma4.ss][gemma4.ss]] and
-    [[file:../../profiles/inference/qwen4-moe.ss][qwen4-moe.ss]] and bind
+    [[file:../profiles/inference/gemma4.ss][gemma4.ss]] and
+    [[file:../profiles/inference/qwen4-moe.ss][qwen4-moe.ss]] and bind
     dynamically to any =HardwareProfile.= at runtime)
-  - [[file:../../runtime/residency/c4-lazy-loader.ss][runtime/residency/c4-lazy-loader.ss]] & [[file:../../runtime/residency/c4-lazy-exporter.ss][runtime/residency/c4-lazy-exporter.ss]] (pure native =:clan/poo/object= prototype hierarchy + modular JSON manifest exporter/rehydrator)
-  - [[file:../../runtime/residency/lane-actuators.ss][runtime/residency/lane-actuators.ss]] (open =LaneActuatorProto.= family: non-truncating C11 KV DRAM pool actuator =make-kv-dram-lane-actuator=, C11 COW Prefix Radix LRU actuator =make-cow-prefix-radix-actuator=, Speculative Tree Window actuator =make-spec-tree-budget-actuator=, and fail-closed budget-conserving N-lane dispatcher =dispatch-named-lane-actuators!=; =FederatedEvolutionShadowSafety.lean= Theorems 6–9, zero =server/= dependency)
-  - [[file:../../runtime/temporal-causality/expert-trigger.ss][runtime/temporal-causality/expert-trigger.ss]] (standalone Temporal
+  - [[file:../runtime/residency/c4-lazy-loader.ss][runtime/residency/c4-lazy-loader.ss]] & [[file:../runtime/residency/c4-lazy-exporter.ss][runtime/residency/c4-lazy-exporter.ss]] (pure native =:clan/poo/object= prototype hierarchy + modular JSON manifest exporter/rehydrator)
+  - [[file:../runtime/residency/lane-actuators.ss][runtime/residency/lane-actuators.ss]] (open =LaneActuatorProto.= family: non-truncating C11 KV DRAM pool actuator =make-kv-dram-lane-actuator=, C11 COW Prefix Radix LRU actuator =make-cow-prefix-radix-actuator=, Speculative Tree Window actuator =make-spec-tree-budget-actuator=, Lookahead Async Prefetch Slice Budget actuator =make-lookahead-prefetch-actuator=, and fail-closed budget-conserving N-lane dispatcher =dispatch-named-lane-actuators!=; =FederatedEvolutionShadowSafety.lean= Theorems 6–9 & 18, zero =server/= dependency)
+  - [[file:../runtime/temporal-causality/expert-trigger.ss][runtime/temporal-causality/expert-trigger.ss]] (standalone Temporal
     Causality x live =:gerbil-ascent= Semi-Naive Datalog expert trigger engine
     with =retracted_cone= early eviction and stratified negation =safe_evict=;
     zero =server/= or C11 dependency)
-  - [[file:../../runtime/evolution/overclock-pareto.ss][runtime/evolution/overclock-pareto.ss]] (standalone open N-lane Live
+  - [[file:../runtime/evolution/overclock-pareto.ss][runtime/evolution/overclock-pareto.ss]] (standalone open N-lane Live
     Evolution Pareto strategy evaluator with =normalize-named-lane-weights=,
     bounded exponential-backoff taboo cooldown =compute-taboo-backoff-gens=,
     closed-loop integer empirical utility EMA =update-empirical-utility-x100= /
     =calibrate-predicted-tok-s=, and fail-closed rollback; Lean 4 Theorem 29 +
     =FederatedEvolutionShadowSafety.lean= Theorems 15–16, zero hardcoded 4-lane cap)
-  - [[file:../../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (open closed-loop
+  - [[file:../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (open closed-loop
     self-evolution engine: pluggable =EvolutionMutatorProto.= mutators,
     composable =RegressionGuardProto.= guards over open =extra-metrics=,
     empirical utility credit-assignment calibration & TTL exponential-backoff
@@ -264,93 +264,97 @@ orthogonal formal engines:
     actor daemon, and durable =:std/encoding/json= N-lane lineage + empirical
     utility persistence & warm-start recovery; Lean 4 Theorems 25–30 +
     =FederatedEvolutionShadowSafety.lean= Theorems 15–16, zero =server/= dependency)
-  - [[file:../../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
+  - [[file:../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, and integer fixed-point =make-ema-metrics-filter=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14, zero =server/= dependency)
-  - [[file:../../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
-    proposal sealing/verification via canonical FNV-64, fail-closed inbox with
+  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, and integer fixed-point =make-ema-metrics-filter=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14, zero =server/= dependency)
+  - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
+    proposal sealing/verification via canonical FNV-64 authenticating both
+    N-lane weights and empirical utility/evidence counts, hardware-normalized
+    Bayesian conservative shrinkage =shrink-federated-utility-x100= /
+    =project-federated-tok-s= enabling bidirectional heterogeneous-silicon
+    transfer while blocking fast-host scale-poisoning, fail-closed inbox with
     freshness & Byzantine quarantine, pluggable =make-federated-shadow-mutator=
     and =make-federated-gossip-stage=; =FederatedEvolutionShadowSafety.lean=
-    Theorems 1–3, zero =server/= dependency)
-  - [[file:../../runtime/residency/cadence-orchestrator.ss][runtime/residency/cadence-orchestrator.ss]] (open N-cadence
+    Theorems 1–3 & 17, zero =server/= dependency)
+  - [[file:../runtime/residency/cadence-orchestrator.ss][runtime/residency/cadence-orchestrator.ss]] (open N-cadence
     =CadenceOrchestratorProto.= & =CadenceStageProto.= dynamically composing
     arbitrary periodic or predicate-triggered stages with zero hardcoded cadence
     count, automatic =/metrics= aggregation, =Pareto-KDT= wave coupling via
-    [[file:../../server/pareto-kdt-governor.ss][server/pareto-kdt-governor.ss]],
+    [[file:../server/pareto-kdt-governor.ss][server/pareto-kdt-governor.ss]],
     and idempotent zero-leak server lifecycle hosting wired via
-    [[file:../../server/cadence-evolution-bootstrap.ss][server/cadence-evolution-bootstrap.ss]],
-    [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], and
-    [[file:../../server/actor-protocol/serve-ensemble.ss][server/actor-protocol/serve-ensemble.ss]]
+    [[file:../server/cadence-evolution-bootstrap.ss][server/cadence-evolution-bootstrap.ss]],
+    [[file:../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], and
+    [[file:../server/actor-protocol/serve-ensemble.ss][server/actor-protocol/serve-ensemble.ss]]
     (automatic live wave-meter + self-evolution + sliding-window delta workload-adaptive feedback mutator + KV-DRAM / COW-Prefix-Radix / Spec-Tree physical lane actuation + zero-static-config dynamic connected-peer mTLS federated strategy gossip + =/metrics= inbox observer on every running server);
     =FederatedEvolutionShadowSafety.lean= Theorems 4–11)
-  - [[file:../../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (CBMC-verified 3-tier
+  - [[file:../runtime/residency/overclock-telemetry.ss][runtime/residency/overclock-telemetry.ss]] (CBMC-verified 3-tier
     adaptive federated transport selector + unified Prometheus/JSON observability
     bridge covering dense & MoE production =kontinuum-serve= instances, active
     taboo/learned strategy gauges, physical KV-DRAM / COW-Radix / Spec-Tree
     actuator caps, and federated gossip counters wired into
-    [[file:../../server/metrics-routes.ss][server/metrics-routes.ss]];
+    [[file:../server/metrics-routes.ss][server/metrics-routes.ss]];
     Lean 4 Theorems 23–24, zero =server/= dependency)
-  - [[file:../../runtime/residency/host-load-balancer.ss][runtime/residency/host-load-balancer.ss]] (Two-Level Host-Safe Overclock
+  - [[file:../runtime/residency/host-load-balancer.ss][runtime/residency/host-load-balancer.ss]] (Two-Level Host-Safe Overclock
     Load Balancer: Outer Loop =H_safe(t)= via =kont_hw_available_ram_bytes= /
     =kont_hw_vm_pressure_level= + Inner Loop 4-Lane marginal-return rebalancer
     + =CausalAscentGovernorProto.=; thin re-export facade in
-    [[file:../../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]])
-  - [[file:../../runtime/residency/cluster-overclock-planner.ss][runtime/residency/cluster-overclock-planner.ss]] (Phase 21 pure runtime
+    [[file:../server/c4-lazy-expert-loader.ss][server/c4-lazy-expert-loader.ss]])
+  - [[file:../runtime/residency/cluster-overclock-planner.ss][runtime/residency/cluster-overclock-planner.ss]] (Phase 21 pure runtime
     =:gerbil-ascent= Semi-Naive Datalog cluster host-yield offload planner &
     federated unified-memory overclock pool; Lean 4 Theorems 17–18, zero
     =server/= dependency)
-  - [[file:../../runtime/residency/cluster-capacity-gossip.ss][runtime/residency/cluster-capacity-gossip.ss]] (Phase 22 pure runtime
+  - [[file:../runtime/residency/cluster-capacity-gossip.ss][runtime/residency/cluster-capacity-gossip.ss]] (Phase 22 pure runtime
     lock-free decentralized cluster capacity heartbeat directory with fail-closed
     stale-peer TTL eviction; Lean 4 Theorem 19, zero =server/= dependency)
-  - [[file:../../server/actor-protocol/residency-mesh-bridge.ss][server/actor-protocol/residency-mesh-bridge.ss]] (Phases 21–22 actor-protocol
+  - [[file:../server/actor-protocol/residency-mesh-bridge.ss][server/actor-protocol/residency-mesh-bridge.ss]] (Phases 21–22 actor-protocol
     bridge wiring =CausalAscentGovernorProto.= + =cluster-overclock-planner= +
     =cluster-capacity-gossip= to live Bit-30 =EXPERT_HINT=
-    [[file:../../server/actor-protocol/expert-mesh-directory.ss][expert-mesh-directory.ss]] and off-heap =MAP_SHARED=
-    [[file:../../server/actor-protocol/shm-slab-lane.ss][shm-slab-lane.ss]] for
+    [[file:../server/actor-protocol/expert-mesh-directory.ss][expert-mesh-directory.ss]] and off-heap =MAP_SHARED=
+    [[file:../server/actor-protocol/shm-slab-lane.ss][shm-slab-lane.ss]] for
     zero-Scheme-copy contiguous =(gate|up|down)= Tier-1 hot-slab transfer with
     hardware CRC32C-64 + FNV-64 + =memcmp == 0= 0-ULP verification; Lean 4 Thm 20)
-  - [[file:../../server/actor-protocol/expert-raw-slab-lane.ss][server/actor-protocol/expert-raw-slab-lane.ss]] (Phase 23 cross-host Bit-31
+  - [[file:../server/actor-protocol/expert-raw-slab-lane.ss][server/actor-protocol/expert-raw-slab-lane.ss]] (Phase 23 cross-host Bit-31
     zero-serde raw binary slab federated expert transport over striped mTLS
     data lanes with bounded chunk reassembly and 0-ULP Tier-1 import; Lean 4
     Theorems 21–22, coupled with live Tier-1 hot-slab dispatch in
-    [[file:../../csrc/core/mla_moe.c][csrc/core/mla_moe.c]] and Apple Silicon
+    [[file:../csrc/core/mla_moe.c][csrc/core/mla_moe.c]] and Apple Silicon
     Metal =newBufferWithBytesNoCopy:= zero-copy verification in
-    [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]])
+    [[file:../csrc/backends/metal/metal_mla_moe_lifecycle.m][metal_mla_moe_lifecycle.m]])
 - *End-to-End Verification Suites*:
-  - [[file:../../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
+  - [[file:../t/integration/server/c4-lazy-expert-overclock-test.ss][t/integration/server/c4-lazy-expert-overclock-test.ss]]
     (pure native prototype diamond C4 load/unload order, emergent floor scaling
     across dtypes and rolling windows, overclock shedding, hysteresis
     anti-thrashing, tri-domain QSBR drain, JSON export/rehydrate round-trip,
     and live CPU + Metal 0-ULP MoE parity)
-  - [[file:../../t/integration/server/c4-physical-floor-mmap-overclock-test.ss][t/integration/server/c4-physical-floor-mmap-overclock-test.ss]]
+  - [[file:../t/integration/server/c4-physical-floor-mmap-overclock-test.ss][t/integration/server/c4-physical-floor-mmap-overclock-test.ss]]
     (multi-MB zero-copy GGUF v3 =mmap= 3-segment extents, automatic MoE
     inference-loop lazy wave touch, closed-loop =HeadroomGovernorProto.=
     scale-up & shedding, real OS =mincore()= physical RSS reduction after
     3-segment =MADV_DONTNEED= drain, Tier-1 hot-expert contiguous pool, and
     CPU + Metal =B=1 == B=4= 0-ULP parity).
-  - [[file:../../t/integration/server/causal-ascent-overclock-load-balance-test.ss][t/integration/server/causal-ascent-overclock-load-balance-test.ss]]
+  - [[file:../t/integration/server/causal-ascent-overclock-load-balance-test.ss][t/integration/server/causal-ascent-overclock-load-balance-test.ss]]
     (Phase 20 Three-Cadence Control Loop end-to-end verification across
     standalone =runtime/temporal-causality=, =runtime/evolution=, and
     =runtime/residency= modules).
-  - [[file:../../t/integration/server/cluster-residency-mesh-overclock-test.ss][t/integration/server/cluster-residency-mesh-overclock-test.ss]]
+  - [[file:../t/integration/server/cluster-residency-mesh-overclock-test.ss][t/integration/server/cluster-residency-mesh-overclock-test.ss]]
     (Phase 21 Cluster Host-Yield Offload, Federated Unified-Memory Overclock
     Pool, =expert-mesh-directory= Bit-30 6-state sync, anti-negative-ROI pull
     guard, and live Apple Metal =B=1 == B=4= 0-ULP parity across cluster yield,
     offload, and warm-peer rebound).
-  - [[file:../../t/integration/server/cluster-slab-transfer-and-gossip-test.ss][t/integration/server/cluster-slab-transfer-and-gossip-test.ss]]
+  - [[file:../t/integration/server/cluster-slab-transfer-and-gossip-test.ss][t/integration/server/cluster-slab-transfer-and-gossip-test.ss]]
     (Phase 22 live 2-node encrypted mTLS =ensemble-actor-host= Bit-30
     =EXPERT_HINT= + 40-byte =SHM_SLAB_DESC= delivery, fail-closed stale-heartbeat
     eviction, zero-Scheme-copy =MAP_SHARED= contiguous =(gate|up|down)= Tier-1
     slab push/pull with single-bit tamper rejection, and live Apple Metal
     =B=1 == B=4= 0-ULP parity).
-  - [[file:../../t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss][t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss]]
+  - [[file:../t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss][t/integration/server/tier1-hot-slab-exec-and-cross-host-transfer-test.ss]]
     (Phase 23 live CPU =mla_moe.c= Tier-1 16 KiB-aligned hot-slab execution
     =hot_pool_dispatch_hits > 0= with 0-ULP logits parity, Apple Silicon Metal
     =newBufferWithBytesNoCopy:= unified-memory zero-copy verification, and live
     2-node cross-host Bit-31 =raw-slab= multi-chunk mTLS expert streaming with
     truncation/tamper rejection and remote Tier-1 hot-slab execution).
-  - [[file:../../t/integration/server/three-cadence-self-evolution-loop-test.ss][t/integration/server/three-cadence-self-evolution-loop-test.ss]]
+  - [[file:../t/integration/server/three-cadence-self-evolution-loop-test.ss][t/integration/server/three-cadence-self-evolution-loop-test.ss]]
     (Phase 24 end-to-end Three-Cadence Self-Evolution Closed Loop: Fast CPU/Metal
     MoE -> Medium =CausalAscentGovernorProto.= -> Slow auto-synthesis, Pareto
     promotion, live Plane-3 C11 =cooldown_epochs= + host-reserve + 4-lane
@@ -358,24 +362,29 @@ orthogonal formal engines:
     anti-oscillation taboo, background SMP actor daemon, durable JSON lineage
     save/reload, adaptive transport selection, Prometheus/=/metrics= export,
     and Apple Silicon Metal =B=1 == B=4= 0-ULP parity).
-  - [[file:../../t/integration/server/autonomous-cadence-orchestrator-test.ss][t/integration/server/autonomous-cadence-orchestrator-test.ss]]
+  - [[file:../t/integration/server/autonomous-cadence-orchestrator-test.ss][t/integration/server/autonomous-cadence-orchestrator-test.ss]]
     (open N-cadence =CadenceOrchestratorProto.= with 4 dynamically composed
     periodic/predicate stages, arbitrary 2/4/5/6-lane rebalancing & JSON lineage
     warm-start, pluggable =EvolutionMutatorProto.= & =RegressionGuardProto.=
     over open =extra-metrics=, live =Pareto-KDT= wave coupling, cross-machine
     fail-closed warm-start guard, live =/metrics= observability, and Apple Metal
     =B=1 == B=4= 0-ULP parity).
-  - [[file:../../t/integration/server/federated-strategy-shadow-eval-test.ss][t/integration/server/federated-strategy-shadow-eval-test.ss]]
+  - [[file:../t/integration/server/federated-strategy-shadow-eval-test.ss][t/integration/server/federated-strategy-shadow-eval-test.ss]]
     (live 2-node encrypted mTLS federated strategy gossip over
     =ensemble-actor-host= Bit-31 raw-slab transport, FNV-64 tamper & stale
     rejection, heterogeneous-host reserve guard, Byzantine quarantine + taboo,
     shadow-evaluation adoption onto live C11 substrate, custom SLA guard
     post-adoption rollback, idempotent server lifecycle teardown, and Apple
     Metal =B=1 == B=4= 0-ULP parity).
-  - [[file:../../t/integration/server/live-serve-federated-evolution-e2e-test.ss][t/integration/server/live-serve-federated-evolution-e2e-test.ss]]
+  - [[file:../t/integration/server/live-serve-federated-evolution-e2e-test.ss][t/integration/server/live-serve-federated-evolution-e2e-test.ss]]
     (Phase 30 production =cadence-evolution-bootstrap.ss= dual-instance live
     server E2E: real C11 KV Arena DRAM cap scaling driven by evolved ='kv-paged=
     weights, critical host-pressure immediate yield & idle DRAM trim without
     truncating live pinned blocks, cross-restart JSON lineage warm-start, real
     encrypted mTLS federated strategy convergence & Byzantine quarantine, and
     live HTTP =/metrics= JSON exposition).
+  - [[file:../t/integration/server/heterogeneous-federated-utility-e2e-test.ss][t/integration/server/heterogeneous-federated-utility-e2e-test.ss]]
+    (hardware-normalized Bayesian federated utility transfer across slow/fast
+    heterogeneous mTLS nodes, fast-host degrading strategy anti-poisoning,
+    FNV-64 utility tamper quarantine, and live ='lookahead-ring= physical async
+    prefetch slice budget scaling & critical-pressure collapse).

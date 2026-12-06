@@ -20,6 +20,7 @@
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
 (import (only-in :clan/poo/object .o .@ .call .mix)
+        :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
@@ -31,6 +32,7 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/kv-slice-worker
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/pareto-kdt-governor
         :tao3k/kontinuum/server/self-spec-core
@@ -97,6 +99,10 @@
        spec-min-window:       (spec-min-window 1)
        spec-max-window:       (spec-max-window 15)
        on-spec-window-update!: (on-spec-window-update! #f)
+       lookahead-bytes-per-slab:    (lookahead-bytes-per-slab #f)
+       lookahead-min-slabs:         (lookahead-min-slabs 8)
+       lookahead-max-slabs:         (lookahead-max-slabs 256)
+       on-lookahead-slabs-update!:  (on-lookahead-slabs-update! #f)
        probe-fn:         (probe-fn #f)
        usable-bytes-fn:  (usable-bytes-fn #f)
        floor-bytes-fn:   (floor-bytes-fn #f)
@@ -138,6 +144,13 @@
                               (lambda ((w : :fixnum))
                                 (unless (string=? (self-spec-mode) "off")
                                   (set-self-spec-window-cap! w)))))
+           (eff-la-bps    (if (and (integer? lookahead-bytes-per-slab) (> lookahead-bytes-per-slab 0))
+                            (:- lookahead-bytes-per-slab :integer)
+                            (max 4096 s.bytes-per-block)))
+           (eff-la-cb     (or on-lookahead-slabs-update!
+                              (lambda ((sl : :fixnum))
+                                (when (kv-async-prefetch-enabled?)
+                                  (set-kv-slice-slabs-cap! sl)))))
            (eff-usable   (or usable-bytes-fn
                              (lambda ()
                                (let ((bmb (memory-governor-budget-mb)))
@@ -176,12 +189,16 @@
                            s.radix eff-radix-bpe radix-min-entries radix-max-entries 'cow-prefix))
            (spec-act     (make-spec-tree-budget-actuator
                            eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
+           (la-act       (make-lookahead-prefetch-actuator
+                           eff-la-bps eff-la-cb lookahead-min-slabs lookahead-max-slabs 'lookahead-ring))
            (cum-keys     '("kv_dram_hits"
                            "kv_dram_misses"
                            "radix_evicted_total"
                            "spec_drafted_tokens"
                            "spec_accepted_tokens"
-                           "causal_kv_invalidations"))
+                           "causal_kv_invalidations"
+                           "kv_pf_partial_waits"
+                           "kv_pf_zero_stall_hits"))
            (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
                            (:- ema-alpha-x100 :integer)
                            (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
@@ -198,7 +215,9 @@
                                                                         0))
                                          ("spec_drafted_tokens"     (or (hash-get sm "drafted_tokens") 0))
                                          ("spec_accepted_tokens"    (or (hash-get sm "accepted_tokens") 0))
-                                         ("causal_kv_invalidations" (fact-store-selective-invalidations s.facts)))))
+                                         ("causal_kv_invalidations" (fact-store-selective-invalidations s.facts))
+                                         ("kv_pf_partial_waits"     (atomic-fxbox-ref *kv-pf-partial-waits* (memory-order acquire)))
+                                         ("kv_pf_zero_stall_hits"   (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire))))))
                                cum-keys)))
            (eff-xmetrics (if (< eff-alpha 100)
                            (make-ema-metrics-filter base-xmet eff-alpha cum-keys)
@@ -208,7 +227,7 @@
                            apply-fn! eff-cad eff-lin probe-fn #f
                            (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics))
            (act-stage    (make-host-lane-actuator-stage
-                           (append (list kv-act radix-act spec-act) extra-actuators)
+                           (append (list kv-act radix-act spec-act la-act) extra-actuators)
                            eff-usable eff-floor
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))

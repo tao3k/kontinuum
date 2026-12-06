@@ -283,5 +283,16 @@
                 .matches?:
                   (lambda (m)
                     (> (%metric-int m "causal_kv_invalidations") 0)))
+            WorkloadRuleProto.)
+      ;; 6. Async HBM<->DRAM prefetch partial waits -> boost `'lookahead-ring` slice budget
+      (.mix (.o rule-name: 'lookahead-prefetch-stall-boost
+                donor-lane: 'amx-pretrans
+                target-lane: 'lookahead-ring
+                delta-pct: 8
+                min-floor: 5
+                boost-ratio-x100: 108
+                .matches?:
+                  (lambda (m)
+                    (> (%metric-int m "kv_pf_partial_waits") 0)))
             WorkloadRuleProto.))
     mut-name))

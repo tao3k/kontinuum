@@ -60,6 +60,7 @@
          (kv-a  (and (hash-table? acts) (hash-get acts "kv-paged")))
          (rx-a  (and (hash-table? acts) (hash-get acts "cow-prefix")))
          (sp-a  (and (hash-table? acts) (hash-get acts "spec-tree")))
+         (la-a  (and (hash-table? acts) (hash-get acts "lookahead-ring")))
          (fed   (hash-get snap "federated_gossip"))
          (lines (list
                   (string-append "kontinuum_overclock_usable_bytes "
@@ -98,6 +99,8 @@
                                  (number->string (%hnum rx-a "evicted_total")))
                   (string-append "kontinuum_lane_spec_window_cap "
                                  (number->string (%hnum sp-a "spec_window_cap")))
+                  (string-append "kontinuum_lane_lookahead_prefetch_slabs_cap "
+                                 (number->string (%hnum la-a "prefetch_slabs_cap")))
                   (string-append "kontinuum_federated_gossip_published_total "
                                  (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "

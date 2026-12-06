@@ -695,4 +695,94 @@ theorem empirical_utility_ema_closed_bounds_and_identity
     · simp only [hEq, ↓reduceIte]
       exact Nat.le_max_left 1 _
 
+/-- Phase 36: Bayesian conservative empirical utility shrinkage matching `shrink-federated-utility-x100`. -/
+def shrinkFederatedUtility (peerU evidenceCount priorWeight : Nat) : Nat :=
+  if evidenceCount = 0 then 100
+  else
+    let u := Nat.max 50 (Nat.min 200 peerU)
+    let k := Nat.max 1 priorWeight
+    (evidenceCount * u + k * 100) / (evidenceCount + k)
+
+/-- Theorem 17 (Hardware-Normalized Federated Bayesian Shrinkage Bounds & Anti-Poisoning Direction):
+    For ANY remote peer utility `peerU`, confirmation count `evidenceCount`, and `priorWeight`:
+    1. Strictly closed inside `[50, 200]` (zero overflow/divergence).
+    2. Zero-evidence neutrality: `evidenceCount = 0 → shrink = 100`.
+    3. Anti-scale-poisoning: a degrading or neutral peer strategy (`peerU ≤ 100`) NEVER shrinks
+       above `100`, preventing faster hosts from poisoning slower peers with losing strategies.
+    4. Monotonic positive transfer: a genuinely improving peer strategy (`100 ≤ peerU`) stays `≥ 100`. -/
+theorem federated_bayesian_shrinkage_bounds_and_direction
+    (peerU evidenceCount priorWeight : Nat) :
+    50 ≤ shrinkFederatedUtility peerU evidenceCount priorWeight ∧
+    shrinkFederatedUtility peerU evidenceCount priorWeight ≤ 200 ∧
+    (evidenceCount = 0 → shrinkFederatedUtility peerU evidenceCount priorWeight = 100) ∧
+    (peerU ≤ 100 → shrinkFederatedUtility peerU evidenceCount priorWeight ≤ 100) ∧
+    (100 ≤ peerU → 100 ≤ shrinkFederatedUtility peerU evidenceCount priorWeight) := by
+  unfold shrinkFederatedUtility
+  by_cases hN : evidenceCount = 0
+  · simp [hN]
+  · simp only [hN, ↓reduceIte]
+    have hKPos : 1 ≤ Nat.max 1 priorWeight := Nat.le_max_left 1 priorWeight
+    have hDenPos : 0 < evidenceCount + Nat.max 1 priorWeight := by omega
+    have hULo : 50 ≤ Nat.max 50 (Nat.min 200 peerU) := Nat.le_max_left _ _
+    have hUHi : Nat.max 50 (Nat.min 200 peerU) ≤ 200 :=
+      Nat.max_le.mpr ⟨by omega, Nat.min_le_left _ _⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    · rw [Nat.le_div_iff_mul_le hDenPos]
+      have h1 : 50 * evidenceCount ≤ evidenceCount * Nat.max 50 (Nat.min 200 peerU) := by
+        rw [Nat.mul_comm]; exact Nat.mul_le_mul_left _ hULo
+      have h2 : 50 * Nat.max 1 priorWeight ≤ Nat.max 1 priorWeight * 100 := by omega
+      rw [Nat.mul_add]; omega
+    · apply Nat.div_le_of_le_mul
+      have h1 : evidenceCount * Nat.max 50 (Nat.min 200 peerU) ≤ evidenceCount * 200 :=
+        Nat.mul_le_mul_left _ hUHi
+      rw [Nat.add_mul]; omega
+    · intro hEq; contradiction
+    · intro hLe
+      have hU100 : Nat.max 50 (Nat.min 200 peerU) ≤ 100 := by
+        apply Nat.max_le.mpr
+        refine ⟨by omega, ?_⟩
+        exact Nat.le_trans (Nat.min_le_right _ _) hLe
+      apply Nat.div_le_of_le_mul
+      have h1 : evidenceCount * Nat.max 50 (Nat.min 200 peerU) ≤ evidenceCount * 100 :=
+        Nat.mul_le_mul_left _ hU100
+      rw [Nat.add_mul]; omega
+    · intro hGe
+      have hU100 : 100 ≤ Nat.max 50 (Nat.min 200 peerU) := by
+        have hMin : 100 ≤ Nat.min 200 peerU := Nat.le_min.mpr ⟨by omega, hGe⟩
+        exact Nat.le_trans hMin (Nat.le_max_right _ _)
+      rw [Nat.le_div_iff_mul_le hDenPos]
+      have h1 : 100 * evidenceCount ≤ evidenceCount * Nat.max 50 (Nat.min 200 peerU) := by
+        rw [Nat.mul_comm]; exact Nat.mul_le_mul_left _ hU100
+      rw [Nat.mul_add]; omega
+
+/-- Phase 36: Bounded lookahead prefetch slice cap matching `compute-safe-lookahead-prefetch-cap`. -/
+def safeLookaheadPrefetchCap (laneBytes bytesPerSlab minSlabs maxSlabs hostPressure : Nat) : Nat :=
+  let lo := Nat.max 1 minSlabs
+  let hi := Nat.max lo maxSlabs
+  let raw := if hostPressure ≥ 2 ∨ bytesPerSlab = 0 then 0 else laneBytes / bytesPerSlab
+  Nat.min hi (Nat.max lo raw)
+
+/-- Theorem 18 (Lookahead Prefetch Slice Cap Bounds & Critical Pressure Collapse):
+    For ANY headroom, slab size, min/max bounds, and host pressure:
+    1. Always bounded inside `[max(1, minSlabs), max(max(1, minSlabs), maxSlabs)]`.
+    2. Collapses immediately to `max(1, minSlabs)` under critical pressure (`hostPressure ≥ 2`). -/
+theorem lookahead_prefetch_cap_safe_and_crit_yield
+    (laneBytes bytesPerSlab minSlabs maxSlabs hostPressure : Nat) :
+    Nat.max 1 minSlabs ≤ safeLookaheadPrefetchCap laneBytes bytesPerSlab minSlabs maxSlabs hostPressure ∧
+    safeLookaheadPrefetchCap laneBytes bytesPerSlab minSlabs maxSlabs hostPressure ≤
+      Nat.max (Nat.max 1 minSlabs) maxSlabs ∧
+    (hostPressure ≥ 2 →
+      safeLookaheadPrefetchCap laneBytes bytesPerSlab minSlabs maxSlabs hostPressure = Nat.max 1 minSlabs) := by
+  unfold safeLookaheadPrefetchCap
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  · exact Nat.le_min.mpr ⟨Nat.le_max_left _ _, Nat.le_max_left _ _⟩
+  · exact Nat.min_le_left _ _
+  · intro hCrit
+    have hCond : hostPressure ≥ 2 ∨ bytesPerSlab = 0 := Or.inl hCrit
+    simp only [hCond, ↓reduceIte]
+    have hMax0 : Nat.max (Nat.max 1 minSlabs) 0 = Nat.max 1 minSlabs := by simp [Nat.max_def]
+    rw [hMax0]
+    exact Nat.min_eq_right (Nat.le_max_left _ _)
+
 end Kontinuum.Adr0074.FederatedEvolutionShadowSafety

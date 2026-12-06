@@ -26,6 +26,8 @@
         compute-taboo-backoff-gens
         update-empirical-utility-x100
         calibrate-predicted-tok-s
+        shrink-federated-utility-x100
+        project-federated-tok-s
         evolve-overclock-strategy)
 
 (defstruct evolution-pareto-decision
@@ -236,3 +238,36 @@
     (let* ((u      (max 50 (min 200 empirical-u-x100)))
            (scaled (quotient (* (max 1 raw-pred) u) 100)))
       (if (> scaled 1) scaled 1))))
+
+;; Bayesian / James-Stein conservative shrinkage of a remote peer's dimensionless
+;; empirical utility ratio toward the neutral `100` prior (`FederatedEvolutionShadowSafety.lean` Thm 17):
+;;   `shrunk = (n * clamp(peer_u, 50, 200) + k * 100) / (n + k)`
+;; Eliminates single-sample burst hijacking and preserves exact `[50, 200]` closure.
+(def (shrink-federated-utility-x100 (peer-u-x100 : :integer)
+                                    (evidence-count : :integer)
+                                    (prior-weight : :integer := 4))
+  => :integer
+  (if (<= evidence-count 0)
+    100
+    (let ((u (max 50 (min 200 peer-u-x100)))
+          (k (if (> prior-weight 0) prior-weight 1)))
+      (quotient (+ (* evidence-count u) (* k 100))
+                (+ evidence-count k)))))
+
+;; Hardware-scale-invariant projection of a remote peer strategy onto THIS host's
+;; local throughput scale (`local-tok`):
+;;   - When `evidence-count > 0` and `peer-u-x100 != 100`: projects the Bayesian-shrunk
+;;     dimensionless gain ratio onto `local-tok`, enabling slow->fast discovery AND
+;;     blocking fast-host degrading strategies from poisoning slower peers!
+;;   - When `evidence-count <= 0` or `peer-u-x100 == 100`: preserves raw `peer-obs-tok`.
+(def (project-federated-tok-s (local-tok : :integer)
+                              (peer-obs-tok : :integer)
+                              (peer-u-x100 : :integer)
+                              (evidence-count : :integer)
+                              (prior-weight : :integer := 4))
+  => :integer
+  (if (and (> evidence-count 0) (not (= peer-u-x100 100)))
+    (calibrate-predicted-tok-s
+      (if (> local-tok 1) local-tok 1)
+      (shrink-federated-utility-x100 peer-u-x100 evidence-count prior-weight))
+    peer-obs-tok))

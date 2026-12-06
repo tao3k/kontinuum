@@ -259,6 +259,34 @@ package OpenCadenceFederatedEvolution {
         rawPred >= 1 and calPred >= 1
     }
 
+    // Hardware-normalized Bayesian federated utility shrinkage & anti-poisoning (Lean 4 Thm 17).
+    calc def FederatedBayesianShrinkageSafe {
+        in peerU : Integer;
+        in evidenceCount : Integer;
+        in shrunkU : Integer;
+        return : Boolean;
+        peerU >= 50 and peerU <= 200 and
+        shrunkU >= 50 and shrunkU <= 200 and
+        (if evidenceCount <= 0 ? shrunkU == 100
+         else (if peerU <= 100 ? shrunkU <= 100 else shrunkU >= 100))
+    }
+
+    // Physical Lookahead Async Prefetch slice cap bounds & critical-pressure collapse (Lean 4 Thm 18).
+    calc def LookaheadPrefetchCap {
+        in rawSlabs : Integer;
+        in bytesPerSlab : Integer;
+        in minSlabs : Integer;
+        in maxSlabs : Integer;
+        in hostPressure : Integer;
+        return : Integer;
+        if hostPressure >= 2 or bytesPerSlab <= 0 ?
+            (if minSlabs >= 1 ? minSlabs else 1)
+        else
+            (if rawSlabs < (if minSlabs >= 1 ? minSlabs else 1) ?
+                (if minSlabs >= 1 ? minSlabs else 1)
+             else (if rawSlabs > maxSlabs ? maxSlabs else rawSlabs))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -324,6 +352,15 @@ package OpenCadenceFederatedEvolution {
         // 15. Closed-loop empirical utility stays strictly inside [50, 200] & preserves positive predictions (Lean Thm 16)
         EmpiricalUtilityBoundsSafe(100, 116, 200, 232) and
         EmpiricalUtilityBoundsSafe(100, 88, 200, 176) and
-        EmpiricalUtilityBoundsSafe(50, 50, 100, 50)
+        EmpiricalUtilityBoundsSafe(50, 50, 100, 50) and
+        // 16. Hardware-normalized Bayesian federated utility shrinkage & anti-scale-poisoning (Lean Thm 17)
+        FederatedBayesianShrinkageSafe(125, 0, 100) and
+        FederatedBayesianShrinkageSafe(125, 1, 105) and
+        FederatedBayesianShrinkageSafe(125, 12, 118) and
+        FederatedBayesianShrinkageSafe(80, 4, 90) and
+        // 17. Lookahead async prefetch slice cap bounds & CRIT immediate collapse (Lean Thm 18)
+        LookaheadPrefetchCap(64, 4096, 8, 256, 0) == 64 and
+        LookaheadPrefetchCap(64, 4096, 8, 256, 2) == 8 and
+        LookaheadPrefetchCap(500, 4096, 8, 256, 0) == 256
     }
 }

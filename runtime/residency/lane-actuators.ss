@@ -24,11 +24,13 @@
         compute-safe-kv-dram-cap-blocks
         compute-safe-radix-entry-cap
         compute-safe-spec-window-cap
+        compute-safe-lookahead-prefetch-cap
         compute-lane-dispatch-bytes
         dispatch-named-lane-actuators!
         make-kv-dram-lane-actuator
         make-cow-prefix-radix-actuator
-        make-spec-tree-budget-actuator)
+        make-spec-tree-budget-actuator
+        make-lookahead-prefetch-actuator)
 
 (.def (LaneActuatorProto. self [])
   lane-id: 'unnamed-lane
@@ -231,4 +233,53 @@
                         ("spec_window_cap" (atomic-fxbox-ref last-win-b (memory-order acquire)))
                         ("collapse_count"  (atomic-fxbox-ref collapses-b (memory-order acquire)))
                         ("actuate_count"   (atomic-fxbox-ref updates-b (memory-order acquire))))))
+          LaneActuatorProto.)))
+
+;; Pure zero-div bounded Lookahead Prefetch Slice Cap (`FederatedEvolutionShadowSafety.lean` Thm 18):
+;;   `max(1, min_slabs) <= cap <= max_slabs`, collapsing immediately to `max(1, min_slabs)` under `host-pressure >= 2`.
+(def (compute-safe-lookahead-prefetch-cap (lane-bytes : :integer)
+                                          (bytes-per-slab : :integer)
+                                          (min-slabs : :integer)
+                                          (max-slabs : :integer)
+                                          (host-pressure : :fixnum))
+  => :integer
+  (let* ((lo  (if (> min-slabs 1) min-slabs 1))
+         (hi  (if (>= max-slabs lo) max-slabs lo))
+         (raw (if (or (fx>= host-pressure 2) (<= lane-bytes 0) (<= bytes-per-slab 0))
+                0
+                (quotient lane-bytes bytes-per-slab)))
+         (up  (if (> raw lo) raw lo)))
+    (if (< up hi) up hi)))
+
+;; Physical Lookahead Async Prefetch Slice Budget Actuator (default lane `'lookahead-ring`):
+;; Scales background HBM<->DRAM slice-copy slabs per wave dynamically from `'lookahead-ring`
+;; headroom and collapses immediately to `min-slabs` under `host-pressure >= 2` via the
+;; injected `on-slabs-update!` callback (preserving `RUNTIME_IMPORTS_SERVER=0`).
+(def (make-lookahead-prefetch-actuator (bytes-per-slab : :integer)
+                                       (on-slabs-update! #f)
+                                       (min-slabs : :integer := 8)
+                                       (max-slabs : :integer := 256)
+                                       (target-lane-id : :symbol := 'lookahead-ring))
+  (let ((last-slabs-b (make-atomic-fxbox (if (fixnum? min-slabs) (fxmax 1 min-slabs) 8)))
+        (updates-b    (make-atomic-fxbox 0))
+        (collapses-b  (make-atomic-fxbox 0)))
+    (.mix (.o lane-id: target-lane-id
+              .actuate!:
+                (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
+                  (let* ((cap  (compute-safe-lookahead-prefetch-cap
+                                 lane-bytes bytes-per-slab min-slabs max-slabs host-pressure))
+                         (prev (atomic-fxbox-ref last-slabs-b (memory-order acquire))))
+                    (atomic-fxbox-set! last-slabs-b (:- cap :fixnum) (memory-order release))
+                    (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
+                    (when (or (fx>= host-pressure 2) (< cap prev))
+                      (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))
+                    (when (procedure? on-slabs-update!)
+                      (on-slabs-update! (:- cap :fixnum)))
+                    cap))
+              .snapshot:
+                (lambda ()
+                  (hash ("lane_id"             (symbol->string target-lane-id))
+                        ("prefetch_slabs_cap"  (atomic-fxbox-ref last-slabs-b (memory-order acquire)))
+                        ("collapse_count"      (atomic-fxbox-ref collapses-b (memory-order acquire)))
+                        ("actuate_count"       (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

@@ -184,6 +184,7 @@
    (mutators-b         :~ box?)   ;; extensible list of `EvolutionMutatorProto.`
    (guards-b           :~ box?)   ;; extensible list of `RegressionGuardProto.`
    (utility-tbl        : :t)      ;; hash-table-eq: strategy-name -> empirical utility [50..200]
+   (evidence-tbl       : :t)      ;; hash-table-eq: strategy-name -> confirmed/evaluated sample count
    (taboo-base-ttl     : :fixnum) ;; exponential-backoff base TTL in generations (0 = permanent)
    (taboo-max-ttl      : :fixnum) ;; exponential-backoff cap in generations
    (utility-alpha-x100 : :fixnum));; integer EMA weight for empirical utility updates
@@ -214,6 +215,7 @@
     (box '())
     (box mutators)
     (box guards)
+    (make-hash-table-eq)
     (make-hash-table-eq)
     (if (fx>= taboo-base-ttl 0) taboo-base-ttl 0)
     (if (fx> taboo-max-ttl 0) taboo-max-ttl 64)
@@ -283,11 +285,14 @@
                                  (base-tok : :integer))
   => :integer
   (let* ((utbl (self-evolution-controller-utility-tbl ctrl))
+         (etbl (self-evolution-controller-evidence-tbl ctrl))
          (prev (or (hash-get utbl nm) 100))
+         (cnt  (or (hash-get etbl nm) 0))
          (nxt  (update-empirical-utility-x100
                  (:- prev :integer) obs-tok base-tok
                  (self-evolution-controller-utility-alpha-x100 ctrl))))
     (hash-put! utbl nm nxt)
+    (hash-put! etbl nm (+ (:- cnt :integer) 1))
     nxt))
 
 ;; Invoke all registered `EvolutionMutatorProto.` prototypes to synthesize candidate
@@ -490,9 +495,14 @@
          (act-t (%active-taboo-names (self-evolution-controller-taboo-tbl ctrl) gen))
          (taboo (map symbol->string act-t))
          (utbl  (self-evolution-controller-utility-tbl ctrl))
+         (etbl  (self-evolution-controller-evidence-tbl ctrl))
          (uhash (let ((h (make-hash-table)))
                   (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get utbl k)))
                             (hash-keys utbl))
+                  h))
+         (ehash (let ((h (make-hash-table)))
+                  (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get etbl k)))
+                            (hash-keys etbl))
                   h))
          (muts  (map (lambda (m) (symbol->string (:- (.@ m name) :symbol)))
                      (unbox (self-evolution-controller-mutators-b ctrl))))
@@ -510,6 +520,7 @@
                       ("taboo_strategies"         taboo)
                       ("active_taboo_count"       (length act-t))
                       ("empirical_utility"        uhash)
+                      ("evidence_counts"          ehash)
                       ("learned_strategies_count" (hash-length utbl))
                       ("mutators"                 muts)
                       ("guards"                   grds)
@@ -609,7 +620,8 @@
                             (hash-put! (self-evolution-controller-taboo-tbl ctrl)
                                        (string->symbol ts) (cons exp 1))))
                         taboo)))
-                  (let ((u-map (hash-get loaded "empirical_utility")))
+                  (let ((u-map (hash-get loaded "empirical_utility"))
+                        (e-map (hash-get loaded "evidence_counts")))
                     (when (hash-table? u-map)
                       (for-each
                         (lambda (k)
@@ -618,7 +630,16 @@
                               (hash-put! (self-evolution-controller-utility-tbl ctrl)
                                          (string->symbol k)
                                          (max 50 (min 200 (:- v :integer)))))))
-                        (hash-keys u-map))))
+                        (hash-keys u-map)))
+                    (when (hash-table? e-map)
+                      (for-each
+                        (lambda (k)
+                          (let ((v (hash-get e-map k)))
+                            (when (and (string? k) (integer? v) (>= v 0))
+                              (hash-put! (self-evolution-controller-evidence-tbl ctrl)
+                                         (string->symbol k)
+                                         (:- v :integer)))))
+                        (hash-keys e-map))))
                   (mutex-unlock! (self-evolution-controller-mu ctrl))
                   (when (procedure? apply-fn!) (apply-fn! restored))
                   #t)))))))))
