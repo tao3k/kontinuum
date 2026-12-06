@@ -161,6 +161,82 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> nanInf = 0; attribute :>> peakRssMb = 812; attribute :>> budgetMb = 6144;
     }
 
+    requirement def <'REQ-IDWR-29'> MidBurstPreemptionLosslessContinuationHandoffSoundness {
+        doc /* When a live Darwin kernel pressure spike preempts a full-1cb burst mid-generation (epoch1EarlyStopped == 1), the Coordinator and Worker MUST conserve exact token counts (epoch1Tokens + epoch2Tokens == targetTokens), preserve the exact continuation token cursor (cursorMatched == 1), downshift Epoch 2 to ultra-lean sliding window (epoch2Mode == 0, epoch2SlabMb <= 320) with instant mmap/munmap reclamation >= 200 MiB, while preserving coordGpuMb == 0, activeBigModels <= 1, and totalNanInf == 0. */
+    }
+
+    part def PreemptibleContinuationHandoffContract {
+        attribute targetTokens : Integer;
+        attribute epoch1Tokens : Integer;
+        attribute epoch2Tokens : Integer;
+        attribute epoch1EarlyStopped : Integer;
+        attribute cursorMatched : Integer;
+        attribute epoch1Mode : Integer;
+        attribute epoch2Mode : Integer;
+        attribute epoch2SlabMb : Integer;
+        attribute handoffReclaimedMb : Integer;
+        attribute coordGpuMb : Integer;
+        attribute activeBigModels : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def PreemptibleHandoffAdmitted {
+        in c : PreemptibleContinuationHandoffContract;
+        return ok : Boolean =
+            c.targetTokens >= 2 and c.targetTokens <= 128 and
+            c.epoch1Tokens >= 1 and
+            c.epoch1EarlyStopped >= 0 and c.epoch1EarlyStopped <= 1 and
+            c.coordGpuMb == 0 and c.activeBigModels <= 1 and c.totalNanInf == 0 and
+            (c.epoch1Tokens + c.epoch2Tokens == c.targetTokens) and
+            ((c.epoch1EarlyStopped == 0 and c.epoch2Tokens == 0) or
+             (c.epoch1EarlyStopped == 1 and c.epoch2Tokens >= 1 and
+              c.cursorMatched == 1 and c.epoch1Mode == 1 and c.epoch2Mode == 0 and
+              c.epoch2SlabMb <= 320 and c.handoffReclaimedMb >= 200));
+    }
+
+    part admittedSteadySingleEpoch : PreemptibleContinuationHandoffContract {
+        attribute :>> targetTokens = 32; attribute :>> epoch1Tokens = 32; attribute :>> epoch2Tokens = 0;
+        attribute :>> epoch1EarlyStopped = 0; attribute :>> cursorMatched = 1;
+        attribute :>> epoch1Mode = 1; attribute :>> epoch2Mode = 1; attribute :>> epoch2SlabMb = 600;
+        attribute :>> handoffReclaimedMb = 0; attribute :>> coordGpuMb = 0;
+        attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedPreemptedQwenHandoff : PreemptibleContinuationHandoffContract {
+        attribute :>> targetTokens = 12; attribute :>> epoch1Tokens = 4; attribute :>> epoch2Tokens = 8;
+        attribute :>> epoch1EarlyStopped = 1; attribute :>> cursorMatched = 1;
+        attribute :>> epoch1Mode = 1; attribute :>> epoch2Mode = 0; attribute :>> epoch2SlabMb = 256;
+        attribute :>> handoffReclaimedMb = 340; attribute :>> coordGpuMb = 0;
+        attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHandoffDropTokens : PreemptibleContinuationHandoffContract {
+        attribute :>> targetTokens = 12; attribute :>> epoch1Tokens = 4;
+        attribute :>> epoch2Tokens = 6; // MUTANT_IDWR_HANDOFF_DROP_TOKENS
+        attribute :>> epoch1EarlyStopped = 1; attribute :>> cursorMatched = 1;
+        attribute :>> epoch1Mode = 1; attribute :>> epoch2Mode = 0; attribute :>> epoch2SlabMb = 256;
+        attribute :>> handoffReclaimedMb = 340; attribute :>> coordGpuMb = 0;
+        attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHandoffBrokenCursor : PreemptibleContinuationHandoffContract {
+        attribute :>> targetTokens = 12; attribute :>> epoch1Tokens = 4; attribute :>> epoch2Tokens = 8;
+        attribute :>> epoch1EarlyStopped = 1;
+        attribute :>> cursorMatched = 0; // MUTANT_IDWR_HANDOFF_BROKEN_CURSOR
+        attribute :>> epoch1Mode = 1; attribute :>> epoch2Mode = 0; attribute :>> epoch2SlabMb = 256;
+        attribute :>> handoffReclaimedMb = 340; attribute :>> coordGpuMb = 0;
+        attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedHandoffSkipDownshift : PreemptibleContinuationHandoffContract {
+        attribute :>> targetTokens = 12; attribute :>> epoch1Tokens = 4; attribute :>> epoch2Tokens = 8;
+        attribute :>> epoch1EarlyStopped = 1; attribute :>> cursorMatched = 1;
+        attribute :>> epoch1Mode = 1;
+        attribute :>> epoch2Mode = 1; // MUTANT_IDWR_HANDOFF_SKIP_DOWNSHIFT
+        attribute :>> epoch2SlabMb = 600; attribute :>> handoffReclaimedMb = 0;
+        attribute :>> coordGpuMb = 0; attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -172,6 +248,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             EpochBurstDecodeAdmitted(admittedGemma16TokBurst) and
             not EpochBurstDecodeAdmitted(rejectedBurstUnamortizedOpenJev) and
             not EpochBurstDecodeAdmitted(rejectedBurstSkipPerTokenPle) and
-            not EpochBurstDecodeAdmitted(rejectedBurstNoMidPressureGuard);
+            not EpochBurstDecodeAdmitted(rejectedBurstNoMidPressureGuard) and
+            PreemptibleHandoffAdmitted(admittedSteadySingleEpoch) and
+            PreemptibleHandoffAdmitted(admittedPreemptedQwenHandoff) and
+            not PreemptibleHandoffAdmitted(rejectedHandoffDropTokens) and
+            not PreemptibleHandoffAdmitted(rejectedHandoffBrokenCursor) and
+            not PreemptibleHandoffAdmitted(rejectedHandoffSkipDownshift);
     }
 }

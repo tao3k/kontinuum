@@ -54,7 +54,10 @@
          (max-ep (.@ decoder max-epoch-tokens))
          (stride (max 1 (.@ decoder guard-stride)))
          (ep-toks (max 1 (min max-ep epoch-tokens-raw)))
-         (hr (if (>= headroom-mb 4096) headroom-mb 6144))
+         (hr-lo (bitwise-and headroom-mb #xFFFF))
+         (hr-hi (arithmetic-shift headroom-mb -16))
+         (hr (if (>= hr-lo 4096) hr-lo 6144))
+         (mid-hr (if (>= hr-hi 4096) hr-hi hr))
          ;; Stage 1: Initial live Darwin Mach/sysctl kernel pressure telemetry
          (vm0 (vm-probe-fn hr))
          (av0 (cdr (assq 'avail-ram-mb vm0)))
@@ -129,12 +132,12 @@
                 (last-token-id    . ,tok)))
             ;; Mid-burst live Darwin kernel pressure guardrail every `stride` tokens
             (let* ((do-guard? (and (> i 0) (= 0 (modulo i stride))))
-                   (vm-mid (if do-guard? (vm-probe-fn hr) #f))
+                   (vm-mid (if do-guard? (vm-probe-fn mid-hr) #f))
                    (gov-next (if do-guard? (+ gov-cnt 1) gov-cnt))
                    (must-yield?
                      (and do-guard? (= pressure-arg 2) (= chosen-mode 1)
                           (or (cdr (assq 'throttle-high vm-mid))
-                              (< (cdr (assq 'avail-ram-mb vm-mid)) (+ full-slab hr))))))
+                              (< (cdr (assq 'avail-ram-mb vm-mid)) (+ full-slab mid-hr))))))
               (if must-yield?
                 (loop i tok ple-cnt ple-all-ok ple-us-sum moe-us-sum
                       nan-sum peak-rss gov-next 1)

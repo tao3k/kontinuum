@@ -444,6 +444,47 @@ static inline int32_t kont_idwr_epoch_burst_decode_admitted(uint32_t epoch_token
     return 1;
 }
 
+static inline int32_t kont_idwr_preemptible_handoff_admitted(uint32_t target_tokens,
+                                                             uint32_t epoch1_tokens,
+                                                             uint32_t epoch2_tokens,
+                                                             uint32_t epoch1_early_stopped,
+                                                             uint32_t cursor_matched,
+                                                             uint32_t epoch1_mode,
+                                                             uint32_t epoch2_mode,
+                                                             uint32_t epoch2_slab_mb,
+                                                             uint32_t handoff_reclaimed_mb,
+                                                             uint32_t coord_gpu_mb,
+                                                             uint32_t active_big_models,
+                                                             uint32_t total_nan_inf) {
+    if (target_tokens < 2u || target_tokens > 128u || epoch1_tokens < 1u) return 0;
+    if (epoch1_early_stopped > 1u || coord_gpu_mb != 0u || active_big_models > 1u || total_nan_inf != 0u) {
+        return 0;
+    }
+#ifdef MUTANT_IDWR_HANDOFF_DROP_TOKENS
+    (void)epoch2_tokens;
+#else
+    if ((uint64_t)epoch1_tokens + (uint64_t)epoch2_tokens != (uint64_t)target_tokens) return 0;
+#endif
+    if (epoch1_early_stopped == 1u) {
+        if (epoch2_tokens < 1u) return 0;
+#ifdef MUTANT_IDWR_HANDOFF_BROKEN_CURSOR
+        (void)cursor_matched;
+#else
+        if (cursor_matched != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_HANDOFF_SKIP_DOWNSHIFT
+        (void)epoch1_mode; (void)epoch2_mode; (void)epoch2_slab_mb; (void)handoff_reclaimed_mb;
+#else
+        if (epoch1_mode != 1u || epoch2_mode != 0u || epoch2_slab_mb > 320u || handoff_reclaimed_mb < 200u) {
+            return 0;
+        }
+#endif
+    } else {
+        if (epoch2_tokens != 0u) return 0;
+    }
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

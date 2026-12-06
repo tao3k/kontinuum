@@ -657,5 +657,36 @@ int main(void) {
         assert(kont_idwr_epoch_burst_decode_admitted(16u, 16u, 1u, 1u, 0u, 1u, 16u, 1u, 0u, 0u, 812u, 6144u) == 0);
     }
 
+    /* 29. REQ-IDWR-29: Mid-Burst Preemption & Lossless Continuation Handoff Soundness */
+    {
+        uint32_t h_tt = nondet_u32();
+        uint32_t h_e1 = nondet_u32();
+        uint32_t h_e2 = nondet_u32();
+        uint32_t h_es = nondet_u32();
+        uint32_t h_cm = nondet_u32();
+        uint32_t h_m1 = nondet_u32();
+        uint32_t h_m2 = nondet_u32();
+        uint32_t h_s2 = nondet_u32();
+        uint32_t h_rc = nondet_u32();
+        uint32_t h_cg = nondet_u32();
+        uint32_t h_ab = nondet_u32();
+        uint32_t h_nf = nondet_u32();
+        if (kont_idwr_preemptible_handoff_admitted(h_tt, h_e1, h_e2, h_es, h_cm, h_m1, h_m2, h_s2, h_rc, h_cg, h_ab, h_nf)) {
+            assert(h_tt >= 2u && h_tt <= 128u && h_e1 >= 1u);
+            assert((uint64_t)h_e1 + (uint64_t)h_e2 == (uint64_t)h_tt);
+            assert(h_cg == 0u && h_ab <= 1u && h_nf == 0u);
+            if (h_es == 1u) {
+                assert(h_e2 >= 1u && h_cm == 1u && h_m1 == 1u && h_m2 == 0u && h_s2 <= 320u && h_rc >= 200u);
+            } else {
+                assert(h_e2 == 0u);
+            }
+        }
+        assert(kont_idwr_preemptible_handoff_admitted(32u, 32u, 0u, 0u, 1u, 1u, 1u, 600u, 0u, 0u, 1u, 0u) == 1);
+        assert(kont_idwr_preemptible_handoff_admitted(12u, 4u, 8u, 1u, 1u, 1u, 0u, 256u, 340u, 0u, 1u, 0u) == 1);
+        assert(kont_idwr_preemptible_handoff_admitted(12u, 4u, 6u, 1u, 1u, 1u, 0u, 256u, 340u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_preemptible_handoff_admitted(12u, 4u, 8u, 1u, 0u, 1u, 0u, 256u, 340u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_preemptible_handoff_admitted(12u, 4u, 8u, 1u, 1u, 1u, 1u, 600u, 0u, 0u, 1u, 0u) == 0);
+    }
+
     return 0;
 }
