@@ -422,6 +422,41 @@ package OpenCadenceFederatedEvolution {
         ulp0Clean and champRes >= minReserve and champCd >= minCd and (not sameAsIncumbent)
     }
 
+    // Rollback self-invalidation clears matching stale champion & preserves distinct slots (Thm 15).
+    calc def RegimeRollbackInvalidationSafe {
+        in storedId : Integer;
+        in failedId : Integer;
+        in cleared : Boolean;
+        return : Boolean;
+        if storedId == failedId ? cleared else (not cleared)
+    }
+
+    // Cross-restart persisted regime restoration enforces current-host minReserve & minCd (Thm 16).
+    calc def RegimeRestoreHostSafety {
+        in diskUlp0 : Boolean;
+        in diskRes : Integer;
+        in newMinRes : Integer;
+        in diskCd : Integer;
+        in newMinCd : Integer;
+        return : Boolean;
+        diskUlp0 and diskRes >= newMinRes and diskCd >= newMinCd
+    }
+
+    // Cross-node zero-shot federated regime seeding blocks neutral/degrading poisoning (Thm 17).
+    calc def FederatedRegimeZeroShotSeedSafe {
+        in hasRegime : Boolean;
+        in shrunkU : Integer;
+        in oldU : Integer;
+        in peerUlp0 : Boolean;
+        in peerRes : Integer;
+        in minRes : Integer;
+        in peerCd : Integer;
+        in minCd : Integer;
+        return : Boolean;
+        hasRegime and shrunkU > 100 and shrunkU <= 200 and shrunkU > oldU and
+        peerUlp0 and peerRes >= minRes and peerCd >= minCd
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -537,6 +572,18 @@ package OpenCadenceFederatedEvolution {
         RegimeRecallAdmissionSafe(true, 4096, 4096, 2, 1, false) and
         not RegimeRecallAdmissionSafe(true, 2048, 4096, 2, 1, false) and
         not RegimeRecallAdmissionSafe(false, 4096, 4096, 2, 1, false) and
-        not RegimeRecallAdmissionSafe(true, 4096, 4096, 2, 1, true)
+        not RegimeRecallAdmissionSafe(true, 4096, 4096, 2, 1, true) and
+        // 29. Rollback self-invalidation clears stale champion & preserves distinct ones (Thm 15)
+        RegimeRollbackInvalidationSafe(42, 42, true) and
+        RegimeRollbackInvalidationSafe(42, 99, false) and
+        // 30. Cross-restart regime restoration fails closed on stricter host reserve/cooldown (Thm 16)
+        RegimeRestoreHostSafety(true, 4096, 4096, 2, 1) and
+        not RegimeRestoreHostSafety(true, 4096, 16384, 2, 1) and
+        not RegimeRestoreHostSafety(false, 16384, 4096, 2, 1) and
+        // 31. Cross-node zero-shot federated regime seeding blocks neutral/degrading poisoning (Thm 17)
+        FederatedRegimeZeroShotSeedSafe(true, 122, 0, true, 4096, 4096, 2, 1) and
+        not FederatedRegimeZeroShotSeedSafe(true, 92, 0, true, 4096, 4096, 2, 1) and
+        not FederatedRegimeZeroShotSeedSafe(true, 100, 0, true, 4096, 4096, 2, 1) and
+        not FederatedRegimeZeroShotSeedSafe(false, 130, 0, true, 4096, 4096, 2, 1)
     }
 }

@@ -18,6 +18,7 @@
 ;;;     eviction/occupancy, and live speculative draft/accept telemetry.
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
+        :std/encoding/json
         :std/sync/atomic
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
@@ -265,18 +266,56 @@
               out
               (lp (cdr xs) (string-append out "+" (car xs))))))))))
 
-;; Contextual Regime Champion Memory (`EvolutionMutatorProto.`, Lean 4 Consensus Thms 13-14):
-;; Remembers the highest-utility confirmed champion per open workload regime signature and
-;; proposes O(1) instant recall when a previously-seen regime returns (fail-closed gated by
-;; current `min-reserve`, `min-cooldown`, `0-ULP`, Pareto frontier, and regression watchdog!).
+;; Contextual Regime Champion Memory (`EvolutionMutatorProto.`, Lean 4 Consensus Thms 13-17):
+;; Remembers the highest-utility confirmed champion per open workload regime signature,
+;; proposes O(1) instant recall when a previously-seen regime returns, self-invalidates stale
+;; champions on post-promotion rollback, supports cross-node federated zero-shot pre-warming,
+;; and persists durably across restarts with fail-closed local safety re-validation!
+(def %regime-json-read-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%strategy-same-identity? a b) => :boolean
+  (and (eq? (:- (.@ a name) :symbol) (:- (.@ b name) :symbol))
+       (string=? (canonical-lane-weights-key (strategy-lane-weights a))
+                 (canonical-lane-weights-key (strategy-lane-weights b)))))
+
+(def (%json-hash->champion-strategy h)
+  (if (not (hash-table? h))
+    #f
+    (let* ((nms (hash-get h "name"))
+           (lw  (parse-json-lane-weights h))
+           (cd  (hash-get h "cooldown_epochs"))
+           (res (hash-get h "host_reserve_bytes"))
+           (pt  (hash-get h "predicted_tok_s"))
+           (pa  (hash-get h "predicted_host_avail_bytes"))
+           (ulp (hash-get h "ulp0_clean")))
+      (if (not (and (string? nms) (> (string-length nms) 0)
+                    (pair? lw) (lane-weights-valid? lw)
+                    (fixnum? cd) (integer? res) (boolean? ulp)))
+        #f
+        (.mix (.o name: (string->symbol nms)
+                  lane-weights: lw
+                  cooldown-epochs: cd
+                  host-reserve-bytes: res
+                  predicted-tok-s: (if (integer? pt) (max 1 pt) 1)
+                  predicted-host-avail-bytes: (if (integer? pa) (max 0 pa) 0)
+                  ulp0-clean?: ulp)
+              OverclockStrategyCandidate.)))))
+
 (def (make-regime-champion-memory (rule-list : :list)
                                   (mut-name : :symbol := 'regime-champion-recall))
   (let ((mu         (make-mutex 'kont-regime-champ))
         (champs     (make-hash-table))
         (recalls-b  (make-atomic-fxbox 0))
+        (inval-b    (make-atomic-fxbox 0))
+        (fedseed-b  (make-atomic-fxbox 0))
+        (restored-b (make-atomic-fxbox 0))
         (last-reg-b (box "steady")))
     (.mix (.o name: mut-name
               rules: rule-list
+              .classify:
+                (lambda (extra-metrics)
+                  (classify-workload-regime rule-list extra-metrics))
               .record-confirmed!:
                 (lambda (strat extra-metrics (utility-x100 : :integer := 100) (min-res : :integer := 0))
                   (let* ((reg  (classify-workload-regime rule-list extra-metrics))
@@ -284,6 +323,7 @@
                          (res  (:- (.@ strat host-reserve-bytes) :integer))
                          (ulp? (:- (.@ strat ulp0-clean?) :boolean))
                          (u    (max 50 (min 200 utility-x100))))
+                    (set-box! last-reg-b reg)
                     (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
                       #f
                       (begin
@@ -295,6 +335,159 @@
                             (hash-put! champs reg (cons strat u)))
                           (mutex-unlock! mu)
                           keep?)))))
+              ;; Self-invalidation on regression rollback (Lean 4 Consensus Thm 15):
+              ;; evicts any stored champion matching the rolled-back `(name, weights)` so
+              ;; workload/thermal drift never traps the loop in stale champion lock-in!
+              .invalidate-on-rollback!:
+                (lambda (failed-strat (extra-metrics #f))
+                  (let ((evicted 0))
+                    (mutex-lock! mu)
+                    (if (hash-table? extra-metrics)
+                      (let* ((reg (classify-workload-regime rule-list extra-metrics))
+                             (hit (hash-get champs reg)))
+                        (when (and (pair? hit) (%strategy-same-identity? (car hit) failed-strat))
+                          (hash-remove! champs reg)
+                          (set! evicted (fx+ evicted 1))))
+                      (for-each
+                        (lambda (reg)
+                          (let ((hit (hash-get champs reg)))
+                            (when (and (pair? hit) (%strategy-same-identity? (car hit) failed-strat))
+                              (hash-remove! champs reg)
+                              (set! evicted (fx+ evicted 1)))))
+                        (hash-keys champs)))
+                    (mutex-unlock! mu)
+                    (when (fx> evicted 0)
+                      (atomic-fxbox-fetch-add! inval-b evicted (memory-order relaxed)))
+                    evicted))
+              ;; Zero-shot cross-node federated regime pre-warming (Lean 4 Consensus Thm 17):
+              ;; strictly requires shrunk conservative LCB utility > 100 AND all local safety gates!
+              .seed-federated-champion!:
+                (lambda ((regime-sig : :string) strat (shrunk-u-x100 : :integer)
+                         (min-res : :integer := 0) (min-cd : :fixnum := 1))
+                  (let* ((lw   (strategy-lane-weights strat))
+                         (res  (:- (.@ strat host-reserve-bytes) :integer))
+                         (cd   (:- (.@ strat cooldown-epochs) :fixnum))
+                         (ulp? (:- (.@ strat ulp0-clean?) :boolean))
+                         (u    (max 50 (min 200 shrunk-u-x100))))
+                    (if (not (and (> (string-length regime-sig) 0)
+                                  (> u 100)
+                                  ulp?
+                                  (>= res min-res)
+                                  (fx>= cd min-cd)
+                                  (lane-weights-valid? lw)))
+                      #f
+                      (begin
+                        (mutex-lock! mu)
+                        (let* ((old   (hash-get champs regime-sig))
+                               (old-u (if (pair? old) (:- (cdr old) :integer) 0))
+                               (keep? (or (not old) (> u old-u))))
+                          (when keep?
+                            (hash-put! champs regime-sig (cons strat u)))
+                          (mutex-unlock! mu)
+                          (when keep?
+                            (atomic-fxbox-fetch-add! fedseed-b 1 (memory-order relaxed)))
+                          keep?)))))
+              .export-hash:
+                (lambda ()
+                  (let ((cmap (make-hash-table)))
+                    (mutex-lock! mu)
+                    (for-each
+                      (lambda (reg)
+                        (let ((hit (hash-get champs reg)))
+                          (when (pair? hit)
+                            (hash-put! cmap reg
+                                       (hash ("utility_x100" (cdr hit))
+                                             ("strategy"     (strategy->json-hash (car hit))))))))
+                      (hash-keys champs))
+                    (mutex-unlock! mu)
+                    (hash ("version" 1) ("champions" cmap))))
+              ;; Fail-closed cross-restart restoration (Lean 4 Consensus Thm 16):
+              ;; re-validates every persisted champion against CURRENT machine `min-res`, `min-cd`,
+              ;; `0-ULP`, and lane-weight validity, dropping any unsafe or corrupted entry cleanly.
+              .restore-hash!:
+                (lambda (h (min-res : :integer := 0) (min-cd : :fixnum := 1))
+                  (let ((cmap (and (hash-table? h) (hash-get h "champions")))
+                        (cnt  0))
+                    (when (hash-table? cmap)
+                      (for-each
+                        (lambda (reg)
+                          (when (and (string? reg) (> (string-length reg) 0))
+                            (let* ((ent  (hash-get cmap reg))
+                                   (uv   (and (hash-table? ent) (hash-get ent "utility_x100")))
+                                   (st   (and (hash-table? ent)
+                                              (%json-hash->champion-strategy (hash-get ent "strategy")))))
+                              (when (and st (integer? uv))
+                                (let ((res  (:- (.@ st host-reserve-bytes) :integer))
+                                      (cd   (:- (.@ st cooldown-epochs) :fixnum))
+                                      (ulp? (:- (.@ st ulp0-clean?) :boolean))
+                                      (u    (max 50 (min 200 uv))))
+                                  (when (and ulp? (>= res min-res) (fx>= cd min-cd))
+                                    (mutex-lock! mu)
+                                    (let* ((old   (hash-get champs reg))
+                                           (old-u (if (pair? old) (:- (cdr old) :integer) 0)))
+                                      (when (or (not old) (>= u old-u))
+                                        (hash-put! champs reg (cons st u))
+                                        (set! cnt (fx+ cnt 1))))
+                                    (mutex-unlock! mu)))))))
+                        (hash-keys cmap)))
+                    (when (fx> cnt 0)
+                      (atomic-fxbox-fetch-add! restored-b cnt (memory-order relaxed)))
+                    cnt))
+              .save-json!:
+                (lambda ((path : :string))
+                  (let* ((tmp  (string-append path ".tmp"))
+                         (data (let ((cmap (make-hash-table)))
+                                 (mutex-lock! mu)
+                                 (for-each
+                                   (lambda (reg)
+                                     (let ((hit (hash-get champs reg)))
+                                       (when (pair? hit)
+                                         (hash-put! cmap reg
+                                                    (hash ("utility_x100" (cdr hit))
+                                                          ("strategy"     (strategy->json-hash (car hit))))))))
+                                   (hash-keys champs))
+                                 (mutex-unlock! mu)
+                                 (hash ("version" 1) ("champions" cmap)))))
+                    (call-with-output-file tmp (lambda (p) (write-json p data)))
+                    (rename-file tmp path)
+                    #t))
+              .load-json!:
+                (lambda ((path : :string) (min-res : :integer := 0) (min-cd : :fixnum := 1))
+                  (if (not (file-exists? path))
+                    0
+                    (let ((h (with-catch (lambda (_) #f)
+                               (lambda ()
+                                 (call-with-input-file path
+                                   (lambda (p) (read-json p %regime-json-read-opts)))))))
+                      (if (not (hash-table? h))
+                        0
+                        (let ((cmap (hash-get h "champions"))
+                              (cnt  0))
+                          (when (hash-table? cmap)
+                            (for-each
+                              (lambda (reg)
+                                (when (and (string? reg) (> (string-length reg) 0))
+                                  (let* ((ent (hash-get cmap reg))
+                                         (uv  (and (hash-table? ent) (hash-get ent "utility_x100")))
+                                         (st  (and (hash-table? ent)
+                                                   (%json-hash->champion-strategy (hash-get ent "strategy")))))
+                                    (when (and st (integer? uv))
+                                      (let ((res  (:- (.@ st host-reserve-bytes) :integer))
+                                            (cd   (:- (.@ st cooldown-epochs) :fixnum))
+                                            (ulp? (:- (.@ st ulp0-clean?) :boolean))
+                                            (u    (max 50 (min 200 uv))))
+                                        (when (and ulp? (>= res min-res) (fx>= cd min-cd))
+                                          (mutex-lock! mu)
+                                          (let* ((old   (hash-get champs reg))
+                                                 (old-u (if (pair? old) (:- (cdr old) :integer) 0)))
+                                            (when (or (not old) (>= u old-u))
+                                              (hash-put! champs reg (cons st u))
+                                              (set! cnt (fx+ cnt 1))))
+                                          (mutex-unlock! mu)))))))
+                              (hash-keys cmap)))
+                          (when (fx> cnt 0)
+                            (atomic-fxbox-fetch-add! restored-b cnt (memory-order relaxed)))
+                          cnt)))))
               .propose:
                 (lambda (inc win min-res min-cd extra add!)
                   (let ((reg (classify-workload-regime rule-list extra)))
@@ -329,10 +522,13 @@
                   (let ((cnt  (hash-length champs))
                         (regs (hash-keys champs)))
                     (mutex-unlock! mu)
-                    (hash ("champions_count" cnt)
-                          ("recalls_total"   (atomic-fxbox-ref recalls-b (memory-order acquire)))
-                          ("last_regime"     (unbox last-reg-b))
-                          ("regimes"         regs)))))
+                    (hash ("champions_count"       cnt)
+                          ("recalls_total"         (atomic-fxbox-ref recalls-b (memory-order acquire)))
+                          ("invalidations_total"   (atomic-fxbox-ref inval-b (memory-order acquire)))
+                          ("federated_seeds_total" (atomic-fxbox-ref fedseed-b (memory-order acquire)))
+                          ("restored_total"        (atomic-fxbox-ref restored-b (memory-order acquire)))
+                          ("last_regime"           (unbox last-reg-b))
+                          ("regimes"               regs)))))
           EvolutionMutatorProto.)))
 
 ;; Compose ANY open list of `WorkloadRuleProto.` instances into an `EvolutionMutatorProto.`.

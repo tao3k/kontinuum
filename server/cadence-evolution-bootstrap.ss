@@ -280,7 +280,7 @@
                            #f (list wm-stage evo-stage act-stage) wire-metrics?)))
       (when (serve-ensemble-handle? ens-hdl)
         (attach-ensemble-federated-evolution!
-          ens-hdl ctrl orch peer-dids eff-epoch gossip-every))
+          ens-hdl ctrl orch peer-dids eff-epoch gossip-every regime-mem))
       (values orch ctrl))))
 
 ;; Production `bin/kontinuum-serve.ss` startup hook: installs live wave-meter +

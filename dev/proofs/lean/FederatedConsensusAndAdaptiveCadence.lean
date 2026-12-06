@@ -532,4 +532,126 @@ theorem regime_recall_preserves_safety_gate
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdm
   exact ⟨hAdm.1.1.1.1, hAdm.1.1.1.2, hAdm.1.1.2, hAdm.1.2, hAdm.2⟩
 
+/-- Phase 42: Contextual regime rollback invalidation matching `.invalidate-on-rollback!`.
+    When the rolled-back candidate's content identity matches the stored regime champion,
+    the stale slot is strictly cleared to `none`; distinct champions remain intact. -/
+def invalidateRegimeSlot (storedId : Option Nat) (failedId : Nat) : Option Nat :=
+  match storedId with
+  | none => none
+  | some cid => if cid = failedId then none else some cid
+
+/-- Theorem 15 (Rollback Self-Invalidation Breaks Stale Champion Lock-In):
+    1. If a recalled/promoted champion matching the stored regime slot rolls back,
+       invalidation strictly clears the slot to `none`.
+    2. If the stored champion is a distinct strategy (`cid ≠ failedId`), invalidation leaves it untouched. -/
+theorem regime_rollback_invalidation_clears_stale_champion
+    (cid failedId : Nat) :
+    invalidateRegimeSlot (some cid) cid = none ∧
+    (cid ≠ failedId → invalidateRegimeSlot (some cid) failedId = some cid) := by
+  refine ⟨?_, ?_⟩
+  · simp [invalidateRegimeSlot]
+  · intro hNe
+    simp [invalidateRegimeSlot, hNe]
+
+/-- Phase 42: Cross-restart persisted regime champion restoration matching `.restore-hash!` / `.load-json!`. -/
+def restorePersistedRegimeChampion
+    (oldU oldRes oldCd : Nat) (oldSafe : Bool)
+    (diskU diskRes diskCd newMinRes newMinCd : Nat)
+    (diskUlp0 diskWeightsValid : Bool) : Nat × Nat × Nat × Bool :=
+  let u := clampRegimeUtility diskU
+  if diskUlp0 && decide (newMinRes ≤ diskRes) && decide (newMinCd ≤ diskCd) && diskWeightsValid then
+    if oldU ≤ u then (u, diskRes, diskCd, true) else (oldU, oldRes, oldCd, oldSafe)
+  else
+    (oldU, oldRes, oldCd, oldSafe)
+
+/-- Theorem 16 (Cross-Restart Fail-Closed Restoration Safety):
+    Restoring persisted regime champions onto any target machine `(newMinRes, newMinCd)`
+    NEVER lowers stored utility, keeps utility `≤ 200`, and guarantees that any active
+    restored champion strictly satisfies current-host `newMinRes ≤ res` and `newMinCd ≤ cd`. -/
+theorem regime_cross_restart_restore_preserves_host_safety
+    (oldU oldRes oldCd : Nat) (oldSafe : Bool)
+    (diskU diskRes diskCd newMinRes newMinCd : Nat)
+    (diskUlp0 diskWeightsValid : Bool)
+    (hOldSafe : oldSafe = true → newMinRes ≤ oldRes ∧ newMinCd ≤ oldCd)
+    (hOldU : oldU ≤ 200) :
+    let res := restorePersistedRegimeChampion
+                 oldU oldRes oldCd oldSafe diskU diskRes diskCd newMinRes newMinCd diskUlp0 diskWeightsValid
+    oldU ≤ res.1 ∧
+    res.1 ≤ 200 ∧
+    (res.2.2.2 = true → newMinRes ≤ res.2.1 ∧ newMinCd ≤ res.2.2.1) := by
+  unfold restorePersistedRegimeChampion clampRegimeUtility
+  dsimp only
+  by_cases hAdm :
+    (diskUlp0 && decide (newMinRes ≤ diskRes) && decide (newMinCd ≤ diskCd) && diskWeightsValid) = true
+  · simp only [hAdm, ↓reduceIte]
+    have hBounds : newMinRes ≤ diskRes ∧ newMinCd ≤ diskCd := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+      exact ⟨hAdm.1.1.2, hAdm.1.2⟩
+    by_cases hUp : oldU ≤ Nat.max 50 (Nat.min 200 diskU)
+    · simp only [hUp, ↓reduceIte]
+      have hMin : Nat.min 200 diskU ≤ 200 := Nat.min_le_left 200 diskU
+      have hMax : Nat.max 50 (Nat.min 200 diskU) ≤ 200 := Nat.max_le.mpr ⟨by omega, hMin⟩
+      exact ⟨trivial, hMax, fun _ => hBounds⟩
+    · simp only [hUp, ↓reduceIte]
+      exact ⟨Nat.le_refl oldU, hOldU, hOldSafe⟩
+  · simp only [hAdm]
+    exact ⟨Nat.le_refl oldU, hOldU, hOldSafe⟩
+
+/-- Phase 42: Cross-node zero-shot federated regime seeding matching `.seed-federated-champion!`. -/
+def seedFederatedRegimeSlot
+    (oldU oldRes oldCd : Nat) (oldSafe : Bool)
+    (shrunkU peerRes peerCd minRes minCd : Nat)
+    (hasRegime peerUlp0 peerWeightsValid : Bool) : Nat × Nat × Nat × Bool :=
+  let u := clampRegimeUtility shrunkU
+  if hasRegime && decide (100 < u) && peerUlp0 &&
+     decide (minRes ≤ peerRes) && decide (minCd ≤ peerCd) && peerWeightsValid then
+    if oldU < u then (u, peerRes, peerCd, true) else (oldU, oldRes, oldCd, oldSafe)
+  else
+    (oldU, oldRes, oldCd, oldSafe)
+
+/-- Theorem 17 (Zero-Shot Federated Regime Seeding Anti-Poisoning & Local Safety):
+    1. Any degrading or neutral remote proposal (`shrunkU ≤ 100`) is STRICTLY REJECTED
+       and leaves the local regime slot completely unmodified (anti-poisoning).
+    2. Whenever accepted, stored utility strictly improves (`oldU ≤ res.1 ≤ 200`),
+       and the resulting active champion satisfies local `minRes` and `minCd`. -/
+theorem federated_regime_seed_blocks_poisoning_and_preserves_safety
+    (oldU oldRes oldCd : Nat) (oldSafe : Bool)
+    (shrunkU peerRes peerCd minRes minCd : Nat)
+    (hasRegime peerUlp0 peerWeightsValid : Bool)
+    (hOldSafe : oldSafe = true → minRes ≤ oldRes ∧ minCd ≤ oldCd)
+    (hOldU : oldU ≤ 200) :
+    let res := seedFederatedRegimeSlot
+                 oldU oldRes oldCd oldSafe shrunkU peerRes peerCd minRes minCd
+                 hasRegime peerUlp0 peerWeightsValid
+    oldU ≤ res.1 ∧
+    res.1 ≤ 200 ∧
+    (res.2.2.2 = true → minRes ≤ res.2.1 ∧ minCd ≤ res.2.2.1) ∧
+    (shrunkU ≤ 100 → res = (oldU, oldRes, oldCd, oldSafe)) := by
+  unfold seedFederatedRegimeSlot clampRegimeUtility
+  dsimp only
+  by_cases hAdm :
+    (hasRegime && decide (100 < Nat.max 50 (Nat.min 200 shrunkU)) && peerUlp0 &&
+     decide (minRes ≤ peerRes) && decide (minCd ≤ peerCd) && peerWeightsValid) = true
+  · simp only [hAdm, ↓reduceIte]
+    have hGt100 : 100 < Nat.max 50 (Nat.min 200 shrunkU) := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+      exact hAdm.1.1.1.1.2
+    have hBounds : minRes ≤ peerRes ∧ minCd ≤ peerCd := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+      exact ⟨hAdm.1.1.2, hAdm.1.2⟩
+    have hNotLe : ¬ (shrunkU ≤ 100) := by
+      intro hLe
+      have hMinLe : Nat.min 200 shrunkU ≤ 100 := Nat.le_trans (Nat.min_le_right 200 shrunkU) hLe
+      have hMaxLe : Nat.max 50 (Nat.min 200 shrunkU) ≤ 100 := Nat.max_le.mpr ⟨by omega, hMinLe⟩
+      omega
+    by_cases hUp : oldU < Nat.max 50 (Nat.min 200 shrunkU)
+    · simp only [hUp, ↓reduceIte]
+      have hMin : Nat.min 200 shrunkU ≤ 200 := Nat.min_le_left 200 shrunkU
+      have hMax : Nat.max 50 (Nat.min 200 shrunkU) ≤ 200 := Nat.max_le.mpr ⟨by omega, hMin⟩
+      exact ⟨by omega, hMax, fun _ => hBounds, fun hLe => False.elim (hNotLe hLe)⟩
+    · simp only [hUp, ↓reduceIte]
+      exact ⟨Nat.le_refl oldU, hOldU, hOldSafe, fun _ => trivial⟩
+  · simp only [hAdm]
+    exact ⟨Nat.le_refl oldU, hOldU, hOldSafe, fun _ => rfl⟩
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

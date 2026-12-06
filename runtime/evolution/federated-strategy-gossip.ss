@@ -71,16 +71,18 @@
    (ulp0-clean?            : :boolean)
    (payload-fnv64          : :integer)
    (empirical-utility-x100 : :integer)
-   (evidence-count         : :integer))
+   (evidence-count         : :integer)
+   (regime-signature       : :string))
   constructor: :init!
   final: #t
   id: tao3k/kontinuum#federated-strategy-proposal)
 
 (defmethod {:init! federated-strategy-proposal}
-  (lambda (self origin epoch strat-name lw cd res obs ulp dig (emp-u 100) (ev-n 0))
+  (lambda (self origin epoch strat-name lw cd res obs ulp dig (emp-u 100) (ev-n 0) (reg-sig ""))
     (struct-instance-init! self origin epoch strat-name lw cd res obs ulp dig
                            (max 50 (min 200 (if (integer? emp-u) emp-u 100)))
-                           (max 0 (if (integer? ev-n) ev-n 0)))))
+                           (max 0 (if (integer? ev-n) ev-n 0))
+                           (if (string? reg-sig) reg-sig ""))))
 
 ;; Canonical deterministic FNV-64 over all semantic strategy fields (order-independent
 ;; over N named lanes by sorting lane names lexicographically).
@@ -104,7 +106,8 @@
                              (obs-tok-s : :integer)
                              (ulp0? : :boolean)
                              (empirical-u-x100 : :integer := 100)
-                             (evidence-count : :integer := 0))
+                             (evidence-count : :integer := 0)
+                             (regime-sig : :string := ""))
   => :integer
   (let* ((h0 (%fnv64-str +fnv64-offset+ origin))
          (h1 (%fnv64-int h0 epoch))
@@ -121,17 +124,21 @@
                        (lp (cdr xs)
                            (%fnv64-int (%fnv64-str acc (symbol->string (car e)))
                                        (:- (cdr e) :integer))))))
-                 :integer)))
-    (if (and (= empirical-u-x100 100) (= evidence-count 0))
-      hl
-      (%fnv64-int (%fnv64-int hl empirical-u-x100) evidence-count))))
+                 :integer))
+         (hu (if (and (= empirical-u-x100 100) (= evidence-count 0))
+               hl
+               (%fnv64-int (%fnv64-int hl empirical-u-x100) evidence-count))))
+    (if (string=? regime-sig "")
+      hu
+      (%fnv64-str (%fnv64-str hu "reg=") regime-sig))))
 
 (def (seal-federated-strategy-proposal (origin : :string)
                                        (epoch : :integer)
                                        strat
                                        (obs-tok-s : :integer)
                                        (empirical-u-x100 : :integer := 100)
-                                       (evidence-count : :integer := 0))
+                                       (evidence-count : :integer := 0)
+                                       (regime-sig : :string := ""))
   => federated-strategy-proposal
   (let* ((nm   (:- (.@ strat name) :symbol))
          (lw   (strategy-lane-weights strat))
@@ -140,8 +147,9 @@
          (ulp? (:- (.@ strat ulp0-clean?) :boolean))
          (eu   (max 50 (min 200 empirical-u-x100)))
          (en   (max 0 evidence-count))
-         (dig  (compute-proposal-fnv64 origin epoch nm lw cd res obs-tok-s ulp? eu en)))
-    (make-federated-strategy-proposal origin epoch nm lw cd res obs-tok-s ulp? dig eu en)))
+         (rs   (if (string? regime-sig) regime-sig ""))
+         (dig  (compute-proposal-fnv64 origin epoch nm lw cd res obs-tok-s ulp? eu en rs)))
+    (make-federated-strategy-proposal origin epoch nm lw cd res obs-tok-s ulp? dig eu en rs)))
 
 (def (verify-federated-strategy-proposal? (p : federated-strategy-proposal)) => :boolean
   (let ((lw (federated-strategy-proposal-lane-weights p)))
@@ -158,7 +166,8 @@
            (federated-strategy-proposal-observed-tok-s p)
            (federated-strategy-proposal-ulp0-clean? p)
            (federated-strategy-proposal-empirical-utility-x100 p)
-           (federated-strategy-proposal-evidence-count p))))))
+           (federated-strategy-proposal-evidence-count p)
+           (federated-strategy-proposal-regime-signature p))))))
 
 (def (proposal->wire-hash (p : federated-strategy-proposal))
   (let ((lwh (make-hash-table)))
@@ -174,7 +183,8 @@
           ("ulp0_clean"             (federated-strategy-proposal-ulp0-clean? p))
           ("payload_fnv64"          (federated-strategy-proposal-payload-fnv64 p))
           ("empirical_utility_x100" (federated-strategy-proposal-empirical-utility-x100 p))
-          ("evidence_count"         (federated-strategy-proposal-evidence-count p)))))
+          ("evidence_count"         (federated-strategy-proposal-evidence-count p))
+          ("regime_signature"       (federated-strategy-proposal-regime-signature p)))))
 
 (def (wire-hash->proposal h)
   (if (not (hash-table? h))
@@ -191,7 +201,9 @@
            (eu   (let ((v (hash-get h "empirical_utility_x100")))
                    (if (integer? v) (max 50 (min 200 v)) 100)))
            (en   (let ((v (hash-get h "evidence_count")))
-                   (if (and (integer? v) (>= v 0)) v 0))))
+                   (if (and (integer? v) (>= v 0)) v 0)))
+           (rs   (let ((v (hash-get h "regime_signature")))
+                   (if (string? v) v ""))))
       (if (not (and (string? orig) (integer? ep) (string? nms) (hash-table? lwh)
                     (fixnum? cd) (integer? res) (integer? tok) (boolean? ulp) (integer? dig)))
         #f
@@ -205,7 +217,7 @@
             (hash-keys lwh))
           (and ok? (lane-weights-valid? lw)
                (make-federated-strategy-proposal
-                 orig ep (string->symbol nms) (%sort-lane-alist lw) cd res tok ulp dig eu en)))))))
+                 orig ep (string->symbol nms) (%sort-lane-alist lw) cd res tok ulp dig eu en rs)))))))
 
 ;;; =========================================================================
 ;;; Fail-Closed Federated Strategy Inbox (Lean 4 Theorems 1 & 3)
@@ -322,9 +334,11 @@
     (for-each
       (lambda (p)
         (let* ((nm   (federated-strategy-proposal-strategy-name p))
+               (rs   (federated-strategy-proposal-regime-signature p))
                (ckey (string-append (symbol->string nm) "|"
                                     (canonical-lane-weights-key
-                                      (federated-strategy-proposal-lane-weights p))))
+                                      (federated-strategy-proposal-lane-weights p))
+                                    "|" rs))
                (org  (federated-strategy-proposal-origin-node-id p))
                (tbl  (or (hash-get by-key ckey)
                          (let ((t (make-hash-table)))
@@ -361,7 +375,8 @@
                             (federated-strategy-proposal-ulp0-clean? p)
                             (federated-strategy-proposal-payload-fnv64 p)
                             (federated-strategy-proposal-empirical-utility-x100 p)
-                            cn)
+                            cn
+                            (federated-strategy-proposal-regime-signature p))
                           out))))
               ;; Multi-peer content-addressed consensus pool: Sybil cap + LCB dispersion penalty
               (let* ((pairs  (map (lambda (p)
@@ -393,7 +408,8 @@
                             #t
                             (federated-strategy-proposal-payload-fnv64 rep)
                             (:- lcb-u :integer)
-                            (:- pool-n :integer))
+                            (:- pool-n :integer)
+                            (federated-strategy-proposal-regime-signature rep))
                           out)))))))
         (reverse order))
       (reverse out))))
@@ -423,30 +439,49 @@
                                     (mut-name : :symbol := 'federated-shadow-eval)
                                     (prior-weight : :integer := 4)
                                     (max-peer-evidence : :integer := 16)
-                                    (lcb-beta-x100 : :integer := 50))
+                                    (lcb-beta-x100 : :integer := 50)
+                                    (regime-mem #f))
   (.mix (.o name: mut-name
             inbox: inb
             .propose:
-              (lambda (_inc win min-res min-cd _extra add!)
+              (lambda (_inc win min-res min-cd extra add!)
                 (let* ((now-ep (:- (epoch-fn) :integer))
                        (ha     (overclock-telemetry-window-host-avail-bytes win))
                        (ltok   (max 1 (overclock-telemetry-window-tok-s win)))
                        (raw    (inbox-drain-admissible! inb now-ep min-res min-cd))
-                       (props  (pool-admissible-proposals raw max-peer-evidence lcb-beta-x100)))
+                       (props  (pool-admissible-proposals raw max-peer-evidence lcb-beta-x100))
+                       (cur-r  (and regime-mem (.call regime-mem .classify extra))))
                   (for-each
                     (lambda (p)
-                      (let ((ptok (project-federated-tok-s
-                                    ltok
-                                    (federated-strategy-proposal-observed-tok-s p)
-                                    (federated-strategy-proposal-empirical-utility-x100 p)
-                                    (federated-strategy-proposal-evidence-count p)
-                                    prior-weight)))
-                        (add! (federated-strategy-proposal-strategy-name p)
-                              (federated-strategy-proposal-lane-weights p)
-                              (federated-strategy-proposal-cooldown-epochs p)
-                              (federated-strategy-proposal-host-reserve-bytes p)
-                              ptok
-                              ha)))
+                      (let* ((nm   (federated-strategy-proposal-strategy-name p))
+                             (lw   (federated-strategy-proposal-lane-weights p))
+                             (cd   (federated-strategy-proposal-cooldown-epochs p))
+                             (res  (federated-strategy-proposal-host-reserve-bytes p))
+                             (eu   (federated-strategy-proposal-empirical-utility-x100 p))
+                             (en   (federated-strategy-proposal-evidence-count p))
+                             (rs   (federated-strategy-proposal-regime-signature p))
+                             (ptok (project-federated-tok-s
+                                     ltok (federated-strategy-proposal-observed-tok-s p) eu en prior-weight)))
+                        (if (and regime-mem (> (string-length rs) 0))
+                          (begin
+                            ;; Pre-warm target regime slot fail-closed (Lean 4 Consensus Thm 17):
+                            ;; only strictly positive shrunk utility (`su > 100`) seeds memory!
+                            (when (> en 0)
+                              (let ((su (shrink-federated-utility-x100 eu en prior-weight))
+                                    (st (.mix (.o name: nm
+                                                  lane-weights: lw
+                                                  cooldown-epochs: cd
+                                                  host-reserve-bytes: res
+                                                  predicted-tok-s: ptok
+                                                  predicted-host-avail-bytes: ha
+                                                  ulp0-clean?: #t)
+                                              OverclockStrategyCandidate.)))
+                                (.call regime-mem .seed-federated-champion! rs st su min-res min-cd)))
+                            ;; Only shadow-evaluate immediately if peer's regime matches current local regime;
+                            ;; unrelated regimes stay cleanly pre-warmed without polluting active workload!
+                            (when (and (string? cur-r) (string=? rs cur-r))
+                              (add! nm lw cd res ptok ha)))
+                          (add! nm lw cd res ptok ha))))
                     props))))
         EvolutionMutatorProto.))
 
@@ -460,7 +495,8 @@
                                   (epoch-fn (lambda () 0))
                                   (every-events : :fixnum := 2)
                                   (stage-name : :symbol := 'federated-strategy-gossip)
-                                  (trigger-pred #f))
+                                  (trigger-pred #f)
+                                  (regime-fn #f))
   (let ((pub-cnt-b (make-atomic-fxbox 0))
         (last-pub-gen-b (box 0))
         (cad (if (fx> every-events 1) every-events 1)))
@@ -484,19 +520,24 @@
                              (lw   (%sort-lane-alist
                                      (map (lambda (k) (cons (string->symbol k) (hash-get lwh k)))
                                           (hash-keys lwh))))
+                             (cak  (string-append nms "@" (canonical-lane-weights-key lw)))
                              (cd   (:- (hash-get st "cooldown_epochs") :fixnum))
                              (res  (:- (hash-get st "host_reserve_bytes") :integer))
                              (ulp? (eq? (hash-get st "ulp0_clean") #t))
                              (ep   (:- (epoch-fn) :integer))
                              (umap (hash-get snap "empirical_utility"))
                              (emap (hash-get snap "evidence_counts"))
-                             (eu   (let ((v (and (hash-table? umap) (hash-get umap nms))))
+                             (eu   (let ((v (and (hash-table? umap)
+                                                 (or (hash-get umap cak) (hash-get umap nms)))))
                                      (if (integer? v) (max 50 (min 200 v)) 100)))
-                             (en   (let ((v (and (hash-table? emap) (hash-get emap nms))))
+                             (en   (let ((v (and (hash-table? emap)
+                                                 (or (hash-get emap cak) (hash-get emap nms)))))
                                      (if (and (integer? v) (>= v 0)) v 0)))
-                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en))
+                             (rs   (let ((r (and (procedure? regime-fn) (regime-fn))))
+                                     (if (string? r) r "")))
+                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs))
                              (prop (make-federated-strategy-proposal
-                                     local-node-id ep nm lw cd res btok ulp? dig eu en)))
+                                     local-node-id ep nm lw cd res btok ulp? dig eu en rs)))
                         (set-box! last-pub-gen-b gen)
                         (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
                         (when (procedure? broadcast-fn!) (broadcast-fn! prop))

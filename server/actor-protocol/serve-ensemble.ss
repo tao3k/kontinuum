@@ -190,7 +190,8 @@
                                            (orch #f)
                                            (peer-dids : :list := '())
                                            (epoch-fn (lambda () 0))
-                                           (gossip-every-events : :fixnum := 2))
+                                           (gossip-every-events : :fixnum := 2)
+                                           (regime-mem #f))
   => :boolean
   (let ((sinbox (serve-ensemble-handle-strategy-inbox ens-hdl))
         (ehost  (serve-ensemble-handle-ehost ens-hdl))
@@ -201,9 +202,11 @@
                     gov-or-ctrl
                     (:- (.@ gov-or-ctrl evo-controller) self-evolution-controller)))
             (eff-orch (or orch (live-cadence-orchestrator)))
-            (static-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env))))
+            (static-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env)))
+            (reg-fn (and regime-mem
+                         (lambda () (hash-get (.call regime-mem .snapshot) "last_regime")))))
         (self-evolution-register-mutator!
-          ctrl (make-federated-shadow-mutator sinbox epoch-fn))
+          ctrl (make-federated-shadow-mutator sinbox epoch-fn 'federated-shadow-eval 4 16 50 regime-mem))
         (when eff-orch
           (unless (.call eff-orch .find-stage 'federated-inbox-observer)
             (.call eff-orch .register-stage!
@@ -222,5 +225,5 @@
                          (when (pair? targets)
                            (publish-federated-strategy-over-mesh!
                              ehost targets "fed-strategy-gossip" prop))))
-                     epoch-fn gossip-every-events))))
+                     epoch-fn gossip-every-events 'federated-strategy-gossip #f reg-fn))))
         #t))))

@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 62/62 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 65/65 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
@@ -226,7 +226,7 @@ orthogonal formal engines:
      16. =empirical_utility_bounded_and_monotone_calibration=
      17. =federated_utility_bayesian_shrinkage_bounds_and_anti_poisoning=
      18. =lookahead_prefetch_actuator_bounds_and_pressure_collapse=
-   - [[file:../proofs/lean/FederatedConsensusAndAdaptiveCadence.lean][FederatedConsensusAndAdaptiveCadence.lean]] (=14/14= Theorems, =-DwarningAsError=true=):
+   - [[file:../proofs/lean/FederatedConsensusAndAdaptiveCadence.lean][FederatedConsensusAndAdaptiveCadence.lean]] (=17/17= Theorems, =-DwarningAsError=true=):
      1. =per_origin_evidence_cap_bounds_sybil_weight=
      2. =pooled_peer_evidence_bounds_and_neutral_shrinkage=
      3. =adaptive_cadence_period_bounds_and_zero_lag_reset=
@@ -241,6 +241,9 @@ orthogonal formal engines:
      12. =five_lane_full_actuation_budget_conservation=
      13. =regime_champion_update_monotonic_and_safe=
      14. =regime_recall_preserves_safety_gate=
+     15. =regime_rollback_invalidation_clears_stale_champion=
+     16. =regime_cross_restart_restore_preserves_host_safety=
+     17. =federated_regime_seed_blocks_poisoning_and_preserves_safety=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -304,7 +307,7 @@ orthogonal formal engines:
   - [[file:../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =classify-workload-regime=, contextual O(1) =make-regime-champion-memory=, =make-workload-feedback-mutator=, =pick-richest-donor-lane=, full-graph multi-donor water-filling =shift-lane-weight-waterfill= / =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14 + =FederatedConsensusAndAdaptiveCadence.lean= Theorems 4, 8 & 10–14, zero =server/= dependency)
+  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =classify-workload-regime=, durable self-invalidating contextual O(1) =make-regime-champion-memory= with atomic JSON cross-restart warm-start and federated zero-shot seeding, =make-workload-feedback-mutator=, =pick-richest-donor-lane=, full-graph multi-donor water-filling =shift-lane-weight-waterfill= / =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14 + =FederatedConsensusAndAdaptiveCadence.lean= Theorems 4, 8 & 10–17, zero =server/= dependency)
   - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
     proposal sealing/verification via canonical FNV-64 authenticating both
     N-lane weights and empirical utility/evidence counts, content-addressed
@@ -436,6 +439,12 @@ orthogonal formal engines:
     ='lookahead-ring= & ='amx-pretrans= 5/5 physical lane actuation, full-graph
     multi-donor water-filling, content-addressed local taboo isolation, contextual
     O(1) regime champion recall, and adaptive-cadence/regime Prometheus telemetry).
+  - [[file:../t/integration/server/regime-champion-federated-transfer-e2e-test.ss][t/integration/server/regime-champion-federated-transfer-e2e-test.ss]]
+    (Phase 42 contextual regime champion rollback self-invalidation breaking stale
+    lock-in, atomic JSON cross-restart warm-start with stricter-host fail-closed
+    filtering, FNV-64 =regime_signature= tamper quarantine & disjoint regime LCB
+    pools, and live 2-node encrypted mTLS zero-shot cross-node contextual regime
+    transfer without polluting active unrelated workloads).
 
 ** Decision & Requirements (Org-SDD Binding)
 
