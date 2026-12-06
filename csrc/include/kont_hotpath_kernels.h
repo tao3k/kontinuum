@@ -710,6 +710,70 @@ static inline uint32_t kont_par_qsa_score_slot(uint32_t g, uint32_t sink_end) {
 #endif
 }
 
+/* =========================================================================
+ * Lock-Free Adaptive-Spin CPU Pool, 4-Accumulator GQA KV & NeoX RoPE
+ * Contract Guards (`ADR-0086`).
+ * ========================================================================= */
+
+static inline int32_t kont_pool_needs_wakeup(uint32_t sleeping_workers) {
+#ifdef MUTANT_POOL_SKIP_WAKEUP_BROADCAST
+    (void)sleeping_workers;
+    return 0;
+#else
+    return (sleeping_workers > 0u) ? 1 : 0;
+#endif
+}
+
+static inline int32_t kont_pool_spin_should_park(uint32_t iter, uint32_t max_spin) {
+#ifdef MUTANT_POOL_INFINITE_SPIN
+    (void)iter; (void)max_spin;
+    return 0;
+#else
+    return (iter >= max_spin) ? 1 : 0;
+#endif
+}
+
+static inline uint32_t kont_pool_pending_count(uint32_t num_threads) {
+#ifdef MUTANT_POOL_PENDING_OFF_BY_ONE
+    return num_threads;
+#else
+    return (num_threads > 1u) ? (num_threads - 1u) : 0u;
+#endif
+}
+
+static inline uint32_t kont_gqa_4acc_body_end(uint32_t head_dim) {
+#ifdef MUTANT_GQA_4ACC_TAIL_OVERREAD
+    return ((head_dim + 15u) / 16u) * 16u;
+#else
+    return (head_dim / 16u) * 16u;
+#endif
+}
+
+static inline int32_t kont_q8_kv_clamp_i8(int32_t q) {
+#ifdef MUTANT_Q8_KV_ALLOW_NEG128
+    if (q > 127) return 127;
+    if (q < -128) return -128;
+    return q;
+#elif defined(MUTANT_Q8_KV_SKIP_POS_CLAMP)
+    if (q < -127) return -127;
+    return q;
+#else
+    if (q > 127) return 127;
+    if (q < -127) return -127;
+    return q;
+#endif
+}
+
+static inline int32_t kont_rope_neox_pair_valid(uint32_t i, uint32_t half, uint32_t head_dim) {
+#ifdef MUTANT_ROPE_NEOX_HALF_OVERLAP
+    return (i <= half && i + half < head_dim) ? 1 : 0;
+#elif defined(MUTANT_ROPE_NEOX_OOB_HI)
+    return (i < half && i + half <= head_dim) ? 1 : 0;
+#else
+    return (half > 0u && i < half && (i + half) < head_dim) ? 1 : 0;
+#endif
+}
+
 #ifdef __cplusplus
 }
 #endif

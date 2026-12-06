@@ -218,6 +218,7 @@ int32_t kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size)
  * 2. RoPE, COW KV Access (F32 / F16 Slabs), & Multi-Dtype Transformer Exec
  * ========================================================================= */
 
+#pragma STDC FP_CONTRACT OFF
 static void apply_rope_partial_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
                                    uint32_t rope_dim, uint32_t pos, float theta, uint32_t rope_neox) {
     uint32_t rdim = (rope_dim > 0u && rope_dim < head_dim) ? rope_dim : head_dim;
@@ -233,18 +234,39 @@ static void apply_rope_partial_f32(float *vec, uint32_t n_heads, uint32_t head_d
         for (uint32_t h = 0u; h < n_heads; ++h) {
             float *vh = vec + (size_t)h * head_dim;
             if (rope_neox) {
-                for (uint32_t i = 0u; i < half; ++i) {
+                uint32_t i = 0u;
+#if defined(KONT_CPU_SIMD_NEON)
+                for (; i + 8u <= half; i += 8u) {
+                    float32x4_t vc0 = vld1q_f32(cos_buf + i + 0u), vs0 = vld1q_f32(sin_buf + i + 0u);
+                    float32x4_t vc1 = vld1q_f32(cos_buf + i + 4u), vs1 = vld1q_f32(sin_buf + i + 4u);
+                    float32x4_t a0 = vld1q_f32(vh + i + 0u), b0 = vld1q_f32(vh + i + half + 0u);
+                    float32x4_t a1 = vld1q_f32(vh + i + 4u), b1 = vld1q_f32(vh + i + half + 4u);
+                    vst1q_f32(vh + i + 0u,        vsubq_f32(vmulq_f32(a0, vc0), vmulq_f32(b0, vs0)));
+                    vst1q_f32(vh + i + half + 0u, vaddq_f32(vmulq_f32(a0, vs0), vmulq_f32(b0, vc0)));
+                    vst1q_f32(vh + i + 4u,        vsubq_f32(vmulq_f32(a1, vc1), vmulq_f32(b1, vs1)));
+                    vst1q_f32(vh + i + half + 4u, vaddq_f32(vmulq_f32(a1, vs1), vmulq_f32(b1, vc1)));
+                }
+                for (; i + 4u <= half; i += 4u) {
+                    float32x4_t vc = vld1q_f32(cos_buf + i);
+                    float32x4_t vs = vld1q_f32(sin_buf + i);
+                    float32x4_t v0 = vld1q_f32(vh + i);
+                    float32x4_t v1 = vld1q_f32(vh + i + half);
+                    vst1q_f32(vh + i,        vsubq_f32(vmulq_f32(v0, vc), vmulq_f32(v1, vs)));
+                    vst1q_f32(vh + i + half, vaddq_f32(vmulq_f32(v0, vs), vmulq_f32(v1, vc)));
+                }
+#endif
+                for (; i < half; ++i) {
                     float c = cos_buf[i], s = sin_buf[i];
                     float v0 = vh[i], v1 = vh[i + half];
-                    vh[i]        = v0 * c - v1 * s;
-                    vh[i + half] = v0 * s + v1 * c;
+                    vh[i]        = (v0 * c) - (v1 * s);
+                    vh[i + half] = (v0 * s) + (v1 * c);
                 }
             } else {
                 for (uint32_t i = 0u; i < half; ++i) {
                     float c = cos_buf[i], s = sin_buf[i];
                     float v0 = vh[2u * i], v1 = vh[2u * i + 1u];
-                    vh[2u * i]      = v0 * c - v1 * s;
-                    vh[2u * i + 1u] = v0 * s + v1 * c;
+                    vh[2u * i]      = (v0 * c) - (v1 * s);
+                    vh[2u * i + 1u] = (v0 * s) + (v1 * c);
                 }
             }
         }
@@ -313,9 +335,41 @@ static inline uint8_t *slab_kv_slot_ptr_q8(const kont_model_t *m, const kont_are
 
 static void cpu_quantize_vec_q8_0_kv(const float *src, int8_t *dst_qs, uint16_t *dst_scales, uint32_t n) {
     const uint32_t n_groups = n >> 5u;
+#if defined(KONT_CPU_SIMD_NEON)
+    const float32x4_t v_p127 = vdupq_n_f32(127.0f);
+    const float32x4_t v_n127 = vdupq_n_f32(-127.0f);
+#endif
     for (uint32_t g = 0u; g < n_groups; ++g) {
         const float *xg = src + (size_t)g * 32u;
         int8_t *qg = dst_qs + (size_t)g * 32u;
+#if defined(KONT_CPU_SIMD_NEON)
+        float32x4_t v0 = vld1q_f32(xg +  0u), v1 = vld1q_f32(xg +  4u);
+        float32x4_t v2 = vld1q_f32(xg +  8u), v3 = vld1q_f32(xg + 12u);
+        float32x4_t v4 = vld1q_f32(xg + 16u), v5 = vld1q_f32(xg + 20u);
+        float32x4_t v6 = vld1q_f32(xg + 24u), v7 = vld1q_f32(xg + 28u);
+        float32x4_t m0 = vmaxq_f32(vabsq_f32(v0), vabsq_f32(v1));
+        float32x4_t m1 = vmaxq_f32(vabsq_f32(v2), vabsq_f32(v3));
+        float32x4_t m2 = vmaxq_f32(vabsq_f32(v4), vabsq_f32(v5));
+        float32x4_t m3 = vmaxq_f32(vabsq_f32(v6), vabsq_f32(v7));
+        float amax = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
+        float sc_f32 = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        if (sc_f32 > 65504.0f) sc_f32 = 65504.0f;
+        uint16_t sc_h = kont_pack_f16(sc_f32);
+        dst_scales[g] = sc_h;
+        float d = kont_cpu_f16_lut_read(sc_h);
+        float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
+        float32x4_t vi = vdupq_n_f32(inv_d);
+        int16x4_t s0 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v0, vi))))));
+        int16x4_t s1 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v1, vi))))));
+        int16x4_t s2 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v2, vi))))));
+        int16x4_t s3 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v3, vi))))));
+        int16x4_t s4 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v4, vi))))));
+        int16x4_t s5 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v5, vi))))));
+        int16x4_t s6 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v6, vi))))));
+        int16x4_t s7 = vqmovn_s32(vcvtq_s32_f32(vmaxq_f32(v_n127, vminq_f32(v_p127, vrndnq_f32(vmulq_f32(v7, vi))))));
+        vst1q_s8(qg +  0u, vcombine_s8(vqmovn_s16(vcombine_s16(s0, s1)), vqmovn_s16(vcombine_s16(s2, s3))));
+        vst1q_s8(qg + 16u, vcombine_s8(vqmovn_s16(vcombine_s16(s4, s5)), vqmovn_s16(vcombine_s16(s6, s7))));
+#else
         float amax = 0.0f;
         for (uint32_t i = 0u; i < 32u; ++i) {
             float a = fabsf(xg[i]);
@@ -333,6 +387,7 @@ static void cpu_quantize_vec_q8_0_kv(const float *src, int8_t *dst_qs, uint16_t 
             else if (qf < -127.0f) qf = -127.0f;
             qg[i] = (int8_t)qf;
         }
+#endif
     }
 }
 

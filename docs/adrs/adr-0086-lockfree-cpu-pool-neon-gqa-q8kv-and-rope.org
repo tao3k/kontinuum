@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0086 — Lock-Free Adaptive-Spin CPU Thread Pool, 4-Accumulator NEON GQA Attention Dot, 32-Wide Q8_0 KV Quantizer & NEON NeoX RoPE
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0086 — Lock-Free Adaptive-Spin CPU Thread Pool, 4-Accumulator NEON GQA Attention Dot, 32-Wide Q8_0 KV Quantizer & NEON NeoX RoPE :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0086
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0085][ADR-0085 Hardware-Pairwise NEON vpaddq_f32 0-ULP RMSNorm, 16-Wide Estrin Attention Softmax & Multi-Core Parallel Qwen4 QSA Indexer]]
+:SYSML_PACKAGE: KontinuumSingleHostLockFreePoolGqaKvRopeProtocols
+:END:
+
+** 1. Context & Architectural Ceiling Audit
+
+With EMMU KV management (`Q8_0` compressed KV slabs, stratified GDN cartridges,
+and Tier-3 pack-store) now driving the single-host KV hierarchy for
+*=Qwen4-35B-A3B=* and *=Gemma-4-26B/31B=*, profiling the shared CPU execution
+fabric exposed three global ceilings:
+
+1. *`pthread_cond_wait` Wakeup Overhead in the Shared CPU Thread Pool (=csrc/backends/cpu/cpu_simd_q4.h=)*:
+   Every multi-core dispatch (GEMM, GQA attention, 32K--128K `Qwen4` QSA,
+   Pass-3 speculative waves, Hybrid-SSM) unconditionally acquired `pool->mu`,
+   broadcast `cv_work`, and parked workers on `cv_work` between consecutive
+   layers, capping `32K` parallel QSA at `1.18x` (`1,632.6 us`) despite `~327 us`
+   of actual compute.
+2. *Single-Accumulator NEON Pipeline Stall & Out-of-Line `kont_f16_to_f32` Call in GQA Attention Dot (=csrc/core/cpu_gqa_simd.h=)*:
+   =kont_gqa_dot_q8_0_head_simd=, =kont_gqa_dot_f16_head_simd=, and
+   =kont_gqa_dot_f32_head_simd= chained a single `float32x4_t acc` across 8
+   serial FMAs AND called out-of-line `kont_f16_to_f32` on every 32-element
+   `Q8_0` KV group (`65,536` calls per `hd=512` 4K head).
+3. *Scalar `Q8_0` KV Block Quantizer & NeoX RoPE Rotation (=csrc/backends/cpu/cpu_kernels.c=)*:
+   =cpu_quantize_vec_q8_0_kv= executed scalar `fabsf` + `rintf` loops per
+   32-element group, and =apply_rope_partial_f32= executed scalar rotation loops
+   across all `32` Q/K heads.
+
+** 2. Decision
+
+1. *Cache-Line-Isolated Lock-Free Generation Dispatch & Bounded Adaptive Spin-Then-Park (=csrc/include/kont_cpu_pool_sync.h=, =csrc/backends/cpu/cpu_simd_q4.h=)*:
+   - Isolate `generation`, `pending_workers`, `sleeping_workers`, and
+     `main_sleeping` onto separate `_Alignas(64)` cache lines to eliminate
+     cross-core MESI false sharing.
+   - Use bounded adaptive spin (`KONT_CPU_POOL_SPIN_ITERS = 512u` with ARM64
+     `isb` / x86 `pause`) to keep workers warm across back-to-back layer
+     dispatches with zero mutex/condvar syscalls while avoiding preemption
+     convoys and guaranteeing zero idle CPU burn via exact Dekker `seq_cst`
+     condvar parking.
+2. *4-Accumulator Saturated NEON GQA Attention Dot + Hardware Inline FP16 Scale (=csrc/core/cpu_gqa_simd.h=)*:
+   - Upgrade =kont_gqa_dot_q8_0_head_simd=, =kont_gqa_dot_f16_head_simd=, and
+     =kont_gqa_dot_f32_head_simd= to 4 independent 4-lane accumulators
+     (`a0..a3` -> `(a0+a1)+(a2+a3)`) with exact mirrored scalar fallback
+     (`memcmp == 0` 0-ULP parity under `-DKONT_CPU_FORCE_SCALAR`).
+   - Inline =kont_gqa_f16_to_f32_scalar= via hardware `__fp16` (`fcvt s, h`) on
+     ARM64 IEEE FP16 targets, eliminating all out-of-line scale conversions in
+     `Q8_0` KV dot and axpy loops.
+3. *32-Wide NEON `Q8_0` KV Quantizer & 8-Wide NEON NeoX RoPE (=csrc/backends/cpu/cpu_kernels.c=)*:
+   - Vectorize =cpu_quantize_vec_q8_0_kv= 32-wide with `vabsq_f32` +
+     `vmaxvq_f32` + `vrndnq_f32` + symmetric `[-127, 127]` clamp + narrowing
+     `vqmovn_s32`/`vqmovn_s16` (`memcmp == 0` 0-ULP vs scalar `rintf`).
+   - Vectorize =apply_rope_partial_f32= (`rope_neox`) 8-wide (`2 x float32x4_t`)
+     under `#pragma STDC FP_CONTRACT OFF` (`memcmp == 0` 0-ULP vs scalar).
+
+** 3. Formal-Model-First Verification Evidence (Gate 1)
+
+- *Lean 4* (=dev/proofs/lean/SingleHostLockFreePoolNeonGqaKvAndRopeSafety.lean=, `109L`):
+  `10/10` theorems (`LEAN_10_OF_10_OK`, `-DwarningAsError=true`, `0 sorryAx`,
+  cumulative `212/212`), proving Dekker `seq_cst` wakeup/completion non-loss,
+  bounded spin termination, exact `pending == numThreads - 1`, 16-wide GQA
+  partition coverage, symmetric `[-127, 127]` `Q8_0` clamping, zero-amax scale
+  safety, and NeoX RoPE disjoint-half bounds.
+- *CBMC `6.11.0`* (=csrc/include/kont_hotpath_kernels.h= +
+  =dev/proofs/cbmc/lockfree-pool-gqa-kv-rope-c11/harness.c=, `83L`):
+  `BASE 0 of 33 failed (rc=0)` + `8/8` red-team negative mutants `NEG-CAUGHT (rc=10)`
+  (cumulative `157/157`).
+- *SysML v2* (=dev/sysml/compiler/structural-context/single-host-lockfree-pool-gqa-kv-rope-protocols.sysml=, `125L`):
+  9th strict executable package
+  `KontinuumSingleHostLockFreePoolGqaKvRopeProtocols::Audit() = true`
+  (`REQ-SHLP-1..3`, `12` witnesses = `4 admitted + 8 rejected`, `0 errors`;
+  cumulative `214` witnesses across `9` packages).
+
+** 4. Empirical M2 Pro Benchmarks & Verification (Gates 2 & 3)
+
+- *A/B Benchmark* (=benchmarks/lockfree-pool-gqa-kv-and-rope-bench.c=, linked
+  directly against `.gerbil/runtime/libkontinuum_substrate.dylib`):
+  - *Live Lock-Free Multi-Core =Qwen4-35B-A3B= QSA Indexer* (`0ULP_OK`):
+    - `32K` (`G=8,192`): dropped from `1,632.6 us` (`ADR-0085`) to **`642.5 us`**
+      (**`2.69x--5.84x`** multi-core scaling, **`~101x--158x`** cumulative vs
+      original scalar `65.24 ms`)
+    - `128K` (`G=32,768`): dropped to **`2,234.8 us`** (**`2.99x--5.84x`**
+      multi-core scaling, **`~117x--158x`** cumulative)
+  - *4-Accumulator NEON + Inline FP16 `Q8_0` GQA Attention Dot* (`0ULP_OK`, `4K` context):
+    - `hd=128` (=Qwen4=): `85.4 -> 58.3 us` (**`1.47x`**, up to `7.92x` vs out-of-line call)
+    - `hd=256` (=Gemma-4= sliding): `159.7 -> 123.3 us` (**`1.30x`**, up to `2.72x`)
+    - `hd=512` (=Gemma-4= global): `324.9 -> 252.5 us` (**`1.29x`**, up to `1.39x`)
+  - *32-Wide NEON `Q8_0` KV Quantizer* (`kv=2048`, `0ULP_OK`):
+    - `3.245 -> 0.798 us` (**`4.07x--4.73x`**)
+- *True-SMP Stress & Full Regression*:
+  - =t/integration/server/lockfree-pool-gqa-kv-and-rope-test.ss=: `8x GAMBOPT=p8`
+    concurrent stress `STRESS_8X_PARALLEL_OK`; full `just test-server-unit`
+    `93/93` suites PASS; `just build-serve` + `OTOOL_ZERO_CRYPTO_SSL_OK`.
+- *Consequences*:
+  - Dual-mode C11 `-Wall -Wextra -Werror` clean (NEON + scalar fallback), zero
+    new environment variables (Rule 4b), zero new thread pools (Rule 4d), all
+    files `< 800L` (=cpu_simd_q4.h= reduced from `752L` to `717L`).
