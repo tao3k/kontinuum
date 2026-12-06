@@ -1,0 +1,18 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative module-closure root for `Server.scheduler-plane` so Yuanxu
+;;; automatically projects top-level `server/` scheduler & algebraic-effect roots
+;;; via `(.get Server __std-make-spec)` without relocating active files.
+(import :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/spec-batch
+        :tao3k/kontinuum/server/continuation-vm
+        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/causal-dispatch
+        :tao3k/kontinuum/server/cadence-evolution-bootstrap
+        :tao3k/kontinuum/server/smp-quant
+        :tao3k/kontinuum/server/oopp-effect-handlers
+        :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
+(export)

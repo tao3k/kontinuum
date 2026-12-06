@@ -199,38 +199,43 @@
 
 ;;; YUANXU SERVER MODULE `__std-make-spec` PROJECTION:
 ;;; Derive the exact True-SMP server library list directly from `init.ss`'s
-;;; `Server` mount (`(.get Server __std-make-spec)` on full scan, or topological
-;;; import closure from `(.get Server server __std-make-spec)` on fast incremental
-;;; builds) — zero manually maintained server module lists in `dev/`.
+;;; `Server` mount via `(.get Server __std-make-spec)` — zero manual file
+;;; parsing and zero manually maintained server module lists in `dev/`.
 (def (%spec-entry->mod entry)
   (cond
    ((string? entry) entry)
-   ((and (pair? entry) (pair? (cdr entry)) (string? (cadr entry))) (cadr entry))
+   ((and (pair? entry) (eq? (car entry) 'gxc)
+         (pair? (cdr entry)) (string? (cadr entry)))
+    (cadr entry))
    (else #f)))
 
-(def (%query-yuanxu-server-spec (norm-srcdir : :string) (full-scan? : :boolean)) => :list
+(def (%query-yuanxu-server-spec (norm-srcdir : :string)) => :list
   (let ((init-path (path-expand "init.ss" norm-srcdir)))
     (eval `(begin
-             (import (only-in :clan/poo/object .get .slot?)
+             (import (only-in :clan/poo/object .get)
                      (only-in ,init-path Server))
-             ,(if full-scan?
-                '(.get Server __std-make-spec)
-                '(if (.slot? Server 'server)
-                   (.get Server server __std-make-spec)
-                   (.get Server __std-make-spec)))))))
+             (.get Server __std-make-spec)))))
+
+(def (%latest-server-build-mtime (norm-srcdir : :string))
+  (let* ((sdir (path-expand "server" norm-srcdir))
+         (init-t (or (%file-mtime (path-expand "init.ss" norm-srcdir)) 0)))
+    (let lp ((ents (if (file-exists? sdir) (directory-files sdir) '())) (best init-t))
+      (if (null? ents)
+        best
+        (let* ((p (path-expand "build.ss" (path-expand (car ents) sdir)))
+               (t (or (%file-mtime p) 0)))
+          (lp (cdr ents) (if (> t best) t best)))))))
 
 (def (%read-cached-server-roots (norm-srcdir : :string) (libdir : :string)) => :list
-  (let* ((cache-path (string-append libdir "/.yuanxu-server-roots.cache"))
+  (let* ((cache-path (path-expand ".yuanxu-server-roots.cache" libdir))
          (cache-t    (%file-mtime cache-path))
-         (init-t     (%file-mtime (string-append norm-srcdir "/init.ss")))
-         (build-t    (%file-mtime (string-append norm-srcdir "/server/build.ss"))))
-    (or (and cache-t init-t build-t
-             (>= cache-t init-t) (>= cache-t build-t)
+         (spec-t     (%latest-server-build-mtime norm-srcdir)))
+    (or (and cache-t (>= cache-t spec-t)
              (with-catch (lambda (_) #f)
                (lambda ()
                  (let ((v (call-with-input-file cache-path read)))
                    (and (list? v) (pair? v) v)))))
-        (let ((spec (%query-yuanxu-server-spec norm-srcdir #f)))
+        (let ((spec (%query-yuanxu-server-spec norm-srcdir)))
           (create-directory* libdir)
           (call-with-output-file (list path: cache-path truncate: #t)
             (lambda (p) (write spec p) (newline p)))
@@ -281,19 +286,11 @@
                     (when (and m (not (hash-get ffi-set m)) (not (hash-get seen m)))
                       (hash-put! seen m #t)
                       (set! out (cons m out)))))
-                (%query-yuanxu-server-spec norm-srcdir #t))
+                (%query-yuanxu-server-spec norm-srcdir))
               (reverse out))
-            ;; Fast incremental projection from Yuanxu's leaf `Server.server.__std-make-spec`.
+            ;; Fast incremental projection from cached Yuanxu `(.get Server __std-make-spec)`.
             (let* ((leaf-spec (%read-cached-server-roots norm-srcdir libdir))
-                   (roots     (append '("server/types" "server/objects" "server/interface"
-                                          "server/scheduler-core" "server/spec-batch")
-                                      (filter-map
-                                        (lambda (entry)
-                                          (let ((m (%spec-entry->mod entry)))
-                                            (and m (if (%str-prefix? "server/" m)
-                                                     m
-                                                     (string-append "server/" m)))))
-                                        leaf-spec)))
+                   (roots     (filter-map %spec-entry->mod leaf-spec))
                    (visited   (make-hash-table))
                    (order     '()))
               (def (visit! m)

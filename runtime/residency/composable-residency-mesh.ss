@@ -17,7 +17,8 @@
 ;;;       control), guaranteeing zero Plane-3 -> Scheme callbacks, zero
 ;;;       hardcoded model names, and zero closed 2-tier/3-tier cardinality locks.
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix))
+(import (only-in :clan/poo/object .def .o .@ .call .mix)
+        :tao3k/kontinuum/runtime/residency/pressure-vpt-policy)
 
 (export +plane-2-scheme-policy+
         +plane-3-native-actuator+
@@ -40,6 +41,10 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
+        compute-pressure-adaptive-stratum-bps
+        mesh-classify-expert-under-pressure
+        vpt-migration-admitted-with-hysteresis
+        make-pressure-adaptive-vpt-migration-stage
         mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
@@ -146,15 +151,15 @@
                 (else (lp (cdr xs)))))))))
 
 (def (compose-strata-mesh strata-list
-                          lookahead-depth: (lookahead-depth 2)
-                          ring-capacity: (ring-capacity 64))
+                          lookahead-depth: (la-depth 2)
+                          ring-capacity: (ring-cap 64))
   (when (or (not (list? strata-list)) (null? strata-list))
     (error "compose-strata-mesh: strata-list must be non-empty" strata-list))
   (when (> (length strata-list) +residency-max-open-strata+)
     (error "compose-strata-mesh: exceeds max open strata" (length strata-list)))
   (.mix (.o strata: strata-list
-            lookahead-depth: lookahead-depth
-            ring-capacity: ring-capacity)
+            lookahead-depth: la-depth
+            ring-capacity: ring-cap)
         ComposedStrataMesh.))
 
 (def (mesh-register-stratum mesh stratum-proto)
@@ -559,6 +564,23 @@
                              (cons best sel)
                              (+ tok (cadr best))
                              (bitwise-ior umask (cadddr best)))))))))))))
+
+(def (make-pressure-adaptive-vpt-migration-stage mesh-obj port-obj candidates-fn
+                                                 vpt-ref: (vpt-handle #f)
+                                                 epoch-fn: (epoch-fn #f)
+                                                 base-stratum-bps: (base-bps 2000)
+                                                 promo-hyst-bps: (promo-hyst 500)
+                                                 migrate-cooldown-runs: (migrate-cd 2)
+                                                 max-cooldown-entries: (max-cd-cap 4096)
+                                                 trigger-every: (every-n 1)
+                                                 stage-name: (st-name 'pressure-vpt-migration))
+  (build-pressure-adaptive-vpt-migration-stage
+    make-plane2-residency-cmd
+    (lambda (cmd) (.call ResidencyBoundaryContract. .validate-command! cmd))
+    mesh-obj port-obj candidates-fn
+    vpt-ref: vpt-handle epoch-fn: epoch-fn base-stratum-bps: base-bps
+    promo-hyst-bps: promo-hyst migrate-cooldown-runs: migrate-cd
+    max-cooldown-entries: max-cd-cap trigger-every: every-n stage-name: st-name))
 
 (def (make-speculative-wave-packing-stage mesh-obj
                                           packer-proto: (packer WaveAffinityPackerProto.)
