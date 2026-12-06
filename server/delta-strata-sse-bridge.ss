@@ -25,6 +25,7 @@
         :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
+        :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/oopp-effect-handlers
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
@@ -103,19 +104,34 @@
              ((memq 'fp32-batched-super32 avail)
               (resume-effect-k! ek (list 'fp32-batched-super32 '())))
              (else
-              (resume-effect-k! ek (list (car avail) '()))))))))
+              (let ((fallback (car avail)))
+                (resume-effect-k!
+                  ek
+                  (list fallback
+                        (cond ((eq? fallback 'int8-i8mm-kv-2d-super32) rec-int8)
+                              ((eq? fallback 'fp16-kv-2d-super32)      rec-fp16)
+                              (else '())))))))))))
 
 (def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
   (cons 'attention/select-kv-backend
         (lambda (_payload ek)
           (resume-effect-k! ek (list backend extra-delta-ids)))))
 
-(def (%available-kv-backends cfg) => :list
-  (let ((acc '()))
+(def (%available-kv-backends cfg)
+  (let ((gov (hash-get cfg "kv_slab_governor"))
+        (acc '()))
     (when (hash-get cfg "attn_int8_plan") (set! acc (cons 'int8-i8mm-kv-2d-super32 acc)))
     (when (hash-get cfg "attn_fp16_plan") (set! acc (cons 'fp16-kv-2d-super32 acc)))
     (when (hash-get cfg "attn_plan")      (set! acc (cons 'fp32-batched-super32 acc)))
-    (reverse acc)))
+    (let ((configured (reverse acc)))
+      (if (not gov)
+        configured
+        ;; Filter strictly to monotone-reachable tiers (never advertise illegal upward promotion!).
+        (let ((reach (.call gov .reachable-backends)))
+          (let lp ((xs configured) (out '()))
+            (cond ((null? xs) (reverse out))
+                  ((memq (car xs) reach) (lp (cdr xs) (cons (car xs) out)))
+                  (else (lp (cdr xs) out)))))))))
 
 (def (%batch-epistemic-summary (logits : :f32vector) (cand-ids : :u32vector)
                                (B : :fixnum) (C : :fixnum))
@@ -206,25 +222,47 @@
     (perform! 'sse/check-alive (list 1 'after-gdn-eval trace))
 
     ;; Stage 2: Tri-tier EMMU Super32 sparse attention (FP32 / FP16 ADR-0101 /
-    ;; Q8_0 INT8 I8MM ADR-0102) selected via `'attention/select-kv-backend` + `o_proj` LoRA
-    (let* ((sel      (if kv-eff?
+    ;; Q8_0 INT8 I8MM ADR-0102) selected via `'attention/select-kv-backend` + `o_proj` LoRA.
+    ;; When `"kv_slab_governor"` is supplied, lazily demotes the single active slab
+    ;; on demand (zero triple-residency bloat!) and retires the prior slab via GPU QSBR.
+    (let* ((gov      (hash-get cfg "kv_slab_governor"))
+           (wepoch   (or (hash-get cfg "wave_epoch") 1))
+           (sel      (if kv-eff?
                        (perform! 'attention/select-kv-backend
                                  (list host-press (%available-kv-backends cfg)))
-                       (list 'fp32-batched-super32 '())))
+                       (list (if gov (slab-tier->attn-backend (.call gov .active-tier)) 'fp32-batched-super32)
+                             '())))
            (backend  (car sel))
            (rec-ids  (cadr sel))
+           (dem-stat 'direct-raw-slab)
+           (gov-snap #f)
+           (_gov-ok  (when gov
+                       (let ((tgt (attn-backend->slab-tier backend)))
+                         (unless tgt
+                           (error "execute-unified-hybrid-oopp-wave/sse-guarded!: unknown backend" backend))
+                         (let-values (((dok? drsn dsnap) (.call gov .demote-to! tgt wepoch)))
+                           (unless dok?
+                             (error "execute-unified-hybrid-oopp-wave/sse-guarded!: KV slab demotion rejected"
+                                    tgt drsn))
+                           (set! dem-stat drsn)
+                           (set! gov-snap dsnap)))))
+           (gov-slab (and gov (.call gov .active-slab)))
+           (gov-pa   (and gov (.call gov .plane-a-bounds)))
            (all-oids (append oproj-ids rec-ids))
+           (kmin-use (or (and gov-pa (hash-get gov-pa "k_min_u16")) (hash-get cfg "attn_k_min_u16")))
+           (kmax-use (or (and gov-pa (hash-get gov-pa "k_max_u16")) (hash-get cfg "attn_k_max_u16")))
+           (bdom-use (or (and gov-pa (hash-get gov-pa "blk_dom_u32")) (hash-get cfg "attn_blk_dom_u32")))
+           (bseq-use (or (and gov-pa (hash-get gov-pa "blk_seq_u32")) (hash-get cfg "attn_blk_seq_u32")))
            (epi-attn
              (cond
               ((eq? backend 'fp16-kv-2d-super32)
                (let ((p16  (hash-get cfg "attn_fp16_plan"))
-                     (kout (hash-get cfg "attn_kept_out")))
+                     (kout (hash-get cfg "attn_kept_out"))
+                     (ks16 (if gov-slab (hash-get gov-slab "k_u16") (hash-get cfg "attn_k_slab_u16")))
+                     (vs16 (if gov-slab (hash-get gov-slab "v_u16") (hash-get cfg "attn_v_slab_u16"))))
                  (execute-emmu-fp16-kv-2d-smp!
-                   p16 attn-q
-                   (hash-get cfg "attn_k_min_u16") (hash-get cfg "attn_k_max_u16")
-                   (hash-get cfg "attn_blk_dom_u32") (hash-get cfg "attn_blk_seq_u32")
-                   (hash-get cfg "attn_k_slab_u16") (hash-get cfg "attn_v_slab_u16")
-                   attn-rdoms attn-out kout pool)
+                   p16 attn-q kmin-use kmax-use bdom-use bseq-use
+                   ks16 vs16 attn-rdoms attn-out kout pool)
                  (hash ("backend" 'fp16-kv-2d-super32)
                        ("n_blocks" (emmu-fp16-kv-2d-plan-n-blocks p16))
                        ("kv_bytes" (emmu-fp16-kv-2d-plan-plane-b-fp16-bytes p16))
@@ -233,14 +271,14 @@
                        ("quant_recovery_applied" (pair? rec-ids)))))
               ((eq? backend 'int8-i8mm-kv-2d-super32)
                (let ((pi8  (hash-get cfg "attn_int8_plan"))
-                     (kout (hash-get cfg "attn_kept_out")))
+                     (kout (hash-get cfg "attn_kept_out"))
+                     (ki8  (if gov-slab (hash-get gov-slab "k_u8") (hash-get cfg "attn_k_slab_u8")))
+                     (ksc  (if gov-slab (hash-get gov-slab "k_scales") (hash-get cfg "attn_k_scales_f32")))
+                     (vi8  (if gov-slab (hash-get gov-slab "v_u8") (hash-get cfg "attn_v_slab_u8")))
+                     (vsc  (if gov-slab (hash-get gov-slab "v_scales") (hash-get cfg "attn_v_scales_f32"))))
                  (execute-emmu-int8-i8mm-kv-2d-smp!
-                   pi8 attn-q
-                   (hash-get cfg "attn_k_min_u16") (hash-get cfg "attn_k_max_u16")
-                   (hash-get cfg "attn_blk_dom_u32") (hash-get cfg "attn_blk_seq_u32")
-                   (hash-get cfg "attn_k_slab_u8") (hash-get cfg "attn_k_scales_f32")
-                   (hash-get cfg "attn_v_slab_u8") (hash-get cfg "attn_v_scales_f32")
-                   attn-rdoms attn-out kout pool)
+                   pi8 attn-q kmin-use kmax-use bdom-use bseq-use
+                   ki8 ksc vi8 vsc attn-rdoms attn-out kout pool)
                  (hash ("backend" 'int8-i8mm-kv-2d-super32)
                        ("n_blocks" (emmu-int8-i8mm-kv-2d-plan-n-blocks pi8))
                        ("kv_bytes" (emmu-int8-i8mm-kv-2d-plan-plane-b-int8-bytes pi8))
@@ -248,20 +286,32 @@
                        ("compound_saving_milli" 750)
                        ("quant_recovery_applied" (pair? rec-ids)))))
               (else
-               (execute-emmu-super32-batched-attn-smp!
-                 attn-plan attn-q attn-k attn-v attn-rdoms attn-kept attn-vis attn-out pool)
-               (let ((f32b (* (emmu-batched-super32-plan-n-kv-heads attn-plan)
-                              (emmu-batched-super32-plan-n-blocks attn-plan)
-                              (emmu-batched-super32-plan-blk-tokens attn-plan)
-                              (emmu-batched-super32-plan-head-dim attn-plan)
-                              4)))
-                 (hash ("backend" 'fp32-batched-super32)
-                       ("n_blocks" (emmu-batched-super32-plan-n-blocks attn-plan))
-                       ("n_kept"   (emmu-batched-super32-plan-n-kept attn-plan))
-                       ("kv_bytes" f32b)
-                       ("fp32_bytes" f32b)
-                       ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))
-                       ("quant_recovery_applied" (pair? rec-ids))))))))
+               (let ((ak (if gov-slab (hash-get gov-slab "k_f32") attn-k))
+                     (av (if gov-slab (hash-get gov-slab "v_f32") attn-v)))
+                 (execute-emmu-super32-batched-attn-smp!
+                   attn-plan attn-q ak av attn-rdoms attn-kept attn-vis attn-out pool)
+                 (let ((f32b (* (emmu-batched-super32-plan-n-kv-heads attn-plan)
+                                (emmu-batched-super32-plan-n-blocks attn-plan)
+                                (emmu-batched-super32-plan-blk-tokens attn-plan)
+                                (emmu-batched-super32-plan-head-dim attn-plan)
+                                4)))
+                   (hash ("backend" 'fp32-batched-super32)
+                         ("n_blocks" (emmu-batched-super32-plan-n-blocks attn-plan))
+                         ("n_kept"   (emmu-batched-super32-plan-n-kept attn-plan))
+                         ("kv_bytes" f32b)
+                         ("fp32_bytes" f32b)
+                         ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))
+                         ("quant_recovery_applied" (pair? rec-ids)))))))))
+      (when gov-snap
+        (hash-put! epi-attn "demotion_status" dem-stat)
+        (hash-put! epi-attn "active_slabs" (hash-get gov-snap "active_slabs"))
+        (hash-put! epi-attn "retired_slabs" (hash-get gov-snap "retired_slabs"))
+        (hash-put! epi-attn "resident_bytes" (hash-get gov-snap "resident_bytes"))
+        (hash-put! epi-attn "retired_bytes" (hash-get gov-snap "retired_bytes"))
+        (hash-put! epi-attn "triple_residency_bytes" (hash-get gov-snap "triple_residency_bytes"))
+        (hash-put! trace "demotion_status" dem-stat)
+        (hash-put! trace "resident_bytes" (hash-get gov-snap "resident_bytes"))
+        (hash-put! trace "retired_slabs" (hash-get gov-snap "retired_slabs")))
       (when (pair? all-oids)
         (let ((ds (perform! 'resolve-delta-strata (list dtag all-oids))))
           (apply-composed-deltas-batch-f32! ds attn-q attn-out B-attn)))
