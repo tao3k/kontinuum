@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "kont_idwr.h"
+#include "kont_emmu_cartridge.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -120,6 +121,7 @@ int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
 #define KONT_IDWR_WAVE_LARGE_OPT_BATCH      3u /* Phase 9: Unbounded Zero-Clone OptionForest (K<=20, any len, 0 SSM clones, Chunk-16 AMX) */
 #define KONT_IDWR_WAVE_OPTION_FOREST        3u /* Alias for unbounded zero-clone OptionForest */
 #define KONT_IDWR_WAVE_SESSION_SPECTREE     4u /* Phase 10: 1-Weight-Scan Zero-Mutation SpecTree on Persistent Prefix Session */
+#define KONT_IDWR_WAVE_FORK_STAR            5u /* Phase 11: Unbounded Register-Resident 1-Weight-Scan ForkStar (K<=20, any len, 1 SSM slot) */
 
 typedef struct {
     uint32_t path_kind;        /* KONT_IDWR_WAVE_* */
@@ -153,46 +155,96 @@ int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
                                     kont_idwr_result_t *out_res,
                                     kont_idwr_wave_stats_t *out_stats);
 
-/* Phase 10: Persistent Cross-Wave Zero-Clone Prefix Session Cache (`idwr_openjev_session.c`).
- * Prefills long agent `<STATE>` incrementally ONCE and answers arbitrary subsequent
- * decision waves (`n_question >= 0`, `2 <= K <= 20`) via O(1) COW fork + OptionForest
- * (`ephemeral_ro_ssm = 1`) with 0 `<STATE>` recomputation and 0 per-option SSM clones. */
-typedef struct kont_idwr_prefix_session kont_idwr_prefix_session_t;
+/* Phase 11 (Rebased to ADR-0081 EMMU): EMMU Scope-Native IDWR Engine (`idwr_openjev_session.c` + `idwr_emmu_gdn_codec.c`).
+ * Replaces legacy 1D prefix-KV caching with model-agnostic, dynamically regulated EMMU custody:
+ *   - ZERO hardcoded payload ratios: derives exact `gdn_state` vs `attn_kv` byte budgets live
+ *     from `model->layer_kinds`, context length `L`, per-head spectral contraction `rho_h`,
+ *     Plane-B `shadow_price`, `host_pressure`, and IDWR verification state (`kont_idwr_emmu_adapt_payload_plan`).
+ *   - Full EMMU custody: Dual-Plane 64B Seqlock (`kont_emmu_arena_t`), Split-Merkle (`H_spine`/`H_dirty`),
+ *     Weaver tenant isolation, SRFI-226 16B virtual capability, Anti-Trap firewall, ARM64 NEON
+ *     Ghost-Resonance scan, Head-Stratified CoW GDN Tier-3 atomic cartridges, and Phase-4 Symbolic Escape.
+ *   - Physical execution via Pareto-optimal Unbounded Register-Resident SRAM-Tiled `ForkStar`
+ *     (`max_ssm_slots = 1`) or Chunk-16 AMX + Flash-GQA `OptionForest` (`max_ssm_slots >= 2`). */
+typedef struct kont_idwr_emmu_scope kont_idwr_emmu_scope_t;
 
-kont_idwr_prefix_session_t *kont_idwr_prefix_session_open(struct kont_engine *eng,
-                                                          const struct kont_model *model,
-                                                          struct kont_arena *arena,
-                                                          struct kont_batch_ctx *bc,
-                                                          kont_metal_openjev_head_t *mhead,
-                                                          const kont_openjev_head_t *cpu_head,
-                                                          uint32_t max_blocks,
-                                                          int32_t deterministic_gemm);
-int32_t  kont_idwr_prefix_session_append(kont_idwr_prefix_session_t *sess,
-                                         const int32_t *tokens,
-                                         uint32_t n_tokens);
-int32_t  kont_idwr_prefix_session_decide_ex(kont_idwr_prefix_session_t *sess,
-                                            const int32_t *question_tokens,
-                                            uint32_t n_question,
-                                            const int32_t *opt_tokens_flat,
-                                            const uint32_t *opt_lens,
-                                            uint32_t num_options,
-                                            uint32_t early_exit_layer,
-                                            uint32_t tau_ee_milli,
-                                            uint32_t tau_margin_milli,
-                                            float temperature,
-                                            kont_idwr_result_t *out_res,
-                                            kont_idwr_wave_stats_t *out_stats);
-int32_t  kont_idwr_prefix_session_decide(kont_idwr_prefix_session_t *sess,
-                                         const int32_t *question_tokens,
-                                         uint32_t n_question,
-                                         const int32_t *opt_tokens_flat,
-                                         const uint32_t *opt_lens,
-                                         uint32_t num_options,
-                                         float temperature,
-                                         kont_idwr_result_t *out_res,
-                                         kont_idwr_wave_stats_t *out_stats);
-uint32_t kont_idwr_prefix_session_len(const kont_idwr_prefix_session_t *sess);
-void     kont_idwr_prefix_session_close(kont_idwr_prefix_session_t *sess);
+/* Dynamically regulated EMMU payload & phase plan (ZERO hardcoded 75/25 ratios). */
+typedef struct {
+    uint32_t n_gdn_layers;      /* Derived live from model->layer_kinds */
+    uint32_t n_attn_layers;     /* Derived live from model->layer_kinds */
+    uint64_t gdn_active_bytes;  /* Active recurrent GDN state bytes (O(1) in L) */
+    uint64_t attn_kv_bytes;     /* Active Attention KV bytes at current length L (O(L)) */
+    uint32_t gdn_share_milli;   /* Live dynamic gdn_active / (gdn_active + attn_kv) in permille */
+    uint32_t attn_share_milli;  /* Live dynamic attn_kv / (gdn_active + attn_kv) in permille */
+    uint32_t target_phase;      /* Recommended KONT_EMMU_PHASE_{LIQUID,CRYSTALLINE,SYMBOLIC} */
+    uint32_t recommended_path;  /* Recommended KONT_IDWR_WAVE_{FORK_STAR,OPTION_FOREST} */
+    uint32_t strat_park_now;    /* 1 = park GDN to stratified NEON cartridge under current pressure/price */
+    uint32_t symbolic_escape;   /* 1 = verified & halted -> release tensor payloads, keep symbolic_fact */
+} kont_idwr_emmu_payload_plan_t;
+
+int32_t  kont_idwr_emmu_adapt_payload_plan(const kont_idwr_emmu_scope_t *scope,
+                                           uint32_t wave_tokens,
+                                           uint32_t host_pressure,
+                                           uint32_t verified_milestone,
+                                           uint32_t idwr_halt_confirmed,
+                                           kont_idwr_emmu_payload_plan_t *out_plan);
+
+kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_open(struct kont_engine *eng,
+                                                  const struct kont_model *model,
+                                                  struct kont_arena *arena,
+                                                  struct kont_batch_ctx *bc,
+                                                  kont_metal_openjev_head_t *mhead,
+                                                  const kont_openjev_head_t *cpu_head,
+                                                  kont_emmu_arena_t *emmu,
+                                                  uint32_t emmu_slot,
+                                                  uint32_t weaver_domain_tag,
+                                                  uint32_t max_blocks,
+                                                  int32_t deterministic_gemm);
+int32_t  kont_idwr_emmu_scope_publish(kont_idwr_emmu_scope_t *scope,
+                                      const uint8_t *spine_sig,
+                                      size_t spine_sig_len,
+                                      const int32_t *tokens,
+                                      uint32_t n_tokens,
+                                      const uint8_t ghost_sig[16],
+                                      uint8_t segment_role);
+int32_t  kont_idwr_emmu_scope_decide(kont_idwr_emmu_scope_t *scope,
+                                     uint32_t req_weaver_domain,
+                                     const int32_t *question_tokens,
+                                     uint32_t n_question,
+                                     const int32_t *opt_tokens_flat,
+                                     const uint32_t *opt_lens,
+                                     uint32_t num_options,
+                                     uint32_t early_exit_layer,
+                                     uint32_t tau_ee_milli,
+                                     uint32_t tau_margin_milli,
+                                     float temperature,
+                                     kont_idwr_result_t *out_res,
+                                     kont_idwr_wave_stats_t *out_stats);
+int32_t  kont_idwr_emmu_scope_extract_gdn_f32(const kont_idwr_emmu_scope_t *scope,
+                                              float *out_heads_f32,
+                                              float *out_conv_f32);
+int32_t  kont_idwr_emmu_scope_park_cartridge(kont_idwr_emmu_scope_t *scope,
+                                             const char *cart_path,
+                                             uint32_t chunk_len,
+                                             const float *parent_heads_f32,
+                                             const uint8_t *parent_h_spine,
+                                             uint32_t verify_and_escape,
+                                             uint32_t nvme_block_id,
+                                             kont_emmu_strat_summary_t *out_strat,
+                                             kont_emmu_cart_stats_t *out_cart);
+int32_t  kont_idwr_emmu_scope_recall_cartridge(kont_idwr_emmu_scope_t *scope,
+                                               uint32_t req_weaver_domain,
+                                               const char *cart_path,
+                                               const float *parent_heads_f32,
+                                               const uint8_t *parent_h_spine,
+                                               kont_emmu_cart_stats_t *out_cart);
+int32_t  kont_idwr_emmu_scope_ghost_lookup(const kont_emmu_arena_t *emmu,
+                                           const uint8_t query_sig[16],
+                                           uint32_t req_weaver_domain,
+                                           uint32_t max_hamming,
+                                           kont_emmu_ghost_hit_t *out_hit);
+uint32_t kont_idwr_emmu_scope_len(const kont_idwr_emmu_scope_t *scope);
+int32_t  kont_idwr_emmu_scope_h_spine(const kont_idwr_emmu_scope_t *scope, uint8_t out_h_spine[32]);
+void     kont_idwr_emmu_scope_close(kont_idwr_emmu_scope_t *scope);
 
 #ifdef __cplusplus
 }

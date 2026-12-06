@@ -664,6 +664,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     uint32_t *chain_offsets = (uint32_t *)ext->buf_chain_offsets[slot_id].contents;
     uint32_t *chain_rows    = (uint32_t *)ext->buf_chain_rows[slot_id].contents;
     uint32_t  n_chains      = bc->spec_tree_active ? 1u : kont_hybrid_build_causal_chains(bc, chain_offsets, chain_rows);
+    if (bc->fork_star_active) kont_metal_fill_fork_star_chains(bc, B, chain_offsets, chain_rows);
     if (n_chains == 0u) return 0;
     const uint32_t *pos_host = (const uint32_t *)slot->buf_positions.contents;
     uint32_t max_chain_len = 0u; int all_chains_contiguous = bc->spec_tree_active ? 0 : 1;

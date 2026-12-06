@@ -205,10 +205,11 @@
                (if use_regs
                  ((set! (ref ring t) 0.0))
                  ((set! (ref ring_spill t) 0.0)))))
-            ((decl int src_bid (call ssm_resolve_src_bid page_table ssm_slots b pos p))
-             (decl (device const float*) src
-                   (+ slab_layer_f32 (* (call ulong src_bid) (call ulong (field p block_stride_f32)))
-                      (* (call ulong c) (call ulong hist_taps))))
+            ((decl (device const float*) src
+                   (?: (== (field p decoupled_ssm) 4)
+                       (+ spec_ring (* (call ulong c) (call ulong hist_taps)))
+                       (+ slab_layer_f32 (* (call ulong (call ssm_resolve_src_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32)))
+                          (* (call ulong c) (call ulong hist_taps)))))
              (for (decl uint t 0) (< t hist_taps) (++ t)
                (if use_regs
                  ((set! (ref ring t) (ref src t)))
@@ -238,13 +239,15 @@
           (for (decl uint t 0) (< t hist_taps) (++ t)
             (set! (ref rdst t) (?: use_regs (ref ring t) (ref ring_spill t)))))
         (when (and (!= (field p decoupled_ssm) 2)
+                   (!= (field p decoupled_ssm) 4)
                    (or (and (== (field p decoupled_ssm) 0)
                             (== (% pos (field p tokens_per_block)) (- (field p tokens_per_block) 1)))
                        (== (+ idx 1) c_end)))
-          (decl int dst_bid (call ssm_resolve_dst_bid page_table ssm_slots b pos p))
           (decl (device float*) dst
-                (+ slab_layer_f32 (* (call ulong dst_bid) (call ulong (field p block_stride_f32)))
-                   (* (call ulong c) (call ulong hist_taps))))
+                (?: (== (field p decoupled_ssm) 3)
+                    (+ spec_ring (* (call ulong c) (call ulong hist_taps)))
+                    (+ slab_layer_f32 (* (call ulong (call ssm_resolve_dst_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32)))
+                       (* (call ulong c) (call ulong hist_taps)))))
           (for (decl uint t 0) (< t hist_taps) (++ t)
             (set! (ref dst t) (?: use_regs (ref ring t) (ref ring_spill t)))))
         (set! prev_pos pos)))))
@@ -332,8 +335,10 @@
                ((for (decl uint j tid) (< j d_v) (+= j tg_size)
                   (for (decl uint i 0) (< i d_k) (++ i)
                     (set! (ref s_work_head (+ (* (call ulong i) (call ulong d_v)) (call ulong j))) 0.0))))))
-            ((decl int src_bid (call ssm_resolve_src_bid page_table ssm_slots b pos p))
-             (decl (device const float*) src_h (+ slab_layer_f32 (* (call ulong src_bid) (call ulong (field p block_stride_f32))) head_s_off))
+            ((decl (device const float*) src_h
+                   (?: (== (field p decoupled_ssm) 4)
+                       (+ spec_ring head_s_off)
+                       (+ slab_layer_f32 (* (call ulong (call ssm_resolve_src_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32))) head_s_off)))
              (if fast_s
                ((when (< tid d_v)
                   (for (decl uint i 0) (< i d_k) (++ i)
@@ -473,11 +478,14 @@
                  (decl ulong off (+ (* (call ulong i) (call ulong d_v)) (call ulong j)))
                  (set! (ref rdst_h off) (ref s_work_head off)))))))
         (when (and (!= (field p decoupled_ssm) 2)
+                   (!= (field p decoupled_ssm) 4)
                    (or (and (== (field p decoupled_ssm) 0)
                             (== (% pos (field p tokens_per_block)) (- (field p tokens_per_block) 1)))
                        (== (+ idx 1) c_end)))
-          (decl int dst_bid (call ssm_resolve_dst_bid page_table ssm_slots b pos p))
-          (decl (device float*) dst_h (+ slab_layer_f32 (* (call ulong dst_bid) (call ulong (field p block_stride_f32))) head_s_off))
+          (decl (device float*) dst_h
+                (?: (== (field p decoupled_ssm) 3)
+                    (+ spec_ring head_s_off)
+                    (+ slab_layer_f32 (* (call ulong (call ssm_resolve_dst_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32))) head_s_off)))
           (if fast_s
             ((when (< tid d_v)
                (for (decl uint i 0) (< i d_k) (++ i)
@@ -550,10 +558,11 @@
         (when need_load
           (if (== pos 0)
             ((for (decl uint ii 0) (< ii 64) (++ ii) (set! (ref col_s ii) 0.0)))
-            ((decl int src_bid (call ssm_resolve_src_bid page_table ssm_slots b pos p))
-             (decl (device const uchar*) src_reg
-                   (+ (cast (device const uchar*) (+ slab_layer_f32 (* (call ulong src_bid) (call ulong (field p block_stride_f32)))))
-                      conv_bytes))
+            ((decl (device const uchar*) src_reg
+                   (?: (== (field p decoupled_ssm) 4)
+                       (+ (cast (device const uchar*) spec_ring) conv_bytes)
+                       (+ (cast (device const uchar*) (+ slab_layer_f32 (* (call ulong (call ssm_resolve_src_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32)))))
+                          conv_bytes)))
              (call-stmt ssm_d128_load_state src_reg h (field p n_heads) q j (field p state_mode) col_s))))
         (decl (device const float*) q_src (+ qkv_act (* (call ulong b) (call ulong (field p D_qkv))) (* (call ulong k_h) (ul 128))))
         (decl (device const float*) k_src (+ qkv_act (* (call ulong b) (call ulong (field p D_qkv))) (call ulong (field p D_k)) (* (call ulong k_h) (ul 128))))
@@ -626,13 +635,15 @@
                    conv_bytes))
           (call-stmt ssm_d128_store_state rdst_reg h (field p n_heads) q j (field p state_mode) col_s))
         (when (and (!= (field p decoupled_ssm) 2)
+                   (!= (field p decoupled_ssm) 4)
                    (or (and (== (field p decoupled_ssm) 0)
                             (== (% pos (field p tokens_per_block)) (- (field p tokens_per_block) 1)))
                        (== (+ idx 1) c_end)))
-          (decl int dst_bid (call ssm_resolve_dst_bid page_table ssm_slots b pos p))
           (decl (device uchar*) dst_reg
-                (+ (cast (device uchar*) (+ slab_layer_f32 (* (call ulong dst_bid) (call ulong (field p block_stride_f32)))))
-                   conv_bytes))
+                (?: (== (field p decoupled_ssm) 3)
+                    (+ (cast (device uchar*) spec_ring) conv_bytes)
+                    (+ (cast (device uchar*) (+ slab_layer_f32 (* (call ulong (call ssm_resolve_dst_bid page_table ssm_slots b pos p)) (call ulong (field p block_stride_f32)))))
+                       conv_bytes)))
           (call-stmt ssm_d128_store_state dst_reg h (field p n_heads) q j (field p state_mode) col_s))
         (set! prev_pos pos)))))
 

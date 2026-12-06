@@ -81,7 +81,8 @@
       max-options:           20
       option-persist-kv?:    #f
       writeback-bytes:       96
-      early-exit-layer:      20))
+      early-exit-layer:      20
+      emmu-adaptive-custody?: #t))
 
 ;; Certified `Q4_0` baseline profile (2.383 GB, 0.00 mB Brier baseline).
 (def OpenJev4bQ4DecisionProfile.

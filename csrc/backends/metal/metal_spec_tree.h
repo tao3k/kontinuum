@@ -37,7 +37,22 @@ typedef struct {
     uint32_t kv_dtype;
     uint32_t base_pos;
     uint64_t ancestor_mask[64];
+    uint32_t fork_star_trunk_len;
+    uint32_t fork_star_n_branches;
+    uint32_t fork_star_branch_off[24];
 } host_spec_tree_gqa_params_t;
+
+static inline void kont_metal_fill_fork_star_chains(const kont_batch_ctx_t *bc, uint32_t B,
+                                                    uint32_t *chain_offsets, uint32_t *chain_rows) {
+    for (uint32_t i = 0u; i < B; ++i) chain_rows[i] = i;
+    chain_offsets[0] = 0u;
+    chain_offsets[1] = bc->fork_star_trunk_len;
+    chain_offsets[2] = 0u;
+    chain_offsets[3] = 0u;
+    for (uint32_t k = 0u; k <= bc->fork_star_n_branches && k < 24u; ++k) {
+        chain_offsets[4u + k] = bc->fork_star_branch_off[k];
+    }
+}
 
 static inline uint32_t metal_ssm_slot_for_cache_slot(const kont_model_t *m, uint32_t cache_slot) {
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
@@ -87,6 +102,104 @@ static inline void kont_metal_encode_ssm_tree_layer(const metal_hybrid_layer_env
     const kont_batch_ctx_t *bc = e->bc;
     id<MTLComputeCommandEncoder> enc = e->enc;
     const uint32_t B = e->B;
+
+    /* Phase 11: Unbounded Register-Resident ForkStar GDN (2-step trunk->branches in L2, 0 per-depth ring dumps!). */
+    if (bc->fork_star_active) {
+        const kont_model_t *m = e->mc->model;
+        const uint32_t d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim;
+        const int use_d128_reg = (d_k == 128u && d_v == 128u &&
+                                  ext->pso_ssm_deltanet_chain_d128 != nil &&
+                                  ext->pso_ssm_deltanet_chain_d128.maxTotalThreadsPerThreadgroup >= 256u);
+        uint32_t dn_tg = use_d128_reg ? 256u : ((d_v <= 32u) ? 32u : ((d_v <= 64u) ? 64u : ((d_v <= 128u) ? 128u : 256u)));
+        id<MTLComputePipelineState> pso_dn = use_d128_reg ? ext->pso_ssm_deltanet_chain_d128 : ext->pso_ssm_deltanet_chain;
+        id<MTLBuffer> a_sc_buf = sl->a_scale ? sl->a_scale : e->mc->dummy_bias;
+        NSUInteger a_sc_off = sl->a_scale ? (NSUInteger)sl->off_a_scale : 0u;
+
+        if (bc->fork_star_trunk_len > 0u) {
+            host_ssm_layer_params_t spt = *spl;
+            spt.n_chains      = 1u;
+            spt.ring_capture  = 0u;
+            spt.decoupled_ssm = 3u; /* Read initial from ssm_state_buf, write final trunk tail to spec_ring[0] */
+            [enc setComputePipelineState:ext->pso_ssm_conv1d_chain];
+            [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
+            [enc setBuffer:sl->conv_w                         offset:(NSUInteger)sl->off_conv_w atIndex:1];
+            [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:2];
+            [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:3];
+            [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:4];
+            [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:5];
+            [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:0                    atIndex:6];
+            [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:7];
+            [enc setBuffer:ext->buf_ssm_conv_spill            offset:0                    atIndex:8];
+            [enc setBytes:&spt length:sizeof(spt) atIndex:9];
+            [enc setBuffer:e->spec_ring_buf                   offset:0                    atIndex:10];
+            [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:11];
+            [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 63u) / 64u, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+
+            [enc setComputePipelineState:pso_dn];
+            [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:0];
+            [enc setBuffer:ext->buf_ssm_z                     offset:0                    atIndex:1];
+            [enc setBuffer:ext->buf_ssm_a                     offset:0                    atIndex:2];
+            [enc setBuffer:ext->buf_ssm_b                     offset:0                    atIndex:3];
+            [enc setBuffer:sl->a_bias                         offset:(NSUInteger)sl->off_a_bias atIndex:4];
+            [enc setBuffer:sl->norm_w                         offset:(NSUInteger)sl->off_norm_w atIndex:5];
+            [enc setBuffer:ext->buf_ssm_o                     offset:0                    atIndex:6];
+            [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:7];
+            [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:8];
+            [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:9];
+            [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:0                    atIndex:10];
+            [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:11];
+            [enc setBuffer:ext->buf_ssm_S_spill               offset:0                    atIndex:12];
+            [enc setBuffer:ext->buf_ssm_raw_o_spill           offset:0                    atIndex:13];
+            [enc setBytes:&spt length:sizeof(spt) atIndex:14];
+            [enc setBuffer:e->spec_ring_buf                   offset:0                    atIndex:15];
+            [enc setBuffer:a_sc_buf                           offset:a_sc_off             atIndex:16];
+            [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:17];
+            [enc dispatchThreadgroups:MTLSizeMake(n_h, 1, 1) threadsPerThreadgroup:MTLSizeMake(dn_tg, 1, 1)];
+        }
+        {
+            host_ssm_layer_params_t spb = *spl;
+            spb.n_chains      = bc->fork_star_n_branches;
+            spb.ring_capture  = 0u;
+            spb.decoupled_ssm = (bc->fork_star_trunk_len > 0u) ? 4u : 2u; /* Read trunk tail from spec_ring[0] (or ssm_state_buf), 0 writeback */
+            const NSUInteger br_off = (NSUInteger)(4u * sizeof(uint32_t));
+            [enc setComputePipelineState:ext->pso_ssm_conv1d_chain];
+            [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
+            [enc setBuffer:sl->conv_w                         offset:(NSUInteger)sl->off_conv_w atIndex:1];
+            [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:2];
+            [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:3];
+            [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:4];
+            [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:5];
+            [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:br_off               atIndex:6];
+            [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:7];
+            [enc setBuffer:ext->buf_ssm_conv_spill            offset:0                    atIndex:8];
+            [enc setBytes:&spb length:sizeof(spb) atIndex:9];
+            [enc setBuffer:e->spec_ring_buf                   offset:0                    atIndex:10];
+            [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:11];
+            [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 63u) / 64u, spb.n_chains, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+
+            [enc setComputePipelineState:pso_dn];
+            [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:0];
+            [enc setBuffer:ext->buf_ssm_z                     offset:0                    atIndex:1];
+            [enc setBuffer:ext->buf_ssm_a                     offset:0                    atIndex:2];
+            [enc setBuffer:ext->buf_ssm_b                     offset:0                    atIndex:3];
+            [enc setBuffer:sl->a_bias                         offset:(NSUInteger)sl->off_a_bias atIndex:4];
+            [enc setBuffer:sl->norm_w                         offset:(NSUInteger)sl->off_norm_w atIndex:5];
+            [enc setBuffer:ext->buf_ssm_o                     offset:0                    atIndex:6];
+            [enc setBuffer:ssm_state_buf                      offset:ssm_layer_off        atIndex:7];
+            [enc setBuffer:e->slot->buf_page_table            offset:0                    atIndex:8];
+            [enc setBuffer:e->slot->buf_positions             offset:0                    atIndex:9];
+            [enc setBuffer:ext->buf_chain_offsets[e->slot_id] offset:br_off               atIndex:10];
+            [enc setBuffer:ext->buf_chain_rows[e->slot_id]    offset:0                    atIndex:11];
+            [enc setBuffer:ext->buf_ssm_S_spill               offset:0                    atIndex:12];
+            [enc setBuffer:ext->buf_ssm_raw_o_spill           offset:0                    atIndex:13];
+            [enc setBytes:&spb length:sizeof(spb) atIndex:14];
+            [enc setBuffer:e->spec_ring_buf                   offset:0                    atIndex:15];
+            [enc setBuffer:a_sc_buf                           offset:a_sc_off             atIndex:16];
+            [enc setBuffer:e->slot->buf_ssm_slots             offset:0                    atIndex:17];
+            [enc dispatchThreadgroups:MTLSizeMake(n_h, spb.n_chains, 1) threadsPerThreadgroup:MTLSizeMake(dn_tg, 1, 1)];
+        }
+        return;
+    }
 
     host_spec_tree_depth_params_t tp;
     memset(&tp, 0, sizeof(tp));
@@ -171,7 +284,15 @@ static inline void kont_metal_encode_gqa_tree_layer(const metal_hybrid_layer_env
     gp.kv_dtype           = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) ? 2u
                           : ((kv_dt == (uint32_t)KONT_DTYPE_F16) ? 1u : 0u);
     gp.base_pos           = bc->spec_tree_base_pos;
-    for (uint32_t i = 0u; i < B && i < 64u; ++i) gp.ancestor_mask[i] = bc->spec_tree_ancestor_mask[i];
+    if (bc->fork_star_active) {
+        gp.fork_star_trunk_len  = bc->fork_star_trunk_len;
+        gp.fork_star_n_branches = bc->fork_star_n_branches;
+        for (uint32_t k = 0u; k <= bc->fork_star_n_branches && k < 24u; ++k) {
+            gp.fork_star_branch_off[k] = bc->fork_star_branch_off[k];
+        }
+    } else {
+        for (uint32_t i = 0u; i < B && i < 64u; ++i) gp.ancestor_mask[i] = bc->spec_tree_ancestor_mask[i];
+    }
 
     [enc setComputePipelineState:ext->pso_gqa_rope_tree_kv];
     [enc setBuffer:mc->buf_Q               offset:0            atIndex:0];
@@ -185,8 +306,8 @@ static inline void kont_metal_encode_gqa_tree_layer(const metal_hybrid_layer_env
     [enc setBytes:&gp length:sizeof(gp) atIndex:8];
     [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 
-    uint32_t tg_d = (m->head_dim <= 256u) ? m->head_dim : 256u;
-    if (tg_d < 32u) tg_d = 32u;
+    uint32_t n_q_per_kv = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 1u;
+    uint32_t q_tiles = (n_q_per_kv * B + 7u) / 8u;
     [enc setComputePipelineState:ext->pso_gqa_tree_attend];
     [enc setBuffer:mc->buf_Q               offset:0            atIndex:0];
     [enc setBuffer:mc->slab_buf            offset:layer_off    atIndex:1];
@@ -194,7 +315,7 @@ static inline void kont_metal_encode_gqa_tree_layer(const metal_hybrid_layer_env
     [enc setBuffer:e->slot->buf_page_table offset:0            atIndex:3];
     [enc setBuffer:mc->buf_XB              offset:0            atIndex:4];
     [enc setBytes:&gp length:sizeof(gp) atIndex:5];
-    [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(tg_d, 1, 1)];
+    [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, q_tiles, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
 #endif /* KONT_METAL_SPEC_TREE_H */

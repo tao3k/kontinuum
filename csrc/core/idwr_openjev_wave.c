@@ -148,12 +148,13 @@ static int eval_path1_unified_tree(kont_engine_t *eng, const kont_model_t *m, ko
     const uint32_t n_layers = m->n_layers;
     if (H != KONT_OPENJEV_INPUT_DIM) return 0;
 
-    if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_nodes) ||
+    const int use_fork_star = (kont_engine_backend_id(eng) == (int32_t)KONT_BACKEND_METAL);
+    if (!kont_batch_ensure_spec_ssm_ring(bc, m, use_fork_star ? 1u : total_nodes) ||
         !wave_ensure_spec_tree_kv(bc, m, total_nodes)) return 0;
 
     kont_seq_t *seq = kont_seq_create(arena, 8u);
     if (!seq) return 0;
-    if (!wave_ensure_blocks(seq, m->tokens_per_block, total_nodes) ||
+    if (!wave_ensure_blocks(seq, m->tokens_per_block, use_fork_star ? 1u : total_nodes) ||
         (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0)) {
         kont_seq_release_all(seq);
         return 0;
@@ -169,14 +170,17 @@ static int eval_path1_unified_tree(kont_engine_t *eng, const kont_model_t *m, ko
         bc->in_tokens[idx] = pref_toks[i];
         bc->masks[idx] = NULL;
         bc->want_logits[idx] = 0u;
-        bc->spec_tree_parent[idx] = (i == 0u) ? -1 : (int32_t)(i - 1u);
-        bc->spec_tree_depth[idx] = i;
-        bc->spec_tree_ancestor_mask[idx] = (i == 0u) ? 1ULL : (bc->spec_tree_ancestor_mask[i - 1u] | (1ULL << i));
+        if (!use_fork_star) {
+            bc->spec_tree_parent[idx] = (i == 0u) ? -1 : (int32_t)(i - 1u);
+            bc->spec_tree_depth[idx] = i;
+            bc->spec_tree_ancestor_mask[idx] = (i == 0u) ? 1ULL : (bc->spec_tree_ancestor_mask[i - 1u] | (1ULL << i));
+        }
         if (i > max_depth) max_depth = i;
         ++idx;
     }
     const uint32_t trunk_tail = n_pref - 1u;
     uint32_t flat_off = 0u;
+    bc->fork_star_branch_off[0] = n_pref;
     for (uint32_t k = 0u; k < K; ++k) {
         for (uint32_t j = 0u; j < opt_lens[k]; ++j) {
             int32_t par = (j == 0u) ? (int32_t)trunk_tail : (int32_t)(idx - 1u);
@@ -186,17 +190,23 @@ static int eval_path1_unified_tree(kont_engine_t *eng, const kont_model_t *m, ko
             bc->in_tokens[idx] = opt_flat[flat_off++];
             bc->masks[idx] = NULL;
             bc->want_logits[idx] = 0u;
-            bc->spec_tree_parent[idx] = par;
-            bc->spec_tree_depth[idx] = dep;
-            bc->spec_tree_ancestor_mask[idx] = bc->spec_tree_ancestor_mask[(uint32_t)par] | (1ULL << idx);
+            if (!use_fork_star) {
+                bc->spec_tree_parent[idx] = par;
+                bc->spec_tree_depth[idx] = dep;
+                bc->spec_tree_ancestor_mask[idx] = bc->spec_tree_ancestor_mask[(uint32_t)par] | (1ULL << idx);
+            }
             if (dep > max_depth) max_depth = dep;
             if (j + 1u == opt_lens[k]) term_nodes[k] = idx;
             ++idx;
         }
+        bc->fork_star_branch_off[k + 1u] = idx;
     }
     bc->cur_batch = total_nodes;
     bc->spec_tree_base_pos = 0u;
     bc->spec_tree_max_depth = max_depth;
+    bc->fork_star_active = use_fork_star ? 1u : 0u;
+    bc->fork_star_trunk_len = n_pref;
+    bc->fork_star_n_branches = K;
 
     float *qh = (float *)malloc((size_t)H * sizeof(float));
     float *oh = (float *)malloc((size_t)K * (size_t)H * sizeof(float));
@@ -232,7 +242,8 @@ static int eval_path1_unified_tree(kont_engine_t *eng, const kont_model_t *m, ko
         st->layers_ran = n_layers;
     }
 
-    st->path_kind = KONT_IDWR_WAVE_UNIFIED_1WAVE_TREE;
+    bc->fork_star_active = 0u;
+    st->path_kind = use_fork_star ? KONT_IDWR_WAVE_FORK_STAR : KONT_IDWR_WAVE_UNIFIED_1WAVE_TREE;
     st->ssm_clones_saved = K;
     st->ssm_bytes_saved = (uint64_t)K * (uint64_t)(m->ssm_decoupled_pool ? m->ssm_pool_slot_bytes : (size_t)kont_model_kv_block_bytes(m));
     free(qh);
@@ -610,7 +621,11 @@ int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
     double t0 = wave_now_us();
 
     int ok = 0;
-    if (eff_n_pref + opt_nodes <= KONT_IDWR_MAX_TREE_NODES && eff_n_pref + opt_nodes <= bc->max_batch) {
+    /* Cold 1-pass ForkStar wins for short/medium prefixes (<=128t); for long cold prefixes (>128t),
+     * Path 2/3 prefill uses Chunk-16 AMX + Flash-GQA on the trunk and ForkStar/OptionForest on options! */
+    const int can_fork_star = (kont_engine_backend_id(eng) == (int32_t)KONT_BACKEND_METAL);
+    if (((can_fork_star && eff_n_pref <= 128u) || eff_n_pref + opt_nodes <= KONT_IDWR_MAX_TREE_NODES) &&
+        eff_n_pref + opt_nodes <= bc->max_batch) {
         ok = eval_path1_unified_tree(eng, model, arena, bc, mhead, cpu_head,
                                      eff_pref, eff_n_pref, q_node_idx, eff_opt, eff_lens, num_options,
                                      eff_n_pref + opt_nodes, early_exit_layer, tau_ee_milli,
