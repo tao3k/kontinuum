@@ -549,6 +549,45 @@
        if (out_f32 == ___FAL || (size_t)___F32VECTORSIZE(out_f32) < (size_t)B * (size_t)M) return 0;
        return kont_substrate_emmu_metal_ffn_await(
          slot, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), B, M, edom);
+     }
+     extern uint32_t kont_substrate_emmu_batched_tree_ext_caps(void);
+     extern int32_t kont_substrate_emmu_s32_8q_smmla_mixed_kv_range(const float *q_batch, const uint16_t *k_min_fp16, const uint16_t *k_max_fp16, const uint32_t *block_domain, const uint32_t *block_seq_ver, const uint8_t *block_tier, const int8_t *k_slab_q8, const float *k_scales_q8, const int8_t *v_slab_q8, const float *v_scales_q8, const uint8_t *k_slab_q4, const float *k_scales_q4, const uint8_t *v_slab_q4, const float *v_scales_q4, uint32_t B, uint32_t n_q_heads, uint32_t n_kv_heads, uint32_t qh_lo, uint32_t qh_hi, uint32_t n_blocks, uint32_t blk_tokens, uint32_t head_dim, uint32_t wave_domain, const uint32_t *req_domains, uint32_t n_sink, uint32_t n_local, float threshold, float inv_sqrt_d, float *out_batch, uint32_t *out_kept_per_qh);
+     static int32_t kont_substrate_emmu_8q_gqa_shim(___SCMOBJ q_f32, ___SCMOBJ kmin_u16, ___SCMOBJ kmax_u16, ___SCMOBJ bdom_u32, ___SCMOBJ bseq_u32, ___SCMOBJ btier_u8, ___SCMOBJ k8_u8, ___SCMOBJ k8s_f32, ___SCMOBJ v8_u8, ___SCMOBJ v8s_f32, ___SCMOBJ k4_u8, ___SCMOBJ k4s_f32, ___SCMOBJ v4_u8, ___SCMOBJ v4s_f32, uint32_t B, uint32_t nq, uint32_t nkv, uint32_t qlo, uint32_t qhi, uint32_t nb, uint32_t bt, uint32_t hd, uint32_t wdom, ___SCMOBJ rdom_u32, uint32_t nsink, uint32_t nloc, float thresh, float isd, ___SCMOBJ out_f32, ___SCMOBJ kept_u32) {
+       if (q_f32 == ___FAL || kmin_u16 == ___FAL || kmax_u16 == ___FAL || bdom_u32 == ___FAL || bseq_u32 == ___FAL || btier_u8 == ___FAL || k8_u8 == ___FAL || k8s_f32 == ___FAL || v8_u8 == ___FAL || v8s_f32 == ___FAL || k4_u8 == ___FAL || k4s_f32 == ___FAL || v4_u8 == ___FAL || v4s_f32 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t q_need = (size_t)B * (size_t)nq * (size_t)hd;
+       size_t m_need = (size_t)nkv * (size_t)nb;
+       size_t tok_need = m_need * (size_t)bt;
+       if ((size_t)___F32VECTORSIZE(q_f32) < q_need || (size_t)___F32VECTORSIZE(out_f32) < q_need) return 0;
+       if ((size_t)___U16VECTORSIZE(kmin_u16) < m_need * hd || (size_t)___U16VECTORSIZE(kmax_u16) < m_need * hd) return 0;
+       if ((size_t)___U32VECTORSIZE(bdom_u32) < m_need || (size_t)___U32VECTORSIZE(bseq_u32) < m_need || (size_t)___U8VECTORSIZE(btier_u8) < m_need) return 0;
+       if ((size_t)___U8VECTORSIZE(k8_u8) < tok_need * hd || (size_t)___U8VECTORSIZE(v8_u8) < tok_need * hd) return 0;
+       if ((size_t)___U8VECTORSIZE(k4_u8) < tok_need * (hd >> 1u) || (size_t)___U8VECTORSIZE(v4_u8) < tok_need * (hd >> 1u)) return 0;
+       if ((size_t)___F32VECTORSIZE(k8s_f32) < tok_need || (size_t)___F32VECTORSIZE(v8s_f32) < tok_need || (size_t)___F32VECTORSIZE(k4s_f32) < tok_need || (size_t)___F32VECTORSIZE(v4s_f32) < tok_need) return 0;
+       const uint32_t *rp = (rdom_u32 != ___FAL && (size_t)___U32VECTORSIZE(rdom_u32) >= (size_t)B) ? ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR)) : NULL;
+       uint32_t *kp = (kept_u32 != ___FAL && (size_t)___U32VECTORSIZE(kept_u32) >= (size_t)nq) ? ___CAST(uint32_t*, ___BODY_AS(kept_u32, ___tU32VECTOR)) : NULL;
+       return kont_substrate_emmu_s32_8q_smmla_mixed_kv_range(
+         ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)), ___CAST(const uint16_t*, ___BODY_AS(kmin_u16, ___tU16VECTOR)), ___CAST(const uint16_t*, ___BODY_AS(kmax_u16, ___tU16VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(bdom_u32, ___tU32VECTOR)), ___CAST(const uint32_t*, ___BODY_AS(bseq_u32, ___tU32VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(btier_u8, ___tU8VECTOR)),
+         ___CAST(const int8_t*, ___BODY_AS(k8_u8, ___tU8VECTOR)), ___CAST(const float*, ___BODY_AS(k8s_f32, ___tF32VECTOR)), ___CAST(const int8_t*, ___BODY_AS(v8_u8, ___tU8VECTOR)), ___CAST(const float*, ___BODY_AS(v8s_f32, ___tF32VECTOR)),
+         ___CAST(const uint8_t*, ___BODY_AS(k4_u8, ___tU8VECTOR)), ___CAST(const float*, ___BODY_AS(k4s_f32, ___tF32VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(v4_u8, ___tU8VECTOR)), ___CAST(const float*, ___BODY_AS(v4s_f32, ___tF32VECTOR)),
+         B, nq, nkv, qlo, qhi, nb, bt, hd, wdom, rp, nsink, nloc, thresh, isd, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)), kp);
+     }
+     extern int32_t kont_substrate_emmu_gdn_q8_i8mm_batched_req_range(int8_t *state_i8_all, float *state_scales_all, const float *q_all, const float *k_all, const float *v_all, const float *alpha_all, const float *beta_all, const uint32_t *parent, const uint16_t *anc_mask, uint32_t B_req, uint32_t n_heads, uint32_t item_lo, uint32_t item_hi, uint32_t K, uint32_t dk, uint32_t dv, uint32_t wave_domain, const uint32_t *req_domains, float *out_all);
+     extern uint64_t kont_substrate_process_rss_bytes(int32_t pid);
+     extern uint64_t kont_substrate_host_total_ram_bytes(void);
+     static int32_t kont_substrate_emmu_batched_gdn_shim(___SCMOBJ s_u8, ___SCMOBJ sc_f32, ___SCMOBJ q_f32, ___SCMOBJ k_f32, ___SCMOBJ v_f32, ___SCMOBJ al_f32, ___SCMOBJ be_f32, ___SCMOBJ par_u32, ___SCMOBJ mask_u16, uint32_t Breq, uint32_t nh, uint32_t ilo, uint32_t ihi, uint32_t K, uint32_t dk, uint32_t dv, uint32_t wdom, ___SCMOBJ rdom_u32, ___SCMOBJ out_f32) {
+       if (s_u8 == ___FAL || sc_f32 == ___FAL || q_f32 == ___FAL || k_f32 == ___FAL || v_f32 == ___FAL || al_f32 == ___FAL || be_f32 == ___FAL || par_u32 == ___FAL || mask_u16 == ___FAL || rdom_u32 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t bh = (size_t)Breq * (size_t)nh;
+       if ((size_t)___U8VECTORSIZE(s_u8) < bh * dv * dk || (size_t)___F32VECTORSIZE(sc_f32) < bh * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(q_f32) < bh * K * dk || (size_t)___F32VECTORSIZE(k_f32) < bh * K * dk || (size_t)___F32VECTORSIZE(v_f32) < bh * K * dv || (size_t)___F32VECTORSIZE(out_f32) < bh * K * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(al_f32) < bh * K || (size_t)___F32VECTORSIZE(be_f32) < bh * K || (size_t)___U32VECTORSIZE(rdom_u32) < (size_t)Breq) return 0;
+       if ((size_t)___U32VECTORSIZE(par_u32) < (size_t)K || (size_t)___U16VECTORSIZE(mask_u16) < (size_t)K) return 0;
+       return kont_substrate_emmu_gdn_q8_i8mm_batched_req_range(
+         ___CAST(int8_t*, ___BODY_AS(s_u8, ___tU8VECTOR)), ___CAST(float*, ___BODY_AS(sc_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(k_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(v_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(al_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(be_f32, ___tF32VECTOR)),
+         ___CAST(const uint32_t*, ___BODY_AS(par_u32, ___tU32VECTOR)), ___CAST(const uint16_t*, ___BODY_AS(mask_u16, ___tU16VECTOR)),
+         Breq, nh, ilo, ihi, K, dk, dv, wdom, ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -664,6 +703,17 @@
     (c-kont-substrate-emmu-metal-ffn-await
       (unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32)
       int32 "kont_substrate_emmu_metal_ffn_await_shim")
+    (c-kont-substrate-emmu-batched-tree-ext-caps
+      () unsigned-int32 "kont_substrate_emmu_batched_tree_ext_caps")
+    (c-kont-substrate-emmu-s32-8q-smmla-mixed-kv-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 float32 float32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_8q_gqa_shim")
+    (c-kont-substrate-emmu-gdn-q8-i8mm-batched-req-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_emmu_batched_gdn_shim")
+    ;; Zero-fork C11 Kernel Process RSS & Host RAM Probe for FunFlow Watchdog
+    (c-kont-substrate-process-rss-bytes    (int32) unsigned-int64 "kont_substrate_process_rss_bytes")
+    (c-kont-substrate-host-total-ram-bytes ()      unsigned-int64 "kont_substrate_host_total_ram_bytes")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

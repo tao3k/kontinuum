@@ -34,4 +34,5 @@
               async-overlap
               merkle-hybrid
               spec-tree-verify
-              metal-async-ffn))
+              metal-async-ffn
+              batched-tree-emmu))

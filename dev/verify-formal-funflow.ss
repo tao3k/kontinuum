@@ -26,15 +26,20 @@
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :std/list/list filter find every)
-        (only-in :std/os/signal kill SIGKILL)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  PureCAS.
                  ParallelFrontierStrategy.
                  funflow-dag-node
                  funflow-dag-build
                  funflow-resume-plan
-                 strategy-admit-frontier
-                 funflow-canonical-sha256))
+                 funflow-canonical-sha256)
+        (only-in :tao3k/kontinuum/dev/formal-resource-guard
+                 now-ms
+                 fmt-1dp
+                 fmt-sec
+                 default-host-formal-ram-budget-mb
+                 run-process-guarded
+                 execute-frontier-guarded-smp!))
 
 (export main)
 
@@ -147,91 +152,12 @@
 (def (vm-procs)
   (with-catch (lambda (_) 1) (lambda () (##current-vm-processor-count))))
 
-(def (now-ms) (inexact->exact (round (* (##current-time-point) 1000.0))))
-
-(def (fmt-1dp x)
-  (let* ((tenths (inexact->exact (round (* x 10.0))))
-         (whole (quotient tenths 10))
-         (frac (abs (remainder tenths 10))))
-    (string-append (number->string whole) "." (number->string frac))))
-
-(def (fmt-sec ms) (fmt-1dp (/ ms 1000.0)))
-
-;;; ── Direct Child Process Execution with Watchdog Timeout & Pipe Drain ──
-
-(def (append-tail! tail-box line max-lines)
-  (let ((cur (cons line (unbox tail-box))))
-    (set-box! tail-box (if (> (length cur) (* max-lines 2))
-                         (let take ((k max-lines) (xs cur) (acc '()))
-                           (if (or (= k 0) (null? xs)) (reverse acc)
-                               (take (- k 1) (cdr xs) (cons (car xs) acc))))
-                         cur))))
-
-(def (take-last-lines rev-lines n)
-  (let lp ((k n) (xs rev-lines) (acc '()))
-    (if (or (= k 0) (null? xs)) acc (lp (- k 1) (cdr xs) (cons (car xs) acc)))))
-
-(def (run-process-bounded exe args timeout-s)
-  (let* ((t0 (now-ms))
-         (p (open-process (list path: exe
-                                arguments: args
-                                stdin-redirection: #f
-                                stdout-redirection: #t
-                                stderr-redirection: #t)))
-         (tail-box (box '()))
-         (reader (thread-start!
-                  (make-thread
-                   (lambda ()
-                     (with-catch void
-                       (lambda ()
-                         (let lp ()
-                           (let ((ln (read-line p)))
-                             (unless (eof-object? ln)
-                               (append-tail! tail-box ln 30)
-                               (lp))))))))))
-         (raw (process-status p (max 0.05 timeout-s) 'timeout)))
-    (cond
-     ((eq? raw 'timeout)
-      (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-      (with-catch void (lambda () (process-status p 2.0 #f)))
-      (with-catch void (lambda () (close-port p)))
-      (with-catch void (lambda () (thread-join! reader 1.0)))
-      (list 'timeout -9 (- (now-ms) t0) (take-last-lines (unbox tail-box) 25)))
-     (else
-      (with-catch void (lambda () (thread-join! reader 2.0)))
-      (with-catch void (lambda () (close-port p)))
-      (let* ((sig (bitwise-and raw 127))
-             (code (if (= sig 0) (arithmetic-shift raw -8) (- sig))))
-        (list 'exited code (- (now-ms) t0) (take-last-lines (unbox tail-box) 25)))))))
-
-(def (run-cmd-sequence cmds timeout-s)
-  ;; Each cmd in `cmds` is `(list exe args expected-rc)`.
-  (let ((deadline (+ (now-ms) (inexact->exact (round (* timeout-s 1000.0)))))
-        (t0 (now-ms)))
-    (let lp ((rest cmds) (last-tail '()) (last-rc 0))
-      (if (null? rest)
-        (list 'ok last-rc (- (now-ms) t0) last-tail)
-        (let* ((rem-s (/ (max 10 (- deadline (now-ms))) 1000.0))
-               (spec (car rest))
-               (exe (car spec))
-               (args (cadr spec))
-               (exp-rc (caddr spec))
-               (res (run-process-bounded exe args rem-s))
-               (kind (car res))
-               (rc (cadr res))
-               (tail (cadddr res)))
-          (cond
-           ((eq? kind 'timeout)
-            (list 'timeout rc (- (now-ms) t0) tail))
-           ((not (= rc exp-rc))
-            (list 'failed rc (- (now-ms) t0) tail))
-           (else
-            (lp (cdr rest) tail rc))))))))
+;;; ── Tool Version Probe (Direct Native Guarded Process) ──
 
 (def (tool-version-string exe args)
   (if (not exe)
     "missing"
-    (let* ((res (run-process-bounded exe args 5.0))
+    (let* ((res (run-process-guarded exe args 5.0 0))
            (tail (cadddr res)))
       (if (pair? tail) (str-trim (car tail)) "unknown"))))
 
@@ -604,82 +530,6 @@
          (lambda (port) (write obj port) (newline port) (force-output port)))
        (rename-file tmp path)))))
 
-;;; ── SMP Bounded Frontier Executor (ParallelFrontierStrategy.) ──
-
-(def (execute-frontier-smp! ready-ids task-map fp-table strategy cas-dir workers)
-  (let* ((mu (make-mutex 'formal-frontier))
-         (cv (make-condition-variable 'formal-frontier-cv))
-         (pending (map (lambda (id) (.ref (hash-ref task-map id) 'node)) ready-ids))
-         (active 0)
-         (nonce 0)
-         (results (make-hash-table-eq))
-         (done-count 0)
-         (total (length ready-ids)))
-    (def (launch-node! node)
-      (let* ((id (.ref node 'id))
-             (task (hash-ref task-map id))
-             (fp (hash-ref fp-table id))
-             (t-out (.ref task 'timeout-s))
-             (cmds (.ref task 'cmds))
-             (exp-rc (.ref task 'expected-rc)))
-        (thread-start!
-         (make-thread
-          (lambda ()
-            (let* ((res (run-cmd-sequence cmds t-out))
-                   (status (car res))
-                   (rc (cadr res))
-                   (ms (caddr res))
-                   (tail (cadddr res))
-                   (rec `((id . ,id)
-                          (family . ,(.ref task 'family))
-                          (role . ,(.ref task 'role))
-                          (status . ,status)
-                          (cas-hit . #f)
-                          (rc . ,rc)
-                          (expected-rc . ,exp-rc)
-                          (elapsed-ms . ,ms)
-                          (timeout-s . ,t-out)
-                          (fingerprint . ,fp))))
-              (mutex-lock! mu)
-              (set! nonce (+ nonce 1))
-              (let ((my-nonce nonce))
-                (mutex-unlock! mu)
-                (when (eq? status 'ok)
-                  (atomic-write-sexp! (cas-node-path cas-dir fp) rec my-nonce)))
-              (mutex-lock! mu)
-              (hash-put! results id (cons rec tail))
-              (set! active (- active 1))
-              (set! done-count (+ done-count 1))
-              (cond
-               ((eq? status 'timeout)
-                (displayln "[TIMEOUT " (fmt-1dp t-out) "s] " id " (" (fmt-sec ms) "s)")
-                (for-each (lambda (ln) (displayln "    | " ln)) tail)
-                (force-output))
-               ((not (eq? status 'ok))
-                (displayln "[FAIL rc=" rc " exp=" exp-rc "] " id " (" (fmt-sec ms) "s)")
-                (for-each (lambda (ln) (displayln "    | " ln)) tail)
-                (force-output)))
-              (condition-variable-broadcast! cv)
-              (mutex-unlock! mu)))))))
-    ;; Drive dynamic SMP slots strictly via FunFlow's `strategy-admit-frontier`!
-    (mutex-lock! mu)
-    (let loop ()
-      (when (and (pair? pending) (< active workers))
-        (let* ((slots (- workers active))
-               (slot-strat (.o (:: @ strategy) max-concurrency: slots))
-               (adm (strategy-admit-frontier slot-strat pending (.o)))
-               (sel (.ref adm 'selected))
-               (defd (.ref adm 'deferred)))
-          (set! pending defd)
-          (set! active (+ active (length sel)))
-          (for-each launch-node! sel)))
-      (when (< done-count total)
-        (mutex-unlock! mu cv)
-        (mutex-lock! mu)
-        (loop)))
-    (mutex-unlock! mu)
-    results))
-
 ;;; ── CLI Argument Parser & Main Entrypoint ──
 
 (def (env-num key default)
@@ -690,6 +540,8 @@
   (let ((scope 'all)
         (workers (max 1 (inexact->exact (round (env-num "KONTINUUM_FORMAL_WORKERS"
                                                         (env-num "GERBIL_BUILD_CORES" 8))))))
+        (max-rss-mb 1536)
+        (cbmc-workers 2)
         (timeout-override #f)
         (filter-sub #f)
         (units '())
@@ -705,6 +557,8 @@
           (cond
            ((string=? a "--scope") (set! scope (string->symbol (cadr xs))) (lp (cddr xs)))
            ((string=? a "--workers") (set! workers (max 1 (string->number (cadr xs)))) (lp (cddr xs)))
+           ((string=? a "--max-rss-mb") (set! max-rss-mb (max 16 (string->number (cadr xs)))) (lp (cddr xs)))
+           ((string=? a "--cbmc-workers") (set! cbmc-workers (max 1 (string->number (cadr xs)))) (lp (cddr xs)))
            ((string=? a "--timeout") (set! timeout-override (string->number (cadr xs))) (lp (cddr xs)))
            ((string=? a "--filter") (set! filter-sub (cadr xs)) (lp (cddr xs)))
            ((string=? a "--unit") (set! units (append units (str-split-char (cadr xs) #\,))) (lp (cddr xs)))
@@ -716,7 +570,8 @@
            ((string=? a "--cas-dir") (set! cas-dir (cadr xs)) (lp (cddr xs)))
            (else (error "Unknown argument to verify-formal-funflow.ss" a))))))
     (.o bind-these: #f
-        scope: scope workers: workers timeout-override: timeout-override
+        scope: scope workers: workers max-rss-mb: max-rss-mb cbmc-workers: cbmc-workers
+        timeout-override: timeout-override
         filter-sub: filter-sub units: units changed-files: changed-files
         no-cache?: no-cache? list-only?: list-only?
         q-steps: q-steps q-samples: q-samples cas-dir: cas-dir)))
@@ -814,22 +669,31 @@
         (let* ((resume (funflow-resume-plan dag completed-cas-table: completed-cas strategy: strategy))
                (skipped-ids (.ref resume 'skipped-nodes))
                (ready-ids (append (.ref resume 'ready-frontier) (.ref resume 'deferred-frontier))))
-          (displayln "[funflow-formal] scope=" scope
-                     " nodes=" (length all-tasks)
-                     " cas_hits=" (length skipped-ids)
-                     " to_run=" (length ready-ids)
-                     " workers=" workers
-                     " vm_procs=" (vm-procs)
-                     " timeouts=(q:" q-tmo "s l:" l-tmo "s c:" c-tmo "s)"
-                     (if no-cache? " mode=cold" " mode=cas"))
-          (when (.ref cfg 'list-only?)
-            (for-each (lambda (id)
-                        (displayln "  " (if (memq id skipped-ids) "[CAS] " "[RUN] ") id))
-                      (.ref dag 'topological-order))
-            (exit 0))
-          (let* ((exec-res (if (pair? ready-ids)
-                             (execute-frontier-smp! ready-ids task-map fp-table strategy cas-dir workers)
-                             (make-hash-table-eq)))
+          (let* ((max-rss-mb   (.ref cfg 'max-rss-mb))
+                 (cbmc-workers (.ref cfg 'cbmc-workers))
+                 (host-ram-mb  (default-host-formal-ram-budget-mb)))
+            (displayln "[funflow-formal] scope=" scope
+                       " nodes=" (length all-tasks)
+                       " cas_hits=" (length skipped-ids)
+                       " to_run=" (length ready-ids)
+                       " workers=" workers
+                       " cbmc_cap=" cbmc-workers
+                       " rss_cap=" max-rss-mb "MB"
+                       " host_budget=" host-ram-mb "MB"
+                       " vm_procs=" (vm-procs)
+                       " timeouts=(q:" q-tmo "s l:" l-tmo "s c:" c-tmo "s)"
+                       (if no-cache? " mode=cold" " mode=cas"))
+            (when (.ref cfg 'list-only?)
+              (for-each (lambda (id)
+                          (displayln "  " (if (memq id skipped-ids) "[CAS] " "[RUN] ") id))
+                        (.ref dag 'topological-order))
+              (exit 0))
+            (let* ((exec-res (if (pair? ready-ids)
+                               (execute-frontier-guarded-smp!
+                                 ready-ids task-map fp-table strategy cas-dir
+                                 workers max-rss-mb cbmc-workers host-ram-mb
+                                 cas-node-path atomic-write-sexp!)
+                               (make-hash-table-eq)))
                  (wall-ms (- (now-ms) t-start))
                  (all-recs '())
                  (failed '())
@@ -932,4 +796,4 @@
                          " ran=" (length ready-ids)
                          " workers=" workers
                          " wall_s=" (fmt-sec wall-ms)
-                         " dag_digest=" (.ref dag 'dag-digest) ")"))))))))
+                         " dag_digest=" (.ref dag 'dag-digest) ")")))))))))

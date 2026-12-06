@@ -21,6 +21,7 @@
 #include "kont_simd_emmu_merkle_prefix.h"
 #include "kont_simd_emmu_spec_tree_gdn.h"
 #include "kont_emmu_metal_async_ffn.h"
+#include "kont_simd_emmu_batched_tree.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -549,6 +550,65 @@ int32_t kont_substrate_emmu_gdn_q8_i8mm_spec_tree_range(
         state_i8, state_scales, q_tree, k_tree, v_tree, alpha_tree, beta_tree,
         parent, anc_mask, accept_path, n_heads, h_lo, h_hi, K, commit_len,
         dk, dv, weaver_domain, expected_domain, out_tree);
+}
+
+/* ADR-0108: Extended EMMU Caps, 8-Query SMMLA Mixed-KV GQA, & Batched Multi-Req Q8 GDN */
+uint32_t kont_substrate_emmu_batched_tree_ext_caps(void) {
+    return kont_emmu_batched_tree_ext_caps();
+}
+
+int32_t kont_substrate_emmu_s32_8q_smmla_mixed_kv_range(
+    const float *q_batch,
+    const uint16_t *k_min_fp16,
+    const uint16_t *k_max_fp16,
+    const uint32_t *block_domain,
+    const uint32_t *block_seq_ver,
+    const uint8_t  *block_tier,
+    const int8_t   *k_slab_q8,  const float *k_scales_q8,
+    const int8_t   *v_slab_q8,  const float *v_scales_q8,
+    const uint8_t  *k_slab_q4,  const float *k_scales_q4,
+    const uint8_t  *v_slab_q4,  const float *v_scales_q4,
+    uint32_t B, uint32_t n_q_heads, uint32_t n_kv_heads,
+    uint32_t qh_lo, uint32_t qh_hi,
+    uint32_t n_blocks, uint32_t blk_tokens, uint32_t head_dim,
+    uint32_t wave_domain, const uint32_t *req_domains,
+    uint32_t n_sink, uint32_t n_local,
+    float threshold, float inv_sqrt_d,
+    float *out_batch,
+    uint32_t *out_kept_per_qh) {
+    return kont_emmu_s32_8q_smmla_mixed_kv_range(
+        q_batch, k_min_fp16, k_max_fp16, block_domain, block_seq_ver, block_tier,
+        k_slab_q8, k_scales_q8, v_slab_q8, v_scales_q8,
+        k_slab_q4, k_scales_q4, v_slab_q4, v_scales_q4,
+        B, n_q_heads, n_kv_heads, qh_lo, qh_hi,
+        n_blocks, blk_tokens, head_dim, wave_domain, req_domains,
+        n_sink, n_local, threshold, inv_sqrt_d, out_batch, out_kept_per_qh);
+}
+
+int32_t kont_substrate_emmu_gdn_q8_i8mm_batched_req_range(
+    int8_t *state_i8_all,
+    float  *state_scales_all,
+    const float *q_all,
+    const float *k_all,
+    const float *v_all,
+    const float *alpha_all,
+    const float *beta_all,
+    const uint32_t *parent,
+    const uint16_t *anc_mask,
+    uint32_t B_req,
+    uint32_t n_heads,
+    uint32_t item_lo,
+    uint32_t item_hi,
+    uint32_t K,
+    uint32_t dk,
+    uint32_t dv,
+    uint32_t wave_domain,
+    const uint32_t *req_domains,
+    float *out_all) {
+    return kont_emmu_gdn_q8_i8mm_batched_req_range(
+        state_i8_all, state_scales_all, q_all, k_all, v_all, alpha_all, beta_all,
+        parent, anc_mask, B_req, n_heads, item_lo, item_hi, K, dk, dv,
+        wave_domain, req_domains, out_all);
 }
 
 #if !defined(__APPLE__) || !defined(KONT_ENABLE_METAL)

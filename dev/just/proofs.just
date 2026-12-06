@@ -24,7 +24,7 @@ run-formal-funflow scope *args:
     @set -euo pipefail; \
     if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ] && [ -f "{{ smp_gerbil_path }}/lib/tao3k/agentic-ai-lab/modules/funflow/durable-dag.ssi" ]; then \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
-        DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" \
+        DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
         GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}:{{ justfile_directory() }}" \
         KONTINUUM_QUINT_STEPS="{{ quint_sim_steps }}" KONTINUUM_QUINT_SAMPLES="{{ quint_sim_samples }}" \
         "{{ smp_gerbil_bin }}/gxi" "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" \
@@ -495,7 +495,7 @@ verify-docs +dirs="docs/templates docs/rfcs docs/designs":
     docs_gxi="$(command -v gxi)"; \
     if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ] && [ -f "{{ smp_gerbil_path }}/lib/tao3k/agentic-ai-lab/modules/funflow/durable-dag.ssi" ]; then \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
-        DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" \
+        DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
         GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}:{{ justfile_directory() }}" \
         {{ darwin_env }} \
         "{{ smp_gerbil_bin }}/gxi" "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" \
