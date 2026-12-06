@@ -8,4 +8,5 @@
   (.o spec:
       '("epoch-burst-decoder"
         "remote-moe-worker"
-        "desktop-session")))
+        "desktop-session"
+        "gguf-tokenizer")))

@@ -613,6 +613,36 @@ static inline int32_t kont_idwr_desktop_cli_session_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_gguf_streaming_emit_admitted(
+    uint32_t real_gguf_vocab_size,
+    uint32_t prompt_tokens_encoded,
+    uint32_t tokens_generated,
+    uint32_t pieces_emitted,
+    uint32_t nonempty_decoded_pieces,
+    uint32_t stop_abort_honored,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_STREAM_FAKE_TINY_VOCAB
+    (void)real_gguf_vocab_size;
+#else
+    if (real_gguf_vocab_size < 32000u || real_gguf_vocab_size > 512000u) return 0;
+#endif
+    if (prompt_tokens_encoded < 2u || prompt_tokens_encoded > 4096u) return 0;
+#ifdef MUTANT_IDWR_STREAM_DROP_EMITTED_PIECE
+    (void)pieces_emitted; (void)tokens_generated;
+#else
+    if (tokens_generated < 1u || pieces_emitted != tokens_generated) return 0;
+#endif
+#ifdef MUTANT_IDWR_STREAM_IGNORE_STOP_ABORT
+    (void)stop_abort_honored;
+#else
+    if (nonempty_decoded_pieces < 1u || stop_abort_honored != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

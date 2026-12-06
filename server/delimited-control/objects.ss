@@ -24,10 +24,11 @@
     worker-sigkill-crash-recovery
     entropy-gated-branch-pruning
     portable-continuation-checkpoint
-    desktop-interactive-cli))
+    desktop-interactive-cli
+    streaming-token-emit))
 
 (def library-roots
-  '("control-plane" "resilient-search" "checkpoint"))
+  '("control-plane" "resilient-search" "checkpoint" "streaming"))
 
 (def formal-requirements
-  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32" "REQ-IDWR-33"))
+  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32" "REQ-IDWR-33" "REQ-IDWR-34"))

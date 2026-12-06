@@ -11,4 +11,5 @@
       '("control-plane"
         "resilient-search"
         "checkpoint"
+        "streaming"
         (exe: "cli" bin: "kontinuum"))))

@@ -22,4 +22,4 @@
                          capabilities: impl.capabilities
                          library-roots: impl.library-roots
                          formal-requirements: impl.formal-requirements))
-  features: '(preemption tool-park epistemic-fork crash-recovery entropy-prune continuation-checkpoint))
+  features: '(preemption tool-park epistemic-fork crash-recovery entropy-prune continuation-checkpoint streaming-emit))

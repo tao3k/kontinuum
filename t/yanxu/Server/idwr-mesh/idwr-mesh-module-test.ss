@@ -17,4 +17,5 @@
       (check (.@ (.@ im metal-amx) requirement-id) => "REQ-IDWR-23")
       (check (.@ (.@ im darwin-governor) requirement-id) => "REQ-IDWR-26")
       (check (.@ (.@ im epoch-burst) requirement-id) => "REQ-IDWR-28")
+      (check (.@ (.@ im gguf-tokenizer) requirement-id) => "REQ-IDWR-34")
       (check (equal? (.get im __std-make-spec) (.@ im library-roots)) => #t))))

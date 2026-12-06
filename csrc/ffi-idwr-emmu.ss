@@ -11,7 +11,7 @@
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-idwr-emmu#"
   (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "<stdlib.h>" "<string.h>")
-  (ptr-types kont_idwr_emmu_rt_t kont_idwr_emmu_scope_t kont_emmu_packstore_t kont_idwr_sparse_pager_t kont_idwr_pingpong_lfu_t kont_idwr_metal_moe_exec_t kont_idwr_sliding_moe_t)
+  (ptr-types kont_idwr_emmu_rt_t kont_idwr_emmu_scope_t kont_emmu_packstore_t kont_idwr_sparse_pager_t kont_idwr_pingpong_lfu_t kont_idwr_metal_moe_exec_t kont_idwr_sliding_moe_t kont_tokenizer_t)
   (decls
     "typedef struct kont_idwr_emmu_rt { kont_model_t *m; kont_arena_t *arena; kont_engine_t *eng; kont_batch_ctx_t *bc; kont_metal_openjev_head_t *mhead; kont_openjev_head_t *chead; kont_emmu_arena_t *emmu; } kont_idwr_emmu_rt_t;"
     "static void kont_idwr_emmu_rt_close_shim(kont_idwr_emmu_rt_t *rt) { if (!rt) return; if (rt->mhead) kont_metal_openjev_head_close(rt->mhead); if (rt->chead) kont_openjev_head_close(rt->chead); if (rt->bc) kont_batch_ctx_destroy(rt->bc); if (rt->eng) kont_engine_destroy(rt->eng); if (rt->arena) kont_arena_destroy(rt->arena); if (rt->emmu) kont_emmu_arena_destroy(rt->emmu); if (rt->m) kont_model_destroy(rt->m); free(rt); }"
@@ -46,7 +46,9 @@
     "static int32_t kont_idwr_metal_moe_wave_shim(kont_idwr_metal_moe_exec_t *ex, uint32_t nl, ___SCMOBJ eids_flat_u32, uint32_t topk, uint32_t overlap, uint32_t prom, ___SCMOBJ out_f64_6, ___SCMOBJ out_u64_10) { if (!ex || nl == 0u || topk == 0u || (size_t)nl * (size_t)topk > (size_t)___U32VECTORSIZE(eids_flat_u32) || (size_t)___F64VECTORSIZE(out_f64_6) < 6u || (size_t)___U64VECTORSIZE(out_u64_10) < 10u) return 0; return kont_idwr_metal_moe_exec_run_wave(ex, nl, ___CAST(const uint32_t*, ___BODY_AS(eids_flat_u32, ___tU32VECTOR)), topk, overlap, prom, ___CAST(double*, ___BODY_AS(out_f64_6, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_10, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_metal_moe_fused_shim(kont_idwr_metal_moe_exec_t *ex, uint32_t nl, ___SCMOBJ eids_flat_u32, uint32_t topk, uint32_t prom, uint32_t jdom, uint32_t jseal, ___SCMOBJ out_f64_6, ___SCMOBJ out_u64_12) { if (!ex || nl == 0u || topk == 0u || (size_t)nl * (size_t)topk > (size_t)___U32VECTORSIZE(eids_flat_u32) || (size_t)___F64VECTORSIZE(out_f64_6) < 6u || (size_t)___U64VECTORSIZE(out_u64_12) < 12u) return 0; return kont_idwr_metal_moe_exec_run_fused_wave(ex, nl, ___CAST(const uint32_t*, ___BODY_AS(eids_flat_u32, ___tU32VECTOR)), topk, prom, jdom, jseal, ___CAST(double*, ___BODY_AS(out_f64_6, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_12, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_sliding_moe_run_shim(kont_idwr_sliding_moe_t *sm, ___SCMOBJ eids_flat_u32, uint32_t topk, uint32_t win_l, uint32_t mode, ___SCMOBJ out_f64_6, ___SCMOBJ out_u64_10) { if (!sm || topk == 0u || (size_t)___F64VECTORSIZE(out_f64_6) < 6u || (size_t)___U64VECTORSIZE(out_u64_10) < 10u) return 0; return kont_idwr_sliding_moe_run(sm, ___CAST(const uint32_t*, ___BODY_AS(eids_flat_u32, ___tU32VECTOR)), topk, win_l, mode, ___CAST(double*, ___BODY_AS(out_f64_6, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_10, ___tU64VECTOR))); }"
-    "static int32_t kont_idwr_darwin_vm_probe_shim(uint32_t min_headroom_mb, ___SCMOBJ out_u32_5) { if ((size_t)___U32VECTORSIZE(out_u32_5) < 5u) return 0; return kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, ___CAST(uint32_t*, ___BODY_AS(out_u32_5, ___tU32VECTOR))); }")
+    "static int32_t kont_idwr_darwin_vm_probe_shim(uint32_t min_headroom_mb, ___SCMOBJ out_u32_5) { if ((size_t)___U32VECTORSIZE(out_u32_5) < 5u) return 0; return kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, ___CAST(uint32_t*, ___BODY_AS(out_u32_5, ___tU32VECTOR))); }"
+    "static int32_t kont_idwr_tok_encode_shim(kont_tokenizer_t *tok, const char *text, ___SCMOBJ out_s32, uint32_t max_ids) { if (!tok || !text || max_ids == 0u || (size_t)max_ids > (size_t)___S32VECTORSIZE(out_s32)) return -1; return kont_tok_encode(tok, text, ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)), max_ids); }"
+    "static char *kont_idwr_tok_decode_shim(kont_tokenizer_t *tok, int32_t tid) { const char *s = tok ? kont_tok_decode_piece(tok, tid) : NULL; return (char *)(s ? s : \"\"); }")
   (fns
     (c-kont-idwr-emmu-rt-open              (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) kont_idwr_emmu_rt_t* "kont_idwr_emmu_rt_open_shim")
     (c-kont-idwr-emmu-rt-close             (kont_idwr_emmu_rt_t*) void "kont_idwr_emmu_rt_close_shim")
@@ -112,6 +114,13 @@
     (c-kont-idwr-resilient-pruned-admitted  (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_resilient_pruned_continuation_admitted")
     (c-kont-idwr-portable-ckpt-admitted     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_portable_continuation_ckpt_admitted")
     (c-kont-idwr-desktop-cli-admitted       (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_desktop_cli_session_admitted")
+    (c-kont-idwr-streaming-emit-admitted    (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_gguf_streaming_emit_admitted")
+    (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
+    (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
+    (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")
+    (c-kont-idwr-tok-eos-id                 (kont_tokenizer_t*) int32 "kont_tok_eos_id")
+    (c-kont-idwr-tok-encode                 (kont_tokenizer_t* nonnull-char-string scheme-object unsigned-int32) int32 "kont_idwr_tok_encode_shim")
+    (c-kont-idwr-tok-decode-piece           (kont_tokenizer_t* int32) char-string "kont_idwr_tok_decode_shim")
     (c-kont-idwr-pack-open                 (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int64) kont_emmu_packstore_t* "kont_emmu_pack_open")
     (c-kont-idwr-pack-close                (kont_emmu_packstore_t*) void "kont_emmu_pack_close")
     (c-kont-idwr-scope-park-pack           (kont_idwr_emmu_scope_t* kont_emmu_packstore_t* unsigned-int32 scheme-object) int32 "kont_idwr_pack_park_shim")

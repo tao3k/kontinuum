@@ -512,6 +512,70 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-34'> NativeGgufBpeTokenizerAndDelimitedStreamingEmitSoundness {
+        doc /* Native GGUF BPE tokenization + delimited-continuation streaming token-piece emit (+streaming-emit) MUST load a genuine model vocabulary (32000 <= realGgufVocabSize <= 512000), encode >= 2 prompt tokens, emit every generated token piece (piecesEmitted == tokensGenerated >= 1, nonemptyDecodedPieces >= 1), honor early stop-condition abort via abort-current-continuation (stopAbortHonored == 1), while strictly preserving maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def GgufStreamingEmitContract {
+        attribute realGgufVocabSize : Integer;
+        attribute promptTokensEncoded : Integer;
+        attribute tokensGenerated : Integer;
+        attribute piecesEmitted : Integer;
+        attribute nonemptyDecodedPieces : Integer;
+        attribute stopAbortHonored : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def GgufStreamingEmitAdmitted {
+        in c : GgufStreamingEmitContract;
+        return ok : Boolean =
+            c.realGgufVocabSize >= 32000 and c.realGgufVocabSize <= 512000 and
+            c.promptTokensEncoded >= 2 and c.promptTokensEncoded <= 4096 and
+            c.tokensGenerated >= 1 and c.piecesEmitted == c.tokensGenerated and
+            c.nonemptyDecodedPieces >= 1 and c.stopAbortHonored == 1 and
+            c.maxActiveBigModels <= 1 and c.coordGpuMb == 0 and c.totalNanInf == 0;
+    }
+
+    part admittedQwen248kStreamEmit : GgufStreamingEmitContract {
+        attribute :>> realGgufVocabSize = 248320; attribute :>> promptTokensEncoded = 9;
+        attribute :>> tokensGenerated = 16; attribute :>> piecesEmitted = 16;
+        attribute :>> nonemptyDecodedPieces = 16; attribute :>> stopAbortHonored = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedGemma262kStreamEmit : GgufStreamingEmitContract {
+        attribute :>> realGgufVocabSize = 262144; attribute :>> promptTokensEncoded = 7;
+        attribute :>> tokensGenerated = 8; attribute :>> piecesEmitted = 8;
+        attribute :>> nonemptyDecodedPieces = 8; attribute :>> stopAbortHonored = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedStreamFakeTinyVocab : GgufStreamingEmitContract {
+        attribute :>> realGgufVocabSize = 256; // MUTANT_IDWR_STREAM_FAKE_TINY_VOCAB
+        attribute :>> promptTokensEncoded = 9; attribute :>> tokensGenerated = 16;
+        attribute :>> piecesEmitted = 16; attribute :>> nonemptyDecodedPieces = 16;
+        attribute :>> stopAbortHonored = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedStreamDropEmittedPiece : GgufStreamingEmitContract {
+        attribute :>> realGgufVocabSize = 248320; attribute :>> promptTokensEncoded = 9;
+        attribute :>> tokensGenerated = 16;
+        attribute :>> piecesEmitted = 12; // MUTANT_IDWR_STREAM_DROP_EMITTED_PIECE
+        attribute :>> nonemptyDecodedPieces = 12; attribute :>> stopAbortHonored = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedStreamIgnoreStopAbort : GgufStreamingEmitContract {
+        attribute :>> realGgufVocabSize = 248320; attribute :>> promptTokensEncoded = 9;
+        attribute :>> tokensGenerated = 16; attribute :>> piecesEmitted = 16;
+        attribute :>> nonemptyDecodedPieces = 16;
+        attribute :>> stopAbortHonored = 0; // MUTANT_IDWR_STREAM_IGNORE_STOP_ABORT
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -548,6 +612,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             DesktopCliSessionAdmitted(admittedCliLongSession) and
             not DesktopCliSessionAdmitted(rejectedCliSkipForkOrPark) and
             not DesktopCliSessionAdmitted(rejectedCliSkipHibernateResume) and
-            not DesktopCliSessionAdmitted(rejectedCliOrphanWorker);
+            not DesktopCliSessionAdmitted(rejectedCliOrphanWorker) and
+            GgufStreamingEmitAdmitted(admittedQwen248kStreamEmit) and
+            GgufStreamingEmitAdmitted(admittedGemma262kStreamEmit) and
+            not GgufStreamingEmitAdmitted(rejectedStreamFakeTinyVocab) and
+            not GgufStreamingEmitAdmitted(rejectedStreamDropEmittedPiece) and
+            not GgufStreamingEmitAdmitted(rejectedStreamIgnoreStopAbort);
     }
 }
