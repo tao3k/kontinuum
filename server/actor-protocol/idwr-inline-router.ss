@@ -12,6 +12,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-shm
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/profiles/inference/openjev-4b
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
@@ -48,7 +49,19 @@
         idwr-fold-wv-head
         idwr-fused-gather-decide!
         idwr-cascade-decide!
-        idwr-decide-triple-overlap!)
+        idwr-decide-triple-overlap!
+        ;; Phase 11-13 EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+        idwr-emmu-rt-open
+        idwr-emmu-rt-close!
+        idwr-emmu-scope-open
+        idwr-emmu-scope-fork
+        idwr-emmu-scope-publish!
+        idwr-emmu-scope-decide!
+        idwr-emmu-scope-decide-multi!
+        idwr-emmu-scope-adapt-payload-plan
+        idwr-emmu-scope-len
+        idwr-emmu-scope-h-spine
+        idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
 (def +idwr-profile-spec-3b+          1)
@@ -350,3 +363,123 @@
                  1)
       (error "kont_idwr_fused_gather_decide_f32 failed" num-options dim proj-dim))
     (values op om)))
+
+;; ============================================================================
+;; Phase 11-13: EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+;; ============================================================================
+
+(def (%unpack-emmu-wave-stats (st9 : :f64vector)) => :list
+  `((path-kind        . ,(inexact->exact (f64vector-ref st9 0)))
+    (layers-ran       . ,(inexact->exact (f64vector-ref st9 1)))
+    (early-exited     . ,(inexact->exact (f64vector-ref st9 2)))
+    (escalated-clean  . ,(inexact->exact (f64vector-ref st9 3)))
+    (ssm-clones-saved . ,(inexact->exact (f64vector-ref st9 4)))
+    (ssm-bytes-saved  . ,(inexact->exact (f64vector-ref st9 5)))
+    (backbone-us      . ,(f64vector-ref st9 6))
+    (head-gpu-us      . ,(f64vector-ref st9 7))
+    (total-us         . ,(f64vector-ref st9 8))))
+
+(def (idwr-emmu-rt-open (gguf-path : :string) (head-path : :string)
+                        backend:       (backend : :string := "metal")
+                        max-ssm-slots: (max-ssm : :fixnum := 2)
+                        max-batch:     (max-batch : :fixnum := 512)
+                        max-seq-len:   (max-seq : :fixnum := 2048)
+                        emmu-capacity: (emmu-cap : :fixnum := 16))
+  (let ((rt (c-kont-idwr-emmu-rt-open gguf-path head-path backend max-ssm max-batch max-seq emmu-cap)))
+    (unless rt
+      (error "kont_idwr_emmu_rt_open failed" gguf-path head-path backend))
+    rt))
+
+(def (idwr-emmu-rt-close! rt)
+  (c-kont-idwr-emmu-rt-close rt))
+
+(def (idwr-emmu-scope-open rt
+                           emmu-slot:     (slot : :fixnum := 0)
+                           weaver-domain: (dom : :fixnum := 1)
+                           max-blocks:    (max-blk : :fixnum := 128)
+                           deterministic: (det? : :boolean := #f))
+  (let ((sc (c-kont-idwr-emmu-scope-open rt slot dom max-blk (if det? 1 0))))
+    (unless sc
+      (error "kont_idwr_emmu_scope_open failed" slot dom))
+    sc))
+
+(def (idwr-emmu-scope-fork parent-scope (child-emmu-slot : :fixnum))
+  (let ((sc (c-kont-idwr-emmu-scope-fork parent-scope child-emmu-slot)))
+    (unless sc
+      (error "kont_idwr_emmu_scope_fork failed" child-emmu-slot))
+    sc))
+
+(def (idwr-emmu-scope-publish! scope (spine-sig : :u8vector) (tokens : :s32vector) (ghost-sig : :u8vector)
+                               segment-role: (role : :fixnum := 1)) => :boolean
+  (fx= (c-kont-idwr-emmu-scope-publish
+         scope spine-sig (u8vector-length spine-sig)
+         tokens (s32vector-length tokens) ghost-sig role)
+       1))
+
+(def (idwr-emmu-scope-decide! scope (req-domain : :fixnum)
+                              (q-tokens : :s32vector) (opt-tokens-flat : :s32vector)
+                              (opt-lens : :u32vector) (num-options : :fixnum)
+                              early-exit-layer: (eel : :fixnum := 0)
+                              tau-ee-milli:     (tee : :fixnum := 850)
+                              tau-margin-milli: (tmg : :fixnum := 250)
+                              temperature:      (temp : :real := 1.0))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0))
+        (st (make-f64vector 9 0.0)))
+    (if (fx= (c-kont-idwr-emmu-scope-decide
+               scope req-domain q-tokens (s32vector-length q-tokens)
+               opt-tokens-flat opt-lens num-options eel tee tmg
+               (exact->inexact temp) op om st)
+             1)
+      (values #t op om (%unpack-emmu-wave-stats st))
+      (values #f op om '()))))
+
+(def (idwr-emmu-scope-decide-multi! scope (req-domain : :fixnum) (n-trees : :fixnum)
+                                    (q-tokens-flat : :s32vector) (q-lens : :u32vector)
+                                    (opt-tokens-flat : :s32vector) (opt-lens-flat : :u32vector)
+                                    (opt-counts : :u32vector)
+                                    early-exit-layer: (eel : :fixnum := 0)
+                                    tau-ee-milli:     (tee : :fixnum := 850)
+                                    tau-margin-milli: (tmg : :fixnum := 250)
+                                    temperature:      (temp : :real := 1.0))
+  (let ((op (make-f32vector (fx* n-trees 21) 0.0))
+        (om (make-u32vector (fx* n-trees 3) 0))
+        (st (make-f64vector 9 0.0)))
+    (if (fx= (c-kont-idwr-emmu-scope-decide-multi
+               scope req-domain n-trees q-tokens-flat q-lens
+               opt-tokens-flat opt-lens-flat opt-counts
+               eel tee tmg (exact->inexact temp) op om st)
+             1)
+      (values #t op om (%unpack-emmu-wave-stats st))
+      (values #f op om '()))))
+
+(def (idwr-emmu-scope-adapt-payload-plan scope
+                                         wave-tokens:         (wt : :fixnum := 48)
+                                         host-pressure:       (hp : :fixnum := 0)
+                                         verified-milestone:  (vm : :fixnum := 0)
+                                         idwr-halt-confirmed: (hc : :fixnum := 0)) => :list
+  (let ((o10 (make-u64vector 10 0)))
+    (unless (fx= (c-kont-idwr-emmu-adapt-payload-plan scope wt hp vm hc o10) 1)
+      (error "kont_idwr_emmu_adapt_payload_plan failed" wt hp))
+    `((n-gdn-layers     . ,(u64vector-ref o10 0))
+      (n-attn-layers    . ,(u64vector-ref o10 1))
+      (gdn-active-bytes . ,(u64vector-ref o10 2))
+      (attn-kv-bytes    . ,(u64vector-ref o10 3))
+      (gdn-share-milli  . ,(u64vector-ref o10 4))
+      (attn-share-milli . ,(u64vector-ref o10 5))
+      (target-phase     . ,(u64vector-ref o10 6))
+      (recommended-path . ,(u64vector-ref o10 7))
+      (strat-park-now   . ,(fx= (u64vector-ref o10 8) 1))
+      (symbolic-escape  . ,(fx= (u64vector-ref o10 9) 1)))))
+
+(def (idwr-emmu-scope-len scope) => :fixnum
+  (:- (c-kont-idwr-emmu-scope-len scope) :fixnum))
+
+(def (idwr-emmu-scope-h-spine scope)
+  (let ((out (make-u8vector 32 0)))
+    (unless (fx= (c-kont-idwr-emmu-scope-h-spine scope out) 1)
+      (error "kont_idwr_emmu_scope_h_spine failed"))
+    out))
+
+(def (idwr-emmu-scope-close! scope)
+  (c-kont-idwr-emmu-scope-close scope))
