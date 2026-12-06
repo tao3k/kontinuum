@@ -32,11 +32,13 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/spec-wave-cascade
         :tao3k/kontinuum/runtime/framework/wave-plan-compiler
+        :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
 (export dispatch-decode-wave!
         spec-batch-compile-wave-dispatch-plan
+        spec-batch-compile-heterogeneous-split-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -47,6 +49,12 @@
                                             (cols : :fixnum)
                                             (require-f32-0ulp? : :boolean := #f)) => gemm-dispatch-plan
   (compile-gemm-dispatch-plan dtype batch-tokens rows cols require-f32-0ulp?))
+
+(def (spec-batch-compile-heterogeneous-split-plan (total-rows : :fixnum)
+                                                  (gpu-gops : :flonum)
+                                                  (cpu-gops : :flonum)
+                                                  (align : :fixnum := 8)) => heterogeneous-split-plan
+  (compile-heterogeneous-split-plan total-rows gpu-gops cpu-gops align))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

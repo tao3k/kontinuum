@@ -11,6 +11,7 @@
 #include "kont_gemm_4b4r_neon.h"
 #include "kont_substrate_framework.h"
 
+#include <pthread.h>
 #include <string.h>
 #if defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
 #include <sys/sysctl.h>
@@ -26,10 +27,10 @@ static int32_t kont_substrate_sysctl_flag(const char *name) {
 }
 #endif
 
-void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
-    if (!out) return;
-    memset(out, 0, sizeof(*out));
+static pthread_once_t g_substrate_isa_once = PTHREAD_ONCE_INIT;
+static uint32_t       g_substrate_isa_mask = 0u;
 
+static void kont_substrate_probe_isa_once(void) {
     uint32_t isa_mask = KONT_SUBSTRATE_CAP_PLAN_BYTECODE |
                         KONT_SUBSTRATE_CAP_LOCKFREE_POOL |
                         KONT_SUBSTRATE_CAP_Q4_4B32R |
@@ -50,17 +51,29 @@ void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
         isa_mask |= KONT_SUBSTRATE_CAP_ARM_SDOT;
     }
     if (kont_substrate_sysctl_flag("hw.optional.arm.FEAT_I8MM")) {
-        isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM;
+        isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM |
+                    KONT_SUBSTRATE_CAP_Q4K_I8MM |
+                    KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM;
     }
 #else
 #if defined(__ARM_FEATURE_DOTPROD)
     isa_mask |= KONT_SUBSTRATE_CAP_ARM_SDOT;
 #endif
 #if defined(__ARM_FEATURE_MATMUL_INT8)
-    isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM;
+    isa_mask |= KONT_SUBSTRATE_CAP_ARM_I8MM |
+                KONT_SUBSTRATE_CAP_Q4K_I8MM |
+                KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM;
 #endif
 #endif
 #endif
+    g_substrate_isa_mask = isa_mask;
+}
+
+void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    pthread_once(&g_substrate_isa_once, kont_substrate_probe_isa_once);
+    const uint32_t isa_mask = g_substrate_isa_mask;
 
     uint32_t pool_thr = kont_cpu_pool_thread_count();
     if (pool_thr < 1u) pool_thr = 1u;

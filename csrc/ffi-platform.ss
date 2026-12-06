@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
-  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h")
+  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h")
   (decls
     "extern size_t kont_substrate_q8_prepack_bytes(uint32_t B, uint32_t K);
      extern int32_t kont_substrate_q8_prepack_acts(const float *x, uint32_t B, uint32_t K, int32_t even_odd_for_q4, uint8_t *buf, size_t buf_bytes);
@@ -71,6 +71,44 @@
          ___CAST(const uint8_t*, ___BODY_AS(w_u8, ___tU8VECTOR)) + (size_t)w_byte_off,
          (size_t)qs_off, M, K, mode,
          ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)) + (size_t)out_elem_off);
+     }
+     static int32_t kont_substrate_q8k_prepack_shim(___SCMOBJ x_f32, uint32_t B, uint32_t K, ___SCMOBJ buf_u8) {
+       if (x_f32 == ___FAL || buf_u8 == ___FAL) return 0;
+       if ((size_t)___F32VECTORSIZE(x_f32) < (size_t)B * (size_t)K) return 0;
+       return kont_substrate_q8k_prepack_acts(
+         ___CAST(const float*, ___BODY_AS(x_f32, ___tF32VECTOR)), B, K,
+         ___CAST(uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR)), (size_t)___U8VECTORSIZE(buf_u8));
+     }
+     static int32_t kont_substrate_gemm_q4k_prepacked_shim(___SCMOBJ buf_u8, uint32_t B, ___SCMOBJ w_u8, uint32_t M, uint32_t K, uint32_t rlo, uint32_t rhi, uint32_t mode, ___SCMOBJ out_f32) {
+       if (buf_u8 == ___FAL || w_u8 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t need = kont_substrate_q8k_prepack_bytes(B, K);
+       if (need == 0u || (size_t)___U8VECTORSIZE(buf_u8) < need) return 0;
+       if ((size_t)___F32VECTORSIZE(out_f32) < (size_t)B * (size_t)M) return 0;
+       size_t nsb = (size_t)(K >> 8u);
+       if ((size_t)___U8VECTORSIZE(w_u8) < (size_t)M * nsb * 144u) return 0;
+       const uint8_t *bp = ___CAST(const uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR));
+       const kont_q8k_act_block_t *acts = (const kont_q8k_act_block_t *)bp;
+       const kont_q8k_act_pair_t *pairs = (B >= 2u) ? (const kont_q8k_act_pair_t *)(acts + (size_t)B * (size_t)(K >> 5u)) : NULL;
+       return kont_substrate_gemm_q4k_i8mm_prepacked_range(
+         acts, pairs, B, ___CAST(const uint8_t*, ___BODY_AS(w_u8, ___tU8VECTOR)),
+         M, K, rlo, rhi, mode, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
+     }
+     static int32_t kont_substrate_fused_glu_q4k_prepacked_shim(___SCMOBJ buf_u8, uint32_t B, ___SCMOBJ wg_u8, ___SCMOBJ wu_u8, uint32_t M, uint32_t K, uint32_t rlo, uint32_t rhi, uint32_t act_kind, uint32_t mode, ___SCMOBJ out_f32) {
+       if (buf_u8 == ___FAL || wg_u8 == ___FAL || wu_u8 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t need = kont_substrate_q8k_prepack_bytes(B, K);
+       if (need == 0u || (size_t)___U8VECTORSIZE(buf_u8) < need) return 0;
+       if ((size_t)___F32VECTORSIZE(out_f32) < (size_t)B * (size_t)M) return 0;
+       size_t nsb = (size_t)(K >> 8u);
+       size_t w_need = (size_t)M * nsb * 144u;
+       if ((size_t)___U8VECTORSIZE(wg_u8) < w_need || (size_t)___U8VECTORSIZE(wu_u8) < w_need) return 0;
+       const uint8_t *bp = ___CAST(const uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR));
+       const kont_q8k_act_block_t *acts = (const kont_q8k_act_block_t *)bp;
+       const kont_q8k_act_pair_t *pairs = (B >= 2u) ? (const kont_q8k_act_pair_t *)(acts + (size_t)B * (size_t)(K >> 5u)) : NULL;
+       return kont_substrate_fused_glu_q4k_i8mm_prepacked_range(
+         acts, pairs, B,
+         ___CAST(const uint8_t*, ___BODY_AS(wg_u8, ___tU8VECTOR)),
+         ___CAST(const uint8_t*, ___BODY_AS(wu_u8, ___tU8VECTOR)),
+         M, K, rlo, rhi, act_kind, mode, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -99,6 +137,15 @@
     (c-kont-substrate-moe-bucket-q4-i8mm
       (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32)
       int32 "kont_substrate_moe_bucket_q4_shim")
+    ;; Stateless Q4_K_M Super-Block & Fused Gate+Up+SwiGLU/GeGLU I8MM Ops (ADR-0091)
+    (c-kont-substrate-q8k-prepack-bytes (unsigned-int32 unsigned-int32) unsigned-int64 "___return((uint64_t)kont_substrate_q8k_prepack_bytes(___arg1, ___arg2));")
+    (c-kont-substrate-q8k-prepack-acts  (scheme-object unsigned-int32 unsigned-int32 scheme-object) int32 "kont_substrate_q8k_prepack_shim")
+    (c-kont-substrate-gemm-q4k-prepacked-range
+      (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object)
+      int32 "kont_substrate_gemm_q4k_prepacked_shim")
+    (c-kont-substrate-fused-glu-q4k-prepacked-range
+      (scheme-object unsigned-int32 scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object)
+      int32 "kont_substrate_fused_glu_q4k_prepacked_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

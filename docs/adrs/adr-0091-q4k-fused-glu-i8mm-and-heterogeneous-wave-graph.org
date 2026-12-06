@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0091 — Stateless ARM64 I8MM Q4_K_M Super-Block & Zero-Intermediate Fused SwiGLU/GeGLU Microkernels with Gerbil-Scheme Heterogeneous Wave-Graph Compiler
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0091 — Stateless ARM64 I8MM Q4_K_M Super-Block & Zero-Intermediate Fused SwiGLU/GeGLU Microkernels with Gerbil-Scheme Heterogeneous Wave-Graph Compiler :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0091
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0090][ADR-0090 Gerbil-Scheme Dynamic Quantized Wave-Plan & MoE Expert-Coalescing Compiler over Stateless ARM64 I8MM (SMMLA) / SDOT C Microkernels]]
+:SYSML_PACKAGE: KontinuumQ4kFusedGluHeterogeneousProtocols
+:END:
+
+** 1. Context & Real-Checkpoint Bottleneck (`Qwen4-35B-A3B-Q4_K_M` & `Gemma-4-26B/31B-Q4_K_M`)
+
+Production GGUF checkpoints for `Qwen4-35B-A3B` and `Gemma-4-26B-A4B-it` /
+`Gemma-4-31B-it` predominantly store weights in 144-byte `Q4_K_M` super-blocks
+(256 weights = 8 x 32-element sub-blocks with 6-bit scale/min pairs). Prior CPU
+SIMD paths executed `Q4_K_M` via single-batch FP32 NEON (`kont_dot_q4k_4rows`),
+and FFN/MoE layers materialized separate `Gate` and `Up` float buffers before
+running SwiGLU (`Qwen4`) or GeGLU (`Gemma-4`), incurring `4 * B * M` redundant
+intermediate DRAM float transfers plus duplicate activation quantization.
+
+** 2. Decision: Strict Gerbil-Scheme and C Frameworks Separation
+
+*** 2.1 C Mechanism Framework (Zero Policy, =policy_bits == 0=)
+- [[file:../../csrc/include/kont_substrate_framework.h][kont_substrate_framework.h]] &
+  [[file:../../csrc/core/substrate_framework.c][substrate_framework.c]]:
+  Advertise `KONT_SUBSTRATE_CAP_Q4K_I8MM` (`1 << 12`) and
+  `KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM` (`1 << 13`) in the FNV-64 manifest.
+- [[file:../../csrc/include/kont_simd_i8mm_q4k_glu.h][kont_simd_i8mm_q4k_glu.h]] &
+  [[file:../../csrc/core/substrate_q4k_glu_ops.c][substrate_q4k_glu_ops.c]]:
+  - Precompute `int32_t sum_q = sum_{i=0..31} qs[i]` once per 32-element Q8
+    activation block (`kont_q8k_act_block_t`, `kont_q8k_act_pair_t`).
+  - Evaluate `Q4_K_M x Q8_0` via exact integer `SMMLA` (`vmmlaq_s32`) / `SDOT`
+    (`|dot| <= 60,960 < 2^24`, `|mn * sum_q| <= 256,032 < 2^24`) achieving
+    literal `0-ULP` `memcmp == 0` parity across `SCALAR == SDOT == SMMLA` and `1W == 8W`.
+  - Fuse `Gate + Up + SwiGLU` (`Qwen4`) and `Gate + Up + GeGLU` (`Gemma-4`)
+    directly in NEON registers reusing [[file:../../csrc/include/kont_activation_neon.h][kont_activation_neon.h]]
+    (`kont_neon_swiglu_f32x4` / `kont_neon_geglu_f32x4`) with zero intermediate buffers.
+
+*** 2.2 Gerbil-Scheme Dynamic Concurrency Framework (100% Policy & Heterogeneous Graph)
+- [[file:../../runtime/framework/heterogeneous-wave-graph.ss][heterogeneous-wave-graph.ss]]:
+  - `compile-fused-ffn-wave-plan` & `execute-fused-ffn-wave-plan-smp!`: Compiles
+    capability-gated `Q4_K_M` SwiGLU/GeGLU wave plans and dispatches 8-row-aligned
+    tiles over `ADR-0089`'s True-SMP Chase-Lev `dynamic-wave-execute-smp!`.
+  - `compile-heterogeneous-split-plan`, `update-heterogeneous-throughput-ema!`,
+    & `execute-heterogeneous-split-wave!`: Dynamically partitions wide LM-Head
+    (`Qwen4 V=151,665`, `Gemma-4 V=262,144`) and FFN layers into disjoint 8-row-aligned
+    `[0, split)` GPU and `[split, M)` True-SMP CPU slices with closed-loop EMA calibration.
+- [[file:../../server/spec-batch.ss][spec-batch.ss]]:
+  Exposes `spec-batch-compile-heterogeneous-split-plan` on the live wave boundary.
+
+** 3. Formal Verification & Contracts
+- Lean 4: [[file:../../dev/proofs/lean/Q4kFusedGluHeterogeneousSafety.lean][Q4kFusedGluHeterogeneousSafety.lean]]
+  (10/10 theorems, `-DwarningAsError=true`, `0 sorryAx`).
+- CBMC 6.11.0: [[file:../../dev/proofs/cbmc/q4k-fused-glu-het-c11/harness.c][harness.c]]
+  (`BASE 0 of 171 failed`, `8/8` red-team negative mutants caught `rc=10`).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/q4k-fused-glu-heterogeneous-protocols.sysml][q4k-fused-glu-heterogeneous-protocols.sysml]]
+  (`KontinuumQ4kFusedGluHeterogeneousProtocols::Audit() = true`, `REQ-Q4KGLU-1..3`).
+- Integration & Benchmarks:
+  [[file:../../t/integration/server/q4k-fused-glu-heterogeneous-test.ss][q4k-fused-glu-heterogeneous-test.ss]] and
+  [[file:../../benchmarks/q4k-fused-glu-heterogeneous-bench.ss][q4k-fused-glu-heterogeneous-bench.ss]].
