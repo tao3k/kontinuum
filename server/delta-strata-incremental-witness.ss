@@ -26,14 +26,97 @@
 
 (import :std/algorithm/graph
         :std/algorithm/witness
+        :std/misc/ports
         (only-in :clan/poo/object .call)
+        (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/server/delta-strata-dag-sealing
         :tao3k/kontinuum/server/delta-strata-timeline-binding
         :tao3k/kontinuum/server/delta-strata-proof-audit)
 
-(export patch-policy-timeline-witness-dirty-cone
+(export make-snapshot-audit-cache
+        snapshot-audit-cache-stats
+        snapshot-audit-cache-clear!
+        patch-policy-timeline-witness-dirty-cone
         diff-policy-timeline-snapshots
         dispatch-policy-incremental-proof-route)
+
+;; Tamper-immune, mutex-guarded, FIFO-bounded content-addressed cache for verified
+;; on-disk timeline snapshot audits. Keys are computed from raw file bytes
+;; `(path | byte_len | fnv64(raw_bytes) | domain_filter)` — NEVER from unverified JSON
+;; header fields — so even a 1-byte body tamper with an unchanged `outer_fnv64_seal`
+;; forces a cache miss and goes straight through fail-closed `.load-disk!` (`422`).
+;; Failed loads/audits are NEVER cached.
+(defstruct snapshot-audit-cache-rec
+  (mtx max-entries entries-ht order-b hits-b misses-b evictions-b)
+  final: #t)
+
+(def (make-snapshot-audit-cache max-entries: (max-e 64))
+  (unless (and (fixnum? max-e) (fx>= max-e 1))
+    (error "make-snapshot-audit-cache: max-entries must be >= 1" max-e))
+  (make-snapshot-audit-cache-rec
+    (make-mutex 'snapshot-audit-cache)
+    max-e
+    (make-hash-table)
+    (box '())
+    (box 0)
+    (box 0)
+    (box 0)))
+
+(def (%with-cache-lock (c : snapshot-audit-cache-rec) thunk)
+  (let ((m (snapshot-audit-cache-rec-mtx c)))
+    (mutex-lock! m)
+    (unwind-protect (thunk) (mutex-unlock! m))))
+
+(def (snapshot-audit-cache-stats (c : snapshot-audit-cache-rec))
+  (%with-cache-lock c
+    (lambda ()
+      (hash ("entries"     (hash-length (snapshot-audit-cache-rec-entries-ht c)))
+            ("max_entries" (snapshot-audit-cache-rec-max-entries c))
+            ("hits"        (unbox (snapshot-audit-cache-rec-hits-b c)))
+            ("misses"      (unbox (snapshot-audit-cache-rec-misses-b c)))
+            ("evictions"   (unbox (snapshot-audit-cache-rec-evictions-b c)))))))
+
+(def (snapshot-audit-cache-clear! (c : snapshot-audit-cache-rec))
+  (%with-cache-lock c
+    (lambda ()
+      (let ((ht (snapshot-audit-cache-rec-entries-ht c)))
+        (for-each (lambda (k) (hash-remove! ht k)) (hash-keys ht)))
+      (set-box! (snapshot-audit-cache-rec-order-b c) '()))))
+
+(def (%snapshot-content-cache-key (path : :string) (raw : :string) dtag-filter) => :string
+  (string-append path "|"
+                 (number->string (string-length raw)) "|"
+                 (tl-hex64 (fnv64-string raw)) "|"
+                 (if dtag-filter (number->string dtag-filter) "all")))
+
+(def (%cache-lookup (c : snapshot-audit-cache-rec) (key : :string))
+  (%with-cache-lock c
+    (lambda ()
+      (let ((v (hash-get (snapshot-audit-cache-rec-entries-ht c) key)))
+        (if v
+          (let ((hb (snapshot-audit-cache-rec-hits-b c)))
+            (set-box! hb (fx+ (unbox hb) 1))
+            v)
+          (let ((mb (snapshot-audit-cache-rec-misses-b c)))
+            (set-box! mb (fx+ (unbox mb) 1))
+            #f))))))
+
+(def (%cache-insert! (c : snapshot-audit-cache-rec) (key : :string) val)
+  (%with-cache-lock c
+    (lambda ()
+      (let* ((ht  (snapshot-audit-cache-rec-entries-ht c))
+             (ob  (snapshot-audit-cache-rec-order-b c))
+             (cap (snapshot-audit-cache-rec-max-entries c)))
+        (unless (hash-key? ht key)
+          (let ev-lp ((ord (unbox ob)))
+            (if (and (fx>= (hash-length ht) cap) (pair? ord))
+              (begin
+                (hash-remove! ht (car ord))
+                (let ((eb (snapshot-audit-cache-rec-evictions-b c)))
+                  (set-box! eb (fx+ (unbox eb) 1)))
+                (ev-lp (cdr ord)))
+              (set-box! ob (append ord (list key))))))
+        (hash-put! ht key val)))))
 
 (def (%sort-fixnums-asc (xs : :list))
   (let* ((v (list->vector xs))
@@ -167,46 +250,73 @@
                 (hash-put! rep "error" "witness-patch-verification-mismatch")
                 (values #f 500 rep))))))))))
 
-(def (%resolve-policy-timeline-source src label dtag-filter)
+(def (%load-and-audit-snapshot-disk (src : :string) (label : :string) dtag-filter)
+  (let ((ephem (make-policy-bound-timeline)))
+    (let-values (((lok? lcode lres) (.call ephem .load-disk! src)))
+      (if (not lok?)
+        (values #f lcode (hash ("error" (if (symbol? lres) (symbol->string lres) "snapshot-load-failed"))
+                               ("side"  label)
+                               ("path"  src)) #f)
+        (let-values (((aok? acode arep)
+                      (audit-policy-timeline-merkle-dag ephem domain-tag: dtag-filter)))
+          (if aok?
+            (values #t 200 arep #f)
+            (values #f acode (hash ("error" (or (hash-get arep "error") "invalid-snapshot-dag"))
+                                   ("side"  label)
+                                   ("path"  src)) #f)))))))
+
+(def (%resolve-policy-timeline-source src label dtag-filter audit-cache)
   (cond
    ((string? src)
-    (if (fx= (string-length src) 0)
-      (values #f 400 (hash ("error" "empty-snapshot-path") ("side" label)))
-      (let ((ephem (make-policy-bound-timeline)))
-        (let-values (((lok? lcode lres) (.call ephem .load-disk! src)))
-          (if (not lok?)
-            (values #f lcode (hash ("error" (if (symbol? lres) (symbol->string lres) "snapshot-load-failed"))
-                                   ("side"  label)
-                                   ("path"  src)))
-            (let-values (((aok? acode arep)
-                          (audit-policy-timeline-merkle-dag ephem domain-tag: dtag-filter)))
-              (if aok?
-                (values #t 200 arep)
-                (values #f acode (hash ("error" (or (hash-get arep "error") "invalid-snapshot-dag"))
-                                       ("side"  label)
-                                       ("path"  src))))))))))
+    (cond
+     ((fx= (string-length src) 0)
+      (values #f 400 (hash ("error" "empty-snapshot-path") ("side" label)) #f))
+     ((snapshot-audit-cache-rec? audit-cache)
+      (if (not (file-exists? src))
+        (values #f 404 (hash ("error" "snapshot-not-found") ("side" label) ("path" src)) #f)
+        (let ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string src)))))
+          (if (not (string? raw))
+            (values #f 422 (hash ("error" "snapshot-read-failed") ("side" label) ("path" src)) #f)
+            (let* ((ckey   (%snapshot-content-cache-key src raw dtag-filter))
+                   (cached (%cache-lookup audit-cache ckey)))
+              (if cached
+                (values #t 200 cached #t)
+                (let-values (((ok? code rep _hit)
+                              (%load-and-audit-snapshot-disk src label dtag-filter)))
+                  ;; Re-hash guard against concurrent on-disk rewrite while auditing.
+                  (when ok?
+                    (let ((raw2 (with-catch (lambda (_) #f) (lambda () (read-file-string src)))))
+                      (when (and (string? raw2) (string=? raw raw2))
+                        (%cache-insert! audit-cache ckey rep))))
+                  (values ok? code rep #f))))))))
+     (else
+      (%load-and-audit-snapshot-disk src label dtag-filter))))
    ((not src)
-    (values #f 400 (hash ("error" "missing-timeline-source") ("side" label))))
+    (values #f 400 (hash ("error" "missing-timeline-source") ("side" label)) #f))
    (else
     (let-values (((aok? acode arep)
                   (audit-policy-timeline-merkle-dag src domain-tag: dtag-filter)))
       (if aok?
-        (values #t 200 arep)
+        (values #t 200 arep #f)
         (values #f acode (hash ("error" (or (hash-get arep "error") "invalid-live-timeline-dag"))
-                               ("side"  label))))))))
+                               ("side"  label)) #f))))))
 
 ;; Fail-closed cross-PID `WitnessTree` snapshot diff (`REQ-IDWR-55` parity).
 ;; `src-left` / `src-right` may each be a live `PolicyBoundTimelineProto.` OR a double-sealed
 ;; on-disk snapshot JSON path (loaded into an isolated ephemeral timeline; never mutates live
-;; state; missing -> `404`, tampered -> `422`). Uses `O(k log N)` `witness-tree-diff` when
-;; node key vectors align identically, and canonical key-set diff when sizes/keys differ.
-(def (diff-policy-timeline-snapshots src-left src-right domain-tag: (dtag-filter #f))
+;; state; missing -> `404`, tampered -> `422`). Optional `audit-cache:` enables raw-content
+;; FNV-64 caching (strictly immune to 1-byte tamper with unchanged JSON outer seal).
+(def (diff-policy-timeline-snapshots src-left src-right
+                                     domain-tag: (dtag-filter #f)
+                                     audit-cache: (audit-cache #f))
   (if (and dtag-filter (not (and (integer? dtag-filter) (> dtag-filter 0))))
     (values #f 400 (hash ("error" "invalid-domain-tag")))
-    (let-values (((lok? lcode l-aud) (%resolve-policy-timeline-source src-left "left" dtag-filter)))
+    (let-values (((lok? lcode l-aud l-hit?)
+                  (%resolve-policy-timeline-source src-left "left" dtag-filter audit-cache)))
       (if (not lok?)
         (values #f lcode l-aud)
-        (let-values (((rok? rcode r-aud) (%resolve-policy-timeline-source src-right "right" dtag-filter)))
+        (let-values (((rok? rcode r-aud r-hit?)
+                      (%resolve-policy-timeline-source src-right "right" dtag-filter audit-cache)))
           (if (not rok?)
             (values #f rcode r-aud)
             (let* ((lk     (hash-get l-aud "node_keys"))
@@ -222,22 +332,25 @@
                 (let* ((ords (witness-tree-diff (hash-get l-aud "witness_tree")
                                                 (hash-get r-aud "witness_tree")))
                        (dks  (map (lambda (i) (vector-ref lk i)) ords))
-                       (dcnt (length ords)))
-                  (values #t 200
-                          (hash ("domain_filter"     (or dtag-filter "all"))
-                                ("left_node_count"   ln)
-                                ("right_node_count"  rn)
-                                ("left_root_digest"  lroot)
-                                ("right_root_digest" rroot)
-                                ("fast_witness_diff" #t)
-                                ("identical"         (fx= dcnt 0))
-                                ("diff_count"        dcnt)
-                                ("diff_ordinals"     ords)
-                                ("diff_keys"         dks)
-                                ("added_keys"        '())
-                                ("removed_keys"      '())
-                                ("modified_keys"     (tl-sort-strings dks))
-                                ("unchanged_count"   (fx- ln dcnt)))))
+                       (dcnt (length ords))
+                       (rep  (hash ("domain_filter"     (or dtag-filter "all"))
+                                   ("left_node_count"   ln)
+                                   ("right_node_count"  rn)
+                                   ("left_root_digest"  lroot)
+                                   ("right_root_digest" rroot)
+                                   ("fast_witness_diff" #t)
+                                   ("identical"         (fx= dcnt 0))
+                                   ("diff_count"        dcnt)
+                                   ("diff_ordinals"     ords)
+                                   ("diff_keys"         dks)
+                                   ("added_keys"        '())
+                                   ("removed_keys"      '())
+                                   ("modified_keys"     (tl-sort-strings dks))
+                                   ("unchanged_count"   (fx- ln dcnt)))))
+                  (when (snapshot-audit-cache-rec? audit-cache)
+                    (hash-put! rep "cache_hit_left" l-hit?)
+                    (hash-put! rep "cache_hit_right" r-hit?))
+                  (values #t 200 rep))
                 (let ((lmap (make-hash-table))
                       (rmap (make-hash-table))
                       (added '()) (removed '()) (modified '()) (unchanged 0))
@@ -263,22 +376,25 @@
                   (let* ((as (tl-sort-strings added))
                          (rs (tl-sort-strings removed))
                          (ms (tl-sort-strings modified))
-                         (dc (fx+ (length as) (fx+ (length rs) (length ms)))))
-                    (values #t 200
-                            (hash ("domain_filter"     (or dtag-filter "all"))
-                                  ("left_node_count"   ln)
-                                  ("right_node_count"  rn)
-                                  ("left_root_digest"  lroot)
-                                  ("right_root_digest" rroot)
-                                  ("fast_witness_diff" #f)
-                                  ("identical"         (fx= dc 0))
-                                  ("diff_count"        dc)
-                                  ("diff_ordinals"     '())
-                                  ("diff_keys"         (tl-sort-strings (append as rs ms)))
-                                  ("added_keys"        as)
-                                  ("removed_keys"      rs)
-                                  ("modified_keys"     ms)
-                                  ("unchanged_count"   unchanged)))))))))))))
+                         (dc (fx+ (length as) (fx+ (length rs) (length ms))))
+                         (rep (hash ("domain_filter"     (or dtag-filter "all"))
+                                    ("left_node_count"   ln)
+                                    ("right_node_count"  rn)
+                                    ("left_root_digest"  lroot)
+                                    ("right_root_digest" rroot)
+                                    ("fast_witness_diff" #f)
+                                    ("identical"         (fx= dc 0))
+                                    ("diff_count"        dc)
+                                    ("diff_ordinals"     '())
+                                    ("diff_keys"         (tl-sort-strings (append as rs ms)))
+                                    ("added_keys"        as)
+                                    ("removed_keys"      rs)
+                                    ("modified_keys"     ms)
+                                    ("unchanged_count"   unchanged))))
+                    (when (snapshot-audit-cache-rec? audit-cache)
+                      (hash-put! rep "cache_hit_left" l-hit?)
+                      (hash-put! rep "cache_hit_right" r-hit?))
+                    (values #t 200 rep)))))))))))
 
 (def (%inc-json-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((out (hash-copy ht)))
@@ -287,7 +403,8 @@
 
 ;; Composable read-only IoC HTTP route: `POST /v1/timelines/diff-snapshots`.
 ;; Accepts `{"left_path": "...", "right_path": "...", "domain_tag": 101}` (or `"live"` for `tl`).
-(def (dispatch-policy-incremental-proof-route tl (method : :string) (path : :string) (body : :string))
+(def (dispatch-policy-incremental-proof-route tl (method : :string) (path : :string) (body : :string)
+                                              audit-cache: (audit-cache #f))
   (cond
    ((and (equal? method "POST") (equal? path "/v1/timelines/diff-snapshots"))
     (let ((j (tl-parse-json body)))
@@ -299,6 +416,7 @@
                (sl  (if (equal? lp "live") tl lp))
                (sr  (if (equal? rp "live") tl rp)))
           (let-values (((ok? code rep)
-                        (diff-policy-timeline-snapshots sl sr domain-tag: dt)))
+                        (diff-policy-timeline-snapshots
+                          sl sr domain-tag: dt audit-cache: audit-cache)))
             (%inc-json-resp ok? code rep))))))
    (else #f)))

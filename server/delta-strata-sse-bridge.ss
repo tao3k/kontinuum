@@ -28,11 +28,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
-        :tao3k/kontinuum/runtime/residency-guard/objects
-        (only-in :tao3k/kontinuum/csrc/ffi-arena
-                 c-kont-hw-ram-mb
-                 c-kont-hw-available-ram-bytes
-                 c-kont-hw-vm-pressure-level)
+        :tao3k/kontinuum/server/delta-strata-pressure-policy
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/oopp-effect-handlers
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
@@ -40,44 +36,29 @@
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
         +emmu-effect-select-tdp-qos+
+        +emmu-effect-select-zerocopy-mode+
+        +zc-mode-micro-stream+
+        +zc-mode-full-file-1cb+
+        +zc-mode-async-micro-ring+
         os-avail-pct->emmu-pressure
         hw-memory-sample->emmu-pressure
         sample-live-host-os-vm-pressure
+        sample-process-rss-oom-budget
         evaluate-live-ram-adapter-admission
+        evaluate-adapter-oom-rss-admission
         select-policy-wave-tdp-qos-tier
+        select-zerocopy-moe-pressure-mode
         make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
         make-os-vm-pressure-kv-tier-handler
         make-live-host-vm-pressure-kv-tier-handler
         make-tdp-paced-qos-effect-handler
+        make-zerocopy-moe-pressure-effect-handler
         make-fixed-kv-backend-handler
         make-hysteresis-block-migration-handler
         compute-cached-rmsnorm-f32
         execute-unified-hybrid-oopp-wave/sse-guarded!
         execute-adapted-model-sparse-vocab!)
-
-;; Canonical unified EMMU KV-tiering algebraic effect tags (ADR-0066 x ADR-0081 x ADR-0097):
-;; Attention is demoted to a 25% EMMU payload subtype inside the unified OOPP wave graph,
-;; so slab tier selection and block hysteresis migration live strictly under `'emmu/*`.
-(def +emmu-effect-select-kv-tier+     'emmu/select-kv-tier)
-(def +emmu-effect-migrate-block-tiers+ 'emmu/migrate-block-tiers)
-(def +emmu-effect-select-tdp-qos+      'emmu/select-tdp-qos)
-
-;; Maps live OS available-memory percentage (`0..100`) to EMMU 4-tier pressure (`0..3`)
-;; via upstream `REQ-EMMU-57` `classify-os-pressure-from-avail-pct`:
-;;   - `>= 25%` (`'nominal`)           -> 0 (`fp32-batched-super32`)
-;;   - `15..24%` (`'warn`)             -> 1 (`fp16-kv-2d-super32`)
-;;   - `extreme-pct..14%` (`'critical`)-> 2 (`int8-i8mm-kv-2d-super32`)
-;;   - `< extreme-pct` (`'extreme`)    -> 3 (`mixed-q8-q4-kv-2d-super32`, default `extreme-pct = 8`)
-(def (os-avail-pct->emmu-pressure (avail-pct : :fixnum)
-                                  extreme-pct: (ext-pct 8)) => :fixnum
-  (let ((lvl (classify-os-pressure-from-avail-pct avail-pct))
-        (ec  (fxmax 0 (fxmin 15 ext-pct))))
-    (cond
-     ((eq? lvl 'nominal) 0)
-     ((eq? lvl 'warn)    1)
-     ((fx< avail-pct ec) 3)
-     (else               2))))
 
 ;; Compute post-RMSNorm FP32 activations ONCE so both base sparse `lm_head` LoRA
 ;; and on-demand Episodic-TTT re-scoring share the exact same buffer (zero duplicate scan).
@@ -123,217 +104,6 @@
                       ("committed_len"     0)
                       ("trace"             trace)))
               (resume-effect-k! ek 'alive))))))
-
-;; Algebraic effect handler for `'emmu/select-kv-tier` (ADR-0081 / 0096 / 0101..0103):
-;; Dynamically selects real C11 EMMU Plane-B KV tier from live host memory pressure
-;; and co-dispatches `quant-recovery` LoRA deltas whenever KV is compressed (`p >= 1`):
-;;   - `pressure = 0` (NOMINAL)  -> `'fp32-batched-super32` (4B/elem, no extra delta)
-;;   - `pressure = 1` (WARN)     -> `'fp16-kv-2d-super32` (2B/elem, 2x DRAM cut, ADR-0101)
-;;   - `pressure = 2` (CRIT)     -> `'int8-i8mm-kv-2d-super32` (1B/elem, 4x DRAM cut, ADR-0102)
-;;   - `pressure >= 3` (EXTREME) -> `'mixed-q8-q4-kv-2d-super32` (Q8 hot + Q4 warm, ADR-0103)
-;; Preserves `quant-recovery` when host pressure recovers after an irreversible demotion.
-;; Resumes with `(list backend-symbol extra-recovery-delta-ids)`.
-(def (%pick-emmu-kv-tier (pressure : :fixnum) (avail : :list)
-                         rec-fp16 rec-int8 rec-mq4)
-  (cond
-   ((and (>= pressure 3) (memq 'mixed-q8-q4-kv-2d-super32 avail))
-    (list 'mixed-q8-q4-kv-2d-super32 rec-mq4))
-   ((and (>= pressure 2) (memq 'int8-i8mm-kv-2d-super32 avail))
-    (list 'int8-i8mm-kv-2d-super32 rec-int8))
-   ((and (>= pressure 1) (memq 'fp16-kv-2d-super32 avail))
-    (list 'fp16-kv-2d-super32 rec-fp16))
-   ((memq 'fp32-batched-super32 avail)
-    (list 'fp32-batched-super32 '()))
-   (else
-    (let ((fallback (car avail)))
-      (list fallback
-            (cond ((eq? fallback 'mixed-q8-q4-kv-2d-super32) rec-mq4)
-                  ((eq? fallback 'int8-i8mm-kv-2d-super32)   rec-int8)
-                  ((eq? fallback 'fp16-kv-2d-super32)        rec-fp16)
-                  (else '())))))))
-
-(def (make-pressure-adaptive-kv-backend-handler
-       recovery-delta-ids-fp16: (rec-fp16 '())
-       recovery-delta-ids-int8: (rec-int8 '())
-       recovery-delta-ids-mixed-q4: (rec-mq4 '()))
-  (cons +emmu-effect-select-kv-tier+
-        (lambda (payload ek)
-          (let ((pressure (list-ref payload 0))
-                (avail    (list-ref payload 1)))
-            (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
-
-;; Live OS VM pressure oracle bridge (`REQ-EMMU-57` `classify-os-pressure-from-avail-pct`)
-;; for `'emmu/select-kv-tier`. `avail-pct-src` may be a 0-arg thunk or fixnum percentage.
-(def (make-os-vm-pressure-kv-tier-handler
-       avail-pct-src
-       extreme-pct: (ext-pct 8)
-       recovery-delta-ids-fp16: (rec-fp16 '())
-       recovery-delta-ids-int8: (rec-int8 '())
-       recovery-delta-ids-mixed-q4: (rec-mq4 '()))
-  (cons +emmu-effect-select-kv-tier+
-        (lambda (payload ek)
-          (let* ((avail     (list-ref payload 1))
-                 (avail-pct (if (procedure? avail-pct-src) (avail-pct-src) avail-pct-src))
-                 (pressure  (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct)))
-            (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
-
-;; Conservative join of live OS available-RAM percentage (`host_statistics64` / `/proc/meminfo`)
-;; and kernel VM pressure level (`sysctl kern.memorystatus_vm_pressure_level` -> `0..2`).
-;;   - Fails CLOSED to pressure `3` (`'extreme`) when `total-mb <= 0` or `avail-bytes < 0`.
-;;   - `avail-pct = clamp(floor(avail-bytes * 100 / (total-mb * 1048576)), 0, 100)`.
-;;   - Returns `max(os-avail-pct->emmu-pressure(avail-pct), clamp(kernel-vm-lvl, 0, 3))` so
-;;     neither reclaimable page lag nor kernel-pressure hysteresis can underestimate pressure.
-(def (hw-memory-sample->emmu-pressure (total-mb : :integer)
-                                      (avail-bytes : :integer)
-                                      (kernel-vm-lvl : :integer)
-                                      extreme-pct: (ext-pct 8)) => :fixnum
-  (let* ((tot-bytes (* total-mb 1048576))
-         (avail-pct (cond
-                     ((or (<= total-mb 0) (< avail-bytes 0)) 0)
-                     (else (min 100 (quotient (* avail-bytes 100) tot-bytes)))))
-         (pct-p     (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct))
-         (kern-p    (max 0 (min 3 kernel-vm-lvl))))
-    (fxmax pct-p kern-p)))
-
-(def (%emmu-pressure-label (p : :fixnum)) => :symbol
-  (cond ((fx<= p 0) 'nominal)
-        ((fx= p 1)  'warn)
-        ((fx= p 2)  'critical)
-        (else       'extreme)))
-
-;; Zero-C live host hardware OS memory & VM pressure probe using existing `csrc/ffi-arena`
-;; bindings (`kont_hw_ram_mb`, `kont_hw_available_ram_bytes`, `kont_hw_vm_pressure_level`).
-(def (sample-live-host-os-vm-pressure extreme-pct: (ext-pct 8))
-  (let* ((tot-mb    (c-kont-hw-ram-mb))
-         (avail-b   (c-kont-hw-available-ram-bytes))
-         (kern-lvl  (c-kont-hw-vm-pressure-level))
-         (tot-b     (* tot-mb 1048576))
-         (avail-pct (if (or (<= tot-mb 0) (< avail-b 0))
-                      0
-                      (min 100 (quotient (* avail-b 100) tot-b))))
-         (pct-p     (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct))
-         (emmu-p    (hw-memory-sample->emmu-pressure tot-mb avail-b kern-lvl
-                                                     extreme-pct: ext-pct)))
-    (hash ("total_ram_mb"    tot-mb)
-          ("avail_ram_bytes" avail-b)
-          ("avail_pct"       avail-pct)
-          ("kernel_vm_level" kern-lvl)
-          ("pct_pressure"    pct-p)
-          ("emmu_pressure"   emmu-p)
-          ("pressure_label"  (%emmu-pressure-label emmu-p)))))
-
-;; Live hardware-backed algebraic effect handler for `'emmu/select-kv-tier`.
-;; Reads real OS VM telemetry on each wave via `sample-live-host-os-vm-pressure` and
-;; optionally reports the telemetry hash to `sample-hook:` (`(lambda (sample-ht) ...)`).
-(def (make-live-host-vm-pressure-kv-tier-handler
-       extreme-pct: (ext-pct 8)
-       recovery-delta-ids-fp16: (rec-fp16 '())
-       recovery-delta-ids-int8: (rec-int8 '())
-       recovery-delta-ids-mixed-q4: (rec-mq4 '())
-       sample-hook: (hook #f))
-  (cons +emmu-effect-select-kv-tier+
-        (lambda (payload ek)
-          (let* ((avail  (list-ref payload 1))
-                 (sample (sample-live-host-os-vm-pressure extreme-pct: ext-pct))
-                 (p      (hash-get sample "emmu_pressure")))
-            (when (procedure? hook) (hook sample))
-            (resume-effect-k! ek (%pick-emmu-kv-tier p avail rec-fp16 rec-int8 rec-mq4))))))
-
-;; Multi-session live available-RAM admission gate (`REQ-EMMU-60` `live-available-ram-admit?`)
-;; joined with Phase 69's conservative `hw-memory-sample->emmu-pressure` oracle.
-;; Maps `emmu_pressure` (`0 -> 'nominal`, `1 -> 'warn`, `2|3 -> 'critical`) and fails closed
-;; (`400` on invalid sizes, `503` on critical/extreme pressure or insufficient live headroom).
-(def (evaluate-live-ram-adapter-admission (adapter-mib : :integer)
-                                          (min-headroom-mib : :integer)
-                                          extreme-pct: (ext-pct 8)
-                                          sample: (sample-in #f))
-  (if (or (<= adapter-mib 0) (<= min-headroom-mib 0))
-    (values #f 400 (hash ("admitted" #f)
-                         ("error"    "invalid-ram-admission-bounds")))
-    (let* ((s         (if (hash-table? sample-in)
-                        sample-in
-                        (sample-live-host-os-vm-pressure extreme-pct: ext-pct)))
-           (avail-b   (or (hash-get s "avail_ram_bytes") 0))
-           (avail-mib (if (< avail-b 0) 0 (quotient avail-b 1048576)))
-           (emmu-p    (or (hash-get s "emmu_pressure") 3))
-           (guard-lvl (cond ((<= emmu-p 0) 'nominal)
-                            ((= emmu-p 1)  'warn)
-                            (else          'critical)))
-           (ok?       (live-available-ram-admit? adapter-mib avail-mib min-headroom-mib guard-lvl))
-           (rep       (hash ("admitted"         ok?)
-                            ("adapter_mib"      adapter-mib)
-                            ("min_headroom_mib" min-headroom-mib)
-                            ("live_avail_mib"   avail-mib)
-                            ("required_mib"     (+ adapter-mib min-headroom-mib))
-                            ("emmu_pressure"    emmu-p)
-                            ("guard_level"      guard-lvl)
-                            ("avail_pct"        (or (hash-get s "avail_pct") 0)))))
-      (if ok?
-        (values #t 200 rep)
-        (begin
-          (hash-put! rep "error"
-                     (if (eq? guard-lvl 'critical)
-                       "os-pressure-critical-circuit-open"
-                       "insufficient-live-available-ram"))
-          (values #f 503 rep))))))
-
-;; Power-proportional SoC TDP QoS tier selector (`REQ-EMMU-60` `TdpPowerEnvelopePolicy.`).
-;; Validates `.tdp-safe?` fail-closed (`422` on envelope/P-Core reserve violation) and, when
-;; `clamp-under-pressure?: #t` and `emmu-pressure >= 2`, demotes `'interactive-performance`
-;; to `'utility-paced` so OS VM compressor & desktop UI keep reserved P-Cores free.
-(def (select-policy-wave-tdp-qos-tier (cpu-e-core-us : :fixnum)
-                                      (gpu-ffn-us : :fixnum)
-                                      policy: (pol DesktopEfficiencyTdpPolicy.)
-                                      emmu-pressure: (emmu-p 0)
-                                      clamp-under-pressure?: (clamp? #t))
-  (if (not (.call TdpPowerEnvelopePolicy. .tdp-safe? pol))
-    (values #f 422 (hash ("tdp_safe" #f)
-                         ("error"    "tdp-power-envelope-violated")))
-    (let* ((raw-tier (select-tdp-paced-qos-tier cpu-e-core-us gpu-ffn-us pol))
-           (clamped? (and clamp? (>= emmu-p 2) (eq? raw-tier 'interactive-performance)))
-           (eff-tier (if clamped? 'utility-paced raw-tier)))
-      (values #t 200
-              (hash ("tdp_safe"                #t)
-                    ("qos_tier"                eff-tier)
-                    ("raw_qos_tier"            raw-tier)
-                    ("pressure_clamped"        clamped?)
-                    ("emmu_pressure"           emmu-p)
-                    ("cpu_e_core_us"           cpu-e-core-us)
-                    ("gpu_ffn_us"              gpu-ffn-us)
-                    ("soc_tdp_mw"              (.@ pol soc-tdp-mw))
-                    ("efficiency_cluster_mw"   (.@ pol efficiency-cluster-mw))
-                    ("gpu_boost_mw"            (.@ pol gpu-boost-mw))
-                    ("p_cores_reserved_for_os" (.@ pol p-cores-reserved-for-os))
-                    ("e_core_workers"          (.@ pol e-core-workers)))))))
-
-;; Algebraic effect handler for `'emmu/select-tdp-qos`.
-;; Payload: `(list cpu-e-core-us gpu-ffn-us)` or `(list cpu-e-core-us gpu-ffn-us emmu-pressure)`.
-;; Resumes with `(values ok? code report-hash)` packed as report hash (`qos_tier` or `error`).
-(def (make-tdp-paced-qos-effect-handler
-       policy: (pol DesktopEfficiencyTdpPolicy.)
-       clamp-under-pressure?: (clamp? #t)
-       pressure-src: (p-src #f))
-  (cons +emmu-effect-select-tdp-qos+
-        (lambda (payload ek)
-          (let* ((cus   (list-ref payload 0))
-                 (gus   (list-ref payload 1))
-                 (ep    (cond
-                         ((>= (length payload) 3) (list-ref payload 2))
-                         ((procedure? p-src)      (p-src))
-                         ((integer? p-src)        p-src)
-                         (else (hash-get (sample-live-host-os-vm-pressure) "emmu_pressure")))))
-            (let-values (((ok? code rep)
-                          (select-policy-wave-tdp-qos-tier
-                            cus gus policy: pol emmu-pressure: ep
-                            clamp-under-pressure?: clamp?)))
-              (hash-put! rep "ok" ok?)
-              (hash-put! rep "status" code)
-              (resume-effect-k! ek rep))))))
-
-(def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
-  (cons +emmu-effect-select-kv-tier+
-        (lambda (_payload ek)
-          (resume-effect-k! ek (list backend extra-delta-ids)))))
 
 (def (%count-hot-interior (btier : :u8vector) (nkv : :fixnum) (nb : :fixnum)
                           (nsink : :fixnum) (nloc : :fixnum))
