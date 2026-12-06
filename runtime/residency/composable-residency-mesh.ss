@@ -25,9 +25,13 @@
         +residency-max-open-strata+
         +stratum-native-zero-copy+
         +stratum-compact-q2+
+        +stratum-native-iq4-xs+
+        +stratum-native-q4-k+
         StratumSpecProto.
         NativeZeroCopyStratum.
         CompactQ2Stratum.
+        Iq4xsZeroCopyStratum.
+        Q4kZeroCopyStratum.
         ComposedStrataMesh.
         ResidencyBoundaryContract.
         ActuatorPortProto.
@@ -50,6 +54,8 @@
 (def +residency-max-open-strata+  16)
 (def +stratum-native-zero-copy+   0)
 (def +stratum-compact-q2+         1)
+(def +stratum-native-iq4-xs+      2)
+(def +stratum-native-q4-k+        3)
 
 ;;; =========================================================================
 ;;; 1. Open Composable Strata Prototypes (`N >= 1`, Zero Closed Cardinality)
@@ -90,6 +96,25 @@
       ;; Formal invariant (Lean 4 Thm 2): pinned hot slots are NEVER downgraded!
       (and (not is-pinned-hot?)
            (>= hit-ratio-bps min-hit-ratio-bps))))
+
+;; Native 256-weight super-block zero-copy strata (`REQ-EMMU-32`):
+(.def (Iq4xsZeroCopyStratum. @ StratumSpecProto.)
+  name: 'native-iq4-xs-zero-copy
+  stratum-id: +stratum-native-iq4-xs+
+  gpu-dtype-code: 2 ;; Native GGML IQ4_XS (136 B / 256 weights = 4.25 bpw)
+  bits-per-weight-x100: 425
+  zero-copy-direct?: #t
+  min-hit-ratio-bps: 1000
+  c4-evict-priority: 15)
+
+(.def (Q4kZeroCopyStratum. @ StratumSpecProto.)
+  name: 'native-q4-k-zero-copy
+  stratum-id: +stratum-native-q4-k+
+  gpu-dtype-code: 3 ;; Native GGML Q4_K (144 B / 256 weights = 4.50 bpw)
+  bits-per-weight-x100: 450
+  zero-copy-direct?: #t
+  min-hit-ratio-bps: 1000
+  c4-evict-priority: 15)
 
 (def ComposedStrataMesh.
   (.o (:: @ [])

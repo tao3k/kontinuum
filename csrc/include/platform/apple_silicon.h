@@ -30,6 +30,8 @@
  * & `profiles/platforms/macos-apple-silicon.ss`), keeping core VPT headers 100%
  * platform-neutral for CUDA / ROCm / Ascend / Vulkan / CPU backends. */
 #define KONT_APPLE_AMX_TILE_M                  8u
+#define KONT_APPLE_AMX_M_STRIPS_MAX            4u
+#define KONT_APPLE_AMX_WAVE_GROUP_MAX          (KONT_APPLE_AMX_TILE_M * KONT_APPLE_AMX_M_STRIPS_MAX)
 #define KONT_APPLE_AMX_TILE_N_PER_SG           8u
 #define KONT_APPLE_AMX_TILE_K                  32u
 #define KONT_APPLE_AMX_MAX_SG_PER_TG           4u

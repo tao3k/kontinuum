@@ -86,6 +86,34 @@ int kont_metal_vpt_moe_dispatch_mixed_amx(kont_metal_vpt_moe_ctx_t *ctx,
                                           uint64_t gpu_dispatch_epoch,
                                           double *out_gpu_ms);
 
+/* Zero-sync single-command-buffer multi-layer pipelined Apple Silicon Metal 3
+ * AMX VPT MoE dispatch (`REQ-EMMU-32..33`):
+ *   - Encodes `layer_count` consecutive layers (`[layer_start, layer_start + layer_count)`)
+ *     into ONE single Metal command buffer with ONE demand-driven union `useResources:`
+ *     residency mask and ZERO inter-layer CPU-GPU synchronization barriers.
+ *   - Supports heterogeneous per-tensor strata (`gate`, `up`, `down` in independent
+ *     windowed `MTLBuffer`s) and all open on-chip dtypes (`Q4_0`, `Q2_0_EMMU`,
+ *     `IQ4_XS`, `Q4_K`).
+ *   - `buf_ids_all_layers`: `[layer_count * B * K]` uint32 expert IDs
+ *   - `buf_wts_all_layers`: `[layer_count * B * K]` FP32 router weights
+ *   - Ping-pongs activations between `buf_x_ping` and `buf_y_pong`. */
+int kont_metal_vpt_moe_dispatch_multilayer_amx(kont_metal_vpt_moe_ctx_t *ctx,
+                                               void *mtl_command_queue_opaque,
+                                               uint32_t layer_start,
+                                               uint32_t layer_count,
+                                               uint32_t batch_tokens,
+                                               uint32_t top_k,
+                                               uint32_t hidden_dim,
+                                               uint32_t ffn_dim,
+                                               uint32_t act_kind,
+                                               void *buf_x_ping_opaque,
+                                               void *buf_y_pong_opaque,
+                                               void *buf_ids_all_layers_opaque,
+                                               void *buf_wts_all_layers_opaque,
+                                               void *buf_mid_opaque,
+                                               uint64_t gpu_dispatch_epoch,
+                                               double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

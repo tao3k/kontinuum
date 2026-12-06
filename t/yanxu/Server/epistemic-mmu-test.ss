@@ -758,6 +758,9 @@
             "csrc/backends/metal/metal_vpt_q4_moe.m"))
         (check (mesh-stratum-gpu-dtype m4 +stratum-native-zero-copy+) => 0)
         (check (mesh-stratum-gpu-dtype m4 +stratum-compact-q2+) => 1)
+        (let ((m6 (mesh-register-stratum (mesh-register-stratum ComposedStrataMesh. Iq4xsZeroCopyStratum.) Q4kZeroCopyStratum.)))
+          (check (mesh-stratum-gpu-dtype m6 +stratum-native-iq4-xs+) => 2)
+          (check (mesh-stratum-gpu-dtype m6 +stratum-native-q4-k+) => 3))
         ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages
         (let* ((called 0)
                (staged-vpt 0)

@@ -21,16 +21,21 @@
 extern "C" {
 #endif
 
-#define KONT_GPU_VPT_PTE_VALID_BIT   (1u << 24)
-#define KONT_GPU_VPT_MAX_STRATA      64u
-#define KONT_GPU_VPT_MIN_BANKS       2u
-#define KONT_GPU_VPT_MAX_BANKS       4u
+#define KONT_GPU_VPT_PTE_VALID_BIT        (1u << 24)
+#define KONT_GPU_VPT_PER_TENSOR_STRATA_BIT (1u << 25)
+#define KONT_GPU_VPT_MAX_STRATA           64u
+#define KONT_GPU_VPT_MIN_BANKS            2u
+#define KONT_GPU_VPT_MAX_BANKS            4u
 
-/* Open per-tensor on-chip GPU quantization dtype codes (`REQ-EMMU-30`):
- *   0 = Q4_0      (18 B / 32 weights: 2B fp16 scale + 16B nibbles)
- *   1 = Q2_0_EMMU (10 B / 32 weights: 2B fp16 abs_max + 8B Lloyd-Max 2-bit) */
-#define KONT_GPU_VPT_DTYPE_Q4_0      0u
-#define KONT_GPU_VPT_DTYPE_Q2_EMMU   1u
+/* Open per-tensor on-chip GPU quantization dtype codes (`REQ-EMMU-30`, `REQ-EMMU-32`):
+ *   0 = Q4_0      ( 18 B /  32 weights: 2B fp16 scale + 16B nibbles)
+ *   1 = Q2_0_EMMU ( 10 B /  32 weights: 2B fp16 L2-opt scale + 8B 2-bit symbols)
+ *   2 = IQ4_XS    (136 B / 256 weights: GGML non-linear 4-bit super-block)
+ *   3 = Q4_K      (144 B / 256 weights: GGML K-quant 4-bit super-block) */
+#define KONT_GPU_VPT_DTYPE_Q4_0           0u
+#define KONT_GPU_VPT_DTYPE_Q2_EMMU        1u
+#define KONT_GPU_VPT_DTYPE_IQ4_XS         2u
+#define KONT_GPU_VPT_DTYPE_Q4_K           3u
 #define KONT_GPU_VPT_PACK_DTYPES(g, u, d) \
     (((uint32_t)(g) & 0xFFu) | (((uint32_t)(u) & 0xFFu) << 8) | (((uint32_t)(d) & 0xFFu) << 16))
 #define KONT_GPU_VPT_GATE_DTYPE(flags) ((uint32_t)(flags) & 0xFFu)
@@ -46,10 +51,12 @@ typedef struct __attribute__((aligned(64))) {
     uint32_t gate_bytes;
     uint32_t up_bytes;
     uint32_t down_bytes;
-    uint32_t stratum_id;
+    uint32_t stratum_id;       /* gate stratum (and default for up/down unless PER_TENSOR_STRATA_BIT) */
     uint32_t dtype_flags;
     uint32_t generation;
-    uint32_t _pad[4];
+    uint32_t up_stratum_id;    /* independent up stratum when PER_TENSOR_STRATA_BIT set */
+    uint32_t down_stratum_id;  /* independent down stratum when PER_TENSOR_STRATA_BIT set */
+    uint32_t _pad[2];
 } kont_gpu_expert_pte_t;
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
@@ -104,19 +111,41 @@ static inline int kont_gpu_vpt_span_contains(uint64_t base_va,
     return (slice_end <= stratum_end) ? 1 : 0;
 }
 
+/* Resolve independent `(gate, up, down)` stratum IDs for a PTE (backward-compatible
+ * with single-stratum PTEs when `KONT_GPU_VPT_PER_TENSOR_STRATA_BIT` is unset). */
+static inline void kont_gpu_vpt_pte_strata(const kont_gpu_expert_pte_t *pte,
+                                           uint32_t *out_g,
+                                           uint32_t *out_u,
+                                           uint32_t *out_d) {
+    uint32_t g = pte->stratum_id;
+    if ((pte->dtype_flags & KONT_GPU_VPT_PER_TENSOR_STRATA_BIT) != 0u) {
+        *out_g = g;
+        *out_u = pte->up_stratum_id;
+        *out_d = pte->down_stratum_id;
+    } else {
+        *out_g = g;
+        *out_u = g;
+        *out_d = g;
+    }
+}
+
 /* Verify all three tensors `(gate, up, down)` of a candidate PTE reside inside
- * the referenced active stratum. */
+ * their respective active open strata. */
 static inline int kont_gpu_vpt_pte_valid(const kont_gpu_expert_pte_t *pte,
                                          const kont_gpu_stratum_desc_t *strata,
                                          uint32_t cap_strata) {
     if (!pte || !strata || cap_strata == 0u) return 0;
-    if (pte->stratum_id >= cap_strata) return 0;
-    const kont_gpu_stratum_desc_t *s = &strata[pte->stratum_id];
-    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+    uint32_t g_sid = 0u, u_sid = 0u, d_sid = 0u;
+    kont_gpu_vpt_pte_strata(pte, &g_sid, &u_sid, &d_sid);
+    if (g_sid >= cap_strata || u_sid >= cap_strata || d_sid >= cap_strata) return 0;
+    const kont_gpu_stratum_desc_t *sg = &strata[g_sid];
+    const kont_gpu_stratum_desc_t *su = &strata[u_sid];
+    const kont_gpu_stratum_desc_t *sd = &strata[d_sid];
+    if (!kont_gpu_vpt_span_contains(sg->base_gpu_va, sg->byte_len, sg->active,
                                     pte->gate_gpu_va, pte->gate_bytes)) return 0;
-    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+    if (!kont_gpu_vpt_span_contains(su->base_gpu_va, su->byte_len, su->active,
                                     pte->up_gpu_va, pte->up_bytes)) return 0;
-    if (!kont_gpu_vpt_span_contains(s->base_gpu_va, s->byte_len, s->active,
+    if (!kont_gpu_vpt_span_contains(sd->base_gpu_va, sd->byte_len, sd->active,
                                     pte->down_gpu_va, pte->down_bytes)) return 0;
     return 1;
 }
@@ -154,10 +183,19 @@ static inline int kont_gpu_vpt_index(uint32_t layer,
     return 1;
 }
 
-/* Open per-dtype block byte length (32 weights per block); 0 => unsupported/rejected. */
+/* Open per-dtype weights-per-block (`32` for Q4_0/Q2_0_EMMU, `256` for IQ4_XS/Q4_K). */
+static inline uint32_t kont_gpu_vpt_dtype_group_weights(uint32_t dtype_code) {
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0 || dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU) return 32u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_IQ4_XS || dtype_code == KONT_GPU_VPT_DTYPE_Q4_K) return 256u;
+    return 0u;
+}
+
+/* Open per-dtype block byte length; 0 => unsupported/rejected. */
 static inline uint32_t kont_gpu_vpt_dtype_block_bytes(uint32_t dtype_code) {
-    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0) return 18u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_0)    return 18u;
     if (dtype_code == KONT_GPU_VPT_DTYPE_Q2_EMMU) return 10u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_IQ4_XS)  return 136u;
+    if (dtype_code == KONT_GPU_VPT_DTYPE_Q4_K)    return 144u;
     return 0u;
 }
 
@@ -166,11 +204,16 @@ static inline int kont_gpu_vpt_dtype_tensor_bytes(uint32_t rows,
                                                   uint32_t cols,
                                                   uint32_t dtype_code,
                                                   uint64_t *out_bytes) {
-    if (!out_bytes || rows == 0u || cols == 0u || (cols & 31u) != 0u) return 0;
+    if (!out_bytes || rows == 0u || cols == 0u) return 0;
+    uint32_t grp = kont_gpu_vpt_dtype_group_weights(dtype_code);
     uint32_t blk = kont_gpu_vpt_dtype_block_bytes(dtype_code);
-    if (blk == 0u) return 0;
-    uint64_t n_blocks = (uint64_t)rows * (uint64_t)(cols >> 5);
-    uint64_t max_blocks = (blk == 18u) ? (UINT64_MAX / 18ULL) : (UINT64_MAX / 10ULL);
+    if (grp == 0u || blk == 0u || (cols & (grp - 1u)) != 0u) return 0;
+    uint32_t shift = (grp == 256u) ? 8u : 5u;
+    uint64_t n_blocks = (uint64_t)rows * (uint64_t)(cols >> shift);
+    uint64_t max_blocks = (blk == 144u) ? (UINT64_MAX / 144ULL)
+                        : (blk == 136u) ? (UINT64_MAX / 136ULL)
+                        : (blk == 18u)  ? (UINT64_MAX / 18ULL)
+                                        : (UINT64_MAX / 10ULL);
     if (n_blocks > max_blocks) return 0;
     *out_bytes = n_blocks * (uint64_t)blk;
     return 1;

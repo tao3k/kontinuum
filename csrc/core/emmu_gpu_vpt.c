@@ -54,6 +54,19 @@ static void vpt_prefault_pages(void *base, size_t bytes, uint64_t os_page_bytes)
     }
 }
 
+static void vpt_add_pte_refs(kont_emmu_gpu_vpt_t *v, const kont_gpu_expert_pte_t *p, int delta) {
+    if ((p->dtype_flags & KONT_GPU_VPT_PTE_VALID_BIT) == 0u) return;
+    uint32_t gs = 0u, us = 0u, ds = 0u;
+    kont_gpu_vpt_pte_strata(p, &gs, &us, &ds);
+    uint32_t sids[3] = { gs, us, ds };
+    for (uint32_t k = 0u; k < 3u; ++k) {
+        if (sids[k] < v->cap_strata) {
+            if (delta > 0) v->strata[sids[k]].refcount += 1u;
+            else if (v->strata[sids[k]].refcount > 0u) v->strata[sids[k]].refcount -= 1u;
+        }
+    }
+}
+
 static void vpt_recompute_stratum_refs(kont_emmu_gpu_vpt_t *v) {
     for (uint32_t s = 0u; s < v->cap_strata; ++s) {
         v->strata[s].refcount = 0u;
@@ -61,10 +74,7 @@ static void vpt_recompute_stratum_refs(kont_emmu_gpu_vpt_t *v) {
     for (uint32_t b = 0u; b < v->bank_count; ++b) {
         const kont_gpu_expert_pte_t *ptes = v->banks[b];
         for (uint32_t i = 0u; i < v->total_ptes; ++i) {
-            if ((ptes[i].dtype_flags & KONT_GPU_VPT_PTE_VALID_BIT) != 0u &&
-                ptes[i].stratum_id < v->cap_strata) {
-                v->strata[ptes[i].stratum_id].refcount += 1u;
-            }
+            vpt_add_pte_refs(v, &ptes[i], +1);
         }
     }
 }
@@ -217,17 +227,13 @@ int kont_emmu_gpu_vpt_stage_pte(kont_emmu_gpu_vpt_t *vpt,
     }
 
     kont_gpu_expert_pte_t *dst = &vpt->banks[vpt->staging_bank][idx];
-    if ((dst->dtype_flags & KONT_GPU_VPT_PTE_VALID_BIT) != 0u &&
-        dst->stratum_id < vpt->cap_strata &&
-        vpt->strata[dst->stratum_id].refcount > 0u) {
-        vpt->strata[dst->stratum_id].refcount -= 1u;
-    }
+    vpt_add_pte_refs(vpt, dst, -1);
 
     kont_gpu_expert_pte_t clean = *pte;
     clean.dtype_flags |= KONT_GPU_VPT_PTE_VALID_BIT;
     clean.generation = dst->generation + 1u;
     *dst = clean;
-    vpt->strata[clean.stratum_id].refcount += 1u;
+    vpt_add_pte_refs(vpt, dst, +1);
 
     atomic_fetch_add_explicit(&vpt->total_pte_updates, 1ULL, memory_order_relaxed);
     return 0;

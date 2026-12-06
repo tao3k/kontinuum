@@ -242,9 +242,11 @@
 ;; Direct On-Chip Mixed-Precision (Q4_0 + Q2_0_EMMU) Kernel Profile (`REQ-EMMU-30..31`).
 (def +macos-apple-silicon-vpt-amx-specs+
   (make-staged-specs
-    '((vpt-amx-gate-up-mixed-8x32  hidden 32 32 8 #t #t)
-      (vpt-amx-down-mixed-8x32     hidden 32 32 8 #t #t)
-      (vpt-canonical-reduce        hidden  4  4 8 #t #t))))
+    '((vpt-amx-gate-up-mixed-8x32   hidden 32 32  8 #t #t)
+      (vpt-amx-down-mixed-8x32      hidden 32 32  8 #t #t)
+      (vpt-amx-gate-up-mixed-32x32  hidden 32 32 32 #t #t)
+      (vpt-amx-down-mixed-32x32     hidden 32 32 32 #t #t)
+      (vpt-canonical-reduce         hidden  4  4  8 #t #t))))
 
 (def +kernel-profile-apple8-vpt-amx+
   (overlay-kernel-profile
