@@ -453,6 +453,65 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-33'> UnifiedDesktopControlPlaneCliSoundness {
+        doc /* The Server.delimited-control CLI (declared via defbuild-script exe slot) MUST execute interactive/scripted /fork, /park, /hibernate, /resume, and /quit commands cleanly (commandsExecuted >= 5, forkCmdOk == 1, parkCmdOk == 1, hibernateCmdOk == 1, resumeCmdOk == 1, workerExitZero == 1) while strictly maintaining maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def DesktopCliSessionContract {
+        attribute commandsExecuted : Integer;
+        attribute forkCmdOk : Integer;
+        attribute parkCmdOk : Integer;
+        attribute hibernateCmdOk : Integer;
+        attribute resumeCmdOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute workerExitZero : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def DesktopCliSessionAdmitted {
+        in c : DesktopCliSessionContract;
+        return ok : Boolean =
+            c.commandsExecuted >= 5 and c.commandsExecuted <= 256 and
+            c.forkCmdOk == 1 and c.parkCmdOk == 1 and
+            c.hibernateCmdOk == 1 and c.resumeCmdOk == 1 and
+            c.maxActiveBigModels <= 1 and c.coordGpuMb == 0 and
+            c.workerExitZero == 1 and c.totalNanInf == 0;
+    }
+
+    part admittedCliFullLifecycle : DesktopCliSessionContract {
+        attribute :>> commandsExecuted = 7; attribute :>> forkCmdOk = 1; attribute :>> parkCmdOk = 1;
+        attribute :>> hibernateCmdOk = 1; attribute :>> resumeCmdOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedCliLongSession : DesktopCliSessionContract {
+        attribute :>> commandsExecuted = 24; attribute :>> forkCmdOk = 1; attribute :>> parkCmdOk = 1;
+        attribute :>> hibernateCmdOk = 1; attribute :>> resumeCmdOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliSkipForkOrPark : DesktopCliSessionContract {
+        attribute :>> commandsExecuted = 7; attribute :>> forkCmdOk = 0; // MUTANT_IDWR_CLI_SKIP_FORK_OR_PARK
+        attribute :>> parkCmdOk = 1; attribute :>> hibernateCmdOk = 1; attribute :>> resumeCmdOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0;
+        attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliSkipHibernateResume : DesktopCliSessionContract {
+        attribute :>> commandsExecuted = 7; attribute :>> forkCmdOk = 1; attribute :>> parkCmdOk = 1;
+        attribute :>> hibernateCmdOk = 1; attribute :>> resumeCmdOk = 0; // MUTANT_IDWR_CLI_SKIP_HIBERNATE_RESUME
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0;
+        attribute :>> workerExitZero = 1; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedCliOrphanWorker : DesktopCliSessionContract {
+        attribute :>> commandsExecuted = 7; attribute :>> forkCmdOk = 1; attribute :>> parkCmdOk = 1;
+        attribute :>> hibernateCmdOk = 1; attribute :>> resumeCmdOk = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> workerExitZero = 0; // MUTANT_IDWR_CLI_ALLOW_ORPHAN_WORKER
+        attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -484,6 +543,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             PortableContinuationCkptAdmitted(admittedGemmaHibernateReplay24) and
             not PortableContinuationCkptAdmitted(rejectedCkptAcceptTampered) and
             not PortableContinuationCkptAdmitted(rejectedCkptSkipZeroRamHibernate) and
-            not PortableContinuationCkptAdmitted(rejectedCkptBrokenConservation);
+            not PortableContinuationCkptAdmitted(rejectedCkptBrokenConservation) and
+            DesktopCliSessionAdmitted(admittedCliFullLifecycle) and
+            DesktopCliSessionAdmitted(admittedCliLongSession) and
+            not DesktopCliSessionAdmitted(rejectedCliSkipForkOrPark) and
+            not DesktopCliSessionAdmitted(rejectedCliSkipHibernateResume) and
+            not DesktopCliSessionAdmitted(rejectedCliOrphanWorker);
     }
 }

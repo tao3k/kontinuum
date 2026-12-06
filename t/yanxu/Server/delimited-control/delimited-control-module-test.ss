@@ -22,4 +22,5 @@
       (check (.@ (.@ dc crash-recovery) requirement-id) => "REQ-IDWR-31")
       (check (.@ (.@ dc entropy-prune) requirement-id) => "REQ-IDWR-31")
       (check (.@ (.@ dc continuation-checkpoint) requirement-id) => "REQ-IDWR-32")
-      (check (equal? (.get dc __std-make-spec) (.@ dc library-roots)) => #t))))
+      (check (not (not (member '(exe: "cli" bin: "kontinuum")
+                               (.get dc __std-make-spec)))) => #t))))

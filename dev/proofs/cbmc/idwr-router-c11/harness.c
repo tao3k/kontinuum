@@ -760,5 +760,20 @@ int main(void) {
         assert(kont_idwr_portable_continuation_ckpt_admitted(1u, 1u, 1u, 0u, 1u, 1u, 32u, 16u, 12u, 1u, 0u, 0u) == 0);
     }
 
+    /* 33. REQ-IDWR-33: Unified Server.delimited-control Desktop CLI Lifecycle */
+    {
+        uint32_t u_ce = nondet_u32(), u_fk = nondet_u32(), u_pk = nondet_u32();
+        uint32_t u_hb = nondet_u32(), u_rs = nondet_u32(), u_ab = nondet_u32();
+        uint32_t u_cg = nondet_u32(), u_ez = nondet_u32(), u_nf = nondet_u32();
+        if (kont_idwr_desktop_cli_session_admitted(u_ce, u_fk, u_pk, u_hb, u_rs, u_ab, u_cg, u_ez, u_nf)) {
+            assert(u_ce >= 5u && u_ce <= 256u && u_fk == 1u && u_pk == 1u);
+            assert(u_hb == 1u && u_rs == 1u && u_ab <= 1u && u_cg == 0u && u_ez == 1u && u_nf == 0u);
+        }
+        assert(kont_idwr_desktop_cli_session_admitted(7u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 0u) == 1);
+        assert(kont_idwr_desktop_cli_session_admitted(7u, 0u, 1u, 1u, 1u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_desktop_cli_session_admitted(7u, 1u, 1u, 1u, 0u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_desktop_cli_session_admitted(7u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u) == 0);
+    }
+
     return 0;
 }

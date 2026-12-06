@@ -23,10 +23,11 @@
     commit-barrier-enforcement
     worker-sigkill-crash-recovery
     entropy-gated-branch-pruning
-    portable-continuation-checkpoint))
+    portable-continuation-checkpoint
+    desktop-interactive-cli))
 
 (def library-roots
   '("control-plane" "resilient-search" "checkpoint"))
 
 (def formal-requirements
-  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32"))
+  '("REQ-IDWR-30" "REQ-IDWR-31" "REQ-IDWR-32" "REQ-IDWR-33"))

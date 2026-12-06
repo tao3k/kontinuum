@@ -583,6 +583,36 @@ static inline int32_t kont_idwr_portable_continuation_ckpt_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_desktop_cli_session_admitted(
+    uint32_t commands_executed,
+    uint32_t fork_cmd_ok,
+    uint32_t park_cmd_ok,
+    uint32_t hibernate_cmd_ok,
+    uint32_t resume_cmd_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t worker_exit_zero,
+    uint32_t total_nan_inf) {
+    if (commands_executed < 5u || commands_executed > 256u) return 0;
+#ifdef MUTANT_IDWR_CLI_SKIP_FORK_OR_PARK
+    (void)fork_cmd_ok; (void)park_cmd_ok;
+#else
+    if (fork_cmd_ok != 1u || park_cmd_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CLI_SKIP_HIBERNATE_RESUME
+    (void)hibernate_cmd_ok; (void)resume_cmd_ok;
+#else
+    if (hibernate_cmd_ok != 1u || resume_cmd_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CLI_ALLOW_ORPHAN_WORKER
+    (void)worker_exit_zero;
+#else
+    if (worker_exit_zero != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
