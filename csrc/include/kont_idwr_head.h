@@ -106,10 +106,50 @@ int32_t                    kont_metal_openjev_head_eval(kont_metal_openjev_head_
  * directly from a `KONT_SLICE_EXIT_SAVE_X` batch execution (0 lm_head GEMM overhead). */
 struct kont_model;
 struct kont_batch_ctx;
+struct kont_engine;
+struct kont_arena;
 int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
                                         const struct kont_batch_ctx *bc,
                                         uint32_t row_idx,
                                         float *out_h);
+
+/* Phase 8: Unified Zero-Clone SpecTree + Adaptive Zero-Recompute Split-Depth
+ * (`L=0..16 -> L=16..32`) Single-Backbone OpenJev-4B Decision Wave Engine. */
+#define KONT_IDWR_WAVE_UNIFIED_1WAVE_TREE   1u /* Prefix + K options in ONE SpecTree (<= 64 nodes, 1x weights, 0 clones) */
+#define KONT_IDWR_WAVE_SHARED_PREFIX_TREE   2u /* Long prefix prefill + K options in ONE zero-clone SpecTree (<= 64 opts) */
+#define KONT_IDWR_WAVE_LARGE_OPT_BATCH      3u /* Arbitrary-length options over Q8_0 decoupled SSM pool */
+
+typedef struct {
+    uint32_t path_kind;        /* KONT_IDWR_WAVE_* */
+    uint32_t layers_ran;       /* 16 (early exit) or 32 (full / lossless continuation) */
+    uint32_t early_exited;     /* 1 if stopped at early_exit_layer with 0 wasted recompute */
+    uint32_t escalated_clean;  /* 1 if resumed losslessly at [early_exit_layer..n_layers) */
+    uint32_t ssm_clones_saved; /* Number of SSM slot clones avoided via zero-clone SpecTree */
+    uint32_t lcop_tokens_saved;/* Option tokens eliminated by automatic LCOP trie factorization */
+    uint64_t ssm_bytes_saved;  /* Bytes of SSM memcpy avoided */
+    double   backbone_us;      /* Total backbone wall-clock microseconds */
+    double   head_gpu_us;      /* Metal FP16 decision_head hardware GPU microseconds */
+    double   total_us;         /* End-to-end decision wave microseconds */
+} kont_idwr_wave_stats_t;
+
+int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
+                                    const struct kont_model *model,
+                                    struct kont_arena *arena,
+                                    struct kont_batch_ctx *bc,
+                                    kont_metal_openjev_head_t *mhead,
+                                    const kont_openjev_head_t *cpu_head,
+                                    const int32_t *prefix_tokens,
+                                    uint32_t n_prefix,
+                                    const int32_t *opt_tokens_flat,
+                                    const uint32_t *opt_lens,
+                                    uint32_t num_options,
+                                    uint32_t early_exit_layer,
+                                    uint32_t tau_ee_milli,
+                                    uint32_t tau_margin_milli,
+                                    float temperature,
+                                    int32_t deterministic_gemm,
+                                    kont_idwr_result_t *out_res,
+                                    kont_idwr_wave_stats_t *out_stats);
 
 #ifdef __cplusplus
 }

@@ -38,7 +38,7 @@
       tau-up-milli:          750
       tau-down-milli:        550
       max-brier-delta-milli:   15
-      early-exit-layer:        16
+      early-exit-layer:        20
       early-exit-tau-milli:    880
       early-exit-margin-milli: 250
       prefetch-risk-tau-milli: 600
@@ -76,7 +76,7 @@
       max-options:           20
       option-persist-kv?:    #f
       writeback-bytes:       96
-      early-exit-layer:      16))
+      early-exit-layer:      20))
 
 ;; Optional low-bit `Q2T` profile — admitted ONLY when Brier delta <= 0.015 (REQ-IDWR-5).
 (def OpenJev4bQ2tDecisionProfile.
