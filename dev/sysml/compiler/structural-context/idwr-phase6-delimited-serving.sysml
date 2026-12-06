@@ -267,6 +267,71 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 256; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-41'> NamedSessionTimelineRewindSoundness {
+        doc /* Named multi-turn session timeline store powered by FNV-1a-sealed Continuation Cuts MUST track >= 2 isolated named sessions, verify the target historical turn's FNV-1a seal fail-closed before rewinding, restore the exact cursor token ID (zero cursor drift), branch forward cleanly onto a counterfactual specialist model (e.g., Gemma-4-26B -> rewind -> Qwen4-35B 40L + Cold PLE), and enforce maxActiveBigModels <= 1, coordGpuMb == 0, and zero NaN/Inf. */
+    }
+
+    part def SessionTimelineRewindContract {
+        attribute sessionsTracked : Integer;
+        attribute turnsBeforeRewind : Integer;
+        attribute rewindTargetTurn : Integer;
+        attribute sealVerified : Integer;
+        attribute cursorExactMatch : Integer;
+        attribute crossModelBranchOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def SessionTimelineRewindAdmitted {
+        in c : SessionTimelineRewindContract;
+        return ok : Boolean =
+            c.sessionsTracked >= 2 and c.sessionsTracked <= 256 and
+            c.turnsBeforeRewind >= 2 and
+            c.rewindTargetTurn >= 1 and c.rewindTargetTurn < c.turnsBeforeRewind and
+            c.sealVerified == 1 and
+            c.cursorExactMatch == 1 and
+            c.crossModelBranchOk == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedDualSessionGemmaToQwenRewind : SessionTimelineRewindContract {
+        attribute :>> sessionsTracked = 2; attribute :>> turnsBeforeRewind = 2;
+        attribute :>> rewindTargetTurn = 1; attribute :>> sealVerified = 1;
+        attribute :>> cursorExactMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedTriSessionDeepRewind : SessionTimelineRewindContract {
+        attribute :>> sessionsTracked = 3; attribute :>> turnsBeforeRewind = 4;
+        attribute :>> rewindTargetTurn = 2; attribute :>> sealVerified = 1;
+        attribute :>> cursorExactMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRewindSkipSeal : SessionTimelineRewindContract {
+        attribute :>> sessionsTracked = 2; attribute :>> turnsBeforeRewind = 2;
+        attribute :>> rewindTargetTurn = 1; attribute :>> sealVerified = 0;
+        attribute :>> cursorExactMatch = 1; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRewindCursorDrift : SessionTimelineRewindContract {
+        attribute :>> sessionsTracked = 2; attribute :>> turnsBeforeRewind = 2;
+        attribute :>> rewindTargetTurn = 1; attribute :>> sealVerified = 1;
+        attribute :>> cursorExactMatch = 0; attribute :>> crossModelBranchOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedRewindNoBranchFork : SessionTimelineRewindContract {
+        attribute :>> sessionsTracked = 2; attribute :>> turnsBeforeRewind = 2;
+        attribute :>> rewindTargetTurn = 1; attribute :>> sealVerified = 1;
+        attribute :>> cursorExactMatch = 1; attribute :>> crossModelBranchOk = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -288,6 +353,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             HttpChatResilienceTelemetryAdmitted(c = admittedChatSigkillHealGemma) and
             not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealDropSigkill) and
             not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealSkipTelemetry) and
-            not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealLeakGpu);
+            not HttpChatResilienceTelemetryAdmitted(c = rejectedChatHealLeakGpu) and
+            SessionTimelineRewindAdmitted(c = admittedDualSessionGemmaToQwenRewind) and
+            SessionTimelineRewindAdmitted(c = admittedTriSessionDeepRewind) and
+            not SessionTimelineRewindAdmitted(c = rejectedRewindSkipSeal) and
+            not SessionTimelineRewindAdmitted(c = rejectedRewindCursorDrift) and
+            not SessionTimelineRewindAdmitted(c = rejectedRewindNoBranchFork);
     }
 }

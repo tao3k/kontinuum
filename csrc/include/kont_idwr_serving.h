@@ -74,6 +74,37 @@ static inline int32_t kont_idwr_http_chat_resilience_telemetry_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_session_timeline_rewind_admitted(
+    uint32_t sessions_tracked,
+    uint32_t turns_before_rewind,
+    uint32_t rewind_target_turn,
+    uint32_t seal_verified,
+    uint32_t cursor_exact_match,
+    uint32_t cross_model_branch_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (sessions_tracked < 2u || sessions_tracked > 256u) return 0;
+    if (turns_before_rewind < 2u || rewind_target_turn < 1u || rewind_target_turn >= turns_before_rewind) return 0;
+#ifdef MUTANT_IDWR_REWIND_SKIP_SEAL
+    (void)seal_verified;
+#else
+    if (seal_verified != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_REWIND_CURSOR_DRIFT
+    (void)cursor_exact_match;
+#else
+    if (cursor_exact_match != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_REWIND_NO_BRANCH_FORK
+    (void)cross_model_branch_ok;
+#else
+    if (cross_model_branch_ok != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

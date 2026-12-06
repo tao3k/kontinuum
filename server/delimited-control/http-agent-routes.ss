@@ -22,14 +22,19 @@
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
-        :tao3k/kontinuum/server/delimited-control/streaming)
+        :tao3k/kontinuum/server/delimited-control/streaming
+        :tao3k/kontinuum/server/delimited-control/session-timeline)
 
 (export
   http-json-escape
   http-str-contains?
   http-extract-json-int
+  http-extract-json-string
   http-send-json!
   handle-http-telemetry!
+  handle-http-session-turn!
+  handle-http-session-rewind!
+  handle-http-session-list!
   handle-http-fork!
   handle-http-hibernate!
   handle-http-resume!
@@ -79,6 +84,32 @@
                   (if (> k j) v default-val)))))
           (lp (+ i 1)))))))
 
+(def (http-extract-json-string body key default-val)
+  (let* ((pat (string-append "\"" key "\""))
+         (bn (string-length body))
+         (pn (string-length pat)))
+    (let lp ((i 0))
+      (if (> (+ i pn) bn)
+        default-val
+        (if (string=? (substring body i (+ i pn)) pat)
+          (let find-colon ((j (+ i pn)))
+            (cond
+             ((>= j bn) default-val)
+             ((char=? (string-ref body j) #\:)
+              (let find-q ((q (+ j 1)))
+                (cond
+                 ((>= q bn) default-val)
+                 ((char=? (string-ref body q) #\")
+                  (let scan ((k (+ q 1)))
+                    (cond
+                     ((>= k bn) default-val)
+                     ((char=? (string-ref body k) #\")
+                      (substring body (+ q 1) k))
+                     (else (scan (+ k 1))))))
+                 (else (find-q (+ q 1))))))
+             (else (find-colon (+ j 1)))))
+          (lp (+ i 1)))))))
+
 (def (http-send-json! conn status-str body)
   (display (string-append "HTTP/1.1 " status-str "\r\n"
                           "Content-Type: application/json\r\n"
@@ -111,7 +142,68 @@
         "\"tool_park_reclaimed_mb\":" (number->string (unbox (.@ plane tool-park-reclaim-box))) ","
         "\"search_branches_pruned\":" (number->string (unbox (.@ eng branches-pruned-box))) ","
         "\"search_tokens_saved\":" (number->string (unbox (.@ eng tokens-saved-box))) ","
+        "\"named_sessions\":" (number->string (timeline-session-count (.@ gw timeline-store))) ","
         "\"total_nan_inf\":" (number->string (unbox (.@ plane total-nan-box))) "}"))))
+
+(def (handle-http-session-turn! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (sid      (http-extract-json-string body "session_id" "default"))
+             (is-gemma (http-str-contains? body "gemma"))
+             (slot     (if is-gemma 1 2))
+             (model-id (if is-gemma "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+             (max-toks (max 2 (min 32 (http-extract-json-int body "max_tokens" 6))))
+             (res      (timeline-step! store plane sid slot model-id body max-toks)))
+        (http-send-json! conn "200 OK"
+          (string-append
+            "{\"session_id\":\"" (http-json-escape sid) "\","
+            "\"turn_idx\":" (number->string (cdr (assq 'turn-idx res))) ","
+            "\"model\":\"" model-id "\","
+            "\"cursor_tok\":" (number->string (cdr (assq 'cursor-tok res))) ","
+            "\"tokens\":" (number->string (cdr (assq 'tokens res))) ","
+            "\"ple_lookups\":" (number->string (cdr (assq 'ple-lookups res))) ","
+            "\"seal\":" (number->string (cdr (assq 'seal res))) ","
+            "\"max_active_big\":" (number->string (cdr (assq 'max-active-big res))) ","
+            "\"coord_gpu_mb\":0}"))))))
+
+(def (handle-http-session-rewind! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (sid      (http-extract-json-string body "session_id" "default"))
+             (tgt-turn (http-extract-json-int body "target_turn" 1))
+             (is-gemma (http-str-contains? body "gemma"))
+             (slot     (if is-gemma 1 2))
+             (model-id (if is-gemma "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+             (max-toks (max 2 (min 32 (http-extract-json-int body "max_tokens" 8))))
+             (res      (timeline-rewind! store plane sid tgt-turn slot model-id body max-toks)))
+        (if (not res)
+          (http-send-json! conn "400 Bad Request" "{\"error\":\"invalid_rewind_target_or_seal\"}")
+          (http-send-json! conn "200 OK"
+            (string-append
+              "{\"session_id\":\"" (http-json-escape sid) "\","
+              "\"rewound_to_turn\":" (number->string (cdr (assq 'rewound-to-turn res))) ","
+              "\"turns_before\":" (number->string (cdr (assq 'turns-before res))) ","
+              "\"restored_cursor\":" (number->string (cdr (assq 'restored-cursor res))) ","
+              "\"seal_verified\":true,"
+              "\"branch_turn\":" (number->string (cdr (assq 'branch-turn res))) ","
+              "\"branch_model\":\"" (cdr (assq 'branch-model res)) "\","
+              "\"branch_tokens\":" (number->string (cdr (assq 'branch-tokens res))) ","
+              "\"branch_ple\":" (number->string (cdr (assq 'branch-ple res))) ","
+              "\"branch_cursor\":" (number->string (cdr (assq 'branch-cursor res))) ","
+              "\"branch_seal\":" (number->string (cdr (assq 'branch-seal res))) ","
+              "\"max_active_big\":" (number->string (cdr (assq 'max-active-big res))) ","
+              "\"coord_gpu_mb\":0}")))))))
+
+(def (handle-http-session-list! gw conn)
+  (let* ((store (.@ gw timeline-store))
+         (rows  (timeline-list-summary store))
+         (cnt   (length rows)))
+    (http-send-json! conn "200 OK"
+      (string-append "{\"session_count\":" (number->string cnt) ",\"coord_gpu_mb\":0}"))))
 
 (def (handle-http-fork! gw conn body with-admission!)
   (with-admission! gw

@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
+        :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
 (export
@@ -119,6 +120,7 @@
   streamer:              #f
   ckptr:                 #f
   search-eng:            #f
+  timeline-store:        #f
   tok-gemma:             #f
   tok-qwen:              #f
   admission-mtx:         #f
@@ -142,6 +144,7 @@
     streamer:              (make-delimited-token-streamer)
     ckptr:                 (make-portable-continuation-checkpointer)
     search-eng:            (make-resilient-search-engine p-plane (+ p-http-port 10))
+    timeline-store:        (make-session-timeline-store)
     tok-gemma:             p-tok-gemma
     tok-qwen:              p-tok-qwen
     admission-mtx:         (make-mutex 'kont-big-moe-admission)
@@ -312,6 +315,12 @@
                   "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\"},{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\"}]}"))
                ((http-str-contains? rl "GET /v1/telemetry")
                 (handle-http-telemetry! gw conn))
+               ((http-str-contains? rl "GET /v1/sessions/list")
+                (handle-http-session-list! gw conn))
+               ((http-str-contains? rl "POST /v1/sessions/turn")
+                (handle-http-session-turn! gw conn bd %with-serialized-big-admission!))
+               ((http-str-contains? rl "POST /v1/sessions/rewind")
+                (handle-http-session-rewind! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/chat/completions")
                 (if (http-str-contains? bd "\"tools\"")
                   (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!)

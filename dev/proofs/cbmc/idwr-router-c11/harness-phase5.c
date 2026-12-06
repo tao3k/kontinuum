@@ -129,5 +129,21 @@ int main(void) {
         assert(kont_idwr_http_chat_resilience_telemetry_admitted(1u, 1u, 10u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_http_chat_resilience_telemetry_admitted(1u, 1u, 10u, 1u, 1u, 1u, 1u, 256u, 0u) == 0);
     }
+
+    /* 41. REQ-IDWR-41: Named Multi-Turn Session Timelines & FNV-1a-Sealed Time-Travel Rewind */
+    {
+        uint32_t w_ss = nondet_u32(), w_tb = nondet_u32(), w_tg = nondet_u32();
+        uint32_t w_sv = nondet_u32(), w_cm = nondet_u32(), w_cb = nondet_u32();
+        uint32_t w_ab = nondet_u32(), w_cg = nondet_u32(), w_nf = nondet_u32();
+        if (kont_idwr_session_timeline_rewind_admitted(w_ss, w_tb, w_tg, w_sv, w_cm, w_cb, w_ab, w_cg, w_nf)) {
+            assert(w_ss >= 2u && w_ss <= 256u && w_tb >= 2u && w_tg >= 1u && w_tg < w_tb);
+            assert(w_sv == 1u && w_cm == 1u && w_cb == 1u);
+            assert(w_ab <= 1u && w_cg == 0u && w_nf == 0u);
+        }
+        assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_timeline_rewind_admitted(2u, 2u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }
