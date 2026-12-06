@@ -17,7 +17,7 @@
 #include <string.h>
 
 #define KONT_VPT_MAX_WAVE_GROUPS  512u
-#define KONT_VPT_MAX_WAVE_PAIRS   4096u
+#define KONT_VPT_MAX_WAVE_PAIRS   8192u
 #define KONT_VPT_MAX_GROUP_TOKS   16u
 #define KONT_VPT_MAX_PIPE_LAYERS  64u
 #define KONT_VPT_SPEC_SLOTS       5u /* 0=dynamic(255), 1=Q4_0(0), 2=Q2(1), 3=IQ4_XS(2), 4=Q4_K(3) */
@@ -77,6 +77,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_logits_sw8;
     id<MTLComputePipelineState>  pso_router_logits_amx;
     id<MTLComputePipelineState>  pso_router_logits_amx_m64_h;
+    id<MTLComputePipelineState>  pso_router_logits_ws_h;
     id<MTLComputePipelineState>  pso_router_topk_logits;
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
@@ -87,6 +88,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_super32_flash_attn_amx;
     id<MTLComputePipelineState>  pso_super32_epistemic_attn_amx;
     id<MTLComputePipelineState>  pso_oopp_pyramid_select;
+    id<MTLComputePipelineState>  pso_oopp_pyramid_select_superwave;
     id<MTLComputePipelineState>  pso_oopp_pyramid_gather;
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_gdn_decode_t1;
@@ -128,6 +130,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws128_2bar_gu[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws128_2bar_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws_shuf_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws_shuf_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws256_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;

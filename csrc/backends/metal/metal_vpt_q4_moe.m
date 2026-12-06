@@ -31,6 +31,7 @@
 #include "metal_vpt_msl_oopp_pyramid.h"
 #include "metal_vpt_msl_ws256_fwht.h"
 #include "metal_vpt_msl_fused_reduce_r64.h"
+#include "metal_vpt_msl_superwave.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"
@@ -39,6 +40,7 @@
 #include "metal_vpt_moe_unified_layer.h"
 #include "metal_vpt_moe_hybrid_cb.h"
 #include "metal_vpt_moe_oopp_cb.h"
+#include "metal_vpt_moe_hetero_cb.h"
 
 static int vpt_dispatch_internal(kont_metal_vpt_moe_ctx_t *ctx,
                                  void *mtl_command_queue_opaque,

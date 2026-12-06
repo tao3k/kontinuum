@@ -33,6 +33,7 @@
           plan-oopp-exfold-policy: impl.plan-oopp-exfold-policy
           sort-oopp-waves-out-of-order: impl.sort-oopp-waves-out-of-order
           settle-oopp-stream-lease: impl.settle-oopp-stream-lease
+          plan-oopp-hetero-pingpong: impl.plan-oopp-hetero-pingpong
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -41,6 +42,7 @@
                           pyramid-curve: impl.OoppPyramidCurve.
                           exfold-gpu-policy: impl.OoppExFoldGpuPolicy.
                           priority-wave-queue: impl.OoppPriorityWaveQueue.
+                          superwave-hetero-policy: impl.OoppSuperwaveHeteroPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

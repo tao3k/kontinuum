@@ -43,6 +43,7 @@
         OoppPyramidCurve.
         OoppExFoldGpuPolicy.
         OoppPriorityWaveQueue.
+        OoppSuperwaveHeteroPolicy.
         ProtectedSpineMaskProto.
         make-protected-spine-mask
         ExFoldTableProto.
@@ -58,6 +59,7 @@
         plan-oopp-exfold-policy
         sort-oopp-waves-out-of-order
         settle-oopp-stream-lease
+        plan-oopp-hetero-pingpong
         verify-oopp-prefill-plan!)
 
 (def +oopp-prefill-contract-version+     1)
@@ -418,3 +420,58 @@
   (let* ((clamped-exec (min executed lease-quota))
          (billed clamped-exec))
     (make-oopp-stream-lease lease-quota clamped-exec billed cancelled?)))
+
+;;; Parameterized Super-Wave & Heterogeneous CPU-P-Core || GPU-MoE Ping-Pong Policy
+;;; (`REQ-EMMU-58..59`, `ADR-0097`, `ADR-0104`, `ADR-0106`).
+;;; All tile dimensions & wave limits are first-class POO profile slots extensible
+;;; via `.cc` for desktop, server, or edge profiles (zero hardcoded numeric names).
+(.def OoppSuperwaveHeteroPolicy.
+  max-superwave-batch: 1024
+  max-superwave-pairs: 8192
+  router-tile-m: 128
+  router-tile-n: 32
+  router-tile-k: 32
+  group-cap: 128
+  min-pingpong-slots: 2
+  max-pingpong-slots: 8
+  .slots-disjoint?:
+    (lambda (cpu-slot gpu-slot n-slots)
+      (and (>= n-slots min-pingpong-slots) (<= n-slots max-pingpong-slots)
+           (>= cpu-slot 0) (< cpu-slot n-slots)
+           (>= gpu-slot 0) (< gpu-slot n-slots)
+           (not (= cpu-slot gpu-slot))))
+  .epoch-window-safe?:
+    (lambda (wave-epoch committed-epoch n-slots)
+      (and (>= n-slots min-pingpong-slots) (<= n-slots max-pingpong-slots)
+           (>= wave-epoch committed-epoch)
+           (< (- wave-epoch committed-epoch) n-slots))))
+
+(def (plan-oopp-hetero-pingpong (bt : :fixnum)
+                                (tk : :fixnum)
+                                (ns : :fixnum := 2)
+                                (we : :fixnum := 0)
+                                (policy OoppSuperwaveHeteroPolicy.))
+  (let ((max-b (.@ policy max-superwave-batch))
+        (max-p (.@ policy max-superwave-pairs))
+        (min-s (.@ policy min-pingpong-slots))
+        (max-s (.@ policy max-pingpong-slots))
+        (rtm   (.@ policy router-tile-m))
+        (rtk   (.@ policy router-tile-k))
+        (gcap  (.@ policy group-cap)))
+    (unless (and (> bt 0) (<= bt max-b)
+                 (> tk 0) (<= (* bt tk) max-p)
+                 (>= ns min-s) (<= ns max-s))
+      (error "Invalid OoppSuperwaveHeteroPolicy bounds" bt tk ns max-b max-p))
+    (let ((gs (modulo we ns))
+          (cs (modulo (+ we 1) ns)))
+      (unless (.call policy .slots-disjoint? cs gs ns)
+        (error "Heterogeneous ping-pong slot collision" cs gs ns))
+      (.o batch-tokens: bt
+          top-k: tk
+          n-slots: ns
+          wave-epoch: we
+          gpu-slot: gs
+          cpu-slot: cs
+          router-tile-m: rtm
+          router-tile-k: rtk
+          group-cap: gcap))))

@@ -541,6 +541,36 @@ int kont_metal_vpt_dispatch_sparse_lm_head(kont_metal_vpt_moe_ctx_t *ctx,
                                            void *buf_logits_out_opaque,
                                            double *out_gpu_ms);
 
+/* Non-Blocking Async B<=1024 Super-Wave OOPP Metal 3 Dispatcher & Await (`REQ-EMMU-58..59`) */
+int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
+                                                 void *mtl_command_queue_opaque,
+                                                 uint32_t layer_start,
+                                                 uint32_t layer_count,
+                                                 const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                                 uint32_t batch_tokens,
+                                                 uint32_t top_k,
+                                                 uint32_t k_min,
+                                                 uint32_t mass_threshold_bps,
+                                                 uint32_t hidden_dim,
+                                                 uint32_t sparse_ffn_dim,
+                                                 uint32_t shared_ffn_dim,
+                                                 uint32_t shared_dtype_code,
+                                                 uint32_t act_kind,
+                                                 uint32_t add_residual,
+                                                 uint64_t strata_mask,
+                                                 uint32_t hint_gu_dtype,
+                                                 uint32_t hint_dn_dtype,
+                                                 const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                 void *buf_x_ping_opaque,
+                                                 void *buf_y_pong_opaque,
+                                                 void *buf_ids_all_layers_opaque,
+                                                 void *buf_wts_all_layers_opaque,
+                                                 void *buf_mid_opaque,
+                                                 uint64_t gpu_dispatch_epoch,
+                                                 void **out_mtl_cb_opaque);
+
+int kont_metal_vpt_await_cb(void *mtl_cb_opaque, double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

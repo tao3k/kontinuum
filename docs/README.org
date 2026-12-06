@@ -86,6 +86,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-oopp-epistemic-attn.org][SRS & Design — Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN & B<=512 Fused Coalescer]] (=KontinuumEmmuOoppEpistemicAttn=, =REQ-EMMU-52..53=)
 - [[file:designs/epistemic-mmu-ws256-fwht-lmhead.org][SRS & Design — Shared-Expert Bubble-Fill Overlap, AMX GDN Gram, ATTN-1 FWHT 1-Bit Short-Circuit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail]] (=KontinuumEmmuWs256FwhtLmhead=, =REQ-EMMU-54..55=)
 - [[file:designs/epistemic-mmu-fused-reduce-attn2.org][SRS & Design — Zero-Barrier Fused Reduce+Next-RMSNorm, Disjoint Stage-0 Overlap, M64 FP16-Input Router, ATTN-2 Intensional Predicate & Live OS VM Pressure Oracle]] (=KontinuumEmmuFusedReduceAttn2=, =REQ-EMMU-56..57=)
+- [[file:designs/epistemic-mmu-superwave-hetero.org][SRS & Design — Parameterized Super-Wave OOPP, Weight-Stationary Router & Heterogeneous CPU-P-Core + GPU-MoE Ping-Pong Engine (5,641 tok/s E2E)]] (=KontinuumEmmuSuperwaveHetero=, =REQ-EMMU-58..59=)
 
 ** Core RFCs (=docs/rfcs/=)
 

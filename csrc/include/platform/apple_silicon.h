@@ -564,6 +564,40 @@ static inline int kont_apple_router_m64_fp16_ok(uint32_t hidden_dim, uint32_t n_
     return (x_bytes >= out_bytes) ? 1 : 0;
 }
 
+/* Apple Silicon Parameterized Super-Wave Weight-Stationary Router, Half-Core
+ * Pyramidal Compactor & Heterogeneous P-Core QoS Contract (`REQ-EMMU-58..59`):
+ *   - All SRAM & staging bounds are parameterized by `(tile_m, tile_n, tile_k, sram_stride)`
+ *     and `max_batch` from the active Platform Profile (zero hardcoded magic sizes in API names). */
+static inline uint32_t kont_apple_router_ws_sram_bytes(uint32_t tile_m,
+                                                       uint32_t tile_n,
+                                                       uint32_t sram_stride) {
+    return (tile_m + tile_n) * sram_stride * 2u;
+}
+
+static inline int kont_apple_router_ws_ok(uint32_t hidden_dim,
+                                          uint32_t tile_m,
+                                          uint32_t tile_n,
+                                          uint32_t tile_k,
+                                          uint32_t sram_stride,
+                                          uint32_t n_sgs) {
+    if (n_sgs != 8u || tile_m == 0u || tile_n == 0u || tile_k == 0u || sram_stride < tile_k) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (tile_k - 1u)) != 0u) return 0;
+    if (kont_apple_router_ws_sram_bytes(tile_m, tile_n, sram_stride) > KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    uint32_t x_bytes = tile_m * sram_stride * 2u;
+    uint32_t half_out_bytes = (tile_m / 2u) * tile_n * 4u;
+    return (x_bytes >= half_out_bytes) ? 1 : 0;
+}
+
+static inline uint32_t kont_apple_oopp_compact_sram_bytes_for(uint32_t max_batch) {
+    return max_batch * 4u * 3u;
+}
+
+static inline int kont_apple_hetero_pcore_workers_ok(uint32_t p_workers, uint32_t total_p_cores) {
+    if (total_p_cores == 0u || total_p_cores > 32u) return 0;
+    if (p_workers == 0u || p_workers > total_p_cores) return 0;
+    return 1;
+}
+
 /* Apple M-series hardware cacheline = 128 B (2x x86 64 B!). */
 #define KONT_PLATFORM_CACHELINE_BYTES       128u
 /* Apple M-series native Mach VM page = 16 KiB (`hw.pagesize = 16384`). */
