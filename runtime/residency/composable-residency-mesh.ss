@@ -39,7 +39,8 @@
         make-plane2-residency-cmd
         validate-plane2-command!
         make-composable-residency-driver
-        make-composed-residency-stage)
+        make-composed-residency-stage
+        make-ephemeral-promotion-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -291,3 +292,33 @@
                   ("open_strata_count" (mesh-strata-count mesh-obj))
                   ("lookahead_depth"   (.@ mesh-obj lookahead-depth))
                   ("contract_verified" #t))))))
+
+;; Plane-2 Adaptive Promotion Stage (`REQ-EMMU-26`):
+;; Reads heating-up compact-stratum candidates surfaced by Plane-3 Ephemeral Arena
+;; via IoC `candidates-fn` and decides which experts deserve promotion to
+;; `+stratum-native-zero-copy+` under the open `ComposedStrataMesh.` policy.
+(def (make-ephemeral-promotion-stage mesh-obj
+                                     min-burst-hits: (min-hits 4)
+                                     trigger-every: (every-n 8))
+  (.o name: 'ephemeral-promotion-stage
+      trigger-every: every-n
+      min-burst-hits: min-hits
+      strata-mesh: mesh-obj
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .decide-promotions:
+        (lambda (candidates)
+          ;; Each candidate is `(list layer expert burst-hits)`; returns promoted `(layer . expert)` pairs.
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (let lp ((cs candidates) (acc '()))
+              (if (null? cs)
+                (reverse acc)
+                (let* ((c (car cs))
+                       (l (car c))
+                       (e (cadr c))
+                       (h (caddr c)))
+                  (if (>= h min-hits)
+                    (lp (cdr cs) (cons (cons l e) acc))
+                    (lp (cdr cs) acc)))))))))

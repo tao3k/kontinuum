@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: QSBR Ephemeral Re-Expansion Arena & Lock-Free Speculative Wave Coalescer
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: QSBR Ephemeral Re-Expansion Arena & Speculative Wave Coalescer :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-ephemeral-wave-mesh
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-composable-residency-mesh-boundary][Plane-2 / Plane-3 Boundary Contract & Open Composable Residency Mesh]]
+:SYSML_PACKAGE: KontinuumEmmuEphemeralWaveMesh
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Dataflow
+
+To eliminate repeated cold-stratum NEON re-expansion across bursty token sequences
+and eliminate redundant weight reads during speculative multi-token verification
+waves (=B = 4..16= tokens x =Top-K= experts), this specification composes two
+pure Plane-3 native actuators cleanly underneath Plane-2's open
+=ComposedStrataMesh.= orchestration brain:
+
+#+begin_src mermaid
+flowchart LR
+  subgraph PlaneTwo["Plane 2: Gerbil-POO Policy (runtime/residency/)"]
+    MESH["ComposedStrataMesh. (Open N >= 1 Strata)"]
+    PROMO["make-ephemeral-promotion-stage (.decide-promotions)"]
+    MESH --> PROMO
+  end
+
+  subgraph PlaneThree["Plane 3: Zero-Copy Native Actuators (csrc/)"]
+    WAVE["Speculative Wave Coalescer (kont_emmu_wave_coalesce_and_prefetch)"]
+    SPSC["Lock-Free E-Core SPSC Prefetch Ring (-71.1% traffic)"]
+    ARENA["OS-Page-Aligned QSBR Ephemeral Arena (Single Persistent Metal NoCopy MTLBuffer)"]
+    NEON["ARM64 NEON Q2->Q4 Expander (11.46 GiB/s on cache miss)"]
+    KEXB["KEXB1 Native mmap Direct View (0 copy on hot stratum)"]
+    WAVE -->|"Deduplicated Unique IDs (Ascending)"| SPSC
+    WAVE -->|"Hot Stratum"| KEXB
+    WAVE -->|"Compact Stratum"| ARENA
+    ARENA -->|"Miss + QSBR Victim Safe"| NEON
+    NEON --> ARENA
+  end
+
+  MESH -->|"kont_residency_cmd_t (Validated)"| ARENA
+  ARENA -. "Atomic Burst Hit Candidates (Zero Scheme Callbacks)" .-> PROMO
+#+end_src
+
+| Module | Responsibility | Ceiling |
+|--------+----------------+---------|
+| [[file:../../csrc/include/kont_emmu_ephemeral_arena.h][csrc/include/kont_emmu_ephemeral_arena.h]] | Single-source QSBR victim guard, slot offset & bitset wave coalescer | =< 230L= |
+| [[file:../../csrc/core/emmu_ephemeral_arena.c][csrc/core/emmu_ephemeral_arena.c]] | Pre-faulted OS-page-aligned Metal NoCopy arena & deduped prefetch | =< 360L= |
+| [[file:../../runtime/residency/composable-residency-mesh.ss][runtime/residency/composable-residency-mesh.ss]] | Plane-2 =make-ephemeral-promotion-stage= & 7/7 Plane-3 purity guard | =< 320L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: OS-Page-Aligned QSBR Ephemeral Re-Expansion Arena
+:PROPERTIES:
+:ID: kont-design-emmu-req-26
+:SYSML_REQ: REQ-EMMU-26
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/core/emmu_ephemeral_arena.c::kont_emmu_ephemeral_create][emmu_ephemeral_arena.c]]
+MUST validate the Plane-2 =kont_residency_cmd_t= contract, pre-fault one
+contiguous OS-page-aligned memory region (=cap_slots * slot_stride=, wrappable
+once in a single persistent Metal =newBufferWithBytesNoCopy= buffer with zero
+per-token =malloc=), MUST cache NEON-re-expanded compact-stratum experts across
+temporal bursts, MUST NEVER reuse any pinned slot (=pins > 0=) or any slot whose
+=retire_epoch= is not strictly exceeded by CPU, GPU, and parked-continuation QSBR
+epochs, and MUST expose heating-up promotion candidates to Plane-2 without hot-path
+Scheme callbacks.
+
+**** Scenario: Single-MTLBuffer Ephemeral Arena Achieves 83.3% Burst Hit Rate and 22.55x Speedup
+- WHEN [[file:../../csrc/core/emmu_ephemeral_arena.c::kont_emmu_ephemeral_acquire_q4][kont_emmu_ephemeral_acquire_q4]]
+  executes 32 speculative waves (=B=8 x Top-8=) over a real =Gemma-4-26B-A4B=
+  open-strata =KEXB1= sidecar backed by one persistent =153.75 MiB= Metal NoCopy
+  arena (=48 slots x 3.20 MiB=, pre-faulted at init)
+- THEN =336/336= hardware GPU pointer-identity checks pass
+  (=arena_mtl.contents + off == base_ptr=), cache hit rate reaches =83.3%=
+  (=280 hits / 56 misses=, saving =893.32 MiB= of NEON work), 32-wave cold
+  materialization drops from =1,134.71 ms= (naive) to =50.32 ms= (*=22.55x= faster*),
+  and =16= heating-up compact experts are surfaced cleanly to Plane-2
+  [[file:../../runtime/residency/composable-residency-mesh.ss::make-ephemeral-promotion-stage][make-ephemeral-promotion-stage]].
+
+*** Requirement: Lock-Free Speculative Wave Coalescer & Prefetch Deduplicator
+:PROPERTIES:
+:ID: kont-design-emmu-req-27
+:SYSML_REQ: REQ-EMMU-27
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_emmu_ephemeral_arena.h::kont_emmu_wave_coalesce_dedup][kont_emmu_ephemeral_arena.h]]
+and [[file:../../csrc/core/emmu_ephemeral_arena.c::kont_emmu_wave_coalesce_and_prefetch][emmu_ephemeral_arena.c]]
+MUST deduplicate =B * K= routed =(token, expert_id)= pairs into a strictly
+ascending canonical unique expert list (=1 <= unique <= pairs=, exact count
+conservation for 0-ULP batch invariance) and MUST issue at most one cross-layer
+E-Core SPSC prefetch burst per unique expert.
+
+**** Scenario: 32 Speculative Verification Waves Achieve 3.46x Bandwidth Amplification
+- WHEN [[file:../../csrc/core/emmu_ephemeral_arena.c::kont_emmu_wave_coalesce_and_prefetch][kont_emmu_wave_coalesce_and_prefetch]]
+  coalesces 32 waves of =B=8 x Top-8 = 64= routed pairs/wave (=2,048= total pairs)
+- THEN pairs collapse to =592= strictly ascending unique experts (*=3.46x= weight
+  bandwidth amplification*, =22.47 us/wave=) and E-Core SPSC prefetch bursts drop
+  from =2,048= to =592= (*=-71.1%= SPSC ring traffic*).
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Overwriting pinned active slot | =MUTANT_ARENA_EVICT_PINNED= | =epistemic-mmu-ephemeral-wave-mesh-c11= | CBMC =rc=10=; returns =-2= fail-closed |
+| CPU / GPU / Parked QSBR UAF race | =MUTANT_ARENA_CPU_RACE= / =GPU_RACE= / =PARKED_RACE= | =epistemic-mmu-ephemeral-wave-mesh-c11= | CBMC =rc=10=; strict =>= epoch gate |
+| OOB slot / unaligned Metal stride | =MUTANT_ARENA_OOB_SLOT= / =UNALIGNED_STRIDE= | =epistemic-mmu-ephemeral-wave-mesh-c11= | CBMC =rc=10=; OS-page multiple enforced |
+| Duplicate / unsorted wave experts | =MUTANT_WAVE_DUP_EXPERT= / =UNSORTED_ORDER= | =epistemic-mmu-ephemeral-wave-mesh-c11= | CBMC =rc=10=; strictly ascending unique |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: =KontinuumEmmuEphemeralWaveMesh::Audit() = true= (=-strict -validate= pass).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuEphemeralWaveMeshSafety.lean][EmmuEphemeralWaveMeshSafety.lean]] (6 theorems, 0 =sorry=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-ephemeral-wave-mesh/epistemic_mmu_ephemeral_wave_mesh.qnt][epistemic_mmu_ephemeral_wave_mesh.qnt]] (=100,000 x 101= Rust backend, =10.2M= states, 0 violations).
+- *CBMC*: [[file:../../dev/proofs/cbmc/epistemic-mmu-ephemeral-wave-mesh-c11/harness.c][epistemic-mmu-ephemeral-wave-mesh-c11/harness.c]] (=0/84= failed, =8/8= mutants killed =rc=10=).
+- *Plane-3 Purity Contract*: =PLANE2_PROMOTION_STAGE_AND_PURITY_7OF7_OK= (all 7/7 native Plane-3 files verified).

@@ -748,15 +748,20 @@
             "csrc/include/kont_emmu_gguf_kexb.h"
             "csrc/core/emmu_gguf_kexb.c"
             "csrc/include/kont_emmu_q2_codec.h"
-            "csrc/core/emmu_q2_codec.c"))
-        ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stage
+            "csrc/core/emmu_q2_codec.c"
+            "csrc/include/kont_emmu_ephemeral_arena.h"
+            "csrc/core/emmu_ephemeral_arena.c"))
+        ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages
         (let* ((called 0)
                (port (.mix (.o attach-fn: (lambda (m p rc aw ld) (set! called (+ called 1)) 0))
                            ActuatorPortProto.))
                (drv  (make-composable-residency-driver 'mock-model port strata-mesh: m4))
                (st   (make-composed-residency-stage m4 trigger-every: 1))
-               (res  (.call st .run! #f 1)))
+               (pst  (make-ephemeral-promotion-stage m4 min-burst-hits: 4 trigger-every: 4))
+               (res  (.call st .run! #f 1))
+               (prom (.call pst .decide-promotions '((0 9 7) (1 12 2) (2 15 5)))))
           (check (.call drv .attach-kexb1! "/tmp/mock.kexb1") => #t)
           (check called => 1)
           (check (hash-get res "contract_verified") => #t)
-          (check (hash-get res "open_strata_count") => 4)))))))
+          (check (hash-get res "open_strata_count") => 4)
+          (check prom => '((0 . 9) (2 . 15))))))))
