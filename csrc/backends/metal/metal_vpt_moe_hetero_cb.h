@@ -19,6 +19,7 @@
 #include "kont_emmu_tdp_paced_pipeline.h"
 #include "kont_emmu_epistemic_bypass_exfold.h"
 #include "kont_emmu_online_exfold_slc.h"
+#include "kont_emmu_megawave_slc_schedule.h"
 
 typedef struct {
     uint32_t layer_start; uint32_t layer_count; uint32_t n_experts; uint32_t pairs_per_layer;
@@ -36,36 +37,38 @@ typedef struct {
     uint32_t hidden_dim; uint32_t ffn_dim; uint32_t act_kind; uint32_t group_cap;
     uint32_t cold_tail_max; uint32_t min_hot_tokens; uint32_t tau_fold_bps; uint32_t max_fold_fanin;
     uint32_t has_exfold; uint32_t has_epistemic_scores;
-    uint32_t tg_x_gu[6]; uint32_t tg_x_dn[6];
+    uint32_t spine_bit_count; uint32_t wave_parity; uint32_t use_serpentine_slc; uint32_t n_buckets;
+    uint32_t tg_x_gu[7]; uint32_t tg_x_dn[7];
 } kont_vpt_epistemic_coalesce_params_t;
 
-int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
-                                                      void *mtl_command_queue_opaque,
-                                                      uint32_t layer_start,
-                                                      uint32_t layer_count,
-                                                      const kont_metal_oopp_pyramid_desc_t *oopp_desc,
-                                                      const kont_metal_epistemic_bypass_desc_t *bypass_desc,
-                                                      uint32_t batch_tokens,
-                                                      uint32_t top_k,
-                                                      uint32_t k_min,
-                                                      uint32_t mass_threshold_bps,
-                                                      uint32_t hidden_dim,
-                                                      uint32_t sparse_ffn_dim,
-                                                      uint32_t shared_ffn_dim,
-                                                      uint32_t shared_dtype_code,
-                                                      uint32_t act_kind,
-                                                      uint32_t add_residual,
-                                                      uint64_t strata_mask,
-                                                      uint32_t hint_gu_dtype,
-                                                      uint32_t hint_dn_dtype,
-                                                      const kont_metal_full_ffn_layer_desc_t *layer_descs,
-                                                      void *buf_x_ping_opaque,
-                                                      void *buf_y_pong_opaque,
-                                                      void *buf_ids_all_layers_opaque,
-                                                      void *buf_wts_all_layers_opaque,
-                                                      void *buf_mid_opaque,
-                                                      uint64_t gpu_dispatch_epoch,
-                                                      void **out_mtl_cb_opaque) {
+int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
+                                               void *mtl_command_queue_opaque,
+                                               uint32_t layer_start,
+                                               uint32_t layer_count,
+                                               const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                               const kont_metal_epistemic_bypass_desc_t *bypass_desc,
+                                               const kont_metal_megawave_dispatch_cfg_t *megawave_cfg,
+                                               uint32_t batch_tokens,
+                                               uint32_t top_k,
+                                               uint32_t k_min,
+                                               uint32_t mass_threshold_bps,
+                                               uint32_t hidden_dim,
+                                               uint32_t sparse_ffn_dim,
+                                               uint32_t shared_ffn_dim,
+                                               uint32_t shared_dtype_code,
+                                               uint32_t act_kind,
+                                               uint32_t add_residual,
+                                               uint64_t strata_mask,
+                                               uint32_t hint_gu_dtype,
+                                               uint32_t hint_dn_dtype,
+                                               const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                               void *buf_x_ping_opaque,
+                                               void *buf_y_pong_opaque,
+                                               void *buf_ids_all_layers_opaque,
+                                               void *buf_wts_all_layers_opaque,
+                                               void *buf_mid_opaque,
+                                               uint64_t gpu_dispatch_epoch,
+                                               void **out_mtl_cb_opaque) {
     if (!ctx || !mtl_command_queue_opaque || !layer_descs || !out_mtl_cb_opaque ||
         !buf_x_ping_opaque || !buf_y_pong_opaque || !buf_ids_all_layers_opaque ||
         !buf_wts_all_layers_opaque || !buf_mid_opaque) return -1;
@@ -79,14 +82,41 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
     kont_gpu_vpt_stats_t st = {0};
     if (kont_emmu_gpu_vpt_get_stats(ctx->vpt, &st) != 0) return -2;
     if (layer_start + layer_count > st.n_layers) return -2;
-    if (!kont_superwave_plan_ok(batch_tokens, st.n_experts, top_k, hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS128_M)) return -1;
+
+    uint32_t eff_group_cap = KONT_APPLE_VPT_WS128_M;
+    uint32_t n_buckets = 6u;
+    uint32_t use_serpentine_slc = 0u;
+    uint32_t use_ws_shuf = 0u;
+    if (megawave_cfg != NULL) {
+        eff_group_cap = (megawave_cfg->group_cap == KONT_MEGAWAVE_BUCKET_CAP_MULTITILE)
+                        ? KONT_MEGAWAVE_BUCKET_CAP_MULTITILE : KONT_MEGAWAVE_BUCKET_CAP_STANDARD;
+        n_buckets = (eff_group_cap >= KONT_MEGAWAVE_BUCKET_CAP_MULTITILE) ? 7u : 6u;
+        use_serpentine_slc = (megawave_cfg->enable_serpentine_slc != 0u) ? 1u : 0u;
+        use_ws_shuf = (megawave_cfg->enable_ws_shuf != 0u) ? 1u : 0u;
+        uint64_t tot_b = 0ULL, avail_b = 0ULL;
+        uint32_t plvl = kont_apple_query_os_pressure_level(&tot_b, &avail_b);
+        uint32_t live_avail_mib = (uint32_t)(avail_b >> 20u);
+        uint32_t max_ws_mib = (megawave_cfg->max_workspace_mib > 0u) ? megawave_cfg->max_workspace_mib : 512u;
+        uint32_t min_head_mib = (megawave_cfg->min_live_headroom_mib > 0u) ? megawave_cfg->min_live_headroom_mib : 4096u;
+        kont_megawave_amortize_plan_t mwp = {
+            (megawave_cfg->waves_fused > 0u) ? megawave_cfg->waves_fused : 1u,
+            (megawave_cfg->base_wave_tokens > 0u) ? megawave_cfg->base_wave_tokens : batch_tokens,
+            batch_tokens, top_k, st.n_experts, hidden_dim, sparse_ffn_dim,
+            eff_group_cap, KONT_VPT_MAX_WAVE_GROUPS, max_ws_mib
+        };
+        if (!kont_megawave_amortize_plan_ok(&mwp, live_avail_mib, min_head_mib, plvl)) return -4;
+        if (hidden_dim < 256u || (hidden_dim & 31u) != 0u || sparse_ffn_dim < 256u || (sparse_ffn_dim & 31u) != 0u) return -1;
+    } else {
+        if (!kont_superwave_plan_ok(batch_tokens, st.n_experts, top_k, hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS128_M)) return -1;
+    }
     uint32_t bypass_tau_bps = (bypass_desc != NULL) ? bypass_desc->bypass_tau_bps : 0u;
     uint32_t k_min_prot     = (bypass_desc != NULL && bypass_desc->k_min_protected > 0u) ? bypass_desc->k_min_protected : k_min;
     uint32_t cold_tail_max  = (bypass_desc != NULL) ? bypass_desc->cold_tail_max : 0u;
     uint32_t min_hot_tokens = (bypass_desc != NULL) ? bypass_desc->min_hot_tokens : 0u;
     int has_epist_scores    = (bypass_desc != NULL && bypass_desc->token_epistemic_scores != NULL && bypass_desc->score_count >= batch_tokens) ? 1 : 0;
+    uint32_t max_b_check    = (megawave_cfg != NULL) ? 4096u : KONT_SUPERWAVE_MAX_BATCH;
     if (bypass_desc != NULL &&
-        !kont_epistemic_coalesce_plan_ok(batch_tokens, KONT_SUPERWAVE_MAX_BATCH, st.n_experts, top_k,
+        !kont_epistemic_coalesce_plan_ok(batch_tokens, max_b_check, st.n_experts, top_k,
                                          bypass_tau_bps, (oopp_desc != NULL) ? oopp_desc->tau_fold_bps : 0u)) {
         return -1;
     }
@@ -147,16 +177,32 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         if (!sb->buf_ffn_sh_out || sb->ffn_sh_out_cap < need_shout) { sb->buf_ffn_sh_out = [ctx->device newBufferWithLength:need_shout options:MTLResourceStorageModeShared]; sb->ffn_sh_out_cap = need_shout; }
         if (!sb->buf_ffn_sh_gate || sb->ffn_sh_gate_cap < need_shg) { sb->buf_ffn_sh_gate = [ctx->device newBufferWithLength:need_shg options:MTLResourceStorageModeShared]; sb->ffn_sh_gate_cap = need_shg; }
         if (!sb->buf_ffn_logits || sb->ffn_logits_cap < need_logits) { sb->buf_ffn_logits = [ctx->device newBufferWithLength:need_logits options:MTLResourceStorageModeShared]; sb->ffn_logits_cap = need_logits; }
-        if (!sb->buf_sorted_tok) { sb->buf_sorted_tok = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_sorted_bk) { sb->buf_sorted_bk = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_bucket6_groups) { sb->buf_bucket6_groups = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_bucket6_indirect) { sb->buf_bucket6_indirect = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_bucket6_params) { sb->buf_bucket6_params = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_APPLE_VPT_BUCKET6_COUNT * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_oopp_epistemic) { sb->buf_oopp_epistemic = [ctx->device newBufferWithLength:(1024u * sizeof(float)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_oopp_spine_bits) { sb->buf_oopp_spine_bits = [ctx->device newBufferWithLength:(32u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_oopp_orig_a) { sb->buf_oopp_orig_a = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_oopp_orig_b) { sb->buf_oopp_orig_b = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
-        if (!sb->buf_oopp_kept_idx) { sb->buf_oopp_kept_idx = [ctx->device newBufferWithLength:(1024u * sizeof(uint32_t)) options:MTLResourceStorageModeShared]; }
+        size_t need_sorted_pairs = (size_t)layer_count * (size_t)(pairs_max > KONT_VPT_MAX_WAVE_PAIRS ? pairs_max : KONT_VPT_MAX_WAVE_PAIRS);
+        uint32_t need_oopp_toks  = (batch_tokens > 1024u) ? batch_tokens : 1024u;
+        uint32_t need_spine_wds  = (need_oopp_toks + 31u) >> 5u;
+        if (!sb->buf_sorted_tok || sb->sorted_pairs_cap < need_sorted_pairs) {
+            sb->buf_sorted_tok = [ctx->device newBufferWithLength:(NSUInteger)(need_sorted_pairs * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_sorted_bk  = [ctx->device newBufferWithLength:(NSUInteger)(need_sorted_pairs * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->sorted_pairs_cap = need_sorted_pairs;
+        }
+        if (!sb->buf_bucket6_groups || sb->bucket_slots_cap < KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX) {
+            sb->buf_bucket6_groups   = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t)) options:MTLResourceStorageModeShared];
+            sb->buf_bucket6_indirect = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments)) options:MTLResourceStorageModeShared];
+            sb->buf_bucket6_params   = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * sizeof(kont_vpt_moe_params_t)) options:MTLResourceStorageModeShared];
+            sb->bucket_slots_cap = KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX;
+        }
+        if (!sb->buf_oopp_epistemic || sb->oopp_tok_cap < need_oopp_toks) {
+            sb->buf_oopp_epistemic  = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(float)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_spine_bits = [ctx->device newBufferWithLength:(NSUInteger)(need_spine_wds * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_orig_a     = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_orig_b     = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->buf_oopp_kept_idx   = [ctx->device newBufferWithLength:(NSUInteger)(need_oopp_toks * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            sb->oopp_tok_cap = need_oopp_toks;
+        }
+        if (!ctx->buf_slc_zero_mask) {
+            ctx->buf_slc_zero_mask = [ctx->device newBufferWithLength:(16u * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
+            memset(ctx->buf_slc_zero_mask.contents, 0, 16u * sizeof(uint32_t));
+        }
         if (!sb->buf_oopp_exfold || sb->oopp_exfold_cap < need_exfold) { sb->buf_oopp_exfold = [ctx->device newBufferWithLength:need_exfold options:MTLResourceStorageModeShared]; sb->oopp_exfold_cap = need_exfold; }
         if (!sb->buf_ffn_layers) { sb->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
         memcpy(sb->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
@@ -167,9 +213,19 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         if (has_epist_scores) {
             memcpy(sb->buf_oopp_epistemic.contents, bypass_desc->token_epistemic_scores, batch_tokens * sizeof(float));
         }
-        memset(sb->buf_oopp_spine_bits.contents, 0, 32u * sizeof(uint32_t));
+        memset(sb->buf_oopp_spine_bits.contents, 0, (size_t)need_spine_wds * sizeof(uint32_t));
+        uint32_t spine_bit_count = 0u;
+        if (megawave_cfg != NULL && megawave_cfg->ext_spine_bits != NULL && megawave_cfg->ext_spine_bit_count > 0u) {
+            uint32_t copy_bits = (megawave_cfg->ext_spine_bit_count <= need_oopp_toks) ? megawave_cfg->ext_spine_bit_count : need_oopp_toks;
+            uint32_t copy_wds  = (copy_bits + 31u) >> 5u;
+            memcpy(sb->buf_oopp_spine_bits.contents, megawave_cfg->ext_spine_bits, (size_t)copy_wds * sizeof(uint32_t));
+            spine_bit_count = copy_bits;
+        }
         if (oopp_desc != NULL) {
-            memcpy(sb->buf_oopp_spine_bits.contents, oopp_desc->protected_spine_bits, 16u * sizeof(uint32_t));
+            if (spine_bit_count == 0u) {
+                memcpy(sb->buf_oopp_spine_bits.contents, oopp_desc->protected_spine_bits, 16u * sizeof(uint32_t));
+                spine_bit_count = 512u;
+            }
             if (oopp_desc->exfold_table_all_layers != NULL && tau_fold_bps > 0u) {
                 memcpy(sb->buf_oopp_exfold.contents, oopp_desc->exfold_table_all_layers, need_exfold);
             }
@@ -186,21 +242,25 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         __unsafe_unretained id<MTLResource> res_list[KONT_GPU_VPT_MAX_STRATA];
         for (uint32_t i = 0u; i < n_strata; ++i) res_list[i] = (__bridge id<MTLResource>)raw_strata[i];
 
-        static const uint32_t kGuRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_GU, 32u, KONT_APPLE_VPT_WS64_N_GU, KONT_APPLE_VPT_WS128_N_GU };
-        static const uint32_t kDnRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_DN, 64u, KONT_APPLE_VPT_WS64_N_DN, KONT_APPLE_VPT_WS128_N_DN };
-        static const uint32_t kBktThr[6] = { 128u, 128u, 128u, 128u, 256u, 256u };
-        id<MTLComputePipelineState> pso_gu[6] = {
+        static const uint32_t kGuRows[7] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_GU, 32u, KONT_APPLE_VPT_WS64_N_GU, KONT_APPLE_VPT_WS128_N_GU, KONT_APPLE_VPT_WS128_N_GU };
+        static const uint32_t kDnRows[7] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_DN, 64u, KONT_APPLE_VPT_WS64_N_DN, KONT_APPLE_VPT_WS128_N_DN, KONT_APPLE_VPT_WS128_N_DN };
+        static const uint32_t kBktThr[7] = { 128u, 128u, 128u, 128u, 256u, 256u, 256u };
+        id<MTLComputePipelineState> pso_gu[7] = {
             ctx->pso_gemv_fp16_gu_m4[gu_slot], ctx->pso_amx_fp16_k64_gu_m8[gu_slot],
             ctx->pso_ws16_2bar_gu_h[gu_slot], ctx->pso_ws32_2bar_gu_h[gu_slot],
-            ctx->pso_ws64_2bar_gu_h[gu_slot], ctx->pso_ws128_2bar_gu_h[gu_slot]
+            ctx->pso_ws64_2bar_gu_h[gu_slot],
+            (use_ws_shuf != 0u && ctx->pso_ws_shuf_gu_h[gu_slot] != nil) ? ctx->pso_ws_shuf_gu_h[gu_slot] : ctx->pso_ws128_2bar_gu_h[gu_slot],
+            ctx->pso_ws256_2bar_gu_h[gu_slot]
         };
-        id<MTLComputePipelineState> pso_dn[6] = {
+        id<MTLComputePipelineState> pso_dn[7] = {
             ctx->pso_gemv_fp16_dn_m4[dn_slot], ctx->pso_amx_fp16_k64_dn_m8[dn_slot],
             ctx->pso_ws16_2bar_dn[dn_slot], ctx->pso_ws32_2bar_dn[dn_slot],
-            ctx->pso_ws64_2bar_dn[dn_slot], ctx->pso_ws128_2bar_dn[dn_slot]
+            ctx->pso_ws64_2bar_dn[dn_slot],
+            (use_ws_shuf != 0u && ctx->pso_ws_shuf_dn[dn_slot] != nil) ? ctx->pso_ws_shuf_dn[dn_slot] : ctx->pso_ws128_2bar_dn[dn_slot],
+            ctx->pso_ws256_2bar_dn[dn_slot]
         };
-        uint32_t tg_x_gu[6], tg_x_dn[6];
-        for (uint32_t b = 0u; b < 6u; ++b) {
+        uint32_t tg_x_gu[7], tg_x_dn[7];
+        for (uint32_t b = 0u; b < 7u; ++b) {
             tg_x_gu[b] = (sparse_ffn_dim + kGuRows[b] - 1u) / kGuRows[b];
             tg_x_dn[b] = (hidden_dim + kDnRows[b] - 1u) / kDnRows[b];
         }
@@ -237,8 +297,9 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
                 stage1_fused_by_prev = 0;
             }
 
-            uint32_t max_bkt = kont_apple_vpt_bucket6_for_count((cur_B > KONT_APPLE_VPT_WS128_M) ? KONT_APPLE_VPT_WS128_M : cur_B);
-            NSUInteger pair_off = (NSUInteger)li * KONT_VPT_MAX_WAVE_PAIRS * sizeof(uint32_t);
+            uint32_t max_bkt = kont_megawave_adaptive_bucket_index(cur_B, eff_group_cap);
+            size_t pair_stride = (pairs_max > KONT_VPT_MAX_WAVE_PAIRS) ? (size_t)pairs_max : (size_t)KONT_VPT_MAX_WAVE_PAIRS;
+            NSUInteger pair_off = (NSUInteger)li * pair_stride * sizeof(uint32_t);
             NSUInteger ids_off  = (NSUInteger)li * (NSUInteger)pairs_max * sizeof(uint32_t);
             NSUInteger wts_off  = (NSUInteger)li * (NSUInteger)pairs_max * sizeof(float);
             kont_vpt_full_ffn_params_t fp = { cur_B, top_k, hidden_dim, shared_ffn_dim, act_kind, shared_dtype_code, li, (add_residual != 0u) ? 1u : 0u };
@@ -256,11 +317,12 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
             }
 
             /* Wave A (CONCURRENT): Weight-Stationary Router || Shared Expert GU */
-            NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
-            NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
-            NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
-            if (kont_superwave_router_ws_ok(cur_B, st.n_experts, hidden_dim, 128u, 32u) &&
-                kont_apple_router_ws_ok(hidden_dim, 128u, 32u, 32u, 40u, 8u)) {
+            NSUInteger l_goff = (NSUInteger)li * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
+            NSUInteger l_ioff = (NSUInteger)li * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
+            NSUInteger l_poff = (NSUInteger)li * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX * sizeof(kont_vpt_moe_params_t);
+            int use_router_ws = ((cur_B >= KONT_SUPERWAVE_ROUTER_MIN_BATCH) &&
+                                 kont_apple_router_ws_ok(hidden_dim, 128u, 32u, 32u, 40u, 8u)) ? 1 : 0;
+            if (use_router_ws) {
                 [enc setComputePipelineState:ctx->pso_router_logits_ws_h];
                 [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                 [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
@@ -293,17 +355,22 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Wave B (CONCURRENT): 1-TG Coalescer (or Epistemic Parallel Bypass+ExFold-2) || Shared Expert DN */
+            /* Wave B (CONCURRENT): 1-TG Coalescer (Adaptive 7-Bucket + Serpentine SLC) || Shared Expert DN */
             NSUInteger exfold_off = (NSUInteger)li * (NSUInteger)st.n_experts * sizeof(kont_oopp_exfold_entry_t);
-            if (bypass_desc != NULL) {
+            if (bypass_desc != NULL || megawave_cfg != NULL) {
+                uint32_t eff_serp = (use_serpentine_slc != 0u && ctx->buf_slc_hot_mask != nil) ? 1u : 0u;
+                id<MTLBuffer> slc_mask_buf = (eff_serp != 0u) ? ctx->buf_slc_hot_mask : ctx->buf_slc_zero_mask;
+                NSUInteger slc_mask_off = (eff_serp != 0u) ? ((NSUInteger)(layer_start + li) * 16u * sizeof(uint32_t)) : 0u;
                 kont_vpt_epistemic_coalesce_params_t ecp = {
                     layer_start + li, st.n_experts, cur_B, top_k,
                     k_min, k_min_prot, mass_threshold_bps, bypass_tau_bps,
-                    hidden_dim, sparse_ffn_dim, act_kind, KONT_APPLE_VPT_WS128_M,
+                    hidden_dim, sparse_ffn_dim, act_kind, eff_group_cap,
                     cold_tail_max, min_hot_tokens, tau_fold_bps, max_fold_fanin,
-                    (uint32_t)has_exfold, (uint32_t)has_epist_scores, {0}, {0}
+                    (uint32_t)has_exfold, (uint32_t)has_epist_scores,
+                    spine_bit_count, (uint32_t)(gpu_dispatch_epoch & 1ULL), eff_serp, n_buckets,
+                    {0}, {0}
                 };
-                for (uint32_t b = 0u; b < 6u; ++b) { ecp.tg_x_gu[b] = tg_x_gu[b]; ecp.tg_x_dn[b] = tg_x_dn[b]; }
+                for (uint32_t b = 0u; b < 7u; ++b) { ecp.tg_x_gu[b] = tg_x_gu[b]; ecp.tg_x_dn[b] = tg_x_dn[b]; }
                 [enc setComputePipelineState:ctx->pso_router_epistemic_coalesce];
                 [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
                 [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
@@ -313,6 +380,7 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
                 [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:8]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:9];
                 [enc setBuffer:sb->buf_bucket6_indirect offset:l_ioff atIndex:10]; [enc setBuffer:sb->buf_bucket6_params offset:l_poff atIndex:11];
                 [enc setBytes:&ecp length:sizeof(ecp) atIndex:12];
+                [enc setBuffer:slc_mask_buf offset:slc_mask_off atIndex:13];
                 [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
                 kont_vpt_fused_b512_coalesce_params_t fbp = {
@@ -349,7 +417,7 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
             for (uint32_t b = 0u; b <= max_bkt; ++b) {
-                uint32_t slot = li * 6u + b;
+                uint32_t slot = li * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX + b;
                 [enc setComputePipelineState:pso_gu[b]];
                 [enc setBuffer:bvpt offset:0 atIndex:0];
                 [enc setBuffer:((b >= 2u) ? sb->buf_ffn_xnorm_h : sb->buf_ffn_xnorm) offset:0 atIndex:1];
@@ -361,7 +429,7 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
             for (uint32_t b = 0u; b <= max_bkt; ++b) {
-                uint32_t slot = li * 6u + b;
+                uint32_t slot = li * KONT_MEGAWAVE_ADAPTIVE_BUCKET_MAX + b;
                 [enc setComputePipelineState:pso_dn[b]];
                 [enc setBuffer:bvpt offset:0 atIndex:0]; [enc setBuffer:bmid offset:0 atIndex:1];
                 [enc setBuffer:sb->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
@@ -399,6 +467,42 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         *out_mtl_cb_opaque = (__bridge_retained void *)cb;
         return 0;
     }
+}
+
+int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
+                                                      void *mtl_command_queue_opaque,
+                                                      uint32_t layer_start,
+                                                      uint32_t layer_count,
+                                                      const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                                      const kont_metal_epistemic_bypass_desc_t *bypass_desc,
+                                                      uint32_t batch_tokens,
+                                                      uint32_t top_k,
+                                                      uint32_t k_min,
+                                                      uint32_t mass_threshold_bps,
+                                                      uint32_t hidden_dim,
+                                                      uint32_t sparse_ffn_dim,
+                                                      uint32_t shared_ffn_dim,
+                                                      uint32_t shared_dtype_code,
+                                                      uint32_t act_kind,
+                                                      uint32_t add_residual,
+                                                      uint64_t strata_mask,
+                                                      uint32_t hint_gu_dtype,
+                                                      uint32_t hint_dn_dtype,
+                                                      const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                      void *buf_x_ping_opaque,
+                                                      void *buf_y_pong_opaque,
+                                                      void *buf_ids_all_layers_opaque,
+                                                      void *buf_wts_all_layers_opaque,
+                                                      void *buf_mid_opaque,
+                                                      uint64_t gpu_dispatch_epoch,
+                                                      void **out_mtl_cb_opaque) {
+    return kont_metal_vpt_dispatch_megawave_slc_async(
+        ctx, mtl_command_queue_opaque, layer_start, layer_count, oopp_desc, bypass_desc, NULL,
+        batch_tokens, top_k, k_min, mass_threshold_bps, hidden_dim, sparse_ffn_dim,
+        shared_ffn_dim, shared_dtype_code, act_kind, add_residual, strata_mask,
+        hint_gu_dtype, hint_dn_dtype, layer_descs, buf_x_ping_opaque, buf_y_pong_opaque,
+        buf_ids_all_layers_opaque, buf_wts_all_layers_opaque, buf_mid_opaque,
+        gpu_dispatch_epoch, out_mtl_cb_opaque);
 }
 
 int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,

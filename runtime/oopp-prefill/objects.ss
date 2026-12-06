@@ -50,6 +50,9 @@
         SlcHotExpertAffinityPolicy.
         ZeroPenaltyContextGovernor.
         plan-zero-penalty-context-regime
+        MegaWaveAmortizationPolicy.
+        SerpentineSlcSchedulePolicy.
+        plan-megawave-slc-dispatch
         OoppSuperwaveHeteroPolicy.
         ProtectedSpineMaskProto.
         make-protected-spine-mask
@@ -638,3 +641,101 @@
     (error "plan-zero-penalty-context-regime: invalid bounds" ctx-k-tokens gpu-ffn-us))
   (.call ZeroPenaltyContextGovernor. .plan-regime gov
          ctx-k-tokens wave-surprisal-bps live-avail-mib pressure-level gpu-ffn-us))
+
+;;; Layer-Stationary Weight-Amortized Mega-Wave Execution (`REQ-EMMU-66`),
+;;; Adaptive Multi-Tile Weight-Pinned Bucket Promotion & Serpentine Cross-Wave
+;;; SLC Hot-Boundary Scheduling (`REQ-EMMU-67`):
+;;;   - Strictly semantic parameterized POO prototypes (zero numeric suffixes).
+;;;   - Dynamically fuses `1..4` token waves into one layer-stationary weight
+;;;     sweep whenever live OS headroom & pressure permit, falling back cleanly
+;;;     to `waves-fused = 1` under memory pressure (`warn`/`critical`).
+(.def MegaWaveAmortizationPolicy.
+  base-wave-tokens: 1024
+  max-waves-fused: 4
+  standard-group-cap: 128
+  multitile-group-cap: 256
+  max-groups-cap: 512
+  max-workspace-mib: 256
+  min-live-headroom-mib: 4096
+  .estimate-workspace-mib:
+    (lambda (pol bt tk hd fd)
+      (let* ((pairs (* bt tk))
+             (tok-kib (+ 1 (* bt (+ (quotient hd 64) (quotient (+ fd 511) 512)))))
+             (pair-kib (+ 1 (* pairs (quotient (+ hd fd 511) 512)))))
+        (quotient (+ tok-kib pair-kib 1023) 1024)))
+  .group-bound:
+    (lambda (ne pairs cap)
+      (+ ne (quotient pairs cap)))
+  .choose-waves-fused:
+    (lambda (pol prompt-toks tk ne hd fd lam plvl)
+      (let* ((base (.@ pol base-wave-tokens))
+             (maxw (.@ pol max-waves-fused))
+             (mws  (.@ pol max-workspace-mib))
+             (mhd  (.@ pol min-live-headroom-mib))
+             (mgc  (.@ pol max-groups-cap))
+             (mtc  (.@ pol multitile-group-cap))
+             (want (min maxw (max 1 (quotient (+ prompt-toks (- base 1)) base)))))
+        (if (or (eq? plvl 'warn) (eq? plvl 'critical) (< lam mhd))
+          1
+          (let lp ((w want))
+            (if (<= w 1)
+              1
+              (let* ((bt (* w base))
+                     (ws (.call MegaWaveAmortizationPolicy. .estimate-workspace-mib pol bt tk hd fd))
+                     (gb (.call MegaWaveAmortizationPolicy. .group-bound ne (* bt tk) mtc)))
+                (if (and (<= ws mws) (<= ws (- lam mhd)) (<= gb mgc))
+                  w
+                  (lp (quotient w 2))))))))))
+
+(.def SerpentineSlcSchedulePolicy.
+  enable-serpentine?: #t
+  promote-multitile?: #t
+  enable-register-shuffle?: #t
+  .phase-for-expert:
+    (lambda (is-slc-hot? wave-parity)
+      (let ((hb (if is-slc-hot? 1 0))
+            (pb (modulo wave-parity 2)))
+        (if (= hb pb) 0 1)))
+  .adaptive-bucket:
+    (lambda (group-toks max-group-cap)
+      (cond
+       ((<= group-toks 4)   0)
+       ((<= group-toks 8)   1)
+       ((<= group-toks 16)  2)
+       ((<= group-toks 32)  3)
+       ((<= group-toks 64)  4)
+       ((or (<= group-toks 128) (< max-group-cap 256)) 5)
+       (else 6))))
+
+(def (plan-megawave-slc-dispatch (prompt-tokens : :fixnum)
+                                 (top-k : :fixnum)
+                                 (n-experts : :fixnum)
+                                 (hidden-dim : :fixnum)
+                                 (ffn-dim : :fixnum)
+                                 (live-avail-mib : :fixnum)
+                                 (pressure-level : :symbol)
+                                 (wave-parity : :fixnum)
+                                 (mw-pol MegaWaveAmortizationPolicy.)
+                                 (slc-pol SerpentineSlcSchedulePolicy.))
+  (unless (and (> prompt-tokens 0) (> top-k 0) (<= top-k 16) (> n-experts 0) (<= n-experts 512))
+    (error "plan-megawave-slc-dispatch: invalid dimensions" prompt-tokens top-k n-experts))
+  (let* ((wf (.call MegaWaveAmortizationPolicy. .choose-waves-fused
+                    mw-pol prompt-tokens top-k n-experts hidden-dim ffn-dim live-avail-mib pressure-level))
+         (bt (* wf (.@ mw-pol base-wave-tokens)))
+         (promo? (and (.@ slc-pol promote-multitile?) (>= bt 2048)))
+         (gcap (if promo? (.@ mw-pol multitile-group-cap) (.@ mw-pol standard-group-cap)))
+         (nbkt (if promo? 7 6))
+         (wsm  (.call MegaWaveAmortizationPolicy. .estimate-workspace-mib mw-pol bt top-k hidden-dim ffn-dim))
+         (hph  (.call SerpentineSlcSchedulePolicy. .phase-for-expert #t wave-parity))
+         (cph  (.call SerpentineSlcSchedulePolicy. .phase-for-expert #f wave-parity)))
+    (.o waves-fused: wf
+        mega-batch-tokens: bt
+        group-cap: gcap
+        adaptive-buckets: nbkt
+        workspace-mib: wsm
+        weight-reuse-gain-bps: (* wf 10000)
+        serpentine-enabled?: (.@ slc-pol enable-serpentine?)
+        hot-expert-phase: hph
+        cold-expert-phase: cph
+        multitile-promoted?: promo?
+        register-shuffle?: (.@ slc-pol enable-register-shuffle?))))

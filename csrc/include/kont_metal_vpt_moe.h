@@ -634,6 +634,50 @@ int kont_metal_vpt_online_exfold_slc_update(kont_metal_vpt_moe_ctx_t *ctx,
                                             const kont_metal_online_exfold_slc_cfg_t *cfg,
                                             double *out_gpu_ms);
 
+/* Layer-Stationary Weight-Amortized Mega-Wave Execution, Adaptive Multi-Tile
+ * Weight-Pinned Bucket Promotion & Serpentine Cross-Wave SLC Hot-Boundary
+ * Scheduling (`REQ-EMMU-66..67`, semantic parameterized descriptor). */
+typedef struct {
+    uint32_t        waves_fused;
+    uint32_t        base_wave_tokens;
+    uint32_t        group_cap;
+    uint32_t        enable_serpentine_slc;
+    uint32_t        enable_ws_shuf;
+    uint32_t        max_workspace_mib;
+    uint32_t        min_live_headroom_mib;
+    const uint32_t *ext_spine_bits;
+    uint32_t        ext_spine_bit_count;
+} kont_metal_megawave_dispatch_cfg_t;
+
+int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
+                                               void *mtl_command_queue_opaque,
+                                               uint32_t layer_start,
+                                               uint32_t layer_count,
+                                               const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                               const kont_metal_epistemic_bypass_desc_t *bypass_desc,
+                                               const kont_metal_megawave_dispatch_cfg_t *megawave_cfg,
+                                               uint32_t batch_tokens,
+                                               uint32_t top_k,
+                                               uint32_t k_min,
+                                               uint32_t mass_threshold_bps,
+                                               uint32_t hidden_dim,
+                                               uint32_t sparse_ffn_dim,
+                                               uint32_t shared_ffn_dim,
+                                               uint32_t shared_dtype_code,
+                                               uint32_t act_kind,
+                                               uint32_t add_residual,
+                                               uint64_t strata_mask,
+                                               uint32_t hint_gu_dtype,
+                                               uint32_t hint_dn_dtype,
+                                               const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                               void *buf_x_ping_opaque,
+                                               void *buf_y_pong_opaque,
+                                               void *buf_ids_all_layers_opaque,
+                                               void *buf_wts_all_layers_opaque,
+                                               void *buf_mid_opaque,
+                                               uint64_t gpu_dispatch_epoch,
+                                               void **out_mtl_cb_opaque);
+
 #ifdef __cplusplus
 }
 #endif

@@ -57,6 +57,9 @@ typedef struct {
     size_t        ffn_sh_gate_cap;
     size_t        ffn_logits_cap;
     size_t        oopp_exfold_cap;
+    size_t        sorted_pairs_cap;
+    uint32_t      oopp_tok_cap;
+    uint32_t      bucket_slots_cap;
 } kont_vpt_async_scratch_bank_t;
 
 struct kont_metal_vpt_moe_ctx {
@@ -175,6 +178,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_slc_hot_ids;
     id<MTLBuffer>                buf_slc_hot_cnt;
     id<MTLBuffer>                buf_slc_hot_mask;
+    id<MTLBuffer>                buf_slc_zero_mask;
     id<MTLBuffer>                buf_online_exfold_tbl;
     size_t                       slc_ema_cap;
     size_t                       online_exfold_cap;

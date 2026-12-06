@@ -37,6 +37,7 @@
           select-epistemic-bypass-k: impl.select-epistemic-bypass-k
           compute-adaptive-survival-bps: impl.compute-adaptive-survival-bps
           plan-zero-penalty-context-regime: impl.plan-zero-penalty-context-regime
+          plan-megawave-slc-dispatch: impl.plan-megawave-slc-dispatch
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -50,6 +51,8 @@
                           online-exfold-centroid: impl.OnlineExFoldCentroidPolicy.
                           slc-hot-affinity: impl.SlcHotExpertAffinityPolicy.
                           zero-penalty-ctx-governor: impl.ZeroPenaltyContextGovernor.
+                          megawave-amortization: impl.MegaWaveAmortizationPolicy.
+                          serpentine-slc-schedule: impl.SerpentineSlcSchedulePolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

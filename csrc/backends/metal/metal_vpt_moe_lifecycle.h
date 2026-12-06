@@ -340,6 +340,7 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
         ctx->buf_slc_hot_ids = nil;
         ctx->buf_slc_hot_cnt = nil;
         ctx->buf_slc_hot_mask = nil;
+        ctx->buf_slc_zero_mask = nil;
         ctx->buf_online_exfold_tbl = nil;
         ctx->pso_super32_epistemic_attn_amx = nil;
         ctx->pso_oopp_pyramid_select = nil;

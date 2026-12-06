@@ -90,6 +90,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-tdp-paced-pipeline.org][SRS & Design — Power-Proportional TDP E-Core Pacing, Multi-Session Live Available-RAM Guard, Zero-Bubble 2-Bank Async CB Pipeline & Semantic POO Kernel-Family Registry (5,681.7 tok/s at ~1.2 W CPU)]] (=KontinuumEmmuTdpPacedPipeline=, =REQ-EMMU-60..61=)
 - [[file:designs/epistemic-mmu-epistemic-bypass-exfold.org][SRS & Design — Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control (1.53x GPU / 1.12x Audit-0ULP)]] (=KontinuumEmmuEpistemicBypassExfold=, =REQ-EMMU-62..63=)
 - [[file:designs/epistemic-mmu-online-exfold-slc.org][SRS & Design — Online Adaptive GPU ExFold Router-Centroid Self-Learning (0 B Offline Table), Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor (0.438 ms / 0 bps Error / 1.34x GPU)]] (=KontinuumEmmuOnlineExfoldSlc=, =REQ-EMMU-64..65=)
+- [[file:designs/epistemic-mmu-megawave-slc-schedule.org][SRS & Design — Layer-Stationary Weight-Amortized Mega-Wave Execution, Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling (1.37x Audit-Exact / 1.96x Full-Stack GPU)]] (=KontinuumEmmuMegawaveSlcSchedule=, =REQ-EMMU-66..67=)
 
 ** Core RFCs (=docs/rfcs/=)
 

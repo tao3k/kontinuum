@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Layer-Stationary Weight-Amortized Mega-Wave Execution, Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling (1.37x Audit-Exact / 1.96x Full-Stack GPU)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Layer-Stationary Weight-Amortized Mega-Wave Execution, Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-megawave-slc-schedule
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-online-exfold-slc][Online Adaptive GPU ExFold Router-Centroid Self-Learning, Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor]]
+:SYSML_PACKAGE: KontinuumEmmuMegawaveSlcSchedule
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-online-exfold-slc][REQ-EMMU-64..65]] to directly attack the dominant sparse MoE weight-DRAM streaming bottleneck (>80% of 40-layer GPU wall-clock time), this specification introduces two strictly semantic, live-RAM-gated mechanisms:
+
+1. *=REQ-EMMU-66= (Layer-Stationary Weight-Amortized Mega-Wave Execution)*:
+   - *Neutral C11 Contract & Live-RAM Gate* ([[file:../../csrc/include/kont_emmu_megawave_slc_schedule.h][kont_emmu_megawave_slc_schedule.h]],
+     [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]],
+     [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]]):
+     Fuses =waves_fused in [1..4]= consecutive token waves (up to =B = 4096= tokens) into a single layer-stationary MoE weight sweep. Because sparse MoE FFN is row-independent across tokens, weight DRAM traffic per token drops by up to =Wx= at exact equivalence, while per-expert token occupancy multiplies by =Wx=. Multi-wave fusion (=waves_fused > 1=) is fail-closed gated by live OS memory pressure (=os_pressure_level < 2=), live RAM headroom (=ws_mib <= live_avail_mib - min_headroom_mib=), workspace cap (=ws_mib <= max_workspace_mib=), and bounded group-descriptor capacity (=n_experts + total_pairs / group_cap <= max_groups_cap=).
+   - *Plane-2 Semantic POO Policy* ([[file:../../runtime/oopp-prefill/objects.ss][objects.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]]):
+     =MegaWaveAmortizationPolicy.= and =plan-megawave-slc-dispatch= automatically select =waves-fused=, =mega-batch-tokens=, =group-cap=, and =adaptive-buckets= from live RAM and OS pressure, degrading gracefully to =waves-fused = 1= under =warn=/=critical= pressure.
+
+2. *=REQ-EMMU-67= (Adaptive Multi-Tile Weight-Pinned Bucket Promotion & Serpentine Cross-Wave SLC Scheduling)*:
+   - *Half-Core 7-Bucket Serpentine Coalescer* ([[file:../../csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h][metal_vpt_msl_epistemic_coalesce.h]],
+     [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     Extends =kont_msl_vpt_router_epistemic_coalesce= to 7 adaptive buckets within strict half-core SRAM (=12,380 B <= 16,384 B=), promoting groups exceeding 128 tokens to weight-pinned multi-tile AMX (=WS256=, =15,360 B <= 16 KiB=, cutting weight loads and dequantization 2x) and 1-cycle =simd_shuffle= (=WS-Shuf=) for 65..128-token groups. Phase 4 emits experts in a bit-exact 2-pass serpentine order keyed by =wave_parity = gpu_dispatch_epoch & 1= and the online SLC hot-expert bitmask: Cold->Hot on even waves (leaving the 24 MiB SLC warm at wave exit) and Hot->Cold on odd waves (immediately hitting the warm SLC on wave entry).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 12.49 GiB=, =plvl = 0=) across a 16-layer, 128-expert =Q4_K= model slice (=442.50 MiB= distinct per-layer weights = 18x SLC, =116/128= active experts in Layer 0):
+
+| Configuration (4,096 tokens x 16L, 442.5 MiB Q4_K) | GPU Time (ms) | Slice Throughput (tok/s) | Speedup vs 4x B=1024 | Parity & Safety |
+|---|---|---|---|---|
+| Baseline =4 x B=1024= (=WS128=, ascending) | `101.259` | `40,451` | `1.00x` | Reference |
+| Audit-Exact =1 x B=4096= Mega-Wave (=WS256+Shuf+SerpSLC=) | `74.063` (even `74.069` / odd `74.057`) | `55,304` | `1.37x` | `cos=0.9999848`, even/odd `cos=1.0000000`, `0` NaNs |
+| Full Stack: Mega-Wave + Epistemic Bypass + Online ExFold + SerpSLC | `51.767` | `79,123` | `1.96x` | `prot_bypasses=0/1024`, `unprot_bypasses=2048`, `0` NaNs |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Layer-Stationary Weight-Amortized Mega-Wave Execution
+:PROPERTIES:
+:ID: kont-req-emmu-66
+:SYSML_REQ: REQ-EMMU-66
+:REQ_MODALITY: MUST
+:END:
+
+Layer-stationary mega-wave execution MUST reject multi-wave fusion (=waves_fused > 1=)
+whenever OS memory pressure is elevated (=os_pressure_level >= 2=) or estimated
+transient workspace exceeds either =max_workspace_mib= or remaining live headroom
+(=live_avail_mib - min_headroom_mib=), MUST enforce bounded group-descriptor capacity
+(=n_experts + total_pairs / group_cap <= max_groups_cap=), and MUST bounds-check
+extended AST spine bitsets (=orig_tok < spine_bit_count=) across arbitrary batch sizes.
+
+**** Scenario: 1.37x Audit-Exact & 1.96x Full-Stack Speedup on 442.5 MiB Q4_K Slice
+- *Given* a 16-layer, 128-expert =Q4_K= model slice (=442.50 MiB=, 18x Apple M2 Pro SLC) with =116/128= active experts and =live_avail = 12.49 GiB= (=plvl = 0=).
+- *When* =kont_metal_vpt_dispatch_megawave_slc_async= executes 4,096 tokens as one fused mega-wave (=waves_fused = 4=, =group_cap = 256=) versus four separate =B = 1024= waves.
+- *Then* audit-exact GPU time drops from =101.259 ms= to =74.063 ms= (=1.37x=, =cos = 0.9999848=, even/odd =cos = 1.0000000=, =0= NaNs), full-stack time drops to =51.767 ms= (=1.96x=, =0/1024= protected spine bypasses), and high-pressure admission (=plvl >= 2=) fails closed to =waves_fused = 1=.
+
+*** Requirement: Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling
+:PROPERTIES:
+:ID: kont-req-emmu-67
+:SYSML_REQ: REQ-EMMU-67
+:REQ_MODALITY: MUST
+:END:
+
+The parallel simdgroup coalescer MUST remain strictly within half-core SRAM
+(=12,380 B <= 16,384 B=) across all 7 adaptive buckets, MUST select buckets
+monotonically with multi-tile promotion (=bucket = 6=) strictly gated on
+=max_group_cap >= 256=, and MUST emit every active expert exactly once across the
+2-pass serpentine schedule (=phase(hot, parity) != phase(cold, parity)= and
+=phase(hot, parity) != phase(hot, parity + 1)=).
+
+**** Scenario: Exact 2-Pass Serpentine Bijection & 4-Layer Gate-1 Proof Closure
+- *Given* SysML v2 (=KontinuumEmmuMegawaveSlcSchedule=), Lean 4 (=EmmuMegawaveSlcScheduleSafety.lean=), Quint (=epistemic_mmu_megawave_slc_schedule.qnt=), and CBMC (=epistemic-mmu-megawave-slc-schedule-c11/harness.c=).
+- *When* all four Gate-1 verifiers execute.
+- *Then* SysML returns =Audit() = true=, Lean 4 proves =14/14= theorems with =-DwarningAsError=true=, Quint explores =100,000 x 103= states with =0= invariant violations, and CBMC passes baseline while killing =11/11= red-team mutants (=rc = 10=).
+
+** 3. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-megawave-slc-schedule.sysml][epistemic-mmu-megawave-slc-schedule.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuMegawaveSlcScheduleSafety.lean][EmmuMegawaveSlcScheduleSafety.lean]] (=14/14= theorems, =-DwarningAsError=true=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-megawave-slc-schedule/epistemic_mmu_megawave_slc_schedule.qnt][epistemic_mmu_megawave_slc_schedule.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-megawave-slc-schedule-c11/harness.c][harness.c]] (Baseline PASS + =11/11= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-megawave-slc-serpentine=, =11= semantic families, =55= Apple8 specs)

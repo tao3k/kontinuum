@@ -2,11 +2,13 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
  * Apple Silicon Metal 3 Semantic Epistemic Shared-Only Bypass (`K_eff = 0`),
- * Wave-Local Hot-Set Cold-Tail Consolidation (`ExFold-2`), and Parallel
- * Simdgroup Prefix-Sum Coalescer (`REQ-EMMU-62..63`, `ADR-0097`,
+ * Wave-Local Hot-Set Cold-Tail Consolidation (`ExFold-2`), Adaptive Multi-Tile
+ * Bucket Promotion (`WS-Shuf` + `WS256`), Serpentine Cross-Wave SLC Scheduling,
+ * and Parallel Simdgroup Prefix-Sum Coalescer (`REQ-EMMU-62..63`,
+ * `REQ-EMMU-66..67`, `ADR-0097`,
  * `csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h`).
  *
- * Strict Half-Core SRAM Budget: 12,376 B <= 16,384 B (maxTTPG = 1024).
+ * Strict Half-Core SRAM Budget: 12,380 B <= 16,384 B (maxTTPG = 1024).
  */
 
 #ifndef KONT_METAL_VPT_MSL_EPISTEMIC_COALESCE_H
@@ -20,10 +22,11 @@ static NSString *const kKontMetalVptMslEpistemicCoalesce = @
 "    uint hidden_dim; uint ffn_dim; uint act_kind; uint group_cap;\n"
 "    uint cold_tail_max; uint min_hot_tokens; uint tau_fold_bps; uint max_fold_fanin;\n"
 "    uint has_exfold; uint has_epistemic_scores;\n"
-"    uint tg_x_gu[6]; uint tg_x_dn[6];\n"
+"    uint spine_bit_count; uint wave_parity; uint use_serpentine_slc; uint n_buckets;\n"
+"    uint tg_x_gu[7]; uint tg_x_dn[7];\n"
 "};\n"
 "\n"
-"/* Semantic Parallel Prefix-Sum + Epistemic Bypass (K=0) + Hot-Set ExFold-2 Coalescer */\n"
+"/* Semantic Parallel Prefix-Sum + Epistemic Bypass + Hot-Set ExFold-2 + Serpentine SLC Coalescer */\n"
 "kernel void kont_msl_vpt_router_epistemic_coalesce(\n"
 "    const device float                              *logits         [[buffer(0)]],\n"
 "    const device kont_gpu_exfold_entry_t            *exfold_tbl     [[buffer(1)]],\n"
@@ -38,11 +41,12 @@ static NSString *const kKontMetalVptMslEpistemicCoalesce = @
 "    device uint                                     *indirect_out   [[buffer(10)]],\n"
 "    device kont_vpt_moe_params_t                    *params_out     [[buffer(11)]],\n"
 "    constant kont_vpt_epistemic_coalesce_params_t   &p              [[buffer(12)]],\n"
+"    const device uint                               *slc_hot_mask   [[buffer(13)]],\n"
 "    uint tid [[thread_index_in_threadgroup]],\n"
 "    uint sg [[simdgroup_index_in_threadgroup]],\n"
 "    uint lane [[thread_index_in_simdgroup]])\n"
 "{\n"
-"    /* Half-Core SRAM: 5*2048 + 2*1024 + 64 + 24 = 12,376 B <= 16,384 B */\n"
+"    /* Half-Core SRAM: 5*2048 + 2*1024 + 64 + 28 = 12,380 B <= 16,384 B */\n"
 "    threadgroup atomic_uint counts[512];\n"
 "    threadgroup atomic_uint prot_counts[512];\n"
 "    threadgroup atomic_uint fold_fanin[512];\n"
@@ -51,7 +55,7 @@ static NSString *const kKontMetalVptMslEpistemicCoalesce = @
 "    threadgroup ushort      fold_dst[512];\n"
 "    threadgroup half        fold_scale[512];\n"
 "    threadgroup uint        sg_sums[16];\n"
-"    threadgroup uint        bkt_ng[6];\n"
+"    threadgroup uint        bkt_ng[7];\n"
 "\n"
 "    uint E = p.n_experts; uint B = p.batch_tokens; uint K = p.top_k;\n"
 "    uint pairs = B * K;\n"
@@ -68,7 +72,7 @@ static NSString *const kKontMetalVptMslEpistemicCoalesce = @
 "    for (uint b = tid; b < B; b += 256u) {\n"
 "        const device float *row = logits + ulong(b) * ulong(E);\n"
 "        uint orig_t = orig_tok_idx[b];\n"
-"        bool is_prot = ((spine_bits[orig_t >> 5u] >> (orig_t & 31u)) & 1u) != 0u;\n"
+"        bool is_prot = (orig_t < p.spine_bit_count) && (((spine_bits[orig_t >> 5u] >> (orig_t & 31u)) & 1u) != 0u);\n"
 "        bool do_bypass = false;\n"
 "        if (!is_prot && p.bypass_tau_bps > 0u && p.bypass_tau_bps <= 10000u && p.has_epistemic_scores != 0u) {\n"
 "            float es = clamp(epistemic_sc[b], 0.0f, 1.0f);\n"
@@ -182,25 +186,34 @@ static NSString *const kKontMetalVptMslEpistemicCoalesce = @
 "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
 "    }\n"
 "\n"
-"    /* Phase 4: Emit 6-Bucket Descriptors + Indirect Dispatch Args */\n"
+"    /* Phase 4: Adaptive 7-Bucket & Serpentine Cross-Wave SLC Hot-Boundary Emission */\n"
 "    if (tid == 0u) {\n"
-"        for (uint b = 0u; b < 6u; ++b) bkt_ng[b] = 0u;\n"
-"        for (uint e = 0u; e < E; ++e) {\n"
-"            uint rem = atomic_load_explicit(&counts[e], memory_order_relaxed);\n"
-"            uint off = offsets[e];\n"
-"            while (rem > 0u) {\n"
-"                uint take = (rem > p.group_cap) ? p.group_cap : rem;\n"
-"                uint bkt = (take <= 4u) ? 0u : ((take <= 8u) ? 1u : ((take <= 16u) ? 2u : ((take <= 32u) ? 3u : ((take <= 64u) ? 4u : 5u))));\n"
-"                uint gi = bkt_ng[bkt];\n"
-"                if (gi < 512u) {\n"
-"                    kont_vpt_group_desc_t gd = { e, off, take, 0u };\n"
-"                    groups_out[bkt * 512u + gi] = gd;\n"
-"                    bkt_ng[bkt] = gi + 1u;\n"
+"        uint nb = (p.n_buckets >= 6u && p.n_buckets <= 7u) ? p.n_buckets : 6u;\n"
+"        for (uint b = 0u; b < 7u; ++b) bkt_ng[b] = 0u;\n"
+"        uint n_passes = (p.use_serpentine_slc != 0u) ? 2u : 1u;\n"
+"        uint par_bit = p.wave_parity & 1u;\n"
+"        for (uint pass = 0u; pass < n_passes; ++pass) {\n"
+"            for (uint e = 0u; e < E; ++e) {\n"
+"                if (n_passes == 2u) {\n"
+"                    uint is_hot = ((slc_hot_mask[e >> 5u] >> (e & 31u)) & 1u);\n"
+"                    if ((is_hot ^ par_bit) != pass) continue;\n"
 "                }\n"
-"                off += take; rem -= take;\n"
+"                uint rem = atomic_load_explicit(&counts[e], memory_order_relaxed);\n"
+"                uint off = offsets[e];\n"
+"                while (rem > 0u) {\n"
+"                    uint take = (rem > p.group_cap) ? p.group_cap : rem;\n"
+"                    uint bkt = (take <= 4u) ? 0u : ((take <= 8u) ? 1u : ((take <= 16u) ? 2u : ((take <= 32u) ? 3u : ((take <= 64u) ? 4u : ((take <= 128u || nb < 7u) ? 5u : 6u)))));\n"
+"                    uint gi = bkt_ng[bkt];\n"
+"                    if (gi < 512u) {\n"
+"                        kont_vpt_group_desc_t gd = { e, off, take, 0u };\n"
+"                        groups_out[bkt * 512u + gi] = gd;\n"
+"                        bkt_ng[bkt] = gi + 1u;\n"
+"                    }\n"
+"                    off += take; rem -= take;\n"
+"                }\n"
 "            }\n"
 "        }\n"
-"        for (uint b = 0u; b < 6u; ++b) {\n"
+"        for (uint b = 0u; b < nb; ++b) {\n"
 "            uint ng = bkt_ng[b];\n"
 "            indirect_out[b * 6u + 0u] = p.tg_x_gu[b]; indirect_out[b * 6u + 1u] = ng; indirect_out[b * 6u + 2u] = 1u;\n"
 "            indirect_out[b * 6u + 3u] = p.tg_x_dn[b]; indirect_out[b * 6u + 4u] = ng; indirect_out[b * 6u + 5u] = 1u;\n"
