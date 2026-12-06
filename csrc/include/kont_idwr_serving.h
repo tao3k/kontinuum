@@ -135,6 +135,36 @@ static inline int32_t kont_idwr_session_timeline_persist_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_session_dag_branch_admitted(
+    uint32_t branch_count,
+    uint32_t source_turns_preserved,
+    uint32_t fork_seal_verified,
+    uint32_t fork_cursor_match,
+    uint32_t checkout_switch_ok,
+    uint32_t tree_query_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (branch_count < 2u || branch_count > 64u) return 0;
+#ifdef MUTANT_IDWR_DAG_TRUNCATE_SOURCE
+    (void)source_turns_preserved;
+#else
+    if (source_turns_preserved != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DAG_SKIP_FORK_SEAL
+    (void)fork_seal_verified; (void)fork_cursor_match;
+#else
+    if (fork_seal_verified != 1u || fork_cursor_match != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DAG_DROP_CHECKOUT_TREE
+    (void)checkout_switch_ok; (void)tree_query_ok;
+#else
+    if (checkout_switch_ok != 1u || tree_query_ok != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -162,5 +162,22 @@ int main(void) {
         assert(kont_idwr_session_timeline_persist_admitted(2u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_session_timeline_persist_admitted(2u, 1u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
     }
+
+    /* 43. REQ-IDWR-43: Non-Destructive Named DAG Branching, Checkout & Multi-Branch Tree */
+    {
+        uint32_t d_bc = nondet_u32(), d_sp = nondet_u32(), d_fs = nondet_u32();
+        uint32_t d_fc = nondet_u32(), d_co = nondet_u32(), d_tq = nondet_u32();
+        uint32_t d_ab = nondet_u32(), d_cg = nondet_u32(), d_nf = nondet_u32();
+        if (kont_idwr_session_dag_branch_admitted(d_bc, d_sp, d_fs, d_fc, d_co, d_tq, d_ab, d_cg, d_nf)) {
+            assert(d_bc >= 2u && d_bc <= 64u);
+            assert(d_sp == 1u && d_fs == 1u && d_fc == 1u);
+            assert(d_co == 1u && d_tq == 1u);
+            assert(d_ab <= 1u && d_cg == 0u && d_nf == 0u);
+        }
+        assert(kont_idwr_session_dag_branch_admitted(2u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_session_dag_branch_admitted(2u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_dag_branch_admitted(2u, 1u, 0u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_session_dag_branch_admitted(2u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

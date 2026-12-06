@@ -403,6 +403,76 @@ package KontinuumIdwrPhase6DelimitedServing {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-43'> SessionDagBranchRequirement {
+        doc /* Phase 46: Non-Destructive Named DAG Branching (`POST /v1/sessions/branch`,
+             * `POST /v1/sessions/checkout`, `GET /v1/sessions/tree`) & Multi-Branch
+             * Persistence. Must fork a named counterfactual branch from any FNV-1a-sealed
+             * turn without truncating the source branch, switch active branch heads in O(1)
+             * with fail-closed seal verification, serve lock-free DAG trees as native JSON,
+             * and strictly uphold `active_big <= 1` and `0 MB` Coordinator GPU. */
+    }
+
+    part def SessionDagBranchContract {
+        attribute branchCount : Integer;
+        attribute sourceTurnsPreserved : Integer;
+        attribute forkSealVerified : Integer;
+        attribute forkCursorMatch : Integer;
+        attribute checkoutSwitchOk : Integer;
+        attribute treeQueryOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def SessionDagBranchAdmitted {
+        in c : SessionDagBranchContract;
+        return ok : Boolean =
+            c.branchCount >= 2 and c.branchCount <= 64 and
+            c.sourceTurnsPreserved == 1 and
+            c.forkSealVerified == 1 and
+            c.forkCursorMatch == 1 and
+            c.checkoutSwitchOk == 1 and
+            c.treeQueryOk == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedDualBranchGemmaMainQwenAlt : SessionDagBranchContract {
+        attribute :>> branchCount = 2; attribute :>> sourceTurnsPreserved = 1;
+        attribute :>> forkSealVerified = 1; attribute :>> forkCursorMatch = 1;
+        attribute :>> checkoutSwitchOk = 1; attribute :>> treeQueryOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedTriBranchDagExploration : SessionDagBranchContract {
+        attribute :>> branchCount = 3; attribute :>> sourceTurnsPreserved = 1;
+        attribute :>> forkSealVerified = 1; attribute :>> forkCursorMatch = 1;
+        attribute :>> checkoutSwitchOk = 1; attribute :>> treeQueryOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDagTruncateSource : SessionDagBranchContract {
+        attribute :>> branchCount = 2; attribute :>> sourceTurnsPreserved = 0;
+        attribute :>> forkSealVerified = 1; attribute :>> forkCursorMatch = 1;
+        attribute :>> checkoutSwitchOk = 1; attribute :>> treeQueryOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDagSkipForkSeal : SessionDagBranchContract {
+        attribute :>> branchCount = 2; attribute :>> sourceTurnsPreserved = 1;
+        attribute :>> forkSealVerified = 0; attribute :>> forkCursorMatch = 1;
+        attribute :>> checkoutSwitchOk = 1; attribute :>> treeQueryOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDagDropCheckoutTree : SessionDagBranchContract {
+        attribute :>> branchCount = 2; attribute :>> sourceTurnsPreserved = 1;
+        attribute :>> forkSealVerified = 1; attribute :>> forkCursorMatch = 1;
+        attribute :>> checkoutSwitchOk = 0; attribute :>> treeQueryOk = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             MulticlientDelimitedServingAdmitted(c = admittedDualClientServing) and
@@ -434,6 +504,11 @@ package KontinuumIdwrPhase6DelimitedServing {
             SessionTimelinePersistAdmitted(c = admittedDeepColdLoadPersist) and
             not SessionTimelinePersistAdmitted(c = rejectedPersistSkipTamperReject) and
             not SessionTimelinePersistAdmitted(c = rejectedPersistDropCrossPid) and
-            not SessionTimelinePersistAdmitted(c = rejectedPersistCursorMismatch);
+            not SessionTimelinePersistAdmitted(c = rejectedPersistCursorMismatch) and
+            SessionDagBranchAdmitted(c = admittedDualBranchGemmaMainQwenAlt) and
+            SessionDagBranchAdmitted(c = admittedTriBranchDagExploration) and
+            not SessionDagBranchAdmitted(c = rejectedDagTruncateSource) and
+            not SessionDagBranchAdmitted(c = rejectedDagSkipForkSeal) and
+            not SessionDagBranchAdmitted(c = rejectedDagDropCheckoutTree);
     }
 }

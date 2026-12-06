@@ -2,14 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 44: Named Multi-Turn Session Timelines & FNV-1a-Sealed Time-Travel
-;;; Rewind (`server/delimited-control/session-timeline.ss`, `REQ-IDWR-41`).
-;;;   Generalizes single-slot continuation cuts into an isolated multi-session
-;;;   store where every turn seals an immutable FNV-1a Continuation Cut and any
-;;;   named session can be rewound to turn `k` (with fail-closed FNV-1a seal
-;;;   verification and exact cursor restoration) and branched onto another
-;;;   specialist model (e.g., `Gemma-4-26B` -> rewind -> `Qwen4-35B` 40L + Cold PLE)
-;;;   while strictly enforcing `active_big <= 1` & `0 MB GPU` Coordinator.
+;;; Phase 44-46: Named Multi-Turn Session DAG Timelines, FNV-1a-Sealed Time-Travel
+;;; Rewind, Non-Destructive Named Branching & Atomic On-Disk Persistence
+;;; (`server/delimited-control/session-timeline.ss`, `REQ-IDWR-41..43`).
+;;;   - Every turn seals an immutable FNV-1a Continuation Cut.
+;;;   - `timeline-rewind!`: destructive rewind on active branch (`REQ-IDWR-41`).
+;;;   - `timeline-save-disk!` / `timeline-load-disk!`: atomic `.tmp -> rename`
+;;;     persistence with whole-DAG envelope FNV-1a seal + per-turn cut verification
+;;;     (`REQ-IDWR-42`, backwards-compatible with v1 single-branch and v2 DAG).
+;;;   - `timeline-branch!` / `timeline-checkout!` / `timeline-tree`: Git-like
+;;;     non-destructive named DAG branching from any sealed turn, O(1) seal-verified
+;;;     branch checkout, and lock-free DAG inspection (`REQ-IDWR-43`).
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -21,10 +24,14 @@
 (export
   idwr-session-rewind-admitted?
   idwr-session-persist-admitted?
+  idwr-session-dag-branch-admitted?
   SessionTimelineStore.
   make-session-timeline-store
   timeline-step!
   timeline-rewind!
+  timeline-branch!
+  timeline-checkout!
+  timeline-tree
   timeline-save-disk!
   timeline-load-disk!
   timeline-session-count
@@ -42,9 +49,15 @@
          turns-saved tamper-rej reload-seal cross-pid cursor-match cross-branch-ok
          max-ab coord-gpu nan)))
 
+(def (idwr-session-dag-branch-admitted? branch-cnt src-preserved fork-seal fork-cur
+                                        checkout-ok tree-ok max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-session-dag-branch-admitted
+         branch-cnt src-preserved fork-seal fork-cur checkout-ok tree-ok
+         max-ab coord-gpu nan)))
+
 (.def (SessionTimelineStore. self [EpistemicEngine.])
   engine-id:     'session-timeline-store
-  role:          'delimited-session-time-travel-store
+  role:          'delimited-session-dag-time-travel-store
   timelines-tbl: #f
   mtx:           #f)
 
@@ -72,14 +85,62 @@
          (calc   (continuation-cut-fnv1a-seal fields)))
     (= stored calc)))
 
+(def (%valid-entry-alist? entry)
+  (and (list? entry)
+       (pair? (assq 'turn-idx entry))
+       (pair? (assq 'slot entry))
+       (pair? (assq 'model-id entry))
+       (pair? (assq 'cursor-tok entry))
+       (pair? (assq 'fields entry))
+       (pair? (assq 'seal entry))
+       (list? (cdr (assq 'fields entry)))
+       (= (length (cdr (assq 'fields entry))) 8)
+       (integer? (cdr (assq 'seal entry)))
+       (%verify-cut-seal entry)))
+
+(def (%make-branch-rec parent fork-turn entries)
+  `((parent    . ,parent)
+    (fork-turn . ,fork-turn)
+    (entries   . ,entries)))
+
+(def (%dag-active-branch dag) (cdr (assq 'active-branch dag)))
+(def (%dag-branches dag)      (cdr (assq 'branches dag)))
+
+(def (%dag-get-branch dag bname)
+  (let ((p (assoc bname (%dag-branches dag))))
+    (and p (cdr p))))
+
+(def (%dag-put-branch dag bname brec new-active)
+  (let* ((bs (%dag-branches dag))
+         (filtered (let lp ((xs bs) (acc '()))
+                     (cond ((null? xs) (reverse acc))
+                           ((equal? (caar xs) bname) (lp (cdr xs) acc))
+                           (else (lp (cdr xs) (cons (car xs) acc))))))
+         (updated (cons (cons bname brec) filtered)))
+    `((active-branch . ,new-active)
+      (branches      . ,updated))))
+
+(def (%empty-dag)
+  `((active-branch . "main")
+    (branches      . (("main" . ,(%make-branch-rec "" 0 '()))))))
+
+(def (%slice-entries-to-turn entries target-turn)
+  (let lp ((xs entries))
+    (if (or (null? xs) (<= (cdr (assq 'turn-idx (car xs))) target-turn))
+      xs
+      (lp (cdr xs)))))
+
 (def (timeline-step! store plane session-id slot model-id prompt max-toks)
   (let* ((mtx (.@ store mtx))
          (tbl (.@ store timelines-tbl))
-         (hist (begin
-                 (mutex-lock! mtx)
-                 (let ((h (or (hash-get tbl session-id) '())))
-                   (mutex-unlock! mtx)
-                   h)))
+         (dag (begin
+                (mutex-lock! mtx)
+                (let ((d (or (hash-get tbl session-id) (%empty-dag))))
+                  (mutex-unlock! mtx)
+                  d)))
+         (bname ( %dag-active-branch dag))
+         (brec  (or (%dag-get-branch dag bname) (%make-branch-rec "" 0 '())))
+         (hist  (cdr (assq 'entries brec)))
          (prev-cursor (and (pair? hist) (cdr (assq 'cursor-tok (car hist)))))
          (next-turn   (+ (length hist) 1))
          (res (with-idwr-control-plane plane
@@ -91,9 +152,16 @@
          (seed (prompt->seed-token prompt))
          (entry (%make-cut-entry next-turn slot model-id cur nt ple seed)))
     (mutex-lock! mtx)
-    (hash-put! tbl session-id (cons entry (or (hash-get tbl session-id) '())))
+    (let* ((cur-dag  (or (hash-get tbl session-id) (%empty-dag)))
+           (cur-brec (or (%dag-get-branch cur-dag bname) (%make-branch-rec "" 0 '())))
+           (new-brec (%make-branch-rec (cdr (assq 'parent cur-brec))
+                                       (cdr (assq 'fork-turn cur-brec))
+                                       (cons entry (cdr (assq 'entries cur-brec)))))
+           (new-dag  (%dag-put-branch cur-dag bname new-brec bname)))
+      (hash-put! tbl session-id new-dag))
     (mutex-unlock! mtx)
     `((session-id     . ,session-id)
+      (branch         . ,bname)
       (turn-idx       . ,next-turn)
       (model-id       . ,model-id)
       (cursor-tok     . ,cur)
@@ -105,48 +173,182 @@
 (def (timeline-rewind! store plane session-id target-turn new-slot new-model prompt max-toks)
   (let* ((mtx (.@ store mtx))
          (tbl (.@ store timelines-tbl))
-         (hist (begin
-                 (mutex-lock! mtx)
-                 (let ((h (or (hash-get tbl session-id) '())))
-                   (mutex-unlock! mtx)
-                   h)))
-         (cur-len (length hist)))
-    (if (or (< target-turn 1) (> target-turn cur-len))
+         (dag (begin
+                (mutex-lock! mtx)
+                (let ((d (hash-get tbl session-id)))
+                  (mutex-unlock! mtx)
+                  d))))
+    (if (not dag)
       #f
-      (let* ((kept (let lp ((xs hist))
-                     (if (or (null? xs) (<= (cdr (assq 'turn-idx (car xs))) target-turn))
-                       xs
-                       (lp (cdr xs)))))
-             (target-entry (and (pair? kept) (car kept))))
-        (if (or (not target-entry) (not (%verify-cut-seal target-entry)))
+      (let* ((bname (%dag-active-branch dag))
+             (brec  (%dag-get-branch dag bname))
+             (hist  (if brec (cdr (assq 'entries brec)) '()))
+             (cur-len (length hist)))
+        (if (or (< target-turn 1) (> target-turn cur-len))
           #f
-          (let* ((restored-cursor (cdr (assq 'cursor-tok target-entry)))
-                 (old-model       (cdr (assq 'model-id target-entry)))
-                 (res (with-idwr-control-plane plane
-                        (lambda ()
-                          (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 restored-cursor))))
-                 (bcur (cdr (assq 'last-token-id res)))
-                 (bnt  (cdr (assq 'total-tokens res)))
-                 (bple (cdr (assq 'total-ple-lookups res)))
-                 (bturn (+ target-turn 1))
-                 (bseed (prompt->seed-token prompt))
-                 (bentry (%make-cut-entry bturn new-slot new-model bcur bnt bple bseed)))
-            (mutex-lock! mtx)
-            (hash-put! tbl session-id (cons bentry kept))
-            (mutex-unlock! mtx)
-            `((session-id        . ,session-id)
-              (turns-before      . ,cur-len)
-              (rewound-to-turn   . ,target-turn)
-              (restored-cursor   . ,restored-cursor)
-              (previous-model    . ,old-model)
-              (seal-verified     . #t)
-              (branch-turn       . ,bturn)
-              (branch-model      . ,new-model)
-              (branch-tokens     . ,bnt)
-              (branch-ple        . ,bple)
-              (branch-cursor     . ,bcur)
-              (branch-seal       . ,(cdr (assq 'seal bentry)))
-              (max-active-big    . ,(unbox (.@ plane max-active-big-box))))))))))
+          (let* ((kept (%slice-entries-to-turn hist target-turn))
+                 (target-entry (and (pair? kept) (car kept))))
+            (if (or (not target-entry) (not (%verify-cut-seal target-entry)))
+              #f
+              (let* ((restored-cursor (cdr (assq 'cursor-tok target-entry)))
+                     (old-model       (cdr (assq 'model-id target-entry)))
+                     (res (with-idwr-control-plane plane
+                            (lambda ()
+                              (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 restored-cursor))))
+                     (bcur  (cdr (assq 'last-token-id res)))
+                     (bnt   (cdr (assq 'total-tokens res)))
+                     (bple  (cdr (assq 'total-ple-lookups res)))
+                     (bturn (+ target-turn 1))
+                     (bseed (prompt->seed-token prompt))
+                     (bentry (%make-cut-entry bturn new-slot new-model bcur bnt bple bseed)))
+                (mutex-lock! mtx)
+                (let* ((cur-dag  (or (hash-get tbl session-id) dag))
+                       (cur-brec (or (%dag-get-branch cur-dag bname) brec))
+                       (new-brec (%make-branch-rec (cdr (assq 'parent cur-brec))
+                                                   (cdr (assq 'fork-turn cur-brec))
+                                                   (cons bentry kept)))
+                       (new-dag  (%dag-put-branch cur-dag bname new-brec bname)))
+                  (hash-put! tbl session-id new-dag))
+                (mutex-unlock! mtx)
+                `((session-id        . ,session-id)
+                  (branch            . ,bname)
+                  (turns-before      . ,cur-len)
+                  (rewound-to-turn   . ,target-turn)
+                  (restored-cursor   . ,restored-cursor)
+                  (previous-model    . ,old-model)
+                  (seal-verified     . #t)
+                  (branch-turn       . ,bturn)
+                  (branch-model      . ,new-model)
+                  (branch-tokens     . ,bnt)
+                  (branch-ple        . ,bple)
+                  (branch-cursor     . ,bcur)
+                  (branch-seal       . ,(cdr (assq 'seal bentry)))
+                  (max-active-big    . ,(unbox (.@ plane max-active-big-box))))))))))))
+
+(def (timeline-branch! store plane session-id source-branch target-turn
+                       new-branch new-slot new-model prompt max-toks)
+  ;; Non-destructive Git-like DAG fork: preserves `source-branch` completely intact
+  ;; while creating `new-branch` sharing sealed prefix `1..target-turn` and stepping
+  ;; forward onto `new-model` from the exact verified `restored-cursor`.
+  (let* ((mtx (.@ store mtx))
+         (tbl (.@ store timelines-tbl))
+         (dag (begin
+                (mutex-lock! mtx)
+                (let ((d (hash-get tbl session-id)))
+                  (mutex-unlock! mtx)
+                  d))))
+    (if (or (not dag)
+            (not (string? new-branch))
+            (= (string-length new-branch) 0)
+            (%dag-get-branch dag new-branch))
+      #f
+      (let* ((src-name (if (and (string? source-branch) (> (string-length source-branch) 0))
+                         source-branch
+                         (%dag-active-branch dag)))
+             (src-rec  (%dag-get-branch dag src-name))
+             (src-hist (if src-rec (cdr (assq 'entries src-rec)) '()))
+             (src-len  (length src-hist)))
+        (if (or (not src-rec) (< target-turn 1) (> target-turn src-len))
+          #f
+          (let* ((kept (%slice-entries-to-turn src-hist target-turn))
+                 (target-entry (and (pair? kept) (car kept))))
+            (if (or (not target-entry) (not (%verify-cut-seal target-entry)))
+              #f
+              (let* ((restored-cursor (cdr (assq 'cursor-tok target-entry)))
+                     (res (with-idwr-control-plane plane
+                            (lambda ()
+                              (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 restored-cursor))))
+                     (bcur  (cdr (assq 'last-token-id res)))
+                     (bnt   (cdr (assq 'total-tokens res)))
+                     (bple  (cdr (assq 'total-ple-lookups res)))
+                     (bturn (+ target-turn 1))
+                     (bseed (prompt->seed-token prompt))
+                     (bentry (%make-cut-entry bturn new-slot new-model bcur bnt bple bseed))
+                     (new-brec (%make-branch-rec src-name target-turn (cons bentry kept)))
+                     (bcnt 0))
+                (mutex-lock! mtx)
+                (let* ((cur-dag (or (hash-get tbl session-id) dag))
+                       (new-dag (%dag-put-branch cur-dag new-branch new-brec new-branch)))
+                  (hash-put! tbl session-id new-dag)
+                  (set! bcnt (length (%dag-branches new-dag))))
+                (mutex-unlock! mtx)
+                `((session-id             . ,session-id)
+                  (source-branch          . ,src-name)
+                  (source-turns-preserved . ,src-len)
+                  (new-branch             . ,new-branch)
+                  (fork-turn              . ,target-turn)
+                  (restored-cursor        . ,restored-cursor)
+                  (seal-verified          . #t)
+                  (branch-turn            . ,bturn)
+                  (branch-model           . ,new-model)
+                  (branch-tokens          . ,bnt)
+                  (branch-ple             . ,bple)
+                  (branch-cursor          . ,bcur)
+                  (branch-seal            . ,(cdr (assq 'seal bentry)))
+                  (branch-count           . ,bcnt)
+                  (max-active-big         . ,(unbox (.@ plane max-active-big-box))))))))))))
+
+(def (timeline-checkout! store session-id branch-name)
+  ;; O(1) active-branch switch with fail-closed head FNV-1a seal verification.
+  (let ((mtx (.@ store mtx))
+        (tbl (.@ store timelines-tbl)))
+    (mutex-lock! mtx)
+    (let ((res
+            (let ((dag (hash-get tbl session-id)))
+              (if (not dag)
+                #f
+                (let ((brec (%dag-get-branch dag branch-name)))
+                  (if (not brec)
+                    #f
+                    (let* ((entries (cdr (assq 'entries brec)))
+                           (head    (and (pair? entries) (car entries))))
+                      (if (or (not head) (not (%verify-cut-seal head)))
+                        #f
+                        (begin
+                          (hash-put! tbl session-id
+                                     `((active-branch . ,branch-name)
+                                       (branches      . ,(%dag-branches dag))))
+                          `((session-id    . ,session-id)
+                            (active-branch . ,branch-name)
+                            (turns         . ,(length entries))
+                            (head-cursor   . ,(cdr (assq 'cursor-tok head)))
+                            (head-model    . ,(cdr (assq 'model-id head)))
+                            (head-seal     . ,(cdr (assq 'seal head)))
+                            (seal-verified . #t)))))))))))
+      (mutex-unlock! mtx)
+      res)))
+
+(def (timeline-tree store session-id)
+  (let ((mtx (.@ store mtx))
+        (tbl (.@ store timelines-tbl)))
+    (mutex-lock! mtx)
+    (let ((res
+            (let ((dag (hash-get tbl session-id)))
+              (if (not dag)
+                #f
+                (let* ((act (%dag-active-branch dag))
+                       (bs  (%dag-branches dag))
+                       (rows
+                         (map (lambda (kv)
+                                (let* ((nm   (car kv))
+                                       (rec  (cdr kv))
+                                       (ents (cdr (assq 'entries rec)))
+                                       (head (and (pair? ents) (car ents))))
+                                  `((name          . ,nm)
+                                    (parent        . ,(cdr (assq 'parent rec)))
+                                    (fork-turn     . ,(cdr (assq 'fork-turn rec)))
+                                    (active        . ,(equal? nm act))
+                                    (turns         . ,(length ents))
+                                    (latest-model  . ,(if head (cdr (assq 'model-id head)) ""))
+                                    (latest-cursor . ,(if head (cdr (assq 'cursor-tok head)) 0))
+                                    (latest-seal   . ,(if head (cdr (assq 'seal head)) 0)))))
+                              bs)))
+                  `((session-id    . ,session-id)
+                    (active-branch . ,act)
+                    (branch-count  . ,(length bs))
+                    (branches      . ,rows)))))))
+      (mutex-unlock! mtx)
+      res)))
 
 (def (timeline-session-count store)
   (let ((mtx (.@ store mtx))
@@ -161,7 +363,10 @@
         (tbl (.@ store timelines-tbl)))
     (mutex-lock! mtx)
     (let ((rows (map (lambda (k)
-                       (let ((h (hash-get tbl k)))
+                       (let* ((dag  (hash-get tbl k))
+                              (act  (%dag-active-branch dag))
+                              (brec (%dag-get-branch dag act))
+                              (h    (if brec (cdr (assq 'entries brec)) '())))
                          (list k (length h)
                                (if (pair? h) (cdr (assq 'cursor-tok (car h))) 0))))
                      (hash-keys tbl))))
@@ -180,48 +385,55 @@
 (def (%timeline-envelope-seal payload)
   (%fnv1a-string-seal (with-output-to-string (lambda () (write payload)))))
 
-(def (%valid-entry-alist? entry)
-  (and (list? entry)
-       (pair? (assq 'turn-idx entry))
-       (pair? (assq 'slot entry))
-       (pair? (assq 'model-id entry))
-       (pair? (assq 'cursor-tok entry))
-       (pair? (assq 'fields entry))
-       (pair? (assq 'seal entry))
-       (list? (cdr (assq 'fields entry)))
-       (= (length (cdr (assq 'fields entry))) 8)
-       (integer? (cdr (assq 'seal entry)))
-       (%verify-cut-seal entry)))
+(def (%valid-branch-kv? kv)
+  (and (pair? kv)
+       (string? (car kv))
+       (> (string-length (car kv)) 0)
+       (list? (cdr kv))
+       (pair? (assq 'parent (cdr kv)))
+       (pair? (assq 'fork-turn (cdr kv)))
+       (pair? (assq 'entries (cdr kv)))
+       (let ((ents (cdr (assq 'entries (cdr kv)))))
+         (and (pair? ents) (andmap %valid-entry-alist? ents)))))
 
 (def (timeline-save-disk! store session-id path)
-  ;; Atomically persists a named session's entire FNV-1a-sealed turn timeline
-  ;; wrapped in a whole-timeline FNV-1a envelope seal (`.tmp` -> `rename-file`).
+  ;; Atomically persists the entire multi-branch session DAG wrapped in a
+  ;; whole-DAG FNV-1a envelope seal (`.tmp` -> `rename-file`).
   (let* ((mtx (.@ store mtx))
          (tbl (.@ store timelines-tbl))
-         (hist (begin
-                 (mutex-lock! mtx)
-                 (let ((h (or (hash-get tbl session-id) '())))
-                   (mutex-unlock! mtx)
-                   h))))
-    (if (or (null? hist)
-            (not (andmap %valid-entry-alist? hist)))
+         (dag (begin
+                (mutex-lock! mtx)
+                (let ((d (hash-get tbl session-id)))
+                  (mutex-unlock! mtx)
+                  d))))
+    (if (not dag)
       #f
-      (let* ((payload (list 'kont-idwr-session-timeline-v1 session-id hist))
-             (eseal   (%timeline-envelope-seal payload))
-             (tmp     (string-append path ".tmp"))
-             (rec     (list payload eseal)))
-        (call-with-output-file (list path: tmp truncate: #t)
-          (lambda (p) (write rec p) (newline p)))
-        (rename-file tmp path)
-        `((session-id    . ,session-id)
-          (path          . ,path)
-          (turns-saved   . ,(length hist))
-          (latest-cursor . ,(cdr (assq 'cursor-tok (car hist))))
-          (envelope-seal . ,eseal))))))
+      (let* ((act  (%dag-active-branch dag))
+             (bs   (%dag-branches dag))
+             (abrc (%dag-get-branch dag act))
+             (aent (if abrc (cdr (assq 'entries abrc)) '())))
+        (if (or (null? bs)
+                (null? aent)
+                (not (andmap %valid-branch-kv? bs)))
+          #f
+          (let* ((payload (list 'kont-idwr-session-dag-v2 session-id act bs))
+                 (eseal   (%timeline-envelope-seal payload))
+                 (tmp     (string-append path ".tmp"))
+                 (rec     (list payload eseal)))
+            (call-with-output-file (list path: tmp truncate: #t)
+              (lambda (p) (write rec p) (newline p)))
+            (rename-file tmp path)
+            `((session-id    . ,session-id)
+              (path          . ,path)
+              (active-branch . ,act)
+              (branch-count  . ,(length bs))
+              (turns-saved   . ,(length aent))
+              (latest-cursor . ,(cdr (assq 'cursor-tok (car aent))))
+              (envelope-seal . ,eseal))))))))
 
 (def (timeline-load-disk! store path (override-session-id #f))
-  ;; Fail-closed loader: verifies whole-timeline envelope FNV-1a seal AND every
-  ;; individual turn's FNV-1a Continuation Cut seal before installing into `store`.
+  ;; Fail-closed loader supporting both v1 single-branch and v2 multi-branch DAG:
+  ;; verifies envelope FNV-1a seal AND every turn cut seal across every branch.
   (with-catch
     (lambda (_e) #f)
     (lambda ()
@@ -229,31 +441,69 @@
         (if (and (list? rec)
                  (= (length rec) 2)
                  (list? (car rec))
-                 (= (length (car rec)) 3)
-                 (eq? (caar rec) 'kont-idwr-session-timeline-v1)
-                 (string? (cadar rec))
-                 (pair? (caddar rec))
                  (integer? (cadr rec)))
           (let* ((payload      (car rec))
                  (stored-eseal (cadr rec))
                  (calc-eseal   (%timeline-envelope-seal payload))
-                 (orig-sid     (cadr payload))
-                 (entries      (caddr payload))
-                 (target-sid   (if (and (string? override-session-id)
-                                        (> (string-length override-session-id) 0))
-                                 override-session-id
-                                 orig-sid)))
-            (if (and (= stored-eseal calc-eseal)
-                     (andmap %valid-entry-alist? entries))
-              (let ((mtx (.@ store mtx))
-                    (tbl (.@ store timelines-tbl)))
-                (mutex-lock! mtx)
-                (hash-put! tbl target-sid entries)
-                (mutex-unlock! mtx)
-                `((session-id    . ,target-sid)
-                  (turns-loaded  . ,(length entries))
-                  (latest-cursor . ,(cdr (assq 'cursor-tok (car entries))))
-                  (envelope-seal . ,stored-eseal)
-                  (seal-verified . #t)))
-              #f))
+                 (tag          (and (pair? payload) (car payload))))
+            (cond
+             ((not (= stored-eseal calc-eseal)) #f)
+             ;; v2 multi-branch DAG snapshot
+             ((and (eq? tag 'kont-idwr-session-dag-v2)
+                   (= (length payload) 4)
+                   (string? (list-ref payload 1))
+                   (string? (list-ref payload 2))
+                   (pair? (list-ref payload 3)))
+              (let* ((orig-sid   (list-ref payload 1))
+                     (act        (list-ref payload 2))
+                     (bs         (list-ref payload 3))
+                     (target-sid (if (and (string? override-session-id)
+                                          (> (string-length override-session-id) 0))
+                                   override-session-id
+                                   orig-sid))
+                     (dag        `((active-branch . ,act) (branches . ,bs)))
+                     (abrc       (%dag-get-branch dag act)))
+                (if (and abrc (andmap %valid-branch-kv? bs))
+                  (let ((aent (cdr (assq 'entries abrc)))
+                        (mtx  (.@ store mtx))
+                        (tbl  (.@ store timelines-tbl)))
+                    (mutex-lock! mtx)
+                    (hash-put! tbl target-sid dag)
+                    (mutex-unlock! mtx)
+                    `((session-id    . ,target-sid)
+                      (active-branch . ,act)
+                      (branch-count  . ,(length bs))
+                      (turns-loaded  . ,(length aent))
+                      (latest-cursor . ,(cdr (assq 'cursor-tok (car aent))))
+                      (envelope-seal . ,stored-eseal)
+                      (seal-verified . #t)))
+                  #f)))
+             ;; v1 backwards-compatible single-branch snapshot
+             ((and (eq? tag 'kont-idwr-session-timeline-v1)
+                   (= (length payload) 3)
+                   (string? (list-ref payload 1))
+                   (pair? (list-ref payload 2)))
+              (let* ((orig-sid   (list-ref payload 1))
+                     (entries    (list-ref payload 2))
+                     (target-sid (if (and (string? override-session-id)
+                                          (> (string-length override-session-id) 0))
+                                   override-session-id
+                                   orig-sid)))
+                (if (andmap %valid-entry-alist? entries)
+                  (let ((dag `((active-branch . "main")
+                               (branches      . (("main" . ,(%make-branch-rec "" 0 entries))))))
+                        (mtx (.@ store mtx))
+                        (tbl (.@ store timelines-tbl)))
+                    (mutex-lock! mtx)
+                    (hash-put! tbl target-sid dag)
+                    (mutex-unlock! mtx)
+                    `((session-id    . ,target-sid)
+                      (active-branch . "main")
+                      (branch-count  . 1)
+                      (turns-loaded  . ,(length entries))
+                      (latest-cursor . ,(cdr (assq 'cursor-tok (car entries))))
+                      (envelope-seal . ,stored-eseal)
+                      (seal-verified . #t)))
+                  #f)))
+             (else #f)))
           #f)))))

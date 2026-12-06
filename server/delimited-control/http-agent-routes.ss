@@ -41,6 +41,9 @@
   handle-http-telemetry!
   handle-http-session-turn!
   handle-http-session-rewind!
+  handle-http-session-branch!
+  handle-http-session-checkout!
+  handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
   handle-http-session-load!
@@ -146,6 +149,7 @@
           (let ((res (timeline-step! store plane sid slot model-id body max-toks)))
             (http-send-json! conn "200 OK"
               (hash ("session_id" sid)
+                    ("branch" (cdr (assq 'branch res)))
                     ("turn_idx" (cdr (assq 'turn-idx res)))
                     ("model" model-id)
                     ("cursor_tok" (cdr (assq 'cursor-tok res)))
@@ -154,6 +158,104 @@
                     ("seal" (cdr (assq 'seal res)))
                     ("max_active_big" (cdr (assq 'max-active-big res)))
                     ("coord_gpu_mb" 0)))))))))
+
+(def (handle-http-session-branch! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((req      (http-parse-json body))
+             (store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (sid      (http-json-string req "session_id" "default"))
+             (src-br   (http-json-string req "source_branch" ""))
+             (tgt-turn (http-json-int req "target_turn" 1))
+             (new-br   (http-json-string req "new_branch" ""))
+             (max-toks (max 2 (min 32 (http-json-int req "max_tokens" 8)))))
+        (let-values (((_is-g slot model-id) (%model-slot-from-req req body)))
+          (let ((res (timeline-branch! store plane sid src-br tgt-turn new-br slot model-id body max-toks)))
+            (if (not res)
+              (http-send-json! conn "400 Bad Request"
+                (hash ("error" "invalid_branch_target_or_duplicate")))
+              (http-send-json! conn "200 OK"
+                (hash ("session_id" sid)
+                      ("source_branch" (cdr (assq 'source-branch res)))
+                      ("source_turns_preserved" (cdr (assq 'source-turns-preserved res)))
+                      ("new_branch" (cdr (assq 'new-branch res)))
+                      ("fork_turn" (cdr (assq 'fork-turn res)))
+                      ("restored_cursor" (cdr (assq 'restored-cursor res)))
+                      ("seal_verified" #t)
+                      ("branch_turn" (cdr (assq 'branch-turn res)))
+                      ("branch_model" (cdr (assq 'branch-model res)))
+                      ("branch_tokens" (cdr (assq 'branch-tokens res)))
+                      ("branch_ple" (cdr (assq 'branch-ple res)))
+                      ("branch_cursor" (cdr (assq 'branch-cursor res)))
+                      ("branch_seal" (cdr (assq 'branch-seal res)))
+                      ("branch_count" (cdr (assq 'branch-count res)))
+                      ("max_active_big" (cdr (assq 'max-active-big res)))
+                      ("coord_gpu_mb" 0))))))))))
+
+(def (handle-http-session-checkout! gw conn body)
+  (let* ((req   (http-parse-json body))
+         (store (.@ gw timeline-store))
+         (sid   (http-json-string req "session_id" "default"))
+         (bname (http-json-string req "branch" ""))
+         (res   (and (> (string-length bname) 0)
+                     (timeline-checkout! store sid bname))))
+    (if (not res)
+      (http-send-json! conn "400 Bad Request"
+        (hash ("checked_out" #f)
+              ("error" "unknown_branch_or_invalid_seal")))
+      (http-send-json! conn "200 OK"
+        (hash ("checked_out" #t)
+              ("seal_verified" #t)
+              ("session_id" sid)
+              ("active_branch" (cdr (assq 'active-branch res)))
+              ("turns" (cdr (assq 'turns res)))
+              ("head_cursor" (cdr (assq 'head-cursor res)))
+              ("head_model" (cdr (assq 'head-model res)))
+              ("head_seal" (cdr (assq 'head-seal res)))
+              ("coord_gpu_mb" 0))))))
+
+(def (handle-http-session-tree! gw conn req-line body)
+  (let* ((req   (http-parse-json body))
+         (sid-b (http-json-string req "session_id" ""))
+         (sid   (if (> (string-length sid-b) 0)
+                  sid-b
+                  (let* ((pat "session_id=")
+                         (rl  req-line)
+                         (rn  (string-length rl))
+                         (pn  (string-length pat)))
+                    (let lp ((i 0))
+                      (cond
+                       ((> (+ i pn) rn) "default")
+                       ((string=? (substring rl i (+ i pn)) pat)
+                        (let scan ((j (+ i pn)))
+                          (if (or (>= j rn)
+                                  (char=? (string-ref rl j) #\space)
+                                  (char=? (string-ref rl j) #\&))
+                            (substring rl (+ i pn) j)
+                            (scan (+ j 1)))))
+                       (else (lp (+ i 1))))))))
+         (tree  (timeline-tree (.@ gw timeline-store) sid)))
+    (if (not tree)
+      (http-send-json! conn "404 Not Found"
+        (hash ("error" "session_not_found")))
+      (let ((bs-json
+              (map (lambda (b)
+                     (hash ("name" (cdr (assq 'name b)))
+                           ("parent" (cdr (assq 'parent b)))
+                           ("fork_turn" (cdr (assq 'fork-turn b)))
+                           ("active" (cdr (assq 'active b)))
+                           ("turns" (cdr (assq 'turns b)))
+                           ("latest_model" (cdr (assq 'latest-model b)))
+                           ("latest_cursor" (cdr (assq 'latest-cursor b)))
+                           ("latest_seal" (cdr (assq 'latest-seal b)))))
+                   (cdr (assq 'branches tree)))))
+        (http-send-json! conn "200 OK"
+          (hash ("session_id" (cdr (assq 'session-id tree)))
+                ("active_branch" (cdr (assq 'active-branch tree)))
+                ("branch_count" (cdr (assq 'branch-count tree)))
+                ("branches" bs-json)
+                ("coord_gpu_mb" 0)))))))
 
 (def (handle-http-session-rewind! gw conn body with-admission!)
   (with-admission! gw
@@ -205,6 +307,8 @@
         (hash ("saved" #t)
               ("session_id" sid)
               ("path" path)
+              ("active_branch" (cdr (assq 'active-branch res)))
+              ("branch_count" (cdr (assq 'branch-count res)))
               ("turns_saved" (cdr (assq 'turns-saved res)))
               ("latest_cursor" (cdr (assq 'latest-cursor res)))
               ("envelope_seal" (cdr (assq 'envelope-seal res)))
@@ -226,6 +330,8 @@
         (hash ("loaded" #t)
               ("seal_verified" #t)
               ("session_id" (cdr (assq 'session-id res)))
+              ("active_branch" (cdr (assq 'active-branch res)))
+              ("branch_count" (cdr (assq 'branch-count res)))
               ("turns_loaded" (cdr (assq 'turns-loaded res)))
               ("latest_cursor" (cdr (assq 'latest-cursor res)))
               ("envelope_seal" (cdr (assq 'envelope-seal res)))
