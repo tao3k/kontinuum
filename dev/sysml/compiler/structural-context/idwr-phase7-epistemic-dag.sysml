@@ -526,6 +526,74 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-54'> VerifiedWorkflowAutohealRequirement {
+        doc /* Phase 57: Autonomous proof-gated epistemic workflow combining SCC
+               cycle-breaking critical-path scheduling, zero-RAM-park dual-oracle
+               proof-carrying merge, automatic dirty-cone self-healing rollback on
+               unverified speculative tails, Merkle audit certification, and SSE. */
+    }
+
+    part def VerifiedWorkflowAutohealContract {
+        attribute cycleBrokenAcyclic : Integer;
+        attribute verifiedStepsSealed : Integer;
+        attribute autoRollbackTriggered : Integer;
+        attribute dirtyConeHealed : Integer;
+        attribute finalMerkleCertOk : Integer;
+        attribute sseFramesAndDone : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def VerifiedWorkflowAutohealAdmitted {
+        in c : VerifiedWorkflowAutohealContract;
+        return ok : Boolean =
+            c.cycleBrokenAcyclic == 1 and
+            c.verifiedStepsSealed >= 1 and c.verifiedStepsSealed <= 64 and
+            c.autoRollbackTriggered == 1 and
+            c.dirtyConeHealed >= 1 and c.dirtyConeHealed <= 64 and
+            c.finalMerkleCertOk == 1 and
+            c.sseFramesAndDone == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedAutohealVerifiedWorkflowSse : VerifiedWorkflowAutohealContract {
+        attribute :>> cycleBrokenAcyclic = 1; attribute :>> verifiedStepsSealed = 1;
+        attribute :>> autoRollbackTriggered = 1; attribute :>> dirtyConeHealed = 1;
+        attribute :>> finalMerkleCertOk = 1; attribute :>> sseFramesAndDone = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedMultiStepAutohealWorkflow : VerifiedWorkflowAutohealContract {
+        attribute :>> cycleBrokenAcyclic = 1; attribute :>> verifiedStepsSealed = 3;
+        attribute :>> autoRollbackTriggered = 1; attribute :>> dirtyConeHealed = 2;
+        attribute :>> finalMerkleCertOk = 1; attribute :>> sseFramesAndDone = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVwfSkipCycleBreak : VerifiedWorkflowAutohealContract {
+        attribute :>> cycleBrokenAcyclic = 0; attribute :>> verifiedStepsSealed = 1;
+        attribute :>> autoRollbackTriggered = 1; attribute :>> dirtyConeHealed = 1;
+        attribute :>> finalMerkleCertOk = 1; attribute :>> sseFramesAndDone = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVwfSkipAutoRollback : VerifiedWorkflowAutohealContract {
+        attribute :>> cycleBrokenAcyclic = 1; attribute :>> verifiedStepsSealed = 0;
+        attribute :>> autoRollbackTriggered = 0; attribute :>> dirtyConeHealed = 0;
+        attribute :>> finalMerkleCertOk = 1; attribute :>> sseFramesAndDone = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVwfSkipFinalCertSse : VerifiedWorkflowAutohealContract {
+        attribute :>> cycleBrokenAcyclic = 1; attribute :>> verifiedStepsSealed = 1;
+        attribute :>> autoRollbackTriggered = 1; attribute :>> dirtyConeHealed = 1;
+        attribute :>> finalMerkleCertOk = 0; attribute :>> sseFramesAndDone = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -562,6 +630,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             PersistentProofSccSchedAdmitted(c = admittedMultiCycleSccSched) and
             not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipCacheReload) and
             not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipTamperReject) and
-            not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipCycleBreak);
+            not PersistentProofSccSchedAdmitted(c = rejectedPschedSkipCycleBreak) and
+            VerifiedWorkflowAutohealAdmitted(c = admittedAutohealVerifiedWorkflowSse) and
+            VerifiedWorkflowAutohealAdmitted(c = admittedMultiStepAutohealWorkflow) and
+            not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipCycleBreak) and
+            not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipAutoRollback) and
+            not VerifiedWorkflowAutohealAdmitted(c = rejectedVwfSkipFinalCertSse);
     }
 }

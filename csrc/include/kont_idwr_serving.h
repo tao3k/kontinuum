@@ -476,6 +476,37 @@ static inline int32_t kont_idwr_persistent_proof_scc_sched_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_verified_workflow_autoheal_admitted(
+    uint32_t cycle_broken_acyclic,
+    uint32_t verified_steps_sealed,
+    uint32_t auto_rollback_triggered,
+    uint32_t dirty_cone_healed,
+    uint32_t final_merkle_cert_ok,
+    uint32_t sse_frames_and_done,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_VWF_SKIP_CYCLE_BREAK
+    (void)cycle_broken_acyclic;
+#else
+    if (cycle_broken_acyclic != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_VWF_SKIP_AUTO_ROLLBACK
+    (void)verified_steps_sealed; (void)auto_rollback_triggered; (void)dirty_cone_healed;
+#else
+    if (verified_steps_sealed < 1u || verified_steps_sealed > 64u ||
+        auto_rollback_triggered != 1u ||
+        dirty_cone_healed < 1u || dirty_cone_healed > 64u) return 0;
+#endif
+#ifdef MUTANT_IDWR_VWF_SKIP_FINAL_CERT_SSE
+    (void)final_merkle_cert_ok; (void)sse_frames_and_done;
+#else
+    if (final_merkle_cert_ok != 1u || sse_frames_and_done != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

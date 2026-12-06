@@ -17,5 +17,6 @@
         "dag-auto-merge"
         "http-agent-routes"
         "http-session-routes"
+        "http-proof-routes"
         "http-sse"
         (exe: "cli" bin: "kontinuum"))))

@@ -25,7 +25,8 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
-        :tao3k/kontinuum/server/delimited-control/http-session-routes)
+        :tao3k/kontinuum/server/delimited-control/http-session-routes
+        :tao3k/kontinuum/server/delimited-control/http-proof-routes)
 
 (export
   idwr-openai-sse-admitted?
@@ -339,6 +340,8 @@
                 (handle-http-proof-cache-load! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/schedule-plan")
                 (handle-http-session-schedule-plan! gw conn bd %with-serialized-big-admission!))
+               ((http-str-contains? rl "POST /v1/sessions/verified-workflow")
+                (handle-http-session-verified-workflow! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/save")
                 (handle-http-session-save! gw conn bd))
                ((http-str-contains? rl "POST /v1/sessions/load")

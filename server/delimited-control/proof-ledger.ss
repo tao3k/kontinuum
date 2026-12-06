@@ -29,6 +29,7 @@
 (export
   idwr-proof-merkle-dag-admitted?
   idwr-persistent-proof-scc-sched-admitted?
+  idwr-verified-workflow-admitted?
   ProofOracleCache.
   make-proof-oracle-cache
   proof-cache-stats
@@ -52,6 +53,12 @@
                                                 max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-persistent-proof-sched-admitted
          cache-reloaded tamper-rej cross-hits cycle-broken post-acyclic cp-tasks
+         max-ab coord-gpu nan)))
+
+(def (idwr-verified-workflow-admitted? cycle-acyclic vsteps-sealed auto-rb dirty-healed
+                                       final-cert-ok sse-ok max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-verified-workflow-admitted
+         cycle-acyclic vsteps-sealed auto-rb dirty-healed final-cert-ok sse-ok
          max-ab coord-gpu nan)))
 
 (def (%fnv1a-str s)

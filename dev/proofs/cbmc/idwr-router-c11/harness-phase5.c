@@ -349,5 +349,22 @@ int main(void) {
         assert(kont_idwr_persistent_proof_scc_sched_admitted(1u, 0u, 2u, 1u, 1u, 3u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_persistent_proof_scc_sched_admitted(1u, 1u, 2u, 0u, 0u, 1u, 1u, 0u, 0u) == 0);
     }
+
+    /* 54. REQ-IDWR-54: Proof-Gated Epistemic Workflow + Dirty-Cone Auto-Healing Rollback + SSE */
+    {
+        uint32_t w_cb = nondet_u32(), w_vs = nondet_u32(), w_ar = nondet_u32();
+        uint32_t w_dc = nondet_u32(), w_fc = nondet_u32(), w_ss = nondet_u32();
+        uint32_t w_ab = nondet_u32(), w_cg = nondet_u32(), w_nf = nondet_u32();
+        if (kont_idwr_verified_workflow_autoheal_admitted(w_cb, w_vs, w_ar, w_dc, w_fc, w_ss, w_ab, w_cg, w_nf)) {
+            assert(w_cb == 1u && w_vs >= 1u && w_vs <= 64u);
+            assert(w_ar == 1u && w_dc >= 1u && w_dc <= 64u);
+            assert(w_fc == 1u && w_ss == 1u);
+            assert(w_ab <= 1u && w_cg == 0u && w_nf == 0u);
+        }
+        assert(kont_idwr_verified_workflow_autoheal_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_verified_workflow_autoheal_admitted(0u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_verified_workflow_autoheal_admitted(1u, 0u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_verified_workflow_autoheal_admitted(1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

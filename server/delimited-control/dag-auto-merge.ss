@@ -21,7 +21,8 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
-        :tao3k/kontinuum/server/delimited-control/session-timeline)
+        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/proof-ledger)
 
 (export
   idwr-pruned-dag-automerge-admitted?
@@ -40,7 +41,8 @@
   judge-should-prune?
   timeline-multishot-compare-merge!
   timeline-pruned-multishot-auto-merge!
-  timeline-verified-multishot-merge!)
+  timeline-verified-multishot-merge!
+  execute-verified-epistemic-workflow!)
 
 (def (idwr-pruned-dag-automerge-admitted? explored pruned saved sigkill-rec
                                           winner-merged done-ok max-ab coord-gpu nan)
@@ -611,3 +613,128 @@
                   (merge-ple           . ,(cdr (assq 'merge-ple mrg)))
                   (merge-seal          . ,(cdr (assq 'merge-seal mrg)))
                   (max-active-big      . ,(unbox (.@ plane max-active-big-box))))))))))))
+
+(def (execute-verified-epistemic-workflow! store plane eng pcache session-id task-specs
+                                           max-toks require-verified-tail? (on-event! #f))
+  ;; Phase 57 (`REQ-IDWR-54`): End-to-End Proof-Gated Autonomous Epistemic Workflow:
+  ;;   1. `:std/algorithm/scc` breaks cycles (`scc-break-cycle-edges`) and computes
+  ;;      critical-path LPT + model-affinity execution order (`scc-critical-path-weights`).
+  ;;   2. Executes scheduled tasks sequentially under `active_big <= 1`:
+  ;;        - normal tasks -> `timeline-step!`
+  ;;        - `verified-merge: #t` tasks -> zero-RAM-park dual formal oracle
+  ;;          (`sysml -strict` + `cbmc --z3` + `ProofOracleCache.`) proof-carrying merge!
+  ;;   3. If `require-verified-tail?` is `#t` and a speculative unverified task landed
+  ;;      after a verified proof-carrying cut, automatically self-heals via
+  ;;      `timeline-rollback-to-verified!` (`compact-graph-dirty-cone`)!
+  ;;   4. Certifies the healed DAG via `timeline-merkle-audit` (`scc-merkle-digests` +
+  ;;      `WitnessTree`) and returns complete telemetry.
+  (let ((plan (schedule-epistemic-subgraph task-specs)))
+    (if (not plan)
+      #f
+      (let* ((order       (cdr (assq 'execution-order plan)))
+             (was-cyc     (cdr (assq 'was-cyclic plan)))
+             (post-acyc   (cdr (assq 'post-break-acyclic plan)))
+             (brk-cnt     (cdr (assq 'broken-cycle-count plan)))
+             (brk-edges   (cdr (assq 'broken-cycle-edges plan)))
+             (switches    (cdr (assq 'model-switches plan)))
+             (v-steps     (box 0))
+             (t-steps     (box 0))
+             (sy-tot      (box 0))
+             (cb-tot      (box 0))
+             (ch-tot      (box 0))
+             (recl-max    (box 0))
+             (step-idx    (box 0))
+             (step-logs   (box '())))
+        (when on-event!
+          (on-event! 'plan-ready
+                     `((was-cyclic . ,was-cyc)
+                       (broken-cycle-count . ,brk-cnt)
+                       (post-break-acyclic . ,post-acyc)
+                       (model-switches . ,switches)
+                       (task-count . ,(length order)))))
+        (for-each
+          (lambda (t)
+            (let* ((idx   (+ (unbox step-idx) 1))
+                   (_     (set-box! step-idx idx))
+                   (tid   (cdr (assq 'id t)))
+                   (mid   (cdr (assq 'model t)))
+                   (pr    (cdr (assq 'prompt t)))
+                   (cpw   (cdr (assq 'cp-weight t)))
+                   (vm?   (let ((p (assq 'verified-merge t))) (and p (not (not (cdr p))))))
+                   (slot  (if (%sub-contains? (string-downcase mid) "qwen") 2 1))
+                   (cur-a (timeline-merkle-audit store session-id))
+                   (cur-t (if cur-a (cdr (assq 'active-turns cur-a)) 0)))
+              (if (and vm? (> cur-t 0))
+                (let* ((vfn (wrap-verifier-with-proof-cache
+                              pcache "formal_dual_oracle" max-toks
+                              (make-formal-dual-oracle-verifier max-toks)))
+                       (pfx (string-append "wf" (number->string idx) "-" tid))
+                       (res (timeline-verified-multishot-merge!
+                              store plane eng session-id "main" cur-t pfx pr max-toks vfn)))
+                  (when res
+                    (set-box! v-steps (+ (unbox v-steps) 1))
+                    (set-box! t-steps (+ (unbox t-steps) 1))
+                    (set-box! sy-tot (+ (unbox sy-tot) (cdr (assq 'sysml-subprocs-run res))))
+                    (set-box! cb-tot (+ (unbox cb-tot) (cdr (assq 'cbmc-subprocs-run res))))
+                    (set-box! ch-tot (+ (unbox ch-tot) (cdr (assq 'proof-cache-hits res))))
+                    (set-box! recl-max (max (unbox recl-max) (cdr (assq 'parked-reclaimed-mb res))))
+                    (let ((rec `((id . ,tid) (kind . "verified_merge")
+                                 (model . ,(cdr (assq 'winner-model res)))
+                                 (cp-weight . ,cpw)
+                                 (turn-idx . ,(cdr (assq 'merge-turn res)))
+                                 (proof-cert . ,(cdr (assq 'proof-cert res)))
+                                 (cache-hits . ,(cdr (assq 'proof-cache-hits res)))
+                                 (reclaimed-mb . ,(cdr (assq 'parked-reclaimed-mb res))))))
+                      (set-box! step-logs (cons rec (unbox step-logs)))
+                      (when on-event! (on-event! 'task-verified rec)))))
+                (let ((r (timeline-step! store plane session-id slot mid pr max-toks)))
+                  (set-box! t-steps (+ (unbox t-steps) 1))
+                  (let ((rec `((id . ,tid) (kind . "turn")
+                               (model . ,mid)
+                               (cp-weight . ,cpw)
+                               (turn-idx . ,(cdr (assq 'turn-idx r)))
+                               (tokens . ,(cdr (assq 'tokens r)))
+                               (proof-cert . ""))))
+                    (set-box! step-logs (cons rec (unbox step-logs)))
+                    (when on-event! (on-event! 'task-complete rec)))))))
+          order)
+        ;; Automatic Fail-Closed Dirty-Cone Self-Healing Rollback if speculative tail is unverified
+        (let* ((pre-aud  (timeline-merkle-audit store session-id))
+               (pre-cert (if pre-aud (cdr (assq 'latest-proof-cert pre-aud)) ""))
+               (pre-vc   (if pre-aud (cdr (assq 'verified-cuts pre-aud)) 0))
+               (rb-res   (if (and require-verified-tail?
+                                  (> pre-vc 0)
+                                  (string=? pre-cert ""))
+                           (timeline-rollback-to-verified! store session-id)
+                           #f))
+               (auto-rb? (not (not rb-res)))
+               (dirty-n  (if rb-res (cdr (assq 'dirty-cone-dropped rb-res)) 0)))
+          (when (and auto-rb? on-event!)
+            (on-event! 'auto-rollback
+                       `((restored-turn . ,(cdr (assq 'restored-turn rb-res)))
+                         (dirty-cone-dropped . ,dirty-n)
+                         (restored-proof-cert . ,(cdr (assq 'restored-proof-cert rb-res)))
+                         (dag-merkle-root . ,(cdr (assq 'dag-merkle-root rb-res))))))
+          (let ((fin-aud (timeline-merkle-audit store session-id)))
+            `((session-id           . ,session-id)
+              (was-cyclic           . ,was-cyc)
+              (post-break-acyclic   . ,post-acyc)
+              (broken-cycle-count   . ,brk-cnt)
+              (broken-cycle-edges   . ,brk-edges)
+              (model-switches       . ,switches)
+              (tasks-executed       . ,(unbox t-steps))
+              (verified-steps       . ,(unbox v-steps))
+              (sysml-subprocs-run   . ,(unbox sy-tot))
+              (cbmc-subprocs-run    . ,(unbox cb-tot))
+              (proof-cache-hits     . ,(unbox ch-tot))
+              (parked-reclaimed-mb  . ,(unbox recl-max))
+              (auto-rollback        . ,auto-rb?)
+              (dirty-cone-healed    . ,dirty-n)
+              (final-active-turns   . ,(if fin-aud (cdr (assq 'active-turns fin-aud)) 0))
+              (final-verified-cuts  . ,(if fin-aud (cdr (assq 'verified-cuts fin-aud)) 0))
+              (final-proof-cert     . ,(if fin-aud (cdr (assq 'latest-proof-cert fin-aud)) ""))
+              (final-scc-acyclic    . ,(and fin-aud (cdr (assq 'scc-acyclic fin-aud))))
+              (final-chain-valid    . ,(and fin-aud (cdr (assq 'chain-valid fin-aud))))
+              (final-merkle-root    . ,(if fin-aud (cdr (assq 'dag-merkle-root fin-aud)) 0))
+              (max-active-big       . ,(unbox (.@ plane max-active-big-box)))
+              (steps                . ,(reverse (unbox step-logs))))))))))
