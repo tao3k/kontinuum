@@ -39,6 +39,7 @@
 #include "metal_vpt_msl_shared_multitile.h"
 #include "metal_vpt_msl_parallel_coalesce.h"
 #include "metal_vpt_msl_zerospill_paired.h"
+#include "metal_vpt_msl_conv_compact_act.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"
@@ -48,6 +49,7 @@
 #include "metal_vpt_moe_hybrid_cb.h"
 #include "metal_vpt_moe_oopp_cb.h"
 #include "metal_vpt_moe_par_coalesce_dispatch.h"
+#include "metal_vpt_moe_conv_dispatch.h"
 #include "metal_vpt_moe_hetero_cb.h"
 #include "metal_vpt_moe_tiered_ring.h"
 

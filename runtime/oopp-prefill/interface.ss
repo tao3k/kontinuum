@@ -11,7 +11,8 @@
         (prefix-in "megawave-pyramid.ss" mwp.)
         (prefix-in "tiered-vpt-ring.ss" tvr.)
         (prefix-in "vpt-migration-dag.ss" vmd.)
-        (prefix-in "parallel-coalesce-zerospill.ss" pcz.))
+        (prefix-in "parallel-coalesce-zerospill.ss" pcz.)
+        (prefix-in "convergence-skip-compact-act.ss" csc.))
 
 (export OoppPrefill)
 
@@ -46,6 +47,7 @@
           plan-tiered-vpt-ring-execution: tvr.plan-tiered-vpt-ring-execution
           plan-vpt-migration-dag: vmd.plan-vpt-migration-dag
           plan-parallel-coalesce-zerospill: pcz.plan-parallel-coalesce-zerospill
+          plan-convergence-skip-compact-act: csc.plan-convergence-skip-compact-act
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -69,6 +71,8 @@
                           parallel-coalescer: pcz.ParallelCoalescerPolicy.
                           zerospill-paired-tile: pcz.ZeroSpillPairedTilePolicy.
                           context-ceiling-governor: pcz.ContextCeilingGovernorPolicy.
+                          convergence-depth-skip: csc.ConvergenceDepthSkipPolicy.
+                          compact-activation-pipe: csc.CompactActivationPipePolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

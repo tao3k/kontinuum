@@ -57,6 +57,9 @@ typedef struct {
     id<MTLBuffer> buf_par_cursors;
     id<MTLBuffer> buf_par_fold_dst;
     id<MTLBuffer> buf_par_fold_scale;
+    id<MTLBuffer> buf_conv_scores;
+    id<MTLBuffer> buf_conv_streak;
+    uint32_t      conv_tok_cap;
     size_t        out_bk_cap;
     size_t        ffn_xnorm_cap;
     size_t        ffn_xnorm_h_cap;
@@ -125,6 +128,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_dynk_exfold_b512;
     id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
     id<MTLComputePipelineState>  pso_par_coalesce_topk_hist;
+    id<MTLComputePipelineState>  pso_par_coalesce_conv_topk_hist;
     id<MTLComputePipelineState>  pso_par_coalesce_exfold_emit;
     id<MTLComputePipelineState>  pso_par_coalesce_scatter;
     id<MTLComputePipelineState>  pso_slc_hot_ema_update;
@@ -158,6 +162,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_sh_dn_zerospill_paired;
     id<MTLComputePipelineState>  pso_fused_ffn_reduce;
     id<MTLComputePipelineState>  pso_fused_reduce_next_rmsnorm_fp16;
+    id<MTLComputePipelineState>  pso_fused_reduce_compact_conv_norm;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
     id<MTLComputePipelineState>  pso_amx_gate_up_m8;
@@ -189,6 +194,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_gemv_compact_gu_small[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_amx_compact_gu_medium[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
     kont_vpt_async_scratch_bank_t async_banks[KONT_MEGAWAVE_RING_MAX_BANKS];

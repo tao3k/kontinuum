@@ -20,7 +20,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         MTLCompileOptions *opts = [MTLCompileOptions new];
         opts.languageVersion = MTLLanguageVersion3_0;
         NSError *err = nil;
-        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@",
+        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@",
             kKontMetalVptMslDecoders, kKontMetalVptMslK32,
             kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM,
             kKontMetalVptMslGemvM4, kKontMetalVptMslRouter,
@@ -31,7 +31,8 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             kKontMetalVptMslFusedReduceR64, kKontMetalVptMslEpistemicCoalesce,
             kKontMetalVptMslOnlineExfold, kKontMetalVptMslMegawavePyramid,
             kKontMetalVptMslRequantQ2, kKontMetalVptMslSharedMultitile,
-            kKontMetalVptMslParallelCoalesce, kKontMetalVptMslZeroSpillPaired];
+            kKontMetalVptMslParallelCoalesce, kKontMetalVptMslZeroSpillPaired,
+            kKontMetalVptMslConvCompactAct];
         id<MTLLibrary> lib = [dev newLibraryWithSource:msl_src options:opts error:&err];
         if (!lib) return -2;
 
@@ -58,6 +59,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLFunction> fn_fused_b512  = [lib newFunctionWithName:@"kont_msl_vpt_router_dynk_exfold_coalesce_b512"];
         id<MTLFunction> fn_epist_coal  = [lib newFunctionWithName:@"kont_msl_vpt_router_epistemic_coalesce"];
         id<MTLFunction> fn_par_topk    = [lib newFunctionWithName:@"kont_msl_vpt_par_coalesce_topk_hist"];
+        id<MTLFunction> fn_par_ctopk   = [lib newFunctionWithName:@"kont_msl_vpt_par_coalesce_conv_topk_hist"];
         id<MTLFunction> fn_par_emit    = [lib newFunctionWithName:@"kont_msl_vpt_par_coalesce_exfold_emit"];
         id<MTLFunction> fn_par_scat    = [lib newFunctionWithName:@"kont_msl_vpt_par_coalesce_scatter"];
         id<MTLFunction> fn_slc_ema     = [lib newFunctionWithName:@"kont_msl_vpt_slc_hot_ema_update"];
@@ -91,11 +93,12 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLFunction> fn_sh_dn_zsp   = [lib newFunctionWithName:@"kont_msl_vpt_shared_zerospill_paired_dn"];
         id<MTLFunction> fn_ffn_red     = [lib newFunctionWithName:@"kont_msl_vpt_fused_ffn_reduce_residual"];
         id<MTLFunction> fn_ffn_red_rms = [lib newFunctionWithName:@"kont_msl_vpt_fused_reduce_next_rmsnorm_fp16"];
+        id<MTLFunction> fn_ffn_red_cc  = [lib newFunctionWithName:@"kont_msl_vpt_fused_reduce_compact_conv_norm"];
         if (!fn_gu || !fn_dn || !fn_m8_gu || !fn_m8_dn || !fn_amx_gu || !fn_amx_dn ||
             !fn_red || !fn_red_v4 || !fn_coal || !fn_coal_bkt || !fn_coal_bkt6 || !fn_coal_bkt6p || !fn_router ||
             !fn_rlog_sw8 || !fn_rlog_amx || !fn_rlog_m64h || !fn_rlog_wsh || !fn_rtopk_log || !fn_rtopk_dynk || !fn_fused_dkc || !fn_fused_b512 || !fn_rmsnorm || !fn_rmsnorm_h ||
             !fn_super32 || !fn_super32_amx || !fn_s32_ep || !fn_oopp_sel || !fn_oopp_selsw || !fn_oopp_radix || !fn_req_q2 || !fn_oopp_gat || !fn_gdn_wy || !fn_gdn_t1 || !fn_gdn_gram || !fn_gdn_gram_a || !fn_gdn_hc || !fn_fwht_1b || !fn_sp_lmh || !fn_sh_gu_sw8 || !fn_sh_dn_sw8 || !fn_sh_gu_amx || !fn_sh_dn_amx ||
-            !fn_sh_gu_ws128 || !fn_sh_dn_ws128 || !fn_sh_gu_mt || !fn_sh_dn_mt || !fn_sh_gu_zsp || !fn_sh_dn_zsp || !fn_par_topk || !fn_par_emit || !fn_par_scat || !fn_ffn_red || !fn_ffn_red_rms) return -3;
+            !fn_sh_gu_ws128 || !fn_sh_dn_ws128 || !fn_sh_gu_mt || !fn_sh_dn_mt || !fn_sh_gu_zsp || !fn_sh_dn_zsp || !fn_par_topk || !fn_par_ctopk || !fn_par_emit || !fn_par_scat || !fn_ffn_red || !fn_ffn_red_rms || !fn_ffn_red_cc) return -3;
 
         id<MTLComputePipelineState> pso_gu          = [dev newComputePipelineStateWithFunction:fn_gu error:&err];
         id<MTLComputePipelineState> pso_dn          = [dev newComputePipelineStateWithFunction:fn_dn error:&err];
@@ -120,6 +123,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLComputePipelineState> pso_fused_b512  = [dev newComputePipelineStateWithFunction:fn_fused_b512 error:&err];
         id<MTLComputePipelineState> pso_epist_coal  = [dev newComputePipelineStateWithFunction:fn_epist_coal error:&err];
         id<MTLComputePipelineState> pso_par_topk    = [dev newComputePipelineStateWithFunction:fn_par_topk error:&err];
+        id<MTLComputePipelineState> pso_par_ctopk   = [dev newComputePipelineStateWithFunction:fn_par_ctopk error:&err];
         id<MTLComputePipelineState> pso_par_emit    = [dev newComputePipelineStateWithFunction:fn_par_emit error:&err];
         id<MTLComputePipelineState> pso_par_scat    = [dev newComputePipelineStateWithFunction:fn_par_scat error:&err];
         id<MTLComputePipelineState> pso_slc_ema     = [dev newComputePipelineStateWithFunction:fn_slc_ema error:&err];
@@ -153,11 +157,12 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLComputePipelineState> pso_sh_dn_zsp   = [dev newComputePipelineStateWithFunction:fn_sh_dn_zsp error:&err];
         id<MTLComputePipelineState> pso_ffn_red     = [dev newComputePipelineStateWithFunction:fn_ffn_red error:&err];
         id<MTLComputePipelineState> pso_ffn_red_rms = [dev newComputePipelineStateWithFunction:fn_ffn_red_rms error:&err];
+        id<MTLComputePipelineState> pso_ffn_red_cc  = [dev newComputePipelineStateWithFunction:fn_ffn_red_cc error:&err];
         if (!pso_gu || !pso_dn || !pso_m8_gu || !pso_m8_dn || !pso_amx_gu || !pso_amx_dn ||
             !pso_red || !pso_red_v4 || !pso_coal || !pso_coal_bkt || !pso_coal_bkt6 || !pso_coal_bkt6p || !pso_router ||
             !pso_rlog_sw8 || !pso_rlog_amx || !pso_rlog_m64h || !pso_rlog_wsh || !pso_rtopk_log || !pso_rtopk_dynk || !pso_fused_dkc || !pso_fused_b512 || !pso_epist_coal || !pso_slc_ema || !pso_onl_exfold || !pso_rmsnorm || !pso_rmsnorm_h ||
             !pso_super32 || !pso_super32_amx || !pso_s32_ep || !pso_oopp_sel || !pso_oopp_selsw || !pso_oopp_gat || !pso_gdn_wy || !pso_gdn_t1 || !pso_gdn_gram || !pso_gdn_gram_a || !pso_gdn_hc || !pso_fwht_1b || !pso_sp_lmh || !pso_sh_gu_sw8 || !pso_sh_dn_sw8 || !pso_sh_gu_amx || !pso_sh_dn_amx ||
-            !pso_sh_gu_ws128 || !pso_sh_dn_ws128 || !pso_sh_gu_zsp || !pso_sh_dn_zsp || !pso_par_topk || !pso_par_emit || !pso_par_scat || !pso_ffn_red || !pso_ffn_red_rms) return -4;
+            !pso_sh_gu_ws128 || !pso_sh_dn_ws128 || !pso_sh_gu_zsp || !pso_sh_dn_zsp || !pso_par_topk || !pso_par_ctopk || !pso_par_emit || !pso_par_scat || !pso_ffn_red || !pso_ffn_red_rms || !pso_ffn_red_cc) return -4;
 
         kont_metal_vpt_moe_ctx_t *ctx = (kont_metal_vpt_moe_ctx_t *)calloc(1u, sizeof(*ctx));
         if (!ctx) return -5;
@@ -179,6 +184,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         ctx->pso_router_dynk_exfold_b512 = pso_fused_b512;
         ctx->pso_router_epistemic_coalesce = pso_epist_coal;
         ctx->pso_par_coalesce_topk_hist = pso_par_topk;
+        ctx->pso_par_coalesce_conv_topk_hist = pso_par_ctopk;
         ctx->pso_par_coalesce_exfold_emit = pso_par_emit;
         ctx->pso_par_coalesce_scatter = pso_par_scat;
         ctx->pso_slc_hot_ema_update = pso_slc_ema;
@@ -212,6 +218,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         ctx->pso_sh_dn_zerospill_paired = pso_sh_dn_zsp;
         ctx->pso_fused_ffn_reduce = pso_ffn_red;
         ctx->pso_fused_reduce_next_rmsnorm_fp16 = pso_ffn_red_rms;
+        ctx->pso_fused_reduce_compact_conv_norm = pso_ffn_red_cc;
         ctx->pso_gate_up_coalesced = pso_gu;
         ctx->pso_down_coalesced = pso_dn;
         ctx->pso_amx_gate_up_m8 = pso_m8_gu;
@@ -252,7 +259,9 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             id<MTLFunction> fdw256 = [lib newFunctionWithName:@"kont_msl_vpt_amx_ws256_2bar_dn"   constantValues:cv error:&err];
             id<MTLFunction> fgzsp  = [lib newFunctionWithName:@"kont_msl_vpt_zerospill_paired_gu_h" constantValues:cv error:&err];
             id<MTLFunction> fdzsp  = [lib newFunctionWithName:@"kont_msl_vpt_zerospill_paired_dn"   constantValues:cv error:&err];
-            if (!fg8 || !fg16 || !fg32 || !fg64 || !fd8 || !fd16 || !fd32 || !fd64 || !fgv4 || !fdv4 || !fgw16 || !fdw16 || !fgw32 || !fdw32 || !fgw64 || !fdw64 || !fgws || !fgwsh || !fdws || !fgwshs || !fdwss || !fgw256 || !fdw256 || !fgzsp || !fdzsp) {
+            id<MTLFunction> fgcsm  = [lib newFunctionWithName:@"kont_msl_vpt_gemv_compact_gu_small" constantValues:cv error:&err];
+            id<MTLFunction> fgcmd  = [lib newFunctionWithName:@"kont_msl_vpt_amx_compact_gu_medium" constantValues:cv error:&err];
+            if (!fg8 || !fg16 || !fg32 || !fg64 || !fd8 || !fd16 || !fd32 || !fd64 || !fgv4 || !fdv4 || !fgw16 || !fdw16 || !fgw32 || !fdw32 || !fgw64 || !fdw64 || !fgws || !fgwsh || !fdws || !fgwshs || !fdwss || !fgw256 || !fdw256 || !fgzsp || !fdzsp || !fgcsm || !fgcmd) {
                 kont_metal_vpt_moe_destroy(ctx); return -3;
             }
             ctx->pso_amx_fp16_k64_gu_m8[s]  = [dev newComputePipelineStateWithFunction:fg8  error:&err];
@@ -280,6 +289,8 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             ctx->pso_ws256_2bar_dn[s]       = [dev newComputePipelineStateWithFunction:fdw256 error:&err];
             ctx->pso_zerospill_paired_gu_h[s] = [dev newComputePipelineStateWithFunction:fgzsp error:&err];
             ctx->pso_zerospill_paired_dn[s]   = [dev newComputePipelineStateWithFunction:fdzsp error:&err];
+            ctx->pso_gemv_compact_gu_small[s] = [dev newComputePipelineStateWithFunction:fgcsm error:&err];
+            ctx->pso_amx_compact_gu_medium[s] = [dev newComputePipelineStateWithFunction:fgcmd error:&err];
             if (!ctx->pso_amx_fp16_k64_gu_m8[s] || !ctx->pso_amx_fp16_k64_gu_m16[s] ||
                 !ctx->pso_amx_fp16_k64_gu_m32[s] || !ctx->pso_amx_fp16_k64_gu_m64[s] ||
                 !ctx->pso_amx_fp16_k64_dn_m8[s] || !ctx->pso_amx_fp16_k64_dn_m16[s] ||
@@ -409,8 +420,10 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
         ctx->pso_sh_gu_zerospill_paired = nil;
         ctx->pso_sh_dn_zerospill_paired = nil;
         ctx->pso_par_coalesce_topk_hist = nil;
+        ctx->pso_par_coalesce_conv_topk_hist = nil;
         ctx->pso_par_coalesce_exfold_emit = nil;
         ctx->pso_par_coalesce_scatter = nil;
+        ctx->pso_fused_reduce_compact_conv_norm = nil;
         ctx->pso_fused_ffn_reduce = nil;
         ctx->pso_gate_up_coalesced = nil;
         ctx->pso_down_coalesced = nil;
@@ -442,6 +455,8 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
             ctx->pso_ws256_2bar_dn[s] = nil;
             ctx->pso_zerospill_paired_gu_h[s] = nil;
             ctx->pso_zerospill_paired_dn[s] = nil;
+            ctx->pso_gemv_compact_gu_small[s] = nil;
+            ctx->pso_amx_compact_gu_medium[s] = nil;
         }
         ctx->pso_gdn_wy_gram_amx = nil;
         ctx->pso_fwht_1bit_attn_d256 = nil;
@@ -457,6 +472,7 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
             sb->buf_bucket6_params = nil; sb->buf_oopp_epistemic = nil; sb->buf_oopp_epistemic_b = nil;
             sb->buf_par_counts = nil; sb->buf_par_prot_cnts = nil; sb->buf_par_cursors = nil;
             sb->buf_par_fold_dst = nil; sb->buf_par_fold_scale = nil;
+            sb->buf_conv_scores = nil; sb->buf_conv_streak = nil;
             sb->buf_oopp_radix_bins = nil; sb->buf_oopp_spine_bits = nil;
             sb->buf_oopp_orig_a = nil; sb->buf_oopp_orig_b = nil; sb->buf_oopp_kept_idx = nil;
             sb->buf_oopp_exfold = nil;

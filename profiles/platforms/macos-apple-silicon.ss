@@ -304,6 +304,7 @@
       (vpt-tiered-mixed-precision-ring  hidden 32 32 256 #t #t)
       (vpt-cold-migration-decoupled-dag hidden 32 32 256 #t #t)
       (vpt-parallel-coalesce-zerospill  hidden 64 64  64 #t #t)
+      (vpt-convergence-skip-compact-act hidden 64 64  64 #t #t)
       (vpt-canonical-reduce             hidden  4  4  8 #t #t))))
 
 ;; Semantic Parameterized POO Kernel-Family Registry (`REQ-EMMU-61`):
@@ -381,6 +382,9 @@
       tdp-qos-tier: 'efficiency-background)
     (specialize-kernel-family KernelFamilySpec.
       family-id: 'vpt-parallel-coalesce-zerospill tile-m: 64 tile-n: 64 tile-k: 64 max-batch: 4096 sram-bytes: 16384
+      tdp-qos-tier: 'efficiency-background)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-convergence-skip-compact-act tile-m: 64 tile-n: 64 tile-k: 64 max-batch: 4096 sram-bytes: 256
       tdp-qos-tier: 'efficiency-background)))
 
 (def +kernel-profile-apple8-vpt-amx+
