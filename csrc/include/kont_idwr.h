@@ -560,6 +560,76 @@ int32_t kont_idwr_apply_slice_to_batch_ctx(void *batch_ctx_ptr,
                                            uint32_t layer_end,
                                            uint32_t exit_logits);
 
+/* REQ-IDWR-10: Zero-intermediate fused `buf_X` gather + algebraic `W_v^T * w_head` fold. */
+#define KONT_IDWR_MAX_STATIC_SRAM_B 16384u
+
+static inline int32_t kont_idwr_fused_gather_admitted(uint32_t num_options,
+                                                      uint32_t max_terminal_row,
+                                                      uint32_t batch_rows,
+                                                      uint32_t wv_gemms_executed,
+                                                      uint32_t intermediate_dram_bytes,
+                                                      uint32_t static_sram_bytes) {
+#ifdef MUTANT_IDWR_FUSED_RUNS_WV_GEMM
+    (void)wv_gemms_executed;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            batch_rows >= num_options && max_terminal_row < batch_rows &&
+            intermediate_dram_bytes == 0u && static_sram_bytes <= KONT_IDWR_MAX_STATIC_SRAM_B) ? 1 : 0;
+#elif defined(MUTANT_IDWR_FUSED_ALLOC_QKV_DRAM)
+    (void)intermediate_dram_bytes;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            batch_rows >= num_options && max_terminal_row < batch_rows &&
+            wv_gemms_executed == 0u && static_sram_bytes <= KONT_IDWR_MAX_STATIC_SRAM_B) ? 1 : 0;
+#elif defined(MUTANT_IDWR_FUSED_GATHER_ROW_OOB)
+    (void)max_terminal_row; (void)batch_rows;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            wv_gemms_executed == 0u && intermediate_dram_bytes == 0u &&
+            static_sram_bytes <= KONT_IDWR_MAX_STATIC_SRAM_B) ? 1 : 0;
+#elif defined(MUTANT_IDWR_FUSED_SRAM_OVER_16K)
+    (void)static_sram_bytes;
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            batch_rows >= num_options && max_terminal_row < batch_rows &&
+            wv_gemms_executed == 0u && intermediate_dram_bytes == 0u) ? 1 : 0;
+#else
+    return (num_options >= KONT_IDWR_MIN_OPTIONS && num_options <= KONT_IDWR_MAX_OPTIONS &&
+            batch_rows >= num_options && max_terminal_row < batch_rows &&
+            wv_gemms_executed == 0u && intermediate_dram_bytes == 0u &&
+            static_sram_bytes <= KONT_IDWR_MAX_STATIC_SRAM_B) ? 1 : 0;
+#endif
+}
+
+/* Load-time exact algebraic weight folding: `out_wv_eff[d] = sum_o W_v[o*D + d] * head_w[o]`.
+ * Eliminates 100% of `W_v` matrix multiplies and `v_buf` DRAM traffic at inference time! */
+int32_t kont_idwr_fold_wv_head_f32(const float *wv,
+                                   const float *head_w,
+                                   uint32_t dim,
+                                   float *out_wv_eff);
+
+/* Zero-intermediate C11 reference for fused `buf_X[terminal_nodes[k]]` gather + `w_v_eff` fold
+ * (`W_qT`, `W_kT` layout `[D, R]`, `0` W_v GEMMs, `0 B` Q/K/V DRAM buffers). */
+int32_t kont_idwr_fused_gather_decide_f32(const float *buf_x,
+                                          uint32_t batch_rows,
+                                          const uint32_t *terminal_nodes,
+                                          const float *wqt,
+                                          const float *wkt,
+                                          const float *head_w,
+                                          const float *wv_eff,
+                                          float head_b,
+                                          uint32_t num_options,
+                                          uint32_t dim,
+                                          uint32_t proj_dim,
+                                          kont_idwr_result_t *out_res);
+
+/* Live Metal GPU benchmark comparing 1-kernel Fused Gather + `W_v`-Folded vs C11 unfolded
+ * exact reference (`max_err` + hardware GPU microseconds). */
+int32_t kont_metal_idwr_bench_fused_gather_wv_fold(uint32_t num_options,
+                                                   uint32_t batch_rows,
+                                                   uint32_t dim,
+                                                   uint32_t proj_dim,
+                                                   uint32_t n_waves,
+                                                   double *out_fused_gpu_us,
+                                                   double *out_max_prob_err,
+                                                   uint32_t *out_chosen_gpu);
+
 /* Live Plan-VM + Metal single-CB end-to-end execution of `KONT_PLAN_OP_SET_INTERACT_DECIDE`
  * (optionally with `L=probe_layer` early-exit `KONT_PLAN_VM_STOP`). */
 int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,
@@ -569,6 +639,14 @@ int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,
                                          uint32_t *out_layers_ran,
                                          uint32_t *out_ops_dispatched,
                                          uint32_t *out_chosen_gpu);
+
+/* Direct Plan-VM dispatch hook invoked by `metal_hybrid_ssm.m` & `metal_mla_moe.m`
+ * when encountering `KONT_PLAN_OP_SET_INTERACT_DECIDE = 31` on live `mc->buf_X`. */
+int32_t kont_metal_idwr_vm_dispatch(void *idwr_ext_ptr,
+                                    void *enc_ptr,
+                                    void *buf_x_ptr,
+                                    uint32_t layer,
+                                    const void *plan_op_ptr);
 
 #ifdef __cplusplus
 }

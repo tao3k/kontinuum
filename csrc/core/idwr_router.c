@@ -562,3 +562,117 @@ int32_t kont_idwr_apply_slice_to_batch_ctx(void *batch_ctx_ptr,
                             (exit_logits ? KONT_SLICE_EXIT_LOGITS : 0u);
     return 1;
 }
+
+int32_t kont_idwr_fold_wv_head_f32(const float *wv,
+                                   const float *head_w,
+                                   uint32_t dim,
+                                   float *out_wv_eff) {
+    if (wv == NULL || head_w == NULL || out_wv_eff == NULL || dim == 0u) return 0;
+    for (uint32_t d = 0u; d < dim; ++d) {
+        double acc = 0.0;
+        for (uint32_t o = 0u; o < dim; ++o) {
+            acc += (double)wv[(size_t)o * dim + d] * (double)head_w[o];
+        }
+        out_wv_eff[d] = (float)acc;
+    }
+    return 1;
+}
+
+int32_t kont_idwr_fused_gather_decide_f32(const float *buf_x,
+                                          uint32_t batch_rows,
+                                          const uint32_t *terminal_nodes,
+                                          const float *wqt,
+                                          const float *wkt,
+                                          const float *head_w,
+                                          const float *wv_eff,
+                                          float head_b,
+                                          uint32_t num_options,
+                                          uint32_t dim,
+                                          uint32_t proj_dim,
+                                          kont_idwr_result_t *out_res) {
+    if (!buf_x || !terminal_nodes || !wqt || !wkt || !head_w || !wv_eff || !out_res) return 0;
+    if (dim == 0u || proj_dim == 0u || proj_dim > 256u) return 0;
+    uint32_t max_row = 0u;
+    for (uint32_t i = 0u; i < num_options && i < KONT_IDWR_MAX_OPTIONS; ++i) {
+        if (terminal_nodes[i] > max_row) max_row = terminal_nodes[i];
+    }
+    if (!kont_idwr_fused_gather_admitted(num_options, max_row, batch_rows, 0u, 0u, 6880u)) return 0;
+
+    double q_mat[KONT_IDWR_MAX_OPTIONS * 256u];
+    double k_mat[KONT_IDWR_MAX_OPTIONS * 256u];
+    double s_vec[KONT_IDWR_MAX_OPTIONS];
+    double u_vec[KONT_IDWR_MAX_OPTIONS];
+
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        const float *hi = buf_x + (size_t)terminal_nodes[i] * dim;
+        double sv = 0.0, uv = 0.0;
+        for (uint32_t d = 0u; d < dim; ++d) {
+            double x = (double)hi[d];
+            sv += x * (double)head_w[d];
+            uv += x * (double)wv_eff[d];
+        }
+        s_vec[i] = sv;
+        u_vec[i] = uv;
+        for (uint32_t r = 0u; r < proj_dim; ++r) {
+            double qv = 0.0, kv = 0.0;
+            for (uint32_t d = 0u; d < dim; ++d) {
+                double x = (double)hi[d];
+                qv += x * (double)wqt[(size_t)d * proj_dim + r];
+                kv += x * (double)wkt[(size_t)d * proj_dim + r];
+            }
+            q_mat[i * proj_dim + r] = qv;
+            k_mat[i * proj_dim + r] = kv;
+        }
+    }
+
+    double inv_sqrt_r = 1.0 / sqrt((double)proj_dim);
+    double logits[KONT_IDWR_MAX_OPTIONS];
+    double max_l = -1e300;
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        double sc[KONT_IDWR_MAX_OPTIONS];
+        double smax = -1e300;
+        for (uint32_t j = 0u; j < num_options; ++j) {
+            double acc = 0.0;
+            for (uint32_t r = 0u; r < proj_dim; ++r) {
+                acc += q_mat[i * proj_dim + r] * k_mat[j * proj_dim + r];
+            }
+            sc[j] = acc * inv_sqrt_r;
+            if (sc[j] > smax) smax = sc[j];
+        }
+        double denom = 0.0, wu = 0.0;
+        for (uint32_t j = 0u; j < num_options; ++j) {
+            double ex = exp(sc[j] - smax);
+            denom += ex;
+            wu += ex * u_vec[j];
+        }
+        double inv_d = (denom > 0.0) ? (1.0 / denom) : (1.0 / (double)num_options);
+        logits[i] = (double)head_b + s_vec[i] + wu * inv_d;
+        if (logits[i] > max_l) max_l = logits[i];
+    }
+
+    memset(out_res, 0, sizeof(*out_res));
+    double sum_e = 0.0;
+    double exps[KONT_IDWR_MAX_OPTIONS];
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        exps[i] = exp(logits[i] - max_l);
+        sum_e += exps[i];
+    }
+    double inv_s = (sum_e > 0.0) ? (1.0 / sum_e) : (1.0 / (double)num_options);
+    double ent = 0.0, best_p = -1.0;
+    uint32_t best_slot = 0u;
+    for (uint32_t i = 0u; i < num_options; ++i) {
+        double p = exps[i] * inv_s;
+        out_res->probs[i] = (float)p;
+        if (p > 1e-12) ent -= p * log(p);
+        if (p > best_p) { best_p = p; best_slot = i; }
+    }
+    double max_ent = log((double)num_options);
+    double conf = (max_ent > 0.0) ? (1.0 - ent / max_ent) : 1.0;
+    if (conf < 0.0) conf = 0.0;
+    if (conf > 1.0) conf = 1.0;
+    out_res->confidence  = (float)conf;
+    out_res->chosen_slot = best_slot;
+    out_res->num_options = num_options;
+    out_res->flags       = 1u;
+    return 1;
+}

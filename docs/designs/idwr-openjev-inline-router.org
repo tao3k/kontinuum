@@ -288,6 +288,25 @@ Unified RAM floor.
 - THEN =kont_idwr_govern_5lane= clamps =amx_prefill_chunk = 32=,
   =prefetch_mb = 0=, and =spec_tree_cap <= 16=.
 
+*** Requirement: Zero-Intermediate Fused =buf_X= Gather & Algebraic =W_v^T * w_head= Fold
+:PROPERTIES:
+:ID: kont-design-idwr-req-10
+:SYSML_REQ: REQ-IDWR-10
+:REQ_MODALITY: MUST
+:END:
+
+The fused =OP_SET_INTERACT_DECIDE= kernel MUST algebraically fold
+=w_v_eff = W_v^T * w_head= at load time (=wvGemmsExecuted == 0=), gather
+=2 <= K <= 20= terminal option rows directly from live =mc->buf_X= inside
+=metal_hybrid_ssm.m= / =metal_mla_moe.m= (=intermediateDramBytes == 0=), and
+stay within =staticSramBytes <= 16384= (16 KiB).
+
+**** Scenario: 1-Kernel Fused Gather + =W_v= Fold Matches Full Unfolded Reference Within 1 ULP
+- WHEN =w_v_eff = W_v^T * w_head= is folded once at load time and =kont_msl_idwr_fused_gather_decide_0ulp=
+  runs directly on live =buf_X=
+- THEN =W_v= GEMM count is =0=, intermediate Q/K/V DRAM allocation is =0 B=,
+  and probabilities match the full unfolded reference to =< 1e-6=.
+
 ** 4. Failure Modes & Adversarial Negative Mutants
 
 | Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
@@ -307,11 +326,11 @@ Unified RAM floor.
 
 - SysML v2 Executable Contracts:
   - [[file:../../dev/sysml/compiler/structural-context/inline-decision-wave-router.sysml::package KontinuumInlineDecisionWaveRouter][KontinuumInlineDecisionWaveRouter]] (=REQ-IDWR-1..6=, 4 admitted + 12 rejected witnesses)
-  - [[file:../../dev/sysml/compiler/structural-context/idwr-phase3-hyper-leverage.sysml::package KontinuumIdwrPhase3HyperLeverage][KontinuumIdwrPhase3HyperLeverage]] (=REQ-IDWR-7..9=, 3 admitted + 8 rejected witnesses)
+  - [[file:../../dev/sysml/compiler/structural-context/idwr-phase3-hyper-leverage.sysml::package KontinuumIdwrPhase3HyperLeverage][KontinuumIdwrPhase3HyperLeverage]] (=REQ-IDWR-7..10=, 4 admitted + 12 rejected witnesses)
   - [[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ExactPolicyPanel][PolicyPanel::ExactPolicyPanel]]
 - Formal, Codegen & Runtime Anchors:
-  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 20/20 adversarial mutants killed)
-  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, 6.7 KiB zero-spill cooperative SRAM-tiled algebraic projection fusion + K-simdgroup single-CB fused Metal + live Plan-VM =KONT_PLAN_VM_STOP=)
+  - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 24/24 adversarial mutants killed)
+  - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, 2 kernels: 6.7 KiB SRAM-tiled + 1-kernel zero-intermediate fused =buf_X= gather & =W_v^T*w_head= fold, wired into =metal_hybrid_ssm.m= & =metal_mla_moe.m=)
   - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-idwr-decide+][fast-rpc-wire.ss]] (=opcode 16= =IDWR_DECIDE=, =fast-rpc-{wire,encode,decode}.ss= =< 320L= split)
   - [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]
 - Phase 1 Single-Host M2 Pro Exit Gates:

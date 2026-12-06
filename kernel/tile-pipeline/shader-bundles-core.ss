@@ -75,5 +75,6 @@
 (def (emit-idwr-bundle)
   (assemble-metal-shader-bundle
     (list
-      (cons (stage-msl-idwr-option-interact-decide-0ulp 256) "kont_msl_idwr_option_interact_decide_0ulp"))
+      (cons (stage-msl-idwr-option-interact-decide-0ulp 256) "kont_msl_idwr_option_interact_decide_0ulp")
+      (cons (stage-msl-idwr-fused-gather-decide-0ulp 256)    "kont_msl_idwr_fused_gather_decide_0ulp"))
     #t))

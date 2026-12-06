@@ -46,6 +46,15 @@ package KontinuumIdwrPhase3HyperLeverage {
              * `prefetchMb == 0` (protecting the 5 GB Unified RAM floor). */
     }
 
+    requirement <'REQ-IDWR-10'> zeroIntermediateFusedGatherAndWvFold : 'KontinuumInvariant' {
+        doc /* The fused `OP_SET_INTERACT_DECIDE` kernel MUST algebraically fold
+             * `w_v_eff = W_v^T * w_head` at load time (`wvGemmsExecuted == 0`),
+             * gather `2 <= K <= 20` option rows directly from live `buf_X` via
+             * validated `terminal_nodes[k] < batchRows`, allocate zero
+             * intermediate Q/K/V DRAM buffers (`intermediateDramBytes == 0`),
+             * and remain within `staticSramBytes <= 16384` (16 KiB). */
+    }
+
     part def OptionTreeWaveContract {
         attribute numOptions : Integer;
         attribute totalTreeNodes : Integer;
@@ -108,6 +117,28 @@ package KontinuumIdwrPhase3HyperLeverage {
             ((c.hostPressure >= 2) implies ((c.amxPrefillChunk == 32) and (c.prefetchMb == 0)));
     }
 
+    part def FusedGatherWvFoldContract {
+        attribute numOptions : Integer;
+        attribute maxTerminalRow : Integer;
+        attribute batchRows : Integer;
+        attribute wvGemmsExecuted : Integer;
+        attribute intermediateDramBytes : Integer;
+        attribute staticSramBytes : Integer;
+    }
+
+    calc def FusedGatherWvFoldAdmitted {
+        in c : FusedGatherWvFoldContract;
+        return ok : Boolean =
+            (c.numOptions >= 2) and
+            (c.numOptions <= 20) and
+            (c.batchRows >= c.numOptions) and
+            (c.maxTerminalRow >= 0) and
+            (c.maxTerminalRow < c.batchRows) and
+            (c.wvGemmsExecuted == 0) and
+            (c.intermediateDramBytes == 0) and
+            (c.staticSramBytes <= 16384);
+    }
+
     // --- Admitted Witnesses ---
 
     part admittedBatched12Opt48NodeWave : OptionTreeWaveContract {
@@ -134,6 +165,15 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> amxPrefillChunk = 32;
         attribute :>> specTreeCap = 16;
         attribute :>> prefetchMb = 0;
+    }
+
+    part admittedFusedGatherWvFold6880B : FusedGatherWvFoldContract {
+        attribute :>> numOptions = 12;
+        attribute :>> maxTerminalRow = 47;
+        attribute :>> batchRows = 48;
+        attribute :>> wvGemmsExecuted = 0;
+        attribute :>> intermediateDramBytes = 0;
+        attribute :>> staticSramBytes = 6880;
     }
 
     // --- Rejected Adversarial Negative Mutants ---
@@ -204,11 +244,48 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> prefetchMb = 1024; // MUTANT_IDWR_5LANE_PREFETCH_OOB
     }
 
+    part rejectedFusedGatherRunsWvGemm : FusedGatherWvFoldContract {
+        attribute :>> numOptions = 12;
+        attribute :>> maxTerminalRow = 47;
+        attribute :>> batchRows = 48;
+        attribute :>> wvGemmsExecuted = 1; // MUTANT_IDWR_FUSED_RUNS_WV_GEMM
+        attribute :>> intermediateDramBytes = 0;
+        attribute :>> staticSramBytes = 6880;
+    }
+
+    part rejectedFusedGatherAllocatesQkvDram : FusedGatherWvFoldContract {
+        attribute :>> numOptions = 12;
+        attribute :>> maxTerminalRow = 47;
+        attribute :>> batchRows = 48;
+        attribute :>> wvGemmsExecuted = 0;
+        attribute :>> intermediateDramBytes = 393216; // MUTANT_IDWR_FUSED_ALLOC_QKV_DRAM
+        attribute :>> staticSramBytes = 6880;
+    }
+
+    part rejectedFusedGatherTerminalRowOob : FusedGatherWvFoldContract {
+        attribute :>> numOptions = 12;
+        attribute :>> maxTerminalRow = 64; // MUTANT_IDWR_FUSED_GATHER_ROW_OOB
+        attribute :>> batchRows = 48;
+        attribute :>> wvGemmsExecuted = 0;
+        attribute :>> intermediateDramBytes = 0;
+        attribute :>> staticSramBytes = 6880;
+    }
+
+    part rejectedFusedGatherSramOver16KiB : FusedGatherWvFoldContract {
+        attribute :>> numOptions = 12;
+        attribute :>> maxTerminalRow = 47;
+        attribute :>> batchRows = 48;
+        attribute :>> wvGemmsExecuted = 0;
+        attribute :>> intermediateDramBytes = 0;
+        attribute :>> staticSramBytes = 32768; // MUTANT_IDWR_FUSED_SRAM_OVER_16K
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
             ParasiticProbeAdmitted(admittedParasiticL12HaltProbe) and
             FiveLaneGovernorAdmitted(admittedFiveLaneNominalAndPressureCollapse) and
+            FusedGatherWvFoldAdmitted(admittedFusedGatherWvFold6880B) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -216,6 +293,10 @@ package KontinuumIdwrPhase3HyperLeverage {
             not FiveLaneGovernorAdmitted(rejectedFiveLaneIgnoresHostPressure) and
             not FiveLaneGovernorAdmitted(rejectedFiveLaneAmxChunkOob) and
             not FiveLaneGovernorAdmitted(rejectedFiveLaneSpecTreeOob) and
-            not FiveLaneGovernorAdmitted(rejectedFiveLanePrefetchOob);
+            not FiveLaneGovernorAdmitted(rejectedFiveLanePrefetchOob) and
+            not FusedGatherWvFoldAdmitted(rejectedFusedGatherRunsWvGemm) and
+            not FusedGatherWvFoldAdmitted(rejectedFusedGatherAllocatesQkvDram) and
+            not FusedGatherWvFoldAdmitted(rejectedFusedGatherTerminalRowOob) and
+            not FusedGatherWvFoldAdmitted(rejectedFusedGatherSramOver16KiB);
     }
 }

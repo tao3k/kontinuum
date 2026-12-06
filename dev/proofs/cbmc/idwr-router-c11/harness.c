@@ -9,7 +9,7 @@
  *   4. REQ-IDWR-4: Exact 8-byte witness pack/unpack bijection & `Audit0ULP` replay
  *   5. REQ-IDWR-5: Single-backbone zero-re-tokenization & Brier calibration gate
  *
- * 20 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
+ * 24 Adversarial Negative Mutants (every single mutant MUST exit rc=10):
  *   1. MUTANT_IDWR_FULL_VOCAB_LOGITS_COPY
  *   2. MUTANT_IDWR_PERSIST_OPTION_KV
  *   3. MUTANT_IDWR_DROP_OPT0_SENTINEL
@@ -30,6 +30,10 @@
  *  18. MUTANT_IDWR_5LANE_AMX_CHUNK_OOB
  *  19. MUTANT_IDWR_5LANE_SPEC_TREE_OOB
  *  20. MUTANT_IDWR_5LANE_PREFETCH_OOB
+ *  21. MUTANT_IDWR_FUSED_RUNS_WV_GEMM
+ *  22. MUTANT_IDWR_FUSED_ALLOC_QKV_DRAM
+ *  23. MUTANT_IDWR_FUSED_GATHER_ROW_OOB
+ *  24. MUTANT_IDWR_FUSED_SRAM_OVER_16K
  */
 
 #include "../../../../csrc/include/kont_idwr.h"
@@ -207,6 +211,26 @@ int main(void) {
     assert(kont_idwr_5lane_gov_admitted(0u, 512u, 48u, 128u) == 0);
     assert(kont_idwr_5lane_gov_admitted(0u, 128u, 96u, 128u) == 0);
     assert(kont_idwr_5lane_gov_admitted(0u, 128u, 48u, 1024u) == 0);
+
+    /* 10. REQ-IDWR-10: Zero-intermediate fused buf_X gather + algebraic W_v^T*w_head fold */
+    uint32_t fk = nondet_u32();
+    uint32_t fm = nondet_u32();
+    uint32_t fb = nondet_u32();
+    uint32_t fw = nondet_u32();
+    uint32_t fi = nondet_u32();
+    uint32_t fs = nondet_u32();
+    if (kont_idwr_fused_gather_admitted(fk, fm, fb, fw, fi, fs)) {
+        assert(fk >= KONT_IDWR_MIN_OPTIONS && fk <= KONT_IDWR_MAX_OPTIONS);
+        assert(fb >= fk && fm < fb);
+        assert(fw == 0u);
+        assert(fi == 0u);
+        assert(fs <= KONT_IDWR_MAX_STATIC_SRAM_B);
+    }
+    assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 0u, 0u, 6880u) == 1);
+    assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 1u, 0u, 6880u) == 0);
+    assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 0u, 393216u, 6880u) == 0);
+    assert(kont_idwr_fused_gather_admitted(12u, 64u, 48u, 0u, 0u, 6880u) == 0);
+    assert(kont_idwr_fused_gather_admitted(12u, 47u, 48u, 0u, 0u, 32768u) == 0);
 
     return 0;
 }

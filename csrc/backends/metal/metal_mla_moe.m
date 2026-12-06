@@ -12,6 +12,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_mla_moe_internal.h"
+#include "kont_idwr.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -457,6 +458,8 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
     kont_metal_ctx_t *mc = vc->mc;
     kont_metal_mla_moe_ext_t *ext = vc->ext;
     id<MTLComputeCommandEncoder> enc = vc->enc;
+    if (op && op->opcode == (uint16_t)KONT_PLAN_OP_SET_INTERACT_DECIDE && mc->idwr_ext)
+        return kont_metal_idwr_vm_dispatch(mc->idwr_ext, (__bridge void *)enc, (__bridge void *)mc->buf_X, l, op);
     const kont_model_t *m = mc->model;
     kont_metal_layer_t *bl = &mc->layers[l];
     kont_metal_mla_layer_t *ml = &ext->layers[l];

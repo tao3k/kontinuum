@@ -38,6 +38,8 @@
         idwr-eval-parasitic-halt
         idwr-eval-brier-delta-milli
         idwr-govern-5lane!
+        idwr-fold-wv-head
+        idwr-fused-gather-decide!
         idwr-cascade-decide!
         idwr-decide-triple-overlap!)
 
@@ -269,3 +271,26 @@
       (prefetch-mb       . ,(:- (u32vector-ref out5 2) :fixnum))
       (collapsed?        . ,(fx= (u32vector-ref out5 3) 1))
       (target-profile    . ,(:- (u32vector-ref out5 4) :fixnum)))))
+
+;; REQ-IDWR-10: Exact load-time algebraic weight fold `w_v_eff = W_v^T * head_w`
+;; (eliminates 100% of W_v matrix multiplies & v_buf DRAM traffic at wave time).
+(def (idwr-fold-wv-head wv-f32 head-w-f32 (dim : :fixnum))
+  (let ((out (make-f32vector dim 0.0)))
+    (unless (fx= (c-kont-idwr-fold-wv-head wv-f32 head-w-f32 dim out) 1)
+      (error "kont_idwr_fold_wv_head_f32 failed" dim))
+    out))
+
+;; REQ-IDWR-10: Zero-intermediate fused `buf_X[terminal_nodes]` gather + `w_v_eff` decision.
+(def (idwr-fused-gather-decide! buf-x-f32 (batch-rows : :fixnum) terminal-nodes-u32
+                                wqt-f32 wkt-f32 head-w-f32 wv-eff-f32
+                                (head-b : :real) (num-options : :fixnum)
+                                (dim : :fixnum) (proj-dim : :fixnum))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0)))
+    (unless (fx= (c-kont-idwr-fused-gather-decide
+                   buf-x-f32 batch-rows terminal-nodes-u32 wqt-f32 wkt-f32
+                   head-w-f32 wv-eff-f32 (exact->inexact head-b)
+                   num-options dim proj-dim op om)
+                 1)
+      (error "kont_idwr_fused_gather_decide_f32 failed" num-options dim proj-dim))
+    (values op om)))

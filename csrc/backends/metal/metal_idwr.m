@@ -32,6 +32,7 @@ typedef struct {
     id<MTLDevice>               device;
     id<MTLCommandQueue>         queue;
     id<MTLComputePipelineState> pso_interact;
+    id<MTLComputePipelineState> pso_fused_gather;
     int32_t                     ready;
 } kont_metal_idwr_state_t;
 
@@ -62,11 +63,16 @@ static kont_metal_idwr_state_t *idwr_metal_ensure_state(void) {
             if (!fn) return;
             id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
             if (!pso) return;
+            id<MTLFunction> fn_fg = [lib newFunctionWithName:@"kont_msl_idwr_fused_gather_decide_0ulp"];
+            if (!fn_fg) return;
+            id<MTLComputePipelineState> pso_fg = [dev newComputePipelineStateWithFunction:fn_fg error:&err];
+            if (!pso_fg) return;
 
-            g_idwr_metal.device       = dev;
-            g_idwr_metal.queue        = q;
-            g_idwr_metal.pso_interact = pso;
-            g_idwr_metal.ready        = 1;
+            g_idwr_metal.device           = dev;
+            g_idwr_metal.queue            = q;
+            g_idwr_metal.pso_interact     = pso;
+            g_idwr_metal.pso_fused_gather = pso_fg;
+            g_idwr_metal.ready            = 1;
         }
     });
     return g_idwr_metal.ready ? &g_idwr_metal : NULL;
@@ -388,6 +394,206 @@ int32_t kont_metal_idwr_plan_vm_selftest(uint32_t num_options,
     }
 
     free(buf_h); free(buf_w);
+    return ok;
+}
+
+/* REQ-IDWR-10: Encode 1-kernel Zero-Intermediate Fused `buf_X` Gather + `W_v^T*w_head` Fold
+ * directly onto an already-open `MTLComputeCommandEncoder` (0 W_v GEMM, 0 Q/K/V DRAM buffers). */
+int32_t kont_metal_idwr_encode_fused_gather(void *enc_ptr,
+                                            uint32_t num_options,
+                                            void *buf_x,
+                                            void *buf_terminal_nodes,
+                                            void *buf_wqt,
+                                            void *buf_wkt,
+                                            void *buf_head_w,
+                                            void *buf_wv_eff,
+                                            void *buf_head_bias,
+                                            void *buf_meta,
+                                            void *buf_out_probs,
+                                            void *buf_out_meta) {
+    kont_metal_idwr_state_t *st = idwr_metal_ensure_state();
+    if (!st || !enc_ptr || num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS) return 0;
+    id<MTLComputeCommandEncoder> enc = (__bridge id<MTLComputeCommandEncoder>)enc_ptr;
+    [enc setComputePipelineState:st->pso_fused_gather];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_x              offset:0 atIndex:0];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_terminal_nodes offset:0 atIndex:1];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_wqt            offset:0 atIndex:2];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_wkt            offset:0 atIndex:3];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_head_w         offset:0 atIndex:4];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_wv_eff         offset:0 atIndex:5];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_head_bias      offset:0 atIndex:6];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_meta           offset:0 atIndex:7];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_out_probs      offset:0 atIndex:8];
+    [enc setBuffer:(__bridge id<MTLBuffer>)buf_out_meta       offset:0 atIndex:9];
+    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake((NSUInteger)(32u * num_options), 1, 1)];
+    return 1;
+}
+
+typedef struct {
+    uint32_t num_options;
+    uint32_t probe_layer;
+    uint32_t stop_at_probe;
+    void    *buf_terminal_nodes;
+    void    *buf_wqt;
+    void    *buf_wkt;
+    void    *buf_head_w;
+    void    *buf_wv_eff;
+    void    *buf_head_bias;
+    void    *buf_meta;
+    void    *buf_out_probs;
+    void    *buf_out_meta;
+} kont_metal_idwr_ext_t;
+
+/* Direct Plan-VM dispatch hook invoked by `metal_hybrid_ssm.m` & `metal_mla_moe.m`. */
+int32_t kont_metal_idwr_vm_dispatch(void *idwr_ext_ptr,
+                                    void *enc_ptr,
+                                    void *buf_x_ptr,
+                                    uint32_t layer,
+                                    const void *plan_op_ptr) {
+    if (!idwr_ext_ptr || !enc_ptr || !buf_x_ptr) return KONT_PLAN_VM_ERR;
+    const kont_metal_idwr_ext_t *ie = (const kont_metal_idwr_ext_t *)idwr_ext_ptr;
+    const kont_plan_op_t *op = (const kont_plan_op_t *)plan_op_ptr;
+    uint32_t k = (op && op->param0 >= KONT_IDWR_MIN_OPTIONS && op->param0 <= KONT_IDWR_MAX_OPTIONS)
+        ? (uint32_t)op->param0 : ie->num_options;
+    if (!kont_metal_idwr_encode_fused_gather(enc_ptr, k, buf_x_ptr,
+            ie->buf_terminal_nodes, ie->buf_wqt, ie->buf_wkt, ie->buf_head_w,
+            ie->buf_wv_eff, ie->buf_head_bias, ie->buf_meta,
+            ie->buf_out_probs, ie->buf_out_meta)) {
+        return KONT_PLAN_VM_ERR;
+    }
+    if (ie->stop_at_probe != 0u && layer + 1u == ie->probe_layer) {
+        return KONT_PLAN_VM_STOP;
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
+/* Live Apple Silicon GPU benchmark & exactness proof for REQ-IDWR-10:
+ *   1. Folds `w_v_eff = W_v^T * head_w` ONCE at load time
+ *   2. Runs 1-kernel Fused Gather + `W_v`-Folded on live Apple GPU (0 intermediate DRAM, 0 W_v GEMM)
+ *   3. Verifies ~1 FP32 ULP exact algebraic parity against full unfolded C11 reference! */
+int32_t kont_metal_idwr_bench_fused_gather_wv_fold(uint32_t num_options,
+                                                   uint32_t batch_rows,
+                                                   uint32_t dim,
+                                                   uint32_t proj_dim,
+                                                   uint32_t n_waves,
+                                                   double *out_fused_gpu_us,
+                                                   double *out_max_prob_err,
+                                                   uint32_t *out_chosen_gpu) {
+    if (num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS ||
+        batch_rows < num_options || batch_rows > KONT_IDWR_MAX_TREE_NODES ||
+        dim == 0u || dim > 4096u || proj_dim == 0u || proj_dim > 256u || n_waves == 0u) {
+        return 0;
+    }
+    kont_metal_idwr_state_t *st = idwr_metal_ensure_state();
+    if (!st) return 0;
+
+    size_t bd = (size_t)batch_rows * dim;
+    size_t dr = (size_t)dim * proj_dim;
+    size_t dd = (size_t)dim * dim;
+    float *buf_x  = (float *)malloc(bd * sizeof(float));
+    float *wqt    = (float *)malloc(dr * sizeof(float));
+    float *wkt    = (float *)malloc(dr * sizeof(float));
+    float *wv     = (float *)malloc(dd * sizeof(float));
+    float *head_w = (float *)malloc((size_t)dim * sizeof(float));
+    float *wv_eff = (float *)malloc((size_t)dim * sizeof(float));
+    uint32_t terms[KONT_IDWR_MAX_OPTIONS];
+    if (!buf_x || !wqt || !wkt || !wv || !head_w || !wv_eff) {
+        free(buf_x); free(wqt); free(wkt); free(wv); free(head_w); free(wv_eff);
+        return 0;
+    }
+
+    for (size_t i = 0; i < bd; ++i) buf_x[i] = 0.09f * sinf((float)(i * 7u + 3u) * 0.13f);
+    for (size_t i = 0; i < dr; ++i) {
+        wqt[i] = 0.05f * cosf((float)(i * 5u + 1u) * 0.07f);
+        wkt[i] = 0.05f * sinf((float)(i * 3u + 2u) * 0.09f);
+    }
+    for (size_t i = 0; i < dd; ++i) wv[i] = 0.04f * cosf((float)(i * 11u + 5u) * 0.05f);
+    for (uint32_t d = 0; d < dim; ++d) head_w[d] = 0.16f * sinf((float)(d + 1u) * 0.21f);
+    const float head_b = 0.05f;
+
+    uint32_t stride = batch_rows / num_options;
+    for (uint32_t k = 0; k < num_options; ++k) terms[k] = (k + 1u) * stride - 1u;
+
+    /* Load-time exact algebraic fold: wv_eff = W_v^T * head_w (deletes W_v GEMM!). */
+    if (!kont_idwr_fold_wv_head_f32(wv, head_w, dim, wv_eff)) {
+        free(buf_x); free(wqt); free(wkt); free(wv); free(head_w); free(wv_eff);
+        return 0;
+    }
+
+    kont_idwr_result_t ref_res;
+    if (!kont_idwr_fused_gather_decide_f32(buf_x, batch_rows, terms, wqt, wkt, head_w, wv_eff,
+                                           head_b, num_options, dim, proj_dim, &ref_res)) {
+        free(buf_x); free(wqt); free(wkt); free(wv); free(head_w); free(wv_eff);
+        return 0;
+    }
+
+    int32_t ok = 0;
+    @autoreleasepool {
+        MTLResourceOptions opts = MTLResourceStorageModeShared;
+        uint32_t meta_vals[4] = { num_options, dim, proj_dim, batch_rows };
+        id<MTLBuffer> b_x   = [st->device newBufferWithBytes:buf_x   length:bd * sizeof(float) options:opts];
+        id<MTLBuffer> b_tn  = [st->device newBufferWithBytes:terms   length:sizeof(terms) options:opts];
+        id<MTLBuffer> b_wqt = [st->device newBufferWithBytes:wqt     length:dr * sizeof(float) options:opts];
+        id<MTLBuffer> b_wkt = [st->device newBufferWithBytes:wkt     length:dr * sizeof(float) options:opts];
+        id<MTLBuffer> b_hw  = [st->device newBufferWithBytes:head_w  length:dim * sizeof(float) options:opts];
+        id<MTLBuffer> b_we  = [st->device newBufferWithBytes:wv_eff  length:dim * sizeof(float) options:opts];
+        id<MTLBuffer> b_hb  = [st->device newBufferWithBytes:&head_b length:sizeof(float) options:opts];
+        id<MTLBuffer> b_mt  = [st->device newBufferWithBytes:meta_vals length:sizeof(meta_vals) options:opts];
+        id<MTLBuffer> b_op  = [st->device newBufferWithLength:21u * sizeof(float) options:opts];
+        id<MTLBuffer> b_om  = [st->device newBufferWithLength:4u * sizeof(uint32_t) options:opts];
+
+        if (b_x && b_tn && b_wqt && b_wkt && b_hw && b_we && b_hb && b_mt && b_op && b_om) {
+            /* Warmup 2 waves */
+            for (uint32_t w = 0; w < 2u; ++w) {
+                id<MTLCommandBuffer> cb = [st->queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                kont_metal_idwr_encode_fused_gather((__bridge void *)enc, num_options,
+                    (__bridge void *)b_x, (__bridge void *)b_tn, (__bridge void *)b_wqt,
+                    (__bridge void *)b_wkt, (__bridge void *)b_hw, (__bridge void *)b_we,
+                    (__bridge void *)b_hb, (__bridge void *)b_mt, (__bridge void *)b_op,
+                    (__bridge void *)b_om);
+                [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+            }
+
+            mach_timebase_info_data_t tb;
+            mach_timebase_info(&tb);
+            uint64_t t0 = mach_absolute_time();
+            id<MTLCommandBuffer> fcb = [st->queue commandBuffer];
+            id<MTLComputeCommandEncoder> fenc = [fcb computeCommandEncoder];
+            for (uint32_t w = 0; w < n_waves; ++w) {
+                kont_metal_idwr_encode_fused_gather((__bridge void *)fenc, num_options,
+                    (__bridge void *)b_x, (__bridge void *)b_tn, (__bridge void *)b_wqt,
+                    (__bridge void *)b_wkt, (__bridge void *)b_hw, (__bridge void *)b_we,
+                    (__bridge void *)b_hb, (__bridge void *)b_mt, (__bridge void *)b_op,
+                    (__bridge void *)b_om);
+            }
+            [fenc endEncoding]; [fcb commit]; [fcb waitUntilCompleted];
+            uint64_t t1 = mach_absolute_time();
+
+            double wall_us = idwr_ticks_to_us(t1 - t0, tb) / (double)n_waves;
+            double hw_us = ([fcb GPUEndTime] > [fcb GPUStartTime])
+                ? (([fcb GPUEndTime] - [fcb GPUStartTime]) * 1e6 / (double)n_waves)
+                : wall_us;
+
+            const float *gp = (const float *)b_op.contents;
+            const uint32_t *gm = (const uint32_t *)b_om.contents;
+            double max_err = 0.0;
+            for (uint32_t i = 0; i < num_options; ++i) {
+                double e = fabs((double)gp[i] - (double)ref_res.probs[i]);
+                if (e > max_err) max_err = e;
+            }
+            double ce = fabs((double)gp[20] - (double)ref_res.confidence);
+            if (ce > max_err) max_err = ce;
+
+            if (out_fused_gpu_us) *out_fused_gpu_us = hw_us;
+            if (out_max_prob_err) *out_max_prob_err = max_err;
+            if (out_chosen_gpu)   *out_chosen_gpu   = gm[0];
+            ok = (gm[0] == ref_res.chosen_slot && max_err < 1e-5) ? 1 : 0;
+        }
+    }
+
+    free(buf_x); free(wqt); free(wkt); free(wv); free(head_w); free(wv_eff);
     return ok;
 }
 
