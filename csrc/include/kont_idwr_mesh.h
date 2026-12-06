@@ -272,6 +272,37 @@ static inline int32_t kont_idwr_full_depth_sliding_window_admitted(uint32_t acti
     return 1;
 }
 
+static inline int32_t kont_idwr_remote_moe_hotswap_admitted(uint32_t coord_gpu_mb,
+                                                            uint32_t worker_active_big_models,
+                                                            uint32_t prev_unloaded_before_load,
+                                                            uint32_t rpc_opcode,
+                                                            uint32_t rpc_seq_match,
+                                                            uint32_t rpc_status_ok,
+                                                            uint32_t worker_rss_after_swap_mb,
+                                                            uint32_t budget_mb,
+                                                            uint32_t nan_inf_count) {
+#ifdef MUTANT_IDWR_COORD_HOLDS_GPU_WEIGHTS
+    (void)coord_gpu_mb;
+#else
+    if (coord_gpu_mb != 0u) return 0;
+#endif
+    if (worker_active_big_models > 1u) return 0;
+#ifdef MUTANT_IDWR_HOTSWAP_OVERLAP_TWO_BIG_MOE
+    (void)prev_unloaded_before_load;
+#else
+    if (prev_unloaded_before_load != 1u) return 0;
+#endif
+    if (rpc_opcode < 17u || rpc_opcode > 20u) return 0;
+#ifdef MUTANT_IDWR_RPC_UNVERIFIED_SEQ_OR_STATUS
+    (void)rpc_seq_match; (void)rpc_status_ok;
+#else
+    if (rpc_seq_match != 1u || rpc_status_ok != 1u) return 0;
+#endif
+    if (budget_mb < 512u || budget_mb > 6144u || worker_rss_after_swap_mb > budget_mb) return 0;
+    if (nan_inf_count != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

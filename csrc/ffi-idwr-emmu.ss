@@ -100,6 +100,7 @@
     (c-kont-idwr-sliding-moe-open          (kont_idwr_sparse_pager_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) kont_idwr_sliding_moe_t* "kont_idwr_sliding_moe_open")
     (c-kont-idwr-sliding-moe-close         (kont_idwr_sliding_moe_t*) void "kont_idwr_sliding_moe_close")
     (c-kont-idwr-sliding-moe-run           (kont_idwr_sliding_moe_t* scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_idwr_sliding_moe_run_shim")
+    (c-kont-idwr-remote-hotswap-admitted   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_idwr_remote_moe_hotswap_admitted")
     (c-kont-idwr-pack-open                 (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int64) kont_emmu_packstore_t* "kont_emmu_pack_open")
     (c-kont-idwr-pack-close                (kont_emmu_packstore_t*) void "kont_emmu_pack_close")
     (c-kont-idwr-scope-park-pack           (kont_idwr_emmu_scope_t* kont_emmu_packstore_t* unsigned-int32 scheme-object) int32 "kont_idwr_pack_park_shim")

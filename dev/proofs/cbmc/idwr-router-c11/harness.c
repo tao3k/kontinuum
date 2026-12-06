@@ -529,5 +529,27 @@ int main(void) {
         assert(kont_idwr_full_depth_sliding_window_admitted(1u, 30u, 5u, 0u, 1u, 40u, 40u, 30u, 620u, 6144u, 0u) == 0);
     }
 
+    /* 24. REQ-IDWR-24: True 2-OS-Process TCP fast-rpc Single-Active-Big-MoE Hot-Swap Soundness */
+    {
+        uint32_t d_cg = nondet_u32();
+        uint32_t d_ab = nondet_u32();
+        uint32_t d_pu = nondet_u32();
+        uint32_t d_op = nondet_u32();
+        uint32_t d_sq = nondet_u32();
+        uint32_t d_st = nondet_u32();
+        uint32_t d_rs = nondet_u32();
+        uint32_t d_bd = nondet_u32();
+        uint32_t d_nf = nondet_u32();
+        if (kont_idwr_remote_moe_hotswap_admitted(d_cg, d_ab, d_pu, d_op, d_sq, d_st, d_rs, d_bd, d_nf)) {
+            assert(d_cg == 0u && d_ab <= 1u && d_pu == 1u);
+            assert(d_op >= 17u && d_op <= 20u && d_sq == 1u && d_st == 1u);
+            assert(d_bd >= 512u && d_bd <= 6144u && d_rs <= d_bd && d_nf == 0u);
+        }
+        assert(kont_idwr_remote_moe_hotswap_admitted(0u, 1u, 1u, 18u, 1u, 1u, 1298u, 6144u, 0u) == 1);
+        assert(kont_idwr_remote_moe_hotswap_admitted(2100u, 1u, 1u, 18u, 1u, 1u, 1298u, 6144u, 0u) == 0);
+        assert(kont_idwr_remote_moe_hotswap_admitted(0u, 1u, 0u, 18u, 1u, 1u, 2400u, 6144u, 0u) == 0);
+        assert(kont_idwr_remote_moe_hotswap_admitted(0u, 1u, 1u, 17u, 0u, 1u, 1298u, 6144u, 0u) == 0);
+    }
+
     return 0;
 }

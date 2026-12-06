@@ -23,6 +23,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -316,7 +317,10 @@ void kont_idwr_sliding_moe_close(kont_idwr_sliding_moe_t *sm) {
     if (sm->buf_mid) kont_metal_release_obj(sm->buf_mid);
     for (uint32_t b = 0u; b < 2u; ++b) {
         if (sm->bank_mtl[b]) kont_metal_release_nocopy(sm->bank_mtl[b]);
-        free(sm->bank_mem[b]);
+        if (sm->bank_mem[b]) {
+            (void)madvise(sm->bank_mem[b], sm->bank_bytes, MADV_DONTNEED);
+            free(sm->bank_mem[b]);
+        }
     }
     if (sm->mtl_queue) kont_metal_release_obj(sm->mtl_queue);
     if (sm->mtl_dev) kont_metal_release_obj(sm->mtl_dev);

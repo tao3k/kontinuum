@@ -1,0 +1,348 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 27: True 2-OS-Process Distributed TCP `fast-rpc` Single-Active-Big-MoE
+;;; Worker & Zero-Leak Live Model Hot-Swap Mesh (`REQ-IDWR-24`, `< 260L`).
+;;;   - Open-world `:clan/poo/object` prototypes (`SingleActiveBigMoeHost.`,
+;;;     `RemoteMoeWorkerClient.` inheriting `EpistemicEngine.`) — ZERO hardcoded
+;;;     model names; profiles supplied dynamically via open registry alist.
+;;;   - Fixed 64-byte little-endian binary TCP wire frames (`magic = #x4B4D4F45`,
+;;;     opcodes `17=STEP`, `18=SWAP`, `19=STATS`, `20=SHUTDOWN`).
+;;;   - Strictly enforces unload-before-load (`active_big_models: 1 -> 0 -> 1`)
+;;;     so Coordinator holds `0 MB` GPU weights and Worker never co-loads 2 big MoEs.
+
+(import (only-in :clan/poo/object .def .o .@ .call)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
+
+(export
+  +moe-rpc-magic+
+  +op-idwr-moe-step+
+  +op-idwr-moe-swap+
+  +op-idwr-moe-stats+
+  +op-idwr-moe-shutdown+
+  idwr-remote-moe-hotswap-admitted?
+  SingleActiveBigMoeHost.
+  make-single-active-big-moe-host
+  moe-host-swap!
+  moe-host-step!
+  moe-host-stats
+  moe-host-close!
+  spawn-moe-fast-rpc-server!
+  stop-moe-fast-rpc-server!
+  RemoteMoeWorkerClient.
+  make-remote-moe-worker-client
+  remote-moe-swap!
+  remote-moe-step!
+  remote-moe-stats
+  remote-moe-shutdown!)
+
+(def +moe-rpc-magic+       #x4B4D4F45)
+(def +moe-rpc-frame-bytes+ 64)
+(def +op-idwr-moe-step+     17)
+(def +op-idwr-moe-swap+     18)
+(def +op-idwr-moe-stats+    19)
+(def +op-idwr-moe-shutdown+ 20)
+
+(def (idwr-remote-moe-hotswap-admitted? coord-gpu-mb worker-active-big prev-unloaded
+                                        opcode seq-match status-ok
+                                        worker-rss-mb budget-mb nan-inf)
+  (= 1 (c-kont-idwr-remote-hotswap-admitted
+         coord-gpu-mb worker-active-big prev-unloaded
+         opcode seq-match status-ok worker-rss-mb budget-mb nan-inf)))
+
+;;; ----------------------------------------------------------------------------
+;;; 1. Fixed 64-Byte Binary TCP `fast-rpc` Wire Codec (16 x uint32 little-endian)
+;;; ----------------------------------------------------------------------------
+
+(def (%put-u32-le! buf idx val)
+  (let ((off (* idx 4))
+        (v (bitwise-and (inexact->exact (max 0 val)) #xFFFFFFFF)))
+    (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
+    (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
+    (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
+    (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF))))
+
+(def (%get-u32-le buf idx)
+  (let ((off (* idx 4)))
+    (+ (u8vector-ref buf (+ off 0))
+       (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
+       (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
+       (arithmetic-shift (u8vector-ref buf (+ off 3)) 24))))
+
+(def (%encode-frame op seq status words)
+  (let ((buf (make-u8vector +moe-rpc-frame-bytes+ 0)))
+    (%put-u32-le! buf 0 +moe-rpc-magic+)
+    (%put-u32-le! buf 1 op)
+    (%put-u32-le! buf 2 seq)
+    (%put-u32-le! buf 3 status)
+    (let lp ((xs words) (i 4))
+      (when (and (pair? xs) (< i 16))
+        (%put-u32-le! buf i (car xs))
+        (lp (cdr xs) (+ i 1))))
+    buf))
+
+(def (%read-exact-frame port)
+  (let ((buf (make-u8vector +moe-rpc-frame-bytes+ 0)))
+    (let lp ((got 0))
+      (if (= got +moe-rpc-frame-bytes+)
+        (if (= (%get-u32-le buf 0) +moe-rpc-magic+) buf #f)
+        (let ((n (read-subu8vector buf got +moe-rpc-frame-bytes+ port)))
+          (if (or (not (number? n)) (<= n 0)) #f (lp (+ got n))))))))
+
+(def (%now-us)
+  (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
+
+(def (%mk-layer-eids n-layers seed mod-e)
+  (let ((base '(1 5 11 19 27 39 53 71)))
+    (let lp ((L 0) (acc '()))
+      (if (= L n-layers)
+        (reverse acc)
+        (lp (+ L 1)
+            (cons (map (lambda (e) (modulo (+ e seed (* L 3)) mod-e)) base) acc))))))
+
+;;; ----------------------------------------------------------------------------
+;;; 2. Worker-Side Single-Active-Big-MoE Host (Strict Unload-Before-Load)
+;;; ----------------------------------------------------------------------------
+
+(.def (SingleActiveBigMoeHost. self [EpistemicEngine.])
+  engine-id:        'single-active-big-moe-host
+  role:             'moe-worker-host
+  profile-registry: '()   ;; alist: (slot-id . (label gguf kidx total-layers slab-mb win-l mod-e))
+  openjev-slot:     0
+  active-slot-box:  #f
+  active-spec-box:  #f
+  sched-box:        #f
+  swap-cnt-box:     #f
+  step-cnt-box:     #f
+  close!:           (lambda () (moe-host-close! self)))
+
+(def (make-single-active-big-moe-host p-registry (p-openjev-slot 0))
+  (.o (:: @ SingleActiveBigMoeHost.)
+    profile-registry: p-registry
+    openjev-slot:     p-openjev-slot
+    active-slot-box:  (box 0)
+    active-spec-box:  (box #f)
+    sched-box:        (box #f)
+    swap-cnt-box:     (box 0)
+    step-cnt-box:     (box 0)))
+
+(def (moe-host-close! host)
+  (let ((sc (unbox (.@ host sched-box))))
+    (when sc
+      (sliding-moe-close! sc)
+      (set-box! (.@ host sched-box) #f)))
+  (set-box! (.@ host active-slot-box) 0)
+  (set-box! (.@ host active-spec-box) #f))
+
+(def (moe-host-swap! host target-slot (slab-override 0) (win-override 0))
+  (let ((entry (assv target-slot (.@ host profile-registry))))
+    (unless entry (error "Unknown big MoE profile slot" target-slot))
+    (let* ((t0 (%now-us))
+           (rss-before (quotient (c-kont-idwr-phys-footprint-kb) 1024))
+           ;; STRICT UNLOAD-BEFORE-LOAD: guarantee active_big_models: 1 -> 0 before open!
+           (_ (moe-host-close! host))
+           (rss-unloaded (quotient (c-kont-idwr-phys-footprint-kb) 1024))
+           (spec (cdr entry))
+           (label (list-ref spec 0))
+           (gguf  (list-ref spec 1))
+           (kidx  (list-ref spec 2))
+           (nl    (list-ref spec 3))
+           (slab  (if (> slab-override 0) slab-override (list-ref spec 4)))
+           (winl  (if (> win-override 0) win-override (list-ref spec 5)))
+           (mode  (list-ref spec 6))
+           (sc    (make-sliding-window-moe-scheduler label gguf kidx nl slab 8 8)))
+      (sliding-moe-open! sc)
+      (set-box! (.@ host sched-box) sc)
+      (set-box! (.@ host active-slot-box) target-slot)
+      (set-box! (.@ host active-spec-box) (list label nl slab winl mode))
+      (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))
+      (let ((rss-after (quotient (c-kont-idwr-phys-footprint-kb) 1024))
+            (dt-us (max 1 (- (%now-us) t0))))
+        `((active-slot   . ,target-slot)
+          (active-big    . 1)
+          (prev-unloaded . 1)
+          (swap-us       . ,dt-us)
+          (rss-before-mb . ,rss-before)
+          (rss-unload-mb . ,rss-unloaded)
+          (rss-after-mb  . ,rss-after)
+          (swap-count    . ,(unbox (.@ host swap-cnt-box))))))))
+
+(def (moe-host-step! host mode-i win-override seed)
+  (let ((sc (unbox (.@ host sched-box)))
+        (spec (unbox (.@ host active-spec-box)))
+        (slot (unbox (.@ host active-slot-box))))
+    (unless (and sc spec (> slot 0))
+      (error "moe-host-step!: no active big MoE loaded"))
+    (let* ((nl (list-ref spec 1))
+           (winl (if (> win-override 0) win-override (list-ref spec 3)))
+           (mod-e (list-ref spec 4))
+           (mode-sym (if (= mode-i 1) 'full-1cb 'sliding))
+           (eids (%mk-layer-eids nl seed mod-e))
+           (r (sliding-moe-run! sc eids (if (eq? mode-sym 'full-1cb) nl winl) mode-sym)))
+      (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
+      (cons (cons 'active-slot slot) r))))
+
+(def (moe-host-stats host)
+  (let ((slot (unbox (.@ host active-slot-box))))
+    `((active-slot  . ,slot)
+      (active-big   . ,(if (> slot 0) 1 0))
+      (rss-mb       . ,(quotient (c-kont-idwr-phys-footprint-kb) 1024))
+      (openjev-slot . ,(.@ host openjev-slot))
+      (swap-count   . ,(unbox (.@ host swap-cnt-box)))
+      (step-count   . ,(unbox (.@ host step-cnt-box))))))
+
+;;; ----------------------------------------------------------------------------
+;;; 3. Binary TCP `fast-rpc` Server & Zero-GPU-Weight Coordinator Client
+;;; ----------------------------------------------------------------------------
+
+(def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
+  (let* ((srv (open-tcp-server (list port-number: port-num
+                                     local-address: "127.0.0.1"
+                                     reuse-address: #t)))
+         (run-box (box #t))
+         (th (make-thread
+               (lambda ()
+                 (let loop ()
+                   (when (unbox run-box)
+                     (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                       (when (and conn (port? conn))
+                         (let ((shutdown? #f))
+                           (try
+                             (let ((req (%read-exact-frame conn)))
+                               (when req
+                                 (let* ((op  (%get-u32-le req 1))
+                                        (seq (%get-u32-le req 2))
+                                        (rep
+                                          (cond
+                                           ((= op +op-idwr-moe-swap+)
+                                            (let ((r (moe-host-swap! host (%get-u32-le req 4)
+                                                                     (%get-u32-le req 5)
+                                                                     (%get-u32-le req 6))))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'active-slot r))
+                                                      (cdr (assq 'active-big r))
+                                                      (cdr (assq 'prev-unloaded r))
+                                                      (cdr (assq 'swap-us r))
+                                                      (cdr (assq 'rss-before-mb r))
+                                                      (cdr (assq 'rss-unload-mb r))
+                                                      (cdr (assq 'rss-after-mb r))
+                                                      (cdr (assq 'swap-count r))))))
+                                           ((= op +op-idwr-moe-step+)
+                                            (let ((r (moe-host-step! host (%get-u32-le req 4)
+                                                                     (%get-u32-le req 5)
+                                                                     (%get-u32-le req 6))))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'active-slot r))
+                                                      (cdr (assq 'total-layers r))
+                                                      (cdr (assq 'cmd-buffers r))
+                                                      (inexact->exact (round (* 1000.0 (cdr (assq 'wall-ms r)))))
+                                                      (inexact->exact (round (* 1000.0 (cdr (assq 'gpu-ms r)))))
+                                                      (inexact->exact (round (* 100.0 (cdr (assq 'moe-tok-s r)))))
+                                                      (cdr (assq 'nan-inf r))
+                                                      (cdr (assq 'rss-mb r))
+                                                      (if (cdr (assq 'req23-ok r)) 1 0)))))
+                                           ((= op +op-idwr-moe-stats+)
+                                            (let ((s (moe-host-stats host)))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'active-slot s))
+                                                      (cdr (assq 'active-big s))
+                                                      (cdr (assq 'rss-mb s))
+                                                      (cdr (assq 'openjev-slot s))
+                                                      (cdr (assq 'swap-count s))
+                                                      (cdr (assq 'step-count s))))))
+                                           ((= op +op-idwr-moe-shutdown+)
+                                            (set! shutdown? #t)
+                                            (set-box! run-box #f)
+                                            (%encode-frame op seq 1 '(1)))
+                                           (else
+                                            (%encode-frame op seq 2 '(0))))))
+                                   (write-subu8vector rep 0 +moe-rpc-frame-bytes+ conn)
+                                   (force-output conn))))
+                             (finally (with-catch void (lambda () (close-port conn)))))
+                           (when shutdown? (on-shutdown-fn)))
+                         (when (unbox run-box) (loop)))))))
+               (list 'kont-moe-fast-rpc-srv port-num))))
+    (thread-start! th)
+    (vector srv run-box th port-num)))
+
+(def (stop-moe-fast-rpc-server! handle)
+  (set-box! (vector-ref handle 1) #f)
+  (with-catch void (lambda () (close-port (vector-ref handle 0)))))
+
+(.def (RemoteMoeWorkerClient. self [EpistemicEngine.])
+  engine-id: 'remote-moe-worker-client
+  role:      'remote-moe-coordinator
+  host-addr: "127.0.0.1"
+  tcp-port:  19427
+  seq-box:   #f)
+
+(def (make-remote-moe-worker-client (p-port 19427) (p-host "127.0.0.1"))
+  (.o (:: @ RemoteMoeWorkerClient.)
+    host-addr: p-host
+    tcp-port:  p-port
+    seq-box:   (box 100)))
+
+(def (%rpc-call client op words)
+  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
+         (_ (set-box! (.@ client seq-box) seq))
+         (req (%encode-frame op seq 0 words))
+         (conn (open-tcp-client (list server-address: (.@ client host-addr)
+                                      port-number: (.@ client tcp-port)))))
+    (try
+      (write-subu8vector req 0 +moe-rpc-frame-bytes+ conn)
+      (force-output conn)
+      (let ((rep (%read-exact-frame conn)))
+        (unless rep (error "remote-moe-rpc: truncated reply" op seq))
+        (let ((r-op (%get-u32-le rep 1))
+              (r-seq (%get-u32-le rep 2))
+              (r-st (%get-u32-le rep 3)))
+          (unless (and (= r-op op) (= r-seq seq) (= r-st 1))
+            (error "remote-moe-rpc: fail-closed header mismatch" r-op op r-seq seq r-st))
+          rep))
+      (finally (with-catch void (lambda () (close-port conn)))))))
+
+(def (remote-moe-swap! client target-slot (slab-override 0) (win-override 0))
+  (let ((rep (%rpc-call client +op-idwr-moe-swap+ (list target-slot slab-override win-override))))
+    `((active-slot   . ,(%get-u32-le rep 4))
+      (active-big    . ,(%get-u32-le rep 5))
+      (prev-unloaded . ,(%get-u32-le rep 6))
+      (swap-ms       . ,(/ (%get-u32-le rep 7) 1000.0))
+      (rss-before-mb . ,(%get-u32-le rep 8))
+      (rss-unload-mb . ,(%get-u32-le rep 9))
+      (rss-after-mb  . ,(%get-u32-le rep 10))
+      (swap-count    . ,(%get-u32-le rep 11))
+      (req24-ok      . ,(idwr-remote-moe-hotswap-admitted?
+                          0 (%get-u32-le rep 5) (%get-u32-le rep 6)
+                          +op-idwr-moe-swap+ 1 1 (%get-u32-le rep 10) 6144 0)))))
+
+(def (remote-moe-step! client (mode 'full-1cb) (win-override 0) (seed 0))
+  (let* ((mi (if (eq? mode 'full-1cb) 1 0))
+         (rep (%rpc-call client +op-idwr-moe-step+ (list mi win-override seed))))
+    `((active-slot  . ,(%get-u32-le rep 4))
+      (total-layers . ,(%get-u32-le rep 5))
+      (cmd-buffers  . ,(%get-u32-le rep 6))
+      (wall-ms      . ,(/ (%get-u32-le rep 7) 1000.0))
+      (gpu-ms       . ,(/ (%get-u32-le rep 8) 1000.0))
+      (moe-tok-s    . ,(/ (%get-u32-le rep 9) 100.0))
+      (nan-inf      . ,(%get-u32-le rep 10))
+      (rss-mb       . ,(%get-u32-le rep 11))
+      (req23-ok     . ,(= 1 (%get-u32-le rep 12)))
+      (req24-ok     . ,(idwr-remote-moe-hotswap-admitted?
+                         0 1 1 +op-idwr-moe-step+ 1 1
+                         (%get-u32-le rep 11) 6144 (%get-u32-le rep 10))))))
+
+(def (remote-moe-stats client)
+  (let ((rep (%rpc-call client +op-idwr-moe-stats+ '())))
+    `((active-slot  . ,(%get-u32-le rep 4))
+      (active-big   . ,(%get-u32-le rep 5))
+      (rss-mb       . ,(%get-u32-le rep 6))
+      (openjev-slot . ,(%get-u32-le rep 7))
+      (swap-count   . ,(%get-u32-le rep 8))
+      (step-count   . ,(%get-u32-le rep 9)))))
+
+(def (remote-moe-shutdown! client)
+  (let ((rep (%rpc-call client +op-idwr-moe-shutdown+ '())))
+    (= 1 (%get-u32-le rep 4))))

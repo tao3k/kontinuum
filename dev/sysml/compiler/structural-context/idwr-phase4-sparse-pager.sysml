@@ -424,6 +424,96 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> nanInfCount = 0;
     }
 
+    requirement def <'REQ-IDWR-24'> DistributedTwoProcessMoeHotSwapSoundness {
+        doc /* True 2-OS-Process TCP fast-rpc Single-Active-Big-MoE Worker MUST enforce coordinator 0 MB GPU weights, worker activeBigModels <= 1, strict unload-before-load hot-swap ordering, verified binary RPC opcode/seq/status framing, bounded worker RSS <= 6144 MiB, and zero NaN/Inf. */
+    }
+
+    part def RemoteMoeHotSwapContract {
+        attribute coordGpuMb : Integer;
+        attribute workerActiveBigModels : Integer;
+        attribute prevUnloadedBeforeLoad : Integer;
+        attribute rpcOpcode : Integer;
+        attribute rpcSeqMatch : Integer;
+        attribute rpcStatusOk : Integer;
+        attribute workerRssAfterSwapMb : Integer;
+        attribute budgetMb : Integer;
+        attribute nanInfCount : Integer;
+    }
+
+    calc def RemoteMoeHotSwapAdmitted {
+        in c : RemoteMoeHotSwapContract;
+        return ok : Boolean =
+            c.coordGpuMb == 0 and
+            c.workerActiveBigModels <= 1 and
+            c.prevUnloadedBeforeLoad == 1 and
+            c.rpcOpcode >= 17 and c.rpcOpcode <= 20 and
+            c.rpcSeqMatch == 1 and
+            c.rpcStatusOk == 1 and
+            c.budgetMb >= 512 and c.budgetMb <= 6144 and
+            c.workerRssAfterSwapMb <= c.budgetMb and
+            c.nanInfCount == 0;
+    }
+
+    part admittedRemoteHotSwapGemmaToQwen : RemoteMoeHotSwapContract {
+        attribute :>> coordGpuMb = 0;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> prevUnloadedBeforeLoad = 1;
+        attribute :>> rpcOpcode = 18;
+        attribute :>> rpcSeqMatch = 1;
+        attribute :>> rpcStatusOk = 1;
+        attribute :>> workerRssAfterSwapMb = 1298;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part admittedRemoteStepFull40l : RemoteMoeHotSwapContract {
+        attribute :>> coordGpuMb = 0;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> prevUnloadedBeforeLoad = 1;
+        attribute :>> rpcOpcode = 17;
+        attribute :>> rpcSeqMatch = 1;
+        attribute :>> rpcStatusOk = 1;
+        attribute :>> workerRssAfterSwapMb = 1298;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedCoordHoldsGpuWeights : RemoteMoeHotSwapContract {
+        attribute :>> coordGpuMb = 2100; // MUTANT_IDWR_COORD_HOLDS_GPU_WEIGHTS
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> prevUnloadedBeforeLoad = 1;
+        attribute :>> rpcOpcode = 18;
+        attribute :>> rpcSeqMatch = 1;
+        attribute :>> rpcStatusOk = 1;
+        attribute :>> workerRssAfterSwapMb = 1298;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedHotSwapOverlapTwoBig : RemoteMoeHotSwapContract {
+        attribute :>> coordGpuMb = 0;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> prevUnloadedBeforeLoad = 0; // MUTANT_IDWR_HOTSWAP_OVERLAP_TWO_BIG_MOE
+        attribute :>> rpcOpcode = 18;
+        attribute :>> rpcSeqMatch = 1;
+        attribute :>> rpcStatusOk = 1;
+        attribute :>> workerRssAfterSwapMb = 2400;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedRpcUnverifiedSeq : RemoteMoeHotSwapContract {
+        attribute :>> coordGpuMb = 0;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> prevUnloadedBeforeLoad = 1;
+        attribute :>> rpcOpcode = 17;
+        attribute :>> rpcSeqMatch = 0; // MUTANT_IDWR_RPC_UNVERIFIED_SEQ_OR_STATUS
+        attribute :>> rpcStatusOk = 1;
+        attribute :>> workerRssAfterSwapMb = 1298;
+        attribute :>> budgetMb = 6144;
+        attribute :>> nanInfCount = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
@@ -433,6 +523,8 @@ package KontinuumIdwrPhase4SparsePager {
             SlabFusedMultiLayerAdmitted(admittedZeroCopySlabFusedWave) and
             FullDepthSlidingWindowAdmitted(admittedGemma30lSliding256Mb) and
             FullDepthSlidingWindowAdmitted(admittedQwen41lSliding256Mb) and
+            RemoteMoeHotSwapAdmitted(admittedRemoteHotSwapGemmaToQwen) and
+            RemoteMoeHotSwapAdmitted(admittedRemoteStepFull40l) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
@@ -446,6 +538,9 @@ package KontinuumIdwrPhase4SparsePager {
             not SlabFusedMultiLayerAdmitted(rejectedMarkovJournalUnsealed) and
             not FullDepthSlidingWindowAdmitted(rejectedSlidingBankRace) and
             not FullDepthSlidingWindowAdmitted(rejectedSlidingSlabOverflow) and
-            not FullDepthSlidingWindowAdmitted(rejectedSlidingCmdBloat);
+            not FullDepthSlidingWindowAdmitted(rejectedSlidingCmdBloat) and
+            not RemoteMoeHotSwapAdmitted(rejectedCoordHoldsGpuWeights) and
+            not RemoteMoeHotSwapAdmitted(rejectedHotSwapOverlapTwoBig) and
+            not RemoteMoeHotSwapAdmitted(rejectedRpcUnverifiedSeq);
     }
 }
