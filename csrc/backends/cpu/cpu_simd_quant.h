@@ -591,7 +591,8 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const kont_quant_gemm_task_t *t = (const kont_quant_gemm_task_t *)raw;
     const uint32_t B = t->B, N = t->N, K = t->K;
     const size_t rb = t->row_bytes;
-    const int use_4b4r = (t->dtype == KONT_DTYPE_MXFP4 ||
+    const int use_4b4r = (t->dtype == KONT_DTYPE_Q8_0 ||
+                          t->dtype == KONT_DTYPE_MXFP4 ||
                           t->dtype == KONT_DTYPE_PTQ1_0 ||
                           t->dtype == KONT_DTYPE_FP8_E4M3 ||
                           t->dtype == KONT_DTYPE_BF16 ||
@@ -609,25 +610,15 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 const float *x3 = t->x + (size_t)(b + 3u) * K;
                 float out4[4][4];
                 switch (t->dtype) {
-                    case KONT_DTYPE_MXFP4:
-                        kont_dot_mxfp4_4b4r(x0, x1, x2, x3, wr, K, out4);
-                        break;
-                    case KONT_DTYPE_PTQ1_0:
-                        kont_dot_ptq1_4b4r(x0, x1, x2, x3, wr, K, out4);
-                        break;
+                    case KONT_DTYPE_Q8_0: kont_dot_q8_4b4r_simd(x0, x1, x2, x3, wr, K, out4, g_kont_f16_lut); break;
+                    case KONT_DTYPE_MXFP4: kont_dot_mxfp4_4b4r(x0, x1, x2, x3, wr, K, out4); break;
+                    case KONT_DTYPE_PTQ1_0: kont_dot_ptq1_4b4r(x0, x1, x2, x3, wr, K, out4); break;
                     case KONT_DTYPE_FP8_E4M3:
-                        kont_dot_fp8_strided_4b4r(x0, x1, x2, x3,
-                                                  wr, wr + rb, wr + 2u * rb, wr + 3u * rb, K, out4);
+                        kont_dot_fp8_strided_4b4r(x0, x1, x2, x3, wr, wr + rb, wr + 2u * rb, wr + 3u * rb, K, out4);
                         break;
-                    case KONT_DTYPE_BF16:
-                        kont_dot_bf16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4);
-                        break;
-                    case KONT_DTYPE_F16:
-                        kont_dot_f16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4);
-                        break;
-                    default:
-                        memset(out4, 0, sizeof(out4));
-                        break;
+                    case KONT_DTYPE_BF16: kont_dot_bf16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4); break;
+                    case KONT_DTYPE_F16: kont_dot_f16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4); break;
+                    default: memset(out4, 0, sizeof(out4)); break;
                 }
                 for (uint32_t bi = 0u; bi < 4u; ++bi) {
                     float *yb = t->y + (size_t)(b + bi) * N + r;

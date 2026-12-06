@@ -16,6 +16,7 @@
 #define KONT_CPU_SIMD_Q4_H
 
 #include "kont_cpu_pool_sync.h"
+#include "kont_gemm_4b4r_neon.h"
 #include "kont_internal.h"
 
 #include <math.h>
@@ -73,7 +74,14 @@ static inline void kont_cpu_f16_lut_ensure(void) {
 }
 
 static inline float kont_cpu_f16_lut_read(uint16_t h) {
+#if !defined(KONT_CPU_FORCE_SCALAR) && !defined(KONT_FORCE_SCALAR_SIMD) && \
+    (defined(__ARM_FP16_FORMAT_IEEE) || defined(__ARM_FEATURE_FP16_SCALAR_ARITHMETIC))
+    __fp16 f16;
+    memcpy(&f16, &h, sizeof(f16));
+    return (float)f16;
+#else
     return g_kont_f16_lut[h];
+#endif
 }
 
 /* =========================================================================
@@ -599,9 +607,51 @@ static void kont_q4_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const uint32_t row_off = t->row_off;
     uint32_t r = r_lo;
 
-    /* 4-row outer tile keeps 4 Q4_0 rows L1-resident across all batch items b=0..B-1. */
+    /* 32-row panel amortizes 8 KiB even/odd activation tile across 32 Q4_0 rows. */
+    for (; r + KONT_GEMM_4B4R_R_PANEL <= r_hi; r += KONT_GEMM_4B4R_R_PANEL) {
+        uint32_t b = 0u;
+        for (; b + 4u <= B; b += 4u) {
+            kont_dot_q4_4b32r_simd(t->x + (size_t)(b + 0u) * K,
+                                   t->x + (size_t)(b + 1u) * K,
+                                   t->x + (size_t)(b + 2u) * K,
+                                   t->x + (size_t)(b + 3u) * K,
+                                   t->w_q4, t->qs_off, row_off + r, K,
+                                   t->y + (size_t)(b + 0u) * N + r,
+                                   t->y + (size_t)(b + 1u) * N + r,
+                                   t->y + (size_t)(b + 2u) * N + r,
+                                   t->y + (size_t)(b + 3u) * N + r,
+                                   g_kont_f16_lut);
+        }
+        for (; b < B; ++b) {
+            const float *xb = t->x + (size_t)b * K;
+            float *yb = t->y + (size_t)b * N + r;
+            for (uint32_t g = 0u; g < KONT_GEMM_4B4R_R_PANEL; g += 4u) {
+                float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
+                dot_f32_q4_4rows_simd(xb, t->w_q4, t->qs_off, row_off + r + g, K,
+                                      &o0, &o1, &o2, &o3);
+                yb[g + 0u] = o0; yb[g + 1u] = o1; yb[g + 2u] = o2; yb[g + 3u] = o3;
+            }
+        }
+    }
+    /* 4-row remainder tile with K-tiled 4-batch x 4-row register-shared Q4_0 weights. */
     for (; r + 4u <= r_hi; r += 4u) {
-        for (uint32_t b = 0u; b < B; ++b) {
+        uint32_t b = 0u;
+        for (; b + 4u <= B; b += 4u) {
+            float out4[4][4];
+            kont_dot_q4_4b4r_simd(t->x + (size_t)(b + 0u) * K,
+                                  t->x + (size_t)(b + 1u) * K,
+                                  t->x + (size_t)(b + 2u) * K,
+                                  t->x + (size_t)(b + 3u) * K,
+                                  t->w_q4, t->qs_off, row_off + r, K, out4, g_kont_f16_lut);
+            for (uint32_t bi = 0u; bi < 4u; ++bi) {
+                float *yb = t->y + (size_t)(b + bi) * N + r;
+                yb[0] = out4[bi][0];
+                yb[1] = out4[bi][1];
+                yb[2] = out4[bi][2];
+                yb[3] = out4[bi][3];
+            }
+        }
+        for (; b < B; ++b) {
             float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
             dot_f32_q4_4rows_simd(t->x + (size_t)b * K, t->w_q4, t->qs_off, row_off + r, K,
                                   &o0, &o1, &o2, &o3);

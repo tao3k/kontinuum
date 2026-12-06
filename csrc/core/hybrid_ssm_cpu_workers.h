@@ -12,6 +12,8 @@
 #ifndef KONTINUUM_HYBRID_SSM_CPU_WORKERS_H
 #define KONTINUUM_HYBRID_SSM_CPU_WORKERS_H
 
+#include "kont_gemm_4b4r_neon.h"
+
 /* =========================================================================
  * Phase 1: Parallel Causal Depthwise Conv1d + SiLU (Disjoint Channel Tiles)
  * ========================================================================= */
@@ -192,6 +194,8 @@ static inline void deltanet_head_step_col_tiled(float *Sh,
     }
 #elif !defined(KONT_CPU_FORCE_SCALAR) && defined(__ARM_NEON)
     if (!force_scalar) {
+        j = kont_deltanet_head_step_col16_neon(Sh, qh_norm, kh_norm, v_src, raw_o,
+                                               d_k, d_v, alpha, beta);
         const float32x4_t v_alpha = vdupq_n_f32(alpha);
         const float32x4_t v_beta  = vdupq_n_f32(beta);
         for (; j + 4u <= d_v; j += 4u) {
