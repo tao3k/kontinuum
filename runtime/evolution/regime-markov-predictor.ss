@@ -33,6 +33,7 @@
         markov-clear-row-drift!
         markov-row-drifting?
         markov-drifting-row-count
+        markov-drift-ttl-expirations
         markov-tx2-key
         markov-predict-backoff
         markov-next-gossip-hint!
@@ -165,20 +166,22 @@
 ;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
 (defstruct regime-markov-table
   (tx1 tx2 tx1-touch tx2-touch peer-quota drifting-rows row-cap fed-peer-cap max-tx1-rows max-tx2-rows
-   local-auth-min-obs touch-seq-b sybil-blocks-b conflict-blocks-b shield-thaws-b
-   tx1-evictions-b tx2-evictions-b o2-cursors)
+   local-auth-min-obs drift-ttl touch-seq-b sybil-blocks-b conflict-blocks-b shield-thaws-b
+   drift-ttl-expirations-b tx1-evictions-b tx2-evictions-b o2-cursors)
   transparent: #t)
 
 (def (new-regime-markov-table (row-cap : :integer := 32)
                               (fed-peer-cap : :integer := 2)
                               (max-tx2-rows : :integer := 64)
                               (max-tx1-rows : :integer := 64)
-                              (local-auth-min-obs : :integer := 6))
+                              (local-auth-min-obs : :integer := 6)
+                              (drift-ttl : :integer := 16))
   (let ((rc (if (>= row-cap 4) row-cap 4))
         (pc (if (>= fed-peer-cap 1) fed-peer-cap 1))
         (m2 (if (>= max-tx2-rows 2) max-tx2-rows 2))
         (m1 (if (>= max-tx1-rows 2) max-tx1-rows 2))
-        (ao (if (>= local-auth-min-obs 2) local-auth-min-obs 6)))
+        (ao (if (>= local-auth-min-obs 2) local-auth-min-obs 6))
+        (dt (if (>= drift-ttl 1) drift-ttl 16)))
     (make-regime-markov-table (make-hash-table)
                               (make-hash-table)
                               (make-hash-table)
@@ -190,6 +193,8 @@
                               m1
                               m2
                               ao
+                              dt
+                              (box 0)
                               (box 0)
                               (box 0)
                               (box 0)
@@ -209,9 +214,14 @@
 (def (markov-tx2-key (prev-r : :string) (cur-r : :string)) => :string
   (%tx2-key prev-r cur-r))
 
+;; Bounded drift-epoch TTL (`ContextualMarkovFederatedBounds.lean` Thm 14):
+;; Stores `row-key -> (+ cur-seq drift-ttl)`. Stale rows that receive neither hits nor
+;; evictions automatically expire and re-lock once `cur-seq >= expiry`.
 (def (markov-mark-row-drift! (mt : regime-markov-table) (row-key : :string))
   (when (and (string? row-key) (> (string-length row-key) 0))
-    (hash-put! (regime-markov-table-drifting-rows mt) row-key #t))
+    (let ((now (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer))
+          (ttl (:- (regime-markov-table-drift-ttl mt) :integer)))
+      (hash-put! (regime-markov-table-drifting-rows mt) row-key (+ now ttl))))
   (void))
 
 (def (markov-clear-row-drift! (mt : regime-markov-table) (row-key : :string))
@@ -220,11 +230,34 @@
   (void))
 
 (def (markov-row-drifting? (mt : regime-markov-table) (row-key : :string)) => :boolean
-  (and (string? row-key)
-       (and (hash-get (regime-markov-table-drifting-rows mt) row-key) #t)))
+  (if (not (string? row-key))
+    #f
+    (let* ((dr  (regime-markov-table-drifting-rows mt))
+           (exp (hash-get dr row-key)))
+      (cond
+       ((not (integer? exp)) #f)
+       ((< (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer) (:- exp :integer)) #t)
+       (else
+        (hash-remove! dr row-key)
+        (set-box! (regime-markov-table-drift-ttl-expirations-b mt)
+                  (+ 1 (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer)))
+        #f)))))
 
 (def (markov-drifting-row-count (mt : regime-markov-table)) => :integer
-  (:- (hash-length (regime-markov-table-drifting-rows mt)) :integer))
+  (let ((dr  (regime-markov-table-drifting-rows mt))
+        (now (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer)))
+    (for-each
+      (lambda (k)
+        (let ((exp (hash-get dr k)))
+          (when (or (not (integer? exp)) (>= now (:- exp :integer)))
+            (hash-remove! dr k)
+            (set-box! (regime-markov-table-drift-ttl-expirations-b mt)
+                      (+ 1 (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer))))))
+      (hash-keys dr))
+    (:- (hash-length dr) :integer)))
+
+(def (markov-drift-ttl-expirations (mt : regime-markov-table)) => :integer
+  (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer))
 
 (def (%row-total row) => :integer
   (if (not (hash-table? row))

@@ -87,5 +87,6 @@
     (c-kont-emmu-vm-prefetch-sketch   (kont_emmu_expert_vm_t* kont_emmu_arena_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64) int32 "kont_emmu_vm_prefetch_by_sketch")
     (c-kont-emmu-vm-admit-slot        (kont_emmu_expert_vm_t* unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int32) int32 "kont_emmu_vm_admit_slot")
     (c-kont-emmu-vm-reclaim-cold      (kont_emmu_expert_vm_t* unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int32 "kont_emmu_vm_reclaim_cold")
+    (c-kont-emmu-vm-set-budget        (kont_emmu_expert_vm_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_emmu_vm_set_budget")
     (c-kont-emmu-vm-slot-mincore      (kont_emmu_expert_vm_t* unsigned-int32) unsigned-int64 "kont_emmu_vm_slot_mincore_bytes")
     (c-kont-emmu-vm-stats             (kont_emmu_expert_vm_t* scheme-object) int32 "kont_emmu_vm_stats_shim")))

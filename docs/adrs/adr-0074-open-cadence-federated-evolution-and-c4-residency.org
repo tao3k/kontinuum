@@ -263,7 +263,7 @@ orthogonal formal engines:
      13. =per_peer_transition_quota_blocks_single_sybil_flooding=
      14. =two_honest_peers_overcome_per_peer_cap=
      15. =order2_markov_backoff_sound_and_resolves_branching=
-   - [[file:../proofs/lean/ContextualMarkovFederatedBounds.lean][ContextualMarkovFederatedBounds.lean]] (=13/13= Theorems, =-DwarningAsError=true=, total =96/96=):
+   - [[file:../proofs/lean/ContextualMarkovFederatedBounds.lean][ContextualMarkovFederatedBounds.lean]] (=16/16= Theorems, =-DwarningAsError=true=, total =99/99=):
      1. =confidence_modulated_alpha_bounded_and_monotone=
      2. =bounded_tx2_eviction_preserves_size_and_memory_bound=
      3. =federated_order2_hint_sybil_safe_and_multi_peer_live=
@@ -277,6 +277,9 @@ orthogonal formal engines:
      11. =per_row_drift_thaw_isolates_stable_rows_and_thaws_drifting_row=
      12. =emmu_vm_budget_actuator_safe_bounds_and_crit_yield=
      13. =phase52_emmu_closed_loop_and_row_scoped_isolation=
+     14. =drift_ttl_auto_relocks_stale_row_after_horizon=
+     15. =emmu_vm_hot_budget_resize_preserves_pinned_and_qsbr_reclaim=
+     16. =phase53_six_lane_emmu_live_closed_loop_and_bounded_drift_ttl=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] + modular [[file:../sysml/clause/regime-markov-evolution.sysml][dev/sysml/clause/regime-markov-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -502,6 +505,14 @@ orthogonal formal engines:
     ='lookahead-ring=, 6/6 open physical =LaneActuatorProto.= including
     =make-emmu-expert-vm-budget-actuator= pinned-backbone preservation & CRIT
     pressure collapse, JSON v4 persistence, and Prometheus telemetry).
+  - [[file:../t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss][t/integration/server/emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss]]
+    (Phase 53 live C11 =kont_emmu_vm_set_budget= hot budget resize + inward
+    page-aligned =MADV_DONTNEED= reclamation + pinned-backbone preservation +
+    in-flight GPU QSBR race guard, full 6/6 production
+    =cadence-evolution-bootstrap.ss= automatic EMMU Expert-VM sensor/actuator
+    closed-loop wiring under normal & CRIT host pressure, and bounded
+    drift-epoch TTL automatic fail-closed re-locking of stale drifting Markov
+    rows with Prometheus telemetry).
 
 ** Decision & Requirements (Org-SDD Binding)
 

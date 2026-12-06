@@ -178,6 +178,16 @@ uint32_t kont_emmu_vm_reclaim_cold(kont_emmu_expert_vm_t *vm,
                                    uint64_t cpu_safe_epoch,
                                    uint64_t gpu_fence_epoch);
 
+/* Dynamically resize the physical expert slab budget and immediately QSBR-reclaim excess
+ * cold expert slabs via inward page-aligned `MADV_DONTNEED`. Never touches pinned backbone
+ * slabs or in-flight CPU/GPU QSBR epochs (`cpu_safe_epoch <= retire || gpu_fence <= retire`).
+ * `new_budget_bytes == 0` collapses all QSBR-safe non-pinned slabs under critical host pressure.
+ * Returns number of reclaimed slabs, or -1 if `vm == NULL`. */
+int32_t kont_emmu_vm_set_budget(kont_emmu_expert_vm_t *vm,
+                                uint64_t new_budget_bytes,
+                                uint64_t cpu_safe_epoch,
+                                uint64_t gpu_fence_epoch);
+
 /* Query real OS kernel `mincore()` resident byte count for a registered slot. */
 uint64_t kont_emmu_vm_slot_mincore_bytes(const kont_emmu_expert_vm_t *vm,
                                          uint32_t vm_slot_idx);

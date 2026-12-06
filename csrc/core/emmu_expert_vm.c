@@ -256,6 +256,19 @@ uint32_t kont_emmu_vm_reclaim_cold(kont_emmu_expert_vm_t *vm,
     return count;
 }
 
+int32_t kont_emmu_vm_set_budget(kont_emmu_expert_vm_t *vm,
+                                uint64_t new_budget_bytes,
+                                uint64_t cpu_safe_epoch,
+                                uint64_t gpu_fence_epoch) {
+    if (!vm) return -1;
+    vm->max_expert_budget_bytes = new_budget_bytes;
+    if (vm->resident_expert_bytes > new_budget_bytes) {
+        uint64_t excess = vm->resident_expert_bytes - new_budget_bytes;
+        return (int32_t)kont_emmu_vm_reclaim_cold(vm, excess, cpu_safe_epoch, gpu_fence_epoch);
+    }
+    return 0;
+}
+
 int32_t kont_emmu_vm_admit_slot(kont_emmu_expert_vm_t *vm,
                                 uint32_t vm_slot_idx,
                                 uint64_t cpu_safe_epoch,

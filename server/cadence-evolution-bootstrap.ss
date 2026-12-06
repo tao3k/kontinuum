@@ -23,6 +23,7 @@
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
@@ -116,6 +117,12 @@
                                            (list (make-default-tri-subsystem-mutator))))
        extra-metrics-fn: (extra-metrics-fn #f)
        emmu-vm-stats-fn: (emmu-vm-stats-fn #f)
+       emmu-vm:          (emmu-vm #f)
+       emmu-vm-epoch-fn: (emmu-vm-epoch-fn #f)
+       emmu-min-budget-bytes: (emmu-min-budget-bytes 0)
+       emmu-max-budget-bytes: (emmu-max-budget-bytes 0)
+       on-emmu-budget-update!: (on-emmu-budget-update! #f)
+       lane-weights:     (lane-weights #f)
        ema-alpha-x100:   (ema-alpha-x100 #f)
        max-wave-us:      (max-wave-us #f)
        adaptive-max-waves: (adaptive-max-waves #f)
@@ -181,10 +188,19 @@
                                     0)))))
            (eff-epoch    (or epoch-fn
                              (lambda () (inexact->exact (floor (current-time-seconds))))))
-           (active-lw-b  (box default-live-server-lane-weights))
+           (init-lw      (cond
+                          ((pair? lane-weights) lane-weights)
+                          (emmu-vm '((amx-pretrans   . 25)
+                                     (spec-tree      . 15)
+                                     (cow-prefix     . 15)
+                                     (lookahead-ring . 15)
+                                     (kv-paged       . 15)
+                                     (emmu-vm        . 15)))
+                          (else default-live-server-lane-weights)))
+           (active-lw-b  (box init-lw))
            (active-res-b (box min-res))
            (init-strat   (.mix (.o name: 'live-server-baseline
-                                   lane-weights: default-live-server-lane-weights
+                                   lane-weights: init-lw
                                    cooldown-epochs: 2
                                    host-reserve-bytes: min-res
                                    predicted-host-avail-bytes: (max min-res (eff-usable)))
@@ -231,6 +247,46 @@
                            eff-la-bps eff-la-cb lookahead-min-slabs lookahead-max-slabs 'lookahead-ring))
            (amx-act      (make-amx-prefill-chunk-actuator
                            eff-amx-bpt eff-amx-cb amx-min-chunk amx-max-chunk 'amx-pretrans))
+           (emmu-st14    (and emmu-vm (make-u64vector 14 0)))
+           (emmu-read!   (lambda ()
+                           (if (and emmu-vm emmu-st14 (= (c-kont-emmu-vm-stats emmu-vm emmu-st14) 1))
+                             emmu-st14
+                             #f)))
+           (emmu-pin-fn  (lambda ()
+                           (let ((v (emmu-read!)))
+                             (if v (:- (u64vector-ref v 4) :integer) 0))))
+           (eff-emmu-max (cond
+                          ((and (integer? emmu-max-budget-bytes) (> emmu-max-budget-bytes 0))
+                           (:- emmu-max-budget-bytes :integer))
+                          (emmu-vm (max 1 (eff-usable)))
+                          (else 0)))
+           (eff-emmu-cb  (lambda ((budget : :integer) (pressure : :fixnum))
+                           (when emmu-vm
+                             (let* ((pin   (emmu-pin-fn))
+                                    (exp-b (if (> budget pin) (- budget pin) 0)))
+                               (let-values (((cpu-ep gpu-ep)
+                                             (if (procedure? emmu-vm-epoch-fn)
+                                               (emmu-vm-epoch-fn)
+                                               (values 1 1))))
+                                 (c-kont-emmu-vm-set-budget emmu-vm exp-b cpu-ep gpu-ep))))
+                           (when (procedure? on-emmu-budget-update!)
+                             (on-emmu-budget-update! budget pressure))))
+           (emmu-act     (and emmu-vm
+                              (make-emmu-expert-vm-budget-actuator
+                                emmu-pin-fn eff-emmu-cb
+                                (if (and (integer? emmu-min-budget-bytes) (> emmu-min-budget-bytes 0))
+                                  (:- emmu-min-budget-bytes :integer)
+                                  0)
+                                eff-emmu-max
+                                'emmu-vm)))
+           (eff-emmu-fn  (or emmu-vm-stats-fn
+                             (and emmu-vm
+                                  (lambda ()
+                                    (let ((v (emmu-read!)))
+                                      (if v
+                                        (hash ("emmu_vm_prefetch_hits" (u64vector-ref v 12))
+                                              ("emmu_vm_evictions"     (u64vector-ref v 13)))
+                                        #f))))))
            (cum-keys     '("kv_dram_hits"
                            "kv_dram_misses"
                            "radix_evicted_total"
@@ -251,8 +307,8 @@
                                  (let* ((sm  (self-spec-metrics))
                                         (pf  (prefill-coalescer-metrics))
                                         (rx  (:- (.call radix-act .snapshot) :t))
-                                        (em  (and (procedure? emmu-vm-stats-fn)
-                                                  (with-catch (lambda (_) #f) (lambda () (emmu-vm-stats-fn)))))
+                                        (em  (and (procedure? eff-emmu-fn)
+                                                  (with-catch (lambda (_) #f) (lambda () (eff-emmu-fn)))))
                                         (em-ev (if (hash-table? em) (or (hash-get em "emmu_vm_evictions") 0) 0))
                                         (em-ph (if (hash-table? em) (or (hash-get em "emmu_vm_prefetch_hits") 0) 0)))
                                    (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
@@ -279,8 +335,11 @@
                            ctrl (:- (.@ wm-stage meter) wave-window-meter)
                            apply-fn! eff-cad eff-lin probe-fn #f
                            (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics adapt-ctrl regime-mem))
+           (base-acts    (if emmu-act
+                           (list kv-act radix-act spec-act la-act amx-act emmu-act)
+                           (list kv-act radix-act spec-act la-act amx-act)))
            (act-stage    (make-host-lane-actuator-stage
-                           (append (list kv-act radix-act spec-act la-act amx-act) extra-actuators)
+                           (append base-acts extra-actuators)
                            eff-usable eff-floor
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))

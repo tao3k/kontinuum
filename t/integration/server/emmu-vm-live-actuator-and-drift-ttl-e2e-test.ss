@@ -1,0 +1,262 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 53 Production Integration Suite (`emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss`):
+;;;   1. Live C11 `kont_emmu_vm_set_budget`: real `mmap` + `MADV_DONTNEED` + `mincore()`
+;;;      hot budget resize, CRIT collapse (`new_budget = 0`), pinned-backbone preservation,
+;;;      and tri-domain QSBR GPU fence race guard (`gpu_fence <= retire_epoch` refuses evict).
+;;;   2. Full 6/6 Production `build-live-server-cadence-orchestrator` wired directly to a
+;;;      live C11 `kont_emmu_expert_vm_t*` handle: normal-pressure residency scaling ->
+;;;      CRIT host pressure (`>= 2`) immediate physical C11 cold-slab reclamation &
+;;;      pinned-backbone non-truncation -> recovery + live Prometheus exposition.
+;;;   3. Bounded Drift-Epoch TTL Auto-Relock (`ContextualMarkovFederatedBounds.lean` Thm 14):
+;;;      proves stale drifting Markov rows automatically expire and fail-closed re-lock
+;;;      after `drift-ttl` unrelated transitions with zero hits or evictions, while fresh
+;;;      misses cleanly re-arm the thaw window.
+
+(import :std/test
+        :std/os/pid
+        :std/sync/atomic
+        (only-in :clan/poo/object .o .@ .call .mix)
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
+        :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
+        :tao3k/kontinuum/runtime/residency/overclock-telemetry
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/cadence-evolution-bootstrap)
+
+(export emmu-vm-live-actuator-and-drift-ttl-e2e-test)
+
+(def (%substr? hay needle)
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (cond
+     ((= nlen 0) #t)
+     ((< hlen nlen) #f)
+     (else
+      (let lp ((i 0))
+        (cond
+         ((> (+ i nlen) hlen) #f)
+         ((string=? (substring hay i (+ i nlen)) needle) #t)
+         (else (lp (+ i 1)))))))))
+
+(def (%write-temp-shard! path total-bytes)
+  (let ((buf (make-u8vector total-bytes 90)))
+    (call-with-output-file path
+      (lambda (p) (write-u8vector buf p)))))
+
+(def (%make-live-test-state name arena-blocks kv-bytes)
+  (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 3053))
+         (arena (c-kont-arena-create arena-blocks kv-bytes))
+         (eng   (c-kont-engine-create "cpu" m arena 4 64))
+         (bctx  (c-kont-batch-ctx-create m 4 64))
+         (radix (c-kont-radix-create arena 16))
+         (st    (make-server-state
+                  name m m '#() arena eng bctx bctx radix
+                  8 256 arena-blocks kv-bytes 16 64
+                  (make-hash-table) (make-hash-table)
+                  (make-live-fact-store) (create-graph-kv-store) #f
+                  (make-mutex 'p53-q) (make-condition-variable 'p53-q) '()
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  "audit" "metal-native" #t 1
+                  '() '() (make-atomic-fxbox 0) #f -1 #f
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (values st arena eng bctx radix m)))
+
+(def (%destroy-live-test-state! arena eng bctx radix m)
+  (c-kont-radix-destroy radix)
+  (c-kont-batch-ctx-destroy bctx)
+  (c-kont-engine-destroy eng)
+  (c-kont-arena-destroy arena)
+  (c-kont-model-destroy m))
+
+(def (%make-strat nm lw)
+  (.mix (.o name: nm
+            lane-weights: lw
+            cooldown-epochs: 2
+            host-reserve-bytes: 4096
+            predicted-host-avail-bytes: 65536)
+        OverclockStrategyCandidate.))
+
+(def (%read-vm-stats vm)
+  (let ((v (make-u64vector 14 0)))
+    (check (c-kont-emmu-vm-stats vm v) => 1)
+    v))
+
+(def emmu-vm-live-actuator-and-drift-ttl-e2e-test
+  (test-suite "Phase 53: Live C11 EMMU Expert-VM 6/6 Closed-Loop & Bounded Drift-Epoch TTL"
+
+    (test-case "1. Live C11 kont_emmu_vm_set_budget hot resize, CRIT collapse, pinned safety & QSBR race guard"
+      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+             (slot-bytes (* 4 ps))
+             (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
+             (shard-path (path-expand (string-append "kont-p53-emmu-vm-" (number->string (getpid)) "-t1.bin")
+                                      tmp-dir))
+             (vm         #f))
+        (unwind-protect
+          (begin
+            (%write-temp-shard! shard-path (* 6 slot-bytes))
+            (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+            (check (and vm #t) => #t)
+            (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+            ;; Slot 0 = pinned shared backbone; Slots 1..4 = demand-paged cold experts
+            (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+            (check (c-kont-emmu-vm-register-slot vm 0 (* 1 slot-bytes) slot-bytes 0 1 0) => 1)
+            (check (c-kont-emmu-vm-register-slot vm 0 (* 2 slot-bytes) slot-bytes 0 2 0) => 2)
+            (check (c-kont-emmu-vm-register-slot vm 0 (* 3 slot-bytes) slot-bytes 0 3 0) => 3)
+            (check (c-kont-emmu-vm-register-slot vm 0 (* 4 slot-bytes) slot-bytes 0 4 0) => 4)
+            ;; Fault in pinned backbone + all 4 cold experts
+            (for-each (lambda (idx)
+                        (check (c-kont-emmu-vm-admit-slot vm idx 1 1 1) => 1))
+                      '(0 1 2 3 4))
+            (let ((s0 (%read-vm-stats vm)))
+              (check (u64vector-ref s0 4) => slot-bytes)
+              (check (u64vector-ref s0 5) => (* 4 slot-bytes))
+              (check (u64vector-ref s0 11) => 4)
+              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t))
+            ;; QSBR race guard: GPU fence 0 <= retire_epoch 0 -> ZERO slabs evicted!
+            (check (c-kont-emmu-vm-set-budget vm (* 2 slot-bytes) 1 0) => 0)
+            (let ((s1 (%read-vm-stats vm)))
+              (check (u64vector-ref s1 5) => (* 4 slot-bytes))
+              (check (u64vector-ref s1 13) => 0))
+            ;; QSBR-safe shrink (`cpu_safe = 1, gpu_fence = 1`): reclaims 2 cold slabs via MADV_DONTNEED!
+            (check (c-kont-emmu-vm-set-budget vm (* 2 slot-bytes) 1 1) => 2)
+            (let ((s2 (%read-vm-stats vm)))
+              (check (u64vector-ref s2 3) => (* 2 slot-bytes))
+              (check (u64vector-ref s2 4) => slot-bytes)
+              (check (u64vector-ref s2 5) => (* 2 slot-bytes))
+              (check (u64vector-ref s2 11) => 2)
+              (check (>= (u64vector-ref s2 13) 2) => #t)
+              (check (>= (u64vector-ref s2 8) (* 2 slot-bytes)) => #t)
+              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t))
+            ;; CRIT collapse (`new_budget = 0`): evicts remaining 2 non-pinned slabs, preserves 100% pinned backbone!
+            (check (c-kont-emmu-vm-set-budget vm 0 1 1) => 2)
+            (let ((s3 (%read-vm-stats vm)))
+              (check (u64vector-ref s3 3) => 0)
+              (check (u64vector-ref s3 4) => slot-bytes)
+              (check (u64vector-ref s3 5) => 0)
+              (check (u64vector-ref s3 11) => 0)
+              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t)))
+          (when vm (c-kont-emmu-vm-free vm))
+          (when (file-exists? shard-path) (delete-file shard-path)))))
+
+    (test-case "2. Full 6/6 production cadence-evolution-bootstrap.ss live EMMU Expert-VM CRIT collapse & recovery"
+      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+             (slot-bytes (* 4 ps))
+             (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
+             (shard-path (path-expand (string-append "kont-p53-emmu-vm-" (number->string (getpid)) "-t2.bin")
+                                      tmp-dir))
+             (vm         #f)
+             (pressure-b (box 0)))
+        (let-values (((st arena eng bctx radix m) (%make-live-test-state "p53-boot" 16 4096)))
+          (unwind-protect
+            (begin
+              (%write-temp-shard! shard-path (* 6 slot-bytes))
+              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+              (for-each (lambda (i)
+                          (check (c-kont-emmu-vm-register-slot vm 0 (* i slot-bytes) slot-bytes 0 i 0) => i)
+                          (check (c-kont-emmu-vm-admit-slot vm i 1 1 1) => 1))
+                        '(1 2 3 4))
+              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 4
+                              actuator-every: 1
+                              reserve-bytes: (* 2 slot-bytes)
+                              usable-bytes-fn: (lambda () (* 40 slot-bytes))
+                              floor-bytes-fn: (lambda () (* 2 slot-bytes))
+                              probe-fn: (lambda () (values (* 36 slot-bytes) (unbox pressure-b)))
+                              emmu-vm: vm
+                              emmu-min-budget-bytes: 0
+                              emmu-max-budget-bytes: (* 5 slot-bytes))))
+                ;; Wave 1 (normal pressure = 0): 15% of 36 slots = 5.4 -> clamped to 5*slot-bytes -> expert cap = 4*slot-bytes
+                (.call orch .observe-wave! 4 8000)
+                (let ((s-norm (%read-vm-stats vm)))
+                  (check (u64vector-ref s-norm 3) => (* 4 slot-bytes))
+                  (check (u64vector-ref s-norm 5) => (* 4 slot-bytes)))
+                ;; Wave 2 (CRIT host pressure = 2): 6th actuator collapses EMMU budget to pinned -> expert cap = 0, evicts all 4!
+                (set-box! pressure-b 2)
+                (.call orch .observe-wave! 4 8000)
+                (let* ((s-crit (%read-vm-stats vm))
+                       (snap   (.call orch .telemetry-snapshot))
+                       (hstage (hash-get (hash-get snap "stages") "host-lane-actuators"))
+                       (acts   (and (hash-table? hstage) (hash-get hstage "actuators")))
+                       (emv-s  (and (hash-table? acts) (hash-get acts "emmu-vm")))
+                       (prom   (render-overclock-prometheus-text snap)))
+                  (check (u64vector-ref s-crit 3) => 0)
+                  (check (u64vector-ref s-crit 4) => slot-bytes)
+                  (check (u64vector-ref s-crit 5) => 0)
+                  (check (u64vector-ref s-crit 11) => 0)
+                  (check (hash-table? emv-s) => #t)
+                  (check (hash-get emv-s "target_budget_bytes") => slot-bytes)
+                  (check (hash-get emv-s "crit_yields_total") => 1)
+                  (check (%substr? prom (string-append "kontinuum_lane_emmu_vm_target_budget_bytes "
+                                                       (number->string slot-bytes))) => #t))
+                ;; Wave 3 (pressure returns to 0): budget scales back up and re-admits cold expert cleanly!
+                (set-box! pressure-b 0)
+                (.call orch .observe-wave! 4 8000)
+                (check (u64vector-ref (%read-vm-stats vm) 3) => (* 4 slot-bytes))
+                (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+                (check (u64vector-ref (%read-vm-stats vm) 5) => slot-bytes)))
+            (when vm (c-kont-emmu-vm-free vm))
+            (%destroy-live-test-state! arena eng bctx radix m)
+            (when (file-exists? shard-path) (delete-file shard-path))))))
+
+    (test-case "3. Bounded drift-epoch TTL auto-relocks stale drifting rows without hits or evictions"
+      (let* ((mut   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ mut rules) :list))
+             ;; Set tight `drift-ttl-transitions = 6` to verify deterministic bounded expiry
+             (rm    (make-regime-champion-memory rules 'p53-ttl 64 8 30 3 75 32 2 16 16 16 6 6))
+             (lw-a  '((kv-paged . 45) (cow-prefix . 15) (spec-tree . 15) (lookahead-ring . 15) (amx-pretrans . 10)))
+             (lw-b  '((kv-paged . 25) (cow-prefix . 20) (spec-tree . 20) (lookahead-ring . 20) (amx-pretrans . 15)))
+             (lw-e  '((kv-paged . 15) (cow-prefix . 45) (spec-tree . 15) (lookahead-ring . 15) (amx-pretrans . 10)))
+             (st-a  (%make-strat 'p53-a lw-a))
+             (st-b  (%make-strat 'p53-b lw-b))
+             (st-e  (%make-strat 'p53-e lw-e))
+             (ex-a  (hash ("kv_dram_misses" 20) ("kv_dram_hits" 2)))
+             (ex-b  (hash))
+             (ex-e  (hash ("radix_live_entries" 10) ("radix_evicted_total" 4)))
+             (ex-c  (hash ("prefill_chunk_clamped_waves" 5)))
+             (win   (make-overclock-telemetry-window 120 0 0 0 0 0 65536 0 #t)))
+        (.call rm .record-confirmed! st-a ex-a 140 4096 4)
+        (.call rm .record-confirmed! st-b ex-b 135 4096 4)
+        (.call rm .record-confirmed! st-e ex-e 145 4096 4)
+        (let lp ((i 0))
+          (when (< i 6)
+            (.call rm .record-transition! "steady" "cow-prefix-reuse-boost" "kv-dram-pressure-boost")
+            (lp (+ i 1))))
+        ;; 1 local miss on `A->B` arms drift TTL window (`drifting_rows_count == 1`)
+        (.call rm .propose st-a win 4096 1 ex-a (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-b (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-c (lambda _ (void)))
+        (check (hash-get (.call rm .snapshot) "drifting_rows_count") => 1)
+        ;; Advance unrelated transitions past TTL (`6` touches) with ZERO hits on `A->B`!
+        (let lp ((i 0))
+          (when (< i 5)
+            (.call rm .record-transition! "spec-tree-reject-boost" "amx-prefill-clamp-boost" "steady")
+            (lp (+ i 1))))
+        ;; Stale drifting row MUST auto-expire and fail-closed RE-LOCK against contradicting peers!
+        (check (.call rm .seed-federated-transition! "steady" "kv-dram-pressure-boost=>amx-prefill-clamp-boost" 1 "peer-late") => #f)
+        (let* ((sn   (.call rm .snapshot))
+               (prom (render-overclock-prometheus-text
+                       (hash ("self_evolution" (hash ("regime_memory" sn)))))))
+          (check (hash-get sn "drifting_rows_count") => 0)
+          (check (>= (hash-get sn "drift_ttl_expirations_total") 1) => #t)
+          (check (>= (hash-get sn "fed_conflict_blocks_total") 1) => #t)
+          (check (%substr? prom "kontinuum_self_evolution_regime_drift_ttl_expirations_total 1") => #t))))))

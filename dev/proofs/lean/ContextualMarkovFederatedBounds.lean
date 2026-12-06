@@ -538,4 +538,108 @@ theorem phase52_emmu_closed_loop_and_row_scoped_isolation
   have hEmmu := emmu_thrash_rule_trigger_and_waterfill_conservation 18 4 donor target delta minFloor hFloor
   exact ⟨hIso.1, hIso.2.1, hIso.2.2.1, hAct.1, hAct.2.2.2.1, hEmmu.2.1⟩
 
+/-- Phase 53: Bounded drift-epoch TTL predicate matching `markov-row-drifting?` in
+    `runtime/evolution/regime-markov-predictor.ss`. -/
+def driftRowActiveAt (nowSeq expirySeq : Nat) : Bool :=
+  decide (nowSeq < expirySeq)
+
+/-- Theorem 14 (Bounded Drift-Epoch TTL Auto-Relock):
+    1. Immediately upon marking (`nowSeq = markSeq`) with `ttl ≥ 1`, the row enters active thaw.
+    2. For ANY `nowSeq ≥ markSeq + ttl`, even with zero subsequent hits or LFU-LRU evictions,
+       the row automatically expires (`false`) and a locally settled branch fail-closed re-locks
+       against contradicting remote peer hints! -/
+theorem drift_ttl_auto_relocks_stale_row_after_horizon
+    (markSeq ttl curSeq localBest localTot authMinObs bestId conflictId : Nat)
+    (hTtl : 1 ≤ ttl)
+    (hExpired : markSeq + ttl ≤ curSeq)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ bestId ≠ conflictId) :
+    driftRowActiveAt markSeq (markSeq + ttl) = true ∧
+    driftRowActiveAt curSeq (markSeq + ttl) = false ∧
+    rowScopedShieldBlocks localBest localTot authMinObs bestId conflictId
+      (driftRowActiveAt curSeq (markSeq + ttl)) = true := by
+  have hActive : driftRowActiveAt markSeq (markSeq + ttl) = true := by
+    unfold driftRowActiveAt
+    simp [decide_eq_true_eq]
+    omega
+  have hExp : driftRowActiveAt curSeq (markSeq + ttl) = false := by
+    unfold driftRowActiveAt
+    simp [decide_eq_false_iff_not]
+    omega
+  have hLock := (drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    localBest localTot authMinObs bestId conflictId 2 1 1 1 3 (by omega) (by omega) hSettled).1
+  refine ⟨hActive, hExp, ?_⟩
+  rw [hExp]
+  exact hLock
+
+/-- Phase 53: Live C11 `kont_emmu_vm_set_budget` post-reclaim resident expert byte model.
+    Only QSBR-safe (`cpuSafe > retire ∧ gpuFence > retire`) non-pinned cold slabs contribute
+    to `reclaimableSafe`; pinned backbone bytes are disjoint and never evicted. -/
+def emmuVmSetBudgetPost (residentBefore newBudget reclaimableSafe : Nat) : Nat :=
+  residentBefore - Nat.min (residentBefore - newBudget) reclaimableSafe
+
+/-- Theorem 15 (Live C11 EMMU Expert-VM Hot Budget Resize, CRIT Collapse & QSBR Non-Eviction):
+    1. Post-resize resident bytes never exceed `residentBefore` (no inflation/underflow).
+    2. Whenever sufficient QSBR-safe cold slabs exist (`residentBefore - newBudget ≤ reclaimableSafe`),
+       `residentAfter ≤ newBudget` — including `newBudget = 0` CRIT collapse (`residentAfter = 0`).
+    3. Whenever zero slabs are QSBR-safe (`reclaimableSafe = 0`, e.g., GPU fence in-flight or
+       only pinned backbone remains), zero slabs are evicted (`residentAfter = residentBefore`). -/
+theorem emmu_vm_hot_budget_resize_preserves_pinned_and_qsbr_reclaim
+    (residentBefore newBudget reclaimableSafe : Nat) :
+    emmuVmSetBudgetPost residentBefore newBudget reclaimableSafe ≤ residentBefore ∧
+    (residentBefore - newBudget ≤ reclaimableSafe →
+      emmuVmSetBudgetPost residentBefore newBudget reclaimableSafe ≤ newBudget) ∧
+    (residentBefore ≤ reclaimableSafe →
+      emmuVmSetBudgetPost residentBefore 0 reclaimableSafe = 0) ∧
+    emmuVmSetBudgetPost residentBefore newBudget 0 = residentBefore := by
+  refine ⟨Nat.sub_le _ _, ?_, ?_, ?_⟩
+  · intro hSuff
+    unfold emmuVmSetBudgetPost
+    have hEq : Nat.min (residentBefore - newBudget) reclaimableSafe = residentBefore - newBudget :=
+      Nat.le_antisymm (Nat.min_le_left _ _) (Nat.le_min.mpr ⟨Nat.le_refl _, hSuff⟩)
+    rw [hEq]
+    omega
+  · intro hAll
+    unfold emmuVmSetBudgetPost
+    have hSub0 : residentBefore - 0 = residentBefore := Nat.sub_zero _
+    rw [hSub0]
+    have hEq : Nat.min residentBefore reclaimableSafe = residentBefore :=
+      Nat.le_antisymm (Nat.min_le_left _ _) (Nat.le_min.mpr ⟨Nat.le_refl _, hAll⟩)
+    rw [hEq, Nat.sub_self]
+  · unfold emmuVmSetBudgetPost
+    have hMin0 : Nat.min (residentBefore - newBudget) 0 = 0 := by
+      exact Nat.le_antisymm (Nat.min_le_right _ _) (Nat.zero_le _)
+    rw [hMin0, Nat.sub_zero]
+
+/-- Theorem 16 (Phase 53 Master Composition — 6/6 Live EMMU Closed Loop + Bounded Drift TTL):
+    Unites live C11 `kont_emmu_vm_set_budget` CRIT collapse & QSBR non-eviction (Thm 15),
+    actuator pinned-backbone non-truncation (Thm 12), bounded drift-epoch TTL auto-relock
+    (Thm 14), and unconditional single-peer anti-Sybil safety (Thm 11). -/
+theorem phase53_six_lane_emmu_live_closed_loop_and_bounded_drift_ttl
+    (markSeq ttl curSeq localBest localTot authMinObs bestId conflictId
+     peerCap rawA epochs minObs
+     laneBytes pinnedBytes minBudget maxBudget normalPressure critPressure
+     residentBefore newBudget reclaimableSafe : Nat)
+    (hTtl : 1 ≤ ttl) (hExpired : markSeq + ttl ≤ curSeq)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ bestId ≠ conflictId)
+    (hMinMax : minBudget ≤ maxBudget) (hPinMax : pinnedBytes ≤ maxBudget)
+    (hCrit : critPressure ≥ 2)
+    (hSuff : residentBefore - newBudget ≤ reclaimableSafe) :
+    driftRowActiveAt curSeq (markSeq + ttl) = false ∧
+    rowScopedShieldBlocks localBest localTot authMinObs bestId conflictId
+      (driftRowActiveAt curSeq (markSeq + ttl)) = true ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    pinnedBytes ≤ computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget normalPressure ∧
+    emmuVmSetBudgetPost residentBefore newBudget reclaimableSafe ≤ newBudget ∧
+    emmuVmSetBudgetPost residentBefore newBudget 0 = residentBefore := by
+  have hDrift := drift_ttl_auto_relocks_stale_row_after_horizon
+    markSeq ttl curSeq localBest localTot authMinObs bestId conflictId hTtl hExpired hSettled
+  have hAct := emmu_vm_budget_actuator_safe_bounds_and_crit_yield
+    laneBytes pinnedBytes minBudget maxBudget normalPressure critPressure hMinMax hPinMax hCrit
+  have hVm := emmu_vm_hot_budget_resize_preserves_pinned_and_qsbr_reclaim
+    residentBefore newBudget reclaimableSafe
+  have hSyb := (drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    localBest localTot authMinObs bestId conflictId peerCap rawA 1 epochs minObs hCap hStrict hSettled).2.2.1
+  exact ⟨hDrift.2.1, hDrift.2.2, hSyb, hAct.1, hVm.2.1 hSuff, hVm.2.2.2⟩
+
 end Kontinuum.Adr0074.ContextualMarkovFederatedBounds

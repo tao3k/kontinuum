@@ -131,6 +131,8 @@
                                  (number->string (%hnum regm "fed_shield_thaws_total")))
                   (string-append "kontinuum_self_evolution_regime_drifting_rows_count "
                                  (number->string (%hnum regm "drifting_rows_count")))
+                  (string-append "kontinuum_self_evolution_regime_drift_ttl_expirations_total "
+                                 (number->string (%hnum regm "drift_ttl_expirations_total")))
                   (string-append "kontinuum_self_evolution_regime_tx1_rows_count "
                                  (number->string (%hnum regm "tx1_rows_count")))
                   (string-append "kontinuum_self_evolution_regime_tx1_evictions_total "

@@ -298,6 +298,43 @@ package RegimeMarkovEvolution {
         normalOut >= pinnedBytes and critOut >= pinnedBytes and critOut <= normalOut
     }
 
+    // Bounded drift-epoch TTL auto-relocks stale drifting rows once curSeq >= markSeq + ttl (Phase 53 Thm 14).
+    calc def DriftTtlAutoRelockSafe {
+        in markSeq : Integer;
+        in ttl : Integer;
+        in curSeq : Integer;
+        in active : Boolean;
+        in relocked : Boolean;
+        return : Boolean;
+        ttl >= 1 and
+        (if curSeq < (markSeq + ttl) ? (active and (not relocked)) else ((not active) and relocked))
+    }
+
+    // Live C11 kont_emmu_vm_set_budget enforces newBudget when QSBR-safe slabs exist & preserves in-flight GPU/pinned slabs (Phase 53 Thm 15).
+    calc def EmmuVmHotBudgetResizeSafe {
+        in residentBefore : Integer;
+        in newBudget : Integer;
+        in reclaimableSafe : Integer;
+        in residentAfter : Integer;
+        return : Boolean;
+        residentAfter <= residentBefore and
+        (if reclaimableSafe == 0 ? (residentAfter == residentBefore) else true) and
+        (if (residentBefore - newBudget) <= reclaimableSafe ? (residentAfter <= newBudget) else true)
+    }
+
+    // Phase 53 master closed-loop composition uniting 6/6 live EMMU hot resize + CRIT collapse + TTL auto-relock (Thm 16).
+    calc def Phase53SixLaneClosedLoopSafe {
+        in markSeq : Integer;
+        in ttl : Integer;
+        in curSeq : Integer;
+        in residentBefore : Integer;
+        in critAfter : Integer;
+        in gpuRaceAfter : Integer;
+        return : Boolean;
+        ttl >= 1 and curSeq >= (markSeq + ttl) and
+        critAfter == 0 and gpuRaceAfter == residentBefore
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -379,6 +416,15 @@ package RegimeMarkovEvolution {
         EmmuVmBudgetActuatorSafe(8192, 4096, 24576, 16384, 2, 8192) and
         EmmuVmBudgetActuatorSafe(2048, 4096, 24576, 16384, 2, 4096) and
         // 56. Phase 52 master closed-loop safety composition (Thm 13)
-        Phase52ClosedLoopSafe(true, false, 2, 3, 8192, 16384, 8192)
+        Phase52ClosedLoopSafe(true, false, 2, 3, 8192, 16384, 8192) and
+        // 57. Bounded drift-epoch TTL auto-relocks stale drifting rows (Thm 14)
+        DriftTtlAutoRelockSafe(10, 16, 20, true, false) and
+        DriftTtlAutoRelockSafe(10, 16, 26, false, true) and
+        // 58. Live C11 EMMU Expert-VM hot budget resize & QSBR race guard (Thm 15)
+        EmmuVmHotBudgetResizeSafe(4096, 1024, 4096, 1024) and
+        EmmuVmHotBudgetResizeSafe(4096, 0, 4096, 0) and
+        EmmuVmHotBudgetResizeSafe(4096, 0, 0, 4096) and
+        // 59. Phase 53 master 6/6 live closed-loop composition (Thm 16)
+        Phase53SixLaneClosedLoopSafe(10, 16, 26, 4096, 0, 4096)
     }
 }
