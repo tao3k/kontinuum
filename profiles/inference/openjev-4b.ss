@@ -60,8 +60,14 @@
       decoupled-ssm?:        #t
       ssm-slot-bytes:        4194304
       kv-block-bytes:        65536
-      n-layers:              36
+      n-layers:              32
+      hidden-dim:            2560
+      set-dim:               512
+      set-layers:            2
+      set-heads:             8
+      ffn-dim:               2048
       weight-dtype:          'q4_0
+      head-weight-dtype:     'q8_0
       prefix-publish-policy: 'exact-boundary
       tier3-cartridge-mode:  'none
       default-spec-window:   0

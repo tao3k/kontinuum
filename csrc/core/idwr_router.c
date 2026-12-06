@@ -470,6 +470,28 @@ uint32_t kont_idwr_eval_brier_delta_milli(const float *ref_probs,
     return (uint32_t)(delta * 1000.0 + 0.5);
 }
 
+uint32_t kont_idwr_eval_top1_agree_milli(const float *ref_probs,
+                                         const float *quant_probs,
+                                         uint32_t n_samples,
+                                         uint32_t num_options) {
+    if (!ref_probs || !quant_probs || n_samples == 0u ||
+        num_options < KONT_IDWR_MIN_OPTIONS || num_options > KONT_IDWR_MAX_OPTIONS) {
+        return 0u;
+    }
+    uint32_t agree = 0u;
+    for (uint32_t s = 0u; s < n_samples; ++s) {
+        const float *rp = ref_probs   + (size_t)s * num_options;
+        const float *qp = quant_probs + (size_t)s * num_options;
+        uint32_t br = 0u, bq = 0u;
+        for (uint32_t k = 1u; k < num_options; ++k) {
+            if (rp[k] > rp[br]) br = k;
+            if (qp[k] > qp[bq]) bq = k;
+        }
+        if (br == bq) agree++;
+    }
+    return (uint32_t)(((double)agree * 1000.0) / (double)n_samples + 0.5);
+}
+
 int32_t kont_idwr_govern_5lane(uint32_t host_pressure,
                                uint32_t risk_score_milli,
                                uint32_t mmap_fault_milli,

@@ -37,6 +37,10 @@
         idwr-build-option-tree
         idwr-eval-parasitic-halt
         idwr-eval-brier-delta-milli
+        idwr-eval-top1-agree-milli
+        idwr-openjev-head-open
+        idwr-openjev-head-close!
+        idwr-openjev-head-eval!
         idwr-govern-5lane!
         idwr-fold-wv-head
         idwr-fused-gather-decide!
@@ -249,6 +253,33 @@
                                   (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
   (:- (c-kont-idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
       :fixnum))
+
+;; REQ-IDWR-5: Empirical top-1 argmax agreement rate (milli, [0..1000]).
+(def (idwr-eval-top1-agree-milli ref-probs-f32 quant-probs-f32
+                                 (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
+  (:- (c-kont-idwr-eval-top1-agree ref-probs-f32 quant-probs-f32 n-samples num-options)
+      :fixnum))
+
+;; Real `decision_head.safetensors` zero-copy mmap loader + folded bilinear AMX evaluator.
+(def (idwr-openjev-head-open (path : :string))
+  (let ((h (c-kont-openjev-head-open path)))
+    (unless h (error "kont_openjev_head_open failed" path))
+    h))
+
+(def (idwr-openjev-head-close! head)
+  (when head (c-kont-openjev-head-close head))
+  (void))
+
+(def (idwr-openjev-head-eval! head question-h-f32 option-h-f32 (num-options : :fixnum)
+                              temperature: (temp : :real := 1.0)
+                              quant-bits:  (qbits : :fixnum := 32))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0)))
+    (unless (fx= (c-kont-openjev-head-eval head question-h-f32 option-h-f32
+                                           num-options (exact->inexact temp) qbits op om)
+                 1)
+      (error "kont_openjev_head_eval failed" num-options qbits))
+    (values op om)))
 
 ;; REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor.
 ;; Couples IDWR telemetry (Q_risk, C_mmap_fault, host_pressure, B=K option-tree nodes)

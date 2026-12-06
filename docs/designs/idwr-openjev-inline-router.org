@@ -332,6 +332,7 @@ stay within =staticSramBytes <= 16384= (16 KiB).
   - [[file:../../dev/proofs/cbmc/idwr-router-c11/harness.c][idwr-router-c11/harness.c]] (CBMC 6.11.0 =--z3=, 24/24 adversarial mutants killed)
   - [[file:../../kernel/tile-pipeline/option-interact-ast.ss][option-interact-ast.ss]] + [[file:../../csrc/backends/metal/metal_idwr.m][metal_idwr.m]] (single-source CST =shaders_idwr.gen.h=, 2 kernels: 6.7 KiB SRAM-tiled + 1-kernel zero-intermediate fused =buf_X= gather & =W_v^T*w_head= fold, wired into =metal_hybrid_ssm.m= & =metal_mla_moe.m=)
   - [[file:../../server/actor-protocol/idwr-inline-router.ss][idwr-inline-router.ss]] + [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-idwr-decide+][fast-rpc-wire.ss]] (=opcode 16= =IDWR_DECIDE=, =fast-rpc-{wire,encode,decode}.ss= =< 320L= split)
+  - [[file:../../csrc/core/idwr_openjev_head.c][idwr_openjev_head.c]] + [[file:../../csrc/include/kont_idwr_head.h][kont_idwr_head.h]] (zero-copy =mmap= loader for real =decision_head.safetensors= =37.8 MB=, =hidden=2560, set_dim=512, 2x8H, ffn=2048=, load-time folded bilinear =M_compat = W_o^T * W_q / sqrt(512)=, Apple AMX + real-weight =Q8_0= vs =1-bit= dual-gate audit)
   - [[file:../../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]
 - Phase 1 Single-Host M2 Pro Exit Gates:
   1. =sysml -strict -no-record-cache -validate -calc 'KontinuumInlineDecisionWaveRouter::Audit()' project.sysml dev/sysml= (=true=, 0 errors).

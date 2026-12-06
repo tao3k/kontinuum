@@ -468,6 +468,13 @@ uint32_t kont_idwr_eval_brier_delta_milli(const float *ref_probs,
                                           uint32_t n_samples,
                                           uint32_t num_options);
 
+/* Compute empirical top-1 argmax agreement rate (in milli, [0..1000]) between FP32 ref and
+ * quantized probs; catches rank-flip collapse even on flat/low-margin distributions. */
+uint32_t kont_idwr_eval_top1_agree_milli(const float *ref_probs,
+                                         const float *quant_probs,
+                                         uint32_t n_samples,
+                                         uint32_t num_options);
+
 /* Metal single-CB fused `OP_SET_INTERACT_DECIDE` benchmark (`csrc/backends/metal/metal_idwr.m`).
  * Measures N waves standalone CB submit vs N waves fused into one CB encoder on live Apple GPU. */
 int32_t kont_metal_idwr_bench_fused_vs_standalone(uint32_t num_options,
