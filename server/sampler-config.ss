@@ -276,7 +276,7 @@
                     (s32vector-set! *sampler-hist-buf* i (:- (car xs) :fixnum))
                     (lp (cdr xs) (fx+ i 1)))))
               0))
-           (top-n (if p.logprobs? p.top-logprobs 0)))
+           (top-n (if p.logprobs? p.top-logprobs -1)))
       (f64vector-set! *sampler-fp64-buf* 0 p.temperature)
       (f64vector-set! *sampler-fp64-buf* 1 p.top-p)
       (f64vector-set! *sampler-fp64-buf* 2 p.min-p)

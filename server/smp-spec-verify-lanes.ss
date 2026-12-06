@@ -253,7 +253,7 @@
          (tlps-buf   (:- (vector-ref lane-scratch 4) :f64vector))
          (want-lp?   (and use-samp? sp (sampling-params-logprobs? sp)))
          (use-hist?  (and use-samp? sp (sampling-params-needs-history? sp)))
-         (top-n      (if want-lp? (sampling-params-top-logprobs sp) 0))
+         (top-n      (if want-lp? (sampling-params-top-logprobs sp) -1))
          (top-k      (if (and use-samp? sp) (sampling-params-top-k sp) 0))
          (seed       (if (and use-samp? sp) (sampling-params-seed sp) 0))
          (blen       (if (and use-samp? sp) (sampling-params-bias-len sp) 0))

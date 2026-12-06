@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0078 — Sparse-Delta 16-Wide NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Wait-Free Penalized SPSC Batch Sampling (M14c) & Dynamic Top-K Min-Heap Threshold Raising (M14d)
+#+STATUS: Accepted & Implemented (Round 18; docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0078 — Sparse-Delta 16-Wide NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Wait-Free Penalized SPSC Batch Sampling (M14c) & Dynamic Top-K Min-Heap Threshold Raising (M14d) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0078
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0077][ADR-0077 Wait-Free Seqlock Lineage & NEON+SPSC Sampling]]
+:SYSML_PACKAGE: KontinuumSingleHostHotpathKernelsProtocols
+:END:
+
+** 1. Context & Production Hot-Path Audit
+
+Following =ADR-0077= (=M12= + =M13=), profiling the *live production sampling
+pipeline* (=csrc/core/sampler.c=, =csrc/ffi-engine.ss=, =csrc/ffi-verify.ss=,
+=server/scheduler-core.ss=, =server/sampler-config.ss=, and
+=server/smp-spec-verify-lanes.ss=) on OpenAI-compatible workloads with penalties
+(=repetition_penalty=, =presence_penalty=, =frequency_penalty=), sparse
+=logit_bias=, and =top_k > 0= exposed *three compounding 10x--155x bottlenecks*
+on Apple Silicon M2 Pro across *=Qwen4-35B-A3B=* (`V=151,665`) and
+*=Gemma-4-26B/31B=* (`V=262,144`):
+
+1. *Unconditional Pass-2 Full-Vocab =exp()= Waste (=M14b=)*:
+   Non-logprobs requests passed =top_n = 0= from =server/scheduler-core.ss:713=,
+   =server/sampler-config.ss:279=, and =server/smp-spec-verify-lanes.ss:256=,
+   and immediately discarded =smp-clps= when =(not p.logprobs?)=. Yet all four
+   FFI shims in =csrc/ffi-engine.ss= and =csrc/ffi-verify.ss= unconditionally
+   passed =&clp= (=out_chosen_logprob != NULL=) into =kont_sample_logits_ex=,
+   forcing a full `151,665--262,144`-element =exp()= Pass 2 on *every token of
+   every non-logprobs request* (`~2.0--5.9 ms/step` wasted at `R=16`).
+2. *=O(V log H)= Per-Token Binary Search & NEON Bypass on Penalized/Biased Logits (=M14a=)*:
+   Whenever *any* OpenAI penalty (`H <= 512`) or =logit_bias= (`B <= 64`) was
+   active, =csrc/core/sampler.c= fell back to scalar =adjust_active_logit()=,
+   running =sorted_lookup_count= / =sorted_lookup_bias= inside the
+   `v = 0..262,143` loop (`~2.36M` binary-search comparisons/pass) and bypassing
+   =M13= 16-wide ARM64 NEON entirely.
+3. *=O(N log N)= Full-Survivor =malloc= + =qsort= Under High-Entropy =top_k > 0= (=M14d=)*:
+   During Pass 3 stochastic filtering with =top_k = 40= and =min_p = 0.05= on
+   high-entropy distributions, up to `~47,700` tokens survived =min_p=, causing
+   9 dynamic =malloc/memcpy= reallocations and =qsort(47700)= (`54 ms` at `R=16`,
+   `311 ms` single-core!) only to truncate to `40` elements on the next line.
+
+** 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]]
+(=package KontinuumSingleHostHotpathKernelsProtocols=, =REQ-SHHK-5..6=,
+*32 executable witnesses: 12 admitted + 20 rejected*, =Audit() = true=, 0 errors,
+`455L < 800L`), bringing total strict SysML v2 witnesses across all 4 packages
+to *132*.
+
+*** 2.1 =M14a=: =O(H + B)= Sparse-Interval Algebraic Decomposition (=csrc/core/sampler.c=, =REQ-SHHK-5=)
+
+Because =bias_arr= (`<= 64`) and =hist_cnts= (`<= 512`) are already sorted
+strictly ascending by =token_id=, a single linear two-pointer merge
+(=kont_m14_merge_step_mask=) produces a stack-allocated array
+=touched[0 .. K-1]= (`K <= 576`, *0 malloc*) that partitions `[0, V)` into
+`<= K + 1` provably untouched contiguous intervals `[cur, next_touched)`
+(=kont_m14_next_untouched_hi=):
+- Every untouched interval executes exact `0-ULP` 16-wide ARM64 NEON finite
+  block-skip scanning (=sampler_pass1_untouched_range= /
+  =sampler_pass3_untouched_range=) with *zero binary searches*.
+- Every singleton boundary =touched[k].id= applies its precomputed =bias= and
+  =count= in *=O(1)=* (=apply_sparse_delta=).
+- Exact IEEE-754 FP64->FP32 floor-threshold guard (=floor_f32_le_f64= +
+  =kont_m14_can_skip_sparse_argmax=) guarantees =(double)skip_f32 <= max_adj=
+  even when a biased/penalized token produces a sub-ULP FP64 maximum whose
+  nearest FP32 rounds up — zero false skips (`0-ULP` exact).
+
+*** 2.2 =M14b=: Backwards-Compatible Explicit =top_n < 0= Logprobs Gate (=REQ-SHHK-6=)
+
+- Pure CBMC-verified contracts =kont_m14_need_logprobs(tn)= (`tn >= 0`) and
+  =kont_m14_effective_top_n(tn)= (`clamp(tn, 0, 20)`) wired into all four FFI
+  shims (=csrc/ffi-engine.ss=, =csrc/ffi-verify.ss=):
+  - =tn < 0= (`-1`): passes =out_chosen_logprob = NULL, cfg.top_n = 0= so
+    =need_logprobs = 0= and Pass-2 full-vocab =exp()= is *completely skipped*.
+  - =tn == 0=: 100% legacy compatible (=out_chosen_logprob = &clp=).
+  - =tn > 0=: chosen logprob + `min(tn, 20)` top logprobs.
+- Wired directly into live serving hot paths: =server/scheduler-core.ss:713=,
+  =server/sampler-config.ss:279=, and =server/smp-spec-verify-lanes.ss:256=.
+
+*** 2.3 =M14c=: Wait-Free =16 KiB= SPSC Penalized & Biased Batch Sampler (=REQ-SHHK-6=)
+
+- Added =KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH = 7u= and
+  =kont_spsc_dispatch_sample_penalized_f32= (=csrc/include/kont_spsc_worker_ring.h=,
+  =csrc/core/spsc_worker_ring.c=) wired to =smp-spsc-sample-penalized-f32!= in
+  =server/smp-prep.ss= (1 FFI call, 0 Gambit GC allocations, =M10= auto P-core sub-wake).
+
+*** 2.4 =M14d=: Exact =0-ULP= Bounded =top_k= Min-Heap + Live NEON Threshold Raising (=REQ-SHHK-6=)
+
+- When =0 < top_k <= 256=, Pass 3 maintains a stack-allocated worst-first
+  min-heap (=stack_cands[256]=, *0 malloc*, ordered by lower =val= / larger
+  =id= at root =heap[0]=).
+- Because Pass 3 visits tokens in strictly ascending ID order `0..V-1`, once
+  =n_cands == top_k=, every existing heap entry has =id < v=, so a future token
+  enters the top-K set *iff* =sv > heap[0].val= (=kont_m14_topk_should_admit=).
+- Upon every root improvement (=kont_m14_can_raise_topk_thresh=), =cur_thresh=
+  and conservative FP32 bound =f_thresh = safe_f32_thresh_lower(cur_thresh, T)=
+  rise monotonically *live during Pass 3*, allowing 16-wide ARM64 NEON to skip
+  >99% of remaining blocks and replacing =qsort(47700)= with =qsort(top_k)=.
+
+** 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHHK-5..6=, 12 admitted + 20 rejected | =Audit() = true= (0 errors; *132* combined) |
+| [[file:../../dev/proofs/lean/SingleHostSparseDeltaNeonAndLogprobsGateSafety.lean][SingleHostSparseDeltaNeonAndLogprobsGateSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M14a= sparse partition/floor skip, =M14b= gate, =M14c= SPSC, =M14d= top-k heap | =12/12= (=0 sorryAx=; *142/142* cumulative) |
+| [[file:../../dev/proofs/cbmc/sparse-delta-neon-and-logprobs-c11/harness.c][sparse-delta-neon-and-logprobs-c11/harness.c]] | CBMC =6.11.0 --z3= | =kont_hotpath_kernels.h= =M14a--d= contracts | =BASE rc=0=, =10/10= mutants (*101/101* cumulative) |
+
+** 4. Empirical Verification (=Apple M2 Pro, Native AOT, -:p8, 5 trials, OTHER_QUINT_PROCS=0=)
+
+All *80/80* timed blocks recorded *=gc=0=* and *=20/20 exact=#t=* (`R=16, H=256, B=16`):
+
+| Workload (=R=16, H=256, B=16=) | Pre-M14d =smp_top-1= | =smp_top0= (med) | Live =smp_M14b_top-1= (med / peak) | =M14c_w1= (med) | =M14c_w8= (med / peak) | Peak BW / Speedup |
+|--------------------------------+----------------------+------------------+------------------------------------+-----------------+------------------------+-------------------|
+| Qwen4 (`151,665`) Greedy       | —                    | `3,127.2 us`     | `209.3 / 186.9 us` (`10.1x--16.4x`)| `494.9 us`      | `197.1 / 194.8 us`     | *49.83 GB/s* (`18.2x` vs top0) |
+| Qwen4 (`151,665`) Stoch        | `40,975.5 us`        | `2,572.9 us`     | `396.0 / 383.6 us` (*103.5x* vs pre-heap) | `1,418.4 us` | `447.1 / 328.5 us` | *29.55 GB/s* (`133.4x` w1 vs pre-heap) |
+| Gemma-4 (`262,144`) Greedy     | —                    | `3,563.1 us`     | `272.4 / 245.1 us` (`11.2x--16.7x`)| `759.4 us`      | `291.4 / 266.0 us`     | *63.06 GB/s* (`15.6x` vs top0) |
+| Gemma-4 (`262,144`) Stoch      | `54,030.3 us`        | `4,159.4 us`     | `548.9 / 511.5 us` (*98.4x* vs pre-heap) | `1,998.8 us` | `594.5 / 558.4 us` | *30.05 GB/s* (`155.6x` w1 vs pre-heap) |
+
+** Requirements & Scenarios
+
+*** Requirement: Sparse-Delta NEON Partition, Zero-Waste Logprobs Gate & Dynamic Top-K Heap
+:PROPERTIES:
+:ID: kont-adr-0078-req-1
+:END:
+
+The sampler SHALL partition penalized/biased vocabularies into stack-bounded untouched NEON intervals, skip Pass-2 =exp()= iff =top_n < 0=, and maintain a zero-malloc =O(top_k)= min-heap with live monotonic threshold raising matching scalar 0-ULP outputs bit-for-bit.
+
+**** Scenario: Penalized and Biased Top-K Stochastic Wave Across Qwen4 and Gemma-4
+- WHEN =R=16= requests with `H=256` history penalties, `B=16` sparse biases, and `top_k=40` are sampled with =top_n=-1=
+- THEN Pass-2 =exp()= is skipped, zero heap reallocations occur in Pass 3, and selected token IDs match scalar =top_n=0= and =top_n=5= outputs bit-for-bit across =w=1/4/8= with =gc=0=.

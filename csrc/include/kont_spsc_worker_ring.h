@@ -37,6 +37,7 @@ extern "C" {
 #define KONT_SPSC_OP_PREFIX_HASH_FNV64 4u /* M7b: canonical chained FNV-64 batch prefix hash */
 #define KONT_SPSC_OP_H21_COMPACT_SLICE 5u /* M7b: fused H19 Boehm-seqlock + H21 DFA wave */
 #define KONT_SPSC_OP_SAMPLE_LOGITS_BATCH 6u /* M13: parallel 0-ULP NEON batch logits sampling */
+#define KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH 7u /* M14c: parallel 0-ULP sparse-NEON penalized/biased sampling */
 #define KONT_SPSC_OP_SHUTDOWN          99u
 
 /* M10 silicon thresholds (Apple M2 Pro empirically calibrated in R15):
@@ -309,6 +310,24 @@ int32_t  kont_spsc_dispatch_sample_logits_f32(kont_spsc_pool_t *pool,
                                               const double *min_ps, const int32_t *top_ks,
                                               const uint64_t *seeds, const uint32_t *steps,
                                               uint32_t active_w, int32_t *out_toks);
+
+/* M14c: Parallel 0-ULP sparse-NEON penalized & logit-biased batch sampling over
+ * packed `[n_reqs x vocab_size]` FP32 slab (`params_f64` stride 6 =
+ * `[temp, top_p, min_p, rep_pen, pres_pen, freq_pen]`, `spans_u32` stride 4 =
+ * `[hist_off, hist_len, bias_off, bias_len]`, `0 B` GC, 0 Pass-2 `exp()`). */
+int32_t  kont_spsc_dispatch_sample_penalized_f32(kont_spsc_pool_t *pool,
+                                                 const float *all_logits,
+                                                 uint32_t n_reqs, uint32_t vocab_size,
+                                                 const double *params_f64,
+                                                 const int32_t *top_ks,
+                                                 const uint64_t *seeds,
+                                                 const uint32_t *steps,
+                                                 const int32_t *hist_ids,
+                                                 const int32_t *bias_ids,
+                                                 const double *bias_vals,
+                                                 const uint32_t *spans_u32,
+                                                 uint32_t active_w,
+                                                 int32_t *out_toks);
 
 /* M5b: Native `KONT_PLATFORM_VM_PAGE_BYTES` (`16 KiB`) aligned unified buffer. */
 void    *kont_m5b_alloc_page_buf(uint64_t want_bytes, uint64_t *out_aligned_bytes);

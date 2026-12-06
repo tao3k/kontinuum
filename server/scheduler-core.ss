@@ -710,7 +710,7 @@
                                                   p.temperature p.top-p p.min-p p.top-k
                                                   p.repetition-penalty p.presence-penalty p.frequency-penalty
                                                   p.seed rr.decode-step
-                                                  (if p.logprobs? p.top-logprobs 0)
+                                                  (if p.logprobs? p.top-logprobs -1)
                                                   p.bias-ids p.bias-vals p.bias-len))
                                         (fill (fx+ idx 1) (fx+ slot 1) (cdr ws)))
                                       (fill (fx+ idx 1) slot (cdr ws)))))))

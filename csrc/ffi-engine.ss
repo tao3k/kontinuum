@@ -23,7 +23,7 @@
         c-kont-utf8-decode-slice)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-engine#"
-  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "kont_lazy_expert_overclock.h" "<string.h>")
+  (headers "kont_abi.h" "kont_abi_spec_frontier.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_dfa.h" "kont_sampler.h" "kont_hotpath_kernels.h" "kont_lazy_expert_overclock.h" "<string.h>")
   (ptr-types kont_arena_t kont_seq_t kont_model_t kont_decode_ctx_t
              kont_bitset_t kont_dfa_t kont_batch_ctx_t kont_engine_t
              kont_tokenizer_t kont_spec_wave_t kont_lineage_pool_t
@@ -43,20 +43,21 @@
       if (cp > 0u) memcpy(___BODY_AS(dst_u8, ___tU8VECTOR), p, cp);
       return (int32_t)n;
     }"
-    "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
-    "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
+    "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn); double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, etn, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
+    "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn); double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, etn, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
     "static int32_t kont_engine_sample_row_ex_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
       const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+      int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
       kont_sampler_cfg_t cfg;
       memset(&cfg, 0, sizeof(cfg));
       cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
       cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
-      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = tn;
+      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = etn;
       cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
       cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
       cfg.bias_len = blen;
       double clp = 0.0; int32_t tc = 0;
-      int32_t r = kont_engine_sample_batch_row_ex(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, &cfg, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc);
+      int32_t r = kont_engine_sample_batch_row_ex(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, &cfg, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL);
       double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r;
     }"
     "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {

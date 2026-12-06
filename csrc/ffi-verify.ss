@@ -8,7 +8,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-verify#"
-  (headers "<string.h>" "kont_abi.h" "kont_abi_spec_frontier.h" "kont_qwen4_moe.h" "kont_qwen4_engine.h" "kont_qwen4_loader.h" "kont_sampler.h" "kont_linear_backend.h" "kont_model_spec.h")
+  (headers "<string.h>" "kont_abi.h" "kont_abi_spec_frontier.h" "kont_qwen4_moe.h" "kont_qwen4_engine.h" "kont_qwen4_loader.h" "kont_sampler.h" "kont_hotpath_kernels.h" "kont_linear_backend.h" "kont_model_spec.h")
   (ptr-types kont_model_t kont_bitset_t kont_tokenizer_t)
   (decls
     "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }"
@@ -27,15 +27,16 @@
     "static int32_t kont_looped_cd_hidden_eval_f32_shim(___SCMOBJ sf_v, ___SCMOBJ sr_v, ___SCMOBJ o_v, uint32_t B, uint32_t H, float omega, uint32_t rms_m) { return kont_looped_cd_hidden_eval_f32(___CAST(const float *, ___BODY_AS(sf_v, ___tF32VECTOR)), ___CAST(const float *, ___BODY_AS(sr_v, ___tF32VECTOR)), ___CAST(float *, ___BODY_AS(o_v, ___tF32VECTOR)), B, H, omega, rms_m); }"
     "static int32_t kont_sample_logits_ex_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
       const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+      int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
       kont_sampler_cfg_t cfg; memset(&cfg, 0, sizeof(cfg));
       cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
       cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
-      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = tn;
+      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = etn;
       cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
       cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
       cfg.bias_len = blen;
       double clp = 0.0; int32_t tc = 0;
-      int32_t r = kont_sample_logits_ex(___CAST(const float *, ___BODY_AS(lg, ___tF32VECTOR)), V, m, hl ? ___CAST(const int32_t *, ___BODY_AS(h, ___tS32VECTOR)) : NULL, hl, &cfg, &clp, tn > 0 ? ___CAST(int32_t *, ___BODY_AS(ti, ___tS32VECTOR)) : NULL, tn > 0 ? ___CAST(double *, ___BODY_AS(tl, ___tF64VECTOR)) : NULL, &tc);
+      int32_t r = kont_sample_logits_ex(___CAST(const float *, ___BODY_AS(lg, ___tF32VECTOR)), V, m, hl ? ___CAST(const int32_t *, ___BODY_AS(h, ___tS32VECTOR)) : NULL, hl, &cfg, nlp ? &clp : NULL, etn > 0 ? ___CAST(int32_t *, ___BODY_AS(ti, ___tS32VECTOR)) : NULL, etn > 0 ? ___CAST(double *, ___BODY_AS(tl, ___tF64VECTOR)) : NULL, nlp ? &tc : NULL);
       double *out = ___CAST(double *, ___BODY_AS(mf, ___tF64VECTOR)); out[0] = clp; out[1] = (double)tc; return r;
     }"
     "static int32_t kont_tok_encode_s32vec_off_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {

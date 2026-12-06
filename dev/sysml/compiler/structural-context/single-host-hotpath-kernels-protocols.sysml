@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Executable SysML v2 Specification for Single-Host Hot-Path Kernels
-// (`docs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org`):
+// (`docs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org`,
+//  `docs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org`):
 //   - REQ-SHHK-1: M12 Wait-Free Boehm C11 Seqlock Lineage Pool & Tenant Isolation
 //   - REQ-SHHK-2: M12 Lazy-Epoch LRU Zero-Write Read Path & 128B Sharded Hits
 //   - REQ-SHHK-3: M13 Exact 0-ULP 16-Wide SIMD Finite Block-Skip Argmax & Filter
 //   - REQ-SHHK-4: M13 Wait-Free M7 SPSC Batch Logits Disjoint-Row Execution
+//   - REQ-SHHK-5: M14a O(H+B) Sparse-Interval NEON Partition & FP64->FP32 Floor Skip
+//   - REQ-SHHK-6: M14b/M14c/M14d Explicit `top_n < 0` Gate, SPSC Batch & Top-K Heap Raise
 //
-// Strictly < 800L; 16 executable witnesses (6 admitted + 10 rejected).
+// Strictly < 800L; 32 executable witnesses (12 admitted + 20 rejected).
 // Validated via:
 //   sysml -strict -no-record-cache -validate \
 //     -calc 'KontinuumSingleHostHotpathKernelsProtocols::Audit()' \
@@ -41,6 +44,21 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         doc /* Wait-free `M7` SPSC parallel batch sampling (`M13`) MUST map
              * distinct requests onto disjoint `[r * V .. (r + 1) * V)` rows
              * with `activeW in [1 .. maxWorkers]` and zero Gambit GC heap bytes. */
+    }
+
+    requirement <'REQ-SHHK-5'> sparseDeltaNeonExactPartition : 'KontinuumInvariant' {
+        doc /* Penalized & logit-biased sampling (`M14a`, `csrc/core/sampler.c`)
+             * MUST merge sorted `bias` (<=64) and `hist` (<=512) into <=576
+             * stack-allocated ascending boundaries, run 16-wide NEON strictly
+             * over untouched intervals `[cur, nextTouched)` with zero binary
+             * searches, and require `floorF32 <= maxAdj` before block-skipping. */
+    }
+
+    requirement <'REQ-SHHK-6'> zeroWasteLogprobsGateAndPenalizedSpsc : 'KontinuumInvariant' {
+        doc /* Explicit `top_n < 0` (`M14b`) MUST skip Pass-2 full-vocab `exp()`
+             * (`needLogprobs = false, effTopN = 0`), while `top_n >= 0` MUST
+             * preserve legacy logprobs (`effTopN in [0, 20]`). Wait-free SPSC
+             * penalized batch dispatch (`M14c`) shares exact `0-ULP` semantics. */
     }
 
     part def SeqlockLineageContract {
@@ -91,6 +109,41 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             (s.activeW <= s.maxWorkers);
     }
 
+    part def SparseDeltaLogprobsGateContract {
+        attribute topNArg : Integer;
+        attribute needLogprobs : Boolean;
+        attribute effTopN : Integer;
+        attribute intervalExcludesTouched : Boolean;
+        attribute tailReachesVocab : Boolean;
+        attribute mergeCombinesTie : Boolean;
+        attribute mergeStrictlyAscending : Boolean;
+        attribute skipF32LeMaxAdj : Boolean;
+        attribute skippedSparseBlock : Boolean;
+        attribute touchedCount : Integer;
+        attribute heapFull : Boolean;
+        attribute svGtRoot : Boolean;
+        attribute admittedToTopK : Boolean;
+        attribute raisedThresh : Boolean;
+    }
+
+    calc def SparseDeltaLogprobsGateAdmitted {
+        in s : SparseDeltaLogprobsGateContract;
+        return ok : Boolean =
+            ((s.topNArg < 0) implies ((not s.needLogprobs) and (s.effTopN == 0))) and
+            ((s.topNArg >= 0) implies s.needLogprobs) and
+            (s.effTopN >= 0) and
+            (s.effTopN <= 20) and
+            s.intervalExcludesTouched and
+            s.tailReachesVocab and
+            s.mergeCombinesTie and
+            s.mergeStrictlyAscending and
+            (s.skippedSparseBlock implies s.skipF32LeMaxAdj) and
+            (s.touchedCount >= 0) and
+            (s.touchedCount <= 576) and
+            ((s.heapFull and (not s.svGtRoot)) implies (not s.admittedToTopK)) and
+            (s.raisedThresh implies s.heapFull);
+    }
+
     // --- Admitted Witnesses (6) ---
 
     part admittedM12SteadySeqlockRead : SeqlockLineageContract {
@@ -139,6 +192,60 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         attribute :>> blockMaxLtThresh = false; attribute :>> skippedThreshBlock = false;
         attribute :>> tieReplacedWinner = false;
         attribute :>> vocabSize = 151665; attribute :>> activeW = 1; attribute :>> maxWorkers = 8;
+    }
+
+    part admittedM14NoLogprobsSparseNeonQwen4 : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part admittedM14LegacyChosenLogprobGemma4 : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = 0; attribute :>> needLogprobs = true; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 576;
+        attribute :>> heapFull = false; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = false;
+    }
+
+    part admittedM14Top5LogprobsClamped : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = 5; attribute :>> needLogprobs = true; attribute :>> effTopN = 5;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = false;
+        attribute :>> touchedCount = 64;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = false; attribute :>> raisedThresh = true;
+    }
+
+    part admittedM14SubUlpNoSkipGuard : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = false; attribute :>> skippedSparseBlock = false;
+        attribute :>> touchedCount = 1;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = false; attribute :>> raisedThresh = false;
+    }
+
+    part admittedM14dFullHeapDynamicThreshRaise : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part admittedM14dPartialHeapWarmup : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = false; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = false;
     }
 
     // --- Rejected Witnesses (10, mapped to CBMC/Lean negative mutants) ---
@@ -218,6 +325,98 @@ package KontinuumSingleHostHotpathKernelsProtocols {
         attribute :>> vocabSize = 151665; attribute :>> activeW = 8; attribute :>> maxWorkers = 8;
     }
 
+    part rejectedM14ForceLogprobsOnNegTopN : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = true; attribute :>> effTopN = 0; // MUTANT_M14_FORCE_LOGPROBS_ON_NEG_TOPN
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14DropLogprobsOnZeroTopN : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = 0; attribute :>> needLogprobs = false; attribute :>> effTopN = 0; // MUTANT_M14_DROP_LOGPROBS_ON_ZERO_TOPN
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14TopNUnclampedOverflow : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = 32; attribute :>> needLogprobs = true; attribute :>> effTopN = 32; // MUTANT_M14_TOPN_UNCLAMPED
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = false;
+        attribute :>> touchedCount = 16;
+        attribute :>> heapFull = false; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = false;
+    }
+
+    part rejectedM14IntervalIncludesTouched : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = false; // MUTANT_M14_INTERVAL_INCLUDE_TOUCHED
+        attribute :>> tailReachesVocab = true; attribute :>> mergeCombinesTie = true;
+        attribute :>> mergeStrictlyAscending = true; attribute :>> skipF32LeMaxAdj = true;
+        attribute :>> skippedSparseBlock = true; attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14IntervalDropsTail : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = false; // MUTANT_M14_INTERVAL_DROP_TAIL
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14MergeDropsBiasOnTie : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = false; // MUTANT_M14_MERGE_DROP_BIAS_ON_TIE
+        attribute :>> mergeStrictlyAscending = true; attribute :>> skipF32LeMaxAdj = true;
+        attribute :>> skippedSparseBlock = true; attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14MergeWrongOrder : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = false; // MUTANT_M14_MERGE_WRONG_ORDER
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14SkipUnsafeFp32Roundup : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = false; attribute :>> skippedSparseBlock = true; // MUTANT_M14_SKIP_UNSAFE_ROUNDUP
+        attribute :>> touchedCount = 1;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true; attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14dTopKAdmitTieOrLess : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = true; attribute :>> svGtRoot = false; attribute :>> admittedToTopK = true; // MUTANT_M14_TOPK_ADMIT_TIE_OR_LESS
+        attribute :>> raisedThresh = true;
+    }
+
+    part rejectedM14dRaiseThreshBeforeFull : SparseDeltaLogprobsGateContract {
+        attribute :>> topNArg = -1; attribute :>> needLogprobs = false; attribute :>> effTopN = 0;
+        attribute :>> intervalExcludesTouched = true; attribute :>> tailReachesVocab = true;
+        attribute :>> mergeCombinesTie = true; attribute :>> mergeStrictlyAscending = true;
+        attribute :>> skipF32LeMaxAdj = true; attribute :>> skippedSparseBlock = true;
+        attribute :>> touchedCount = 272;
+        attribute :>> heapFull = false; attribute :>> svGtRoot = true; attribute :>> admittedToTopK = true;
+        attribute :>> raisedThresh = true; // MUTANT_M14_RAISE_THRESH_BEFORE_FULL
+    }
+
     calc def Audit {
         return ok : Boolean =
             SeqlockLineageAdmitted(admittedM12SteadySeqlockRead) and
@@ -226,6 +425,12 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             SimdSamplerSpscAdmitted(admittedM13ScanExceedingBlockGemma4) and
             SimdSamplerSpscAdmitted(admittedM13ScanNonFiniteBlockSafe) and
             SimdSamplerSpscAdmitted(admittedM13SingleRowInlineSample) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14NoLogprobsSparseNeonQwen4) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14LegacyChosenLogprobGemma4) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14Top5LogprobsClamped) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14SubUlpNoSkipGuard) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14dFullHeapDynamicThreshRaise) and
+            SparseDeltaLogprobsGateAdmitted(admittedM14dPartialHeapWarmup) and
             not SeqlockLineageAdmitted(rejectedM12OddSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12TornSeqlockRead) and
             not SeqlockLineageAdmitted(rejectedM12SteadyLruBounce) and
@@ -235,6 +440,16 @@ package KontinuumSingleHostHotpathKernelsProtocols {
             not SimdSamplerSpscAdmitted(rejectedM13SkipNonFiniteBlock) and
             not SimdSamplerSpscAdmitted(rejectedM13SkipExceedingBlock) and
             not SimdSamplerSpscAdmitted(rejectedM13SkipAboveThreshold) and
-            not SimdSamplerSpscAdmitted(rejectedM13BreakTieToLargerId);
+            not SimdSamplerSpscAdmitted(rejectedM13BreakTieToLargerId) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14ForceLogprobsOnNegTopN) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14DropLogprobsOnZeroTopN) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14TopNUnclampedOverflow) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14IntervalIncludesTouched) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14IntervalDropsTail) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14MergeDropsBiasOnTie) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14MergeWrongOrder) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14SkipUnsafeFp32Roundup) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14dTopKAdmitTieOrLess) and
+            not SparseDeltaLogprobsGateAdmitted(rejectedM14dRaiseThreshBeforeFull);
     }
 }

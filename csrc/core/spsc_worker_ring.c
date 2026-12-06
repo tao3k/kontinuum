@@ -93,6 +93,20 @@ typedef struct {
 } spsc_sample_desc_t;
 
 typedef struct {
+    const float    *all_logits;
+    uint32_t        vocab_size;
+    const double   *params_f64;
+    const int32_t  *top_ks;
+    const uint64_t *seeds;
+    const uint32_t *steps;
+    const int32_t  *hist_ids;
+    const int32_t  *bias_ids;
+    const double   *bias_vals;
+    const uint32_t *spans_u32;
+    int32_t        *out_toks;
+} spsc_sample_pen_desc_t;
+
+typedef struct {
     kont_spsc_pool_t *pool;
     uint32_t          wid;
 } spsc_worker_arg_t;
@@ -217,6 +231,40 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
                 d->all_logits + (size_t)i * (size_t)d->vocab_size,
                 d->vocab_size, NULL, NULL, 0u, &cfg,
                 NULL, NULL, NULL, NULL);
+            ++done;
+        }
+        return done;
+    }
+    case KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH: {
+        const spsc_sample_pen_desc_t *d = (const spsc_sample_pen_desc_t *)c->ptr0;
+        uint64_t done = 0ULL;
+        for (uint32_t i = c->lo; i < c->hi; ++i) {
+            const double *pf = d->params_f64 ? (d->params_f64 + (size_t)i * 6u) : NULL;
+            const uint32_t *sp = d->spans_u32 ? (d->spans_u32 + (size_t)i * 4u) : NULL;
+            uint32_t h_off = sp ? sp[0] : 0u;
+            uint32_t h_len = sp ? sp[1] : 0u;
+            uint32_t b_off = sp ? sp[2] : 0u;
+            uint32_t b_len = sp ? sp[3] : 0u;
+            kont_sampler_cfg_t cfg;
+            memset(&cfg, 0, sizeof(cfg));
+            cfg.temperature        = pf ? pf[0] : 0.0;
+            cfg.top_p              = pf ? pf[1] : 1.0;
+            cfg.min_p              = pf ? pf[2] : 0.0;
+            cfg.repetition_penalty = pf ? pf[3] : 1.0;
+            cfg.presence_penalty   = pf ? pf[4] : 0.0;
+            cfg.frequency_penalty  = pf ? pf[5] : 0.0;
+            cfg.top_k              = d->top_ks ? d->top_ks[i] : 0;
+            cfg.seed               = d->seeds ? d->seeds[i] : 0ULL;
+            cfg.step               = d->steps ? d->steps[i] : 0u;
+            cfg.bias_ids           = (b_len > 0u && d->bias_ids) ? (d->bias_ids + b_off) : NULL;
+            cfg.bias_vals          = (b_len > 0u && d->bias_vals) ? (d->bias_vals + b_off) : NULL;
+            cfg.bias_len           = (cfg.bias_ids && cfg.bias_vals) ? b_len : 0u;
+            d->out_toks[i] = kont_sample_logits_ex(
+                d->all_logits + (size_t)i * (size_t)d->vocab_size,
+                d->vocab_size, NULL,
+                (h_len > 0u && d->hist_ids) ? (d->hist_ids + h_off) : NULL,
+                (h_len > 0u && d->hist_ids) ? h_len : 0u,
+                &cfg, NULL, NULL, NULL, NULL);
             ++done;
         }
         return done;
@@ -599,6 +647,46 @@ int32_t kont_spsc_dispatch_sample_logits_f32(kont_spsc_pool_t *p,
 
     pthread_mutex_lock(&p->call_mu);
     uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_SAMPLE_LOGITS_BATCH, n_reqs, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
+    pthread_mutex_unlock(&p->call_mu);
+    return (r == (uint64_t)n_reqs) ? 1 : 0;
+}
+
+int32_t kont_spsc_dispatch_sample_penalized_f32(kont_spsc_pool_t *p,
+                                                const float *all_logits,
+                                                uint32_t n_reqs, uint32_t vocab_size,
+                                                const double *params_f64,
+                                                const int32_t *top_ks,
+                                                const uint64_t *seeds,
+                                                const uint32_t *steps,
+                                                const int32_t *hist_ids,
+                                                const int32_t *bias_ids,
+                                                const double *bias_vals,
+                                                const uint32_t *spans_u32,
+                                                uint32_t active_w,
+                                                int32_t *out_toks) {
+    if (!p || !all_logits || !params_f64 || !out_toks || n_reqs == 0u || vocab_size == 0u) {
+        return 0;
+    }
+    uint32_t est_ns = (vocab_size >= 4u) ? (vocab_size / 4u) : 1u;
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(n_reqs, est_ns, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+    spsc_sample_pen_desc_t desc;
+    desc.all_logits = all_logits;
+    desc.vocab_size = vocab_size;
+    desc.params_f64 = params_f64;
+    desc.top_ks = top_ks;
+    desc.seeds = seeds;
+    desc.steps = steps;
+    desc.hist_ids = hist_ids;
+    desc.bias_ids = bias_ids;
+    desc.bias_vals = bias_vals;
+    desc.spans_u32 = spans_u32;
+    desc.out_toks = out_toks;
+
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH, n_reqs, aw,
                                       0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (r == (uint64_t)n_reqs) ? 1 : 0;
