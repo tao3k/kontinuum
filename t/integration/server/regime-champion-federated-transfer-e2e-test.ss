@@ -510,4 +510,96 @@
             (check (hash-get sn2 "federated_suppressions_total") => 1)
             (check (hash-get sn2 "champions_count") => 1)
             (check (hash-get sn2 "regimes") => '("amx-prefill-clamp-boost"))
-            (check (%substr? prom "kontinuum_self_evolution_regime_federated_suppressions_total 1") => #t)))))))
+            (check (%substr? prom "kontinuum_self_evolution_regime_federated_suppressions_total 1") => #t)))))
+
+    (test-case "7. Neutral-Mean Utility Aging & Evidence-Weighted Anti-Entropy (Lean 4 Aging/AntiFlap Thms 1 & 3)"
+      ;; Pure integer convex contraction & exact idempotence
+      (check (age-utility-toward-neutral-x100 140 0 64) => 140)
+      (check (age-utility-toward-neutral-x100 100 500 64) => 100)
+      (check (age-utility-toward-neutral-x100 140 64 64) => 120)
+      (check (age-utility-toward-neutral-x100 60 64 64) => 80)
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (ep    800)
+             (tri   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ tri rules) :list))
+             ;; Half-life = 10 gens so stale champions age rapidly toward 100
+             (rm    (make-regime-champion-memory rules 'regime-aging-test 10 8))
+             (s-old (.mix (.o name: 'stale-old-champ
+                              lane-weights: '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 45))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 140 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-new (.mix (.o name: 'fresh-new-champ
+                              lane-weights: '((amx-pretrans . 20) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 40))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 128 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.)))
+        ;; Record s-old repeatedly (accumulating evidence_count = 6) at u=140
+        (check (.call rm .record-confirmed! s-old (%regime-metrics 'regime-a) 140 min-r 6) => #t)
+        ;; Evidence-weighted Anti-Entropy emits true accumulated evidence_count = 6 (NOT hardcoded 2!)
+        (let* ((ctrl (new-self-evolution-controller base min-r 1 '() '()))
+               (cap  (box #f))
+               (gs   (make-federated-gossip-stage
+                       ctrl "vet-aging" (lambda (p) (set-box! cap p)) (lambda () ep) 1
+                       'federated-strategy-gossip #f #f rm 1)))
+          (.call gs .on-fire! (hash))
+          (check (federated-strategy-proposal-evidence-count (unbox cap)) => 6)
+          (check (federated-strategy-proposal-empirical-utility-x100 (unbox cap)) => 140))
+        ;; Immediately (0 elapsed), lower-utility s-new (128 < 140) is REJECTED
+        (check (.call rm .record-confirmed! s-new (%regime-metrics 'regime-a) 128 min-r 1) => #f)
+        ;; Advance logical clock by 20 gens (2 half-lives -> aged utility of s-old drops to 100 + 40*10/30 = 113!)
+        (.call rm .advance-gen! 20)
+        ;; Now fresh s-new (u = 128 > aged 113) cleanly displaces stale s-old!
+        (check (.call rm .record-confirmed! s-new (%regime-metrics 'regime-a) 128 min-r 2) => #t)
+        (let ((ch (car (.call rm .list-champions))))
+          (check (:- (.@ (cadr ch) name) :symbol) => 'fresh-new-champ))))
+
+    (test-case "8. Anti-Flapping Suppression Cooldown Blocks Lagging Re-Seed, Persists & Recovers (Lean 4 Thm 2)"
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (tri   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ tri rules) :list))
+             ;; Suppression cooldown = 6 logical generations
+             (rm    (make-regime-champion-memory rules 'regime-antiflap-test 64 6))
+             (s-bad (.mix (.o name: 'flapping-champ
+                              lane-weights: '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 45))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 135 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (jpath (string-append "/tmp/kont-p44-antiflap-" (number->string (current-time-seconds)) "-"
+                                   (number->string (random-integer 100000)) ".regimes.json")))
+        (dynamic-wind
+          void
+          (lambda ()
+            ;; Seed s-bad, then quorum-suppress it (installs 6-gen anti-flap cooldown!)
+            (check (.call rm .seed-federated-champion! "kv-dram-pressure-boost" s-bad 135 min-r 1 4) => #t)
+            (check (.call rm .suppress-federated-champion! "kv-dram-pressure-boost" s-bad 70 2 2) => #t)
+            ;; Lagging peer Anti-Entropy attempts immediate re-seed -> STRICTLY BLOCKED!
+            (check (.call rm .seed-federated-champion! "kv-dram-pressure-boost" s-bad 140 min-r 1 4) => #f)
+            (let* ((sn1  (.call rm .snapshot))
+                   (prom (render-overclock-prometheus-text
+                           (hash ("self_evolution" (hash ("regime_memory" sn1)))))))
+              (check (hash-get sn1 "antiflap_blocks_total") => 1)
+              (check (hash-get sn1 "active_suppression_cooldowns") => 1)
+              (check (%substr? prom "kontinuum_self_evolution_regime_antiflap_blocks_total 1") => #t))
+            ;; Cooldown survives cross-restart JSON persistence!
+            (check (.call rm .save-json! jpath) => #t)
+            (let ((rm2 (make-regime-champion-memory rules 'regime-antiflap-restored 64 6)))
+              (.call rm2 .load-json! jpath min-r 1)
+              ;; Still blocked on restored instance before cooldown expires!
+              (check (.call rm2 .seed-federated-champion! "kv-dram-pressure-boost" s-bad 140 min-r 1 4) => #f)
+              (check (hash-get (.call rm2 .snapshot) "antiflap_blocks_total") => 1)
+              ;; Advance past 6-gen cooldown -> finite liveness: fresh seed succeeds cleanly!
+              (.call rm2 .advance-gen! 6)
+              (check (.call rm2 .seed-federated-champion! "kv-dram-pressure-boost" s-bad 140 min-r 1 4) => #t)
+              (check (hash-get (.call rm2 .snapshot) "champions_count") => 1)))
+          (lambda ()
+            (with-catch void (lambda () (when (file-exists? jpath) (delete-file jpath))))))))))

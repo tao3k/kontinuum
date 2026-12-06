@@ -479,6 +479,35 @@ package OpenCadenceFederatedEvolution {
         peers >= (if minQuorum >= 2 ? minQuorum else 2) and sameId
     }
 
+    // Neutral-mean utility aging convex contraction & idempotence (RegimeMemoryAgingAndAntiFlap Thm 1).
+    calc def UtilityAgingConvexSafe {
+        in u : Integer;
+        in aged : Integer;
+        return : Boolean;
+        aged >= 50 and aged <= 200 and
+        aged >= (if u < 100 ? u else 100) and
+        aged <= (if u > 100 ? u else 100)
+    }
+
+    // Anti-flapping suppression cooldown blocks lagging re-seed & recovers on expiry (Thm 2).
+    calc def AntiFlapCooldownSafe {
+        in curGen : Integer;
+        in expiryGen : Integer;
+        in blocked : Boolean;
+        return : Boolean;
+        if curGen < expiryGen ? blocked else (not blocked)
+    }
+
+    // Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3).
+    calc def AntiEntropyEvidenceSybilSafe {
+        in rawEn : Integer;
+        in maxCap : Integer;
+        in emittedEn : Integer;
+        return : Boolean;
+        maxCap >= 1 and emittedEn >= 1 and emittedEn <= maxCap and
+        (if (rawEn >= 1 and rawEn <= maxCap) ? emittedEn == rawEn else true)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -616,6 +645,19 @@ package OpenCadenceFederatedEvolution {
         not QuorumNegativeSuppressionSafe(true, 50, 1, 1, true) and
         QuorumNegativeSuppressionSafe(true, 75, 2, 2, true) and
         not QuorumNegativeSuppressionSafe(true, 75, 2, 2, false) and
-        not QuorumNegativeSuppressionSafe(true, 105, 3, 2, true)
+        not QuorumNegativeSuppressionSafe(true, 105, 3, 2, true) and
+        // 34. Neutral-mean utility aging convex contraction (RegimeMemoryAgingAndAntiFlap Thm 1)
+        UtilityAgingConvexSafe(140, 120) and
+        UtilityAgingConvexSafe(140, 140) and
+        UtilityAgingConvexSafe(60, 80) and
+        UtilityAgingConvexSafe(100, 100) and
+        // 35. Anti-flapping suppression cooldown blocks lagging re-seed & recovers cleanly (Thm 2)
+        AntiFlapCooldownSafe(5, 13, true) and
+        AntiFlapCooldownSafe(13, 13, false) and
+        AntiFlapCooldownSafe(20, 13, false) and
+        // 36. Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3)
+        AntiEntropyEvidenceSybilSafe(6, 16, 6) and
+        AntiEntropyEvidenceSybilSafe(99, 16, 16) and
+        AntiEntropyEvidenceSybilSafe(0, 16, 1)
     }
 }

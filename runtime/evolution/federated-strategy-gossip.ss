@@ -484,7 +484,8 @@
                                               OverclockStrategyCandidate.)))
                                 (cond
                                  ((> su 100)
-                                  (.call regime-mem .seed-federated-champion! rs st su min-res min-cd))
+                                  (.call regime-mem .seed-federated-champion!
+                                         rs st su min-res min-cd (min max-peer-evidence en)))
                                  ((and (< su 100) (>= peers min-neg-quorum))
                                   (.call regime-mem .suppress-federated-champion! rs st su peers min-neg-quorum)))))
                             ;; Only shadow-evaluate immediately if peer's regime matches current local regime;
@@ -609,8 +610,11 @@
                                 (let* ((ent  (vector-ref vec (modulo (+ cur i) n)))
                                        (rs   (:- (car ent) :string))
                                        (st   (cadr ent))
-                                       (cu   (max 101 (min 200 (:- (caddr ent) :integer))))
-                                       (prop (seal-federated-strategy-proposal local-node-id ep st btok cu 2 rs)))
+                                       (au   (:- (caddr ent) :integer))
+                                       (cu   (max 101 (min 200 au)))
+                                       (en   (let ((raw-e (if (pair? (cdddr ent)) (:- (cadddr ent) :integer) 2)))
+                                               (max 1 (min 16 raw-e))))
+                                       (prop (seal-federated-strategy-proposal local-node-id ep st btok cu en rs)))
                                   (atomic-fxbox-fetch-add! ae-pub-b 1 (memory-order relaxed))
                                   (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
                                   (when (procedure? broadcast-fn!) (broadcast-fn! prop))
