@@ -160,4 +160,198 @@ theorem evidence_weighted_anti_entropy_sybil_bounded (rawEn maxPeerEvidence : Na
   unfold clampAntiEntropyEvidence
   refine ⟨Nat.le_max_left _ _, Nat.max_le.mpr ⟨Nat.le_max_left 1 maxPeerEvidence, Nat.min_le_left _ _⟩⟩
 
+/-- Phase 45: Pure-integer exact-sum & convex-hull-preserving N-lane weight blend matching
+    `blend-lane-weights-convex` in `regime-champion-memory.ss`. -/
+def blendBase (c n a : Nat) : Nat :=
+  (c * (100 - a) + n * a) / 100
+
+def blendSlack (c n a : Nat) : Nat :=
+  Nat.max c n - blendBase c n a
+
+def distributeBlendRem (lanes : List (Nat × Nat)) (a rem : Nat) : List Nat :=
+  match lanes with
+  | [] => []
+  | (c, n) :: rest =>
+    let b := blendBase c n a
+    let give := Nat.min rem (Nat.max c n - b)
+    (b + give) :: distributeBlendRem rest a (rem - give)
+
+def convexBlendLanes (lanes : List (Nat × Nat)) (a : Nat) : List Nat :=
+  let rem := (lanes.map Prod.fst).sum - (lanes.map (fun p => blendBase p.1 p.2 a)).sum
+  distributeBlendRem lanes a rem
+
+private theorem blendBase_bounds (c n a : Nat) (ha : a ≤ 100) :
+    Nat.min c n ≤ blendBase c n a ∧ blendBase c n a ≤ Nat.max c n := by
+  unfold blendBase
+  have hMinL : Nat.min c n ≤ c := Nat.min_le_left c n
+  have hMinR : Nat.min c n ≤ n := Nat.min_le_right c n
+  have hMaxL : c ≤ Nat.max c n := Nat.le_max_left c n
+  have hMaxR : n ≤ Nat.max c n := Nat.le_max_right c n
+  have hLo : Nat.min c n * 100 ≤ c * (100 - a) + n * a := by
+    have h1 : Nat.min c n * (100 - a) ≤ c * (100 - a) := Nat.mul_le_mul_right (100 - a) hMinL
+    have h2 : Nat.min c n * a ≤ n * a := Nat.mul_le_mul_right a hMinR
+    have h3 : Nat.min c n * (100 - a) + Nat.min c n * a = Nat.min c n * 100 := by
+      rw [← Nat.mul_add]; congr 1; omega
+    omega
+  have hHi : c * (100 - a) + n * a ≤ Nat.max c n * 100 := by
+    have h1 : c * (100 - a) ≤ Nat.max c n * (100 - a) := Nat.mul_le_mul_right (100 - a) hMaxL
+    have h2 : n * a ≤ Nat.max c n * a := Nat.mul_le_mul_right a hMaxR
+    have h3 : Nat.max c n * (100 - a) + Nat.max c n * a = Nat.max c n * 100 := by
+      rw [← Nat.mul_add]; congr 1; omega
+    omega
+  refine ⟨?_, ?_⟩
+  · exact (Nat.le_div_iff_mul_le (by decide : 0 < 100)).mpr hLo
+  · exact Nat.div_le_of_le_mul (by rw [Nat.mul_comm 100]; exact hHi)
+
+private theorem blend_mod_le_100_slack (c n a : Nat) (ha : a ≤ 100) :
+    (c * (100 - a) + n * a) % 100 ≤ 100 * blendSlack c n a := by
+  unfold blendSlack blendBase
+  have hHi : c * (100 - a) + n * a ≤ Nat.max c n * 100 := by
+    have h1 : c * (100 - a) ≤ Nat.max c n * (100 - a) := Nat.mul_le_mul_right _ (Nat.le_max_left c n)
+    have h2 : n * a ≤ Nat.max c n * a := Nat.mul_le_mul_right _ (Nat.le_max_right c n)
+    have h3 : Nat.max c n * (100 - a) + Nat.max c n * a = Nat.max c n * 100 := by
+      rw [← Nat.mul_add]; congr 1; omega
+    omega
+  have hDivMod := Nat.div_add_mod (c * (100 - a) + n * a) 100
+  have hModLt : (c * (100 - a) + n * a) % 100 < 100 := Nat.mod_lt _ (by decide)
+  by_cases hZero : (c * (100 - a) + n * a) % 100 = 0
+  · omega
+  · have hStrict : (c * (100 - a) + n * a) / 100 < Nat.max c n := by omega
+    omega
+
+private theorem blend_sum_ident (lanes : List (Nat × Nat)) (a : Nat) :
+    (lanes.map (fun p => blendBase p.1 p.2 a)).sum * 100 +
+    (lanes.map (fun p => (p.1 * (100 - a) + p.2 * a) % 100)).sum =
+    (lanes.map Prod.fst).sum * (100 - a) + (lanes.map Prod.snd).sum * a := by
+  induction lanes with
+  | nil => simp
+  | cons hd tl ih =>
+    rcases hd with ⟨c, n⟩
+    simp only [List.map_cons, List.sum_cons]
+    have hHead : blendBase c n a * 100 + (c * (100 - a) + n * a) % 100 = c * (100 - a) + n * a := by
+      unfold blendBase
+      have hDM := Nat.div_add_mod (c * (100 - a) + n * a) 100
+      omega
+    have hDist1 : (blendBase c n a + (tl.map (fun p => blendBase p.1 p.2 a)).sum) * 100
+        = blendBase c n a * 100 + (tl.map (fun p => blendBase p.1 p.2 a)).sum * 100 :=
+      Nat.add_mul _ _ 100
+    have hDist2 : (c + (tl.map Prod.fst).sum) * (100 - a) = c * (100 - a) + (tl.map Prod.fst).sum * (100 - a) :=
+      Nat.add_mul _ _ _
+    have hDist3 : (n + (tl.map Prod.snd).sum) * a = n * a + (tl.map Prod.snd).sum * a :=
+      Nat.add_mul _ _ _
+    omega
+
+private theorem mod_sum_le_100_slack_sum (lanes : List (Nat × Nat)) (a : Nat) (ha : a ≤ 100) :
+    (lanes.map (fun p => (p.1 * (100 - a) + p.2 * a) % 100)).sum ≤
+    100 * (lanes.map (fun p => blendSlack p.1 p.2 a)).sum := by
+  induction lanes with
+  | nil => simp
+  | cons hd tl ih =>
+    rcases hd with ⟨c, n⟩
+    simp only [List.map_cons, List.sum_cons]
+    have hHd := blend_mod_le_100_slack c n a ha
+    have hMul : 100 * (blendSlack c n a + (tl.map (fun p => blendSlack p.1 p.2 a)).sum) =
+        100 * blendSlack c n a + 100 * (tl.map (fun p => blendSlack p.1 p.2 a)).sum :=
+      Nat.mul_add 100 _ _
+    omega
+
+private theorem distributeBlendRem_props
+    (lanes : List (Nat × Nat)) (a rem : Nat) (ha : a ≤ 100)
+    (hRem : rem ≤ (lanes.map (fun p => blendSlack p.1 p.2 a)).sum) :
+    (distributeBlendRem lanes a rem).sum = (lanes.map (fun p => blendBase p.1 p.2 a)).sum + rem ∧
+    ∀ p x, (p, x) ∈ lanes.zip (distributeBlendRem lanes a rem) →
+      Nat.min p.1 p.2 ≤ x ∧ x ≤ Nat.max p.1 p.2 := by
+  induction lanes generalizing rem with
+  | nil =>
+    simp only [List.map_nil, List.sum_nil] at hRem
+    refine ⟨?_, ?_⟩
+    · simp only [distributeBlendRem, List.map_nil, List.sum_nil]
+      omega
+    · intro p x hMem
+      simp [distributeBlendRem] at hMem
+  | cons hd tl ih =>
+    rcases hd with ⟨c, n⟩
+    simp only [List.map_cons, List.sum_cons] at hRem
+    have hSl : blendSlack c n a = Nat.max c n - blendBase c n a := rfl
+    unfold distributeBlendRem
+    dsimp only
+    have hGiveLe : Nat.min rem (Nat.max c n - blendBase c n a) ≤ Nat.max c n - blendBase c n a :=
+      Nat.min_le_right _ _
+    have hGiveLeR : Nat.min rem (Nat.max c n - blendBase c n a) ≤ rem :=
+      Nat.min_le_left _ _
+    have hRecRem : rem - Nat.min rem (Nat.max c n - blendBase c n a) ≤
+        (tl.map (fun p => blendSlack p.1 p.2 a)).sum := by
+      unfold Nat.min; dsimp only [Min.min]
+      by_cases hCmp : rem ≤ Nat.max c n - blendBase c n a
+      · simp only [hCmp, ↓reduceIte]; omega
+      · simp only [hCmp, ↓reduceIte]; omega
+    have hRec := ih (rem - Nat.min rem (Nat.max c n - blendBase c n a)) hRecRem
+    have hBaseB := blendBase_bounds c n a ha
+    refine ⟨?_, ?_⟩
+    · simp only [List.sum_cons, List.map_cons]
+      omega
+    · intro p x hMem
+      simp only [List.zip_cons_cons, List.mem_cons] at hMem
+      rcases hMem with hEq | hTl
+      · rcases hEq with ⟨rfl, rfl⟩
+        dsimp only
+        omega
+      · exact hRec.2 p x hTl
+
+/-- Theorem 4 (Pure-Integer Convex Lane-Weight Blend Exact Sum Conservation & Per-Lane Hull):
+    For ANY open list of N lanes whose incumbent & target weight vectors have equal total sum,
+    and ANY `alpha ∈ [0, 100]`:
+    1. Total weight sum is CONSERVED EXACTLY (`sum(blended) = sum(cur)`, zero rounding drift).
+    2. Every lane `i` stays strictly inside `[min(c_i, n_i), max(c_i, n_i)]` (preserving all floors). -/
+theorem convex_blend_preserves_sum_and_hull
+    (lanes : List (Nat × Nat)) (a : Nat) (ha : a ≤ 100)
+    (hEq : (lanes.map Prod.fst).sum = (lanes.map Prod.snd).sum) :
+    (convexBlendLanes lanes a).sum = (lanes.map Prod.fst).sum ∧
+    ∀ p x, (p, x) ∈ lanes.zip (convexBlendLanes lanes a) →
+      Nat.min p.1 p.2 ≤ x ∧ x ≤ Nat.max p.1 p.2 := by
+  unfold convexBlendLanes
+  dsimp only
+  have hId := blend_sum_ident lanes a
+  have hMod := mod_sum_le_100_slack_sum lanes a ha
+  have hTot : (lanes.map Prod.fst).sum * (100 - a) + (lanes.map Prod.snd).sum * a =
+      (lanes.map Prod.fst).sum * 100 := by
+    rw [← hEq, ← Nat.mul_add]; congr 1; omega
+  have hBaseLe : (lanes.map (fun p => blendBase p.1 p.2 a)).sum ≤ (lanes.map Prod.fst).sum := by omega
+  have hRemLe : (lanes.map Prod.fst).sum - (lanes.map (fun p => blendBase p.1 p.2 a)).sum ≤
+      (lanes.map (fun p => blendSlack p.1 p.2 a)).sum := by omega
+  have hP := distributeBlendRem_props lanes a
+    ((lanes.map Prod.fst).sum - (lanes.map (fun p => blendBase p.1 p.2 a)).sum) ha hRemLe
+  refine ⟨?_, hP.2⟩
+  omega
+
+/-- Theorem 5 (Convex Blend Endpoint Exactness):
+    At `alpha = 0`, `blendBase c n 0 = c`; at `alpha = 100`, `blendBase c n 100 = n`. -/
+theorem convex_blend_endpoints_exact (c n : Nat) :
+    blendBase c n 0 = c ∧ blendBase c n 100 = n := by
+  unfold blendBase
+  refine ⟨by omega, by omega⟩
+
+/-- Phase 45: Online Markov regime transition predictor gate matching `.predict-next-regime`. -/
+def markovPredictorAdmissible (bestCnt total minObs minConf : Nat) : Bool :=
+  decide (0 < total) &&
+  decide (minObs ≤ total) &&
+  decide (minConf ≤ (bestCnt * 100) / total)
+
+/-- Theorem 6 (Markov Regime Predictor Confidence & Minimum-Sample Safety Gate):
+    Any accepted proactive prediction strictly guarantees `total ≥ max(1, minObs)` and
+    empirical transition confidence `(bestCnt * 100) / total ≥ minConf` (and `≤ 100` when `bestCnt ≤ total`). -/
+theorem markov_predictor_gate_bounds_confidence_and_samples
+    (bestCnt total minObs minConf : Nat)
+    (hAdm : markovPredictorAdmissible bestCnt total minObs minConf = true) :
+    0 < total ∧
+    minObs ≤ total ∧
+    minConf ≤ (bestCnt * 100) / total ∧
+    (bestCnt ≤ total → (bestCnt * 100) / total ≤ 100) := by
+  unfold markovPredictorAdmissible at hAdm
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+  refine ⟨hAdm.1.1, hAdm.1.2, hAdm.2, ?_⟩
+  intro hLe
+  exact Nat.div_le_of_le_mul (by
+    calc bestCnt * 100 ≤ total * 100 := Nat.mul_le_mul_right 100 hLe)
+
 end Kontinuum.Adr0074.RegimeMemoryAgingAndAntiFlap

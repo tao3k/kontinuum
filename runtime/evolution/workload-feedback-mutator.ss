@@ -34,6 +34,7 @@
         WorkloadRuleProto.
         classify-workload-regime
         age-utility-toward-neutral-x100
+        blend-lane-weights-convex
         make-regime-champion-memory
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator

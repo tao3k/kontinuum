@@ -508,6 +508,29 @@ package OpenCadenceFederatedEvolution {
         (if (rawEn >= 1 and rawEn <= maxCap) ? emittedEn == rawEn else true)
     }
 
+    // Pure-integer convex lane-weight blend conserves exact sum & per-lane convex hull (Thms 4-5).
+    calc def ConvexBlendLaneSafe {
+        in c1 : Integer;
+        in n1 : Integer;
+        in b1 : Integer;
+        in sumCur : Integer;
+        in sumBlend : Integer;
+        return : Boolean;
+        sumBlend == sumCur and
+        b1 >= (if c1 < n1 ? c1 else n1) and
+        b1 <= (if c1 > n1 ? c1 else n1)
+    }
+
+    // Online Markov regime predictor gate enforces min-samples & confidence floor (Thm 6).
+    calc def MarkovPredictorGateSafe {
+        in bestCnt : Integer;
+        in total : Integer;
+        in minObs : Integer;
+        in minConf : Integer;
+        return : Boolean;
+        total > 0 and total >= minObs and bestCnt <= total and (bestCnt * 100) >= (minConf * total)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -658,6 +681,13 @@ package OpenCadenceFederatedEvolution {
         // 36. Evidence-weighted Anti-Entropy Sybil cap bounds (Thm 3)
         AntiEntropyEvidenceSybilSafe(6, 16, 6) and
         AntiEntropyEvidenceSybilSafe(99, 16, 16) and
-        AntiEntropyEvidenceSybilSafe(0, 16, 1)
+        AntiEntropyEvidenceSybilSafe(0, 16, 1) and
+        // 37. Pure-integer convex blend preserves exact sum & per-lane convex hull (Thms 4-5)
+        ConvexBlendLaneSafe(15, 45, 24, 100, 100) and
+        ConvexBlendLaneSafe(45, 15, 36, 100, 100) and
+        // 38. Online Markov predictor gate enforces min-obs & confidence floor (Thm 6)
+        MarkovPredictorGateSafe(3, 4, 3, 75) and
+        not MarkovPredictorGateSafe(2, 2, 3, 75) and
+        not MarkovPredictorGateSafe(2, 4, 3, 75)
     }
 }

@@ -602,4 +602,87 @@
               (check (.call rm2 .seed-federated-champion! "kv-dram-pressure-boost" s-bad 140 min-r 1 4) => #t)
               (check (hash-get (.call rm2 .snapshot) "champions_count") => 1)))
           (lambda ()
+            (with-catch void (lambda () (when (file-exists? jpath) (delete-file jpath))))))))
+
+    (test-case "9. Pure-Integer Exact-Sum Convex Lane-Weight Blend & Endpoint Exactness (Lean 4 Thms 4-5)"
+      (let* ((lw-a '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15) (lookahead-ring . 10) (kv-paged . 45)))
+             (lw-b '((amx-pretrans . 42) (spec-tree . 13) (cow-prefix . 18) (lookahead-ring . 11) (kv-paged . 16)))
+             ;; Non-divisible alpha=33 tests exact rounding remainder distribution without drift!
+             (bl33 (blend-lane-weights-convex lw-a lw-b 33))
+             (bl0  (blend-lane-weights-convex lw-a lw-b 0))
+             (bl100 (blend-lane-weights-convex lw-a lw-b 100)))
+        (check bl0 => lw-a)
+        (check bl100 => lw-b)
+        ;; Exact sum conservation (= 100) AND strict per-lane convex hull [min, max]!
+        (check (apply + (map cdr bl33)) => 100)
+        (check (andmap (lambda (e)
+                         (let* ((k  (car e))
+                                (v  (cdr e))
+                                (ca (cdr (assq k lw-a)))
+                                (cb (cdr (assq k lw-b))))
+                           (and (>= v (min ca cb)) (<= v (max ca cb)))))
+                       bl33)
+               => #t)))
+
+    (test-case "10. Online Markov Regime Transition Prediction, Proactive Pre-Staging & JSON Persistence (Lean 4 Thm 6)"
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (tri   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ tri rules) :list))
+             ;; min-obs=3, min-conf=75%, prestage-alpha=30%
+             (rm    (make-regime-champion-memory rules 'regime-markov-test 64 8 30 3 75))
+             (lw-a  '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15) (lookahead-ring . 10) (kv-paged . 45)))
+             (lw-b  '((amx-pretrans . 45) (spec-tree . 15) (cow-prefix . 15) (lookahead-ring . 10) (kv-paged . 15)))
+             (s-a   (.mix (.o name: 'reg-a-champ lane-weights: lw-a
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 130 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-b   (.mix (.o name: 'reg-b-champ lane-weights: lw-b
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 135 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (win   (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t))
+             (jpath (string-append "/tmp/kont-p45-markov-" (number->string (current-time-seconds)) "-"
+                                   (number->string (random-integer 100000)) ".regimes.json")))
+        (dynamic-wind
+          void
+          (lambda ()
+            (check (.call rm .record-confirmed! s-a (%regime-metrics 'regime-a) 130 min-r 2) => #t)
+            (check (.call rm .record-confirmed! s-b (%regime-metrics 'regime-b) 135 min-r 2) => #t)
+            ;; Below min-obs (only 2 transitions A->B): predictor MUST fail closed (#f) & NOT pre-stage!
+            (.call rm .record-transition! "kv-dram-pressure-boost" "amx-prefill-clamp-boost")
+            (.call rm .record-transition! "kv-dram-pressure-boost" "amx-prefill-clamp-boost")
+            (let-values (((p0 _c0 t0) (.call rm .predict-next-regime "kv-dram-pressure-boost")))
+              (check p0 => #f)
+              (check t0 => 2))
+            ;; 3rd A->B transition crosses min-obs=3 with 100% confidence (>= 75%)!
+            (.call rm .record-transition! "kv-dram-pressure-boost" "amx-prefill-clamp-boost")
+            (let-values (((p1 c1 t1) (.call rm .predict-next-regime "kv-dram-pressure-boost")))
+              (check p1 => "amx-prefill-clamp-boost")
+              (check c1 => 100)
+              (check t1 => 3))
+            ;; When active incumbent ALREADY IS Regime A champion, `.propose` proactively emits
+            ;; `predictive-regime-prestage` with exact 30% convex blend toward Regime B (`amx: 15->24, kv: 45->36`)!
+            (let ((emitted '()))
+              (.call rm .propose s-a win min-r 1 (%regime-metrics 'regime-a)
+                     (lambda (nm lw . _) (set! emitted (cons (cons nm lw) emitted))))
+              (check (length emitted) => 1)
+              (check (caar emitted) => 'predictive-regime-prestage)
+              (check (apply + (map cdr (cdar emitted))) => 100)
+              (check (cdr (assq 'amx-pretrans (cdar emitted))) => 24)
+              (check (cdr (assq 'kv-paged (cdar emitted))) => 36)
+              (let* ((sn   (.call rm .snapshot))
+                     (prom (render-overclock-prometheus-text
+                             (hash ("self_evolution" (hash ("regime_memory" sn)))))))
+                (check (hash-get sn "proactive_prestages_total") => 1)
+                (check (%substr? prom "kontinuum_self_evolution_regime_proactive_prestages_total 1") => #t)))
+            ;; Markov transition atlas survives atomic JSON v3 save/reload across restarts!
+            (check (.call rm .save-json! jpath) => #t)
+            (let ((rm2 (make-regime-champion-memory rules 'regime-markov-restored 64 8 30 3 75)))
+              (.call rm2 .load-json! jpath min-r 1)
+              (let-values (((p2 c2 t2) (.call rm2 .predict-next-regime "kv-dram-pressure-boost")))
+                (check p2 => "amx-prefill-clamp-boost")
+                (check c2 => 100)
+                (check t2 => 3))))
+          (lambda ()
             (with-catch void (lambda () (when (file-exists? jpath) (delete-file jpath))))))))))
