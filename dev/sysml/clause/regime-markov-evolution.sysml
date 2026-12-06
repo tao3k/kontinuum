@@ -178,6 +178,50 @@ package RegimeMarkovEvolution {
         singlePeerCum < minObs and twoPeerCombined >= minObs
     }
 
+    // LFU-LRU hybrid eviction strictly prefers weaker total or staler touch stamp (Phase 50 Thm 4).
+    calc def LfuLruEvictionOrderSafe {
+        in totA : Integer;
+        in ageA : Integer;
+        in totB : Integer;
+        in ageB : Integer;
+        in evictAFirst : Boolean;
+        return : Boolean;
+        if totA < totB ? evictAFirst
+        else if (totA == totB and ageA < ageB) ? evictAFirst
+        else if (totA > totB or (totA == totB and ageA > ageB)) ? (not evictAFirst)
+        else true
+    }
+
+    // Full-subsystem strict O(1) memory closure across tx1, tx2, and champs (Phase 50 Thm 5).
+    calc def FullMemorySubsystemO1Safe {
+        in tx1Rows : Integer;
+        in maxTx1 : Integer;
+        in tx2Rows : Integer;
+        in maxTx2 : Integer;
+        in champs : Integer;
+        in maxChamps : Integer;
+        in rowCap : Integer;
+        in totalFootprint : Integer;
+        return : Boolean;
+        tx1Rows <= maxTx1 and tx2Rows <= maxTx2 and champs <= maxChamps and
+        totalFootprint <= ((maxTx1 + maxTx2) * rowCap + maxChamps)
+    }
+
+    // Local-authority conflict shield blocks contradicting remote hints when settled (>= 80% & >= authMinObs)
+    // while never blocking cold nodes or agreeing peers (Phase 50 Thm 6).
+    calc def LocalAuthorityConflictShieldSafe {
+        in localBest : Integer;
+        in localTot : Integer;
+        in authMinObs : Integer;
+        in agrees : Boolean;
+        in blocked : Boolean;
+        return : Boolean;
+        if (localTot >= authMinObs and (localBest * 100) >= (80 * localTot) and (not agrees)) ?
+            blocked
+        else
+            (not blocked)
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -231,6 +275,18 @@ package RegimeMarkovEvolution {
         // 47. Federated 2nd-order conditional hint anti-Sybil & 2-peer liveness (ContextualMarkov Thm 3)
         FederatedOrder2HintSafe(1, 2, 3, 1, 2, 3, 4) and
         FederatedOrder2HintSafe(2, 2, 3, 0, 2, 3, 4) and
-        FederatedOrder2HintSafe(1, 2, 2, 0, 2, 3, 4)
+        FederatedOrder2HintSafe(1, 2, 2, 0, 2, 3, 4) and
+        // 48. LFU-LRU hybrid eviction eliminates lexicographic newcomer thrashing (ContextualMarkov Thm 4)
+        LfuLruEvictionOrderSafe(1, 10, 4, 1, true) and
+        LfuLruEvictionOrderSafe(1, 2, 1, 5, true) and
+        LfuLruEvictionOrderSafe(4, 1, 1, 10, false) and
+        // 49. Full-subsystem strict O(1) memory closure across tx1, tx2 & champs (ContextualMarkov Thm 5)
+        FullMemorySubsystemO1Safe(64, 64, 64, 64, 64, 64, 32, 4160) and
+        FullMemorySubsystemO1Safe(2, 2, 2, 2, 2, 2, 32, 130) and
+        // 50. Local-authority heterogeneous conflict shield blocks contradicting peers & admits cold/agreeing (Thm 6)
+        LocalAuthorityConflictShieldSafe(6, 6, 6, false, true) and
+        LocalAuthorityConflictShieldSafe(6, 6, 6, true, false) and
+        LocalAuthorityConflictShieldSafe(2, 2, 6, false, false) and
+        LocalAuthorityConflictShieldSafe(4, 6, 6, false, false)
     }
 }

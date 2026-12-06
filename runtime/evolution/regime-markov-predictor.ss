@@ -34,6 +34,9 @@
         markov-export-json
         markov-restore-json!
         markov-sybil-blocks
+        markov-conflict-blocks
+        markov-tx1-row-count
+        markov-tx1-evictions
         markov-tx2-row-count
         markov-tx2-evictions)
 
@@ -155,25 +158,42 @@
 
 ;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
 (defstruct regime-markov-table
-  (tx1 tx2 peer-quota row-cap fed-peer-cap max-tx2-rows
-   sybil-blocks-b tx2-evictions-b o2-cursors)
+  (tx1 tx2 tx1-touch tx2-touch peer-quota row-cap fed-peer-cap max-tx1-rows max-tx2-rows
+   local-auth-min-obs touch-seq-b sybil-blocks-b conflict-blocks-b
+   tx1-evictions-b tx2-evictions-b o2-cursors)
   transparent: #t)
 
 (def (new-regime-markov-table (row-cap : :integer := 32)
                               (fed-peer-cap : :integer := 2)
-                              (max-tx2-rows : :integer := 64))
+                              (max-tx2-rows : :integer := 64)
+                              (max-tx1-rows : :integer := 64)
+                              (local-auth-min-obs : :integer := 6))
   (let ((rc (if (>= row-cap 4) row-cap 4))
         (pc (if (>= fed-peer-cap 1) fed-peer-cap 1))
-        (mc (if (>= max-tx2-rows 2) max-tx2-rows 2)))
+        (m2 (if (>= max-tx2-rows 2) max-tx2-rows 2))
+        (m1 (if (>= max-tx1-rows 2) max-tx1-rows 2))
+        (ao (if (>= local-auth-min-obs 2) local-auth-min-obs 6)))
     (make-regime-markov-table (make-hash-table)
+                              (make-hash-table)
+                              (make-hash-table)
                               (make-hash-table)
                               (make-hash-table)
                               rc
                               pc
-                              mc
+                              m1
+                              m2
+                              ao
+                              (box 0)
+                              (box 0)
+                              (box 0)
                               (box 0)
                               (box 0)
                               (make-hash-table))))
+
+(def (%next-touch! (mt : regime-markov-table)) => :integer
+  (let ((n (+ 1 (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer))))
+    (set-box! (regime-markov-table-touch-seq-b mt) n)
+    n))
 
 (def (%tx2-key (prev-r : :string) (cur-r : :string)) => :string
   (string-append prev-r "->" cur-r))
@@ -188,28 +208,44 @@
               (lp (cdr ks) (+ acc (if (integer? v) v 0))))))
         :integer)))
 
-;; Deterministic weakest-row eviction guaranteeing `|tx2| <= max-tx2-rows` and
-;; total memory mass `<= max-tx2-rows * row-cap` (`ContextualMarkovFederatedBounds.lean` Thm 2).
+;; Deterministic LFU-LRU hybrid eviction (`ContextualMarkovFederatedBounds.lean` Thms 4–5):
+;; Evicts strictly by `(row-total, last-touch-seq, key)`: preserves heavy backbones (LFU),
+;; evicts stale rows ahead of freshly arrived newcomers (LRU, eliminating lexicographic bias),
+;; and guarantees `|tbl| <= mcap` & total mass `<= mcap * row-cap`!
+(def (%ensure-table-capacity! (mt : regime-markov-table) tbl touch-tbl (key : :string)
+                              (mcap : :integer) evict-b (clean-o2? : :boolean))
+  (when (and (not (hash-key? tbl key)) (>= (hash-length tbl) mcap))
+    (let ((victim #f) (vtot 0) (vts 0)
+          (pq (regime-markov-table-peer-quota mt)))
+      (for-each
+        (lambda (k)
+          (let* ((t  (%row-total (hash-get tbl k)))
+                 (ts (let ((v (hash-get touch-tbl k))) (if (integer? v) v 0))))
+            (when (or (not victim)
+                      (< t vtot)
+                      (and (= t vtot) (< ts vts))
+                      (and (= t vtot) (= ts vts) (string<? k victim)))
+              (set! victim k)
+              (set! vtot t)
+              (set! vts ts))))
+        (hash-keys tbl))
+      (when victim
+        (hash-remove! tbl victim)
+        (hash-remove! touch-tbl victim)
+        (hash-remove! pq victim)
+        (when clean-o2?
+          (hash-remove! (regime-markov-table-o2-cursors mt) victim))
+        (set-box! evict-b (+ 1 (:- (unbox evict-b) :integer)))))))
+
+(def (%ensure-tx1-capacity! (mt : regime-markov-table) (key : :string))
+  (%ensure-table-capacity! mt (regime-markov-table-tx1 mt) (regime-markov-table-tx1-touch mt)
+                           key (:- (regime-markov-table-max-tx1-rows mt) :integer)
+                           (regime-markov-table-tx1-evictions-b mt) #t))
+
 (def (%ensure-tx2-capacity! (mt : regime-markov-table) (key : :string))
-  (let ((tx2  (regime-markov-table-tx2 mt))
-        (pq   (regime-markov-table-peer-quota mt))
-        (mcap (:- (regime-markov-table-max-tx2-rows mt) :integer)))
-    (when (and (not (hash-key? tx2 key)) (>= (hash-length tx2) mcap))
-      (let ((victim #f) (vtot 0))
-        (for-each
-          (lambda (k)
-            (let ((t (%row-total (hash-get tx2 k))))
-              (when (or (not victim)
-                        (< t vtot)
-                        (and (= t vtot) (string<? k victim)))
-                (set! victim k)
-                (set! vtot t))))
-          (hash-keys tx2))
-        (when victim
-          (hash-remove! tx2 victim)
-          (hash-remove! pq victim)
-          (set-box! (regime-markov-table-tx2-evictions-b mt)
-                    (+ 1 (:- (unbox (regime-markov-table-tx2-evictions-b mt)) :integer))))))))
+  (%ensure-table-capacity! mt (regime-markov-table-tx2 mt) (regime-markov-table-tx2-touch mt)
+                           key (:- (regime-markov-table-max-tx2-rows mt) :integer)
+                           (regime-markov-table-tx2-evictions-b mt) #f))
 
 (def (%halve-hash-values! h)
   (when (hash-table? h)
@@ -222,23 +258,21 @@
             (hash-remove! h k))))
       (hash-keys h))))
 
-(def (%record-row! tbl (row-key : :string) (to-r : :string) (cap : :integer) on-halve!)
+(def (%record-row! (mt : regime-markov-table) tbl touch-tbl (row-key : :string)
+                   (to-r : :string) (cap : :integer) on-halve!)
   (let* ((row (or (hash-get tbl row-key)
                   (let ((h (make-hash-table)))
                     (hash-put! tbl row-key h)
                     h)))
-         (tot (let lp ((ks (hash-keys row)) (acc 0))
-                (if (null? ks)
-                  acc
-                  (let ((v (hash-get row (car ks))))
-                    (lp (cdr ks) (+ acc (if (integer? v) v 0))))))))
+         (tot (%row-total row)))
     ;; Bounded exponential-halving scaling when row reaches `cap` (Thm 7):
     ;; preserves dominance order while adapting in O(log cap) to day/night drift!
     (when (>= tot cap)
       (%halve-hash-values! row)
       (when (procedure? on-halve!) (on-halve!)))
     (let ((old (or (hash-get row to-r) 0)))
-      (hash-put! row to-r (+ old 1)))))
+      (hash-put! row to-r (+ old 1)))
+    (hash-put! touch-tbl row-key (%next-touch! mt))))
 
 (def (%predict-row tbl (row-key : :string) (min-obs : :integer) (min-conf : :integer))
   (let ((row (hash-get tbl row-key)))
@@ -262,8 +296,8 @@
               (values best-r conf tot)
               (values #f conf tot))))))))
 
-;; Record a verified local transition into both 1st-order `prev1 -> cur` and
-;; (when `prev2` is distinct & non-empty) 2nd-order `(prev2, prev1) -> cur`.
+;; Record a verified local transition into both bounded 1st-order `prev1 -> cur` and
+;; (when `prev2` is distinct & non-empty) bounded 2nd-order `(prev2, prev1) -> cur`.
 (def (markov-record-local! (mt : regime-markov-table)
                            (prev2-r : :string)
                            (prev1-r : :string)
@@ -271,50 +305,70 @@
   (let ((cap (:- (regime-markov-table-row-cap mt) :integer))
         (tx1 (regime-markov-table-tx1 mt))
         (tx2 (regime-markov-table-tx2 mt))
+        (t1t (regime-markov-table-tx1-touch mt))
+        (t2t (regime-markov-table-tx2-touch mt))
         (pq  (regime-markov-table-peer-quota mt)))
     (when (and (string? prev1-r) (string? cur-r)
                (> (string-length prev1-r) 0)
                (> (string-length cur-r) 0)
                (not (string=? prev1-r cur-r)))
-      (%record-row! tx1 prev1-r cur-r cap
+      (%ensure-tx1-capacity! mt prev1-r)
+      (%record-row! mt tx1 t1t prev1-r cur-r cap
                     (lambda () (%halve-hash-values! (hash-get pq prev1-r))))
       (when (and (string? prev2-r)
                  (> (string-length prev2-r) 0)
                  (not (string=? prev2-r prev1-r)))
         (let ((k2 (%tx2-key prev2-r prev1-r)))
           (%ensure-tx2-capacity! mt k2)
-          (%record-row! tx2 k2 cur-r cap
+          (%record-row! mt tx2 t2t k2 cur-r cap
                         (lambda () (%halve-hash-values! (hash-get pq k2)))))))))
+
+;; Local-Authority Heterogeneous Conflict Shield (`ContextualMarkovFederatedBounds.lean` Thm 6):
+;; Blocks remote hints contradicting settled local authority (`tot >= auth-min-obs` & `conf >= 80%`),
+;; while NEVER blocking cold nodes or agreeing peers!
+(def (%local-authority-conflicts? (mt : regime-markov-table) tbl (row-key : :string) (to-r : :string))
+  => :boolean
+  (let ((ao (:- (regime-markov-table-local-auth-min-obs mt) :integer)))
+    (let-values (((best _conf _tot) (%predict-row tbl row-key ao 80)))
+      (and (string? best) (not (string=? best to-r))))))
 
 (def (%seed-table-with-quota! (mt : regime-markov-table) tbl (row-key : :string)
                               (to-r : :string) (weight : :integer) (origin-id : :string)
                               (is-tx2? : :boolean))
-  (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
-         (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
-         (pq    (regime-markov-table-peer-quota mt))
-         (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
-                  origin-id
-                  "anonymous"))
-         (prow  (or (hash-get pq row-key)
-                    (let ((h (make-hash-table)))
-                      (hash-put! pq row-key h)
-                      h)))
-         (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
-         (avail (- pcap used)))
-    (if (<= avail 0)
-      (begin
-        (set-box! (regime-markov-table-sybil-blocks-b mt)
-                  (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
-        #f)
-      (let ((grant (min avail (max 1 (min 2 weight)))))
-        (when is-tx2? (%ensure-tx2-capacity! mt row-key))
-        (hash-put! prow oid (+ used grant))
-        (let lp ((i 0))
-          (when (< i grant)
-            (%record-row! tbl row-key to-r cap
-                          (lambda () (%halve-hash-values! (hash-get pq row-key))))
-            (lp (+ i 1))))
-        grant))))
+  (if (%local-authority-conflicts? mt tbl row-key to-r)
+    (begin
+      (set-box! (regime-markov-table-conflict-blocks-b mt)
+                (+ 1 (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer)))
+      #f)
+    (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
+           (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
+           (pq    (regime-markov-table-peer-quota mt))
+           (ttbl  (if is-tx2? (regime-markov-table-tx2-touch mt) (regime-markov-table-tx1-touch mt)))
+           (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
+                    origin-id
+                    "anonymous"))
+           (prow  (or (hash-get pq row-key)
+                      (let ((h (make-hash-table)))
+                        (hash-put! pq row-key h)
+                        h)))
+           (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
+           (avail (- pcap used)))
+      (if (<= avail 0)
+        (begin
+          (set-box! (regime-markov-table-sybil-blocks-b mt)
+                    (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
+          #f)
+        (let ((grant (min avail (max 1 (min 2 weight)))))
+          (if is-tx2?
+            (%ensure-tx2-capacity! mt row-key)
+            (%ensure-tx1-capacity! mt row-key))
+          (hash-put! prow oid (+ used grant))
+          (let lp ((i 0))
+            (when (< i grant)
+              (%record-row! mt tbl ttbl row-key to-r cap
+                            (lambda () (%halve-hash-values! (hash-get pq row-key))))
+              (lp (+ i 1))))
+          grant)))))
 
 ;; Anti-Sybil bounded federated 1st-order transition seeding (`RegimeMemoryAgingAndAntiFlap.lean` Thms 11, 13–14).
 (def (markov-seed-federated! (mt : regime-markov-table)
@@ -430,56 +484,54 @@
   (values (%copy-nested-hash (regime-markov-table-tx1 mt))
           (%copy-nested-hash (regime-markov-table-tx2 mt))))
 
-(def (%restore-nested-hash! dst src reject-self?)
+(def (%restore-bounded-table! (mt : regime-markov-table) dst touch-tbl src
+                              (is-tx2? : :boolean))
   (when (hash-table? src)
-    (for-each
-      (lambda (fr)
-        (let ((row (hash-get src fr)))
-          (when (and (string? fr) (> (string-length fr) 0) (hash-table? row))
-            (let ((drow (or (hash-get dst fr)
-                            (let ((nh (make-hash-table)))
-                              (hash-put! dst fr nh)
-                              nh))))
-              (for-each
-                (lambda (tr)
-                  (let ((c (hash-get row tr)))
-                    (when (and (string? tr) (> (string-length tr) 0)
-                               (or (not reject-self?) (not (string=? fr tr)))
-                               (integer? c) (> c 0))
-                      (hash-put! drow tr (max c (or (hash-get drow tr) 0))))))
-                (hash-keys row))))))
-      (hash-keys src))))
-
-(def (markov-restore-json! (mt : regime-markov-table) tmap1 tmap2)
-  (%restore-nested-hash! (regime-markov-table-tx1 mt) tmap1 #t)
-  (when (hash-table? tmap2)
-    (let ((tx2 (regime-markov-table-tx2 mt))
-          (cap (:- (regime-markov-table-row-cap mt) :integer)))
+    (let ((cap (:- (regime-markov-table-row-cap mt) :integer)))
       (for-each
-        (lambda (k2)
-          (let ((row (hash-get tmap2 k2)))
-            (when (and (string? k2) (> (string-length k2) 0)
-                       (%string-index-of k2 "->") (hash-table? row))
-              (%ensure-tx2-capacity! mt k2)
-              (let ((drow (or (hash-get tx2 k2)
+        (lambda (k)
+          (let ((row (hash-get src k)))
+            (when (and (string? k) (> (string-length k) 0)
+                       (or (not is-tx2?) (%string-index-of k "->"))
+                       (hash-table? row))
+              (if is-tx2?
+                (%ensure-tx2-capacity! mt k)
+                (%ensure-tx1-capacity! mt k))
+              (let ((drow (or (hash-get dst k)
                               (let ((nh (make-hash-table)))
-                                (hash-put! tx2 k2 nh)
+                                (hash-put! dst k nh)
                                 nh))))
                 (for-each
                   (lambda (tr)
                     (let ((c (hash-get row tr)))
-                      (when (and (string? tr) (> (string-length tr) 0) (integer? c) (> c 0))
+                      (when (and (string? tr) (> (string-length tr) 0)
+                                 (or is-tx2? (not (string=? k tr)))
+                                 (integer? c) (> c 0))
                         (hash-put! drow tr (max c (or (hash-get drow tr) 0))))))
                   (hash-keys row))
                 (let lp ()
                   (when (> (%row-total drow) cap)
                     (%halve-hash-values! drow)
-                    (lp)))))))
-        (hash-keys tmap2))))
+                    (lp)))
+                (hash-put! touch-tbl k (%next-touch! mt))))))
+        (hash-keys src)))))
+
+(def (markov-restore-json! (mt : regime-markov-table) tmap1 tmap2)
+  (%restore-bounded-table! mt (regime-markov-table-tx1 mt) (regime-markov-table-tx1-touch mt) tmap1 #f)
+  (%restore-bounded-table! mt (regime-markov-table-tx2 mt) (regime-markov-table-tx2-touch mt) tmap2 #t)
   (void))
 
 (def (markov-sybil-blocks (mt : regime-markov-table)) => :integer
   (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer))
+
+(def (markov-conflict-blocks (mt : regime-markov-table)) => :integer
+  (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer))
+
+(def (markov-tx1-row-count (mt : regime-markov-table)) => :integer
+  (:- (hash-length (regime-markov-table-tx1 mt)) :integer))
+
+(def (markov-tx1-evictions (mt : regime-markov-table)) => :integer
+  (:- (unbox (regime-markov-table-tx1-evictions-b mt)) :integer))
 
 (def (markov-tx2-row-count (mt : regime-markov-table)) => :integer
   (:- (hash-length (regime-markov-table-tx2 mt)) :integer))

@@ -124,10 +124,18 @@
                                  (number->string (%hnum regm "markov_order2_hits_total")))
                   (string-append "kontinuum_self_evolution_regime_fed_tx_sybil_blocks_total "
                                  (number->string (%hnum regm "fed_tx_sybil_blocks_total")))
+                  (string-append "kontinuum_self_evolution_regime_fed_conflict_blocks_total "
+                                 (number->string (%hnum regm "fed_conflict_blocks_total")))
+                  (string-append "kontinuum_self_evolution_regime_tx1_rows_count "
+                                 (number->string (%hnum regm "tx1_rows_count")))
+                  (string-append "kontinuum_self_evolution_regime_tx1_evictions_total "
+                                 (number->string (%hnum regm "tx1_evictions_total")))
                   (string-append "kontinuum_self_evolution_regime_tx2_rows_count "
                                  (number->string (%hnum regm "tx2_rows_count")))
                   (string-append "kontinuum_self_evolution_regime_tx2_evictions_total "
                                  (number->string (%hnum regm "tx2_evictions_total")))
+                  (string-append "kontinuum_self_evolution_regime_champion_evictions_total "
+                                 (number->string (%hnum regm "champion_evictions_total")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "

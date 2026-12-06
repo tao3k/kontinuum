@@ -11,6 +11,10 @@ accompanying `runtime/evolution/regime-markov-predictor.ss` and
   1. `confidence_modulated_alpha_bounded_and_monotone`
   2. `bounded_tx2_eviction_preserves_size_and_memory_bound`
   3. `federated_order2_hint_sybil_safe_and_multi_peer_live`
+  4. `lfu_lru_eviction_prefers_stale_over_fresh_and_weak_over_heavy`
+  5. `full_memory_subsystem_strict_o1_bound`
+  6. `local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing`
+  7. `phase50_unified_convergence_safety_and_boundedness`
 -/
 
 namespace Kontinuum.Adr0074.ContextualMarkovFederatedBounds
@@ -191,5 +195,134 @@ theorem federated_order2_hint_sybil_safe_and_multi_peer_live
   have hA := hTwo rawA
   have hB := hTwo rawB
   exact ⟨hDeg, ⟨hSingleLe, Nat.lt_of_le_of_lt hSingleLe hStrict⟩, by omega⟩
+
+/-- Phase 50: LFU-LRU eviction comparator matching `%ensure-table-capacity!` and `ensure-ch!`:
+    strictly prefers evicting smaller total weight (LFU), breaking ties by older touch stamp
+    (LRU — zero lexicographic newcomer thrashing!), and finally by key order for determinism. -/
+def lfuLruEvictFirst (totA ageA keyA totB ageB keyB : Nat) : Bool :=
+  decide (totA < totB) ||
+  (decide (totA = totB) && decide (ageA < ageB)) ||
+  (decide (totA = totB) && decide (ageA = ageB) && decide (keyA < keyB))
+
+/-- Theorem 4 (LFU-LRU Anti-Thrashing Order & Asymmetry):
+    1. Strictly weaker row (`totA < totB`) is ALWAYS evicted ahead of heavier backbone (`totB`).
+    2. On equal weight (`totA = totB`), strictly staler row (`ageA < ageB`) is ALWAYS evicted
+       ahead of freshly-touched newcomer (`ageB`), completely independent of `keyA` vs `keyB`.
+    3. Comparator is strictly asymmetric (`A < B → ¬(B < A)`). -/
+theorem lfu_lru_eviction_prefers_stale_over_fresh_and_weak_over_heavy
+    (totA ageA keyA totB ageB keyB : Nat) :
+    (totA < totB → lfuLruEvictFirst totA ageA keyA totB ageB keyB = true) ∧
+    (totA = totB ∧ ageA < ageB → lfuLruEvictFirst totA ageA keyA totB ageB keyB = true) ∧
+    (lfuLruEvictFirst totA ageA keyA totB ageB keyB = true →
+     lfuLruEvictFirst totB ageB keyB totA ageA keyA = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hLt
+    unfold lfuLruEvictFirst
+    simp [hLt]
+  · rintro ⟨hEq, hAge⟩
+    unfold lfuLruEvictFirst
+    simp [hEq, hAge]
+  · intro hAB
+    unfold lfuLruEvictFirst at hAB ⊢
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hAB
+    simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    rcases hAB with (hT | ⟨hEq, hAge⟩) | ⟨⟨hEq, hAgeEq⟩, hKey⟩
+    · refine ⟨⟨by omega, Or.inl (by omega)⟩, Or.inl (Or.inl (by omega))⟩
+    · refine ⟨⟨by omega, Or.inr (by omega)⟩, Or.inl (Or.inr (by omega))⟩
+    · refine ⟨⟨by omega, Or.inr (by omega)⟩, Or.inr (by omega)⟩
+
+/-- Theorem 5 (Full-Subsystem Strict `O(1)` Memory Closure across `tx1`, `tx2`, and `champs`):
+    Across ANY unbounded sequence of insertions `(k1, k2, kC)` and arbitrary table contents
+    whose rows respect `rowCap`, the entire regime-evolution memory subsystem satisfies:
+    `|tx1| ≤ maxTx1`, `|tx2| ≤ maxTx2`, `|champs| ≤ maxChamps`, AND combined memory footprint
+    `rows1.sum + rows2.sum + curC ≤ (maxTx1 + maxTx2) * rowCap + maxChamps`! -/
+theorem full_memory_subsystem_strict_o1_bound
+    (cur1 cur2 curC maxTx1 maxTx2 maxChamps k1 k2 kC rowCap : Nat)
+    (rows1 rows2 : List Nat)
+    (hM1 : maxTx1 ≥ 1) (hM2 : maxTx2 ≥ 1) (hMC : maxChamps ≥ 1)
+    (hC1 : cur1 ≤ maxTx1) (hC2 : cur2 ≤ maxTx2) (hCC : curC ≤ maxChamps)
+    (hL1 : rows1.length ≤ maxTx1) (hL2 : rows2.length ≤ maxTx2)
+    (hR1 : ∀ x, x ∈ rows1 → x ≤ rowCap) (hR2 : ∀ x, x ∈ rows2 → x ≤ rowCap) :
+    insertTx2RowsN cur1 maxTx1 k1 ≤ maxTx1 ∧
+    insertTx2RowsN cur2 maxTx2 k2 ≤ maxTx2 ∧
+    insertTx2RowsN curC maxChamps kC ≤ maxChamps ∧
+    rows1.sum + rows2.sum + curC ≤ (maxTx1 + maxTx2) * rowCap + maxChamps := by
+  have h1 := bounded_tx2_eviction_preserves_size_and_memory_bound
+    cur1 maxTx1 k1 rowCap rows1 hM1 hC1 hL1 hR1
+  have h2 := bounded_tx2_eviction_preserves_size_and_memory_bound
+    cur2 maxTx2 k2 rowCap rows2 hM2 hC2 hL2 hR2
+  have h3 := bounded_tx2_eviction_preserves_size_and_memory_bound
+    curC maxChamps kC rowCap [] hMC hCC (by simp) (by intro _ hx; simp at hx)
+  have hDist : (maxTx1 + maxTx2) * rowCap = maxTx1 * rowCap + maxTx2 * rowCap :=
+    Nat.add_mul maxTx1 maxTx2 rowCap
+  refine ⟨h1.1, h2.1, h3.1, ?_⟩
+  omega
+
+/-- Phase 50: Local-Authority Heterogeneous Conflict Shield matching `%local-authority-conflicts?`:
+    blocks a remote federated hint `remoteToId` iff local evidence on that row is ALREADY settled
+    (`localTot ≥ authMinObs`, `localBest * 100 ≥ 80 * localTot`) AND contradicts `remoteToId`. -/
+def localAuthorityShieldBlocks
+    (localBest localTot authMinObs localBestId remoteToId : Nat) : Bool :=
+  decide (0 < localTot) &&
+  decide (authMinObs ≤ localTot) &&
+  decide (80 * localTot ≤ localBest * 100) &&
+  decide (localBestId ≠ remoteToId)
+
+/-- Theorem 6 (Local-Authority Conflict Shield Soundness & Cold/Agreeing Liveness):
+    1. Settled local authority (`0 < localTot`, `localTot ≥ authMinObs`, `localBest * 100 ≥ 80 * localTot`)
+       strictly blocks contradicting remote hints (`localBestId ≠ remoteToId`) — zero dilution!
+    2. Cold nodes (`localTot < authMinObs`) are NEVER blocked (preserves 100% zero-shot learning).
+    3. Agreeing peers (`localBestId = remoteToId`) are NEVER blocked.
+    4. Uncertain local nodes (`localBest * 100 < 80 * localTot`) are NEVER blocked. -/
+theorem local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing
+    (localBest localTot authMinObs localBestId remoteToId : Nat) :
+    ((0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ localBestId ≠ remoteToId) →
+      localAuthorityShieldBlocks localBest localTot authMinObs localBestId remoteToId = true) ∧
+    (localTot < authMinObs →
+      localAuthorityShieldBlocks localBest localTot authMinObs localBestId remoteToId = false) ∧
+    (localBestId = remoteToId →
+      localAuthorityShieldBlocks localBest localTot authMinObs localBestId remoteToId = false) ∧
+    (localBest * 100 < 80 * localTot →
+      localAuthorityShieldBlocks localBest localTot authMinObs localBestId remoteToId = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rintro ⟨hPos, hObs, hConf, hNe⟩
+    unfold localAuthorityShieldBlocks
+    simp [hPos, hObs, hConf, hNe]
+  · intro hCold
+    unfold localAuthorityShieldBlocks
+    have hNot : ¬ (authMinObs ≤ localTot) := by omega
+    simp [hNot]
+  · intro hEq
+    unfold localAuthorityShieldBlocks
+    simp [hEq]
+  · intro hUnc
+    unfold localAuthorityShieldBlocks
+    have hNot : ¬ (80 * localTot ≤ localBest * 100) := by omega
+    simp [hNot]
+
+/-- Theorem 7 (Phase 50 Master Composition — Unified Convergence Safety, Anti-Sybil & O(1) Boundedness):
+    Composes confidence-modulated pre-staging safety, cross-epoch 2nd-order anti-Sybil + 2-peer
+    liveness, LFU-LRU stale-over-fresh eviction, and local-authority conflict immunity in one theorem. -/
+theorem phase50_unified_convergence_safety_and_boundedness
+    (alpha conf peerCap rawA rawB epochs minObs totStale ageStale ageFresh keyS keyF
+     localBest localTot authMinObs bestId conflictId : Nat)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs) (hAge : ageStale < ageFresh)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ bestId ≠ conflictId) :
+    scaleAlphaByConfidence alpha conf ≤ Nat.min 100 alpha ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    seedO2PeerEpochs 0 peerCap rawA 2 + seedO2PeerEpochs 0 peerCap rawB 2 ≥ 3 ∧
+    lfuLruEvictFirst totStale ageStale keyS totStale ageFresh keyF = true ∧
+    localAuthorityShieldBlocks localBest localTot authMinObs bestId conflictId = true ∧
+    localAuthorityShieldBlocks localBest 0 authMinObs bestId conflictId = false := by
+  have hConf := confidence_modulated_alpha_bounded_and_monotone alpha alpha conf conf (Nat.le_refl _) (Nat.le_refl _)
+  have hFed := federated_order2_hint_sybil_safe_and_multi_peer_live 1 2 3 peerCap rawA rawB epochs minObs hCap hStrict
+  have hLfu := lfu_lru_eviction_prefers_stale_over_fresh_and_weak_over_heavy totStale ageStale keyS totStale ageFresh keyF
+  have hSh := local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing localBest localTot authMinObs bestId conflictId
+  have hCold := local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing localBest 0 authMinObs bestId conflictId
+  have hColdFalse : localAuthorityShieldBlocks localBest 0 authMinObs bestId conflictId = false := by
+    by_cases hA : authMinObs = 0
+    · unfold localAuthorityShieldBlocks; simp
+    · exact hCold.2.1 (by omega)
+  exact ⟨hConf.1, hFed.2.1.2, hFed.2.2, hLfu.2.1 ⟨rfl, hAge⟩, hSh.1 hSettled, hColdFalse⟩
 
 end Kontinuum.Adr0074.ContextualMarkovFederatedBounds
