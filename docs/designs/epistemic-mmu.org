@@ -1,0 +1,245 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU (Epistemic MMU) — Formally Rectified Epistemic MMU for Hybrid GDN+QSA/GQA Models (Qwen4-35B-A3B Primary)
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU (Epistemic MMU) — Formally Rectified Epistemic MMU :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0073][ADR-0073 Neuro-Symbolic Escape-Velocity]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:END:
+
+** 1. Scope, Target Architecture Alignment & Formal Rectification
+
+EMMU (Epistemic MMU) replaces the legacy 1D passive prefix-buffer model with
+a zero-GC neuro-symbolic Epistemic Memory Management Unit backed by
+[[file:../../csrc/include/kont_emmu.h::kont_emmu_read_slot_t][kont_emmu.h]],
+[[file:../../csrc/core/emmu.c::kont_emmu_pcore_read_slot][emmu.c]], and
+[[file:../../csrc/core/lineage_pool.c][lineage_pool.c]] targeting Kontinuum's primary
+hybrid base model [[file:../../profiles/inference/qwen4-moe.ss::Qwen4MoeModelProfile.][Qwen4-35B-A3B]]
+(=40L = 10 x (3 GDN + 1 QSA)=, =H=2048=, =16Q/2KV=, =ssm-slot-bytes=11.0 MiB=,
+=kv-block-bytes=128 KiB=, =4=-stream Hyper-Connections, =256= routed experts
+Top-8) while remaining portable across all =3:1= Gated DeltaNet + Attention
+backbones (including =OpenJev-4B= and cached =Ternary-Bonsai-2.5-27B=).
+Per [[file:../adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081]],
+=attn_kv= is strictly a 25% payload subtype alongside 75% =gdn_state= and
+Phase 4 =symbolic_fact=.
+
+Before writing C11/Metal runtime code, formal analysis identified and rectified
+five mathematical and hardware defects in the initial 6-pillar draft:
+
+1. *No Dense Per-Chunk GDN $M_C$ Matrices (96 MB / 22 MiB Blowup Eliminated)*:
+   Right-affine GDN composition $(M_C, \Delta S_C)$ is strictly exact only at
+   Layer 0 (cross-layer RMSNorm + SwiGLU FFN nonlinearities alter downstream
+   $\alpha_t, \beta_t, k_t, v_t$, and causal =conv1d (k=4)= couples chunk seams).
+   Rectified via *Scope-Header exact checkpoints* for siblings plus a
+   *per-head spectral contraction certificate* $\rho_{C,h} = \prod_{t=1}^L \alpha_t^{(h)}$
+   (=<= 8 KiB/chunk=, > 2,800x smaller on =Qwen4-35B-A3B= and > 12,000x smaller
+   on 27B).
+2. *Hybrid $O(K)$ Branching Stratification (No $2^K$ GDN State Explosion)*:
+   2-bit conditional masks collapse memory to $O(K)$ on the 25% QSA/GQA layers,
+   but 75% GDN layers hold non-maskable compressed states $S_t$. Rectified by
+   forking mutually exclusive branches strictly from a shared Scope state ($O(K)$
+   for both GDN and QSA/GQA), keeping conjunctive unresolved hypotheses in the
+   0-byte Ascent/Dusa lattice until collapse or tail read, and compacting
+   resolved choice bits across epochs.
+3. *No Mandatory 64 KB VMM Stitching (Apple Silicon Portability)*:
+   CUDA =cuMemMap= has a =2 MiB= physical granularity and Apple Silicon Metal
+   =MTLHeap= does not remap disjoint frames into contiguous GPU virtual memory;
+   a 4 B page-table lookup per 64-token tile is only =0.02%= bandwidth. Keep
+   portable aligned page tables.
+4. *Dual-Plane 64 B SoA Metadata (Zero False Sharing)*:
+   Splitting the 128 B hot slot into a P-core read-only =64 B= Plane A (2 slots
+   per 128 B M2 L2 line, M12 Seqlock-published) and an E-core mutable =64 B=
+   Plane B prevents background pricing/drift updates from invalidating P-core
+   reads, while moving exact =Super32= =K_min/K_max= boxes to a dedicated
+   columnar slab and holding only virtual capability IDs in SRFI-226
+   continuations.
+5. *ADR-0013 Single-Backbone Convergence & Authoritative =DRed=*:
+   Zero foreign second encoder (=Julia-1= remains pruned per
+   [[file:idwr-openjev-inline-router.org][IDWR =REQ-IDWR-5/6=]]); E-core
+   [[file:../../dev/proofs/lean/BiTemporalIncrementalLatticeAscent.lean::theorem dred_incremental_eq_batch_exact][exact DRed]]
+   is the soundness authority (preventing 3-node cyclic refcount zombies),
+   while P-core's 64-bit digest is strictly a fail-closed one-sided filter.
+
+** 2. Empirical Real-Weight Calibration Probe (Red-Team #4 Gate)
+
+To test Red-Team Attack #4 ("what if trained GDN heads are mostly slow-decay?"),
+we measured the zero-input baseline decay $\alpha_h = \exp(a_h \cdot \text{softplus}(b_{\Delta,h}))$
+and chunk contraction $\rho_{C,h} = \alpha_h^L$ across all *2,304 real trained
+GDN heads* (=48= GDN layers x =48= heads) in locally cached
+=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= (=general.architecture = qwen35=,
+=ssm.conv_kernel = 4=, =full_attention_interval = 4=):
+
+| Chunk Length $L$ | Self-Healing ($\rho \le 10^{-3}$) | Fast ($\rho \le 0.05$) | Slow ($\rho \ge 0.50$) | Median $\rho$ | Architectural Takeaway |
+|------------------+-----------------------------------+------------------------+------------------------+---------------+------------------------|
+| =64= tok         | =658/2304= (=28.6%=)              | =967/2304= (=42.0%=)   | =929/2304= (=40.3%=)   | =0.17520=     | Short blocks keep 40% slow heads; require Scope fork |
+| =128= tok        | =916/2304= (=39.8%=)              | =1206/2304= (=52.3%=)  | =772/2304= (=33.5%=)   | =0.03070=     | Over half of heads self-heal |
+| =256= tok        | =1153/2304= (=50.0%=)             | =1363/2304= (=59.2%=)  | =591/2304= (=25.7%=)   | =0.00094=     | Exactly 50% hit $\le 0.1\%$ error; ~26% slow |
+| =512= tok        | =1329/2304= (=57.7%=)             | =1517/2304= (=65.8%=)  | =423/2304= (=18.4%=)   | =0.00000=     | ~66% self-heal; deep =blk.60= reaches =89.6%= fast |
+
+Key empirical finding:
+- Slow heads ($\rho \ge 0.50$, $\alpha_h$ up to =0.99996=) concentrate in
+  shallow (=blk.0=, =18/48= fast at =L=256=) and mid-depth layers (=blk.32=,
+  =19/48= fast), whereas deep layers (=blk.60=) reach =43/48= (=89.6%=) fast.
+- Therefore, *blind all-head drop is falsified*, while *per-head sparse spectral
+  gating* ($\rho_{C,h}$ tracked online from exact prefill $\prod \alpha_t^{(h)}$)
+  eliminates dense $M_C$ storage and narrows slow-head tracking to =~18-26%= of
+  heads at =L=256..512=.
+- *Pending Qwen4 Gate*: Repeat this exact probe plus cross-layer KL / Top-1
+  accuracy delta once local =Qwen4-35B-A3B= weights are cached before enabling
+  cross-scope GDN approximate reuse by default.
+
+** 3. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Split-Merkle Spine/Dirty Envelopes & Scoped Exact Sibling Fork
+:PROPERTIES:
+:ID: kont-design-emmu-req-1
+:SYSML_REQ: REQ-EMMU-1
+:REQ_MODALITY: MUST
+:END:
+
+Every CST/AST graph node MUST separate =H_spine= (interface/contract addressing
+key) from =H_dirty= (subtree mutation digest) so leaf implementation edits
+preserve 100% ancestor spine hits with =O(depth)= dirty pruning, and sibling
+nodes under a shared Scope Header MUST fork from an exact Scope-Header GDN
+checkpoint with block-diagonal QSA/GQA isolation (zero cross-sibling attention
+leakage).
+
+**** Scenario: Leaf Body Edit Preserves Ancestor Spine & Off-Path Siblings
+- WHEN a function body inside a module is edited without changing its signature
+- THEN every ancestor retains identical =H_spine=, every off-path sibling
+  retains identical =H_dirty= (proven in [[file:../../dev/proofs/lean/EmmuTheory.lean::theorem split_merkle_ancestor_spine_invariant][EmmuTheory.lean]]),
+  and only the single dirty leaf path recomputes from the exact Scope-Header
+  GDN snapshot.
+
+*** Requirement: Dual-Plane 64 B Cache-Line Isolation & Virtual Capability Indirection
+:PROPERTIES:
+:ID: kont-design-emmu-req-2
+:SYSML_REQ: REQ-EMMU-2
+:REQ_MODALITY: MUST
+:END:
+
+Hot EMMU metadata MUST split into two cache-line-isolated =64 B= planes
+(=kont_emmu_read_slot_t= for P-core M12 Seqlock reads; =kont_emmu_ctrl_slot_t= for
+E-core pricing, drift, and phase sweeps) so background writes never invalidate
+P-core L2 lines. Suspended SRFI-226 continuations MUST carry only ABA-checked
+virtual capability IDs (zero raw GPU pointers), and exact =Super32=
+=K_min/K_max= bounds MUST live in a dedicated columnar slab.
+
+**** Scenario: E-Core Pricing Sweep Causes Zero P-Core L2 Cache-Line Invalidation
+- WHEN E-core updates =shadow_price= and =eps_drift_acc= in Plane B while P-core
+  scans Plane A at =56.81M/s=
+- THEN Plane A and Plane B occupy disjoint =128 B= cache lines (proven in
+  [[file:../../dev/proofs/lean/EmmuTheory.lean::theorem dual_plane_zero_false_sharing_disjoint_lines][dual_plane_zero_false_sharing_disjoint_lines]])
+  and 10,000 suspended continuations pin =0 B= of Tier-1 GPU slabs.
+
+*** Requirement: GDN Spectral Contraction Certificate, =conv1d= Seam & KL Gate
+:PROPERTIES:
+:ID: kont-design-emmu-req-3
+:SYSML_REQ: REQ-EMMU-3
+:REQ_MODALITY: MUST
+:END:
+
+Non-prefix GDN reuse MUST NOT allocate dense per-chunk $d \times d$ =M_C=
+matrices (=chunkOperatorBytes <= 8192=). Fast-head reuse MUST be certified by
+the closed-form contraction bound $\rho_{C,h} = \prod_{t=1}^L \alpha_t^{(h)}$
+(or exact =scopeHeaderFork=), MUST repair the causal =conv1d (k=4)= boundary
+seam, and MUST pass an empirical cross-layer KL gate (=<= 15= milli-nats)
+before kernel admission.
+
+**** Scenario: 96 MB Dense WY Matrix & Unchecked Slow-Head Reuse Rejected Fail-Closed
+- WHEN a configuration attempts to allocate a =96 MB= dense =M_C= buffer, skip
+  the =conv1d (k=4)= seam check, or reuse a slow head with =rho = 0.62 > 0.05=
+  without a Scope-Header exact fork
+- THEN admission fails closed in =GdnContractionAdmitted=.
+
+*** Requirement: Hybrid $O(K)$ Branching Stratification & Sound Two-Level =DRed= Coherence
+:PROPERTIES:
+:ID: kont-design-emmu-req-4
+:SYSML_REQ: REQ-EMMU-4
+:REQ_MODALITY: MUST
+:END:
+
+Multi-world exploration over hybrid 75% GDN + 25% QSA/GQA models MUST stratify
+$K$ mutually exclusive branches as $O(K)$ sibling forks from a shared Scope
+state (=exclusiveGdnStates <= K=, forbidding $2^K$ GDN state blowup), retire
+resolved choice bits via epoch compaction, and enforce two-level coherence
+where E-core =DRed= is exact and authoritative while P-core's 64-bit digest is
+strictly a fail-closed one-sided filter (zero false-positive stale hits).
+
+**** Scenario: 12-Branch Exploration Bounds GDN States to 12 & Rejects Cyclic Zombies
+- WHEN 12 mutually exclusive branches execute over a cyclic dependency graph
+- THEN GDN allocates at most =12= states (strictly $< 2^{12}$), E-core =DRed=
+  evicts unsupported 3-node cycles cleanly, and P-core =dred_inval_digest == 0=
+  mathematically certifies liveness (proven in
+  [[file:../../dev/proofs/lean/EmmuTheory.lean::theorem onesided_filter_zero_false_hit][onesided_filter_zero_false_hit]]).
+
+*** Requirement: Portable Zero-VMM Convergence & Verified-Only Symbolic Escape
+:PROPERTIES:
+:ID: kont-design-emmu-req-5
+:SYSML_REQ: REQ-EMMU-5
+:REQ_MODALITY: MUST
+:END:
+
+Per [[file:../adrs/adr-0013-inward-convergence-and-anti-fragmentation.org][ADR-0013]]
+and Apple Silicon portability, EMMU (Epistemic MMU) MUST NOT require non-portable 64 KB
+GPU VMM stitching (=vmmMandatory == false=) or foreign second encoders
+(=extraEncoderStacks == 0=, aligned with [[file:idwr-openjev-inline-router.org][IDWR =REQ-IDWR-5/6=]]).
+Phase 4 Symbolic Escape (Tensor -> 0-FLOP Ascent tuple + 16 B ghost signature)
+MUST fire ONLY on externally verified closed milestones confirmed by IDWR
+=Q_halt= + zero lattice gain, and MUST preserve deterministic =H_spine= exact
+recall alongside ghost resonance.
+
+**** Scenario: Unverified Exploration Trajectory Blocked from Symbolic Evaporation
+- WHEN an open exploratory branch has not passed external compiler/verifier
+  sign-off or lacks deterministic =H_spine= recall backing
+- THEN Phase 4 Symbolic Escape is rejected fail-closed, preventing silent
+  false-negative hallucination.
+
+** 4. Failure Modes, Adversarial Mutants & Red-Team Falsification Gates
+
+| Failure Mode | Adversarial Mutant | SysML Gate | Fail-Closed Behavior |
+|--------------+--------------------+------------+----------------------|
+| Unified hash leaf edit cascades to root | =MUTANT_EMMU_UNIFIED_HASH_CASCADE= | =REQ-EMMU-1= | Rejected by =SplitMerkleTopologyAdmitted= |
+| Cross-sibling GQA attention leakage | =MUTANT_EMMU_SIBLING_CROSS_ATTN_LEAK= | =REQ-EMMU-1= | Rejected; block-diagonal mask enforced |
+| 128 B mixed R/W slot false sharing | =MUTANT_EMMU_SHARED_128B_FALSE_SHARING= | =REQ-EMMU-2= | Rejected; split into 64 B Plane A + 64 B Plane B |
+| Raw GPU pointer pinned in SRFI-226 | =MUTANT_EMMU_RAW_GPU_PTR_IN_CONT= | =REQ-EMMU-2= | Rejected; virtual capability ID + epoch required |
+| 32 B truncated =Super32= bounding box | =MUTANT_EMMU_TRUNCATED_32B_SUPER32= | =REQ-EMMU-2= | Rejected; exact columnar =Super32= slab required |
+| 96 MB dense WY =M_C= per chunk | =MUTANT_EMMU_96MB_FULL_WY_MATRIX= | =REQ-EMMU-3= | Rejected; =<= 8 KiB= spectral gate enforced |
+| Causal =conv1d (k=4)= boundary ignored | =MUTANT_EMMU_SKIP_CONV1D_SEAM= | =REQ-EMMU-3= | Rejected; 3-token seam repair mandatory |
+| Slow GDN head reused without Scope fork | =MUTANT_EMMU_UNBOUNDED_SLOW_HEAD_REUSE= | =REQ-EMMU-3= | Rejected; =rho > 0.05= forces exact fork/rescan |
+| $2^K$ GDN state explosion across branches | =MUTANT_EMMU_EXPONENTIAL_GDN_FORK= | =REQ-EMMU-4= | Rejected; $O(K)$ stratified sibling fork enforced |
+| Cyclic 3-node refcount zombie retention | =MUTANT_EMMU_CYCLIC_REFCOUNT_ZOMBIE= | =REQ-EMMU-4= | Rejected; E-core authoritative =DRed= required |
+| Non-portable 64 KB VMM required on Metal | =MUTANT_EMMU_REQUIRE_64KB_VMM_ON_METAL= | =REQ-EMMU-5= | Rejected; portable 64-tok page tables retained |
+| Evaporating unverified open trajectory | =MUTANT_EMMU_EVAPORATE_UNVERIFIED_EXPLORATION= | =REQ-EMMU-5= | Rejected; external verifier + IDWR =Q_halt= required |
+| Ghost-only recall without exact =H_spine= | =MUTANT_EMMU_GHOST_ONLY_NO_SPINE_RECALL= | =REQ-EMMU-5= | Rejected; deterministic =H_spine= recall mandatory |
+
+** 5. Verification, Cross-Asset Traceability & Staged Rollout
+
+- Executable Formal Assets (All 4 Layers Verified Green):
+  - [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu.sysml::package KontinuumEpistemicMmu][KontinuumEpistemicMmu]] (=REQ-EMMU-1..5=, 5 admitted + 13 rejected witnesses, =Audit() = true=)
+  - [[file:../../dev/proofs/lean/EmmuTheory.lean::theorem gdn_contraction_product_bound][EmmuTheory.lean]] (Lean 4.36.0, 12 machine-checked theorems, zero =sorry=, zero custom axioms)
+  - [[file:../../dev/proofs/lean/EmmuConcurrentInductiveSafety.lean::theorem unbounded_concurrent_dual_plane_safety][EmmuConcurrentInductiveSafety.lean]] (Lean 4.36.0, unbounded inductive concurrent safety over arbitrary slots/readers/tenants/steps)
+  - [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-smp/epistemic_mmu_dual_plane_smp.qnt::module epistemic_mmu_dual_plane_smp][epistemic_mmu_dual_plane_smp.qnt]] + [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-smp/epistemic_mmu_dual_plane_smp_adversarial.qnt::module epistemic_mmu_dual_plane_smp_adversarial][adversarial.qnt]] (Quint 0.33.0, 4-reader 100,000 traces x 101 steps = 10.1M transitions =invAll= zero violations + 6 Red-Line B mutants + 1 round-trip witness, =7/7= passing)
+  - [[file:../../dev/proofs/cbmc/epistemic-mmu-c11/harness.c][epistemic-mmu-c11/harness.c]] (CBMC 6.11.0 =--z3= directly verifying production [[file:../../csrc/include/kont_emmu.h::kont_emmu_read_slot_t][kont_emmu.h]], =12/12= adversarial mutants killed =rc=10=)
+  - [[file:../../dev/proofs/lean/BiTemporalIncrementalLatticeAscent.lean::theorem dred_incremental_eq_batch_exact][BiTemporalIncrementalLatticeAscent.lean]] (exact =DRed= & 3-node cyclic refutation)
+- Production Runtime & Test Anchors (Cut 1 & Cut 1b Implemented & Measured):
+  - [[file:../../csrc/include/kont_emmu.h::kont_emmu_arena_t][kont_emmu.h]] & [[file:../../csrc/core/emmu.c::kont_emmu_compute_split_merkle][emmu.c]] (64 B Dual-Plane SoA + 0-Plane-B Seqlock reads =672.13 M reads/s= + FIPS SHA-256 Split-Merkle + Verification-Work Shadow Pricing)
+  - [[file:../../server/actor-protocol/epistemic-mmu.ss::emmu-apply-idwr-halt-escape!][epistemic-mmu.ss]] & [[file:../../server/actor-protocol/epistemic-mmu-cst.ss::emmu-cst-diff-and-plan][epistemic-mmu-cst.ss]] (closed-loop IDWR <-> EMMU governor, shadow-pricing victim evictor, Split-Merkle $O(\text{depth})$ CST differ, plain-text zero-regression fallback)
+  - [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] (live M2 Pro 20-turn 33,024-tok ablation: =8,960= EMMU vs =355,776= 1D-prefix recomputed tokens = =97.48%= saved / =39.71x= reduction in =0.982 ms= total control-plane time = =49.1 us/turn=, =0%= plain-text overhead)
+  - [[file:../../profiles/inference/qwen4-moe.ss::Qwen4MoeModelProfile.][qwen4-moe.ss]] (primary =Qwen4-35B-A3B= 40L =3 GDN + 1 QSA= target profile)
+- Staged Rollout Exit Criteria:
+  1. *Cut 1 (100% Exact Foundation)*: Split-Merkle + 64 B Dual-Plane SoA + Virtual Capability ID + Verification-Work Shadow Pricing + CBMC 10+ negative mutants killed + =lineage_pool= Seqlock zero regression (=~56M/s=).
+  2. *Cut 2 (Qwen4 Empirical Gate)*: Run real =Qwen4-35B-A3B= per-head $\rho_{C,h}$ histogram and cross-layer KL / Top-1 delta before enabling cross-scope approximate GDN reuse or AST =Def-Use= bridge kernels.
+  3. *Cut 3 (Minimal 3-Repo Seam)*: Freeze a minimal 6-field S-expr/C11 frame contract (=(h_spine, h_dirty, role, def_use_spans, verified_work, weaver_domain_tag)=) to =marlin-agent-core= and =weaver=.

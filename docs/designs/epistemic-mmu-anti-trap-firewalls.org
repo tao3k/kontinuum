@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU (Epistemic MMU) × IDWR Anti-Trap Defense Layer (Five Executable Firewalls)
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU (Epistemic MMU) × IDWR Anti-Trap Defense Layer :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-emmu-anti-trap-firewalls
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0073][ADR-0073 Neuro-Symbolic Escape-Velocity]]
+:SYSML_PACKAGE: KontinuumEmmuAntiTrapFirewalls
+:END:
+
+** 1. Purpose: Hardening Mutually-Leveraging Architectures Against Super-Linear Failure
+
+A mutually-leveraging system spanning
+[[file:epistemic-mmu.org][EMMU (Epistemic MMU)]] and
+[[file:idwr-openjev-inline-router.org][IDWR OpenJev-4B]] delivers super-linear
+gains when every gear meshes, but exhibits five structural failure traps if
+unguarded:
+1. *Coupling Cascade*: positive-feedback loops (=IDWR Q_halt -> Symbolic Escape
+   -> false-negative recall -> hallucination=) or disabling one optional lever
+   breaking the exact deterministic baseline.
+2. *Verification Theater*: formal models verifying shadow copies instead of
+   production C11 headers, or promoting neural approximations without
+   real-weight calibration.
+3. *Microbenchmark Overfitting*: graduating levers tuned on synthetic
+   microbenchmarks that regress end-to-end multi-turn Agent latency or
+   unstructured plain-text workloads.
+4. *Complexity & Seam Bloat*: cross-repo contracts across =marlin-agent-core=,
+   =weaver=, and =kontinuum= leaking physical internals or breaching =< 800L=
+   module budgets.
+5. *Amdahl Blindspot*: spending complexity budget on sub-15% non-bottlenecks
+   while real wall-clock time sits in weight streaming or cold prefill.
+
+This specification encodes all five firewalls as executable, fail-closed
+contracts across SysML v2, Lean 4, Quint, and CBMC BEFORE Cut 1 production code
+is written.
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Unilateral Degradability & Monotonic Coupling Circuit Breaker
+:PROPERTIES:
+:ID: kont-design-trap-req-1
+:SYSML_REQ: REQ-TRAP-1
+:REQ_MODALITY: MUST
+:END:
+
+Every optional lever (=idwr=, =gdnApprox=, =symEscape=) MUST be unilaterally
+toggleable across all $2^3 = 8$ subsets without impairing the exact
+deterministic baseline (=Split-Merkle + Scope-Header exact fork + Dual-Plane
+Seqlock=). When coupled feedback validation rollbacks reach
+=consecutiveRollbacks >= maxRollbacks= (=maxRollbacks <= 2=), the monotonic
+circuit breaker MUST latch quarantine and disable optional approximate/escape
+levers until explicit clean epoch reset.
+
+**** Scenario: Two Coupled Rollbacks Trip Quarantine While Exact Baseline Runs Unaffected
+- WHEN =symEscape= and =gdnApprox= encounter =2= consecutive coupled feedback
+  rollbacks
+- THEN the circuit breaker latches =quarantined = true=, strips optional
+  approximate/escape flags, caps total rollbacks at =<= 2= (proven in
+  [[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean::theorem circuit_breaker_hard_cap][EmmuAntiTrapFirewalls.lean]]),
+  and exact baseline steps continue with zero faults.
+
+*** Requirement: Zero Verification-Theater Single-Source ABI & Real-Weight Calibration Gate
+:PROPERTIES:
+:ID: kont-design-trap-req-2
+:SYSML_REQ: REQ-TRAP-2
+:REQ_MODALITY: MUST
+:END:
+
+Once runtime code lands in Cut 1, CBMC MUST verify the production C11 header
+directly (=cbmcVerifiesProdHeader == true=, zero duplicate shadow structs). Any
+neural approximation lever MUST remain fail-closed disabled unless calibrated
+on real target-family weights (=realWeightCalibrated == true=) with
+=empiricalKlMilli <= 15= and =top1DropMilli <= 15=.
+
+**** Scenario: Synthetic-Only Calibration or Shadow Header Drift Fails Closed
+- WHEN an approximate GDN lever attempts activation with
+  =realWeightCalibrated == false= or unverified shadow headers
+- THEN admission fails closed in =VerificationTruthAdmitted= and
+  [[file:../../csrc/include/kont_emmu.h::kont_trap_optional_approx_allowed][kont_emmu.h]].
+
+*** Requirement: End-to-End Multi-Turn Ablation Veto, Regression Auto-Demotion & Plain-Text Zero-Regression
+:PROPERTIES:
+:ID: kont-design-trap-req-3
+:SYSML_REQ: REQ-TRAP-3
+:REQ_MODALITY: MUST
+:END:
+
+Promoting any optional lever to =default_on= MUST pass an end-to-end multi-turn
+Agent ablation gate (=e2eWallClockGainPct >= 10=, =e2eAccuracyDropMilli <= 5=)
+and preserve unstructured plain-text zero regression
+(=plainTextOverheadPct <= 2=). If any subsequent ablation regresses
+(=e2eWallClockGainPct < 10= or =plainTextOverheadPct > 2=), the firewall MUST
+immediately auto-demote =approxPromotedDefaultOn := false= (discovered and
+sealed via Quint counterexample =0x7cb35d073abc71cc=).
+
+**** Scenario: Subsequent E2E Regression Auto-Demotes Sticky Promotion
+- WHEN an already-promoted lever regresses to =e2eGainPct = 2, plainTextOverheadPct = 15=
+- THEN =recordE2eAblation= revokes =approxPromotedDefaultOn= atomically, while
+  =mutantM6StickyPromotionOnRegressionTest= kills any sticky-promotion bug.
+
+*** Requirement: Complexity Budget & Thin 6-Field Opaque Cross-Repo Seam
+:PROPERTIES:
+:ID: kont-design-trap-req-4
+:SYSML_REQ: REQ-TRAP-4
+:REQ_MODALITY: MUST
+:END:
+
+Cross-repo contracts between =marlin-agent-core=, =weaver=, and =kontinuum=
+MUST pass through a minimal opaque 6-field frame (=seamFieldCount <= 6=,
+=exposesPhysicalInternals == false=), and every runtime/server module MUST
+respect =maxModuleLines < 800=, =extraEncoderStacks == 0=, and
+=handwrittenMetalShaders == 0=.
+
+**** Scenario: Fat 14-Field Seam or >= 800L Module Bloat Rejected Fail-Closed
+- WHEN a cross-repo change widens the frame to =14= fields or pushes a module
+  to =920= lines
+- THEN admission fails closed in =SeamAndComplexityAdmitted=.
+
+*** Requirement: Amdahl Bottleneck Admission Gate (>= 15% Wall-Clock Share or OOM/Safety)
+:PROPERTIES:
+:ID: kont-design-trap-req-5
+:SYSML_REQ: REQ-TRAP-5
+:REQ_MODALITY: MUST
+:END:
+
+Every new complexity-adding optimization lever MUST either target a measured
+Apple Silicon end-to-end flamegraph hotspot (=hotspotSharePermille >= 150=,
+>= 15% of wall-clock time) OR eliminate a hard OOM/safety ceiling
+(=preventsOomOrSafetyFault == true=), grounded in the exact integer Amdahl
+upper-bound theorem
+[[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean::theorem amdahl_sub15_cannot_reach_15pct_e2e][amdahl_sub15_cannot_reach_15pct_e2e]].
+
+**** Scenario: 3% Non-Bottleneck Complexity Addition Rejected by Amdahl Gate
+- WHEN a proposed optimization adds complexity targeting only =3%= of
+  end-to-end wall-clock time with no OOM/safety impact
+- THEN =AmdahlAdmissionAdmitted= rejects it fail-closed.
+
+** 3. Adversarial Negative Mutants Across All 4 Formal Layers
+
+| Trap Prevented | Adversarial Mutant | Gate | Fail-Closed Verification |
+|----------------+--------------------+------+--------------------------|
+| Disabling IDWR breaks exact baseline | =MUTANT_TRAP_COUPLING_BREAKS_BASELINE= / Quint =M2= | =REQ-TRAP-1= | SysML rejected + Quint =M2= + CBMC =rc=10= |
+| Unbounded feedback hallucination loop | =MUTANT_TRAP_RUNAWAY_FEEDBACK_NO_BREAKER= / Quint =M1= | =REQ-TRAP-1= | SysML rejected + Quint =M1= + CBMC =rc=10= |
+| Quarantined lever fires anyway | =MUTANT_TRAP_QUARANTINED_LEVER_STILL_FIRES= / Quint =M3= | =REQ-TRAP-1= | Quint =M3= + CBMC =rc=10= |
+| CBMC checks shadow copy, not prod header | =MUTANT_TRAP_SHADOW_HEADER_DRIFT= | =REQ-TRAP-2= | SysML rejected + CBMC =rc=10= |
+| Synthetic-only approx activation | =MUTANT_TRAP_SYNTHETIC_ONLY_APPROX= / Quint =M4= | =REQ-TRAP-2= | SysML rejected + Quint =M4= + CBMC =rc=10= |
+| Microbenchmark-only default promotion | =MUTANT_TRAP_MICROBENCH_ONLY_PROMOTION= / Quint =M5= | =REQ-TRAP-3= | SysML rejected + Quint =M5= + CBMC =rc=10= |
+| Plain-text unstructured regression | =MUTANT_TRAP_PLAINTEXT_REGRESSION= | =REQ-TRAP-3= | SysML rejected + CBMC =rc=10= |
+| Sticky promotion survives new regression | Quint =M6= (=mutantM6StickyPromotionOnRegressionTest=) | =REQ-TRAP-3= | Caught by Quint =0x7cb35d073abc71cc=, sealed by =M6= |
+| Fat cross-repo seam / physical leak | =MUTANT_TRAP_FAT_CROSS_REPO_SEAM= | =REQ-TRAP-4= | SysML rejected + CBMC =rc=10= |
+| Module bloat >= 800L / handwritten Metal | =MUTANT_TRAP_MODULE_BLOAT_OVER_800L= / =HANDWRITTEN_METAL= | =REQ-TRAP-4= | SysML rejected + CBMC =rc=10= |
+| Sub-15% Amdahl micro-optimization | =MUTANT_TRAP_AMDAHL_MICRO_BOTTLENECK= | =REQ-TRAP-5= | SysML rejected + Lean Thm 3b + CBMC =rc=10= |
+
+** 4. Cross-Asset Formal Traceability (All 4 Layers Verified Green)
+
+- [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-anti-trap-firewalls.sysml::package KontinuumEmmuAntiTrapFirewalls][KontinuumEmmuAntiTrapFirewalls]] (=289L < 450L=, =REQ-TRAP-1..5=, 5 admitted + 10 rejected mutants, =Audit() = true=)
+- [[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean::theorem unilateral_degradability_all_8_subsets][EmmuAntiTrapFirewalls.lean]] (Lean 4.36.0, 7 machine-checked theorems, zero =sorry=, zero custom axioms)
+- [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap.qnt::module epistemic_mmu_anti_trap][epistemic_mmu_anti_trap.qnt]] + [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap_adversarial.qnt::module epistemic_mmu_anti_trap_adversarial][adversarial.qnt]] (Quint 0.33.0, 5,000 traces x 41 steps =invAll= 0 violations + 6 Red-Line B mutants + 1 recovery round-trip, =7/7= passing)
+- [[file:../../dev/proofs/cbmc/epistemic-mmu-anti-trap-c11/harness.c][epistemic-mmu-anti-trap-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu.h::kont_emmu_firewall_state_t][kont_emmu.h]] (CBMC 6.11.0 =--z3= bounds/pointer/overflow =BASE rc=0= + =10/10= adversarial mutants killed =rc=10=)

@@ -47,6 +47,7 @@ Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
 - [[file:adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org][ADR-0078 — Sparse-Delta NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Penalized SPSC (M14c) & Dynamic Top-K Heap (M14d)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org][ADR-0079 — First-Byte CSR Byte-DFA (M15a), Estrin NEON FP64 Exp Pass-2 Logprobs (M15b) & SPSC Multi-State DFA Compile (M15c)]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0080-onlogn-bpe-heap-encoder-and-spsc-batch-tokenization.org][ADR-0080 — O(N log N) Min-Heap BPE Encoder (M16a) & Wait-Free 16 KiB SPSC Parallel Batch Tokenization (M16b)]] (=kontinuum.adr-strict.v1=)
+- [[file:adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management]] (=kontinuum.adr-strict.v1=)
 - [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
 
 ** Engineering Delivery Design Specs (=docs/designs/=)
@@ -58,6 +59,8 @@ symbol/link anti-drift checks:
 - [[file:designs/m7-m5b-h18-apple-silicon-triple-overlap.org][M7 + M5b + H18 — Apple Silicon Single-Host Triple-Overlap & Unified Slab Ring]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-9/8/2=, =REQ-AOFP-4=)
 - [[file:designs/h21-h22-neuro-symbolic-cascade-and-codec-split.org][H21 + H22 — Neuro-Symbolic Byte-DFA x H19 Graft Cascade & fast-rpc-codec.ss < 800L Split]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-3/4/7=, =REQ-AOFP-15=)
 - [[file:designs/idwr-openjev-inline-router.org][IDWR — Single-Backbone OpenJev-4B Inline Decision-Wave Router (Unified POO Transport Policy)]] (=KontinuumInlineDecisionWaveRouter=, =REQ-IDWR-1..5=)
+- [[file:designs/epistemic-mmu.org][EMMU — Epistemic Memory Management Unit for Hybrid GDN+QSA/GQA Inference (Qwen4-35B-A3B Primary)]] (=KontinuumEpistemicMmu=, =REQ-EMMU-1..5=)
+- [[file:designs/epistemic-mmu-anti-trap-firewalls.org][EMMU × IDWR Anti-Trap Defense Layer (Five Executable Firewalls)]] (=KontinuumEmmuAntiTrapFirewalls=, =REQ-TRAP-1..5=)
 
 ** Core RFCs (=docs/rfcs/=)
 

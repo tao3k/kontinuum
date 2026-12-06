@@ -22,6 +22,8 @@
         "actor-protocol/cluster-request-cascade"
         "actor-protocol/triple-overlap-scheduler"
         "actor-protocol/idwr-inline-router"
+        "actor-protocol/epistemic-mmu"
+        "actor-protocol/epistemic-mmu-cst"
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"
