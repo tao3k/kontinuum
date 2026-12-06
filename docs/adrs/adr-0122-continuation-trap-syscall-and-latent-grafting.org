@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0122 — Zero-Stoppage Continuation Trap Syscalls & Co-Resident Multi-Model Latent-Thought Low-Rank Grafting Bridge
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0122 — Continuation Trap Syscalls & Latent-Thought Grafting :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0122
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0121][ADR-0121 Active-Subspace Sparse LM-Head & SRFI-226 Branching Wavefront]]
+:SYSML_PACKAGE: KontinuumContinuationTrapLatentGraft
+:END:
+
+** 1. Context: Eliminating the Stop-Textualize-Reprefill Tax (Direction #4)
+
+Mainstream inference engines (=vLLM=, =SGLang=, =TensorRT-LLM=) enforce a stateless text-pipe
+contract across tool calls and multi-model handoffs:
+
+1. Model A must emit a tool-call UTF-8 string and *terminate* its decode request (losing its live
+   control frame and forcing slot teardown or expensive prefix re-matching).
+2. An external host parses JSON, queries a tool or invokes a co-resident Model B, serializes
+   thousands of bytes back into UTF-8 JSON, re-tokenizes the text, and pays a redundant full
+   syntax-and-schema *reprefill* pass over Model A's layers.
+3. For long-wait external I/O (=> 10 ms=), holding a raw QSBR epoch pin stalls MoE slab
+   reclamation across unrelated co-resident tenants.
+
+** 2. Decision: Pure Zero-C Trap & Latent-Grafting Plane (=REQ-TRAP-1..5=)
+
+Numbering note: =ADR-0122= and =REQ-TRAP-1..5= occupy a collision-free namespace alongside
+=ADR-0120= (=REQ-CART-*=) and =ADR-0121= (=REQ-SUBW-*=), with zero edits to =csrc/=,
+=runtime/emmu/=, =server/delimited-control/=, or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-TRAP-1= Zero-Stoppage Delimited-Continuation Trap & Pin-Lifecycle Syscall*:
+   - Algebraic effect ='emmu/trap-syscall-suspend= captures Model A's live SRFI-226
+     =effect-continuation= (=server/effect-handlers.ss=) in-place inside a real
+     =continuation-registry= keyed by a monotonic 64-bit =trap_id=, 44-bit QSBR epoch,
+     logical TTL =deadline_tick=, and exact 64-bit =(domain_tag, policy_seal, model_id)=.
+   - Long-wait traps (=expected_wait_ms > 10 ms=, matching =REQ-ANIP-7=) transition
+     =PINNED -> WATCH-ONLY= via =detach-effect-k-epoch-pin!= so MoE slab reclamation stays
+     unblocked without evicting the suspended slot; resumption upgrades =WATCH-ONLY -> PINNED=
+     via =reattach-effect-k-epoch-pin!= before invoking =resume-effect-k!=.
+   - Linear one-shot FSM (=SUSPENDED -> RESUMED | ABORTED | EXPIRED=) guarded by two layers:
+     mutex-serialized state claim (released before executing the resumed continuation) plus
+     the 60-bit inline atomic header CAS (=resume-effect-k!= / =abort-effect-k!=).
+   - Double-resume replay, expired trap, or invalidated (=dirty=1=) trap fails closed with
+     HTTP =409=; deterministic conservation =active + resumed + aborted + expired == issued=
+     and =leaked_k == 0=.
+2. *=REQ-TRAP-2= Cross-Model Low-Rank Latent-Thought Grafting Adapter*:
+   - Projects =K >= 1= continuous latent thoughts =h_src in R^{d_src}= from co-resident Model A/B
+     to Model B/A (=d_dst=) via an immutable FNV-64 weight-sealed rank-=r= adapter:
+     =P(h_src) = U_dst * diag(s) * (V_src^T * norm(h_src))=,
+     =h_graft = h_base + alpha * gate(P(h_src), max_norm)=.
+   - Parameter count =r * (d_src + d_dst) + r= yields => 20x= compression on
+     =Qwen4 (2048) -> Gemma-4 (3840)= at =r = 64= (=376,896= vs =7,864,320= params;
+     =1.44 MiB= vs =30.0 MiB=).
+   - When =alpha == 0.0=, strictly preserves =h_base= bit-for-bit (=0-ULP=). Shape/rank
+     mismatch fails closed with =400=; =NaN/Inf= or rejected norm excess fails closed with =422=
+     with zero destination mutation.
+3. *=REQ-TRAP-3= Zero-JSON Double-Sealed Binary IEEE-754 Latent Capsule (=KLTC= v1)*:
+   - Compact binary =u8vector= wire format: =56=-byte header (=magic "KLTC"=, =version=1=,
+     =n_tokens=, =dim=, =domain_tag_u64=, =src_model_fnv64=, =dst_model_fnv64=,
+     =policy_seal_fnv64=, inner =payload_fnv64=) + =4 * K * dim= little-endian IEEE-754 binary32
+     payload + =8=-byte =outer_fnv64= trailer (=64 + 4 * K * dim= total bytes).
+   - Eliminates JSON serialization (=0= UTF-8 JSON bytes) and reprefill (=0= reprefill tokens)
+     with exact =0-ULP= round-trip across actors and PIDs (missing =404=, truncated/bad magic
+     =400=, 1-bit tamper =422=).
+4. *=REQ-TRAP-4= Exact 64-Bit Tenant, Policy-Epoch & Model-Identity Sealing*:
+   - Trap entries, adapters, and capsules bind full 64-bit =domain_tag=, non-empty
+     =policy_seal=, and =(src_model_id, dst_model_id)=. Any cross-tenant, cross-policy,
+     cross-model, or =uint32_t= modular collision (e.g., =42= vs =2^32 + 42=) fails closed with
+     HTTP =403= before any projection, buffer write, or continuation resumption.
+5. *=REQ-TRAP-5= Closed-Loop =ADR-0094= GDN State Coupling (=commit = 0= / =commit = k=)*:
+   - Evaluates against immutable =S_0= (=execute-gdn-wy-eval-smp!=, =0= COW rollback bytes).
+   - On tool exception, invalid/tampered capsule (=422=), tenant/policy mismatch (=403=),
+     shape mismatch (=400=), expiry/replay (=409=), or =commit?: #f=, aborts =ek= (=leaked_k = 0=)
+     and commits =0= tokens (=0-ULP= untouched =S_0=). Commits =k in [1, T]= via
+     =execute-gdn-wy-commit-prefix-smp!= strictly after verified resumption.
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/continuation-trap-latent-graft-protocols.sysml][continuation-trap-latent-graft-protocols.sysml]] (=Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/continuation-trap-latent-graft/continuation_trap_latent_graft.qnt][continuation_trap_latent_graft.qnt]] (=50,000 x 60=, =0= violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/ContinuationTrapAndLatentGraftSafety.lean][ContinuationTrapAndLatentGraftSafety.lean]] (=29= public theorems; =333= cumulative public theorems).
+- Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/latent-thought-graft-bridge.ss][latent-thought-graft-bridge.ss]] (Plane-2 pure, =RUNTIME_IMPORTS_SERVER=0=)
+  - [[file:../../server/delta-strata-trap-syscall.ss][delta-strata-trap-syscall.ss]] (Plane-3 SRFI-226 trap table + =ADR-0094= + HTTP IoC)
+- Real-Hardware E2E Suite: [[file:../../t/integration/server/continuation-trap-and-latent-graft-e2e-test.ss][continuation-trap-and-latent-graft-e2e-test.ss]].
