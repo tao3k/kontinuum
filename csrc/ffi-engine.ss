@@ -414,7 +414,12 @@
     (c-kont-lazy-set-cooldown-epochs                 (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_set_cooldown_epochs")
     (c-kont-lazy-get-cooldown-epochs                 (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_get_cooldown_epochs")
     (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
-    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")))
+    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")
+    ;; Unified Native Loader + Expert VM + Hot/Cold Reload KEXB1 Sidecar Fusion (`REQ-EMMU-19..20`)
+    (c-kont-model-lazy-materialize-bundle            (kont_model_t* char-string) int32 "kont_model_lazy_materialize_bundle")
+    (c-kont-model-lazy-attach-bundle                 (kont_model_t* char-string unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_model_lazy_attach_bundle")
+    (c-kont-model-lazy-prefetch-sketch-lookahead     (kont_model_t* unsigned-int32 unsigned-int64 unsigned-int32) unsigned-int32 "kont_model_lazy_prefetch_sketch_lookahead")
+    (c-kont-model-lazy-drain-async-prefetch          (kont_model_t*) int32 "kont_model_lazy_drain_async_prefetch")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

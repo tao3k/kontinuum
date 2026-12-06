@@ -172,6 +172,10 @@ typedef struct {
     uint64_t hot_pool_promotions;
     uint64_t hot_pool_evictions;
     uint64_t hot_pool_dispatch_hits;
+    uint64_t bundle_zero_copy_hits;
+    uint64_t bundle_async_lookahead_issued;
+    uint64_t bundle_exact_reclaims;
+    uint64_t bundle_saved_heap_bytes;
 } kont_lazy_overclock_stats_t;
 
 typedef struct kont_lazy_overclock {
@@ -213,6 +217,12 @@ typedef struct kont_lazy_overclock {
     KONT_ATOMIC(uint64_t)  hot_pool_promotions;
     KONT_ATOMIC(uint64_t)  hot_pool_evictions;
     KONT_ATOMIC(uint64_t)  hot_pool_dispatch_hits;
+    void                  *kexb_bundle;       /* Attached OS-page-aligned KEXB1 sidecar (`kont_emmu_bundle_t *`) */
+    uint32_t               kexb_lookahead_depth;
+    KONT_ATOMIC(uint64_t)  bundle_zero_copy_hits;
+    KONT_ATOMIC(uint64_t)  bundle_async_lookahead_issued;
+    KONT_ATOMIC(uint64_t)  bundle_exact_reclaims;
+    KONT_ATOMIC(uint64_t)  bundle_saved_heap_bytes;
 } kont_lazy_overclock_t;
 
 kont_lazy_overclock_t *kont_lazy_overclock_create(uint32_t n_layers,
@@ -608,6 +618,24 @@ int32_t  kont_model_lazy_hot_slab_metal_nocopy_ok(const struct kont_model *m,
                                                   uint32_t layer, uint32_t expert);
 uint64_t kont_model_lazy_set_cooldown_epochs(struct kont_model *m, uint64_t new_cooldown);
 uint64_t kont_model_lazy_get_cooldown_epochs(const struct kont_model *m);
+
+/* Native Loader + Expert VM + Hot/Cold Reload KEXB1 Fusion (`REQ-EMMU-19..20`):
+ * Attaches an OS-page-aligned interleaved `KEXB1` expert-bundle sidecar directly
+ * onto `m->lazy_oc` so hot-pool promotion uses 0 anonymous heap bytes, wave entry
+ * triggers lock-free E-core cross-layer lookahead, `resolve_expert_slab` returns
+ * zero-copy Metal-aligned pointers, and QSBR drain executes 100% page-exact reclaim. */
+int32_t  kont_model_lazy_materialize_bundle(const struct kont_model *m,
+                                            const char *bundle_path);
+int32_t  kont_model_lazy_attach_bundle(struct kont_model *m,
+                                       const char *bundle_path,
+                                       uint32_t ring_capacity,
+                                       uint32_t start_async_worker,
+                                       uint32_t lookahead_depth);
+uint32_t kont_model_lazy_prefetch_sketch_lookahead(struct kont_model *m,
+                                                   uint32_t next_layer,
+                                                   uint64_t moe_routing_sketch,
+                                                   uint32_t max_experts);
+int32_t  kont_model_lazy_drain_async_prefetch(struct kont_model *m);
 
 /* Open N-lane physical accounting query helpers (`lane in 0..KONT_OC_MAX_LANES-1`). */
 uint64_t kont_lazy_oc_lane_bytes(const kont_lazy_overclock_t *ctx, uint32_t lane);

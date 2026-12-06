@@ -11,6 +11,7 @@
 
 #include "kont_internal.h"
 #include "kont_lazy_expert_overclock.h"
+#include "kont_emmu_expert_bundle.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -19,13 +20,8 @@
 #include <unistd.h>
 #endif
 
-static uint64_t lazy_slab_fnv64(const uint8_t *p, uint64_t n) {
-    uint64_t h = 14695981039346656037ULL;
-    for (uint64_t i = 0ULL; i < n; ++i) {
-        h ^= (uint64_t)p[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
+static uint64_t lazy_slab_digest64(const uint8_t *p, uint64_t n) {
+    return kont_emmu_bundle_crc64(p, (size_t)n);
 }
 
 uint64_t kont_model_lazy_expert_slab_bytes(const kont_model_t *m,
@@ -66,7 +62,7 @@ int32_t kont_model_lazy_export_expert_to_addr(const kont_model_t *m,
         }
     }
     *out_bytes  = sum;
-    *out_digest = lazy_slab_fnv64(dst, sum);
+    *out_digest = lazy_slab_digest64(dst, sum);
     return 1;
 }
 
@@ -79,7 +75,7 @@ int32_t kont_model_lazy_import_expert_from_addr(kont_model_t *m,
     const uint64_t expect_len = kont_model_lazy_expert_slab_bytes(m, layer, expert);
     if (expect_len == 0ULL || src_len != expect_len) return 0;
     const uint8_t *src = (const uint8_t *)(uintptr_t)src_addr;
-    const uint64_t actual_digest = lazy_slab_fnv64(src, src_len);
+    const uint64_t actual_digest = lazy_slab_digest64(src, src_len);
     if (actual_digest != expected_digest) return 0;
     const kont_lazy_expert_extents_t *ext = kont_model_lazy_slot_extents(m, layer, expert);
     if (!ext || !kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) return 0;
@@ -125,9 +121,29 @@ int32_t kont_model_lazy_resolve_expert_slab(const kont_model_t *m,
                                             const void **out_down,
                                             uint64_t *out_gate_len, uint64_t *out_up_len,
                                             uint64_t *out_down_len) {
-    if (!m || !m->lazy_oc || !m->lazy_oc->hot_pool_flags ||
-        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
+    if (!m || !m->lazy_oc) return 0;
     if (layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
+    /* Fast path: Zero-copy OS-page-aligned KEXB1 bundle resolution (0 heap copy, hot OR cold!) */
+    if (m->lazy_oc->kexb_bundle) {
+        kont_emmu_bundle_view_t v;
+        if (kont_emmu_bundle_view_expert((const kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle,
+                                         layer, expert, 0u, &v) == 0 &&
+            v.gate_ptr && v.down_ptr) {
+            if (out_gate)     *out_gate     = (const void *)v.gate_ptr;
+            if (out_up)       *out_up       = (const void *)(v.up_ptr ? v.up_ptr : v.gate_ptr);
+            if (out_down)     *out_down     = (const void *)v.down_ptr;
+            if (out_gate_len) *out_gate_len = (uint64_t)v.gate_bytes;
+            if (out_up_len)   *out_up_len   = (uint64_t)v.up_bytes;
+            if (out_down_len) *out_down_len = (uint64_t)v.down_bytes;
+            KONT_ATOMIC_FETCH_ADD(&((kont_model_t *)m)->lazy_oc->bundle_zero_copy_hits,
+                                  1ULL, memory_order_relaxed);
+            KONT_ATOMIC_FETCH_ADD(&((kont_model_t *)m)->lazy_oc->hot_pool_dispatch_hits,
+                                  1ULL, memory_order_relaxed);
+            return 1;
+        }
+    }
+    if (!m->lazy_oc->hot_pool_flags ||
+        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
     const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
     if (m->lazy_oc->hot_pool_flags[idx] == 0u || !m->lazy_hot_pool_slabs[idx]) return 0;
     const kont_lazy_expert_extents_t *ext = kont_model_lazy_slot_extents(m, layer, expert);
@@ -169,9 +185,22 @@ extern int32_t kont_metal_verify_nocopy_ptr(void *ptr, uint64_t aligned_len);
 
 int32_t kont_model_lazy_hot_slab_metal_nocopy_ok(const kont_model_t *m,
                                                  uint32_t layer, uint32_t expert) {
-    if (!m || !m->lazy_oc || !m->lazy_oc->hot_pool_flags ||
-        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
+    if (!m || !m->lazy_oc) return 0;
     if (layer >= m->lazy_oc->n_layers || expert >= m->lazy_oc->n_experts) return 0;
+    if (m->lazy_oc->kexb_bundle) {
+        kont_emmu_bundle_view_t v;
+        if (kont_emmu_bundle_view_expert((const kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle,
+                                         layer, expert, 0u, &v) != 0 || !v.metal_nocopy_aligned) {
+            return 0;
+        }
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+        return kont_metal_verify_nocopy_ptr((void *)v.base_ptr, v.aligned_len);
+#else
+        return 1;
+#endif
+    }
+    if (!m->lazy_oc->hot_pool_flags ||
+        !m->lazy_hot_pool_slabs || !m->lazy_hot_pool_slab_lens) return 0;
     const uint64_t idx = (uint64_t)layer * (uint64_t)m->lazy_oc->n_experts + (uint64_t)expert;
     if (m->lazy_oc->hot_pool_flags[idx] == 0u || !m->lazy_hot_pool_slabs[idx]) return 0;
     uint64_t align = 16384ULL;
@@ -198,4 +227,82 @@ uint64_t kont_model_lazy_set_cooldown_epochs(kont_model_t *m, uint64_t new_coold
 uint64_t kont_model_lazy_get_cooldown_epochs(const kont_model_t *m) {
     if (!m || !m->lazy_oc) return 0ULL;
     return kont_lazy_get_cooldown_epochs(m->lazy_oc);
+}
+
+int32_t kont_model_lazy_materialize_bundle(const kont_model_t *m, const char *bundle_path) {
+    if (!m || !m->lazy_oc || !bundle_path || !m->mmap_base || m->mmap_size == 0u) return -1;
+    kont_emmu_bundle_writer_t *w = NULL;
+    if (kont_emmu_bundle_writer_create(bundle_path, m->lazy_oc->n_layers,
+                                       m->lazy_oc->n_experts, &w) != 0) {
+        return -1;
+    }
+    const uint8_t *base = (const uint8_t *)m->mmap_base;
+    for (uint32_t l = 0u; l < m->lazy_oc->n_layers; ++l) {
+        for (uint32_t e = 0u; e < m->lazy_oc->n_experts; ++e) {
+            const kont_lazy_expert_extents_t *ext = kont_model_lazy_slot_extents(m, l, e);
+            if (!ext || !kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) {
+                (void)kont_emmu_bundle_writer_finalize(w);
+                return -1;
+            }
+            const void *g = (ext->count >= 1u) ? (base + ext->off[0]) : NULL;
+            uint32_t   gl = (ext->count >= 1u) ? (uint32_t)ext->len[0] : 0u;
+            const void *u = (ext->count >= 3u) ? (base + ext->off[1]) : NULL;
+            uint32_t   ul = (ext->count >= 3u) ? (uint32_t)ext->len[1] : 0u;
+            const void *d = (ext->count >= 3u) ? (base + ext->off[2]) :
+                            ((ext->count == 2u) ? (base + ext->off[1]) : NULL);
+            uint32_t   dl = (ext->count >= 3u) ? (uint32_t)ext->len[2] :
+                            ((ext->count == 2u) ? (uint32_t)ext->len[1] : 0u);
+            if (kont_emmu_bundle_writer_add_expert(w, l, e, g, gl, u, ul, d, dl, NULL, 0u,
+                                                   KONT_EMMU_BUNDLE_TIER_NATIVE, 0u) != 0) {
+                (void)kont_emmu_bundle_writer_finalize(w);
+                return -1;
+            }
+        }
+    }
+    return kont_emmu_bundle_writer_finalize(w);
+}
+
+int32_t kont_model_lazy_attach_bundle(kont_model_t *m,
+                                      const char *bundle_path,
+                                      uint32_t ring_capacity,
+                                      uint32_t start_async_worker,
+                                      uint32_t lookahead_depth) {
+    if (!m || !m->lazy_oc || !bundle_path) return -1;
+    kont_emmu_bundle_t *b = NULL;
+    if (kont_emmu_bundle_open(bundle_path, ring_capacity, start_async_worker, &b) != 0) {
+        return -1;
+    }
+    kont_emmu_bundle_stats_t st;
+    if (kont_emmu_bundle_get_stats(b, &st) != 0 ||
+        st.n_layers != m->lazy_oc->n_layers ||
+        st.n_experts_per_layer != m->lazy_oc->n_experts) {
+        kont_emmu_bundle_close(b);
+        return -1;
+    }
+    if (m->lazy_oc->kexb_bundle) {
+        kont_emmu_bundle_close((kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle);
+    }
+    m->lazy_oc->kexb_bundle = (void *)b;
+    m->lazy_oc->kexb_lookahead_depth = (lookahead_depth > 0u) ? lookahead_depth : 2u;
+    return 0;
+}
+
+uint32_t kont_model_lazy_prefetch_sketch_lookahead(kont_model_t *m,
+                                                   uint32_t next_layer,
+                                                   uint64_t moe_routing_sketch,
+                                                   uint32_t max_experts) {
+    if (!m || !m->lazy_oc || !m->lazy_oc->kexb_bundle) return 0u;
+    uint32_t issued = kont_emmu_bundle_prefetch_sketch_lookahead(
+        (kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle,
+        next_layer, moe_routing_sketch, max_experts);
+    if (issued > 0u) {
+        KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->bundle_async_lookahead_issued,
+                              (uint64_t)issued, memory_order_relaxed);
+    }
+    return issued;
+}
+
+int32_t kont_model_lazy_drain_async_prefetch(kont_model_t *m) {
+    if (!m || !m->lazy_oc || !m->lazy_oc->kexb_bundle) return 0;
+    return kont_emmu_bundle_drain_async((kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle);
 }

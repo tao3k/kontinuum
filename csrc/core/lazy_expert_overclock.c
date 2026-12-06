@@ -678,9 +678,13 @@ void kont_lazy_overclock_get_stats(const kont_lazy_overclock_t *ctx,
     out->gpu_wave_retires        = KONT_ATOMIC_LOAD(&ctx->gpu_wave_retires, memory_order_relaxed);
     out->hot_pool_slots          = KONT_ATOMIC_LOAD(&ctx->hot_pool_slots, memory_order_acquire);
     out->hot_pool_bytes          = KONT_ATOMIC_LOAD(&ctx->hot_pool_bytes, memory_order_acquire);
-    out->hot_pool_promotions     = KONT_ATOMIC_LOAD(&ctx->hot_pool_promotions, memory_order_relaxed);
-    out->hot_pool_evictions      = KONT_ATOMIC_LOAD(&ctx->hot_pool_evictions, memory_order_relaxed);
-    out->hot_pool_dispatch_hits  = KONT_ATOMIC_LOAD(&ctx->hot_pool_dispatch_hits, memory_order_relaxed);
+    out->hot_pool_promotions           = KONT_ATOMIC_LOAD(&ctx->hot_pool_promotions, memory_order_relaxed);
+    out->hot_pool_evictions            = KONT_ATOMIC_LOAD(&ctx->hot_pool_evictions, memory_order_relaxed);
+    out->hot_pool_dispatch_hits        = KONT_ATOMIC_LOAD(&ctx->hot_pool_dispatch_hits, memory_order_relaxed);
+    out->bundle_zero_copy_hits         = KONT_ATOMIC_LOAD(&ctx->bundle_zero_copy_hits, memory_order_relaxed);
+    out->bundle_async_lookahead_issued = KONT_ATOMIC_LOAD(&ctx->bundle_async_lookahead_issued, memory_order_relaxed);
+    out->bundle_exact_reclaims         = KONT_ATOMIC_LOAD(&ctx->bundle_exact_reclaims, memory_order_relaxed);
+    out->bundle_saved_heap_bytes       = KONT_ATOMIC_LOAD(&ctx->bundle_saved_heap_bytes, memory_order_relaxed);
     const uint64_t cap64 = (ctx->expert_bytes > 0ULL)
                                ? (out->oc_lane_bytes[KONT_OC_AMX_PRETRANS] / ctx->expert_bytes)
                                : 0ULL;

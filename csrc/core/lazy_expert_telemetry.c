@@ -65,6 +65,10 @@ uint64_t kont_lazy_overclock_stat_field(const kont_lazy_overclock_t *ctx, uint32
     case 33u: return (uint64_t)st.hot_pool_cap_slots;
     case 34u: return st.hot_pool_dispatch_hits;
     case 35u: return (uint64_t)st.active_oc_lanes;
+    case 36u: return st.bundle_zero_copy_hits;
+    case 37u: return st.bundle_async_lookahead_issued;
+    case 38u: return st.bundle_exact_reclaims;
+    case 39u: return st.bundle_saved_heap_bytes;
     default:  return 0ULL;
     }
 }
