@@ -773,4 +773,6 @@ static inline int32_t kont_idwr_smp_amb_admitted(uint32_t n_workers,
 }
 #endif
 
+#include "kont_idwr_mesh.h"
+
 #endif /* KONT_IDWR_H */

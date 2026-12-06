@@ -72,6 +72,7 @@
         idwr-backtrack-budget-admitted?
         idwr-symbolic-prune-admitted?
         idwr-smp-amb-admitted?
+        idwr-actor-coalesce-admitted?
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -611,3 +612,8 @@
                              (amb-depth : :fixnum) (live-ssm : :fixnum)
                              (max-ssm : :fixnum) (spine-ok : :fixnum)) => :boolean
   (fx= (c-kont-idwr-smp-amb-admitted n-workers ordered-merge amb-depth live-ssm max-ssm spine-ok) 1))
+
+(def (idwr-actor-coalesce-admitted? (batch-m : :fixnum) (same-scope : :fixnum)
+                                    (same-dom : :fixnum) (max-m : :fixnum)
+                                    (replies : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-actor-coalesce-admitted batch-m same-scope same-dom max-m replies) 1))

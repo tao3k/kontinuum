@@ -497,6 +497,52 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> cartSpineVerified = 1;
     }
 
+    requirement <'REQ-IDWR-15'> actorMailboxCoalescingAndTenantIsolation {
+        doc /* True-SMP `idwr-mesh-actor` mailbox coalescing onto `EMMU Multi-Fork` MUST strictly batch ONLY same-scope, same-tenant-domain requests (`sameScope == 1 and sameDomain == 1`), bound batch width `batchM <= maxBatchM <= 16`, and conserve 1:1 replies (`replyCount == batchM`). */
+    }
+
+    part def ActorCoalesceContract {
+        attribute batchM : Integer;
+        attribute sameScope : Integer;
+        attribute sameDomain : Integer;
+        attribute maxBatchM : Integer;
+        attribute replyCount : Integer;
+    }
+
+    calc def ActorCoalesceAdmitted {
+        in c : ActorCoalesceContract;
+        return ok : Boolean =
+            c.maxBatchM >= 1 and c.maxBatchM <= 16 and
+            c.batchM >= 1 and c.batchM <= c.maxBatchM and
+            c.sameScope == 1 and
+            c.sameDomain == 1 and
+            c.replyCount == c.batchM;
+    }
+
+    part admittedActorCoalesce4SameTenant : ActorCoalesceContract {
+        attribute :>> batchM = 4;
+        attribute :>> sameScope = 1;
+        attribute :>> sameDomain = 1;
+        attribute :>> maxBatchM = 8;
+        attribute :>> replyCount = 4;
+    }
+
+    part rejectedActorCoalesceCrossTenant : ActorCoalesceContract {
+        attribute :>> batchM = 4;
+        attribute :>> sameScope = 1;
+        attribute :>> sameDomain = 0; // MUTANT_IDWR_ACTOR_COALESCE_CROSS_TENANT
+        attribute :>> maxBatchM = 8;
+        attribute :>> replyCount = 4;
+    }
+
+    part rejectedActorDropCoalescedReply : ActorCoalesceContract {
+        attribute :>> batchM = 4;
+        attribute :>> sameScope = 1;
+        attribute :>> sameDomain = 1;
+        attribute :>> maxBatchM = 8;
+        attribute :>> replyCount = 3; // MUTANT_IDWR_ACTOR_DROP_COALESCED_REPLY
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -507,6 +553,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             MemTreeAndBacktrackAdmitted(admittedMemTreeAndO1Backtrack) and
             SymbolicPruneAdmitted(admittedSymbolicPruneUniqueZeroGpu) and
             SmpAmbAdmitted(admittedSmp4CoreNestedAmb) and
+            ActorCoalesceAdmitted(admittedActorCoalesce4SameTenant) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -526,6 +573,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not SymbolicPruneAdmitted(rejectedSymbolicPruneSkipGpuAmbiguous) and
             not SymbolicPruneAdmitted(rejectedSymbolicPruneDropConservation) and
             not SmpAmbAdmitted(rejectedSmpUnorderedParallelMerge) and
-            not SmpAmbAdmitted(rejectedAmbExceedO1SsmDepth);
+            not SmpAmbAdmitted(rejectedAmbExceedO1SsmDepth) and
+            not ActorCoalesceAdmitted(rejectedActorCoalesceCrossTenant) and
+            not ActorCoalesceAdmitted(rejectedActorDropCoalescedReply);
     }
 }

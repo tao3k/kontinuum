@@ -319,5 +319,23 @@ int main(void) {
     assert(kont_idwr_smp_amb_admitted(4u, 0u, 2u, 2u, 2u, 1u) == 0);
     assert(kont_idwr_smp_amb_admitted(4u, 1u, 3u, 3u, 2u, 1u) == 0);
 
+    /* 15. REQ-IDWR-15: Actor mailbox coalescing same-tenant isolation & 1:1 reply conservation */
+    {
+        uint32_t qm = nondet_u32();
+        uint32_t qs = nondet_u32();
+        uint32_t qd = nondet_u32();
+        uint32_t qx = nondet_u32();
+        uint32_t qr = nondet_u32();
+        if (kont_idwr_actor_coalesce_admitted(qm, qs, qd, qx, qr)) {
+            assert(qx >= 1u && qx <= 16u);
+            assert(qm >= 1u && qm <= qx);
+            assert(qs == 1u && qd == 1u);
+            assert(qr == qm);
+        }
+        assert(kont_idwr_actor_coalesce_admitted(4u, 1u, 1u, 8u, 4u) == 1);
+        assert(kont_idwr_actor_coalesce_admitted(4u, 1u, 0u, 8u, 4u) == 0);
+        assert(kont_idwr_actor_coalesce_admitted(4u, 1u, 1u, 8u, 3u) == 0);
+    }
+
     return 0;
 }
