@@ -654,4 +654,67 @@ theorem federated_regime_seed_blocks_poisoning_and_preserves_safety
   · simp only [hAdm]
     exact ⟨Nat.le_refl oldU, hOldU, hOldSafe, fun _ => rfl⟩
 
+/-- Phase 43: Bounded round-robin Anti-Entropy Regime Catalog emission count matching
+    `make-federated-gossip-stage` (`k = min(catalogSize, budget)`). -/
+def antiEntropyTickPublishCount (catalogSize budget : Nat) : Nat :=
+  Nat.min catalogSize budget
+
+/-- Theorem 18 (Anti-Entropy Bandwidth Bound & Zero-Waste Progress):
+    1. Every anti-entropy tick publishes AT MOST `budget` AND AT MOST `catalogSize` proposals.
+    2. Whenever both `catalogSize > 0` and `budget > 0`, strict forward progress (`≥ 1`) is guaranteed. -/
+theorem anti_entropy_publish_strictly_bounded (catalogSize budget : Nat) :
+    antiEntropyTickPublishCount catalogSize budget ≤ budget ∧
+    antiEntropyTickPublishCount catalogSize budget ≤ catalogSize ∧
+    (0 < catalogSize → 0 < budget → 0 < antiEntropyTickPublishCount catalogSize budget) := by
+  unfold antiEntropyTickPublishCount
+  refine ⟨Nat.min_le_right catalogSize budget, Nat.min_le_left catalogSize budget, ?_⟩
+  intro hC hB
+  exact Nat.lt_min.mpr ⟨hC, hB⟩
+
+/-- Phase 43: Byzantine-resilient quorum negative-evidence suppression matching
+    `.suppress-federated-champion!`. Enforces effective quorum `max(2, minQuorum)`. -/
+def suppressChampionByQuorum
+    (storedId : Option Nat) (targetId : Nat)
+    (shrunkU corroboratingPeers minQuorum : Nat) (hasRegime : Bool) : Option Nat :=
+  let effQ := Nat.max 2 minQuorum
+  if hasRegime && decide (shrunkU < 100) && decide (effQ ≤ corroboratingPeers) then
+    invalidateRegimeSlot storedId targetId
+  else
+    storedId
+
+/-- Theorem 19 (Single-Byzantine-Peer Non-Eviction Immunity):
+    No single peer (`corroboratingPeers ≤ 1`), regardless of how low its claimed utility `shrunkU`
+    is, can EVER evict a stored regime champion (even if caller passes `minQuorum = 0` or `1`). -/
+theorem byzantine_single_peer_cannot_suppress_champion
+    (storedId : Option Nat) (targetId shrunkU corroboratingPeers minQuorum : Nat) (hasRegime : Bool)
+    (hSingle : corroboratingPeers ≤ 1) :
+    suppressChampionByQuorum storedId targetId shrunkU corroboratingPeers minQuorum hasRegime = storedId := by
+  unfold suppressChampionByQuorum
+  dsimp only
+  have hGe2 : 2 ≤ Nat.max 2 minQuorum := Nat.le_max_left 2 minQuorum
+  have hNotQ : ¬ (Nat.max 2 minQuorum ≤ corroboratingPeers) := by omega
+  have hDec : decide (Nat.max 2 minQuorum ≤ corroboratingPeers) = false := decide_eq_false hNotQ
+  simp [hDec]
+
+/-- Theorem 20 (Quorum Negative-Evidence Cluster Immunization & Identity Isolation):
+    When `corroboratingPeers ≥ max(2, minQuorum)` distinct verified peers report `shrunkU < 100`
+    for a non-empty regime:
+    1. Any stored champion matching `targetId` is strictly evicted (`none`), immunizing the node.
+    2. Any distinct stored champion (`cid ≠ targetId`) remains completely untouched (`some cid`). -/
+theorem quorum_negative_evidence_suppresses_matching_champion
+    (cid targetId shrunkU corroboratingPeers minQuorum : Nat)
+    (hNeg : shrunkU < 100)
+    (hQuorum : Nat.max 2 minQuorum ≤ corroboratingPeers) :
+    suppressChampionByQuorum (some cid) cid shrunkU corroboratingPeers minQuorum true = none ∧
+    (cid ≠ targetId →
+      suppressChampionByQuorum (some cid) targetId shrunkU corroboratingPeers minQuorum true = some cid) := by
+  unfold suppressChampionByQuorum
+  dsimp only
+  have hD1 : decide (shrunkU < 100) = true := decide_eq_true hNeg
+  have hD2 : decide (Nat.max 2 minQuorum ≤ corroboratingPeers) = true := decide_eq_true hQuorum
+  refine ⟨?_, ?_⟩
+  · simp [hD1, hD2, invalidateRegimeSlot]
+  · intro hNe
+    simp [hD1, hD2, invalidateRegimeSlot, hNe]
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

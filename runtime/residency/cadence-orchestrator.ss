@@ -347,6 +347,7 @@
          (dm       (start-self-evolution-daemon! ctrl apply-fn!))
          (last-b   (box #f))
          (prom-b   (box #f))
+         (on-rb-b  (box #f))
          (cad      (if (fx> cadence-events 1) cadence-events 1))
          (eff-pred (or trigger-pred
                        (and adaptive-ctrl
@@ -362,6 +363,10 @@
               warm-started?: warm?
               last-result-b: last-b
               adaptive-cadence: adaptive-ctrl
+              .set-on-rollback!:
+                (lambda (fn)
+                  (set-box! on-rb-b (if (procedure? fn) fn #f))
+                  (void))
               .on-fire!:
                 (lambda (ctx)
                   (let* ((tel   (if (procedure? telemetry-fn) (telemetry-fn) empty-tel))
@@ -409,10 +414,14 @@
                                              (if (integer? v) (:- v :integer) 100))))
                                 (.call regime-mem .record-confirmed! st mets u init-mr))))
                            ((memq act '(regression-rollback fail-closed-rollback))
-                            (let ((failed (unbox prom-b)))
+                            (let ((failed (unbox prom-b))
+                                  (rb-fn  (unbox on-rb-b)))
                               (set-box! prom-b #f)
                               (when (and regime-mem failed)
-                                (.call regime-mem .invalidate-on-rollback! failed mets)))))
+                                (.call regime-mem .invalidate-on-rollback! failed mets))
+                              (when (and (procedure? rb-fn) failed)
+                                (let ((rs (if regime-mem (.call regime-mem .classify mets) "")))
+                                  (with-catch void (lambda () (rb-fn failed rs))))))))
                           (when (and (string? persist-path)
                                      (memq act '(pareto-promoted promotion-confirmed regression-rollback fail-closed-rollback)))
                             (self-evolution-save-lineage! ctrl persist-path)

@@ -104,6 +104,8 @@
                                  (number->string (%hnum regm "invalidations_total")))
                   (string-append "kontinuum_self_evolution_regime_federated_seeds_total "
                                  (number->string (%hnum regm "federated_seeds_total")))
+                  (string-append "kontinuum_self_evolution_regime_federated_suppressions_total "
+                                 (number->string (%hnum regm "federated_suppressions_total")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "

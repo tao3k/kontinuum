@@ -457,6 +457,28 @@ package OpenCadenceFederatedEvolution {
         peerUlp0 and peerRes >= minRes and peerCd >= minCd
     }
 
+    // Bounded round-robin Anti-Entropy Regime Catalog emission per tick (Thm 18).
+    calc def AntiEntropyTickBoundSafe {
+        in catalogSize : Integer;
+        in budget : Integer;
+        in emitted : Integer;
+        return : Boolean;
+        emitted >= 0 and emitted <= budget and emitted <= catalogSize and
+        (if (catalogSize > 0 and budget > 0) ? emitted > 0 else emitted == 0)
+    }
+
+    // Byzantine-resilient quorum negative-evidence suppression (Thms 19-20).
+    calc def QuorumNegativeSuppressionSafe {
+        in hasRegime : Boolean;
+        in shrunkU : Integer;
+        in peers : Integer;
+        in minQuorum : Integer;
+        in sameId : Boolean;
+        return : Boolean;
+        hasRegime and shrunkU < 100 and
+        peers >= (if minQuorum >= 2 ? minQuorum else 2) and sameId
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -584,6 +606,16 @@ package OpenCadenceFederatedEvolution {
         FederatedRegimeZeroShotSeedSafe(true, 122, 0, true, 4096, 4096, 2, 1) and
         not FederatedRegimeZeroShotSeedSafe(true, 92, 0, true, 4096, 4096, 2, 1) and
         not FederatedRegimeZeroShotSeedSafe(true, 100, 0, true, 4096, 4096, 2, 1) and
-        not FederatedRegimeZeroShotSeedSafe(false, 130, 0, true, 4096, 4096, 2, 1)
+        not FederatedRegimeZeroShotSeedSafe(false, 130, 0, true, 4096, 4096, 2, 1) and
+        // 32. Bounded Anti-Entropy Regime Catalog emission per tick (Thm 18)
+        AntiEntropyTickBoundSafe(3, 2, 2) and
+        AntiEntropyTickBoundSafe(1, 2, 1) and
+        AntiEntropyTickBoundSafe(0, 2, 0) and
+        // 33. Single-Byzantine-peer non-eviction vs >= 2-peer quorum immune suppression (Thms 19-20)
+        not QuorumNegativeSuppressionSafe(true, 50, 1, 2, true) and
+        not QuorumNegativeSuppressionSafe(true, 50, 1, 1, true) and
+        QuorumNegativeSuppressionSafe(true, 75, 2, 2, true) and
+        not QuorumNegativeSuppressionSafe(true, 75, 2, 2, false) and
+        not QuorumNegativeSuppressionSafe(true, 105, 3, 2, true)
     }
 }

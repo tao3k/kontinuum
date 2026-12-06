@@ -215,7 +215,7 @@
                              .snapshot: (lambda () (inbox-stats sinbox)))
                          CadenceStageProto.)))
           (unless (.call eff-orch .find-stage 'federated-strategy-gossip)
-            (.call eff-orch .register-stage!
+            (let ((gstage
                    (make-federated-gossip-stage
                      ctrl did
                      (lambda (prop)
@@ -225,5 +225,13 @@
                          (when (pair? targets)
                            (publish-federated-strategy-over-mesh!
                              ehost targets "fed-strategy-gossip" prop))))
-                     epoch-fn gossip-every-events 'federated-strategy-gossip #f reg-fn))))
+                     epoch-fn gossip-every-events 'federated-strategy-gossip #f reg-fn regime-mem 2)))
+              (.call eff-orch .register-stage! gstage)
+              (let ((evo-st (.call eff-orch .find-stage 'self-evolution)))
+                (when evo-st
+                  (with-catch void
+                    (lambda ()
+                      (.call evo-st .set-on-rollback!
+                             (lambda (failed rsig)
+                               (.call gstage .enqueue-negative-evidence! failed rsig 70 2))))))))))
         #t))))

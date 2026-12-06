@@ -391,4 +391,123 @@
                     (stop-federated-strategy-gossip-actor! gact-b)))))
             (lambda ()
               (ensemble-host-close! host-a)
-              (ensemble-host-close! host-b))))))))
+              (ensemble-host-close! host-b))))))
+
+    (test-case "5. Bounded Anti-Entropy Regime Catalog Sync Warms Cold Node Across All Regimes (Lean 4 Thm 18)"
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (ep    600)
+             (tri   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ tri rules) :list))
+             (rm-a  (make-regime-champion-memory rules))
+             (rm-b  (make-regime-champion-memory rules))
+             (s-kv  (.mix (.o name: 'atlas-kv-win
+                              lane-weights: '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 45))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 130 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-amx (.mix (.o name: 'atlas-amx-win
+                              lane-weights: '((amx-pretrans . 45) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 15))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 125 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-sp  (.mix (.o name: 'atlas-spec-win
+                              lane-weights: '((amx-pretrans . 15) (spec-tree . 45) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 15))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 120 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (ctrl-a (new-self-evolution-controller base min-r 1 '() '()))
+             (inb-b  (new-federated-strategy-inbox "cold-node-b" 5))
+             (sent-1 (box 0))
+             (gstage (make-federated-gossip-stage
+                       ctrl-a "veteran-node-a"
+                       (lambda (prop)
+                         (set-box! sent-1 (+ 1 (unbox sent-1)))
+                         (inbox-ingest-proposal! inb-b prop))
+                       (lambda () ep) 1 'federated-strategy-gossip #f #f rm-a 2)))
+        ;; Populate 3 distinct confirmed regimes on Veteran Node A
+        (check (.call rm-a .seed-federated-champion! "kv-dram-pressure-boost" s-kv 130 min-r 1) => #t)
+        (check (.call rm-a .seed-federated-champion! "amx-prefill-clamp-boost" s-amx 125 min-r 1) => #t)
+        (check (.call rm-a .seed-federated-champion! "spec-accept-boost" s-sp 120 min-r 1) => #t)
+        (check (length (.call rm-a .list-champions)) => 3)
+        ;; Tick 1 (budget = 2): emits EXACTLY 2 proposals (strictly <= budget!)
+        (.call gstage .on-fire! (hash))
+        (check (unbox sent-1) => 2)
+        ;; Tick 2 (budget = 2): wraps around and emits remaining 3rd regime (+ wrap to 1st = 2 more)
+        (.call gstage .on-fire! (hash))
+        (check (unbox sent-1) => 4)
+        (check (hash-get (.call gstage .snapshot) "anti_entropy_published") => 4)
+        ;; Cold Node B drains inbox once on steady workload -> absorbs ALL 3 regimes zero-shot!
+        (let ((fmut (make-federated-shadow-mutator inb-b (lambda () ep) 'fed-ae 4 16 50 rm-b 2))
+              (win  (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t)))
+          (.call fmut .propose base win min-r 1 (%regime-metrics 'steady) (lambda _ (void)))
+          (let ((snb (.call rm-b .snapshot)))
+            (check (hash-get snb "champions_count") => 3)
+            (check (hash-get snb "federated_seeds_total") => 3)))))
+
+    (test-case "6. Byzantine 1-Peer Non-Eviction vs >=2-Peer Quorum Negative-Evidence Suppression (Lean 4 Thms 19-20)"
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (ep    700)
+             (tri   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ tri rules) :list))
+             (rm-c  (make-regime-champion-memory rules))
+             (lw-a  '((amx-pretrans . 15) (spec-tree . 15) (cow-prefix . 15)
+                      (lookahead-ring . 10) (kv-paged . 45)))
+             (s-a   (.mix (.o name: 'regime-a-champion lane-weights: lw-a
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 130 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-b   (.mix (.o name: 'regime-b-champion
+                              lane-weights: '((amx-pretrans . 45) (spec-tree . 15) (cow-prefix . 15)
+                                              (lookahead-ring . 10) (kv-paged . 15))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 125 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (inb-c (new-federated-strategy-inbox "honest-node-c" 5))
+             (fmut  (make-federated-shadow-mutator inb-c (lambda () ep) 'fed-immune 4 16 50 rm-c 2))
+             (win   (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t)))
+        ;; Honest Node C holds confirmed champions for Regime A and Regime B
+        (check (.call rm-c .record-confirmed! s-a (%regime-metrics 'regime-a) 130 min-r) => #t)
+        (check (.call rm-c .record-confirmed! s-b (%regime-metrics 'regime-b) 125 min-r) => #t)
+        (check (hash-get (.call rm-c .snapshot) "champions_count") => 2)
+        ;; 6a. Lone Byzantine attacker (1 peer, u=50, n=16) CANNOT evict Regime A champion!
+        (let ((p-byz (seal-federated-strategy-proposal "byzantine-peer-1" ep s-a 100 50 16 "kv-dram-pressure-boost")))
+          (check (inbox-ingest-proposal! inb-c p-byz) => #t)
+          (.call fmut .propose base win min-r 1 (%regime-metrics 'steady) (lambda _ (void)))
+          (let ((sn1 (.call rm-c .snapshot)))
+            (check (hash-get sn1 "champions_count") => 2)
+            (check (hash-get sn1 "federated_suppressions_total") => 0)))
+        ;; 6b. 2 distinct corroborating peers report regression rollback via `.enqueue-negative-evidence!` ->
+        ;;     quorum >= 2 evicts ONLY matching Regime A champion, leaves Regime B untouched & exports Prometheus!
+        (let* ((ctrl-1 (new-self-evolution-controller base min-r 1 '() '()))
+               (ctrl-2 (new-self-evolution-controller base min-r 1 '() '()))
+               (g1 (make-federated-gossip-stage
+                     ctrl-1 "honest-peer-1" (lambda (p) (inbox-ingest-proposal! inb-c p)) (lambda () ep) 1))
+               (g2 (make-federated-gossip-stage
+                     ctrl-2 "honest-peer-2" (lambda (p) (inbox-ingest-proposal! inb-c p)) (lambda () ep) 1)))
+          (.call g1 .enqueue-negative-evidence! s-a "kv-dram-pressure-boost" 70 4)
+          (.call g2 .enqueue-negative-evidence! s-a "kv-dram-pressure-boost" 75 4)
+          (.call g1 .on-fire! (hash))
+          (.call g2 .on-fire! (hash))
+          (check (hash-get (.call g1 .snapshot) "negative_evidence_published") => 1)
+          (check (hash-get (.call g2 .snapshot) "negative_evidence_published") => 1)
+          (.call fmut .propose base win min-r 1 (%regime-metrics 'steady) (lambda _ (void)))
+          (let* ((sn2  (.call rm-c .snapshot))
+                 (prom (render-overclock-prometheus-text
+                         (hash ("self_evolution" (hash ("regime_memory" sn2)))))))
+            (check (hash-get sn2 "federated_suppressions_total") => 1)
+            (check (hash-get sn2 "champions_count") => 1)
+            (check (hash-get sn2 "regimes") => '("amx-prefill-clamp-boost"))
+            (check (%substr? prom "kontinuum_self_evolution_regime_federated_suppressions_total 1") => #t)))))))

@@ -309,6 +309,7 @@
         (recalls-b  (make-atomic-fxbox 0))
         (inval-b    (make-atomic-fxbox 0))
         (fedseed-b  (make-atomic-fxbox 0))
+        (fedsupp-b  (make-atomic-fxbox 0))
         (restored-b (make-atomic-fxbox 0))
         (last-reg-b (box "steady")))
     (.mix (.o name: mut-name
@@ -516,19 +517,62 @@
                                   clw ccd cres
                                   (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
                                   ha)))))))
+              ;; Deterministic sorted export of all stored `(regime-sig strat utility-x100)` tuples
+              ;; for bounded round-robin Anti-Entropy catalog sync (`Lean 4 Consensus Thm 18`).
+              .list-champions:
+                (lambda ()
+                  (mutex-lock! mu)
+                  (let* ((ks (hash-keys champs))
+                         (sorted
+                          (let lp ((xs ks) (acc '()))
+                            (if (null? xs)
+                              acc
+                              (let ((s (car xs)))
+                                (let ins ((ys acc) (pre '()))
+                                  (if (or (null? ys) (string<=? s (car ys)))
+                                    (lp (cdr xs) (append (reverse pre) (cons s ys)))
+                                    (ins (cdr ys) (cons (car ys) pre))))))))
+                         (out (map (lambda (r)
+                                     (let ((hit (hash-get champs r)))
+                                       (list r (car hit) (cdr hit))))
+                                   sorted)))
+                    (mutex-unlock! mu)
+                    out))
+              ;; Byzantine-resilient quorum negative-evidence suppression (`Lean 4 Consensus Thms 19-20`):
+              ;; A single peer (`peers < min-quorum`) NEVER evicts a stored champion; only `peers >= min-quorum`
+              ;; corroborating origins with shrunk LCB utility `< 100` can immunize/evict matching `(name, weights)`.
+              .suppress-federated-champion!:
+                (lambda ((regime-sig : :string) strat (shrunk-u-x100 : :integer)
+                         (corroborating-peers : :integer) (min-quorum : :integer := 2))
+                  (let ((eff-q (if (>= min-quorum 2) min-quorum 2)))
+                    (if (not (and (> (string-length regime-sig) 0)
+                                  (< shrunk-u-x100 100)
+                                  (>= corroborating-peers eff-q)))
+                      #f
+                      (let ((evicted? #f))
+                        (mutex-lock! mu)
+                        (let ((hit (hash-get champs regime-sig)))
+                          (when (and (pair? hit) (%strategy-same-identity? (car hit) strat))
+                            (hash-remove! champs regime-sig)
+                            (set! evicted? #t)))
+                        (mutex-unlock! mu)
+                        (when evicted?
+                          (atomic-fxbox-fetch-add! fedsupp-b 1 (memory-order relaxed)))
+                        evicted?))))
               .snapshot:
                 (lambda ()
                   (mutex-lock! mu)
                   (let ((cnt  (hash-length champs))
                         (regs (hash-keys champs)))
                     (mutex-unlock! mu)
-                    (hash ("champions_count"       cnt)
-                          ("recalls_total"         (atomic-fxbox-ref recalls-b (memory-order acquire)))
-                          ("invalidations_total"   (atomic-fxbox-ref inval-b (memory-order acquire)))
-                          ("federated_seeds_total" (atomic-fxbox-ref fedseed-b (memory-order acquire)))
-                          ("restored_total"        (atomic-fxbox-ref restored-b (memory-order acquire)))
-                          ("last_regime"           (unbox last-reg-b))
-                          ("regimes"               regs)))))
+                    (hash ("champions_count"              cnt)
+                          ("recalls_total"                (atomic-fxbox-ref recalls-b (memory-order acquire)))
+                          ("invalidations_total"          (atomic-fxbox-ref inval-b (memory-order acquire)))
+                          ("federated_seeds_total"        (atomic-fxbox-ref fedseed-b (memory-order acquire)))
+                          ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))
+                          ("restored_total"               (atomic-fxbox-ref restored-b (memory-order acquire)))
+                          ("last_regime"                  (unbox last-reg-b))
+                          ("regimes"                      regs)))))
           EvolutionMutatorProto.)))
 
 ;; Compose ANY open list of `WorkloadRuleProto.` instances into an `EvolutionMutatorProto.`.
