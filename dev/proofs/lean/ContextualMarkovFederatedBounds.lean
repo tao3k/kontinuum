@@ -642,4 +642,115 @@ theorem phase53_six_lane_emmu_live_closed_loop_and_bounded_drift_ttl
     localBest localTot authMinObs bestId conflictId peerCap rawA 1 epochs minObs hCap hStrict hSettled).2.2.1
   exact ⟨hDrift.2.1, hDrift.2.2, hSyb, hAct.1, hVm.2.1 hSuff, hVm.2.2.2⟩
 
+/-- Phase 54: Pure-integer pressure-adaptive stratum threshold matching
+    `compute-pressure-adaptive-stratum-bps` in `runtime/residency/composable-residency-mesh.ss`. -/
+def computeAdaptiveStratumMinBps (baseBps hostPressure headroomX100 : Nat) : Nat :=
+  let base := if baseBps ≤ 10000 then baseBps else 10000
+  let hr := if headroomX100 ≤ 100 then headroomX100 else 100
+  if hostPressure ≥ 2 then 10000
+  else
+    let hPen := if hr < 50 then (50 - hr) * 60 else 0
+    let wPen := if hostPressure = 1 then 2000 else 0
+    let raw := base + hPen + wPen
+    if raw ≤ 10000 then raw else 10000
+
+/-- Open-stratum classification under pressure: pinned hot experts ALWAYS stay in
+    `0 = NativeZeroCopyStratum.`, regardless of pressure or adaptive threshold! -/
+def classifyExpertUnderPressure
+    (hitBps baseBps hostPressure headroomX100 : Nat) (isPinnedHot : Bool) : Nat :=
+  if isPinnedHot then 0
+  else if hitBps ≥ computeAdaptiveStratumMinBps baseBps hostPressure headroomX100 then 0
+  else 1
+
+/-- Theorem 17 (ADR-0074 Milestone #100 — Pressure-Adaptive Strata Monotonicity & Pinned Invariance):
+    1. Bounded strictly in `[baseBps, 10000]` whenever `baseBps ≤ 10000`.
+    2. Monotone non-decreasing with host pressure: `p=0 ≤ p=1 ≤ p=2 = 10000`.
+    3. Monotone non-increasing with headroom (`hr1 ≤ hr2 → thresh(hr2) ≤ thresh(hr1)`).
+    4. Pinned hot experts (`isPinnedHot = true`) are NEVER downgraded under any pressure. -/
+theorem pressure_adaptive_stratum_threshold_monotone_and_pinned_invariant
+    (hitBps baseBps hostPressure hr1 hr2 : Nat)
+    (hBase : baseBps ≤ 10000) (hHr : hr1 ≤ hr2) :
+    (baseBps ≤ computeAdaptiveStratumMinBps baseBps hostPressure hr1 ∧
+     computeAdaptiveStratumMinBps baseBps hostPressure hr1 ≤ 10000) ∧
+    (computeAdaptiveStratumMinBps baseBps 0 hr1 ≤ computeAdaptiveStratumMinBps baseBps 1 hr1 ∧
+     computeAdaptiveStratumMinBps baseBps 1 hr1 ≤ computeAdaptiveStratumMinBps baseBps 2 hr1 ∧
+     computeAdaptiveStratumMinBps baseBps 2 hr1 = 10000) ∧
+    computeAdaptiveStratumMinBps baseBps hostPressure hr2 ≤
+      computeAdaptiveStratumMinBps baseBps hostPressure hr1 ∧
+    classifyExpertUnderPressure hitBps baseBps hostPressure hr1 true = 0 := by
+  have hBounds : baseBps ≤ computeAdaptiveStratumMinBps baseBps hostPressure hr1 ∧
+      computeAdaptiveStratumMinBps baseBps hostPressure hr1 ≤ 10000 := by
+    unfold computeAdaptiveStratumMinBps; dsimp only
+    repeat (first | split | omega)
+  have hPress : computeAdaptiveStratumMinBps baseBps 0 hr1 ≤ computeAdaptiveStratumMinBps baseBps 1 hr1 ∧
+      computeAdaptiveStratumMinBps baseBps 1 hr1 ≤ computeAdaptiveStratumMinBps baseBps 2 hr1 ∧
+      computeAdaptiveStratumMinBps baseBps 2 hr1 = 10000 := by
+    unfold computeAdaptiveStratumMinBps; dsimp only
+    repeat (first | split | omega)
+  have hHead : computeAdaptiveStratumMinBps baseBps hostPressure hr2 ≤
+      computeAdaptiveStratumMinBps baseBps hostPressure hr1 := by
+    unfold computeAdaptiveStratumMinBps; dsimp only
+    repeat (first | split | omega)
+  have hPin : classifyExpertUnderPressure hitBps baseBps hostPressure hr1 true = 0 := by
+    unfold classifyExpertUnderPressure; rfl
+  exact ⟨hBounds, hPress, hHead, hPin⟩
+
+/-- Phase 54: Non-cannibalizing dual-target conserving waterfill matching
+    `shift-lane-weight-multi-target-waterfill` in `runtime/evolution/workload-feedback-mutator.ss`. -/
+def dualTargetWaterfill (donor t1 t2 delta minFloor : Nat) : Nat × Nat × Nat :=
+  let q2 := delta / 2
+  let q1 := delta - q2
+  let avail1 := if donor > minFloor then donor - minFloor else 0
+  let m1 := if q1 ≤ avail1 then q1 else avail1
+  let d1 := donor - m1
+  let avail2 := if d1 > minFloor then d1 - minFloor else 0
+  let m2 := if q2 ≤ avail2 then q2 else avail2
+  (d1 - m2, t1 + m1, t2 + m2)
+
+/-- Theorem 18 (#101 — Multi-Target Waterfill Sum/Floor Conservation & Non-Cannibalization):
+    Splitting `delta` across co-targeted lanes (e.g. `'emmu-vm` + `'lookahead-ring`) strictly:
+    1. Conserves exact total sum (`d' + t1' + t2' = donor + t1 + t2`),
+    2. Preserves donor floor (`minFloor ≤ donor → minFloor ≤ d'`),
+    3. Guarantees non-cannibalization (`t1 ≤ t1' ∧ t2 ≤ t2'`). -/
+theorem multi_target_waterfill_conserves_sum_floors_and_non_cannibalization
+    (donor t1 t2 delta minFloor : Nat) (hFloor : minFloor ≤ donor) :
+    let out := dualTargetWaterfill donor t1 t2 delta minFloor
+    out.1 + out.2.1 + out.2.2 = donor + t1 + t2 ∧
+    minFloor ≤ out.1 ∧
+    t1 ≤ out.2.1 ∧
+    t2 ≤ out.2.2 := by
+  unfold dualTargetWaterfill; dsimp only
+  repeat (first | split | omega)
+
+/-- Theorem 19 (#102 — Phase 54 Century Master Composition):
+    Unites pressure-adaptive open strata demotion & pinned invariance (Thm 17 / #100),
+    non-cannibalizing multi-target waterfill (Thm 18 / #101), C11 EMMU hot budget resize &
+    QSBR race protection (Thm 15), and bounded drift-epoch TTL auto-relock (Thm 14). -/
+theorem phase54_century_closed_loop_strata_and_multi_target_waterfill
+    (hitBps baseBps hostPressure hr1 hr2 donor t1 t2 delta minFloor
+     residentBefore newBudget reclaimableSafe markSeq ttl curSeq
+     localBest localTot authMinObs bestId conflictId : Nat)
+    (hBase : baseBps ≤ 10000) (hHr : hr1 ≤ hr2) (hFloor : minFloor ≤ donor)
+    (hSuff : residentBefore - newBudget ≤ reclaimableSafe)
+    (hTtl : 1 ≤ ttl) (hExpired : markSeq + ttl ≤ curSeq)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ bestId ≠ conflictId) :
+    classifyExpertUnderPressure hitBps baseBps hostPressure hr1 true = 0 ∧
+    computeAdaptiveStratumMinBps baseBps hostPressure hr2 ≤
+      computeAdaptiveStratumMinBps baseBps hostPressure hr1 ∧
+    (dualTargetWaterfill donor t1 t2 delta minFloor).1 +
+      (dualTargetWaterfill donor t1 t2 delta minFloor).2.1 +
+      (dualTargetWaterfill donor t1 t2 delta minFloor).2.2 = donor + t1 + t2 ∧
+    emmuVmSetBudgetPost residentBefore newBudget reclaimableSafe ≤ newBudget ∧
+    rowScopedShieldBlocks localBest localTot authMinObs bestId conflictId
+      (driftRowActiveAt curSeq (markSeq + ttl)) = true := by
+  have h17 := pressure_adaptive_stratum_threshold_monotone_and_pinned_invariant
+    hitBps baseBps hostPressure hr1 hr2 hBase hHr
+  have h18 := multi_target_waterfill_conserves_sum_floors_and_non_cannibalization
+    donor t1 t2 delta minFloor hFloor
+  have h15 := emmu_vm_hot_budget_resize_preserves_pinned_and_qsbr_reclaim
+    residentBefore newBudget reclaimableSafe
+  have h14 := drift_ttl_auto_relocks_stale_row_after_horizon
+    markSeq ttl curSeq localBest localTot authMinObs bestId conflictId hTtl hExpired hSettled
+  exact ⟨h17.2.2.2, h17.2.2.1, h18.1, h15.2.1 hSuff, h14.2.2⟩
+
 end Kontinuum.Adr0074.ContextualMarkovFederatedBounds

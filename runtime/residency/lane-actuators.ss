@@ -18,7 +18,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
-        :tao3k/kontinuum/csrc/ffi-arena)
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/residency/composable-residency-mesh)
 
 (export LaneActuatorProto.
         compute-safe-kv-dram-cap-blocks
@@ -369,10 +370,14 @@
                                           (on-budget-update! #f)
                                           (min-budget-bytes : :integer := 0)
                                           (max-budget-bytes : :integer := 0)
-                                          (target-lane-id : :symbol := 'emmu-vm))
+                                          (target-lane-id : :symbol := 'emmu-vm)
+                                          (base-stratum-min-bps : :integer := 2000)
+                                          (on-stratum-threshold-update! #f))
   (let* ((init-lo    (if (> min-budget-bytes 0) min-budget-bytes 0))
+         (init-bps   (max 0 (min 10000 base-stratum-min-bps)))
          (last-bgt-b (make-atomic-box init-lo))
          (last-pin-b (make-atomic-box 0))
+         (last-bps-b (make-atomic-fxbox (:- init-bps :fixnum)))
          (updates-b  (make-atomic-fxbox 0))
          (yields-b   (make-atomic-fxbox 0)))
     (.mix (.o lane-id: target-lane-id
@@ -383,20 +388,31 @@
                                             0)))
                                    (if (and (integer? v) (> v 0)) v 0)))
                          (budget (compute-safe-emmu-vm-budget-bytes
-                                   lane-bytes pinned min-budget-bytes max-budget-bytes host-pressure)))
+                                   lane-bytes pinned min-budget-bytes max-budget-bytes host-pressure))
+                         (hr-100 (cond
+                                  ((<= max-budget-bytes 0) 100)
+                                  ((>= budget max-budget-bytes) 100)
+                                  ((<= budget 0) 0)
+                                  (else (quotient (* budget 100) max-budget-bytes))))
+                         (abps   (compute-pressure-adaptive-stratum-bps
+                                   init-bps host-pressure hr-100)))
                     (atomic-box-set! last-pin-b pinned (memory-order release))
                     (atomic-box-set! last-bgt-b budget (memory-order release))
+                    (atomic-fxbox-set! last-bps-b (:- abps :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (fx>= host-pressure 2)
                       (atomic-fxbox-fetch-add! yields-b 1 (memory-order relaxed)))
                     (when (procedure? on-budget-update!)
                       (on-budget-update! budget host-pressure))
+                    (when (procedure? on-stratum-threshold-update!)
+                      (on-stratum-threshold-update! abps host-pressure))
                     budget))
               .snapshot:
                 (lambda ()
-                  (hash ("lane_id"               (symbol->string target-lane-id))
-                        ("target_budget_bytes"   (atomic-box-ref last-bgt-b (memory-order acquire)))
-                        ("pinned_backbone_bytes" (atomic-box-ref last-pin-b (memory-order acquire)))
-                        ("crit_yields_total"     (atomic-fxbox-ref yields-b (memory-order acquire)))
-                        ("actuate_count"         (atomic-fxbox-ref updates-b (memory-order acquire))))))
+                  (hash ("lane_id"                  (symbol->string target-lane-id))
+                        ("target_budget_bytes"      (atomic-box-ref last-bgt-b (memory-order acquire)))
+                        ("pinned_backbone_bytes"    (atomic-box-ref last-pin-b (memory-order acquire)))
+                        ("adaptive_stratum_min_bps" (atomic-fxbox-ref last-bps-b (memory-order acquire)))
+                        ("crit_yields_total"        (atomic-fxbox-ref yields-b (memory-order acquire)))
+                        ("actuate_count"            (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

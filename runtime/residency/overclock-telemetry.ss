@@ -159,6 +159,8 @@
                                  (number->string (%hnum amx-a "prefill_chunk_cap")))
                   (string-append "kontinuum_lane_emmu_vm_target_budget_bytes "
                                  (number->string (%hnum emv-a "target_budget_bytes")))
+                  (string-append "kontinuum_lane_emmu_vm_adaptive_stratum_min_bps "
+                                 (number->string (%hnum emv-a "adaptive_stratum_min_bps")))
                   (string-append "kontinuum_federated_gossip_published_total "
                                  (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "

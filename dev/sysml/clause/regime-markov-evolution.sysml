@@ -335,6 +335,47 @@ package RegimeMarkovEvolution {
         critAfter == 0 and gpuRaceAfter == residentBefore
     }
 
+    // Pressure-adaptive open strata threshold monotonically tightens under pressure/low headroom
+    // while NEVER downgrading pinned hot experts (Phase 54 Thm 17 / Milestone #100).
+    calc def PressureAdaptiveStratumThresholdSafe {
+        in baseBps : Integer;
+        in p0Bps : Integer;
+        in p1Bps : Integer;
+        in p2Bps : Integer;
+        in pinnedStratum : Integer;
+        return : Boolean;
+        baseBps <= p0Bps and p0Bps <= p1Bps and p1Bps <= p2Bps and p2Bps == 10000 and
+        pinnedStratum == 0
+    }
+
+    // Open multi-target non-cannibalizing waterfill conserves sum, preserves donor floor,
+    // and never drains any co-targeted lane (Phase 54 Thm 18 / #101).
+    calc def MultiTargetWaterfillSafe {
+        in donor : Integer;
+        in t1 : Integer;
+        in t2 : Integer;
+        in outDonor : Integer;
+        in outT1 : Integer;
+        in outT2 : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        (outDonor + outT1 + outT2 == donor + t1 + t2) and
+        outDonor >= minFloor and outT1 >= t1 and outT2 >= t2
+    }
+
+    // Phase 54 Century master composition (Thm 19 / #102).
+    calc def Phase54CenturyClosedLoopSafe {
+        in p0Bps : Integer;
+        in p1Bps : Integer;
+        in p2Bps : Integer;
+        in pinnedStratum : Integer;
+        in sumBefore : Integer;
+        in sumAfter : Integer;
+        return : Boolean;
+        p0Bps <= p1Bps and p1Bps <= p2Bps and p2Bps == 10000 and
+        pinnedStratum == 0 and sumBefore == sumAfter
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -425,6 +466,13 @@ package RegimeMarkovEvolution {
         EmmuVmHotBudgetResizeSafe(4096, 0, 4096, 0) and
         EmmuVmHotBudgetResizeSafe(4096, 0, 0, 4096) and
         // 59. Phase 53 master 6/6 live closed-loop composition (Thm 16)
-        Phase53SixLaneClosedLoopSafe(10, 16, 26, 4096, 0, 4096)
+        Phase53SixLaneClosedLoopSafe(10, 16, 26, 4096, 0, 4096) and
+        // 60. Pressure-adaptive open strata threshold monotonicity & pinned invariance (Thm 17 / #100)
+        PressureAdaptiveStratumThresholdSafe(2000, 2000, 4000, 10000, 0) and
+        PressureAdaptiveStratumThresholdSafe(2000, 3500, 5500, 10000, 0) and
+        // 61. Multi-target non-cannibalizing waterfill conservation (Thm 18 / #101)
+        MultiTargetWaterfillSafe(25, 15, 15, 15, 20, 20, 5) and
+        // 62. Phase 54 Century master closed-loop audit (Thm 19 / #102)
+        Phase54CenturyClosedLoopSafe(2000, 4000, 10000, 0, 100, 100)
     }
 }

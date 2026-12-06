@@ -25,7 +25,9 @@
 
 (export shift-lane-weight-conserving
         shift-lane-weight-waterfill
+        shift-lane-weight-multi-target-waterfill
         pick-richest-donor-lane
+        pick-richest-donor-lane-excluding
         compose-matching-workload-rules
         compute-monotonic-delta
         make-delta-metrics-sampler
@@ -137,33 +139,44 @@
       (let* ((rule  (car rs))
              (dl    (:- (.@ rule donor-lane) :symbol))
              (tl    (:- (.@ rule target-lane) :symbol))
+             (tls   (let ((xs (.@ rule target-lanes))) (if (list? xs) xs '())))
              (dp    (:- (.@ rule delta-pct) :integer))
              (mf    (:- (.@ rule min-floor) :integer))
              (fb?   (and (.@ rule fallback-auto?) #t))
              (rx100 (:- (.@ rule boost-ratio-x100) :integer))
-             (nlw   (if fb?
-                      (shift-lane-weight-waterfill lw dl tl dp mf)
-                      (shift-lane-weight-conserving lw dl tl dp mf))))
+             (nlw   (cond
+                     ((pair? tls)
+                      (shift-lane-weight-multi-target-waterfill lw dl tls dp mf))
+                     (fb?
+                      (shift-lane-weight-waterfill lw dl tl dp mf))
+                     (else
+                      (shift-lane-weight-conserving lw dl tl dp mf)))))
         (if (equal? nlw lw)
           (lp (cdr rs) lw cnt max-r)
           (lp (cdr rs) nlw (+ cnt 1) (if (> rx100 max-r) rx100 max-r)))))))
 
-;; Select the highest-headroom non-target lane strictly above `min-floor`
-;; (`FederatedConsensusAndAdaptiveCadence.lean` Thm 8), eliminating fixed-donor ratchet starvation.
-(def (pick-richest-donor-lane (lane-weights : :list)
-                              (target-lane : :symbol)
-                              (min-floor : :integer := 5))
+;; Select the highest-headroom lane NOT in `excluded-lanes` strictly above `min-floor`
+;; (`ContextualMarkovFederatedBounds.lean` Thm 18), guaranteeing non-cannibalization
+;; across co-targeted lanes in open multi-target waterfill.
+(def (pick-richest-donor-lane-excluding (lane-weights : :list)
+                                        (excluded-lanes : :list)
+                                        (min-floor : :integer := 5))
   (let lp ((xs lane-weights) (best-id #f) (best-val -1))
     (if (null? xs)
       best-id
       (let* ((e   (car xs))
              (lid (car e))
              (val (:- (cdr e) :integer)))
-        (if (and (not (eq? lid target-lane))
+        (if (and (not (memq lid excluded-lanes))
                  (> val min-floor)
                  (> val best-val))
           (lp (cdr xs) lid val)
           (lp (cdr xs) best-id best-val))))))
+
+(def (pick-richest-donor-lane (lane-weights : :list)
+                              (target-lane : :symbol)
+                              (min-floor : :integer := 5))
+  (pick-richest-donor-lane-excluding lane-weights (list target-lane) min-floor))
 
 ;; Exact sum-preserving, floor-preserving reallocation across arbitrary N named lanes
 ;; (`FederatedEvolutionShadowSafety.lean` Theorem 10 & `FederatedConsensusAndAdaptiveCadence.lean` Thm 8):
@@ -232,11 +245,66 @@
                   nxt
                   (lp nxt (- rem got) (- steps 1)))))))))))
 
+;; Open multi-target non-cannibalizing water-filling transfer (Phase 54,
+;; `ContextualMarkovFederatedBounds.lean` Thm 18):
+;;   - Filters `target-lanes` dynamically to lanes present in `lane-weights` (adapting
+;;     automatically across 5-lane, 6-lane, and arbitrary N-lane topologies!).
+;;   - Splits `delta-pct` evenly (`q = delta / k`, remainder distributed +1 to leading targets).
+;;   - Never drains any target lane in `present` to fund a sibling target (`out_t >= in_t`).
+;;   - Strictly conserves total N-lane sum and every lane floor `>= min-floor`!
+(def (shift-lane-weight-multi-target-waterfill (lane-weights : :list)
+                                               (donor-lane : :symbol)
+                                               (target-lanes : :list)
+                                               (delta-pct : :integer)
+                                               (min-floor : :integer := 5))
+  => :list
+  (let ((present (let lp ((ts target-lanes) (acc '()))
+                   (if (null? ts)
+                     (reverse acc)
+                     (let ((t (car ts)))
+                       (if (and (symbol? t) (assq t lane-weights) (not (memq t acc)))
+                         (lp (cdr ts) (cons t acc))
+                         (lp (cdr ts) acc)))))))
+    (cond
+     ((or (<= delta-pct 0) (null? present)) lane-weights)
+     ((null? (cdr present))
+      (shift-lane-weight-waterfill lane-weights donor-lane (car present) delta-pct min-floor))
+     (else
+      (let* ((k (length present))
+             (q (quotient delta-pct k))
+             (r (remainder delta-pct k)))
+        (let loop-t ((ts present) (rem-r r) (cur lane-weights))
+          (if (null? ts)
+            cur
+            (let* ((tgt  (car ts))
+                   (want (+ q (if (> rem-r 0) 1 0)))
+                   (lw1  (if (or (eq? donor-lane 'auto)
+                                 (memq donor-lane present)
+                                 (<= want 0))
+                           cur
+                           (shift-lane-weight-conserving cur donor-lane tgt want min-floor)))
+                   (got1 (- (:- (cdr (assq tgt lw1)) :integer)
+                            (:- (cdr (assq tgt cur)) :integer)))
+                   (lw2  (let lp ((st lw1) (left (- want got1)) (steps (length lw1)))
+                           (if (or (<= left 0) (<= steps 0))
+                             st
+                             (let ((rich (pick-richest-donor-lane-excluding st present min-floor)))
+                               (if (not rich)
+                                 st
+                                 (let* ((tb  (:- (cdr (assq tgt st)) :integer))
+                                        (nxt (shift-lane-weight-conserving st rich tgt left min-floor))
+                                        (got (- (:- (cdr (assq tgt nxt)) :integer) tb)))
+                                   (if (<= got 0)
+                                     nxt
+                                     (lp nxt (- left got) (- steps 1))))))))))
+              (loop-t (cdr ts) (if (> rem-r 0) (- rem-r 1) 0) lw2)))))))))
+
 ;; Open declarative workload-adaptation rule prototype.
 (.def (WorkloadRuleProto. self [])
   rule-name: 'unnamed-workload-rule
   donor-lane: 'amx-pretrans
   target-lane: 'kv-paged
+  target-lanes: '()
   delta-pct: 10
   min-floor: 5
   boost-ratio-x100: 108
@@ -268,13 +336,18 @@
                             (let* ((nm    (:- (.@ rule rule-name) :symbol))
                                    (dl    (:- (.@ rule donor-lane) :symbol))
                                    (tl    (:- (.@ rule target-lane) :symbol))
+                                   (tls   (let ((xs (.@ rule target-lanes))) (if (list? xs) xs '())))
                                    (dp    (:- (.@ rule delta-pct) :integer))
                                    (mf    (:- (.@ rule min-floor) :integer))
                                    (fb?   (and (.@ rule fallback-auto?) #t))
                                    (rx100 (:- (.@ rule boost-ratio-x100) :integer))
-                                   (nlw   (if fb?
-                                            (shift-lane-weight-waterfill lw dl tl dp mf)
-                                            (shift-lane-weight-conserving lw dl tl dp mf))))
+                                   (nlw   (cond
+                                           ((pair? tls)
+                                            (shift-lane-weight-multi-target-waterfill lw dl tls dp mf))
+                                           (fb?
+                                            (shift-lane-weight-waterfill lw dl tl dp mf))
+                                           (else
+                                            (shift-lane-weight-conserving lw dl tl dp mf)))))
                               (unless (equal? nlw lw)
                                 (add! nm nlw cur-cd cur-r
                                       (quotient (* tok (if (> rx100 100) rx100 101)) 100)
@@ -386,11 +459,13 @@
                   (lambda (m)
                     (> (%metric-int m "prefill_chunk_clamped_waves") 0)))
             WorkloadRuleProto.)
-      ;; 8. EMMU 32 GiB Zero-Copy Expert-VM eviction thrash -> dynamically expand `'lookahead-ring`
-      ;;    prefetch ring via multi-donor water-filling (`ContextualMarkovFederatedBounds.lean` Thm 9)
+      ;; 8. EMMU 32 GiB Zero-Copy Expert-VM eviction thrash -> dynamically expand `'emmu-vm`
+      ;;    (when present in 6/N-lane topologies) + `'lookahead-ring` via open multi-target
+      ;;    non-cannibalizing water-filling (`ContextualMarkovFederatedBounds.lean` Thms 9 & 18)
       (.mix (.o rule-name: 'emmu-expert-vm-thrash-boost
                 donor-lane: 'auto
                 target-lane: 'lookahead-ring
+                target-lanes: '(emmu-vm lookahead-ring)
                 delta-pct: 10
                 min-floor: 5
                 boost-ratio-x100: 111

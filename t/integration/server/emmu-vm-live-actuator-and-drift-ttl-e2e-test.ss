@@ -25,6 +25,8 @@
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
+        :tao3k/kontinuum/runtime/residency/composable-residency-mesh
+        :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
@@ -259,4 +261,73 @@
           (check (hash-get sn "drifting_rows_count") => 0)
           (check (>= (hash-get sn "drift_ttl_expirations_total") 1) => #t)
           (check (>= (hash-get sn "fed_conflict_blocks_total") 1) => #t)
-          (check (%substr? prom "kontinuum_self_evolution_regime_drift_ttl_expirations_total 1") => #t))))))
+          (check (%substr? prom "kontinuum_self_evolution_regime_drift_ttl_expirations_total 1") => #t))))
+
+    (test-case "4. Phase 54: pressure-adaptive open strata Q4/IQ4_XS -> Q2 demotion & pinned invariance"
+      (let* ((mesh (compose-strata-mesh (list NativeZeroCopyStratum. Iq4xsZeroCopyStratum. CompactQ2Stratum.)))
+             (bps0 (compute-pressure-adaptive-stratum-bps 2000 0 80))
+             (bps-tight (compute-pressure-adaptive-stratum-bps 2000 0 25))
+             (bps1 (compute-pressure-adaptive-stratum-bps 2000 1 80))
+             (bps2 (compute-pressure-adaptive-stratum-bps 2000 2 80)))
+        ;; Monotonicity in pressure and shrinking headroom:
+        (check bps0 => 2000)
+        (check bps-tight => 3500)
+        (check bps1 => 4000)
+        (check bps2 => 10000)
+        ;; Warm expert with 3000 bps hit rate across a 3-stratum open mesh (`Q4_0 -> IQ4_XS -> Q2`):
+        ;;   - Normal pressure & healthy headroom (80%) -> Native Q4_0 zero-copy (`0`)
+        ;;   - WARN pressure (`1`, hr=80: Q4 thresh=4000, IQ4_XS thresh=3000) -> steps down to IQ4_XS (`2`, 4.25 bpw)!
+        ;;   - WARN + tight headroom (`1`, hr=25: IQ4_XS thresh=4500) -> steps down to on-chip `CompactQ2Stratum.` (`1`, 1.80x smaller!)
+        ;;   - Pinned hot expert (`#t`) -> ALWAYS stays in Native Q4 (`0`) even under CRIT pressure (`2`)!
+        (check (mesh-classify-expert-under-pressure mesh 3000 #f 0 80) => +stratum-native-zero-copy+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 80) => +stratum-native-iq4-xs+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 25) => +stratum-compact-q2+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #t 2 10) => +stratum-native-zero-copy+)
+        ;; Actuator integration: `adaptive_stratum_min_bps` updates live + exports to Prometheus!
+        (let* ((gib 1073741824)
+               (seen '())
+               (emv (make-emmu-expert-vm-budget-actuator
+                      (lambda () (* 4 gib))
+                      #f
+                      (* 4 gib)
+                      (* 20 gib)
+                      'emmu-vm
+                      2000
+                      (lambda (abps pr) (set! seen (cons (cons abps pr) seen))))))
+          (.call emv .actuate! (* 16 gib) 0)
+          (check (hash-get (.call emv .snapshot) "adaptive_stratum_min_bps") => 2000)
+          (.call emv .actuate! (* 16 gib) 1)
+          (check (hash-get (.call emv .snapshot) "adaptive_stratum_min_bps") => 4000)
+          (.call emv .actuate! (* 16 gib) 2)
+          (let* ((sn   (.call emv .snapshot))
+                 (prom (render-overclock-prometheus-text (hash ("lane_actuators" (hash ("emmu-vm" sn)))))))
+            (check (hash-get sn "adaptive_stratum_min_bps") => 10000)
+            (check (caar seen) => 10000)
+            (check (%substr? prom "kontinuum_lane_emmu_vm_adaptive_stratum_min_bps 10000") => #t)))))
+
+    (test-case "5. Phase 54: open multi-target non-cannibalizing waterfill across 5-lane & 6-lane topologies"
+      (let* ((mut   (make-default-tri-subsystem-mutator))
+             (ex-em (hash ("emmu_vm_evictions" 20) ("emmu_vm_prefetch_hits" 3)))
+             (win   (make-overclock-telemetry-window 120 0 0 0 0 0 65536 0 #t))
+             (lw5   '((amx-pretrans . 35) (spec-tree . 15) (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 20)))
+             (lw6   '((amx-pretrans . 25) (spec-tree . 15) (cow-prefix . 15) (lookahead-ring . 15) (kv-paged . 15) (emmu-vm . 15)))
+             (c5    '())
+             (c6    '()))
+        ;; 5-lane topology (`'emmu-vm` absent): Rule #8 routes full +10% into `'lookahead-ring` (`10 -> 20`)!
+        (.call mut .propose (%make-strat 'p54-5 lw5) win 4096 1 ex-em
+               (lambda (nm lw _cd _res _pt _ha) (set! c5 (cons (cons nm lw) c5))))
+        (check (length c5) => 1)
+        (check (caar c5) => 'emmu-expert-vm-thrash-boost)
+        (check (apply + (map cdr (cdar c5))) => 100)
+        (check (cdr (assq 'lookahead-ring (cdar c5))) => 20)
+        ;; 6-lane topology (`'emmu-vm` present): Rule #8 splits +10% evenly (`+5` each) across BOTH
+        ;; `'emmu-vm` (`15 -> 20`) AND `'lookahead-ring` (`15 -> 20`) with ZERO cannibalization!
+        (.call mut .propose (%make-strat 'p54-6 lw6) win 4096 1 ex-em
+               (lambda (nm lw _cd _res _pt _ha) (set! c6 (cons (cons nm lw) c6))))
+        (check (length c6) => 1)
+        (check (caar c6) => 'emmu-expert-vm-thrash-boost)
+        (let ((nlw (cdar c6)))
+          (check (apply + (map cdr nlw)) => 100)
+          (check (andmap (lambda (e) (>= (cdr e) 5)) nlw) => #t)
+          (check (cdr (assq 'emmu-vm nlw)) => 20)
+          (check (cdr (assq 'lookahead-ring nlw)) => 20))))))

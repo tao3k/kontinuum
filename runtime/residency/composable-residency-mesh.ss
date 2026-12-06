@@ -40,6 +40,8 @@
         mesh-register-stratum
         mesh-strata-count
         mesh-classify-expert
+        compute-pressure-adaptive-stratum-bps
+        mesh-classify-expert-under-pressure
         mesh-stratum-gpu-dtype
         make-plane2-residency-cmd
         validate-plane2-command!
@@ -161,6 +163,48 @@
 
 (def (mesh-classify-expert mesh hit-ratio-bps is-pinned-hot?)
   (.call mesh .classify-expert hit-ratio-bps is-pinned-hot?))
+
+;; Pure-integer pressure-adaptive stratum admission threshold in basis points (`0..10000`,
+;; Phase 54, `ContextualMarkovFederatedBounds.lean` Theorem 17 / Milestone #100):
+;;   - Under normal pressure (`0`) & healthy headroom (`>= 50%`), returns exact `base-bps`.
+;;   - Under WARN pressure (`1`) or tight headroom (`< 50%`), monotonically tightens threshold
+;;     so borderline warm experts gracefully migrate on-chip to compact strata (e.g. Q2 1.80x)
+;;     BEFORE triggering NVMe evictions.
+;;   - Under CRIT pressure (`>= 2`), tightens to `10000` while NEVER downgrading pinned hot experts!
+(def (compute-pressure-adaptive-stratum-bps base-bps host-pressure headroom-ratio-x100)
+  (let* ((base (max 0 (min 10000 base-bps)))
+         (hr   (max 0 (min 100 headroom-ratio-x100))))
+    (if (>= host-pressure 2)
+      10000
+      (let* ((headroom-pen (if (< hr 50) (* (- 50 hr) 60) 0))
+             (warn-pen     (if (= host-pressure 1) 2000 0))
+             (raw          (+ base headroom-pen warn-pen)))
+        (if (< raw 10000) raw 10000)))))
+
+;; Open N-stratum pressure-aware classification (ZERO closed tier cardinality):
+;;   - Pinned hot experts (`is-pinned-hot? = #t`) ALWAYS remain in `+stratum-native-zero-copy+`.
+;;   - Every stratum with `min-hit-ratio-bps > 0` tightens via `compute-pressure-adaptive-stratum-bps`;
+;;     fallback compact strata (`min-hit-ratio-bps == 0`, e.g. `CompactQ2Stratum.`) catch demotions.
+(def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
+                                          host-pressure headroom-ratio-x100)
+  (let ((ss (.@ mesh strata)))
+    (when (null? ss)
+      (error "mesh-classify-expert-under-pressure: mesh requires at least 1 stratum"))
+    (if is-pinned-hot?
+      +stratum-native-zero-copy+
+      (let lp ((xs ss))
+        (if (null? xs)
+          (.@ (car ss) stratum-id)
+          (let* ((s     (car xs))
+                 (mbps  (.@ s min-hit-ratio-bps))
+                 (eff   (if (> mbps 0)
+                          (compute-pressure-adaptive-stratum-bps
+                            mbps host-pressure headroom-ratio-x100)
+                          0)))
+            (if (and (>= hit-ratio-bps eff)
+                     (.call s .admits? hit-ratio-bps is-pinned-hot?))
+              (.@ s stratum-id)
+              (lp (cdr xs)))))))))
 
 ;; Resolve open on-chip GPU quantization dtype code declared by a stratum
 ;; (`0 = Q4_0`, `1 = Q2_0_EMMU`, extensible for future Plane-2 strata).
