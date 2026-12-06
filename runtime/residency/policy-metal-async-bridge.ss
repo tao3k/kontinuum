@@ -20,12 +20,18 @@
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/metal-async-ffn
-        :tao3k/kontinuum/runtime/oopp-prefill/objects)
+        :tao3k/kontinuum/runtime/oopp-prefill/objects
+        :tao3k/kontinuum/runtime/residency-guard/objects)
 
 (export verify-hetero-pingpong-policy-schedule
         count-shared-sublayer-seals
         execute-policy-sealed-metal-async-ffn!
-        execute-policy-sealed-hybrid-uma-pingpong!)
+        execute-policy-sealed-hybrid-uma-pingpong!
+        make-metal-async-slot-lease-table
+        lease-submit-policy-metal-async-ffn!
+        lease-await-policy-metal-async-ffn!
+        metal-async-slot-lease-snapshot
+        execute-hetero-dual-lora-uma-pingpong!)
 
 (def (%valid-domain-and-seal? dtag pseal) => :boolean
   (and (integer? dtag) (> dtag 0)
@@ -312,3 +318,321 @@
                                        ("ffn_shared_layers"   ffn-shared)
                                        ("ffn_first_divergent" ffn-div)
                                        ("out_mutated"         #t))))))))))))))
+
+;;; ============================================================================
+;;; Per-Slot 64-Bit Async Metal UMA Lease Table (`Phase 70`, closing u32 gap)
+;;; ============================================================================
+;;; Tracks exact arbitrary-precision `(domain_tag, policy_seal, B, M, K, act_kind)`
+;;; per async Metal slot (`0` and `1`) under a mutex-guarded linear FSM
+;;; (`'idle <-> 'inflight`). Even when two distinct 64-bit tenants whose low 32 bits
+;;; collide (`d` on slot 0, `2^32 + d` on slot 1) hold BOTH async GPU slots
+;;; concurrently in flight, cross-tenant or cross-policy `await` theft is rejected
+;;; fail-closed (`403`, slot stays `'inflight` intact for its rightful owner!).
+
+(defstruct metal-async-slot-lease-rec
+  (mtx slots completed-b theft-b)
+  final: #t)
+
+(def (%make-idle-slot-entry)
+  (hash ("state"       'idle)
+        ("domain_tag"  0)
+        ("c11_u32"     0)
+        ("policy_seal" "")
+        ("B"           0)
+        ("M"           0)
+        ("K"           0)
+        ("act_kind"    -1)
+        ("dry_run"     #f)))
+
+(def (make-metal-async-slot-lease-table)
+  (let ((v (make-vector 2 #f)))
+    (vector-set! v 0 (%make-idle-slot-entry))
+    (vector-set! v 1 (%make-idle-slot-entry))
+    (make-metal-async-slot-lease-rec (make-mutex 'metal-async-slot-lease) v (box 0) (box 0))))
+
+(def (%with-lease-lock tbl thunk)
+  (let ((m (metal-async-slot-lease-rec-mtx tbl)))
+    (mutex-lock! m)
+    (unwind-protect (thunk) (mutex-unlock! m))))
+
+(def (metal-async-slot-lease-snapshot (tbl : metal-async-slot-lease-rec))
+  (%with-lease-lock tbl
+    (lambda ()
+      (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+             (s0  (hash-copy (vector-ref sv 0)))
+             (s1  (hash-copy (vector-ref sv 1)))
+             (inf (fx+ (if (eq? (hash-get s0 "state") 'inflight) 1 0)
+                       (if (eq? (hash-get s1 "state") 'inflight) 1 0))))
+        (hash ("slot_0"           s0)
+              ("slot_1"           s1)
+              ("inflight_count"   inf)
+              ("completed_count"  (unbox (metal-async-slot-lease-rec-completed-b tbl)))
+              ("theft_rejections" (unbox (metal-async-slot-lease-rec-theft-b tbl))))))))
+
+;; Submit a non-blocking async Metal FFN job bound to exact 64-bit `(domain_tag, policy_seal)`.
+;; On `dry-run?: #t`, exercises the full linear lease FSM without calling GPU FFI.
+;; If C11 `submit-emmu-metal-async-ffn!` throws, the lease stays `'idle` (never leaks stuck slot).
+(def (lease-submit-policy-metal-async-ffn! (tbl : metal-async-slot-lease-rec)
+                                           (slot-id : :fixnum)
+                                           (x-f32 : :f32vector)
+                                           (B : :fixnum)
+                                           (M : :fixnum)
+                                           (K : :fixnum)
+                                           (act-kind : :fixnum)
+                                           domain-tag
+                                           policy-seal
+                                           dry-run?: (dry-run? #f))
+  (cond
+   ((or (fx< slot-id 0) (fx> slot-id 1))
+    (values #f 400 (hash ("error" "invalid-slot-id") ("gpu_submitted" #f))))
+   ((not (%valid-domain-and-seal? domain-tag policy-seal))
+    (values #f 400 (hash ("error" "invalid-domain-or-policy-seal") ("gpu_submitted" #f))))
+   ((or (fx<= B 0) (fx<= M 0) (fx<= K 0)
+        (not (%valid-act-kind? act-kind))
+        (fx< (f32vector-length x-f32) (fx* B K)))
+    (values #f 400 (hash ("error" "invalid-slot-shape-or-activation") ("gpu_submitted" #f))))
+   ((and (not dry-run?) (not (emmu-metal-async-ffn-available?)))
+    (values #f 503 (hash ("error" "metal-async-ffn-unavailable") ("gpu_submitted" #f))))
+   (else
+    (%with-lease-lock tbl
+      (lambda ()
+        (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+               (cur (vector-ref sv slot-id)))
+          (if (not (eq? (hash-get cur "state") 'idle))
+            (values #f 409 (hash ("error"          "slot-already-inflight")
+                                 ("slot_id"        slot-id)
+                                 ("gpu_submitted"  #f)))
+            (let ((dom32 (%c11-nonzero-domain-u32 domain-tag)))
+              (unless dry-run?
+                (submit-emmu-metal-async-ffn! slot-id x-f32 B M K act-kind dom32 dom32))
+              (vector-set! sv slot-id
+                           (hash ("state"       'inflight)
+                                 ("domain_tag"  domain-tag)
+                                 ("c11_u32"     dom32)
+                                 ("policy_seal" policy-seal)
+                                 ("B"           B)
+                                 ("M"           M)
+                                 ("K"           K)
+                                 ("act_kind"    act-kind)
+                                 ("dry_run"     (and dry-run? #t))))
+              (values #t 200 (hash ("slot_id"        slot-id)
+                                   ("state"          'inflight)
+                                   ("domain_tag"     domain-tag)
+                                   ("c11_domain_u32" dom32)
+                                   ("policy_seal"    policy-seal)
+                                   ("dry_run"        (and dry-run? #t))
+                                   ("gpu_submitted"  (not dry-run?))))))))))))
+
+;; Await a leased async Metal FFN slot. Rejects premature await (`409`), cross-tenant /
+;; `u32`-colliding or policy-drifted theft (`403`, leaving slot `'inflight` intact!),
+;; and output shape mismatch (`400`, leaving slot `'inflight` intact!).
+(def (lease-await-policy-metal-async-ffn! (tbl : metal-async-slot-lease-rec)
+                                          (slot-id : :fixnum)
+                                          (out-f32 : :f32vector)
+                                          (B : :fixnum)
+                                          (M : :fixnum)
+                                          req-domain
+                                          req-policy-seal)
+  (cond
+   ((or (fx< slot-id 0) (fx> slot-id 1))
+    (values #f 400 (hash ("error" "invalid-slot-id") ("out_mutated" #f))))
+   ((not (%valid-domain-and-seal? req-domain req-policy-seal))
+    (values #f 400 (hash ("error" "invalid-domain-or-policy-seal") ("out_mutated" #f))))
+   ((or (fx<= B 0) (fx<= M 0) (fx< (f32vector-length out-f32) (fx* B M)))
+    (values #f 400 (hash ("error" "invalid-output-shape") ("out_mutated" #f))))
+   (else
+    (%with-lease-lock tbl
+      (lambda ()
+        (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+               (cur (vector-ref sv slot-id)))
+          (cond
+           ((not (eq? (hash-get cur "state") 'inflight))
+            (values #f 409 (hash ("error" "slot-idle") ("slot_id" slot-id) ("out_mutated" #f))))
+           ((or (not (= req-domain (hash-get cur "domain_tag")))
+                (not (equal? req-policy-seal (hash-get cur "policy_seal"))))
+            (let* ((ldom    (hash-get cur "domain_tag"))
+                   (u32-col (= (%u32-low req-domain) (%u32-low ldom)))
+                   (tb      (metal-async-slot-lease-rec-theft-b tbl)))
+              (set-box! tb (fx+ (unbox tb) 1))
+              (values #f 403 (hash ("error"               "lease-policy-or-tenant-mismatch")
+                                   ("slot_id"             slot-id)
+                                   ("u32_domain_collided" u32-col)
+                                   ("slot_preserved"      #t)
+                                   ("out_mutated"         #f)))))
+           ((or (not (fx= B (hash-get cur "B")))
+                (not (fx= M (hash-get cur "M"))))
+            (values #f 400 (hash ("error"          "lease-shape-mismatch")
+                                 ("slot_id"        slot-id)
+                                 ("slot_preserved" #t)
+                                 ("out_mutated"    #f))))
+           (else
+            (let ((dry?  (hash-get cur "dry_run"))
+                  (dom32 (hash-get cur "c11_u32"))
+                  (cb    (metal-async-slot-lease-rec-completed-b tbl)))
+              (unless dry?
+                (await-emmu-metal-async-ffn! slot-id out-f32 B M dom32))
+              (vector-set! sv slot-id (%make-idle-slot-entry))
+              (set-box! cb (fx+ (unbox cb) 1))
+              (values #t 200 (hash ("slot_id"       slot-id)
+                                   ("state"         'idle)
+                                   ("domain_tag"    req-domain)
+                                   ("policy_seal"   req-policy-seal)
+                                   ("dry_run"       dry?)
+                                   ("out_mutated"   (not dry?)))))))))))))
+
+;;; ============================================================================
+;;; Heterogeneous Same-Tenant Dual-LoRA Post-KV UMA Ping-Pong (`Phase 70`)
+;;; ============================================================================
+;;; Co-batches two micro-batches (`mb0` on slot 0, `mb1` on slot 1) owned by the SAME
+;;; tenant `expected-domain` with INDEPENDENT LoRA policy seals (`mb0-expected-seal`,
+;;; `mb1-expected-seal`), enabling e.g. RLVR `actor` || `ref` post-KV FFN LoRA ping-pong
+;;; over shared shallow backbone KV! Optionally checks `min-shared-kv-layers` (`409`)
+;;; and attaches `REQ-EMMU-60` TDP E-Core pacing QoS tier telemetry.
+(def (execute-hetero-dual-lora-uma-pingpong!
+       (plan : emmu-hybrid-graph-plan)
+       (slab-pool : worker-slab-pool)
+       (gdn-slice-fn! : :procedure)
+       (gqa-slice-fn! : :procedure)
+       (x0-f32 : :f32vector)
+       (x1-f32 : :f32vector)
+       (out0-f32 : :f32vector)
+       (out1-f32 : :f32vector)
+       (B-mb : :fixnum)
+       (M-ffn : :fixnum)
+       (K-dim : :fixnum)
+       (act-kind : :fixnum)
+       mb0-domain mb0-policy-seal
+       mb1-domain mb1-policy-seal
+       expected-domain mb0-expected-seal mb1-expected-seal
+       emmu-slices: (emmu-slices 8)
+       top-k: (top-k 1)
+       policy: (pol OoppSuperwaveHeteroPolicy.)
+       mb0-kv-seals: (kv0 #f)
+       mb1-kv-seals: (kv1 #f)
+       mb0-exit-seals: (ex0 #f)
+       mb1-exit-seals: (ex1 #f)
+       require-shared-kv?: (req-kv? #f)
+       min-shared-kv-layers: (min-kv 1)
+       cpu-e-core-us: (cpu-us #f)
+       gpu-ffn-us: (gpu-us #f)
+       tdp-policy: (tdp-pol DesktopEfficiencyTdpPolicy.)
+       commit?: (commit? #t))
+  (using (p plan :- emmu-hybrid-graph-plan)
+    (let ((nl p.n-layers))
+      (cond
+       ((or (not (%valid-domain-and-seal? mb0-domain mb0-policy-seal))
+            (not (%valid-domain-and-seal? mb1-domain mb1-policy-seal))
+            (not (%valid-domain-and-seal? expected-domain mb0-expected-seal))
+            (not (%valid-domain-and-seal? expected-domain mb1-expected-seal)))
+        (values #f 400 (hash ("error" "invalid-domain-or-policy-seal")
+                             ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f))))
+       ((or (fx<= B-mb 0) (fx<= M-ffn 0) (fx<= K-dim 0) (fx<= emmu-slices 0)
+            (not (%valid-act-kind? act-kind))
+            (fx< (f32vector-length x0-f32) (fx* B-mb K-dim))
+            (fx< (f32vector-length x1-f32) (fx* B-mb K-dim))
+            (fx< (f32vector-length out0-f32) (fx* B-mb M-ffn))
+            (fx< (f32vector-length out1-f32) (fx* B-mb M-ffn)))
+        (values #f 400 (hash ("error" "invalid-pingpong-dimensions-or-activation")
+                             ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f))))
+       ((or (not (= mb0-domain expected-domain))
+            (not (= mb1-domain expected-domain))
+            (not (equal? mb0-policy-seal mb0-expected-seal))
+            (not (equal? mb1-policy-seal mb1-expected-seal)))
+        (let ((mb0-bad (or (not (= mb0-domain expected-domain))
+                           (not (equal? mb0-policy-seal mb0-expected-seal))))
+              (u32-col (or (and (not (= mb0-domain expected-domain))
+                                (= (%u32-low mb0-domain) (%u32-low expected-domain)))
+                           (and (not (= mb1-domain expected-domain))
+                                (= (%u32-low mb1-domain) (%u32-low expected-domain))))))
+          (values #f 403 (hash ("error"               "dual-lora-policy-or-tenant-mismatch")
+                               ("rejected_microbatch" (if mb0-bad 0 1))
+                               ("u32_domain_collided" u32-col)
+                               ("cpu_emmu_calls"      0)
+                               ("gpu_ffn_calls"       0)
+                               ("out_mutated"         #f)))))
+       (else
+        (let-values (((sok? scode srep)
+                      (verify-hetero-pingpong-policy-schedule nl B-mb top-k 2 policy: pol)))
+          (if (not sok?)
+            (values #f scode (hash ("error" (symbol->string srep))
+                                   ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f)))
+            (let ((kv-shared  0)
+                  (kv-div     -1)
+                  (ffn-shared 0)
+                  (ffn-div    -1)
+                  (has-kv?    (and (vector? kv0) (vector? kv1)
+                                   (fx>= (vector-length kv0) nl) (fx>= (vector-length kv1) nl)))
+                  (has-ex?    (and (vector? ex0) (vector? ex1)
+                                   (fx>= (vector-length ex0) nl) (fx>= (vector-length ex1) nl)))
+                  (distinct?  (not (equal? mb0-expected-seal mb1-expected-seal))))
+              (if has-kv?
+                (let-values (((s d) (count-shared-sublayer-seals kv0 kv1 nl)))
+                  (set! kv-shared s) (set! kv-div d))
+                (when (not distinct?) (set! kv-shared nl)))
+              (if has-ex?
+                (let-values (((s d) (count-shared-sublayer-seals ex0 ex1 nl)))
+                  (set! ffn-shared s) (set! ffn-div d))
+                (when (not distinct?) (set! ffn-shared nl)))
+              (cond
+               ((and req-kv? (or (not has-kv?) (fx< kv-shared min-kv)))
+                (values #f 409 (hash ("error"                "insufficient-shared-kv-layers")
+                                     ("kv_shared_layers"     kv-shared)
+                                     ("min_shared_kv_layers" min-kv)
+                                     ("cpu_emmu_calls"       0)
+                                     ("gpu_ffn_calls"        0)
+                                     ("out_mutated"          #f))))
+               ((and (integer? cpu-us) (integer? gpu-us)
+                     (not (.call TdpPowerEnvelopePolicy. .tdp-safe? tdp-pol)))
+                (values #f 422 (hash ("error" "tdp-power-envelope-violated")
+                                     ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f))))
+               (else
+                (let ((qos (if (and (fixnum? cpu-us) (fixnum? gpu-us))
+                             (select-tdp-paced-qos-tier cpu-us gpu-us tdp-pol)
+                             'unspecified))
+                      (post-kv-co? (and distinct? has-kv? has-ex? (fx> kv-shared ffn-shared))))
+                  (cond
+                   ((not commit?)
+                    (values #t 200 (hash ("n_layers"            nl)
+                                         ("domain_tag"          expected-domain)
+                                         ("mb0_policy_seal"     mb0-expected-seal)
+                                         ("mb1_policy_seal"     mb1-expected-seal)
+                                         ("dual_lora_distinct"  distinct?)
+                                         ("post_kv_co_batched"  post-kv-co?)
+                                         ("kv_shared_layers"    kv-shared)
+                                         ("kv_first_divergent"  kv-div)
+                                         ("ffn_shared_layers"   ffn-shared)
+                                         ("ffn_first_divergent" ffn-div)
+                                         ("tdp_qos_tier"        qos)
+                                         ("overlap_stages"      (hash-get srep "overlap_stages"))
+                                         ("committed"           #f)
+                                         ("cpu_emmu_calls"      0)
+                                         ("gpu_ffn_calls"       0)
+                                         ("out_mutated"         #f))))
+                   ((not (emmu-metal-async-ffn-available?))
+                    (values #f 503 (hash ("error" "metal-async-ffn-unavailable")
+                                         ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f))))
+                   (else
+                    (let* ((dom32 (%c11-nonzero-domain-u32 expected-domain))
+                           (calls (execute-emmu-hybrid-metal-uma-pingpong-smp!
+                                    plan slab-pool gdn-slice-fn! gqa-slice-fn!
+                                    x0-f32 x1-f32 out0-f32 out1-f32
+                                    B-mb M-ffn K-dim act-kind dom32 emmu-slices)))
+                      (values #t 200 (hash ("n_layers"            nl)
+                                           ("domain_tag"          expected-domain)
+                                           ("c11_domain_u32"      dom32)
+                                           ("mb0_policy_seal"     mb0-expected-seal)
+                                           ("mb1_policy_seal"     mb1-expected-seal)
+                                           ("dual_lora_distinct"  distinct?)
+                                           ("post_kv_co_batched"  post-kv-co?)
+                                           ("kv_shared_layers"    kv-shared)
+                                           ("kv_first_divergent"  kv-div)
+                                           ("ffn_shared_layers"   ffn-shared)
+                                           ("ffn_first_divergent" ffn-div)
+                                           ("tdp_qos_tier"        qos)
+                                           ("committed"           #t)
+                                           ("cpu_emmu_calls"      (fx* nl 2))
+                                           ("gpu_ffn_calls"       calls)
+                                           ("submits"             calls)
+                                           ("awaits"              calls)
+                                           ("overlap_stages"      (fx- calls 1))
+                                           ("out_mutated"         #t)))))))))))))))))

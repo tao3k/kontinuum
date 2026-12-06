@@ -39,13 +39,17 @@
 
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
+        +emmu-effect-select-tdp-qos+
         os-avail-pct->emmu-pressure
         hw-memory-sample->emmu-pressure
         sample-live-host-os-vm-pressure
+        evaluate-live-ram-adapter-admission
+        select-policy-wave-tdp-qos-tier
         make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
         make-os-vm-pressure-kv-tier-handler
         make-live-host-vm-pressure-kv-tier-handler
+        make-tdp-paced-qos-effect-handler
         make-fixed-kv-backend-handler
         make-hysteresis-block-migration-handler
         compute-cached-rmsnorm-f32
@@ -57,6 +61,7 @@
 ;; so slab tier selection and block hysteresis migration live strictly under `'emmu/*`.
 (def +emmu-effect-select-kv-tier+     'emmu/select-kv-tier)
 (def +emmu-effect-migrate-block-tiers+ 'emmu/migrate-block-tiers)
+(def +emmu-effect-select-tdp-qos+      'emmu/select-tdp-qos)
 
 ;; Maps live OS available-memory percentage (`0..100`) to EMMU 4-tier pressure (`0..3`)
 ;; via upstream `REQ-EMMU-57` `classify-os-pressure-from-avail-pct`:
@@ -233,6 +238,97 @@
                  (p      (hash-get sample "emmu_pressure")))
             (when (procedure? hook) (hook sample))
             (resume-effect-k! ek (%pick-emmu-kv-tier p avail rec-fp16 rec-int8 rec-mq4))))))
+
+;; Multi-session live available-RAM admission gate (`REQ-EMMU-60` `live-available-ram-admit?`)
+;; joined with Phase 69's conservative `hw-memory-sample->emmu-pressure` oracle.
+;; Maps `emmu_pressure` (`0 -> 'nominal`, `1 -> 'warn`, `2|3 -> 'critical`) and fails closed
+;; (`400` on invalid sizes, `503` on critical/extreme pressure or insufficient live headroom).
+(def (evaluate-live-ram-adapter-admission (adapter-mib : :integer)
+                                          (min-headroom-mib : :integer)
+                                          extreme-pct: (ext-pct 8)
+                                          sample: (sample-in #f))
+  (if (or (<= adapter-mib 0) (<= min-headroom-mib 0))
+    (values #f 400 (hash ("admitted" #f)
+                         ("error"    "invalid-ram-admission-bounds")))
+    (let* ((s         (if (hash-table? sample-in)
+                        sample-in
+                        (sample-live-host-os-vm-pressure extreme-pct: ext-pct)))
+           (avail-b   (or (hash-get s "avail_ram_bytes") 0))
+           (avail-mib (if (< avail-b 0) 0 (quotient avail-b 1048576)))
+           (emmu-p    (or (hash-get s "emmu_pressure") 3))
+           (guard-lvl (cond ((<= emmu-p 0) 'nominal)
+                            ((= emmu-p 1)  'warn)
+                            (else          'critical)))
+           (ok?       (live-available-ram-admit? adapter-mib avail-mib min-headroom-mib guard-lvl))
+           (rep       (hash ("admitted"         ok?)
+                            ("adapter_mib"      adapter-mib)
+                            ("min_headroom_mib" min-headroom-mib)
+                            ("live_avail_mib"   avail-mib)
+                            ("required_mib"     (+ adapter-mib min-headroom-mib))
+                            ("emmu_pressure"    emmu-p)
+                            ("guard_level"      guard-lvl)
+                            ("avail_pct"        (or (hash-get s "avail_pct") 0)))))
+      (if ok?
+        (values #t 200 rep)
+        (begin
+          (hash-put! rep "error"
+                     (if (eq? guard-lvl 'critical)
+                       "os-pressure-critical-circuit-open"
+                       "insufficient-live-available-ram"))
+          (values #f 503 rep))))))
+
+;; Power-proportional SoC TDP QoS tier selector (`REQ-EMMU-60` `TdpPowerEnvelopePolicy.`).
+;; Validates `.tdp-safe?` fail-closed (`422` on envelope/P-Core reserve violation) and, when
+;; `clamp-under-pressure?: #t` and `emmu-pressure >= 2`, demotes `'interactive-performance`
+;; to `'utility-paced` so OS VM compressor & desktop UI keep reserved P-Cores free.
+(def (select-policy-wave-tdp-qos-tier (cpu-e-core-us : :fixnum)
+                                      (gpu-ffn-us : :fixnum)
+                                      policy: (pol DesktopEfficiencyTdpPolicy.)
+                                      emmu-pressure: (emmu-p 0)
+                                      clamp-under-pressure?: (clamp? #t))
+  (if (not (.call TdpPowerEnvelopePolicy. .tdp-safe? pol))
+    (values #f 422 (hash ("tdp_safe" #f)
+                         ("error"    "tdp-power-envelope-violated")))
+    (let* ((raw-tier (select-tdp-paced-qos-tier cpu-e-core-us gpu-ffn-us pol))
+           (clamped? (and clamp? (>= emmu-p 2) (eq? raw-tier 'interactive-performance)))
+           (eff-tier (if clamped? 'utility-paced raw-tier)))
+      (values #t 200
+              (hash ("tdp_safe"                #t)
+                    ("qos_tier"                eff-tier)
+                    ("raw_qos_tier"            raw-tier)
+                    ("pressure_clamped"        clamped?)
+                    ("emmu_pressure"           emmu-p)
+                    ("cpu_e_core_us"           cpu-e-core-us)
+                    ("gpu_ffn_us"              gpu-ffn-us)
+                    ("soc_tdp_mw"              (.@ pol soc-tdp-mw))
+                    ("efficiency_cluster_mw"   (.@ pol efficiency-cluster-mw))
+                    ("gpu_boost_mw"            (.@ pol gpu-boost-mw))
+                    ("p_cores_reserved_for_os" (.@ pol p-cores-reserved-for-os))
+                    ("e_core_workers"          (.@ pol e-core-workers)))))))
+
+;; Algebraic effect handler for `'emmu/select-tdp-qos`.
+;; Payload: `(list cpu-e-core-us gpu-ffn-us)` or `(list cpu-e-core-us gpu-ffn-us emmu-pressure)`.
+;; Resumes with `(values ok? code report-hash)` packed as report hash (`qos_tier` or `error`).
+(def (make-tdp-paced-qos-effect-handler
+       policy: (pol DesktopEfficiencyTdpPolicy.)
+       clamp-under-pressure?: (clamp? #t)
+       pressure-src: (p-src #f))
+  (cons +emmu-effect-select-tdp-qos+
+        (lambda (payload ek)
+          (let* ((cus   (list-ref payload 0))
+                 (gus   (list-ref payload 1))
+                 (ep    (cond
+                         ((>= (length payload) 3) (list-ref payload 2))
+                         ((procedure? p-src)      (p-src))
+                         ((integer? p-src)        p-src)
+                         (else (hash-get (sample-live-host-os-vm-pressure) "emmu_pressure")))))
+            (let-values (((ok? code rep)
+                          (select-policy-wave-tdp-qos-tier
+                            cus gus policy: pol emmu-pressure: ep
+                            clamp-under-pressure?: clamp?)))
+              (hash-put! rep "ok" ok?)
+              (hash-put! rep "status" code)
+              (resume-effect-k! ek rep))))))
 
 (def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
   (cons +emmu-effect-select-kv-tier+

@@ -29,17 +29,20 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/server/delta-strata-dag-sealing)
 
-(export audit-policy-layer-radix-receipt
+(export fnv64-witness-mix
+        audit-policy-layer-radix-receipt
         audit-policy-timeline-merkle-dag
         diff-policy-timeline-witnesses
         compute-sublayer-kv-dirty-range
         compute-policy-swap-dirty-cone
         dispatch-policy-proof-audit-route)
 
-(def (%fnv64-mix-str a b) => :string
+(def (fnv64-witness-mix a b) => :string
   (let ((sa (cond ((string? a) a) ((integer? a) (number->string a)) (else "_")))
         (sb (cond ((string? b) b) ((integer? b) (number->string b)) (else "_"))))
     (fnv64-hex (fnv64-string (string-append sa "|" sb)))))
+
+(def %fnv64-mix-str fnv64-witness-mix)
 
 (def (%combine-scc-fnv64 member-pairs child-digests) => :string
   (let ((acc "scc-v1"))
@@ -150,6 +153,63 @@
                         (vector-set! leaves l dig)
                         (lp (fx+ l 1))))))))))))))))
 
+;; Deterministic Kahn causal topological ordering over sessions (parents before forked
+;; children & materialized merge targets, tie-breaking lexicographically). Ensures all
+;; `child -> parent` edges satisfy `ord(child) > ord(parent)` on acyclic timelines so
+;; `:std/algorithm/graph` `compact-graph-acyclic-fast?` hits its `O(E)` fast path (`#t`).
+;; Any remaining cyclic sessions are appended in sorted order for Tarjan SCC detection.
+(def (%topo-sort-session-ids (raw-sids : :list) (fedges : :list) (mnodes : :list))
+  (let* ((sorted   (tl-sort-strings raw-sids))
+         (in-set   (make-hash-table))
+         (indeg    (make-hash-table))
+         (children (make-hash-table)))
+    (for-each (lambda (s)
+                (hash-put! in-set s #t)
+                (hash-put! indeg s 0)
+                (hash-put! children s '()))
+              sorted)
+    (def (link-parent! p c)
+      (when (and (string? p) (string? c) (not (equal? p c))
+                 (hash-key? in-set p) (hash-key? in-set c))
+        (let ((cs (hash-get children p)))
+          (unless (member c cs)
+            (hash-put! children p (cons c cs))
+            (hash-put! indeg c (fx+ (hash-get indeg c) 1))))))
+    (for-each (lambda (fe)
+                (when (hash-table? fe)
+                  (link-parent! (hash-get fe "src_session") (hash-get fe "dst_session"))))
+              fedges)
+    (for-each (lambda (mn)
+                (when (and (hash-table? mn) (hash-get mn "materialized"))
+                  (let ((ts (hash-get mn "target_session")))
+                    (link-parent! (hash-get mn "left_session") ts)
+                    (link-parent! (hash-get mn "right_session") ts))))
+              mnodes)
+    (let ((emitted (make-hash-table)))
+      (let lp ((ready (tl-sort-strings
+                        (let rlp ((xs sorted) (acc '()))
+                          (cond ((null? xs) acc)
+                                ((fx= (hash-get indeg (car xs)) 0) (rlp (cdr xs) (cons (car xs) acc)))
+                                (else (rlp (cdr xs) acc))))))
+               (out-rev '()))
+        (if (null? ready)
+          (let ((rest (let flp ((xs sorted) (acc '()))
+                        (cond ((null? xs) (tl-sort-strings acc))
+                              ((hash-key? emitted (car xs)) (flp (cdr xs) acc))
+                              (else (flp (cdr xs) (cons (car xs) acc)))))))
+            (append (reverse out-rev) rest))
+          (let* ((u (car ready))
+                 (q (cdr ready))
+                 (newly '()))
+            (hash-put! emitted u #t)
+            (for-each (lambda (c)
+                        (let ((nd (fx- (hash-get indeg c) 1)))
+                          (hash-put! indeg c nd)
+                          (when (fx= nd 0) (set! newly (cons c newly)))))
+                      (hash-get children u))
+            (lp (if (null? newly) q (tl-sort-strings (append q newly)))
+                (cons u out-rev))))))))
+
 (def (%build-policy-timeline-graph tl dtag-filter)
   (let* ((summ    (.call tl .summary))
          (slist   (or (hash-get summ "sessions") '()))
@@ -157,7 +217,9 @@
          (fedges  (or (hash-get summ "fork_edges") '()))
          (mnodes  (or (hash-get summ "merge_nodes") '()))
          (pedges  (or (hash-get summ "prune_edges") '()))
-         (all-sids (tl-sort-strings (map (lambda (s) (hash-get s "session_id")) slist)))
+         (all-sids (%topo-sort-session-ids
+                     (map (lambda (s) (hash-get s "session_id")) slist)
+                     fedges mnodes))
          (hist-ht  (make-hash-table))
          (sdom-ht  (make-hash-table))
          (node-ht  (make-hash-table))

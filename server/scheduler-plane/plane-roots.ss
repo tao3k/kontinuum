@@ -27,5 +27,6 @@
         :tao3k/kontinuum/server/delta-strata-dag-sealing
         :tao3k/kontinuum/server/delta-strata-timeline-binding
         :tao3k/kontinuum/server/delta-strata-dag-effects
-        :tao3k/kontinuum/server/delta-strata-proof-audit)
+        :tao3k/kontinuum/server/delta-strata-proof-audit
+        :tao3k/kontinuum/server/delta-strata-incremental-witness)
 (export)
