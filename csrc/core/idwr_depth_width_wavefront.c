@@ -21,6 +21,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Load caller-provided real token embedding activations `[wave_tokens * hidden_dim]`
+ * directly into Metal shared buffer `ew->ptr_x` so Stage 2 (`token_embd`) flows
+ * straight into Stage 3 (4D Depth x Width Metal 3 AMX MoE) with `init_activations = 0`. */
+int32_t kont_idwr_spine_lda_set_input_act(kont_idwr_spine_lda_wavefront_t *ew,
+                                          const float *in_act_f32,
+                                          uint32_t n_elems) {
+    if (!ew || !in_act_f32 || !ew->ptr_x || !ew->ptr_y) return 0;
+    size_t want = (size_t)ew->wave_tokens * (size_t)ew->hidden_dim;
+    if ((size_t)n_elems < want) return 0;
+    memcpy(ew->ptr_x, in_act_f32, want * sizeof(float));
+    memset(ew->ptr_y, 0, want * sizeof(float));
+    return 1;
+}
+
 int32_t kont_idwr_spine_lda_run_depth_gated(kont_idwr_spine_lda_wavefront_t *ew,
                                             const uint32_t *eids_l_b_k,
                                             const float *wts_l_b_k,

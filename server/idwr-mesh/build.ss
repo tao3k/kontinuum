@@ -15,4 +15,5 @@
         "spine-lda-wavefront"
         "ascent-spine-migration"
         "depth-width-wavefront"
-        "zerocopy-head-and-breath")))
+        "zerocopy-head-and-breath"
+        "epistemic-4d-pipeline")))

@@ -700,6 +700,9 @@ int32_t kont_idwr_spine_lda_run(kont_idwr_spine_lda_wavefront_t *ew,
                                 uint32_t out_act_cap,
                                 double out_f64_6[6],
                                 uint64_t out_u64_14[14]);
+int32_t kont_idwr_spine_lda_set_input_act(kont_idwr_spine_lda_wavefront_t *ew,
+                                          const float *in_act_f32,
+                                          uint32_t n_elems);
 int32_t kont_idwr_spine_lda_run_depth_gated(kont_idwr_spine_lda_wavefront_t *ew,
                                             const uint32_t *eids_l_b_k,
                                             const float *wts_l_b_k,

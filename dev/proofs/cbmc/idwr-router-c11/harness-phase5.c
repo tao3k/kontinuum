@@ -537,5 +537,22 @@ int main(void) {
         assert(kont_idwr_neon_wavefront_lm_head_admitted(0u, 17u, 1u, 0u, 2u, 2u, 1u, 1u, 0u) == 0);
         assert(kont_idwr_neon_wavefront_lm_head_admitted(0u, 17u, 1u, 1u, 120u, 600u, 0u, 1u, 0u) == 0);
     }
+
+    /* 65. REQ-IDWR-65: Full 6-Stage End-to-End 4D Zero-Copy Pipeline (180-Mutant Milestone!) */
+    {
+        uint32_t p_as = nondet_u32(), p_mm = nondet_u32(), p_lm = nondet_u32();
+        uint32_t p_pt = nondet_u32(), p_dt = nondet_u32(), p_ee = nondet_u32();
+        uint32_t p_th = nondet_u32(), p_bl = nondet_u32(), p_ab = nondet_u32(), p_nf = nondet_u32();
+        if (kont_idwr_e2e_4d_pipeline_admitted(p_as, p_mm, p_lm, p_pt, p_dt, p_ee, p_th, p_bl, p_ab, p_nf)) {
+            assert(p_as == 0u && p_mm >= 1u && p_mm <= 320u && p_lm >= 1u && p_lm <= 24u);
+            assert(p_pt >= 1u && p_dt >= 1u);
+            assert(p_ee >= 1u && p_th == 1u && p_bl <= 8u);
+            assert(p_ab <= 1u && p_nf == 0u);
+        }
+        assert(kont_idwr_e2e_4d_pipeline_admitted(0u, 145u, 17u, 20u, 8u, 16u, 1u, 0u, 1u, 0u) == 1);
+        assert(kont_idwr_e2e_4d_pipeline_admitted(600u, 1024u, 512u, 20u, 8u, 16u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_e2e_4d_pipeline_admitted(0u, 145u, 17u, 0u, 0u, 16u, 1u, 0u, 1u, 0u) == 0);
+        assert(kont_idwr_e2e_4d_pipeline_admitted(0u, 145u, 17u, 20u, 8u, 0u, 0u, 128u, 1u, 0u) == 0);
+    }
     return 0;
 }

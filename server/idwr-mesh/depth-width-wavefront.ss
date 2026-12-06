@@ -13,6 +13,7 @@
 (export DepthWidthWavefrontController.
         make-depth-width-controller
         run-depth-gated-wavefront!
+        run-depth-gated-from-embd!
         escalate-zero-recompute-tail!
         f32vector-rel-ppm
         idwr-depth-width-admitted?)
@@ -87,6 +88,19 @@
                0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
                openjev-conf-milli (.@ ctrl exit-conf-threshold)
                #t 0 release-cold? out-act-f32))
+
+(def (run-depth-gated-from-embd! ctrl emb-f32 eids-u32 wts-f32 k-max k-min tau-milli max-cold
+                                 align-mode openjev-conf-milli
+                                 (release-cold? #t) (out-act-f32 #f))
+  (let* ((sw ( .@ ctrl spine-wavefront))
+         (h  (unbox (.@ sw handle-box)))
+         (n  (f32vector-length emb-f32)))
+    (unless (= 1 (c-kont-idwr-spine-lda-set-input-act h emb-f32 n))
+      (error "Failed to inject real token embeddings into Metal 3 AMX" (.@ sw model-id)))
+    (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
+                 0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
+                 openjev-conf-milli (.@ ctrl exit-conf-threshold)
+                 #f 0 release-cold? out-act-f32)))
 
 ;; Zero-Recompute Delimited-Continuation Tail Escalation:
 ;;   Resumes ONLY `[exit-layer .. total-layers-1]` directly on the live GPU activation

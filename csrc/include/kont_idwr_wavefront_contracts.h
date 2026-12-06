@@ -83,6 +83,38 @@ static inline int32_t kont_idwr_neon_wavefront_lm_head_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_e2e_4d_pipeline_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t peak_mtl_mb,
+    uint32_t peak_lm_tile_mb,
+    uint32_t prompt_tokens_encoded,
+    uint32_t decoded_tokens_nonempty,
+    uint32_t early_exit_layers_skipped,
+    uint32_t ascent_lean_thm16_ok,
+    uint32_t breathing_leak_mb,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_E2E4D_SKIP_ZERO_COPY_BUDGET
+    (void)anon_slab_bytes; (void)peak_mtl_mb; (void)peak_lm_tile_mb;
+#else
+    if (anon_slab_bytes != 0u || peak_mtl_mb == 0u || peak_mtl_mb > 320u ||
+        peak_lm_tile_mb == 0u || peak_lm_tile_mb > 24u) return 0;
+#endif
+#ifdef MUTANT_IDWR_E2E4D_SKIP_BPE_DATAFLOW
+    (void)prompt_tokens_encoded; (void)decoded_tokens_nonempty;
+#else
+    if (prompt_tokens_encoded == 0u || decoded_tokens_nonempty == 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_E2E4D_SKIP_4D_ASCENT_BREATH
+    (void)early_exit_layers_skipped; (void)ascent_lean_thm16_ok; (void)breathing_leak_mb;
+#else
+    if (early_exit_layers_skipped == 0u || ascent_lean_thm16_ok != 1u ||
+        breathing_leak_mb > 8u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
