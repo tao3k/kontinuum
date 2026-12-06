@@ -59,6 +59,8 @@ extern "C" {
 #define KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH (1u << 15)
 #define KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED (1u << 16)
 #define KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD (1u << 17)
+#define KONT_SUBSTRATE_CAP_GDN_CHUNKED_WY   (1u << 18)
+#define KONT_SUBSTRATE_CAP_GDN_PREFIX_COMMIT (1u << 19)
 
 /* Fixed 48-byte (6 x uint64_t) Capability Manifest for Zero-Copy Scheme FFI. */
 typedef struct {

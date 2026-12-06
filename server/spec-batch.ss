@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/framework/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/framework/mixed-quant-layer-graph
         :tao3k/kontinuum/runtime/framework/vocab-wave-compiler
+        :tao3k/kontinuum/runtime/framework/gdn-chunk-wave-compiler
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/mode-selector)
 
@@ -43,6 +44,7 @@
         spec-batch-compile-heterogeneous-split-plan
         spec-batch-compile-mixed-quant-ffn-block-plan
         spec-batch-compile-vocab-wave-plan
+        spec-batch-compile-gdn-chunk-wave-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
         smp-parallel-spec-verify-waves-count)
@@ -73,6 +75,13 @@
                                          (cand-count : :fixnum := 0)
                                          (softcap : :flonum := 0.0)) => vocab-wave-plan
   (compile-vocab-wave-plan batch-tokens vocab-size hidden-dim k-top cand-count softcap))
+
+(def (spec-batch-compile-gdn-chunk-wave-plan (n-heads : :fixnum)
+                                             (chunk-len : :fixnum)
+                                             (dk : :fixnum := 128)
+                                             (dv : :fixnum := 128)
+                                             (speculative-verify? : :boolean := #f)) => gdn-chunk-wave-plan
+  (compile-gdn-chunk-wave-plan n-heads chunk-len dk dv speculative-verify?))
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))

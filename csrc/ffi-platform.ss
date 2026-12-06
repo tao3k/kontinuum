@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
-  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h" "kont_simd_i8mm_lmhead.h")
+  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h" "kont_simd_i8mm_lmhead.h" "kont_simd_gdn_chunked_wy.h")
   (decls
     "extern size_t kont_substrate_q8_prepack_bytes(uint32_t B, uint32_t K);
      extern int32_t kont_substrate_q8_prepack_acts(const float *x, uint32_t B, uint32_t K, int32_t even_odd_for_q4, uint8_t *buf, size_t buf_bytes);
@@ -175,6 +175,36 @@
          V, K, ___CAST(const uint32_t*, ___BODY_AS(cands_u32, ___tU32VECTOR)),
          c_cnt, clo, chi, softcap, mode,
          ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_gdn_wy_eval_heads_range(const float *S_all, const float *Q_all, const float *K_all, const float *V_all, const float *alpha_all, const float *beta_all, uint32_t n_heads, uint32_t h_lo, uint32_t h_hi, uint32_t T, uint32_t d_k, uint32_t d_v, float *out_delta_all, float *out_o_all);
+     extern int32_t kont_substrate_gdn_wy_commit_heads_range(float *S_all, const float *K_all, const float *delta_all, const float *alpha_all, uint32_t n_heads, uint32_t h_lo, uint32_t h_hi, uint32_t T, uint32_t commit_len, uint32_t d_k, uint32_t d_v);
+     extern int32_t kont_substrate_gdn_wy_fused_heads_range(float *S_all, const float *Q_all, const float *K_all, const float *V_all, const float *alpha_all, const float *beta_all, uint32_t n_heads, uint32_t h_lo, uint32_t h_hi, uint32_t T, uint32_t commit_len, uint32_t d_k, uint32_t d_v, float *out_delta_all, float *out_o_all);
+     static int32_t kont_substrate_gdn_wy_eval_shim(___SCMOBJ s_f32, ___SCMOBJ q_f32, ___SCMOBJ k_f32, ___SCMOBJ v_f32, ___SCMOBJ a_f32, ___SCMOBJ b_f32, uint32_t nh, uint32_t hlo, uint32_t hhi, uint32_t T, uint32_t dk, uint32_t dv, ___SCMOBJ d_f32, ___SCMOBJ o_f32) {
+       if (s_f32 == ___FAL || q_f32 == ___FAL || k_f32 == ___FAL || v_f32 == ___FAL || a_f32 == ___FAL || b_f32 == ___FAL || d_f32 == ___FAL || o_f32 == ___FAL) return 0;
+       if ((size_t)___F32VECTORSIZE(s_f32) < (size_t)nh * dk * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(q_f32) < (size_t)nh * T * dk || (size_t)___F32VECTORSIZE(k_f32) < (size_t)nh * T * dk) return 0;
+       if ((size_t)___F32VECTORSIZE(v_f32) < (size_t)nh * T * dv || (size_t)___F32VECTORSIZE(d_f32) < (size_t)nh * T * dv || (size_t)___F32VECTORSIZE(o_f32) < (size_t)nh * T * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(a_f32) < (size_t)nh * T || (size_t)___F32VECTORSIZE(b_f32) < (size_t)nh * T) return 0;
+       return kont_substrate_gdn_wy_eval_heads_range(
+         ___CAST(const float*, ___BODY_AS(s_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(q_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(k_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(v_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(a_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(b_f32, ___tF32VECTOR)),
+         nh, hlo, hhi, T, dk, dv,
+         ___CAST(float*, ___BODY_AS(d_f32, ___tF32VECTOR)), ___CAST(float*, ___BODY_AS(o_f32, ___tF32VECTOR)));
+     }
+     static int32_t kont_substrate_gdn_wy_commit_shim(___SCMOBJ s_f32, ___SCMOBJ k_f32, ___SCMOBJ d_f32, ___SCMOBJ a_f32, uint32_t nh, uint32_t hlo, uint32_t hhi, uint32_t T, uint32_t clen, uint32_t dk, uint32_t dv) {
+       if (s_f32 == ___FAL || k_f32 == ___FAL || d_f32 == ___FAL || a_f32 == ___FAL) return 0;
+       if ((size_t)___F32VECTORSIZE(s_f32) < (size_t)nh * dk * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(k_f32) < (size_t)nh * T * dk || (size_t)___F32VECTORSIZE(d_f32) < (size_t)nh * T * dv) return 0;
+       if ((size_t)___F32VECTORSIZE(a_f32) < (size_t)nh * T) return 0;
+       return kont_substrate_gdn_wy_commit_heads_range(
+         ___CAST(float*, ___BODY_AS(s_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(k_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(d_f32, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(a_f32, ___tF32VECTOR)),
+         nh, hlo, hhi, T, clen, dk, dv);
+     }
+     static int32_t kont_substrate_gdn_wy_fused_shim(___SCMOBJ s_f32, ___SCMOBJ q_f32, ___SCMOBJ k_f32, ___SCMOBJ v_f32, ___SCMOBJ a_f32, ___SCMOBJ b_f32, uint32_t nh, uint32_t hlo, uint32_t hhi, uint32_t T, uint32_t clen, uint32_t dk, uint32_t dv, ___SCMOBJ d_f32, ___SCMOBJ o_f32) {
+       if (!kont_substrate_gdn_wy_eval_shim(s_f32, q_f32, k_f32, v_f32, a_f32, b_f32, nh, hlo, hhi, T, dk, dv, d_f32, o_f32)) return 0;
+       return kont_substrate_gdn_wy_commit_shim(s_f32, k_f32, d_f32, a_f32, nh, hlo, hhi, T, clen, dk, dv);
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -226,6 +256,16 @@
     (c-kont-substrate-lmhead-q6k-sparse-rows-range
       (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32 scheme-object)
       int32 "kont_substrate_lmhead_q6k_sparse_rows_shim")
+    ;; Stateless Chunked-WY Gated DeltaNet & Zero-Rollback Speculative Prefix Commit Ops (ADR-0094)
+    (c-kont-substrate-gdn-wy-eval-heads-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_gdn_wy_eval_shim")
+    (c-kont-substrate-gdn-wy-commit-heads-range
+      (scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+      int32 "kont_substrate_gdn_wy_commit_shim")
+    (c-kont-substrate-gdn-wy-fused-heads-range
+      (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_gdn_wy_fused_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

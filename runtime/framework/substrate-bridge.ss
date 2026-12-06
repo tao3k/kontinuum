@@ -34,6 +34,8 @@
         +cap-mixed-layer-graph+
         +cap-rmsnorm-q8-fused+
         +cap-stream-sparse-lmhead+
+        +cap-gdn-chunked-wy+
+        +cap-gdn-prefix-commit+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
@@ -42,6 +44,8 @@
         substrate-has-mixed-layer-graph?
         substrate-has-rmsnorm-q8-fused?
         substrate-has-stream-sparse-lmhead?
+        substrate-has-gdn-chunked-wy?
+        substrate-has-gdn-prefix-commit?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -85,6 +89,8 @@
 (def +cap-mixed-layer-graph+      (arithmetic-shift 1 15))
 (def +cap-rmsnorm-q8-fused+       (arithmetic-shift 1 16))
 (def +cap-stream-sparse-lmhead+   (arithmetic-shift 1 17))
+(def +cap-gdn-chunked-wy+         (arithmetic-shift 1 18))
+(def +cap-gdn-prefix-commit+      (arithmetic-shift 1 19))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -218,6 +224,12 @@
 
 (def (substrate-has-stream-sparse-lmhead?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-stream-sparse-lmhead+))
+
+(def (substrate-has-gdn-chunked-wy?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-gdn-chunked-wy+))
+
+(def (substrate-has-gdn-prefix-commit?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-gdn-prefix-commit+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))
