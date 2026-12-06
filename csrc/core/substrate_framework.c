@@ -1,0 +1,65 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Stateless C Substrate Mechanism Framework Capability Probe (`ADR-0089`).
+ * Reports compiled ISA capabilities, pool width, and microkernel tile geometry
+ * to the Gerbil-SMP Scheme Dynamic Framework with strict `policy_bits == 0`
+ * and canonical FNV-64 integrity digest. Zero policy, zero `getenv()`.
+ */
+
+#include "kont_abi.h"
+#include "kont_gemm_4b4r_neon.h"
+#include "kont_substrate_framework.h"
+
+#include <string.h>
+
+void kont_substrate_framework_query_caps(kont_substrate_framework_caps_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+
+    uint32_t isa_mask = KONT_SUBSTRATE_CAP_PLAN_BYTECODE |
+                        KONT_SUBSTRATE_CAP_LOCKFREE_POOL |
+                        KONT_SUBSTRATE_CAP_Q4_4B32R |
+                        KONT_SUBSTRATE_CAP_Q8_4B4R |
+                        KONT_SUBSTRATE_CAP_GQA_GROUP4;
+
+#if !defined(KONT_CPU_FORCE_SCALAR) && !defined(KONT_FORCE_SCALAR_SIMD) && \
+    (defined(__aarch64__) || defined(_M_ARM64))
+    isa_mask |= KONT_SUBSTRATE_CAP_ARM64_NEON |
+                KONT_SUBSTRATE_CAP_GDN_COL16 |
+                KONT_SUBSTRATE_CAP_NGRAM_NEON |
+                KONT_SUBSTRATE_CAP_BITSET_NEON;
+#if defined(__ARM_FP16_FORMAT_IEEE) || defined(__ARM_FEATURE_FP16_SCALAR_ARITHMETIC)
+    isa_mask |= KONT_SUBSTRATE_CAP_HW_FP16;
+#endif
+#endif
+
+    uint32_t pool_thr = kont_cpu_pool_thread_count();
+    if (pool_thr < 1u) pool_thr = 1u;
+
+    out->magic             = KONT_SUBSTRATE_FW_MAGIC;
+    out->abi_version       = KONT_SUBSTRATE_FW_ABI_VERSION;
+    out->role_mask         = KONT_SUBSTRATE_ROLE_ALLOWED_MASK;
+    out->policy_bits       = KONT_SUBSTRATE_POLICY_NONE;
+    out->isa_caps_mask     = isa_mask;
+    out->pool_threads      = pool_thr;
+    out->k_tile_blks       = KONT_GEMM_4B4R_K_TILE_BLKS;
+    out->r_panel_rows      = KONT_GEMM_4B4R_R_PANEL;
+    out->deltanet_col_tile = 16u;
+    out->reserved          = 0u;
+    out->digest_fnv64      = kont_substrate_fw_caps_digest(out);
+}
+
+int32_t kont_substrate_framework_pack_caps_u64(uint64_t *out6) {
+    if (!out6) return 0;
+    kont_substrate_framework_caps_t c;
+    kont_substrate_framework_query_caps(&c);
+    if (!kont_substrate_fw_caps_valid(&c)) return 0;
+    out6[0] = (uint64_t)c.magic             | ((uint64_t)c.abi_version << 32);
+    out6[1] = (uint64_t)c.role_mask         | ((uint64_t)c.policy_bits << 32);
+    out6[2] = (uint64_t)c.isa_caps_mask     | ((uint64_t)c.pool_threads << 32);
+    out6[3] = (uint64_t)c.k_tile_blks       | ((uint64_t)c.r_panel_rows << 32);
+    out6[4] = (uint64_t)c.deltanet_col_tile | ((uint64_t)c.reserved << 32);
+    out6[5] = c.digest_fnv64;
+    return 1;
+}

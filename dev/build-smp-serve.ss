@@ -154,6 +154,10 @@
                ((%str-prefix? pkg-pfx txt)
                 (set! local-mods (cons (%strip-ss-ext (substring txt (string-length pkg-pfx) (string-length txt)))
                                        local-mods)))
+               ((or (%str-prefix? "./" txt) (%str-prefix? "../" txt))
+                (let ((loc (%normalize-local-dep txt src-dir norm-srcdir)))
+                  (when loc
+                    (set! local-mods (cons loc local-mods)))))
                ((and (> (string-length txt) 1)
                      (char=? (string-ref txt 0) #\:))
                 (set! ext-mods (cons (substring txt 1 (string-length txt)) ext-mods))))))

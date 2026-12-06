@@ -2,18 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Single-Host Live Decode Cascade (`REQ-SHDC-1`):
+;;; Single-Host Live Decode Cascade (`REQ-SHDC-1`, `ADR-0089`):
 ;;; Fuses Byte-DFA Forced Spans + Wait-Free Boehm-Seqlock Algebraic Speculative
-;;; Memo-Tree + CopySpec / Lineage Wave Chaining (`server/spec-wave-cascade.ss`).
+;;; Memo-Tree + CopySpec / Lineage Wave Chaining over the Gerbil-Scheme Dynamic
+;;; Concurrency Framework (`runtime/framework/dynamic-pipeline.ss`).
 ;;;
-;;; Eliminates the wave-length cliff where Byte-DFA Jump-Forward emitted
-;;; short `1..4`-token forced spans and discarded the remaining `max-w - L`
-;;; slots of the coalesced GPU pass. Chains wait-free seqlock cross-request
-;;; memo grafts (and single-pass NEON CopySpec fallback) directly onto the
-;;; virtual `(hist ++ forced)` tail via `h21-compact-draft-raw!`, and feeds
-;;; committed decode waves back into the lock-free memo-tree index.
+;;; Uses per-worker zero-allocation `cascade-worker-slab` buffers (eliminating
+;;; single-threaded global scratch contention) so both `R=1..3` inline waves and
+;;; `R >= 4` Chase-Lev True-SMP concurrent waves run the FULL Plane-B / Plane-A
+;;; / Seqlock Memo / NEON CopySpec cascade with `gc = 0` and bit-exact
+;;; `1-worker == W-worker` parity.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/runtime/framework/dynamic-pipeline
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -23,27 +24,24 @@
 
 (export ensure-live-spec-memo-index!
         reset-live-spec-memo-index!
+        ensure-cascade-slab-pool!
         spec-memo-hits-count
         spec-chained-waves-count
         spec-chained-tokens-count
+        spec-smp-cascade-waves-count
         spec-cascade-record-committed!
-        spec-cascade-propose-drafts!)
+        spec-cascade-propose-drafts-with-slab!
+        spec-cascade-propose-drafts!
+        spec-cascade-propose-wave-smp!)
 
 (def *live-smt-mu* (make-mutex 'kont-live-smt))
 (def *live-smt-idx* #f)
+(def *cascade-slab-pool-mu* (make-mutex 'kont-cascade-slab-pool))
+(def *cascade-slab-pool* #f)
 (def *spec-memo-hits* (make-atomic-fxbox 0))
 (def *spec-chained-waves* (make-atomic-fxbox 0))
 (def *spec-chained-tokens* (make-atomic-fxbox 0))
-
-;; Reusable scheduler-thread scratch buffers (0 heap alloc on hot decode path!).
-(def *cascade-tail4* (make-u32vector 4 0))
-(def *cascade-memo-u32* (make-u32vector +smt-max-draft+ 0))
-(def *cascade-forced-u32* (make-u32vector 64 0))
-(def *cascade-out-u32* (make-u32vector 64 0))
-(def *cascade-meta4* (make-u64vector 4 0))
-(def *cascade-trace-u32* (make-u32vector 24 0))
-(def *cascade-vhist-s32* (make-s32vector 512 0))
-(def *cascade-ngram-s32* (make-s32vector 64 0))
+(def *spec-smp-cascade-waves* (make-atomic-fxbox 0))
 
 (def (spec-memo-hits-count) => :fixnum
   (atomic-fxbox-ref *spec-memo-hits* (memory-order acquire)))
@@ -53,6 +51,23 @@
 
 (def (spec-chained-tokens-count) => :fixnum
   (atomic-fxbox-ref *spec-chained-tokens* (memory-order acquire)))
+
+(def (spec-smp-cascade-waves-count) => :fixnum
+  (atomic-fxbox-ref *spec-smp-cascade-waves* (memory-order acquire)))
+
+(def (ensure-cascade-slab-pool!) => worker-slab-pool
+  (let ((cur *cascade-slab-pool*))
+    (if (worker-slab-pool? cur)
+      (:- cur worker-slab-pool)
+      (begin
+        (mutex-lock! *cascade-slab-pool-mu*)
+        (let ((cur2 *cascade-slab-pool*))
+          (if (worker-slab-pool? cur2)
+            (begin (mutex-unlock! *cascade-slab-pool-mu*) (:- cur2 worker-slab-pool))
+            (let ((np (create-worker-slab-pool)))
+              (set! *cascade-slab-pool* np)
+              (mutex-unlock! *cascade-slab-pool-mu*)
+              np)))))))
 
 (def (ensure-live-spec-memo-index!) => spec-memo-index
   (let ((cur *live-smt-idx*))
@@ -77,9 +92,9 @@
       (close-spec-memo-index! (:- cur spec-memo-index))))
   (void))
 
-;; Fill `*cascade-tail4*` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
-;; Returns `#t` iff `hlen + flen >= 4` and all 4 tokens are non-negative.
-(def (%fill-virtual-tail4! (hist : :s32vector) (hlen : :fixnum)
+;; Fill `slab.tail4` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
+(def (%fill-virtual-tail4! (tail4 : :u32vector)
+                           (hist : :s32vector) (hlen : :fixnum)
                            (forced : :s32vector) (flen : :fixnum)) => :boolean
   (let ((tot (fx+ hlen flen)))
     (if (fx< tot 4)
@@ -95,7 +110,7 @@
               (if (fx< tk 0)
                 #f
                 (begin
-                  (u32vector-set! *cascade-tail4* k tk)
+                  (u32vector-set! tail4 k tk)
                   (lp (fx+ k 1)))))))))))
 
 ;; Record committed suffix of `(hist[0..hlen-1])` into wait-free seqlock memo-tree.
@@ -106,21 +121,23 @@
   (if (fx< hlen 5)
     #f
     (let* ((idx (ensure-live-spec-memo-index!))
+           (slab (worker-slab-pool-ref (ensure-cascade-slab-pool!) 0))
+           (trace-u32 (cascade-worker-slab-trace-u32 slab))
            (take (fxmin hlen 20))
            (off (fx- hlen take)))
       (let lp ((i 0 :- :fixnum)) => :boolean
         (if (fx>= i take)
-          (spec-memo-record! idx model-digest quant-mode 1 1 *cascade-trace-u32* take)
+          (spec-memo-record! idx model-digest quant-mode 1 1 trace-u32 take)
           (let ((tk (s32vector-ref hist (fx+ off i))))
             (if (fx< tk 0)
               #f
               (begin
-                (u32vector-set! *cascade-trace-u32* i tk)
+                (u32vector-set! trace-u32 i tk)
                 (lp (fx+ i 1))))))))))
 
-;; Chain up to `rem-w` continuation drafts after `forced[0..flen-1]` using
-;; wait-free seqlock graft first, then single-pass NEON CopySpec on `(hist_tail ++ forced)`.
-(def (%chain-continuation-after-forced! (model-digest : :integer)
+;; Thread-safe per-worker continuation chainer using disjoint `cascade-worker-slab`.
+(def (%chain-continuation-after-forced! (slab : cascade-worker-slab)
+                                        (model-digest : :integer)
                                         (quant-mode : :fixnum)
                                         (hist : :s32vector)
                                         (hlen : :fixnum)
@@ -130,75 +147,74 @@
   (let ((rem-w (if (fx< flen max-w) (fx- max-w flen) 0)))
     (if (fx<= rem-w 0)
       flen
-      (let* ((idx (ensure-live-spec-memo-index!))
-             (memo-n
-              (if (%fill-virtual-tail4! hist hlen out-drafts flen)
-                (let ((gn (spec-memo-graft-into!
-                            idx model-digest quant-mode *cascade-tail4*
-                            (fxmin rem-w +smt-max-draft+) *cascade-memo-u32*)))
-                  (when (fx> gn 0)
-                    (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed)))
-                  gn)
-                0))
-             (cont-n
-              (if (fx> memo-n 0)
-                memo-n
-                ;; Single-pass NEON CopySpec fallback over trailing virtual window `(hist_tail ++ forced)`.
-                (let* ((h-keep (fxmin hlen (fx- 512 flen)))
-                       (h-off (fx- hlen h-keep))
-                       (vlen (fx+ h-keep flen)))
-                  (if (fx< vlen 4)
-                    0
-                    (begin
-                      (let cp1 ((i 0 :- :fixnum))
-                        (when (fx< i h-keep)
-                          (s32vector-set! *cascade-vhist-s32* i (s32vector-ref hist (fx+ h-off i)))
-                          (cp1 (fx+ i 1))))
-                      (let cp2 ((i 0 :- :fixnum))
-                        (when (fx< i flen)
-                          (s32vector-set! *cascade-vhist-s32* (fx+ h-keep i) (s32vector-ref out-drafts i))
-                          (cp2 (fx+ i 1))))
-                      (let ((nn (c-kont-spec-propose-ngram-s32
-                                  *cascade-vhist-s32* vlen (fxmin rem-w +smt-max-draft+)
-                                  2 *cascade-ngram-s32*)))
-                        (when (fx> nn 0)
-                          (let cp3 ((i 0 :- :fixnum))
-                            (when (fx< i nn)
-                              (u32vector-set! *cascade-memo-u32* i
-                                              (fxmax 0 (s32vector-ref *cascade-ngram-s32* i)))
-                              (cp3 (fx+ i 1)))))
-                        nn)))))))
-        (if (fx<= cont-n 0)
-          flen
-          (begin
-            (let cp-f ((i 0 :- :fixnum))
-              (when (fx< i flen)
-                (u32vector-set! *cascade-forced-u32* i (fxmax 0 (s32vector-ref out-drafts i)))
-                (cp-f (fx+ i 1))))
-            (h21-compact-draft-raw!
-              *cascade-forced-u32* flen *cascade-memo-u32* cont-n
-              (fxmin max-w 64) *cascade-out-u32* *cascade-meta4*)
-            (let ((wlen (fxmin max-w (:- (u64vector-ref *cascade-meta4* 0) :fixnum))))
-              (let cp-o ((i 0 :- :fixnum))
-                (when (fx< i wlen)
-                  (s32vector-set! out-drafts i (u32vector-ref *cascade-out-u32* i))
-                  (cp-o (fx+ i 1))))
-              (when (fx> wlen flen)
-                (atomic-fxbox-fetch-add! *spec-chained-waves* 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *spec-chained-tokens* (fx- wlen flen) (memory-order relaxed)))
-              wlen)))))))
+      (using (sb slab :- cascade-worker-slab)
+        (let* ((idx (ensure-live-spec-memo-index!))
+               (memo-n
+                (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts flen)
+                  (let ((gn (spec-memo-graft-into!
+                              idx model-digest quant-mode sb.tail4
+                              (fxmin rem-w +smt-max-draft+) sb.memo-u32)))
+                    (when (fx> gn 0)
+                      (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed)))
+                    gn)
+                  0))
+               (cont-n
+                (if (fx> memo-n 0)
+                  memo-n
+                  (let* ((h-keep (fxmin hlen (fx- +dynamic-slab-vhist-cap+ flen)))
+                         (h-off (fx- hlen h-keep))
+                         (vlen (fx+ h-keep flen)))
+                    (if (fx< vlen 4)
+                      0
+                      (begin
+                        (let cp1 ((i 0 :- :fixnum))
+                          (when (fx< i h-keep)
+                            (s32vector-set! sb.vhist-s32 i (s32vector-ref hist (fx+ h-off i)))
+                            (cp1 (fx+ i 1))))
+                        (let cp2 ((i 0 :- :fixnum))
+                          (when (fx< i flen)
+                            (s32vector-set! sb.vhist-s32 (fx+ h-keep i) (s32vector-ref out-drafts i))
+                            (cp2 (fx+ i 1))))
+                        (let ((nn (c-kont-spec-propose-ngram-s32
+                                    sb.vhist-s32 vlen (fxmin rem-w +smt-max-draft+)
+                                    2 sb.ngram-s32)))
+                          (when (fx> nn 0)
+                            (let cp3 ((i 0 :- :fixnum))
+                              (when (fx< i nn)
+                                (u32vector-set! sb.memo-u32 i
+                                                (fxmax 0 (s32vector-ref sb.ngram-s32 i)))
+                                (cp3 (fx+ i 1)))))
+                          nn)))))))
+          (if (fx<= cont-n 0)
+            flen
+            (begin
+              (let cp-f ((i 0 :- :fixnum))
+                (when (fx< i flen)
+                  (u32vector-set! sb.forced-u32 i (fxmax 0 (s32vector-ref out-drafts i)))
+                  (cp-f (fx+ i 1))))
+              (h21-compact-draft-raw!
+                sb.forced-u32 flen sb.memo-u32 cont-n
+                (fxmin max-w +dynamic-slab-draft-cap+) sb.out-u32 sb.meta4)
+              (let ((wlen (fxmin max-w (:- (u64vector-ref sb.meta4 0) :fixnum))))
+                (let cp-o ((i 0 :- :fixnum))
+                  (when (fx< i wlen)
+                    (s32vector-set! out-drafts i (u32vector-ref sb.out-u32 i))
+                    (cp-o (fx+ i 1))))
+                (when (fx> wlen flen)
+                  (atomic-fxbox-fetch-add! *spec-chained-waves* 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! *spec-chained-tokens* (fx- wlen flen) (memory-order relaxed)))
+                wlen))))))))
 
-;; Unified live speculative proposal cascade for `server/spec-batch.ss`:
-;;   Plane B (Ascent forced) -> Plane A (DFA forced) + Wave Chain (Seqlock Memo / CopySpec)
-;;   -> Plane D (MTPHead) -> Lineage / wait-free seqlock memo / single-pass NEON CopySpec.
-(def (spec-cascade-propose-drafts! req-id model tok (V : :fixnum)
-                                   dfa (dfa-state : :fixnum)
-                                   (last-tok : :fixnum) (eos : :fixnum)
-                                   (max-w : :fixnum) (lkey : :integer)
-                                   (hist : :s32vector) (hlen : :fixnum)
-                                   lineage-pool
-                                   (model-digest : :integer) (quant-mode : :fixnum)
-                                   (out-drafts : :s32vector)) => :fixnum
+;; Fully re-entrant zero-alloc live speculative proposal cascade using explicit `slab`.
+(def (spec-cascade-propose-drafts-with-slab! (slab : cascade-worker-slab)
+                                             req-id model tok (V : :fixnum)
+                                             dfa (dfa-state : :fixnum)
+                                             (last-tok : :fixnum) (eos : :fixnum)
+                                             (max-w : :fixnum) (lkey : :integer)
+                                             (hist : :s32vector) (hlen : :fixnum)
+                                             lineage-pool
+                                             (model-digest : :integer) (quant-mode : :fixnum)
+                                             (out-drafts : :s32vector)) => :fixnum
   (if (fx<= max-w 0)
     0
     (let ((pb-nw (ascent-think-stage-forced-drafts! req-id max-w out-drafts)))
@@ -210,36 +226,98 @@
                            dfa tok V dfa-state max-w out-drafts ple-qcap 4)
                          0)))
           (if (fx> dfa-nw 0)
-            ;; Chain wait-free memo-tree / single-pass NEON CopySpec after forced span!
             (%chain-continuation-after-forced!
-              model-digest quant-mode hist hlen out-drafts dfa-nw max-w)
+              slab model-digest quant-mode hist hlen out-drafts dfa-nw max-w)
             (let ((mtp-nw (if (and model (fx= (c-kont-model-has-mtp-head model) 1))
                             (c-kont-model-mtp-propose-s32
                               model #f last-tok (fxmin 8 max-w) eos out-drafts)
                             0)))
               (if (fx> mtp-nw 0)
                 mtp-nw
-                (let ((lin-nw (if (> lkey 0)
+                (let ((lin-nw (if (and lineage-pool (> lkey 0))
                                 (c-kont-lineage-pool-propose-ngram-s32
                                   lineage-pool lkey hist hlen max-w 2 out-drafts)
                                 0)))
                   (if (fx> lin-nw 0)
                     lin-nw
-                    ;; Cross-request wait-free seqlock memo-tree lookup before CopySpec!
-                    (let ((memo-nw
-                           (if (%fill-virtual-tail4! hist hlen out-drafts 0)
-                             (let ((gn (spec-memo-graft-into!
-                                         (ensure-live-spec-memo-index!)
-                                         model-digest quant-mode *cascade-tail4*
-                                         (fxmin max-w +smt-max-draft+) *cascade-memo-u32*)))
-                               (when (fx> gn 0)
-                                 (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed))
-                                 (let cp ((i 0 :- :fixnum))
-                                   (when (fx< i gn)
-                                     (s32vector-set! out-drafts i (u32vector-ref *cascade-memo-u32* i))
-                                     (cp (fx+ i 1)))))
-                               gn)
-                             0)))
-                      (if (fx> memo-nw 0)
-                        memo-nw
-                        (c-kont-spec-propose-ngram-s32 hist hlen max-w 2 out-drafts)))))))))))))
+                    (using (sb slab :- cascade-worker-slab)
+                      (let ((memo-nw
+                             (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts 0)
+                               (let ((gn (spec-memo-graft-into!
+                                           (ensure-live-spec-memo-index!)
+                                           model-digest quant-mode sb.tail4
+                                           (fxmin max-w +smt-max-draft+) sb.memo-u32)))
+                                 (when (fx> gn 0)
+                                   (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed))
+                                   (let cp ((i 0 :- :fixnum))
+                                     (when (fx< i gn)
+                                       (s32vector-set! out-drafts i (u32vector-ref sb.memo-u32 i))
+                                       (cp (fx+ i 1)))))
+                                 gn)
+                               0)))
+                        (if (fx> memo-nw 0)
+                          memo-nw
+                          (c-kont-spec-propose-ngram-s32 hist hlen max-w 2 out-drafts))))))))))))))
+
+;; Backward-compatible single-request entry point (uses worker slab 0).
+(def (spec-cascade-propose-drafts! req-id model tok (V : :fixnum)
+                                   dfa (dfa-state : :fixnum)
+                                   (last-tok : :fixnum) (eos : :fixnum)
+                                   (max-w : :fixnum) (lkey : :integer)
+                                   (hist : :s32vector) (hlen : :fixnum)
+                                   lineage-pool
+                                   (model-digest : :integer) (quant-mode : :fixnum)
+                                   (out-drafts : :s32vector)) => :fixnum
+  (let ((slab0 (worker-slab-pool-ref (ensure-cascade-slab-pool!) 0)))
+    (spec-cascade-propose-drafts-with-slab!
+      slab0 req-id model tok V dfa dfa-state last-tok eos max-w lkey
+      hist hlen lineage-pool model-digest quant-mode out-drafts)))
+
+;; True-SMP Chase-Lev work-stealing wave proposal across `R` concurrent requests:
+;; `jobs` is vector[R] where each non-#f entry is:
+;;   `#(req-id dfa dfa-state last-tok max-w lkey hist hlen)`
+;; Writes each request `i` into strictly disjoint slice `[i*out-stride .. i*out-stride + dlen - 1]`
+;; of `out-drafts-flat` and records `dlen` in `out-lens[i]`.
+(def (spec-cascade-propose-wave-smp! (jobs : :vector)
+                                     model tok (V : :fixnum) (eos : :fixnum)
+                                     lineage-pool
+                                     (model-digest : :integer) (quant-mode : :fixnum)
+                                     (out-drafts-flat : :s32vector)
+                                     (out-lens : :s32vector)
+                                     (out-stride : :fixnum)
+                                     (desired-workers : :fixnum := 0)) => :fixnum
+  (let ((n (vector-length jobs))
+        (spool (ensure-cascade-slab-pool!)))
+    (if (fx<= n 0)
+      0
+      (begin
+        (atomic-fxbox-fetch-add! *spec-smp-cascade-waves* 1 (memory-order relaxed))
+        (dynamic-wave-execute-smp!
+          n spool
+          (lambda (_wid slab idx)
+            (let ((job (vector-ref jobs idx)))
+              (if (not job)
+                (s32vector-set! out-lens idx 0)
+                (let* ((jv        (:- job :vector))
+                       (req-id    (vector-ref jv 0))
+                       (dfa       (vector-ref jv 1))
+                       (dfa-state (:- (vector-ref jv 2) :fixnum))
+                       (last-tok  (:- (vector-ref jv 3) :fixnum))
+                       (max-w     (:- (vector-ref jv 4) :fixnum))
+                       (lkey      (:- (vector-ref jv 5) :integer))
+                       (hist      (:- (vector-ref jv 6) :s32vector))
+                       (hlen      (:- (vector-ref jv 7) :fixnum))
+                       (work-buf  (cascade-worker-slab-work-s32 slab))
+                       (eff-cap   (fxmin max-w (fxmin +dynamic-slab-draft-cap+ out-stride)))
+                       (nw        (spec-cascade-propose-drafts-with-slab!
+                                    slab req-id model tok V dfa dfa-state last-tok eos
+                                    eff-cap lkey hist hlen lineage-pool
+                                    model-digest quant-mode work-buf))
+                       (base-off  (fx* idx out-stride)))
+                  (let cp ((k 0 :- :fixnum))
+                    (when (fx< k nw)
+                      (s32vector-set! out-drafts-flat (fx+ base-off k)
+                                      (s32vector-ref work-buf k))
+                      (cp (fx+ k 1))))
+                  (s32vector-set! out-lens idx nw)))))
+          desired-workers 1)))))

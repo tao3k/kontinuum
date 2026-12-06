@@ -210,7 +210,12 @@
       (when smp-pre?
         (let ((jobs (make-vector n-items #f))
               (lpool (ensure-lineage-pool!))
-              (total-hist-toks 0))
+              (V (if s.model (c-kont-model-vocab-size s.model) 0))
+              (mdig (if s.model (fx+ (fx* (c-kont-model-vocab-size s.model) 31)
+                                     (c-kont-model-state-kind s.model)) 1))
+              (qmode (if s.deterministic-gemm 1 0))
+              (total-hist-toks 0)
+              (any-dfa? #f))
           (let build-lp ((xs req-w-items :- :list) (i 0 :- :fixnum))
             (when (pair? xs)
               (let* ((item (car xs))
@@ -235,17 +240,21 @@
                                          assigned-w))
                              (max-w (fxmin (fxmin (fxmax 0 target-w) *wave-max-w*) rem-cap)))
                         (when (and (fx> max-w 0) (not throttled?))
+                          (when r.dfa (set! any-dfa? #t))
                           (let-values (((hist hlen) (get-req-history-s32! r)))
                             (set! total-hist-toks (fx+ total-hist-toks hlen))
                             (vector-set! jobs i
-                                         (vector hist hlen max-w (req-lineage-key r) lpool)))))))))
+                                         (vector r.id r.dfa r.dfa-state r.last-tok
+                                                 max-w (req-lineage-key r) hist hlen)))))))))
               (build-lp (cdr xs) (fx+ i 1))))
-          ;; ADR-0042 nursery break-even calibration: only fan out across 4 P-cores
-          ;; when total wave scan work >= 8,192 tokens (avoids ~25 us nursery overhead
-          ;; on tiny O(1) bigram-hit waves that already finish in < 40 us inline).
-          (let ((max-w-threads (if (fx>= total-hist-toks 8192) 4 1)))
-            (smp-parallel-stage-spec-drafts!
-              jobs *smp-wave-drafts* *smp-wave-draft-lens* *wave-max-stride* 4 max-w-threads))))
+          ;; ADR-0089: Full Plane-B / Plane-A Byte-DFA + Seqlock Memo + NEON CopySpec
+          ;; cascade executes via `runtime/framework/dynamic-pipeline.ss` with per-worker
+          ;; zero-alloc slabs, fanning out across Gambit-SMP Chase-Lev workers whenever
+          ;; wave work exceeds the ~60 us thread-wakeup break-even (DFA or large waves).
+          (let ((desired-w (if (or any-dfa? (fx>= n-items 48) (fx>= total-hist-toks 262144)) 0 1)))
+            (spec-cascade-propose-wave-smp!
+              jobs s.model s.tok V eos lpool mdig qmode
+              *smp-wave-drafts* *smp-wave-draft-lens* *wave-max-stride* desired-w))))
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme True-SMP

@@ -9,7 +9,14 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
-  (headers "kont_abi.h")
+  (headers "kont_abi.h" "kont_substrate_framework.h")
+  (decls
+    "static int32_t kont_substrate_fw_caps_u64_shim(___SCMOBJ out_u64) {
+       if (out_u64 == ___FAL) return 0;
+       if ((uint32_t)___INT(___U64VECTORLENGTH(out_u64)) < 6u) return 0;
+       uint64_t *dst = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR));
+       return kont_substrate_framework_pack_caps_u64(dst);
+     }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
     (c-kont-host-os-name              ()                     nonnull-char-string "___return((char *)kont_host_os_name());")
@@ -23,6 +30,8 @@
     (c-kont-cpu-simd-isa-name         ()                     nonnull-char-string "___return((char *)kont_cpu_simd_isa_name());")
     (c-kont-cpu-pool-thread-count     ()                     unsigned-int32      "kont_cpu_pool_thread_count")
     (c-kont-verify-cpu-simd-q4-parity (unsigned-int32 unsigned-int32) int32      "kont_verify_cpu_simd_q4_parity")
+    ;; C Substrate Mechanism Framework Read-Only Capability Manifest (ADR-0089)
+    (c-kont-substrate-framework-caps-u64 (scheme-object)     int32               "kont_substrate_fw_caps_u64_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")
