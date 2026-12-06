@@ -21,6 +21,8 @@
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu/wave-executor
+        :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
+        :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/server/effect-handlers
@@ -28,6 +30,8 @@
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
 
 (export make-sse-disconnect-abort-handler
+        make-pressure-adaptive-kv-backend-handler
+        make-fixed-kv-backend-handler
         compute-cached-rmsnorm-f32
         execute-unified-hybrid-oopp-wave/sse-guarded!
         execute-adapted-model-sparse-vocab!)
@@ -76,6 +80,42 @@
                       ("committed_len"     0)
                       ("trace"             trace)))
               (resume-effect-k! ek 'alive))))))
+
+;; Algebraic effect handler for `'attention/select-kv-backend` (ADR-0096 / 0101 / 0102):
+;; Dynamically selects real C11 EMMU Plane-B KV backend from live host memory pressure
+;; and co-dispatches `quant-recovery` LoRA deltas whenever KV is compressed (`p >= 1`):
+;;   - `pressure = 0` (NOMINAL) -> `'fp32-batched-super32` (4B/elem, no extra delta)
+;;   - `pressure = 1` (WARN)    -> `'fp16-kv-2d-super32` (2B/elem, 2x DRAM cut, ADR-0101)
+;;   - `pressure >= 2` (CRIT)   -> `'int8-i8mm-kv-2d-super32` (1B/elem, 4x DRAM cut, ADR-0102)
+;; Resumes with `(list backend-symbol extra-recovery-delta-ids)`.
+(def (make-pressure-adaptive-kv-backend-handler
+       recovery-delta-ids-fp16: (rec-fp16 '())
+       recovery-delta-ids-int8: (rec-int8 '()))
+  (cons 'attention/select-kv-backend
+        (lambda (payload ek)
+          (let ((pressure (list-ref payload 0))
+                (avail    (list-ref payload 1)))
+            (cond
+             ((and (>= pressure 2) (memq 'int8-i8mm-kv-2d-super32 avail))
+              (resume-effect-k! ek (list 'int8-i8mm-kv-2d-super32 rec-int8)))
+             ((and (>= pressure 1) (memq 'fp16-kv-2d-super32 avail))
+              (resume-effect-k! ek (list 'fp16-kv-2d-super32 rec-fp16)))
+             ((memq 'fp32-batched-super32 avail)
+              (resume-effect-k! ek (list 'fp32-batched-super32 '())))
+             (else
+              (resume-effect-k! ek (list (car avail) '()))))))))
+
+(def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
+  (cons 'attention/select-kv-backend
+        (lambda (_payload ek)
+          (resume-effect-k! ek (list backend extra-delta-ids)))))
+
+(def (%available-kv-backends cfg) => :list
+  (let ((acc '()))
+    (when (hash-get cfg "attn_int8_plan") (set! acc (cons 'int8-i8mm-kv-2d-super32 acc)))
+    (when (hash-get cfg "attn_fp16_plan") (set! acc (cons 'fp16-kv-2d-super32 acc)))
+    (when (hash-get cfg "attn_plan")      (set! acc (cons 'fp32-batched-super32 acc)))
+    (reverse acc)))
 
 (def (%batch-epistemic-summary (logits : :f32vector) (cand-ids : :u32vector)
                                (B : :fixnum) (C : :fixnum))
@@ -140,7 +180,14 @@
          (voc-mode    (or (hash-get cfg "vocab_mode") -1))
          (voc-ids     (or (hash-get cfg "vocab_delta_ids") '()))
          (bcalls-b    (hash-get cfg "vocab_base_calls_box"))
-         (B-attn      (emmu-batched-super32-plan-batch-size attn-plan))
+         (B-attn      (cond
+                        (attn-plan (emmu-batched-super32-plan-batch-size attn-plan))
+                        ((hash-get cfg "attn_fp16_plan")
+                         (emmu-fp16-kv-2d-plan-batch-size (hash-get cfg "attn_fp16_plan")))
+                        (else
+                         (emmu-int8-i8mm-kv-2d-plan-batch-size (hash-get cfg "attn_int8_plan")))))
+         (kv-eff?     (hash-get cfg "kv_backend_select?"))
+         (host-press  (or (hash-get cfg "host_pressure") 0))
          (B-ffn       (fused-ffn-wave-plan-batch ffn-plan))
          (B-voc       (vocab-wave-plan-batch voc-plan))
          (K-voc       (vocab-wave-plan-hidden-dim voc-plan))
@@ -158,18 +205,72 @@
     (hash-put! trace "gdn_eval_ran" #t)
     (perform! 'sse/check-alive (list 1 'after-gdn-eval trace))
 
-    ;; Stage 2: Batched EMMU Super32 sparse attention + optional `o_proj` PEFT LoRA
-    (execute-emmu-super32-batched-attn-smp!
-      attn-plan attn-q attn-k attn-v attn-rdoms attn-kept attn-vis attn-out pool)
-    (when (pair? oproj-ids)
-      (let ((ds (perform! 'resolve-delta-strata (list dtag oproj-ids))))
-        (apply-composed-deltas-batch-f32! ds attn-q attn-out B-attn)))
-    (hash-put! trace "super32_ran" #t)
-    (perform! 'epistemic/attention-epilogue
-              (hash ("n_blocks" (emmu-batched-super32-plan-n-blocks attn-plan))
-                    ("n_kept"   (emmu-batched-super32-plan-n-kept attn-plan))
-                    ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))))
-    (perform! 'sse/check-alive (list 2 'after-super32 trace))
+    ;; Stage 2: Tri-tier EMMU Super32 sparse attention (FP32 / FP16 ADR-0101 /
+    ;; Q8_0 INT8 I8MM ADR-0102) selected via `'attention/select-kv-backend` + `o_proj` LoRA
+    (let* ((sel      (if kv-eff?
+                       (perform! 'attention/select-kv-backend
+                                 (list host-press (%available-kv-backends cfg)))
+                       (list 'fp32-batched-super32 '())))
+           (backend  (car sel))
+           (rec-ids  (cadr sel))
+           (all-oids (append oproj-ids rec-ids))
+           (epi-attn
+             (cond
+              ((eq? backend 'fp16-kv-2d-super32)
+               (let ((p16  (hash-get cfg "attn_fp16_plan"))
+                     (kout (hash-get cfg "attn_kept_out")))
+                 (execute-emmu-fp16-kv-2d-smp!
+                   p16 attn-q
+                   (hash-get cfg "attn_k_min_u16") (hash-get cfg "attn_k_max_u16")
+                   (hash-get cfg "attn_blk_dom_u32") (hash-get cfg "attn_blk_seq_u32")
+                   (hash-get cfg "attn_k_slab_u16") (hash-get cfg "attn_v_slab_u16")
+                   attn-rdoms attn-out kout pool)
+                 (hash ("backend" 'fp16-kv-2d-super32)
+                       ("n_blocks" (emmu-fp16-kv-2d-plan-n-blocks p16))
+                       ("kv_bytes" (emmu-fp16-kv-2d-plan-plane-b-fp16-bytes p16))
+                       ("fp32_bytes" (emmu-fp16-kv-2d-plan-plane-b-fp32-bytes p16))
+                       ("compound_saving_milli" 500)
+                       ("quant_recovery_applied" (pair? rec-ids)))))
+              ((eq? backend 'int8-i8mm-kv-2d-super32)
+               (let ((pi8  (hash-get cfg "attn_int8_plan"))
+                     (kout (hash-get cfg "attn_kept_out")))
+                 (execute-emmu-int8-i8mm-kv-2d-smp!
+                   pi8 attn-q
+                   (hash-get cfg "attn_k_min_u16") (hash-get cfg "attn_k_max_u16")
+                   (hash-get cfg "attn_blk_dom_u32") (hash-get cfg "attn_blk_seq_u32")
+                   (hash-get cfg "attn_k_slab_u8") (hash-get cfg "attn_k_scales_f32")
+                   (hash-get cfg "attn_v_slab_u8") (hash-get cfg "attn_v_scales_f32")
+                   attn-rdoms attn-out kout pool)
+                 (hash ("backend" 'int8-i8mm-kv-2d-super32)
+                       ("n_blocks" (emmu-int8-i8mm-kv-2d-plan-n-blocks pi8))
+                       ("kv_bytes" (emmu-int8-i8mm-kv-2d-plan-plane-b-int8-bytes pi8))
+                       ("fp32_bytes" (emmu-int8-i8mm-kv-2d-plan-plane-b-fp32-bytes pi8))
+                       ("compound_saving_milli" 750)
+                       ("quant_recovery_applied" (pair? rec-ids)))))
+              (else
+               (execute-emmu-super32-batched-attn-smp!
+                 attn-plan attn-q attn-k attn-v attn-rdoms attn-kept attn-vis attn-out pool)
+               (let ((f32b (* (emmu-batched-super32-plan-n-kv-heads attn-plan)
+                              (emmu-batched-super32-plan-n-blocks attn-plan)
+                              (emmu-batched-super32-plan-blk-tokens attn-plan)
+                              (emmu-batched-super32-plan-head-dim attn-plan)
+                              4)))
+                 (hash ("backend" 'fp32-batched-super32)
+                       ("n_blocks" (emmu-batched-super32-plan-n-blocks attn-plan))
+                       ("n_kept"   (emmu-batched-super32-plan-n-kept attn-plan))
+                       ("kv_bytes" f32b)
+                       ("fp32_bytes" f32b)
+                       ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))
+                       ("quant_recovery_applied" (pair? rec-ids))))))))
+      (when (pair? all-oids)
+        (let ((ds (perform! 'resolve-delta-strata (list dtag all-oids))))
+          (apply-composed-deltas-batch-f32! ds attn-q attn-out B-attn)))
+      (hash-put! trace "super32_ran" #t)
+      (hash-put! trace "attn_backend" backend)
+      (hash-put! trace "attn_kv_bytes" (hash-get epi-attn "kv_bytes"))
+      (hash-put! trace "quant_recovery_applied" (pair? rec-ids))
+      (perform! 'epistemic/attention-epilogue epi-attn)
+      (perform! 'sse/check-alive (list 2 'after-super32 trace)))
 
     ;; Stage 3: OOPP-3 MoE ExFold + real C11 Q4_K_M I8MM FFN + `gate_proj` PEFT LoRA
     (let ((moe-routes (map (lambda (p) (perform! 'cold-expert-miss p)) moe-probes))

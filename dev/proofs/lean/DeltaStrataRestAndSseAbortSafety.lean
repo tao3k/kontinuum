@@ -130,9 +130,10 @@ theorem atomic_bundle_swap_norm_conservation
     unfold atomicSwapNorm
     by_cases h1 : oldNorm <= curNorm <;> simp [h1, hNot]
 
-/-- QSBR safe reclaim partition (`POST /v1/adapters/reclaim`). -/
+/-- QSBR safe reclaim partition (`POST /v1/adapters/reclaim`).
+    Strict `<` matches `quantized-delta-strata.ss` runtime guard `gpu_fence > retire_epoch`. -/
 def qsbrCanReclaim (retireEpoch gpuSafeEpoch : Nat) : Bool :=
-  decide (retireEpoch <= gpuSafeEpoch)
+  decide (retireEpoch < gpuSafeEpoch)
 
 def qsbrCountReclaimed (gpuSafeEpoch : Nat) : List Nat -> Nat
   | [] => 0
@@ -142,9 +143,10 @@ def qsbrCountRemaining (gpuSafeEpoch : Nat) : List Nat -> Nat
   | [] => 0
   | e :: rest => (if qsbrCanReclaim e gpuSafeEpoch then 0 else 1) + qsbrCountRemaining gpuSafeEpoch rest
 
-/-- Theorem 6: No adapter retired at `retireEpoch > gpuSafeEpoch` is ever reclaimed. -/
+/-- Theorem 6 (Strict Runtime Parity): No adapter retired at `retireEpoch >= gpuSafeEpoch`
+    is ever reclaimed (`gpu_fence == retire_epoch` remains safely pinned!). -/
 theorem qsbr_reclaim_respects_grace_period
-    (retireEpoch gpuSafeEpoch : Nat) (hAfter : gpuSafeEpoch < retireEpoch) :
+    (retireEpoch gpuSafeEpoch : Nat) (hAtOrAfter : gpuSafeEpoch <= retireEpoch) :
     qsbrCanReclaim retireEpoch gpuSafeEpoch = false := by
   simp [qsbrCanReclaim]
   omega
@@ -194,7 +196,7 @@ theorem phase61_master_rest_and_sse_abort_safety
     (domains retired : List Nat) (obs exp : UInt64)
     (hKLo : 1 <= k) (hKHi : k <= 4)
     (hMem : rogue ∈ domains) (hNe : rogue ≠ reqDomain)
-    (hCur : curNorm <= cap) (hAfter : gpuSafe < retireEp) (hTamper : obs ≠ exp) :
+    (hCur : curNorm <= cap) (hAtOrAfter : gpuSafe <= retireEp) (hTamper : obs ≠ exp) :
     applyGdnState advance s0 (sseGuardedCommitLen true k proposed) = s0 ∧
     1 <= stagesSkippedOnAbort k ∧
     dispatchModelHttpStatus reqDomain domains = 403 ∧
@@ -207,8 +209,50 @@ theorem phase61_master_rest_and_sse_abort_safety
   · exact (sse_abort_stage_skips_exact_tail k proposed hKLo hKHi).2.1
   · exact (composed_model_spec_tenant_isolation reqDomain rogue domains hMem hNe).2
   · exact (atomic_bundle_swap_norm_conservation curNorm oldNorm newNorm cap hCur).1
-  · exact qsbr_reclaim_respects_grace_period retireEp gpuSafe hAfter
+  · exact qsbr_reclaim_respects_grace_period retireEp gpuSafe hAtOrAfter
   · exact qsbr_reclaim_count_conservation gpuSafe retired
   · exact (rest_verify_seal_http_status_sound obs exp).2 hTamper
+
+/-- Pressure-adaptive tri-tier EMMU Plane-B KV bytes per element:
+    `0 (NOMINAL) -> FP32 (4B)`, `1 (WARN) -> FP16 (2B, ADR-0101)`,
+    `>= 2 (CRIT) -> INT8 Q8_0 I8MM (1B, ADR-0102)`. -/
+def kvBytesPerElem (hostPressure : Nat) : Nat :=
+  if hostPressure = 0 then 4 else if hostPressure = 1 then 2 else 1
+
+def autoQuantRecoveryEnabled (hostPressure : Nat) : Bool :=
+  decide (1 <= hostPressure)
+
+/-- Theorem 11: Strict Plane-B KV DRAM ordering across INT8 < FP16 < FP32
+    (`4x` and `2x` exact reduction for any positive KV element count). -/
+theorem tri_tier_kv_dram_strict_monotone (elems : Nat) (hPos : 0 < elems) :
+    elems * kvBytesPerElem 2 < elems * kvBytesPerElem 1 ∧
+      elems * kvBytesPerElem 1 < elems * kvBytesPerElem 0 ∧
+      elems * kvBytesPerElem 0 = 4 * (elems * kvBytesPerElem 2) ∧
+      elems * kvBytesPerElem 0 = 2 * (elems * kvBytesPerElem 1) := by
+  simp [kvBytesPerElem]
+  omega
+
+/-- Theorem 12: Monotone pressure-adaptive KV backend selection with automatic
+    `quant-recovery` LoRA co-dispatch under any compressed tier (`pressure >= 1`). -/
+theorem pressure_kv_backend_select_monotone
+    (p1 p2 elems : Nat) (hLe : p1 <= p2) :
+    elems * kvBytesPerElem p2 <= elems * kvBytesPerElem p1 ∧
+      (1 <= p2 -> autoQuantRecoveryEnabled p2 = true) := by
+  constructor
+  · apply Nat.mul_le_mul_left
+    rcases p1 with _ | _ | p1 <;> rcases p2 with _ | _ | p2 <;> simp [kvBytesPerElem] <;> omega
+  · intro hGe
+    simp [autoQuantRecoveryEnabled, hGe]
+
+/-- HTTP body size limit gate (`413 Payload Too Large` on `contentLength > maxBytes`). -/
+def restBodyLimitStatus (contentLength maxBytes : Nat) : Nat :=
+  if contentLength <= maxBytes then 200 else 413
+
+/-- Theorem 13: Fail-closed `413 Payload Too Large` soundness. -/
+theorem rest_body_size_limit_sound (contentLength maxBytes : Nat) :
+    (restBodyLimitStatus contentLength maxBytes = 413 ↔ maxBytes < contentLength) ∧
+      (restBodyLimitStatus contentLength maxBytes = 200 -> contentLength <= maxBytes) := by
+  unfold restBodyLimitStatus
+  by_cases h : contentLength <= maxBytes <;> simp [h] <;> omega
 
 end Kontinuum.Phase61.DeltaStrataRestAndSseAbortSafety

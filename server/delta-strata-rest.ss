@@ -22,12 +22,17 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/overclock-telemetry)
 
-(export parse-adapted-model-spec
+(export +max-rest-header-bytes+
+        +max-rest-body-bytes+
+        parse-adapted-model-spec
         DeltaStrataControlPlaneProto.
         make-delta-strata-control-plane
         dispatch-delta-strata-route
         start-delta-strata-loopback-server!
         stop-delta-strata-loopback-server!)
+
+(def +max-rest-header-bytes+ 16384)
+(def +max-rest-body-bytes+   (* 1024 1024))
 
 (def %rest-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -404,59 +409,111 @@
         ((= code 403) "Forbidden")
         ((= code 404) "Not Found")
         ((= code 409) "Conflict")
+        ((= code 413) "Payload Too Large")
         ((= code 422) "Unprocessable Entity")
         (else "Internal Server Error")))
+
+(def (%read-header-bytes conn (max-hdr : :fixnum))
+  ;; Pure binary header read terminated by CRLFCRLF or LFLF (zero char/byte desync!).
+  (let ((buf (make-u8vector max-hdr 0)))
+    (let lp ((i 0))
+      (if (fx>= i max-hdr)
+        'too-large
+        (let ((b (read-u8 conn)))
+          (cond
+           ((eof-object? b) (if (fx= i 0) #f (subu8vector buf 0 i)))
+           (else
+            (u8vector-set! buf i b)
+            (let ((n (fx+ i 1)))
+              (cond
+               ((and (fx>= n 4)
+                     (fx= (u8vector-ref buf (fx- n 4)) 13)
+                     (fx= (u8vector-ref buf (fx- n 3)) 10)
+                     (fx= (u8vector-ref buf (fx- n 2)) 13)
+                     (fx= (u8vector-ref buf (fx- n 1)) 10))
+                (subu8vector buf 0 (fx- n 4)))
+               ((and (fx>= n 2)
+                     (fx= (u8vector-ref buf (fx- n 2)) 10)
+                     (fx= (u8vector-ref buf (fx- n 1)) 10))
+                (subu8vector buf 0 (fx- n 2)))
+               (else (lp n)))))))))))
+
+(def (%read-exact-bytes conn (n : :fixnum)) => :u8vector
+  (let ((buf (make-u8vector n 0)))
+    (let lp ((off 0))
+      (if (fx>= off n)
+        buf
+        (let ((got (read-subu8vector buf off n conn)))
+          (if (or (not (integer? got)) (<= got 0))
+            (subu8vector buf 0 off)
+            (lp (fx+ off got))))))))
+
+(def (%write-http-response! conn (code : :fixnum) (ctype : :string) (rbody : :string))
+  (let* ((rb  (string->bytes rbody))
+         (hb  (string->bytes
+                (string-append
+                  "HTTP/1.1 " (number->string code) " " (%status-reason code) "\r\n"
+                  "Content-Type: " ctype "\r\n"
+                  "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
+                  "Connection: close\r\n\r\n"))))
+    (write-subu8vector hb 0 (u8vector-length hb) conn)
+    (when (> (u8vector-length rb) 0)
+      (write-subu8vector rb 0 (u8vector-length rb) conn))
+    (force-output conn)))
+
+(def (%handle-http-conn! cp conn (max-body : :fixnum))
+  (with-catch void
+    (lambda ()
+      (unwind-protect
+        (let ((hb (%read-header-bytes conn +max-rest-header-bytes+)))
+          (cond
+           ((eq? hb 'too-large)
+            (let-values (((c ct b) (%err-resp 413 'header-too-large)))
+              (%write-http-response! conn c ct b)))
+           ((u8vector? hb)
+            (let* ((hstr  (bytes->string hb))
+                   (lines (map %trim-cr (%split-char hstr #\newline))))
+              (when (pair? lines)
+                (let ((parts (%split-char (car lines) #\space)))
+                  (when (>= (length parts) 2)
+                    (let ((method (car parts))
+                          (target (car (%split-char (cadr parts) #\?)))
+                          (clen   0)
+                          (bad-cl? #f))
+                      (for-each
+                        (lambda (th)
+                          (let ((cp-idx (let lp ((i 0) (n (string-length th)))
+                                          (cond ((fx>= i n) #f)
+                                                ((char=? (string-ref th i) #\:) i)
+                                                (else (lp (fx+ i 1) n))))))
+                            (when cp-idx
+                              (let ((kn (%ascii-downcase (substring th 0 cp-idx)))
+                                    (kv (string-trim-both (substring th (+ cp-idx 1) (string-length th)))))
+                                (when (equal? kn "content-length")
+                                  (let ((v (string->number kv)))
+                                    (if (and (integer? v) (exact? v) (>= v 0))
+                                      (set! clen v)
+                                      (set! bad-cl? #t))))))))
+                        (cdr lines))
+                      (cond
+                       (bad-cl?
+                        (let-values (((c ct b) (%err-resp 400 'invalid-content-length)))
+                          (%write-http-response! conn c ct b)))
+                       ((> clen max-body)
+                        (let-values (((c ct b) (%err-resp 413 'payload-too-large)))
+                          (%write-http-response! conn c ct b)))
+                       (else
+                        (let* ((raw  (if (> clen 0) (%read-exact-bytes conn clen) #u8()))
+                               (body (bytes->string raw)))
+                          (let-values (((code ctype rbody) (dispatch-delta-strata-route cp method target body)))
+                            (%write-http-response! conn code ctype rbody)))))))))))))
+        (with-catch void (lambda () (close-port conn)))))))
 
 (def (%trim-cr (s : :string)) => :string
   (let ((n (string-length s)))
     (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
       (substring s 0 (- n 1))
       s)))
-
-(def (%handle-http-conn! cp conn)
-  (with-catch void
-    (lambda ()
-      (unwind-protect
-        (let ((rline (read-line conn)))
-          (when (string? rline)
-            (let* ((clean (string-append (%trim-cr rline)))
-                   (parts (%split-char clean #\space)))
-              (when (>= (length parts) 2)
-                (let ((method (car parts))
-                      (target (car (%split-char (cadr parts) #\?)))
-                      (clen   0))
-                  ;; Read HTTP/1.1 headers until empty line
-                  (let hlp ()
-                    (let ((hl (read-line conn)))
-                      (when (and (string? hl) (> (string-length (%trim-cr hl)) 0))
-                        (let* ((th (%trim-cr hl))
-                               (cp-idx (let lp ((i 0) (n (string-length th)))
-                                         (cond ((fx>= i n) #f)
-                                               ((char=? (string-ref th i) #\:) i)
-                                               (else (lp (fx+ i 1) n))))))
-                          (when cp-idx
-                            (let ((kn (%ascii-downcase (substring th 0 cp-idx)))
-                                  (kv (substring th (+ cp-idx 1) (string-length th))))
-                              (when (equal? kn "content-length")
-                                (let ((v (string->number (string-trim-both kv))))
-                                  (when (and (integer? v) (> v 0)) (set! clen v)))))))
-                        (hlp))))
-                  (let ((body (if (> clen 0)
-                                (let ((buf (make-string clen)))
-                                  (let ((got (read-substring buf 0 clen conn)))
-                                    (substring buf 0 got)))
-                                "")))
-                    (let-values (((code ctype rbody) (dispatch-delta-strata-route cp method target body)))
-                      (let* ((rb (string->bytes rbody))
-                             (hdr (string-append
-                                    "HTTP/1.1 " (number->string code) " " (%status-reason code) "\r\n"
-                                    "Content-Type: " ctype "\r\n"
-                                    "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
-                                    "Connection: close\r\n\r\n")))
-                        (display hdr conn)
-                        (display rbody conn)
-                        (force-output conn)))))))))
-        (with-catch void (lambda () (close-port conn)))))))
 
 (def (%ascii-downcase (s : :string)) => :string
   (let* ((n (string-length s))
@@ -476,12 +533,13 @@
     (substring s lo hi)))
 
 ;; Launch ephemeral `127.0.0.1:0` HTTP/1.1 loopback control-plane server.
+;; Pure byte-framed header/body reader with exact UTF-8 decoding and `413` cap.
 ;; Returns handle vector `#(srv-port port-num stop-box accept-thread)`.
-(def (start-delta-strata-loopback-server! cp (port : :fixnum := 0))
+(def (start-delta-strata-loopback-server! cp (port : :fixnum := 0)
+                                          max-body-bytes: (max-body +max-rest-body-bytes+))
   (let* ((srv   (open-tcp-server (list server-address: "127.0.0.1"
                                        port-number: port
-                                       reuse-address: #t
-                                       eol-encoding: 'lf)))
+                                       reuse-address: #t)))
          (pnum  (socket-info-port-number (tcp-server-socket-info srv)))
          (stopb (box #f))
          (thr   (thread-start!
@@ -491,7 +549,7 @@
                         (unless (unbox stopb)
                           (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                             (when (and conn (not (eof-object? conn)) (not (unbox stopb)))
-                              (thread-start! (make-thread (lambda () (%handle-http-conn! cp conn))))
+                              (thread-start! (make-thread (lambda () (%handle-http-conn! cp conn max-body))))
                               (lp))))))
                     'delta-strata-rest-accept))))
     (vector srv pnum stopb thr)))
