@@ -22,6 +22,7 @@
 #include "kont_emmu_megawave_slc_schedule.h"
 #include "kont_emmu_megawave_pyramid_radix.h"
 #include "kont_emmu_tiered_vpt_ring.h"
+#include "kont_emmu_vpt_migration_dag.h"
 
 typedef struct {
     uint32_t prev_tokens; uint32_t next_tokens; uint32_t hidden_dim;
@@ -95,12 +96,14 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
     uint32_t n_buckets = 6u;
     uint32_t use_serpentine_slc = 0u;
     uint32_t use_ws_shuf = 0u;
+    uint32_t use_decoupled_dag = 0u;
     if (megawave_cfg != NULL) {
         eff_group_cap = (megawave_cfg->group_cap == KONT_MEGAWAVE_BUCKET_CAP_MULTITILE)
                         ? KONT_MEGAWAVE_BUCKET_CAP_MULTITILE : KONT_MEGAWAVE_BUCKET_CAP_STANDARD;
         n_buckets = (eff_group_cap >= KONT_MEGAWAVE_BUCKET_CAP_MULTITILE) ? 7u : 6u;
         use_serpentine_slc = (megawave_cfg->enable_serpentine_slc != 0u) ? 1u : 0u;
         use_ws_shuf = (megawave_cfg->enable_ws_shuf != 0u) ? 1u : 0u;
+        use_decoupled_dag = (megawave_cfg->enable_decoupled_shared_dag != 0u) ? 1u : 0u;
         uint64_t tot_b = 0ULL, avail_b = 0ULL;
         uint32_t plvl = kont_apple_query_os_pressure_level(&tot_b, &avail_b);
         uint32_t live_avail_mib = (uint32_t)(avail_b >> 20u);
@@ -338,8 +341,9 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             NSUInteger wts_off  = (NSUInteger)li * (NSUInteger)pairs_max * sizeof(float);
             kont_vpt_full_ffn_params_t fp = { cur_B, top_k, hidden_dim, shared_ffn_dim, act_kind, shared_dtype_code, li, (add_residual != 0u) ? 1u : 0u };
             kont_vpt_router_params_t rp = { cur_B, st.n_experts, top_k, hidden_dim };
-            int use_sh_ws128 = (cur_B >= 25u && (shared_ffn_dim & 31u) == 0u) ? 1 : 0;
-            int use_sh_amx   = (!use_sh_ws128 && cur_B > 4u && (shared_ffn_dim & 63u) == 0u) ? 1 : 0;
+            int use_sh_mt    = kont_shared_expert_multitile_ok(cur_B, shared_ffn_dim, hidden_dim);
+            int use_sh_ws128 = (!use_sh_mt && cur_B >= 25u && (shared_ffn_dim & 31u) == 0u) ? 1 : 0;
+            int use_sh_amx   = (!use_sh_mt && !use_sh_ws128 && cur_B > 4u && (shared_ffn_dim & 63u) == 0u) ? 1 : 0;
 
             if (!stage1_fused_by_prev) {
                 [enc setComputePipelineState:ctx->pso_rmsnorm_shgate_fp16];
@@ -372,8 +376,13 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:2]; [enc setBytes:&rp length:sizeof(rp) atIndex:3]; [enc setBytes:&li length:sizeof(li) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             }
-            if (shared_ffn_dim > 0u) {
-                if (use_sh_ws128) {
+            if (shared_ffn_dim > 0u && !use_decoupled_dag) {
+                if (use_sh_mt) {
+                    [enc setComputePipelineState:ctx->pso_sh_gu_multitile];
+                    [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 255u) / 256u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else if (use_sh_ws128) {
                     [enc setComputePipelineState:ctx->pso_sh_gu_ws128];
                     [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                     [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
@@ -434,18 +443,45 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
             if (shared_ffn_dim > 0u) {
-                if (use_sh_ws128) {
-                    [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
-                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                if (use_decoupled_dag) {
+                    /* REQ-EMMU-73 Decoupled DAG Stage 2: Coalescer (1 TG) || Shared GU (fills 18 idle cores!) */
+                    if (use_sh_mt) {
+                        [enc setComputePipelineState:ctx->pso_sh_gu_multitile];
+                        [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 255u) / 256u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    } else if (use_sh_ws128) {
+                        [enc setComputePipelineState:ctx->pso_sh_gu_ws128];
+                        [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    } else {
+                        [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_gu_amx : ctx->pso_sh_gu_sw8)];
+                        [enc setBuffer:sb->buf_ffn_xnorm offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((shared_ffn_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
+                                                              : MTLSizeMake((shared_ffn_dim + 15u) / 16u, cur_B, 1))
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    }
                 } else {
-                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
-                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
-                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
-                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
-                                                          : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
-                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    if (use_sh_mt) {
+                        [enc setComputePipelineState:ctx->pso_sh_dn_multitile];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 255u) / 256u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    } else if (use_sh_ws128) {
+                        [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    } else {
+                        [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
+                        [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                        [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                        [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
+                                                              : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    }
                 }
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
@@ -459,6 +495,27 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:3]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:4];
                 [enc setBuffer:bmid offset:0 atIndex:5]; [enc setBuffer:sb->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:6];
                 [enc dispatchThreadgroupsWithIndirectBuffer:sb->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
+            }
+            if (shared_ffn_dim > 0u && use_decoupled_dag) {
+                /* REQ-EMMU-73 Decoupled DAG Stage 3: Sparse GU || Shared DN (100% hides Shared DN!) */
+                if (use_sh_mt) {
+                    [enc setComputePipelineState:ctx->pso_sh_dn_multitile];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 255u) / 256u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else if (use_sh_ws128) {
+                    [enc setComputePipelineState:ctx->pso_sh_dn_ws128];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((hidden_dim + 63u) / 64u, (cur_B + 127u) / 128u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else {
+                    [enc setComputePipelineState:(use_sh_amx ? ctx->pso_sh_dn_amx : ctx->pso_sh_dn_sw8)];
+                    [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
+                    [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
+                    [enc dispatchThreadgroups:(use_sh_amx ? MTLSizeMake((hidden_dim + 31u) / 32u, (cur_B + 15u) / 16u, 1)
+                                                          : MTLSizeMake((hidden_dim + 15u) / 16u, cur_B, 1))
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                }
             }
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 

@@ -36,6 +36,7 @@
 #include "metal_vpt_msl_online_exfold.h"
 #include "metal_vpt_msl_megawave_pyramid.h"
 #include "metal_vpt_msl_requant_q2.h"
+#include "metal_vpt_msl_shared_multitile.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"

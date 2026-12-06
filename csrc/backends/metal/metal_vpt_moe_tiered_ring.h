@@ -10,6 +10,7 @@
 #define KONT_METAL_VPT_MOE_TIERED_RING_H
 
 #include "kont_emmu_tiered_vpt_ring.h"
+#include "kont_emmu_vpt_migration_dag.h"
 
 typedef struct {
     uint32_t n_rows;
@@ -140,6 +141,129 @@ int kont_metal_vpt_execute_megawave_ring(kont_metal_vpt_moe_ctx_t *ctx,
     }
     if (out_total_gpu_ms) *out_total_gpu_ms = gpu_sum;
     return 0;
+}
+
+int kont_metal_vpt_migrate_cold_tail_online(kont_metal_vpt_moe_ctx_t *ctx,
+                                            void *mtl_command_queue_opaque,
+                                            const kont_residency_cmd_t *cmd,
+                                            void *src_q4k_stratum_buf_opaque,
+                                            uint64_t src_q4k_base_gpu_va,
+                                            void *dst_q2_stratum_buf_opaque,
+                                            const kont_metal_cold_migration_cfg_t *cfg,
+                                            uint32_t *out_migrated_experts,
+                                            double *out_gpu_ms) {
+    if (!ctx || !mtl_command_queue_opaque || !cmd || !src_q4k_stratum_buf_opaque ||
+        !dst_q2_stratum_buf_opaque || !cfg) return -1;
+    if (cfg->hidden_dim == 0u || (cfg->hidden_dim & 255u) != 0u ||
+        cfg->ffn_dim == 0u || (cfg->ffn_dim & 255u) != 0u) return -1;
+
+    uint32_t active_bank = 0u; const kont_gpu_expert_pte_t *ptes = NULL; size_t pte_bytes = 0u;
+    if (kont_emmu_gpu_vpt_active_bank(ctx->vpt, &active_bank, &ptes, &pte_bytes) != 0) return -2;
+    kont_gpu_vpt_stats_t st = {0};
+    if (kont_emmu_gpu_vpt_get_stats(ctx->vpt, &st) != 0) return -2;
+    if (cfg->layer_start + cfg->layer_count > st.n_layers) return -2;
+
+    const uint32_t *hot_masks = cfg->hot_mask_override;
+    if (!hot_masks && ctx->buf_slc_hot_mask != nil) {
+        hot_masks = (const uint32_t *)ctx->buf_slc_hot_mask.contents;
+    }
+    if (!hot_masks) return -3;
+
+    const size_t gu_q2_bytes = (size_t)cfg->ffn_dim * (cfg->hidden_dim >> 5u) * 10u;
+    const size_t dn_q2_bytes = (size_t)cfg->hidden_dim * (cfg->ffn_dim >> 5u) * 10u;
+    const size_t exp_q2_bytes = 2u * gu_q2_bytes + dn_q2_bytes;
+
+    uint32_t total_mig = 0u;
+    uint32_t min_layer_hot = st.n_experts;
+    for (uint32_t li = 0u; li < cfg->layer_count; ++li) {
+        uint32_t l = cfg->layer_start + li;
+        const uint32_t *lm = hot_masks + (size_t)l * 16u;
+        uint32_t lhot = 0u;
+        for (uint32_t e = 0u; e < st.n_experts; ++e) {
+            uint32_t is_hot = (lm[e >> 5u] >> (e & 31u)) & 1u;
+            if (is_hot) lhot++;
+            const kont_gpu_expert_pte_t *pe = &ptes[(size_t)l * st.n_experts + e];
+            uint32_t dt_g = pe->dtype_flags & 0xFFu;
+            if (kont_cold_migration_should_migrate(is_hot, cfg->audit_exact, dt_g)) total_mig++;
+        }
+        if (lhot < min_layer_hot) min_layer_hot = lhot;
+    }
+    uint64_t req_bytes = (uint64_t)total_mig * (uint64_t)exp_q2_bytes;
+    kont_cold_migration_plan_t plan = {
+        cfg->layer_start, cfg->layer_count, st.n_experts, min_layer_hot, cfg->min_hot_floor,
+        (uint32_t)(cfg->cold_stratum_bytes >> 10u), (uint32_t)((req_bytes + 1023ULL) >> 10u),
+        ctx->bank_count, cfg->audit_exact
+    };
+    if (!kont_cold_migration_plan_ok(&plan) || req_bytes > cfg->cold_stratum_bytes) return -4;
+
+    @autoreleasepool {
+        id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)mtl_command_queue_opaque;
+        id<MTLBuffer> bsrc = (__bridge id<MTLBuffer>)src_q4k_stratum_buf_opaque;
+        id<MTLBuffer> bdst = (__bridge id<MTLBuffer>)dst_q2_stratum_buf_opaque;
+        uint64_t dst_base_va = bdst.gpuAddress;
+        kont_vpt_requant_q2_params_t pgu = { cfg->ffn_dim, cfg->hidden_dim, cfg->hidden_dim >> 5u, 0u };
+        kont_vpt_requant_q2_params_t pdn = { cfg->hidden_dim, cfg->ffn_dim, cfg->ffn_dim >> 5u, 0u };
+
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+        [enc setComputePipelineState:ctx->pso_requant_q4k_to_q2_emmu];
+
+        size_t dst_off = 0u;
+        uint32_t migrated = 0u;
+        for (uint32_t li = 0u; li < cfg->layer_count; ++li) {
+            uint32_t l = cfg->layer_start + li;
+            const uint32_t *lm = hot_masks + (size_t)l * 16u;
+            for (uint32_t e = 0u; e < st.n_experts; ++e) {
+                uint32_t is_hot = (lm[e >> 5u] >> (e & 31u)) & 1u;
+                kont_gpu_expert_pte_t pte = ptes[(size_t)l * st.n_experts + e];
+                uint32_t dt_g = pte.dtype_flags & 0xFFu;
+                if (kont_cold_migration_should_migrate(is_hot, cfg->audit_exact, dt_g)) {
+                    size_t g_off = (size_t)(pte.gate_gpu_va - src_q4k_base_gpu_va);
+                    size_t u_off = (size_t)(pte.up_gpu_va   - src_q4k_base_gpu_va);
+                    size_t d_off = (size_t)(pte.down_gpu_va - src_q4k_base_gpu_va);
+                    uint64_t ng_va = dst_base_va + dst_off;
+                    [enc setBuffer:bsrc offset:(NSUInteger)g_off atIndex:0]; [enc setBuffer:bdst offset:(NSUInteger)dst_off atIndex:1];
+                    [enc setBytes:&pgu length:sizeof(pgu) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(pgu.n_k32, pgu.n_rows, 1) threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+                    dst_off += gu_q2_bytes;
+
+                    uint64_t nu_va = dst_base_va + dst_off;
+                    [enc setBuffer:bsrc offset:(NSUInteger)u_off atIndex:0]; [enc setBuffer:bdst offset:(NSUInteger)dst_off atIndex:1];
+                    [enc setBytes:&pgu length:sizeof(pgu) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(pgu.n_k32, pgu.n_rows, 1) threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+                    dst_off += gu_q2_bytes;
+
+                    uint64_t nd_va = dst_base_va + dst_off;
+                    [enc setBuffer:bsrc offset:(NSUInteger)d_off atIndex:0]; [enc setBuffer:bdst offset:(NSUInteger)dst_off atIndex:1];
+                    [enc setBytes:&pdn length:sizeof(pdn) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(pdn.n_k32, pdn.n_rows, 1) threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+                    dst_off += dn_q2_bytes;
+
+                    pte.gate_gpu_va = ng_va; pte.up_gpu_va = nu_va; pte.down_gpu_va = nd_va;
+                    pte.gate_bytes = (uint32_t)gu_q2_bytes; pte.up_bytes = (uint32_t)gu_q2_bytes; pte.down_bytes = (uint32_t)dn_q2_bytes;
+                    pte.stratum_id = cfg->cold_stratum_id; pte.up_stratum_id = cfg->cold_stratum_id; pte.down_stratum_id = cfg->cold_stratum_id;
+                    pte.dtype_flags = KONT_GPU_VPT_PACK_DTYPES(KONT_GPU_VPT_DTYPE_Q2_EMMU, KONT_GPU_VPT_DTYPE_Q2_EMMU, KONT_GPU_VPT_DTYPE_Q2_EMMU)
+                                    | KONT_GPU_VPT_PER_TENSOR_STRATA_BIT;
+                    migrated++;
+                }
+                if (kont_emmu_gpu_vpt_stage_pte(ctx->vpt, cmd, l, e, &pte, cfg->gpu_safe_epoch) != 0) return -5;
+            }
+        }
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return -6;
+        if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+
+        /* Atomic epoch-safe shadow bank publication + GPU VPT buffer sync! */
+        uint32_t new_bank = 0u;
+        if (kont_emmu_gpu_vpt_publish_bank(ctx->vpt, cmd, cfg->gpu_safe_epoch, &new_bank) != 0) return -7;
+        const kont_gpu_expert_pte_t *new_ptes = NULL; size_t new_bytes = 0u;
+        if (kont_emmu_gpu_vpt_active_bank(ctx->vpt, &new_bank, &new_ptes, &new_bytes) != 0) return -7;
+        memcpy(ctx->bank_bufs[new_bank].contents, new_ptes, new_bytes);
+        if (out_migrated_experts) *out_migrated_experts = migrated;
+        return 0;
+    }
 }
 
 #endif /* KONT_METAL_VPT_MOE_TIERED_RING_H */

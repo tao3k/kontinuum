@@ -144,6 +144,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_sh_dn_amx;
     id<MTLComputePipelineState>  pso_sh_gu_ws128;
     id<MTLComputePipelineState>  pso_sh_dn_ws128;
+    id<MTLComputePipelineState>  pso_sh_gu_multitile;
+    id<MTLComputePipelineState>  pso_sh_dn_multitile;
     id<MTLComputePipelineState>  pso_fused_ffn_reduce;
     id<MTLComputePipelineState>  pso_fused_reduce_next_rmsnorm_fp16;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;

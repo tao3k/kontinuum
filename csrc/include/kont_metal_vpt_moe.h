@@ -648,6 +648,7 @@ typedef struct {
     const uint32_t *ext_spine_bits;
     uint32_t        ext_spine_bit_count;
     uint32_t        ring_banks;
+    uint32_t        enable_decoupled_shared_dag;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
@@ -729,6 +730,35 @@ int kont_metal_vpt_execute_megawave_ring(kont_metal_vpt_moe_ctx_t *ctx,
                                          const kont_metal_full_ffn_layer_desc_t *layer_descs,
                                          uint64_t base_dispatch_epoch,
                                          double *out_total_gpu_ms);
+
+/* Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank
+ * Hot-Swap (`REQ-EMMU-72`):
+ *   - Reads live `ctx->buf_slc_hot_mask` (or optional `hot_mask_override`),
+ *     batch-requantizes all cold Q4_K experts to Q2_EMMU in ONE GPU CB into
+ *     `cold_stratum_buf_opaque`, stages updated PTEs into the disjoint shadow
+ *     VPT bank, and atomically publishes & syncs the new active bank. */
+typedef struct {
+    uint32_t        layer_start;
+    uint32_t        layer_count;
+    uint32_t        hidden_dim;
+    uint32_t        ffn_dim;
+    uint32_t        min_hot_floor;
+    uint32_t        audit_exact;
+    uint32_t        cold_stratum_id;
+    uint64_t        cold_stratum_bytes;
+    const uint32_t *hot_mask_override;
+    uint64_t        gpu_safe_epoch;
+} kont_metal_cold_migration_cfg_t;
+
+int kont_metal_vpt_migrate_cold_tail_online(kont_metal_vpt_moe_ctx_t *ctx,
+                                            void *mtl_command_queue_opaque,
+                                            const kont_residency_cmd_t *cmd,
+                                            void *src_q4k_stratum_buf_opaque,
+                                            uint64_t src_q4k_base_gpu_va,
+                                            void *dst_q2_stratum_buf_opaque,
+                                            const kont_metal_cold_migration_cfg_t *cfg,
+                                            uint32_t *out_migrated_experts,
+                                            double *out_gpu_ms);
 
 #ifdef __cplusplus
 }

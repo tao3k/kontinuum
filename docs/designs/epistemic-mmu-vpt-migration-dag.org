@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap + Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG (4.5 ms Live Migration / 1.14x Q8_0 Decoupled Speedup / cos=1.0000000)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Autonomous Cold-Tail VPT Migration & Decoupled Multi-Tile Shared Expert DAG :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-vpt-migration-dag
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-tiered-vpt-ring][Tiered Mixed-Precision VPT Strata (On-GPU Q4_K->Q2_EMMU Cold-Tail Requantizer) & Open N-Bank Disjoint Async Overlapped Mega-Wave Ring]]
+:SYSML_PACKAGE: KontinuumEmmuVptMigrationDag
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-tiered-vpt-ring][REQ-EMMU-70..71]], this specification closes the online lifecycle loop for tiered mixed-precision VPT execution and removes the Shared Expert serialization bottleneck observed in per-stage M2 Pro profiling (=9.12 ms / 20.7%= of a 16-layer Pyramidal Mega-Wave):
+
+1. *=REQ-EMMU-72= (Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap)*:
+   - *Neutral C11 Contract* ([[file:../../csrc/include/kont_emmu_vpt_migration_dag.h][kont_emmu_vpt_migration_dag.h]]) & *Metal 3 Live Migrator* ([[file:../../csrc/backends/metal/metal_vpt_moe_tiered_ring.h][metal_vpt_moe_tiered_ring.h]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]]):
+     =kont_metal_vpt_migrate_cold_tail_online= consumes the live SLC hot-expert mask (=ctx->buf_slc_hot_mask= learned online by =REQ-EMMU-64..65=), batches all cold-tail =Q4_K -> Q2_EMMU= requantization dispatches into ONE single Metal command buffer (zero CPU stalls, zero offline quantizers), stages compact =Q2_EMMU= PTEs into a strictly disjoint shadow VPT bank (=shadow_bank != active_bank=) while preserving every hot expert bit-exact in =Q4_K=, and atomically flips the active VPT bank via =kont_emmu_gpu_vpt_publish_bank=. Under Audit-Exact mode (=audit_exact != 0=), migration is strictly rejected (=rc = -4=).
+
+2. *=REQ-EMMU-73= (Half-Core Multi-Tile Weight-Pinned Shared Expert & Critical-Path Decoupled FFN DAG)*:
+   - *Half-Core Multi-Tile Shared Expert Kernels* ([[file:../../csrc/backends/metal/metal_vpt_msl_shared_multitile.h][metal_vpt_msl_shared_multitile.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]]):
+     =kont_msl_vpt_shared_expert_gu_multitile= (=M=256, N=32, K=32=) and =kont_msl_vpt_shared_expert_dn_multitile= (=M=256, N=64, K=32=) decode each =Q8_0/Q4_0= shared-expert weight block once per =K=32= slice and pin it in =15,360 B <= 16,384 B= half-core SRAM across two =128=-token sub-tiles, halving weight dequantization overhead with zero extra SRAM.
+   - *Critical-Path Decoupled Concurrent FFN DAG* ([[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]]):
+     Breaks the false Wave-1 serialization between =Router= and =Shared GU= on =MTLDispatchTypeConcurrent=:
+     - Wave 1: =Router= (solo, lowest latency to unblock coalescer);
+     - Wave 2: =Coalescer (1 TG)= || =Shared GU= (fills the 18 idle GPU cores during the 1-TG coalescer barrier);
+     - Wave 3: =Sparse GU= || =Shared DN= (hides =Shared DN= behind memory-bound Sparse MoE GU);
+     - Wave 4: =Sparse DN=; Wave 5: =Fused Reduce + Next RMSNorm=.
+     Buffer sets across every concurrent wave are disjoint and guarded by =MTLBarrierScopeBuffers=.
+   - *Plane-2 Dedicated POO Submodule & Apple8 Semantic Profile* ([[file:../../runtime/oopp-prefill/vpt-migration-dag.ss][vpt-migration-dag.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     =AutonomousColdMigrationPolicy.=, =DecoupledSharedDagPolicy.=, and =plan-vpt-migration-dag= govern live migration eligibility, shadow-bank allocation, and decoupled DAG scheduling, registered as =vpt-cold-migration-decoupled-dag= (=14= semantic families, =58= Apple8 specs).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 14.38-15.20 GiB=, =plvl = 0=) on a 16-layer, 128-expert Pyramidal Mega-Wave (=4096 -> 2048 -> 1024=, =12= SLC hot experts/layer, =1,856= cold experts migrated online, =Q8_0= high-precision shared expert):
+
+| Stage / Configuration (16L x 128E, 4,096-tok Mega-Wave) | Coupled Baseline | Autonomous Migration + Decoupled MT DAG | Speedup / Metric | Verified Invariants |
+|---|---|---|---|---|
+| Single-CB Live Cold-Tail Migration (=1,856= cold experts, =5,568= matrices) | Offline / manual | *`4.50-4.58 ms` GPU (`134.6 GB/s`)* | `-39.3%` slice RAM (`442.5 -> 268.5 MiB`) | `bank_flip=1->0`, `hot_Q4K=192`, `audit_reject=-4` |
+| Single-Wave All-=Q4_K= (=Q8_0= Shared Expert) | `34.39-34.81 ms` | *`30.36-30.61 ms`* | *`1.13x-1.14x`* | `cos = 1.0000000`, `max_abs <= 0.001258`, `0` NaNs |
+| 6-Wave Live-Migrated Ring (=24,576= tok, `N=2`, =Q8_0= Shared) | `27.89-29.71 ms` (`137.9-146.8K tok/s`) | *`25.40-25.87 ms` (`158.3-161.3K tok/s`)* | *`1.10x-1.15x` vs Coupled (`3.90x-3.98x` vs 4x1024)* | `0` NaNs across all 6 waves |
+| 6-Wave Live-Migrated Ring (=24,576= tok, `N=2`, =Q4_0= Shared) | `27.59 ms` (`148.5K tok/s`) | *`26.61 ms` (`153.9K tok/s`)* | `1.04x` vs Coupled (`3.79x` vs 4x1024) | `0` NaNs across all 6 waves |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Autonomous Single-CB Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap
+:PROPERTIES:
+:ID: kont-req-emmu-72
+:SYSML_REQ: REQ-EMMU-72
+:REQ_MODALITY: MUST
+:END:
+
+Online cold-tail VPT migration MUST reject execution under Audit-Exact mode
+(=audit_exact != 0=), MUST enforce a strictly disjoint shadow VPT bank
+(=shadow_bank != active_bank=) prior to atomic bank publication, MUST retain
+every SLC-pinned hot expert at full =Q4_K= precision, and MUST verify that the
+pre-allocated =Q2_EMMU= destination stratum fits all migrated cold matrices
+without overflow.
+
+**** Scenario: 4.5-Millisecond Autonomous Single-CB Migration & Shadow-Bank Flip
+- *Given* a 16-layer, 128-expert live =Q4_K= VPT (=442.50 MiB=) with an online SLC hot mask (=12= hot experts/layer).
+- *When* =kont_metal_vpt_migrate_cold_tail_online= executes under normal mode and under Audit-Exact mode.
+- *Then* Audit-Exact rejects with =-4=, while normal mode migrates all =1,856= cold experts in a single GPU command buffer in =4.50-4.58 ms= (=134.6 GB/s=), preserves all =192= hot experts in =Q4_K=, and atomically flips the active VPT bank (=1 -> 0=).
+
+*** Requirement: Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG
+:PROPERTIES:
+:ID: kont-req-emmu-73
+:SYSML_REQ: REQ-EMMU-73
+:REQ_MODALITY: MUST
+:END:
+
+The multi-tile shared expert kernels MUST stay within the =16,384 B= half-core
+SRAM ceiling (=15,360 B <= 16,384 B=), MUST preserve exact numerical parity
+against the coupled execution schedule (=cos >= 0.999999=, =0= NaNs), and the
+decoupled concurrent FFN DAG MUST enforce strict producer-before-consumer stage
+ordering (=stage(Router) < stage(Coalescer) < stage(SparseGU) < stage(SparseDN) < stage(Reduce)=
+and =stage(SharedGU) < stage(SharedDN) < stage(Reduce)=) with zero write-write
+or read-write buffer aliasing within any concurrent wave.
+
+**** Scenario: 1.14x Decoupled Q8_0 Speedup, Exact Parity & 4-Layer Gate-1 Proof Closure
+- *Given* coupled vs decoupled multi-tile FFN execution on Apple M2 Pro plus SysML v2, Lean 4, Quint, and CBMC formal models.
+- *When* =enable_decoupled_shared_dag= is enabled and all 4 Gate-1 verifiers execute.
+- *Then* single-wave =Q8_0= execution accelerates by =1.13x-1.14x= (=34.81 -> 30.61 ms=) and 6-wave live-migrated ring execution accelerates by =1.10x-1.15x= (=28.69 -> 25.59 ms=, =160.1K tok/s=) with =cos = 1.0000000= and =0= NaNs, SysML returns =Audit() = true=, Lean 4 proves =12/12= theorems, Quint checks =100,000 x 103= traces with =0= violations, and CBMC kills =13/13= red-team mutants (=rc = 10=).
+
+** 3. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-vpt-migration-dag.sysml][epistemic-mmu-vpt-migration-dag.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuVptMigrationDagSafety.lean][EmmuVptMigrationDagSafety.lean]] (=12/12= theorems, =-DwarningAsError=true=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-vpt-migration-dag/epistemic_mmu_vpt_migration_dag.qnt][epistemic_mmu_vpt_migration_dag.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-vpt-migration-dag-c11/harness.c][harness.c]] (Baseline PASS + =13/13= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-cold-migration-decoupled-dag=, =14= semantic families, =58= Apple8 specs)

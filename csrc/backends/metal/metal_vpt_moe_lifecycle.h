@@ -20,7 +20,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         MTLCompileOptions *opts = [MTLCompileOptions new];
         opts.languageVersion = MTLLanguageVersion3_0;
         NSError *err = nil;
-        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@",
+        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@",
             kKontMetalVptMslDecoders, kKontMetalVptMslK32,
             kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM,
             kKontMetalVptMslGemvM4, kKontMetalVptMslRouter,
@@ -30,7 +30,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
             kKontMetalVptMslSuperwave, kKontMetalVptMslWs256Fwht,
             kKontMetalVptMslFusedReduceR64, kKontMetalVptMslEpistemicCoalesce,
             kKontMetalVptMslOnlineExfold, kKontMetalVptMslMegawavePyramid,
-            kKontMetalVptMslRequantQ2];
+            kKontMetalVptMslRequantQ2, kKontMetalVptMslSharedMultitile];
         id<MTLLibrary> lib = [dev newLibraryWithSource:msl_src options:opts error:&err];
         if (!lib) return -2;
 
@@ -81,13 +81,15 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLFunction> fn_sh_dn_amx   = [lib newFunctionWithName:@"kont_msl_vpt_shared_expert_dn_amx"];
         id<MTLFunction> fn_sh_gu_ws128 = [lib newFunctionWithName:@"kont_msl_vpt_shared_expert_gu_ws128"];
         id<MTLFunction> fn_sh_dn_ws128 = [lib newFunctionWithName:@"kont_msl_vpt_shared_expert_dn_ws128"];
+        id<MTLFunction> fn_sh_gu_mt    = [lib newFunctionWithName:@"kont_msl_vpt_shared_expert_gu_multitile"];
+        id<MTLFunction> fn_sh_dn_mt    = [lib newFunctionWithName:@"kont_msl_vpt_shared_expert_dn_multitile"];
         id<MTLFunction> fn_ffn_red     = [lib newFunctionWithName:@"kont_msl_vpt_fused_ffn_reduce_residual"];
         id<MTLFunction> fn_ffn_red_rms = [lib newFunctionWithName:@"kont_msl_vpt_fused_reduce_next_rmsnorm_fp16"];
         if (!fn_gu || !fn_dn || !fn_m8_gu || !fn_m8_dn || !fn_amx_gu || !fn_amx_dn ||
             !fn_red || !fn_red_v4 || !fn_coal || !fn_coal_bkt || !fn_coal_bkt6 || !fn_coal_bkt6p || !fn_router ||
             !fn_rlog_sw8 || !fn_rlog_amx || !fn_rlog_m64h || !fn_rlog_wsh || !fn_rtopk_log || !fn_rtopk_dynk || !fn_fused_dkc || !fn_fused_b512 || !fn_rmsnorm || !fn_rmsnorm_h ||
             !fn_super32 || !fn_super32_amx || !fn_s32_ep || !fn_oopp_sel || !fn_oopp_selsw || !fn_oopp_radix || !fn_req_q2 || !fn_oopp_gat || !fn_gdn_wy || !fn_gdn_t1 || !fn_gdn_gram || !fn_gdn_gram_a || !fn_gdn_hc || !fn_fwht_1b || !fn_sp_lmh || !fn_sh_gu_sw8 || !fn_sh_dn_sw8 || !fn_sh_gu_amx || !fn_sh_dn_amx ||
-            !fn_sh_gu_ws128 || !fn_sh_dn_ws128 || !fn_ffn_red || !fn_ffn_red_rms) return -3;
+            !fn_sh_gu_ws128 || !fn_sh_dn_ws128 || !fn_sh_gu_mt || !fn_sh_dn_mt || !fn_ffn_red || !fn_ffn_red_rms) return -3;
 
         id<MTLComputePipelineState> pso_gu          = [dev newComputePipelineStateWithFunction:fn_gu error:&err];
         id<MTLComputePipelineState> pso_dn          = [dev newComputePipelineStateWithFunction:fn_dn error:&err];
@@ -136,6 +138,8 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         id<MTLComputePipelineState> pso_sh_dn_amx   = [dev newComputePipelineStateWithFunction:fn_sh_dn_amx error:&err];
         id<MTLComputePipelineState> pso_sh_gu_ws128 = [dev newComputePipelineStateWithFunction:fn_sh_gu_ws128 error:&err];
         id<MTLComputePipelineState> pso_sh_dn_ws128 = [dev newComputePipelineStateWithFunction:fn_sh_dn_ws128 error:&err];
+        id<MTLComputePipelineState> pso_sh_gu_mt    = [dev newComputePipelineStateWithFunction:fn_sh_gu_mt error:&err];
+        id<MTLComputePipelineState> pso_sh_dn_mt    = [dev newComputePipelineStateWithFunction:fn_sh_dn_mt error:&err];
         id<MTLComputePipelineState> pso_ffn_red     = [dev newComputePipelineStateWithFunction:fn_ffn_red error:&err];
         id<MTLComputePipelineState> pso_ffn_red_rms = [dev newComputePipelineStateWithFunction:fn_ffn_red_rms error:&err];
         if (!pso_gu || !pso_dn || !pso_m8_gu || !pso_m8_dn || !pso_amx_gu || !pso_amx_dn ||
@@ -188,6 +192,8 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         ctx->pso_sh_dn_amx = pso_sh_dn_amx;
         ctx->pso_sh_gu_ws128 = pso_sh_gu_ws128;
         ctx->pso_sh_dn_ws128 = pso_sh_dn_ws128;
+        ctx->pso_sh_gu_multitile = pso_sh_gu_mt;
+        ctx->pso_sh_dn_multitile = pso_sh_dn_mt;
         ctx->pso_fused_ffn_reduce = pso_ffn_red;
         ctx->pso_fused_reduce_next_rmsnorm_fp16 = pso_ffn_red_rms;
         ctx->pso_gate_up_coalesced = pso_gu;
@@ -378,6 +384,8 @@ void kont_metal_vpt_moe_destroy(kont_metal_vpt_moe_ctx_t *ctx) {
         ctx->pso_sh_dn_amx = nil;
         ctx->pso_sh_gu_ws128 = nil;
         ctx->pso_sh_dn_ws128 = nil;
+        ctx->pso_sh_gu_multitile = nil;
+        ctx->pso_sh_dn_multitile = nil;
         ctx->pso_fused_ffn_reduce = nil;
         ctx->pso_gate_up_coalesced = nil;
         ctx->pso_down_coalesced = nil;

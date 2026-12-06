@@ -9,7 +9,8 @@
         "types.ss"
         (prefix-in "objects.ss" impl.)
         (prefix-in "megawave-pyramid.ss" mwp.)
-        (prefix-in "tiered-vpt-ring.ss" tvr.))
+        (prefix-in "tiered-vpt-ring.ss" tvr.)
+        (prefix-in "vpt-migration-dag.ss" vmd.))
 
 (export OoppPrefill)
 
@@ -42,6 +43,7 @@
           plan-megawave-slc-dispatch: impl.plan-megawave-slc-dispatch
           plan-megawave-pyramid-schedule: mwp.plan-megawave-pyramid-schedule
           plan-tiered-vpt-ring-execution: tvr.plan-tiered-vpt-ring-execution
+          plan-vpt-migration-dag: vmd.plan-vpt-migration-dag
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -60,6 +62,8 @@
                           megawave-pyramid-curve: mwp.MegaWavePyramidCurvePolicy.
                           tiered-vpt-precision: tvr.TieredVptPrecisionPolicy.
                           megawave-disjoint-ring: tvr.MegawaveDisjointRingPolicy.
+                          autonomous-cold-migration: vmd.AutonomousColdMigrationPolicy.
+                          decoupled-shared-dag: vmd.DecoupledSharedDagPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

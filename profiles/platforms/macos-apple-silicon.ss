@@ -302,6 +302,7 @@
       (vpt-megawave-slc-serpentine      hidden 32 32 256 #t #t)
       (vpt-megawave-pyramid-radix       hidden 32 32 256 #t #t)
       (vpt-tiered-mixed-precision-ring  hidden 32 32 256 #t #t)
+      (vpt-cold-migration-decoupled-dag hidden 32 32 256 #t #t)
       (vpt-canonical-reduce             hidden  4  4  8 #t #t))))
 
 ;; Semantic Parameterized POO Kernel-Family Registry (`REQ-EMMU-61`):
@@ -373,6 +374,9 @@
       tdp-qos-tier: 'efficiency-background)
     (specialize-kernel-family KernelFamilySpec.
       family-id: 'vpt-tiered-mixed-precision-ring tile-m: 256 tile-n: 64 tile-k: 32 max-batch: 4096 sram-bytes: 15360
+      tdp-qos-tier: 'efficiency-background)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-cold-migration-decoupled-dag tile-m: 256 tile-n: 64 tile-k: 32 max-batch: 4096 sram-bytes: 15360
       tdp-qos-tier: 'efficiency-background)))
 
 (def +kernel-profile-apple8-vpt-amx+
